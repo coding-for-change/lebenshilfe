@@ -6,8 +6,10 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: lebenshilfe
       MYSQL_DATABASE: lebenshilfe_dev
+    # Bound to this machine only: the dev passwords are public, so the services
+    # must not be reachable from other devices on the same network.
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - mysql:/var/lib/mysql
     healthcheck:
@@ -30,36 +32,66 @@ services:
     image: axllent/mailpit:latest@sha256:5a49a77c5bdbe7c5474450b4f46348d09949df3695257729c93a30369382d4f6
     container_name: mailpit
     ports:
-      - "8025:8025"
-      - "1025:1025"
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
     environment:
       MP_MAX_MESSAGES: 5000
       MP_SMTP_AUTH_ACCEPT_ANY: 1
       MP_SMTP_AUTH_ALLOW_INSECURE: 1
 
-  minio:
-    image: minio/minio:latest@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
-    container_name: minio
+  # S3-compatible storage for the signature images (production uses Cloudflare
+  # R2, the demo the same RustFS image). Credentials and bucket come from .env
+  # (S3_*), so an existing .env keeps working. Console: http://localhost:9001
+  rustfs:
+    image: rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+    container_name: rustfs
+    restart: unless-stopped
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
-    command: server /data --console-address ":9001"
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-lebenshilfe-local}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-lebenshilfe-local-secret}
+      RUSTFS_CONSOLE_ENABLE: "true"
+    volumes:
+      - rustfs:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
 
-  minio-init:
-    image: minio/mc:latest@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727
+  # Creates the bucket if it is missing (the bucket stays private; the app reads
+  # and writes with its credentials). It then stays idle and reports healthy, so
+  # `docker compose up --wait` (npm run db:seed) returns only once the bucket
+  # exists. A one-shot that exits would make --wait fail with "exited (0)".
+  rustfs-init:
+    image: amazon/aws-cli:2.39.1@sha256:3517c17b5f01637df3b6184a4280fbcc36e4ea38105954cade628ff17bb9a7b9
+    init: true
     depends_on:
-      - minio
-    entrypoint: >
-      /bin/sh -c "
-      sleep 3;
-      /usr/bin/mc alias set myminio http://minio:9000 minioadmin minioadmin;
-      /usr/bin/mc mb -p myminio/lebenshilfe-local;
-      /usr/bin/mc anonymous set public myminio/lebenshilfe-local;
-      exit 0;
-      "
+      rustfs:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-lebenshilfe-local}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-lebenshilfe-local-secret}
+      AWS_DEFAULT_REGION: ${S3_REGION:-eu-central-1}
+      S3_BUCKET: ${S3_BUCKET:-lebenshilfe-local}
+    entrypoint: ["/bin/sh", "-c"]
+    # $$: expanded by the shell in the container, not by Compose
+    command:
+      - |
+        aws --endpoint-url http://rustfs:9000 s3api head-bucket --bucket "$$S3_BUCKET" 2>/dev/null ||
+          aws --endpoint-url http://rustfs:9000 s3api create-bucket --bucket "$$S3_BUCKET" || exit 1
+        touch /tmp/bucket-ready
+        exec sleep infinity
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/bucket-ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 2s
 
 volumes:
   mysql:
+  rustfs:

@@ -39,10 +39,12 @@ import {
   PendingVertretungStatus,
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
+import { assertNotFutureDate } from "@/lib/future-date";
 
 export const VertretungRequestsFacade = {
   async create(substituteUserId: string, input: CreateVertretungRequestInput) {
     const parsed = CreateVertretungRequestSchema.parse(input);
+    assertNotFutureDate(parsed.date);
 
     const signatureKey = `signatures/vertretung-requests/${randomUUID()}.png`;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
@@ -285,6 +287,7 @@ export const VertretungRequestsFacade = {
     input: CreateIndirectPendingRequestInput,
   ) {
     const parsed = CreateIndirectPendingRequestSchema.parse(input);
+    assertNotFutureDate(parsed.date);
 
     const signatureKey = `signatures/indirect-requests/${randomUUID()}.png`;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);

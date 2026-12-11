@@ -40,10 +40,13 @@ import {
 } from "@/features/vertretung-requests/actions";
 import {
   formatDuration,
+  isFutureIsoDate,
   parseIsoDate,
   timeToMinutes,
+  todayIsoBerlin,
   weekdayIndex,
 } from "@/lib/dates";
+import { FUTURE_DATE_ERROR } from "@/lib/future-date";
 import type { ChildOption } from "./children-filter";
 import { childIdsForDate, type AssignmentsByWeekday } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
@@ -259,13 +262,12 @@ export function NewEntrySheet({
 
   const dateIsWeekend = isWeekend(date);
 
-  const allowFutureDate = type === EventType.SICK && sickTarget === "self";
-
-  useEffect(() => {
-    if (allowFutureDate) return;
-    const today = formatIsoDateUtc(new Date());
-    setDate((cur) => (cur > today ? today : cur));
-  }, [allowFutureDate]);
+  // Work is recorded once it has happened, but a Krankmeldung (own or a
+  // child's) is announced ahead. Any other entry for a future day is refused
+  // when it is saved; the date itself is never changed behind the user's
+  // back, so it always shows the day picked in the main view.
+  const allowFutureDate = type === EventType.SICK;
+  const futureDateBlocked = !allowFutureDate && isFutureIsoDate(date);
 
   const canProceed = useMemo(() => {
     if (type === EventType.SICK) {
@@ -554,9 +556,17 @@ export function NewEntrySheet({
           </SheetHeader>
 
           <form
+            // The date's `max` only limits the picker; a future date is
+            // refused with our own message instead of the browser's.
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
-              if (canProceed && !submitting) setSigOpen(true);
+              if (!canProceed || submitting) return;
+              if (futureDateBlocked) {
+                toast.error(FUTURE_DATE_ERROR);
+                return;
+              }
+              setSigOpen(true);
             }}
             className="min-w-0 overflow-x-hidden px-4 pb-6 space-y-4"
           >
@@ -566,9 +576,19 @@ export function NewEntrySheet({
                 id="date"
                 type="date"
                 value={date}
-                max={allowFutureDate ? undefined : formatIsoDateUtc(new Date())}
+                max={allowFutureDate ? undefined : todayIsoBerlin()}
+                aria-invalid={futureDateBlocked || undefined}
+                aria-describedby={futureDateBlocked ? "date-future" : undefined}
                 onChange={(e) => setDate(e.target.value)}
               />
+              {futureDateBlocked && (
+                <p
+                  id="date-future"
+                  className="text-xs text-muted-foreground"
+                >
+                  {FUTURE_DATE_ERROR}
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2">

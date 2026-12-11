@@ -114,6 +114,11 @@ export function todayIsoBerlin(): string {
   }).format(new Date());
 }
 
+/** True when a YYYY-MM-DD date lies after today in Europe/Berlin. */
+export function isFutureIsoDate(isoDate: string): boolean {
+  return isoDate > todayIsoBerlin();
+}
+
 /** "HH:MM" → minutes since midnight. */
 export function timeToMinutes(t: string): number {
   const [h, m] = t.split(":").map(Number);

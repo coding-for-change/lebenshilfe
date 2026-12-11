@@ -9,7 +9,15 @@ import { ResetPasswordEmail } from "./email/templates/reset-password-email";
 import { logger } from "@/lib/logger";
 import { haveIBeenPwned, twoFactor } from "better-auth/plugins";
 import { APIError, createAuthMiddleware } from "better-auth/api";
+import type { BetterAuthOptions } from "better-auth";
 import { INVITE_TOKEN_HEADER } from "./invite-token";
+import { recordAudit } from "./audit";
+import {
+  auditLogPlugin,
+  recordPasswordReset,
+  recordSignOut,
+  requestOrigin,
+} from "./auth-audit";
 
 const INVALID_INVITATION_MESSAGE =
   "Diese Einladung ist nicht mehr gültig. Bitte öffne den Link aus der neuesten Einladungs-E-Mail.";
@@ -70,6 +78,20 @@ const rateLimitEnabled =
     ? process.env.RATE_LIMIT_ENABLED === "true"
     : process.env.NODE_ENV === "production";
 
+const advanced = {
+  // Pin the Secure cookie flag to production rather than relying on inferred
+  // protocol/URL. NODE_ENV=production is set in the Dockerfile; local dev runs
+  // over http (incl. dev:local on a LAN IP), where a Secure cookie is rejected.
+  useSecureCookies: process.env.NODE_ENV === "production",
+  // Rate limits are per client IP, read from X-Forwarded-For (Better Auth's
+  // default). That is trustworthy only because Caddy, our only ingress,
+  // replaces any client-sent X-Forwarded-For with the real peer address
+  // (verified: a forged header is ignored). If a CDN or load balancer is ever
+  // put in front, set advanced.ipAddress.trustedProxies to its ranges, or all
+  // clients end up in one shared "no-trusted-ip" bucket. The audit log reads
+  // the client IP the same way (src/lib/auth-audit.ts).
+} satisfies BetterAuthOptions["advanced"];
+
 export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: "mysql",
@@ -110,6 +132,8 @@ export const auth = betterAuth({
       issuer: "Lebenshilfe München",
       backupCodeOptions: { storeBackupCodes: "encrypted" },
     }),
+    // Sign-in events for the audit log. Must stay after twoFactor (see there).
+    auditLogPlugin(),
   ],
   rateLimit: {
     enabled: rateLimitEnabled,
@@ -152,6 +176,9 @@ export const auth = betterAuth({
     sendResetPassword: async ({ url, user }) => {
       sendResetPasswordMail(user.email, url);
     },
+    onPasswordReset: async ({ user }, request) => {
+      await recordPasswordReset(user, requestOrigin({ request }, advanced));
+    },
   },
   session: {
     // Sliding session: expires 7 days after last use (idle timeout); active
@@ -160,19 +187,20 @@ export const auth = betterAuth({
     expiresIn: 60 * 60 * 24 * 7,
     updateAge: 60 * 60 * 24,
   },
-  advanced: {
-    // Pin the Secure cookie flag to production rather than relying on inferred
-    // protocol/URL. NODE_ENV=production is set in the Dockerfile; local dev runs
-    // over http (incl. dev:local on a LAN IP), where a Secure cookie is rejected.
-    useSecureCookies: process.env.NODE_ENV === "production",
-    // Rate limits are per client IP, read from X-Forwarded-For (Better Auth's
-    // default). That is trustworthy only because Caddy, our only ingress,
-    // replaces any client-sent X-Forwarded-For with the real peer address
-    // (verified: a forged header is ignored). If a CDN or load balancer is ever
-    // put in front, set advanced.ipAddress.trustedProxies to its ranges, or all
-    // clients end up in one shared "no-trusted-ip" bucket.
-  },
+  advanced,
   databaseHooks: {
+    session: {
+      delete: {
+        // The session row is gone after a sign-out, so it is recorded here,
+        // once the delete went through. Other deletes (the 2FA challenge
+        // replacing a password session, revocation on password reset) are
+        // not sign-outs.
+        after: async (session, ctx) => {
+          if (ctx?.path !== "/sign-out") return;
+          await recordSignOut(session, requestOrigin(ctx, advanced));
+        },
+      },
+    },
     user: {
       create: {
         // Registration requires the invitation whose link was opened: it must
@@ -202,13 +230,25 @@ export const auth = betterAuth({
           const token = inviteTokenOf(ctx);
           if (token) {
             try {
-              const invite = await prisma.invitation.update({
-                where: { token },
-                data: { isUsed: true },
-              });
-              await prisma.invitation.updateMany({
-                where: { email: invite.email, isUsed: false },
-                data: { expiresAt: new Date(0) },
+              await prisma.$transaction(async (tx) => {
+                const invite = await tx.invitation.update({
+                  where: { token },
+                  data: { isUsed: true },
+                });
+                await tx.invitation.updateMany({
+                  where: { email: invite.email, isUsed: false },
+                  data: { expiresAt: new Date(0) },
+                });
+                const role = typeof user.role === "string" ? user.role : null;
+                await recordAudit(tx, {
+                  actor: { userId: user.id, role },
+                  action: "INVITATION_ACCEPTED",
+                  objectType: "Invitation",
+                  objectId: invite.id,
+                  subjectUserId: user.id,
+                  ...requestOrigin(ctx, advanced),
+                  details: { role },
+                });
               });
             } catch (error) {
               // The account exists at this point; failing the request now would

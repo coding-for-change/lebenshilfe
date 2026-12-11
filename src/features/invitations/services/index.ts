@@ -5,15 +5,33 @@ import { createElement } from "react";
 import { sendMail } from "@/lib/mail";
 import { renderEmail } from "@/lib/email/render";
 import { InvitationEmail } from "@/lib/email/templates/invitation-email";
+import { recordAudit, type AuditActor } from "@/lib/audit";
 
+// The audit record refers to the invitation by id; the email stays in the
+// invitation row and out of the log.
 export async function insertInvitation(
   email: string,
   token: string,
   role: Role,
   expiresAt: Date,
+  audit: {
+    actor: AuditActor;
+    action: "USER_INVITED" | "INVITATION_RESENT";
+    replacesEarlier: boolean;
+  },
 ) {
-  return prisma.invitation.create({
-    data: { email, token, role, expiresAt, isUsed: false },
+  return prisma.$transaction(async (tx) => {
+    const invitation = await tx.invitation.create({
+      data: { email, token, role, expiresAt, isUsed: false },
+    });
+    await recordAudit(tx, {
+      actor: audit.actor,
+      action: audit.action,
+      objectType: "Invitation",
+      objectId: invitation.id,
+      details: { role, replacesEarlier: audit.replacesEarlier },
+    });
+    return invitation;
   });
 }
 
@@ -25,10 +43,20 @@ export async function findInvitationById(id: string) {
   return prisma.invitation.findUnique({ where: { id } });
 }
 
-export async function expireInvitationById(id: string) {
-  return prisma.invitation.update({
-    where: { id },
-    data: { expiresAt: new Date(0) },
+export async function expireInvitationById(id: string, actor: AuditActor) {
+  return prisma.$transaction(async (tx) => {
+    const invitation = await tx.invitation.update({
+      where: { id },
+      data: { expiresAt: new Date(0) },
+    });
+    await recordAudit(tx, {
+      actor,
+      action: "INVITATION_CANCELLED",
+      objectType: "Invitation",
+      objectId: id,
+      details: { role: invitation.role },
+    });
+    return invitation;
   });
 }
 
@@ -41,12 +69,24 @@ const SUBJECTS: Record<Role, string> = {
 export async function processNewInvitation(
   email: string,
   role: Role,
-  { replacesEarlier }: { replacesEarlier: boolean },
+  {
+    replacesEarlier,
+    actor,
+    action,
+  }: {
+    replacesEarlier: boolean;
+    actor: AuditActor;
+    action: "USER_INVITED" | "INVITATION_RESENT";
+  },
 ) {
   const token = randomBytes(64).toString("hex");
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
 
-  const invitation = await insertInvitation(email, token, role, expiresAt);
+  const invitation = await insertInvitation(email, token, role, expiresAt, {
+    actor,
+    action,
+    replacesEarlier,
+  });
 
   const inviteUrl = `${process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/onboard?token=${token}`;
 

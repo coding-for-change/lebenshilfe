@@ -4,6 +4,7 @@ import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import type { DeleteSchoolAssistantInput } from "@/features/school-assistants/schemas";
 import { logBusinessEvent } from "@/lib/logger";
 import { UserError } from "@/lib/action-result";
+import { auditActor } from "@/lib/audit";
 
 /**
  * An admin deletes a Schulbegleiter entry. Also withdraws any open invitation
@@ -24,9 +25,13 @@ export async function deleteSchoolAssistantUseCase(
     throw new UserError("Schulbegleiter nicht gefunden.");
   }
 
-  // `deleted` holds who was deleted and the counts of what went with them:
-  // what a log or audit entry of this deletion records.
-  const deleted = await SchoolAssistantsFacade.delete(profileId, input);
+  // `deleted` holds who was deleted and the counts of what went with them;
+  // the facade also records them in the audit log.
+  const deleted = await SchoolAssistantsFacade.delete(
+    profileId,
+    input,
+    auditActor(actor),
+  );
   await InvitationFacade.cancelOpenForEmail(profile.email);
 
   const { summary, signatureFiles } = deleted;

@@ -2,9 +2,10 @@ import { requireAdmin, requireOwner } from "@/lib/auth-guards";
 import { UserFacade } from "@/features/users/facade";
 import { Role } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
+import { auditActor } from "@/lib/audit";
 
 export async function resetUserTwoFactorUseCase(userId: string) {
-  await requireAdmin();
+  const actor = auditActor(await requireAdmin());
 
   const target = await UserFacade.getById(userId);
   if (!target) {
@@ -15,6 +16,6 @@ export async function resetUserTwoFactorUseCase(userId: string) {
     await requireOwner();
   }
 
-  await UserFacade.resetTwoFactor(userId);
+  await UserFacade.resetTwoFactor(actor, userId);
   return { success: true };
 }

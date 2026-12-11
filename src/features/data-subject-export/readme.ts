@@ -1,0 +1,191 @@
+import { EXPORT_FORMAT_VERSION, SIGNATURE_FOLDER } from "./assemble";
+
+// LIESMICH.txt: what is in the ZIP, how data.json is built, and which data of
+// other people is in it or left out (Art. 15(4) DSGVO). Plain text with CRLF
+// line ends and a byte order mark, so it opens correctly in any editor.
+
+const FORMATS = `Formate
+-------
+- Datumsangaben ("datum", "einfuehrungstag", "teilgenommenAm"): JJJJ-MM-TT.
+- Zeitpunkte (Felder auf "...Am", "zeitpunkt", "gesperrtBis"): ISO 8601 in
+  UTC, z. B. 2026-11-02T07:30:00.000Z (Ortszeit im Winter: +1 Stunde,
+  im Sommer: +2 Stunden).
+- Uhrzeiten ("beginn", "ende"): HH:MM, wie erfasst.
+- Felder auf "...Bezeichnung" erklären den Code im Feld davor
+  (z. B. art "WORK" = "Arbeitszeit").
+- "id", "objektId", "ersetztEintrag" und IDs in "details" sind interne
+  Kennungen der Anwendung.
+- Leere Werte stehen als null.`;
+
+const PROTOCOL = `protokoll
+  Einträge aus dem Änderungsprotokoll (Audit-Log): wer wann welchen
+  Datensatz angelegt, geändert, gelöscht, bestätigt oder exportiert hat,
+  und Anmeldungen. "aktion" ist der Code des Vorgangs (z. B. ENTRY_UPDATED =
+  Eintrag geändert, SIGN_IN_SUCCEEDED = Anmeldung). "details" enthält nur
+  strukturierte Angaben (Datum, Uhrzeiten, Art); Freitexte wie Notizen sind
+  im Protokoll nie gespeichert.`;
+
+const NOT_INCLUDED = `Nicht enthalten
+---------------
+- Daten, die bereits gelöscht wurden und nicht mehr gespeichert sind.
+- Technische Server-Protokolle und Datensicherungen.
+- Die Informationen nach Art. 15 Abs. 1 DSGVO (Zwecke, Empfänger,
+  Speicherdauer, Rechte usw.) erhalten Sie gesondert vom Verantwortlichen.`;
+
+function header(subject: string, generatedAt: Date): string {
+  return `DATENAUSKUNFT (Art. 15 und Art. 20 DSGVO)
+=========================================
+
+Betroffene Person: ${subject}
+Erstellt am:       ${generatedAt.toISOString()} (UTC)
+Formatversion:     ${EXPORT_FORMAT_VERSION}
+
+Diese ZIP-Datei enthält eine maschinenlesbare Kopie der Daten, die in der
+Anwendung zur Einsatzdokumentation der Schulbegleitung über die betroffene
+Person gespeichert sind.`;
+}
+
+export function personReadme(generatedAt: Date): string {
+  return toText(`${header("Mitarbeiterin / Mitarbeiter (Benutzerkonto bzw. Schulbegleiter-Profil)", generatedAt)}
+
+Inhalt der ZIP-Datei
+--------------------
+LIESMICH.txt   Diese Beschreibung.
+data.json      Alle Daten, maschinenlesbar (JSON, UTF-8).
+${SIGNATURE_FOLDER}/     Die Unterschriften, die die Person selbst gezeichnet hat
+               (PNG). Die Einträge und Anträge in data.json verweisen mit
+               "unterschriftDatei" auf diese Bilder.
+
+${FORMATS}
+
+Aufbau von data.json
+--------------------
+datenauskunft
+  Angaben zu dieser Auskunft: Format, Version, Erstellungszeitpunkt.
+uebersicht
+  Anzahl der Datensätze je Bereich. "fehlendeUnterschriftDateien" zählt
+  Unterschriften, die gespeichert sein sollten, aber nicht geladen werden
+  konnten; bei diesen ist "unterschriftDatei" null.
+konto
+  Benutzerkonto: Name, E-Mail, Rolle, ob die E-Mail bestätigt und die
+  Zwei-Faktor-Anmeldung eingeschaltet ist, Sperre, angelegt und geändert am.
+  Passwörter, Passwort-Hashes, Zwei-Faktor-Schlüssel und Sicherungscodes
+  sind nicht enthalten. null, wenn es kein Benutzerkonto gibt.
+aktiveSitzungen
+  Derzeit gültige Anmeldungen: angelegt am, zuletzt aktualisiert, läuft ab
+  am, IP-Adresse, Browser. Die Sitzungsschlüssel (Tokens) sind nicht
+  enthalten.
+schulbegleiterProfil
+  Profil als Schulbegleiterin / Schulbegleiter: Status, Stunden pro Woche,
+  Leos One, Outlook, ZV neu nach Bescheid mit Notiz, Einführungstag, Pool.
+  null, wenn es kein Profil gibt.
+einwilligungen
+  Jede erteilte (erteilt: true) oder widerrufene (erteilt: false)
+  Einwilligung mit Zeitpunkt, z. B. GOOGLE_MAPS (Laden der Karte).
+eintraege
+  Alle Einträge: Arbeitszeit (WORK), Indirekte Leistung (INDIRECT) und
+  eigene Krankmeldungen (SICK), mit Kind bzw. Pool, Uhrzeiten und Notiz.
+  Gelöschte Einträge sind enthalten und mit "geloescht": true markiert.
+  Wurde ein Eintrag von der Verwaltung korrigiert, verweist der neue
+  Eintrag mit "ersetztEintrag" auf den ursprünglichen.
+monatsberichte
+  An die Lehrkraft übergebene Monate, mit Zeitpunkt der Übergabe und dem
+  Namen der gegenzeichnenden Lehrkraft ("gegengezeichnetVon").
+antraege
+  Vertretungen und Indirekte Leistungen, die über den Namen des Kindes
+  eingereicht wurden: der eingegebene Name ("kindEingabe"), das Kind, dem
+  der Antrag zugeordnet wurde, Status und Unterschrift.
+zuweisungen
+  Zuweisungen zu Kindern mit Wochentag und Uhrzeit.
+vertretungen
+  Vertretungseinsätze für Kinder mit Datum und Uhrzeit.
+workshopTeilnahmen
+  Besuchte Workshops mit Datum.
+${PROTOCOL}
+  "bezug" gibt an, ob die Person selbst gehandelt hat (selbstHandelnd), ob
+  der Vorgang ihre Daten betrifft (selbstBetroffen) oder ob ihre Einträge
+  in einem Einsatznachweis für einen Kostenträger enthalten waren
+  (inExportEnthalten; dann mit Zeitraum und Format).
+
+Daten anderer Personen (Art. 15 Abs. 4 DSGVO)
+---------------------------------------------
+- Monatsberichte: Der Name der gegenzeichnenden Lehrkraft ist enthalten,
+  ihre Unterschrift nicht. Die Unterschrift ist die Unterschrift der
+  Lehrkraft, nicht die der betroffenen Person.
+- Unterschriften: Enthalten sind nur Unterschriften, die die Person selbst
+  gezeichnet hat (Einträge, Bestätigungen, Anträge).
+- Kinder: Von den Kindern ist nur der Name enthalten.
+- Protokoll: Hat eine andere Person gehandelt, ist nur deren Rolle
+  angegeben, nicht ihr Name oder ihre Kennung. Hat die Person selbst Daten
+  anderer Personen bearbeitet, sind nur Zeitpunkt, Vorgang und Art des
+  Datensatzes angegeben, nicht dessen Inhalt.
+- Anmeldungen: Bei Anmeldeversuchen zu diesem Konto ist die IP-Adresse
+  enthalten, auch bei fehlgeschlagenen Versuchen.
+
+${NOT_INCLUDED}
+`);
+}
+
+export function childReadme(generatedAt: Date): string {
+  return toText(`${header("Kind", generatedAt)}
+
+Inhalt der ZIP-Datei
+--------------------
+LIESMICH.txt   Diese Beschreibung.
+data.json      Alle Daten, maschinenlesbar (JSON, UTF-8).
+
+${FORMATS}
+
+Aufbau von data.json
+--------------------
+datenauskunft
+  Angaben zu dieser Auskunft: Format, Version, Erstellungszeitpunkt.
+uebersicht
+  Anzahl der Datensätze je Bereich.
+kind
+  Stammdaten und alle Felder des Datensatzes: Name, Schule, Kostenträger,
+  Pool, Leos One, Bescheid, SB/IB, genehmigte direkte und indirekte
+  Stunden pro Monat, Vor- und Nachviertelstunde, Ausflug/Schullandheim,
+  Schweigepflichtsentbindung, Bemerkung, angelegt und geändert am.
+stundenplan
+  Stundenplan je Wochentag.
+abwesenheiten
+  Abwesenheits- und Krankmeldungen des Kindes mit Datum, Notiz und dem
+  Namen der Person, die sie erfasst hat ("gemeldetVon").
+zuweisungen
+  Zugewiesene Schulbegleiterinnen und Schulbegleiter mit Wochentag und
+  Uhrzeit.
+vertretungen
+  Vertretungen mit Datum, Uhrzeit und Name der vertretenden Person.
+eintraege
+  Alle für das Kind erfassten Einträge: Datum, Uhrzeiten, Art (Arbeitszeit
+  WORK oder Indirekte Leistung INDIRECT), Notiz und der Name der Person,
+  die die Leistung erbracht hat ("erbrachtVon"). Gelöschte Einträge sind
+  enthalten und mit "geloescht": true markiert. "unterschrieben" gibt an,
+  ob die Schulbegleitung den Eintrag unterschrieben hat.
+antraege
+  Vertretungen und Indirekte Leistungen, die über den Namen des Kindes
+  eingereicht und diesem Kind zugeordnet wurden, mit dem eingegebenen
+  Namen ("kindEingabe"), Status und dem Namen der einreichenden Person.
+${PROTOCOL}
+
+Daten anderer Personen (Art. 15 Abs. 4 DSGVO)
+---------------------------------------------
+- Die Namen der Mitarbeitenden, die Leistungen erbracht, vertreten,
+  Abwesenheiten erfasst oder Anträge eingereicht haben, sind enthalten,
+  weil sie Teil des Leistungsnachweises sind.
+- Ihre Unterschriften sind nicht enthalten: Eine Unterschrift ist die
+  Unterschrift der Mitarbeiterin oder des Mitarbeiters, nicht die des
+  Kindes.
+- Protokoll: Wer gehandelt hat, ist nur mit der Rolle angegeben, nicht mit
+  Name oder Kennung.
+- Anträge, deren eingegebener Name keinem Kind zugeordnet wurde, sind nicht
+  enthalten, weil sie nicht sicher diesem Kind zugeordnet werden können.
+
+${NOT_INCLUDED}
+`);
+}
+
+function toText(text: string): string {
+  return `﻿${text.replace(/\r?\n/g, "\r\n")}`;
+}

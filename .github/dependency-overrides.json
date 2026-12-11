@@ -1,0 +1,16 @@
+{
+  "$comment": "Every entry of \"overrides\" in package.json must be listed here with exactly the same value, a reason, the advisories it addresses, when it can go, and a review date. scripts/check-dependency-policy.mjs enforces this in CI and fails once a review date has passed. An override is the last resort: read \"Dependency overrides and the audit gate\" in AGENTS.md first.",
+  "overrides": {
+    "@prisma/config": {
+      "value": {
+        "effect": "3.22.4",
+        "deepmerge-ts": "8.0.2"
+      },
+      "reason": "prisma 6.19.3 pins effect 3.21.0 and deepmerge-ts 7.1.5, both with high advisories. No released Prisma version ships fixed versions: the newest stable, 7.10.1, still pins effect 3.20.0. Only the prisma CLI uses these packages, when it reads the Prisma config (prisma generate at build time, prisma migrate deploy at container start); they never handle a request or user input.",
+      "advisories": ["GHSA-7589-6fvf-x4pw", "GHSA-ggr8-5vv4-36mx"],
+      "added": "2026-11-23, commit 4a98679",
+      "removeWhen": "A Prisma release whose @prisma/config depends on effect above 3.22.0 and deepmerge-ts 8.0.0 or later; upgrade Prisma and delete the override.",
+      "reviewBy": "2027-03-31"
+    }
+  }
+}

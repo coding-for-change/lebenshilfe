@@ -3,6 +3,7 @@
 import { serverAction } from "@/lib/server-action";
 
 import { requireAdmin } from "@/lib/auth-guards";
+import { auditActor } from "@/lib/audit";
 import { downloadObject } from "@/lib/storage";
 import { CostBearerExportFacade } from "./facade";
 import { sanitizeFileName } from "./format";
@@ -102,7 +103,7 @@ async function collectSignatures(
  */
 export const generateCostBearerExportAction = serverAction(
   async (input: ExportRequest): Promise<ExportResult> => {
-    await requireAdmin();
+    const actor = auditActor(await requireAdmin());
     const request = ExportRequestSchema.parse(input);
 
     // Only signed entries are billed. If the period has entries still waiting
@@ -112,7 +113,8 @@ export const generateCostBearerExportAction = serverAction(
       return { files: [], unsigned };
     }
 
-    const documents = await CostBearerExportFacade.build(request);
+    const build = await CostBearerExportFacade.build(request);
+    const { documents } = build;
     const period = periodFilePart(request);
 
     const signatures =
@@ -126,6 +128,8 @@ export const generateCostBearerExportAction = serverAction(
       period,
       signatures,
     );
+    // No file leaves the server without its audit record.
+    await CostBearerExportFacade.recordExport(actor, { request, build, files });
     return { files, unsigned };
   },
 );
@@ -136,7 +140,7 @@ export const generateCostBearerExportAction = serverAction(
  */
 export const generatePoolExportAction = serverAction(
   async (input: PoolExportRequest): Promise<ExportResult> => {
-    await requireAdmin();
+    const actor = auditActor(await requireAdmin());
     const request = PoolExportRequestSchema.parse(input);
 
     const unsigned = await CostBearerExportFacade.findUnsignedForPool(request);
@@ -144,7 +148,8 @@ export const generatePoolExportAction = serverAction(
       return { files: [], unsigned };
     }
 
-    const documents = await CostBearerExportFacade.buildForPool(request);
+    const build = await CostBearerExportFacade.buildForPool(request);
+    const { documents } = build;
     const period = periodFilePart(request);
 
     const signatures =
@@ -158,6 +163,8 @@ export const generatePoolExportAction = serverAction(
       period,
       signatures,
     );
+    // No file leaves the server without its audit record.
+    await CostBearerExportFacade.recordExport(actor, { request, build, files });
     return { files, unsigned };
   },
 );

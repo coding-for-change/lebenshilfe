@@ -60,3 +60,13 @@ Who signed in, and who created, changed, deleted, confirmed or exported which re
 - **Sign-in events** come from Better Auth: the `auditLogPlugin` (after `twoFactor`), the session delete hook (sign-out), `onPasswordReset`, and the user create hook (invitation accepted), all in `src/lib/auth.ts` / `src/lib/auth-audit.ts`.
 - **Entries are soft-deleted.** A single entry is never hard-deleted any more (`Event.deleted`), so the log never points at a record that is gone.
 - **Deleting a Schulbegleiter** still deletes their data on purpose (data minimisation). `SchoolAssistantsFacade.delete` locks the profile and its account, reads the deletion summary, checks the typed confirmation against it and deletes, all in one transaction, so the `SCHOOL_ASSISTANT_DELETED` record holds exactly the counts that went. The signature files are removed from storage after the commit; their result is a second record, `SIGNATURE_FILES_DELETED`, with counts only.
+
+## Data-subject export (Art. 15/20 DSGVO, `src/features/data-subject-export`)
+
+The Hauptadmin can download a machine-readable copy of everything the app holds about one person or one child (issue #74, access part; erasure is a separate step).
+
+- **Layers.** `actions.ts` checks `requireOwner()` and calls a use case: `src/use-cases/export-person-data.ts` (Schulbegleiter by profile, admin by account) or `export-child-data.ts`. The use case reads each feature through its facade (`UserFacade`, `ConsentFacade`, `TimesheetFacade`, `VertretungRequestsFacade`, `SchoolAssistantsFacade`, `ChildrenFacade`) and hands the result to `DataSubjectExportFacade`, which reads the audit records, packs the ZIP and records the export.
+- **Fields by name, twice.** The `…ForDataExport` services select each column by name, so password hashes, 2FA secrets, backup codes and session tokens are never read. `assemble.ts` then copies fields by name into `data.json`, so an extra field passed in never reaches the file (unit-tested).
+- **ZIP.** `LIESMICH.txt` (format and the Art. 15(4) choices), `data.json` (German keys) and, for a person, `signaturen/` with the signature images they drew themselves (entries, confirmations, requests). The supervisor's signature on a monthly report is never fetched: it is the supervisor's data. Built with `fflate`.
+- **Audit.** Every export writes `DATA_SUBJECT_EXPORT_GENERATED` with the subject, the counts per section and the SHA-256 and size of the ZIP, before the file is returned. No content.
+- **Download.** Like the Kostenträger export: base64 in the action result, saved in the browser with `downloadFile` (`src/lib/download-file.ts`).

@@ -66,3 +66,22 @@ verwiesen.
   Eine Schulbegleitung kann ihre eigenen Stammdaten nicht selbst ändern – diese pflegen Sie
   als Verwaltung hier zentral.
 </Tip>
+
+## Datenauskunft exportieren (nur Hauptadmin)
+
+Verlangt eine Schulbegleitung Auskunft über ihre Daten (Art. 15 DSGVO) oder eine Kopie zur
+Mitnahme (Art. 20 DSGVO), öffnen Sie ihr Profil über **Details bearbeiten** und wählen
+unten **Datenauskunft exportieren**. Nach der Bestätigung wird eine ZIP-Datei
+heruntergeladen – am Computer wie am Smartphone. Sie enthält:
+
+- **data.json** – alle gespeicherten Daten maschinenlesbar: Konto, aktive Anmeldungen,
+  Einwilligungen, alle Einträge (auch gelöschte), Monatsberichte, Anträge, Zuweisungen,
+  Vertretungen, Workshops und die Einträge im Änderungsprotokoll,
+- **LIESMICH.txt** – eine Beschreibung des Inhalts,
+- **signaturen/** – die Unterschriften, die die Person selbst gezeichnet hat.
+
+Passwörter, Zwei-Faktor-Schlüssel und Sitzungsschlüssel sind nie enthalten. Von der
+gegenzeichnenden Lehrkraft eines Monatsberichts steht nur der Name in der Datei, ihre
+Unterschrift nicht. Jeder Export wird im Änderungsprotokoll vermerkt.
+
+Die Schaltfläche sehen nur Hauptadmins.

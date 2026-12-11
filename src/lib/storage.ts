@@ -1,4 +1,5 @@
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -59,4 +60,53 @@ export async function downloadObject(key: string): Promise<Buffer> {
   }
   const bytes = await response.Body.transformToByteArray();
   return Buffer.from(bytes);
+}
+
+// How many single-object deletes run at once in deleteObjects.
+const DELETE_CONCURRENCY = 10;
+
+/**
+ * Deletes objects from S3, a few at a time. Never throws: the keys that could
+ * not be deleted come back in `failed` (with the first error), so the caller
+ * can finish its own work and log what is left over.
+ *
+ * Uses one DeleteObject per key instead of the batch DeleteObjects call, which
+ * needs a request checksum that not every S3-compatible store accepts.
+ * Deleting a key that does not exist counts as success.
+ */
+export async function deleteObjects(
+  keys: string[],
+): Promise<{ deleted: number; failed: string[]; firstError?: unknown }> {
+  const unique = [...new Set(keys)];
+  if (unique.length === 0) return { deleted: 0, failed: [] };
+
+  let client: S3Client;
+  let bucketName: string;
+  try {
+    client = getClient();
+    bucketName = getBucketName();
+  } catch (error) {
+    return { deleted: 0, failed: unique, firstError: error };
+  }
+
+  let deleted = 0;
+  const failed: string[] = [];
+  let firstError: unknown;
+  for (let i = 0; i < unique.length; i += DELETE_CONCURRENCY) {
+    const batch = unique.slice(i, i + DELETE_CONCURRENCY);
+    const results = await Promise.allSettled(
+      batch.map((key) =>
+        client.send(new DeleteObjectCommand({ Bucket: bucketName, Key: key })),
+      ),
+    );
+    results.forEach((result, index) => {
+      if (result.status === "fulfilled") {
+        deleted++;
+      } else {
+        failed.push(batch[index]);
+        firstError ??= result.reason;
+      }
+    });
+  }
+  return { deleted, failed, firstError };
 }

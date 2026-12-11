@@ -2,6 +2,7 @@ import { requireAdmin, requireOwner } from "@/lib/auth-guards";
 import { UserFacade } from "@/features/users/facade";
 import { Role } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
+import { auditActor } from "@/lib/audit";
 
 export async function removeAdminUserUseCase(userId: string) {
   const actor = await requireAdmin();
@@ -24,6 +25,6 @@ export async function removeAdminUserUseCase(userId: string) {
   }
 
   // The facade enforces the "always at least one owner" invariant inside a transaction.
-  await UserFacade.removeUser(userId);
+  await UserFacade.removeUser(auditActor(actor), userId);
   return { success: true };
 }

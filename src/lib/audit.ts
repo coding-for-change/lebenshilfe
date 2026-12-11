@@ -71,6 +71,7 @@ export const AUDIT_ACTIONS = [
   "USER_ROLE_CHANGED",
   "USER_REMOVED",
   "SCHOOL_ASSISTANT_DELETED",
+  "SIGNATURE_FILES_DELETED",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

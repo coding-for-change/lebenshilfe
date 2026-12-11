@@ -9,6 +9,7 @@ import {
 import { Role } from "@/generated/prisma";
 import { logBusinessEvent } from "@/lib/logger";
 import { UserError } from "@/lib/action-result";
+import { auditActor } from "@/lib/audit";
 
 export async function inviteAdminUserUseCase(input: InviteAdminUserInput) {
   // Anyone with admin or owner access may invite a new ADMIN; only OWNERs may invite a new OWNER.
@@ -35,6 +36,7 @@ export async function inviteAdminUserUseCase(input: InviteAdminUserInput) {
   }
 
   const invitation = await InvitationFacade.generateAndSendInvite(
+    auditActor(actor),
     parsed.email,
     parsed.role,
   );

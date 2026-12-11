@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { prisma, withTransaction, type Db } from "@/lib/prisma";
 import { deleteObjects } from "@/lib/storage";
 import {
   Prisma,
@@ -7,6 +7,7 @@ import {
   EventType,
   PendingVertretungStatus,
 } from "@/generated/prisma";
+import { recordAudit, type AuditActor, type AuditDetails } from "@/lib/audit";
 
 export type ProfileWithAttendances = Prisma.SchoolAssistantProfileGetPayload<{
   include: { attendances: { include: { workshop: true } }; pool: true };
@@ -112,30 +113,90 @@ export async function updateProfilePartial(args: {
   });
 }
 
-export async function deleteProfileById(profileId: string) {
-  const profile = await prisma.schoolAssistantProfile.findUnique({
-    where: { id: profileId },
-    select: { userId: true },
-  });
-  if (!profile) return;
-  await prisma.schoolAssistantProfile.delete({ where: { id: profileId } });
-  if (profile.userId) {
-    // Only a Schulbegleiter login goes with its entry. If the linked account has
-    // since become an Admin or Hauptadmin, it stays: deleting a Schulbegleiter
-    // entry must never delete an admin.
-    await prisma.user.deleteMany({
-      where: { id: profile.userId, role: Role.SCHOOL_ASSISTANT },
-    });
+/** Runs `fn` in one database transaction, see `SchoolAssistantsFacade.delete`. */
+export async function runInTransaction<T>(fn: (tx: Db) => Promise<T>) {
+  return prisma.$transaction(fn);
+}
+
+/**
+ * Locks the profile row and its account row until the transaction ends. Adding
+ * an entry, report, request, assignment, Vertretung or workshop attendance for
+ * them waits for the lock (its foreign-key check reads the locked row), so the
+ * counts read after this in the same transaction are exactly what the delete
+ * removes. Run it first in the deletion transaction.
+ */
+export async function lockProfileForDeletion(profileId: string, tx: Db) {
+  const [profile] = await tx.$queryRaw<{ userId: string | null }[]>`
+    SELECT userId FROM school_assistant_profile WHERE id = ${profileId} FOR UPDATE`;
+  if (profile?.userId) {
+    await tx.$queryRaw`SELECT id FROM \`user\` WHERE id = ${profile.userId} FOR UPDATE`;
   }
+}
+
+/**
+ * Deletes the profile and, for a Schulbegleiter login, the account with all
+ * its entries, monthly reports and requests (database cascade), on purpose
+ * (data minimisation). Writes the SCHOOL_ASSISTANT_DELETED audit record in the
+ * same transaction; `audit.details` are the counts read in it.
+ */
+export async function deleteProfileById(
+  profileId: string,
+  audit: { actor: AuditActor; details: AuditDetails },
+  db?: Db,
+) {
+  return withTransaction(db, async (tx) => {
+    const profile = await tx.schoolAssistantProfile.findUnique({
+      where: { id: profileId },
+      select: { userId: true },
+    });
+    if (!profile) return;
+    await tx.schoolAssistantProfile.delete({ where: { id: profileId } });
+    if (profile.userId) {
+      // Only a Schulbegleiter login goes with its entry. If the linked account
+      // has since become an Admin or Hauptadmin, it stays: deleting a
+      // Schulbegleiter entry must never delete an admin.
+      await tx.user.deleteMany({
+        where: { id: profile.userId, role: Role.SCHOOL_ASSISTANT },
+      });
+    }
+    await recordAudit(tx, {
+      actor: audit.actor,
+      action: "SCHOOL_ASSISTANT_DELETED",
+      objectType: "SchoolAssistantProfile",
+      objectId: profileId,
+      subjectUserId: profile.userId,
+      details: audit.details,
+    });
+  });
+}
+
+/**
+ * Records what became of the signature files after a deletion. Storage is not
+ * part of the database transaction, so this is a record of its own: counts
+ * only, no storage keys.
+ */
+export async function recordSignatureFilesDeleted(
+  actor: AuditActor,
+  args: { profileId: string; userId: string; deleted: number; failed: number },
+) {
+  await recordAudit(prisma, {
+    actor,
+    action: "SIGNATURE_FILES_DELETED",
+    objectType: "SchoolAssistantProfile",
+    objectId: args.profileId,
+    subjectUserId: args.userId,
+    details: { deleted: args.deleted, failed: args.failed },
+  });
 }
 
 /**
  * Raw counts of everything that is deleted with a profile, see
  * `SchoolAssistantsFacade.getDeletionSummary`. `user` is null when no account
- * is linked; the counts under it are only read when there is one.
+ * is linked; the counts under it are only read when there is one. The same
+ * counts go into the audit record when read in the deletion transaction.
  */
-export async function findDeletionImpact(profileId: string) {
-  const profile = await prisma.schoolAssistantProfile.findUnique({
+export async function findDeletionImpact(profileId: string, db: Db = prisma) {
+  const profile = await db.schoolAssistantProfile.findUnique({
     where: { id: profileId },
     select: {
       userId: true,
@@ -147,7 +208,7 @@ export async function findDeletionImpact(profileId: string) {
   });
   if (!profile) return null;
 
-  const assignedChildren = await prisma.childAssignment.findMany({
+  const assignedChildren = await db.childAssignment.findMany({
     where: { profileId },
     select: { childId: true },
     distinct: ["childId"],
@@ -170,21 +231,21 @@ export async function findDeletionImpact(profileId: string) {
     requests,
     openRequests,
   ] = await Promise.all([
-    prisma.event.count({ where: { userId, deleted: false } }),
-    prisma.event.count({
+    db.event.count({ where: { userId, deleted: false } }),
+    db.event.count({
       where: { userId, deleted: false, signatureKey: { not: null } },
     }),
-    prisma.event.aggregate({
+    db.event.aggregate({
       where: { userId, deleted: false },
       _min: { date: true },
       _max: { date: true },
     }),
-    prisma.event.count({ where: { userId, deleted: true } }),
-    prisma.monthlyReport.count({ where: { userId } }),
-    prisma.pendingVertretungRequest.count({
+    db.event.count({ where: { userId, deleted: true } }),
+    db.monthlyReport.count({ where: { userId } }),
+    db.pendingVertretungRequest.count({
       where: { substituteUserId: userId },
     }),
-    prisma.pendingVertretungRequest.count({
+    db.pendingVertretungRequest.count({
       where: {
         substituteUserId: userId,
         status: PendingVertretungStatus.PENDING,
@@ -216,18 +277,19 @@ export async function findDeletionImpact(profileId: string) {
  */
 export async function listSignatureKeysForUser(
   userId: string,
+  db: Db = prisma,
 ): Promise<string[]> {
   const [events, reports, requests] = await Promise.all([
-    prisma.event.findMany({
+    db.event.findMany({
       where: { userId, signatureKey: { not: null } },
       select: { signatureKey: true },
       distinct: ["signatureKey"],
     }),
-    prisma.monthlyReport.findMany({
+    db.monthlyReport.findMany({
       where: { userId },
       select: { supervisorSignatureKey: true },
     }),
-    prisma.pendingVertretungRequest.findMany({
+    db.pendingVertretungRequest.findMany({
       where: { substituteUserId: userId },
       select: { signatureKey: true },
     }),

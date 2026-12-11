@@ -6,6 +6,7 @@ import { UserFacade } from "@/features/users/facade";
 import type { CreateSchoolAssistantInput } from "@/features/school-assistants/schemas";
 import { logBusinessEvent } from "@/lib/logger";
 import { UserError } from "@/lib/action-result";
+import { auditActor } from "@/lib/audit";
 
 /**
  * An admin creates a new Schulbegleiter:
@@ -35,6 +36,7 @@ export async function createSchoolAssistantUseCase(
 
   await SchoolAssistantsFacade.create(input);
   const invitation = await InvitationFacade.generateAndSendInvite(
+    auditActor(actor),
     email,
     Role.SCHOOL_ASSISTANT,
   );

@@ -1,5 +1,6 @@
 "use client";
 import { runAction } from "@/lib/run-action";
+import { downloadFile } from "@/lib/download-file";
 import type { UnsignedEntry } from "../schemas";
 import { UnsignedEntriesWarning } from "./unsigned-entries-warning";
 
@@ -29,7 +30,6 @@ import {
   ExportRequestSchema,
   FORMAT_OPTIONS,
   SCOPE_OPTIONS,
-  type ExportFile,
   type ExportFormat,
   type ExportScope,
 } from "../schemas";
@@ -46,22 +46,6 @@ type Props = {
 type PeriodMode = "single" | "range";
 
 const NOW = new Date();
-
-function triggerDownload(file: ExportFile): void {
-  const binary = atob(file.base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  const url = URL.createObjectURL(new Blob([bytes], { type: file.mimeType }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = file.filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
 
 export function CostBearerExportDialog({
   open,
@@ -117,7 +101,7 @@ export function CostBearerExportDialog({
         return;
       }
       files.forEach((file, index) => {
-        window.setTimeout(() => triggerDownload(file), index * 350);
+        window.setTimeout(() => downloadFile(file), index * 350);
       });
       toast.success(
         files.length === 1

@@ -64,6 +64,9 @@ export const AUDIT_ACTIONS = [
   // Exports
   "COST_BEARER_EXPORT_GENERATED",
   "POOL_EXPORT_GENERATED",
+  // Data-subject access export (Art. 15/20 DSGVO): subject, counts and the
+  // checksum of the ZIP, never its content.
+  "DATA_SUBJECT_EXPORT_GENERATED",
   // Users
   "USER_INVITED",
   "INVITATION_RESENT",

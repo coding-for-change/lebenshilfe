@@ -1,0 +1,242 @@
+import { z } from "zod";
+
+// Data-subject export (Art. 15 and 20 DSGVO): a machine-readable copy of the
+// data the app holds about one person or one child, as a ZIP file.
+
+/** A person by Schulbegleiter profile, or by account (admins, Hauptadmins). */
+export const PersonExportRequestSchema = z.union([
+  z.strictObject({ profileId: z.string().min(1, "Keine Person ausgewählt.") }),
+  z.strictObject({ userId: z.string().min(1, "Keine Person ausgewählt.") }),
+]);
+export type PersonExportRequest = z.infer<typeof PersonExportRequestSchema>;
+
+export const ChildExportRequestSchema = z.strictObject({
+  childId: z.string().min(1, "Kein Kind ausgewählt."),
+});
+export type ChildExportRequest = z.infer<typeof ChildExportRequestSchema>;
+
+/** The ZIP as the client downloads it. */
+export type DataExportFile = {
+  filename: string;
+  mimeType: string;
+  base64: string;
+};
+
+export type DataExportResult = {
+  file: DataExportFile;
+  /** Signature images that are referenced but could not be loaded. */
+  missingSignatures: number;
+};
+
+// ----- What the export is built from ---------------------------------------
+// The use case reads these from the features' facades. Each feature selects
+// the fields by name, so no secret (password hash, 2FA secret, session token)
+// is ever read; the assembly in ./assemble.ts copies fields by name as well.
+
+type Name = { firstName: string; lastName: string };
+
+export type AccountSource = {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  emailVerified: boolean;
+  twoFactorEnabled: boolean;
+  banned: boolean | null;
+  banReason: string | null;
+  banExpires: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  sessions: {
+    createdAt: Date;
+    updatedAt: Date;
+    expiresAt: Date;
+    ipAddress: string | null;
+    userAgent: string | null;
+  }[];
+};
+
+export type ProfileSource = {
+  id: string;
+  userId: string | null;
+  name: string;
+  email: string;
+  status: string;
+  leosOne: boolean;
+  outlook: boolean;
+  weeklyHours: number | null;
+  zvNeuNachBescheid: boolean;
+  zvNeuNote: string | null;
+  introductionDay: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  pool: { name: string } | null;
+  attendances: { attendedOn: Date; workshop: { name: string } }[];
+  assignments: {
+    weekday: number;
+    startTime: string;
+    endTime: string;
+    tandem: boolean;
+    createdAt: Date;
+    child: Name;
+  }[];
+  substituteVertretungen: {
+    date: Date;
+    startTime: string;
+    endTime: string;
+    createdAt: Date;
+    child: Name;
+  }[];
+};
+
+export type ConsentEventSource = {
+  type: string;
+  granted: boolean;
+  createdAt: Date;
+};
+
+export type PersonEntrySource = {
+  id: string;
+  type: string;
+  date: Date;
+  startTime: string | null;
+  endTime: string | null;
+  note: string | null;
+  signatureKey: string | null;
+  deleted: boolean;
+  replacesEventId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  child: Name | null;
+  pool: { name: string } | null;
+};
+
+export type MonthlyReportSource = {
+  year: number;
+  month: number;
+  supervisorName: string;
+  createdAt: Date;
+};
+
+export type PersonRequestSource = {
+  id: string;
+  kind: string;
+  childNameText: string;
+  date: Date;
+  startTime: string;
+  endTime: string;
+  note: string | null;
+  status: string;
+  signatureKey: string;
+  createdAt: Date;
+  resolvedAt: Date | null;
+  resolvedChild: Name | null;
+};
+
+export type AuditRecordSource = {
+  id: bigint;
+  createdAt: Date;
+  actorUserId: string | null;
+  actorRole: string | null;
+  action: string;
+  objectType: string | null;
+  objectId: string | null;
+  childId: string | null;
+  subjectUserId: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+  details: unknown;
+};
+
+export type PersonExportSource = {
+  account: AccountSource | null;
+  profile: ProfileSource | null;
+  consentEvents: ConsentEventSource[];
+  entries: PersonEntrySource[];
+  monthlyReports: MonthlyReportSource[];
+  requests: PersonRequestSource[];
+  auditRecords: AuditRecordSource[];
+};
+
+export type ChildSource = Name & {
+  id: string;
+  leosOne: boolean;
+  bescheid: string | null;
+  sbIb: string | null;
+  approvedDirectHours: number | null;
+  approvedIndirectHours: number | null;
+  vorviertelstunde: boolean;
+  nachviertelstunde: boolean;
+  ausflugSchullandheim: boolean;
+  schweigepflichtsentbindung: boolean;
+  bemerkung: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  school: { name: string } | null;
+  kostentraeger: { name: string } | null;
+  pool: { name: string } | null;
+  schedules: {
+    weekday: number;
+    startTime: string;
+    endTime: string;
+    createdAt: Date;
+  }[];
+  absences: {
+    date: Date;
+    note: string | null;
+    createdAt: Date;
+    createdByUser: { name: string } | null;
+  }[];
+  assignments: {
+    weekday: number;
+    startTime: string;
+    endTime: string;
+    tandem: boolean;
+    createdAt: Date;
+    profile: { name: string };
+  }[];
+  vertretungen: {
+    date: Date;
+    startTime: string;
+    endTime: string;
+    createdAt: Date;
+    substituteProfile: { name: string };
+  }[];
+};
+
+export type ChildEntrySource = {
+  id: string;
+  type: string;
+  date: Date;
+  startTime: string | null;
+  endTime: string | null;
+  note: string | null;
+  signed: boolean;
+  deleted: boolean;
+  replacesEventId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  user: { name: string };
+  pool: { name: string } | null;
+};
+
+export type ChildRequestSource = {
+  id: string;
+  kind: string;
+  childNameText: string;
+  date: Date;
+  startTime: string;
+  endTime: string;
+  note: string | null;
+  status: string;
+  createdAt: Date;
+  resolvedAt: Date | null;
+  substituteUser: { name: string };
+};
+
+export type ChildExportSource = {
+  child: ChildSource;
+  entries: ChildEntrySource[];
+  requests: ChildRequestSource[];
+  auditRecords: AuditRecordSource[];
+};

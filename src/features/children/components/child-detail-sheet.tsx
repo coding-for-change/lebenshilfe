@@ -11,6 +11,7 @@ import { TabCalendar } from "./tabs/tab-calendar";
 import { useGeneralEditor } from "./tabs/use-general-editor";
 import type { CostBearerOption } from "@/features/cost-bearers";
 import type { SchoolOption } from "@/features/schools";
+import { DataSubjectExportButton } from "@/features/data-subject-export";
 import type { SerializedChild } from "../serialize";
 
 export type DetailTab = "general" | "history" | "calendar";
@@ -28,6 +29,8 @@ type Props = {
   onCostBearerCreated: (created: CostBearerOption) => void;
   schoolOptions: SchoolOption[];
   onSchoolCreated: (created: SchoolOption) => void;
+  /** Show "Datenauskunft exportieren" (Hauptadmin only). */
+  canExportData?: boolean;
 };
 
 export function ChildDetailSheet({
@@ -41,6 +44,7 @@ export function ChildDetailSheet({
   onCostBearerCreated,
   schoolOptions,
   onSchoolCreated,
+  canExportData = false,
 }: Props) {
   const editor = useGeneralEditor(child);
   const [askSave, setAskSave] = useState(false);
@@ -69,16 +73,27 @@ export function ChildDetailSheet({
         }
         // Inner Tabs owns its own scroll container so the TabsList stays pinned.
         bodyClassName="overflow-hidden p-4"
-        // Only the "Allgemeines" tab has editable fields to save.
+        // Only the "Allgemeines" tab has editable fields to save; the
+        // Hauptadmin's data-subject export sits next to them. The other tabs
+        // keep the full height for history and calendar.
         footer={
           child && activeTab === "general" ? (
-            <Button
-              type="submit"
-              form={FORM_ID}
-              disabled={!editor.dirty || editor.saving}
-            >
-              {editor.saving ? "Speichern…" : "Speichern"}
-            </Button>
+            <>
+              {canExportData ? (
+                <DataSubjectExportButton
+                  target={{ childId: child.id }}
+                  subjectName={`${child.firstName} ${child.lastName}`}
+                  className="md:mr-auto"
+                />
+              ) : null}
+              <Button
+                type="submit"
+                form={FORM_ID}
+                disabled={!editor.dirty || editor.saving}
+              >
+                {editor.saving ? "Speichern…" : "Speichern"}
+              </Button>
+            </>
           ) : null
         }
       >

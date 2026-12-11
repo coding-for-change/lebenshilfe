@@ -33,6 +33,8 @@ type Props = {
   costBearerOptions: CostBearerOption[];
   schoolAssistantOptions: SchoolAssistantOption[];
   schoolOptions: SchoolOption[];
+  /** Show "Datenauskunft exportieren" (Hauptadmin only). */
+  canExportData?: boolean;
 };
 
 export function ChildrenTable({
@@ -40,6 +42,7 @@ export function ChildrenTable({
   costBearerOptions,
   schoolAssistantOptions,
   schoolOptions,
+  canExportData = false,
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
@@ -271,6 +274,7 @@ export function ChildrenTable({
         }
         schoolOptions={allSchoolOptions}
         onSchoolCreated={addSchoolOption}
+        canExportData={canExportData}
       />
     </>
   );

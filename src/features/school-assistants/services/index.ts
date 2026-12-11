@@ -312,3 +312,63 @@ export async function linkUserToProfileByEmail(userId: string, email: string) {
     data: { userId, status: SchulbegleiterStatus.ACCEPTED },
   });
 }
+
+/**
+ * A Schulbegleiter profile for a data-subject export: its fields, pool,
+ * workshop attendances, assignments and Vertretungen, with only the name of
+ * each child.
+ */
+export async function findProfileForDataExport(
+  where: { id: string } | { userId: string },
+) {
+  const profile = await prisma.schoolAssistantProfile.findUnique({
+    where,
+    select: {
+      id: true,
+      userId: true,
+      name: true,
+      email: true,
+      status: true,
+      leosOne: true,
+      outlook: true,
+      weeklyHours: true,
+      zvNeuNachBescheid: true,
+      zvNeuNote: true,
+      introductionDay: true,
+      createdAt: true,
+      updatedAt: true,
+      pool: { select: { name: true } },
+      attendances: {
+        select: { attendedOn: true, workshop: { select: { name: true } } },
+        orderBy: { attendedOn: "asc" },
+      },
+      assignments: {
+        select: {
+          weekday: true,
+          startTime: true,
+          endTime: true,
+          tandem: true,
+          createdAt: true,
+          child: { select: { firstName: true, lastName: true } },
+        },
+        orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+      },
+      substituteVertretungen: {
+        select: {
+          date: true,
+          startTime: true,
+          endTime: true,
+          createdAt: true,
+          child: { select: { firstName: true, lastName: true } },
+        },
+        orderBy: [{ date: "asc" }, { startTime: "asc" }],
+      },
+    },
+  });
+  if (!profile) return null;
+  return {
+    ...profile,
+    weeklyHours:
+      profile.weeklyHours == null ? null : Number(profile.weeklyHours),
+  };
+}

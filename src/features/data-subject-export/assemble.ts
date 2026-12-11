@@ -1,0 +1,561 @@
+import type {
+  AuditRecordSource,
+  ChildExportSource,
+  PersonExportSource,
+} from "./schemas";
+
+// Builds data.json of a data-subject export from what the features return.
+// Pure functions without database or storage access, so they can be tested on
+// their own. Every field is copied by name: a field that is not listed here
+// (a token, a hash, a storage key of someone else's signature) never reaches
+// the file, even if a caller passes it in.
+
+export const EXPORT_FORMAT = "datenauskunft";
+export const EXPORT_FORMAT_VERSION = 1;
+export const LEGAL_BASIS = "Art. 15 und Art. 20 DSGVO";
+
+/** The folder in the ZIP with the signature images. */
+export const SIGNATURE_FOLDER = "signaturen";
+
+const WEEKDAYS = [
+  "Montag",
+  "Dienstag",
+  "Mittwoch",
+  "Donnerstag",
+  "Freitag",
+  "Samstag",
+  "Sonntag",
+];
+
+const ROLES: Record<string, string> = {
+  SCHOOL_ASSISTANT: "Schulbegleiter",
+  ADMIN: "Admin",
+  OWNER: "Hauptadmin",
+};
+
+const PROFILE_STATUS: Record<string, string> = {
+  INVITATION_PENDING: "eingeladen",
+  ACCEPTED: "Einladung angenommen",
+};
+
+const ENTRY_TYPES: Record<string, string> = {
+  WORK: "Arbeitszeit",
+  INDIRECT: "Indirekte Leistung",
+  SICK: "Krankmeldung",
+};
+
+const REQUEST_KINDS: Record<string, string> = {
+  VERTRETUNG: "Vertretung",
+  INDIRECT: "Indirekte Leistung",
+};
+
+const REQUEST_STATUS: Record<string, string> = {
+  PENDING: "offen",
+  RESOLVED: "zugeordnet",
+  REJECTED: "abgelehnt",
+};
+
+function label(labels: Record<string, string>, code: string): string {
+  return labels[code] ?? code;
+}
+
+/** `@db.Date` values: YYYY-MM-DD. */
+function day(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/** Points in time: ISO 8601 in UTC. */
+function instant(date: Date): string;
+function instant(date: Date | null): string | null;
+function instant(date: Date | null): string | null {
+  return date ? date.toISOString() : null;
+}
+
+function fullName(name: { firstName: string; lastName: string }): string {
+  return `${name.firstName} ${name.lastName}`.trim();
+}
+
+function weekday(index: number): string {
+  return WEEKDAYS[index] ?? String(index);
+}
+
+// ----- Signatures ----------------------------------------------------------
+
+/**
+ * Storage keys of the signature images the person drew themselves: on their
+ * entries (deleted ones included) and on their requests. The signature on a
+ * monthly report is the supervisor's and is never part of it.
+ */
+export function personSignatureKeys(source: PersonExportSource): string[] {
+  const keys = new Set<string>();
+  for (const entry of source.entries) {
+    if (entry.signatureKey) keys.add(entry.signatureKey);
+  }
+  for (const request of source.requests) {
+    if (request.signatureKey) keys.add(request.signatureKey);
+  }
+  return [...keys];
+}
+
+/**
+ * The path of each signature in the ZIP: `signaturen/<file name>`. File names
+ * are reduced to safe characters and made unique.
+ */
+export function signaturePaths(keys: string[]): Map<string, string> {
+  const paths = new Map<string, string>();
+  const used = new Set<string>();
+  for (const key of keys) {
+    const base =
+      (key.split("/").pop() ?? "").replace(/[^A-Za-z0-9._-]/g, "_") ||
+      "unterschrift.png";
+    const dot = base.lastIndexOf(".");
+    const stem = dot > 0 ? base.slice(0, dot) : base;
+    const ext = dot > 0 ? base.slice(dot) : ".png";
+    let name = `${stem}${ext}`;
+    for (let n = 2; used.has(name); n += 1) name = `${stem}-${n}${ext}`;
+    used.add(name);
+    paths.set(key, `${SIGNATURE_FOLDER}/${name}`);
+  }
+  return paths;
+}
+
+// ----- Audit records -------------------------------------------------------
+
+function schulbegleiterIdsIn(details: unknown): string[] {
+  if (!details || typeof details !== "object" || Array.isArray(details)) {
+    return [];
+  }
+  const ids = (details as Record<string, unknown>).schulbegleiterUserIds;
+  return Array.isArray(ids)
+    ? ids.filter((id): id is string => typeof id === "string")
+    : [];
+}
+
+function pick(details: unknown, keys: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!details || typeof details !== "object" || Array.isArray(details)) {
+    return out;
+  }
+  for (const key of keys) {
+    const value = (details as Record<string, unknown>)[key];
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * The audit records of a person. Who else acted is given by role only, never
+ * by name or id. Where the person acted on someone else's data, only the time,
+ * the action and the kind of record are given; the record's details are the
+ * other person's data.
+ */
+export function personAuditRecords(
+  records: AuditRecordSource[],
+  subject: { userId: string | null; profileId: string | null },
+) {
+  return records.map((record) => {
+    const selbstHandelnd =
+      subject.userId !== null && record.actorUserId === subject.userId;
+    const selbstBetroffen =
+      (subject.userId !== null && record.subjectUserId === subject.userId) ||
+      (subject.profileId !== null &&
+        record.objectType === "SchoolAssistantProfile" &&
+        record.objectId === subject.profileId);
+    const inExportEnthalten =
+      subject.userId !== null &&
+      schulbegleiterIdsIn(record.details).includes(subject.userId);
+
+    const common = {
+      zeitpunkt: instant(record.createdAt),
+      aktion: record.action,
+      bezug: { selbstHandelnd, selbstBetroffen, inExportEnthalten },
+      handelndePerson: {
+        selbst: selbstHandelnd,
+        rolle: record.actorRole,
+      },
+      objektTyp: record.objectType,
+    };
+
+    if (selbstBetroffen) {
+      return {
+        ...common,
+        objektId: record.objectId,
+        ipAdresse: record.ipAddress,
+        browser: record.userAgent,
+        details: record.details ?? null,
+      };
+    }
+    if (inExportEnthalten) {
+      // Export of the person's entries to a cost bearer: which period, which
+      // format. The other Schulbegleiter in it and the child stay out.
+      return {
+        ...common,
+        details: pick(record.details, ["format", "scope", "from", "to"]),
+      };
+    }
+    return {
+      ...common,
+      ipAdresse: record.ipAddress,
+      browser: record.userAgent,
+    };
+  });
+}
+
+/** The audit records about a child. Who acted is given by role only. */
+export function childAuditRecords(records: AuditRecordSource[]) {
+  return records.map((record) => ({
+    zeitpunkt: instant(record.createdAt),
+    aktion: record.action,
+    handelndePerson: { rolle: record.actorRole },
+    objektTyp: record.objectType,
+    objektId: record.objectId,
+    details: record.details ?? null,
+  }));
+}
+
+// ----- Person --------------------------------------------------------------
+
+export type PersonExportCounts = {
+  aktiveSitzungen: number;
+  einwilligungen: number;
+  eintraege: number;
+  davonGeloeschteEintraege: number;
+  monatsberichte: number;
+  antraege: number;
+  zuweisungen: number;
+  vertretungen: number;
+  workshopTeilnahmen: number;
+  protokoll: number;
+  unterschriftDateien: number;
+  fehlendeUnterschriftDateien: number;
+};
+
+/**
+ * data.json for a person. `signatureFiles` maps the storage key of each
+ * signature image that is in the ZIP to its path there; a signed entry whose
+ * image could not be loaded gets `unterschriftDatei: null`.
+ */
+export function assemblePersonExport(
+  source: PersonExportSource,
+  options: {
+    generatedAt: Date;
+    signatureFiles: Map<string, string>;
+    missingSignatureFiles: number;
+  },
+) {
+  const { account, profile } = source;
+  const fileFor = (key: string | null) =>
+    key ? (options.signatureFiles.get(key) ?? null) : null;
+
+  const konto = account
+    ? {
+        id: account.id,
+        name: account.name,
+        email: account.email,
+        rolle: account.role,
+        rolleBezeichnung: label(ROLES, account.role),
+        emailBestaetigt: account.emailVerified,
+        zweiFaktorAnmeldungAktiv: account.twoFactorEnabled,
+        gesperrt: account.banned ?? false,
+        sperrgrund: account.banReason,
+        gesperrtBis: instant(account.banExpires),
+        angelegtAm: instant(account.createdAt),
+        geaendertAm: instant(account.updatedAt),
+      }
+    : null;
+
+  const aktiveSitzungen = (account?.sessions ?? []).map((session) => ({
+    angelegtAm: instant(session.createdAt),
+    zuletztAktualisiertAm: instant(session.updatedAt),
+    laeuftAbAm: instant(session.expiresAt),
+    ipAdresse: session.ipAddress,
+    browser: session.userAgent,
+  }));
+
+  const schulbegleiterProfil = profile
+    ? {
+        id: profile.id,
+        name: profile.name,
+        email: profile.email,
+        status: profile.status,
+        statusBezeichnung: label(PROFILE_STATUS, profile.status),
+        leosOne: profile.leosOne,
+        outlook: profile.outlook,
+        wochenstunden: profile.weeklyHours,
+        zvNeuNachBescheid: profile.zvNeuNachBescheid,
+        zvNeuNotiz: profile.zvNeuNote,
+        einfuehrungstag: profile.introductionDay
+          ? day(profile.introductionDay)
+          : null,
+        pool: profile.pool?.name ?? null,
+        angelegtAm: instant(profile.createdAt),
+        geaendertAm: instant(profile.updatedAt),
+      }
+    : null;
+
+  const einwilligungen = source.consentEvents.map((event) => ({
+    art: event.type,
+    erteilt: event.granted,
+    zeitpunkt: instant(event.createdAt),
+  }));
+
+  const eintraege = source.entries.map((entry) => ({
+    id: entry.id,
+    datum: day(entry.date),
+    art: entry.type,
+    artBezeichnung: label(ENTRY_TYPES, entry.type),
+    beginn: entry.startTime,
+    ende: entry.endTime,
+    kind: entry.child ? fullName(entry.child) : null,
+    pool: entry.pool?.name ?? null,
+    notiz: entry.note,
+    unterschrieben: entry.signatureKey !== null,
+    unterschriftDatei: fileFor(entry.signatureKey),
+    geloescht: entry.deleted,
+    ersetztEintrag: entry.replacesEventId,
+    angelegtAm: instant(entry.createdAt),
+    geaendertAm: instant(entry.updatedAt),
+  }));
+
+  // The supervisor's name only; their signature is their data (Art. 15(4)).
+  const monatsberichte = source.monthlyReports.map((report) => ({
+    jahr: report.year,
+    monat: report.month,
+    uebergebenAm: instant(report.createdAt),
+    gegengezeichnetVon: report.supervisorName,
+  }));
+
+  const antraege = source.requests.map((request) => ({
+    id: request.id,
+    art: request.kind,
+    artBezeichnung: label(REQUEST_KINDS, request.kind),
+    kindEingabe: request.childNameText,
+    zugeordnetesKind: request.resolvedChild
+      ? fullName(request.resolvedChild)
+      : null,
+    datum: day(request.date),
+    beginn: request.startTime,
+    ende: request.endTime,
+    notiz: request.note,
+    status: request.status,
+    statusBezeichnung: label(REQUEST_STATUS, request.status),
+    unterschriftDatei: fileFor(request.signatureKey),
+    angelegtAm: instant(request.createdAt),
+    bearbeitetAm: instant(request.resolvedAt),
+  }));
+
+  const zuweisungen = (profile?.assignments ?? []).map((assignment) => ({
+    kind: fullName(assignment.child),
+    wochentag: weekday(assignment.weekday),
+    beginn: assignment.startTime,
+    ende: assignment.endTime,
+    tandem: assignment.tandem,
+    angelegtAm: instant(assignment.createdAt),
+  }));
+
+  const vertretungen = (profile?.substituteVertretungen ?? []).map(
+    (vertretung) => ({
+      kind: fullName(vertretung.child),
+      datum: day(vertretung.date),
+      beginn: vertretung.startTime,
+      ende: vertretung.endTime,
+      angelegtAm: instant(vertretung.createdAt),
+    }),
+  );
+
+  const workshopTeilnahmen = (profile?.attendances ?? []).map((attendance) => ({
+    workshop: attendance.workshop.name,
+    teilgenommenAm: day(attendance.attendedOn),
+  }));
+
+  const protokoll = personAuditRecords(source.auditRecords, {
+    userId: account?.id ?? profile?.userId ?? null,
+    profileId: profile?.id ?? null,
+  });
+
+  const uebersicht: PersonExportCounts = {
+    aktiveSitzungen: aktiveSitzungen.length,
+    einwilligungen: einwilligungen.length,
+    eintraege: eintraege.length,
+    davonGeloeschteEintraege: eintraege.filter((e) => e.geloescht).length,
+    monatsberichte: monatsberichte.length,
+    antraege: antraege.length,
+    zuweisungen: zuweisungen.length,
+    vertretungen: vertretungen.length,
+    workshopTeilnahmen: workshopTeilnahmen.length,
+    protokoll: protokoll.length,
+    unterschriftDateien: options.signatureFiles.size,
+    fehlendeUnterschriftDateien: options.missingSignatureFiles,
+  };
+
+  return {
+    datenauskunft: {
+      format: EXPORT_FORMAT,
+      version: EXPORT_FORMAT_VERSION,
+      art: "person",
+      rechtsgrundlage: LEGAL_BASIS,
+      erstelltAm: instant(options.generatedAt),
+      beschreibung: "Aufbau und Felder: siehe LIESMICH.txt.",
+    },
+    uebersicht,
+    konto,
+    aktiveSitzungen,
+    schulbegleiterProfil,
+    einwilligungen,
+    eintraege,
+    monatsberichte,
+    antraege,
+    zuweisungen,
+    vertretungen,
+    workshopTeilnahmen,
+    protokoll,
+  };
+}
+
+// ----- Child ---------------------------------------------------------------
+
+export type ChildExportCounts = {
+  stundenplan: number;
+  abwesenheiten: number;
+  zuweisungen: number;
+  vertretungen: number;
+  eintraege: number;
+  davonGeloeschteEintraege: number;
+  antraege: number;
+  protokoll: number;
+};
+
+/** data.json for a child. */
+export function assembleChildExport(
+  source: ChildExportSource,
+  options: { generatedAt: Date },
+) {
+  const { child } = source;
+
+  const kind = {
+    id: child.id,
+    vorname: child.firstName,
+    nachname: child.lastName,
+    schule: child.school?.name ?? null,
+    kostentraeger: child.kostentraeger?.name ?? null,
+    pool: child.pool?.name ?? null,
+    leosOne: child.leosOne,
+    bescheid: child.bescheid,
+    sbIb: child.sbIb,
+    genehmigteDirekteStundenProMonat: child.approvedDirectHours,
+    genehmigteIndirekteStundenProMonat: child.approvedIndirectHours,
+    vorviertelstunde: child.vorviertelstunde,
+    nachviertelstunde: child.nachviertelstunde,
+    ausflugSchullandheim: child.ausflugSchullandheim,
+    schweigepflichtsentbindung: child.schweigepflichtsentbindung,
+    bemerkung: child.bemerkung,
+    angelegtAm: instant(child.createdAt),
+    geaendertAm: instant(child.updatedAt),
+  };
+
+  const stundenplan = child.schedules.map((schedule) => ({
+    wochentag: weekday(schedule.weekday),
+    beginn: schedule.startTime,
+    ende: schedule.endTime,
+    angelegtAm: instant(schedule.createdAt),
+  }));
+
+  const abwesenheiten = child.absences.map((absence) => ({
+    datum: day(absence.date),
+    notiz: absence.note,
+    gemeldetVon: absence.createdByUser?.name ?? null,
+    angelegtAm: instant(absence.createdAt),
+  }));
+
+  const zuweisungen = child.assignments.map((assignment) => ({
+    schulbegleiter: assignment.profile.name,
+    wochentag: weekday(assignment.weekday),
+    beginn: assignment.startTime,
+    ende: assignment.endTime,
+    tandem: assignment.tandem,
+    angelegtAm: instant(assignment.createdAt),
+  }));
+
+  const vertretungen = child.vertretungen.map((vertretung) => ({
+    schulbegleiter: vertretung.substituteProfile.name,
+    datum: day(vertretung.date),
+    beginn: vertretung.startTime,
+    ende: vertretung.endTime,
+    angelegtAm: instant(vertretung.createdAt),
+  }));
+
+  const eintraege = source.entries.map((entry) => ({
+    id: entry.id,
+    datum: day(entry.date),
+    art: entry.type,
+    artBezeichnung: label(ENTRY_TYPES, entry.type),
+    beginn: entry.startTime,
+    ende: entry.endTime,
+    notiz: entry.note,
+    erbrachtVon: entry.user.name,
+    pool: entry.pool?.name ?? null,
+    unterschrieben: entry.signed,
+    geloescht: entry.deleted,
+    ersetztEintrag: entry.replacesEventId,
+    angelegtAm: instant(entry.createdAt),
+    geaendertAm: instant(entry.updatedAt),
+  }));
+
+  const antraege = source.requests.map((request) => ({
+    id: request.id,
+    art: request.kind,
+    artBezeichnung: label(REQUEST_KINDS, request.kind),
+    kindEingabe: request.childNameText,
+    datum: day(request.date),
+    beginn: request.startTime,
+    ende: request.endTime,
+    notiz: request.note,
+    status: request.status,
+    statusBezeichnung: label(REQUEST_STATUS, request.status),
+    eingereichtVon: request.substituteUser.name,
+    angelegtAm: instant(request.createdAt),
+    bearbeitetAm: instant(request.resolvedAt),
+  }));
+
+  const protokoll = childAuditRecords(source.auditRecords);
+
+  const uebersicht: ChildExportCounts = {
+    stundenplan: stundenplan.length,
+    abwesenheiten: abwesenheiten.length,
+    zuweisungen: zuweisungen.length,
+    vertretungen: vertretungen.length,
+    eintraege: eintraege.length,
+    davonGeloeschteEintraege: eintraege.filter((e) => e.geloescht).length,
+    antraege: antraege.length,
+    protokoll: protokoll.length,
+  };
+
+  return {
+    datenauskunft: {
+      format: EXPORT_FORMAT,
+      version: EXPORT_FORMAT_VERSION,
+      art: "kind",
+      rechtsgrundlage: LEGAL_BASIS,
+      erstelltAm: instant(options.generatedAt),
+      beschreibung: "Aufbau und Felder: siehe LIESMICH.txt.",
+    },
+    uebersicht,
+    kind,
+    stundenplan,
+    abwesenheiten,
+    zuweisungen,
+    vertretungen,
+    eintraege,
+    antraege,
+    protokoll,
+  };
+}
+
+/** JSON text of data.json, with bigint values as strings. */
+export function toJson(data: unknown): string {
+  return `${JSON.stringify(
+    data,
+    (_key, value) => (typeof value === "bigint" ? value.toString() : value),
+    2,
+  )}\n`;
+}

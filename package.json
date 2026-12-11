@@ -79,6 +79,7 @@
     "@prisma/config": {
       "effect": "3.22.4",
       "deepmerge-ts": "8.0.2"
-    }
+    },
+    "unzipper": "^0.12.5"
   }
 }

@@ -109,7 +109,10 @@ function writeMonthSheet(
     );
     rowIndex += 1;
   }
-  const lastDayRow = rowIndex - 1;
+  // The "Indirekte Leistung" row is always written (empty without indirect
+  // hours), directly below the last day, so "Gesamt" can sum days and
+  // indirect hours as one range.
+  const indirectRow = rowIndex;
 
   writeTableRow(
     worksheet,
@@ -134,7 +137,7 @@ function writeMonthSheet(
       null,
       "Gesamt:",
       {
-        formula: `SUM(D${firstDayRow}:D${lastDayRow})`,
+        formula: `SUM(D${firstDayRow}:D${indirectRow})`,
         result: month.totalHours,
       },
       null,

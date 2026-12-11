@@ -58,6 +58,8 @@ import {
   updateWorkEventAsAdmin,
   deleteWorkEventAsAdmin,
   restoreWorkEventAsAdmin,
+  findChildForDataExport,
+  listEntriesForChildDataExport,
 } from "./services";
 import { UserError } from "@/lib/action-result";
 
@@ -382,5 +384,18 @@ export const ChildrenFacade = {
 
   async listWorkEventsForChildInRange(childId: string, from: Date, to: Date) {
     return listWorkEventsForChildInRange(childId, from, to);
+  },
+
+  /**
+   * The child record with its Stundenplan, absences, assignments and
+   * Vertretungen, for a data-subject export. Null if there is no such child.
+   */
+  async getChildForDataExport(childId: string) {
+    return findChildForDataExport(childId);
+  },
+
+  /** Every entry recorded for the child, soft-deleted ones included. */
+  async listEntriesForDataExport(childId: string) {
+    return listEntriesForChildDataExport(childId);
   },
 };

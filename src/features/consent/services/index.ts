@@ -23,3 +23,12 @@ export async function getLatestConsent(
   });
   return latest?.granted ?? false;
 }
+
+// Every consent decision of a user, oldest first (data-subject export).
+export async function listConsentEventsForUser(userId: string) {
+  return prisma.consentEvent.findMany({
+    where: { userId },
+    select: { type: true, granted: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+  });
+}

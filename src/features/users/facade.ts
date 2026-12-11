@@ -11,6 +11,7 @@ import {
   resetUserTwoFactor,
   clearUnverifiedTwoFactor,
   unlockUserTwoFactor,
+  findAccountForDataExport,
 } from "./services";
 import { Role } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
@@ -82,5 +83,14 @@ export const UserFacade = {
 
   async unlockTwoFactor(actor: AuditActor, userId: string) {
     return unlockUserTwoFactor(userId, actor);
+  },
+
+  /**
+   * Account data and active sessions for a data-subject export, without any
+   * secret (password hash, 2FA secret, backup codes, session token). Null if
+   * there is no such account.
+   */
+  async getAccountForDataExport(userId: string) {
+    return findAccountForDataExport(userId);
   },
 };

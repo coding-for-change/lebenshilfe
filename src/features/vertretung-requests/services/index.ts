@@ -386,3 +386,54 @@ export async function softDeleteWorkEventsForSubstituteOnDate(
     return events.length;
   });
 }
+
+// ----- Data-subject export (Art. 15/20 DSGVO) ------------------------------
+
+/** Every Vertretung and indirect-service request a user submitted. */
+export async function listAllRequestsForUserDataExport(
+  substituteUserId: string,
+) {
+  return prisma.pendingVertretungRequest.findMany({
+    where: { substituteUserId },
+    select: {
+      id: true,
+      kind: true,
+      childNameText: true,
+      date: true,
+      startTime: true,
+      endTime: true,
+      note: true,
+      status: true,
+      signatureKey: true,
+      createdAt: true,
+      resolvedAt: true,
+      resolvedChild: { select: { firstName: true, lastName: true } },
+    },
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+  });
+}
+
+/**
+ * The requests matched to a child: automatically on submission
+ * (`matchedChildId`) or by an admin (`resolvedChildId`). Requests whose typed
+ * name was never matched are not attributed to any child.
+ */
+export async function listRequestsForChildDataExport(childId: string) {
+  return prisma.pendingVertretungRequest.findMany({
+    where: { OR: [{ matchedChildId: childId }, { resolvedChildId: childId }] },
+    select: {
+      id: true,
+      kind: true,
+      childNameText: true,
+      date: true,
+      startTime: true,
+      endTime: true,
+      note: true,
+      status: true,
+      createdAt: true,
+      resolvedAt: true,
+      substituteUser: { select: { name: true } },
+    },
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+  });
+}

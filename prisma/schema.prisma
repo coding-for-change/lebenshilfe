@@ -347,7 +347,11 @@ model Event {
   endTime         String?
   note            String?   @db.Text
   signatureKey    String? // !null -> by school assistant, null -> by admin
-  deleted         Boolean   @default(false) // soft delete only for signed events; admin-created events are hard deleted
+  // Entries are never hard-deleted one by one: a deleted entry (withdrawn by
+  // the Schulbegleiter, deleted by an admin, or replaced by an admin's
+  // correction) keeps its row with deleted = true, so the audit log never
+  // points at a record that is gone (issue #81).
+  deleted         Boolean   @default(false)
   // Set when an admin edits a signed event: the new (unsigned) row points at
   // the soft-deleted original. Lets `restore` undo the edit by also removing
   // the replacement.
@@ -457,6 +461,50 @@ model PendingVertretungRequest {
   @@index([status, date])
   @@index([kind, status, date])
   @@map("pending_vertretung_request")
+}
+
+// Append-only audit trail (F-12, §22(2) Nr. 2 BDSG, Art. 5(2)/32/33 DSGVO): who
+// signed in, and who created, changed, deleted, confirmed or exported which
+// record, and when. Written through src/lib/audit.ts, in the same transaction as
+// the change it records. The app has no code path that updates or deletes rows
+// here.
+//
+// Deliberately without relations: every id is a plain column, so no foreign key
+// can cascade or set a record to empty when the acting user, the child or the
+// entry is deleted. `details` holds structured values only; free text and health
+// fields (notes, absence reasons, support needs) are recorded as "changed",
+// never with their content.
+model AuditLog {
+  // Strictly increasing: the order in which records were written.
+  id            BigInt   @id @default(autoincrement())
+  // Server time in UTC.
+  createdAt     DateTime @default(now())
+  // The acting user and their role at that moment. Null for an anonymous
+  // request, e.g. a failed sign-in with an email that has no account.
+  actorUserId   String?
+  actorRole     String?  @db.VarChar(32)
+  // What happened, e.g. ENTRY_UPDATED (AUDIT_ACTIONS in src/lib/audit.ts).
+  action        String   @db.VarChar(64)
+  // The record the action is about, e.g. Event + its id.
+  objectType    String?  @db.VarChar(64)
+  objectId      String?
+  // The child and the person whose data the record is about, so the log can be
+  // filtered by child or person (e.g. the Schulbegleiter whose entry an admin
+  // corrected).
+  childId       String?
+  subjectUserId String?
+  // Sign-in events only.
+  ipAddress     String?  @db.VarChar(64)
+  userAgent     String?  @db.VarChar(512)
+  details       Json?
+
+  @@index([createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([subjectUserId, createdAt])
+  @@index([childId, createdAt])
+  @@index([objectType, objectId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_log")
 }
 
 // better-auth rate-limit storage (F-09). Persists throttle counters in MySQL so

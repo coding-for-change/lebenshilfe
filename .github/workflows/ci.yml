@@ -23,6 +23,12 @@ jobs:
         with:
           node-version: "22"
 
+      # Fails when an npm override is not approved in
+      # .github/dependency-overrides.json, or when this job could be skipped
+      # or weakened. See "Dependency overrides and the audit gate" in AGENTS.md.
+      - name: Check dependency overrides and the audit gate
+        run: node scripts/check-dependency-policy.mjs
+
       # Fails the build on any high/critical advisory in the committed lockfile.
       # Reads package-lock.json directly, so no install step is required.
       # Dependabot (see .github/dependabot.yml) opens patch PRs weekly to keep

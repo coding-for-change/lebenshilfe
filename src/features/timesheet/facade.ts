@@ -10,8 +10,8 @@ import {
   type SubmitMonthlyReportInput,
 } from "./schemas";
 import { logBusinessEvent } from "@/lib/logger";
+import type { AuditActor } from "@/lib/audit";
 import {
-  deleteEventById,
   findEventById,
   findMonthlyReport,
   getAssignedChildren,
@@ -27,6 +27,7 @@ import {
   insertWorkEvents,
   listMonthlyReportsForUser,
   signWorkEvents,
+  softDeleteEventById,
   uploadSignature,
 } from "./services";
 import { parseIsoDate } from "@/lib/dates";
@@ -93,7 +94,9 @@ export const TimesheetFacade = {
     return findMonthlyReport(userId, year, month);
   },
 
-  async createEvent(userId: string, input: CreateEventInput) {
+  // The actor is the Schulbegleiter writing their own entry.
+  async createEvent(actor: AuditActor, input: CreateEventInput) {
+    const { userId } = actor;
     logBusinessEvent("TIMESHEET_CREATED", { userId, type: input.type });
     const parsed = CreateEventSchema.parse(input);
     const date = parseIsoDate(parsed.date);
@@ -109,16 +112,19 @@ export const TimesheetFacade = {
       const batchId = randomUUID();
       const signatureKey = `signatures/events/${userId}/${batchId}.png`;
       await uploadSignature(signatureKey, parsed.signaturePngBase64);
-      await insertWorkEvents({
-        userId,
-        childIds: parsed.childIds,
-        date,
-        startTime: parsed.startTime!,
-        endTime: parsed.endTime!,
-        note: parsed.note ?? null,
-        signatureKey,
-      });
-      return { createdCount: parsed.childIds.length, signatureKey };
+      const events = await insertWorkEvents(
+        {
+          userId,
+          childIds: parsed.childIds,
+          date,
+          startTime: parsed.startTime!,
+          endTime: parsed.endTime!,
+          note: parsed.note ?? null,
+          signatureKey,
+        },
+        actor,
+      );
+      return { createdCount: events.length, signatureKey };
     }
 
     if (parsed.type === "INDIRECT") {
@@ -126,31 +132,41 @@ export const TimesheetFacade = {
       const eventId = randomUUID();
       const signatureKey = `signatures/events/${userId}/${eventId}.png`;
       await uploadSignature(signatureKey, parsed.signaturePngBase64);
-      await insertIndirectEvent({
-        userId,
-        childId,
-        date,
-        startTime: parsed.startTime!,
-        endTime: parsed.endTime!,
-        note: parsed.note!,
-        signatureKey,
-      });
+      await insertIndirectEvent(
+        {
+          userId,
+          childId,
+          date,
+          startTime: parsed.startTime!,
+          endTime: parsed.endTime!,
+          note: parsed.note!,
+          signatureKey,
+        },
+        actor,
+      );
       return { createdCount: 1, signatureKey };
     }
 
     const eventId = randomUUID();
     const signatureKey = `signatures/events/${userId}/${eventId}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    await insertSickEvent({
-      userId,
-      date,
-      note: parsed.note ?? null,
-      signatureKey,
-    });
+    await insertSickEvent(
+      {
+        userId,
+        date,
+        note: parsed.note ?? null,
+        signatureKey,
+      },
+      actor,
+    );
     return { createdCount: 1, signatureKey };
   },
 
-  async createPoolWorkEvent(userId: string, input: CreatePoolWorkEventInput) {
+  async createPoolWorkEvent(
+    actor: AuditActor,
+    input: CreatePoolWorkEventInput,
+  ) {
+    const { userId } = actor;
     const parsed = CreatePoolWorkEventSchema.parse(input);
     const poolId = await getUserPoolId(userId);
     if (!poolId) {
@@ -168,15 +184,18 @@ export const TimesheetFacade = {
     const eventId = randomUUID();
     const signatureKey = `signatures/events/${userId}/${eventId}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    await insertPoolWorkEvent({
-      userId,
-      poolId,
-      date,
-      startTime: parsed.startTime,
-      endTime: parsed.endTime,
-      note: parsed.note ?? null,
-      signatureKey,
-    });
+    await insertPoolWorkEvent(
+      {
+        userId,
+        poolId,
+        date,
+        startTime: parsed.startTime,
+        endTime: parsed.endTime,
+        note: parsed.note ?? null,
+        signatureKey,
+      },
+      actor,
+    );
     return { createdCount: 1, signatureKey };
   },
 
@@ -186,7 +205,10 @@ export const TimesheetFacade = {
   // (confirmWorkEvents). The Schulbegleiter can withdraw their own entry until
   // the month is handed over, but not touch an original an admin has already
   // replaced (deleted: true): that row is the trail of the correction.
-  async deleteEvent(userId: string, eventId: string) {
+  // Withdrawing is a soft delete: the entry leaves the Schulbegleiter's views
+  // and the export, but stays on record for the audit log (issue #81).
+  async deleteEvent(actor: AuditActor, eventId: string) {
+    const { userId } = actor;
     const event = await findEventById(eventId);
     if (!event || event.userId !== userId || event.deleted) {
       throw new UserError("Eintrag nicht gefunden.");
@@ -197,10 +219,14 @@ export const TimesheetFacade = {
       event.date.getUTCMonth() + 1,
     );
     assertMonthNotLocked(report);
-    await deleteEventById(eventId);
+    await softDeleteEventById(eventId, actor);
   },
 
-  async submitMonthlyReport(userId: string, input: SubmitMonthlyReportInput) {
+  async submitMonthlyReport(
+    actor: AuditActor,
+    input: SubmitMonthlyReportInput,
+  ) {
+    const { userId } = actor;
     const parsed = SubmitMonthlyReportSchema.parse(input);
 
     checkIsMonthFinished(parsed.year, parsed.month);
@@ -218,18 +244,22 @@ export const TimesheetFacade = {
       year: parsed.year,
       month: parsed.month,
     });
-    return insertMonthlyReport({
-      userId,
-      year: parsed.year,
-      month: parsed.month,
-      supervisorName: parsed.supervisorName,
-      supervisorSignatureKey: key,
-    });
+    return insertMonthlyReport(
+      {
+        userId,
+        year: parsed.year,
+        month: parsed.month,
+        supervisorName: parsed.supervisorName,
+        supervisorSignatureKey: key,
+      },
+      actor,
+    );
   },
 
   // The Schulbegleiter confirms admin-created/edited entries with a fresh
   // signature. One signature is stored and attached to every confirmed entry.
-  async confirmWorkEvents(userId: string, input: ConfirmWorkEventsInput) {
+  async confirmWorkEvents(actor: AuditActor, input: ConfirmWorkEventsInput) {
+    const { userId } = actor;
     const parsed = ConfirmWorkEventsSchema.parse(input);
     const signatureKey = `signatures/events/${userId}/confirm-${randomUUID()}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
@@ -237,6 +267,7 @@ export const TimesheetFacade = {
       userId,
       parsed.eventIds,
       signatureKey,
+      actor,
     );
     return { confirmedCount: count };
   },

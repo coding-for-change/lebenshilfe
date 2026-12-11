@@ -1,5 +1,11 @@
 import { prisma } from "@/lib/prisma";
 import { EventType, type Prisma } from "@/generated/prisma";
+import {
+  entryAudit,
+  entryChanges,
+  recordAudit,
+  type AuditActor,
+} from "@/lib/audit";
 import type { WorkEventInput, UpdateWorkEventInput } from "../schemas";
 
 export type ChildWorkEvent = Prisma.EventGetPayload<{
@@ -44,51 +50,75 @@ export async function getEventDateBoundsForChild(
   return { earliest: _min.date, latest: _max.date };
 }
 
-export async function createWorkEventAsAdmin(input: WorkEventInput) {
-  return prisma.event.create({
-    data: {
-      childId: input.childId,
-      userId: input.userId,
-      type: EventType.WORK,
-      date: new Date(`${input.date}T00:00:00.000Z`),
-      startTime: input.startTime,
-      endTime: input.endTime,
-      note: input.note ?? null,
-    },
+export async function createWorkEventAsAdmin(
+  input: WorkEventInput,
+  actor: AuditActor,
+) {
+  return prisma.$transaction(async (tx) => {
+    const event = await tx.event.create({
+      data: {
+        childId: input.childId,
+        userId: input.userId,
+        type: EventType.WORK,
+        date: new Date(`${input.date}T00:00:00.000Z`),
+        startTime: input.startTime,
+        endTime: input.endTime,
+        note: input.note ?? null,
+      },
+    });
+    await recordAudit(tx, entryAudit("ENTRY_CREATED", actor, event));
+    return event;
   });
 }
 
 export async function updateWorkEventAsAdmin(
   id: string,
   input: UpdateWorkEventInput,
+  actor: AuditActor,
 ) {
-  const existing = await prisma.event.findUniqueOrThrow({ where: { id } });
-  // we care about what the original event looks like, not what admins moved around.
-  if (existing.signatureKey) {
-    await prisma.event.update({
-      where: { id },
-      data: { deleted: true },
-    });
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.event.findUniqueOrThrow({ where: { id } });
+    // we care about what the original event looks like, not what admins moved around.
+    if (existing.signatureKey) {
+      await tx.event.update({
+        where: { id },
+        data: { deleted: true },
+      });
 
-    return prisma.event.create({
-      data: {
-        childId: existing.childId,
-        userId: input.userId ?? existing.userId,
-        type: existing.type,
-        date: input.date
-          ? new Date(`${input.date}T00:00:00.000Z`)
-          : existing.date,
-        startTime:
-          input.startTime !== undefined ? input.startTime : existing.startTime,
-        endTime: input.endTime !== undefined ? input.endTime : existing.endTime,
-        note: input.note !== undefined ? input.note : existing.note,
-        signatureKey: null,
-        deleted: false,
-        replacesEventId: existing.id,
-      },
-    });
-  } else {
-    return prisma.event.update({
+      const replacement = await tx.event.create({
+        data: {
+          childId: existing.childId,
+          userId: input.userId ?? existing.userId,
+          type: existing.type,
+          date: input.date
+            ? new Date(`${input.date}T00:00:00.000Z`)
+            : existing.date,
+          startTime:
+            input.startTime !== undefined
+              ? input.startTime
+              : existing.startTime,
+          endTime:
+            input.endTime !== undefined ? input.endTime : existing.endTime,
+          note: input.note !== undefined ? input.note : existing.note,
+          signatureKey: null,
+          deleted: false,
+          replacesEventId: existing.id,
+        },
+      });
+      await recordAudit(tx, [
+        entryAudit("ENTRY_UPDATED", actor, existing, {
+          mode: "replaced",
+          replacementEventId: replacement.id,
+          ...entryChanges(existing, replacement),
+        }),
+        entryAudit("ENTRY_CREATED", actor, replacement),
+      ]);
+      return replacement;
+    }
+
+    // An unsigned entry (created or corrected by an admin) is changed in
+    // place; the audit record keeps the old values of the structured fields.
+    const updated = await tx.event.update({
       where: { id },
       data: {
         userId: input.userId ?? undefined,
@@ -98,30 +128,87 @@ export async function updateWorkEventAsAdmin(
         note: input.note !== undefined ? input.note : undefined,
       },
     });
-  }
+    await recordAudit(
+      tx,
+      entryAudit("ENTRY_UPDATED", actor, existing, {
+        mode: "in-place",
+        ...entryChanges(existing, updated),
+      }),
+    );
+    return updated;
+  });
 }
 
-export async function deleteWorkEventAsAdmin(id: string) {
-  const existing = await prisma.event.findUniqueOrThrow({ where: { id } });
-  if (existing.signatureKey) {
-    await prisma.event.update({ where: { id }, data: { deleted: true } });
-  } else {
-    await prisma.event.delete({ where: { id } });
-  }
-}
-
-export async function restoreWorkEventAsAdmin(id: string) {
-  // Undoing an edit: remove any unsigned replacement that was created when
-  // this row was soft-deleted, otherwise both versions would appear in the
-  // calendar.
+// Every delete by an admin is a soft delete, signed or not: the row stays (and
+// shows as deleted in the child's history, where it can be restored), so the
+// audit log never points at an entry that is gone and a deleted entry keeps
+// its full content, the note included (issue #81).
+export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
   return prisma.$transaction(async (tx) => {
-    await tx.event.deleteMany({
-      where: { replacesEventId: id, signatureKey: null },
+    const existing = await tx.event.findUniqueOrThrow({ where: { id } });
+    if (existing.deleted) return;
+    await tx.event.update({ where: { id }, data: { deleted: true } });
+    await recordAudit(
+      tx,
+      entryAudit("ENTRY_DELETED", actor, existing, { mode: "soft" }),
+    );
+  });
+}
+
+export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
+  return prisma.$transaction(async (tx) => {
+    const target = await tx.event.findUniqueOrThrow({ where: { id } });
+
+    // Undoing an edit: the unsigned replacement that was created when this row
+    // was soft-deleted leaves the calendar too, otherwise both versions would
+    // appear. It is soft-deleted as well, so it stays on record.
+    const replacements = await tx.event.findMany({
+      where: { replacesEventId: id, signatureKey: null, deleted: false },
     });
-    return tx.event.update({
+    if (replacements.length > 0) {
+      await tx.event.updateMany({
+        where: { id: { in: replacements.map((r) => r.id) } },
+        data: { deleted: true },
+      });
+    }
+
+    // Restoring a deleted replacement re-applies its edit: the original it
+    // replaced leaves the calendar again, so the entry is never counted twice.
+    const original = target.replacesEventId
+      ? await tx.event.findUnique({ where: { id: target.replacesEventId } })
+      : null;
+    const superseded = original && !original.deleted ? original : null;
+    if (superseded) {
+      await tx.event.update({
+        where: { id: superseded.id },
+        data: { deleted: true },
+      });
+    }
+
+    const restored = await tx.event.update({
       where: { id },
       data: { deleted: false },
     });
+    await recordAudit(tx, [
+      entryAudit("ENTRY_RESTORED", actor, restored),
+      ...replacements.map((r) =>
+        entryAudit("ENTRY_DELETED", actor, r, {
+          mode: "soft",
+          reason: "original-restored",
+          originalEventId: id,
+        }),
+      ),
+      ...(superseded
+        ? [
+            entryAudit("ENTRY_DELETED", actor, superseded, {
+              mode: "soft",
+              reason: "replacement-restored",
+              replacementEventId: id,
+            }),
+          ]
+        : []),
+    ]);
+    return restored;
   });
 }
 

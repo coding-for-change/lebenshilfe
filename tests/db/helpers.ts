@@ -1,0 +1,114 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect } from "vitest";
+import { prisma } from "@/lib/prisma";
+import { EventType, Role, type Prisma } from "@/generated/prisma";
+import type { ActionResult } from "@/lib/action-result";
+import type { TestUser } from "../session";
+
+/** Runs only with a test database (TEST_DATABASE_URL, see tests/setup.ts). */
+export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);
+
+/** Empties every table except Prisma's migration history. */
+export async function resetDatabase() {
+  const tables = await prisma.$queryRawUnsafe<{ name: string }[]>(
+    "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> '_prisma_migrations'",
+  );
+  // One connection for all statements, so FOREIGN_KEY_CHECKS applies to them.
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 0");
+    for (const { name } of tables) {
+      await tx.$executeRawUnsafe(`DELETE FROM \`${name}\``);
+    }
+    await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 1");
+  });
+}
+
+/** A signature as the timesheet forms send it (≥ 100 base64 characters). */
+export const SIGNATURE = "A".repeat(120);
+
+export async function createUser(
+  role: Role,
+  overrides: Partial<{ name: string; email: string }> = {},
+): Promise<TestUser> {
+  const id = randomUUID();
+  const user = await prisma.user.create({
+    data: {
+      id,
+      name: overrides.name ?? `${role} ${id.slice(0, 6)}`,
+      email: overrides.email ?? `${id}@example.test`,
+      role,
+      twoFactorEnabled: role !== Role.SCHOOL_ASSISTANT,
+    },
+  });
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    twoFactorEnabled: user.twoFactorEnabled,
+  };
+}
+
+/** A Schulbegleiter with an account and a profile. */
+export async function createSchoolAssistant() {
+  const user = await createUser(Role.SCHOOL_ASSISTANT);
+  const profile = await prisma.schoolAssistantProfile.create({
+    data: {
+      email: user.email,
+      name: user.name,
+      userId: user.id,
+      status: "ACCEPTED",
+    },
+  });
+  return { user, profile };
+}
+
+export async function createChild(
+  data: Partial<Prisma.ChildUncheckedCreateInput> = {},
+) {
+  return prisma.child.create({
+    data: {
+      firstName: "Mia",
+      lastName: `Test${randomUUID().slice(0, 6)}`,
+      ...data,
+    },
+  });
+}
+
+/** Assigns a Schulbegleiter to a child on a weekday (Mon = 0). */
+export async function assign(childId: string, profileId: string, weekday = 0) {
+  return prisma.childAssignment.create({
+    data: { childId, profileId, weekday },
+  });
+}
+
+export async function createEntry(
+  data: Partial<Prisma.EventUncheckedCreateInput> & { userId: string },
+) {
+  return prisma.event.create({
+    data: {
+      type: EventType.WORK,
+      date: new Date("2026-11-02T00:00:00.000Z"),
+      startTime: "08:00",
+      endTime: "12:00",
+      ...data,
+    },
+  });
+}
+
+export async function auditRecords(where: Prisma.AuditLogWhereInput = {}) {
+  return prisma.auditLog.findMany({ where, orderBy: { id: "asc" } });
+}
+
+/** Unwraps a Server Action result, failing the test on { ok: false }. */
+export function ok<T>(result: ActionResult<T>): T {
+  if (!result.ok) expect.fail(`action failed: ${result.error}`);
+  return result.data;
+}
+
+/** All of a value as text, to check that something is not in it. */
+export function asText(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    typeof v === "bigint" ? v.toString() : v,
+  );
+}

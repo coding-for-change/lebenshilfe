@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma";
 import { randomUUID } from "crypto";
 import { UserError } from "@/lib/action-result";
+import { recordAudit, type AuditActor } from "@/lib/audit";
 
 export async function getUserByEmail(email: string) {
   return prisma.user.findUnique({ where: { email } });
@@ -54,8 +55,27 @@ export async function countOwners() {
   return prisma.user.count({ where: { role: Role.OWNER } });
 }
 
-export async function updateUserRole(id: string, role: Role) {
-  return prisma.user.update({ where: { id }, data: { role } });
+export async function updateUserRole(
+  id: string,
+  role: Role,
+  actor: AuditActor,
+) {
+  return prisma.$transaction(async (tx) => {
+    const before = await tx.user.findUniqueOrThrow({
+      where: { id },
+      select: { role: true },
+    });
+    const updated = await tx.user.update({ where: { id }, data: { role } });
+    await recordAudit(tx, {
+      actor,
+      action: "USER_ROLE_CHANGED",
+      objectType: "User",
+      objectId: id,
+      subjectUserId: id,
+      details: { from: before.role, to: updated.role },
+    });
+    return updated;
+  });
 }
 
 export async function deleteUserById(id: string) {
@@ -64,14 +84,26 @@ export async function deleteUserById(id: string) {
 
 // Clears a user's 2FA enrollment so they must set up a fresh authenticator on
 // next sign-in (admin recovery for a user who lost their device and codes).
-export async function resetUserTwoFactor(id: string) {
+export async function resetUserTwoFactor(id: string, actor: AuditActor) {
   return prisma.$transaction(async (tx) => {
     const user = await tx.user.findUnique({ where: { id } });
     if (!user) {
       throw new UserError("Benutzer nicht gefunden.");
     }
-    await tx.twoFactor.deleteMany({ where: { userId: id } });
+    const { count } = await tx.twoFactor.deleteMany({ where: { userId: id } });
     await tx.user.update({ where: { id }, data: { twoFactorEnabled: false } });
+    await recordAudit(tx, {
+      actor,
+      action: "TWO_FACTOR_RESET",
+      objectType: "User",
+      objectId: id,
+      subjectUserId: id,
+      details: {
+        targetRole: user.role,
+        wasEnabled: user.twoFactorEnabled,
+        removedEnrollments: count,
+      },
+    });
     return user;
   });
 }
@@ -94,15 +126,28 @@ export async function clearUnverifiedTwoFactor(id: string) {
 // Lifts a temporary 2FA lockout (better-auth's accountLockout) without deleting
 // the enrollment: resets the failed-attempt counter and clears lockedUntil, so
 // the user can enter a valid code again immediately instead of waiting it out.
-export async function unlockUserTwoFactor(id: string) {
-  return prisma.twoFactor.updateMany({
-    where: { userId: id },
-    data: { failedVerificationCount: 0, lockedUntil: null },
+export async function unlockUserTwoFactor(id: string, actor: AuditActor) {
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.twoFactor.updateMany({
+      where: { userId: id },
+      data: { failedVerificationCount: 0, lockedUntil: null },
+    });
+    await recordAudit(tx, {
+      actor,
+      action: "TWO_FACTOR_UNLOCKED",
+      objectType: "User",
+      objectId: id,
+      subjectUserId: id,
+    });
+    return result;
   });
 }
 
 // Atomically delete a user, refusing to remove the final OWNER.
-export async function deleteUserWithLastOwnerGuard(id: string) {
+export async function deleteUserWithLastOwnerGuard(
+  id: string,
+  actor: AuditActor,
+) {
   return prisma.$transaction(async (tx) => {
     const user = await tx.user.findUnique({ where: { id } });
     if (!user) {
@@ -115,6 +160,14 @@ export async function deleteUserWithLastOwnerGuard(id: string) {
       }
     }
     await tx.user.delete({ where: { id } });
+    await recordAudit(tx, {
+      actor,
+      action: "USER_REMOVED",
+      objectType: "User",
+      objectId: id,
+      subjectUserId: id,
+      details: { role: user.role },
+    });
     return user;
   });
 }

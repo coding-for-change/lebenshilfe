@@ -20,13 +20,14 @@ import {
 } from "@/features/timesheet/schemas";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests";
 import { createTimesheetEvent } from "./create-timesheet-event";
+import type { AuditActor } from "@/lib/audit";
 
 export type CreateIndirectByNameResult =
   | { status: "CREATED" }
   | { status: "QUEUED"; requestId: string };
 
 export async function createIndirectEventByName(
-  userId: string,
+  actor: AuditActor,
   input: CreateIndirectByNameInput,
 ): Promise<CreateIndirectByNameResult> {
   const parsed = CreateIndirectByNameSchema.parse(input);
@@ -34,7 +35,7 @@ export async function createIndirectEventByName(
   const match = await exactMatchChild(parsed.childNameText);
 
   if (match) {
-    await createTimesheetEvent(userId, {
+    await createTimesheetEvent(actor, {
       type: "INDIRECT",
       date: parsed.date,
       childIds: [match.childId],
@@ -46,7 +47,7 @@ export async function createIndirectEventByName(
     return { status: "CREATED" };
   }
 
-  const queued = await VertretungRequestsFacade.createIndirectPending(userId, {
+  const queued = await VertretungRequestsFacade.createIndirectPending(actor, {
     childNameText: parsed.childNameText,
     date: parsed.date,
     startTime: parsed.startTime,

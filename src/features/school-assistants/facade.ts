@@ -20,12 +20,16 @@ import {
   linkUserToProfileByEmail,
   listProfiles,
   listSignatureKeysForUser,
+  lockProfileForDeletion,
+  recordSignatureFilesDeleted,
+  runInTransaction,
   updateProfilePartial,
   listWorkEventsForUser,
 } from "./services";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import { UserError } from "@/lib/action-result";
 import { formatIsoDateUtc } from "@/lib/utils";
+import type { AuditActor, AuditDetails } from "@/lib/audit";
 
 function toFields(input: CreateSchoolAssistantInput) {
   return {
@@ -84,6 +88,18 @@ function toDeletionSummary(
     vertretungen: impact.vertretungen,
     workshopAttendances: impact.workshopAttendances,
   };
+}
+
+/**
+ * The audit record of a deletion keeps the summary the admin confirmed, read
+ * in the deletion transaction: counts and the date range of the entries, no
+ * names or other content.
+ */
+function toDeletionAuditDetails(
+  summary: SchoolAssistantDeletionSummary,
+): AuditDetails {
+  const { account, requiresTypedConfirmation, ...deleted } = summary;
+  return { account, typedConfirmation: requiresTypedConfirmation, deleted };
 }
 
 export const SchoolAssistantsFacade = {
@@ -175,27 +191,52 @@ export const SchoolAssistantsFacade = {
    * When an account goes, `input.confirmation` must be the typed confirmation
    * phrase; this is checked here so no caller can skip it.
    *
-   * Returns what was deleted, for logging and auditing by the caller.
+   * The deletion is recorded in the audit log (issue #81): the counts in the
+   * same transaction as the delete, the signature files in a second record
+   * once storage has answered.
+   *
+   * Returns what was deleted, for logging by the caller.
    */
-  async delete(profileId: string, input: DeleteSchoolAssistantInput) {
+  async delete(
+    profileId: string,
+    input: DeleteSchoolAssistantInput,
+    actor: AuditActor,
+  ) {
     const parsed = DeleteSchulbegleiterSchema.parse(input);
-    const impact = await findDeletionImpact(profileId);
-    if (!impact) {
-      throw new UserError("Schulbegleiter nicht gefunden.");
-    }
-    const summary = toDeletionSummary(impact);
-    if (
-      summary.requiresTypedConfirmation &&
-      !matchesDeletionConfirmation(parsed.confirmation)
-    ) {
-      throw new UserError(DELETION_CONFIRMATION_MISMATCH);
-    }
 
-    // Read the keys while the rows that point at the files still exist.
-    const userId = summary.account === "deleted" ? impact.user?.id : undefined;
-    const signatureKeys = userId ? await listSignatureKeysForUser(userId) : [];
+    // One transaction, with the profile and its account locked first: the
+    // summary the confirmation is checked against, the audit record and the
+    // signature keys all describe exactly the rows the delete removes.
+    const { summary, userId, signatureKeys } = await runInTransaction(
+      async (tx) => {
+        await lockProfileForDeletion(profileId, tx);
+        const impact = await findDeletionImpact(profileId, tx);
+        if (!impact) {
+          throw new UserError("Schulbegleiter nicht gefunden.");
+        }
+        const summary = toDeletionSummary(impact);
+        if (
+          summary.requiresTypedConfirmation &&
+          !matchesDeletionConfirmation(parsed.confirmation)
+        ) {
+          throw new UserError(DELETION_CONFIRMATION_MISMATCH);
+        }
 
-    await deleteProfileById(profileId);
+        // Read the keys while the rows that point at the files still exist.
+        const userId =
+          summary.account === "deleted" ? impact.user?.id : undefined;
+        const signatureKeys = userId
+          ? await listSignatureKeysForUser(userId, tx)
+          : [];
+
+        await deleteProfileById(
+          profileId,
+          { actor, details: toDeletionAuditDetails(summary) },
+          tx,
+        );
+        return { summary, userId, signatureKeys };
+      },
+    );
 
     // The database rows are gone, so the deletion stands even if storage
     // fails. Log the leftover keys (storage paths made of IDs, no names) so
@@ -212,11 +253,30 @@ export const SchoolAssistantsFacade = {
         "[school-assistants] could not delete signature files after deleting a Schulbegleiter",
       );
     }
-
-    return {
-      summary,
-      signatureFiles: { deleted: files.deleted, failed: files.failed.length },
+    const signatureFiles = {
+      deleted: files.deleted,
+      failed: files.failed.length,
     };
+
+    if (userId) {
+      // Storage is outside the transaction, so this is a record of its own.
+      // The deletion has already happened: a failure to record it is logged,
+      // not shown to the admin as a failed deletion.
+      try {
+        await recordSignatureFilesDeleted(actor, {
+          profileId,
+          userId,
+          ...signatureFiles,
+        });
+      } catch (err) {
+        logger.error(
+          { err, profileId, userId, ...signatureFiles },
+          "[school-assistants] could not record the signature file deletion in the audit log",
+        );
+      }
+    }
+
+    return { summary, signatureFiles };
   },
 
   async getEmailForResend(profileId: string) {

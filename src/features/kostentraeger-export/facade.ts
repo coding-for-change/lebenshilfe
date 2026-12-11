@@ -1,8 +1,10 @@
+import { createHash } from "crypto";
 import {
   ExportRequestSchema,
   PoolExportRequestSchema,
   type ExportDay,
   type ExportDocument,
+  type ExportFile,
   type ExportMonth,
   type ExportRequest,
   type PoolExportRequest,
@@ -11,12 +13,14 @@ import {
 import {
   findChildForExport,
   findPoolForExport,
+  insertExportAuditRecord,
   listEventsForChildInRange,
   listEventsForPoolInRange,
   listUnsignedEventsForChildInRange,
   listUnsignedEventsForPoolInRange,
   type ExportEvent,
 } from "./services";
+import type { AuditActor } from "@/lib/audit";
 import {
   dateLabelShort,
   daysInMonth,
@@ -285,6 +289,44 @@ function exportRange(request: {
   };
 }
 
+/**
+ * The documents of an export, and what the audit record needs to know about
+ * the entries in them.
+ */
+export type ExportBuild = {
+  documents: ExportDocument[];
+  /** Signed entries the documents were built from. */
+  entryCount: number;
+  /** The Schulbegleiter whose entries are in the export. */
+  schulbegleiterUserIds: string[];
+};
+
+function exportBuild(
+  documents: ExportDocument[],
+  events: ExportEvent[],
+): ExportBuild {
+  return {
+    documents,
+    entryCount: events.length,
+    schulbegleiterUserIds: [...new Set(events.map((e) => e.userId))].sort(),
+  };
+}
+
+function monthMarker(marker: { year: number; month: number }): string {
+  return `${marker.year}-${String(marker.month).padStart(2, "0")}`;
+}
+
+/** SHA-256 and size of each generated file, as the admin downloads it. */
+function fileChecksums(files: ExportFile[]) {
+  return files.map((file) => {
+    const bytes = Buffer.from(file.base64, "base64");
+    return {
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      sizeBytes: bytes.length,
+    };
+  });
+}
+
 function toUnsignedEntries(
   events: Awaited<ReturnType<typeof listUnsignedEventsForChildInRange>>,
 ): UnsignedEntry[] {
@@ -327,7 +369,7 @@ export const CostBearerExportFacade = {
    *
    * Free of HTTP/session context so it can be reused from scripts or CRON.
    */
-  async build(input: ExportRequest): Promise<ExportDocument[]> {
+  async build(input: ExportRequest): Promise<ExportBuild> {
     const request = ExportRequestSchema.parse(input);
 
     const child = await findChildForExport(request.childId);
@@ -363,21 +405,24 @@ export const CostBearerExportFacade = {
     );
 
     if (request.scope === "combined") {
-      return [
-        {
-          subjectName: childName,
-          schulbegleiterName: null,
-          months: months.map((marker) =>
-            buildMonth(
-              marker.year,
-              marker.month,
-              events,
-              fillTarget,
-              quarterHour,
+      return exportBuild(
+        [
+          {
+            subjectName: childName,
+            schulbegleiterName: null,
+            months: months.map((marker) =>
+              buildMonth(
+                marker.year,
+                marker.month,
+                events,
+                fillTarget,
+                quarterHour,
+              ),
             ),
-          ),
-        },
-      ];
+          },
+        ],
+        events,
+      );
     }
 
     // per-assistant: group entries by the Schulbegleiter who logged them.
@@ -415,22 +460,25 @@ export const CostBearerExportFacade = {
       ),
     );
 
-    return sortedAssistants.map((assistant, assistantIndex) => ({
-      subjectName: childName,
-      schulbegleiterName: assistant.name,
-      months: months.map((marker, monthIndex) =>
-        buildMonth(
-          marker.year,
-          marker.month,
-          assistant.events,
-          targetsByMonth[monthIndex][assistantIndex],
-          quarterHour,
+    return exportBuild(
+      sortedAssistants.map((assistant, assistantIndex) => ({
+        subjectName: childName,
+        schulbegleiterName: assistant.name,
+        months: months.map((marker, monthIndex) =>
+          buildMonth(
+            marker.year,
+            marker.month,
+            assistant.events,
+            targetsByMonth[monthIndex][assistantIndex],
+            quarterHour,
+          ),
         ),
-      ),
-    }));
+      })),
+      events,
+    );
   },
 
-  async buildForPool(input: PoolExportRequest): Promise<ExportDocument[]> {
+  async buildForPool(input: PoolExportRequest): Promise<ExportBuild> {
     const request = PoolExportRequestSchema.parse(input);
 
     const pool = await findPoolForExport(request.poolId);
@@ -454,15 +502,24 @@ export const CostBearerExportFacade = {
     );
 
     if (request.scope === "combined") {
-      return [
-        {
-          subjectName: pool.name,
-          schulbegleiterName: null,
-          months: months.map((marker) =>
-            buildMonth(marker.year, marker.month, events, null, noQuarterHour),
-          ),
-        },
-      ];
+      return exportBuild(
+        [
+          {
+            subjectName: pool.name,
+            schulbegleiterName: null,
+            months: months.map((marker) =>
+              buildMonth(
+                marker.year,
+                marker.month,
+                events,
+                null,
+                noQuarterHour,
+              ),
+            ),
+          },
+        ],
+        events,
+      );
     }
 
     const byAssistant = new Map<
@@ -484,20 +541,71 @@ export const CostBearerExportFacade = {
       );
     }
 
-    return [...byAssistant.values()]
-      .sort((a, b) => a.name.localeCompare(b.name, "de"))
-      .map((assistant) => ({
-        subjectName: pool.name,
-        schulbegleiterName: assistant.name,
-        months: months.map((marker) =>
-          buildMonth(
-            marker.year,
-            marker.month,
-            assistant.events,
-            null,
-            noQuarterHour,
+    return exportBuild(
+      [...byAssistant.values()]
+        .sort((a, b) => a.name.localeCompare(b.name, "de"))
+        .map((assistant) => ({
+          subjectName: pool.name,
+          schulbegleiterName: assistant.name,
+          months: months.map((marker) =>
+            buildMonth(
+              marker.year,
+              marker.month,
+              assistant.events,
+              null,
+              noQuarterHour,
+            ),
           ),
-        ),
-      }));
+        })),
+      events,
+    );
+  },
+
+  /**
+   * Records a generated export in the audit log: its parameters, how many
+   * entries went into it, and the SHA-256 checksum of each file, so a file a
+   * cost bearer received can later be matched to this export. Call it after
+   * the files are rendered and before they are handed out.
+   */
+  async recordExport(
+    actor: AuditActor,
+    args:
+      | { request: ExportRequest; build: ExportBuild; files: ExportFile[] }
+      | {
+          request: PoolExportRequest;
+          build: ExportBuild;
+          files: ExportFile[];
+        },
+  ) {
+    const { request, build, files } = args;
+    const common = {
+      format: request.format,
+      scope: request.scope,
+      from: monthMarker(request.from),
+      to: monthMarker(request.to),
+      embedSignatures: request.embedSignatures,
+      exportWithoutUnsigned: request.exportWithoutUnsigned,
+      entryCount: build.entryCount,
+      schulbegleiterUserIds: build.schulbegleiterUserIds,
+      files: fileChecksums(files),
+    };
+    if ("childId" in request) {
+      await insertExportAuditRecord({
+        actor,
+        action: "COST_BEARER_EXPORT_GENERATED",
+        objectType: "Child",
+        objectId: request.childId,
+        childId: request.childId,
+        details: { ...common, fillWithIndirect: request.fillWithIndirect },
+      });
+    } else {
+      await insertExportAuditRecord({
+        actor,
+        action: "POOL_EXPORT_GENERATED",
+        objectType: "Pool",
+        objectId: request.poolId,
+        details: common,
+      });
+    }
   },
 };

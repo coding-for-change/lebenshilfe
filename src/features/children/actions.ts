@@ -4,6 +4,7 @@ import { serverAction } from "@/lib/server-action";
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin, requireAuth } from "@/lib/auth-guards";
+import { auditActor } from "@/lib/audit";
 import { downloadObject } from "@/lib/storage";
 import { ChildrenFacade } from "./facade";
 import type {
@@ -190,8 +191,8 @@ export const listWorkEventsForChildAction = serverAction(
 
 export const createWorkEventAsAdminAction = serverAction(
   async (input: WorkEventInput) => {
-    await requireAdmin();
-    await ChildrenFacade.createWorkEventAsAdmin(input);
+    const actor = auditActor(await requireAdmin());
+    await ChildrenFacade.createWorkEventAsAdmin(actor, input);
     revalidatePath(ROUTE);
     return { success: true as const };
   },
@@ -199,24 +200,24 @@ export const createWorkEventAsAdminAction = serverAction(
 
 export const updateWorkEventAsAdminAction = serverAction(
   async (id: string, input: UpdateWorkEventInput) => {
-    await requireAdmin();
-    await ChildrenFacade.updateWorkEventAsAdmin(id, input);
+    const actor = auditActor(await requireAdmin());
+    await ChildrenFacade.updateWorkEventAsAdmin(actor, id, input);
     revalidatePath(ROUTE);
     return { success: true as const };
   },
 );
 
 export const deleteWorkEventAsAdminAction = serverAction(async (id: string) => {
-  await requireAdmin();
-  await ChildrenFacade.deleteWorkEventAsAdmin(id);
+  const actor = auditActor(await requireAdmin());
+  await ChildrenFacade.deleteWorkEventAsAdmin(actor, id);
   revalidatePath(ROUTE);
   return { success: true as const };
 });
 
 export const restoreWorkEventAsAdminAction = serverAction(
   async (id: string) => {
-    await requireAdmin();
-    await ChildrenFacade.restoreWorkEventAsAdmin(id);
+    const actor = auditActor(await requireAdmin());
+    await ChildrenFacade.restoreWorkEventAsAdmin(actor, id);
     revalidatePath(ROUTE);
     return { success: true as const };
   },

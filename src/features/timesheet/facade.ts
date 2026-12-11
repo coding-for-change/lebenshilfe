@@ -25,6 +25,8 @@ import {
   insertPoolWorkEvent,
   insertSickEvent,
   insertWorkEvents,
+  listAllEntriesForDataExport,
+  listMonthlyReportsForDataExport,
   listMonthlyReportsForUser,
   signWorkEvents,
   softDeleteEventById,
@@ -92,6 +94,19 @@ export const TimesheetFacade = {
 
   async getMonthlyReport(userId: string, year: number, month: number) {
     return findMonthlyReport(userId, year, month);
+  },
+
+  /** All entries of a user, soft-deleted ones included (data-subject export). */
+  async listAllEntriesForDataExport(userId: string) {
+    return listAllEntriesForDataExport(userId);
+  },
+
+  /**
+   * A user's monthly reports with the supervisor's name, without the
+   * supervisor's signature (data-subject export).
+   */
+  async listMonthlyReportsForDataExport(userId: string) {
+    return listMonthlyReportsForDataExport(userId);
   },
 
   // The actor is the Schulbegleiter writing their own entry.

@@ -28,8 +28,10 @@ import {
   insertChildVertretungBlocks,
   insertIndirectWorkEvent,
   insertVertretungWorkEvent,
+  listAllRequestsForUserDataExport,
   listIndirectRequestsForUser,
   listPendingRequests,
+  listRequestsForChildDataExport,
   listRequestsForUser,
   rejectRequest,
   resolveRequest,
@@ -272,6 +274,16 @@ export const VertretungRequestsFacade = {
 
   async listForUser(userId: string, from: Date, to: Date) {
     return listRequestsForUser(userId, from, to);
+  },
+
+  /** Every request a user submitted, any status (data-subject export). */
+  async listAllForUserDataExport(userId: string) {
+    return listAllRequestsForUserDataExport(userId);
+  },
+
+  /** The requests matched to a child, any status (data-subject export). */
+  async listForChildDataExport(childId: string) {
+    return listRequestsForChildDataExport(childId);
   },
 
   async listIndirectForUser(userId: string, from: Date, to: Date) {

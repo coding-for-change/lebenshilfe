@@ -32,6 +32,7 @@ import {
 } from "./services";
 import { isMonthOverInBerlin, parseIsoDate } from "@/lib/dates";
 import { UserError } from "@/lib/action-result";
+import { assertNotFutureDate } from "@/lib/future-date";
 
 function assertMonthNotLocked(
   report: Awaited<ReturnType<typeof findMonthlyReport>>,
@@ -96,6 +97,9 @@ export const TimesheetFacade = {
     const { userId } = actor;
     logBusinessEvent("TIMESHEET_CREATED", { userId, type: input.type });
     const parsed = CreateEventSchema.parse(input);
+    // Work and indirect entries record what happened; only an own sick note
+    // may be filed ahead.
+    if (parsed.type !== "SICK") assertNotFutureDate(parsed.date);
     const date = parseIsoDate(parsed.date);
 
     const report = await findMonthlyReport(
@@ -165,6 +169,7 @@ export const TimesheetFacade = {
   ) {
     const { userId } = actor;
     const parsed = CreatePoolWorkEventSchema.parse(input);
+    assertNotFutureDate(parsed.date);
     const poolId = await getUserPoolId(userId);
     if (!poolId) {
       throw new UserError("Du bist keinem Pool zugewiesen.");

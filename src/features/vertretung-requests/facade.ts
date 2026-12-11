@@ -41,6 +41,7 @@ import {
   PendingVertretungStatus,
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
+import { assertNotFutureDate } from "@/lib/future-date";
 
 // Every write records who did it (the actor, passed down from the action) in
 // the audit log, in the same transaction as the change.
@@ -49,6 +50,7 @@ export const VertretungRequestsFacade = {
   async create(actor: AuditActor, input: CreateVertretungRequestInput) {
     const substituteUserId = actor.userId;
     const parsed = CreateVertretungRequestSchema.parse(input);
+    assertNotFutureDate(parsed.date);
 
     const signatureKey = `signatures/vertretung-requests/${randomUUID()}.png`;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
@@ -332,6 +334,7 @@ export const VertretungRequestsFacade = {
   ) {
     const substituteUserId = actor.userId;
     const parsed = CreateIndirectPendingRequestSchema.parse(input);
+    assertNotFutureDate(parsed.date);
 
     const signatureKey = `signatures/indirect-requests/${randomUUID()}.png`;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);

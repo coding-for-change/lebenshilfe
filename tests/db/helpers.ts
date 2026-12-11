@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { describe } from "vitest";
+import { describe, expect } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { EventType, Role, type Prisma } from "@/generated/prisma";
+import type { ActionResult } from "@/lib/action-result";
 import type { TestUser } from "../session";
 
 // Origin: describeDb and resetDatabase from tests/db/helpers.ts on
-// feat/data-subject-export (#381). The fixtures below (createUser,
-// createSchoolAssistant, createChild, assign, createEntry) come with the
-// Schulbegleiter deletion tests (#378); the other fixtures there
-// (auditRecords, ...) and ok()/asText() belong to the feature PRs whose tests
-// use them.
+// feat/data-subject-export (#381). createUser, createSchoolAssistant,
+// createChild, assign and createEntry come with the Schulbegleiter deletion
+// tests (#378); SIGNATURE, auditRecords and ok()/asText() come with the audit
+// log tests (#380).
 
 /** Runs only with a test database (TEST_DATABASE_URL, see tests/setup.ts). */
 export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);
@@ -31,6 +31,9 @@ export async function resetDatabase() {
     await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 1");
   });
 }
+
+/** A signature as the timesheet forms send it (≥ 100 base64 characters). */
+export const SIGNATURE = "A".repeat(120);
 
 export async function createUser(
   role: Role,
@@ -100,4 +103,21 @@ export async function createEntry(
       ...data,
     },
   });
+}
+
+export async function auditRecords(where: Prisma.AuditLogWhereInput = {}) {
+  return prisma.auditLog.findMany({ where, orderBy: { id: "asc" } });
+}
+
+/** Unwraps a Server Action result, failing the test on { ok: false }. */
+export function ok<T>(result: ActionResult<T>): T {
+  if (!result.ok) expect.fail(`action failed: ${result.error}`);
+  return result.data;
+}
+
+/** All of a value as text, to check that something is not in it. */
+export function asText(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    typeof v === "bigint" ? v.toString() : v,
+  );
 }

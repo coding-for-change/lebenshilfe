@@ -5,7 +5,7 @@ import { vi } from "vitest";
 // Origin: the generic parts of tests/setup.ts on feat/data-subject-export
 // (#381): the test-database check, the env defaults and the next/cache and
 // storage mocks. The mail mock and the auth-guard mock with actAs()
-// (tests/session.ts) stay in the feature PRs that need them.
+// (tests/session.ts) come with the audit log tests (#380).
 
 // Database tests run only against a database named for tests
 // (TEST_DATABASE_URL, e.g. mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test).
@@ -46,3 +46,32 @@ vi.mock("@/lib/storage", () => ({
     failed: [] as string[],
   })),
 }));
+
+// No mail in tests.
+vi.mock("@/lib/mail", () => ({
+  sendMail: vi.fn(async () => undefined),
+}));
+
+// Server Actions read the session through these guards; tests choose the
+// signed-in user with actAs() (tests/session.ts).
+vi.mock("@/lib/auth-guards", async () => {
+  const { testSession } = await import("./session");
+  const refuse = (why: string): never => {
+    throw new Error(`test auth guard: ${why}`);
+  };
+  const isAdmin = (role: string) => role === "ADMIN" || role === "OWNER";
+  return {
+    getSession: async () =>
+      testSession.user ? { user: testSession.user } : null,
+    hasPendingTwoFactor: async () => false,
+    requireAuth: async () => testSession.user ?? refuse("not signed in"),
+    requireAdmin: async () => {
+      const user = testSession.user ?? refuse("not signed in");
+      return isAdmin(user.role) ? user : refuse("not an admin");
+    },
+    requireOwner: async () => {
+      const user = testSession.user ?? refuse("not signed in");
+      return user.role === "OWNER" ? user : refuse("not an owner");
+    },
+  };
+});

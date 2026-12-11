@@ -19,6 +19,7 @@ import {
   type UpdateWorkEventInput,
 } from "./schemas";
 import { logBusinessEvent } from "@/lib/logger";
+import type { AuditActor } from "@/lib/audit";
 import {
   createAssignment,
   createChild,
@@ -357,22 +358,26 @@ export const ChildrenFacade = {
     }
   },
 
-  async createWorkEventAsAdmin(input: WorkEventInput) {
+  async createWorkEventAsAdmin(actor: AuditActor, input: WorkEventInput) {
     const parsed = WorkEventSchema.parse(input);
-    return createWorkEventAsAdmin(parsed);
+    return createWorkEventAsAdmin(parsed, actor);
   },
 
-  async updateWorkEventAsAdmin(id: string, input: UpdateWorkEventInput) {
+  async updateWorkEventAsAdmin(
+    actor: AuditActor,
+    id: string,
+    input: UpdateWorkEventInput,
+  ) {
     const parsed = UpdateWorkEventSchema.parse(input);
-    return updateWorkEventAsAdmin(id, parsed);
+    return updateWorkEventAsAdmin(id, parsed, actor);
   },
 
-  async deleteWorkEventAsAdmin(id: string) {
-    return deleteWorkEventAsAdmin(id);
+  async deleteWorkEventAsAdmin(actor: AuditActor, id: string) {
+    return deleteWorkEventAsAdmin(id, actor);
   },
 
-  async restoreWorkEventAsAdmin(id: string) {
-    return restoreWorkEventAsAdmin(id);
+  async restoreWorkEventAsAdmin(actor: AuditActor, id: string) {
+    return restoreWorkEventAsAdmin(id, actor);
   },
 
   async listWorkEventsForChildInRange(childId: string, from: Date, to: Date) {

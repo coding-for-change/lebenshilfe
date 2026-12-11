@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { uploadSignaturePng } from "@/lib/storage";
 import { EventType } from "@/generated/prisma";
+import { entryAudit, recordAudit, type AuditActor } from "@/lib/audit";
+import { UserError } from "@/lib/action-result";
 import {
   WEEKDAYS,
   emptyAssignmentsByWeekday,
@@ -80,26 +82,43 @@ export async function getEventsForUserInMonth(
   return getEventsForUserInRange(userId, start, end);
 }
 
-export async function insertWorkEvents(args: {
-  userId: string;
-  childIds: string[];
-  date: Date;
-  startTime: string;
-  endTime: string;
-  note?: string | null;
-  signatureKey: string;
-}) {
-  return prisma.event.createMany({
-    data: args.childIds.map((childId) => ({
-      userId: args.userId,
-      childId,
-      type: EventType.WORK,
-      date: args.date,
-      startTime: args.startTime,
-      endTime: args.endTime,
-      note: args.note ?? null,
-      signatureKey: args.signatureKey,
-    })),
+// One row per child, created one by one (not createMany) so every entry's id
+// goes into its audit record.
+export async function insertWorkEvents(
+  args: {
+    userId: string;
+    childIds: string[];
+    date: Date;
+    startTime: string;
+    endTime: string;
+    note?: string | null;
+    signatureKey: string;
+  },
+  actor: AuditActor,
+) {
+  return prisma.$transaction(async (tx) => {
+    const events = [];
+    for (const childId of args.childIds) {
+      events.push(
+        await tx.event.create({
+          data: {
+            userId: args.userId,
+            childId,
+            type: EventType.WORK,
+            date: args.date,
+            startTime: args.startTime,
+            endTime: args.endTime,
+            note: args.note ?? null,
+            signatureKey: args.signatureKey,
+          },
+        }),
+      );
+    }
+    await recordAudit(
+      tx,
+      events.map((event) => entryAudit("ENTRY_CREATED", actor, event)),
+    );
+    return events;
   });
 }
 
@@ -111,17 +130,41 @@ export async function getUserPoolId(userId: string): Promise<string | null> {
   return profile?.poolId ?? null;
 }
 
-export async function insertPoolWorkEvent(args: {
+type NewEvent = {
   userId: string;
-  poolId: string;
+  childId: string | null;
+  poolId?: string | null;
+  type: EventType;
   date: Date;
-  startTime: string;
-  endTime: string;
-  note?: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  note: string | null;
   signatureKey: string;
-}) {
-  return prisma.event.create({
-    data: {
+};
+
+// Creates one entry and its audit record in one transaction.
+async function insertEventWithAudit(data: NewEvent, actor: AuditActor) {
+  return prisma.$transaction(async (tx) => {
+    const event = await tx.event.create({ data });
+    await recordAudit(tx, entryAudit("ENTRY_CREATED", actor, event));
+    return event;
+  });
+}
+
+export async function insertPoolWorkEvent(
+  args: {
+    userId: string;
+    poolId: string;
+    date: Date;
+    startTime: string;
+    endTime: string;
+    note?: string | null;
+    signatureKey: string;
+  },
+  actor: AuditActor,
+) {
+  return insertEventWithAudit(
+    {
       userId: args.userId,
       poolId: args.poolId,
       childId: null,
@@ -132,17 +175,21 @@ export async function insertPoolWorkEvent(args: {
       note: args.note ?? null,
       signatureKey: args.signatureKey,
     },
-  });
+    actor,
+  );
 }
 
-export async function insertSickEvent(args: {
-  userId: string;
-  date: Date;
-  note?: string | null;
-  signatureKey: string;
-}) {
-  return prisma.event.create({
-    data: {
+export async function insertSickEvent(
+  args: {
+    userId: string;
+    date: Date;
+    note?: string | null;
+    signatureKey: string;
+  },
+  actor: AuditActor,
+) {
+  return insertEventWithAudit(
+    {
       userId: args.userId,
       childId: null,
       type: EventType.SICK,
@@ -152,20 +199,24 @@ export async function insertSickEvent(args: {
       note: args.note ?? null,
       signatureKey: args.signatureKey,
     },
-  });
+    actor,
+  );
 }
 
-export async function insertIndirectEvent(args: {
-  userId: string;
-  childId: string;
-  date: Date;
-  startTime: string;
-  endTime: string;
-  note: string;
-  signatureKey: string;
-}) {
-  return prisma.event.create({
-    data: {
+export async function insertIndirectEvent(
+  args: {
+    userId: string;
+    childId: string;
+    date: Date;
+    startTime: string;
+    endTime: string;
+    note: string;
+    signatureKey: string;
+  },
+  actor: AuditActor,
+) {
+  return insertEventWithAudit(
+    {
       userId: args.userId,
       childId: args.childId,
       type: EventType.INDIRECT,
@@ -175,7 +226,8 @@ export async function insertIndirectEvent(args: {
       note: args.note,
       signatureKey: args.signatureKey,
     },
-  });
+    actor,
+  );
 }
 
 export async function getEventsForChildInRange(
@@ -200,23 +252,49 @@ export async function signWorkEvents(
   userId: string,
   eventIds: string[],
   signatureKey: string,
+  actor: AuditActor,
 ) {
-  return prisma.event.updateMany({
-    where: {
-      id: { in: eventIds },
-      userId,
-      // Admins correct both kinds in the child's history; both need the
-      // Schulbegleiter's signature before they are billed.
-      type: { in: [EventType.WORK, EventType.INDIRECT] },
-      signatureKey: null,
-      deleted: false,
-    },
-    data: { signatureKey },
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.event.updateMany({
+      where: {
+        id: { in: eventIds },
+        userId,
+        // Admins correct both kinds in the child's history; both need the
+        // Schulbegleiter's signature before they are billed.
+        type: { in: [EventType.WORK, EventType.INDIRECT] },
+        signatureKey: null,
+        deleted: false,
+      },
+      data: { signatureKey },
+    });
+    // The key is new for every confirmation, so exactly the rows this call
+    // signed carry it.
+    const signed = await tx.event.findMany({
+      where: { id: { in: eventIds }, signatureKey },
+    });
+    await recordAudit(
+      tx,
+      signed.map((event) => entryAudit("ENTRY_SIGNED", actor, event)),
+    );
+    return { count };
   });
 }
 
-export async function deleteEventById(id: string) {
-  return prisma.event.delete({ where: { id } });
+// A withdrawn entry is kept as a soft delete (hidden everywhere but the
+// admin's history), so the audit log never points at a record that is gone.
+export async function softDeleteEventById(id: string, actor: AuditActor) {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.event.updateMany({
+      where: { id, deleted: false },
+      data: { deleted: true },
+    });
+    if (count === 0) throw new UserError("Eintrag nicht gefunden.");
+    const event = await tx.event.findUniqueOrThrow({ where: { id } });
+    await recordAudit(
+      tx,
+      entryAudit("ENTRY_DELETED", actor, event, { mode: "soft" }),
+    );
+  });
 }
 
 export async function findMonthlyReport(
@@ -236,14 +314,28 @@ export async function listMonthlyReportsForUser(userId: string) {
   });
 }
 
-export async function insertMonthlyReport(args: {
-  userId: string;
-  year: number;
-  month: number;
-  supervisorName: string;
-  supervisorSignatureKey: string;
-}) {
-  return prisma.monthlyReport.create({ data: args });
+export async function insertMonthlyReport(
+  args: {
+    userId: string;
+    year: number;
+    month: number;
+    supervisorName: string;
+    supervisorSignatureKey: string;
+  },
+  actor: AuditActor,
+) {
+  return prisma.$transaction(async (tx) => {
+    const report = await tx.monthlyReport.create({ data: args });
+    await recordAudit(tx, {
+      actor,
+      action: "MONTHLY_REPORT_SUBMITTED",
+      objectType: "MonthlyReport",
+      objectId: report.id,
+      subjectUserId: report.userId,
+      details: { year: report.year, month: report.month },
+    });
+    return report;
+  });
 }
 
 export async function uploadSignature(key: string, pngBase64: string) {

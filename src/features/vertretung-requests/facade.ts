@@ -15,13 +15,13 @@ import {
   type VertretungPrefillResult,
 } from "./schemas";
 import { parseIsoDate, timeToMinutes } from "@/lib/dates";
+import type { AuditActor } from "@/lib/audit";
 import {
   countPendingRequests,
   createPendingVertretungRequest,
   deleteChildVertretungForSubstitute,
   deleteOwnRequest,
   deletePendingVertretungRequestById,
-  deleteWorkEventsForSubstituteOnDate,
   findExistingVertretungForSubstitute,
   findRequestById,
   getScheduleTimeBlocks,
@@ -33,6 +33,8 @@ import {
   listRequestsForUser,
   rejectRequest,
   resolveRequest,
+  runInTransaction,
+  softDeleteWorkEventsForSubstituteOnDate,
 } from "./services";
 import {
   PendingRequestKind,
@@ -40,8 +42,12 @@ import {
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 
+// Every write records who did it (the actor, passed down from the action) in
+// the audit log, in the same transaction as the change.
 export const VertretungRequestsFacade = {
-  async create(substituteUserId: string, input: CreateVertretungRequestInput) {
+  // The actor is the Schulbegleiter submitting their own Vertretung.
+  async create(actor: AuditActor, input: CreateVertretungRequestInput) {
+    const substituteUserId = actor.userId;
     const parsed = CreateVertretungRequestSchema.parse(input);
 
     const signatureKey = `signatures/vertretung-requests/${randomUUID()}.png`;
@@ -61,14 +67,17 @@ export const VertretungRequestsFacade = {
         substituteUserId,
       });
       if (existingVertretung) {
-        await insertVertretungWorkEvent({
-          childId: match.childId,
-          userId: substituteUserId,
-          date,
-          startTime: parsed.startTime,
-          endTime: parsed.endTime,
-          signatureKey,
-        });
+        await insertVertretungWorkEvent(
+          {
+            childId: match.childId,
+            userId: substituteUserId,
+            date,
+            startTime: parsed.startTime,
+            endTime: parsed.endTime,
+            signatureKey,
+          },
+          actor,
+        );
         return null;
       }
 
@@ -86,47 +95,66 @@ export const VertretungRequestsFacade = {
             }))
           : [{ startTime: parsed.startTime, endTime: parsed.endTime }];
 
-      await insertChildVertretungBlocks({
-        childId: match.childId,
-        substituteUserId,
-        date,
-        blocks: timeBlocks,
-      });
+      return runInTransaction(async (tx) => {
+        await insertChildVertretungBlocks(
+          {
+            childId: match.childId,
+            substituteUserId,
+            date,
+            blocks: timeBlocks,
+          },
+          tx,
+        );
 
-      await insertVertretungWorkEvent({
-        childId: match.childId,
-        userId: substituteUserId,
-        date,
-        startTime: parsed.startTime,
-        endTime: parsed.endTime,
-        signatureKey,
-      });
+        const request = await createPendingVertretungRequest(
+          {
+            substituteUserId,
+            childNameText: parsed.childNameText,
+            date,
+            startTime: parsed.startTime,
+            endTime: parsed.endTime,
+            signatureKey,
+            matchedChildId: match.childId,
+            matchConfidence: null,
+            status: PendingVertretungStatus.RESOLVED,
+          },
+          actor,
+          tx,
+        );
 
-      return createPendingVertretungRequest({
+        await insertVertretungWorkEvent(
+          {
+            childId: match.childId,
+            userId: substituteUserId,
+            date,
+            startTime: parsed.startTime,
+            endTime: parsed.endTime,
+            signatureKey,
+            requestId: request.id,
+          },
+          actor,
+          tx,
+        );
+
+        return request;
+      });
+    }
+
+    // No exact match — goes to admin queue.
+    return createPendingVertretungRequest(
+      {
         substituteUserId,
         childNameText: parsed.childNameText,
         date,
         startTime: parsed.startTime,
         endTime: parsed.endTime,
         signatureKey,
-        matchedChildId: match.childId,
+        matchedChildId: null,
         matchConfidence: null,
-        status: PendingVertretungStatus.RESOLVED,
-      });
-    }
-
-    // No exact match — goes to admin queue.
-    return createPendingVertretungRequest({
-      substituteUserId,
-      childNameText: parsed.childNameText,
-      date,
-      startTime: parsed.startTime,
-      endTime: parsed.endTime,
-      signatureKey,
-      matchedChildId: null,
-      matchConfidence: null,
-      status: PendingVertretungStatus.PENDING,
-    });
+        status: PendingVertretungStatus.PENDING,
+      },
+      actor,
+    );
   },
 
   // Reuses the same exact-match rule that auto-assigns on submit, so prefill and
@@ -179,7 +207,7 @@ export const VertretungRequestsFacade = {
 
   async resolve(
     id: string,
-    adminUserId: string,
+    actor: AuditActor,
     input: ResolveVertretungRequestInput,
   ) {
     const parsed = ResolveVertretungRequestSchema.parse(input);
@@ -199,30 +227,47 @@ export const VertretungRequestsFacade = {
         ? schedules.map((s) => ({ startTime: s.startTime, endTime: s.endTime }))
         : [{ startTime: request.startTime, endTime: request.endTime }];
 
-    await deleteChildVertretungForSubstitute({
-      childId: parsed.childId,
-      substituteUserId: request.substituteUserId,
-      date,
-    });
-    await insertChildVertretungBlocks({
-      childId: parsed.childId,
-      substituteUserId: request.substituteUserId,
-      date,
-      blocks: timeBlocks,
-    });
+    return runInTransaction(async (tx) => {
+      // Resolving first claims the request (only a PENDING one), so a second,
+      // concurrent decision rolls back before it writes anything.
+      const resolved = await resolveRequest(id, parsed.childId, actor, tx);
 
-    // Create a signed work Event so the Einsatz appears in the child's calendar.
-    // The SB already signed the request — reuse the same signatureKey.
-    await insertVertretungWorkEvent({
-      childId: parsed.childId,
-      userId: request.substituteUserId,
-      date,
-      startTime: request.startTime,
-      endTime: request.endTime,
-      signatureKey: request.signatureKey,
-    });
+      await deleteChildVertretungForSubstitute(
+        {
+          childId: parsed.childId,
+          substituteUserId: request.substituteUserId,
+          date,
+        },
+        tx,
+      );
+      await insertChildVertretungBlocks(
+        {
+          childId: parsed.childId,
+          substituteUserId: request.substituteUserId,
+          date,
+          blocks: timeBlocks,
+        },
+        tx,
+      );
 
-    return resolveRequest(id, parsed.childId, adminUserId);
+      // Create a signed work Event so the Einsatz appears in the child's calendar.
+      // The SB already signed the request — reuse the same signatureKey.
+      await insertVertretungWorkEvent(
+        {
+          childId: parsed.childId,
+          userId: request.substituteUserId,
+          date,
+          startTime: request.startTime,
+          endTime: request.endTime,
+          signatureKey: request.signatureKey,
+          requestId: id,
+        },
+        actor,
+        tx,
+      );
+
+      return resolved;
+    });
   },
 
   async listForUser(userId: string, from: Date, to: Date) {
@@ -233,8 +278,8 @@ export const VertretungRequestsFacade = {
     return listIndirectRequestsForUser(userId, from, to);
   },
 
-  async deleteOwn(id: string, userId: string) {
-    return deleteOwnRequest(id, userId);
+  async deleteOwn(id: string, actor: AuditActor) {
+    return deleteOwnRequest(id, actor);
   },
 
   /**
@@ -242,7 +287,8 @@ export const VertretungRequestsFacade = {
    * admin-resolved): removes the linked work Event, the ChildVertretung
    * block(s), and the PendingVertretungRequest record itself.
    */
-  async deleteOwnVertretung(requestId: string, userId: string) {
+  async deleteOwnVertretung(requestId: string, actor: AuditActor) {
+    const userId = actor.userId;
     const request = await findRequestById(requestId);
     if (!request) throw new UserError("Antrag nicht gefunden.");
     if (request.substituteUserId !== userId) {
@@ -250,29 +296,29 @@ export const VertretungRequestsFacade = {
     }
 
     const childId = request.resolvedChildId ?? request.matchedChildId;
-    if (childId) {
-      await deleteWorkEventsForSubstituteOnDate({
-        userId,
-        childId,
-        date: request.date,
-      });
-      await deleteChildVertretungForSubstitute({
-        childId,
-        substituteUserId: userId,
-        date: request.date,
-      });
-    }
-
-    await deletePendingVertretungRequestById(requestId);
+    await runInTransaction(async (tx) => {
+      if (childId) {
+        await softDeleteWorkEventsForSubstituteOnDate(
+          { userId, childId, date: request.date, requestId },
+          actor,
+          tx,
+        );
+        await deleteChildVertretungForSubstitute(
+          { childId, substituteUserId: userId, date: request.date },
+          tx,
+        );
+      }
+      await deletePendingVertretungRequestById(requestId, actor, tx);
+    });
   },
 
-  async reject(id: string, adminUserId: string) {
+  async reject(id: string, actor: AuditActor) {
     const request = await findRequestById(id);
     if (!request) throw new UserError("Antrag nicht gefunden.");
     if (request.status !== PendingVertretungStatus.PENDING) {
       throw new UserError("Dieser Antrag wurde bereits bearbeitet.");
     }
-    return rejectRequest(id, adminUserId);
+    return rejectRequest(id, actor);
   },
 
   /**
@@ -281,28 +327,32 @@ export const VertretungRequestsFacade = {
    * Caller (Use Case) hat den exactMatchChild-Check schon gemacht.
    */
   async createIndirectPending(
-    substituteUserId: string,
+    actor: AuditActor,
     input: CreateIndirectPendingRequestInput,
   ) {
+    const substituteUserId = actor.userId;
     const parsed = CreateIndirectPendingRequestSchema.parse(input);
 
     const signatureKey = `signatures/indirect-requests/${randomUUID()}.png`;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
 
     const date = parseIsoDate(parsed.date);
-    return createPendingVertretungRequest({
-      kind: PendingRequestKind.INDIRECT,
-      substituteUserId,
-      childNameText: parsed.childNameText,
-      date,
-      startTime: parsed.startTime,
-      endTime: parsed.endTime,
-      signatureKey,
-      note: parsed.note,
-      matchedChildId: null,
-      matchConfidence: null,
-      status: PendingVertretungStatus.PENDING,
-    });
+    return createPendingVertretungRequest(
+      {
+        kind: PendingRequestKind.INDIRECT,
+        substituteUserId,
+        childNameText: parsed.childNameText,
+        date,
+        startTime: parsed.startTime,
+        endTime: parsed.endTime,
+        signatureKey,
+        note: parsed.note,
+        matchedChildId: null,
+        matchConfidence: null,
+        status: PendingVertretungStatus.PENDING,
+      },
+      actor,
+    );
   },
 
   async listPendingIndirect() {
@@ -320,7 +370,7 @@ export const VertretungRequestsFacade = {
    */
   async resolveIndirect(
     id: string,
-    adminUserId: string,
+    actor: AuditActor,
     input: ResolveIndirectRequestInput,
   ) {
     const parsed = ResolveIndirectRequestSchema.parse(input);
@@ -337,16 +387,24 @@ export const VertretungRequestsFacade = {
       throw new UserError("Antrag enthält keine Notiz.");
     }
 
-    await insertIndirectWorkEvent({
-      childId: parsed.childId,
-      userId: request.substituteUserId,
-      date: request.date,
-      startTime: request.startTime,
-      endTime: request.endTime,
-      signatureKey: request.signatureKey,
-      note: request.note,
+    const note = request.note;
+    return runInTransaction(async (tx) => {
+      const resolved = await resolveRequest(id, parsed.childId, actor, tx);
+      await insertIndirectWorkEvent(
+        {
+          childId: parsed.childId,
+          userId: request.substituteUserId,
+          date: request.date,
+          startTime: request.startTime,
+          endTime: request.endTime,
+          signatureKey: request.signatureKey,
+          note,
+          requestId: id,
+        },
+        actor,
+        tx,
+      );
+      return resolved;
     });
-
-    return resolveRequest(id, parsed.childId, adminUserId);
   },
 };

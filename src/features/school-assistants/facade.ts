@@ -1,22 +1,31 @@
-import { SchulbegleiterStatus } from "@/generated/prisma";
+import { Role, SchulbegleiterStatus } from "@/generated/prisma";
 import {
   CreateSchulbegleiterSchema,
+  DELETION_CONFIRMATION_MISMATCH,
+  DeleteSchulbegleiterSchema,
+  matchesDeletionConfirmation,
   UpdateSchulbegleiterSchema,
   type CreateSchoolAssistantInput,
+  type DeleteSchoolAssistantInput,
+  type SchoolAssistantDeletionSummary,
   type UpdateSchoolAssistantInput,
 } from "./schemas";
 import {
   createProfileWithAttendances,
   deleteProfileById,
+  deleteSignatureFiles,
+  findDeletionImpact,
   findProfileByEmail,
   findProfileById,
   linkUserToProfileByEmail,
   listProfiles,
+  listSignatureKeysForUser,
   updateProfilePartial,
   listWorkEventsForUser,
 } from "./services";
-import { logBusinessEvent } from "@/lib/logger";
+import { logBusinessEvent, logger } from "@/lib/logger";
 import { UserError } from "@/lib/action-result";
+import { formatIsoDateUtc } from "@/lib/utils";
 
 function toFields(input: CreateSchoolAssistantInput) {
   return {
@@ -36,6 +45,45 @@ function toAttendances(input: CreateSchoolAssistantInput) {
     workshopId: w.workshopId,
     attendedOn: new Date(`${w.attendedOn}T00:00:00.000Z`),
   }));
+}
+
+type DeletionImpact = NonNullable<
+  Awaited<ReturnType<typeof findDeletionImpact>>
+>;
+
+function toDeletionSummary(
+  impact: DeletionImpact,
+): SchoolAssistantDeletionSummary {
+  const { user } = impact;
+  // Mirrors deleteProfileById: only a Schulbegleiter login goes with the
+  // profile. An account that has since become an Admin or Hauptadmin stays,
+  // and so do its entries, reports and requests.
+  const deletesAccount = !!user && user.role === Role.SCHOOL_ASSISTANT;
+  return {
+    account: !user ? "none" : deletesAccount ? "deleted" : "kept",
+    requiresTypedConfirmation: deletesAccount,
+    entries: {
+      total: deletesAccount ? user.entries : 0,
+      signed: deletesAccount ? user.signedEntries : 0,
+      firstDate:
+        deletesAccount && user.firstEntryDate
+          ? formatIsoDateUtc(user.firstEntryDate)
+          : null,
+      lastDate:
+        deletesAccount && user.lastEntryDate
+          ? formatIsoDateUtc(user.lastEntryDate)
+          : null,
+      history: deletesAccount ? user.historyEntries : 0,
+    },
+    monthlyReports: deletesAccount ? user.monthlyReports : 0,
+    requests: {
+      total: deletesAccount ? user.requests : 0,
+      open: deletesAccount ? user.openRequests : 0,
+    },
+    assignedChildren: impact.assignedChildren,
+    vertretungen: impact.vertretungen,
+    workshopAttendances: impact.workshopAttendances,
+  };
 }
 
 export const SchoolAssistantsFacade = {
@@ -111,8 +159,64 @@ export const SchoolAssistantsFacade = {
     return updateProfilePartial({ profileId, patch, attendances });
   },
 
-  async delete(profileId: string) {
+  /** What deleting this Schulbegleiter removes; null if the profile does not exist. */
+  async getDeletionSummary(
+    profileId: string,
+  ): Promise<SchoolAssistantDeletionSummary | null> {
+    const impact = await findDeletionImpact(profileId);
+    return impact ? toDeletionSummary(impact) : null;
+  },
+
+  /**
+   * Deletes the profile and, for a Schulbegleiter login, the account with all
+   * its entries, monthly reports and requests (database cascade), then the
+   * signature images in object storage.
+   *
+   * When an account goes, `input.confirmation` must be the typed confirmation
+   * phrase; this is checked here so no caller can skip it.
+   *
+   * Returns what was deleted, for logging and auditing by the caller.
+   */
+  async delete(profileId: string, input: DeleteSchoolAssistantInput) {
+    const parsed = DeleteSchulbegleiterSchema.parse(input);
+    const impact = await findDeletionImpact(profileId);
+    if (!impact) {
+      throw new UserError("Schulbegleiter nicht gefunden.");
+    }
+    const summary = toDeletionSummary(impact);
+    if (
+      summary.requiresTypedConfirmation &&
+      !matchesDeletionConfirmation(parsed.confirmation)
+    ) {
+      throw new UserError(DELETION_CONFIRMATION_MISMATCH);
+    }
+
+    // Read the keys while the rows that point at the files still exist.
+    const userId = summary.account === "deleted" ? impact.user?.id : undefined;
+    const signatureKeys = userId ? await listSignatureKeysForUser(userId) : [];
+
     await deleteProfileById(profileId);
+
+    // The database rows are gone, so the deletion stands even if storage
+    // fails. Log the leftover keys (storage paths made of IDs, no names) so
+    // they can be removed by hand.
+    const files = await deleteSignatureFiles(signatureKeys);
+    if (files.failed.length > 0) {
+      logger.error(
+        {
+          err: files.firstError,
+          profileId,
+          userId,
+          failedObjectKeys: files.failed,
+        },
+        "[school-assistants] could not delete signature files after deleting a Schulbegleiter",
+      );
+    }
+
+    return {
+      summary,
+      signatureFiles: { deleted: files.deleted, failed: files.failed.length },
+    };
   },
 
   async getEmailForResend(profileId: string) {

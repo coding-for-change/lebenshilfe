@@ -48,3 +48,15 @@ src/
 ## Manifesto Rules
 - **Deep-linking into a feature's `/services` folder is a build-breaking offense.**
 - **Every Feature MUST expose its logic through a single `facade.ts`.**
+
+## Audit log (cross-cutting, `src/lib/audit.ts`)
+
+Who signed in, and who created, changed, deleted, confirmed or exported which record, is written to the append-only `audit_log` table (issue #81).
+
+- **Actor down the layers.** The Server Action gets the session user from `requireAuth()` / `requireAdmin()` and turns it into `auditActor(user)` = `{ userId, role }`. It passes the actor through the Use Case and the Facade to the Service. Facades never read the session themselves.
+- **Same transaction.** The Service writes the change and its record together: `prisma.$transaction(async (tx) => { …change…; await recordAudit(tx, …) })`. When a Facade needs several Service writes to commit as one, the Service accepts the caller's transaction client (`withTransaction(db, …)` in `src/lib/prisma.ts`).
+- **No content of free text.** Structured fields (date, times, child, person, type) are stored old → new. Notes, absence reasons, support needs and typed child names are recorded as changed or present, never with their content (`auditChanges`, `entrySnapshot`).
+- **Append-only.** No code updates or deletes audit records, and the table has no foreign keys, so records survive the deletion of the actor or the record. A unit test guards both.
+- **Sign-in events** come from Better Auth: the `auditLogPlugin` (after `twoFactor`), the session delete hook (sign-out), `onPasswordReset`, and the user create hook (invitation accepted), all in `src/lib/auth.ts` / `src/lib/auth-audit.ts`.
+- **Entries are soft-deleted.** A single entry is never hard-deleted any more (`Event.deleted`), so the log never points at a record that is gone.
+- **Deleting a Schulbegleiter** still deletes their data on purpose (data minimisation). `SchoolAssistantsFacade.delete` locks the profile and its account, reads the deletion summary, checks the typed confirmation against it and deletes, all in one transaction, so the `SCHOOL_ASSISTANT_DELETED` record holds exactly the counts that went. The signature files are removed from storage after the commit; their result is a second record, `SIGNATURE_FILES_DELETED`, with counts only.

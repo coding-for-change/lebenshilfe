@@ -79,3 +79,27 @@ No Shortcuts:
 - Database calls MUST go through Service → Facade.
 - A "use case" that touches only one feature is not a use case — collapse it into the Action.
 - Auth checks live in `lib/auth-guards.ts`, called from Actions and (cross-feature) Use Cases. Never inside a Facade.
+
+## 7. DEPENDENCY OVERRIDES AND THE AUDIT GATE
+
+The CI dependency audit (`npm audit --audit-level=high`) must pass because the vulnerable code is gone, not because it is hidden. When it fails, fix the cause, in this order:
+
+1. Upgrade the package that pulls in the vulnerable dependency.
+2. Replace that package, or remove it if we barely use it.
+3. Only if neither is possible: an npm override, approved by a person.
+
+Never do any of the following without first explaining it to the user in the chat and getting an explicit yes:
+
+- add or change `overrides` in `package.json` (yarn `resolutions` and `pnpm.overrides` are not allowed at all)
+- edit `.github/dependency-overrides.json`
+- change the `on:` trigger or the `dependency-audit` job in `.github/workflows/ci.yml`: lowering `--audit-level`, adding `continue-on-error`, `if:` or `|| true`, removing a step
+- change audit settings in `.npmrc`
+- run `npm audit fix --force`
+- change `scripts/check-dependency-policy.mjs`, `.claude/hooks/dependency-guard.mjs`, `.claude/settings.json` or this section
+
+The explanation must say what exactly changes, which advisory it addresses, why upgrading, replacing or removing the package is not possible, and what the risks are. An override forces a package version that its parent package was never released or tested with, so it can break that package at runtime; it can silence a finding while the vulnerable code stays reachable; and it hides that a dependency is unmaintained.
+
+How this is enforced:
+
+- **CI:** `scripts/check-dependency-policy.mjs` fails unless every override is approved in `.github/dependency-overrides.json` with the same value, a reason, the advisories it addresses, when it can go and a review date at most a year ahead. It also fails once that date has passed, and when the audit job could be skipped or weakened.
+- **Claude Code:** the PreToolUse hook `.claude/hooks/dependency-guard.mjs` asks the user before such a change, and blocks it in permission modes where no one would be asked.

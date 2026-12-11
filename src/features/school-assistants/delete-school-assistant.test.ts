@@ -1,0 +1,242 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// The real chain runs: action → use case → facade. Only the edges are mocked:
+// the session, the database services, the invitations feature and the logger.
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/auth-guards", () => ({
+  requireAdmin: vi.fn(async () => ({ id: "admin-1", role: "ADMIN" })),
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/logger", () => ({
+  logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
+  logBusinessEvent: vi.fn(),
+}));
+vi.mock("@/features/invitations/facade", () => ({
+  InvitationFacade: { cancelOpenForEmail: vi.fn() },
+}));
+vi.mock("./services", () => ({
+  findProfileById: vi.fn(),
+  findDeletionImpact: vi.fn(),
+  listSignatureKeysForUser: vi.fn(),
+  deleteProfileById: vi.fn(),
+  deleteSignatureFiles: vi.fn(),
+}));
+
+import { Role } from "@/generated/prisma";
+import { InvitationFacade } from "@/features/invitations/facade";
+import { logger } from "@/lib/logger";
+import { runAction } from "@/lib/run-action";
+import {
+  deleteSchoolAssistantAction,
+  getSchoolAssistantDeletionSummaryAction,
+} from "./actions";
+import {
+  DELETION_CONFIRMATION_MISMATCH,
+  DELETION_CONFIRMATION_PHRASE,
+} from "./schemas";
+import * as services from "./services";
+
+const PROFILE_ID = "profile-1";
+const USER_ID = "user-1";
+
+type Impact = NonNullable<
+  Awaited<ReturnType<typeof services.findDeletionImpact>>
+>;
+
+function impactWithAccount(role: Role = Role.SCHOOL_ASSISTANT): Impact {
+  return {
+    assignedChildren: 3,
+    vertretungen: 2,
+    workshopAttendances: 1,
+    user: {
+      id: USER_ID,
+      role,
+      entries: 412,
+      signedEntries: 398,
+      firstEntryDate: new Date("2025-09-03T00:00:00.000Z"),
+      lastEntryDate: new Date("2026-12-10T00:00:00.000Z"),
+      historyEntries: 4,
+      monthlyReports: 15,
+      requests: 2,
+      openRequests: 1,
+    },
+  };
+}
+
+const pendingInvitationImpact: Impact = {
+  assignedChildren: 1,
+  vertretungen: 0,
+  workshopAttendances: 0,
+  user: null,
+};
+
+function setup(impact: Impact) {
+  vi.mocked(services.findProfileById).mockResolvedValue({
+    id: PROFILE_ID,
+    email: "sb@example.org",
+  } as Awaited<ReturnType<typeof services.findProfileById>>);
+  vi.mocked(services.findDeletionImpact).mockResolvedValue(impact);
+  vi.mocked(services.listSignatureKeysForUser).mockResolvedValue([
+    "signatures/events/user-1/a.png",
+    "signatures/monthly/user-1/2026-11.png",
+  ]);
+  vi.mocked(services.deleteProfileById).mockResolvedValue(undefined);
+  vi.mocked(services.deleteSignatureFiles).mockImplementation(
+    async (keys: string[]) => ({ deleted: keys.length, failed: [] }),
+  );
+}
+
+function deleteWith(confirmation?: string) {
+  return runAction(deleteSchoolAssistantAction(PROFILE_ID, { confirmation }));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("deleteSchoolAssistantAction: typed confirmation", () => {
+  it("rejects deleting a Schulbegleiter with an account without the phrase", async () => {
+    setup(impactWithAccount());
+
+    await expect(deleteWith(undefined)).rejects.toThrow(
+      DELETION_CONFIRMATION_MISMATCH,
+    );
+    await expect(deleteWith("")).rejects.toThrow(
+      DELETION_CONFIRMATION_MISMATCH,
+    );
+
+    expect(services.deleteProfileById).not.toHaveBeenCalled();
+    expect(services.deleteSignatureFiles).not.toHaveBeenCalled();
+    expect(InvitationFacade.cancelOpenForEmail).not.toHaveBeenCalled();
+  });
+
+  it("rejects a phrase with a word missing", async () => {
+    setup(impactWithAccount());
+
+    await expect(
+      deleteWith("Ich bestätige, dass alle Einträge mitgelöscht werden"),
+    ).rejects.toThrow(DELETION_CONFIRMATION_MISMATCH);
+    expect(services.deleteProfileById).not.toHaveBeenCalled();
+  });
+
+  it("deletes with the phrase typed in lower case with ae/oe", async () => {
+    setup(impactWithAccount());
+
+    await expect(
+      deleteWith(
+        "ich bestaetige, dass alle eintraege des schulbegleiters mitgeloescht werden",
+      ),
+    ).resolves.toEqual({ success: true });
+
+    expect(services.deleteProfileById).toHaveBeenCalledWith(PROFILE_ID);
+    expect(InvitationFacade.cancelOpenForEmail).toHaveBeenCalledWith(
+      "sb@example.org",
+    );
+  });
+
+  it("does not ask a pending invitation for the phrase", async () => {
+    setup(pendingInvitationImpact);
+
+    await expect(deleteWith(undefined)).resolves.toEqual({ success: true });
+    expect(services.deleteProfileById).toHaveBeenCalledWith(PROFILE_ID);
+    expect(services.listSignatureKeysForUser).not.toHaveBeenCalled();
+  });
+
+  it("does not ask for the phrase when the account has become an admin, and keeps its files", async () => {
+    setup(impactWithAccount(Role.ADMIN));
+
+    await expect(deleteWith(undefined)).resolves.toEqual({ success: true });
+    expect(services.deleteProfileById).toHaveBeenCalledWith(PROFILE_ID);
+    expect(services.listSignatureKeysForUser).not.toHaveBeenCalled();
+    expect(services.deleteSignatureFiles).toHaveBeenCalledWith([]);
+  });
+});
+
+describe("deleteSchoolAssistantAction: signature files", () => {
+  it("collects the keys before the database delete and removes the files after it", async () => {
+    setup(impactWithAccount());
+
+    await deleteWith(DELETION_CONFIRMATION_PHRASE);
+
+    expect(services.listSignatureKeysForUser).toHaveBeenCalledWith(USER_ID);
+    expect(services.deleteSignatureFiles).toHaveBeenCalledWith([
+      "signatures/events/user-1/a.png",
+      "signatures/monthly/user-1/2026-11.png",
+    ]);
+    const collected = vi.mocked(services.listSignatureKeysForUser).mock
+      .invocationCallOrder[0];
+    const dbDelete = vi.mocked(services.deleteProfileById).mock
+      .invocationCallOrder[0];
+    const fileDelete = vi.mocked(services.deleteSignatureFiles).mock
+      .invocationCallOrder[0];
+    expect(collected).toBeLessThan(dbDelete);
+    expect(dbDelete).toBeLessThan(fileDelete);
+  });
+
+  it("keeps the files when the database delete fails", async () => {
+    setup(impactWithAccount());
+    vi.mocked(services.deleteProfileById).mockRejectedValue(
+      new Error("database down"),
+    );
+
+    await expect(deleteWith(DELETION_CONFIRMATION_PHRASE)).rejects.toThrow();
+    expect(services.deleteSignatureFiles).not.toHaveBeenCalled();
+  });
+
+  it("logs files that could not be deleted without failing the deletion", async () => {
+    setup(impactWithAccount());
+    vi.mocked(services.deleteSignatureFiles).mockResolvedValue({
+      deleted: 1,
+      failed: ["signatures/monthly/user-1/2026-11.png"],
+      firstError: new Error("storage down"),
+    });
+
+    await expect(deleteWith(DELETION_CONFIRMATION_PHRASE)).resolves.toEqual({
+      success: true,
+    });
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: PROFILE_ID,
+        failedObjectKeys: ["signatures/monthly/user-1/2026-11.png"],
+      }),
+      expect.any(String),
+    );
+  });
+});
+
+describe("getSchoolAssistantDeletionSummaryAction", () => {
+  it("lists what goes with a Schulbegleiter who has an account", async () => {
+    setup(impactWithAccount());
+
+    await expect(
+      runAction(getSchoolAssistantDeletionSummaryAction(PROFILE_ID)),
+    ).resolves.toEqual({
+      account: "deleted",
+      requiresTypedConfirmation: true,
+      entries: {
+        total: 412,
+        signed: 398,
+        firstDate: "2025-09-03",
+        lastDate: "2026-12-10",
+        history: 4,
+      },
+      monthlyReports: 15,
+      requests: { total: 2, open: 1 },
+      assignedChildren: 3,
+      vertretungen: 2,
+      workshopAttendances: 1,
+    });
+  });
+
+  it("counts no entries for an account that has become an admin", async () => {
+    setup(impactWithAccount(Role.OWNER));
+
+    const summary = await runAction(
+      getSchoolAssistantDeletionSummaryAction(PROFILE_ID),
+    );
+    expect(summary.account).toBe("kept");
+    expect(summary.requiresTypedConfirmation).toBe(false);
+    expect(summary.entries.total).toBe(0);
+    expect(summary.monthlyReports).toBe(0);
+  });
+});

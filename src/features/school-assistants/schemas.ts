@@ -88,3 +88,83 @@ export const VertragStepSchema = profileFieldsCreateSchema
 export const WorkshopsStepSchema = profileFieldsCreateSchema.pick({
   workshops: true,
 });
+
+// ---------------------------------------------------------------------------
+// Deleting a Schulbegleiter
+// ---------------------------------------------------------------------------
+
+/**
+ * The sentence an admin types before a Schulbegleiter with an account (and so
+ * with entries and monthly reports) is deleted. The dialog shows it and the
+ * server checks it again with `matchesDeletionConfirmation`.
+ */
+export const DELETION_CONFIRMATION_PHRASE =
+  "Ich bestätige, dass alle Einträge des Schulbegleiters mitgelöscht werden";
+
+export const DELETION_CONFIRMATION_MISMATCH =
+  "Bitte gib den Bestätigungssatz ein, um den Schulbegleiter mit allen Einträgen zu löschen.";
+
+// Folds what a keyboard (especially a phone keyboard) may change without the
+// meaning changing: case, ä/ö/ü written as ae/oe/ue, ß as ss, commas and
+// periods, and any run of spaces.
+function normalizeConfirmation(text: string): string {
+  return text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .replace(/[.,]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const NORMALIZED_PHRASE = normalizeConfirmation(DELETION_CONFIRMATION_PHRASE);
+
+/** True when `typed` is the confirmation phrase, give or take case, umlauts and spaces. */
+export function matchesDeletionConfirmation(
+  typed: string | null | undefined,
+): boolean {
+  if (typeof typed !== "string") return false;
+  return normalizeConfirmation(typed) === NORMALIZED_PHRASE;
+}
+
+export const DeleteSchulbegleiterSchema = z.object({
+  // Only required (and checked) when the deletion takes an account with it.
+  confirmation: z.string().max(500).optional(),
+});
+
+export type DeleteSchoolAssistantInput = z.infer<
+  typeof DeleteSchulbegleiterSchema
+>;
+
+/**
+ * What deleting a Schulbegleiter removes, computed from the database right
+ * before the dialog opens and again inside the deletion itself.
+ *
+ * `account`:
+ * - "none": the invitation was never accepted, there is no login.
+ * - "deleted": the login goes too, with every entry, monthly report and request.
+ * - "kept": the account has since become an Admin or Hauptadmin; only the
+ *   Schulbegleiter profile is removed, the account and its entries stay.
+ */
+export type SchoolAssistantDeletionSummary = {
+  account: "none" | "deleted" | "kept";
+  requiresTypedConfirmation: boolean;
+  entries: {
+    total: number;
+    signed: number;
+    /** YYYY-MM-DD, null without entries. */
+    firstDate: string | null;
+    lastDate: string | null;
+    /** Earlier versions of edited or removed signed entries, kept for history. */
+    history: number;
+  };
+  monthlyReports: number;
+  requests: { total: number; open: number };
+  /** Number of children the Schulbegleiter is assigned to. */
+  assignedChildren: number;
+  vertretungen: number;
+  workshopAttendances: number;
+};

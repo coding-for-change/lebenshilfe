@@ -40,6 +40,11 @@ export function RecordCard({
       onKeyDown={
         interactive
           ? (e) => {
+              // Only keys pressed on the card itself. Keys typed in a dialog
+              // opened from the action menu bubble up here through the React
+              // tree (portals included); handling them would swallow spaces
+              // typed into its inputs and open the card.
+              if (e.target !== e.currentTarget) return;
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 onClick?.();

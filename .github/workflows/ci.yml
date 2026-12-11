@@ -71,6 +71,9 @@ jobs:
       - name: Run Linter
         run: npm run lint
 
+      - name: Run unit tests
+        run: npm test
+
       - name: Check that every admin page guards itself
         run: node scripts/check-admin-page-guards.mjs
 

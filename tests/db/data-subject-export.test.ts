@@ -1,0 +1,458 @@
+import { createHash } from "node:crypto";
+import { strFromU8, unzipSync } from "fflate";
+import { beforeEach, expect, it, vi } from "vitest";
+import { prisma } from "@/lib/prisma";
+import { downloadObject } from "@/lib/storage";
+import { PendingVertretungStatus, Role } from "@/generated/prisma";
+import {
+  exportChildDataAction,
+  exportPersonDataAction,
+} from "@/features/data-subject-export/actions";
+import type { DataExportResult } from "@/features/data-subject-export/schemas";
+import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
+import { actAs, type TestUser } from "../session";
+import {
+  asText,
+  assign,
+  auditRecords,
+  createChild,
+  createEntry,
+  createSchoolAssistant,
+  createUser,
+  describeDb,
+  ok,
+  resetDatabase,
+} from "./helpers";
+
+const SESSION_TOKEN = "SESSION-TOKEN-must-not-leak";
+const PASSWORD_HASH = "PASSWORD-HASH-must-not-leak";
+const TOTP_SECRET = "TOTP-SECRET-must-not-leak";
+const BACKUP_CODES = "BACKUP-CODES-must-not-leak";
+
+function unzip(result: DataExportResult) {
+  const bytes = Buffer.from(result.file.base64, "base64");
+  const files = unzipSync(bytes);
+  return {
+    bytes,
+    paths: Object.keys(files).sort(),
+    data: JSON.parse(strFromU8(files["data.json"])),
+    text: Object.values(files)
+      .map((content) => strFromU8(content))
+      .join("\n"),
+  };
+}
+
+function sha256(bytes: Buffer) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
+  let owner: TestUser;
+  let admin: TestUser;
+  let sb: Awaited<ReturnType<typeof createSchoolAssistant>>;
+  let child: Awaited<ReturnType<typeof createChild>>;
+  let supervisorSignatureKey: string;
+
+  beforeEach(async () => {
+    await resetDatabase();
+    vi.mocked(downloadObject).mockClear();
+    owner = await createUser(Role.OWNER);
+    admin = await createUser(Role.ADMIN);
+    sb = await createSchoolAssistant();
+    child = await createChild({
+      firstName: "Mia",
+      bemerkung: "Braucht Pausen",
+    });
+    const userId = sb.user.id;
+
+    // Secrets that live next to the person's data and must stay out.
+    await prisma.session.create({
+      data: {
+        id: "session-active",
+        token: SESSION_TOKEN,
+        userId,
+        expiresAt: new Date(Date.now() + 86_400_000),
+        ipAddress: "203.0.113.7",
+        userAgent: "Mozilla/5.0 (iPhone)",
+      },
+    });
+    await prisma.session.create({
+      data: {
+        id: "session-expired",
+        token: "expired-token",
+        userId,
+        expiresAt: new Date(Date.now() - 86_400_000),
+      },
+    });
+    await prisma.account.create({
+      data: {
+        id: "account-1",
+        accountId: userId,
+        providerId: "credential",
+        userId,
+        password: PASSWORD_HASH,
+      },
+    });
+    await prisma.twoFactor.create({
+      data: {
+        id: "two-factor-1",
+        userId,
+        secret: TOTP_SECRET,
+        backupCodes: BACKUP_CODES,
+      },
+    });
+
+    // The person's data.
+    await prisma.consentEvent.create({
+      data: { userId, type: "GOOGLE_MAPS", granted: true },
+    });
+    await assign(child.id, sb.profile.id);
+    const workshop = await prisma.workshop.create({
+      data: { name: "Erste Hilfe" },
+    });
+    await prisma.workshopAttendance.create({
+      data: {
+        workshopId: workshop.id,
+        profileId: sb.profile.id,
+        attendedOn: new Date("2026-02-01T00:00:00.000Z"),
+      },
+    });
+    await createEntry({
+      userId,
+      childId: child.id,
+      note: "Ruhiger Tag",
+      signatureKey: `signatures/events/${userId}/a.png`,
+    });
+    await createEntry({
+      userId,
+      childId: child.id,
+      date: new Date("2026-11-03T00:00:00.000Z"),
+      deleted: true,
+      signatureKey: `signatures/events/${userId}/b.png`,
+    });
+    supervisorSignatureKey = `signatures/monthly/${userId}/2026-10.png`;
+    await prisma.monthlyReport.create({
+      data: {
+        userId,
+        year: 2026,
+        month: 10,
+        supervisorName: "Frau Lehrerin",
+        supervisorSignatureKey,
+      },
+    });
+    await prisma.pendingVertretungRequest.create({
+      data: {
+        substituteUserId: userId,
+        childNameText: `${child.firstName} ${child.lastName}`,
+        date: new Date("2026-11-04T00:00:00.000Z"),
+        startTime: "08:00",
+        endTime: "11:00",
+        signatureKey: "signatures/vertretung-requests/r.png",
+        matchedChildId: child.id,
+        status: PendingVertretungStatus.RESOLVED,
+      },
+    });
+    await prisma.childVertretung.create({
+      data: {
+        childId: child.id,
+        substituteProfileId: sb.profile.id,
+        date: new Date("2026-11-04T00:00:00.000Z"),
+        startTime: "08:00",
+        endTime: "11:00",
+      },
+    });
+    await prisma.childAbsence.create({
+      data: {
+        childId: child.id,
+        date: new Date("2026-11-05T00:00:00.000Z"),
+        note: "Fieber",
+        createdByUserId: userId,
+      },
+    });
+  });
+
+  it("lets the Hauptadmin export a Schulbegleiter's data, without secrets", async () => {
+    actAs(owner);
+    const result = ok(
+      await exportPersonDataAction({ profileId: sb.profile.id }),
+    );
+    const { paths, data, text } = unzip(result);
+
+    expect(paths).toEqual([
+      "LIESMICH.txt",
+      "data.json",
+      "signaturen/a.png",
+      "signaturen/b.png",
+      "signaturen/r.png",
+    ]);
+    for (const secret of [
+      SESSION_TOKEN,
+      "expired-token",
+      PASSWORD_HASH,
+      TOTP_SECRET,
+      BACKUP_CODES,
+    ]) {
+      expect(text).not.toContain(secret);
+    }
+
+    expect(data.konto).toMatchObject({
+      id: sb.user.id,
+      email: sb.user.email,
+      rolle: "SCHOOL_ASSISTANT",
+      zweiFaktorAnmeldungAktiv: false,
+    });
+    expect(data.aktiveSitzungen).toHaveLength(1);
+    expect(data.aktiveSitzungen[0]).toMatchObject({
+      ipAdresse: "203.0.113.7",
+      browser: "Mozilla/5.0 (iPhone)",
+    });
+    expect(data.einwilligungen).toHaveLength(1);
+    expect(
+      data.eintraege.map((e: { geloescht: boolean }) => e.geloescht),
+    ).toEqual([false, true]);
+    expect(data.eintraege[0]).toMatchObject({
+      kind: `Mia ${child.lastName}`,
+      notiz: "Ruhiger Tag",
+      unterschriftDatei: "signaturen/a.png",
+    });
+    expect(data.monatsberichte).toEqual([
+      expect.objectContaining({
+        jahr: 2026,
+        monat: 10,
+        gegengezeichnetVon: "Frau Lehrerin",
+      }),
+    ]);
+    expect(data.antraege).toHaveLength(1);
+    expect(data.zuweisungen[0].kind).toBe(`Mia ${child.lastName}`);
+    expect(data.vertretungen).toHaveLength(1);
+    expect(data.workshopTeilnahmen).toEqual([
+      { workshop: "Erste Hilfe", teilgenommenAm: "2026-02-01" },
+    ]);
+    // Child data beyond the name stays out of a Schulbegleiter's export.
+    expect(text).not.toContain("Braucht Pausen");
+    expect(text).not.toContain("Fieber");
+
+    // The supervisor's signature is neither fetched nor packed.
+    const fetched = vi.mocked(downloadObject).mock.calls.map(([key]) => key);
+    expect(fetched.sort()).toEqual(
+      [
+        `signatures/events/${sb.user.id}/a.png`,
+        `signatures/events/${sb.user.id}/b.png`,
+        "signatures/vertretung-requests/r.png",
+      ].sort(),
+    );
+    expect(fetched).not.toContain(supervisorSignatureKey);
+    expect(text).not.toContain("2026-10.png");
+  });
+
+  it("writes an audit record with subject, counts and the SHA-256 of the ZIP", async () => {
+    actAs(owner);
+    const result = ok(
+      await exportPersonDataAction({ profileId: sb.profile.id }),
+    );
+    const { bytes } = unzip(result);
+
+    const records = await auditRecords({
+      action: "DATA_SUBJECT_EXPORT_GENERATED",
+    });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      actorUserId: owner.id,
+      actorRole: "OWNER",
+      objectType: "User",
+      objectId: sb.user.id,
+      subjectUserId: sb.user.id,
+      details: {
+        subject: "person",
+        profileId: sb.profile.id,
+        formatVersion: 1,
+        counts: {
+          activeSessions: 1,
+          entries: 2,
+          deletedEntries: 1,
+          monthlyReports: 1,
+          requests: 1,
+          signatureFiles: 3,
+        },
+        file: { sha256: sha256(bytes), sizeBytes: bytes.length },
+      },
+    });
+    // No content in the audit record.
+    const text = asText(records[0]);
+    expect(text).not.toContain(sb.user.name);
+    expect(text).not.toContain(sb.user.email);
+    expect(text).not.toContain("Ruhiger Tag");
+  });
+
+  it("refuses an admin and writes no audit record", async () => {
+    actAs(admin);
+    await expect(
+      exportPersonDataAction({ profileId: sb.profile.id }),
+    ).rejects.toThrow("not an owner");
+    await expect(exportChildDataAction({ childId: child.id })).rejects.toThrow(
+      "not an owner",
+    );
+    expect(
+      await auditRecords({ action: "DATA_SUBJECT_EXPORT_GENERATED" }),
+    ).toHaveLength(0);
+  });
+
+  it("refuses a Schulbegleiter, also for their own data", async () => {
+    actAs(sb.user);
+    await expect(
+      exportPersonDataAction({ profileId: sb.profile.id }),
+    ).rejects.toThrow("not an owner");
+    await expect(
+      exportPersonDataAction({ userId: sb.user.id }),
+    ).rejects.toThrow("not an owner");
+    await expect(exportChildDataAction({ childId: child.id })).rejects.toThrow(
+      "not an owner",
+    );
+    expect(
+      await auditRecords({ action: "DATA_SUBJECT_EXPORT_GENERATED" }),
+    ).toHaveLength(0);
+    expect(downloadObject).not.toHaveBeenCalled();
+  });
+
+  it("includes a cost-bearer export that contained the person's entries", async () => {
+    actAs(admin);
+    ok(
+      await generateCostBearerExportAction({
+        childId: child.id,
+        format: "csv",
+        scope: "combined",
+        from: { year: 2026, month: 11 },
+        to: { year: 2026, month: 11 },
+        fillWithIndirect: false,
+        embedSignatures: false,
+        exportWithoutUnsigned: false,
+      }),
+    );
+    actAs(owner);
+    const { data, text } = unzip(
+      ok(await exportPersonDataAction({ userId: sb.user.id })),
+    );
+    expect(data.protokoll).toEqual([
+      expect.objectContaining({
+        aktion: "COST_BEARER_EXPORT_GENERATED",
+        bezug: {
+          selbstHandelnd: false,
+          selbstBetroffen: false,
+          inExportEnthalten: true,
+        },
+        handelndePerson: { selbst: false, rolle: "ADMIN" },
+        details: {
+          format: "csv",
+          scope: "combined",
+          from: "2026-11",
+          to: "2026-11",
+        },
+      }),
+    ]);
+    // The admin is named by role only.
+    expect(text).not.toContain(admin.id);
+  });
+
+  it("exports an admin by account", async () => {
+    actAs(owner);
+    const { data, paths } = unzip(
+      ok(await exportPersonDataAction({ userId: admin.id })),
+    );
+    expect(paths).toEqual(["LIESMICH.txt", "data.json"]);
+    expect(data.konto).toMatchObject({
+      id: admin.id,
+      rolle: "ADMIN",
+      zweiFaktorAnmeldungAktiv: true,
+    });
+    expect(data.schulbegleiterProfil).toBeNull();
+  });
+
+  it("exports a Schulbegleiter who has not accepted the invitation yet", async () => {
+    const invited = await prisma.schoolAssistantProfile.create({
+      data: { email: "eingeladen@example.test", name: "Eingeladene Person" },
+    });
+    actAs(owner);
+    const { data } = unzip(
+      ok(await exportPersonDataAction({ profileId: invited.id })),
+    );
+    expect(data.konto).toBeNull();
+    expect(data.schulbegleiterProfil).toMatchObject({
+      name: "Eingeladene Person",
+      status: "INVITATION_PENDING",
+    });
+    const [record] = await auditRecords({
+      action: "DATA_SUBJECT_EXPORT_GENERATED",
+    });
+    expect(record).toMatchObject({
+      objectType: "SchoolAssistantProfile",
+      objectId: invited.id,
+      subjectUserId: null,
+    });
+  });
+
+  it("refuses an unknown person with a message", async () => {
+    actAs(owner);
+    const result = await exportPersonDataAction({ profileId: "nope" });
+    expect(result).toEqual({
+      ok: false,
+      error: "Schulbegleiter nicht gefunden.",
+    });
+  });
+
+  it("lets the Hauptadmin export a child's data with the staff who did the work", async () => {
+    actAs(owner);
+    const result = ok(await exportChildDataAction({ childId: child.id }));
+    const { paths, data, bytes, text } = unzip(result);
+
+    expect(paths).toEqual(["LIESMICH.txt", "data.json"]);
+    expect(data.kind).toMatchObject({
+      id: child.id,
+      vorname: "Mia",
+      bemerkung: "Braucht Pausen",
+    });
+    expect(data.abwesenheiten).toEqual([
+      expect.objectContaining({
+        datum: "2026-11-05",
+        notiz: "Fieber",
+        gemeldetVon: sb.user.name,
+      }),
+    ]);
+    expect(data.zuweisungen[0].schulbegleiter).toBe(sb.profile.name);
+    expect(data.vertretungen[0].schulbegleiter).toBe(sb.profile.name);
+    expect(data.eintraege).toHaveLength(2);
+    expect(data.eintraege[0]).toMatchObject({
+      datum: "2026-11-02",
+      beginn: "08:00",
+      ende: "12:00",
+      art: "WORK",
+      notiz: "Ruhiger Tag",
+      erbrachtVon: sb.user.name,
+      unterschrieben: true,
+      geloescht: false,
+    });
+    expect(data.eintraege[1].geloescht).toBe(true);
+    expect(data.antraege).toEqual([
+      expect.objectContaining({ eingereichtVon: sb.user.name }),
+    ]);
+    // No signature of the staff, no secret, no email of the staff.
+    expect(text).not.toContain(".png");
+    expect(text).not.toContain(sb.user.email);
+    expect(downloadObject).not.toHaveBeenCalled();
+
+    const [record] = await auditRecords({
+      action: "DATA_SUBJECT_EXPORT_GENERATED",
+    });
+    expect(record).toMatchObject({
+      actorUserId: owner.id,
+      objectType: "Child",
+      objectId: child.id,
+      childId: child.id,
+      details: {
+        subject: "child",
+        counts: { entries: 2, deletedEntries: 1, absences: 1, requests: 1 },
+        file: { sha256: sha256(bytes) },
+      },
+    });
+    expect(asText(record)).not.toContain("Fieber");
+  });
+});

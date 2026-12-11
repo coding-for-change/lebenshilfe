@@ -1,4 +1,5 @@
 import { requireAdmin } from "@/lib/auth-guards";
+import { isOwner } from "@/lib/roles";
 import {
   ChildrenFacade,
   ChildrenTable,
@@ -12,7 +13,7 @@ export default async function ChildrenPage() {
   // Every admin page checks access itself. The admin layout's check is not
   // enough: on client navigation Next.js renders only the segments below the
   // shared layout, so a request can reach this page without the layout running.
-  await requireAdmin();
+  const user = await requireAdmin();
 
   const [children, costBearers, schoolAssistants, schools] = await Promise.all([
     ChildrenFacade.list(),
@@ -33,6 +34,8 @@ export default async function ChildrenPage() {
         name: p.name,
       }))}
       schoolOptions={schools.map((s) => ({ id: s.id, name: s.name }))}
+      // Data-subject export (Art. 15/20 DSGVO): Hauptadmin only.
+      canExportData={isOwner(user.role)}
     />
   );
 }

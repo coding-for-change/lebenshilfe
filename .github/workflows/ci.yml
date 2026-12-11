@@ -45,6 +45,53 @@ jobs:
       - name: Build Docker image
         run: docker build -t lebenshilfe:ci .
 
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+
+    # The database tests (tests/db) run against a throwaway MySQL that matches
+    # docker-compose.yml. They empty its tables, so it is a test database only.
+    services:
+      mysql:
+        image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: lebenshilfe
+          MYSQL_DATABASE: lebenshilfe_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -plebenshilfe"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    env:
+      TEST_DATABASE_URL: mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: Apply migrations to the test database
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+
+      - name: Run tests
+        run: npm test
+
   lint-and-format:
     name: Lint, Format, and Build
     runs-on: ubuntu-latest
@@ -70,9 +117,6 @@ jobs:
 
       - name: Run Linter
         run: npm run lint
-
-      - name: Run unit tests
-        run: npm test
 
       - name: Check that every admin page guards itself
         run: node scripts/check-admin-page-guards.mjs

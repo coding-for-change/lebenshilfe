@@ -255,9 +255,9 @@ export const VertretungRequestsFacade = {
 
       // Create a signed work Event so the Einsatz appears in the child's calendar.
       // The SB already signed the request — reuse the same signatureKey.
-      // Keep it that way: undoing the Vertretung (deleteOwnVertretung) finds
-      // this entry only by the request's signatureKey, so an entry signed
-      // with any other key would stay, and stay billed, after the undo.
+      // The request's id links the entry to the request: undoing the
+      // Vertretung (deleteOwnVertretung) finds the entry by it, so an entry
+      // created without it would stay, and stay billed, after the undo.
       await insertVertretungWorkEvent(
         {
           childId: parsed.childId,
@@ -290,10 +290,11 @@ export const VertretungRequestsFacade = {
 
   /**
    * Fully undoes a Vertretung the SB created via free-text (auto-matched or
-   * admin-resolved): withdraws the Vertretung's own work Event (and every
-   * admin correction of it, however often it was corrected and confirmed),
-   * removes the ChildVertretung block(s) and the PendingVertretungRequest
-   * record itself. Other entries of the SB for that child and day stay.
+   * admin-resolved): withdraws the Vertretung's own work Event (every version
+   * of it linked to the request, however often an admin corrected or
+   * restored it), removes the ChildVertretung block(s) and the
+   * PendingVertretungRequest record itself. Other entries of the SB for that
+   * child and day stay.
    */
   async deleteOwnVertretung(requestId: string, actor: AuditActor) {
     const userId = actor.userId;
@@ -305,17 +306,10 @@ export const VertretungRequestsFacade = {
 
     const childId = request.resolvedChildId ?? request.matchedChildId;
     await runInTransaction(async (tx) => {
+      // The entries are found by their link to the request, so this needs no
+      // child: it also finds them after the child was deleted.
+      await softDeleteVertretungWorkEvents({ userId, requestId }, actor, tx);
       if (childId) {
-        await softDeleteVertretungWorkEvents(
-          {
-            userId,
-            childId,
-            signatureKey: request.signatureKey,
-            requestId,
-          },
-          actor,
-          tx,
-        );
         await deleteChildVertretungForSubstitute(
           { childId, substituteUserId: userId, date: request.date },
           tx,

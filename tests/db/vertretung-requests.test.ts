@@ -14,18 +14,17 @@ import {
   resolveIndirectRequestAction,
   resolveVertretungRequestAction,
 } from "@/features/vertretung-requests/actions";
-import {
-  MAX_VERTRETUNG_CORRECTIONS,
-  resolveRequest,
-} from "@/features/vertretung-requests/services";
+import { resolveRequest } from "@/features/vertretung-requests/services";
 import {
   confirmWorkEventsAction,
   deleteEventAction,
 } from "@/features/timesheet/actions";
 import {
+  deleteChildAction,
   restoreWorkEventAsAdminAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
+import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
 import { actAs, type TestUser } from "../session";
 import {
   SIGNATURE,
@@ -146,6 +145,8 @@ describeDb("Vertretung and indirect-service requests", () => {
         startTime: "08:00",
         endTime: "12:00",
         signatureKey: request.signatureKey,
+        // The link that undoing the Vertretung follows.
+        requestId: request.id,
       });
 
       const records = await auditRecords();
@@ -215,6 +216,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         expect.objectContaining({ startTime: "07:45", endTime: "13:00" }),
       ]);
       const entry = await prisma.event.findFirstOrThrow();
+      expect(entry.requestId).toBeNull();
       const records = await auditRecords();
       expect(records).toHaveLength(1);
       expect(records[0]).toMatchObject({
@@ -299,13 +301,14 @@ describeDb("Vertretung and indirect-service requests", () => {
         resolvedChildId: child.id,
         resolvedByUserId: admin.id,
       });
-      // The entry carries the request's signature: undoing the Vertretung
-      // finds it by that key.
+      // The entry carries the request's signature and is linked to the
+      // request: undoing the Vertretung finds it by that link.
       expect(await prisma.event.findMany()).toEqual([
         expect.objectContaining({
           userId: sb.id,
           childId: child.id,
           signatureKey: request.signatureKey,
+          requestId: request.id,
           deleted: false,
         }),
       ]);
@@ -487,21 +490,6 @@ describeDb("Vertretung and indirect-service requests", () => {
         );
       }
       return prisma.event.findUniqueOrThrow({ where: { id: corrected.id } });
-    }
-
-    /** Versions created directly, each replacing the one before it. */
-    async function chainOfVersions(original: { id: string }, length: number) {
-      let previous = original;
-      for (let i = 0; i < length; i++) {
-        previous = await createEntry({
-          userId: sb.id,
-          childId: child.id,
-          replacesEventId: previous.id,
-          deleted: i < length - 1,
-          signatureKey: `signatures/events/confirm-${i}.png`,
-        });
-      }
-      return previous;
     }
 
     it("withdraws the entry as a soft delete, removes the blocks and the request, and records both", async () => {
@@ -723,8 +711,8 @@ describeDb("Vertretung and indirect-service requests", () => {
       }
     });
 
-    // Fails since #380: a restore removes the signature, so no version
-    // carries the request's signatureKey any more and the undo finds none.
+    // A restore removes the signature (#380), so no version carries the
+    // request's signatureKey any more; the link to the request stays.
     it("withdraws an original an admin restored after correcting it", async () => {
       const { request, entry } = await submittedVertretung();
       await correction(entry, "09:00", { confirm: false });
@@ -740,62 +728,132 @@ describeDb("Vertretung and indirect-service requests", () => {
       ).toMatchObject({ deleted: true });
     });
 
-    it("stops at a loop in the correction links", async () => {
+    it("keeps every version of the entry linked to the request", async () => {
       const { request, entry } = await submittedVertretung();
-      const newest = await chainOfVersions(entry, 2);
-      // Data that no code path writes: the original points at its own newest
-      // version, so following the links would go round in circles.
-      await prisma.event.update({
-        where: { id: entry.id },
-        data: { replacesEventId: newest.id },
+      const version = (id: string) =>
+        prisma.event.findUniqueOrThrow({ where: { id } });
+
+      // A correction of the signed entry is a new row: it copies the link.
+      const first = await correction(entry, "09:00", { confirm: false });
+      expect(first).toMatchObject({
+        replacesEventId: entry.id,
+        requestId: request.id,
       });
-
-      ok(await deleteOwnVertretungAction(request.id));
-
-      expect(
-        await prisma.event.findUniqueOrThrow({ where: { id: newest.id } }),
-      ).toMatchObject({ deleted: true });
-    });
-
-    it(`follows up to ${MAX_VERTRETUNG_CORRECTIONS} corrections`, async () => {
-      const { request, entry } = await submittedVertretung();
-      await prisma.event.update({
-        where: { id: entry.id },
-        data: { deleted: true },
+      // A restore brings the original back in place, without its signature.
+      actAs(admin);
+      ok(await restoreWorkEventAsAdminAction(entry.id));
+      expect(await version(entry.id)).toMatchObject({
+        deleted: false,
+        signatureKey: null,
+        requestId: request.id,
       });
-      const newest = await chainOfVersions(entry, MAX_VERTRETUNG_CORRECTIONS);
-
-      ok(await deleteOwnVertretungAction(request.id));
-
-      expect(
-        await prisma.event.findUniqueOrThrow({ where: { id: newest.id } }),
-      ).toMatchObject({ deleted: true });
-    });
-
-    it("refuses a longer chain of corrections and changes nothing", async () => {
-      const { request, entry } = await submittedVertretung();
-      await prisma.event.update({
-        where: { id: entry.id },
-        data: { deleted: true },
-      });
-      const newest = await chainOfVersions(
-        entry,
-        MAX_VERTRETUNG_CORRECTIONS + 1,
+      // The Schulbegleiter's confirmation signs it in place.
+      actAs(sb);
+      ok(
+        await confirmWorkEventsAction({
+          eventIds: [entry.id],
+          signaturePngBase64: SIGNATURE,
+        }),
       );
-      const lastRecordId = (await auditRecords()).at(-1)!.id;
-
-      expect(await deleteOwnVertretungAction(request.id)).toEqual({
-        ok: false,
-        error:
-          "Diese Vertretung wurde zu oft korrigiert und kann nicht automatisch gelöscht werden. Bitte wende dich an die Verwaltung.",
+      expect(await version(entry.id)).toMatchObject({
+        signatureKey: expect.stringContaining("confirm-"),
+        requestId: request.id,
       });
+      // The next correction is a new row again, and an admin's edit of that
+      // unsigned correction changes it in place.
+      const second = await correction(entry, "10:00", { confirm: false });
+      actAs(admin);
+      ok(await updateWorkEventAsAdminAction(second.id, { startTime: "10:30" }));
+      expect(await version(second.id)).toMatchObject({
+        replacesEventId: entry.id,
+        startTime: "10:30",
+        requestId: request.id,
+      });
+    });
+
+    it("withdraws every version after a correction, a restore and a confirmation, and the export bills nothing for that day", async () => {
+      const { request, entry } = await submittedVertretung();
+      const first = await correction(entry, "09:00", { confirm: false });
+      actAs(admin);
+      ok(await restoreWorkEventAsAdminAction(entry.id));
+      actAs(sb);
+      ok(
+        await confirmWorkEventsAction({
+          eventIds: [entry.id],
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
+      // Another signed entry for the child, on the next day.
+      await createEntry({
+        userId: sb.id,
+        childId: child.id,
+        date: new Date("2026-11-03T00:00:00.000Z"),
+        startTime: "08:00",
+        endTime: "10:00",
+        signatureKey: "signatures/events/tuesday.png",
+      });
+      // The hours the cost-bearer export (CSV) bills for the Vertretung's day,
+      // and for the month.
+      const billed = async () => {
+        actAs(admin);
+        const { files } = ok(
+          await generateCostBearerExportAction({
+            childId: child.id,
+            format: "csv",
+            scope: "combined",
+            from: { year: 2026, month: 11 },
+            to: { year: 2026, month: 11 },
+            fillWithIndirect: false,
+            embedSignatures: false,
+            exportWithoutUnsigned: false,
+          }),
+        );
+        expect(files).toHaveLength(1);
+        const rows = Buffer.from(files[0].base64, "base64")
+          .toString("utf-8")
+          .split("\r\n")
+          .map((line) => line.split(";"));
+        const day = rows.find((cells) => cells[1] === "02.11.26")!;
+        const total = rows.find((cells) => cells[2] === "Gesamt:")!;
+        return { day: day[3], month: total[3] };
+      };
+      expect(await billed()).toEqual({ day: "4,00", month: "6,00" });
+
+      actAs(sb);
+      ok(await deleteOwnVertretungAction(request.id));
+
+      for (const { id } of [entry, first]) {
+        expect(
+          await prisma.event.findUniqueOrThrow({ where: { id } }),
+        ).toMatchObject({ deleted: true });
+      }
+      expect(await prisma.childVertretung.count()).toBe(0);
+      expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+      expect(await billed()).toEqual({ day: "", month: "2,00" });
+    });
+
+    it("withdraws the entry of an assigned Vertretung after the child was deleted", async () => {
+      const request = await storedRequest(sb.id);
+      actAs(admin);
+      ok(
+        await resolveVertretungRequestAction(request.id, { childId: child.id }),
+      );
+      const entry = await prisma.event.findFirstOrThrow();
+      ok(await deleteChildAction(child.id));
+      // Deleting the child clears it on the request and on the entry.
+      expect(
+        await prisma.pendingVertretungRequest.findUniqueOrThrow({
+          where: { id: request.id },
+        }),
+      ).toMatchObject({ resolvedChildId: null, matchedChildId: null });
+
+      actAs(sb);
+      ok(await deleteOwnVertretungAction(request.id));
 
       expect(
-        await prisma.event.findUniqueOrThrow({ where: { id: newest.id } }),
-      ).toMatchObject({ deleted: false });
-      expect(await prisma.childVertretung.count()).toBe(1);
-      expect(await prisma.pendingVertretungRequest.count()).toBe(1);
-      expect(await auditRecords({ id: { gt: lastRecordId } })).toEqual([]);
+        await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+      ).toMatchObject({ childId: null, deleted: true });
+      expect(await prisma.pendingVertretungRequest.count()).toBe(0);
     });
 
     it("leaves another Schulbegleiter's entries alone, even a correction of the Vertretung entry moved to them", async () => {
@@ -806,13 +864,14 @@ describeDb("Vertretung and indirect-service requests", () => {
         signatureKey: "signatures/events/other.png",
       });
       // An admin moves the Vertretung entry to the other Schulbegleiter, who
-      // confirms it. The correction still points at the Vertretung's signed
-      // entry, so only the filter on the Schulbegleiter keeps it out.
+      // confirms it. The correction is still linked to the request, so only
+      // the filter on the Schulbegleiter keeps it out.
       actAs(admin);
       ok(await updateWorkEventAsAdminAction(entry.id, { userId: other.id }));
       const moved = await prisma.event.findFirstOrThrow({
         where: { replacesEventId: entry.id },
       });
+      expect(moved.requestId).toBe(request.id);
       actAs(other);
       ok(
         await confirmWorkEventsAction({
@@ -925,6 +984,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         childId: child.id,
         note: NOTE,
         signatureKey: request.signatureKey,
+        requestId: request.id,
         date: MONDAY_DATE,
       });
       expect(

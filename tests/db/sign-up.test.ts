@@ -10,6 +10,7 @@ import {
   auditRecords,
   createInvitation,
   createUser,
+  databaseSnapshot,
   describeDb,
   resetDatabase,
 } from "./helpers";
@@ -47,26 +48,15 @@ function signUp(email: string, token: string | null, name = "Neue Person") {
   );
 }
 
-/** Every table a sign-up writes to. */
-async function signUpTables() {
-  return {
-    users: await prisma.user.findMany({ orderBy: { id: "asc" } }),
-    accounts: await prisma.account.findMany({ orderBy: { id: "asc" } }),
-    sessions: await prisma.session.findMany({ orderBy: { id: "asc" } }),
-    invitations: await prisma.invitation.findMany({ orderBy: { id: "asc" } }),
-    profiles: await prisma.schoolAssistantProfile.findMany({
-      orderBy: { id: "asc" },
-    }),
-    audit: await auditRecords(),
-  };
-}
-
 describeDb("sign-up with an invitation", () => {
   beforeEach(async () => {
     await resetDatabase();
     // The breached-password check asks an external service; it knows no
-    // breach of the test password.
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(""));
+    // breach of the test password. A fresh Response per call: a body can be
+    // read only once.
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(""),
+    );
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -135,7 +125,7 @@ describeDb("sign-up with an invitation", () => {
     ],
   ])("refuses a sign-up %s with 403 and creates nothing", async (_, setup) => {
     const token = await setup();
-    const before = await signUpTables();
+    const before = await databaseSnapshot();
 
     const response = await signUp(EMAIL, token);
 
@@ -143,40 +133,55 @@ describeDb("sign-up with an invitation", () => {
     expect(await response.json()).toMatchObject({
       message: INVALID_INVITATION,
     });
-    expect(await signUpTables()).toEqual(before);
+    expect(await databaseSnapshot()).toEqual(before);
   });
 
-  it("takes the role from the opened link, not from a newer invitation, and closes the other link", async () => {
-    const opened = await createInvitation({
-      email: EMAIL,
-      role: Role.ADMIN,
-      createdAt: new Date(Date.now() - DAY),
-    });
-    const newer = await createInvitation({ email: EMAIL, role: Role.OWNER });
+  // Both orders: a lookup by email instead of by the opened link would pick
+  // the older or the newer invitation, and one of the two cases catches each.
+  it.each([
+    ["older", "newer"],
+    ["newer", "older"],
+  ])(
+    "takes the role from the opened link (the %s one), not from the %s invitation for the email, and closes the other link",
+    async (openedIs) => {
+      // The opened link asks for ADMIN, the other one for OWNER. Created
+      // oldest first, so the creation time and the insert order agree.
+      const older = await createInvitation({
+        email: EMAIL,
+        role: openedIs === "older" ? Role.ADMIN : Role.OWNER,
+        createdAt: new Date(Date.now() - DAY),
+      });
+      const newer = await createInvitation({
+        email: EMAIL,
+        role: openedIs === "older" ? Role.OWNER : Role.ADMIN,
+      });
+      const [opened, other] =
+        openedIs === "older" ? [older, newer] : [newer, older];
 
-    const response = await signUp(EMAIL, opened.token);
+      const response = await signUp(EMAIL, opened.token);
 
-    expect(response.status).toBe(200);
-    const user = await prisma.user.findUniqueOrThrow({
-      where: { email: EMAIL },
-    });
-    expect(user.role).toBe(Role.ADMIN);
-    expect(
-      await prisma.invitation.findUniqueOrThrow({ where: { id: opened.id } }),
-    ).toMatchObject({ isUsed: true });
-    expect(
-      await prisma.invitation.findUniqueOrThrow({ where: { id: newer.id } }),
-    ).toMatchObject({ isUsed: false, expiresAt: new Date(0) });
-    const records = await auditRecords();
-    expect(records).toEqual([
-      expect.objectContaining({
-        action: "INVITATION_ACCEPTED",
-        actorUserId: user.id,
-        objectId: opened.id,
-        details: { role: "ADMIN" },
-      }),
-    ]);
-  });
+      expect(response.status).toBe(200);
+      const user = await prisma.user.findUniqueOrThrow({
+        where: { email: EMAIL },
+      });
+      expect(user.role).toBe(Role.ADMIN);
+      expect(
+        await prisma.invitation.findUniqueOrThrow({ where: { id: opened.id } }),
+      ).toMatchObject({ isUsed: true });
+      expect(
+        await prisma.invitation.findUniqueOrThrow({ where: { id: other.id } }),
+      ).toMatchObject({ isUsed: false, expiresAt: new Date(0) });
+      const records = await auditRecords();
+      expect(records).toEqual([
+        expect.objectContaining({
+          action: "INVITATION_ACCEPTED",
+          actorUserId: user.id,
+          objectId: opened.id,
+          details: { role: "ADMIN" },
+        }),
+      ]);
+    },
+  );
 
   it("links the new Schulbegleiter to their profile and marks it accepted", async () => {
     const invite = await createInvitation({ email: "sam@example.test" });

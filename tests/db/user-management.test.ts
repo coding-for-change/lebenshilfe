@@ -23,9 +23,9 @@ import {
 } from "@/lib/roles";
 import { actAs, type TestUser } from "../session";
 import {
-  auditRecords,
   createSchoolAssistant,
   createUser,
+  databaseSnapshot,
   describeDb,
   ok,
   resetDatabase,
@@ -37,19 +37,6 @@ import {
 // last-owner guard through the facade, since the actions never reach it.
 
 const NOT_FOUND = "Benutzer nicht gefunden.";
-
-/** Every table user management writes to. */
-async function userTables() {
-  return {
-    users: await prisma.user.findMany({ orderBy: { id: "asc" } }),
-    twoFactors: await prisma.twoFactor.findMany({ orderBy: { id: "asc" } }),
-    invitations: await prisma.invitation.findMany({ orderBy: { id: "asc" } }),
-    profiles: await prisma.schoolAssistantProfile.findMany({
-      orderBy: { id: "asc" },
-    }),
-    audit: await auditRecords(),
-  };
-}
 
 async function twoFactorRow(userId: string) {
   return prisma.twoFactor.create({
@@ -78,7 +65,7 @@ describeDb("user management", () => {
     it("refuses an unknown user and a Schulbegleiter, and changes nothing", async () => {
       const { user: sb } = await createSchoolAssistant();
       actAs(owner);
-      const before = await userTables();
+      const before = await databaseSnapshot();
 
       expect(await promoteUserToOwnerAction("kein-solcher-benutzer")).toEqual({
         ok: false,
@@ -89,17 +76,17 @@ describeDb("user management", () => {
         error: "Nur Admins können zum Owner befördert werden.",
       });
 
-      expect(await userTables()).toEqual(before);
+      expect(await databaseSnapshot()).toEqual(before);
     });
 
     it("leaves a Hauptadmin as is, without an audit record", async () => {
       const other = await createUser(Role.OWNER);
       actAs(owner);
-      const before = await userTables();
+      const before = await databaseSnapshot();
 
       ok(await promoteUserToOwnerAction(other.id));
 
-      expect(await userTables()).toEqual(before);
+      expect(await databaseSnapshot()).toEqual(before);
     });
   });
 
@@ -109,6 +96,8 @@ describeDb("user management", () => {
       async () => (await createUser(Role.ADMIN)).email,
       "Es existiert bereits ein Benutzer mit dieser E-Mail.",
     ],
+    // MySQL compares emails case-insensitively, so this row alone does not
+    // show that the email is lowercased; the next test does.
     [
       "an account, typed in capitals with spaces",
       async () =>
@@ -130,7 +119,7 @@ describeDb("user management", () => {
     async (_, emailInUse, error) => {
       const email = await emailInUse();
       actAs(admin);
-      const before = await userTables();
+      const before = await databaseSnapshot();
 
       expect(
         await inviteAdminUserAction({
@@ -140,14 +129,36 @@ describeDb("user management", () => {
         }),
       ).toEqual({ ok: false, error });
 
-      expect(await userTables()).toEqual(before);
+      expect(await databaseSnapshot()).toEqual(before);
       expect(sendMail).not.toHaveBeenCalled();
     },
   );
 
+  it("invites an admin for an email typed in capitals with spaces under the lowercased email", async () => {
+    actAs(admin);
+
+    ok(
+      await inviteAdminUserAction({
+        name: "Neue Person",
+        email: " Neue.Person@Example.TEST ",
+        role: Role.ADMIN,
+      }),
+    );
+
+    // Stored and sent in lower case, without the spaces.
+    const invitations = await prisma.invitation.findMany();
+    expect(invitations.map((invitation) => invitation.email)).toEqual([
+      "neue.person@example.test",
+    ]);
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({ to: "neue.person@example.test" }),
+    );
+  });
+
   it("refuses to reset or unlock the 2FA of an unknown user, or to remove one", async () => {
     actAs(owner);
-    const before = await userTables();
+    const before = await databaseSnapshot();
 
     for (const action of [
       resetUserTwoFactorAction,
@@ -160,14 +171,16 @@ describeDb("user management", () => {
       });
     }
 
-    expect(await userTables()).toEqual(before);
+    expect(await databaseSnapshot()).toEqual(before);
   });
 
   it("never removes the last Hauptadmin (facade guard)", async () => {
-    const before = await userTables();
+    const before = await databaseSnapshot();
 
     // The actions cannot get here (an admin may not remove a Hauptadmin, and
-    // a Hauptadmin may not remove themselves); two removals racing can.
+    // a Hauptadmin may not remove themselves), so the guard is a second line
+    // of defence. Covered: one removal at a time. Not covered: two removals
+    // at the same moment; the guard counts the Hauptadmins without a lock.
     const lastOwner = UserFacade.removeUser(auditActor(owner), owner.id);
     await expect(lastOwner).rejects.toBeInstanceOf(UserError);
     await expect(lastOwner).rejects.toThrow(
@@ -176,7 +189,7 @@ describeDb("user management", () => {
     await expect(
       UserFacade.removeUser(auditActor(owner), "kein-solcher-benutzer"),
     ).rejects.toThrow(NOT_FOUND);
-    expect(await userTables()).toEqual(before);
+    expect(await databaseSnapshot()).toEqual(before);
 
     // With a second Hauptadmin, one of them may go.
     const second = await createUser(Role.OWNER);
@@ -263,11 +276,11 @@ describeDb("user management", () => {
     it("keeps the 2FA row of a person whose 2FA is on", async () => {
       await twoFactorRow(owner.id);
       actAs(owner);
-      const before = await userTables();
+      const before = await databaseSnapshot();
 
       ok(await prepareTwoFactorSetupAction());
 
-      expect(await userTables()).toEqual(before);
+      expect(await databaseSnapshot()).toEqual(before);
     });
 
     it("refuses an anonymous caller and changes nothing", async () => {
@@ -277,13 +290,13 @@ describeDb("user management", () => {
       });
       await twoFactorRow(admin.id);
       actAs(null);
-      const before = await userTables();
+      const before = await databaseSnapshot();
 
       await expect(prepareTwoFactorSetupAction()).rejects.toThrow(
         "not signed in",
       );
 
-      expect(await userTables()).toEqual(before);
+      expect(await databaseSnapshot()).toEqual(before);
     });
   });
 });

@@ -257,6 +257,20 @@ const layerPolicies = [
     message:
       "Components may only import another feature ({{ to.file.captured.feature }}) through its index.ts or actions.ts.",
   },
+  // Client components import other features through their index.ts, so the
+  // index must stay browser-safe: no server code in it, not even re-exported.
+  // Facades, services and prisma.ts start with `import "server-only"`, so
+  // `next build` catches what this misses; this rule names the fix in the
+  // editor. Type-only imports and exports are erased, so they are fine.
+  {
+    from: fromLayer("feature-index"),
+    disallow: {
+      ...toLayer(["facade", "service", "prisma", "auth-guards"]),
+      dependency: { kind: "value" },
+    },
+    message:
+      "A feature index.ts is also loaded in the browser, so it must not import or re-export facades, services, @/lib/prisma or @/lib/auth-guards. Import server code from @/features/{{ from.file.captured.feature }}/facade instead.",
+  },
 ];
 
 // Second, independent net for the security-critical rules from #98, based on

@@ -33,7 +33,12 @@ describe("quarterHourHint", () => {
     },
   );
 
-  it("shows the same widened times the Kostenträger export bills, also at the ends of the day", () => {
+  // This compares the hint's widening with the export's shiftTime, one block
+  // at a time. The rule that matters for billing, ±15 once per day on the
+  // child's earliest start and latest end (not on every block of a split
+  // day), lives in tab-day.tsx (workBoundsByChild, isEarliest/isLatest) and
+  // is not tested here.
+  it("widens like the export's shiftTime, clamped to the day", () => {
     const blocks = [
       ["08:00", "12:00"],
       ["07:50", "13:05"],

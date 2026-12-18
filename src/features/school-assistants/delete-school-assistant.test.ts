@@ -14,17 +14,22 @@ vi.mock("@/lib/logger", () => ({
 vi.mock("@/features/invitations/facade", () => ({
   InvitationFacade: { cancelOpenForEmail: vi.fn() },
 }));
-vi.mock("./services", () => ({
-  findProfileById: vi.fn(),
-  findDeletionImpact: vi.fn(),
-  listSignatureKeysForUser: vi.fn(),
-  deleteProfileById: vi.fn(),
-  deleteSignatureFiles: vi.fn(),
-}));
+vi.mock("./services", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./services")>();
+  return {
+    // Plain code without database access: the real ones.
+    AccountDeletionNotAllowedError: actual.AccountDeletionNotAllowedError,
+    signatureFolderPrefixes: actual.signatureFolderPrefixes,
+    findProfileById: vi.fn(),
+    findDeletionImpact: vi.fn(),
+    deleteProfileById: vi.fn(),
+    deleteSignatureFiles: vi.fn(),
+  };
+});
 
 import { Role } from "@/generated/prisma";
 import { InvitationFacade } from "@/features/invitations/facade";
-import { logger } from "@/lib/logger";
+import { logBusinessEvent, logger } from "@/lib/logger";
 import { runAction } from "@/lib/run-action";
 import {
   deleteSchoolAssistantAction,
@@ -38,6 +43,16 @@ import * as services from "./services";
 
 const PROFILE_ID = "profile-1";
 const USER_ID = "user-1";
+const USER_FOLDERS = [
+  "signatures/events/user-1/",
+  "signatures/monthly/user-1/",
+  "signatures/vertretung-requests/user-1/",
+  "signatures/indirect-requests/user-1/",
+];
+const ROW_KEYS = [
+  "signatures/events/user-1/a.png",
+  "signatures/monthly/user-1/2026-11.png",
+];
 
 type Impact = NonNullable<
   Awaited<ReturnType<typeof services.findDeletionImpact>>
@@ -76,13 +91,18 @@ function setup(impact: Impact) {
     email: "sb@example.org",
   } as Awaited<ReturnType<typeof services.findProfileById>>);
   vi.mocked(services.findDeletionImpact).mockResolvedValue(impact);
-  vi.mocked(services.listSignatureKeysForUser).mockResolvedValue([
-    "signatures/events/user-1/a.png",
-    "signatures/monthly/user-1/2026-11.png",
-  ]);
-  vi.mocked(services.deleteProfileById).mockResolvedValue(undefined);
+  // What the transaction does when the account is what the summary showed.
+  vi.mocked(services.deleteProfileById).mockResolvedValue(
+    impact.user?.role === Role.SCHOOL_ASSISTANT
+      ? { deletedAccountId: USER_ID, signatureKeys: ROW_KEYS }
+      : { deletedAccountId: null, signatureKeys: [] },
+  );
   vi.mocked(services.deleteSignatureFiles).mockImplementation(
-    async (keys: string[]) => ({ deleted: keys.length, failed: [] }),
+    async ({ keys }) => ({
+      deleted: keys.length,
+      failed: [],
+      unlistedFolders: [],
+    }),
   );
 }
 
@@ -128,7 +148,9 @@ describe("deleteSchoolAssistantAction: typed confirmation", () => {
       ),
     ).resolves.toEqual({ success: true });
 
-    expect(services.deleteProfileById).toHaveBeenCalledWith(PROFILE_ID);
+    expect(services.deleteProfileById).toHaveBeenCalledWith(PROFILE_ID, {
+      allowAccountDeletion: true,
+    });
     expect(InvitationFacade.cancelOpenForEmail).toHaveBeenCalledWith(
       "sb@example.org",
     );
@@ -138,8 +160,25 @@ describe("deleteSchoolAssistantAction: typed confirmation", () => {
     setup(pendingInvitationImpact);
 
     await expect(deleteWith(undefined)).resolves.toEqual({ success: true });
-    expect(services.deleteProfileById).toHaveBeenCalledWith(PROFILE_ID);
-    expect(services.listSignatureKeysForUser).not.toHaveBeenCalled();
+    expect(services.deleteProfileById).toHaveBeenCalledWith(PROFILE_ID, {
+      allowAccountDeletion: false,
+    });
+    expect(services.deleteSignatureFiles).not.toHaveBeenCalled();
+  });
+
+  it("refuses when an account turns up that the dialog did not show, e.g. an invitation accepted meanwhile", async () => {
+    setup(pendingInvitationImpact);
+    // The transaction finds a Schulbegleiter login and rolls back.
+    vi.mocked(services.deleteProfileById).mockRejectedValue(
+      new services.AccountDeletionNotAllowedError(),
+    );
+
+    await expect(deleteWith(undefined)).rejects.toThrow(
+      DELETION_CONFIRMATION_MISMATCH,
+    );
+    expect(services.deleteSignatureFiles).not.toHaveBeenCalled();
+    expect(InvitationFacade.cancelOpenForEmail).not.toHaveBeenCalled();
+    expect(logBusinessEvent).not.toHaveBeenCalled();
   });
 
   it("refuses when the profile is gone before the deletion runs", async () => {
@@ -159,31 +198,62 @@ describe("deleteSchoolAssistantAction: typed confirmation", () => {
     setup(impactWithAccount(Role.ADMIN));
 
     await expect(deleteWith(undefined)).resolves.toEqual({ success: true });
-    expect(services.deleteProfileById).toHaveBeenCalledWith(PROFILE_ID);
-    expect(services.listSignatureKeysForUser).not.toHaveBeenCalled();
-    expect(services.deleteSignatureFiles).toHaveBeenCalledWith([]);
+    expect(services.deleteProfileById).toHaveBeenCalledWith(PROFILE_ID, {
+      allowAccountDeletion: false,
+    });
+    expect(services.deleteSignatureFiles).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the profile disappears during the deletion", async () => {
+    setup(impactWithAccount());
+    vi.mocked(services.deleteProfileById).mockResolvedValue(null);
+
+    await expect(deleteWith(DELETION_CONFIRMATION_PHRASE)).rejects.toThrow(
+      "Schulbegleiter nicht gefunden.",
+    );
+    expect(services.deleteSignatureFiles).not.toHaveBeenCalled();
+    expect(InvitationFacade.cancelOpenForEmail).not.toHaveBeenCalled();
   });
 });
 
 describe("deleteSchoolAssistantAction: signature files", () => {
-  it("collects the keys before the database delete and removes the files after it", async () => {
+  it("removes the files the rows pointed at and the account's folders, after the database delete", async () => {
     setup(impactWithAccount());
 
     await deleteWith(DELETION_CONFIRMATION_PHRASE);
 
-    expect(services.listSignatureKeysForUser).toHaveBeenCalledWith(USER_ID);
-    expect(services.deleteSignatureFiles).toHaveBeenCalledWith([
-      "signatures/events/user-1/a.png",
-      "signatures/monthly/user-1/2026-11.png",
-    ]);
-    const collected = vi.mocked(services.listSignatureKeysForUser).mock
-      .invocationCallOrder[0];
+    expect(services.deleteSignatureFiles).toHaveBeenCalledWith({
+      keys: ROW_KEYS,
+      folders: USER_FOLDERS,
+    });
     const dbDelete = vi.mocked(services.deleteProfileById).mock
       .invocationCallOrder[0];
     const fileDelete = vi.mocked(services.deleteSignatureFiles).mock
       .invocationCallOrder[0];
-    expect(collected).toBeLessThan(dbDelete);
     expect(dbDelete).toBeLessThan(fileDelete);
+  });
+
+  it("keeps the files when the account was not deleted after all, e.g. it became an admin meanwhile", async () => {
+    // The dialog read a Schulbegleiter login ...
+    setup(impactWithAccount());
+    // ... but at the moment of the delete the account was no longer one.
+    vi.mocked(services.deleteProfileById).mockResolvedValue({
+      deletedAccountId: null,
+      signatureKeys: [],
+    });
+
+    await expect(deleteWith(DELETION_CONFIRMATION_PHRASE)).resolves.toEqual({
+      success: true,
+    });
+    expect(services.deleteSignatureFiles).not.toHaveBeenCalled();
+    expect(logBusinessEvent).toHaveBeenCalledWith(
+      "SCHOOL_ASSISTANT_DELETED",
+      expect.objectContaining({
+        account: "kept",
+        entries: 0,
+        signatureFilesDeleted: 0,
+      }),
+    );
   });
 
   it("keeps the files when the database delete fails", async () => {
@@ -196,11 +266,12 @@ describe("deleteSchoolAssistantAction: signature files", () => {
     expect(services.deleteSignatureFiles).not.toHaveBeenCalled();
   });
 
-  it("logs files that could not be deleted without failing the deletion", async () => {
+  it("logs how many files are left over, without their storage keys, and does not fail the deletion", async () => {
     setup(impactWithAccount());
     vi.mocked(services.deleteSignatureFiles).mockResolvedValue({
       deleted: 1,
       failed: ["signatures/monthly/user-1/2026-11.png"],
+      unlistedFolders: ["signatures/events/user-1/"],
       firstError: new Error("storage down"),
     });
 
@@ -210,9 +281,22 @@ describe("deleteSchoolAssistantAction: signature files", () => {
     expect(logger.error).toHaveBeenCalledWith(
       expect.objectContaining({
         profileId: PROFILE_ID,
-        failedObjectKeys: ["signatures/monthly/user-1/2026-11.png"],
+        userId: USER_ID,
+        failedFiles: 1,
+        unlistedFolders: 1,
       }),
       expect.any(String),
+    );
+    // Storage keys stay out of the logs, like signatureKey (lib/logger.ts).
+    expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
+      "signatures/",
+    );
+    expect(logBusinessEvent).toHaveBeenCalledWith(
+      "SCHOOL_ASSISTANT_DELETED",
+      expect.objectContaining({
+        signatureFilesDeleted: 1,
+        signatureFilesFailed: 2,
+      }),
     );
   });
 });
@@ -262,4 +346,23 @@ describe("getSchoolAssistantDeletionSummaryAction", () => {
     expect(summary.entries.total).toBe(0);
     expect(summary.monthlyReports).toBe(0);
   });
+});
+
+describe("signatureFolderPrefixes", () => {
+  it("names the account's own folders, one per kind of signature", () => {
+    expect(services.signatureFolderPrefixes(USER_ID)).toEqual(USER_FOLDERS);
+  });
+
+  it.each([
+    ["an empty ID", ""],
+    ["an ID with a slash", "user-1/../"],
+    ["an ID with a space", "user 1"],
+  ])(
+    "refuses %s, which would widen a folder to other users' files",
+    (_, id) => {
+      expect(() => services.signatureFolderPrefixes(id)).toThrow(
+        "Ungültige Benutzer-ID",
+      );
+    },
+  );
 });

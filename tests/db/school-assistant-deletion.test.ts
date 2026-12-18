@@ -1,13 +1,20 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { deleteObjects } from "@/lib/storage";
-import { PendingVertretungStatus, Role } from "@/generated/prisma";
+import {
+  deleteObjects,
+  listObjectKeys,
+  uploadSignaturePng,
+} from "@/lib/storage";
+import { EventType, PendingVertretungStatus, Role } from "@/generated/prisma";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { TimesheetFacade } from "@/features/timesheet/facade";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import {
   DELETION_CONFIRMATION_MISMATCH,
   DELETION_CONFIRMATION_PHRASE,
 } from "@/features/school-assistants/schemas";
 import {
+  AccountDeletionNotAllowedError,
   deleteProfileById,
   deleteSignatureFiles,
   findDeletionImpact,
@@ -157,6 +164,34 @@ async function bystander(childId: string) {
   return { user, profile, entry };
 }
 
+/**
+ * Object storage as a set of keys, behind the shared storage mock: uploads
+ * add a key, listing reads them, deleting removes them.
+ */
+function fakeBucket(initial: string[] = []) {
+  const keys = new Set(initial);
+  vi.mocked(uploadSignaturePng).mockImplementation(async (key) => {
+    keys.add(key);
+    return key;
+  });
+  vi.mocked(listObjectKeys).mockImplementation(async (prefix) =>
+    [...keys].filter((key) => key.startsWith(prefix)),
+  );
+  vi.mocked(deleteObjects).mockImplementation(async (toDelete) => {
+    const unique = new Set(toDelete);
+    for (const key of unique) keys.delete(key);
+    return { deleted: unique.size, failed: [] };
+  });
+  return {
+    keys: () => [...keys].sort(),
+    keysContaining: (part: string) =>
+      [...keys].filter((key) => key.includes(part)),
+  };
+}
+
+// Long enough for the signature schemas; the bucket is a fake anyway.
+const SIGNATURE = `data:image/png;base64,${"A".repeat(200)}`;
+
 async function invitedProfile(childId: string) {
   const profile = await prisma.schoolAssistantProfile.create({
     data: { email: "eingeladen@example.test", name: "Eingeladen Test" },
@@ -168,7 +203,8 @@ async function invitedProfile(childId: string) {
 describeDb("deleting a Schulbegleiter", () => {
   beforeEach(async () => {
     await resetDatabase();
-    vi.clearAllMocks();
+    // Back to the storage mock of tests/setup.ts, also after fakeBucket().
+    vi.resetAllMocks();
   });
 
   afterAll(async () => {
@@ -267,8 +303,20 @@ describeDb("deleting a Schulbegleiter", () => {
         await schoolAssistantWithData();
       const other = await bystander(child.id);
 
-      await deleteProfileById(profile.id);
+      const result = await deleteProfileById(profile.id, {
+        allowAccountDeletion: true,
+      });
 
+      // It reports the account it deleted and the files its rows pointed at.
+      expect(result?.deletedAccountId).toBe(user.id);
+      expect(result?.signatureKeys.sort()).toEqual([
+        "signatures/events/a.png",
+        "signatures/events/b.png",
+        "signatures/events/old.png",
+        "signatures/monthly/2026-11.png",
+        "signatures/requests/done.png",
+        "signatures/requests/open.png",
+      ]);
       const gone = { userId: user.id };
       expect(
         await prisma.schoolAssistantProfile.findUnique({
@@ -335,8 +383,12 @@ describeDb("deleting a Schulbegleiter", () => {
         data: { role: Role.ADMIN },
       });
 
-      await deleteProfileById(profile.id);
+      const result = await deleteProfileById(profile.id, {
+        allowAccountDeletion: true,
+      });
 
+      // No account went, so there are no files to delete.
+      expect(result).toEqual({ deletedAccountId: null, signatureKeys: [] });
       expect(
         await prisma.schoolAssistantProfile.findUnique({
           where: { id: profile.id },
@@ -362,8 +414,11 @@ describeDb("deleting a Schulbegleiter", () => {
       const profile = await invitedProfile(child.id);
       const admin = await createUser(Role.ADMIN);
 
-      await deleteProfileById(profile.id);
+      const result = await deleteProfileById(profile.id, {
+        allowAccountDeletion: false,
+      });
 
+      expect(result).toEqual({ deletedAccountId: null, signatureKeys: [] });
       expect(await prisma.schoolAssistantProfile.count()).toBe(0);
       expect(await prisma.childAssignment.count()).toBe(0);
       expect(await prisma.user.count()).toBe(1);
@@ -375,7 +430,11 @@ describeDb("deleting a Schulbegleiter", () => {
     it("does nothing for a profile that does not exist", async () => {
       const { profile } = await createSchoolAssistant();
 
-      await deleteProfileById("no-such-profile");
+      expect(
+        await deleteProfileById("no-such-profile", {
+          allowAccountDeletion: true,
+        }),
+      ).toBeNull();
 
       expect(await prisma.schoolAssistantProfile.count()).toBe(1);
       expect(
@@ -387,26 +446,128 @@ describeDb("deleting a Schulbegleiter", () => {
     });
   });
 
+  describe("deleteProfileById: one transaction", () => {
+    it("deletes nothing, not even the profile, when deleting the account was not allowed", async () => {
+      const { user, profile } = await schoolAssistantWithData();
+
+      await expect(
+        deleteProfileById(profile.id, { allowAccountDeletion: false }),
+      ).rejects.toThrow(AccountDeletionNotAllowedError);
+
+      expect(
+        await prisma.schoolAssistantProfile.findUnique({
+          where: { id: profile.id },
+        }),
+      ).not.toBeNull();
+      expect(
+        await prisma.user.findUnique({ where: { id: user.id } }),
+      ).not.toBeNull();
+      expect(await prisma.event.count({ where: { userId: user.id } })).toBe(4);
+      expect(
+        await prisma.childAssignment.count({
+          where: { profileId: profile.id },
+        }),
+      ).toBe(3);
+    });
+
+    it("changes nothing when deleting the account fails after the profile is deleted", async () => {
+      const { user, profile } = await schoolAssistantWithData();
+      // A row that refers to the account and forbids deleting it: the account
+      // delete, the step after the profile delete, fails in the database.
+      await prisma.$executeRawUnsafe(
+        "CREATE TABLE test_blocks_user_delete (user_id VARCHAR(191) NOT NULL, CONSTRAINT test_blocks_user_delete_fk FOREIGN KEY (user_id) REFERENCES `user`(id) ON DELETE RESTRICT) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
+      );
+      try {
+        await prisma.$executeRawUnsafe(
+          "INSERT INTO test_blocks_user_delete (user_id) VALUES (?)",
+          user.id,
+        );
+
+        await expect(
+          SchoolAssistantsFacade.delete(profile.id, {
+            confirmation: DELETION_CONFIRMATION_PHRASE,
+          }),
+        ).rejects.toThrow();
+
+        // The profile is still there, so the admin can see it and try again;
+        // the account, its entries and its files are untouched.
+        expect(
+          await prisma.schoolAssistantProfile.findUnique({
+            where: { id: profile.id },
+          }),
+        ).not.toBeNull();
+        expect(
+          await prisma.user.findUnique({ where: { id: user.id } }),
+        ).not.toBeNull();
+        expect(await prisma.event.count({ where: { userId: user.id } })).toBe(
+          4,
+        );
+        expect(
+          await prisma.childAssignment.count({
+            where: { profileId: profile.id },
+          }),
+        ).toBe(3);
+        expect(deleteObjects).not.toHaveBeenCalled();
+      } finally {
+        await prisma.$executeRawUnsafe(
+          "DROP TABLE IF EXISTS test_blocks_user_delete",
+        );
+      }
+    });
+  });
+
   describe("deleteSignatureFiles", () => {
-    it("hands the keys to object storage and returns what it reports", async () => {
+    it("deletes the given files and everything in the given folders, and returns what storage reports", async () => {
+      vi.mocked(listObjectKeys).mockImplementation(async (folder) =>
+        folder === "signatures/events/user-1/"
+          ? ["signatures/events/user-1/a.png", "signatures/events/user-1/x.png"]
+          : [],
+      );
       vi.mocked(deleteObjects).mockResolvedValueOnce({
-        deleted: 1,
-        failed: ["signatures/events/b.png"],
+        deleted: 2,
+        failed: ["signatures/events/user-1/x.png"],
         firstError: new Error("storage down"),
       });
 
-      const result = await deleteSignatureFiles([
-        "signatures/events/a.png",
-        "signatures/events/b.png",
-      ]);
+      const result = await deleteSignatureFiles({
+        keys: ["signatures/events/user-1/a.png", "signatures/requests/r.png"],
+        folders: ["signatures/events/user-1/", "signatures/monthly/user-1/"],
+      });
 
+      expect(listObjectKeys).toHaveBeenCalledTimes(2);
+      // Each file once, also when a row points at a file in the folder.
       expect(deleteObjects).toHaveBeenCalledWith([
-        "signatures/events/a.png",
-        "signatures/events/b.png",
+        "signatures/events/user-1/a.png",
+        "signatures/requests/r.png",
+        "signatures/events/user-1/x.png",
       ]);
       expect(result).toMatchObject({
+        deleted: 2,
+        failed: ["signatures/events/user-1/x.png"],
+        unlistedFolders: [],
+      });
+    });
+
+    it("still deletes the given files when a folder cannot be listed, and reports the folder", async () => {
+      const listError = new Error("AccessDenied");
+      vi.mocked(listObjectKeys).mockImplementation(async (folder) => {
+        if (folder === "signatures/monthly/user-1/") throw listError;
+        return [];
+      });
+
+      const result = await deleteSignatureFiles({
+        keys: ["signatures/events/user-1/a.png"],
+        folders: ["signatures/events/user-1/", "signatures/monthly/user-1/"],
+      });
+
+      expect(deleteObjects).toHaveBeenCalledWith([
+        "signatures/events/user-1/a.png",
+      ]);
+      expect(result).toEqual({
         deleted: 1,
-        failed: ["signatures/events/b.png"],
+        failed: [],
+        unlistedFolders: ["signatures/monthly/user-1/"],
+        firstError: listError,
       });
     });
   });
@@ -459,6 +620,13 @@ describeDb("deleting a Schulbegleiter", () => {
         null,
       );
       expect(await prisma.event.count()).toBe(1);
+      // The account's own folders are emptied too, and only those.
+      expect(vi.mocked(listObjectKeys).mock.calls.map(([p]) => p)).toEqual([
+        `signatures/events/${user.id}/`,
+        `signatures/monthly/${user.id}/`,
+        `signatures/vertretung-requests/${user.id}/`,
+        `signatures/indirect-requests/${user.id}/`,
+      ]);
       expect(deleteObjects).toHaveBeenCalledTimes(1);
       const [keys] = vi.mocked(deleteObjects).mock.calls[0];
       expect([...keys].sort()).toEqual([
@@ -486,8 +654,89 @@ describeDb("deleting a Schulbegleiter", () => {
       const result = await SchoolAssistantsFacade.delete(profile.id, {});
 
       expect(result.summary.account).toBe("kept");
-      expect(deleteObjects).toHaveBeenCalledWith([]);
+      expect(listObjectKeys).not.toHaveBeenCalled();
+      expect(deleteObjects).not.toHaveBeenCalled();
       expect(await prisma.event.count({ where: { userId: user.id } })).toBe(4);
+    });
+  });
+
+  // The files of rows that are already gone: the Schulbegleiter withdrew a
+  // signed entry or a Vertretung before the admin deleted them.
+  describe("files without a row", () => {
+    const WEDNESDAY = "2026-11-04";
+
+    it("deletes the signature of an entry the Schulbegleiter withdrew earlier", async () => {
+      const bucket = fakeBucket(["signatures/events/someone-else/keep.png"]);
+      const { user, profile } = await createSchoolAssistant();
+      const child = await createChild();
+      await TimesheetFacade.createEvent(user.id, {
+        type: EventType.WORK,
+        date: WEDNESDAY,
+        childIds: [child.id],
+        startTime: "08:00",
+        endTime: "12:00",
+        signaturePngBase64: SIGNATURE,
+      });
+      const entry = await prisma.event.findFirstOrThrow({
+        where: { userId: user.id },
+      });
+      await TimesheetFacade.deleteEvent(user.id, entry.id);
+      // The row is gone, its file is not.
+      expect(await prisma.event.count({ where: { userId: user.id } })).toBe(0);
+      expect(bucket.keysContaining(user.id)).toHaveLength(1);
+
+      await SchoolAssistantsFacade.delete(profile.id, {
+        confirmation: DELETION_CONFIRMATION_PHRASE,
+      });
+
+      expect(bucket.keysContaining(user.id)).toEqual([]);
+      expect(bucket.keys()).toEqual([
+        "signatures/events/someone-else/keep.png",
+      ]);
+    });
+
+    it("deletes the signature of a Vertretung the Schulbegleiter withdrew earlier", async () => {
+      const bucket = fakeBucket();
+      const { user, profile } = await createSchoolAssistant();
+      const child = await createChild();
+      const other = await createSchoolAssistant();
+      // Both submit a Vertretung for the same child; only the first withdraws.
+      for (const substitute of [user, other.user]) {
+        await VertretungRequestsFacade.create(substitute.id, {
+          childNameText: `${child.firstName} ${child.lastName}`,
+          date: WEDNESDAY,
+          startTime: "08:00",
+          endTime: "12:00",
+          signaturePngBase64: SIGNATURE,
+        });
+      }
+      const request = await prisma.pendingVertretungRequest.findFirstOrThrow({
+        where: { substituteUserId: user.id },
+      });
+      await VertretungRequestsFacade.deleteOwnVertretung(request.id, user.id);
+      expect(
+        await prisma.pendingVertretungRequest.count({
+          where: { substituteUserId: user.id },
+        }),
+      ).toBe(0);
+      expect(await prisma.event.count({ where: { userId: user.id } })).toBe(0);
+      const [withdrawnFile] = bucket.keysContaining(
+        "signatures/vertretung-requests/",
+      );
+      const otherFile = (
+        await prisma.pendingVertretungRequest.findFirstOrThrow({
+          where: { substituteUserId: other.user.id },
+        })
+      ).signatureKey;
+      expect(bucket.keys()).toEqual([withdrawnFile, otherFile].sort());
+
+      await SchoolAssistantsFacade.delete(profile.id, {
+        confirmation: DELETION_CONFIRMATION_PHRASE,
+      });
+
+      // The withdrawn Vertretung's file is gone; the other Schulbegleiter's
+      // stays.
+      expect(bucket.keys()).toEqual([otherFile]);
     });
   });
 });

@@ -1,6 +1,7 @@
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -60,6 +61,40 @@ export async function downloadObject(key: string): Promise<Buffer> {
   }
   const bytes = await response.Body.transformToByteArray();
   return Buffer.from(bytes);
+}
+
+/**
+ * Lists the keys of every object under a folder, page by page. The prefix
+ * must name a folder at least two levels deep and end with "/" (for example
+ * `signatures/events/<userId>/`): an empty or top-level prefix would list,
+ * and a caller might then delete, the whole bucket, and one without the
+ * trailing "/" would also match sibling folders (`.../abc` matches
+ * `.../abcd/`). Throws when storage is not configured or a request fails.
+ */
+export async function listObjectKeys(prefix: string): Promise<string[]> {
+  if (!/^[^/]+\/(?:[^/]+\/)+$/.test(prefix)) {
+    throw new Error(`Ungültiger Speicherpfad zum Auflisten: "${prefix}"`);
+  }
+  const client = getClient();
+  const bucketName = getBucketName();
+  const keys: string[] = [];
+  let continuationToken: string | undefined;
+  do {
+    const page = await client.send(
+      new ListObjectsV2Command({
+        Bucket: bucketName,
+        Prefix: prefix,
+        ContinuationToken: continuationToken,
+      }),
+    );
+    for (const object of page.Contents ?? []) {
+      if (object.Key) keys.push(object.Key);
+    }
+    continuationToken = page.IsTruncated
+      ? page.NextContinuationToken
+      : undefined;
+  } while (continuationToken);
+  return keys;
 }
 
 // How many single-object deletes run at once in deleteObjects.

@@ -18,7 +18,7 @@ import {
   type WorkEventInput,
   type UpdateWorkEventInput,
 } from "./schemas";
-import { logBusinessEvent } from "@/lib/logger";
+import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
 import {
   createAssignment,
@@ -58,6 +58,8 @@ import {
   updateWorkEventAsAdmin,
   deleteWorkEventAsAdmin,
   restoreWorkEventAsAdmin,
+  countSignatureKeyReferences,
+  deleteSignatureFile,
 } from "./services";
 import { UserError } from "@/lib/action-result";
 
@@ -113,6 +115,32 @@ function childFieldsFromUpdate(input: UpdateChildInput) {
     out.schoolId = input.schoolId;
   }
   return out;
+}
+
+/**
+ * Deletes the image of a signature an entry lost on restore, once no entry or
+ * request points at it any more; otherwise it would stay in storage for good,
+ * since a Schulbegleiter's deletion only finds files through those rows.
+ * Storage is not part of the restore's transaction: the restore stands either
+ * way, and a file that could not be removed is logged with its key (made of
+ * IDs, no names) so it can be removed by hand.
+ */
+async function removeSignatureFileIfUnused(key: string, eventId: string) {
+  try {
+    if ((await countSignatureKeyReferences(key)) > 0) return;
+    const { failed, firstError } = await deleteSignatureFile(key);
+    if (failed.length > 0) {
+      logger.error(
+        { err: firstError, eventId, failedObjectKeys: failed },
+        "[children] could not delete the signature file of a restored entry",
+      );
+    }
+  } catch (err) {
+    logger.error(
+      { err, eventId, failedObjectKeys: [key] },
+      "[children] could not delete the signature file of a restored entry",
+    );
+  }
 }
 
 export const ChildrenFacade = {
@@ -376,8 +404,18 @@ export const ChildrenFacade = {
     return deleteWorkEventAsAdmin(id, actor);
   },
 
+  // A restored work or indirect entry comes back without a signature: the
+  // Schulbegleiter confirms it again before it is billed. A sick day keeps
+  // its signature (see restoreWorkEventAsAdmin).
   async restoreWorkEventAsAdmin(actor: AuditActor, id: string) {
-    return restoreWorkEventAsAdmin(id, actor);
+    const { restored, removedSignatureKey } = await restoreWorkEventAsAdmin(
+      id,
+      actor,
+    );
+    if (removedSignatureKey) {
+      await removeSignatureFileIfUnused(removedSignatureKey, restored.id);
+    }
+    return restored;
   },
 
   async listWorkEventsForChildInRange(childId: string, from: Date, to: Date) {

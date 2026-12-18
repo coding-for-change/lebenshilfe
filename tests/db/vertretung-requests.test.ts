@@ -700,6 +700,16 @@ describeDb("Vertretung and indirect-service requests", () => {
       // corrects the original a second time, so it has two corrections.
       actAs(admin);
       ok(await restoreWorkEventAsAdminAction(entry.id));
+      // The restored original comes back unsigned (#380). Only once the
+      // Schulbegleiter confirms it is the admin's next change a correction
+      // again, rather than an edit of the unsigned entry.
+      actAs(sb);
+      ok(
+        await confirmWorkEventsAction({
+          eventIds: [entry.id],
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
       const second = await correction(entry, "10:00");
       const third = await correction(second, "11:00");
 
@@ -711,6 +721,23 @@ describeDb("Vertretung and indirect-service requests", () => {
           await prisma.event.findUniqueOrThrow({ where: { id: version.id } }),
         ).toMatchObject({ deleted: true });
       }
+    });
+
+    // Fails since #380: a restore removes the signature, so no version
+    // carries the request's signatureKey any more and the undo finds none.
+    it("withdraws an original an admin restored after correcting it", async () => {
+      const { request, entry } = await submittedVertretung();
+      await correction(entry, "09:00", { confirm: false });
+      actAs(admin);
+      ok(await restoreWorkEventAsAdminAction(entry.id));
+
+      actAs(sb);
+      ok(await deleteOwnVertretungAction(request.id));
+
+      expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+      ).toMatchObject({ deleted: true });
     });
 
     it("stops at a loop in the correction links", async () => {

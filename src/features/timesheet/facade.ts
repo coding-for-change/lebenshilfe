@@ -30,7 +30,7 @@ import {
   softDeleteEventById,
   uploadSignature,
 } from "./services";
-import { parseIsoDate } from "@/lib/dates";
+import { isMonthOverInBerlin, parseIsoDate } from "@/lib/dates";
 import { UserError } from "@/lib/action-result";
 
 function assertMonthNotLocked(
@@ -44,10 +44,7 @@ function assertMonthNotLocked(
 }
 
 function checkIsMonthFinished(year: number, month: number) {
-  const now = new Date();
-  const currentYear = now.getUTCFullYear();
-  const currentMonth = now.getUTCMonth() + 1;
-  if (year > currentYear || (year === currentYear && month >= currentMonth)) {
+  if (!isMonthOverInBerlin(year, month)) {
     throw new UserError(
       "Der Monat ist noch nicht abgeschlossen und kann erst nach Monatsende übergeben werden.",
     );

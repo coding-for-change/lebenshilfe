@@ -105,13 +105,30 @@ export function parseIsoDate(s: string): Date {
 // Today's calendar date as YYYY-MM-DD evaluated in Europe/Berlin. Matters on
 // the server: `new Date()` is UTC, which drifts off the operator's wall clock
 // in the late evening (Berlin "today" rolls over before UTC does).
-export function todayIsoBerlin(): string {
+export function todayIsoBerlin(now: Date = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Europe/Berlin",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date());
+  }).format(now);
+}
+
+/**
+ * Whether a month (1–12) is over by the Berlin clock: from midnight on the 1st
+ * of the next month in Europe/Berlin, not from midnight UTC (1:00, or 2:00 in
+ * summer, in Berlin). The server check for handing over a month and the
+ * timesheet's hand-over button both use this, so they always agree.
+ */
+export function isMonthOverInBerlin(
+  year: number,
+  month: number,
+  now: Date = new Date(),
+): boolean {
+  const [currentYear, currentMonth] = todayIsoBerlin(now)
+    .split("-")
+    .map(Number);
+  return year < currentYear || (year === currentYear && month < currentMonth);
 }
 
 /** "HH:MM" → minutes since midnight. */

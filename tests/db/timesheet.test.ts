@@ -421,6 +421,59 @@ describeDb("timesheet entries", () => {
       expect(await auditRecords()).toEqual([]);
     });
 
+    // November and December are winter time in Berlin (UTC+1), June summer
+    // time (UTC+2). The Schulbegleiter may hand over a month from midnight on
+    // the 1st in Berlin, not only from midnight UTC.
+    it.each([
+      ["23:30 on 30 November in Berlin", "2026-11-30T22:30:00.000Z", 11, false],
+      ["00:30 on 1 December in Berlin", "2026-11-30T23:30:00.000Z", 11, true],
+      [
+        "23:30 on 30 June in Berlin (summer time)",
+        "2026-06-30T21:30:00.000Z",
+        6,
+        false,
+      ],
+      [
+        "00:30 on 1 July in Berlin (summer time)",
+        "2026-06-30T22:30:00.000Z",
+        6,
+        true,
+      ],
+      [
+        "00:30 on New Year's Day in Berlin",
+        "2026-12-31T23:30:00.000Z",
+        12,
+        true,
+      ],
+    ] as const)(
+      "counts the month as ended by the Berlin clock: %s",
+      async (_, now, month, allowed) => {
+        vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
+        try {
+          actAs(sb);
+          const result = await submitMonthlyReportAction({
+            year: 2026,
+            month,
+            supervisorName: "Lehrkraft",
+            signaturePngBase64: SIGNATURE,
+          });
+          if (allowed) {
+            ok(result);
+            expect(await prisma.monthlyReport.count()).toBe(1);
+          } else {
+            expect(result).toEqual({
+              ok: false,
+              error:
+                "Der Monat ist noch nicht abgeschlossen und kann erst nach Monatsende übergeben werden.",
+            });
+            expect(await prisma.monthlyReport.count()).toBe(0);
+          }
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
     it("hands over a month only once, and only after it ended", async () => {
       vi.useFakeTimers({
         toFake: ["Date"],

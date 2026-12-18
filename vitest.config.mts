@@ -9,7 +9,10 @@ import { coverageExclude, coverageInclude } from "./scripts/coverage-scope.mjs";
 // - src/**/*.test.tsx: React component tests, run in jsdom.
 // - tests/unit: unit tests that span features.
 // - tests/db: tests against a real MySQL, only when TEST_DATABASE_URL points
-//   at a test database (see tests/setup.ts); skipped otherwise.
+//   at a test database (see tests/test-database.ts); skipped otherwise, but in
+//   CI the run fails without it.
+// A file named like a test that no project below runs fails the run
+// (tests/unit/test-files.test.ts).
 //
 // Origin: alias, setupFiles and fileParallelism come from vitest.config.mts on
 // feat/data-subject-export (#381). The node/jsdom projects and the coverage

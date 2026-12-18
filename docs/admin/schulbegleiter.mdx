@@ -74,14 +74,28 @@ Mitnahme (Art. 20 DSGVO), öffnen Sie ihr Profil über **Details bearbeiten** un
 unten **Datenauskunft exportieren**. Nach der Bestätigung wird eine ZIP-Datei
 heruntergeladen – am Computer wie am Smartphone. Sie enthält:
 
-- **data.json** – alle gespeicherten Daten maschinenlesbar: Konto, aktive Anmeldungen,
-  Einwilligungen, alle Einträge (auch gelöschte), Monatsberichte, Anträge, Zuweisungen,
-  Vertretungen, Workshops und die Einträge im Änderungsprotokoll,
-- **LIESMICH.txt** – eine Beschreibung des Inhalts,
+- **data.json** – die gespeicherten Daten maschinenlesbar: Konto (mit Anmeldeverfahren
+  und Stand der Zwei-Faktor-Anmeldung), Anmeldungen (auch abgelaufene, die noch
+  gespeichert sind), Einladungen, Einwilligungen, alle Einträge (auch gelöschte),
+  Monatsberichte, Anträge, Zuweisungen, Vertretungen, Workshops und die Einträge im
+  Änderungsprotokoll,
+- **LIESMICH.txt** – eine Beschreibung des Inhalts und dessen, was nicht enthalten ist,
 - **signaturen/** – die Unterschriften, die die Person selbst gezeichnet hat.
 
 Passwörter, Zwei-Faktor-Schlüssel und Sitzungsschlüssel sind nie enthalten. Von der
 gegenzeichnenden Lehrkraft eines Monatsberichts steht nur der Name in der Datei, ihre
-Unterschrift nicht. Jeder Export wird im Änderungsprotokoll vermerkt.
+Unterschrift nicht. Andere Personen stehen im Änderungsprotokoll nur mit ihrer Rolle.
+Die Notizen der Person zu ihren Einträgen und Anträgen sind vollständig enthalten; sie
+können Angaben über Kinder enthalten. Nicht enthalten sind die Krankmeldungen für
+Kinder, die die Person eingetragen hat (sie stehen in der Auskunft über das Kind). Jeder
+Export wird im Änderungsprotokoll vermerkt.
 
 Die Schaltfläche sehen nur Hauptadmins.
+
+<Warning>
+  Für eine bereits gelöschte Schulbegleitung ist keine Datenauskunft über die App möglich,
+  obwohl Einträge im Änderungsprotokoll zu ihr (z. B. Anmeldungen mit IP-Adresse und
+  Browser) gespeichert bleiben. Die Anfrage einer ehemaligen Schulbegleitung lässt sich
+  derzeit also nicht vollständig über die App beantworten; wenden Sie sich dafür an die
+  technische Betreuung.
+</Warning>

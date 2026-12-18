@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { Role } from "@/generated/prisma";
+import { Role, type ChildAbsence } from "@/generated/prisma";
 import {
   cancelChildSickAction,
   reportChildSickAction,
@@ -45,6 +45,7 @@ describeDb("a Schulbegleiter's sick reports and child search", () => {
   let sb: TestUser;
   let sbProfileId: string;
   let other: TestUser;
+  let otherProfileId: string;
   let admin: TestUser;
   let owner: TestUser;
   let child: Awaited<ReturnType<typeof createChild>>;
@@ -58,6 +59,7 @@ describeDb("a Schulbegleiter's sick reports and child search", () => {
     sbProfileId = assistant.profile.id;
     const otherAssistant = await createSchoolAssistant();
     other = otherAssistant.user;
+    otherProfileId = otherAssistant.profile.id;
     admin = await createUser(Role.ADMIN);
     owner = await createUser(Role.OWNER);
     // The caller's child, on Mondays; another Schulbegleiter's child.
@@ -184,7 +186,7 @@ describeDb("a Schulbegleiter's sick reports and child search", () => {
       });
     });
 
-    // Known bug C3: a Schulbegleiter's sick report replaces the note another person stored for that day. Remove .fails when fixed.
+    // Known bug C3 (#416): a Schulbegleiter's sick report replaces the note another person stored for that day. Remove .fails when fixed.
     it.fails("keeps the note someone else stored for that day", async () => {
       await createAbsence(child.id, { date: MONDAY, note: OTHER_NOTE });
       actAs(sb);
@@ -197,7 +199,68 @@ describeDb("a Schulbegleiter's sick reports and child search", () => {
       });
     });
 
-    // Known bug C5: a date that does not exist, such as 2026-02-30, is accepted and stored as another day. Remove .fails when fixed.
+    // Known bug C3b (#416): when two Schulbegleiter report the same child sick for the same day, the second report wipes the first one's note, and the second reporter is told it was saved although the sick day stays the first reporter's: the second cannot withdraw it, and the first one's withdrawal removes both reports. Remove .fails when fixed.
+    it.fails(
+      "keeps the first reporter's note when a second Schulbegleiter reports the same day, and each report stays its reporter's",
+      async () => {
+        // sb is the child's Schulbegleiter on Mondays; the other Schulbegleiter
+        // covers the child on this Monday. Both may report the child sick.
+        await createVertretung(child.id, otherProfileId, { date: MONDAY });
+        const morning = `${MONDAY}T07:00:00.000Z`;
+        setNow(morning);
+        // A report is its reporter's when the sick day names them as its
+        // creator: the page offers "Zurücknehmen" on that basis.
+        const reportsOf = (rows: ChildAbsence[], user: TestUser) =>
+          rows.filter((row) => row.createdByUserId === user.id);
+
+        actAs(sb);
+        ok(
+          await reportChildSickAction({
+            childId: child.id,
+            date: MONDAY,
+            note: SICK_NOTE,
+          }),
+        );
+        actAs(other);
+        const second = await reportChildSickAction({
+          childId: child.id,
+          date: MONDAY,
+        });
+        // The database stamps createdAt by the real clock. Both reports are
+        // made this morning by the test's clock, for the same-day rule.
+        await prisma.childAbsence.updateMany({
+          data: { createdAt: new Date(morning) },
+        });
+
+        // The first report keeps its note and stays the first reporter's.
+        const stored = await prisma.childAbsence.findMany();
+        expect(reportsOf(stored, sb)).toEqual([
+          expect.objectContaining({
+            childId: child.id,
+            date: dateOnly(MONDAY),
+            note: SICK_NOTE,
+          }),
+        ]);
+        // The second report is either refused, or stored as the second
+        // reporter's own: never "saved" into someone else's sick day.
+        expect(reportsOf(stored, other)).toHaveLength(second.ok ? 1 : 0);
+
+        // Each withdraws only their own report: the first reporter's
+        // withdrawal leaves the second one's in place.
+        actAs(sb);
+        ok(await cancelChildSickAction(reportsOf(stored, sb)[0].id));
+        expect(await prisma.childAbsence.findMany()).toEqual(
+          reportsOf(stored, other),
+        );
+        actAs(other);
+        for (const report of reportsOf(stored, other)) {
+          ok(await cancelChildSickAction(report.id));
+        }
+        expect(await prisma.childAbsence.count()).toBe(0);
+      },
+    );
+
+    // Known bug C5 (#93): a date that does not exist, such as 2026-02-30, is accepted and stored as another day. #362 fixes it. Whichever of #362 and #407 (this test) reaches main second removes .fails in the same PR, or CI fails.
     it.fails("refuses a date that does not exist", async () => {
       actAs(sb);
 
@@ -207,10 +270,11 @@ describeDb("a Schulbegleiter's sick reports and child search", () => {
         date: "2026-02-30",
       });
 
-      expect(result.ok).toBe(false);
+      expect(result).toEqual({ ok: false, error: "Ungültiges Datum." });
       expect(await prisma.childAbsence.count()).toBe(0);
     });
 
+    // AU1 (#81): child sick reports write no audit record yet.
     it.todo(
       "records an audit entry for a Schulbegleiter's sick report (AU1: sick days write none yet)",
     );
@@ -296,6 +360,7 @@ describeDb("a Schulbegleiter's sick reports and child search", () => {
       expect(revalidatePath).not.toHaveBeenCalled();
     });
 
+    // AU1 (#81): withdrawing a child sick report writes no audit record yet.
     it.todo(
       "records an audit entry when a Schulbegleiter withdraws a sick report (AU1: sick days write none yet)",
     );

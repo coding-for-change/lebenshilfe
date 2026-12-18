@@ -15,6 +15,8 @@ import {
 } from "@/features/school-assistants/services";
 import {
   assign,
+  asText,
+  auditRecords,
   createChild,
   createEntry,
   createSchoolAssistant,
@@ -29,6 +31,10 @@ import {
 // from tests/setup.ts.
 
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+
+// The admin who deletes; audit records keep the id without a foreign key.
+const ACTOR = { userId: "admin-deleting", role: "ADMIN" };
+const AUDIT = { actor: ACTOR, details: { account: "test" } };
 
 /**
  * A Schulbegleiter with an account and a bit of everything that goes with it,
@@ -267,7 +273,7 @@ describeDb("deleting a Schulbegleiter", () => {
         await schoolAssistantWithData();
       const other = await bystander(child.id);
 
-      await deleteProfileById(profile.id);
+      await deleteProfileById(profile.id, AUDIT);
 
       const gone = { userId: user.id };
       expect(
@@ -335,7 +341,7 @@ describeDb("deleting a Schulbegleiter", () => {
         data: { role: Role.ADMIN },
       });
 
-      await deleteProfileById(profile.id);
+      await deleteProfileById(profile.id, AUDIT);
 
       expect(
         await prisma.schoolAssistantProfile.findUnique({
@@ -362,7 +368,7 @@ describeDb("deleting a Schulbegleiter", () => {
       const profile = await invitedProfile(child.id);
       const admin = await createUser(Role.ADMIN);
 
-      await deleteProfileById(profile.id);
+      await deleteProfileById(profile.id, AUDIT);
 
       expect(await prisma.schoolAssistantProfile.count()).toBe(0);
       expect(await prisma.childAssignment.count()).toBe(0);
@@ -370,12 +376,19 @@ describeDb("deleting a Schulbegleiter", () => {
       expect(
         await prisma.user.findUnique({ where: { id: admin.id } }),
       ).not.toBeNull();
+      // No account went with it.
+      const [record] = await auditRecords();
+      expect(record).toMatchObject({
+        action: "SCHOOL_ASSISTANT_DELETED",
+        objectId: profile.id,
+        subjectUserId: null,
+      });
     });
 
     it("does nothing for a profile that does not exist", async () => {
       const { profile } = await createSchoolAssistant();
 
-      await deleteProfileById("no-such-profile");
+      await deleteProfileById("no-such-profile", AUDIT);
 
       expect(await prisma.schoolAssistantProfile.count()).toBe(1);
       expect(
@@ -384,6 +397,26 @@ describeDb("deleting a Schulbegleiter", () => {
         }),
       ).not.toBeNull();
       expect(await prisma.user.count()).toBe(1);
+      expect(await auditRecords()).toEqual([]);
+    });
+
+    it("records the deletion with the actor and the given details", async () => {
+      const { user, profile } = await schoolAssistantWithData();
+
+      await deleteProfileById(profile.id, AUDIT);
+
+      expect(await auditRecords()).toEqual([
+        expect.objectContaining({
+          actorUserId: ACTOR.userId,
+          actorRole: "ADMIN",
+          action: "SCHOOL_ASSISTANT_DELETED",
+          objectType: "SchoolAssistantProfile",
+          objectId: profile.id,
+          subjectUserId: user.id,
+          childId: null,
+          details: { account: "test" },
+        }),
+      ]);
     });
   });
 
@@ -416,9 +449,11 @@ describeDb("deleting a Schulbegleiter", () => {
       const { user, profile } = await schoolAssistantWithData();
 
       await expect(
-        SchoolAssistantsFacade.delete(profile.id, {
-          confirmation: "Ich bestätige",
-        }),
+        SchoolAssistantsFacade.delete(
+          profile.id,
+          { confirmation: "Ich bestätige" },
+          ACTOR,
+        ),
       ).rejects.toThrow(DELETION_CONFIRMATION_MISMATCH);
 
       expect(await prisma.user.findUnique({ where: { id: user.id } })).not.toBe(
@@ -426,15 +461,18 @@ describeDb("deleting a Schulbegleiter", () => {
       );
       expect(await prisma.event.count({ where: { userId: user.id } })).toBe(4);
       expect(deleteObjects).not.toHaveBeenCalled();
+      expect(await auditRecords()).toEqual([]);
     });
 
     it("deletes the rows, then the signature files, and reports the counts", async () => {
       const { user, profile, child } = await schoolAssistantWithData();
       const other = await bystander(child.id);
 
-      const result = await SchoolAssistantsFacade.delete(profile.id, {
-        confirmation: DELETION_CONFIRMATION_PHRASE,
-      });
+      const result = await SchoolAssistantsFacade.delete(
+        profile.id,
+        { confirmation: DELETION_CONFIRMATION_PHRASE },
+        ACTOR,
+      );
 
       expect(result).toEqual({
         summary: {
@@ -474,6 +512,50 @@ describeDb("deleting a Schulbegleiter", () => {
       expect(
         await prisma.event.findUnique({ where: { id: other.entry.id } }),
       ).not.toBeNull();
+
+      // Two records: the deletion with the confirmed counts, then the files.
+      const records = await auditRecords();
+      expect(records).toEqual([
+        expect.objectContaining({
+          actorUserId: ACTOR.userId,
+          actorRole: "ADMIN",
+          action: "SCHOOL_ASSISTANT_DELETED",
+          objectType: "SchoolAssistantProfile",
+          objectId: profile.id,
+          subjectUserId: user.id,
+          details: {
+            account: "deleted",
+            typedConfirmation: true,
+            deleted: {
+              entries: {
+                total: 3,
+                signed: 2,
+                firstDate: "2025-09-03",
+                lastDate: "2026-12-10",
+                history: 1,
+              },
+              monthlyReports: 1,
+              requests: { total: 2, open: 1 },
+              assignedChildren: 2,
+              vertretungen: 1,
+              workshopAttendances: 1,
+            },
+          },
+        }),
+        expect.objectContaining({
+          actorUserId: ACTOR.userId,
+          action: "SIGNATURE_FILES_DELETED",
+          objectId: profile.id,
+          subjectUserId: user.id,
+          details: { deleted: 6, failed: 0 },
+        }),
+      ]);
+      // Counts only: no names, e-mail addresses or storage keys.
+      const text = asText(records);
+      expect(text).not.toContain(user.name);
+      expect(text).not.toContain(user.email);
+      expect(text).not.toContain("signatures/");
+      expect(text).not.toContain("Lehrkraft");
     });
 
     it("keeps the files of an account that has become an admin", async () => {
@@ -483,11 +565,15 @@ describeDb("deleting a Schulbegleiter", () => {
         data: { role: Role.OWNER },
       });
 
-      const result = await SchoolAssistantsFacade.delete(profile.id, {});
+      const result = await SchoolAssistantsFacade.delete(profile.id, {}, ACTOR);
 
       expect(result.summary.account).toBe("kept");
       expect(deleteObjects).toHaveBeenCalledWith([]);
       expect(await prisma.event.count({ where: { userId: user.id } })).toBe(4);
+      // No files went, so there is no file record.
+      expect((await auditRecords()).map((r) => r.action)).toEqual([
+        "SCHOOL_ASSISTANT_DELETED",
+      ]);
     });
   });
 });

@@ -1,0 +1,76 @@
+import { defineConfig, devices } from "@playwright/test";
+import { appEnv, appPort, baseURL } from "./e2e/env";
+
+// End-to-end smoke tests: a few core flows in a real browser against a
+// production build of the app. Run with `npm run test:e2e` (see README).
+// Anything a unit or database test can check belongs in tests/ (Vitest).
+//
+// - The app is built and started by the webServer below, with the E2E
+//   environment from e2e/env.ts (test values, local services only).
+// - e2e/global-setup.ts starts MySQL and S3 (locally), applies the migrations
+//   and creates the bucket. Every test then seeds its own data
+//   (e2e/fixtures.ts).
+
+// The seed runs in the test workers and uses the app's own modules (auth,
+// prisma), which read this environment. Workers inherit process.env.
+Object.assign(process.env, appEnv);
+
+const isCI = !!process.env.CI;
+
+export default defineConfig({
+  testDir: "./e2e",
+  outputDir: "./test-results",
+  // One database for the whole run, emptied by every test.
+  workers: 1,
+  fullyParallel: false,
+  forbidOnly: true,
+  // A smoke test that needs a retry is a finding, not a pass.
+  retries: 0,
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  reporter: [
+    [isCI ? "github" : "list"],
+    ["html", { outputFolder: "playwright-report", open: "never" }],
+  ],
+  globalSetup: "./e2e/global-setup.ts",
+  use: {
+    baseURL,
+    locale: "de-DE",
+    timezoneId: "Europe/Berlin",
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+    video: "retain-on-failure",
+  },
+  projects: [
+    {
+      name: "desktop-admin",
+      testMatch: "admin/**/*.spec.ts",
+      use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      // A phone with a touch screen, as the Schulbegleiter use the app.
+      name: "phone-schulbegleiter",
+      testMatch: "schulbegleiter/**/*.spec.ts",
+      use: { ...devices["Pixel 7"] },
+    },
+  ],
+  // The production build, served the way the Docker image serves it: the
+  // standalone server (next.config.ts sets output: "standalone", which
+  // `next start` does not support) with the static files copied next to it.
+  webServer: {
+    command: [
+      "npm run build",
+      "cp -R public .next/standalone/",
+      "cp -R .next/static .next/standalone/.next/",
+      "node .next/standalone/server.js",
+    ].join(" && "),
+    // The login page renders without the database, which global setup only
+    // creates once the app is up.
+    url: `${baseURL}/login`,
+    env: { ...appEnv, PORT: String(appPort), HOSTNAME: "127.0.0.1" },
+    reuseExistingServer: false,
+    timeout: 300_000,
+    stdout: "pipe",
+    stderr: "pipe",
+  },
+});

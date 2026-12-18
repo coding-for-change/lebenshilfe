@@ -18,6 +18,9 @@ const eslintConfig = defineConfig([
     "Design-Reference/**",
     // Coverage report (npm run test:coverage).
     "coverage/**",
+    // Playwright output (npm run test:e2e).
+    "test-results/**",
+    "playwright-report/**",
   ]),
   eslintConfigPrettier,
   {

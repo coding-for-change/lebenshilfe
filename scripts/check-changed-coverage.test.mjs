@@ -433,6 +433,24 @@ describe("parseDeletions", () => {
   it("finds nothing in an empty diff", () => {
     expect(parseDeletions("").size).toBe(0);
   });
+
+  it("skips the no-newline marker inside a hunk", () => {
+    // The last line of a file without a final newline, replaced.
+    const diff = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -3 +3 @@",
+      "-old();",
+      "\\ No newline at end of file",
+      "+updated();",
+      "\\ No newline at end of file",
+    ].join("\n");
+    expect(parseDiff(diff)).toEqual(
+      new Map([["src/a.ts", new Map([[3, "updated();"]])]]),
+    );
+    expect(parseDeletions(diff).size).toBe(0);
+  });
 });
 
 describe("scope", () => {
@@ -1019,7 +1037,7 @@ describe("evaluate", () => {
   it("lists uncovered changed lines and deletions together", () => {
     const result = evaluate({
       changes: new Map([["src/lib/a.ts", lines(11, 12)]]),
-      deletions: new Map([["src/lib/a.ts", [20, 30]]]),
+      deletions: new Map([["src/lib/a.ts", [40, 30, 20]]]),
       coverage: new Map([
         [
           "src/lib/a.ts",
@@ -1028,15 +1046,17 @@ describe("evaluate", () => {
               [range(10, 2, 13, null), 0],
               [range(19, 2, 21, null), 0],
               [range(29, 2, 31, null), 1],
+              [range(39, 2, 41, null), 0],
             ],
           }),
         ],
       ]),
       inScope,
     });
-    expect(result).toMatchObject({ total: 3, covered: 1, passed: false });
+    expect(result).toMatchObject({ total: 4, covered: 1, passed: false });
+    expect(result.files[0].uncoveredDeletions).toEqual([20, 40]);
     expect(formatReport(result, { base: "main" })).toMatch(
-      /src\/lib\/a\.ts\s+3\s+1\s+33\.3%\s+11-12, deletion after 20\n/,
+      /src\/lib\/a\.ts\s+4\s+1\s+25\.0%\s+11-12, deletion after 20, deletion after 40\n/,
     );
   });
 

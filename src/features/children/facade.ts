@@ -18,7 +18,7 @@ import {
   type WorkEventInput,
   type UpdateWorkEventInput,
 } from "./schemas";
-import { logBusinessEvent, logger } from "@/lib/logger";
+import { logBusinessEvent } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
 import {
   createAssignment,
@@ -58,8 +58,6 @@ import {
   updateWorkEventAsAdmin,
   deleteWorkEventAsAdmin,
   restoreWorkEventAsAdmin,
-  countSignatureKeyReferences,
-  deleteSignatureFile,
 } from "./services";
 import { UserError } from "@/lib/action-result";
 
@@ -115,35 +113,6 @@ function childFieldsFromUpdate(input: UpdateChildInput) {
     out.schoolId = input.schoolId;
   }
   return out;
-}
-
-/**
- * Deletes the image of a signature an entry lost on restore, once no entry,
- * request or monthly report points at it any more. Otherwise the image would
- * stay in storage without a record until the Schulbegleiter is deleted, which
- * empties their storage folders; an image under an old request key
- * (`signatures/vertretung-requests/<uuid>.png`, outside those folders) would
- * stay for good.
- * Storage is not part of the restore's transaction: the restore stands either
- * way, and a file that could not be removed is logged with its key (made of
- * IDs, no names) so it can be removed by hand.
- */
-async function removeSignatureFileIfUnused(key: string, eventId: string) {
-  try {
-    if ((await countSignatureKeyReferences(key)) > 0) return;
-    const { failed, firstError } = await deleteSignatureFile(key);
-    if (failed.length > 0) {
-      logger.error(
-        { err: firstError, eventId, failedObjectKeys: failed },
-        "[children] could not delete the signature file of a restored entry",
-      );
-    }
-  } catch (err) {
-    logger.error(
-      { err, eventId, failedObjectKeys: [key] },
-      "[children] could not delete the signature file of a restored entry",
-    );
-  }
 }
 
 export const ChildrenFacade = {
@@ -408,17 +377,10 @@ export const ChildrenFacade = {
   },
 
   // A restored work or indirect entry comes back without a signature: the
-  // Schulbegleiter confirms it again before it is billed. A sick day keeps
-  // its signature (see restoreWorkEventAsAdmin).
+  // Schulbegleiter confirms it again before it is billed. The signature image
+  // is kept, and a sick day keeps its signature (see restoreWorkEventAsAdmin).
   async restoreWorkEventAsAdmin(actor: AuditActor, id: string) {
-    const { restored, removedSignatureKey } = await restoreWorkEventAsAdmin(
-      id,
-      actor,
-    );
-    if (removedSignatureKey) {
-      await removeSignatureFileIfUnused(removedSignatureKey, restored.id);
-    }
-    return restored;
+    return restoreWorkEventAsAdmin(id, actor);
   },
 
   async listWorkEventsForChildInRange(childId: string, from: Date, to: Date) {

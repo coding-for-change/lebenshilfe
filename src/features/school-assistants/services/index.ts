@@ -327,6 +327,11 @@ export async function findDeletionImpact(profileId: string, db: Db = prisma) {
  * Storage keys of every signature image that a row of the user points at:
  * entry and confirmation signatures, the supervisor signatures on monthly
  * reports and the signatures on Vertretung and indirect-service requests.
+ * Also the signature a restore took off an entry (`previousSignatureKey`),
+ * whose image is kept as evidence until the person is deleted. Such an entry
+ * may have been moved to this person afterwards (an admin's edit of an
+ * unsigned entry changes it in place); its image is then left alone while a
+ * row of someone else still points at it.
  * Files whose row is already gone are not found here; see
  * signatureFolderPrefixes.
  */
@@ -337,11 +342,16 @@ export async function listSignatureKeysForUser(
     "event" | "monthlyReport" | "pendingVertretungRequest"
   > = prisma,
 ): Promise<string[]> {
-  const [events, reports, requests] = await Promise.all([
+  const [events, restored, reports, requests] = await Promise.all([
     db.event.findMany({
       where: { userId, signatureKey: { not: null } },
       select: { signatureKey: true },
       distinct: ["signatureKey"],
+    }),
+    db.event.findMany({
+      where: { userId, previousSignatureKey: { not: null } },
+      select: { previousSignatureKey: true },
+      distinct: ["previousSignatureKey"],
     }),
     db.monthlyReport.findMany({
       where: { userId },
@@ -356,7 +366,54 @@ export async function listSignatureKeysForUser(
   for (const e of events) if (e.signatureKey) keys.add(e.signatureKey);
   for (const r of reports) keys.add(r.supervisorSignatureKey);
   for (const r of requests) keys.add(r.signatureKey);
+
+  const previous = restored.flatMap((e) =>
+    e.previousSignatureKey && !keys.has(e.previousSignatureKey)
+      ? [e.previousSignatureKey]
+      : [],
+  );
+  const usedByOthers = await signatureKeysUsedByOthers(userId, previous, db);
+  for (const key of previous) if (!usedByOthers.has(key)) keys.add(key);
   return [...keys];
+}
+
+/** Which of `keys` a row of someone other than `userId` points at. */
+async function signatureKeysUsedByOthers(
+  userId: string,
+  keys: string[],
+  db: Pick<
+    Prisma.TransactionClient,
+    "event" | "monthlyReport" | "pendingVertretungRequest"
+  >,
+): Promise<Set<string>> {
+  if (keys.length === 0) return new Set();
+  const [events, reports, requests] = await Promise.all([
+    db.event.findMany({
+      where: {
+        userId: { not: userId },
+        OR: [
+          { signatureKey: { in: keys } },
+          { previousSignatureKey: { in: keys } },
+        ],
+      },
+      select: { signatureKey: true, previousSignatureKey: true },
+    }),
+    db.monthlyReport.findMany({
+      where: { userId: { not: userId }, supervisorSignatureKey: { in: keys } },
+      select: { supervisorSignatureKey: true },
+    }),
+    db.pendingVertretungRequest.findMany({
+      where: { substituteUserId: { not: userId }, signatureKey: { in: keys } },
+      select: { signatureKey: true },
+    }),
+  ]);
+  return new Set(
+    [
+      ...events.flatMap((e) => [e.signatureKey, e.previousSignatureKey]),
+      ...reports.map((r) => r.supervisorSignatureKey),
+      ...requests.map((r) => r.signatureKey),
+    ].filter((key): key is string => key !== null),
+  );
 }
 
 /**

@@ -64,6 +64,7 @@ function unsignedEntry(id: string, isoDate: string): EntryWithChild {
     endTime: "12:00",
     note: null,
     signatureKey: null,
+    previousSignatureKey: null,
     deleted: false,
     replacesEventId: null,
     createdAt: new Date(),

@@ -154,7 +154,10 @@ export async function seed() {
 /**
  * A work entry the Schulbegleiter recorded and signed on `date`
  * ("YYYY-MM-DD") during the school day, named the way the app names
- * signatures.
+ * signatures. No image is uploaded: the key points at nothing in S3. That is
+ * enough for an export without embedded signatures (the dialog's default);
+ * one with them would skip the missing image and leave the cell empty, so a
+ * test of that needs to upload a PNG first.
  */
 export async function addSignedWorkEntry(seeded: Seeded, date: string) {
   const userId = seeded.schulbegleiter.id;

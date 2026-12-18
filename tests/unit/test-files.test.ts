@@ -3,11 +3,14 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { configDefaults } from "vitest/config";
 import config from "../../vitest.config.mjs";
+import { E2E_TEST_DIR, E2E_TEST_MATCH } from "../../e2e/projects";
 
 // Vitest runs only the files that a project's `include` in vitest.config.mts
 // matches. A test file named another way (x.spec.ts, x.test.mts,
 // tests/x.test.tsx) would never run, and the run would still pass. This test
 // fails instead, so the file gets renamed or the include extended.
+// The end-to-end specs are Playwright's: they count as run when one of its
+// projects matches them (e2e/projects.ts, shared with playwright.config.ts).
 
 type Matcher = (path: string) => boolean;
 const picomatch: (globs: string[], options: object) => Matcher = createRequire(
@@ -17,7 +20,12 @@ const picomatch: (globs: string[], options: object) => Matcher = createRequire(
 const projectIncludes = (
   (config.test?.projects ?? []) as { test?: { include?: string[] } }[]
 ).map((project) => project.test?.include ?? []);
-const isRun = picomatch(projectIncludes.flat(), { dot: true });
+const isRunByVitest = picomatch(projectIncludes.flat(), { dot: true });
+const isRunByPlaywright = picomatch(
+  Object.values(E2E_TEST_MATCH).map((glob) => `${E2E_TEST_DIR}/${glob}`),
+  { dot: true },
+);
+const isRun = (path: string) => isRunByVitest(path) || isRunByPlaywright(path);
 // Named like a test: Vitest's default include.
 const isTestFile = picomatch(configDefaults.include, { dot: true });
 
@@ -57,5 +65,15 @@ describe("test files", () => {
   it("tells a test file that no project runs", () => {
     expect(isTestFile("docs/x.test.ts")).toBe(true);
     expect(isRun("docs/x.test.ts")).toBe(false);
+  });
+
+  it("counts an end-to-end spec as run only when a Playwright project matches it", () => {
+    expect(isRun("e2e/admin/export.spec.ts")).toBe(true);
+    expect(isRun("e2e/schulbegleiter/record-work.spec.ts")).toBe(true);
+    // Outside every project's folder, or not a spec: Playwright skips it.
+    expect(isTestFile("e2e/other/x.spec.ts")).toBe(true);
+    expect(isRun("e2e/other/x.spec.ts")).toBe(false);
+    expect(isTestFile("e2e/admin/x.test.ts")).toBe(true);
+    expect(isRun("e2e/admin/x.test.ts")).toBe(false);
   });
 });

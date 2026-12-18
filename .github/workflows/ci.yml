@@ -146,6 +146,9 @@ jobs:
       - name: Check that Server Actions are called through runAction
         run: node scripts/check-action-calls.mjs
 
+      - name: Check the dependency graph is up to date
+        run: node scripts/generate-dependency-graph.mjs --check
+
       - name: Build Application
         run: npm run build
 

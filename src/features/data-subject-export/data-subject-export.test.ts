@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { strFromU8, unzipSync } from "fflate";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The JSON assembly and the ZIP, without a database: the facade runs for
 // real, its services (audit log, object storage) are mocked.
@@ -19,11 +19,13 @@ vi.mock("./services", () => ({
 import {
   assembleChildExport,
   assemblePersonExport,
+  exportedAuditDetails,
   personSignatureKeys,
   signaturePaths,
 } from "./assemble";
 import { DataSubjectExportFacade } from "./facade";
 import type {
+  AccountSource,
   AuditRecordSource,
   ChildExportSource,
   PersonExportSource,
@@ -33,6 +35,10 @@ import * as services from "./services";
 const USER_ID = "user-sb";
 const PROFILE_ID = "profile-sb";
 const ADMIN_ID = "user-admin";
+// Another Schulbegleiter and another child: their IDs must never reach an
+// export about someone else.
+const OTHER_SB_ID = "user-other-sb";
+const OTHER_CHILD_ID = "child-other";
 const OWNER = { userId: "user-owner", role: "OWNER" };
 const GENERATED_AT = new Date("2026-12-11T09:00:00.000Z");
 
@@ -43,6 +49,7 @@ const SESSION_TOKEN = "SESSION-TOKEN-must-not-leak";
 const PASSWORD_HASH = "scrypt$PASSWORD-HASH-must-not-leak";
 const TOTP_SECRET = "TOTP-SECRET-must-not-leak";
 const BACKUP_CODES = "BACKUP-CODES-must-not-leak";
+const INVITATION_TOKEN = "INVITATION-TOKEN-must-not-leak";
 const SUPERVISOR_SIGNATURE = "signatures/monthly/user-sb/2026-10.png";
 const ENTRY_SIGNATURE = "signatures/events/user-sb/batch-1.png";
 const CONFIRM_SIGNATURE = "signatures/events/user-sb/confirm-2.png";
@@ -83,9 +90,25 @@ function personSource(): PersonExportSource {
     banExpires: null,
     createdAt: t("2026-01-05T10:00:00.000Z"),
     updatedAt: t("2026-11-01T10:00:00.000Z"),
-    // Not part of AccountSource: must be ignored.
-    accounts: [{ providerId: "credential", password: PASSWORD_HASH }],
-    twoFactors: [{ secret: TOTP_SECRET, backupCodes: BACKUP_CODES }],
+    // The secrets next to the sign-in method and the 2FA state are not part
+    // of AccountSource: they must be ignored.
+    accounts: [
+      {
+        providerId: "credential",
+        createdAt: t("2026-01-05T10:00:00.000Z"),
+        updatedAt: t("2026-06-01T10:00:00.000Z"),
+        password: PASSWORD_HASH,
+      },
+    ] as unknown as AccountSource["accounts"],
+    twoFactors: [
+      {
+        verified: true,
+        failedVerificationCount: 2,
+        lockedUntil: null,
+        secret: TOTP_SECRET,
+        backupCodes: BACKUP_CODES,
+      },
+    ] as unknown as AccountSource["twoFactors"],
     sessions: [
       {
         createdAt: t("2026-12-10T07:00:00.000Z"),
@@ -95,6 +118,16 @@ function personSource(): PersonExportSource {
         userAgent: "Mozilla/5.0 (iPhone)",
         token: SESSION_TOKEN,
         id: "session-1",
+      },
+      // Expired before the export, still stored.
+      {
+        createdAt: t("2026-11-01T07:00:00.000Z"),
+        updatedAt: t("2026-11-01T07:10:00.000Z"),
+        expiresAt: t("2026-11-08T07:00:00.000Z"),
+        ipAddress: "198.51.100.4",
+        userAgent: "Mozilla/5.0 (Windows)",
+        token: "EXPIRED-TOKEN-must-not-leak",
+        id: "session-0",
       },
     ],
   };
@@ -218,6 +251,17 @@ function personSource(): PersonExportSource {
         resolvedChild: null,
       },
     ],
+    invitations: [
+      {
+        email: "sam@example.test",
+        role: "SCHOOL_ASSISTANT",
+        createdAt: t("2026-01-04T10:00:00.000Z"),
+        expiresAt: t("2026-01-11T10:00:00.000Z"),
+        isUsed: true,
+        // Not part of InvitationSource: must be ignored.
+        token: INVITATION_TOKEN,
+      } as PersonExportSource["invitations"][number],
+    ],
     auditRecords: [
       // Signed in themselves.
       audit({
@@ -232,7 +276,7 @@ function personSource(): PersonExportSource {
         userAgent: "Mozilla/5.0 (iPhone)",
         details: { method: "password", secondFactor: false },
       }),
-      // An admin corrected their entry.
+      // An admin corrected their entry and gave it to another Schulbegleiter.
       audit({
         id: BigInt(2),
         action: "ENTRY_UPDATED",
@@ -243,8 +287,12 @@ function personSource(): PersonExportSource {
         childId: "child-mia",
         subjectUserId: USER_ID,
         details: {
-          changes: { endTime: { from: "12:00", to: "12:30" } },
-          changedWithoutContent: [],
+          mode: "in-place",
+          changes: {
+            endTime: { from: "12:00", to: "12:30" },
+            userId: { from: USER_ID, to: OTHER_SB_ID },
+          },
+          changedWithoutContent: ["note"],
         },
       }),
       // Their entries went to a cost bearer, together with another person's.
@@ -371,7 +419,81 @@ function childSource(): ChildExportSource {
         objectId: "evt-1",
         childId: "child-mia",
         subjectUserId: USER_ID,
-        details: { changes: {}, changedWithoutContent: ["note"] },
+        details: {
+          mode: "in-place",
+          changes: { userId: { from: USER_ID, to: OTHER_SB_ID } },
+          changedWithoutContent: ["note"],
+        },
+      }),
+      // The Schulbegleiter recorded the entry: their ID is in the snapshot.
+      audit({
+        id: BigInt(10),
+        action: "ENTRY_CREATED",
+        actorUserId: USER_ID,
+        actorRole: "SCHOOL_ASSISTANT",
+        objectType: "Event",
+        objectId: "evt-1",
+        childId: "child-mia",
+        subjectUserId: USER_ID,
+        details: {
+          entry: {
+            type: "WORK",
+            date: "2026-11-02",
+            startTime: "08:00",
+            endTime: "12:00",
+            childId: "child-mia",
+            poolId: null,
+            userId: USER_ID,
+            hasNote: true,
+            signed: true,
+            replacesEventId: null,
+          },
+        },
+      }),
+      // A request first matched to another child, then given to this one.
+      audit({
+        id: BigInt(11),
+        action: "VERTRETUNG_REQUEST_RESOLVED",
+        actorUserId: ADMIN_ID,
+        actorRole: "ADMIN",
+        objectType: "PendingVertretungRequest",
+        objectId: "req-3",
+        childId: "child-mia",
+        subjectUserId: OTHER_SB_ID,
+        details: {
+          request: {
+            kind: "VERTRETUNG",
+            status: "RESOLVED",
+            date: "2026-11-03",
+            startTime: "08:00",
+            endTime: "11:00",
+            matchedChildId: OTHER_CHILD_ID,
+            resolvedChildId: "child-mia",
+            hasNote: false,
+          },
+        },
+      }),
+      // An export to the cost bearer with two Schulbegleiter in it.
+      audit({
+        id: BigInt(12),
+        action: "COST_BEARER_EXPORT_GENERATED",
+        actorUserId: ADMIN_ID,
+        actorRole: "ADMIN",
+        objectType: "Child",
+        objectId: "child-mia",
+        childId: "child-mia",
+        details: {
+          format: "pdf",
+          scope: "combined",
+          from: "2026-11",
+          to: "2026-11",
+          embedSignatures: false,
+          exportWithoutUnsigned: false,
+          entryCount: 7,
+          schulbegleiterUserIds: [USER_ID, OTHER_SB_ID],
+          files: [{ sha256: "abc", sizeBytes: 1 }],
+          fillWithIndirect: false,
+        },
       }),
     ],
   };
@@ -391,9 +513,11 @@ describe("person export: data.json", () => {
     const text = JSON.stringify(personJson());
     for (const secret of [
       SESSION_TOKEN,
+      "EXPIRED-TOKEN-must-not-leak",
       PASSWORD_HASH,
       TOTP_SECRET,
       BACKUP_CODES,
+      INVITATION_TOKEN,
     ]) {
       expect(text).not.toContain(secret);
     }
@@ -421,6 +545,48 @@ describe("person export: data.json", () => {
         browser: "Mozilla/5.0 (iPhone)",
       },
     ]);
+  });
+
+  it("lists the expired sessions that are still stored, the sign-in methods and the 2FA set-up", () => {
+    const data = personJson();
+    expect(data.abgelaufeneSitzungen).toEqual([
+      {
+        angelegtAm: "2026-11-01T07:00:00.000Z",
+        zuletztAktualisiertAm: "2026-11-01T07:10:00.000Z",
+        laeuftAbAm: "2026-11-08T07:00:00.000Z",
+        ipAdresse: "198.51.100.4",
+        browser: "Mozilla/5.0 (Windows)",
+      },
+    ]);
+    expect(data.konto?.anmeldeverfahren).toEqual([
+      {
+        verfahren: "credential",
+        angelegtAm: "2026-01-05T10:00:00.000Z",
+        geaendertAm: "2026-06-01T10:00:00.000Z",
+      },
+    ]);
+    expect(data.konto?.zweiFaktorEinrichtung).toEqual([
+      { bestaetigt: true, fehlversuche: 2, gesperrtBis: null },
+    ]);
+    expect(data.uebersicht).toMatchObject({
+      aktiveSitzungen: 1,
+      abgelaufeneSitzungen: 1,
+    });
+  });
+
+  it("lists the invitations sent to the person, without the link's key", () => {
+    const data = personJson();
+    expect(data.einladungen).toEqual([
+      {
+        email: "sam@example.test",
+        rolle: "SCHOOL_ASSISTANT",
+        rolleBezeichnung: "Schulbegleiter",
+        angelegtAm: "2026-01-04T10:00:00.000Z",
+        gueltigBis: "2026-01-11T10:00:00.000Z",
+        angenommen: true,
+      },
+    ]);
+    expect(data.uebersicht.einladungen).toBe(1);
   });
 
   it("names the supervisor of a monthly report but leaves out their signature", () => {
@@ -522,6 +688,20 @@ describe("person export: data.json", () => {
       handelndePerson: { selbst: true },
       ipAdresse: "203.0.113.7",
     });
+  });
+
+  it("names another Schulbegleiter in a record's details by role only, and keeps the person's own ID", () => {
+    const data = personJson();
+    // An admin gave the person's entry to another Schulbegleiter.
+    expect(data.protokoll[1]).toHaveProperty("details", {
+      mode: "in-place",
+      changes: {
+        endTime: { from: "12:00", to: "12:30" },
+        userId: { from: USER_ID, to: "Schulbegleitung" },
+      },
+      changedWithoutContent: ["note"],
+    });
+    expect(JSON.stringify(data)).not.toContain(OTHER_SB_ID);
   });
 
   it("shows an export of the person's entries with period and format, without the other Schulbegleiter", () => {
@@ -646,10 +826,54 @@ describe("child export: data.json", () => {
       handelndePerson: { rolle: "ADMIN" },
     });
   });
+
+  it("names the staff and other children in the records' details by role only, and keeps the child's own ID", () => {
+    const data = assembleChildExport(childSource(), {
+      generatedAt: GENERATED_AT,
+    });
+    const text = JSON.stringify(data);
+    for (const id of [USER_ID, OTHER_SB_ID, ADMIN_ID, OTHER_CHILD_ID]) {
+      expect(text).not.toContain(id);
+    }
+    const details = data.protokoll.map((record) => record.details);
+    expect(details[0]).toEqual({
+      mode: "in-place",
+      changes: {
+        userId: { from: "Schulbegleitung", to: "Schulbegleitung" },
+      },
+      changedWithoutContent: ["note"],
+    });
+    expect(details[1]).toEqual({
+      entry: {
+        type: "WORK",
+        date: "2026-11-02",
+        startTime: "08:00",
+        endTime: "12:00",
+        childId: "child-mia",
+        poolId: null,
+        userId: "Schulbegleitung",
+        hasNote: true,
+        signed: true,
+        replacesEventId: null,
+      },
+    });
+    expect(details[2]).toMatchObject({
+      request: { matchedChildId: "Kind", resolvedChildId: "child-mia" },
+    });
+    expect(details[3]).toMatchObject({
+      format: "pdf",
+      entryCount: 7,
+      schulbegleiterUserIds: ["Schulbegleitung", "Schulbegleitung"],
+      files: [{ sha256: "abc", sizeBytes: 1 }],
+    });
+  });
 });
 
 describe("DataSubjectExportFacade: ZIP", () => {
   beforeEach(() => {
+    // The export is made "now": the time the fixtures were written for.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(GENERATED_AT);
     vi.mocked(services.insertExportAuditRecord).mockReset();
     vi.mocked(services.downloadSignatureFiles).mockReset();
     vi.mocked(services.downloadSignatureFiles).mockImplementation(
@@ -717,6 +941,8 @@ describe("DataSubjectExportFacade: ZIP", () => {
         formatVersion: 1,
         counts: {
           activeSessions: 1,
+          expiredSessions: 1,
+          invitations: 1,
           consentEvents: 1,
           entries: 3,
           deletedEntries: 1,
@@ -766,6 +992,36 @@ describe("DataSubjectExportFacade: ZIP", () => {
     expect(data.uebersicht.fehlendeUnterschriftDateien).toBe(1);
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["winter", "2026-12-17T23:30:00.000Z", "2026-12-18"],
+    ["summer", "2026-07-01T22:30:00.000Z", "2026-07-02"],
+  ])(
+    "dates the file name with the day in Germany, also just after midnight in %s",
+    async (_, now, day) => {
+      vi.setSystemTime(new Date(now));
+
+      const person = await DataSubjectExportFacade.exportPerson(
+        OWNER,
+        personSource(),
+      );
+      const child = await DataSubjectExportFacade.exportChild(
+        OWNER,
+        childSource(),
+      );
+
+      expect(person.file.filename).toBe(
+        `Datenauskunft_Sam_Beispiel_${day}.zip`,
+      );
+      expect(child.file.filename).toBe(
+        `Datenauskunft_Kind_Mia_Muster_${day}.zip`,
+      );
+    },
+  );
+
   it("packs a child's export without any signature image", async () => {
     const result = await DataSubjectExportFacade.exportChild(
       OWNER,
@@ -785,5 +1041,79 @@ describe("DataSubjectExportFacade: ZIP", () => {
       childId: "child-mia",
       details: { subject: "child", counts: { entries: 1, absences: 1 } },
     });
+  });
+});
+
+describe("exportedAuditDetails", () => {
+  const own = { userId: USER_ID, profileId: PROFILE_ID, childId: null };
+
+  it("keeps only the fields listed for the action", () => {
+    expect(
+      exportedAuditDetails(
+        "MONTHLY_REPORT_SUBMITTED",
+        { year: 2026, month: 11, supervisorName: "Frau Lehrerin" },
+        own,
+      ),
+    ).toEqual({ year: 2026, month: 11 });
+    expect(
+      exportedAuditDetails(
+        "ENTRY_DELETED",
+        {
+          entry: { date: "2026-11-02", note: "Freitext", userId: USER_ID },
+          mode: "soft",
+          somethingNew: OTHER_SB_ID,
+        },
+        own,
+      ),
+    ).toEqual({ entry: { date: "2026-11-02", userId: USER_ID }, mode: "soft" });
+  });
+
+  it("leaves out an object where a plain value is expected, and anything but numbers in counts", () => {
+    expect(
+      exportedAuditDetails(
+        "DATA_SUBJECT_EXPORT_GENERATED",
+        {
+          subject: { userId: OTHER_SB_ID },
+          profileId: PROFILE_ID,
+          counts: { entries: 3, who: OTHER_SB_ID },
+          file: { sha256: "abc", sizeBytes: 1, name: "x" },
+        },
+        own,
+      ),
+    ).toEqual({
+      profileId: PROFILE_ID,
+      counts: { entries: 3 },
+      file: { sha256: "abc", sizeBytes: 1 },
+    });
+  });
+
+  it("keeps an empty ID empty, and leaves out a field that should be an object but is not", () => {
+    expect(
+      exportedAuditDetails(
+        "ENTRY_CREATED",
+        { entry: { childId: null, poolId: "pool-1", userId: USER_ID } },
+        own,
+      ),
+    ).toEqual({ entry: { childId: null, poolId: "pool-1", userId: USER_ID } });
+    expect(
+      exportedAuditDetails("ENTRY_CREATED", { entry: OTHER_SB_ID }, own),
+    ).toEqual({});
+  });
+
+  it("gives an unknown action no details, and keeps a missing one as null", () => {
+    expect(
+      exportedAuditDetails("SOMETHING_NEW", { userId: OTHER_SB_ID }, own),
+    ).toEqual({});
+    expect(exportedAuditDetails("ENTRY_CREATED", null, own)).toBeNull();
+  });
+
+  it("replaces another profile's ID with the role", () => {
+    expect(
+      exportedAuditDetails(
+        "DATA_SUBJECT_EXPORT_GENERATED",
+        { profileId: "profile-other" },
+        own,
+      ),
+    ).toEqual({ profileId: "Schulbegleitung" });
   });
 });

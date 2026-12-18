@@ -47,6 +47,7 @@ export type AccountSource = {
   banExpires: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  /** Every stored session, the expired ones included. */
   sessions: {
     createdAt: Date;
     updatedAt: Date;
@@ -54,6 +55,22 @@ export type AccountSource = {
     ipAddress: string | null;
     userAgent: string | null;
   }[];
+  /** Sign-in methods (e.g. "credential" for email and password). */
+  accounts: { providerId: string; createdAt: Date; updatedAt: Date }[];
+  /** 2FA enrolments: their state only, never the secret or backup codes. */
+  twoFactors: {
+    verified: boolean;
+    failedVerificationCount: number;
+    lockedUntil: Date | null;
+  }[];
+};
+
+export type InvitationSource = {
+  email: string;
+  role: string;
+  createdAt: Date;
+  expiresAt: Date;
+  isUsed: boolean;
 };
 
 export type ProfileSource = {
@@ -155,6 +172,8 @@ export type PersonExportSource = {
   entries: PersonEntrySource[];
   monthlyReports: MonthlyReportSource[];
   requests: PersonRequestSource[];
+  /** Invitations sent to the person's email addresses. */
+  invitations: InvitationSource[];
   auditRecords: AuditRecordSource[];
 };
 

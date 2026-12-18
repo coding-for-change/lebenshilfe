@@ -299,6 +299,16 @@ describeDb("Vertretung and indirect-service requests", () => {
         resolvedChildId: child.id,
         resolvedByUserId: admin.id,
       });
+      // The entry carries the request's signature: undoing the Vertretung
+      // finds it by that key.
+      expect(await prisma.event.findMany()).toEqual([
+        expect.objectContaining({
+          userId: sb.id,
+          childId: child.id,
+          signatureKey: request.signatureKey,
+          deleted: false,
+        }),
+      ]);
       expect((await auditRecords()).map((r) => r.action)).toEqual([
         "VERTRETUNG_REQUEST_RESOLVED",
         "ENTRY_CREATED",
@@ -635,6 +645,39 @@ describeDb("Vertretung and indirect-service requests", () => {
         ]);
       },
     );
+
+    it("withdraws the entry of a Vertretung an admin assigned to a child", async () => {
+      const request = await storedRequest(sb.id);
+      actAs(admin);
+      ok(
+        await resolveVertretungRequestAction(request.id, { childId: child.id }),
+      );
+      const entry = await prisma.event.findFirstOrThrow();
+      const lastRecordId = (await auditRecords()).at(-1)!.id;
+
+      actAs(sb);
+      ok(await deleteOwnVertretungAction(request.id));
+
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+      ).toMatchObject({ deleted: true });
+      expect(await prisma.childVertretung.count()).toBe(0);
+      expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+      expect(await auditRecords({ id: { gt: lastRecordId } })).toEqual([
+        expect.objectContaining({
+          action: "ENTRY_DELETED",
+          objectId: entry.id,
+          details: expect.objectContaining({
+            reason: "vertretung-withdrawn",
+            requestId: request.id,
+          }),
+        }),
+        expect.objectContaining({
+          action: "VERTRETUNG_REQUEST_WITHDRAWN",
+          objectId: request.id,
+        }),
+      ]);
+    });
 
     it("withdraws a second correction the Schulbegleiter has not confirmed yet", async () => {
       const { request, entry } = await submittedVertretung();

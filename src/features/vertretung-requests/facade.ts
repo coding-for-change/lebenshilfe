@@ -252,6 +252,9 @@ export const VertretungRequestsFacade = {
 
       // Create a signed work Event so the Einsatz appears in the child's calendar.
       // The SB already signed the request — reuse the same signatureKey.
+      // Keep it that way: undoing the Vertretung (deleteOwnVertretung) finds
+      // this entry only by the request's signatureKey, so an entry signed
+      // with any other key would stay, and stay billed, after the undo.
       await insertVertretungWorkEvent(
         {
           childId: parsed.childId,

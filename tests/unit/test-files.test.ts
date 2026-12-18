@@ -7,7 +7,7 @@ import { E2E_TEST_DIR, E2E_TEST_MATCH } from "../../playwright.projects";
 
 // Vitest runs only the files that a project's `include` in vitest.config.mts
 // matches. A test file named another way (x.spec.ts, x.test.mts,
-// tests/x.test.tsx) would never run, and the run would still pass. This test
+// tests/x.test.mjs) would never run, and the run would still pass. This test
 // fails instead, so the file gets renamed or the include extended.
 // The end-to-end specs are Playwright's: they count as run when one of its
 // projects matches them (playwright.projects.ts, shared with

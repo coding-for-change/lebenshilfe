@@ -28,11 +28,28 @@ afterEach(() => {
 //   children calendar's drag handles); user-event's mouse already uses 1.
 
 // Canvas: jsdom draws only with the optional @napi-rs/canvas package, which is
-// not installed; without it getContext() returns null and logs "Not
-// implemented". This getContext("2d") returns one context per canvas whose
-// drawing methods are vi.fn() that do nothing: enough for
-// signature-pad-dialog.tsx and the signature_pad library. Other context types
-// return null. toDataURL() is not stubbed.
+// not installed; without it getContext() and toDataURL() return null and log
+// "Not implemented". With the three stubs below, signature-pad-dialog.tsx
+// opens, takes a drawn signature and confirms it with a PNG data URL
+// (checked in tests/setup-dom.test.tsx):
+// - getContext("2d") returns one context per canvas whose drawing methods are
+//   vi.fn() that do nothing. Other context types return null.
+// - offsetWidth/offsetHeight: jsdom lays nothing out, so every element is
+//   0×0, and the dialog waits for its canvas to have a size before it starts
+//   the signature pad. A canvas reports its width and height attributes
+//   instead (300×150 unless set), as a canvas without CSS size does in a
+//   browser. Other elements stay 0×0. To test a canvas without a size,
+//   define offsetWidth on that canvas.
+// - toDataURL() returns CANVAS_PNG_DATA_URL, a real 1×1 PNG, whatever was
+//   drawn and for any type (a browser falls back to PNG for a type it does
+//   not support), or "data:," for a canvas with no pixels, as a browser does.
+//   Compare what a component sends with CANVAS_PNG_DATA_URL.
+// toBlob() and every other canvas API are not stubbed.
+
+/** What every canvas's toDataURL() returns: a 1×1 PNG of one dark pixel. */
+export const CANVAS_PNG_DATA_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mPg5OT+DwABWQEd7sTmOQAAAABJRU5ErkJggg==";
+
 const DRAWING_METHODS = [
   "arc",
   "beginPath",
@@ -77,6 +94,27 @@ HTMLCanvasElement.prototype.getContext = function getContext(
   }
   return context;
 } as typeof HTMLCanvasElement.prototype.getContext;
+
+Object.defineProperties(HTMLCanvasElement.prototype, {
+  offsetWidth: {
+    configurable: true,
+    get(this: HTMLCanvasElement) {
+      return this.width;
+    },
+  },
+  offsetHeight: {
+    configurable: true,
+    get(this: HTMLCanvasElement) {
+      return this.height;
+    },
+  },
+});
+
+HTMLCanvasElement.prototype.toDataURL = function toDataURL(
+  this: HTMLCanvasElement,
+) {
+  return this.width === 0 || this.height === 0 ? "data:," : CANVAS_PNG_DATA_URL;
+};
 
 // ResizeObserver: jsdom has no layout, so nothing ever changes size. The stub
 // observes nothing and never calls back (scroll-hint.tsx, Radix popovers and

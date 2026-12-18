@@ -292,7 +292,7 @@ describeDb("children: master data", () => {
       });
     });
 
-    it("moves the child to another school and cost bearer", async () => {
+    it("moves the child to another school and cost bearer, and sets every other field it is sent", async () => {
       const { child } = await childFixture();
       const school = await createSchool();
       const costBearer = await createCostBearer();
@@ -300,16 +300,34 @@ describeDb("children: master data", () => {
 
       ok(
         await updateChildAction(child.id, {
+          lastName: "Neumann",
           schoolId: school.id,
           kostentraegerId: costBearer.id,
           approvedDirectHours: 30,
+          approvedIndirectHours: 4.25,
+          nachviertelstunde: false,
+          ausflugSchullandheim: false,
+          bescheid: "Neuer Bescheid",
+          bemerkung: "Neue Bemerkung",
+          sbIb: "SB-18",
         }),
       );
 
       expect(await storedChild(child.id)).toMatchObject({
+        firstName: "Ben",
+        lastName: "Neumann",
         schoolId: school.id,
         kostentraegerId: costBearer.id,
         approvedDirectHours: 30,
+        approvedIndirectHours: 4.25,
+        leosOne: true,
+        vorviertelstunde: true,
+        nachviertelstunde: false,
+        ausflugSchullandheim: false,
+        schweigepflichtsentbindung: true,
+        bescheid: "Neuer Bescheid",
+        bemerkung: "Neue Bemerkung",
+        sbIb: "SB-18",
       });
     });
 

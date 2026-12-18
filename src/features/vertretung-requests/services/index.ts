@@ -168,14 +168,13 @@ export async function insertIndirectWorkEvent(
   actor: AuditActor,
   db?: Db,
 ) {
-  const { requestId, ...fields } = args;
   return withTransaction(db, async (tx) => {
     const event = await tx.event.create({
-      data: { ...fields, type: EventType.INDIRECT, deleted: false },
+      data: { ...args, type: EventType.INDIRECT, deleted: false },
     });
     await recordAudit(
       tx,
-      entryAudit("ENTRY_CREATED", actor, event, { requestId }),
+      entryAudit("ENTRY_CREATED", actor, event, { requestId: args.requestId }),
     );
     return event;
   });
@@ -334,10 +333,12 @@ export async function insertVertretungWorkEvent(
   actor: AuditActor,
   db?: Db,
 ) {
-  const { requestId, ...fields } = args;
+  const { requestId } = args;
   return withTransaction(db, async (tx) => {
+    // The request's id links the entry to it (Event.requestId); undoing the
+    // Vertretung finds the entry by it.
     const event = await tx.event.create({
-      data: { ...fields, type: EventType.WORK, deleted: false },
+      data: { ...args, type: EventType.WORK, deleted: false },
     });
     await recordAudit(
       tx,
@@ -347,60 +348,25 @@ export async function insertVertretungWorkEvent(
   });
 }
 
-// The most corrections of one entry the undo follows (see below). Every step
-// is an admin correcting a version the Schulbegleiter had already confirmed,
-// so real chains are a few steps long. A longer one means the data is not
-// what this code expects, and the undo refuses instead of guessing.
-export const MAX_VERTRETUNG_CORRECTIONS = 50;
-
-// Undoing a Vertretung withdraws the entry that belongs to it, and nothing
+// Undoing a Vertretung withdraws the entries that belong to it, and nothing
 // else: the Schulbegleiter may have other entries for the same child on the
-// same day, and those stay. The Vertretung's entry is the one signed with the
-// request's signature (both paths that create it reuse the request's
-// signatureKey). An admin's correction of a signed entry soft-deletes it and
-// creates a new version pointing at it through replacesEventId; once the
-// Schulbegleiter confirms that version, the next correction points at it in
-// turn. So the corrections are followed from the signed original to the
-// newest version. Returns every version that is still active, which is what
-// the undo withdraws. Versions that an admin moved to another Schulbegleiter
-// are theirs now and are not followed.
+// same day, and those stay. The entries that belong to it carry its request's
+// id (Event.requestId): the entry created from the request, and every admin
+// correction of it, however often it was corrected, restored or confirmed.
+// Returns the ones that are still active, which is what the undo withdraws.
+// Versions that an admin moved to another Schulbegleiter carry the id too,
+// but are theirs now and stay.
 export async function findVertretungEntryVersions(
-  args: {
-    userId: string;
-    childId: string;
-    signatureKey: string;
-  },
+  args: { userId: string; requestId: string },
   db: Db = prisma,
 ) {
-  const scope = {
-    userId: args.userId,
-    childId: args.childId,
-    type: EventType.WORK,
-  };
-  const signed = await db.event.findMany({
-    where: { ...scope, signatureKey: args.signatureKey },
-    select: { id: true },
-  });
-  if (signed.length === 0) return [];
-  const versionIds = new Set(signed.map((e) => e.id));
-  // Breadth-first, one step of corrections per query. Ids already seen are
-  // dropped, so a loop in the links ends the walk instead of repeating it.
-  let frontier = [...versionIds];
-  for (let step = 0; frontier.length > 0; step++) {
-    const corrections = await db.event.findMany({
-      where: { ...scope, replacesEventId: { in: frontier } },
-      select: { id: true },
-    });
-    frontier = corrections.map((e) => e.id).filter((id) => !versionIds.has(id));
-    if (frontier.length > 0 && step === MAX_VERTRETUNG_CORRECTIONS) {
-      throw new UserError(
-        "Diese Vertretung wurde zu oft korrigiert und kann nicht automatisch gelöscht werden. Bitte wende dich an die Verwaltung.",
-      );
-    }
-    for (const id of frontier) versionIds.add(id);
-  }
   return db.event.findMany({
-    where: { id: { in: [...versionIds] }, deleted: false },
+    where: {
+      requestId: args.requestId,
+      userId: args.userId,
+      type: EventType.WORK,
+      deleted: false,
+    },
   });
 }
 

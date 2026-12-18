@@ -42,6 +42,11 @@ export function weekdayIndex(date: Date): number {
   return (date.getUTCDay() + 6) % 7;
 }
 
+/** Whether a calendar date (UTC midnight) is a Saturday or a Sunday. */
+export function isWeekend(date: Date): boolean {
+  return weekdayIndex(date) >= 5;
+}
+
 /** UTC midnight of the date represented by any Date. */
 export function startOfDayUtc(date: Date): Date {
   return new Date(
@@ -102,11 +107,24 @@ export function parseIsoDate(s: string): Date {
   return new Date(Date.UTC(y, m - 1, d));
 }
 
+/**
+ * The time zone of every point in time the app shows or compares: "now",
+ * `createdAt` and the like. Calendar dates are UTC midnight instead, and are
+ * read and formatted in UTC.
+ */
+export const BERLIN_TIME_ZONE = "Europe/Berlin";
+
 const berlinDateFormat = new Intl.DateTimeFormat("en-US", {
-  timeZone: "Europe/Berlin",
+  timeZone: BERLIN_TIME_ZONE,
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
+});
+
+const berlinHourFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: BERLIN_TIME_ZONE,
+  hour: "numeric",
+  hourCycle: "h23",
 });
 
 /**
@@ -135,6 +153,14 @@ export function todayIsoBerlin(now: Date = new Date()): string {
  */
 export function todayBerlinUtcMidnight(now: Date = new Date()): Date {
   return parseIsoDate(todayIsoBerlin(now));
+}
+
+/** The hour (0–23) on the Berlin clock, whatever the device's time zone. */
+export function hourInBerlin(now: Date = new Date()): number {
+  const hour = berlinHourFormat
+    .formatToParts(now)
+    .find((part) => part.type === "hour");
+  return Number(hour?.value);
 }
 
 /**

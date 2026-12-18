@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   currentMonthInBerlin,
+  hourInBerlin,
   isMonthOverInBerlin,
+  isWeekend,
   isoDateInBerlin,
+  parseIsoDate,
   todayBerlinUtcMidnight,
   todayIsoBerlin,
 } from "./dates";
@@ -193,5 +196,32 @@ describe("isMonthOverInBerlin", () => {
     ["any month of a later year", "2026-11-15T12:00:00.000Z", 2027, 1, false],
   ] as const)("%s", (_, now, year, month, over) => {
     expect(isMonthOverInBerlin(year, month, new Date(now))).toBe(over);
+  });
+});
+
+describe("isWeekend", () => {
+  it.each([
+    ["2027-02-05", false], // Friday
+    ["2027-02-06", true], // Saturday
+    ["2027-02-07", true], // Sunday
+    ["2027-02-08", false], // Monday
+  ])("%s → %s", (iso, weekend) => {
+    expect(isWeekend(parseIsoDate(iso))).toBe(weekend);
+  });
+});
+
+describe("hourInBerlin", () => {
+  it.each([
+    // [what, now (UTC), hour in Berlin]
+    ["23:59 in winter (UTC+1)", "2026-11-30T22:59:59.000Z", 23],
+    ["midnight in winter", "2026-11-30T23:00:00.000Z", 0],
+    ["06:30 in winter", "2027-02-01T05:30:00.000Z", 6],
+    ["midnight in summer time (UTC+2)", "2026-06-30T22:00:00.000Z", 0],
+    ["noon in summer time", "2026-07-01T10:00:00.000Z", 12],
+    // 29 March 2026: the clocks go from 02:00 straight to 03:00.
+    ["01:59 before summer time begins", "2026-03-29T00:59:00.000Z", 1],
+    ["03:00 when summer time begins", "2026-03-29T01:00:00.000Z", 3],
+  ] as const)("%s", (_, now, hour) => {
+    expect(hourInBerlin(new Date(now))).toBe(hour);
   });
 });

@@ -13,7 +13,7 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { MobileSheet } from "@/components/mobile-sheet";
-import { cn, formatIsoDateLocal } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { DayQuickAddSection } from "./day-quick-add";
 import { TimeRangeFields } from "./event-form-shell";
 import {
@@ -21,6 +21,7 @@ import {
   DAY_SHORT_DE,
   addDays,
   einsatzExceeds,
+  formatIsoDateLocal,
   germanWeekRangeLabel,
   parseTime,
 } from "./week-utils";

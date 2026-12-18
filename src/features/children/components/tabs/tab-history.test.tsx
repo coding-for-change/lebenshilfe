@@ -1,6 +1,14 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { SerializedChild } from "../../serialize";
 
 // The Server Actions of the history tab. Loading answers like the server for
@@ -116,5 +124,64 @@ describe("TabHistory: today is the Berlin date", () => {
     const user = await showHistoryAt("2026-06-30T22:30:00.000Z", 2026, 7);
 
     expect(await newEntryDate(user)).toBe("2026-07-01");
+  });
+});
+
+describe("TabHistory on a device set to New York time", () => {
+  // Calendar dates are shown in UTC, so every device shows the same days.
+  beforeAll(() => {
+    vi.stubEnv("TZ", "America/New_York");
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const entry = (id: string, date: string) => ({
+    id,
+    date,
+    startTime: "08:00",
+    endTime: "12:00",
+    note: null,
+    type: "WORK",
+    userName: "Testperson Eins",
+    userId: "user-1",
+    deleted: false,
+    signed: false,
+    signatureBase64: null,
+  });
+
+  it("groups the entries by their month and shows their own dates", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T12:00Z") });
+    vi.resetModules();
+    const { TabHistory } = await import("./tab-history");
+    listEntries.mockResolvedValue({
+      ok: true,
+      data: {
+        year: 2026,
+        month: null,
+        earliest: { year: 2026, month: 11 },
+        events: [
+          entry("event-2", "2026-12-01"),
+          entry("event-1", "2026-11-30"),
+        ],
+      },
+    });
+    render(
+      <TabHistory
+        child={CHILD}
+        schoolAssistantOptions={[{ id: "user-1", name: "Testperson Eins" }]}
+      />,
+    );
+
+    const months = await screen.findAllByRole("heading", { level: 4 });
+    expect(months.map((month) => month.textContent)).toEqual([
+      "Dezember 2026",
+      "November 2026",
+    ]);
+    expect(screen.getByText("Di., 01.12.")).toBeInTheDocument();
+    expect(screen.getByText("Mo., 30.11.")).toBeInTheDocument();
   });
 });

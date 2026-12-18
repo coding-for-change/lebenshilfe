@@ -61,10 +61,9 @@ type WorkEvent = HistoryResult["events"][number];
 function groupByMonth(events: WorkEvent[]) {
   const groups = new Map<string, { label: string; rows: WorkEvent[] }>();
   for (const e of events) {
-    const date = new Date(`${e.date}T00:00:00`);
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const key = e.date.slice(0, 7); // YYYY-MM
     if (!groups.has(key)) {
-      groups.set(key, { label: formatMonthYearLong(date), rows: [] });
+      groups.set(key, { label: formatMonthYearLong(e.date), rows: [] });
     }
     groups.get(key)!.rows.push(e);
   }

@@ -37,7 +37,7 @@ import { TabWoche } from "./tab-woche";
 import { TabMonat } from "./tab-monat";
 import { SettingsDialog } from "./settings-dialog";
 import { ConfirmChangesDialog } from "./confirm-changes-dialog";
-import { todayBerlinUtcMidnight } from "@/lib/dates";
+import { hourInBerlin, todayBerlinUtcMidnight } from "@/lib/dates";
 import type { ChildOption } from "./children-filter";
 import type { ChildAbsence, Event, Schedule } from "@/generated/prisma";
 import type { AssignmentsByWeekday } from "../weekday";
@@ -126,7 +126,8 @@ const NAV_ITEMS: Array<{
 ];
 
 function greet(name: string): string {
-  const h = new Date().getHours();
+  // The Berlin clock, so a device set to another time zone greets the same.
+  const h = hourInBerlin();
   const firstName = name.split(" ")[0] || name;
   if (h < 5) return `Gute Nacht, ${firstName}`;
   if (h < 11) return `Guten Morgen, ${firstName}`;

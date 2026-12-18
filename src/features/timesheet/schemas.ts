@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { EventType } from "@/generated/prisma";
+import { isWeekend, parseIsoDate } from "@/lib/dates";
 
 const timeStringSchema = z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Zeit.");
 
@@ -14,12 +15,6 @@ const signatureSchema = z
     (v) => v.startsWith("data:image/") || /^[A-Za-z0-9+/=\n\r]+$/.test(v),
     "Ungültige Signatur.",
   );
-
-function isWeekend(dateString: string) {
-  const d = new Date(`${dateString}T00:00:00`);
-  const dow = d.getDay();
-  return dow === 0 || dow === 6;
-}
 
 export const CreateEventSchema = z
   .object({
@@ -60,7 +55,7 @@ export const CreateEventSchema = z
           path: ["childIds"],
           message: "Mindestens ein Kind auswählen.",
         });
-      if (isWeekend(val.date))
+      if (isWeekend(parseIsoDate(val.date)))
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["date"],
@@ -159,7 +154,7 @@ export const CreatePoolWorkEventSchema = z
     signaturePngBase64: signatureSchema,
   })
   .superRefine((val, ctx) => {
-    if (isWeekend(val.date))
+    if (isWeekend(parseIsoDate(val.date)))
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["date"],

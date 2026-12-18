@@ -7,8 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
 import { saveAbsenceAction } from "../../actions";
-import { addDays } from "./week-utils";
-import { formatIsoDateLocal } from "@/lib/utils";
+import { addDays, formatIsoDateLocal } from "./week-utils";
 import { EventFormShell } from "./event-form-shell";
 
 type Props = {

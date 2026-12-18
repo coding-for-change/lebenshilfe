@@ -40,6 +40,7 @@ import {
 } from "@/features/vertretung-requests/actions";
 import {
   formatDuration,
+  isWeekend,
   parseIsoDate,
   timeToMinutes,
   todayIsoBerlin,
@@ -56,12 +57,6 @@ type EventLike = Pick<
   "id" | "type" | "date" | "childId" | "startTime" | "endTime"
 >;
 type WorkVariant = "OWN" | "VERTRETUNG" | "INDIRECT";
-
-function isWeekend(iso: string) {
-  const d = parseIsoDate(iso);
-  const dow = d.getDay();
-  return dow === 0 || dow === 6;
-}
 
 type Props = {
   open: boolean;
@@ -258,7 +253,7 @@ export function NewEntrySheet({
     return formatDuration(startTime, endTime);
   }, [startTime, endTime]);
 
-  const dateIsWeekend = isWeekend(date);
+  const dateIsWeekend = isWeekend(parseIsoDate(date));
 
   const allowFutureDate = type === EventType.SICK && sickTarget === "self";
 

@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import { appEnv, appPort, baseURL } from "./e2e/env";
-import { E2E_TEST_DIR, E2E_TEST_MATCH } from "./e2e/projects";
+import { E2E_TEST_DIR, E2E_TEST_MATCH } from "./playwright.projects";
 
 // End-to-end smoke tests: a few core flows in a real browser against a
 // production build of the app. Run with `npm run test:e2e` (see README).

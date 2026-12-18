@@ -3,14 +3,15 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { configDefaults } from "vitest/config";
 import config from "../../vitest.config.mjs";
-import { E2E_TEST_DIR, E2E_TEST_MATCH } from "../../e2e/projects";
+import { E2E_TEST_DIR, E2E_TEST_MATCH } from "../../playwright.projects";
 
 // Vitest runs only the files that a project's `include` in vitest.config.mts
 // matches. A test file named another way (x.spec.ts, x.test.mts,
 // tests/x.test.tsx) would never run, and the run would still pass. This test
 // fails instead, so the file gets renamed or the include extended.
 // The end-to-end specs are Playwright's: they count as run when one of its
-// projects matches them (e2e/projects.ts, shared with playwright.config.ts).
+// projects matches them (playwright.projects.ts, shared with
+// playwright.config.ts).
 
 type Matcher = (path: string) => boolean;
 const picomatch: (globs: string[], options: object) => Matcher = createRequire(

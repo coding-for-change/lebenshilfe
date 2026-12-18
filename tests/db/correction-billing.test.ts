@@ -126,7 +126,7 @@ describeDb("admin corrections: what the export bills", () => {
   });
 
   it.each([Role.ADMIN, Role.OWNER])(
-    "bills the original again when an admin undoes a correction that is not confirmed yet (%s)",
+    "bills the original again when an admin undoes a correction that is not confirmed yet, once the Schulbegleiter confirms it (%s)",
     async (role) => {
       const caller = await createUser(role);
       const original = await signedEntry({ userId: sb.id, childId });
@@ -134,6 +134,23 @@ describeDb("admin corrections: what the export bills", () => {
       ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
 
       ok(await restoreWorkEventAsAdminAction(original.id));
+
+      // A restored entry comes back without its signature (#380): the day
+      // bills nothing until the Schulbegleiter confirms the original again.
+      const waiting = await billedInNovember(caller, childId);
+      expect(waiting).toMatchObject({ billedDays: [], total: "0,00" });
+      expect(waiting.unsigned).toEqual([
+        expect.objectContaining({
+          date: MONDAY,
+          startTime: "08:00",
+          endTime: "12:00",
+          isCorrection: false,
+        }),
+      ]);
+
+      expect(await confirmAllAsSchulbegleiter()).toEqual({
+        confirmedCount: 1,
+      });
 
       expect(await billedInNovember(caller, childId)).toEqual({
         billedDays: [["Mo", "02.11.26", "08:00 - 12:00", "4,00", SB_NAME, ""]],
@@ -183,7 +200,7 @@ describeDb("admin corrections: what the export bills", () => {
     });
   });
 
-  // Known bug E1: restoring an original whose replacement the Schulbegleiter already signed leaves both live and billed. Remove .fails when fixed.
+  // Known bug E1 (#396): restoring an original whose replacement the Schulbegleiter already signed leaves both live, and both are billed once the Schulbegleiter confirms the restored original (it comes back unsigned since #380). Remove .fails when fixed.
   it.fails(
     "bills the entry once when an admin restores the original of a confirmed correction",
     async () => {
@@ -193,9 +210,11 @@ describeDb("admin corrections: what the export bills", () => {
       await confirmAllAsSchulbegleiter();
 
       // Restoring is either refused or swaps the versions; either way the day
-      // bills one of them: the original or the correction.
+      // bills one of them: the original or the correction, also after the
+      // Schulbegleiter confirms what the restore left waiting.
       actAs(admin);
       await restoreWorkEventAsAdminAction(original.id);
+      await confirmAllAsSchulbegleiter();
 
       const bill = await billedInNovember(admin, childId);
       expect([
@@ -206,7 +225,7 @@ describeDb("admin corrections: what the export bills", () => {
     },
   );
 
-  // Known bug E2: after correct, restore, correct again, restoring the first correction leaves two live replacements, and both are billed once confirmed. Remove .fails when fixed.
+  // Known bug E2 (#396): after correct, restore, confirm, correct again, restoring the first correction leaves two live replacements, and both are billed once confirmed. (The restored original comes back unsigned since #380; without the confirmation the second correction edits it in place.) Remove .fails when fixed.
   it.fails(
     "bills the entry once after a chain of corrections and restores",
     async () => {
@@ -215,6 +234,8 @@ describeDb("admin corrections: what the export bills", () => {
       ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
       const first = await replacementOf(original.id);
       ok(await restoreWorkEventAsAdminAction(original.id));
+      await confirmAllAsSchulbegleiter();
+      actAs(admin);
       ok(await updateWorkEventAsAdminAction(original.id, { endTime: "14:00" }));
       ok(await restoreWorkEventAsAdminAction(first.id));
 

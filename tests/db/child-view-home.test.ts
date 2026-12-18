@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { Prisma, Role } from "@/generated/prisma";
 import LandingPage from "@/app/page";
 import { ChildrenFacade } from "@/features/children/facade";
 import { TimesheetFacade } from "@/features/timesheet/facade";
@@ -17,6 +18,7 @@ import {
   createSchedule,
   createSchool,
   createSchoolAssistant,
+  createUser,
   createVertretung,
   dateOnly,
   describeDb,
@@ -51,6 +53,38 @@ const BEMERKUNG = "Bemerkung zur Förderung";
 
 /** The ids of a list, in its order. */
 const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
+
+const READS = [
+  "findMany",
+  "findFirst",
+  "findFirstOrThrow",
+  "findUnique",
+  "findUniqueOrThrow",
+] as const;
+
+/**
+ * Spies on every read of every model of the Prisma client, so a test sees
+ * what was read from the database, whichever loader asked for it.
+ */
+function spyOnDatabaseReads() {
+  const delegates = prisma as unknown as Record<
+    string,
+    Record<(typeof READS)[number], (...args: unknown[]) => unknown>
+  >;
+  const spies = Object.values(Prisma.ModelName).flatMap((model) =>
+    READS.map((read) =>
+      vi.spyOn(delegates[model[0].toLowerCase() + model.slice(1)], read),
+    ),
+  );
+  return {
+    /** What every spied read returned. */
+    results: () =>
+      Promise.all(
+        spies.flatMap((spy) => spy.mock.results.map((call) => call.value)),
+      ),
+    restore: () => spies.forEach((spy) => spy.mockRestore()),
+  };
+}
 
 describeDb("the Schulbegleiter's home page", () => {
   let sb: TestUser;
@@ -179,11 +213,19 @@ describeDb("the Schulbegleiter's home page", () => {
   });
 
   describe("ChildrenFacade readers", () => {
-    it("lists the sick days of the given children within the range, by date", async () => {
-      const late = await createAbsence(child.id, { date: "2026-11-20" });
-      const early = await createAbsence(child.id, { date: "2026-11-02" });
-      await createAbsence(child.id, { date: "2026-10-30" });
-      await createAbsence(child.id, { date: "2026-12-05" });
+    // Open question: this reader includes its end date ([from, to]), while
+    // the entry and Vertretung readers exclude theirs ([from, to)). On the
+    // home page that adds the sick days of the first day after the window.
+    // Pinned as it is today.
+    it("lists the sick days of the given children in [from, to], end date included, by date", async () => {
+      const middle = await createAbsence(child.id, { date: "2026-11-20" });
+      const onFrom = await createAbsence(child.id, { date: "2026-11-01" });
+      const lastBeforeTo = await createAbsence(child.id, {
+        date: "2026-11-30",
+      });
+      const onTo = await createAbsence(child.id, { date: "2026-12-01" });
+      await createAbsence(child.id, { date: "2026-10-31" });
+      await createAbsence(child.id, { date: "2026-12-02" });
       await createAbsence(otherChild.id, { date: "2026-11-03" });
 
       const absences = await ChildrenFacade.listAbsencesForChildrenInRange(
@@ -192,7 +234,12 @@ describeDb("the Schulbegleiter's home page", () => {
         dateOnly("2026-12-01"),
       );
 
-      expect(ids(absences)).toEqual([early.id, late.id]);
+      expect(ids(absences)).toEqual([
+        onFrom.id,
+        middle.id,
+        lastBeforeTo.id,
+        onTo.id,
+      ]);
       expect(
         await ChildrenFacade.listAbsencesForChildrenInRange(
           [],
@@ -202,12 +249,21 @@ describeDb("the Schulbegleiter's home page", () => {
       ).toEqual([]);
     });
 
-    it("lists only the caller's own Vertretungen, by date, with the child's name and ±15 flags", async () => {
-      const later = await createVertretung(otherChild.id, sbProfileId, {
+    it("lists only the caller's own Vertretungen in [from, to), by date, with the child's name and ±15 flags", async () => {
+      const middle = await createVertretung(otherChild.id, sbProfileId, {
         date: "2026-11-10",
       });
-      const earlier = await createVertretung(otherChild.id, sbProfileId, {
-        date: "2026-11-03",
+      const onFrom = await createVertretung(otherChild.id, sbProfileId, {
+        date: "2026-11-01",
+      });
+      const lastBeforeTo = await createVertretung(otherChild.id, sbProfileId, {
+        date: "2026-11-30",
+      });
+      await createVertretung(otherChild.id, sbProfileId, {
+        date: "2026-10-31",
+      });
+      await createVertretung(otherChild.id, sbProfileId, {
+        date: "2026-12-01",
       });
       await createVertretung(child.id, otherProfileId, { date: "2026-11-04" });
 
@@ -218,7 +274,11 @@ describeDb("the Schulbegleiter's home page", () => {
           dateOnly("2026-12-01"),
         );
 
-      expect(ids(vertretungen)).toEqual([earlier.id, later.id]);
+      expect(ids(vertretungen)).toEqual([
+        onFrom.id,
+        middle.id,
+        lastBeforeTo.id,
+      ]);
       expect(vertretungen[0].child).toEqual({
         id: otherChild.id,
         firstName: "Lena",
@@ -246,7 +306,11 @@ describeDb("the Schulbegleiter's home page", () => {
         startTime: "07:30",
         endTime: "09:00",
       });
-      const last = await createEntry({ userId: sb.id, date: "2026-11-30" });
+      const onStart = await createEntry({ userId: sb.id, date: "2026-11-01" });
+      const lastBeforeEnd = await createEntry({
+        userId: sb.id,
+        date: "2026-11-30",
+      });
       await createEntry({ userId: sb.id, date: "2026-11-03", deleted: true });
       await createEntry({ userId: sb.id, date: "2026-10-31" });
       await createEntry({ userId: sb.id, date: "2026-12-01" });
@@ -258,13 +322,18 @@ describeDb("the Schulbegleiter's home page", () => {
         dateOnly("2026-12-01"),
       );
 
-      expect(ids(events)).toEqual([first.id, second.id, last.id]);
-      expect(events[0].child).toEqual({
+      expect(ids(events)).toEqual([
+        onStart.id,
+        first.id,
+        second.id,
+        lastBeforeEnd.id,
+      ]);
+      expect(events[1].child).toEqual({
         id: child.id,
         firstName: "Ben",
         lastName: "Beispiel",
       });
-      expect(events[2].child).toBeNull();
+      expect(events[3].child).toBeNull();
     });
 
     it("maps assignments to weekday keys, Monday to mon and Sunday to sun, once per day", async () => {
@@ -342,8 +411,9 @@ describeDb("the Schulbegleiter's home page", () => {
       await assign(stranger.id, otherProfileId, 0);
       await createAbsence(stranger.id, { date: "2026-11-02", note: "x" });
 
-      // School holidays: the regular child's school is closed in autumn;
-      // the substitute child's holiday does not touch the Vertretung date.
+      // School holidays: the regular child's school is closed in autumn.
+      // The substitute child's school is closed on exactly the Vertretung
+      // date, and over winter, which does not touch the Vertretung date.
       const autumn = await createHolidayPlan({
         holidays: [
           {
@@ -353,8 +423,13 @@ describeDb("the Schulbegleiter's home page", () => {
           },
         ],
       });
-      const winter = await createHolidayPlan({
+      const otherPlan = await createHolidayPlan({
         holidays: [
+          {
+            name: "Beweglicher Ferientag",
+            startDate: "2026-11-04",
+            endDate: "2026-11-04",
+          },
           {
             name: "Winterferien",
             startDate: "2026-12-21",
@@ -363,7 +438,7 @@ describeDb("the Schulbegleiter's home page", () => {
         ],
       });
       const childSchool = await createSchool({ holidayPlanId: autumn.id });
-      const otherSchool = await createSchool({ holidayPlanId: winter.id });
+      const otherSchool = await createSchool({ holidayPlanId: otherPlan.id });
       await prisma.child.update({
         where: { id: child.id },
         data: { schoolId: childSchool.id },
@@ -424,12 +499,19 @@ describeDb("the Schulbegleiter's home page", () => {
           createdByUserId: null,
         },
       ]);
+      // A substitute sees the holiday on the Vertretung date, no other.
       expect(view.childSchoolHolidays).toEqual([
         {
           childId: child.id,
           name: "Herbstferien",
           startDate: "2026-10-19",
           endDate: "2026-10-30",
+        },
+        {
+          childId: otherChild.id,
+          name: "Beweglicher Ferientag",
+          startDate: "2026-11-04",
+          endDate: "2026-11-04",
         },
       ]);
       expect(ids(view.schedules)).toEqual([ownPlan.id]);
@@ -447,22 +529,85 @@ describeDb("the Schulbegleiter's home page", () => {
       }
     });
 
-    // Known bug C11: the home page reads the full record of every child on the server, not only the children in the caller's care. Remove .fails when fixed.
+    it("loads entries and Vertretungen in [1 June, 1 February) for 14 December, and sick days through 1 February", async () => {
+      // Six months back and two ahead, by month. The days around both ends:
+      // 31 May and 1 June, 31 January and 1 February.
+      const days = ["2026-05-31", "2026-06-01", "2027-01-31", "2027-02-01"];
+      const entries = [];
+      for (const date of days) {
+        entries.push(await createEntry({ userId: sb.id, date }));
+        await createAbsence(child.id, { date });
+        await createVertretung(otherChild.id, sbProfileId, { date });
+      }
+      actAs(sb);
+
+      const view = (await LandingPage()).props as View;
+
+      expect(ids(view.events)).toEqual([entries[1].id, entries[2].id]);
+      expect(view.substituteOn?.map((v) => v.date)).toEqual([
+        "2026-06-01",
+        "2026-11-04",
+        "2027-01-31",
+      ]);
+      // Open question (see the sick-day reader above): sick days on the first
+      // day after the window, 1 February, are shown too.
+      expect(view.childAbsences.map((a) => a.date)).toEqual([
+        "2026-06-01",
+        "2027-01-31",
+        "2027-02-01",
+      ]);
+    });
+
+    it("sends anonymous callers to the login page and admins to /admin", async () => {
+      /** The error Next.js throws for redirect(path). */
+      const redirectTo = (path: string) => ({
+        message: "NEXT_REDIRECT",
+        digest: expect.stringMatching(
+          new RegExp(`^NEXT_REDIRECT;\\w+;${path};\\d+;$`),
+        ),
+      });
+
+      actAs(null);
+      await expect(LandingPage()).rejects.toMatchObject(redirectTo("/login"));
+      for (const role of [Role.ADMIN, Role.OWNER]) {
+        actAs(await createUser(role));
+        await expect(LandingPage()).rejects.toMatchObject(redirectTo("/admin"));
+      }
+    });
+
+    // The spies the C11 pin below relies on: an it.fails test would hide a
+    // spy that breaks, so they are checked here.
+    it("sees what the page reads from the database", async () => {
+      const reads = spyOnDatabaseReads();
+      try {
+        actAs(sb);
+
+        await LandingPage();
+
+        const text = asText(await reads.results());
+        expect(text).toContain(child.id);
+        expect(text).toContain(otherChild.id);
+      } finally {
+        reads.restore();
+      }
+    });
+
+    // Known bug C11 (#95): the home page reads the full record of every child on the server, not only the children in the caller's care. Remove .fails when fixed.
     it.fails(
       "reads no record of a child outside the caller's care",
       async () => {
-        const list = vi.spyOn(ChildrenFacade, "list");
+        // Every record the page reads, through any model and whichever
+        // loader asks for it: a renamed loader that still reads every child
+        // keeps this failing.
+        const reads = spyOnDatabaseReads();
         try {
           actAs(sb);
 
           await LandingPage();
 
-          const loaded = (
-            await Promise.all(list.mock.results.map((call) => call.value))
-          ).flat();
-          expect(ids(loaded)).not.toContain(stranger.id);
+          expect(asText(await reads.results())).not.toContain(stranger.id);
         } finally {
-          list.mockRestore();
+          reads.restore();
         }
       },
     );

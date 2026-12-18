@@ -67,7 +67,7 @@ test("a Schulbegleiter records the day's work and signs it", async ({
 
   // After a reload the entry comes from the database: signed, with its times.
   await page.reload();
-  const entries = page.getByRole("list", { name: "Einträge" });
+  const entries = page.getByRole("list", { name: "Arbeitseinträge" });
   await expect(entries.getByRole("listitem")).toHaveCount(1);
   const entry = entries.getByRole("listitem").filter({ hasText: CHILD_NAME });
   await expect(entry).toContainText(

@@ -59,19 +59,23 @@ function renderDay(events: Entry[]) {
   );
 }
 
-// The end-to-end tests find the day's entries by these roles.
-it("lists the day's work and indirect entries as the list Einträge, one item each", () => {
+// The end-to-end tests find the day's work entries by these roles.
+it("lists the day's work and indirect entries as the list Arbeitseinträge, one item each", () => {
   renderDay([
     entry({ id: "work" }),
     entry({ id: "indirect", type: "INDIRECT", startTime: "13:00" }),
+    entry({ id: "sick", type: "SICK", startTime: null, endTime: null }),
   ]);
 
-  const list = screen.getByRole("list", { name: "Einträge" });
+  const list = screen.getByRole("list", { name: "Arbeitseinträge" });
   expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+  // The sick day has a card of its own, outside the list.
+  expect(screen.getByText("Krank · ganztägig")).toBeInTheDocument();
+  expect(within(list).queryByText("Krank · ganztägig")).toBeNull();
 });
 
-it("shows no list of entries on a day without any", () => {
+it("shows no list of work entries on a day without any", () => {
   renderDay([]);
 
-  expect(screen.queryByRole("list", { name: "Einträge" })).toBeNull();
+  expect(screen.queryByRole("list", { name: "Arbeitseinträge" })).toBeNull();
 });

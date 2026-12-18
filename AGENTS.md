@@ -51,7 +51,7 @@ src/
 │       ├── services/     # "Dumb" data access/DB queries.
 │       ├── facade.ts     # FEATURE BRAIN: Internal orchestration.
 │       ├── actions.ts    # Server Actions for this feature.
-│       ├── index.ts      # PUBLIC API: Export ONLY the Facade and Components.
+│       ├── index.ts      # PUBLIC API, usable everywhere incl. the browser: components, schemas, types. Server code (the facade) is imported from facade.ts.
 │       └── schemas.ts    # Contracts: Zod schemas and TS types.
 ├── components/ui/        # ATOMIC UI: Shared, stateless shadcn components.
 ├── lib/                  # INFRA: DB client, mailer, roles, auth-guards (cross-cutting).

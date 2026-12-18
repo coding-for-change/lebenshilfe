@@ -54,7 +54,7 @@ export function UnsignedEntriesWarning({
                 {e.schulbegleiterName} ·{" "}
                 {e.isCorrection
                   ? "von einem Admin korrigiert"
-                  : "von einem Admin angelegt"}
+                  : "von einem Admin angelegt oder wiederhergestellt"}
                 {e.type === "INDIRECT" ? " (indirekte Leistung)" : ""}
               </span>
             </li>

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { decodeExcelText, parseXml } from "../../../tests/xlsx";
 import {
+  CELL_TEXT_CUT_MARKER,
+  MAX_CELL_TEXT_LENGTH,
   MAX_COLUMNS,
   MAX_ROWS,
   assertCellPosition,
@@ -8,6 +10,7 @@ import {
   columnName,
   escapeCellText,
   escapeXml,
+  limitCellText,
 } from "./xml";
 
 describe("escapeXml", () => {
@@ -151,6 +154,82 @@ describe("escapeCellText", () => {
       );
     },
   );
+});
+
+describe("limitCellText", () => {
+  const MARKER = "… (gekürzt)";
+  // What is left of a cut text before the marker: 32,767 − 11 code units.
+  const KEPT = 32_756;
+  /** Text of `length` code units, so that a cut shows where it was made. */
+  const textOf = (length: number) =>
+    "abcdefghij".repeat(Math.ceil(length / 10)).slice(0, length);
+
+  it("uses Excel's limit of 32,767 characters and a visible marker", () => {
+    expect(MAX_CELL_TEXT_LENGTH).toBe(32_767);
+    expect(CELL_TEXT_CUT_MARKER).toBe(MARKER);
+    expect(MAX_CELL_TEXT_LENGTH - MARKER.length).toBe(KEPT);
+  });
+
+  it.each([
+    ["an empty string", ""],
+    ["short text", "Ausflug"],
+    ["text of exactly 32,767 characters", textOf(32_767)],
+    // An emoji counts as two, so this is 32,767 too.
+    ["32,767 code units ending in an emoji", `${textOf(32_765)}😀`],
+  ])("leaves %s unchanged", (_, text) => {
+    expect(limitCellText(text)).toBe(text);
+  });
+
+  it.each([
+    ["one character", 32_768],
+    ["far", 1_000_000],
+  ])(
+    "cuts text %s over the limit to 32,767 characters, ending with the marker",
+    (_, length) => {
+      const text = textOf(length);
+      const cut = limitCellText(text);
+      expect(cut).toHaveLength(32_767);
+      expect(cut).toBe(`${text.slice(0, KEPT)}${MARKER}`);
+    },
+  );
+
+  it("counts an emoji as two characters, as Excel stores it", () => {
+    // 16,384 emoji: 16,384 characters, but 32,768 UTF-16 code units.
+    const cut = limitCellText("😀".repeat(16_384));
+    expect(cut).toHaveLength(32_767);
+    expect(cut).toBe(`${"😀".repeat(KEPT / 2)}${MARKER}`);
+  });
+
+  it("drops a surrogate pair that the cut would split, leaving no lone half", () => {
+    // The emoji's high surrogate is the last code unit that fits, its low
+    // surrogate the first one cut off.
+    const text = `${textOf(KEPT - 1)}😀${textOf(100)}`;
+    expect(text.charCodeAt(KEPT - 1)).toBe(0xd83d);
+    const cut = limitCellText(text);
+    expect(cut).toBe(`${textOf(KEPT - 1)}${MARKER}`);
+    expect(cut).toHaveLength(32_766);
+    expect(cut.isWellFormed()).toBe(true);
+  });
+
+  it("keeps a surrogate pair that ends right at the cut", () => {
+    const text = `${textOf(KEPT - 2)}😀${textOf(100)}`;
+    const cut = limitCellText(text);
+    expect(cut).toBe(`${textOf(KEPT - 2)}😀${MARKER}`);
+    expect(cut).toHaveLength(32_767);
+  });
+
+  it("counts the text, not its escaped XML", () => {
+    // Escaping makes the XML about five times longer than the text.
+    const atLimit = '&<"'.repeat(10_922) + "x";
+    expect(atLimit).toHaveLength(32_767);
+    expect(escapeCellText(atLimit).length).toBeGreaterThan(160_000);
+    expect(limitCellText(atLimit)).toBe(atLimit);
+
+    const overLimit = `${atLimit}&`;
+    expect(limitCellText(overLimit)).toBe(
+      `${overLimit.slice(0, KEPT)}${MARKER}`,
+    );
+  });
 });
 
 describe("columnName and cellRef", () => {

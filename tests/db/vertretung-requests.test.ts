@@ -1,0 +1,645 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { prisma } from "@/lib/prisma";
+import { uploadSignaturePng } from "@/lib/storage";
+import {
+  PendingRequestKind,
+  PendingVertretungStatus,
+  Role,
+} from "@/generated/prisma";
+import {
+  createVertretungRequestAction,
+  deleteOwnVertretungAction,
+  deleteOwnVertretungRequestAction,
+  rejectVertretungRequestAction,
+  resolveIndirectRequestAction,
+  resolveVertretungRequestAction,
+} from "@/features/vertretung-requests/actions";
+import { resolveRequest } from "@/features/vertretung-requests/services";
+import { deleteEventAction } from "@/features/timesheet/actions";
+import { actAs, type TestUser } from "../session";
+import {
+  SIGNATURE,
+  asText,
+  auditRecords,
+  createChild,
+  createSchoolAssistant,
+  createUser,
+  describeDb,
+  ok,
+  resetDatabase,
+} from "./helpers";
+
+// Vertretung and indirect-service requests (issue #7) with their audit
+// records (issue #81). The typed child name and the note are free text: they
+// stay out of the audit log, which keeps the structured fields.
+
+const MONDAY = "2026-11-02";
+const MONDAY_DATE = new Date(`${MONDAY}T00:00:00.000Z`);
+const NOTE = "Elterngespräch wegen Schlafproblemen";
+
+function vertretung(childNameText: string, startTime = "08:00") {
+  return {
+    childNameText,
+    date: MONDAY,
+    startTime,
+    endTime: "12:00",
+    signaturePngBase64: SIGNATURE,
+  };
+}
+
+/** A request in the database, as the forms leave it. */
+async function storedRequest(
+  substituteUserId: string,
+  data: Partial<{
+    kind: PendingRequestKind;
+    status: PendingVertretungStatus;
+    note: string | null;
+    matchedChildId: string | null;
+  }> = {},
+) {
+  return prisma.pendingVertretungRequest.create({
+    data: {
+      substituteUserId,
+      childNameText: "Freitext Name",
+      date: MONDAY_DATE,
+      startTime: "08:00",
+      endTime: "12:00",
+      signatureKey: "signatures/vertretung-requests/stored.png",
+      ...data,
+    },
+  });
+}
+
+describeDb("Vertretung and indirect-service requests", () => {
+  let admin: TestUser;
+  let sb: TestUser;
+  let sbProfileId: string;
+  let other: TestUser;
+  let child: Awaited<ReturnType<typeof createChild>>;
+  let childName: string;
+
+  beforeEach(async () => {
+    await resetDatabase();
+    vi.clearAllMocks();
+    admin = await createUser(Role.ADMIN);
+    const assistant = await createSchoolAssistant();
+    sb = assistant.user;
+    sbProfileId = assistant.profile.id;
+    other = (await createSchoolAssistant()).user;
+    child = await createChild({ firstName: "Lina", lastName: "Beispielkind" });
+    childName = `${child.firstName} ${child.lastName}`;
+  });
+
+  describe("submitting a Vertretung", () => {
+    it("assigns an exactly matched child with its Stundenplan blocks and records the request and the entry", async () => {
+      // Monday blocks of the child's Stundenplan (Mon = 0).
+      for (const [startTime, endTime] of [
+        ["08:00", "10:00"],
+        ["10:30", "13:00"],
+      ]) {
+        await prisma.schedule.create({
+          data: { childId: child.id, weekday: 0, startTime, endTime },
+        });
+      }
+      actAs(sb);
+
+      ok(await createVertretungRequestAction(vertretung(childName)));
+
+      const request = await prisma.pendingVertretungRequest.findFirstOrThrow();
+      expect(request).toMatchObject({
+        substituteUserId: sb.id,
+        status: PendingVertretungStatus.RESOLVED,
+        matchedChildId: child.id,
+      });
+      expect(request.signatureKey).toMatch(
+        /^signatures\/vertretung-requests\/.+\.png$/,
+      );
+      expect(uploadSignaturePng).toHaveBeenCalledWith(
+        request.signatureKey,
+        SIGNATURE,
+      );
+      const blocks = await prisma.childVertretung.findMany({
+        orderBy: { startTime: "asc" },
+      });
+      expect(
+        blocks.map((b) => [b.substituteProfileId, b.startTime, b.endTime]),
+      ).toEqual([
+        [sbProfileId, "08:00", "10:00"],
+        [sbProfileId, "10:30", "13:00"],
+      ]);
+      const entry = await prisma.event.findFirstOrThrow();
+      expect(entry).toMatchObject({
+        type: "WORK",
+        userId: sb.id,
+        childId: child.id,
+        startTime: "08:00",
+        endTime: "12:00",
+        signatureKey: request.signatureKey,
+      });
+
+      const records = await auditRecords();
+      expect(records).toEqual([
+        expect.objectContaining({
+          action: "VERTRETUNG_REQUEST_CREATED",
+          actorUserId: sb.id,
+          actorRole: "SCHOOL_ASSISTANT",
+          objectType: "PendingVertretungRequest",
+          objectId: request.id,
+          childId: child.id,
+          subjectUserId: sb.id,
+          details: {
+            request: {
+              kind: "VERTRETUNG",
+              status: "RESOLVED",
+              date: MONDAY,
+              startTime: "08:00",
+              endTime: "12:00",
+              matchedChildId: child.id,
+              resolvedChildId: null,
+              hasNote: false,
+            },
+          },
+        }),
+        expect.objectContaining({
+          action: "ENTRY_CREATED",
+          actorUserId: sb.id,
+          objectType: "Event",
+          objectId: entry.id,
+          childId: child.id,
+          subjectUserId: sb.id,
+          details: expect.objectContaining({ requestId: request.id }),
+        }),
+      ]);
+      // The typed name is free text and stays out of the log.
+      expect(asText(records)).not.toContain("Beispielkind");
+    });
+
+    it("uses the submitted times when the child has no Stundenplan that day", async () => {
+      actAs(sb);
+
+      ok(await createVertretungRequestAction(vertretung(childName, "09:15")));
+
+      const blocks = await prisma.childVertretung.findMany();
+      expect(blocks.map((b) => [b.startTime, b.endTime])).toEqual([
+        ["09:15", "12:00"],
+      ]);
+    });
+
+    it("leaves an admin's planned Vertretung alone and only adds the entry", async () => {
+      await prisma.childVertretung.create({
+        data: {
+          childId: child.id,
+          substituteProfileId: sbProfileId,
+          date: MONDAY_DATE,
+          startTime: "07:45",
+          endTime: "13:00",
+        },
+      });
+      actAs(sb);
+
+      ok(await createVertretungRequestAction(vertretung(childName)));
+
+      expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+      expect(await prisma.childVertretung.findMany()).toEqual([
+        expect.objectContaining({ startTime: "07:45", endTime: "13:00" }),
+      ]);
+      const entry = await prisma.event.findFirstOrThrow();
+      const records = await auditRecords();
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({
+        action: "ENTRY_CREATED",
+        actorUserId: sb.id,
+        objectId: entry.id,
+        childId: child.id,
+      });
+      expect(records[0].details).not.toHaveProperty("requestId");
+    });
+
+    it("queues a name without an exact match for the admin", async () => {
+      actAs(sb);
+
+      ok(await createVertretungRequestAction(vertretung("Lina B.")));
+
+      const request = await prisma.pendingVertretungRequest.findFirstOrThrow();
+      expect(request).toMatchObject({
+        status: PendingVertretungStatus.PENDING,
+        matchedChildId: null,
+        childNameText: "Lina B.",
+      });
+      expect(await prisma.event.count()).toBe(0);
+      const [record] = await auditRecords();
+      expect(record).toMatchObject({
+        action: "VERTRETUNG_REQUEST_CREATED",
+        childId: null,
+        details: { request: { status: "PENDING", matchedChildId: null } },
+      });
+      expect(asText(record)).not.toContain("Lina");
+    });
+
+    it("refuses an anonymous request and writes nothing", async () => {
+      actAs(null);
+
+      await expect(
+        createVertretungRequestAction(vertretung(childName)),
+      ).rejects.toThrow("not signed in");
+
+      expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+      expect(await prisma.event.count()).toBe(0);
+      expect(await auditRecords()).toEqual([]);
+      expect(uploadSignaturePng).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("an admin deciding a Vertretung", () => {
+    it("replaces the substitute's blocks that day with the child's Stundenplan", async () => {
+      await prisma.schedule.create({
+        data: {
+          childId: child.id,
+          weekday: 0,
+          startTime: "08:30",
+          endTime: "12:30",
+        },
+      });
+      await prisma.childVertretung.create({
+        data: {
+          childId: child.id,
+          substituteProfileId: sbProfileId,
+          date: MONDAY_DATE,
+          startTime: "08:00",
+          endTime: "09:00",
+        },
+      });
+      const request = await storedRequest(sb.id);
+      actAs(admin);
+
+      ok(
+        await resolveVertretungRequestAction(request.id, { childId: child.id }),
+      );
+
+      expect(await prisma.childVertretung.findMany()).toEqual([
+        expect.objectContaining({ startTime: "08:30", endTime: "12:30" }),
+      ]);
+      expect(
+        await prisma.pendingVertretungRequest.findUniqueOrThrow({
+          where: { id: request.id },
+        }),
+      ).toMatchObject({
+        status: PendingVertretungStatus.RESOLVED,
+        resolvedChildId: child.id,
+        resolvedByUserId: admin.id,
+      });
+      expect((await auditRecords()).map((r) => r.action)).toEqual([
+        "VERTRETUNG_REQUEST_RESOLVED",
+        "ENTRY_CREATED",
+      ]);
+    });
+
+    it("refuses a Schulbegleiter and leaves the request open", async () => {
+      const request = await storedRequest(sb.id);
+      actAs(sb);
+
+      await expect(
+        resolveVertretungRequestAction(request.id, { childId: child.id }),
+      ).rejects.toThrow("not an admin");
+      await expect(rejectVertretungRequestAction(request.id)).rejects.toThrow(
+        "not an admin",
+      );
+
+      expect(
+        await prisma.pendingVertretungRequest.findUniqueOrThrow({
+          where: { id: request.id },
+        }),
+      ).toMatchObject({ status: PendingVertretungStatus.PENDING });
+      expect(await prisma.event.count()).toBe(0);
+      expect(await auditRecords()).toEqual([]);
+    });
+
+    it("lets only one of two simultaneous decisions through", async () => {
+      const request = await storedRequest(sb.id);
+      actAs(admin);
+
+      const results = await Promise.all([
+        resolveVertretungRequestAction(request.id, { childId: child.id }),
+        resolveVertretungRequestAction(request.id, { childId: child.id }),
+      ]);
+
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      expect(results.find((r) => !r.ok)).toEqual({
+        ok: false,
+        error: "Dieser Antrag wurde bereits bearbeitet.",
+      });
+      expect(await prisma.event.count()).toBe(1);
+      expect(await prisma.childVertretung.count()).toBe(1);
+      expect((await auditRecords()).map((r) => r.action)).toEqual([
+        "VERTRETUNG_REQUEST_RESOLVED",
+        "ENTRY_CREATED",
+      ]);
+    });
+
+    it("claims only an open request, so a late second decision writes nothing", async () => {
+      const request = await storedRequest(sb.id, {
+        status: PendingVertretungStatus.REJECTED,
+      });
+
+      await expect(
+        resolveRequest(request.id, child.id, {
+          userId: admin.id,
+          role: "ADMIN",
+        }),
+      ).rejects.toThrow("Dieser Antrag wurde bereits bearbeitet.");
+
+      expect(
+        await prisma.pendingVertretungRequest.findUniqueOrThrow({
+          where: { id: request.id },
+        }),
+      ).toMatchObject({ status: "REJECTED", resolvedChildId: null });
+      expect(await auditRecords()).toEqual([]);
+    });
+  });
+
+  describe("withdrawing an open request", () => {
+    it("deletes the Schulbegleiter's own open request and records it", async () => {
+      const request = await storedRequest(sb.id, { note: NOTE });
+      actAs(sb);
+
+      ok(await deleteOwnVertretungRequestAction(request.id));
+
+      expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+      const [record] = await auditRecords();
+      expect(record).toMatchObject({
+        action: "VERTRETUNG_REQUEST_WITHDRAWN",
+        actorUserId: sb.id,
+        objectId: request.id,
+        subjectUserId: sb.id,
+        details: { request: { status: "PENDING", hasNote: true } },
+      });
+      expect(asText(record)).not.toMatch(/Freitext|Schlafproblemen/);
+    });
+
+    it("records an indirect request as such", async () => {
+      const request = await storedRequest(sb.id, {
+        kind: PendingRequestKind.INDIRECT,
+        note: NOTE,
+      });
+      actAs(sb);
+
+      ok(await deleteOwnVertretungRequestAction(request.id));
+
+      const [record] = await auditRecords();
+      expect(record).toMatchObject({
+        action: "INDIRECT_REQUEST_WITHDRAWN",
+        details: { request: { kind: "INDIRECT" } },
+      });
+    });
+
+    it("refuses someone else's request, also for an admin", async () => {
+      const request = await storedRequest(sb.id);
+
+      for (const user of [other, admin]) {
+        actAs(user);
+        expect(await deleteOwnVertretungRequestAction(request.id)).toEqual({
+          ok: false,
+          error: "Keine Berechtigung.",
+        });
+      }
+
+      expect(await prisma.pendingVertretungRequest.count()).toBe(1);
+      expect(await auditRecords()).toEqual([]);
+    });
+
+    it("refuses a decided or missing request, and anonymous callers", async () => {
+      const decided = await storedRequest(sb.id, {
+        status: PendingVertretungStatus.RESOLVED,
+      });
+      actAs(sb);
+
+      expect(await deleteOwnVertretungRequestAction(decided.id)).toEqual({
+        ok: false,
+        error: "Nur offene Anträge können gelöscht werden.",
+      });
+      expect(await deleteOwnVertretungRequestAction("no-such-request")).toEqual(
+        { ok: false, error: "Antrag nicht gefunden." },
+      );
+      actAs(null);
+      await expect(
+        deleteOwnVertretungRequestAction(decided.id),
+      ).rejects.toThrow("not signed in");
+
+      expect(await prisma.pendingVertretungRequest.count()).toBe(1);
+      expect(await auditRecords()).toEqual([]);
+    });
+  });
+
+  describe("undoing an own Vertretung", () => {
+    async function submittedVertretung() {
+      actAs(sb);
+      ok(await createVertretungRequestAction(vertretung(childName)));
+      const request = await prisma.pendingVertretungRequest.findFirstOrThrow();
+      const entry = await prisma.event.findFirstOrThrow();
+      const before = await auditRecords();
+      return { request, entry, lastRecordId: before.at(-1)!.id };
+    }
+
+    it("withdraws the entry as a soft delete, removes the blocks and the request, and records both", async () => {
+      const { request, entry, lastRecordId } = await submittedVertretung();
+
+      ok(await deleteOwnVertretungAction(request.id));
+
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+      ).toMatchObject({ deleted: true });
+      expect(await prisma.childVertretung.count()).toBe(0);
+      expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+      const records = await auditRecords({ id: { gt: lastRecordId } });
+      expect(records).toEqual([
+        expect.objectContaining({
+          action: "ENTRY_DELETED",
+          actorUserId: sb.id,
+          objectId: entry.id,
+          childId: child.id,
+          details: expect.objectContaining({
+            mode: "soft",
+            reason: "vertretung-withdrawn",
+            requestId: request.id,
+          }),
+        }),
+        expect.objectContaining({
+          action: "VERTRETUNG_REQUEST_WITHDRAWN",
+          actorUserId: sb.id,
+          objectId: request.id,
+          childId: child.id,
+        }),
+      ]);
+      expect(asText(records)).not.toContain("Beispielkind");
+    });
+
+    it("records no entry when the Schulbegleiter already withdrew it", async () => {
+      const { request, entry } = await submittedVertretung();
+      ok(await deleteEventAction(entry.id));
+      const lastRecordId = (await auditRecords()).at(-1)!.id;
+
+      ok(await deleteOwnVertretungAction(request.id));
+
+      expect(
+        (await auditRecords({ id: { gt: lastRecordId } })).map((r) => r.action),
+      ).toEqual(["VERTRETUNG_REQUEST_WITHDRAWN"]);
+      expect(await prisma.childVertretung.count()).toBe(0);
+    });
+
+    it("only deletes the request when no child was matched", async () => {
+      const request = await storedRequest(sb.id);
+      actAs(sb);
+
+      ok(await deleteOwnVertretungAction(request.id));
+
+      expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+      expect((await auditRecords()).map((r) => r.action)).toEqual([
+        "VERTRETUNG_REQUEST_WITHDRAWN",
+      ]);
+    });
+
+    it("refuses someone else's Vertretung and leaves everything in place", async () => {
+      const { request, entry, lastRecordId } = await submittedVertretung();
+
+      for (const user of [other, admin]) {
+        actAs(user);
+        expect(await deleteOwnVertretungAction(request.id)).toEqual({
+          ok: false,
+          error: "Keine Berechtigung.",
+        });
+      }
+      actAs(sb);
+      expect(await deleteOwnVertretungAction("no-such-request")).toEqual({
+        ok: false,
+        error: "Antrag nicht gefunden.",
+      });
+      actAs(null);
+      await expect(deleteOwnVertretungAction(request.id)).rejects.toThrow(
+        "not signed in",
+      );
+
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+      ).toMatchObject({ deleted: false });
+      expect(await prisma.childVertretung.count()).toBe(1);
+      expect(await prisma.pendingVertretungRequest.count()).toBe(1);
+      expect(await auditRecords({ id: { gt: lastRecordId } })).toEqual([]);
+    });
+  });
+
+  describe("an admin assigning an indirect-service request", () => {
+    it("creates the indirect entry with the request's note and signature, and records both without the note", async () => {
+      const request = await storedRequest(sb.id, {
+        kind: PendingRequestKind.INDIRECT,
+        note: NOTE,
+      });
+      actAs(admin);
+
+      ok(await resolveIndirectRequestAction(request.id, { childId: child.id }));
+
+      const entry = await prisma.event.findFirstOrThrow();
+      expect(entry).toMatchObject({
+        type: "INDIRECT",
+        userId: sb.id,
+        childId: child.id,
+        note: NOTE,
+        signatureKey: request.signatureKey,
+        date: MONDAY_DATE,
+      });
+      expect(
+        await prisma.pendingVertretungRequest.findUniqueOrThrow({
+          where: { id: request.id },
+        }),
+      ).toMatchObject({ status: "RESOLVED", resolvedByUserId: admin.id });
+      const records = await auditRecords();
+      expect(records).toEqual([
+        expect.objectContaining({
+          action: "INDIRECT_REQUEST_RESOLVED",
+          actorUserId: admin.id,
+          actorRole: "ADMIN",
+          objectId: request.id,
+          childId: child.id,
+          subjectUserId: sb.id,
+          details: {
+            request: expect.objectContaining({
+              kind: "INDIRECT",
+              status: "RESOLVED",
+              resolvedChildId: child.id,
+              hasNote: true,
+            }),
+          },
+        }),
+        expect.objectContaining({
+          action: "ENTRY_CREATED",
+          actorUserId: admin.id,
+          objectId: entry.id,
+          subjectUserId: sb.id,
+          details: expect.objectContaining({
+            requestId: request.id,
+            entry: expect.objectContaining({ type: "INDIRECT", hasNote: true }),
+          }),
+        }),
+      ]);
+      expect(asText(records)).not.toMatch(/Schlafproblemen|Freitext/);
+    });
+
+    it("refuses requests it cannot assign", async () => {
+      const vertretungRequest = await storedRequest(sb.id);
+      const decided = await storedRequest(sb.id, {
+        kind: PendingRequestKind.INDIRECT,
+        status: PendingVertretungStatus.REJECTED,
+        note: NOTE,
+      });
+      const withoutNote = await storedRequest(sb.id, {
+        kind: PendingRequestKind.INDIRECT,
+        note: null,
+      });
+      actAs(admin);
+
+      const resolve = (id: string) =>
+        resolveIndirectRequestAction(id, { childId: child.id });
+      expect(await resolve(vertretungRequest.id)).toEqual({
+        ok: false,
+        error: "Antrag ist keine indirekte Leistung.",
+      });
+      expect(await resolve(decided.id)).toEqual({
+        ok: false,
+        error: "Dieser Antrag wurde bereits bearbeitet.",
+      });
+      expect(await resolve(withoutNote.id)).toEqual({
+        ok: false,
+        error: "Antrag enthält keine Notiz.",
+      });
+      expect(await resolve("no-such-request")).toEqual({
+        ok: false,
+        error: "Antrag nicht gefunden.",
+      });
+      expect(await prisma.event.count()).toBe(0);
+      expect(await auditRecords()).toEqual([]);
+    });
+
+    it("refuses a Schulbegleiter and anonymous callers", async () => {
+      const request = await storedRequest(sb.id, {
+        kind: PendingRequestKind.INDIRECT,
+        note: NOTE,
+      });
+
+      actAs(sb);
+      await expect(
+        resolveIndirectRequestAction(request.id, { childId: child.id }),
+      ).rejects.toThrow("not an admin");
+      actAs(null);
+      await expect(
+        resolveIndirectRequestAction(request.id, { childId: child.id }),
+      ).rejects.toThrow("not signed in");
+
+      expect(await prisma.event.count()).toBe(0);
+      expect(
+        await prisma.pendingVertretungRequest.findUniqueOrThrow({
+          where: { id: request.id },
+        }),
+      ).toMatchObject({ status: "PENDING" });
+      expect(await auditRecords()).toEqual([]);
+    });
+  });
+});

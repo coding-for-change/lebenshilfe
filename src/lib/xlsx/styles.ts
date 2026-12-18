@@ -1,6 +1,12 @@
 import { escapeXml } from "./xml";
 
-export type BorderStyle = "thin" | "medium" | "thick";
+// The allowed values exist once, here: the types below and the runtime check
+// in oneOf() are both derived from these lists.
+const BORDER_STYLES = ["thin", "medium", "thick"] as const;
+const HORIZONTAL_ALIGNMENTS = ["left", "center", "right"] as const;
+const VERTICAL_ALIGNMENTS = ["top", "center", "bottom"] as const;
+
+export type BorderStyle = (typeof BORDER_STYLES)[number];
 
 export type CellStyle = {
   font?: { bold?: boolean; size?: number };
@@ -13,8 +19,8 @@ export type CellStyle = {
     right?: BorderStyle;
   };
   alignment?: {
-    horizontal?: "left" | "center" | "right";
-    vertical?: "top" | "center" | "bottom";
+    horizontal?: (typeof HORIZONTAL_ALIGNMENTS)[number];
+    vertical?: (typeof VERTICAL_ALIGNMENTS)[number];
   };
   /** Number format code, e.g. `"0.00"`. */
   numFmt?: string;
@@ -34,6 +40,27 @@ const BUILT_IN_NUM_FMTS = new Map<string, number>([
   ["0.00%", 10],
 ]);
 const FIRST_CUSTOM_NUM_FMT = 164;
+
+/**
+ * Returns `value` if it is one of `allowed`, and throws otherwise.
+ *
+ * TypeScript checks these values only at compile time. A cast or a value that
+ * comes from outside the code could still pass anything, and it would be
+ * written into an attribute of styles.xml as it is: an unknown value makes
+ * Excel report the file as damaged, and a `"` would break the XML.
+ */
+function oneOf<T extends string>(
+  allowed: readonly T[],
+  value: string,
+  what: string,
+): T {
+  if (!(allowed as readonly string[]).includes(value)) {
+    throw new RangeError(
+      `Invalid ${what} ${JSON.stringify(value)}; expected one of: ${allowed.join(", ")}.`,
+    );
+  }
+  return value as T;
+}
 
 /** Adds `xml` to `table` unless present and returns its index. */
 function intern(table: Map<string, number>, xml: string): number {
@@ -65,7 +92,9 @@ function fillXml(argb: string): string {
 function borderXml(border: CellStyle["border"] = {}): string {
   // The schema fixes this order: left, right, top, bottom, diagonal.
   const side = (name: string, style?: BorderStyle) =>
-    style ? `<${name} style="${style}"/>` : `<${name}/>`;
+    style
+      ? `<${name} style="${oneOf(BORDER_STYLES, style, "border style")}"/>`
+      : `<${name}/>`;
   return `<border>${side("left", border.left)}${side("right", border.right)}${side("top", border.top)}${side("bottom", border.bottom)}<diagonal/></border>`;
 }
 
@@ -92,7 +121,7 @@ export class StyleTable {
     const { horizontal, vertical } = style.alignment ?? {};
     const alignment =
       horizontal || vertical
-        ? `<alignment${horizontal ? ` horizontal="${horizontal}"` : ""}${vertical ? ` vertical="${vertical}"` : ""}/>`
+        ? `<alignment${horizontal ? ` horizontal="${oneOf(HORIZONTAL_ALIGNMENTS, horizontal, "horizontal alignment")}"` : ""}${vertical ? ` vertical="${oneOf(VERTICAL_ALIGNMENTS, vertical, "vertical alignment")}"` : ""}/>`
         : "";
 
     const applied = [

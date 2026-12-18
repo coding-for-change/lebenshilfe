@@ -301,22 +301,53 @@ describe("StyleTable.indexOf", () => {
   // Open hardening item (runtime validation of style values): font size and
   // fill colour are checked at runtime, border styles and alignments only by
   // TypeScript. A value outside the types reaches styles.xml unchanged.
-  it("writes border and alignment values outside the types unchanged (not validated yet)", () => {
+  // TypeScript only checks these at compile time; the casts stand for a value
+  // that slipped past it (a cast, or data from outside the code).
+  it.each([
+    [
+      "an unknown border style",
+      { border: { top: "dashed" as unknown as BorderStyle } },
+      'Invalid border style "dashed"; expected one of: thin, medium, thick.',
+    ],
+    [
+      "a border style that would break the XML",
+      { border: { left: 'thin" x="1' as unknown as BorderStyle } },
+      'Invalid border style "thin\\" x=\\"1"; expected one of: thin, medium, thick.',
+    ],
+    [
+      "an unknown horizontal alignment",
+      { alignment: { horizontal: "justify" as unknown as "left" } },
+      'Invalid horizontal alignment "justify"; expected one of: left, center, right.',
+    ],
+    [
+      "an unknown vertical alignment",
+      { alignment: { vertical: "middle" as unknown as "top" } },
+      'Invalid vertical alignment "middle"; expected one of: top, center, bottom.',
+    ],
+  ] satisfies [string, CellStyle, string][])(
+    "rejects %s",
+    (_, style, message) => {
+      const table = new StyleTable();
+      expect(() => table.indexOf(style)).toThrow(new RangeError(message));
+      // Nothing half-written is left behind: only the default style exists.
+      expect(listItems(table, "borders")).toHaveLength(1);
+      expect(listItems(table, "cellXfs")).toHaveLength(1);
+    },
+  );
+
+  it("accepts every allowed border style and alignment", () => {
     const table = new StyleTable();
-    table.indexOf({
-      border: { top: "dashed" as unknown as BorderStyle },
-      alignment: {
-        horizontal: "justify" as unknown as "left",
-        vertical: "middle" as unknown as "top",
-      },
-    });
-    expect(listItems(table, "borders")[1]).toBe(
-      '<border><left/><right/><top style="dashed"/><bottom/><diagonal/></border>',
-    );
-    expect(attributes(cellXf(table, 1).children[0])).toEqual({
-      horizontal: "justify",
-      vertical: "middle",
-    });
+    for (const style of ["thin", "medium", "thick"] as const) {
+      table.indexOf({ border: { top: style } });
+    }
+    for (const horizontal of ["left", "center", "right"] as const) {
+      for (const vertical of ["top", "center", "bottom"] as const) {
+        table.indexOf({ alignment: { horizontal, vertical } });
+      }
+    }
+    // 1 default + 3 borders; 1 default + 3 border xfs + 9 alignment xfs.
+    expect(listItems(table, "borders")).toHaveLength(4);
+    expect(listItems(table, "cellXfs")).toHaveLength(13);
   });
 });
 

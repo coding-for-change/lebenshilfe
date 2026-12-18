@@ -21,7 +21,9 @@ vi.mock("@/lib/audit", async (importOriginal) => ({
 const EMAIL = "neu@example.test";
 
 describeDb("audit log: accepted invitation when the log fails", () => {
-  beforeEach(resetDatabase);
+  beforeEach(async () => {
+    await resetDatabase();
+  });
   afterEach(() => {
     vi.restoreAllMocks();
   });

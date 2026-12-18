@@ -1,5 +1,5 @@
-import { prisma, withTransaction, type Db } from "@/lib/prisma";
-import { deleteObjects } from "@/lib/storage";
+import { prisma, type Db } from "@/lib/prisma";
+import { deleteObjects, listObjectKeys } from "@/lib/storage";
 import {
   Prisma,
   Role,
@@ -113,9 +113,13 @@ export async function updateProfilePartial(args: {
   });
 }
 
-/** Runs `fn` in one database transaction, see `SchoolAssistantsFacade.delete`. */
+/**
+ * Runs `fn` in one database transaction, see `SchoolAssistantsFacade.delete`.
+ * The cascade of a long-serving Schulbegleiter (thousands of entries) must
+ * not hit Prisma's default 5 s limit for interactive transactions.
+ */
 export async function runInTransaction<T>(fn: (tx: Db) => Promise<T>) {
-  return prisma.$transaction(fn);
+  return prisma.$transaction(fn, { timeout: 30_000 });
 }
 
 /**
@@ -134,40 +138,89 @@ export async function lockProfileForDeletion(profileId: string, tx: Db) {
 }
 
 /**
- * Deletes the profile and, for a Schulbegleiter login, the account with all
- * its entries, monthly reports and requests (database cascade), on purpose
- * (data minimisation). Writes the SCHOOL_ASSISTANT_DELETED audit record in the
- * same transaction; `audit.details` are the counts read in it.
+ * Thrown by deleteProfileById when the profile's account is a Schulbegleiter
+ * login but the caller did not allow deleting it. Nothing is deleted then.
+ */
+export class AccountDeletionNotAllowedError extends Error {
+  constructor() {
+    super("Deleting the Schulbegleiter account was not allowed.");
+    this.name = "AccountDeletionNotAllowedError";
+  }
+}
+
+/**
+ * Deletes the profile and, if it is linked to a Schulbegleiter login, that
+ * account with everything that hangs on it (entries, monthly reports,
+ * requests: database cascade), on purpose (data minimisation). Everything
+ * runs in one transaction, the caller's `db` if given: if any step fails,
+ * nothing is deleted. The SCHOOL_ASSISTANT_DELETED audit record is written in
+ * the same transaction; `audit.details` are the counts the caller read in it.
+ *
+ * Only a Schulbegleiter login goes with its profile. If the linked account
+ * has since become an Admin or Hauptadmin, it stays: deleting a Schulbegleiter
+ * entry must never delete an admin. If the account is a Schulbegleiter login
+ * but `allowAccountDeletion` is false, the transaction is rolled back and
+ * AccountDeletionNotAllowedError is thrown.
+ *
+ * Returns null if the profile does not exist (nothing is recorded then).
+ * Otherwise `deletedAccountId` is the ID of the account that was really
+ * deleted (null if none was), and `signatureKeys` the storage keys its rows
+ * pointed at, read in the same transaction just before they were deleted
+ * (empty if no account was).
  */
 export async function deleteProfileById(
   profileId: string,
-  audit: { actor: AuditActor; details: AuditDetails },
+  options: {
+    allowAccountDeletion: boolean;
+    audit: { actor: AuditActor; details: AuditDetails };
+  },
   db?: Db,
-) {
-  return withTransaction(db, async (tx) => {
+): Promise<{
+  deletedAccountId: string | null;
+  signatureKeys: string[];
+} | null> {
+  const run = async (tx: Db) => {
     const profile = await tx.schoolAssistantProfile.findUnique({
       where: { id: profileId },
       select: { userId: true },
     });
-    if (!profile) return;
+    if (!profile) return null;
+
+    const { userId } = profile;
+    const signatureKeys = userId
+      ? await listSignatureKeysForUser(userId, tx)
+      : [];
     await tx.schoolAssistantProfile.delete({ where: { id: profileId } });
-    if (profile.userId) {
-      // Only a Schulbegleiter login goes with its entry. If the linked account
-      // has since become an Admin or Hauptadmin, it stays: deleting a
-      // Schulbegleiter entry must never delete an admin.
-      await tx.user.deleteMany({
-        where: { id: profile.userId, role: Role.SCHOOL_ASSISTANT },
+
+    let deletedAccountId: string | null = null;
+    if (userId) {
+      // The role condition decides, at the moment of the delete, whether the
+      // account goes; the caller acts on this result, not on an earlier read.
+      const { count } = await tx.user.deleteMany({
+        where: { id: userId, role: Role.SCHOOL_ASSISTANT },
       });
+      if (count > 0) {
+        if (!options.allowAccountDeletion) {
+          throw new AccountDeletionNotAllowedError();
+        }
+        deletedAccountId = userId;
+      }
     }
+
     await recordAudit(tx, {
-      actor: audit.actor,
+      actor: options.audit.actor,
       action: "SCHOOL_ASSISTANT_DELETED",
       objectType: "SchoolAssistantProfile",
       objectId: profileId,
-      subjectUserId: profile.userId,
-      details: audit.details,
+      subjectUserId: userId,
+      details: options.audit.details,
     });
-  });
+    return {
+      deletedAccountId,
+      signatureKeys: deletedAccountId ? signatureKeys : [],
+    };
+  };
+  return db ? run(db) : runInTransaction(run);
 }
 
 /**
@@ -271,13 +324,18 @@ export async function findDeletionImpact(profileId: string, db: Db = prisma) {
 }
 
 /**
- * Storage keys of every signature image that belongs to the user: entry and
- * confirmation signatures, the supervisor signatures on monthly reports and
- * the signatures on Vertretung and indirect-service requests.
+ * Storage keys of every signature image that a row of the user points at:
+ * entry and confirmation signatures, the supervisor signatures on monthly
+ * reports and the signatures on Vertretung and indirect-service requests.
+ * Files whose row is already gone are not found here; see
+ * signatureFolderPrefixes.
  */
 export async function listSignatureKeysForUser(
   userId: string,
-  db: Db = prisma,
+  db: Pick<
+    Prisma.TransactionClient,
+    "event" | "monthlyReport" | "pendingVertretungRequest"
+  > = prisma,
 ): Promise<string[]> {
   const [events, reports, requests] = await Promise.all([
     db.event.findMany({
@@ -301,9 +359,63 @@ export async function listSignatureKeysForUser(
   return [...keys];
 }
 
-/** Deletes the files from object storage. Never throws; returns the keys that failed. */
-export async function deleteSignatureFiles(keys: string[]) {
-  return deleteObjects(keys);
+/**
+ * The storage folders that hold only this user's signature images. Every
+ * upload path puts the user ID into the key (timesheet and
+ * vertretung-requests facades), so these folders also catch files whose row
+ * is gone, e.g. of an entry or a Vertretung the Schulbegleiter withdrew.
+ *
+ * Request signatures uploaded before the user ID went into their keys
+ * (`signatures/vertretung-requests/<uuid>.png`) are not in these folders;
+ * they are found only through the rows that still point at them.
+ */
+export function signatureFolderPrefixes(userId: string): string[] {
+  // A user ID with a "/" or an empty one would widen the folder to other
+  // users' files.
+  if (!/^[^/\s]+$/.test(userId)) {
+    throw new Error(`Ungültige Benutzer-ID für Speicherpfade: "${userId}"`);
+  }
+  return [
+    `signatures/events/${userId}/`,
+    `signatures/monthly/${userId}/`,
+    `signatures/vertretung-requests/${userId}/`,
+    `signatures/indirect-requests/${userId}/`,
+  ];
+}
+
+/**
+ * Deletes the given files and every file in the given folders from object
+ * storage. Never throws: `failed` holds the keys that could not be deleted,
+ * `unlistedFolders` the folders that could not be listed (their files are
+ * still there), `firstError` the first error.
+ */
+export async function deleteSignatureFiles(args: {
+  keys: string[];
+  folders: string[];
+}): Promise<{
+  deleted: number;
+  failed: string[];
+  unlistedFolders: string[];
+  firstError?: unknown;
+}> {
+  const keys = new Set(args.keys);
+  const unlistedFolders: string[] = [];
+  let listError: unknown;
+  for (const folder of args.folders) {
+    try {
+      for (const key of await listObjectKeys(folder)) keys.add(key);
+    } catch (error) {
+      unlistedFolders.push(folder);
+      listError ??= error;
+    }
+  }
+  const result = await deleteObjects([...keys]);
+  return {
+    deleted: result.deleted,
+    failed: result.failed,
+    unlistedFolders,
+    firstError: listError ?? result.firstError,
+  };
 }
 
 export async function linkUserToProfileByEmail(userId: string, email: string) {

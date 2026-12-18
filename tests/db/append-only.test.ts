@@ -32,7 +32,9 @@ import {
 // on that table (issue #96).
 
 describeDb("audit log: append-only in the database", () => {
-  beforeEach(resetDatabase);
+  beforeEach(async () => {
+    await resetDatabase();
+  });
 
   it("has no foreign key from or to the audit log", async () => {
     const keys = await prisma.$queryRawUnsafe<unknown[]>(

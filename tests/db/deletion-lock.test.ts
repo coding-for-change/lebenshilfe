@@ -18,7 +18,9 @@ import {
 const WAIT_MS = 1000;
 
 describeDb("Schulbegleiter deletion: the lock", () => {
-  beforeEach(resetDatabase);
+  beforeEach(async () => {
+    await resetDatabase();
+  });
 
   /**
    * Holds the deletion lock in one transaction, runs `write` on another

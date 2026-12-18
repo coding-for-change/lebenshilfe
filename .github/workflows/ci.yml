@@ -98,8 +98,9 @@ jobs:
       - name: Run tests with coverage
         run: npm run test:coverage
 
-      # At least 80% of the statements on the lines a pull request adds or
-      # changes must be covered. Also runs when the floor above failed, so the
+      # At least 80% of what the lines a pull request adds or changes touch
+      # must be covered: for each line, the innermost statement around it and
+      # every branch around it. Also runs when the floor above failed, so the
       # PR shows which lines need tests.
       - name: Check coverage of changed lines
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}

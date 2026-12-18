@@ -37,6 +37,68 @@ function fileCoverage(path, statements) {
 
 const lines = (...numbers) => new Map(numbers.map((n) => [n, `code(${n});`]));
 
+/** A range as in coverage-final.json; V8 reports some end columns as null. */
+const range = (startLine, startColumn, endLine, endColumn) => ({
+  start: { line: startLine, column: startColumn },
+  end: { line: endLine, column: endColumn },
+});
+
+/**
+ * coverage-final.json entry with real ranges:
+ * statements [range, hits], branches [range, hits per path].
+ */
+function rangeCoverage(path, { statements = [], branches = [] }) {
+  const entry = { path, statementMap: {}, s: {}, fnMap: {}, f: {} };
+  entry.branchMap = {};
+  entry.b = {};
+  statements.forEach(([loc, hits], id) => {
+    entry.statementMap[id] = loc;
+    entry.s[id] = hits;
+  });
+  branches.forEach(([loc, hits], id) => {
+    entry.branchMap[id] = {
+      loc,
+      type: "binary-expr",
+      locations: hits.map(() => loc),
+      line: loc.start.line,
+    };
+    entry.b[id] = hits;
+  });
+  return entry;
+}
+
+// The ranges Vitest reported on test/infrastructure for the review's demo
+// edits (none of this code has tests yet):
+// 1. src/features/timesheet/services/index.ts:65, inside the query that loads
+//    a Schulbegleiter's entries: `where: { userId, deleted: false, ... }`
+//    with `userId` removed.
+const servicesCoverage = rangeCoverage(
+  "/r/src/features/timesheet/services/index.ts",
+  {
+    statements: [
+      [range(64, 2, 70, null), 0], // return prisma.event.findMany({ ... });
+      [range(78, 16, 78, null), 0],
+      [range(79, 14, 79, null), 0],
+      [range(80, 2, 80, null), 0],
+    ],
+  },
+);
+// 2. src/features/timesheet/components/tab-day.tsx:390, `{canCancel && (`
+//    changed to `{true && (` inside a JSX tree.
+const tabDayCoverage = (hits = {}) =>
+  rangeCoverage("/r/src/features/timesheet/components/tab-day.tsx", {
+    statements: [
+      [range(326, 2, 798, null), hits.render ?? 0], // return ( <...> );
+      [range(378, 16, 415, null), hits.render ?? 0], // absences.map((a) => (
+    ],
+    branches: [
+      [range(362, 7, 420, null), hits.outer ?? [0, 0]],
+      [range(384, 23, 385, null), [0, 0]],
+      [range(387, 29, 387, 64), [0, 0]],
+      [range(390, 21, 415, null), hits.canCancel ?? [0, 0]], // canCancel && (
+    ],
+  });
+
 describe("parseDiff", () => {
   it("reads the added lines of a new file", () => {
     const diff = [
@@ -259,7 +321,7 @@ describe("scope", () => {
 });
 
 describe("changedStatements", () => {
-  it("counts only statements that start on a changed line", () => {
+  it("counts the statements on the changed lines", () => {
     const coverage = fileCoverage("/r/src/a.ts", [
       [1, 1],
       [2, 0],
@@ -290,6 +352,127 @@ describe("changedStatements", () => {
       covered: 0,
       uncoveredLines: [6, 7, 8],
     });
+  });
+
+  it("counts a multi-line statement when only an inner line changed", () => {
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [
+        [range(10, 2, 14, null), 0],
+        [range(20, 2, 24, 4), 3],
+      ],
+    });
+    expect(changedStatements(coverage, lines(12, 22, 23))).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [12],
+    });
+  });
+
+  it("counts only the innermost statement around a changed line", () => {
+    // An untested callback inside a statement that ran when the module loaded.
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [
+        [range(1, 0, 9, null), 1], // export const handler = wrap(() => {
+        [range(3, 4, 5, 6), 0], //     return db.find({ ... });
+      ],
+    });
+    expect(changedStatements(coverage, lines(4))).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [4],
+    });
+    // A line that only the outer statement spans counts the outer one.
+    expect(changedStatements(coverage, lines(7))).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+    });
+  });
+
+  it("counts every innermost statement on a line with several", () => {
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [
+        [range(1, 0, 3, null), 1],
+        [range(3, 2, 3, 15), 0],
+        [range(3, 20, 3, 30), 1],
+      ],
+    });
+    expect(changedStatements(coverage, lines(3))).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [3],
+    });
+  });
+
+  it("reads a null end column as the end of the line", () => {
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [
+        [range(1, 0, 3, null), 1],
+        [range(2, 4, 3, 10), 0], // inside the first one
+      ],
+    });
+    expect(changedStatements(coverage, lines(3))).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [3],
+    });
+  });
+
+  it("counts a branch around a changed line as covered only if every path ran", () => {
+    const branchOn = (hits) =>
+      rangeCoverage("/r/src/a.tsx", {
+        statements: [[range(1, 2, 9, null), 1]],
+        branches: [[range(4, 6, 8, null), hits]],
+      });
+    expect(changedStatements(branchOn([2, 0]), lines(4))).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [4],
+    });
+    expect(changedStatements(branchOn([2, 1]), lines(4))).toEqual({
+      total: 2,
+      covered: 2,
+      uncoveredLines: [],
+    });
+    // A branch that does not span the changed line does not count.
+    expect(changedStatements(branchOn([0, 0]), lines(2))).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+    });
+  });
+
+  it("counts each statement and branch once, however many lines changed", () => {
+    const coverage = rangeCoverage("/r/src/a.tsx", {
+      statements: [[range(1, 2, 9, null), 0]],
+      branches: [[range(2, 6, 8, null), [0, 0]]],
+    });
+    expect(changedStatements(coverage, lines(1, 2, 3, 4, 5, 9))).toEqual({
+      total: 2,
+      covered: 0,
+      uncoveredLines: [1, 2, 3, 4, 5, 9],
+    });
+  });
+
+  it("counts the review's demo edits inside a query and a JSX tree", () => {
+    expect(changedStatements(servicesCoverage, lines(65))).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [65],
+    });
+    // The JSX statement around line 390 and both branches spanning it.
+    expect(changedStatements(tabDayCoverage(), lines(390))).toEqual({
+      total: 3,
+      covered: 0,
+      uncoveredLines: [390],
+    });
+    // Rendered, but never with canCancel true: the branch is not covered.
+    expect(
+      changedStatements(
+        tabDayCoverage({ render: 4, outer: [4, 4], canCancel: [4, 0] }),
+        lines(390),
+      ),
+    ).toEqual({ total: 3, covered: 2, uncoveredLines: [390] });
   });
 
   it("tells code lines from comments and blank lines", () => {
@@ -348,7 +531,9 @@ describe("evaluate", () => {
     expect(result).toMatchObject({ total: 5, covered: 3, passed: false });
     const report = formatReport(result, { base: "origin/main" });
     expect(report).toMatch(/src\/lib\/a\.ts\s+5\s+3\s+60\.0%\s+4-5/);
-    expect(report).toContain("FAILED: 3/5 changed statements covered (60.0%)");
+    expect(report).toContain(
+      "FAILED: 3/5 changed statements and branches covered (60.0%)",
+    );
   });
 
   it("passes at exactly the minimum", () => {
@@ -371,7 +556,7 @@ describe("evaluate", () => {
     });
     expect(result.passed).toBe(true);
     expect(formatReport(result, { base: "main" })).toContain(
-      "PASSED: 4/5 changed statements covered (80.0%).",
+      "PASSED: 4/5 changed statements and branches covered (80.0%).",
     );
   });
 
@@ -409,6 +594,51 @@ describe("evaluate", () => {
     expect(report).toContain("No coverable lines changed.");
     expect(report).toContain("Not checked (outside the coverage scope): 4");
     expect(report).toContain("PASSED: no coverable changed lines.");
+  });
+
+  it("fails the review's three untested demo edits", () => {
+    const result = evaluate({
+      changes: new Map([
+        [
+          "src/features/timesheet/services/index.ts",
+          new Map([
+            [
+              65,
+              "    where: { deleted: false, date: { gte: start, lt: endExclusive } },",
+            ],
+          ]),
+        ],
+        [
+          "src/features/timesheet/components/tab-day.tsx",
+          new Map([[390, "                    {true && ("]]),
+        ],
+        // A route file: outside the coverage scope, listed as not checked.
+        [
+          "src/app/page.tsx",
+          new Map([[54, "    getEventsInRange(user.email, from, to),"]]),
+        ],
+      ]),
+      coverage: new Map([
+        ["src/features/timesheet/services/index.ts", servicesCoverage],
+        ["src/features/timesheet/components/tab-day.tsx", tabDayCoverage()],
+      ]),
+      inScope,
+      min: 80,
+    });
+    expect(result).toMatchObject({ total: 4, covered: 0, passed: false });
+    const report = formatReport(result, { base: "origin/main" });
+    expect(report).toMatch(
+      /src\/features\/timesheet\/components\/tab-day\.tsx\s+3\s+0\s+0\.0%\s+390/,
+    );
+    expect(report).toMatch(
+      /src\/features\/timesheet\/services\/index\.ts\s+1\s+0\s+0\.0%\s+65/,
+    );
+    expect(report).toContain(
+      "Not checked (outside the coverage scope): 1 file(s)\n  src/app/page.tsx",
+    );
+    expect(report).toContain(
+      "FAILED: 0/4 changed statements and branches covered (0.0%)",
+    );
   });
 
   it("passes when changed in-scope lines hold no statements", () => {
@@ -523,6 +753,47 @@ describe("main", () => {
     });
     expect(main(["--base", "main", "--min", "100"], io())).toBe(0);
     expect(output.join("\n")).toContain("PASSED: 1/1");
+  });
+
+  it("fails when only an inner line of an untested statement changed", () => {
+    git("checkout", "-q", "main");
+    write(
+      "src/lib/query.ts",
+      [
+        "export const find = (userId) =>",
+        "  db.entries.findMany({",
+        "    where: { userId, deleted: false },",
+        "  });",
+        "",
+      ].join("\n"),
+    );
+    git("add", "src/lib/query.ts");
+    git("commit", "-q", "-m", "query");
+    git("checkout", "-q", "-b", "inner-change");
+    write(
+      "src/lib/query.ts",
+      [
+        "export const find = (userId) =>",
+        "  db.entries.findMany({",
+        "    where: { deleted: false },",
+        "  });",
+        "",
+      ].join("\n"),
+    );
+    git("commit", "-q", "-am", "drop the user filter");
+    const path = join(repo, "src/lib/query.ts");
+    writeCoverage({
+      [path]: rangeCoverage(path, {
+        statements: [
+          [range(1, 13, 4, null), 1],
+          [range(2, 2, 4, 4), 0],
+        ],
+      }),
+    });
+    expect(main(["--base", "main"], io())).toBe(1);
+    const report = output.join("\n");
+    expect(report).toMatch(/src\/lib\/query\.ts\s+1\s+0\s+0\.0%\s+3/);
+    expect(report).toContain("FAILED: 0/1");
   });
 
   it("stops when the report has files outside the scope", () => {

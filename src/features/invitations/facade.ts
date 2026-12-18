@@ -6,6 +6,7 @@ import {
   findInvitationByToken,
   findNewerInvitationForEmail,
   findOpenInvitationsByEmail,
+  listInvitationsForDataExport,
   listPendingInvitationsByRoles,
   processNewInvitation,
   getAllInvitations as fetchAllInvitations,
@@ -73,6 +74,11 @@ export const InvitationFacade = {
 
   async listOpenByEmail(email: string) {
     return findOpenInvitationsByEmail(email);
+  },
+
+  /** Every invitation sent to these addresses, without tokens. */
+  async listForDataExport(emails: string[]) {
+    return listInvitationsForDataExport([...new Set(emails)]);
   },
 
   // Withdraws every open invitation for this email. Idempotent.

@@ -104,6 +104,25 @@ export async function processNewInvitation(
   return invitation;
 }
 
+/**
+ * Every invitation sent to these addresses, for a data-subject export
+ * (Art. 15/20 DSGVO). The token is never read.
+ */
+export async function listInvitationsForDataExport(emails: string[]) {
+  if (emails.length === 0) return [];
+  return prisma.invitation.findMany({
+    where: { email: { in: emails } },
+    select: {
+      email: true,
+      role: true,
+      createdAt: true,
+      expiresAt: true,
+      isUsed: true,
+    },
+    orderBy: { createdAt: "asc" },
+  });
+}
+
 export async function findOpenInvitationsByEmail(email: string) {
   return prisma.invitation.findMany({
     where: { email, isUsed: false, expiresAt: { gt: new Date() } },

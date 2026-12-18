@@ -85,8 +85,8 @@ export function ConfirmChangesDialog({
             </DialogTitle>
             <DialogDescription>
               {events.length === 1
-                ? "Ein Eintrag wurde von der Verwaltung erstellt oder geändert. Bitte prüfen und signieren Sie ihn, um ihn zu bestätigen."
-                : `${events.length} Einträge wurden von der Verwaltung erstellt oder geändert. Bitte prüfen und signieren Sie sie, um sie zu bestätigen.`}
+                ? "Ein Eintrag wurde von der Verwaltung erstellt, geändert oder wiederhergestellt. Bitte prüfen und signieren Sie ihn, um ihn zu bestätigen."
+                : `${events.length} Einträge wurden von der Verwaltung erstellt, geändert oder wiederhergestellt. Bitte prüfen und signieren Sie sie, um sie zu bestätigen.`}
             </DialogDescription>
           </DialogHeader>
 

@@ -8,7 +8,10 @@ import { InvitationEmail } from "@/lib/email/templates/invitation-email";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 
 // The audit record refers to the invitation by id; the email stays in the
-// invitation row and out of the log.
+// invitation row and out of the log. Every other open invitation for the email
+// is closed in the same transaction (one email has at most one working link),
+// so an earlier link never stops working without the record of its successor.
+// `replacesEarlier` defaults to whether an open invitation was closed.
 export async function insertInvitation(
   email: string,
   token: string,
@@ -17,10 +20,15 @@ export async function insertInvitation(
   audit: {
     actor: AuditActor;
     action: "USER_INVITED" | "INVITATION_RESENT";
-    replacesEarlier: boolean;
+    replacesEarlier?: boolean;
   },
 ) {
   return prisma.$transaction(async (tx) => {
+    const closed = await tx.invitation.updateMany({
+      where: { email, isUsed: false },
+      data: { expiresAt: new Date(0) },
+    });
+    const replacesEarlier = audit.replacesEarlier ?? closed.count > 0;
     const invitation = await tx.invitation.create({
       data: { email, token, role, expiresAt, isUsed: false },
     });
@@ -29,9 +37,9 @@ export async function insertInvitation(
       action: audit.action,
       objectType: "Invitation",
       objectId: invitation.id,
-      details: { role, replacesEarlier: audit.replacesEarlier },
+      details: { role, replacesEarlier },
     });
-    return invitation;
+    return { invitation, replacesEarlier };
   });
 }
 
@@ -69,12 +77,8 @@ const SUBJECTS: Record<Role, string> = {
 export async function processNewInvitation(
   email: string,
   role: Role,
-  {
-    replacesEarlier,
-    actor,
-    action,
-  }: {
-    replacesEarlier: boolean;
+  audit: {
+    replacesEarlier?: boolean;
     actor: AuditActor;
     action: "USER_INVITED" | "INVITATION_RESENT";
   },
@@ -82,11 +86,13 @@ export async function processNewInvitation(
   const token = randomBytes(64).toString("hex");
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
 
-  const invitation = await insertInvitation(email, token, role, expiresAt, {
-    actor,
-    action,
-    replacesEarlier,
-  });
+  const { invitation, replacesEarlier } = await insertInvitation(
+    email,
+    token,
+    role,
+    expiresAt,
+    audit,
+  );
 
   const inviteUrl = `${process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/onboard?token=${token}`;
 

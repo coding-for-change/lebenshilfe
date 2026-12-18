@@ -1,6 +1,12 @@
 import { strToU8, zipSync } from "fflate";
 import { StyleTable, type CellStyle } from "./styles";
-import { assertCellPosition, cellRef, escapeCellText, escapeXml } from "./xml";
+import {
+  assertCellPosition,
+  cellRef,
+  escapeCellText,
+  escapeXml,
+  limitCellText,
+} from "./xml";
 
 /**
  * A cell value. `null` leaves the cell empty (it can still carry a style). A
@@ -222,7 +228,11 @@ function cellContent(
 ): { type?: "s"; xml: string } | null {
   if (value === null) return null;
   if (typeof value === "string") {
-    return { type: "s", xml: `<v>${strings.indexOf(value)}</v>` };
+    // Every string cell passes here: the one place text is cut to the limit.
+    return {
+      type: "s",
+      xml: `<v>${strings.indexOf(limitCellText(value))}</v>`,
+    };
   }
   if (typeof value === "number")
     return { xml: `<v>${formatNumber(value)}</v>` };

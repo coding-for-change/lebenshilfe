@@ -41,12 +41,14 @@ import {
 import {
   formatDuration,
   isFutureIsoDate,
+  isValidIsoDate,
   parseIsoDate,
   timeToMinutes,
   todayIsoBerlin,
   weekdayIndex,
 } from "@/lib/dates";
 import { FUTURE_DATE_ERROR } from "@/lib/future-date";
+import { INVALID_DATE_ERROR } from "@/lib/iso-date";
 import type { ChildOption } from "./children-filter";
 import { childIdsForDate, type AssignmentsByWeekday } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
@@ -269,6 +271,10 @@ export function NewEntrySheet({
   // Berlin date, as on the server and for the field's `max`.
   const allowFutureDate = type === EventType.SICK;
   const futureDateBlocked = !allowFutureDate && isFutureIsoDate(date);
+  // A cleared or half-typed date leaves the field's value empty. The form has
+  // `noValidate`, so the browser no longer stops it: the form does, before
+  // the signature, instead of the server after it.
+  const dateInvalid = !isValidIsoDate(date);
 
   const canProceed = useMemo(() => {
     if (type === EventType.SICK) {
@@ -557,12 +563,17 @@ export function NewEntrySheet({
           </SheetHeader>
 
           <form
-            // The date's `max` only limits the picker; a future date is
-            // refused with our own message instead of the browser's.
+            // The date's `max` only limits the picker; a future or
+            // incomplete date is refused with our own message instead of the
+            // browser's.
             noValidate
             onSubmit={(e) => {
               e.preventDefault();
               if (!canProceed || submitting) return;
+              if (dateInvalid) {
+                toast.error(INVALID_DATE_ERROR);
+                return;
+              }
               if (futureDateBlocked) {
                 toast.error(FUTURE_DATE_ERROR);
                 return;
@@ -578,10 +589,24 @@ export function NewEntrySheet({
                 type="date"
                 value={date}
                 max={allowFutureDate ? undefined : todayIsoBerlin()}
-                aria-invalid={futureDateBlocked || undefined}
-                aria-describedby={futureDateBlocked ? "date-future" : undefined}
+                aria-invalid={dateInvalid || futureDateBlocked || undefined}
+                aria-describedby={
+                  dateInvalid
+                    ? "date-invalid"
+                    : futureDateBlocked
+                      ? "date-future"
+                      : undefined
+                }
                 onChange={(e) => setDate(e.target.value)}
               />
+              {dateInvalid && (
+                <p
+                  id="date-invalid"
+                  className="text-xs text-muted-foreground"
+                >
+                  {INVALID_DATE_ERROR}
+                </p>
+              )}
               {futureDateBlocked && (
                 <p
                   id="date-future"

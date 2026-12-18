@@ -406,3 +406,97 @@ describe("NewEntrySheet saving", () => {
     },
   );
 });
+
+// A cleared or half-typed date ("12.__.2026") leaves the date field's value
+// empty. The form has `noValidate`, so the browser no longer stops it. The
+// form refuses it before the signature, so nobody signs only to read
+// "Ungültiges Datum." from the server afterwards (finding on #362).
+describe("NewEntrySheet with an incomplete date", () => {
+  const INVALID_DATE_ERROR = "Ungültiges Datum.";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    save.lookupVertretungPrefill.mockResolvedValue({
+      ok: true,
+      data: { matched: false },
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    {
+      kind: "a Vertretung",
+      inPool: false,
+      fill: async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(screen.getByRole("button", { name: "Vertretung" }));
+        await user.type(screen.getByLabelText("Name des Kindes"), "Max Muster");
+      },
+    },
+    {
+      kind: "an Indirekt entry",
+      inPool: false,
+      fill: async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(screen.getByRole("button", { name: "Indirekt" }));
+        await user.type(screen.getByLabelText("Name des Kindes"), "Max Muster");
+        await user.type(
+          screen.getByLabelText("Notiz (Pflicht)"),
+          "Elterngespräch",
+        );
+      },
+    },
+    {
+      kind: "pool work",
+      inPool: true,
+      fill: async () => {},
+    },
+    {
+      kind: "an own sick report",
+      inPool: false,
+      fill: async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(screen.getByRole("button", { name: "Krank" }));
+        await user.click(
+          screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
+        );
+      },
+    },
+  ])(
+    "refuses $kind before the signature, with a hint, and sends nothing",
+    async ({ inPool, fill }) => {
+      const user = userEvent.setup();
+      // Tuesday 1 December 2026, 10:00 in Berlin.
+      const sheet = mountSheet("2026-12-01T09:00:00.000Z", { inPool });
+      const date = sheet.openOn("2026-12-01");
+      expect(date).not.toHaveAccessibleDescription();
+
+      fireEvent.change(date, { target: { value: "" } });
+      await fill(user);
+
+      expect(date).toHaveValue("");
+      expect(date).toHaveAttribute("aria-invalid", "true");
+      expect(date).toHaveAccessibleDescription(INVALID_DATE_ERROR);
+      const saveButton = screen.getByRole("button", {
+        name: "Speichern & signieren",
+      });
+      expect(saveButton).toBeEnabled();
+
+      await user.click(saveButton);
+
+      expect(toast.error).toHaveBeenCalledWith(INVALID_DATE_ERROR);
+      expect(
+        screen.queryByText("Unterschrift bestätigen"),
+      ).not.toBeInTheDocument();
+      for (const action of saveActions) expect(action).not.toHaveBeenCalled();
+      expect(sheet.onOpenChange).not.toHaveBeenCalled();
+
+      // Completing the date again removes the hint and leads to the signature.
+      fireEvent.change(date, { target: { value: "2026-12-01" } });
+      expect(date).not.toHaveAccessibleDescription();
+      expect(date).not.toHaveAttribute("aria-invalid");
+      await user.click(saveButton);
+      expect(screen.getByText("Unterschrift bestätigen")).toBeInTheDocument();
+    },
+  );
+});

@@ -1,19 +1,28 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { NPMRC_AUDIT_KEYS } from "../../scripts/check-dependency-policy.mjs";
 import {
+  auditSettingsOf,
   commandChange,
   contentAfter,
   decide,
   fileChange,
+  getopt,
+  isAuditSetting,
   main,
   overridesOf,
+  parseShell,
+  pathMatcher,
   policySection,
   readCurrent,
   respond,
+  ShellSyntaxError,
+  simpleCommands,
+  writesOf,
   yamlBlock,
 } from "./dependency-guard.mjs";
 
@@ -38,6 +47,9 @@ on:
   push:
     branches: [main]
   pull_request:
+
+env:
+  LOG_PRETTY: "true"
 
 jobs:
   dependency-audit:
@@ -317,13 +329,13 @@ describe("other guarded files", () => {
         "    branches: [main]",
         "    branches: [release]",
       ),
-      "changes the CI trigger or the dependency-audit job in .github/workflows/ci.yml",
+      "changes the CI trigger, the workflow-level env or defaults, or the dependency-audit job in .github/workflows/ci.yml",
     );
   });
 
   it("asks before the dependency-audit job changes", () => {
     const what =
-      "changes the CI trigger or the dependency-audit job in .github/workflows/ci.yml";
+      "changes the CI trigger, the workflow-level env or defaults, or the dependency-audit job in .github/workflows/ci.yml";
     expectAsked(
       edit(
         ".github/workflows/ci.yml",
@@ -343,6 +355,27 @@ describe("other guarded files", () => {
     expectAsked(write(".github/workflows/ci.yml", "name: CI\n"), what);
   });
 
+  it("asks before the workflow-level env or defaults change, which reach the audit job", () => {
+    const what =
+      "changes the CI trigger, the workflow-level env or defaults, or the dependency-audit job in .github/workflows/ci.yml";
+    expectAsked(
+      edit(
+        ".github/workflows/ci.yml",
+        '  LOG_PRETTY: "true"',
+        '  LOG_PRETTY: "true"\n  NPM_CONFIG_OMIT: dev',
+      ),
+      what,
+    );
+    expectAsked(
+      edit(
+        ".github/workflows/ci.yml",
+        "jobs:\n",
+        "defaults:\n  run:\n    working-directory: docs\n\njobs:\n",
+      ),
+      what,
+    );
+  });
+
   it("lets other jobs in ci.yml change", () => {
     expectAllowed(edit(".github/workflows/ci.yml", "app:ci", "app:test"));
     expectAllowed(edit(".github/workflows/ci.yml", "name: CI", "name: Checks"));
@@ -358,8 +391,27 @@ describe("other guarded files", () => {
     expectAsked(edit(".npmrc", "audit-level=high\n", ""), what);
   });
 
+  it.each([
+    ["omit=dev"],
+    ["omit[]=dev"],
+    ["production=true"],
+    ["production"],
+    ["only=prod"],
+    ["include=prod"],
+    ["registry=https://mirror.example/"],
+    ["@acme:registry=https://mirror.example/"],
+    ["AUDIT_LEVEL=none"],
+  ])("asks before `%s` is added to .npmrc", (line) => {
+    expectAsked(
+      edit(".npmrc", "fund=false", `fund=false\n${line}`),
+      "changes npm's audit settings in .npmrc",
+    );
+  });
+
   it("lets other .npmrc settings change", () => {
     expectAllowed(edit(".npmrc", "fund=false", "fund=true"));
+    expectAllowed(edit(".npmrc", "fund=false", "fund=false\n# omit=dev"));
+    expectAllowed(edit(".npmrc", "fund=false", "save-exact=true"));
   });
 
   it("asks before section 7 of AGENTS.md changes, subsections included", () => {
@@ -456,23 +508,29 @@ describe("Bash", () => {
     ["sed -i '' 's/3.22.4/3.23.0/' package.json", "package.json"],
     ["sed --in-place 's/a/b/' .npmrc", ".npmrc"],
     ["perl -pi -e 's/a/b/' AGENTS.md", "AGENTS.md"],
-    ["awk -i inplace '{print}' .github/workflows/ci.yml", "workflows/ci.yml"],
+    [
+      "awk -i inplace '{print}' .github/workflows/ci.yml",
+      ".github/workflows/ci.yml",
+    ],
     [
       "echo '{}' | tee .github/dependency-overrides.json",
-      "dependency-overrides.json",
+      ".github/dependency-overrides.json",
     ],
     ["mv /tmp/x package.json", "package.json"],
     ["cp /tmp/x .claude/settings.json", ".claude/settings.json"],
     ["cp /tmp/x .claude/settings.local.json", ".claude/settings.local.json"],
-    ["rm scripts/check-dependency-policy.mjs", "check-dependency-policy.mjs"],
+    [
+      "rm scripts/check-dependency-policy.mjs",
+      "scripts/check-dependency-policy.mjs",
+    ],
     [
       "truncate -s 0 .claude/hooks/dependency-guard.mjs",
-      "dependency-guard.mjs",
+      ".claude/hooks/dependency-guard.mjs",
     ],
     ["echo audit=false >> .npmrc", ".npmrc"],
     ['echo x > "AGENTS.md"', "AGENTS.md"],
     ["git checkout HEAD~1 -- package.json", "package.json"],
-    ["git restore .github/workflows/ci.yml", "workflows/ci.yml"],
+    ["git restore .github/workflows/ci.yml", ".github/workflows/ci.yml"],
     ["git apply fix.patch && cat package.json", "package.json"],
     ["git stash pop && cat package.json", "package.json"],
     ["git stash apply && cat .npmrc", ".npmrc"],
@@ -512,6 +570,520 @@ describe("Bash", () => {
   it("lets a call without a command through", () => {
     expectAllowed({ tool_name: "Bash", tool_input: {} });
     expectAllowed({ tool_name: "Bash", tool_input: { command: 42 } });
+  });
+
+  // Ordinary work that the guard used to ask about or refuse, because it
+  // matched words anywhere in the command (code review of #383).
+  describe("ordinary work that only names a guarded file", () => {
+    const heredocCommit = (message) =>
+      `git commit -m "$(cat <<'EOF'\n${message}\nEOF\n)"`;
+
+    it.each([
+      // Commit messages of this very change, committed the usual way.
+      [
+        heredocCommit(
+          "ci: require an approval for every npm override\n\nyarn resolutions and pnpm.overrides fail the check. It also stops\n`npm audit fix --force`, which doesn't fix anything here.",
+        ),
+      ],
+      [
+        heredocCommit(
+          "chore(agents): ask before an agent runs npm audit fix --force\n\nIt rewrites package.json and .npmrc; cp, mv and rm count too.",
+        ),
+      ],
+      [
+        "gh pr edit 383 --body 'Stops `npm audit fix --force`, yarn resolutions and `sed -i` on package.json.'",
+      ],
+      [
+        `gh pr edit 383 --body "$(cat <<'EOF'\nStops \`npm audit fix --force\` and \`rm .npmrc\`.\nEOF\n)"`,
+      ],
+      ["gh pr create --title 'ci: dependency policy' --body-file /tmp/body.md"],
+      ["git commit -m 'chore(deps): patch release of next'"],
+      [
+        "git add package.json && git commit -m 'fix: rm the override, cp the lockfile'",
+      ],
+      ["npm rm lodash && git add package.json package-lock.json"],
+      ["rm -rf node_modules && npm ci && git diff --stat package.json"],
+      ["git checkout main && cat package.json"],
+      ["git checkout -- ."],
+      ["git switch main && git pull && cat .npmrc"],
+      ["cp package.json /tmp/package.json.bak"],
+      ["cp .github/workflows/ci.yml /tmp/ci.yml"],
+      ["mv /tmp/foo.txt ."],
+      ["rm -rf .claude/worktrees/agent-1234"],
+      ["rm -rf docs/node_modules/x/scripts"],
+      ["cat package.json | jq .overrides > /tmp/overrides.json"],
+      ["echo 'see AGENTS.md' > notes.txt"],
+      ["node -p \"require('./package.json').version\""],
+      [
+        "python3 - <<'EOF'\nimport json\nprint(json.load(open('package.json'))['overrides'])\nEOF",
+      ],
+      ["grep -rn overrides package.json .github/dependency-overrides.json"],
+      ["yarn --version"],
+      ["pnpm install"],
+      ["npm audit fix --dry-run"],
+      ["npm config get registry"],
+      ["npm config set fund false"],
+      ["find src -name '*.ts' -exec sed -i s/a/b/ {} +"],
+      ["ls | xargs wc -l"],
+      ["git log -p -- package.json | head"],
+      ['echo "$(cat package.json)"'],
+    ])("lets `%s` through", (command) => {
+      expectAllowed(bash(command));
+    });
+  });
+
+  // Changes the guard must keep catching, including the shell routes the
+  // review found past the old patterns.
+  describe("writes to guarded files, however they are spelled", () => {
+    it.each([
+      ["sed -i '' s/a/b/ \"package.json\"", "package.json"],
+      ["sed -Ei.bak -e s/a/b/ .npmrc", ".npmrc"],
+      ["cd .github/workflows && sed -i '' 's/high/low/' ci.yml", "ci.yml"],
+      ["sed -i s/high/low/ .github/workflows/*.yml", ".github/workflows/*.yml"],
+      ["sed -i s/a/b/ *.json", "*.json"],
+      [
+        "jq '.overrides.x=\"1\"' package.json | sponge package.json",
+        "package.json",
+      ],
+      ["yq -i '.on = {}' .github/workflows/ci.yml", ".github/workflows/ci.yml"],
+      [
+        "yq e -i '.env.X = 1' .github/workflows/ci.yml",
+        ".github/workflows/ci.yml",
+      ],
+      ["rsync -a /tmp/x/ .npmrc", ".npmrc"],
+      ["rsync -a /tmp/backup/ ./", "./"],
+      ["install -m 644 /tmp/x .npmrc", ".npmrc"],
+      ["dd if=/tmp/x of=package.json", "package.json"],
+      ["ln -sf /tmp/x .claude/settings.json", ".claude/settings.json"],
+      [
+        "cp /tmp/check-dependency-policy.mjs scripts",
+        "scripts/check-dependency-policy.mjs",
+      ],
+      ["cp /tmp/package.json .", "./package.json"],
+      ["cp -r /tmp/backup/.claude .", "./.claude"],
+      ["mv package.json /tmp/x", "package.json"],
+      ["mv .claude /tmp/claude-off", ".claude"],
+      ["rm -rf .claude", ".claude"],
+      ["rm -r .claude", ".claude"],
+      ["rm -R -- .github", ".github"],
+      ["cp -f /tmp/x package.json", "package.json"],
+      ["cp -rf /tmp/backup/.claude .", "./.claude"],
+      ["cp -a /tmp/backup/. .", "."],
+      ["ed -s .npmrc <<< ',d'", ".npmrc"],
+      ["perl -0 -pi -e 's/a/b/' AGENTS.md", "AGENTS.md"],
+      ["xargs -i rm {} < /tmp/list package.json", "package.json"],
+      ["rm -rf .github/workflows", ".github/workflows"],
+      ["rm -rf scripts/*", "scripts/*"],
+      ["git rm -r scripts", "scripts"],
+      ["git mv AGENTS.md docs/AGENTS.md", "docs/AGENTS.md"],
+      ["git checkout HEAD~3 -- .", "."],
+      ["git checkout main .", "."],
+      ["git restore --source=HEAD~2 .", "."],
+      ["git checkout -- package.json", "package.json"],
+      ["echo omit=dev >> .npmrc", ".npmrc"],
+      ["printf 'x' 2>/dev/null 1> AGENTS.md", "AGENTS.md"],
+      ["cat > .npmrc <<'EOF'\nomit=dev\nEOF", ".npmrc"],
+      ["> .npmrc", ".npmrc"],
+      ["echo package.json | xargs sed -i s/a/b/", "package.json"],
+      ["find . -name package.json -exec sed -i s/a/b/ {} \;", "package.json"],
+      ["find . -name .npmrc -delete", ".npmrc"],
+      ['bash -c "sed -i s/a/b/ package.json"', "package.json"],
+      ["sudo -u root sh -lc 'rm .npmrc'", ".npmrc"],
+      ["env FOO=1 timeout 10 sed -i s/a/b/ AGENTS.md", "AGENTS.md"],
+      ["eval 'rm .npmrc'", ".npmrc"],
+      ['echo "$(rm package.json)"', "package.json"],
+      ["cat <<EOF\n$(rm .npmrc)\nEOF", ".npmrc"],
+      ["diff <(sed -i s/a/b/ AGENTS.md) /dev/null", "AGENTS.md"],
+      ["bash <<'EOF'\nsed -i s/a/b/ package.json\nEOF", "package.json"],
+      ["if true; then rm .npmrc; fi", ".npmrc"],
+      ["(cd /tmp && true) && rm .npmrc", ".npmrc"],
+      ['f=package.json; sed -i s/a/b/ "$f"', "package.json"],
+      ['sed -i s/a/b/ "$HOME/repo/package.json"', "$HOME/repo/package.json"],
+      [
+        "node <<'EOF'\nrequire('fs').writeFileSync('package.json', '{}')\nEOF",
+        "package.json",
+      ],
+      ["awk '{print > \"package.json\"}' x", "package.json"],
+      ["perl -e 'open(F, \">.npmrc\")'", ".npmrc"],
+      ["git stash pop && cat package.json", "package.json"],
+      ["patch -p1 < fix.diff && cat package.json", "package.json"],
+      // Backticks inside double quotes run, also in a PR body.
+      ['gh pr edit 1 --body "Stops `rm .npmrc`."', ".npmrc"],
+    ])("asks before `%s`", (command, file) => {
+      expectAsked(
+        bash(command),
+        `may change ${file} from the shell, where the guard cannot see what changes`,
+      );
+    });
+
+    it.each([
+      ["npm audit fix -f"],
+      ["npm audit fix --force=true"],
+      ["NPM_CONFIG_FORCE=true npm audit fix"],
+      ["export npm_config_force=true; npm audit fix"],
+      ["npm --prefix docs audit fix --force"],
+      ["cd docs && npm audit fix --force"],
+    ])("asks before `%s`", (command) => {
+      expectAsked(bash(command), "runs `npm audit fix --force`");
+    });
+
+    it.each([
+      ["npm config set omit dev"],
+      ["npm config set production=true --location=project"],
+      ["npm config set registry https://mirror.example/"],
+      ["npm c set include prod"],
+      ["npm set only prod"],
+    ])("asks before `%s`", (command) => {
+      expectAsked(bash(command), "changes npm's audit configuration");
+    });
+
+    it("asks when it cannot read a command that names a guarded file", () => {
+      expectAsked(
+        bash("sed -i 's/a/b/ package.json"),
+        "may change package.json from the shell, where the guard cannot see what changes, and the guard could not read the command (unterminated ' quote)",
+      );
+      expectAllowed(bash("echo 'unterminated"));
+    });
+  });
+});
+
+describe("parseShell", () => {
+  const texts = (source) =>
+    parseShell(source).commands.map((command) =>
+      command.words.map((w) => w.text),
+    );
+
+  it("splits commands at ; && || | & and newlines, and keeps pipelines together", () => {
+    const { commands } = parseShell("a 1; b && c || d | e & f\ng");
+    expect(commands.map((c) => c.words[0].text)).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+      "g",
+    ]);
+    expect(commands[3].pipeline).toBe(commands[4].pipeline);
+    expect(commands[2].pipeline).not.toBe(commands[3].pipeline);
+  });
+
+  it("removes quotes and escapes, and marks words that expand", () => {
+    const [y, echo] = parseShell(
+      `echo 'a b' "c \\"d\\"" e\\ f $HOME "x$(y)"`,
+    ).commands;
+    expect(y.words.map((w) => w.text)).toEqual(["y"]);
+    const [a, b, c, d, e, f] = echo.words;
+    expect([a.text, b.text, c.text, d.text]).toEqual([
+      "echo",
+      "a b",
+      'c "d"',
+      "e f",
+    ]);
+    expect(e).toMatchObject({ text: "$HOME", dynamic: true });
+    expect(f).toMatchObject({ text: "x$(y)", dynamic: true, quoted: true });
+    expect(texts(`echo $'g\\'h' "\\n"`)).toEqual([["echo", "g'h", "\\n"]]);
+  });
+
+  it("reads redirects, without the file descriptor number", () => {
+    const [command] = parseShell("cmd 2>&1 >out >>log &>all <in 1>x").commands;
+    expect(command.words.map((w) => w.text)).toEqual(["cmd"]);
+    expect(
+      command.redirects.map(({ op, target }) => `${op}${target.text}`),
+    ).toEqual([">&1", ">out", ">>log", "&>all", "<in", ">x"]);
+  });
+
+  it("takes heredoc bodies and here-strings as input, not as commands", () => {
+    const { commands } = parseShell(
+      "cat <<'EOF' > out\nrm -rf /\nEOF\ntr a b <<< 'x y'\ncat <<-END\n\tz\n\tEND\necho done",
+    );
+    expect(commands.map((c) => c.words[0].text)).toEqual([
+      "cat",
+      "tr",
+      "cat",
+      "echo",
+    ]);
+    expect(commands[0].input).toEqual(["rm -rf /"]);
+    expect(commands[1].input).toEqual(["x y"]);
+    expect(commands[2].input).toEqual(["\tz"]);
+  });
+
+  it("runs the substitutions in an unquoted heredoc, not in a quoted one", () => {
+    expect(texts("cat <<EOF\n$(rm a) `rm b`\nEOF")).toEqual([
+      ["cat"],
+      ["rm", "a"],
+      ["rm", "b"],
+    ]);
+    expect(texts("cat <<'EOF'\n$(rm a)\nEOF")).toEqual([["cat"]]);
+  });
+
+  it("reads the commands inside substitutions, also with a heredoc and an apostrophe", () => {
+    expect(
+      texts(`git commit -m "$(cat <<'EOF'\nfix: don't (really)\nEOF\n)" && ls`),
+    ).toEqual([["cat"], ["git", "commit", "-m", expect.any(String)], ["ls"]]);
+    expect(texts("echo `date` $((1 + 2)) <(ls)")).toEqual([
+      ["date"],
+      ["1", "+", "2"],
+      ["ls"],
+      ["echo", "`date`", "$((1 + 2))", "<(ls)"],
+    ]);
+  });
+
+  it("splits subshells and skips comments", () => {
+    expect(texts("(cd x && make) # rm -rf /\nls a#b")).toEqual([
+      ["cd", "x"],
+      ["make"],
+      ["ls", "a#b"],
+    ]);
+  });
+
+  it("joins lines ending in a backslash", () => {
+    expect(texts("sed -i \\\n  s/a/b/ f")).toEqual([
+      ["sed", "-i", "s/a/b/", "f"],
+    ]);
+  });
+
+  it.each([
+    ["echo 'x", "unterminated ' quote"],
+    ['echo "x', 'unterminated " quote'],
+    ["echo $'x", "unterminated $' quote"],
+    ["echo $(x", 'missing ")"'],
+    ["echo `x", 'missing "`"'],
+    ["echo x)", 'unmatched ")"'],
+    ["echo >", '">" without a target'],
+    ["echo > > x", '">" without a target'],
+    ["cat <<EOF\nx", 'heredoc "EOF" is not closed'],
+    ["cat <<EOF", "heredoc is not closed"],
+    ["echo $(cat <<EOF)", "heredoc is not closed"],
+  ])("throws on %j", (source, message) => {
+    expect(() => parseShell(source)).toThrow(ShellSyntaxError);
+    expect(() => parseShell(source)).toThrow(message);
+  });
+});
+
+describe("getopt", () => {
+  const w = (...texts) => texts.map((text) => ({ text }));
+
+  it("reads clusters, values and operands", () => {
+    const opts = getopt(w("-rf", "-t", "dir", "--suffix=.bak", "a", "-", "b"), [
+      "-t",
+      "--suffix",
+    ]);
+    expect(opts.options).toEqual([
+      { name: "-r" },
+      { name: "-f" },
+      { name: "-t", value: "dir" },
+      { name: "--suffix", value: ".bak" },
+    ]);
+    expect(opts.operands.map((o) => o.text)).toEqual(["a", "-", "b"]);
+    expect(opts.has("-f", "-x")).toBe(true);
+    expect(opts.values("-t")).toEqual(["dir"]);
+  });
+
+  it("takes an attached value, a long value from the next word, and stops at --", () => {
+    const opts = getopt(w("-n10", "--prefix", "docs", "--", "-x"), [
+      "-n",
+      "--prefix",
+    ]);
+    expect(opts.values("-n", "--prefix")).toEqual(["10", "docs"]);
+    expect(opts.operands.map((o) => o.text)).toEqual(["-x"]);
+    expect(opts.operands.dashes).toBe(0);
+    expect(getopt(w("-t"), ["-t"]).values("-t")).toEqual([]);
+  });
+});
+
+describe("simpleCommands and writesOf", () => {
+  const writes = (source) =>
+    simpleCommands(source).flatMap((command) =>
+      writesOf(command).map((write) =>
+        write.target ? write.target.text : (write.unknown ?? write.code),
+      ),
+    );
+
+  it("unwraps wrappers and keeps the variables set before a command", () => {
+    const [command] = simpleCommands(
+      "A=1 sudo -u me env -i B=2 nice -n 5 timeout -s KILL 10 npm ci",
+    );
+    expect(command.name).toBe("npm");
+    expect(command.args.map((arg) => arg.text)).toEqual(["ci"]);
+    expect(command.assignments).toEqual(["A=1", "B=2"]);
+    expect(simpleCommands("timeout")).toEqual([]);
+    expect(simpleCommands("> f")).toEqual([
+      expect.objectContaining({ name: undefined }),
+    ]);
+  });
+
+  it("knows what common commands write", () => {
+    expect(writes("tee -a a b < in")).toEqual(["a", "b"]);
+    expect(writes("cp -t dir a b")).toEqual(["dir", "dir/a", "dir/b"]);
+    expect(writes("cp a b")).toEqual(["b", "b/a"]);
+    expect(writes("mv a b/")).toEqual(["b/", "a", "b/a"]);
+    expect(writes("truncate -s 0 f")).toEqual(["f"]);
+    expect(writes("sed -n p f")).toEqual([]);
+    expect(writes("sed -e s/a/b/ -i f g")).toEqual(["f", "g"]);
+    expect(writes("awk -i inplace -f prog.awk f")).toEqual(["f"]);
+    expect(writes("awk -i inplace '{print}' f")).toEqual(["{print}", "f"]);
+    expect(writes("ruby -i -pe 'x' f")).toEqual(["x", "f"]);
+    expect(writes("yq --from-file x.yq -i f")).toEqual(["f"]);
+    expect(writes("yq '.a' f")).toEqual([]);
+    expect(writes("git -C repo -c a=b restore -- f")).toEqual(["f"]);
+    expect(writes("git checkout -b x origin/y")).toEqual(["origin/y"]);
+    expect(writes("git am < x.mbox")).toEqual(["git am"]);
+    expect(writes("git stash list")).toEqual([]);
+    expect(writes("patch f < x.diff")).toEqual(["patch", "f"]);
+    expect(writes("dd if=a")).toEqual([]);
+    expect(writes("echo x 2>&1 >&-")).toEqual([]);
+  });
+
+  it("finds inline code of interpreters", () => {
+    expect(writes("node -e 'a()'")).toEqual(["a()"]);
+    expect(writes("node script.mjs")).toEqual([]);
+    expect(writes("python3 -c 'b()'")).toEqual(["b()"]);
+    expect(writes("python3 -m http.server")).toEqual([]);
+    expect(writes("python3 <<< 'c()'")).toEqual(["c()"]);
+    expect(writes("deno eval 'd()'")).toEqual(["d()"]);
+    expect(writes("deno run x.ts")).toEqual([]);
+    expect(writes("php -r 'e();'")).toEqual(["e();"]);
+    expect(writes("perl -ne 'print' f")).toEqual(["print"]);
+  });
+
+  it("follows sh -c, eval, xargs and find -exec", () => {
+    expect(writes("sh -c 'rm a'")).toEqual(["a"]);
+    expect(writes("bash script.sh")).toEqual([]);
+    expect(writes("eval rm b")).toEqual(["b"]);
+    // xargs passes on what the commands before it print: their words stand in.
+    expect(writes("printf 'c\\n' | xargs -n 1 rm")).toEqual(["printf", "c\\n"]);
+    expect(writes("find d -name e -exec rm {} +")).toEqual(["d", "e"]);
+    expect(writes("find . -type f -exec true \;")).toEqual([]);
+  });
+});
+
+describe("pathMatcher", () => {
+  const matches = pathMatcher(
+    ["package.json", ".github/workflows/ci.yml", ".claude/settings.json"],
+    (name) => name !== "settings.json",
+  );
+
+  it("matches the files by path, and distinct names anywhere", () => {
+    expect(matches("package.json")).toBe(true);
+    expect(matches("./package.json")).toBe(true);
+    expect(matches("/repo/.github/workflows/ci.yml")).toBe(true);
+    expect(matches("ci.yml")).toBe(true);
+    expect(matches("packages/x/package.json")).toBe(true);
+    expect(matches("/home/me/.claude/settings.json")).toBe(true);
+    expect(matches("/tmp/ci.yml")).toBe(false);
+    expect(matches("/tmp/package.json")).toBe(true);
+    expect(matches(".vscode/settings.json")).toBe(false);
+    expect(matches("package.json.bak")).toBe(false);
+    expect(matches(".github/workflows")).toBe(false);
+  });
+
+  it("matches the directories above them only for whole trees", () => {
+    expect(matches(".github", { tree: true })).toBe(true);
+    expect(matches(".github/workflows/", { tree: true })).toBe(true);
+    expect(matches(".", { tree: true })).toBe(true);
+    expect(matches("/repo/.claude", { tree: true })).toBe(true);
+    expect(matches("docs/.claude", { tree: true })).toBe(false);
+    expect(matches(".claude/worktrees", { tree: true })).toBe(false);
+  });
+
+  it("matches globs that could name a file", () => {
+    expect(matches("*.json")).toBe(true);
+    expect(matches(".github/workflows/*.y*ml")).toBe(true);
+    expect(matches(".github/workflows/*.y?ml")).toBe(false);
+    expect(matches(".github/*/c[a-i].yml")).toBe(true);
+    expect(matches("{package,tsconfig}.json")).toBe(true);
+    expect(matches("**/ci.yml")).toBe(true);
+    expect(matches("*.ts")).toBe(false);
+    expect(matches("src/*.json")).toBe(false);
+    expect(matches(".gith*", { tree: true })).toBe(true);
+    expect(matches(".gith*")).toBe(false);
+    expect(matches("[x")).toBe(false);
+    expect(matches("{x")).toBe(false);
+  });
+});
+
+describe(".npmrc settings", () => {
+  it("are the same list as the policy check's", () => {
+    for (const key of NPMRC_AUDIT_KEYS) {
+      expect(isAuditSetting(key)).toBe(true);
+    }
+    expect(isAuditSetting("fund")).toBe(false);
+    expect(isAuditSetting("'Omit'[]")).toBe(true);
+  });
+
+  it("are found in .npmrc text", () => {
+    expect(
+      auditSettingsOf("fund=false\n# omit=dev\n; audit=false\n omit = dev \n"),
+    ).toBe("omit = dev");
+  });
+});
+
+// The registration in .claude/settings.json is what makes Claude Code run the
+// guard at all: if it stops matching a tool, the guard silently stops.
+describe(".claude/settings.json", () => {
+  const settings = JSON.parse(
+    readFileSync(new URL("../settings.json", import.meta.url), "utf8"),
+  );
+  const COMMAND =
+    'node "$CLAUDE_PROJECT_DIR/.claude/hooks/dependency-guard.mjs"';
+  const entries = (settings.hooks?.PreToolUse ?? []).filter((entry) =>
+    entry.hooks?.some((hook) => hook.command === COMMAND),
+  );
+  /** Whether a matcher matches a tool name, as Claude Code reads it. */
+  const covers = (matcher, tool) =>
+    matcher === undefined ||
+    matcher === "" ||
+    matcher === "*" ||
+    (/^[\w|]+$/.test(matcher)
+      ? matcher.split("|").includes(tool)
+      : new RegExp(`^(?:${matcher})$`).test(tool));
+
+  it("registers the guard once, as a PreToolUse command hook", () => {
+    expect(entries).toHaveLength(1);
+    const hooks = entries[0].hooks.filter((hook) => hook.command === COMMAND);
+    expect(hooks).toEqual([
+      expect.objectContaining({ type: "command", command: COMMAND }),
+    ]);
+  });
+
+  it.each([["Bash"], ["Edit"], ["Write"], ["MultiEdit"]])(
+    "runs it before every %s call",
+    (tool) => {
+      expect(covers(entries[0]?.matcher, tool)).toBe(true);
+    },
+  );
+
+  it("blocks the call when the guard itself fails", () => {
+    const [hook] = entries[0].hooks.filter((h) => h.command === COMMAND);
+    expect(hook.onFailure).toBe("block");
+  });
+
+  it("points at this hook, which answers through the registered command", () => {
+    const result = spawnSync("sh", ["-c", COMMAND], {
+      input: JSON.stringify({
+        ...bash("npm audit fix --force"),
+        permission_mode: "default",
+      }),
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        CLAUDE_PROJECT_DIR: dirname(dirname(dirname(HOOK))),
+      },
+    });
+    expect(result.status).toBe(0);
+    expect(
+      JSON.parse(result.stdout).hookSpecificOutput.permissionDecision,
+    ).toBe("ask");
+  });
+
+  it("knows how Claude Code reads a matcher", () => {
+    expect(covers("Edit|Write", "Write")).toBe(true);
+    expect(covers("Edit|Write", "Bash")).toBe(false);
+    expect(covers("Edit|Write|MultiEdit", "Edit")).toBe(true);
+    expect(covers(".*", "Bash")).toBe(true);
+    expect(covers("Ed.*", "Bash")).toBe(false);
+    expect(covers(undefined, "Bash")).toBe(true);
   });
 });
 

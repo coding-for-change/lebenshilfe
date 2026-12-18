@@ -6,9 +6,16 @@ import { afterAll, beforeAll, describe, expect } from "vitest";
 //
 // It switches the process's local time zone through process.env.TZ, which
 // Node applies at once: every local-time Date method and every Intl formatter
-// created afterwards uses the new zone. Formatters created earlier keep theirs.
-// The tests therefore also run each zone when the whole suite runs in another
-// one, e.g. on CI in UTC:
+// created afterwards uses the new zone. So the tests run each zone also when
+// the whole suite runs in another one, e.g. on CI in UTC.
+//
+// Formatters created earlier keep their zone. One created when a module loads
+// stays in the zone the run started in (UTC on CI), so these tests cannot see
+// whether it formats in the device's zone. The calendar therefore builds its
+// formatters inside the functions that use them (week-utils.ts). Module-level
+// formatters elsewhere, e.g. in src/lib/utils.ts and src/lib/dates.ts, are
+// guarded only by the lint rule that requires a timeZone (eslint.config.mjs).
+// Running the tests with another TZ reaches them too:
 //
 //   TZ=America/New_York npx vitest run src/features/children/components/calendar
 //

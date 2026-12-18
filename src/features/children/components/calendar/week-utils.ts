@@ -49,11 +49,21 @@ export function weekIsoDates(weekStart: Date): string[] {
   );
 }
 
-const dayMonthFormat = new Intl.DateTimeFormat("de-DE", {
-  day: "2-digit",
-  month: "2-digit",
-  timeZone: "UTC",
-});
+/**
+ * "26.10." for a calendar date (UTC midnight).
+ *
+ * The formatter is built on each call, not once when the module loads: a
+ * formatter keeps the time zone that was current when it was created. Built
+ * per call, it sees the device time zone that tests/time-zones.ts switches to,
+ * so the tests fail if `timeZone: "UTC"` goes missing, also on CI in UTC.
+ */
+function formatDayMonth(date: Date): string {
+  return new Intl.DateTimeFormat("de-DE", {
+    day: "2-digit",
+    month: "2-digit",
+    timeZone: "UTC",
+  }).format(date);
+}
 
 /** "26" for 2026-10-26: the day of the month in a column head. */
 export function dayOfMonthLabel(isoDate: string): string {
@@ -62,7 +72,7 @@ export function dayOfMonthLabel(isoDate: string): string {
 
 /** "26.10." for 2026-10-26. */
 export function dayMonthLabel(isoDate: string): string {
-  return dayMonthFormat.format(parseIsoDate(isoDate));
+  return formatDayMonth(parseIsoDate(isoDate));
 }
 
 // Convert "HH:MM" to fractional hours (e.g. "08:30" → 8.5).
@@ -114,7 +124,7 @@ export type CalendarEvent = {
 /** "26.10. – 01.11." for the week that starts on Monday 2026-10-26. */
 export function germanWeekRangeLabel(weekStart: Date) {
   const end = addDays(weekStart, 6);
-  return `${dayMonthFormat.format(weekStart)} – ${dayMonthFormat.format(end)}`;
+  return `${formatDayMonth(weekStart)} – ${formatDayMonth(end)}`;
 }
 
 export type PositionedEvent = CalendarEvent & { col: number; cols: number };

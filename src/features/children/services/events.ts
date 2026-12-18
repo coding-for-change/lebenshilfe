@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { EventType, type Prisma } from "@/generated/prisma";
+import { EventType, type Event, type Prisma } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import { isBilledEntryType } from "../billed-entries";
 import {
@@ -247,6 +247,164 @@ export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
         : []),
     ]);
     return restored;
+  });
+}
+
+// ----- Taking back a correction ("Korrektur zurücknehmen") -----------------
+
+type Db = Pick<Prisma.TransactionClient, "event">;
+type Version = Pick<Event, "id" | "deleted" | "replacesEventId">;
+
+const CANNOT_TAKE_BACK = "Die Korrektur kann nicht zurückgenommen werden:";
+
+/**
+ * Every version of an entry: the rows linked to it through
+ * `replacesEventId`, in both directions (originals, corrections, corrections
+ * of corrections).
+ */
+async function listVersions(db: Db, entry: Version): Promise<Version[]> {
+  const found = new Map<string, Version>([[entry.id, entry]]);
+  let frontier: Version[] = [entry];
+  while (frontier.length > 0) {
+    const next = await db.event.findMany({
+      where: {
+        OR: [
+          { replacesEventId: { in: frontier.map((v) => v.id) } },
+          {
+            id: {
+              in: frontier.flatMap((v) =>
+                v.replacesEventId ? [v.replacesEventId] : [],
+              ),
+            },
+          },
+        ],
+      },
+      select: { id: true, deleted: true, replacesEventId: true },
+    });
+    frontier = next.filter((v) => !found.has(v.id));
+    for (const v of frontier) found.set(v.id, v);
+  }
+  return [...found.values()];
+}
+
+/**
+ * Whether an admin's correction can be taken back, and the signed entry it
+ * replaced. It can while the Schulbegleiter has not confirmed it: the
+ * correction is live and unsigned, it replaced an entry that is deleted and
+ * still signed, and no other version of that entry is live. Then bringing the
+ * predecessor back with its signature leaves exactly one signed version live,
+ * the one the Schulbegleiter signed. Otherwise `refusal` says why not.
+ */
+async function checkCorrectionTakeBack(
+  db: Db,
+  correction: Event | null,
+): Promise<{ predecessor: Event } | { refusal: string }> {
+  if (!correction) return { refusal: "Eintrag nicht gefunden." };
+  const refuse = (why: string) => ({ refusal: `${CANNOT_TAKE_BACK} ${why}` });
+  if (correction.deleted) return refuse("Sie ist gelöscht.");
+  if (correction.signatureKey) {
+    return refuse("Die Schulbegleitung hat sie schon bestätigt.");
+  }
+  const predecessor = correction.replacesEventId
+    ? await db.event.findUnique({ where: { id: correction.replacesEventId } })
+    : null;
+  if (!predecessor) return refuse("Dieser Eintrag ist keine Korrektur.");
+  if (!predecessor.deleted) {
+    return refuse("Der ursprüngliche Eintrag ist nicht gelöscht.");
+  }
+  if (!predecessor.signatureKey) {
+    return refuse("Der ursprüngliche Eintrag ist nicht unterschrieben.");
+  }
+  const versions = await listVersions(db, correction);
+  if (versions.some((v) => v.id !== correction.id && !v.deleted)) {
+    return refuse("Von diesem Eintrag gilt noch eine andere Version.");
+  }
+  return { predecessor };
+}
+
+/**
+ * The entries among `events` whose correction an admin can take back now
+ * (see checkCorrectionTakeBack). Only live, unsigned corrections are checked,
+ * so a history without open corrections costs no query.
+ */
+export async function findCorrectionsToTakeBack(
+  events: Event[],
+): Promise<Set<string>> {
+  const ids = new Set<string>();
+  for (const event of events) {
+    if (event.deleted || event.signatureKey || !event.replacesEventId) {
+      continue;
+    }
+    const check = await checkCorrectionTakeBack(prisma, event);
+    if ("predecessor" in check) ids.add(event.id);
+  }
+  return ids;
+}
+
+/**
+ * "Korrektur zurücknehmen": an admin takes back a correction the
+ * Schulbegleiter has not confirmed yet. In one transaction the correction is
+ * soft-deleted and the entry it replaced comes back with its signature
+ * unchanged, so nobody has to sign again and the export bills it as signed.
+ * Only `deleted` changes on both rows; every other field stays as it is.
+ * One call takes back one correction, the latest: if the predecessor was
+ * itself a correction the Schulbegleiter confirmed, that one counts again.
+ * Every other case (an entry the Schulbegleiter withdrew, one an admin
+ * deleted, a correction that was confirmed) keeps the unsigned restore
+ * (restoreWorkEventAsAdmin).
+ */
+export async function takeBackCorrectionAsAdmin(id: string, actor: AuditActor) {
+  return prisma.$transaction(async (tx) => {
+    const check = await checkCorrectionTakeBack(
+      tx,
+      await tx.event.findUnique({ where: { id } }),
+    );
+    if ("refusal" in check) throw new UserError(check.refusal);
+    const { predecessor } = check;
+
+    // Claims both rows on the state just checked: a confirmation or another
+    // restore that got there first leaves one of them unmatched, and the
+    // whole take-back is rolled back.
+    const takenBack = await tx.event.updateMany({
+      where: {
+        id,
+        deleted: false,
+        signatureKey: null,
+        replacesEventId: predecessor.id,
+      },
+      data: { deleted: true },
+    });
+    const broughtBack = await tx.event.updateMany({
+      where: {
+        id: predecessor.id,
+        deleted: true,
+        signatureKey: predecessor.signatureKey,
+      },
+      data: { deleted: false },
+    });
+    if (takenBack.count === 0 || broughtBack.count === 0) {
+      throw new UserError(
+        `${CANNOT_TAKE_BACK} Der Eintrag wurde inzwischen geändert.`,
+      );
+    }
+
+    const correction = await tx.event.findUniqueOrThrow({ where: { id } });
+    const restored = await tx.event.findUniqueOrThrow({
+      where: { id: predecessor.id },
+    });
+    await recordAudit(tx, [
+      entryAudit("ENTRY_DELETED", actor, correction, {
+        mode: "soft",
+        reason: "correction-taken-back",
+        originalEventId: restored.id,
+      }),
+      entryAudit("ENTRY_RESTORED", actor, restored, {
+        signatureRemoved: false,
+        reason: "correction-taken-back",
+        correctionEventId: correction.id,
+      }),
+    ]);
+    return { restored, correction };
   });
 }
 

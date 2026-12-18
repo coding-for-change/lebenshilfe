@@ -20,6 +20,7 @@ import {
 } from "./schemas";
 import { logBusinessEvent } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
+import type { Event } from "@/generated/prisma";
 import {
   createAssignment,
   createChild,
@@ -58,6 +59,8 @@ import {
   updateWorkEventAsAdmin,
   deleteWorkEventAsAdmin,
   restoreWorkEventAsAdmin,
+  takeBackCorrectionAsAdmin,
+  findCorrectionsToTakeBack,
 } from "./services";
 import { UserError } from "@/lib/action-result";
 
@@ -381,6 +384,19 @@ export const ChildrenFacade = {
   // is kept, and a sick day keeps its signature (see restoreWorkEventAsAdmin).
   async restoreWorkEventAsAdmin(actor: AuditActor, id: string) {
     return restoreWorkEventAsAdmin(id, actor);
+  },
+
+  // "Korrektur zurücknehmen": while the Schulbegleiter has not confirmed an
+  // admin's correction, the admin can take it back; the signed entry it
+  // replaced counts again, with its signature (see takeBackCorrectionAsAdmin).
+  async takeBackCorrectionAsAdmin(actor: AuditActor, id: string) {
+    const { restored } = await takeBackCorrectionAsAdmin(id, actor);
+    return restored;
+  },
+
+  /** IDs of the entries among `events` whose correction can be taken back. */
+  async findCorrectionsToTakeBack(events: Event[]) {
+    return findCorrectionsToTakeBack(events);
   },
 
   async listWorkEventsForChildInRange(childId: string, from: Date, to: Date) {

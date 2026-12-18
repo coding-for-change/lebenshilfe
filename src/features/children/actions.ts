@@ -141,6 +141,10 @@ export const listWorkEventsForChildAction = serverAction(
       historyRange(period),
       period.order,
     );
+    // Corrections the Schulbegleiter has not confirmed yet, which the admin
+    // can take back ("Korrektur zurücknehmen").
+    const correctionsToTakeBack =
+      await ChildrenFacade.findCorrectionsToTakeBack(events);
 
     // Fetch each signed event's signature once, in parallel; failed/missing
     // fetches just leave the row without an image rather than aborting the
@@ -184,6 +188,7 @@ export const listWorkEventsForChildAction = serverAction(
         deleted: e.deleted,
         signed: !!e.signatureKey,
         signatureBase64: signaturesByEventId.get(e.id) ?? null,
+        canTakeBackCorrection: correctionsToTakeBack.has(e.id),
       })),
     };
   },
@@ -218,6 +223,18 @@ export const restoreWorkEventAsAdminAction = serverAction(
   async (id: string) => {
     const actor = auditActor(await requireAdmin());
     await ChildrenFacade.restoreWorkEventAsAdmin(actor, id);
+    revalidatePath(ROUTE);
+    return { success: true as const };
+  },
+);
+
+// "Korrektur zurücknehmen": takes back an admin's correction the
+// Schulbegleiter has not confirmed yet; the signed entry it replaced counts
+// again, with its signature.
+export const takeBackCorrectionAsAdminAction = serverAction(
+  async (id: string) => {
+    const actor = auditActor(await requireAdmin());
+    await ChildrenFacade.takeBackCorrectionAsAdmin(actor, id);
     revalidatePath(ROUTE);
     return { success: true as const };
   },

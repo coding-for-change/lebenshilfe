@@ -10,12 +10,16 @@ const listEvents = vi.hoisted(() => vi.fn());
 const restoreEntry = vi.hoisted(() =>
   vi.fn<(id: string) => Promise<ActionResult<{ success: true }>>>(),
 );
+const takeBackCorrection = vi.hoisted(() =>
+  vi.fn<(id: string) => Promise<ActionResult<{ success: true }>>>(),
+);
 vi.mock("../../actions", () => ({
   listWorkEventsForChildAction: listEvents,
   createWorkEventAsAdminAction: vi.fn(),
   updateWorkEventAsAdminAction: vi.fn(),
   deleteWorkEventAsAdminAction: vi.fn(),
   restoreWorkEventAsAdminAction: restoreEntry,
+  takeBackCorrectionAsAdminAction: takeBackCorrection,
 }));
 vi.mock("@/features/kostentraeger-export", () => ({
   CostBearerExportDialog: () => null,
@@ -51,8 +55,14 @@ function deletedEntry(overrides: Partial<HistoryEvent>): HistoryEvent {
     deleted: true,
     signed: false,
     signatureBase64: null,
+    canTakeBackCorrection: false,
     ...overrides,
   };
+}
+
+/** A live entry, e.g. an admin's correction waiting for its confirmation. */
+function liveEntry(overrides: Partial<HistoryEvent>): HistoryEvent {
+  return deletedEntry({ deleted: false, ...overrides });
 }
 
 function showHistory(events: HistoryEvent[]) {
@@ -176,6 +186,111 @@ describe("TabHistory: restoring a deleted entry", () => {
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
         "Dieser Eintrag ist nicht gelöscht.",
+      ),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+describe("TabHistory: taking back a correction", () => {
+  let confirmSpy: ReturnType<typeof vi.spyOn>;
+  const TAKE_BACK = { name: "Korrektur zurücknehmen" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    takeBackCorrection.mockResolvedValue({ ok: true, data: { success: true } });
+    confirmSpy = vi.spyOn(window, "confirm");
+  });
+  afterEach(() => {
+    confirmSpy.mockRestore();
+  });
+
+  it("offers it only on a live correction that is not confirmed yet", async () => {
+    showHistory([
+      liveEntry({
+        id: "open-correction",
+        startTime: "09:00",
+        canTakeBackCorrection: true,
+      }),
+      // The server would not take these back: a confirmed correction, the
+      // deleted original, a plain admin entry.
+      liveEntry({
+        id: "confirmed-correction",
+        signed: true,
+        canTakeBackCorrection: true,
+      }),
+      deletedEntry({
+        id: "original",
+        signed: true,
+        canTakeBackCorrection: true,
+      }),
+      liveEntry({ id: "admin-entry", startTime: "13:00" }),
+    ]);
+
+    const buttons = await screen.findAllByRole("button", TAKE_BACK);
+    expect(buttons).toHaveLength(1);
+    // The one button sits in the row of the open correction.
+    expect(buttons[0].closest("li")).toHaveTextContent("09:00 – 12:00");
+    // The other cases keep the unsigned restore.
+    expect(
+      screen.getByRole("button", {
+        name: "Wiederherstellen (ohne Unterschrift)",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("asks first, then takes the correction back", async () => {
+    confirmSpy.mockReturnValue(true);
+    showHistory([
+      liveEntry({ id: "open-correction", canTakeBackCorrection: true }),
+    ]);
+
+    await userEvent.click(await screen.findByRole("button", TAKE_BACK));
+
+    expect(confirmSpy.mock.calls[0][0]).toBe(
+      "Korrektur zurücknehmen?\n\nDie Korrektur wird zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder; Sam Muster muss nichts neu bestätigen.",
+    );
+    await waitFor(() =>
+      expect(takeBackCorrection).toHaveBeenCalledWith("open-correction"),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Korrektur zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder.",
+      ),
+    );
+    expect(restoreEntry).not.toHaveBeenCalled();
+    // The history is loaded again, to show the original as current.
+    await waitFor(() => expect(listEvents).toHaveBeenCalledTimes(2));
+  });
+
+  it("takes nothing back when the admin cancels", async () => {
+    confirmSpy.mockReturnValue(false);
+    showHistory([
+      liveEntry({ id: "open-correction", canTakeBackCorrection: true }),
+    ]);
+
+    await userEvent.click(await screen.findByRole("button", TAKE_BACK));
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(takeBackCorrection).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's refusal", async () => {
+    confirmSpy.mockReturnValue(true);
+    takeBackCorrection.mockResolvedValue({
+      ok: false,
+      error:
+        "Die Korrektur kann nicht zurückgenommen werden: Die Schulbegleitung hat sie schon bestätigt.",
+    });
+    showHistory([
+      liveEntry({ id: "open-correction", canTakeBackCorrection: true }),
+    ]);
+
+    await userEvent.click(await screen.findByRole("button", TAKE_BACK));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Die Korrektur kann nicht zurückgenommen werden: Die Schulbegleitung hat sie schon bestätigt.",
       ),
     );
     expect(toast.success).not.toHaveBeenCalled();

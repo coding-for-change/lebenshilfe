@@ -9,6 +9,7 @@ import {
   Mail,
   Plus,
   Pencil,
+  RotateCcw,
   Trash,
   Undo2,
 } from "lucide-react";
@@ -45,6 +46,7 @@ import {
   updateWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
+  takeBackCorrectionAsAdminAction,
 } from "../../actions";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
 import type { SerializedChild } from "../../serialize";
@@ -108,6 +110,14 @@ function restoreLabel(e: WorkEvent) {
     ? "Wiederherstellen (ohne Unterschrift)"
     : "Wiederherstellen";
 }
+
+// An admin's correction the Schulbegleiter has not confirmed yet: live and
+// unsigned, and the server found its signed original to bring back.
+function canTakeBack(e: WorkEvent) {
+  return !e.deleted && !e.signed && e.canTakeBackCorrection;
+}
+
+const TAKE_BACK_LABEL = "Korrektur zurücknehmen";
 
 type Period = { year: number; month: number };
 // month null = "Alle" (the whole selected year)
@@ -369,6 +379,33 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     });
   };
 
+  // "Korrektur zurücknehmen": an admin's correction the Schulbegleiter has
+  // not confirmed yet is taken back, and the signed entry it replaced counts
+  // again with its signature, so nobody has to sign again. The server offers
+  // it only where that is safe (canTakeBackCorrection).
+  const handleTakeBack = (e: WorkEvent) => {
+    if (
+      !confirm(
+        `Korrektur zurücknehmen?\n\nDie Korrektur wird zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder; ${e.userName} muss nichts neu bestätigen.`,
+      )
+    ) {
+      return;
+    }
+    startTransition(async () => {
+      try {
+        await runAction(takeBackCorrectionAsAdminAction(e.id));
+        toast.success(
+          "Korrektur zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder.",
+        );
+        reload();
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Fehler beim Zurücknehmen.",
+        );
+      }
+    });
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     startTransition(async () => {
@@ -592,6 +629,25 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                             </Tooltip>
                           ) : (
                             <>
+                              {canTakeBack(r) && (
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                      onClick={() => handleTakeBack(r)}
+                                      aria-label={TAKE_BACK_LABEL}
+                                    >
+                                      <RotateCcw className="h-4 w-4" />
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    {TAKE_BACK_LABEL}
+                                  </TooltipContent>
+                                </Tooltip>
+                              )}
                               <Button
                                 type="button"
                                 variant="ghost"

@@ -362,7 +362,9 @@ model Event {
   deleted              Boolean   @default(false)
   // Set when an admin edits a signed event: the new (unsigned) row points at
   // the soft-deleted original. Lets `restore` undo the edit by also removing
-  // the replacement.
+  // the replacement, and "Korrektur zurücknehmen" bring the signed original
+  // back while the Schulbegleiter has not confirmed the correction
+  // (takeBackCorrectionAsAdmin).
   replacesEventId      String?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt

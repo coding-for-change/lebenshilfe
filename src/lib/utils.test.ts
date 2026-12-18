@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
+import type { IsoDate } from "./dates";
 
 // A device set to New York time (UTC-5 in winter): UTC midnight of a calendar
 // date is still the evening before there. Set before the module below loads,
@@ -35,6 +36,36 @@ describe("calendar dates show the same date on every device", () => {
 
   it.each(MONDAY)("formatShortDateWithWeekday of %s", (_, value) => {
     expect(formatShortDateWithWeekday(value)).toBe("Mo., 01.02.");
+  });
+});
+
+describe("calendar date formatters refuse anything that is not a calendar date", () => {
+  // They read the date in UTC. Before they refused, each of these came out a
+  // day early on a device set to German time.
+  const FORMATTERS = [
+    ["formatDate", formatDate],
+    ["formatMonthYearLong", formatMonthYearLong],
+    ["formatShortDateWithWeekday", formatShortDateWithWeekday],
+  ] as const;
+
+  it.each(FORMATTERS)("%s: a date-time without a zone", (_, format) => {
+    // @ts-expect-error a date-time is not a calendar date
+    expect(() => format("2026-12-01T00:00:00")).toThrow(RangeError);
+  });
+
+  it.each(FORMATTERS)("%s: a timestamp such as createdAt", (_, format) => {
+    // 00:30 on 1 December in Berlin, still 30 November in UTC.
+    const createdAt = "2026-11-30T23:30:00.000Z";
+    // @ts-expect-error a timestamp is not a calendar date
+    expect(() => format(createdAt)).toThrow(RangeError);
+    expect(() => format(new Date(createdAt))).toThrow(RangeError);
+  });
+
+  it.each(FORMATTERS)("%s: a malformed or impossible date", (_, format) => {
+    for (const value of ["", "1.12.2026", "2026-12-1", "2026-02-30"]) {
+      expect(() => format(value as IsoDate)).toThrow(RangeError);
+    }
+    expect(() => format(new Date(Number.NaN))).toThrow(RangeError);
   });
 });
 

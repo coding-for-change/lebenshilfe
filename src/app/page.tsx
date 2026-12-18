@@ -6,7 +6,7 @@ import { SchoolAssistantsFacade } from "@/features/school-assistants";
 import { ChildrenFacade, serializeChild } from "@/features/children";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests";
 import { getAssignedChildrenForUser } from "@/use-cases/get-assigned-children";
-import { todayBerlinUtcMidnight } from "@/lib/dates";
+import { todayBerlinUtcMidnight, type IsoDate } from "@/lib/dates";
 
 export default async function LandingPage() {
   const session = await getSession();
@@ -73,7 +73,7 @@ export default async function LandingPage() {
   // show "Heute sind Schulferien" when their school is closed.
   const holidaysByChildId = new Map<
     string,
-    { name: string | null; startDate: string; endDate: string }[]
+    { name: string | null; startDate: IsoDate; endDate: IsoDate }[]
   >();
   for (const raw of allChildren) {
     const c = serializeChild(raw);

@@ -42,6 +42,7 @@ import {
   isSameUtcDay,
   parseIsoDate,
   startOfWeekUtc,
+  type IsoDate,
 } from "@/lib/dates";
 import { useBerlinToday } from "@/hooks/use-berlin-today";
 import type { ChildOption } from "./children-filter";
@@ -64,8 +65,8 @@ export type ChildAbsenceItem = Pick<ChildAbsence, "childId" | "note"> & {
 export type ChildSchoolHolidayItem = {
   childId: string;
   name: string | null;
-  startDate: string; // YYYY-MM-DD
-  endDate: string; // YYYY-MM-DD
+  startDate: IsoDate;
+  endDate: IsoDate;
 };
 
 export type VertretungDay = {

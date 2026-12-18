@@ -8,10 +8,11 @@ import {
   parseIsoDate,
   todayBerlinUtcMidnight,
   todayIsoBerlin,
+  type IsoDate,
 } from "@/lib/dates";
 import { formatDate, formatDateInBerlin } from "@/lib/utils";
 
-export function view(createdAt: Date, date: string) {
+export function view(createdAt: Date, date: IsoDate) {
   return [
     currentMonthInBerlin(),
     hourInBerlin(),

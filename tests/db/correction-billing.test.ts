@@ -53,11 +53,16 @@ describeDb("admin corrections: what the export bills", () => {
     });
   }
 
-  /** The Schulbegleiter confirms every entry that waits for their signature. */
+  /**
+   * The Schulbegleiter confirms every entry that waits for their signature.
+   * When nothing waits (say, after a refused restore), there is nothing to
+   * confirm: the action refuses an empty list.
+   */
   async function confirmAllAsSchulbegleiter() {
     const waiting = await prisma.event.findMany({
       where: { userId: sb.id, signatureKey: null, deleted: false },
     });
+    if (waiting.length === 0) return { confirmedCount: 0 };
     actAs(sb);
     return ok(
       await confirmWorkEventsAction({
@@ -209,23 +214,24 @@ describeDb("admin corrections: what the export bills", () => {
       ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
       await confirmAllAsSchulbegleiter();
 
-      // Restoring is either refused or swaps the versions; either way the day
-      // bills one of them: the original or the correction, also after the
-      // Schulbegleiter confirms what the restore left waiting.
+      // #396 accepts two fixes: the restore is refused (option B), or it
+      // withdraws the correction (option A). So the restore may fail, and
+      // after it nothing may wait for a signature. Either way the day bills
+      // one version: the original or the correction.
       actAs(admin);
       await restoreWorkEventAsAdminAction(original.id);
       await confirmAllAsSchulbegleiter();
 
       const bill = await billedInNovember(admin, childId);
-      expect([
+      expect(bill.billedDays).toBeOneOf([
         [["Mo", "02.11.26", "08:00 - 12:00", "4,00", SB_NAME, ""]],
         [["Mo", "02.11.26", "08:00 - 13:00", "5,00", SB_NAME, ""]],
-      ]).toContainEqual(bill.billedDays);
+      ]);
       expect(bill.total).toBe(bill.billedDays[0][3]);
     },
   );
 
-  // Known bug E2 (#396): after correct, restore, confirm, correct again, restoring the first correction leaves two live replacements, and both are billed once confirmed. (The restored original comes back unsigned since #380; without the confirmation the second correction edits it in place.) Remove .fails when fixed.
+  // Known bug E2 (#396): after correct, back to the original, confirm, correct again, restoring the first correction leaves two live replacements, and both are billed once confirmed. (The restored original comes back unsigned since #380; without the confirmation the second correction edits it in place.) Remove .fails when fixed.
   it.fails(
     "bills the entry once after a chain of corrections and restores",
     async () => {
@@ -233,25 +239,31 @@ describeDb("admin corrections: what the export bills", () => {
       actAs(admin);
       ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
       const first = await replacementOf(original.id);
+      // Back to the original: delete the correction, then restore. Today the
+      // restore alone would withdraw it; under a fix that refuses a restore
+      // while another version is live, deleting first is the way back.
+      ok(await deleteWorkEventAsAdminAction(first.id));
       ok(await restoreWorkEventAsAdminAction(original.id));
       await confirmAllAsSchulbegleiter();
       actAs(admin);
       ok(await updateWorkEventAsAdminAction(original.id, { endTime: "14:00" }));
-      ok(await restoreWorkEventAsAdminAction(first.id));
 
+      // Restoring the first correction is refused (option B of #396) or
+      // withdraws the second one (option A), so it may fail.
+      await restoreWorkEventAsAdminAction(first.id);
       await confirmAllAsSchulbegleiter();
 
       // One version of the entry: the first correction or the second.
       const bill = await billedInNovember(admin, childId);
-      expect([
+      expect(bill.billedDays).toBeOneOf([
         [["Mo", "02.11.26", "08:00 - 13:00", "5,00", SB_NAME, ""]],
         [["Mo", "02.11.26", "08:00 - 14:00", "6,00", SB_NAME, ""]],
-      ]).toContainEqual(bill.billedDays);
+      ]);
       expect(bill.total).toBe(bill.billedDays[0][3]);
     },
   );
 
-  // Known bug E3: correcting an entry an admin deleted creates a live replacement, so the deleted work is billed again once confirmed. Remove .fails when fixed.
+  // Known bug E3 (#415): correcting an entry an admin deleted creates a live replacement, so the deleted work is billed again once confirmed. Remove .fails when fixed.
   it.fails(
     "refuses to correct a deleted entry, and bills nothing for it",
     async () => {
@@ -273,7 +285,7 @@ describeDb("admin corrections: what the export bills", () => {
     },
   );
 
-  // Known bug E4: an admin can book or move an entry onto an account that is not a Schulbegleiter, such as another admin's. Remove .fails when fixed.
+  // Known bug E4 (#415): an admin can book or move an entry onto an account that is not a Schulbegleiter, such as another admin's. Remove .fails when fixed.
   it.fails(
     "refuses an entry booked on an account that is not a Schulbegleiter",
     async () => {
@@ -299,7 +311,7 @@ describeDb("admin corrections: what the export bills", () => {
     },
   );
 
-  // Known bug B5: an admin's entry or correction may end before it starts, and the export then bills negative hours. Remove .fails when fixed.
+  // Known bug B5 (#399): an admin's entry or correction may end before it starts, and the export then bills negative hours. Remove .fails when fixed.
   it.fails(
     "refuses an entry or a correction that ends before it starts",
     async () => {

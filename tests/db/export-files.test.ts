@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { beforeEach, expect, it, vi } from "vitest";
 import { EventType, Role } from "@/generated/prisma";
 import { downloadObject } from "@/lib/storage";
@@ -53,10 +54,27 @@ function sheetRows(sheet: ReadSheet): Map<number, (string | number | null)[]> {
 }
 
 /** What the admin sees of an export besides the files themselves. */
-function besidesFiles(result: ActionResult<{ files: unknown[] }>) {
+function besidesFiles(
+  result: ActionResult<{ files: unknown[] }>,
+): Record<string, unknown> {
   return result.ok
-    ? { ...result.data, files: result.data.files.length }
+    ? { ok: true, ...result.data, files: result.data.files.length }
     : result;
+}
+
+/**
+ * The fields of what the admin sees of two exports, besides the files, that
+ * `a` and `b` disagree on.
+ */
+function differingFields(
+  a: ActionResult<{ files: unknown[] }>,
+  b: ActionResult<{ files: unknown[] }>,
+): string[] {
+  const [left, right] = [besidesFiles(a), besidesFiles(b)];
+  const fields = new Set([...Object.keys(left), ...Object.keys(right)]);
+  return [...fields].filter(
+    (field) => !isDeepStrictEqual(left[field], right[field]),
+  );
 }
 
 describeDb("Kostenträger export: what the cost bearer receives", () => {
@@ -183,7 +201,7 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     ]);
   });
 
-  // Known bug B12: a note with a lone carriage return is written unquoted, so Excel splits the row there. Remove .fails when fixed.
+  // Known bug B12 (#413): a note with a lone carriage return is written unquoted, so Excel splits the row there. Remove .fails when fixed.
   it.fails("quotes a note with a lone carriage return", async () => {
     await signedEntry({ userId: sb.id, childId, note: "Pause\rweiter" });
     actAs(admin);
@@ -341,7 +359,11 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     expect(page.images).toBe(2);
   });
 
-  it("still exports the PDF when a signature cannot be downloaded or read", async () => {
+  // #94 asks that a missing signature "fail loudly", and leaves open whether
+  // the export is then refused or delivered with a warning (pin B8a below).
+  // Today it is delivered without a word. Either way the export must not
+  // crash, and a PDF it delivers still bills every day.
+  it("refuses the export with a message, or still delivers every billed day, when a signature cannot be downloaded or read", async () => {
     for (const date of ["2026-11-02", "2026-11-03", "2026-11-04"]) {
       await signedEntry({ userId: sb.id, childId, date });
     }
@@ -355,8 +377,13 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
       childExport(childId, { format: "pdf", embedSignatures: true }),
     );
 
-    const { files } = ok(result);
-    const [page] = await readPdf(files[0]);
+    if (!result.ok) {
+      // A refusal names the problem, and no file left, so none is recorded.
+      expect(result.error).toMatch(/Unterschrift/);
+      expect(await auditRecords()).toEqual([]);
+      return;
+    }
+    const [page] = await readPdf(result.data.files[0]);
     for (const [weekday, date] of [
       ["Mo", "02.11.26"],
       ["Di", "03.11.26"],
@@ -375,7 +402,7 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     expect(await auditRecords()).toHaveLength(1);
   });
 
-  // Known bug B8: when a signature cannot be downloaded, the PDF leaves the cell empty and the admin is not told. Remove .fails when fixed.
+  // Known bug B8a (#94): when a signature cannot be downloaded, the PDF leaves the cell empty and the admin is not told. Remove .fails when fixed.
   it.fails(
     "tells the admin when a signature is missing from the PDF",
     async () => {
@@ -386,19 +413,28 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
       });
       actAs(admin);
       const complete = await generateCostBearerExportAction(request);
+      const completeAgain = await generateCostBearerExportAction(request);
 
       vi.mocked(downloadObject).mockRejectedValueOnce(
         new Error("Speicher nicht erreichbar"),
       );
       const incomplete = await generateCostBearerExportAction(request);
 
-      // A warning, or a refusal: anything but the same answer as when every
-      // signature is in the file.
-      expect(besidesFiles(incomplete)).not.toEqual(besidesFiles(complete));
+      // #94 leaves open whether this is a refusal or a warning: either way
+      // the answer differs from the complete export's. A field that differs
+      // between two complete exports too (a time stamp, an id) does not
+      // count: it says nothing about the signature.
+      const changesAnyway = differingFields(complete, completeAgain);
+      expect(
+        differingFields(incomplete, complete).filter(
+          (field) => !changesAnyway.includes(field),
+        ),
+        "the answer is the same as with every signature in the file",
+      ).not.toEqual([]);
     },
   );
 
-  // Known bug B8: on a day two Schulbegleiter share, the combined PDF shows only the first entry's signature. Remove .fails when fixed.
+  // Known bug B8b (#413): on a day two Schulbegleiter share, the combined PDF shows only the first entry's signature. Remove .fails when fixed.
   it.fails(
     "shows the signature of each Schulbegleiter on a shared day",
     async () => {
@@ -432,7 +468,7 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     },
   );
 
-  // Known bug B9: the PDF drops letters outside Latin-1 from names, so "Łucja Yılmaz" is printed as "ucja Ylmaz". Remove .fails when fixed.
+  // Known bug B9 (#413): the PDF drops letters outside Latin-1 from names, so "Łucja Yılmaz" is printed as "ucja Ylmaz". Remove .fails when fixed.
   it.fails(
     "prints a Schulbegleiter's name with letters outside Latin-1 intact",
     async () => {
@@ -451,7 +487,7 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     },
   );
 
-  // Known bug B11: two Schulbegleiter with the same name get the same file name, so their two files cannot be told apart. Remove .fails when fixed.
+  // Known bug B11 (#413): two Schulbegleiter with the same name get the same file name, so their two files cannot be told apart. Remove .fails when fixed.
   it.fails(
     "gives two Schulbegleiter with the same name different file names",
     async () => {
@@ -595,9 +631,17 @@ describeDb("pool export: what the cost bearer receives", () => {
     const pool = await createPool({ profileIds: [profileId] });
     await signedEntry({ userId: sb.id, childId: child.id });
     await signedEntry({ userId: sb.id, poolId: pool.id, date: "2026-11-03" });
+    // PDFs with signatures: an export that runs before it is refused fetches
+    // the signatures from the storage.
+    const withSignatures = { format: "pdf", embedSignatures: true } as const;
     const attempts = [
-      () => generateCostBearerExportAction(childExport(child.id)),
-      () => generatePoolExportAction(poolExport(pool.id, true)),
+      () =>
+        generateCostBearerExportAction(childExport(child.id, withSignatures)),
+      () =>
+        generatePoolExportAction({
+          ...poolExport(pool.id, true),
+          ...withSignatures,
+        }),
     ];
 
     actAs(sb);

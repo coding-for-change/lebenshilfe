@@ -1,10 +1,11 @@
 import type { SchulbegleiterStatus } from "@/generated/prisma";
+import type { IsoDate } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 import type { ProfileWithAttendances } from "./services";
 
 export type SerializedAttendance = {
   workshopId: string;
-  attendedOn: string; // YYYY-MM-DD
+  attendedOn: IsoDate;
 };
 
 export type SerializedProfile = {
@@ -18,7 +19,7 @@ export type SerializedProfile = {
   weeklyHours: number | null;
   zvNeuNachBescheid: boolean;
   zvNeuNote: string | null;
-  introductionDay: string | null; // YYYY-MM-DD
+  introductionDay: IsoDate | null;
   pool: { id: string; name: string } | null;
   attendances: SerializedAttendance[];
 };

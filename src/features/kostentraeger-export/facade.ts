@@ -26,13 +26,14 @@ import {
   daysInMonth,
   durationHours,
   hhmmToMinutes,
-  isWeekend,
   monthLabel,
   roundHours,
   shiftTime,
   weekdayShort,
 } from "./format";
 import { UserError } from "@/lib/action-result";
+import { isWeekend } from "@/lib/dates";
+import { formatIsoDateUtc } from "@/lib/utils";
 
 function utcDate(year: number, month: number, day: number): Date {
   return new Date(Date.UTC(year, month - 1, day));
@@ -331,7 +332,7 @@ function toUnsignedEntries(
   events: Awaited<ReturnType<typeof listUnsignedEventsForChildInRange>>,
 ): UnsignedEntry[] {
   return events.map((e) => ({
-    date: e.date.toISOString().slice(0, 10),
+    date: formatIsoDateUtc(e.date),
     schulbegleiterName: e.user.name,
     startTime: e.startTime,
     endTime: e.endTime,

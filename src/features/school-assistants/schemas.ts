@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { IsoDate } from "@/lib/dates";
 
 const dateStringSchema = z
   .string()
@@ -155,9 +156,9 @@ export type SchoolAssistantDeletionSummary = {
   entries: {
     total: number;
     signed: number;
-    /** YYYY-MM-DD, null without entries. */
-    firstDate: string | null;
-    lastDate: string | null;
+    /** null without entries. */
+    firstDate: IsoDate | null;
+    lastDate: IsoDate | null;
     /** Earlier versions of edited or removed signed entries, kept for history. */
     history: number;
   };

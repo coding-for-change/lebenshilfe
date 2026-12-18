@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { currentMonthInBerlin } from "@/lib/dates";
+import { currentMonthInBerlin, type IsoDate } from "@/lib/dates";
 
 const MonthMarkerSchema = z.object({
   year: z.number().int().min(2000).max(3000),
@@ -159,7 +159,7 @@ export type ExportFile = {
  * yet: created or corrected by an admin, awaiting confirmation in the app.
  */
 export type UnsignedEntry = {
-  date: string; // YYYY-MM-DD
+  date: IsoDate;
   schulbegleiterName: string;
   startTime: string | null;
   endTime: string | null;

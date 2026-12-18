@@ -90,7 +90,7 @@ export function NewEntrySheet({
   const [workVariant, setWorkVariant] = useState<WorkVariant>("OWN");
   const [sickTarget, setSickTarget] = useState<"self" | "child" | null>(null);
   const [sickChildId, setSickChildId] = useState<string | null>(null);
-  const [date, setDate] = useState(formatIsoDateUtc(defaultDate));
+  const [date, setDate] = useState<string>(formatIsoDateUtc(defaultDate));
   const [startTime, setStartTime] = useState("08:00");
   const [endTime, setEndTime] = useState("17:00");
   const [note, setNote] = useState("");

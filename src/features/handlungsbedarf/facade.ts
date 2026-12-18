@@ -19,6 +19,7 @@ import type {
   ScheduleBlockUnassignedFlag,
   SubstituteAlsoSickFlag,
 } from "./schemas";
+import { upcomingWindow } from "./window";
 
 // Tolerance applied to BOOKED_HOURS_OVER_SCHEDULE: only flag when daily booked
 // minutes exceed scheduled minutes by more than this. Covers the routine
@@ -79,6 +80,13 @@ const sortByDateName = <T extends { date: string; childName: string }>(
   );
 
 export const HandlungsbedarfFacade = {
+  /**
+   * The days /admin/handlungsbedarf shows: from today's Berlin date to
+   * WINDOW_DAYS days later (see window.ts). Pass the result to the list
+   * methods below.
+   */
+  upcomingWindow,
+
   /**
    * Krankheits-Flags im [from, to]-Fenster (inklusive Endpunkt). Decken die
    * Top-Section auf /admin/handlungsbedarf ab.

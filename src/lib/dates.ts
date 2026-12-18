@@ -108,6 +108,23 @@ export function parseIsoDate(s: string): Date {
 }
 
 /**
+ * A calendar date as `YYYY-MM-DD`, the form the app passes calendar dates
+ * around in (`formatIsoDateUtc` makes one from a `@db.Date`). A plain `string`
+ * is not one: a timestamp such as `createdAt`, or a date-time without a zone,
+ * must not reach code that reads it as a calendar date. The type can't check
+ * the digits; `isIsoDate` does.
+ */
+export type IsoDate = `${number}-${number}-${number}`;
+
+/** Whether `value` is exactly `YYYY-MM-DD`, and that day exists. */
+export function isIsoDate(value: string): value is IsoDate {
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    parseIsoDate(value).toISOString().startsWith(value)
+  );
+}
+
+/**
  * The time zone of every point in time the app shows or compares: "now",
  * `createdAt` and the like. Calendar dates are UTC midnight instead, and are
  * read and formatted in UTC.

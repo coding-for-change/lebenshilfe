@@ -3,6 +3,7 @@ import {
   currentMonthInBerlin,
   hourInBerlin,
   isMonthOverInBerlin,
+  isIsoDate,
   isWeekend,
   isoDateInBerlin,
   parseIsoDate,
@@ -196,6 +197,21 @@ describe("isMonthOverInBerlin", () => {
     ["any month of a later year", "2026-11-15T12:00:00.000Z", 2027, 1, false],
   ] as const)("%s", (_, now, year, month, over) => {
     expect(isMonthOverInBerlin(year, month, new Date(now))).toBe(over);
+  });
+});
+
+describe("isIsoDate", () => {
+  it.each([
+    ["2027-02-01", true],
+    ["2024-02-29", true], // a leap day
+    ["2026-02-29", false], // 2026 has none
+    ["2026-13-01", false],
+    ["2026-12-1", false],
+    ["2026-12-01T00:00:00", false],
+    ["2026-11-30T23:30:00.000Z", false],
+    ["", false],
+  ])("%s → %s", (value, expected) => {
+    expect(isIsoDate(value)).toBe(expected);
   });
 });
 

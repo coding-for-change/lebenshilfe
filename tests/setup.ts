@@ -41,6 +41,7 @@ vi.mock("@/lib/storage", () => ({
   getBucketName: () => "test-bucket",
   uploadSignaturePng: vi.fn(async () => undefined),
   downloadObject: vi.fn(async () => Buffer.from("")),
+  listObjectKeys: vi.fn(async () => [] as string[]),
   deleteObjects: vi.fn(async (keys: string[]) => ({
     deleted: new Set(keys).size,
     failed: [] as string[],

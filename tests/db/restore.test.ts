@@ -366,29 +366,90 @@ describeDb("restoring a deleted entry", () => {
     ]);
   });
 
-  it("refuses to restore a sick day, which the Schulbegleiter could not confirm again", async () => {
+  it("restores a sick day with its signature, since sick days are never billed", async () => {
+    const key = "signatures/events/sb/sick.png";
     const sickDay = await createEntry({
       userId: sb.id,
       type: EventType.SICK,
       startTime: null,
       endTime: null,
-      signatureKey: "signatures/events/sb/sick.png",
+      signatureKey: key,
       deleted: true,
     });
     actAs(admin);
 
-    const result = await restoreWorkEventAsAdminAction(sickDay.id);
+    ok(await restoreWorkEventAsAdminAction(sickDay.id));
 
-    expect(result).toEqual({
-      ok: false,
-      error: "Dieser Eintrag kann nicht wiederhergestellt werden.",
-    });
     expect(
       await prisma.event.findUniqueOrThrow({ where: { id: sickDay.id } }),
-    ).toMatchObject({
-      deleted: true,
-      signatureKey: "signatures/events/sb/sick.png",
+    ).toMatchObject({ deleted: false, signatureKey: key });
+    // The image stays, and the Schulbegleiter is not asked to confirm.
+    expect(deleteObjects).not.toHaveBeenCalled();
+    expect(await awaitingConfirmation()).toEqual([]);
+    const [record] = await auditRecords();
+    expect(record).toMatchObject({
+      action: "ENTRY_RESTORED",
+      objectId: sickDay.id,
+      details: {
+        signatureRemoved: false,
+        entry: { type: "SICK", signed: true },
+      },
     });
-    expect(await auditRecords()).toEqual([]);
+  });
+
+  it("brings a signed indirect entry back unsigned", async () => {
+    const indirect = await createEntry({
+      userId: sb.id,
+      childId,
+      type: EventType.INDIRECT,
+      startTime: "13:00",
+      endTime: "14:00",
+      note: "Elterngespräch",
+      signatureKey: "signatures/events/sb/indirect.png",
+      deleted: true,
+    });
+    actAs(admin);
+
+    ok(await restoreWorkEventAsAdminAction(indirect.id));
+
+    expect(
+      await prisma.event.findUniqueOrThrow({ where: { id: indirect.id } }),
+    ).toMatchObject({ deleted: false, signatureKey: null });
+    expect((await awaitingConfirmation()).map((e) => e.id)).toEqual([
+      indirect.id,
+    ]);
+    expect(deleteObjects).toHaveBeenCalledWith([
+      "signatures/events/sb/indirect.png",
+    ]);
+  });
+
+  it("never brings back an entry of any type that the export bills without a new confirmation", async () => {
+    // One signed, deleted entry of every type, on the child's Monday.
+    const types = Object.values(EventType);
+    for (const type of types) {
+      const entry = await createEntry({
+        userId: sb.id,
+        childId,
+        type,
+        note: "Notiz",
+        signatureKey: `signatures/events/sb/${type}.png`,
+        deleted: true,
+      });
+      actAs(admin);
+      ok(await restoreWorkEventAsAdminAction(entry.id));
+    }
+
+    // Nothing restored is billed: the export bills no entry at all.
+    const { files } = await exportNovember(true);
+    expect(files).toHaveLength(1);
+    const exported = (await auditRecords()).find(
+      (r) => r.action === "COST_BEARER_EXPORT_GENERATED",
+    );
+    expect(exported?.details).toMatchObject({ entryCount: 0 });
+    // Billed types lost their signature; the others kept it.
+    const rows = await prisma.event.findMany({ orderBy: { type: "asc" } });
+    expect(
+      Object.fromEntries(rows.map((r) => [r.type, r.signatureKey !== null])),
+    ).toEqual({ WORK: false, SICK: true, INDIRECT: false });
   });
 });

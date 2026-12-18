@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { EventType, type Prisma } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import { deleteObjects } from "@/lib/storage";
+import { isBilledEntryType } from "../billed-entries";
 import {
   entryAudit,
   entryChanges,
@@ -158,30 +159,29 @@ export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
 }
 
 /**
- * Brings a deleted work or indirect entry back, always without a signature.
- * A signed entry the Schulbegleiter withdrew and then entered again would
- * otherwise be billed twice. Like an admin's correction, the restored entry is
- * billed only after the Schulbegleiter confirms it with a new signature
- * (`signWorkEvents`). Returns the restored entry and the storage key of the
- * signature it lost (null if it had none), so the caller can remove the file
- * once nothing else points at it.
+ * Brings a deleted entry back. A billed entry (work, indirect) comes back
+ * without its signature: a signed entry the Schulbegleiter withdrew and then
+ * entered again would otherwise be billed twice. Like an admin's correction,
+ * it is billed only after the Schulbegleiter confirms it with a new signature
+ * (`signWorkEvents`). An entry that is never billed (a sick day) keeps its
+ * signature. Returns the restored entry and the storage key of the signature
+ * it lost (null if none), so the caller can remove the file once nothing else
+ * points at it.
  */
 export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
   return prisma.$transaction(async (tx) => {
     const target = await tx.event.findUniqueOrThrow({ where: { id } });
-    // Only these show in the child's history. A sick day restored without a
-    // signature could never be confirmed again (signWorkEvents skips it).
-    if (target.type !== EventType.WORK && target.type !== EventType.INDIRECT) {
-      throw new UserError(
-        "Dieser Eintrag kann nicht wiederhergestellt werden.",
-      );
-    }
+    const removedSignatureKey = isBilledEntryType(target.type)
+      ? target.signatureKey
+      : null;
 
     // Claims the row: a live entry is never "restored", which would strip its
     // signature, and of two restores sent at once only the first goes through.
     const { count } = await tx.event.updateMany({
       where: { id, deleted: true },
-      data: { deleted: false, signatureKey: null },
+      data: removedSignatureKey
+        ? { deleted: false, signatureKey: null }
+        : { deleted: false },
     });
     if (count === 0) {
       throw new UserError("Dieser Eintrag ist nicht gelöscht.");
@@ -216,7 +216,7 @@ export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
     const restored = await tx.event.findUniqueOrThrow({ where: { id } });
     await recordAudit(tx, [
       entryAudit("ENTRY_RESTORED", actor, restored, {
-        signatureRemoved: target.signatureKey !== null,
+        signatureRemoved: removedSignatureKey !== null,
       }),
       ...replacements.map((r) =>
         entryAudit("ENTRY_DELETED", actor, r, {
@@ -235,7 +235,7 @@ export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
           ]
         : []),
     ]);
-    return { restored, removedSignatureKey: target.signatureKey };
+    return { restored, removedSignatureKey };
   });
 }
 

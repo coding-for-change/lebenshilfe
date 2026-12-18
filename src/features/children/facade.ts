@@ -404,8 +404,9 @@ export const ChildrenFacade = {
     return deleteWorkEventAsAdmin(id, actor);
   },
 
-  // A restored entry comes back without a signature: the Schulbegleiter
-  // confirms it again before it is billed (see restoreWorkEventAsAdmin).
+  // A restored work or indirect entry comes back without a signature: the
+  // Schulbegleiter confirms it again before it is billed. A sick day keeps
+  // its signature (see restoreWorkEventAsAdmin).
   async restoreWorkEventAsAdmin(actor: AuditActor, id: string) {
     const { restored, removedSignatureKey } = await restoreWorkEventAsAdmin(
       id,

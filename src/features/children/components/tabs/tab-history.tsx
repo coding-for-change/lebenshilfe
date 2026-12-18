@@ -48,6 +48,7 @@ import {
 } from "../../actions";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
 import type { SerializedChild } from "../../serialize";
+import { isBilledEntryType } from "../../billed-entries";
 
 type Props = {
   child: SerializedChild;
@@ -96,9 +97,16 @@ function monthSummary(rows: WorkEvent[]) {
     : total;
 }
 
-// A restored entry comes back without a signature (see handleRestore).
+// A restored billed entry (work, indirect) comes back without a signature;
+// a sick day keeps its own (see handleRestore).
+function losesSignatureOnRestore(e: WorkEvent) {
+  return e.signed && isBilledEntryType(e.type);
+}
+
 function restoreLabel(e: WorkEvent) {
-  return e.signed ? "Wiederherstellen (ohne Unterschrift)" : "Wiederherstellen";
+  return losesSignatureOnRestore(e)
+    ? "Wiederherstellen (ohne Unterschrift)"
+    : "Wiederherstellen";
 }
 
 type Period = { year: number; month: number };
@@ -332,18 +340,25 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     });
   };
 
-  // A restored entry comes back without a signature. It is billed only once
-  // the Schulbegleiter confirms it again in the app, like an admin's correction.
+  // A restored work or indirect entry comes back without a signature. It is
+  // billed only once the Schulbegleiter confirms it again in the app, like an
+  // admin's correction. A sick day is never billed and keeps its signature.
   const handleRestore = (e: WorkEvent) => {
-    const confirmation = e.signed
-      ? `Eintrag wiederherstellen?\n\nDie Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn ${e.userName} ihn in der App neu bestätigt hat.`
-      : `Eintrag wiederherstellen?\n\nEr wird erst abgerechnet, wenn ${e.userName} ihn in der App bestätigt hat.`;
-    if (!confirm(confirmation)) return;
+    if (
+      losesSignatureOnRestore(e) &&
+      !confirm(
+        `Eintrag wiederherstellen?\n\nDie Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn ${e.userName} ihn in der App neu bestätigt hat.`,
+      )
+    ) {
+      return;
+    }
     startTransition(async () => {
       try {
         await runAction(restoreWorkEventAsAdminAction(e.id));
         toast.success(
-          "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat.",
+          isBilledEntryType(e.type)
+            ? "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat."
+            : "Eintrag wiederhergestellt.",
         );
         reload();
       } catch (err) {

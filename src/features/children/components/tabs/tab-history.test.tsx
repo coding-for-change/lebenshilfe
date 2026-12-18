@@ -119,21 +119,43 @@ describe("TabHistory: restoring a deleted entry", () => {
     expect(restoreEntry).not.toHaveBeenCalled();
   });
 
-  it("says that an unsigned entry is billed only once the Schulbegleiter confirms it", async () => {
-    confirmSpy.mockReturnValue(true);
+  it("restores an unsigned entry without asking, and says it still needs the confirmation", async () => {
     showHistory([deletedEntry({ id: "admin-entry", signed: false })]);
 
     await userEvent.click(
       await screen.findByRole("button", { name: "Wiederherstellen" }),
     );
 
-    const question = confirmSpy.mock.calls[0][0] as string;
-    expect(question).not.toContain("Unterschrift");
-    expect(question).toContain(
-      "erst abgerechnet, wenn Sam Muster ihn in der App bestätigt hat",
-    );
+    expect(confirmSpy).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(restoreEntry).toHaveBeenCalledWith("admin-entry"),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat.",
+      ),
+    );
+  });
+
+  it("restores a signed sick day as it was: no warning, plain wording", async () => {
+    showHistory([
+      deletedEntry({
+        id: "sick-day",
+        type: "SICK",
+        startTime: null,
+        endTime: null,
+        signed: true,
+      }),
+    ]);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Wiederherstellen" }),
+    );
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(restoreEntry).toHaveBeenCalledWith("sick-day"));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Eintrag wiederhergestellt."),
     );
   });
 

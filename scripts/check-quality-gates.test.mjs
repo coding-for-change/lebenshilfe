@@ -51,6 +51,7 @@ import {
   skippedTestViolations,
   testIncludePatterns,
   testScriptOf,
+  testSelection,
   testSelectionGlobs,
   testScriptViolations,
   testsJobViolations,
@@ -1158,6 +1159,24 @@ describe("test files that did not run", () => {
         "export default { test: { include: [`a/**/*.test.ts`, 'b\\'s.test.ts', shared], coverage: { include: ['src/**'] } } };",
       ),
     ).toEqual(["a/**/*.test.ts", "b\\'s.test.ts"]);
+  });
+});
+
+describe("testSelection", () => {
+  it("lists the entries that choose test files, outside the coverage section", () => {
+    expect(
+      testSelection(
+        'export default { test: { include: shared, root: "./x,y", exclude: ["a"], projects: [{ test: { dir: "src" } }], coverage: { include: ["b"], exclude: ["c"] } } };',
+      ),
+    ).toEqual([
+      "include: shared",
+      'root: "./x,y"',
+      'exclude: ["a"]',
+      'projects: [{ test: { dir: "src" } }]',
+      'dir: "src"',
+    ]);
+    expect(testSelection(CONFIG)).toEqual([]);
+    expect(testSelection(null)).toBeNull();
   });
 });
 

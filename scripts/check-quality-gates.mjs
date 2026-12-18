@@ -292,7 +292,7 @@ export function testSelection(config) {
     const value = "{[(".includes(blanked[start])
       ? bracketed(config, blanked, start)
       : config.slice(start, start + blanked.slice(start).search(/[,\n}]|$/));
-    entries.push(`${match[1]}: ${value ?? config.slice(start)}`);
+    entries.push(`${match[1]}: ${(value ?? config.slice(start)).trimEnd()}`);
   }
   return entries;
 }

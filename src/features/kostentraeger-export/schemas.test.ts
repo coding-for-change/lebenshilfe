@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { NON_BERLIN_TIME_ZONES, runInTimeZone } from "../../../tests/time-zone";
 import { ExportRequestSchema, PoolExportRequestSchema } from "./schemas";
 
 // The export dialogs check a request with these schemas, and the Server
 // Actions check it again. A period may reach up to the current month, by the
 // Berlin clock: the new month starts at midnight in Berlin, which is 23:00 UTC
-// in winter and 22:00 UTC in summer time.
+// in winter and 22:00 UTC in summer time. That holds whatever time zone the
+// browser or server is in; the tests run in zones far from Berlin, so they
+// don't pass by chance on a machine set to German time.
 
 const FUTURE = "Der Zeitraum darf nicht in der Zukunft liegen.";
 
@@ -49,7 +52,13 @@ function errorsAt(parse: Parse, now: string, from: Month, to: Month = from) {
   return error ? error.issues.map((issue) => issue.message) : [];
 }
 
-describe.each(schemas)("the period of %s", (_, parse) => {
+describe.each(
+  NON_BERLIN_TIME_ZONES.flatMap((timeZone) =>
+    schemas.map(([name, parse]) => [name, timeZone, parse] as const),
+  ),
+)("the period of %s, checked in %s", (_, timeZone, parse) => {
+  runInTimeZone(timeZone);
+
   afterEach(() => {
     vi.useRealTimers();
   });

@@ -8,12 +8,11 @@ import { PendingIndirectRequestsTable } from "@/features/vertretung-requests/com
 import { SickFlagsList } from "@/features/handlungsbedarf/components/sick-flags-list";
 import { OtherFlagsList } from "@/features/handlungsbedarf/components/other-flags-list";
 import { PageSection } from "@/components/page-section";
-import { upcomingWindow } from "@/features/handlungsbedarf/window";
 
 export default async function HandlungsbedarfPage() {
   await requireAdmin();
 
-  const { from, to } = upcomingWindow();
+  const { from, to } = HandlungsbedarfFacade.upcomingWindow();
 
   const [
     rawRequests,

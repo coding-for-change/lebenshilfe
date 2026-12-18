@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { HandlungsbedarfFacade } from "./facade";
 import { WINDOW_DAYS, upcomingWindow } from "./window";
 
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
@@ -42,5 +43,13 @@ describe("upcomingWindow", () => {
 
     expect(from).toEqual(day("2026-03-29"));
     expect((to.getTime() - from.getTime()) / 86_400_000).toBe(WINDOW_DAYS);
+  });
+
+  it("is the window the facade gives the page", () => {
+    const now = new Date("2026-11-30T23:30:00.000Z");
+
+    expect(HandlungsbedarfFacade.upcomingWindow(now)).toEqual(
+      upcomingWindow(now),
+    );
   });
 });

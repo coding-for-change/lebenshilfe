@@ -103,6 +103,7 @@ export default async function LandingPage() {
 
   return (
     <SchoolAssistantApp
+      today={today.toISOString().slice(0, 10)}
       currentUser={{
         id: user.id,
         name: profile?.name ?? "",

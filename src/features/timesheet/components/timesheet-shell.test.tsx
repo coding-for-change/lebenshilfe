@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   afterAll,
@@ -9,6 +9,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { todayIsoBerlin } from "@/lib/dates";
 import { emptyAssignmentsByWeekday } from "../weekday";
 import type { ChildAbsenceItem } from "./timesheet-shell";
 import { SchoolAssistantApp } from "./timesheet-shell";
@@ -75,11 +76,11 @@ const CHILD = {
 const MONDAY_0030_BERLIN = "2027-01-31T23:30:00.000Z";
 const SUNDAY_2330_BERLIN = "2027-01-31T22:30:00.000Z";
 
-function renderAt(now: string, childAbsences: ChildAbsenceItem[] = []) {
-  vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
-  const user = userEvent.setup();
-  render(
+/** The time recording as the page renders it at `now` (UTC). */
+function app(now: string, childAbsences: ChildAbsenceItem[] = []) {
+  return (
     <SchoolAssistantApp
+      today={todayIsoBerlin(new Date(now))}
       currentUser={{
         id: USER_ID,
         name: "Testperson Eins",
@@ -92,12 +93,25 @@ function renderAt(now: string, childAbsences: ChildAbsenceItem[] = []) {
       childAbsences={childAbsences}
       assignmentsByWeekday={emptyAssignmentsByWeekday()}
       childSchoolHolidays={[]}
-    />,
+    />
   );
-  return user;
+}
+
+function renderAt(now: string, childAbsences: ChildAbsenceItem[] = []) {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
+  const user = userEvent.setup();
+  const { rerender } = render(app(now, childAbsences));
+  // AutoRefresh's router.refresh() at a later time: the server renders the
+  // page again, and the client keeps its state.
+  const refreshAt = (later: string, laterAbsences = childAbsences) => {
+    vi.setSystemTime(new Date(later));
+    rerender(app(later, laterAbsences));
+  };
+  return { user, refreshAt };
 }
 
 const heading = () => screen.getByRole("heading", { level: 1 });
+const dateField = () => screen.getByLabelText("Datum");
 const dayLabel = () => heading().nextElementSibling;
 const button = (name: string) => screen.getByRole("button", { name });
 // The sidebar and the bottom tab bar both switch tabs.
@@ -111,7 +125,7 @@ describe("SchoolAssistantApp: today is the Berlin date", () => {
 
   describe("at 00:30 in Berlin, before UTC has the new day", () => {
     it("opens the day view on the new day, labelled as today", async () => {
-      const user = renderAt(MONDAY_0030_BERLIN);
+      const { user } = renderAt(MONDAY_0030_BERLIN);
 
       expect(heading()).toHaveTextContent("Montag, 1. Februar");
       expect(dayLabel()).toHaveTextContent("Heute");
@@ -124,7 +138,7 @@ describe("SchoolAssistantApp: today is the Berlin date", () => {
     });
 
     it("goes to the new day with Heute in the day view", async () => {
-      const user = renderAt(MONDAY_0030_BERLIN);
+      const { user } = renderAt(MONDAY_0030_BERLIN);
 
       await user.click(button("Vorherige Woche"));
       expect(heading()).toHaveTextContent("Montag, 25. Januar");
@@ -135,7 +149,7 @@ describe("SchoolAssistantApp: today is the Berlin date", () => {
     });
 
     it("opens the week view on the new week and goes back to it with Heute", async () => {
-      const user = renderAt(MONDAY_0030_BERLIN);
+      const { user } = renderAt(MONDAY_0030_BERLIN);
 
       await openTab(user, "Woche");
       expect(heading()).toHaveTextContent("1.–7. Feb");
@@ -149,7 +163,7 @@ describe("SchoolAssistantApp: today is the Berlin date", () => {
     });
 
     it("opens the month view on the new month and goes back to it with Heute", async () => {
-      const user = renderAt(MONDAY_0030_BERLIN);
+      const { user } = renderAt(MONDAY_0030_BERLIN);
 
       await openTab(user, "Lehrer Ansicht");
       expect(heading()).toHaveTextContent("Februar 2027");
@@ -161,7 +175,7 @@ describe("SchoolAssistantApp: today is the Berlin date", () => {
       expect(heading()).toHaveTextContent("Februar 2027");
     });
 
-    it("offers to withdraw an own sick report for the new day", () => {
+    it("offers to withdraw a child's sick report the Schulbegleiter made for the new day", () => {
       renderAt(MONDAY_0030_BERLIN, [
         {
           id: "absence-1",
@@ -179,7 +193,7 @@ describe("SchoolAssistantApp: today is the Berlin date", () => {
 
   describe("at 23:30 in Berlin, before midnight", () => {
     it("keeps the previous day, week and month as today", async () => {
-      const user = renderAt(SUNDAY_2330_BERLIN, [
+      const { user } = renderAt(SUNDAY_2330_BERLIN, [
         {
           id: "absence-1",
           childId: CHILD.id,
@@ -227,5 +241,114 @@ describe("SchoolAssistantApp on a device set to New York time", () => {
 
     expect(heading()).toHaveTextContent("Montag, 1. Februar");
     expect(dayLabel()).toHaveTextContent("Heute");
+  });
+});
+
+// The iOS home-screen app stays open for days. AutoRefresh's router.refresh()
+// brings new server data when it comes back into view, but keeps the client
+// state, so the page has to move on to a new day by itself.
+describe("SchoolAssistantApp on a page left open overnight", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const SUNDAY_1600_BERLIN = "2027-01-31T15:00:00.000Z";
+  const MONDAY_0800_BERLIN = "2027-02-01T07:00:00.000Z";
+
+  it("shows the new day as Heute after the first refresh, and + starts a new entry on it", async () => {
+    const { user, refreshAt } = renderAt(SUNDAY_1600_BERLIN);
+    expect(heading()).toHaveTextContent("Sonntag, 31. Januar");
+
+    refreshAt(MONDAY_0800_BERLIN);
+
+    expect(heading()).toHaveTextContent("Montag, 1. Februar");
+    expect(dayLabel()).toHaveTextContent("Heute");
+    await user.click(button("Neuer Eintrag"));
+    expect(dateField()).toHaveValue("2027-02-01");
+  });
+
+  it("moves the week and month views on to the new week and month", async () => {
+    const { user, refreshAt } = renderAt(SUNDAY_1600_BERLIN);
+
+    refreshAt(MONDAY_0800_BERLIN);
+
+    await openTab(user, "Woche");
+    expect(heading()).toHaveTextContent("1.–7. Feb");
+    await openTab(user, "Lehrer Ansicht");
+    expect(heading()).toHaveTextContent("Februar 2027");
+  });
+
+  it("offers to withdraw a child's sick report made on the new day", () => {
+    const { refreshAt } = renderAt(SUNDAY_1600_BERLIN);
+
+    refreshAt(MONDAY_0800_BERLIN, [
+      {
+        id: "absence-1",
+        childId: CHILD.id,
+        date: "2027-02-01",
+        note: null,
+        createdByUserId: USER_ID,
+      },
+    ]);
+
+    expect(screen.getByText("Ben Beispiel ist krank gemeldet")).toBeVisible();
+    expect(button("Zurücknehmen")).toBeEnabled();
+  });
+
+  it("moves on to the new day when the page comes back into view without reaching the server", async () => {
+    const { user } = renderAt(SUNDAY_2330_BERLIN);
+
+    // Offline: no refresh, the page only learns the time from the device.
+    // 00:30 in Berlin, while UTC still has Sunday.
+    vi.setSystemTime(new Date(MONDAY_0030_BERLIN));
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(heading()).toHaveTextContent("Montag, 1. Februar");
+    expect(dayLabel()).toHaveTextContent("Heute");
+    await user.click(button("Neuer Eintrag"));
+    expect(dateField()).toHaveValue("2027-02-01");
+  });
+
+  it("stays on a day, week and month the user went to", async () => {
+    const { user, refreshAt } = renderAt(SUNDAY_1600_BERLIN);
+    await user.click(button("Vorherige Woche"));
+    expect(heading()).toHaveTextContent("Sonntag, 24. Januar");
+    await openTab(user, "Woche");
+    await user.click(button("Vorherige Woche"));
+    expect(heading()).toHaveTextContent("18.–24. Jan");
+    await openTab(user, "Lehrer Ansicht");
+    await user.click(button("Vorheriger Monat"));
+    expect(heading()).toHaveTextContent("Dezember 2026");
+
+    refreshAt(MONDAY_0800_BERLIN);
+
+    expect(heading()).toHaveTextContent("Dezember 2026");
+    await openTab(user, "Woche");
+    expect(heading()).toHaveTextContent("18.–24. Jan");
+    await openTab(user, "Tag");
+    expect(heading()).toHaveTextContent("Sonntag, 24. Januar");
+    expect(dayLabel()).toHaveTextContent("8 Tage zurück");
+  });
+
+  it("keeps an open entry form as it is; + then starts on the new day", async () => {
+    // Monday 23:30 and Tuesday 00:30 in Berlin: both are school days.
+    const { user, refreshAt } = renderAt("2027-02-01T22:30:00.000Z");
+    await user.click(button("Neuer Eintrag"));
+    await user.type(screen.getByLabelText("Notiz (optional)"), "Ausflug");
+
+    refreshAt("2027-02-01T23:30:00.000Z");
+
+    // What was typed stays, the date included.
+    expect(dateField()).toHaveValue("2027-02-01");
+    expect(screen.getByLabelText("Notiz (optional)")).toHaveValue("Ausflug");
+
+    await user.keyboard("{Escape}");
+    expect(dayLabel()).toHaveTextContent("Heute");
+    expect(heading()).toHaveTextContent("Dienstag, 2. Februar");
+    await user.click(button("Neuer Eintrag"));
+    expect(dateField()).toHaveValue("2027-02-02");
+    expect(screen.getByLabelText("Notiz (optional)")).toHaveValue("");
   });
 });

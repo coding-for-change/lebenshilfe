@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   currentMonthInBerlin,
+  isFutureIsoDate,
   isMonthOverInBerlin,
   isoDateInBerlin,
   todayBerlinUtcMidnight,
@@ -193,5 +194,81 @@ describe("isMonthOverInBerlin", () => {
     ["any month of a later year", "2026-11-15T12:00:00.000Z", 2027, 1, false],
   ] as const)("%s", (_, now, year, month, over) => {
     expect(isMonthOverInBerlin(year, month, new Date(now))).toBe(over);
+  });
+});
+
+describe("isFutureIsoDate", () => {
+  it.each([
+    // [what, now (UTC), date, future]
+    [
+      "tomorrow is in the future",
+      "2026-12-01T10:00:00.000Z",
+      "2026-12-02",
+      true,
+    ],
+    [
+      "a day next year is in the future",
+      "2026-12-01T10:00:00.000Z",
+      "2027-01-01",
+      true,
+    ],
+    [
+      "today is not in the future",
+      "2026-12-01T10:00:00.000Z",
+      "2026-12-01",
+      false,
+    ],
+    [
+      "yesterday is not in the future",
+      "2026-12-01T10:00:00.000Z",
+      "2026-11-30",
+      false,
+    ],
+    // UTC still has 30 November (30 June), Berlin already the 1st.
+    [
+      "the 1st is today at 00:30 on 1 December in Berlin",
+      "2026-11-30T23:30:00.000Z",
+      "2026-12-01",
+      false,
+    ],
+    [
+      "the 2nd is in the future at 00:30 on 1 December in Berlin",
+      "2026-11-30T23:30:00.000Z",
+      "2026-12-02",
+      true,
+    ],
+    [
+      "the 1st is today at 00:30 on 1 July in Berlin (summer time)",
+      "2026-06-30T22:30:00.000Z",
+      "2026-07-01",
+      false,
+    ],
+    [
+      "the 1st is in the future at 23:30 on 30 November in Berlin",
+      "2026-11-30T22:30:00.000Z",
+      "2026-12-01",
+      true,
+    ],
+    [
+      "the 1st is in the future at 23:30 on 30 June in Berlin (summer time)",
+      "2026-06-30T21:30:00.000Z",
+      "2026-07-01",
+      true,
+    ],
+  ] as const)("%s", (_, now, date, future) => {
+    expect(isFutureIsoDate(date, new Date(now))).toBe(future);
+  });
+
+  it("reads the clock when no time is given", () => {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date("2026-11-30T23:30:00.000Z"),
+    });
+    try {
+      expect(isFutureIsoDate("2026-12-01")).toBe(false);
+      expect(isFutureIsoDate("2026-12-02")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

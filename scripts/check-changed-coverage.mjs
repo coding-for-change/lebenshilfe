@@ -1,0 +1,497 @@
+// Fails when the lines a pull request adds or changes are not covered by tests.
+//
+//   npm run test:coverage
+//   node scripts/check-changed-coverage.mjs --base origin/main [--min 80]
+//
+// It reads Vitest's coverage report (coverage/coverage-final.json) and
+// `git diff -U0 <base>...HEAD`. For every changed file in the coverage scope
+// (scripts/coverage-scope.mjs, shared with vitest.config.mts) it counts the
+// statements that start on an added or changed line, and how many of them the
+// tests ran. It fails when fewer than --min percent of those statements ran,
+// and lists the uncovered changed lines per file. A changed file in scope that
+// is missing from the report counts as fully uncovered. A change without any
+// coverable lines (docs, config, excluded files) passes.
+//
+// No dependencies: plain Node, so it runs anywhere the repository is checked
+// out.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { coverageExclude, coverageInclude } from "./coverage-scope.mjs";
+
+export const DEFAULT_MIN = 80;
+export const DEFAULT_COVERAGE_FILE = "coverage/coverage-final.json";
+
+// ---------------------------------------------------------------------------
+// Scope: the same globs as Vitest's coverage config.
+
+const REGEX_SPECIAL = /[.+^$()|[\]\\]/;
+
+/** One path segment of a glob (`*`, `?`, `{a,b}`, literals) as a RegExp source. */
+function segmentToRegExpSource(segment) {
+  let source = "";
+  for (let i = 0; i < segment.length; i++) {
+    const char = segment[i];
+    if (char === "*") {
+      source += "[^/]*";
+    } else if (char === "?") {
+      source += "[^/]";
+    } else if (char === "{") {
+      let depth = 1;
+      let j = i + 1;
+      for (; j < segment.length && depth > 0; j++) {
+        if (segment[j] === "{") depth++;
+        if (segment[j] === "}") depth--;
+      }
+      if (depth !== 0) throw new Error(`Unbalanced "{" in glob: ${segment}`);
+      const alternatives = splitAlternatives(segment.slice(i + 1, j - 1));
+      source += `(?:${alternatives.map(segmentToRegExpSource).join("|")})`;
+      i = j - 1;
+    } else {
+      source += REGEX_SPECIAL.test(char) ? `\\${char}` : char;
+    }
+  }
+  return source;
+}
+
+/** Splits "a,b,{c,d}" at the top-level commas. */
+function splitAlternatives(body) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "{") depth++;
+    else if (body[i] === "}") depth--;
+    else if (body[i] === "," && depth === 0) {
+      parts.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(body.slice(start));
+  return parts;
+}
+
+/**
+ * Converts a glob (`**`, `*`, `?`, `{a,b}`) to a RegExp for repository-relative
+ * paths with forward slashes. Wildcards match dotfiles, as in Vitest's
+ * coverage provider (picomatch with `dot: true`).
+ */
+export function globToRegExp(glob) {
+  const segments = glob.split("/");
+  let source = "";
+  segments.forEach((segment, index) => {
+    const last = index === segments.length - 1;
+    if (segment === "**") {
+      // Any number of directories; as the last segment, anything below.
+      source += last ? ".*" : "(?:[^/]+/)*";
+    } else {
+      source += segmentToRegExpSource(segment) + (last ? "" : "/");
+    }
+  });
+  return new RegExp(`^${source}$`);
+}
+
+/** A predicate telling whether a repository-relative path is in scope. */
+export function createScopeMatcher(
+  include = coverageInclude,
+  exclude = coverageExclude,
+) {
+  const includes = include.map(globToRegExp);
+  const excludes = exclude.map(globToRegExp);
+  return (path) =>
+    includes.some((re) => re.test(path)) &&
+    !excludes.some((re) => re.test(path));
+}
+
+// ---------------------------------------------------------------------------
+// The diff.
+
+/** Undoes git's C-style quoting of unusual paths ("a/f\303\274r.ts"). */
+function unquoteGitPath(raw) {
+  if (!raw.startsWith('"')) return raw;
+  const bytes = [];
+  const escapes = { n: 10, t: 9, r: 13, b: 8, f: 12, v: 11, a: 7 };
+  for (let i = 1; i < raw.length - 1; i++) {
+    const char = raw[i];
+    if (char !== "\\") {
+      bytes.push(...Buffer.from(char, "utf8"));
+      continue;
+    }
+    const next = raw[++i];
+    if (/[0-7]/.test(next)) {
+      bytes.push(parseInt(raw.slice(i, i + 3), 8));
+      i += 2;
+    } else {
+      bytes.push(escapes[next] ?? next.charCodeAt(0));
+    }
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+/** The path of a `+++ b/path` line, or null for `+++ /dev/null` (deleted). */
+function parseNewPath(line) {
+  // Git ends the name with a tab when it contains a space.
+  const raw = unquoteGitPath(line.slice(4).replace(/\t$/, ""));
+  if (raw === "/dev/null") return null;
+  return raw.startsWith("b/") ? raw.slice(2) : raw;
+}
+
+/**
+ * Parses `git diff -U0` output into the lines each file gained:
+ * Map<path (after any rename), Map<line number, line text>>.
+ * Deleted files and pure renames have no added lines and are left out.
+ */
+export function parseDiff(diffText) {
+  const files = new Map();
+  const lines = diffText.split("\n");
+  let current = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("+++ ")) {
+      const path = parseNewPath(line);
+      current = path === null ? null : (files.get(path) ?? new Map());
+      if (path !== null) files.set(path, current);
+      continue;
+    }
+    const hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (!hunk) continue;
+    // Walk the hunk by its line counts, so that an added line starting with
+    // "++" or "--" is not mistaken for a file header.
+    let oldLeft = hunk[1] === undefined ? 1 : Number(hunk[1]);
+    let newLeft = hunk[3] === undefined ? 1 : Number(hunk[3]);
+    let lineNumber = Number(hunk[2]);
+    while ((oldLeft > 0 || newLeft > 0) && i + 1 < lines.length) {
+      const body = lines[++i];
+      if (body.startsWith("+")) {
+        current?.set(lineNumber++, body.slice(1));
+        newLeft--;
+      } else if (body.startsWith("-")) {
+        oldLeft--;
+      } else if (body.startsWith(" ")) {
+        // Context line (only with -U1 and up).
+        lineNumber++;
+        oldLeft--;
+        newLeft--;
+      }
+      // "\ No newline at end of file" counts for nothing.
+    }
+  }
+  for (const [path, added] of files) if (added.size === 0) files.delete(path);
+  return files;
+}
+
+// ---------------------------------------------------------------------------
+// Coverage of the changed lines.
+
+/**
+ * Whether an added line is code. Used only for a file missing from the
+ * coverage report, where every code line counts as one uncovered statement.
+ */
+export function isCodeLine(text) {
+  const trimmed = text.trim();
+  return (
+    trimmed !== "" &&
+    !trimmed.startsWith("//") &&
+    !trimmed.startsWith("/*") &&
+    !trimmed.startsWith("*")
+  );
+}
+
+/**
+ * Counts the statements of one file that start on a changed line.
+ * `fileCoverage` is the file's entry in coverage-final.json, or undefined
+ * when the file is missing from the report.
+ */
+export function changedStatements(fileCoverage, addedLines) {
+  if (!fileCoverage) {
+    const uncovered = [...addedLines]
+      .filter(([, text]) => isCodeLine(text))
+      .map(([line]) => line);
+    return { total: uncovered.length, covered: 0, uncoveredLines: uncovered };
+  }
+  let total = 0;
+  let covered = 0;
+  const uncovered = new Set();
+  for (const [id, location] of Object.entries(fileCoverage.statementMap)) {
+    const line = location.start.line;
+    if (!addedLines.has(line)) continue;
+    total++;
+    if (fileCoverage.s[id] > 0) covered++;
+    else uncovered.add(line);
+  }
+  return {
+    total,
+    covered,
+    uncoveredLines: [...uncovered].sort((a, b) => a - b),
+  };
+}
+
+/**
+ * Re-keys coverage-final.json (absolute paths) by repository-relative path.
+ */
+export function coverageByRepoPath(coverageJson, repoRoot) {
+  const root = realPath(repoRoot);
+  const byPath = new Map();
+  for (const [file, fileCoverage] of Object.entries(coverageJson)) {
+    const absolute = fileCoverage.path ?? file;
+    const path = relative(root, realPath(absolute)).split(sep).join("/");
+    byPath.set(path, fileCoverage);
+  }
+  return byPath;
+}
+
+function realPath(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/** Whether `covered` of `total` statements meet `min` percent (exactly). */
+export function meetsMinimum(covered, total, min) {
+  return total === 0 || covered * 100 >= min * total;
+}
+
+/**
+ * Checks the changed lines against the coverage report.
+ * - changes: parseDiff() result
+ * - coverage: Map<repo path, file coverage> (coverageByRepoPath)
+ * - inScope: predicate from createScopeMatcher()
+ */
+export function evaluate({ changes, coverage, inScope, min = DEFAULT_MIN }) {
+  const files = [];
+  const outOfScope = [];
+  for (const [path, addedLines] of changes) {
+    if (!inScope(path)) {
+      outOfScope.push(path);
+      continue;
+    }
+    const fileCoverage = coverage.get(path);
+    const counts = changedStatements(fileCoverage, addedLines);
+    if (counts.total === 0) continue;
+    files.push({ path, missing: !fileCoverage, ...counts });
+  }
+  files.sort((a, b) => a.path.localeCompare(b.path));
+  const total = files.reduce((sum, file) => sum + file.total, 0);
+  const covered = files.reduce((sum, file) => sum + file.covered, 0);
+  return {
+    files,
+    outOfScope: outOfScope.sort(),
+    total,
+    covered,
+    min,
+    passed: meetsMinimum(covered, total, min),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Output.
+
+/** [3, 4, 5, 9, 11, 12] -> "3-5, 9, 11-12" */
+export function formatLineRanges(lines) {
+  const ranges = [];
+  for (const line of lines) {
+    const last = ranges.at(-1);
+    if (last && line === last[1] + 1) last[1] = line;
+    else ranges.push([line, line]);
+  }
+  return ranges
+    .map(([from, to]) => (from === to ? `${from}` : `${from}-${to}`))
+    .join(", ");
+}
+
+/** A percentage rounded down to one decimal, so 79.96 never shows as 80.0. */
+export function formatPercent(covered, total) {
+  if (total === 0) return "-";
+  return `${(Math.floor((covered * 1000) / total) / 10).toFixed(1)}%`;
+}
+
+export function formatReport(result, { base }) {
+  const out = [];
+  out.push(`Changed-lines coverage against ${base} (minimum ${result.min}%)`);
+  out.push("");
+  if (result.files.length === 0) {
+    out.push("No coverable lines changed.");
+  } else {
+    const rows = result.files.map((file) => [
+      file.path + (file.missing ? " (not in coverage report)" : ""),
+      String(file.total),
+      String(file.covered),
+      formatPercent(file.covered, file.total),
+      file.uncoveredLines.length ? formatLineRanges(file.uncoveredLines) : "-",
+    ]);
+    const header = ["File", "Stmts", "Covered", "%", "Uncovered changed lines"];
+    const widths = header.map((title, column) =>
+      Math.max(title.length, ...rows.map((row) => row[column].length)),
+    );
+    const formatRow = (row) =>
+      row
+        .map((cell, column) =>
+          column === row.length - 1 ? cell : cell.padEnd(widths[column]),
+        )
+        .join("  ");
+    out.push(formatRow(header));
+    out.push(formatRow(widths.map((width) => "-".repeat(width))));
+    for (const row of rows) out.push(formatRow(row));
+  }
+  if (result.outOfScope.length > 0) {
+    out.push("");
+    out.push(
+      `Not checked (outside the coverage scope): ${result.outOfScope.length} file(s)`,
+    );
+    for (const path of result.outOfScope) out.push(`  ${path}`);
+  }
+  out.push("");
+  const summary = `${result.covered}/${result.total} changed statements covered (${formatPercent(result.covered, result.total)})`;
+  if (result.total === 0) {
+    out.push("PASSED: no coverable changed lines.");
+  } else if (result.passed) {
+    out.push(`PASSED: ${summary}.`);
+  } else {
+    out.push(`FAILED: ${summary}, below the minimum of ${result.min}%.`);
+    out.push(
+      "Add tests that run the uncovered changed lines listed above (npm run test:coverage).",
+    );
+  }
+  return out.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// CLI.
+
+export function parseArgs(argv) {
+  const options = {
+    base: undefined,
+    min: DEFAULT_MIN,
+    coverageFile: DEFAULT_COVERAGE_FILE,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const [flag, inline] = argv[i].split(/=(.*)/s, 2);
+    const value = () => {
+      const next = inline ?? argv[++i];
+      if (next === undefined) throw new UsageError(`${flag} needs a value`);
+      return next;
+    };
+    if (flag === "--base") options.base = value();
+    else if (flag === "--coverage") options.coverageFile = value();
+    else if (flag === "--min") {
+      const raw = value();
+      const min = Number(raw);
+      if (raw.trim() === "" || !Number.isFinite(min) || min < 0 || min > 100) {
+        throw new UsageError(
+          `--min must be a number from 0 to 100, got "${raw}"`,
+        );
+      }
+      options.min = min;
+    } else throw new UsageError(`Unknown argument: ${argv[i]}`);
+  }
+  if (!options.base) throw new UsageError("--base <git ref> is required");
+  if (options.base.startsWith("-")) {
+    throw new UsageError(`--base must be a git ref, got "${options.base}"`);
+  }
+  return options;
+}
+
+export class UsageError extends Error {}
+
+function git(args, cwd) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+/** The PR's diff: what HEAD changed since it branched off `base`. */
+export function readDiff(base, repoRoot) {
+  return git(
+    [
+      "-c",
+      "core.quotePath=false",
+      "diff",
+      "-U0",
+      "-M",
+      "--no-color",
+      "--no-ext-diff",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      `${base}...HEAD`,
+    ],
+    repoRoot,
+  );
+}
+
+export function main(
+  argv,
+  { cwd = process.cwd(), log = console.log, error = console.error } = {},
+) {
+  let options;
+  try {
+    options = parseArgs(argv);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    error(`${e.message}\n`);
+    error(
+      "Usage: node scripts/check-changed-coverage.mjs --base <git ref> [--min 80] [--coverage coverage/coverage-final.json]",
+    );
+    return 2;
+  }
+
+  const repoRoot = git(["rev-parse", "--show-toplevel"], cwd).trim();
+  const coverageFile = isAbsolute(options.coverageFile)
+    ? options.coverageFile
+    : resolve(cwd, options.coverageFile);
+  if (!existsSync(coverageFile)) {
+    error(
+      `No coverage report at ${coverageFile}. Run \`npm run test:coverage\` first.`,
+    );
+    return 2;
+  }
+
+  let diff;
+  try {
+    diff = readDiff(options.base, repoRoot);
+  } catch (e) {
+    error(
+      `Could not diff ${options.base}...HEAD. Is the base fetched, with enough history for a merge base?\n${e.stderr ?? e.message}`,
+    );
+    return 2;
+  }
+
+  const coverage = coverageByRepoPath(
+    JSON.parse(readFileSync(coverageFile, "utf8")),
+    repoRoot,
+  );
+  const inScope = createScopeMatcher();
+  // Vitest reports only files in its coverage scope. A reported file outside
+  // this script's scope means the two were configured apart: then changed
+  // lines of such files would go unchecked.
+  const unexpected = [...coverage.keys()].filter((path) => !inScope(path));
+  if (unexpected.length > 0) {
+    error(
+      "The coverage report has files outside scripts/coverage-scope.mjs. " +
+        "vitest.config.mts must take its coverage include/exclude from there:\n" +
+        unexpected.map((path) => `  ${path}`).join("\n"),
+    );
+    return 2;
+  }
+
+  const result = evaluate({
+    changes: parseDiff(diff),
+    coverage,
+    inScope,
+    min: options.min,
+  });
+  log(formatReport(result, options));
+  return result.passed ? 0 : 1;
+}
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  process.exitCode = main(process.argv.slice(2));
+}

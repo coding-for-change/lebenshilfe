@@ -55,6 +55,19 @@ export default defineConfig({
       exclude: coverageExclude,
       reporter: ["text-summary", "json", "json-summary", "lcov"],
       reportsDirectory: "./coverage",
+      // A floor for the whole codebase: the coverage measured when it was set,
+      // rounded down to whole percent. These may only be raised, never
+      // lowered. Raise them when coverage grows. New code is held to 80% of
+      // its changed lines by scripts/check-changed-coverage.mjs, which keeps
+      // the totals going up.
+      // Measured on test/infrastructure: statements 3.38%, branches 3.14%,
+      // functions 1.78%, lines 3.19%.
+      thresholds: {
+        statements: 3,
+        branches: 3,
+        functions: 1,
+        lines: 3,
+      },
     },
   },
 });

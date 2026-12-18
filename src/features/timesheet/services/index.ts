@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 import { uploadSignaturePng } from "@/lib/storage";
 import { EventType } from "@/generated/prisma";

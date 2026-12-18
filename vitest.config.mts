@@ -16,7 +16,18 @@ import { coverageExclude, coverageInclude } from "./scripts/coverage-scope.mjs";
 // section are new here.
 export default defineConfig({
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+      // Server code starts with `import "server-only"`. That package throws
+      // on import unless the `react-server` export condition is set, which
+      // plain Node never sets. Setting that condition here instead would also
+      // load React's server build and break the component tests, so the
+      // import resolves to an empty stub. Next.js still enforces the marker in
+      // `next build`; tests/lint/server-only.test.ts checks it is in place.
+      "server-only": fileURLToPath(
+        new URL("./tests/stubs/server-only.ts", import.meta.url),
+      ),
+    },
   },
   test: {
     setupFiles: ["./tests/setup.ts"],

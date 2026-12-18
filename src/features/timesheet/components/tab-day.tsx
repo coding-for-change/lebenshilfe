@@ -658,7 +658,11 @@ export function TabDay({
       )}
 
       {workEvents.length > 0 && (
-        <div className="space-y-2">
+        <div
+          className="space-y-2"
+          role="list"
+          aria-label="Einträge"
+        >
           {workEvents.map((ev) => {
             const child = ev.child;
             const dur =
@@ -701,6 +705,7 @@ export function TabDay({
             return (
               <Card
                 key={ev.id}
+                role="listitem"
                 className="p-4"
               >
                 <div>

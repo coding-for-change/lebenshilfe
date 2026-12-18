@@ -110,8 +110,11 @@ export function SignaturePadDialog({
         </p>
 
         <div className="relative rounded-xl border-2 border-dashed border-border bg-white">
+          {/* A drawing surface has no accessible role or name; the
+              end-to-end tests find it by its test id. */}
           <canvas
             ref={attachCanvas}
+            data-testid="signature-canvas"
             className="block h-[220px] w-full touch-none rounded-xl"
           />
           {!hasInk && (

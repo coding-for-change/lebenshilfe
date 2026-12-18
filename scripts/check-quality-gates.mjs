@@ -11,15 +11,16 @@
 //    patterns.
 // 3. In .github/workflows/ci.yml the "test" job must be exactly the canonical
 //    copy below (only comments, blank lines and the version of an action may
-//    differ): it runs, unconditionally, `npm run test:coverage` (whose script
-//    in package.json may not change), the changed-lines gate (with a --min no
-//    lower than on the base) and this check, with TEST_DATABASE_URL set in
-//    the job's env and in no step's. Every job must be in the `needs` of the
-//    "all-required" job, which must otherwise be its canonical copy below
-//    (`if: always()` and a script that counts only "success"). In both jobs
+//    differ, and what only makes the job stricter, see STRICTER): it runs,
+//    unconditionally, `npm run test:coverage` (whose script in package.json
+//    may not change), the changed-lines gate (with a --min no lower than on
+//    the base) and this check, with TEST_DATABASE_URL set in the job's env and
+//    in no step's. Every job must be in the `needs` of the "all-required"
+//    job, which must otherwise be its canonical copy below (`if: always()`
+//    and a script that counts only "success"), or only stricter. In both jobs
 //    every step that runs a command has `shell: bash`, so no `defaults:` can
-//    swap in a shell that skips it. So any change to either job needs the
-//    same change here.
+//    swap in a shell that skips it. So any other change to either job needs
+//    the same change here.
 // 4. Coverage ignore hints (for v8, c8, istanbul or node:coverage) in code in
 //    the coverage scope, and lines that skip, focus or postpone tests in test
 //    files, need an exception entry each: every such line in the file counts,
@@ -38,7 +39,10 @@
 //    file's (x.test.ts to x.ts) fails: its tests would leave the run unseen.
 //
 // In CI (with --test-report) this copy also runs the base branch's copies of
-// this check and of the changed-lines gate, and fails when either fails. That
+// this check and of the changed-lines gate, and fails when either fails. The
+// base branch's copy compares the jobs with its own canonical copies, and
+// accepts a job that is only stricter than them, so a pull request that only
+// makes a job stricter passes there too, in one pull request. That
 // is a second opinion, not a guarantee: it runs only because this copy calls
 // it, so a pull request that changes this copy can also drop the call. Code
 // that the test job runs before this check (tests, configs, npm scripts) could
@@ -53,7 +57,9 @@
 // is gone. Changing this script, the exceptions or the gates is a decision for
 // a person: see "Test coverage and the test gates" in AGENTS.md.
 //
-// No dependencies: plain Node and git, like check-changed-coverage.mjs.
+// No dependencies: plain Node and git, like check-changed-coverage.mjs. What
+// counts as stricter comes from check-dependency-policy.mjs, which the audit
+// job uses the same way.
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -68,6 +74,12 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import {
+  isSameOrStricter,
+  stricterDifference,
+} from "./check-dependency-policy.mjs";
+
+export { isSameOrStricter };
 
 export const VITEST_CONFIG = "vitest.config.mts";
 export const COVERAGE_SCOPE = "scripts/coverage-scope.mjs";
@@ -96,6 +108,7 @@ export const BASE_COPY_FILES = [
   "check-quality-gates.mjs",
   "check-changed-coverage.mjs",
   "coverage-scope.mjs",
+  "check-dependency-policy.mjs",
 ];
 // Test files that must run whatever vitest.config.mts selects: the files
 // Vitest names test files (its default include,
@@ -186,7 +199,8 @@ export const TESTS_JOB_CANONICAL = `  ${TESTS_JOB}:
           path: coverage/`;
 // The canonical copy of the aggregator job, which decides whether every
 // required job passed: only comments, blank lines and the jobs listed in
-// `needs` may differ (every job must be there, see aggregatorViolations()).
+// `needs` may differ (every job must be there, see aggregatorViolations()),
+// and steps added after its last one (see STRICTER).
 export const AGGREGATOR_CANONICAL = `  all-required:
     name: All required CI passed
     if: always()
@@ -205,6 +219,31 @@ export const AGGREGATOR_CANONICAL = `  all-required:
             exit 1
           fi
           echo "Every required job succeeded."`;
+
+/**
+ * The --min of the changed-lines gate, which may only go up, to at most 100
+ * (check-changed-coverage.mjs refuses more): a StricterValue, see
+ * check-dependency-policy.mjs.
+ */
+export const STRICTER_MIN = {
+  pattern:
+    /^(node scripts\/check-changed-coverage\.mjs --base "origin\/\$BASE_REF" --min )(\d+(?:\.\d+)?)$/,
+  stricter: (found, expected) =>
+    Number(found) >= Number(expected) && Number(found) <= 100,
+  rule: (expected) =>
+    `--min may only stay ${expected} or go up, to at most 100`,
+};
+
+// What may be stricter in each job than in its canonical copy, so that it
+// passes in one pull request, also on the base branch's copy of this check
+// (see "Stricter is fine" in check-dependency-policy.mjs): a higher --min in
+// the test job, and in both jobs steps added after the last one that only run
+// a command (`run:` and `shell: bash`, at most a `name:`). A job added to the
+// needs of the aggregator was already fine.
+export const STRICTER = {
+  [TESTS_JOB]: { stricter: [STRICTER_MIN], steps: true },
+  [AGGREGATOR_JOB]: { stricter: [], steps: true },
+};
 
 const violation = (rule, target, value, message) => ({
   rule,
@@ -650,12 +689,16 @@ export function testsJobViolations(ci) {
   }
   // Everything the rules below do not name: the job must be its canonical
   // copy. They stay, so that a weakened canonical copy still fails.
-  const difference = jobDifference(job, TESTS_JOB_CANONICAL);
+  const difference = jobDifference(
+    job,
+    TESTS_JOB_CANONICAL,
+    STRICTER[TESTS_JOB],
+  );
   if (difference !== null) {
     add(
       "tests-job",
       "definition",
-      `the "${TESTS_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}. Any other key or value (such as a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ. If a person approved the change, change the canonical copy too.`,
+      `the "${TESTS_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Any other key or value (such as a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the tests or the gates off; only comments, blank lines, the versions of actions and what only makes the job stricter (a higher --min, up to 100, and steps added after the last one that only run a command) may differ. If a person approved the change, change the canonical copy too.`,
     );
   }
   const always = "it must always run and fail the build";
@@ -812,7 +855,7 @@ export function aggregatorViolations(ci) {
     found.push(
       add(
         "definition",
-        `the "${AGGREGATOR_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}. Its script decides whether every required job passed, and a skipped or cancelled job must fail it; only the jobs in \`needs\` may change.`,
+        `the "${AGGREGATOR_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Its script decides whether every required job passed, and a skipped or cancelled job must fail it; only the jobs in \`needs\` may change, and steps added after the last one that only run a command.`,
       ),
     );
   }
@@ -832,6 +875,9 @@ export function aggregatorViolations(ci) {
 
 /** A line of a job for a message; `none` when there is no such line. */
 const describeLine = (line, none) => (line === null ? none : `\`${line}\``);
+/** Why a stricter change went too far, for a message, or "". */
+const describeReason = ({ reason }) =>
+  reason === undefined ? "" : ` (${reason})`;
 
 /**
  * The lines of a job that count: no blank lines or full-line comments, no
@@ -858,27 +904,31 @@ function significantLines(lines, { anyNeeds = false } = {}) {
 
 /**
  * The first line where a job (`jobLines`, the lines below its `  id:` line)
- * differs from its canonical copy (`canonical`, with the `  id:` line), as
- * { expected, found } (null for no line), or null. See significantLines().
+ * differs from its canonical copy (`canonical`, with the `  id:` line) other
+ * than by being stricter, as { expected, found } (null for no line) and a
+ * `reason` when a stricter change went too far, or null. See
+ * significantLines(); `options`: `anyNeeds`, and what may be stricter
+ * (STRICTER, stricterDifference() in check-dependency-policy.mjs).
  */
-export function jobDifference(jobLines, canonical, options) {
+export function jobDifference(jobLines, canonical, options = {}) {
   const [head, ...rest] = canonical.split("\n");
   const found = significantLines([head, ...jobLines], options);
   const expected = significantLines([head, ...rest], options);
-  for (let i = 0; i < Math.max(found.length, expected.length); i++) {
-    if (found[i] !== expected[i]) {
-      return {
-        expected: expected[i]?.trim() ?? null,
-        found: found[i]?.trim() ?? null,
-      };
-    }
-  }
-  return null;
+  const difference = stricterDifference(expected, found, options);
+  if (difference === null) return null;
+  return {
+    expected: difference.expected?.trim() ?? null,
+    found: difference.found?.trim() ?? null,
+    ...(difference.reason === undefined ? {} : { reason: difference.reason }),
+  };
 }
 
 /** jobDifference() of the aggregator job, whose `needs` may list any jobs. */
 export const aggregatorDifference = (jobLines) =>
-  jobDifference(jobLines, AGGREGATOR_CANONICAL, { anyNeeds: true });
+  jobDifference(jobLines, AGGREGATOR_CANONICAL, {
+    anyNeeds: true,
+    ...STRICTER[AGGREGATOR_JOB],
+  });
 
 /** 5. Vitest configs besides vitest.config.mts (repository paths). */
 export function otherConfigViolations(paths) {

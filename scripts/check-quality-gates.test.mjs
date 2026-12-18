@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { configDefaults } from "vitest/config";
 import { createScopeMatcher } from "./check-changed-coverage.mjs";
+import { ADDED_STEP_RULE } from "./check-dependency-policy.mjs";
 import {
   AGGREGATOR_CANONICAL,
   aggregatorDifference,
@@ -53,6 +54,8 @@ import {
   REQUIRED_TEST_GLOBS,
   RULES,
   SELF,
+  STRICTER,
+  STRICTER_MIN,
   scopeSourceViolations,
   scopeViolations,
   skippedTestViolations,
@@ -856,8 +859,40 @@ describe("the test job", () => {
         (text) => text.replace(/mysql:8\.0@sha256:[0-9a-f]+/, "mysql:8.0"),
       ],
       [
-        "a raised --min (the canonical copy must change too)",
-        (text) => replace(text, "--min 80", "--min 85"),
+        "a raised --min with anything else changed in the command",
+        (text) =>
+          replace(
+            text,
+            '--base "origin/$BASE_REF" --min 80',
+            '--base "origin/main" --min 85',
+          ),
+      ],
+      [
+        "a check step added before the existing ones",
+        (text) =>
+          replace(
+            text,
+            "      - name: Checkout repository\n",
+            "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n\n      - name: Checkout repository\n",
+          ),
+      ],
+      [
+        "a check step added between the tests and the gates",
+        (text) =>
+          replace(
+            text,
+            "      - name: Check coverage of changed lines\n",
+            "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n      - name: Check coverage of changed lines\n",
+          ),
+      ],
+      [
+        "a key added to the last step",
+        (text) =>
+          replace(
+            text,
+            "          path: coverage/\n",
+            "          path: coverage/\n          retention-days: 1\n",
+          ),
       ],
     ])("refuses %s", (_, change) => {
       const result = check({ head: { ci: change(CI) } });
@@ -865,7 +900,7 @@ describe("the test job", () => {
       expect(
         result.violations.find((v) => v.target === "definition").message,
       ).toMatch(
-        /^\.github\/workflows\/ci\.yml: the "test" job differs from its canonical copy in scripts\/check-quality-gates\.mjs: expected .*, found .*\. Any other key or value \(such as a shell other than `shell: bash`, working-directory:, defaults: or env:\), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ\. If a person approved the change, change the canonical copy too\.$/,
+        /^\.github\/workflows\/ci\.yml: the "test" job differs from its canonical copy in scripts\/check-quality-gates\.mjs: expected .*, found .*\. Any other key or value \(such as a shell other than `shell: bash`, working-directory:, defaults: or env:\), step or order of steps could switch the tests or the gates off; only comments, blank lines, the versions of actions and what only makes the job stricter \(a higher --min, up to 100, and steps added after the last one that only run a command\) may differ\. If a person approved the change, change the canonical copy too\.$/,
       );
     });
 
@@ -932,7 +967,18 @@ describe("the test job", () => {
             "          path: coverage/\n      - run: echo more\n",
           ),
         ),
-      ).toContain("expected no more lines, found `- run: echo more`.");
+      ).toContain(
+        `expected no more lines, found \`- run: echo more\` (${ADDED_STEP_RULE}).`,
+      );
+      expect(
+        message(
+          replace(
+            CI,
+            "          path: coverage/\n",
+            "          path: coverage/\n    timeout-minutes: 1\n",
+          ),
+        ),
+      ).toContain("expected no more lines, found `timeout-minutes: 1`.");
       const upload = TEST_JOB.slice(
         TEST_JOB.indexOf("      - name: Upload coverage report"),
       );
@@ -1178,18 +1224,67 @@ describe("the changed-lines gate", () => {
     ).toEqual([definition, key("changed-lines-step", "missing")]);
   });
 
-  it("may not lower --min; raising it changes the canonical copy too", () => {
+  it("may not lower --min", () => {
     const result = check({ head: { ci: replace(CI, "--min 80", "--min 70") } });
     expect(keys(result)).toEqual([
       definition,
       key("changed-lines-min", "--min", 70),
     ]);
+    expect(result.violations[0].message).toContain(
+      'expected `run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80`, found `run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 70` (--min may only stay 80 or go up, to at most 100).',
+    );
     expect(result.violations[1].message).toBe(
       ".github/workflows/ci.yml: the changed-lines gate drops from --min 80 to --min 70.",
     );
-    expect(ci("--min 80", "--min 85")).toEqual([definition]);
-    expect(minViolations(CI, replace(CI, "--min 80", "--min 85"))).toEqual([]);
     expect(minViolations(null, CI)).toEqual([]);
+  });
+
+  // A higher --min only makes the gate stricter, so it passes without a new
+  // canonical copy, in one pull request (AGENTS.md, section 7). It failed
+  // before.
+  it.each([["85"], ["80.5"], ["100"], ["080"]])(
+    "may raise --min without a new canonical copy: %s",
+    (min) => {
+      expect(ci("--min 80", `--min ${min}`)).toEqual([]);
+      expect(
+        minViolations(CI, replace(CI, "--min 80", `--min ${min}`)),
+      ).toEqual([]);
+    },
+  );
+
+  it("may not raise --min above 100, which the gate refuses", () => {
+    const result = check({
+      head: { ci: replace(CI, "--min 80", "--min 101") },
+    });
+    expect(keys(result)).toEqual([definition]);
+    expect(result.violations[0].message).toContain(
+      "(--min may only stay 80 or go up, to at most 100)",
+    );
+  });
+
+  it("may not lower a raised --min again, though the canonical copy has a lower one", () => {
+    const raised = replace(CI, "--min 80", "--min 90");
+    const result = check({
+      base: { ci: raised },
+      head: { ci: replace(CI, "--min 80", "--min 85") },
+    });
+    expect(keys(result)).toEqual([key("changed-lines-min", "--min", 85)]);
+    expect(result.violations[0].message).toBe(
+      ".github/workflows/ci.yml: the changed-lines gate drops from --min 90 to --min 85.",
+    );
+  });
+
+  it("knows only numbers up to 100 as stricter", () => {
+    const { stricter, rule } = STRICTER_MIN;
+    expect(stricter("80", "80")).toBe(true);
+    expect(stricter("99.9", "80")).toBe(true);
+    expect(stricter("79.9", "80")).toBe(false);
+    expect(stricter("100.1", "80")).toBe(false);
+    expect(rule("80")).toBe("--min may only stay 80 or go up, to at most 100");
+    expect(STRICTER).toEqual({
+      test: { stricter: [STRICTER_MIN], steps: true },
+      "all-required": { stricter: [], steps: true },
+    });
   });
 
   it("must run exactly the gate", () => {
@@ -1358,7 +1453,11 @@ describe("the all-required job", () => {
         ...AGGREGATOR_CANONICAL.split("\n").slice(1),
         "      - run: echo more",
       ]),
-    ).toEqual({ expected: null, found: "- run: echo more" });
+    ).toEqual({
+      expected: null,
+      found: "- run: echo more",
+      reason: ADDED_STEP_RULE,
+    });
   });
 
   it("may list its needs in any form, and have comments", () => {
@@ -1396,6 +1495,127 @@ describe("the all-required job", () => {
         target: "all-required",
       }),
     ]);
+  });
+});
+
+// Changes that only make the test or the all-required job stricter pass
+// without a new canonical copy, so they need only one pull request
+// (AGENTS.md, section 7). Each case that passes here failed before, except
+// a job added to the needs, which already passed.
+describe("stricter changes to the frozen jobs", () => {
+  const ci = (text) => keys(check({ head: { ci: text } }));
+  const definition = key("tests-job", "definition");
+  const aggregatorDefinition = key("required-jobs", "definition");
+  const UPLOAD_END = "          path: coverage/\n";
+  const STEP =
+    "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n";
+  /** CI with `lines` added after the last step of the test job. */
+  const testJobWith = (lines) =>
+    replace(CI, UPLOAD_END, `${UPLOAD_END}${lines}`);
+  /** CI with `lines` added after the last step of the aggregator (the last job). */
+  const aggregatorWith = (lines) => `${CI}${lines}`;
+
+  it.each([
+    ["a check step", STEP],
+    [
+      "a step with a run: block, comments and blank lines",
+      "\n      # Also the schema.\n      - shell: bash\n        run: |\n          set -euo pipefail\n\n          npx prisma validate\n",
+    ],
+    ["two steps", `${STEP}      - run: echo done\n        shell: bash\n`],
+  ])("pass: %s added after the last step of either job", (_, lines) => {
+    expect(ci(testJobWith(lines))).toEqual([]);
+    expect(ci(aggregatorWith(lines))).toEqual([]);
+    expect(ci(aggregatorWith(testJobWith(lines)))).toEqual([]);
+  });
+
+  it("pass: a higher --min and a step at the end together", () => {
+    expect(ci(testJobWith(STEP).replace("--min 80", "--min 90"))).toEqual([]);
+  });
+
+  it("pass: a job added to the needs, with the job", () => {
+    const text = replace(
+      replace(CI, "needs: [lint, test]", "needs: [lint, test, docs]"),
+      "  test:\n",
+      "  docs:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run docs\n\n  test:\n",
+    );
+    expect(ci(text)).toEqual([]);
+  });
+
+  it("fail: a job taken out of the needs", () => {
+    expect(ci(replace(CI, "needs: [lint, test]", "needs: [lint]"))).toEqual([
+      key("required-jobs", "test"),
+    ]);
+  });
+
+  // Each line is the first that is refused.
+  it.each([
+    [
+      "`continue-on-error:`",
+      "      - run: echo x\n        shell: bash\n        continue-on-error: true\n",
+      "continue-on-error: true",
+    ],
+    [
+      "`if:`",
+      "      - run: echo x\n        if: always()\n        shell: bash\n",
+      "if: always()",
+    ],
+    ["no `shell: bash`", "      - run: echo x\n", "- run: echo x"],
+    [
+      "a no-op shell",
+      '      - run: echo x\n        shell: "true {0}"\n',
+      'shell: "true {0}"',
+    ],
+    [
+      "its own TEST_DATABASE_URL",
+      '      - run: echo x\n        shell: bash\n        env:\n          TEST_DATABASE_URL: ""\n',
+      "env:",
+    ],
+    [
+      "`uses:`",
+      "      - uses: actions/upload-artifact@v7\n        with:\n          name: x\n",
+      "- uses: actions/upload-artifact@<version>",
+    ],
+    [
+      "`id:`",
+      "      - id: extra\n        run: echo x\n        shell: bash\n",
+      "- id: extra",
+    ],
+  ])("fail: a step added at the end with %s", (_, lines, found) => {
+    const reason = `(${ADDED_STEP_RULE})`;
+    const tests = check({ head: { ci: testJobWith(lines) } });
+    expect(keys(tests)).toContain(definition);
+    expect(
+      tests.violations.find((v) => v.target === "definition").message,
+    ).toContain(`expected no more lines, found \`${found}\` ${reason}.`);
+    const aggregator = check({ head: { ci: aggregatorWith(lines) } });
+    expect(keys(aggregator)).toEqual([aggregatorDefinition]);
+    expect(aggregator.violations[0].message).toContain(
+      `expected no more lines, found \`${found}\` ${reason}.`,
+    );
+  });
+
+  it("fail: a step before or between the existing ones of the aggregator", () => {
+    expect(
+      ci(
+        replace(
+          CI,
+          "      - name: Check that every job succeeded\n",
+          `${STEP}      - name: Check that every job succeeded\n`,
+        ),
+      ),
+    ).toEqual([aggregatorDefinition]);
+  });
+
+  it("fail: a line added to the aggregator's script", () => {
+    expect(
+      ci(
+        replace(
+          CI,
+          '          echo "Every required job succeeded."\n',
+          '          echo "Every required job succeeded."\n          exit 0\n',
+        ),
+      ),
+    ).toEqual([aggregatorDefinition]);
   });
 });
 
@@ -2780,10 +3000,16 @@ describe("main", () => {
     const args = ["--base", "main", "--test-report", "coverage/r.json"];
     const database = { TEST_DATABASE_URL: "mysql://x/app_test" };
     const PRINT_ARGS = 'console.log(process.argv.slice(2).join(" "));\n';
+    const real = (name) => readFileSync(join(REPO, "scripts", name), "utf8");
     const commitBaseCopies = (gates, changed = PRINT_ARGS) => {
       git("checkout", "-q", "main");
       write("scripts/check-quality-gates.mjs", gates);
       write("scripts/check-changed-coverage.mjs", changed);
+      // What counts as stricter, which this check imports.
+      write(
+        "scripts/check-dependency-policy.mjs",
+        real("check-dependency-policy.mjs"),
+      );
       git("add", ".");
       git("commit", "-q", "-m", "base checks");
       git("checkout", "-q", "feature");
@@ -2821,18 +3047,60 @@ describe("main", () => {
 
     it("fails when the base's copy of the changed-lines gate fails, with the head's --min", async () => {
       commitBaseCopies("// passes\n", `${PRINT_ARGS}process.exitCode = 3;\n`);
-      // This branch loosens its own copy, and raises --min (which changes
-      // the test job, so this branch's copy fails too).
+      // This branch loosens its own copy, and raises --min (which only makes
+      // the test job stricter, so this branch's copy passes).
       write("scripts/check-changed-coverage.mjs", "// looser\n");
       write(".github/workflows/ci.yml", CI.replace("--min 80", "--min 85"));
       expect(await run(args, { env: database })).toBe(1);
-      expect(err.slice(-2)).toEqual([
+      expect(err).toEqual([
         "Quality gates: the copy of scripts/check-changed-coverage.mjs on main fails (exit 3):",
         "--base main --min 85",
       ]);
       expect(out).toEqual([
+        "Quality gates: nothing weakened against main; no test was skipped.",
         "Quality gates: the copy of scripts/check-quality-gates.mjs on main passes.",
       ]);
+    });
+
+    // The point of the stricter rule: the base's copy compares with its own
+    // canonical copies, and still lets a stricter job through, so it takes
+    // one pull request. Before, both copies refused it.
+    it("passes a stricter test job and aggregator on the base's real copy too", async () => {
+      commitBaseCopies(
+        real("check-quality-gates.mjs"),
+        real("check-changed-coverage.mjs"),
+      );
+      // Changed, so that the base's copy runs too.
+      write(
+        "scripts/check-quality-gates.mjs",
+        `${real("check-quality-gates.mjs")}// changed\n`,
+      );
+      const step =
+        "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n";
+      write(
+        ".github/workflows/ci.yml",
+        `${replace(
+          replace(CI, "--min 80", "--min 85"),
+          "          path: coverage/\n",
+          `          path: coverage/\n${step}`,
+        )}${step}`,
+      );
+      write("coverage/coverage-final.json", "{}");
+      expect(await run(args, { env: database })).toBe(0);
+      expect(err).toEqual([]);
+      expect(out).toEqual([
+        "Quality gates: nothing weakened against main; no test was skipped.",
+        "Quality gates: the copy of scripts/check-quality-gates.mjs on main passes:",
+        "Quality gates: nothing weakened against main; no test was skipped.",
+        "Quality gates: the copy of scripts/check-changed-coverage.mjs on main passes.",
+      ]);
+      // A lower --min fails on both copies.
+      write(".github/workflows/ci.yml", CI.replace("--min 80", "--min 75"));
+      out.length = 0;
+      expect(await run(args, { env: database })).toBe(1);
+      expect(
+        err.filter((line) => line.includes("drops from --min 80")),
+      ).toHaveLength(2);
     });
 
     it("runs once when the copies are the same", async () => {
@@ -2873,7 +3141,6 @@ describe("main", () => {
     });
 
     it("runs the base's real copy, which does not run its own base's copy", async () => {
-      const real = (name) => readFileSync(join(REPO, "scripts", name), "utf8");
       commitBaseCopies(
         real("check-quality-gates.mjs"),
         real("check-changed-coverage.mjs"),

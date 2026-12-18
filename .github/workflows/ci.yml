@@ -141,7 +141,9 @@ jobs:
       # Fails when the pull request weakens a test gate: a lower coverage
       # threshold or --min, a smaller coverage scope, a change to this job or
       # the all-required job (both are frozen to a canonical copy in the
-      # script; only comments and action versions may change), another Vitest
+      # script; only comments, action versions and what only makes them
+      # stricter may change: a higher --min, a job added to the needs, steps
+      # added after the last one that only run a command), another Vitest
       # config, coverage ignore hints or skipped tests without an entry each,
       # a test file renamed to a non-test name, a test that was skipped or a
       # test file that did not run, or no TEST_DATABASE_URL here. It then runs

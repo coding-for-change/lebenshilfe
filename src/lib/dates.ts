@@ -168,9 +168,16 @@ export function isMonthOverInBerlin(
   );
 }
 
-/** True when a YYYY-MM-DD date lies after today in Europe/Berlin. */
-export function isFutureIsoDate(isoDate: string): boolean {
-  return isoDate > todayIsoBerlin();
+/**
+ * True when a YYYY-MM-DD date lies after today in Europe/Berlin. The entry
+ * form and the server check for work entries both use it, so they agree on
+ * "today" (from midnight in Berlin, not UTC).
+ */
+export function isFutureIsoDate(
+  isoDate: string,
+  now: Date = new Date(),
+): boolean {
+  return isoDate > todayIsoBerlin(now);
 }
 
 /** "HH:MM" → minutes since midnight. */

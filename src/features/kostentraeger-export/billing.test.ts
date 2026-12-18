@@ -346,9 +346,9 @@ describe("a day's direct hours and the Vor-/Nachviertelstunde", () => {
     expect(november.directHours).toBe(4.5);
   });
 
-  // Known bug B1 (#395): per Schulbegleiter, the quarter hours are added once per Schulbegleiter per day, so a shared day bills 30 minutes twice. Remove .fails when fixed.
+  // Known bug B1 (#395): the per-Schulbegleiter sheets bill a shared day for more than the combined export, because each sheet gets its own quarter hours. #395 decides whether the quarter hour is per child or per Schulbegleiter; either way both layouts must bill the same. Remove .fails when fixed.
   it.fails(
-    "per Schulbegleiter, bills a day shared by two Schulbegleiter with one quarter hour per side, like the combined export",
+    "per Schulbegleiter, bills a day shared by two Schulbegleiter as much as the combined export",
     async () => {
       withQuarterHour(true, true);
       events = [
@@ -356,14 +356,21 @@ describe("a day's direct hours and the Vor-/Nachviertelstunde", () => {
         work(ALEX, "2026-11-02", "10:00", "12:00"),
       ];
 
+      const [november] = await combined();
       const documents = await perAssistant();
+      const sheets = documents.map((d) => d.months[0]);
 
-      // Once per day: 07:45 → 12:15 = 4.50 h over both sheets, as in the
-      // combined export. Today each sheet gets both quarter hours:
-      // 07:45 → 10:15 = 2.50 h and 09:45 → 12:15 = 2.50 h, 5.00 h in all.
+      // The sheets together bill what the combined export bills, for the day
+      // and for the month. Today the combined export bills 07:45 → 12:15 =
+      // 4.50 h, and each sheet gets both quarter hours: 07:45 → 10:15 =
+      // 2.50 h and 09:45 → 12:15 = 2.50 h, 5.00 h in all.
       expect(documents).toHaveLength(2);
-      expect(sum(documents.map((d) => d.months[0].directHours))).toBeCloseTo(
-        4.5,
+      expect(sum(sheets.map((m) => day(m, "2026-11-02").hours))).toBeCloseTo(
+        day(november, "2026-11-02").hours,
+        2,
+      );
+      expect(sum(sheets.map((m) => m.directHours))).toBeCloseTo(
+        november.directHours,
         2,
       );
     },

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import {
   EventType,
   Role,
+  SchulbegleiterStatus,
   type Prisma,
   type PrismaClient,
 } from "@/generated/prisma";
@@ -19,17 +20,21 @@ import { isTestDatabaseName } from "../test-database";
 // can overlap with another needs its own database. Start a throwaway MySQL 8
 // with a unique name on a free port (never a shared development database):
 //
-//   docker run -d --name lebenshilfe-test-<you> -e MYSQL_ROOT_PASSWORD=test \
+//   docker run -d --rm --name lebenshilfe-test-<you> -e MYSQL_ROOT_PASSWORD=test \
 //     -e MYSQL_DATABASE=lebenshilfe_test -p 127.0.0.1:<port>:3306 mysql:8
-//   until docker exec lebenshilfe-test-<you> mysqladmin ping -uroot -ptest --silent; do sleep 1; done
 //   export TEST_DATABASE_URL=mysql://root:test@127.0.0.1:<port>/lebenshilfe_test
-//   DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy
+//   # MySQL restarts once while it sets itself up, so retry until it answers.
+//   for try in $(seq 30); do
+//     DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy && break
+//     sleep 2
+//   done
 //   npm test                      # or: npm run test:coverage
-//   docker rm -f lebenshilfe-test-<you>
+//   docker rm -f -v lebenshilfe-test-<you>   # -v: also its data volume
 //
-// The database name must contain "test" (tests/setup.ts refuses any other).
-// Within one run the test files run one at a time (fileParallelism: false in
-// vitest.config.mts), so the files of a single run never collide.
+// The database name must end in "_test" or start with "test_"
+// (tests/test-database.ts; tests/setup.ts and resetDatabase() refuse any
+// other). Within one run the test files run one at a time (fileParallelism:
+// false in vitest.config.mts), so the files of a single run never collide.
 //
 // Factories
 // ---------
@@ -39,15 +44,27 @@ import { isTestDatabaseName } from "../test-database";
 // createVertretung(childId, substituteProfileId), …), then one optional object
 // with any other column under its Prisma field name. createEntry and
 // signedEntry take userId inside that object. Date columns take "YYYY-MM-DD"
-// or a Date (see dateOnly). The defaults describe Monday 2 November 2026,
-// 08:00-12:00, so an entry, a Stundenplan block, a Vertretung and a sick day
-// made with defaults fall on the same slot, in a month that has ended.
+// or a Date at UTC midnight (see dateOnly). The defaults describe Monday
+// 2 November 2026, 08:00-12:00, so an entry, an assignment, a Stundenplan
+// block, a Vertretung and a sick day made with defaults fall on the same slot,
+// in a month that has ended.
+//
+// Because they skip the app, factories can make rows the app never makes.
+// Where one does, its doc comment says so:
+// - createEntry: a WORK entry with neither a child nor a pool.
+// - signedEntry: one signature key per row; the app shares one key between
+//   the rows of a WORK entry for several children, and between the entries a
+//   Schulbegleiter confirms at once.
+// - createInvitation with role SCHOOL_ASSISTANT: an invitation without the
+//   pending profile the app always creates first (use
+//   createInvitedSchoolAssistant for the real thing).
 //
 // Origin: describeDb and resetDatabase from tests/db/helpers.ts on
 // feat/data-subject-export (#381). createUser, createSchoolAssistant,
 // createChild, assign and createEntry come with the Schulbegleiter deletion
 // tests (#378); SIGNATURE, auditRecords and ok()/asText() come with the audit
-// log tests (#380). The other factories and dateOnly are new here.
+// log tests (#380). The other factories and dateOnly are new here; assign()
+// now sets 08:00-12:00 instead of the schema's 08:00-14:00.
 
 /** Runs only with a test database (TEST_DATABASE_URL, see tests/setup.ts). */
 export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);
@@ -87,19 +104,41 @@ export const SIGNATURE = "A".repeat(120);
 /** The default day of every factory: a Monday in a finished month. */
 const DEFAULT_DAY = "2026-11-02";
 
-/** A date column's value: "YYYY-MM-DD" or a Date. */
+/** A date column's value: "YYYY-MM-DD" or a Date at UTC midnight. */
 export type DateInput = string | Date;
 
 /**
  * "2026-11-02" → 2026-11-02T00:00:00.000Z, the way the app stores date
- * columns (UTC midnight). A Date is returned as it is.
+ * columns (UTC midnight). A Date at UTC midnight is returned as it is.
+ *
+ * It throws on anything else, so a test cannot land on another day than it
+ * names:
+ * - text that is not YYYY-MM-DD, or a day that does not exist: Date would
+ *   turn "2026-02-29" into 1 March and "2026-04-31" into 1 May;
+ * - a Date with a time of day: the DATE column keeps only its UTC day, so
+ *   new Date() at 00:30 in Berlin would be stored as yesterday.
  */
 export function dateOnly(value: DateInput): Date {
-  if (value instanceof Date) return value;
+  if (value instanceof Date) {
+    const iso = Number.isNaN(value.getTime()) ? null : value.toISOString();
+    if (!iso?.endsWith("T00:00:00.000Z")) {
+      throw new Error(
+        `dateOnly: expected a Date at UTC midnight, got ${iso ?? "an invalid Date"}`,
+      );
+    }
+    return value;
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new Error(`dateOnly: expected YYYY-MM-DD, got "${value}"`);
   }
-  return new Date(`${value}T00:00:00.000Z`);
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== value
+  ) {
+    throw new Error(`dateOnly: there is no day "${value}"`);
+  }
+  return date;
 }
 
 /** A short random tag that keeps default names apart. */
@@ -156,10 +195,31 @@ export async function createChild(
   });
 }
 
-/** Assigns a Schulbegleiter to a child on a weekday (Mon = 0). */
-export async function assign(childId: string, profileId: string, weekday = 0) {
+/**
+ * Assigns a Schulbegleiter to a child on a weekday (Mon = 0). Defaults:
+ * 08:00-12:00, not tandem. The app always sets the times; 08:00-12:00 matches
+ * the other factories, so a Vertretung made with defaults covers the
+ * assignment as the app's would (it copies the assignment's times). The
+ * schema's own default would be 08:00-14:00.
+ */
+export async function assign(
+  childId: string,
+  profileId: string,
+  weekday = 0,
+  overrides: Omit<
+    Partial<Prisma.ChildAssignmentUncheckedCreateInput>,
+    "childId" | "profileId" | "weekday"
+  > = {},
+) {
   return prisma.childAssignment.create({
-    data: { childId, profileId, weekday },
+    data: {
+      childId,
+      profileId,
+      weekday,
+      startTime: "08:00",
+      endTime: "12:00",
+      ...overrides,
+    },
   });
 }
 
@@ -172,6 +232,11 @@ export type EntryData = Omit<
 /**
  * An entry (Event) of a user. Defaults: WORK on 2026-11-02, 08:00-12:00,
  * no child, no pool, unsigned (signatureKey null, as an admin creates it).
+ *
+ * Unlike the app: the app never stores a WORK entry without a child or a
+ * pool. The default is kept for tests that look only at a user's days; pass
+ * childId or poolId when the entry should be one the app could have made
+ * (signedEntry requires it).
  */
 export async function createEntry({ date, ...data }: EntryData) {
   return prisma.event.create({
@@ -187,10 +252,28 @@ export async function createEntry({ date, ...data }: EntryData) {
 
 /**
  * createEntry, signed by the Schulbegleiter: signatureKey is set the way the
- * app names it (signatures/events/<userId>/<uuid>.png). Pass signatureKey to
- * choose it.
+ * app names the signature of a single entry
+ * (signatures/events/<userId>/<uuid>.png). Pass signatureKey to choose it.
+ *
+ * Like the app, a WORK entry needs a childId or a poolId, and an INDIRECT
+ * entry a childId; it throws otherwise. A SICK entry needs neither.
+ *
+ * Unlike the app, each call gets its own key. The app shares one key
+ * - between the rows of a WORK entry for several children (one row per
+ *   child): pass the first row's signatureKey to the others;
+ * - between the entries a Schulbegleiter confirms at once after an admin
+ *   created or changed them: signatures/events/<userId>/confirm-<uuid>.png.
  */
 export async function signedEntry(data: EntryData) {
+  const type = data.type ?? EventType.WORK;
+  if (
+    (type === EventType.WORK && !data.childId && !data.poolId) ||
+    (type === EventType.INDIRECT && !data.childId)
+  ) {
+    throw new Error(
+      `signedEntry: the app signs no ${type} entry without ${type === EventType.WORK ? "a childId or a poolId" : "a childId"}`,
+    );
+  }
   return createEntry({
     signatureKey: `signatures/events/${data.userId}/${randomUUID()}.png`,
     ...data,
@@ -394,24 +477,77 @@ export async function createVertretung(
 }
 
 /**
- * An open invitation. Defaults: a new example.test address, role
- * SCHOOL_ASSISTANT, a random 128-character token (as the app makes them),
- * valid for 7 days from now (Date.now(), so it follows fake timers), unused.
- * Expired: expiresAt in the past; revoked: expiresAt new Date(0).
+ * An open invitation, and nothing else. The role has no default; say which:
+ * - ADMIN or OWNER: what the app sends to a new admin or Hauptadmin.
+ * - SCHOOL_ASSISTANT: an invitation WITHOUT the pending profile that the app
+ *   always creates first. Signing up with it gives a Schulbegleiter account
+ *   that no profile is linked to (src/lib/auth.ts only logs that). Use it for
+ *   that case only; createInvitedSchoolAssistant() makes a Schulbegleiter
+ *   invitation the way the app does.
+ *
+ * Defaults: a new example.test address, a random 128-character token (as the
+ * app makes them), valid for 7 days from now (Date.now(), so it follows fake
+ * timers), unused. Expired: expiresAt in the past; revoked: expiresAt
+ * new Date(0). Unlike the app, it leaves other open invitations for the same
+ * email open, and records no audit entry.
  */
 export async function createInvitation(
-  overrides: Partial<Prisma.InvitationUncheckedCreateInput> = {},
+  overrides: Partial<Prisma.InvitationUncheckedCreateInput> & { role: Role },
 ) {
+  if (!overrides?.role) {
+    throw new Error(
+      "createInvitation: pass the role. For a Schulbegleiter as the app invites them (pending profile, then the invitation), use createInvitedSchoolAssistant(); role SCHOOL_ASSISTANT here makes an invitation without a profile.",
+    );
+  }
   return prisma.invitation.create({
     data: {
       email: `${randomUUID()}@example.test`,
       token: randomBytes(64).toString("hex"),
-      role: Role.SCHOOL_ASSISTANT,
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
       isUsed: false,
       ...overrides,
     },
   });
+}
+
+/**
+ * A Schulbegleiter the way an admin invites one
+ * (src/use-cases/create-school-assistant.ts): first the profile, status
+ * INVITATION_PENDING and no account (userId null), then an open
+ * SCHOOL_ASSISTANT invitation for the same email. Signing up with
+ * invitation.token links the profile and marks it ACCEPTED.
+ *
+ * Defaults: a new example.test address and the name "Schulbegleiter <tag>".
+ * Other profile columns go in the object, invitation columns in `invitation`
+ * (createInvitation's defaults). Returns { profile, invitation }.
+ */
+export async function createInvitedSchoolAssistant({
+  invitation = {},
+  ...profile
+}: Omit<
+  Partial<Prisma.SchoolAssistantProfileUncheckedCreateInput>,
+  "userId" | "status"
+> & {
+  invitation?: Omit<
+    Partial<Prisma.InvitationUncheckedCreateInput>,
+    "email" | "role"
+  >;
+} = {}) {
+  const pending = await prisma.schoolAssistantProfile.create({
+    data: {
+      email: `${randomUUID()}@example.test`,
+      name: `Schulbegleiter ${tag()}`,
+      ...profile,
+      userId: null,
+      status: SchulbegleiterStatus.INVITATION_PENDING,
+    },
+  });
+  const sent = await createInvitation({
+    ...invitation,
+    email: pending.email,
+    role: Role.SCHOOL_ASSISTANT,
+  });
+  return { profile: pending, invitation: sent };
 }
 
 /**

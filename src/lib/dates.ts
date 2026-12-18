@@ -97,9 +97,26 @@ export function formatDateLong(date: Date): string {
   }`;
 }
 
+/**
+ * "YYYY-MM-DD" → UTC midnight of that day. It does not check the date: an
+ * impossible one rolls over into a real day ("2026-11-32" becomes 2 December,
+ * "2026-02-30" becomes 2 March), so a date from the client is checked with
+ * isValidIsoDate first (src/lib/iso-date.ts).
+ */
 export function parseIsoDate(s: string): Date {
   const [y, m, d] = s.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d));
+}
+
+/**
+ * True only for a real calendar date written as "YYYY-MM-DD": the day that
+ * parseIsoDate reads from it is exactly the day written. So "2026-02-29",
+ * "2026-11-31", "2026-11-32" and "2026-13-01" are false, and so is a year
+ * below 1000, which Date.UTC would move into the 1900s.
+ */
+export function isValidIsoDate(s: string): boolean {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  return parseIsoDate(s).toISOString().slice(0, 10) === s;
 }
 
 const berlinDateFormat = new Intl.DateTimeFormat("en-US", {

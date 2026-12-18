@@ -3,7 +3,9 @@ import {
   currentMonthInBerlin,
   isFutureIsoDate,
   isMonthOverInBerlin,
+  isValidIsoDate,
   isoDateInBerlin,
+  parseIsoDate,
   todayBerlinUtcMidnight,
   todayIsoBerlin,
 } from "./dates";
@@ -270,5 +272,67 @@ describe("isFutureIsoDate", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("isValidIsoDate", () => {
+  it.each([
+    ["an ordinary day", "2026-12-01"],
+    ["the last day of a 31-day month", "2026-12-31"],
+    ["the last day of a 30-day month", "2026-11-30"],
+    ["29 February in a leap year", "2028-02-29"],
+    ["29 February in a leap year divisible by 400", "2000-02-29"],
+    ["New Year's Day", "2027-01-01"],
+    ["the first year with four digits", "1000-01-01"],
+    ["the last day the format can write", "9999-12-31"],
+  ])("accepts %s", (_, date) => {
+    expect(isValidIsoDate(date)).toBe(true);
+    // The day parseIsoDate reads is the day written.
+    expect(parseIsoDate(date).toISOString().slice(0, 10)).toBe(date);
+  });
+
+  it.each([
+    // parseIsoDate would roll each of these over into another day.
+    ["day 32", "2026-11-32", "2026-12-02"],
+    ["31 November", "2026-11-31", "2026-12-01"],
+    ["30 February", "2026-02-30", "2026-03-02"],
+    ["29 February outside a leap year", "2026-02-29", "2026-03-01"],
+    [
+      "29 February in a century year not divisible by 400",
+      "1900-02-29",
+      "1900-03-01",
+    ],
+    ["day 99", "2026-11-99", "2027-02-07"],
+    ["day 0", "2026-12-00", "2026-11-30"],
+    ["month 13", "2026-13-01", "2027-01-01"],
+    ["month 0", "2026-00-10", "2025-12-10"],
+    // Date.UTC reads the years 0 to 99 as 1900 to 1999.
+    ["a year below 1000", "0026-12-01", "1926-12-01"],
+  ])("refuses %s, which would be read as another day", (_, date, readAs) => {
+    expect(parseIsoDate(date).toISOString().slice(0, 10)).toBe(readAs);
+    expect(isValidIsoDate(date)).toBe(false);
+  });
+
+  it.each([
+    ["an empty value", ""],
+    ["a half-typed date", "2026-12-"],
+    ["a German date", "01.12.2026"],
+    ["a date without leading zeros", "2026-1-5"],
+    ["a date with a time", "2026-12-01T00:00:00.000Z"],
+    ["a date with spaces", " 2026-12-01"],
+    ["a date followed by a line break", "2026-12-01\n"],
+    ["a five-digit year", "12026-12-01"],
+    ["signs in place of digits", "+026-12-01"],
+  ])("refuses %s", (_, date) => {
+    expect(isValidIsoDate(date)).toBe(false);
+  });
+
+  it.each([
+    ["a number", 20261201],
+    ["null", null],
+    ["undefined", undefined],
+    ["an object that prints as a date", { toString: () => "2026-12-01" }],
+  ])("refuses %s sent in place of the text", (_, value) => {
+    expect(isValidIsoDate(value as unknown as string)).toBe(false);
   });
 });

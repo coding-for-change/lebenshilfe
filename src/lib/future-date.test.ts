@@ -36,6 +36,26 @@ describe("assertNotFutureDate", () => {
     expect(error).toHaveProperty("message", MESSAGE);
   });
 
+  // The check compares the text with today's date. "2026-11-32" sorts before
+  // "2026-12-01" but is read as 2 December, so an impossible date must not
+  // pass as "not in the future" (finding on #362).
+  it.each(["2026-11-32", "2026-11-31", "2026-11-99", "2026-02-30", ""])(
+    "refuses the impossible date %j as “Ungültiges Datum.”",
+    (date) => {
+      at("2026-12-01T10:00:00.000Z");
+
+      let error: unknown;
+      try {
+        assertNotFutureDate(date);
+      } catch (e) {
+        error = e;
+      }
+
+      expect(error).toBeInstanceOf(UserError);
+      expect(error).toHaveProperty("message", "Ungültiges Datum.");
+    },
+  );
+
   it("accepts today and earlier days", () => {
     at("2026-12-01T10:00:00.000Z");
 

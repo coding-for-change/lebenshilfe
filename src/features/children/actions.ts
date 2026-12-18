@@ -23,6 +23,7 @@ import { HistoryQuerySchema } from "./schemas";
 import { resolveHistoryPeriod, historyRange } from "./history-period";
 import { UserError } from "@/lib/action-result";
 import { isoDateInBerlin, todayIsoBerlin } from "@/lib/dates";
+import { parseValidIsoDate } from "@/lib/iso-date";
 
 const ROUTE = "/admin/children";
 
@@ -227,7 +228,7 @@ export const restoreWorkEventAsAdminAction = serverAction(
 export const listWorkEventsForChildInRangeAction = serverAction(
   async (childId: string, weekStart: string) => {
     await requireAdmin();
-    const from = new Date(`${weekStart}T00:00:00.000Z`);
+    const from = parseValidIsoDate(weekStart);
     const to = new Date(from.getTime() + 6 * 24 * 60 * 60 * 1000);
     const events = await ChildrenFacade.listWorkEventsForChildInRange(
       childId,
@@ -274,7 +275,7 @@ export const deleteVertretungAction = serverAction(
 export const reportChildSickAction = serverAction(
   async (input: { childId: string; date: string; note?: string }) => {
     const { id: userId } = await requireAuth();
-    const date = new Date(`${input.date}T00:00:00.000Z`);
+    const date = parseValidIsoDate(input.date);
 
     await ChildrenFacade.assertChildrenAccessForUser(
       userId,

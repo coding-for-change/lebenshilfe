@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { EventType, Role, type Prisma } from "@/generated/prisma";
+import {
+  EventType,
+  Role,
+  type Prisma,
+  type PrismaClient,
+} from "@/generated/prisma";
 import type { ActionResult } from "@/lib/action-result";
 import type { TestUser } from "../session";
+import { isTestDatabaseName } from "../test-database";
 
 // Origin: describeDb and resetDatabase from tests/db/helpers.ts on
 // feat/data-subject-export (#381). createUser, createSchoolAssistant,
@@ -17,13 +23,24 @@ export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);
 /**
  * Empties every table except Prisma's migration history. It asks the database
  * for the tables, so tables added by later migrations are emptied too.
+ * It refuses to run on a database without a test name (tests/test-database.ts),
+ * whoever calls it. `client` is for the tests of this function.
  */
-export async function resetDatabase() {
-  const tables = await prisma.$queryRawUnsafe<{ name: string }[]>(
-    "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> '_prisma_migrations'",
-  );
-  // One connection for all statements, so FOREIGN_KEY_CHECKS applies to them.
-  await prisma.$transaction(async (tx) => {
+export async function resetDatabase(client: PrismaClient = prisma) {
+  // One connection for all statements, so the database checked is the one
+  // emptied, and FOREIGN_KEY_CHECKS applies to the deletes.
+  await client.$transaction(async (tx) => {
+    const [{ name }] = await tx.$queryRawUnsafe<{ name: string | null }[]>(
+      "SELECT DATABASE() AS name",
+    );
+    if (!name || !isTestDatabaseName(name)) {
+      throw new Error(
+        `resetDatabase() empties only a test database (its name must end in "_test" or start with "test_"), but is connected to "${name}".`,
+      );
+    }
+    const tables = await tx.$queryRawUnsafe<{ name: string }[]>(
+      "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> '_prisma_migrations' ORDER BY table_name",
+    );
     await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 0");
     for (const { name } of tables) {
       await tx.$executeRawUnsafe(`DELETE FROM \`${name}\``);
@@ -103,6 +120,28 @@ export async function createEntry(
       ...data,
     },
   });
+}
+
+/**
+ * Every row of every table (except Prisma's migration history), each table's
+ * rows in a fixed order. Two snapshots are equal only if nothing was written in
+ * between.
+ */
+export async function databaseSnapshot() {
+  const tables = await prisma.$queryRawUnsafe<{ name: string }[]>(
+    "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> '_prisma_migrations' ORDER BY table_name",
+  );
+  const snapshot: Record<string, unknown[]> = {};
+  for (const { name } of tables) {
+    const rows = await prisma.$queryRawUnsafe<unknown[]>(
+      `SELECT * FROM \`${name}\``,
+    );
+    snapshot[name] = rows
+      .map((row) => [asText(row), row] as const)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, row]) => row);
+  }
+  return snapshot;
 }
 
 export async function auditRecords(where: Prisma.AuditLogWhereInput = {}) {

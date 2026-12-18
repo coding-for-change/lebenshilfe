@@ -6,11 +6,12 @@
 // It reads Vitest's coverage report (coverage/coverage-final.json) and
 // `git diff -U0 <base>...HEAD`. For every changed file in the coverage scope
 // (scripts/coverage-scope.mjs, shared with vitest.config.mts) it counts the
-// statements that start on an added or changed line, and how many of them the
-// tests ran. It fails when fewer than --min percent of those statements ran,
-// and lists the uncovered changed lines per file. A changed file in scope that
-// is missing from the report counts as fully uncovered. A change without any
-// coverable lines (docs, config, excluded files) passes.
+// statements and branches that the added or changed lines touch (see
+// changedStatements), and how many of them the tests ran. It fails when fewer
+// than --min percent of those ran, and lists the uncovered changed lines per
+// file. A changed file in scope that is missing from the report counts as
+// fully uncovered. A change without any coverable lines (docs, config,
+// excluded files) passes.
 //
 // No dependencies: plain Node, so it runs anywhere the repository is checked
 // out.
@@ -199,7 +200,16 @@ export function isCodeLine(text) {
 }
 
 /**
- * Counts the statements of one file that start on a changed line.
+ * Counts the statements and branches of one file that the changed lines
+ * touch. For every changed line it counts:
+ * - the innermost statement whose range spans the line (several, when
+ *   statements sit side by side on it), so that a change inside a multi-line
+ *   statement (a Prisma query, a JSX tree) counts. An enclosing statement does
+ *   not count as well: it ran whenever the inner one did.
+ * - every branch (if, switch, &&, ||, ??, ?:, default value) whose range
+ *   spans the line. A branch is covered only when every one of its paths ran.
+ * Each statement and branch counts once, however many changed lines it spans.
+ * A changed line is listed as uncovered when anything it touches is.
  * `fileCoverage` is the file's entry in coverage-final.json, or undefined
  * when the file is missing from the report.
  */
@@ -210,21 +220,62 @@ export function changedStatements(fileCoverage, addedLines) {
       .map(([line]) => line);
     return { total: uncovered.length, covered: 0, uncoveredLines: uncovered };
   }
-  let total = 0;
-  let covered = 0;
+  const statements = Object.entries(fileCoverage.statementMap).map(
+    ([id, range]) => ({
+      key: `s${id}`,
+      range,
+      covered: fileCoverage.s[id] > 0,
+    }),
+  );
+  const branches = Object.entries(fileCoverage.branchMap).map(
+    ([id, branch]) => ({
+      key: `b${id}`,
+      range: branch.loc,
+      covered: fileCoverage.b[id].every((hits) => hits > 0),
+    }),
+  );
+  const counted = new Map();
   const uncovered = new Set();
-  for (const [id, location] of Object.entries(fileCoverage.statementMap)) {
-    const line = location.start.line;
-    if (!addedLines.has(line)) continue;
-    total++;
-    if (fileCoverage.s[id] > 0) covered++;
-    else uncovered.add(line);
+  for (const line of addedLines.keys()) {
+    const around = statements.filter(({ range }) => spansLine(range, line));
+    const touched = [
+      ...around.filter(
+        (outer) =>
+          !around.some((inner) => strictlyWithin(inner.range, outer.range)),
+      ),
+      ...branches.filter(({ range }) => spansLine(range, line)),
+    ];
+    for (const { key, covered } of touched) {
+      counted.set(key, covered);
+      if (!covered) uncovered.add(line);
+    }
   }
+  const results = [...counted.values()];
   return {
-    total,
-    covered,
+    total: results.length,
+    covered: results.filter(Boolean).length,
     uncoveredLines: [...uncovered].sort((a, b) => a - b),
   };
+}
+
+function spansLine(range, line) {
+  return range.start.line <= line && line <= range.end.line;
+}
+
+/**
+ * Orders two positions. V8 reports some end columns as null, meaning the end
+ * of the line, so a missing column counts as `missingColumn`.
+ */
+function comparePositions(a, b, missingColumn) {
+  if (a.line !== b.line) return a.line - b.line;
+  return (a.column ?? missingColumn) - (b.column ?? missingColumn);
+}
+
+/** Whether range `inner` lies within range `outer` and is not the same. */
+function strictlyWithin(inner, outer) {
+  const start = comparePositions(outer.start, inner.start, 0);
+  const end = comparePositions(inner.end, outer.end, Number.MAX_SAFE_INTEGER);
+  return start <= 0 && end <= 0 && (start < 0 || end < 0);
 }
 
 /**
@@ -311,6 +362,9 @@ export function formatPercent(covered, total) {
 export function formatReport(result, { base }) {
   const out = [];
   out.push(`Changed-lines coverage against ${base} (minimum ${result.min}%)`);
+  out.push(
+    "Counted: the statements and branches that the changed lines touch.",
+  );
   out.push("");
   if (result.files.length === 0) {
     out.push("No coverable lines changed.");
@@ -322,7 +376,13 @@ export function formatReport(result, { base }) {
       formatPercent(file.covered, file.total),
       file.uncoveredLines.length ? formatLineRanges(file.uncoveredLines) : "-",
     ]);
-    const header = ["File", "Stmts", "Covered", "%", "Uncovered changed lines"];
+    const header = [
+      "File",
+      "Counted",
+      "Covered",
+      "%",
+      "Uncovered changed lines",
+    ];
     const widths = header.map((title, column) =>
       Math.max(title.length, ...rows.map((row) => row[column].length)),
     );
@@ -344,7 +404,7 @@ export function formatReport(result, { base }) {
     for (const path of result.outOfScope) out.push(`  ${path}`);
   }
   out.push("");
-  const summary = `${result.covered}/${result.total} changed statements covered (${formatPercent(result.covered, result.total)})`;
+  const summary = `${result.covered}/${result.total} changed statements and branches covered (${formatPercent(result.covered, result.total)})`;
   if (result.total === 0) {
     out.push("PASSED: no coverable changed lines.");
   } else if (result.passed) {

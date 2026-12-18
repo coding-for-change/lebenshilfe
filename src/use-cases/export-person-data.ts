@@ -1,5 +1,6 @@
 import { ConsentFacade } from "@/features/consent/facade";
 import { DataSubjectExportFacade } from "@/features/data-subject-export/facade";
+import { InvitationFacade } from "@/features/invitations/facade";
 import {
   PersonExportRequestSchema,
   type DataExportResult,
@@ -46,17 +47,27 @@ export async function exportPersonData(
     throw new UserError("Person nicht gefunden.");
   }
 
-  const [consentEvents, entries, monthlyReports, requests, auditRecords] =
-    await Promise.all([
-      userId ? ConsentFacade.listEventsForDataExport(userId) : [],
-      userId ? TimesheetFacade.listAllEntriesForDataExport(userId) : [],
-      userId ? TimesheetFacade.listMonthlyReportsForDataExport(userId) : [],
-      userId ? VertretungRequestsFacade.listAllForUserDataExport(userId) : [],
-      DataSubjectExportFacade.listAuditRecordsForPerson({
-        userId,
-        profileId: profile?.id ?? null,
-      }),
-    ]);
+  const emails = [account?.email, profile?.email].filter(
+    (email): email is string => !!email,
+  );
+  const [
+    consentEvents,
+    entries,
+    monthlyReports,
+    requests,
+    invitations,
+    auditRecords,
+  ] = await Promise.all([
+    userId ? ConsentFacade.listEventsForDataExport(userId) : [],
+    userId ? TimesheetFacade.listAllEntriesForDataExport(userId) : [],
+    userId ? TimesheetFacade.listMonthlyReportsForDataExport(userId) : [],
+    userId ? VertretungRequestsFacade.listAllForUserDataExport(userId) : [],
+    InvitationFacade.listForDataExport(emails),
+    DataSubjectExportFacade.listAuditRecordsForPerson({
+      userId,
+      profileId: profile?.id ?? null,
+    }),
+  ]);
 
   return DataSubjectExportFacade.exportPerson(actor, {
     account,
@@ -65,6 +76,7 @@ export async function exportPersonData(
     entries,
     monthlyReports,
     requests,
+    invitations,
     auditRecords,
   });
 }

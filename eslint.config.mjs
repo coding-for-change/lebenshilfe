@@ -175,6 +175,11 @@ const AUTH_GUARDS_IMPORT = {
   message:
     "Facades stay free of session context: call auth guards from the action or use case.",
 };
+// Tests are not part of the running app: a test reaches into the layer it
+// tests (a services test imports the service) and uses helpers in tests/.
+// The layer rules apply to the code that ships, not to its tests.
+const TEST_FILES = ["**/*.test.*"];
+
 const restrictImports = (...patterns) => ({
   "no-restricted-imports": ["error", { patterns }],
 });
@@ -204,6 +209,7 @@ const eslintConfig = defineConfig([
   },
   {
     files: ["src/**"],
+    ignores: TEST_FILES,
     plugins: {
       boundaries: boundariesPlugin,
     },
@@ -248,6 +254,7 @@ const eslintConfig = defineConfig([
       "src/features/*/actions.ts",
       "src/use-cases/**",
     ],
+    ignores: TEST_FILES,
     rules: restrictImports(
       SERVICES_IMPORT,
       PRISMA_IMPORT,
@@ -256,6 +263,7 @@ const eslintConfig = defineConfig([
   },
   {
     files: ["src/features/*/facade.ts"],
+    ignores: TEST_FILES,
     rules: restrictImports(AUTH_GUARDS_IMPORT),
   },
 ]);

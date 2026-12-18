@@ -118,6 +118,19 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80
 
+      # Fails when the pull request weakens a test gate: a lower coverage
+      # threshold or --min, a smaller coverage scope, a weakened step in this
+      # job, a job left out of all-required, added coverage ignore hints or
+      # skipped tests, or a test that was skipped although the test database
+      # was there. A deliberate exception needs an entry in
+      # .github/quality-gate-exceptions.json. See "Test coverage and the test
+      # gates" in AGENTS.md.
+      - name: Check that the test gates are not weakened
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json
+
       - name: Upload coverage report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

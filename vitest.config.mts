@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import { coverageExclude, coverageInclude } from "./scripts/coverage-scope.mjs";
 
 // One test setup for the whole project. Run with `npm test`, or
@@ -20,6 +20,11 @@ export default defineConfig({
   },
   test: {
     setupFiles: ["./tests/setup.ts"],
+    // Vitest's default reporters, plus a JSON report of every test. In CI,
+    // scripts/check-quality-gates.mjs reads it to fail the build when a test
+    // was skipped although the test database was there.
+    reporters: [...configDefaults.reporters, "json"],
+    outputFile: { json: "./coverage/test-report.json" },
     // The database tests share one database and empty it before each test,
     // so test files run one after another.
     fileParallelism: false,

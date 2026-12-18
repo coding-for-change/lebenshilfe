@@ -51,7 +51,8 @@ class SharedStrings {
   toXml(): string {
     const items = [...this.indexes.keys()].map((value) => {
       // Leading/trailing whitespace and line breaks survive only with this.
-      const preserve = /^\s|\s$|[\t\n]/.test(value)
+      // CR counts too: escapeCellText writes it as LF.
+      const preserve = /^\s|\s$|[\t\n\r]/.test(value)
         ? ' xml:space="preserve"'
         : "";
       return `<si><t${preserve}>${escapeCellText(value)}</t></si>`;

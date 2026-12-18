@@ -377,6 +377,8 @@ describe("shared strings", () => {
     ["a tab", "a\tb", true],
     ["a line feed", "Zeile 1\nZeile 2", true],
     ["CRLF", "Zeile 1\r\nZeile 2", true],
+    // Regression: a lone CR is written as LF too, so it needs the same.
+    ["a lone CR", "Zeile 1\rZeile 2", true],
     ["inner spaces only", "a  b", false],
     ["no whitespace", "ab", false],
   ])(
@@ -384,7 +386,7 @@ describe("shared strings", () => {
     (_, text, preserve) => {
       const { sheet, sharedStrings } = writeSheet((s) => s.setCell(1, 1, text));
       expect(sharedStrings.items[0].preserve).toBe(preserve);
-      expect(sheet.cell("A1")?.value).toBe(text.replace(/\r\n/g, "\n"));
+      expect(sheet.cell("A1")?.value).toBe(text.replace(/\r\n?/g, "\n"));
     },
   );
 

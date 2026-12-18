@@ -6,38 +6,44 @@
 // It reads Vitest's coverage report (coverage/coverage-final.json) and
 // `git diff -U0 <base>...HEAD`. For every changed file in the coverage scope
 // (scripts/coverage-scope.mjs, shared with vitest.config.mts) it counts the
-// statements and branches that the added or changed lines touch, and the
-// statement or function and the branches around each place where lines were
-// deleted (see changedStatements), and how many of them the tests ran. It
-// fails when fewer than --min percent of those ran, and lists the uncovered
-// changed lines and deletions per file. A changed file in scope that is
-// missing from the report counts as fully uncovered. A change without any
-// coverable lines (docs, config, excluded files) passes.
+// statements, functions and branches around every added or changed line and
+// around every place where lines were deleted (see changedStatements), and
+// how many of them the tests ran. It fails when fewer than --min percent of
+// those ran, and lists the uncovered changed lines and deletions per file. A
+// changed file in scope that is missing from the report counts as fully
+// uncovered. A change without any coverable lines (docs, config, excluded
+// files) passes.
 //
-// Deletions: the gate counts the innermost statement or function around the
-// place where the lines were removed.
-// - Deleting a field from a multi-line Prisma query counts the query.
-// - Deleting a whole statement directly in a function's body counts that
-//   function, and passes only when a test called it at least once. Examples:
-//   `await requireAdmin();` deleted from
-//   `export const x = serverAction(async () => { ... })`, or an ownership
-//   check (`if (...) throw ...`) deleted from a method of a facade (all
-//   facades are one `export const XFacade = { ... }` object). Without the
-//   function, the innermost statement would be the `serverAction(...)` call
-//   or the facade object, and those ran as soon as a test imported the file.
+// For each changed line and each deletion the gate counts the innermost
+// statement or function around it, and every branch. A function spans its
+// signature and its body, and counts as covered when a test called it at
+// least once.
+// - A change inside a multi-line Prisma query, or a field deleted from it,
+//   counts the query.
+// - A changed signature line, or a whole statement deleted directly in a
+//   function's body, counts that function. Examples: the parameters of
+//   `export const x = serverAction(async (a, b) => { ... })` swapped, or its
+//   `await requireAdmin();` deleted; an ownership check
+//   (`if (...) throw ...`) deleted from a method of a facade (all facades are
+//   one `export const XFacade = { ... }` object). Without the function, the
+//   innermost statement would be the `serverAction(...)` call or the facade
+//   object, and those ran as soon as a test imported the file.
 //
 // Known limits. Coverage shows only that code ran, not that a test checks it.
-// - A deletion inside a function that some test ran passes, even when no test
-//   checks the rule that was deleted. Example: a test calls an action as an
-//   admin, and someone deletes the action's `await requireAdmin();`. The
-//   function still runs, so the gate passes. Only a test that checks the
-//   behaviour (a non-admin is refused) catches this. For the Server Actions'
-//   sign-in and role checks, #393 adds a CI check that every action starts
-//   with the check listed for it.
+// - A change or deletion inside a function that some test ran passes, even
+//   when no test checks the rule that was changed or deleted. Example: a
+//   test calls an action as an admin, and someone deletes the action's
+//   `await requireAdmin();`. The function still runs, so the gate passes.
+//   Only a test that checks the behaviour (a non-admin is refused) catches
+//   this. For the Server Actions' sign-in and role checks, #393 adds a CI
+//   check that every action starts with the check listed for it.
 // - A deletion that no statement or function spans counts nothing: at the
 //   top level of a file, such as a whole function or constant removed.
 // - A whole method deleted from a facade counts only the facade object, which
 //   ran on import. (If anything still calls the method, the build fails.)
+// - Lines outside every statement and function, such as imports, count
+//   nothing. Module-level constants (a Zod schema) are statements that ran on
+//   import.
 //
 // No dependencies: plain Node, so it runs anywhere the repository is checked
 // out.
@@ -279,20 +285,22 @@ export function isCodeLine(text) {
 /**
  * Counts the statements, functions and branches of one file that the changed
  * lines and the deletions touch. For every changed line it counts:
- * - the innermost statement whose range spans the line (several, when
- *   statements sit side by side on it), so that a change inside a multi-line
- *   statement (a Prisma query, a JSX tree) counts. An enclosing statement does
- *   not count as well: it ran whenever the inner one did.
+ * - the innermost statement or function whose range spans the line (several,
+ *   when they sit side by side on it). A function's range runs from its start
+ *   (its name, or the start of an arrow or method) to the end of its body, and
+ *   it is covered when a test called it at least once. So a change inside a
+ *   multi-line statement (a Prisma query, a JSX tree) counts that statement,
+ *   and a changed signature line counts the function, not the
+ *   `serverAction(...)` call or facade object around it. Whatever encloses
+ *   the innermost one does not count as well: it ran whenever the inner one
+ *   did.
  * - every branch (if, switch, &&, ||, ??, ?:, default value) whose range
  *   spans the line. A branch is covered only when every one of its paths ran.
- * For every deletion (parseDeletions: lines removed after line n) it counts,
- * for the place where the lines were, what spans both line n and line n + 1:
- * - the innermost statement or function (its body). So deleting
- *   `deleted: false,` from a query counts the query, and deleting
- *   `await requireAdmin();` from `serverAction(async () => { ... })` counts
- *   the arrow function, not the `serverAction(...)` call around it. A
- *   function is covered when a test called it at least once.
- * - every branch, as for a changed line.
+ * For every deletion (parseDeletions: lines removed after line n) it counts
+ * the same for the place where the lines were: what spans both line n and
+ * line n + 1. So deleting `deleted: false,` from a query counts the query,
+ * and deleting `await requireAdmin();` from `serverAction(async () => { ... })`
+ * counts the arrow function.
  * Each statement, function and branch counts once, however many changed lines
  * and deletions it spans. A changed line or deletion is listed as uncovered
  * when anything it touches is.
@@ -327,19 +335,32 @@ export function changedStatements(fileCoverage, addedLines, deletions = []) {
       covered: fileCoverage.b[id].every((hits) => hits > 0),
     }),
   );
-  // A function's range (`loc`) is its body; it counts as covered when a test
-  // called it at least once.
+  // A function counts as covered when a test called it at least once. Its
+  // range runs from its start (`decl`: the name of a function declaration, or
+  // where an arrow function or a method begins) to the end of its body
+  // (`loc`), so it spans the signature too.
   const functions = Object.entries(fileCoverage.fnMap).map(([id, fn]) => ({
     key: `f${id}`,
-    range: fn.loc,
+    range: {
+      start:
+        comparePositions(fn.decl.start, fn.loc.start, 0) < 0
+          ? fn.decl.start
+          : fn.loc.start,
+      end: fn.loc.end,
+    },
     covered: fileCoverage.f[id] > 0,
   }));
+  // Functions are candidates next to statements: a changed signature line or
+  // a check deleted from a facade method or an action counts that method or
+  // arrow function, not the object literal or `serverAction(...)` call around
+  // it, which ran as soon as a test imported the file.
+  const candidates = [...statements, ...functions];
   const counted = new Map();
   /**
-   * Counts the innermost of `candidates` and every branch that span a place;
-   * returns whether all of it is covered.
+   * Counts the innermost statements or functions and every branch that span
+   * a place; returns whether all of it is covered.
    */
-  const count = (candidates, spans) => {
+  const count = (spans) => {
     const around = candidates.filter(({ range }) => spans(range));
     const touched = [
       ...around.filter(
@@ -352,19 +373,11 @@ export function changedStatements(fileCoverage, addedLines, deletions = []) {
     return touched.every(({ covered }) => covered);
   };
   const uncoveredLines = [...addedLines.keys()].filter(
-    (line) => !count(statements, (range) => spansLine(range, line)),
+    (line) => !count((range) => spansLine(range, line)),
   );
-  // For a deletion, functions are candidates too: a check deleted from a
-  // facade method or an action counts that method or arrow function, not the
-  // object literal or `serverAction(...)` call around it, which ran as soon as
-  // a test imported the file.
-  const aroundDeletion = [...statements, ...functions];
   const uncoveredDeletions = [...new Set(deletions)].filter(
     (after) =>
-      !count(
-        aroundDeletion,
-        (range) => spansLine(range, after) && spansLine(range, after + 1),
-      ),
+      !count((range) => spansLine(range, after) && spansLine(range, after + 1)),
   );
   const results = [...counted.values()];
   return {
@@ -500,7 +513,7 @@ export function formatReport(result, { base }) {
   const out = [];
   out.push(`Changed-lines coverage against ${base} (minimum ${result.min}%)`);
   out.push(
-    "Counted: the statements and branches around the changed lines, and the innermost statement or function and the branches around each place where lines were deleted.",
+    "Counted: the innermost statement or function and the branches around each changed line and each place where lines were deleted.",
   );
   out.push("");
   if (result.files.length === 0) {

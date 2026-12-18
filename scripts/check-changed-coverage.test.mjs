@@ -46,7 +46,8 @@ const range = (startLine, startColumn, endLine, endColumn) => ({
 
 /**
  * coverage-final.json entry with real ranges:
- * statements [range, hits], functions [body range, calls],
+ * statements [range, hits], functions [body range, calls, where the function
+ * starts (its name, or the start of an arrow or method); default: the body],
  * branches [range, hits per path].
  */
 function rangeCoverage(
@@ -60,10 +61,13 @@ function rangeCoverage(
     entry.statementMap[id] = loc;
     entry.s[id] = hits;
   });
-  functions.forEach(([loc, calls], id) => {
+  functions.forEach(([loc, calls, declStart = loc.start], id) => {
     entry.fnMap[id] = {
       name: `fn${id}`,
-      decl: { start: loc.start, end: loc.start },
+      decl: {
+        start: declStart,
+        end: { line: declStart.line, column: declStart.column + 1 },
+      },
       loc,
       line: loc.start.line,
     };
@@ -159,7 +163,8 @@ const billingCoverage = (path, hits = 0) =>
   rangeCoverage(path, {
     // return prisma.event.findMany({ ... });
     statements: [[range(75, 2, 96, null), hits]],
-    functions: [[range(74, 26, 97, null), hits]], // listEventsForChildInRange
+    // listEventsForChildInRange: its name on line 70, its body from line 74.
+    functions: [[range(74, 26, 97, null), hits, { line: 70, column: 22 }]],
   });
 // 4. `userId,` (line 207) deleted from signWorkEvents: it would sign the
 //    entries of another Schulbegleiter whose ids are passed in.
@@ -199,8 +204,8 @@ const signCoverage = (path, hits = 0) =>
       [range(204, 2, 214, null), hits], // return prisma.event.updateMany({ ... });
     ],
     functions: [
-      [range(195, 48, 197, null), 0], // findEventById
-      [range(203, 2, 215, null), hits], // signWorkEvents
+      [range(195, 48, 197, null), 0, { line: 195, column: 22 }], // findEventById
+      [range(203, 2, 215, null), hits, { line: 199, column: 22 }], // signWorkEvents
     ],
   });
 /** git diff -U0 of the two deletions, as git prints it. */
@@ -249,7 +254,8 @@ const poolActionsCoverage = (path, calls = 0) =>
       [range(20, 2, 20, null), calls],
       [range(23, 32, 30, null), 1], // updatePoolAction: serverAction(...)
     ],
-    functions: [[range(17, 79, 21, 1), calls]], // async (input) => { ... }
+    // async (input) => { ... }
+    functions: [[range(17, 79, 21, 1), calls, { line: 17, column: 45 }]],
   });
 // 6. The ownership check (lines 191-193) deleted from
 //    TimesheetFacade.deleteEvent: a Schulbegleiter could delete another
@@ -288,8 +294,8 @@ const facadeCoverage = (path, calls = 0) =>
       [range(197, 4, 197, null), calls],
     ],
     functions: [
-      [range(189, 53, 198, null), calls], // deleteEvent
-      [range(200, 77, 225, null), 0], // submitMonthlyReport
+      [range(189, 53, 198, null), calls, { line: 189, column: 2 }], // deleteEvent
+      [range(200, 77, 225, null), 0, { line: 200, column: 2 }], // submitMonthlyReport
     ],
   });
 /** git diff -U0 of the two whole-check deletions, as git prints it. */
@@ -308,6 +314,93 @@ const wholeCheckDeletionsDiff = [
   "-    if (!event || event.userId !== userId || event.deleted) {",
   '-      throw new UserError("Eintrag nicht gefunden.");',
   "-    }",
+].join("\n");
+
+// A changed signature line, with one test that only imports the two files.
+// The parameters swap places; both are strings, so it still compiles, but
+// every caller now passes them the wrong way round. Below are the code as on
+// test/infrastructure and the ranges Vitest reported after the change. The
+// two functions were never called; the statements around them ran when the
+// test imported the files.
+// 7. deleteVertretungAction (line 264):
+//    `async (childId: string, date: string) => {` became
+//    `async (date: string, childId: string) => {`.
+const childActionsPath = "src/features/children/actions.ts";
+const vertretungAction = {
+  firstLine: 263,
+  text: [
+    "export const deleteVertretungAction = serverAction(",
+    "  async (childId: string, date: string) => {",
+    "    await requireAdmin();",
+    "    await ChildrenFacade.deleteVertretung(childId, date);",
+    "    revalidatePath(ROUTE);",
+    "    return { success: true as const };",
+    "  },",
+    ");",
+  ],
+  changed: {
+    "  async (childId: string, date: string) => {":
+      "  async (date: string, childId: string) => {",
+  },
+};
+const childActionsCoverage = (path, calls = 0) =>
+  rangeCoverage(path, {
+    statements: [
+      [range(263, 38, 270, null), 1], // serverAction(async (...) => { ... })
+      [range(265, 4, 265, null), calls],
+      [range(266, 4, 266, null), calls],
+      [range(267, 4, 267, null), calls],
+      [range(268, 4, 268, null), calls],
+    ],
+    // async (date, childId) => { ... }: starts at column 2, body at 43.
+    functions: [[range(264, 43, 269, null), calls, { line: 264, column: 2 }]],
+  });
+// 8. TimesheetFacade.deleteEvent (line 189):
+//    `async deleteEvent(userId: string, eventId: string) {` became
+//    `async deleteEvent(eventId: string, userId: string) {`.
+const deleteEventSignature = {
+  firstLine: 189,
+  text: deleteEventMethod.text,
+  changed: {
+    "  async deleteEvent(userId: string, eventId: string) {":
+      "  async deleteEvent(eventId: string, userId: string) {",
+  },
+};
+const facadeSignatureCoverage = (path, calls = 0) =>
+  rangeCoverage(path, {
+    statements: [
+      [range(56, 31, 243, null), 1], // TimesheetFacade = { ... }
+      [range(190, 18, 190, null), calls],
+      [range(191, 4, 193, null), calls], // if (...) { throw ... }
+      [range(192, 6, 192, null), calls],
+      [range(194, 19, 198, null), calls],
+      [range(199, 4, 199, null), calls],
+      [range(200, 4, 200, null), calls],
+    ],
+    functions: [
+      [range(189, 53, 201, null), calls, { line: 189, column: 2 }], // deleteEvent
+    ],
+    branches: [
+      [range(191, 4, 193, null), [0, calls]],
+      [range(191, 8, 191, 58), [calls, calls, calls]],
+    ],
+  });
+/** git diff -U0 of the two signature changes, as git prints it. */
+const signatureChangesDiff = [
+  `diff --git a/${childActionsPath} b/${childActionsPath}`,
+  "index 3f1c2a0..8d9e4b1 100644",
+  `--- a/${childActionsPath}`,
+  `+++ b/${childActionsPath}`,
+  "@@ -264 +264 @@ export const deleteVertretungAction = serverAction(",
+  "-  async (childId: string, date: string) => {",
+  "+  async (date: string, childId: string) => {",
+  `diff --git a/${facadePath} b/${facadePath}`,
+  "index cab6531..5e7f0c2 100644",
+  `--- a/${facadePath}`,
+  `+++ b/${facadePath}`,
+  "@@ -189 +189 @@ export const TimesheetFacade = {",
+  "-  async deleteEvent(userId: string, eventId: string) {",
+  "+  async deleteEvent(eventId: string, userId: string) {",
 ].join("\n");
 
 describe("parseDiff", () => {
@@ -445,6 +538,24 @@ describe("parseDiff", () => {
 
   it("finds nothing in an empty diff", () => {
     expect(parseDiff("").size).toBe(0);
+  });
+
+  it("reads the signature changes", () => {
+    expect(parseDiff(signatureChangesDiff)).toEqual(
+      new Map([
+        [
+          childActionsPath,
+          new Map([[264, "  async (date: string, childId: string) => {"]]),
+        ],
+        [
+          facadePath,
+          new Map([
+            [189, "  async deleteEvent(eventId: string, userId: string) {"],
+          ]),
+        ],
+      ]),
+    );
+    expect(parseDeletions(signatureChangesDiff).size).toBe(0);
   });
 });
 
@@ -1048,17 +1159,108 @@ describe("changedStatements", () => {
     });
   });
 
-  it("does not count the function around a changed line (a known limit)", () => {
-    // Only deletions count functions. A changed line inside a function but
-    // outside any statement (a signature, a comment, a brace) counts only the
-    // statements around it, here none.
-    const coverage = rangeCoverage("/r/src/a.ts", {
-      statements: [[range(4, 2, 4, null), 0]],
-      functions: [[range(3, 28, 8, null), 0]],
-    });
-    expect(changedStatements(coverage, lines(6), [])).toEqual({
-      total: 0,
+  it("counts the function around a changed signature line of an action or a facade method", () => {
+    // Only the statement around the function (`serverAction(...)`, the facade
+    // object) spans the line besides the function. It ran on import; the
+    // function never ran.
+    expect(
+      changedStatements(
+        childActionsCoverage(`/r/${childActionsPath}`),
+        lines(264),
+      ),
+    ).toEqual({
+      total: 1,
       covered: 0,
+      uncoveredLines: [264],
+      uncoveredDeletions: [],
+    });
+    expect(
+      changedStatements(
+        facadeSignatureCoverage(`/r/${facadePath}`),
+        lines(189),
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [189],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("passes a changed signature line once a test called the function", () => {
+    expect(
+      changedStatements(
+        childActionsCoverage(`/r/${childActionsPath}`, 1),
+        lines(264),
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+    expect(
+      changedStatements(
+        facadeSignatureCoverage(`/r/${facadePath}`, 2),
+        lines(189),
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("counts the innermost statement or function around a changed line", () => {
+    // export const save = wrap(async (     <- line 1, ran on import
+    //   userId: string,                    <- line 2: the signature
+    //   input: Input,
+    // ) => {                               <- the body, lines 4-12
+    //   // a comment                       <- line 5
+    //   return db.save({ ... });           <- lines 6-9
+    // });
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [
+        [range(1, 0, 12, null), 1],
+        [range(6, 2, 9, 4), 0],
+      ],
+      functions: [[range(4, 5, 12, 1), 0, { line: 1, column: 25 }]],
+    });
+    // Inside the query: the query counts, not the function around it.
+    expect(changedStatements(coverage, lines(7))).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [7],
+      uncoveredDeletions: [],
+    });
+    // A parameter line and a comment in the body: the function counts, not
+    // the statement around it.
+    expect(changedStatements(coverage, lines(2, 5))).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [2, 5],
+      uncoveredDeletions: [],
+    });
+    // Line 1 holds the start of the function: it counts, once with the rest.
+    expect(changedStatements(coverage, lines(1, 2, 7))).toEqual({
+      total: 2,
+      covered: 0,
+      uncoveredLines: [1, 2, 7],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("counts the statement around a changed line outside every function", () => {
+    // The line before the function starts (`export const save = wrap(`):
+    // only the statement spans it.
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [[range(1, 19, 8, null), 1]],
+      functions: [[range(2, 30, 7, 3), 0, { line: 2, column: 2 }]],
+    });
+    expect(changedStatements(coverage, lines(1))).toEqual({
+      total: 1,
+      covered: 1,
       uncoveredLines: [],
       uncoveredDeletions: [],
     });
@@ -1323,6 +1525,44 @@ describe("evaluate", () => {
       coverage: new Map([
         [poolActionsPath, poolActionsCoverage(`/r/${poolActionsPath}`, 1)],
         [facadePath, facadeCoverage(`/r/${facadePath}`, 2)],
+      ]),
+      inScope,
+      min: 100,
+    });
+    expect(result).toMatchObject({ total: 2, covered: 2, passed: true });
+  });
+
+  it("fails changed signature lines of an action and a facade method that no test called", () => {
+    const result = evaluate({
+      changes: parseDiff(signatureChangesDiff),
+      deletions: parseDeletions(signatureChangesDiff),
+      coverage: new Map([
+        [childActionsPath, childActionsCoverage(`/r/${childActionsPath}`)],
+        [facadePath, facadeSignatureCoverage(`/r/${facadePath}`)],
+      ]),
+      inScope,
+      min: 80,
+    });
+    expect(result).toMatchObject({ total: 2, covered: 0, passed: false });
+    const report = formatReport(result, { base: "origin/main" });
+    expect(report).toMatch(
+      /src\/features\/children\/actions\.ts\s+1\s+0\s+0\.0%\s+264\n/,
+    );
+    expect(report).toMatch(
+      /src\/features\/timesheet\/facade\.ts\s+1\s+0\s+0\.0%\s+189\n/,
+    );
+    expect(report).toContain(
+      "FAILED: 0/2 changed statements, functions and branches covered (0.0%)",
+    );
+  });
+
+  it("passes the same signature lines once tests called both functions", () => {
+    const result = evaluate({
+      changes: parseDiff(signatureChangesDiff),
+      deletions: parseDeletions(signatureChangesDiff),
+      coverage: new Map([
+        [childActionsPath, childActionsCoverage(`/r/${childActionsPath}`, 1)],
+        [facadePath, facadeSignatureCoverage(`/r/${facadePath}`, 1)],
       ]),
       inScope,
       min: 100,
@@ -1620,6 +1860,56 @@ describe("main", () => {
 
   it("passes whole checks deleted from functions that a test called", () => {
     commitWholeCheckDeletions({ calls: 1 });
+    expect(main(["--base", "main", "--min", "100"], io())).toBe(0);
+    expect(output.join("\n")).toContain("PASSED: 2/2");
+  });
+
+  /**
+   * Commits the action and the facade method at their real lines, then a
+   * branch that swaps the parameters of each, and writes the coverage report
+   * with the ranges Vitest reported after the change.
+   */
+  const commitSignatureChanges = ({ calls }) => {
+    const changedAtRealLines = ({ firstLine, text, changed }) =>
+      atRealLines({
+        firstLine,
+        text: text.map((line) => changed[line] ?? line),
+      });
+    git("checkout", "-q", "main");
+    write(childActionsPath, atRealLines(vertretungAction));
+    write(facadePath, atRealLines(deleteEventSignature));
+    git("add", ".");
+    git("commit", "-q", "-m", "signatures");
+    git("checkout", "-q", "-b", "swap-parameters");
+    write(childActionsPath, changedAtRealLines(vertretungAction));
+    write(facadePath, changedAtRealLines(deleteEventSignature));
+    git("commit", "-q", "-am", "swap the parameters");
+    const diff = git("diff", "-U0", "main...HEAD");
+    expect(diff).toContain("@@ -264 +264 @@");
+    expect(diff).toContain("@@ -189 +189 @@");
+    const actions = join(repo, childActionsPath);
+    const facade = join(repo, facadePath);
+    writeCoverage({
+      [actions]: childActionsCoverage(actions, calls),
+      [facade]: facadeSignatureCoverage(facade, calls),
+    });
+  };
+
+  it("fails changed signature lines of functions that no test called", () => {
+    commitSignatureChanges({ calls: 0 });
+    expect(main(["--base", "main"], io())).toBe(1);
+    const report = output.join("\n");
+    expect(report).toMatch(
+      /src\/features\/children\/actions\.ts\s+1\s+0\s+0\.0%\s+264\n/,
+    );
+    expect(report).toMatch(
+      /src\/features\/timesheet\/facade\.ts\s+1\s+0\s+0\.0%\s+189\n/,
+    );
+    expect(report).toContain("FAILED: 0/2");
+  });
+
+  it("passes changed signature lines of functions that a test called", () => {
+    commitSignatureChanges({ calls: 1 });
     expect(main(["--base", "main", "--min", "100"], io())).toBe(0);
     expect(output.join("\n")).toContain("PASSED: 2/2");
   });

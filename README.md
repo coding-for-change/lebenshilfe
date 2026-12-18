@@ -164,10 +164,10 @@ node scripts/check-changed-coverage.mjs --base origin/main --min 80
 ```
 
 Run it after `npm run test:coverage`, with the branch your pull request targets as the base.
-It fails when the tests ran less than 80% of the statements and branches around the
-changed lines and of the code around the places where lines were deleted, and it lists the
-lines that still need tests. For a deletion it counts the innermost statement or function
-around it: deleting a check from a function needs a test that calls that function.
+It fails when the tests ran less than 80% of the code around the changed lines and the
+places where lines were deleted, and it lists the lines that still need tests. For each it
+counts the innermost statement or function around it, and every branch: changing a
+function's signature, or deleting a check from it, needs a test that calls that function.
 
 ## Tech stack
 

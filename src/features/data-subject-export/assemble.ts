@@ -1,4 +1,5 @@
 import type {
+  AccountSource,
   AuditRecordSource,
   ChildExportSource,
   PersonExportSource,
@@ -143,11 +144,237 @@ function pick(details: unknown, keys: string[]): Record<string, unknown> {
   return out;
 }
 
+// What a field of an audit record's `details` may show in an export. Only the
+// fields listed per action below are copied; any other field is left out, so
+// a field added to the audit log later stays out until it is listed here.
+// - "value": a date, time, count, code or a list of those; an object in such
+//   a field is left out.
+// - "counts": an object of numbers only.
+// - "schulbegleitung", "profil", "kind": the user ID of a Schulbegleiter, the
+//   ID of a Schulbegleiter profile, the ID of a child. The subject's own ID
+//   stays; anyone else's is replaced with their role, so the export names no
+//   other person by ID.
+// - an object: a nested object, with a rule per field.
+// A rule applies to each element of a list.
+type DetailRule =
+  | "value"
+  | "counts"
+  | "schulbegleitung"
+  | "profil"
+  | "kind"
+  | { [field: string]: DetailRule };
+
+/** The subject of an export: whose IDs stay. */
+type OwnIds = {
+  userId: string | null;
+  profileId: string | null;
+  childId: string | null;
+};
+
+const SCHULBEGLEITUNG = "Schulbegleitung";
+const KIND = "Kind";
+
+const fromTo = (rule: DetailRule): DetailRule => ({ from: rule, to: rule });
+
+const ENTRY: DetailRule = {
+  type: "value",
+  date: "value",
+  startTime: "value",
+  endTime: "value",
+  childId: "kind",
+  poolId: "value",
+  userId: "schulbegleitung",
+  hasNote: "value",
+  signed: "value",
+  replacesEventId: "value",
+};
+
+const ENTRY_RECORD: DetailRule = {
+  entry: ENTRY,
+  mode: "value",
+  reason: "value",
+  requestId: "value",
+  originalEventId: "value",
+  replacementEventId: "value",
+  changes: {
+    type: fromTo("value"),
+    date: fromTo("value"),
+    startTime: fromTo("value"),
+    endTime: fromTo("value"),
+    childId: fromTo("kind"),
+    poolId: fromTo("value"),
+    userId: fromTo("schulbegleitung"),
+  },
+  changedWithoutContent: "value",
+};
+
+const REQUEST_RECORD: DetailRule = {
+  request: {
+    kind: "value",
+    status: "value",
+    date: "value",
+    startTime: "value",
+    endTime: "value",
+    matchedChildId: "kind",
+    resolvedChildId: "kind",
+    hasNote: "value",
+  },
+};
+
+const FILE: DetailRule = { sha256: "value", sizeBytes: "value" };
+
+const EXPORT_RECORD = {
+  format: "value",
+  scope: "value",
+  from: "value",
+  to: "value",
+  embedSignatures: "value",
+  exportWithoutUnsigned: "value",
+  entryCount: "value",
+  schulbegleiterUserIds: "schulbegleitung",
+  files: FILE,
+} satisfies DetailRule;
+
+const ROLE: DetailRule = { role: "value" };
+
+const DETAIL_RULES: Record<string, DetailRule> = {
+  SIGN_IN_SUCCEEDED: { method: "value", secondFactor: "value" },
+  SIGN_IN_FAILED: { stage: "value", method: "value", reason: "value" },
+  SIGN_IN_SECOND_FACTOR_REQUIRED: { stage: "value" },
+  PASSWORD_RESET_REQUESTED: { reason: "value" },
+  TWO_FACTOR_RESET: {
+    targetRole: "value",
+    wasEnabled: "value",
+    removedEnrollments: "value",
+  },
+  INVITATION_ACCEPTED: ROLE,
+  ENTRY_CREATED: ENTRY_RECORD,
+  ENTRY_UPDATED: ENTRY_RECORD,
+  ENTRY_DELETED: ENTRY_RECORD,
+  ENTRY_RESTORED: ENTRY_RECORD,
+  ENTRY_SIGNED: ENTRY_RECORD,
+  VERTRETUNG_REQUEST_CREATED: REQUEST_RECORD,
+  VERTRETUNG_REQUEST_RESOLVED: REQUEST_RECORD,
+  VERTRETUNG_REQUEST_REJECTED: REQUEST_RECORD,
+  VERTRETUNG_REQUEST_WITHDRAWN: REQUEST_RECORD,
+  INDIRECT_REQUEST_CREATED: REQUEST_RECORD,
+  INDIRECT_REQUEST_RESOLVED: REQUEST_RECORD,
+  INDIRECT_REQUEST_REJECTED: REQUEST_RECORD,
+  INDIRECT_REQUEST_WITHDRAWN: REQUEST_RECORD,
+  MONTHLY_REPORT_SUBMITTED: { year: "value", month: "value" },
+  COST_BEARER_EXPORT_GENERATED: {
+    ...EXPORT_RECORD,
+    fillWithIndirect: "value",
+  },
+  POOL_EXPORT_GENERATED: EXPORT_RECORD,
+  DATA_SUBJECT_EXPORT_GENERATED: {
+    subject: "value",
+    profileId: "profil",
+    formatVersion: "value",
+    counts: "counts",
+    file: FILE,
+  },
+  USER_INVITED: { role: "value", replacesEarlier: "value" },
+  INVITATION_RESENT: { role: "value", replacesEarlier: "value" },
+  INVITATION_CANCELLED: ROLE,
+  USER_ROLE_CHANGED: { from: "value", to: "value" },
+  USER_REMOVED: ROLE,
+  SCHOOL_ASSISTANT_DELETED: {
+    account: "value",
+    typedConfirmation: "value",
+    deleted: {
+      entries: {
+        total: "value",
+        signed: "value",
+        firstDate: "value",
+        lastDate: "value",
+        history: "value",
+      },
+      monthlyReports: "value",
+      requests: { total: "value", open: "value" },
+      assignedChildren: "value",
+      vertretungen: "value",
+      workshopAttendances: "value",
+    },
+  },
+  SIGNATURE_FILES_DELETED: { deleted: "value", failed: "value" },
+};
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function isScalar(value: unknown): boolean {
+  return (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  );
+}
+
+/** One ID: the subject's own stays, anyone else's becomes their role. */
+function ownOrRole(value: unknown, own: string | null, role: string): unknown {
+  if (value === null) return null;
+  return typeof value === "string" && value === own ? value : role;
+}
+
+function applyRule(value: unknown, rule: DetailRule, own: OwnIds): unknown {
+  if (Array.isArray(value)) {
+    return value
+      .map((element) => applyRule(element, rule, own))
+      .filter((element) => element !== undefined);
+  }
+  switch (rule) {
+    case "value":
+      return isScalar(value) ? value : undefined;
+    case "counts":
+      return isPlainObject(value)
+        ? Object.fromEntries(
+            Object.entries(value).filter(([, v]) => typeof v === "number"),
+          )
+        : undefined;
+    case "schulbegleitung":
+      return ownOrRole(value, own.userId, SCHULBEGLEITUNG);
+    case "profil":
+      return ownOrRole(value, own.profileId, SCHULBEGLEITUNG);
+    case "kind":
+      return ownOrRole(value, own.childId, KIND);
+    default: {
+      if (!isPlainObject(value)) return undefined;
+      const out: Record<string, unknown> = {};
+      for (const [field, fieldRule] of Object.entries(rule)) {
+        if (!(field in value)) continue;
+        const copied = applyRule(value[field], fieldRule, own);
+        if (copied !== undefined) out[field] = copied;
+      }
+      return out;
+    }
+  }
+}
+
+/**
+ * The `details` of an audit record as an export shows them: only the fields
+ * listed for its action (DETAIL_RULES), and other people's IDs replaced with
+ * their role ("Schulbegleitung", "Kind"). null when the record has none; an
+ * empty object for an action without listed fields.
+ */
+export function exportedAuditDetails(
+  action: string,
+  details: unknown,
+  own: OwnIds,
+): Record<string, unknown> | null {
+  if (details === null || details === undefined) return null;
+  const rule = DETAIL_RULES[action];
+  if (!rule) return {};
+  return (applyRule(details, rule, own) as Record<string, unknown>) ?? {};
+}
+
 /**
  * The audit records of a person. Who else acted is given by role only, never
- * by name or id. Where the person acted on someone else's data, only the time,
- * the action and the kind of record are given; the record's details are the
- * other person's data.
+ * by name or id; so is anyone else in a record's details. Where the person
+ * acted on someone else's data, only the time, the action and the kind of
+ * record are given; the record's details are the other person's data.
  */
 export function personAuditRecords(
   records: AuditRecordSource[],
@@ -182,7 +409,11 @@ export function personAuditRecords(
         objektId: record.objectId,
         ipAdresse: record.ipAddress,
         browser: record.userAgent,
-        details: record.details ?? null,
+        details: exportedAuditDetails(record.action, record.details, {
+          userId: subject.userId,
+          profileId: subject.profileId,
+          childId: null,
+        }),
       };
     }
     if (inExportEnthalten) {
@@ -201,15 +432,25 @@ export function personAuditRecords(
   });
 }
 
-/** The audit records about a child. Who acted is given by role only. */
-export function childAuditRecords(records: AuditRecordSource[]) {
+/**
+ * The audit records about a child. Who acted is given by role only; so is
+ * anyone else in a record's details, and another child by "Kind".
+ */
+export function childAuditRecords(
+  records: AuditRecordSource[],
+  childId: string,
+) {
   return records.map((record) => ({
     zeitpunkt: instant(record.createdAt),
     aktion: record.action,
     handelndePerson: { rolle: record.actorRole },
     objektTyp: record.objectType,
     objektId: record.objectId,
-    details: record.details ?? null,
+    details: exportedAuditDetails(record.action, record.details, {
+      userId: null,
+      profileId: null,
+      childId,
+    }),
   }));
 }
 
@@ -217,6 +458,8 @@ export function childAuditRecords(records: AuditRecordSource[]) {
 
 export type PersonExportCounts = {
   aktiveSitzungen: number;
+  abgelaufeneSitzungen: number;
+  einladungen: number;
   einwilligungen: number;
   eintraege: number;
   davonGeloeschteEintraege: number;
@@ -261,15 +504,43 @@ export function assemblePersonExport(
         gesperrtBis: instant(account.banExpires),
         angelegtAm: instant(account.createdAt),
         geaendertAm: instant(account.updatedAt),
+        // How the person signs in; never the password hash or a token.
+        anmeldeverfahren: account.accounts.map((method) => ({
+          verfahren: method.providerId,
+          angelegtAm: instant(method.createdAt),
+          geaendertAm: instant(method.updatedAt),
+        })),
+        // The state of the 2FA set-up; never the secret or the backup codes.
+        zweiFaktorEinrichtung: account.twoFactors.map((enrolment) => ({
+          bestaetigt: enrolment.verified,
+          fehlversuche: enrolment.failedVerificationCount,
+          gesperrtBis: instant(enrolment.lockedUntil),
+        })),
       }
     : null;
 
-  const aktiveSitzungen = (account?.sessions ?? []).map((session) => ({
+  const sitzung = (session: AccountSource["sessions"][number]) => ({
     angelegtAm: instant(session.createdAt),
     zuletztAktualisiertAm: instant(session.updatedAt),
     laeuftAbAm: instant(session.expiresAt),
     ipAdresse: session.ipAddress,
     browser: session.userAgent,
+  });
+  const sessions = account?.sessions ?? [];
+  const isActive = (session: AccountSource["sessions"][number]) =>
+    session.expiresAt.getTime() > options.generatedAt.getTime();
+  const aktiveSitzungen = sessions.filter(isActive).map(sitzung);
+  const abgelaufeneSitzungen = sessions
+    .filter((session) => !isActive(session))
+    .map(sitzung);
+
+  const einladungen = source.invitations.map((invitation) => ({
+    email: invitation.email,
+    rolle: invitation.role,
+    rolleBezeichnung: label(ROLES, invitation.role),
+    angelegtAm: instant(invitation.createdAt),
+    gueltigBis: instant(invitation.expiresAt),
+    angenommen: invitation.isUsed,
   }));
 
   const schulbegleiterProfil = profile
@@ -375,6 +646,8 @@ export function assemblePersonExport(
 
   const uebersicht: PersonExportCounts = {
     aktiveSitzungen: aktiveSitzungen.length,
+    abgelaufeneSitzungen: abgelaufeneSitzungen.length,
+    einladungen: einladungen.length,
     einwilligungen: einwilligungen.length,
     eintraege: eintraege.length,
     davonGeloeschteEintraege: eintraege.filter((e) => e.geloescht).length,
@@ -400,6 +673,8 @@ export function assemblePersonExport(
     uebersicht,
     konto,
     aktiveSitzungen,
+    abgelaufeneSitzungen,
+    einladungen,
     schulbegleiterProfil,
     einwilligungen,
     eintraege,
@@ -517,7 +792,7 @@ export function assembleChildExport(
     bearbeitetAm: instant(request.resolvedAt),
   }));
 
-  const protokoll = childAuditRecords(source.auditRecords);
+  const protokoll = childAuditRecords(source.auditRecords, child.id);
 
   const uebersicht: ChildExportCounts = {
     stundenplan: stundenplan.length,

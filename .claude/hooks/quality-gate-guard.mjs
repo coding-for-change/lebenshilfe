@@ -5,10 +5,12 @@
 // settings in vitest.config.mts (raising a threshold is fine) or which test
 // files it runs (include, exclude, projects), create or change another Vitest
 // config, change the coverage scope, the changed-lines or quality-gate check,
-// their exceptions, the "test" or "all-required" job in ci.yml (adding a job
-// to its needs is fine), the test:coverage script, the test-gate rules in
-// AGENTS.md or this guard, or that would add coverage ignore hints to code or
-// skip, focus or postpone tests, it asks the user and shows them the risks.
+// their exceptions, the "test" or "all-required" job in ci.yml (what only
+// makes them stricter is fine: a higher --min, steps added after the last one
+// that only run a command, a job added to the needs), the test:coverage
+// script, the test-gate rules in AGENTS.md or this guard, or that would add
+// coverage ignore hints to code or skip, focus or postpone tests, it asks the
+// user and shows them the risks.
 // In a permission mode where no one would be asked (acceptEdits,
 // bypassPermissions, dontAsk) it blocks the call and tells Claude to explain
 // the change to the user instead.
@@ -120,28 +122,38 @@ export function selectionChange(name, before, after) {
     : `changes which test files ${name} runs (include, exclude or projects), which can take tests out of the run`;
 }
 
-/** Why a change to ci.yml needs approval, or null. */
+/**
+ * Why a change to ci.yml needs approval, or null. A change that only makes
+ * the test or the all-required job stricter than it is (gates.STRICTER, and
+ * a job added to the needs of all-required) needs none; any other change to
+ * them does, a comment or a blank line too.
+ */
 export function workflowChange(before, after) {
   const old = gates.workflowJobs(before);
   const next = gates.workflowJobs(after);
-  const text = (jobs, id) => jobs.get(id)?.join("\n") ?? null;
-  if (text(old, gates.TESTS_JOB) !== text(next, gates.TESTS_JOB)) {
+  const kept = (id, lines = (jobs) => jobs.get(id) ?? null) =>
+    gates.isSameOrStricter(
+      lines(old),
+      lines(next),
+      gates.STRICTER[id].stricter,
+    );
+  if (!kept(gates.TESTS_JOB)) {
     return `changes the "${gates.TESTS_JOB}" job in .github/workflows/ci.yml`;
   }
   // Adding a job to the needs of the aggregator is what CI asks for.
-  const withoutNeeds = (lines) =>
-    lines
+  const withoutNeeds = (jobs) =>
+    jobs
+      .get(gates.AGGREGATOR_JOB)
       ?.filter(
         (line) =>
           !/^ {4}needs:/.test(line) && !/^ {6,}- *[\w-]+\s*$/.test(line),
-      )
-      .join("\n") ?? null;
+      ) ?? null;
   const was = old.get(gates.AGGREGATOR_JOB);
   const now = next.get(gates.AGGREGATOR_JOB);
   const needsKept = (was ? gates.jobNeeds(was) : []).every((id) =>
     (now ? gates.jobNeeds(now) : []).includes(id),
   );
-  return withoutNeeds(was) === withoutNeeds(now) && needsKept
+  return kept(gates.AGGREGATOR_JOB, withoutNeeds) && needsKept
     ? null
     : `changes the "${gates.AGGREGATOR_JOB}" job in .github/workflows/ci.yml`;
 }
@@ -195,6 +207,9 @@ export function fileChange(path, before, after, relativePath = path) {
   if (
     isFile(path, "scripts/check-changed-coverage.mjs") ||
     isFile(path, "scripts/check-quality-gates.mjs") ||
+    // Its comparison of a frozen job decides what the test gates accept as
+    // stricter; the dependency guard asks about it too.
+    isFile(path, "scripts/check-dependency-policy.mjs") ||
     isFile(path, ".claude/hooks/quality-gate-guard.mjs")
   ) {
     return `changes the enforcement of the test gates (${name})`;
@@ -226,11 +241,12 @@ const GUARDED_FILES = [
   "scripts/coverage-scope.mjs",
   "scripts/check-changed-coverage.mjs",
   "scripts/check-quality-gates.mjs",
+  "scripts/check-dependency-policy.mjs",
   ".github/quality-gate-exceptions.json",
   ".claude/hooks/quality-gate-guard.mjs",
 ];
 const GUARDED_NAMES =
-  /vitest\.(?:config|workspace|projects)\.\w+|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|quality-gate-exceptions\.json|quality-gate-guard\.mjs/;
+  /vitest\.(?:config|workspace|projects)\.\w+|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|check-dependency-policy\.mjs|quality-gate-exceptions\.json|quality-gate-guard\.mjs/;
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
 const SKIP_COMMAND =
   /\b(?:it|test|describe|suite|bench)\s*\.\s*(?:skip|only|todo|fails|skipIf|runIf)\b|\b[xf](?:it|test|describe)\s*\(/;
@@ -325,7 +341,7 @@ export function respond(mode, what) {
 
 // Files whose edits the guard reads; an internal error on one of them asks.
 const CHECKED =
-  /vitest\.(?:config|workspace|projects)|coverage-scope|check-changed-coverage|check-quality-gates|quality-gate-|workflows\/ci\.ya?ml|package\.json|AGENTS\.md|\.[cm]?[jt]sx?$/;
+  /vitest\.(?:config|workspace|projects)|coverage-scope|check-changed-coverage|check-quality-gates|check-dependency-policy|quality-gate-|workflows\/ci\.ya?ml|package\.json|AGENTS\.md|\.[cm]?[jt]sx?$/;
 
 /**
  * The hook's answer to a parsed PreToolUse input ({ tool_name, tool_input,
@@ -420,7 +436,7 @@ export function fallback(input, error) {
     );
   }
   return {
-    systemMessage: `Warning: ${why}. Until it is fixed, it only asks about calls that name a guarded file or skip tests. Look for merge-conflict markers or syntax errors in scripts/check-quality-gates.mjs and .claude/hooks/dependency-guard.mjs.`,
+    systemMessage: `Warning: ${why}. Until it is fixed, it only asks about calls that name a guarded file or skip tests. Look for merge-conflict markers or syntax errors in scripts/check-quality-gates.mjs, scripts/check-dependency-policy.mjs (which it imports) and .claude/hooks/dependency-guard.mjs.`,
   };
 }
 

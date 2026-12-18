@@ -363,6 +363,8 @@ describe("guarded files", () => {
   it.each([
     ["scripts/check-changed-coverage.mjs", "check-changed-coverage.mjs"],
     ["scripts/check-quality-gates.mjs", "check-quality-gates.mjs"],
+    // Its comparison decides which job changes count as stricter.
+    ["scripts/check-dependency-policy.mjs", "check-dependency-policy.mjs"],
     [".claude/hooks/quality-gate-guard.mjs", "quality-gate-guard.mjs"],
   ])("asks before %s changes", (path, name) => {
     expectAsked(
@@ -475,6 +477,22 @@ describe("guarded files", () => {
       expectAsked(edit(".github/workflows/ci.yml", from, to), what, read);
     });
 
+    it("lets a raised --min and check steps at the end of both jobs through", () => {
+      const upload = "          path: coverage/\n";
+      const step =
+        "\n      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n";
+      expect(CI_YML.split(upload)).toHaveLength(2);
+      expect(CI_YML.endsWith('echo "Every required job succeeded."\n')).toBe(
+        true,
+      );
+      const call = write(
+        ".github/workflows/ci.yml",
+        `${CI_YML.replace("--min 80", "--min 85").replace(upload, `${upload}${step}`)}${step}`,
+      );
+      expect(hook(call, "default", read)).toBeNull();
+      expect(hook(call, "bypassPermissions", read)).toBeNull();
+    });
+
     // The workflow-level `defaults:` reaches every job; the dependency guard,
     // which runs next to this one, asks about it.
     it("leaves a workflow-level defaults: to the dependency guard, which asks", () => {
@@ -492,6 +510,125 @@ describe("guarded files", () => {
       expect(answer).toMatchObject({ permissionDecision: "ask" });
       expect(answer.permissionDecisionReason).toContain(
         "this call changes the CI trigger, the workflow-level env, defaults or another top-level key",
+      );
+    });
+  });
+
+  // Changes that only make the test or the all-required job stricter pass
+  // CI without a new canonical copy (scripts/check-quality-gates.mjs), so
+  // the guard lets them through too; it asked before. Stricter than the file
+  // as it is.
+  describe("stricter changes to the test and all-required jobs", () => {
+    const TEST_JOB = 'changes the "test" job in .github/workflows/ci.yml';
+    const AGGREGATOR =
+      'changes the "all-required" job in .github/workflows/ci.yml';
+    const GATE =
+      '        run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80\n';
+    const STEP =
+      "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n";
+    const afterTests = (lines) =>
+      edit(".github/workflows/ci.yml", GATE, `${GATE}${lines}`);
+    const afterAggregator = (lines) =>
+      edit(
+        ".github/workflows/ci.yml",
+        "      - run: echo ok\n",
+        `      - run: echo ok\n${lines}`,
+      );
+
+    it.each([["85"], ["100"], ["80.5"]])("lets --min be raised: %s", (min) => {
+      expectAllowed(
+        edit(".github/workflows/ci.yml", "--min 80", `--min ${min}`),
+      );
+    });
+
+    it("lets a check step be added after the last step of either job", () => {
+      expectAllowed(afterTests(STEP));
+      expectAllowed(afterAggregator(STEP));
+      expectAllowed(
+        afterAggregator(
+          "\n      # Also the schema.\n      - shell: bash\n        run: |\n          npx prisma validate\n",
+        ),
+      );
+    });
+
+    it.each([["101"], ["79"], ["80 || true"]])(
+      "asks before --min becomes %s",
+      (min) => {
+        expectAsked(
+          edit(".github/workflows/ci.yml", "--min 80", `--min ${min}`),
+          TEST_JOB,
+        );
+      },
+    );
+
+    it("asks before a raised --min goes down again, also above the canonical one", () => {
+      const read = (path) =>
+        path === `${ROOT}/.github/workflows/ci.yml`
+          ? CI.replace("--min 80", "--min 90")
+          : readFile(path);
+      expectAsked(
+        edit(".github/workflows/ci.yml", "--min 90", "--min 85"),
+        TEST_JOB,
+        read,
+      );
+    });
+
+    it.each([
+      [
+        "with `continue-on-error:`",
+        "      - run: echo x\n        shell: bash\n        continue-on-error: true\n",
+      ],
+      [
+        "with `if:`",
+        "      - if: always()\n        run: echo x\n        shell: bash\n",
+      ],
+      ["without `shell: bash`", "      - run: echo x\n"],
+      [
+        "with its own TEST_DATABASE_URL",
+        '      - run: echo x\n        shell: bash\n        env:\n          TEST_DATABASE_URL: ""\n',
+      ],
+      ["as a key of the last step", "          more: x\n"],
+      ["as only a comment", "      # Nothing.\n"],
+    ])("asks before a step added at the end %s", (_, lines) => {
+      expectAsked(afterTests(lines), TEST_JOB);
+      expectAsked(afterAggregator(lines), AGGREGATOR);
+    });
+
+    it("asks before a step added before the existing ones", () => {
+      expectAsked(
+        edit(
+          ".github/workflows/ci.yml",
+          "      - run: npm run test:coverage\n",
+          `${STEP}      - run: npm run test:coverage\n`,
+        ),
+        TEST_JOB,
+      );
+      expectAsked(
+        edit(
+          ".github/workflows/ci.yml",
+          "      - run: echo ok\n",
+          `${STEP}      - run: echo ok\n`,
+        ),
+        AGGREGATOR,
+      );
+    });
+
+    it("still asks before a comment in either job changes", () => {
+      expectAsked(
+        edit(
+          ".github/workflows/ci.yml",
+          "  test:\n    runs-on: ubuntu-latest\n",
+          "  test:\n    # The tests.\n    runs-on: ubuntu-latest\n",
+        ),
+        TEST_JOB,
+      );
+      expectAsked(
+        edit(
+          ".github/workflows/ci.yml",
+          "    if: always()\n",
+          "    # Always.\n    if: always()\n",
+        ),
+        AGGREGATOR,
       );
     });
   });

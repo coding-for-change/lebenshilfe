@@ -358,6 +358,16 @@ model Event {
   // the soft-deleted original. Lets `restore` undo the edit by also removing
   // the replacement.
   replacesEventId String?
+  // The Vertretung or indirect-service request (PendingVertretungRequest.id)
+  // this entry was created from; null for every other entry. Every version
+  // of the entry keeps it: an admin's correction copies it, and a restore or
+  // a confirmation changes the row in place. Undoing a Vertretung withdraws
+  // the Schulbegleiter's entries that carry its request's id.
+  // Deliberately no relation (no foreign key): the undo deletes the request,
+  // and the withdrawn entries keep its id as history, like the audit log's
+  // ids. A foreign key would have to clear the id (SetNull), block the
+  // delete (Restrict) or delete the entries (Cascade).
+  requestId       String?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   child           Child?    @relation(fields: [childId], references: [id])
@@ -370,6 +380,7 @@ model Event {
   @@index([childId, date])
   @@index([poolId, date])
   @@index([replacesEventId])
+  @@index([requestId])
   @@map("event")
 }
 

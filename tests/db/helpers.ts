@@ -105,6 +105,28 @@ export async function createEntry(
   });
 }
 
+/**
+ * Every row of every table (except Prisma's migration history), each table's
+ * rows in a fixed order. Two snapshots are equal only if nothing was written in
+ * between.
+ */
+export async function databaseSnapshot() {
+  const tables = await prisma.$queryRawUnsafe<{ name: string }[]>(
+    "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> '_prisma_migrations' ORDER BY table_name",
+  );
+  const snapshot: Record<string, unknown[]> = {};
+  for (const { name } of tables) {
+    const rows = await prisma.$queryRawUnsafe<unknown[]>(
+      `SELECT * FROM \`${name}\``,
+    );
+    snapshot[name] = rows
+      .map((row) => [asText(row), row] as const)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, row]) => row);
+  }
+  return snapshot;
+}
+
 export async function auditRecords(where: Prisma.AuditLogWhereInput = {}) {
   return prisma.auditLog.findMany({ where, orderBy: { id: "asc" } });
 }

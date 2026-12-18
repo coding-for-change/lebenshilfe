@@ -51,7 +51,9 @@ async function signIn(email: string, password = PASSWORD, ip = "203.0.113.7") {
 }
 
 describeDb("audit log: sign-in", () => {
-  beforeEach(resetDatabase);
+  beforeEach(async () => {
+    await resetDatabase();
+  });
   afterEach(() => {
     vi.restoreAllMocks();
   });

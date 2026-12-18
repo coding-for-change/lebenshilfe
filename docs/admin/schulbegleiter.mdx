@@ -53,14 +53,28 @@ verwiesen.
   - Hat die Person ihr Konto schon eingerichtet, werden auch ihr **Benutzerkonto**, alle
     **Einträge** (mit Zeitraum und Anzahl der unterschriebenen), **Monatsberichte**,
     Anträge, Kinder-Zuordnungen, Vertretungen und Workshop-Teilnahmen unwiderruflich
-    gelöscht, ebenso die gespeicherten Unterschriften. Zum Bestätigen tippen Sie den
-    angezeigten Satz ab; erst dann lässt sich **Endgültig löschen** anklicken.
-    Groß- und Kleinschreibung spielt keine Rolle, „ae“ und „oe“ gelten als „ä“ und „ö“.
+    gelöscht. Zum Bestätigen tippen Sie den angezeigten Satz ab; erst dann lässt sich
+    **Endgültig löschen** anklicken. Groß- und Kleinschreibung spielt keine Rolle, „ae“
+    und „oe“ gelten als „ä“ und „ö“.
+  - Mit dem Konto werden auch die **Unterschriften-Bilder** aus dem Dateispeicher
+    gelöscht: die Unterschriften unter ihren Einträgen und Anträgen, die Unterschrift
+    der Lehrkraft unter ihren Monatsberichten und alle weiteren Bilder in den Ordnern
+    der Person – auch die von Einträgen und Vertretungen, die sie früher selbst
+    zurückgezogen hat. Nicht gefunden werden nur Unterschriften von Anträgen auf
+    Vertretung oder indirekte Leistung, die mit einer früheren Version der App
+    eingereicht und schon vor dem Löschen zurückgezogen wurden: Diese Dateien lassen
+    sich keiner Person zuordnen.
+  - Ist der Dateispeicher beim Löschen nicht erreichbar oder bricht der Server
+    mittendrin ab, bleibt die Löschung der Daten bestehen, aber Bilder bleiben im
+    Dateispeicher liegen. Die technische Betreuung muss sie dann von Hand entfernen:
+    Bilder in den Ordnern der Person findet sie über deren Benutzer-ID, ältere
+    Antrags-Unterschriften außerhalb dieser Ordner lassen sich nicht mehr zuordnen.
   - Ist die Einladung noch offen, wird sie zurückgezogen – der Link in der E-Mail
     funktioniert danach nicht mehr. Hier genügt ein Klick auf **Endgültig löschen**.
 
   Ein Konto, das inzwischen Admin- oder Hauptadmin-Rechte hat, bleibt beim Löschen des
-  Schulbegleiter-Eintrags erhalten, mit seinen Einträgen und Monatsberichten.
+  Schulbegleiter-Eintrags erhalten, mit seinen Einträgen, Monatsberichten und
+  Unterschriften.
 
 <Tip>
   Eine Schulbegleitung kann ihre eigenen Stammdaten nicht selbst ändern – diese pflegen Sie
@@ -74,14 +88,28 @@ Mitnahme (Art. 20 DSGVO), öffnen Sie ihr Profil über **Details bearbeiten** un
 unten **Datenauskunft exportieren**. Nach der Bestätigung wird eine ZIP-Datei
 heruntergeladen – am Computer wie am Smartphone. Sie enthält:
 
-- **data.json** – alle gespeicherten Daten maschinenlesbar: Konto, aktive Anmeldungen,
-  Einwilligungen, alle Einträge (auch gelöschte), Monatsberichte, Anträge, Zuweisungen,
-  Vertretungen, Workshops und die Einträge im Änderungsprotokoll,
-- **LIESMICH.txt** – eine Beschreibung des Inhalts,
+- **data.json** – die gespeicherten Daten maschinenlesbar: Konto (mit Anmeldeverfahren
+  und Stand der Zwei-Faktor-Anmeldung), Anmeldungen (auch abgelaufene, die noch
+  gespeichert sind), Einladungen, Einwilligungen, alle Einträge (auch gelöschte),
+  Monatsberichte, Anträge, Zuweisungen, Vertretungen, Workshops und die Einträge im
+  Änderungsprotokoll,
+- **LIESMICH.txt** – eine Beschreibung des Inhalts und dessen, was nicht enthalten ist,
 - **signaturen/** – die Unterschriften, die die Person selbst gezeichnet hat.
 
 Passwörter, Zwei-Faktor-Schlüssel und Sitzungsschlüssel sind nie enthalten. Von der
 gegenzeichnenden Lehrkraft eines Monatsberichts steht nur der Name in der Datei, ihre
-Unterschrift nicht. Jeder Export wird im Änderungsprotokoll vermerkt.
+Unterschrift nicht. Andere Personen stehen im Änderungsprotokoll nur mit ihrer Rolle.
+Die Notizen der Person zu ihren Einträgen und Anträgen sind vollständig enthalten; sie
+können Angaben über Kinder enthalten. Nicht enthalten sind die Krankmeldungen für
+Kinder, die die Person eingetragen hat (sie stehen in der Auskunft über das Kind). Jeder
+Export wird im Änderungsprotokoll vermerkt.
 
 Die Schaltfläche sehen nur Hauptadmins.
+
+<Warning>
+  Für eine bereits gelöschte Schulbegleitung ist keine Datenauskunft über die App möglich,
+  obwohl Einträge im Änderungsprotokoll zu ihr (z. B. Anmeldungen mit IP-Adresse und
+  Browser) gespeichert bleiben. Die Anfrage einer ehemaligen Schulbegleitung lässt sich
+  derzeit also nicht vollständig über die App beantworten; wenden Sie sich dafür an die
+  technische Betreuung.
+</Warning>

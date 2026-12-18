@@ -413,15 +413,75 @@ describe("shared strings", () => {
     const { sheet } = writeSheet((s) => s.setCell(1, 1, ""));
     expect(sheet.cell("A1")).toMatchObject({ kind: "string", value: "" });
   });
+});
 
-  // Open hardening item: Excel holds at most 32,767 characters in a cell.
-  // Today longer text is written in full, not truncated; Excel then cuts it
-  // off or reports a problem.
-  it("writes text over Excel's 32,767-character limit in full (not truncated yet)", () => {
-    const text = "Lorem ipsum ".repeat(4000); // 48,000 characters
+// Excel holds at most 32,767 characters in a cell. Longer text is cut and ends
+// with a marker, so readers see that something is missing.
+describe("text over Excel's cell limit", () => {
+  const MARKER = "… (gekürzt)";
+  // What is left of a cut text before the marker: 32,767 − 11 code units.
+  const KEPT = 32_756;
+  const lorem = (length: number) =>
+    "Lorem ipsum ".repeat(Math.ceil(length / 12)).slice(0, length);
+
+  it("writes text of exactly 32,767 characters in full", () => {
+    const text = lorem(32_767);
     const { sheet } = writeSheet((s) => s.setCell(1, 1, text));
-    expect(text.length).toBeGreaterThan(32_767);
     expect(sheet.cell("A1")?.value).toBe(text);
+  });
+
+  it.each([
+    ["one character", 32_768],
+    ["far", 48_000],
+  ])(
+    "cuts text %s over the limit to 32,767 characters that end with the marker",
+    (_, length) => {
+      const text = lorem(length);
+      const { sheet } = writeSheet((s) => s.setCell(1, 1, text));
+      const shown = sheet.cell("A1")?.value;
+      expect(shown).toHaveLength(32_767);
+      expect(shown).toBe(`${text.slice(0, KEPT)}${MARKER}`);
+    },
+  );
+
+  it("cuts before an emoji that would be split, so no half of it is written", () => {
+    // The emoji's first UTF-16 code unit is the last one that would fit.
+    const text = `${lorem(KEPT - 1)}😀${lorem(100)}`;
+    const { sheet } = writeSheet((s) => s.setCell(1, 1, text));
+    // Half an emoji would come back as U+FFFD.
+    expect(sheet.cell("A1")?.value).toBe(`${lorem(KEPT - 1)}${MARKER}`);
+  });
+
+  it("counts the text, not its escaped XML", () => {
+    // Every character here needs an entity in the XML.
+    const atLimit = '&<"'.repeat(10_922) + "&";
+    const overLimit = `${atLimit}<"&`;
+    const { sheet, parts, sharedStrings } = writeSheet((s) => {
+      s.setCell(1, 1, atLimit);
+      s.setCell(2, 1, overLimit);
+    });
+    expect(atLimit).toHaveLength(32_767);
+    expect(sheet.cell("A1")?.value).toBe(atLimit);
+    const cut = sheet.cell("A2")?.value;
+    expect(cut).toHaveLength(32_767);
+    expect(cut).toBe(`${overLimit.slice(0, KEPT)}${MARKER}`);
+    // The cut falls between characters of the text, after `&<` and before
+    // the next `"`, so every entity in the XML stays whole.
+    const tail = `&amp;&lt;${MARKER}</t></si></sst>`;
+    expect(parts.get("xl/sharedStrings.xml")!.slice(-tail.length)).toBe(tail);
+    expect(sharedStrings.items).toHaveLength(2);
+  });
+
+  it("stores texts that differ only after the cut as one shared string", () => {
+    const start = lorem(KEPT);
+    const { sheet, sharedStrings } = writeSheet((s) => {
+      s.setCell(1, 1, `${start}${" Ende A".repeat(10)}`);
+      s.setCell(2, 1, `${start}${" Ende B".repeat(10)}`);
+    });
+    expect(sharedStrings.items.map((item) => item.text)).toEqual([
+      `${start}${MARKER}`,
+    ]);
+    expect(sheet.cell("A2")?.value).toBe(`${start}${MARKER}`);
   });
 });
 

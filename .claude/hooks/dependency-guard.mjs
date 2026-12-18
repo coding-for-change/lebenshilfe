@@ -11,8 +11,12 @@
 //
 // This is a speed bump for agents, not the gate: a determined shell command
 // can get past it. The gate is scripts/check-dependency-policy.mjs in CI.
-import { existsSync, readFileSync } from "node:fs";
+//
+// decide() is the whole decision as a function of the hook input (tested in
+// dependency-guard.test.mjs); main() reads stdin and writes the answer.
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 const ASK_MODES = new Set(["default", "auto", "plan"]);
@@ -23,10 +27,13 @@ const RISKS =
 // --- What a call would change ---------------------------------------------
 
 const normalise = (path) => path.replaceAll("\\", "/");
-const read = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
+
+/** A file's current content, or "" when it does not exist. */
+export const readCurrent = (path) =>
+  existsSync(path) ? readFileSync(path, "utf8") : "";
 
 /** The file content after the call, for the file-editing tools. */
-function contentAfter(tool, input, before) {
+export function contentAfter(tool, input, before) {
   if (tool === "Write") return input.content ?? "";
   const edits = tool === "MultiEdit" ? (input.edits ?? []) : [input];
   let text = before;
@@ -42,7 +49,7 @@ function contentAfter(tool, input, before) {
 }
 
 /** npm overrides, yarn resolutions and pnpm overrides, flattened by name. */
-function overridesOf(text) {
+export function overridesOf(text) {
   const pkg = JSON.parse(text);
   return {
     ...Object.fromEntries(
@@ -67,7 +74,7 @@ function overridesOf(text) {
 }
 
 /** The lines of a YAML block: `key:` at `indent` spaces up to the next key at that level or above. */
-function yamlBlock(text, key, indent) {
+export function yamlBlock(text, key, indent) {
   const lines = text.split("\n");
   const start = lines.findIndex(
     (line) =>
@@ -83,7 +90,7 @@ function yamlBlock(text, key, indent) {
 }
 
 /** The policy section of AGENTS.md, or null. */
-function policySection(text) {
+export function policySection(text) {
   const start = text.indexOf(POLICY_HEADING);
   if (start === -1) return null;
   const next = text.slice(start + POLICY_HEADING.length).search(/\n#{1,2} /);
@@ -93,7 +100,7 @@ function policySection(text) {
 }
 
 /** Why a file change needs approval, or null. */
-function fileChange(path, before, after) {
+export function fileChange(path, before, after) {
   if (before === after) return null;
   const name = basename(path);
   if (path.includes("/node_modules/")) return null;
@@ -172,7 +179,7 @@ const SHELL_WRITES = new RegExp(
 );
 
 /** Why a shell command needs approval, or null. */
-function commandChange(command) {
+export function commandChange(command) {
   if (
     /\bnpm\s+(pkg\s+(set|delete)|set)\b[^\n;&|]*\b(overrides|resolutions)\b/.test(
       command,
@@ -199,7 +206,8 @@ function commandChange(command) {
 
 // --- Decision -------------------------------------------------------------
 
-function respond(mode, what) {
+/** The hook's answer: ask in the modes where someone is asked, deny otherwise. */
+export function respond(mode, what) {
   const output =
     mode === undefined || ASK_MODES.has(mode)
       ? {
@@ -212,39 +220,71 @@ function respond(mode, what) {
           permissionDecision: "deny",
           permissionDecisionReason: `Blocked by the dependency policy guard (.claude/hooks/dependency-guard.mjs): this call ${what}. In the "${mode}" permission mode no one would be asked to approve it. Do not try another way (another tool or a shell edit). Stop and tell the user in the chat what exactly you want to change, which advisory or problem it addresses, why no real fix (upgrade, replace or remove the package) is possible, and the risks: ${RISKS} The user can make the change themselves, or switch to the default permission mode so they are asked.`,
         };
-  process.stdout.write(
-    JSON.stringify({
-      hookSpecificOutput: { hookEventName: "PreToolUse", ...output },
-    }),
-  );
+  return { hookSpecificOutput: { hookEventName: "PreToolUse", ...output } };
 }
 
-let input;
-try {
-  input = JSON.parse(readFileSync(0, "utf8"));
-} catch {
-  process.exit(0);
-}
-const tool = input.tool_name;
-const args = input.tool_input ?? {};
-const mode = input.permission_mode;
-try {
-  let what = null;
-  if (tool === "Bash") {
-    what = commandChange(String(args.command ?? ""));
-  } else if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
-    const path = normalise(String(args.file_path ?? ""));
-    const before = read(path);
-    what = fileChange(path, before, contentAfter(tool, args, before));
+/**
+ * The hook's answer to a parsed PreToolUse input ({ tool_name, tool_input,
+ * permission_mode, cwd, ... }), or null to let the call through. `readFile`
+ * gives a file's current content ("" when it does not exist), for the diff of
+ * Edit and MultiEdit. An input that is not an object throws; any other error
+ * asks or denies when the call names a guarded file.
+ */
+export function decide(input, { readFile = readCurrent } = {}) {
+  const tool = input.tool_name;
+  const args = input.tool_input ?? {};
+  const mode = input.permission_mode;
+  try {
+    let what = null;
+    if (tool === "Bash") {
+      what = commandChange(String(args.command ?? ""));
+    } else if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
+      const path = normalise(String(args.file_path ?? ""));
+      const before = readFile(path);
+      what = fileChange(path, before, contentAfter(tool, args, before));
+    }
+    return what ? respond(mode, what) : null;
+  } catch (error) {
+    // Never let a bug wave a guarded change through.
+    const target = String(args.file_path ?? args.command ?? "");
+    return GUARDED_NAMES.test(normalise(target))
+      ? respond(
+          mode,
+          `touches a guarded file, and the guard could not check it (${error.message})`,
+        )
+      : null;
   }
-  if (what) respond(mode, what);
-} catch (error) {
-  // Never let a bug wave a guarded change through.
-  const target = String(args.file_path ?? args.command ?? "");
-  if (GUARDED_NAMES.test(normalise(target))) {
-    respond(
-      mode,
-      `touches a guarded file, and the guard could not check it (${error.message})`,
-    );
+}
+
+// --- CLI ------------------------------------------------------------------
+
+/**
+ * Reads the hook input from stdin and writes the answer to stdout. Input that
+ * is not JSON is let through without an answer; an input that is not an
+ * object throws, so the hook exits with an error and the call is blocked.
+ */
+export function main({
+  readStdin = () => readFileSync(0, "utf8"),
+  write = (text) => process.stdout.write(text),
+  readFile = readCurrent,
+} = {}) {
+  let input;
+  try {
+    input = JSON.parse(readStdin());
+  } catch {
+    return;
+  }
+  const answer = decide(input, { readFile });
+  if (answer) write(JSON.stringify(answer));
+}
+
+/** Whether this file is the script node was started with (not imported). */
+function isEntryPoint() {
+  try {
+    return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
   }
 }
+
+if (isEntryPoint()) main();

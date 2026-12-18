@@ -134,6 +134,30 @@ remove the old entry from your authenticator app afterwards.
 | Mailpit      | [localhost:8025](http://localhost:8025)          | Catches all outgoing mail (invitations, resets) |
 | MinIO        | [localhost:9001](http://localhost:9001)          | S3-compatible storage for signatures            |
 
+### End-to-end tests
+
+A small Playwright suite checks that the core flows work together in a real browser,
+against a production build: a Schulbegleiter records and signs work on a phone, the
+Hauptadmin signs in with 2FA and exports the Einsatznachweis as XLSX, and the access
+rules hold. Everything a unit or database test can check belongs in `tests/` (Vitest).
+
+```bash
+npx playwright install chromium   # once
+npm run test:e2e                  # Docker must be running
+```
+
+The run builds the app and starts it on a free port. It starts a throwaway MySQL and
+S3 server (RustFS) in Docker, with their data in memory, and removes them afterwards.
+The app gets every setting it reads from `e2e/env.ts` (test values only), so your `.env`
+does not apply, and no mail leaves the machine. Every test seeds its own data (`e2e/seed.ts`, accounts in
+`e2e/test-data.ts`).
+
+- After a failure, `npx playwright show-report` shows the trace, a screenshot and a
+  video of each failed test.
+- To watch the tests, run `npx playwright test --ui` or `npm run test:e2e -- --headed`.
+- If a run was killed, remove its containers with
+  `docker rm -f -v $(docker ps -aq --filter label=lebenshilfe-e2e)`.
+
 ## Tech stack
 
 | Layer          | Technology                                                                                      |

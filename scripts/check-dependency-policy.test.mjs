@@ -13,12 +13,23 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   APPROVALS,
   approvalsOf,
+  AUDIT_COMMAND,
+  blocksOf,
+  CANONICAL,
   checkAuditJob,
   checkNpmrc,
   checkOverrides,
+  dateOf,
+  differenceFrom,
+  expiryWarnings,
+  isAuditSetting,
   main,
   MAX_REVIEW_DAYS,
+  NPMRC_AUDIT_KEYS,
+  npmrcKey,
+  significantLines,
   utcDay,
+  WARN_DAYS,
   WORKFLOW,
 } from "./check-dependency-policy.mjs";
 
@@ -53,11 +64,18 @@ const checkFoo = (patch, value = "1.2.3") =>
     TODAY,
   );
 
-// A workflow whose audit job passes; the other job may do anything.
+// A workflow whose audit job, trigger and env are the canonical copy, with
+// comments and blank lines in between; the other job may do anything.
 const WORKFLOW_OK = `name: CI
 
 on:
+  push:
+    branches: [main]
+  # Every pull request.
   pull_request:
+
+env:
+  LOG_PRETTY: "true"
 
 jobs:
   dependency-audit:
@@ -68,16 +86,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      # The policy.
       - name: Check dependency overrides and the audit gate
         run: node scripts/check-dependency-policy.mjs
 
       - name: Audit dependencies (fail on high/critical)
-        run: npm audit --audit-level=high
+        run: ${AUDIT_COMMAND}
 
+  # Another job.
   other:
     if: always()
     continue-on-error: true
     runs-on: ubuntu-latest
+    env:
+      NPM_CONFIG_OMIT: dev
     steps:
       - run: npm test
 `;
@@ -260,6 +287,9 @@ describe("checkOverrides", () => {
     it.each([
       ["words", "next spring"],
       ["an impossible date", "2026-13-45"],
+      ["a day that does not exist", "2027-02-30"],
+      ["the 31st of a 30-day month", "2026-09-31"],
+      ["the 29th of February outside a leap year", "2027-02-29"],
       ["a date with a time", "2026-07-01T00:00:00Z"],
       ["a short year", "26-07-01"],
       ["a number", 20260701],
@@ -308,6 +338,62 @@ describe("checkOverrides", () => {
   });
 });
 
+describe("dateOf", () => {
+  it("is the day at midnight UTC", () => {
+    expect(dateOf("2028-02-29")?.toISOString()).toBe(
+      "2028-02-29T00:00:00.000Z",
+    );
+  });
+
+  it.each([
+    ["2027-02-30"],
+    ["2026-04-31"],
+    ["2026-00-10"],
+    ["2026-1-1"],
+    [""],
+    [null],
+    [20260701],
+  ])("is null for %j", (text) => {
+    expect(dateOf(text)).toBeNull();
+  });
+});
+
+describe("expiryWarnings", () => {
+  const warn = (days, extra = {}) =>
+    expiryWarnings(
+      { overrides: { foo: "1.2.3", ...extra.overrides } },
+      { foo: approval({ reviewBy: day(days) }), ...extra.approvals },
+      TODAY,
+    );
+
+  it(`warns from ${WARN_DAYS} days before the review date`, () => {
+    expect(warn(WARN_DAYS)).toEqual([
+      `the approval of override "foo" expires on ${day(WARN_DAYS)} (in ${WARN_DAYS} days); after that the audit job fails on every pull request. Check whether a real fix exists, then remove the override or renew the approval in ${APPROVALS}.`,
+    ]);
+    expect(warn(1)[0]).toContain(`expires on ${day(1)} (in 1 day);`);
+    expect(warn(0)[0]).toContain(`expires on ${day(0)} (today);`);
+  });
+
+  it("is silent earlier, after the date (checkOverrides fails then) and without a valid date", () => {
+    expect(warn(WARN_DAYS + 1)).toEqual([]);
+    expect(warn(-1)).toEqual([]);
+    expect(
+      expiryWarnings(
+        { overrides: { foo: "1" } },
+        { foo: approval({ reviewBy: "2027-02-30" }) },
+        TODAY,
+      ),
+    ).toEqual([]);
+  });
+
+  it("only looks at approvals of overrides that exist", () => {
+    expect(
+      expiryWarnings({}, { foo: approval({ reviewBy: day(3) }) }, TODAY),
+    ).toEqual([]);
+    expect(expiryWarnings({ overrides: { bar: "1" } }, {}, TODAY)).toEqual([]);
+  });
+});
+
 describe("checkAuditJob", () => {
   const replace = (from, to) => {
     expect(WORKFLOW_OK).toContain(from);
@@ -317,8 +403,11 @@ describe("checkAuditJob", () => {
     `${WORKFLOW}:${line}: "${text}" is not allowed in the "dependency-audit" job; it must always run and fail the build.`;
   const mustRun = (command) =>
     `${WORKFLOW}: the "dependency-audit" job must run exactly \`${command}\`.`;
+  const differs = (line, what, expected, found) =>
+    `${WORKFLOW}:${line}: ${what} differs from its canonical copy in scripts/check-dependency-policy.mjs: expected ${expected === null ? "no more lines" : `\`${expected}\``}, found ${found === null ? "nothing" : `\`${found}\``}. Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too.`;
+  const job = 'the "dependency-audit" job';
 
-  it("passes the unweakened job, whatever other jobs do", () => {
+  it("passes the canonical job, whatever other jobs do", () => {
     expect(checkAuditJob(WORKFLOW_OK)).toEqual([]);
   });
 
@@ -330,24 +419,45 @@ describe("checkAuditJob", () => {
     ).toEqual([]);
   });
 
-  it("passes `- run:` steps and a job at the end of the file", () => {
-    const job = WORKFLOW_OK.slice(
-      WORKFLOW_OK.indexOf("  dependency-audit:"),
-      WORKFLOW_OK.indexOf("  other:"),
+  it("runs the audit with every dependency type included", () => {
+    expect(AUDIT_COMMAND).toBe(
+      "npm audit --audit-level=high --include=dev --include=optional --include=peer",
     );
-    const moved = `${WORKFLOW_OK.replace(job, "")}${job.trimEnd()}\n`.replace(
-      "      - name: Audit dependencies (fail on high/critical)\n        run:",
-      "      - run:",
-    );
-    expect(moved.endsWith("      - run: npm audit --audit-level=high\n")).toBe(
-      true,
-    );
-    expect(checkAuditJob(moved)).toEqual([]);
+    expect(CANONICAL["dependency-audit"]).toContain(`run: ${AUDIT_COMMAND}`);
   });
 
-  it("refuses a workflow without the job", () => {
+  it("passes another version of an action (Dependabot), also pinned to a commit", () => {
+    expect(replace("actions/checkout@v7", "actions/checkout@v8")).toEqual([]);
+    expect(
+      replace(
+        "actions/setup-node@v7",
+        "actions/setup-node@0123456789abcdef0123456789abcdef01234567 # v8.1.0",
+      ),
+    ).toEqual([]);
+  });
+
+  it("refuses another action", () => {
+    const text = WORKFLOW_OK.replace(
+      "actions/checkout@v7",
+      "someone/checkout@v7",
+    );
+    expect(checkAuditJob(text)).toEqual([
+      differs(
+        lineOf(text, "someone/checkout"),
+        job,
+        "uses: actions/checkout@<version>",
+        "uses: someone/checkout@<version>",
+      ),
+    ]);
+  });
+
+  it("refuses a workflow without the job, or with the job twice", () => {
     expect(replace("  dependency-audit:\n", "  audit:\n")).toEqual([
       `${WORKFLOW}: the "dependency-audit" job is missing.`,
+    ]);
+    const twice = `${WORKFLOW_OK}  dependency-audit:\n    runs-on: ubuntu-latest\n`;
+    expect(checkAuditJob(twice)).toEqual([
+      `${WORKFLOW}:${twice.split("\n").length - 2}: the "dependency-audit" job is defined more than once.`,
     ]);
   });
 
@@ -356,8 +466,10 @@ describe("checkAuditJob", () => {
       "    runs-on: ubuntu-latest\n\n    steps:",
       "    runs-on: ubuntu-latest\n    if: github.event_name == 'push'\n\n    steps:",
     );
+    const line = lineOf(text, "if: github");
     expect(checkAuditJob(text)).toEqual([
-      notAllowed(lineOf(text, "if: github"), "if: github.event_name == 'push'"),
+      notAllowed(line, "if: github.event_name == 'push'"),
+      differs(line, job, "steps:", "if: github.event_name == 'push'"),
     ]);
   });
 
@@ -366,8 +478,15 @@ describe("checkAuditJob", () => {
       "      - name: Audit dependencies (fail on high/critical)\n",
       "      - if: false\n        name: Audit dependencies (fail on high/critical)\n",
     );
+    const line = lineOf(text, "- if: false");
     expect(checkAuditJob(text)).toEqual([
-      notAllowed(lineOf(text, "- if: false"), "- if: false"),
+      notAllowed(line, "- if: false"),
+      differs(
+        line,
+        job,
+        "- name: Audit dependencies (fail on high/critical)",
+        "- if: false",
+      ),
     ]);
   });
 
@@ -376,61 +495,309 @@ describe("checkAuditJob", () => {
       "    runs-on: ubuntu-latest\n\n    steps:",
       "    runs-on: ubuntu-latest\n    continue-on-error: true\n\n    steps:",
     ).replace(
-      "        run: npm audit --audit-level=high\n",
-      "        run: npm audit --audit-level=high\n        continue-on-error: ${{ true }}\n",
+      `        run: ${AUDIT_COMMAND}\n`,
+      `        run: ${AUDIT_COMMAND}\n        continue-on-error: \${{ true }}\n`,
     );
+    const first = lineOf(text, "continue-on-error: true");
     expect(checkAuditJob(text)).toEqual([
-      notAllowed(
-        lineOf(text, "continue-on-error: true"),
-        "continue-on-error: true",
-      ),
+      notAllowed(first, "continue-on-error: true"),
       notAllowed(
         lineOf(text, "continue-on-error: ${{"),
         "continue-on-error: ${{ true }}",
       ),
+      differs(first, job, "steps:", "continue-on-error: true"),
     ]);
   });
 
   it.each([
-    ["a lower audit level", "npm audit --audit-level=critical"],
+    ["a lower audit level", AUDIT_COMMAND.replace("high", "critical")],
     ["no audit level", "npm audit"],
-    ["`|| true`", "npm audit --audit-level=high || true"],
-    ["an extra flag", "npm audit --audit-level=high --omit=dev"],
+    [
+      "the audit without --include (npm settings could omit dev dependencies)",
+      "npm audit --audit-level=high",
+    ],
+    ["only some --include flags", "npm audit --audit-level=high --include=dev"],
+    ["`|| true`", `${AUDIT_COMMAND} || true`],
+    ["--omit=dev", `${AUDIT_COMMAND} --omit=dev`],
   ])("refuses %s", (_, command) => {
-    expect(
-      replace("run: npm audit --audit-level=high", `run: ${command}`),
-    ).toEqual([mustRun("npm audit --audit-level=high")]);
+    const text = WORKFLOW_OK.replace(
+      `run: ${AUDIT_COMMAND}`,
+      `run: ${command}`,
+    );
+    expect(checkAuditJob(text)).toEqual([
+      mustRun(AUDIT_COMMAND),
+      differs(
+        lineOf(text, `run: ${command}`),
+        job,
+        `run: ${AUDIT_COMMAND}`,
+        `run: ${command}`,
+      ),
+    ]);
   });
 
   it("refuses the audit as a multi-line run block", () => {
-    expect(
-      replace(
-        "run: npm audit --audit-level=high",
-        "run: |\n          npm audit --audit-level=high",
-      ),
-    ).toEqual([mustRun("npm audit --audit-level=high")]);
+    const text = WORKFLOW_OK.replace(
+      `run: ${AUDIT_COMMAND}`,
+      `run: |\n          ${AUDIT_COMMAND}`,
+    );
+    expect(checkAuditJob(text)).toEqual([
+      mustRun(AUDIT_COMMAND),
+      differs(lineOf(text, "run: |"), job, `run: ${AUDIT_COMMAND}`, "run: |"),
+    ]);
   });
 
   it("refuses a job without the policy step", () => {
-    expect(
-      replace(
-        "        run: node scripts/check-dependency-policy.mjs\n",
-        "        run: echo skipped\n",
+    const text = WORKFLOW_OK.replace(
+      "        run: node scripts/check-dependency-policy.mjs\n",
+      "        run: echo skipped\n",
+    );
+    expect(checkAuditJob(text)).toEqual([
+      mustRun("node scripts/check-dependency-policy.mjs"),
+      differs(
+        lineOf(text, "run: echo skipped"),
+        job,
+        "run: node scripts/check-dependency-policy.mjs",
+        "run: echo skipped",
       ),
-    ).toEqual([mustRun("node scripts/check-dependency-policy.mjs")]);
+    ]);
   });
 
   it("does not count the steps of the next job", () => {
     const text = WORKFLOW_OK.replace(
-      "        run: npm audit --audit-level=high\n",
+      `        run: ${AUDIT_COMMAND}\n`,
       "        run: echo no audit\n",
-    ).replace(
-      "      - run: npm test\n",
-      "      - run: npm audit --audit-level=high\n",
-    );
+    ).replace("      - run: npm test\n", `      - run: ${AUDIT_COMMAND}\n`);
     expect(checkAuditJob(text)).toEqual([
-      mustRun("npm audit --audit-level=high"),
+      mustRun(AUDIT_COMMAND),
+      differs(
+        lineOf(text, "run: echo no audit"),
+        job,
+        `run: ${AUDIT_COMMAND}`,
+        "run: echo no audit",
+      ),
     ]);
+  });
+
+  // Each of these passed the check before it compared the whole job with a
+  // canonical copy.
+  it.each([
+    [
+      "a step before the audit that runs `npm audit fix --force`",
+      "      - name: Audit dependencies (fail on high/critical)\n",
+      "      - run: npm audit fix --force\n      - name: Audit dependencies (fail on high/critical)\n",
+      "- run: npm audit fix --force",
+      "- name: Audit dependencies (fail on high/critical)",
+    ],
+    [
+      "a step before the audit that writes .npmrc",
+      "      - name: Audit dependencies (fail on high/critical)\n",
+      "      - run: echo omit=dev >> .npmrc\n      - name: Audit dependencies (fail on high/critical)\n",
+      "- run: echo omit=dev >> .npmrc",
+      "- name: Audit dependencies (fail on high/critical)",
+    ],
+    [
+      "a step that sets $GITHUB_ENV",
+      "      - name: Check dependency overrides",
+      '      - run: echo "NPM_CONFIG_OMIT=dev" >> "$GITHUB_ENV"\n      - name: Check dependency overrides',
+      '- run: echo "NPM_CONFIG_OMIT=dev" >> "$GITHUB_ENV"',
+      "- name: Check dependency overrides and the audit gate",
+    ],
+    [
+      "`working-directory:` on the audit step",
+      `        run: ${AUDIT_COMMAND}\n`,
+      `        run: ${AUDIT_COMMAND}\n        working-directory: docs\n`,
+      "working-directory: docs",
+      null,
+    ],
+    [
+      "`shell:` on the audit step",
+      `        run: ${AUDIT_COMMAND}\n`,
+      `        run: ${AUDIT_COMMAND}\n        shell: "true {0}"\n`,
+      'shell: "true {0}"',
+      null,
+    ],
+    [
+      "`env:` on the job",
+      "    runs-on: ubuntu-latest\n\n    steps:",
+      "    runs-on: ubuntu-latest\n    env:\n      NPM_CONFIG_OMIT: dev\n\n    steps:",
+      "env:",
+      "steps:",
+      "    env:",
+    ],
+    [
+      "`env:` on the audit step",
+      `        run: ${AUDIT_COMMAND}\n`,
+      `        run: ${AUDIT_COMMAND}\n        env:\n          npm_config_production: "true"\n`,
+      "env:",
+      null,
+      "        env:",
+    ],
+    [
+      "`defaults:` on the job",
+      "    runs-on: ubuntu-latest\n\n    steps:",
+      "    runs-on: ubuntu-latest\n    defaults:\n      run:\n        working-directory: docs\n\n    steps:",
+      "defaults:",
+      "steps:",
+    ],
+    [
+      "a registry for setup-node",
+      '          node-version: "22"\n',
+      '          node-version: "22"\n          registry-url: https://mirror.example/\n',
+      "registry-url: https://mirror.example/",
+      "- name: Check dependency overrides and the audit gate",
+    ],
+    [
+      "a timeout of a minute",
+      "    runs-on: ubuntu-latest\n\n    steps:",
+      "    runs-on: ubuntu-latest\n    timeout-minutes: 1\n\n    steps:",
+      "timeout-minutes: 1",
+      "steps:",
+    ],
+  ])("refuses %s", (_, from, to, found, expected, needle = found) => {
+    const text = WORKFLOW_OK.replace(from, to);
+    expect(text).not.toBe(WORKFLOW_OK);
+    expect(checkAuditJob(text)).toEqual([
+      differs(lineOf(text, needle), job, expected, found),
+    ]);
+  });
+
+  it("names the end of the job when a step is missing at its end", () => {
+    const text = WORKFLOW_OK.replace(
+      `      - name: Audit dependencies (fail on high/critical)\n        run: ${AUDIT_COMMAND}\n`,
+      "",
+    );
+    const problems = checkAuditJob(text);
+    expect(problems[0]).toBe(mustRun(AUDIT_COMMAND));
+    expect(problems[1]).toBe(
+      differs(
+        lineOf(text, "run: node scripts/check-dependency-policy.mjs"),
+        job,
+        "- name: Audit dependencies (fail on high/critical)",
+        null,
+      ),
+    );
+  });
+
+  describe("workflow-level keys", () => {
+    it.each([
+      [
+        "an NPM_CONFIG_OMIT in env",
+        '  LOG_PRETTY: "true"\n',
+        '  LOG_PRETTY: "true"\n  NPM_CONFIG_OMIT: dev\n',
+        "NPM_CONFIG_OMIT: dev",
+        null,
+      ],
+      [
+        "an npm_config_production in env",
+        '  LOG_PRETTY: "true"\n',
+        '  npm_config_production: "true"\n  LOG_PRETTY: "true"\n',
+        'npm_config_production: "true"',
+        'LOG_PRETTY: "true"',
+      ],
+      [
+        "a NODE_OPTIONS in env, which could load code into npm",
+        '  LOG_PRETTY: "true"\n',
+        '  LOG_PRETTY: "true"\n  NODE_OPTIONS: --require ./x.js\n',
+        "NODE_OPTIONS: --require ./x.js",
+        null,
+      ],
+      [
+        "a trigger without push",
+        "  push:\n    branches: [main]\n",
+        "",
+        "pull_request:",
+        "push:",
+      ],
+      [
+        "a path filter on the trigger",
+        "  pull_request:\n",
+        "  pull_request:\n    paths-ignore: ['package-lock.json']\n",
+        "paths-ignore: ['package-lock.json']",
+        null,
+      ],
+    ])("refuses %s", (_, from, to, found, expected) => {
+      const text = WORKFLOW_OK.replace(from, to);
+      expect(text).not.toBe(WORKFLOW_OK);
+      const key =
+        found.startsWith("pull") || found.startsWith("paths") ? "on" : "env";
+      expect(checkAuditJob(text)).toEqual([
+        differs(
+          lineOf(text, found),
+          `the workflow-level "${key}:"`,
+          expected,
+          found,
+        ),
+      ]);
+    });
+
+    it("refuses a workflow-level defaults:", () => {
+      const text = WORKFLOW_OK.replace(
+        "jobs:\n",
+        "defaults:\n  run:\n    working-directory: docs\n\njobs:\n",
+      );
+      expect(checkAuditJob(text)).toEqual([
+        `${WORKFLOW}:${lineOf(text, "defaults:")}: a workflow-level "defaults:" is not allowed; it would change how the audit step runs.`,
+      ]);
+    });
+
+    it("refuses a missing or a second env: or on:", () => {
+      expect(replace('env:\n  LOG_PRETTY: "true"\n', "")).toEqual([
+        `${WORKFLOW}: the workflow-level "env:" is missing; it must be the canonical copy in scripts/check-dependency-policy.mjs.`,
+      ]);
+      const twice = `${WORKFLOW_OK}env:\n  NPM_CONFIG_OMIT: dev\n`;
+      expect(checkAuditJob(twice)).toEqual([
+        // The second env: is the line before the last (empty) one.
+        `${WORKFLOW}:${twice.split("\n").length - 2}: the workflow-level "env:" is defined more than once.`,
+      ]);
+      expect(replace("on:\n", '"on":\n')).toEqual([
+        `${WORKFLOW}: the workflow-level "on:" is missing; it must be the canonical copy in scripts/check-dependency-policy.mjs.`,
+      ]);
+    });
+  });
+});
+
+describe("blocksOf, significantLines and differenceFrom", () => {
+  it("finds every block of a key, with comments and blank lines inside", () => {
+    expect(
+      blocksOf("a: 1\nb:\n  x: 1\n\n  # c\n  y: 2\nc:\nb: 2\n", "b", 0),
+    ).toEqual([
+      { line: 2, lines: ["b:", "  x: 1", "", "  # c", "  y: 2"] },
+      { line: 8, lines: ["b: 2", ""] },
+    ]);
+    expect(blocksOf("a: 1\n", "b", 0)).toEqual([]);
+  });
+
+  it("keeps the lines that count, and drops the version of an action", () => {
+    expect(
+      significantLines(
+        ["x:  ", "", "  # comment", "  - uses: a/b@v1 # pinned", "  uses: c@d"],
+        5,
+      ),
+    ).toEqual([
+      { line: 5, text: "x:" },
+      { line: 8, text: "  - uses: a/b@<version>" },
+      { line: 9, text: "  uses: c@<version>" },
+    ]);
+  });
+
+  it("is the first line that differs, or null", () => {
+    const block = { line: 10, lines: ["a:", "  b: 1", "  c: 2"] };
+    expect(differenceFrom(block, "a:\n  b: 1\n  c: 2")).toBeNull();
+    expect(differenceFrom(block, "a:\n  b: 2\n  c: 2")).toEqual({
+      line: 11,
+      expected: "b: 2",
+      found: "b: 1",
+    });
+    expect(differenceFrom(block, "a:\n  b: 1\n  c: 2\n  d: 3")).toEqual({
+      line: 12,
+      expected: "d: 3",
+      found: null,
+    });
+    expect(differenceFrom(block, "a:\n  b: 1")).toEqual({
+      line: 12,
+      expected: null,
+      found: "c: 2",
+    });
   });
 });
 
@@ -439,7 +806,9 @@ describe("checkNpmrc", () => {
     expect(checkNpmrc(null)).toEqual([]);
     expect(checkNpmrc("")).toEqual([]);
     expect(
-      checkNpmrc("fund=false\n# audit=false\nregistry=https://example.test/\n"),
+      checkNpmrc(
+        "fund=false\n# audit=false\n; omit=dev\n//registry.npmjs.org/:_authToken=${NPM_TOKEN}\nsave-exact=true\n",
+      ),
     ).toEqual([]);
   });
 
@@ -448,10 +817,49 @@ describe("checkNpmrc", () => {
     ["audit = true", 1, "audit = true\n"],
     ["audit-level=critical", 1, "audit-level=critical"],
     ["audit-level = none", 3, "a=1\nb=2\n  audit-level = none\n"],
+    ["audit_level=none", 1, "audit_level=none\n"],
+    // These make `npm audit --audit-level=high` skip dev dependencies: CI
+    // overrides them with --include, and the check refuses them anyway.
+    ["omit=dev", 1, "omit=dev\n"],
+    ["omit[]=dev", 1, "omit[]=dev\n"],
+    ["OMIT=dev", 1, "OMIT=dev\n"],
+    ["production=true", 1, "production=true\n"],
+    ["production", 1, "production\n"],
+    ["only=prod", 1, "only=prod\n"],
+    ["include=prod", 1, "include=prod\n"],
+    ['"omit"=dev', 1, '"omit"=dev\n'],
+    // Another registry can answer the audit with no findings.
+    [
+      "registry=https://mirror.example/",
+      1,
+      "registry=https://mirror.example/\n",
+    ],
+    [
+      "@acme:registry=https://mirror.example/",
+      1,
+      "@acme:registry=https://mirror.example/\n",
+    ],
   ])("refuses %s, with its line", (setting, line, text) => {
     expect(checkNpmrc(text)).toEqual([
       `.npmrc:${line}: "${setting}" would change the audit; remove it.`,
     ]);
+  });
+
+  it("knows the settings by name", () => {
+    expect(NPMRC_AUDIT_KEYS).toEqual([
+      "audit",
+      "audit-level",
+      "omit",
+      "include",
+      "production",
+      "only",
+      "registry",
+    ]);
+    expect(npmrcKey("  Audit_Level = high")).toBe("audit-level");
+    expect(npmrcKey("# omit=dev")).toBeNull();
+    expect(npmrcKey("   ")).toBeNull();
+    expect(isAuditSetting(null)).toBe(false);
+    expect(isAuditSetting("fund")).toBe(false);
   });
 });
 
@@ -467,8 +875,9 @@ function writeFiles(dir, files) {
   }
 }
 
+// Review dates 60 days ahead: valid, and too far off for a warning.
 const validFiles = (now = TODAY) => {
-  const reviewBy = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+  const reviewBy = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000)
     .toISOString()
     .slice(0, 10);
   return {
@@ -546,16 +955,19 @@ describe("main", () => {
           "--audit-level=high",
           "--audit-level=low",
         ),
-        ".npmrc": "audit=false\n",
+        ".npmrc": "audit=false\nomit=dev\n",
       }),
     ).toBe(1);
     expect(out).toEqual([]);
+    const low = AUDIT_COMMAND.replace("high", "low");
     expect(err).toEqual([
       "Dependency policy violations:\n",
       '  - package.json: "resolutions" is not allowed; use an approved npm override.',
       `  - override "bar" is not approved in ${APPROVALS}.`,
-      `  - ${WORKFLOW}: the "dependency-audit" job must run exactly \`npm audit --audit-level=high\`.`,
+      `  - ${WORKFLOW}: the "dependency-audit" job must run exactly \`${AUDIT_COMMAND}\`.`,
+      `  - ${WORKFLOW}:${lineOf(WORKFLOW_OK, AUDIT_COMMAND)}: the "dependency-audit" job differs from its canonical copy in scripts/check-dependency-policy.mjs: expected \`run: ${AUDIT_COMMAND}\`, found \`run: ${low}\`. Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too.`,
       '  - .npmrc:1: "audit=false" would change the audit; remove it.',
+      '  - .npmrc:2: "omit=dev" would change the audit; remove it.',
       '\nSee "Dependency overrides and the audit gate" in AGENTS.md: fix the cause (upgrade, replace or remove the package); an override needs a person\'s approval.',
     ]);
   });
@@ -563,9 +975,64 @@ describe("main", () => {
   it("checks review dates against the given day", () => {
     const files = validFiles();
     expect(run(files)).toBe(0);
-    const later = new Date(TODAY.getTime() + 31 * 24 * 60 * 60 * 1000);
+    const later = new Date(TODAY.getTime() + 61 * 24 * 60 * 60 * 1000);
     expect(run(files, later)).toBe(1);
     expect(err[1]).toMatch(/^ {2}- approval of "foo" expired on /);
+  });
+
+  it("warns, as a GitHub annotation, when an approval expires within 30 days, and still passes", () => {
+    const files = validFiles();
+    const reviewBy = files[APPROVALS].overrides.foo.reviewBy;
+    const soon = new Date(TODAY.getTime() + 50 * 24 * 60 * 60 * 1000);
+    expect(run(files, soon)).toBe(0);
+    expect(out).toEqual([
+      `::warning file=${APPROVALS}::Dependency policy: the approval of override "foo" expires on ${reviewBy} (in 10 days); after that the audit job fails on every pull request. Check whether a real fix exists, then remove the override or renew the approval in ${APPROVALS}.`,
+      "Dependency policy: 1 override, all approved; the audit job runs unconditionally.",
+    ]);
+    expect(err).toEqual([]);
+  });
+
+  it("warns also when something else fails", () => {
+    const files = validFiles();
+    files[".npmrc"] = "omit=dev\n";
+    const soon = new Date(TODAY.getTime() + 59 * 24 * 60 * 60 * 1000);
+    expect(run(files, soon)).toBe(1);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/^::warning file=.* \(in 1 day\);/);
+  });
+
+  // Each of these made the check pass while `npm audit --audit-level=high`
+  // skipped the dev dependencies (shown with npm 11 on a project with a
+  // vulnerable devDependency).
+  it.each([
+    ["omit=dev in .npmrc", { ".npmrc": "omit=dev\n" }],
+    ["production=true in .npmrc", { ".npmrc": "production=true\n" }],
+    [
+      "a registry mirror in .npmrc",
+      { ".npmrc": "registry=https://mirror.example/\n" },
+    ],
+    [
+      "NPM_CONFIG_OMIT in the workflow env",
+      {
+        [WORKFLOW]: WORKFLOW_OK.replace(
+          'env:\n  LOG_PRETTY: "true"\n',
+          'env:\n  LOG_PRETTY: "true"\n  NPM_CONFIG_OMIT: dev\n',
+        ),
+      },
+    ],
+    [
+      "the audit command without --include",
+      {
+        [WORKFLOW]: WORKFLOW_OK.replace(
+          AUDIT_COMMAND,
+          "npm audit --audit-level=high",
+        ),
+      },
+    ],
+  ])("fails with %s", (_, patch) => {
+    expect(run({ ...validFiles(), ...patch })).toBe(1);
+    expect(out).toEqual([]);
+    expect(err[0]).toBe("Dependency policy violations:\n");
   });
 
   it("refuses every override when the approval file is missing", () => {

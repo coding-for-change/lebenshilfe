@@ -82,7 +82,7 @@ No Shortcuts:
 
 ## 7. DEPENDENCY OVERRIDES AND THE AUDIT GATE
 
-The CI dependency audit (`npm audit --audit-level=high`) must pass because the vulnerable code is gone, not because it is hidden. When it fails, fix the cause, in this order:
+The CI dependency audit (`npm audit --audit-level=high --include=dev --include=optional --include=peer`) must pass because the vulnerable code is gone, not because it is hidden. It covers dev dependencies too: the production image ships them. When it fails, fix the cause, in this order:
 
 1. Upgrade the package that pulls in the vulnerable dependency.
 2. Replace that package, or remove it if we barely use it.
@@ -92,14 +92,15 @@ Never do any of the following without first explaining it to the user in the cha
 
 - add or change `overrides` in `package.json` (yarn `resolutions` and `pnpm.overrides` are not allowed at all)
 - edit `.github/dependency-overrides.json`
-- change the `on:` trigger or the `dependency-audit` job in `.github/workflows/ci.yml`: lowering `--audit-level`, adding `continue-on-error`, `if:` or `|| true`, removing a step
-- change audit settings in `.npmrc`
-- run `npm audit fix --force`
+- change the `on:` trigger, the workflow-level `env:` or `defaults:`, or the `dependency-audit` job in `.github/workflows/ci.yml`: lowering `--audit-level`, dropping an `--include`, adding `continue-on-error`, `if:`, `|| true`, `env:`, `shell:`, `working-directory:` or a step, removing a step
+- change audit settings in `.npmrc`: `audit`, `audit-level`, `omit`, `include`, `production`, `only` or `registry`
+- run `npm audit fix --force` (or `-f`)
 - change `scripts/check-dependency-policy.mjs`, `.claude/hooks/dependency-guard.mjs`, `.claude/settings.json` or this section
 
 The explanation must say what exactly changes, which advisory it addresses, why upgrading, replacing or removing the package is not possible, and what the risks are. An override forces a package version that its parent package was never released or tested with, so it can break that package at runtime; it can silence a finding while the vulnerable code stays reachable; and it hides that a dependency is unmaintained.
 
 How this is enforced:
 
-- **CI:** `scripts/check-dependency-policy.mjs` fails unless every override is approved in `.github/dependency-overrides.json` with the same value, a reason, the advisories it addresses, when it can go and a review date at most a year ahead. It also fails once that date has passed, and when the audit job could be skipped or weakened.
-- **Claude Code:** the PreToolUse hook `.claude/hooks/dependency-guard.mjs` asks the user before such a change, and blocks it in permission modes where no one would be asked.
+- **CI:** `scripts/check-dependency-policy.mjs` fails unless every override is approved in `.github/dependency-overrides.json` with the same value, a reason, the advisories it addresses, when it can go and a review date (a real day) at most a year ahead. It warns 30 days before that date and fails once it has passed. It also fails when the `dependency-audit` job, the workflow's `on:` or `env:` differ from the canonical copy kept in the script (only comments, blank lines and the version of an action may differ), when the workflow has a `defaults:`, and when `.npmrc` sets one of the audit settings above. So any change to the audit job needs the same change in the script.
+- **Claude Code:** the PreToolUse hook `.claude/hooks/dependency-guard.mjs` asks the user before such a change, and blocks it in permission modes where no one would be asked. For shell commands it looks at what a command writes (redirects, `sed -i`, `cp`, `mv`, `rm`, `tee`, `git checkout -- <path>`, inline node/python/perl code and the like), not at every mention of a file, so commit messages and PR bodies pass. It is a speed bump, not the gate: a determined command can get past it.
+- **If the hook cannot run** (no `node` on the PATH Claude Code sees, a checkout without the hook file, or a syntax error in it, such as merge-conflict markers), Claude Code blocks every Edit, Write and Bash call, because the hook is registered with `onFailure: "block"`. Fix it by hand in a terminal. Claude Code versions before 2.1.295 ignore `onFailure` and let the call through instead.

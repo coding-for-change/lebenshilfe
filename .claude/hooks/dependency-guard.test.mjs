@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  auditJobKept,
   commandChange,
   contentAfter,
   decide,
@@ -13,12 +14,14 @@ import {
   getopt,
   isAuditSetting,
   lf,
+  loadPolicy,
   main,
   NPMRC_AUDIT_KEYS,
   otherTopLevel,
   overridesOf,
   parseShell,
   pathMatcher,
+  POLICY,
   policySection,
   readCurrent,
   respond,
@@ -470,6 +473,149 @@ describe("other guarded files", () => {
     expectAsked(write(".github/workflows/ci.yml", "name: CI\n"), what);
   });
 
+  // Changes that only make the audit job stricter pass CI without a new
+  // canonical copy (scripts/check-dependency-policy.mjs), so the guard lets
+  // them through too; it asked before. Stricter than the file as it is.
+  describe("stricter changes to the dependency-audit job", () => {
+    const what =
+      "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml";
+    const AUDIT = "      - run: npm audit --audit-level=high\n";
+    const added = (lines) =>
+      edit(".github/workflows/ci.yml", AUDIT, `${AUDIT}${lines}`);
+
+    it.each([["moderate"], ["low"], ["info"]])(
+      "lets a stricter audit level through: %s",
+      (level) => {
+        expectAllowed(
+          edit(
+            ".github/workflows/ci.yml",
+            "--audit-level=high",
+            `--audit-level=${level}`,
+          ),
+        );
+      },
+    );
+
+    it("lets a check step added after the last step through", () => {
+      expectAllowed(
+        added(
+          "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n",
+        ),
+      );
+      expectAllowed(
+        added(
+          "\n      # Production only.\n      - shell: bash\n        run: |\n          npm audit --omit=dev\n",
+        ),
+      );
+    });
+
+    it.each([["critical"], ["none"], ["medium"]])(
+      "asks before an audit level that is not stricter: %s",
+      (level) => {
+        expectAsked(
+          edit(
+            ".github/workflows/ci.yml",
+            "--audit-level=high",
+            `--audit-level=${level}`,
+          ),
+          what,
+        );
+      },
+    );
+
+    it("asks before a looser level than the file has, also one that is still stricter than high", () => {
+      const read = (path) =>
+        path === `${ROOT}/.github/workflows/ci.yml`
+          ? CI.replace("--audit-level=high", "--audit-level=low")
+          : readFile(path);
+      expectAsked(
+        edit(
+          ".github/workflows/ci.yml",
+          "--audit-level=low",
+          "--audit-level=moderate",
+        ),
+        what,
+        read,
+      );
+    });
+
+    it.each([
+      [
+        "with `continue-on-error:`",
+        "      - run: echo x\n        shell: bash\n        continue-on-error: true\n",
+      ],
+      [
+        "with `if:`",
+        "      - if: always()\n        run: echo x\n        shell: bash\n",
+      ],
+      ["without `shell: bash`", "      - run: echo x\n"],
+      [
+        "with another shell",
+        '      - run: echo x\n        shell: "true {0}"\n',
+      ],
+      [
+        "with `env:`",
+        "      - run: echo x\n        shell: bash\n        env:\n          NPM_CONFIG_OMIT: dev\n",
+      ],
+      [
+        "with `uses:`",
+        "      - uses: actions/upload-artifact@v7\n        shell: bash\n",
+      ],
+      ["as a key of the last step", "        continue-on-error: true\n"],
+      ["as a job-level key", "    continue-on-error: true\n"],
+      ["as only a comment", "      # Nothing.\n"],
+    ])("asks before a step added at the end %s", (_, lines) => {
+      expectAsked(added(lines), what);
+    });
+
+    it("asks before a step added before the existing ones", () => {
+      expectAsked(
+        edit(
+          ".github/workflows/ci.yml",
+          "    steps:\n      - run: node scripts/check-dependency-policy.mjs\n",
+          "    steps:\n      - name: Check licenses\n        run: npx license-checker\n        shell: bash\n      - run: node scripts/check-dependency-policy.mjs\n",
+        ),
+        what,
+      );
+    });
+
+    it("still asks before a comment or a blank line in the job changes", () => {
+      expectAsked(
+        edit(
+          ".github/workflows/ci.yml",
+          "    runs-on: ubuntu-latest\n    steps:",
+          "    runs-on: ubuntu-latest\n    # The audit.\n    steps:",
+        ),
+        what,
+      );
+      expectAsked(
+        edit(".github/workflows/ci.yml", AUDIT, `${AUDIT}\n\n`),
+        what,
+      );
+    });
+
+    it("asks about every change to the job when the policy check cannot be loaded", async () => {
+      const stricter = edit(
+        ".github/workflows/ci.yml",
+        "--audit-level=high",
+        "--audit-level=low",
+      );
+      expectAllowed(stricter);
+      try {
+        const error = await loadPolicy(new URL("./missing.mjs", POLICY));
+        expect(error.message).toContain("missing.mjs");
+        expectAsked(stricter, what);
+        expect(auditJobKept("x", "x")).toBe(true);
+        expect(auditJobKept(null, null)).toBe(true);
+      } finally {
+        expect(await loadPolicy()).toBeNull();
+      }
+      expectAllowed(stricter);
+      expect(auditJobKept(null, "x")).toBe(false);
+      expect(auditJobKept("x", null)).toBe(false);
+    });
+  });
+
   it("asks before the workflow-level env or defaults change, which reach the audit job", () => {
     const what =
       "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml";
@@ -601,6 +747,17 @@ describe("other guarded files", () => {
     ])("asks before an edit that %s", (_, from, to) => {
       expect(CI_YML.split(from)).toHaveLength(2);
       expectAsked(edit(".github/workflows/ci.yml", from, to), what, read);
+    });
+
+    it("lets a stricter audit level and a check step at the end through", () => {
+      expect(CI_YML.split(AUDIT_STEP)).toHaveLength(2);
+      const call = edit(
+        ".github/workflows/ci.yml",
+        AUDIT_STEP,
+        `${AUDIT_STEP.replace("=high", "=moderate")}\n      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n`,
+      );
+      expect(hook(call, "default", read)).toBeNull();
+      expect(hook(call, "bypassPermissions", read)).toBeNull();
     });
 
     it("asks before a write without the shells", () => {

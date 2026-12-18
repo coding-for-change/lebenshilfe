@@ -10,6 +10,11 @@ import {
 } from "@/features/data-subject-export/actions";
 import type { DataExportResult } from "@/features/data-subject-export/schemas";
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
+import { createEventAction } from "@/features/timesheet/actions";
+import {
+  createWorkEventAsAdminAction,
+  updateWorkEventAsAdminAction,
+} from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
   asText,
@@ -22,12 +27,14 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  SIGNATURE,
 } from "./helpers";
 
 const SESSION_TOKEN = "SESSION-TOKEN-must-not-leak";
 const PASSWORD_HASH = "PASSWORD-HASH-must-not-leak";
 const TOTP_SECRET = "TOTP-SECRET-must-not-leak";
 const BACKUP_CODES = "BACKUP-CODES-must-not-leak";
+const INVITATION_TOKEN = "INVITATION-TOKEN-must-not-leak";
 
 function unzip(result: DataExportResult) {
   const bytes = Buffer.from(result.file.base64, "base64");
@@ -99,6 +106,15 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
         userId,
         secret: TOTP_SECRET,
         backupCodes: BACKUP_CODES,
+      },
+    });
+    await prisma.invitation.create({
+      data: {
+        email: sb.user.email,
+        token: INVITATION_TOKEN,
+        role: Role.SCHOOL_ASSISTANT,
+        expiresAt: new Date("2026-01-11T10:00:00.000Z"),
+        isUsed: true,
       },
     });
 
@@ -191,6 +207,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       PASSWORD_HASH,
       TOTP_SECRET,
       BACKUP_CODES,
+      INVITATION_TOKEN,
     ]) {
       expect(text).not.toContain(secret);
     }
@@ -200,12 +217,26 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       email: sb.user.email,
       rolle: "SCHOOL_ASSISTANT",
       zweiFaktorAnmeldungAktiv: false,
+      anmeldeverfahren: [expect.objectContaining({ verfahren: "credential" })],
+      zweiFaktorEinrichtung: [
+        { bestaetigt: true, fehlversuche: 0, gesperrtBis: null },
+      ],
     });
     expect(data.aktiveSitzungen).toHaveLength(1);
     expect(data.aktiveSitzungen[0]).toMatchObject({
       ipAdresse: "203.0.113.7",
       browser: "Mozilla/5.0 (iPhone)",
     });
+    // The expired session is still stored, so it is in the export too.
+    expect(data.abgelaufeneSitzungen).toHaveLength(1);
+    expect(data.einladungen).toEqual([
+      expect.objectContaining({
+        email: sb.user.email,
+        rolle: "SCHOOL_ASSISTANT",
+        gueltigBis: "2026-01-11T10:00:00.000Z",
+        angenommen: true,
+      }),
+    ]);
     expect(data.einwilligungen).toHaveLength(1);
     expect(
       data.eintraege.map((e: { geloescht: boolean }) => e.geloescht),
@@ -268,6 +299,8 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
         formatVersion: 1,
         counts: {
           activeSessions: 1,
+          expiredSessions: 1,
+          invitations: 1,
           entries: 2,
           deletedEntries: 1,
           monthlyReports: 1,
@@ -351,6 +384,97 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     ]);
     // The admin is named by role only.
     expect(text).not.toContain(admin.id);
+  });
+
+  it("names no other person by ID in a child's export: the Schulbegleiter who recorded an entry and the ones in a cost-bearer export", async () => {
+    // The Schulbegleiter records an entry for the child ...
+    actAs(sb.user);
+    ok(
+      await createEventAction({
+        type: "WORK",
+        date: "2026-11-09",
+        childIds: [child.id],
+        startTime: "08:00",
+        endTime: "12:00",
+        signaturePngBase64: SIGNATURE,
+      }),
+    );
+    // ... and an admin exports the child's month to the cost bearer.
+    actAs(admin);
+    ok(
+      await generateCostBearerExportAction({
+        childId: child.id,
+        format: "csv",
+        scope: "combined",
+        from: { year: 2026, month: 11 },
+        to: { year: 2026, month: 11 },
+        fillWithIndirect: false,
+        embedSignatures: false,
+        exportWithoutUnsigned: false,
+      }),
+    );
+
+    actAs(owner);
+    const { data, text } = unzip(
+      ok(await exportChildDataAction({ childId: child.id })),
+    );
+
+    for (const id of [sb.user.id, sb.profile.id, admin.id, owner.id]) {
+      expect(text).not.toContain(id);
+    }
+    const records = data.protokoll as {
+      aktion: string;
+      details: Record<string, unknown>;
+    }[];
+    const created = records.find((r) => r.aktion === "ENTRY_CREATED");
+    expect(created?.details).toEqual({
+      entry: expect.objectContaining({
+        childId: child.id,
+        userId: "Schulbegleitung",
+      }),
+    });
+    const exported = records.find(
+      (r) => r.aktion === "COST_BEARER_EXPORT_GENERATED",
+    );
+    expect(exported?.details).toMatchObject({
+      format: "csv",
+      schulbegleiterUserIds: ["Schulbegleitung"],
+    });
+  });
+
+  it("names no other Schulbegleiter by ID in a person's export when an entry was moved to them", async () => {
+    const other = await createSchoolAssistant();
+    actAs(admin);
+    ok(
+      await createWorkEventAsAdminAction({
+        childId: child.id,
+        userId: sb.user.id,
+        date: "2026-11-09",
+        startTime: "08:00",
+        endTime: "12:00",
+      }),
+    );
+    const entry = await prisma.event.findFirstOrThrow({
+      where: { userId: sb.user.id, date: new Date("2026-11-09") },
+    });
+    ok(await updateWorkEventAsAdminAction(entry.id, { userId: other.user.id }));
+
+    actAs(owner);
+    const { data, text } = unzip(
+      ok(await exportPersonDataAction({ profileId: sb.profile.id })),
+    );
+
+    for (const id of [other.user.id, other.profile.id, child.id, admin.id]) {
+      expect(text).not.toContain(id);
+    }
+    const moved = (
+      data.protokoll as { aktion: string; details: Record<string, unknown> }[]
+    ).find((r) => r.aktion === "ENTRY_UPDATED");
+    expect(moved?.details).toEqual({
+      mode: "in-place",
+      changes: { userId: { from: sb.user.id, to: "Schulbegleitung" } },
+      changedWithoutContent: [],
+    });
   });
 
   it("exports an admin by account", async () => {

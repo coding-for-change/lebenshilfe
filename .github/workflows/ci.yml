@@ -24,22 +24,25 @@ jobs:
           node-version: "22"
 
       # Fails when an npm override is not approved in
-      # .github/dependency-overrides.json, or when this job, the workflow's
-      # `on:`, `env:` or `defaults:`, or .npmrc differ from what the audit
-      # needs. The script holds the canonical copy of this job: change both
-      # or neither. See "Dependency overrides and the audit gate" in AGENTS.md.
+      # .github/dependency-overrides.json, when this job or the workflow's
+      # `on:` or `env:` differ from what the audit needs, when the workflow
+      # has another top-level key (such as `defaults:`), or when the
+      # repository contains an .npmrc. The script holds the canonical copy of
+      # this job: change both or neither. See "Dependency overrides and the
+      # audit gate" in AGENTS.md.
       - name: Check dependency overrides and the audit gate
         run: node scripts/check-dependency-policy.mjs
 
       # Fails the build on any high/critical advisory in the committed lockfile.
       # Reads package-lock.json directly, so no install step is required.
-      # The --include flags keep dev, optional and peer dependencies in the
-      # audit even if an .npmrc or NPM_CONFIG_* variable omits them: the
-      # production image ships them all.
+      # The flags win over any .npmrc or NPM_CONFIG_* variable: --include keeps
+      # dev, optional and peer dependencies in the audit (the production image
+      # ships them all), --offline=false makes it ask the registry, and
+      # --package-lock=true makes it check the locked versions.
       # Dependabot (see .github/dependabot.yml) opens patch PRs weekly to keep
       # dependencies ahead of this gate.
       - name: Audit dependencies (fail on high/critical)
-        run: npm audit --audit-level=high --include=dev --include=optional --include=peer
+        run: npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true
 
   docker-build:
     name: Docker Image Build

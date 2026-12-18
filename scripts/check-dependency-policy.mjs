@@ -9,14 +9,18 @@
 //    within 30 days prints a warning.
 // 2. package.json must not use yarn `resolutions` or `pnpm.overrides`, which
 //    this check would not see.
-// 3. The audit job in .github/workflows/ci.yml, and the workflow-level `on:`,
-//    `env:` and `defaults:` that reach it, must be exactly the canonical copy
-//    below: the job runs this script and
-//    `npm audit --audit-level=high --include=dev --include=optional --include=peer`,
-//    unconditionally and with nothing that could change what it checks.
-// 4. .npmrc must not change the audit: its level, whether it runs, which
-//    dependencies it covers (omit, include, production, only) or the registry
-//    it asks.
+// 3. The audit job in .github/workflows/ci.yml, and the workflow-level `on:`
+//    and `env:` that reach it, must be exactly the canonical copy below: the
+//    job runs this script and AUDIT_COMMAND, unconditionally and with nothing
+//    that could change what it checks. The workflow may only have the
+//    top-level keys in TOP_LEVEL_KEYS, written plainly, so no `defaults:` (in
+//    any YAML spelling) reaches the audit step.
+// 4. The repository must not contain an .npmrc, in any folder. npm has well
+//    over a hundred settings, and several make `npm audit` pass with
+//    vulnerable packages in the lockfile (offline=true, package-lock=false,
+//    omit, registry, ...), so no list of forbidden keys is safe. Adding an
+//    .npmrc needs a deliberate change to this check, approved by the code
+//    owner.
 //
 //   node scripts/check-dependency-policy.mjs
 //
@@ -25,7 +29,7 @@
 //
 // Changing this script, the approval list or the workflow is a decision for a
 // person: see "Dependency overrides and the audit gate" in AGENTS.md.
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -35,11 +39,19 @@ export const APPROVALS = ".github/dependency-overrides.json";
 export const WORKFLOW = ".github/workflows/ci.yml";
 export const NPMRC = ".npmrc";
 export const AUDIT_JOB = "dependency-audit";
-// `--include` on the command line wins over `omit`, `production` and `only`
-// from .npmrc or NPM_CONFIG_* variables, so the audit always covers the dev,
-// optional and peer dependencies too. The production image ships them all.
+// The command line wins over .npmrc files and NPM_CONFIG_* variables, so these
+// flags hold whatever npm finds there (a second layer behind the .npmrc ban
+// and the frozen `env:`):
+// - `--include` wins over `omit`, `production` and `only`: the audit always
+//   covers the dev, optional and peer dependencies too. The production image
+//   ships them all.
+// - `--offline=false`: with `offline=true`, npm audit never asks the registry
+//   and reports "found 0 vulnerabilities".
+// - `--package-lock=true`: with `package-lock=false`, npm audit checks the
+//   versions a fresh install would pick instead of the locked ones, which
+//   `npm ci` and the Docker image use.
 export const AUDIT_COMMAND =
-  "npm audit --audit-level=high --include=dev --include=optional --include=peer";
+  "npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true";
 export const POLICY_COMMAND = "node scripts/check-dependency-policy.mjs";
 export const REQUIRED_RUNS = [AUDIT_COMMAND, POLICY_COMMAND];
 const ADVISORY_ID = /^(GHSA(-[0-9a-z]{4}){3}|CVE-\d{4}-\d{4,})$/;
@@ -51,7 +63,7 @@ export const WARN_DAYS = 30;
 // reach it. ci.yml must match it line for line; only comments, blank lines and
 // the version after `@` in `uses:` (Dependabot updates it) may differ. A
 // change to the job therefore needs a change here too, which the dependency
-// guard asks about and a reviewer sees. `null`: the key must not exist.
+// guard asks about and a reviewer sees.
 export const CANONICAL = {
   on: `on:
   push:
@@ -59,7 +71,6 @@ export const CANONICAL = {
   pull_request:`,
   env: `env:
   LOG_PRETTY: "true"`,
-  defaults: null,
   [AUDIT_JOB]: `  ${AUDIT_JOB}:
     name: Dependency Vulnerability Audit
     runs-on: ubuntu-latest
@@ -76,17 +87,25 @@ export const CANONICAL = {
         run: ${AUDIT_COMMAND}`,
 };
 
-// .npmrc settings that change what `npm audit` checks: whether it runs, its
-// level, which dependencies it covers and which registry it asks.
-export const NPMRC_AUDIT_KEYS = [
-  "audit",
-  "audit-level",
-  "omit",
-  "include",
-  "production",
-  "only",
-  "registry",
+// The workflow-level keys ci.yml may have, each written plainly as `key:` at
+// the start of a line. `on:` and `env:` must also be the canonical copy. Not
+// allowed: `defaults:`, whose `run:` settings (a shell, a working directory)
+// reach the audit step, and any other spelling of a key (`defaults :`,
+// `"defaults":`, `? defaults`, a flow mapping), which YAML reads like the
+// plain one but this line-based check would not see.
+export const TOP_LEVEL_KEYS = [
+  "name",
+  "run-name",
+  "on",
+  "permissions",
+  "env",
+  "concurrency",
+  "jobs",
 ];
+
+// Folders the search for .npmrc files skips: installed packages (npm never
+// reads an .npmrc inside one as project settings) and git's own data.
+const SKIPPED_FOLDERS = new Set(["node_modules", ".git"]);
 
 /** The UTC calendar day of `now`, as a Date at midnight UTC. */
 export function utcDay(now = new Date()) {
@@ -273,6 +292,25 @@ export function differenceFrom(block, canonical) {
   return null;
 }
 
+/**
+ * Problems with the top-level lines of ci.yml: each line that does not start
+ * with a space (and is not blank or a comment) must be `key:` or
+ * `key: value` with a key of TOP_LEVEL_KEYS. A line that starts with a tab or
+ * a byte order mark counts too: YAML may read a key there.
+ */
+export function checkTopLevel(workflow) {
+  const problems = [];
+  workflow.split("\n").forEach((line, index) => {
+    if (line.trim() === "" || /^[ #]/.test(line)) return;
+    const key = /^([\w-]+):(?:\s|$)/.exec(line)?.[1];
+    if (TOP_LEVEL_KEYS.includes(key)) return;
+    problems.push(
+      `${WORKFLOW}:${index + 1}: "${line.trimEnd()}" is not allowed at the top level of the workflow. It may only have ${TOP_LEVEL_KEYS.join(", ")}, each written as \`key:\`: a "defaults:" would change how the audit step runs, and another spelling of a key would hide it from this check.`,
+    );
+  });
+  return problems;
+}
+
 /** Problems with the audit job and the workflow-level keys in the text of ci.yml. */
 export function checkAuditJob(workflow) {
   const problems = [];
@@ -320,16 +358,9 @@ export function checkAuditJob(workflow) {
     );
   };
   differs(`the "${AUDIT_JOB}" job`, job, CANONICAL[AUDIT_JOB]);
-  for (const key of ["on", "env", "defaults"]) {
+  problems.push(...checkTopLevel(workflow));
+  for (const key of ["on", "env"]) {
     const blocks = blocksOf(workflow, key, 0);
-    if (CANONICAL[key] === null) {
-      for (const block of blocks) {
-        problems.push(
-          `${WORKFLOW}:${block.line}: a workflow-level "${key}:" is not allowed; it would change how the audit step runs.`,
-        );
-      }
-      continue;
-    }
     if (blocks.length === 0) {
       problems.push(
         `${WORKFLOW}: the workflow-level "${key}:" is missing; it must be the canonical copy in scripts/check-dependency-policy.mjs.`,
@@ -346,42 +377,43 @@ export function checkAuditJob(workflow) {
   return problems;
 }
 
-// --- 4: .npmrc leaves the audit alone -------------------------------------
+// --- 4: no .npmrc ---------------------------------------------------------
 
 /**
- * The npm setting a line of an .npmrc sets, normalised (lower case, `-` for
- * `_`, without quotes or a trailing `[]`), or null for blank lines and
- * comments. A key without `=` sets it to true.
+ * The .npmrc files below `cwd`, as sorted paths relative to it: in any
+ * folder, in any letter case (macOS opens `.NPMRC` as `.npmrc`), files,
+ * folders and links alike. Skips node_modules and .git, and folders that hold
+ * a checkout of their own (a `.git` entry, like the agent worktrees below
+ * .claude/worktrees): they are not part of this repository.
  */
-export function npmrcKey(line) {
-  const text = line.trim();
-  if (text === "" || text.startsWith("#") || text.startsWith(";")) return null;
-  const equals = text.indexOf("=");
-  return (equals === -1 ? text : text.slice(0, equals))
-    .trim()
-    .replace(/\[\]$/, "")
-    .replace(/^(["'])(.*)\1$/, "$2")
-    .replace(/\[\]$/, "")
-    .toLowerCase()
-    .replaceAll("_", "-");
+export function npmrcFiles(cwd) {
+  const found = [];
+  const visit = (folder) => {
+    for (const entry of readdirSync(join(cwd, folder), {
+      withFileTypes: true,
+    })) {
+      const path = folder === "" ? entry.name : `${folder}/${entry.name}`;
+      if (entry.name.toLowerCase() === NPMRC) {
+        found.push(path);
+      } else if (
+        entry.isDirectory() &&
+        !SKIPPED_FOLDERS.has(entry.name) &&
+        !existsSync(join(cwd, path, ".git"))
+      ) {
+        visit(path);
+      }
+    }
+  };
+  visit("");
+  return found.sort();
 }
 
-/** Whether an .npmrc key (npmrcKey()) changes what the audit checks. */
-export const isAuditSetting = (key) =>
-  key !== null && (NPMRC_AUDIT_KEYS.includes(key) || key.endsWith(":registry"));
-
-/** Problems with the text of .npmrc, or none when there is none (null). */
-export function checkNpmrc(npmrc) {
-  const problems = [];
-  if (npmrc === null) return problems;
-  npmrc.split("\n").forEach((line, index) => {
-    if (isAuditSetting(npmrcKey(line))) {
-      problems.push(
-        `${NPMRC}:${index + 1}: "${line.trim()}" would change the audit; remove it.`,
-      );
-    }
-  });
-  return problems;
+/** Problems with the .npmrc files of the repository (npmrcFiles()): any is one. */
+export function checkNpmrc(paths) {
+  return paths.map(
+    (path) =>
+      `${path}: the repository must not have an .npmrc; remove it. npm settings there can make \`npm audit\` pass with vulnerable packages in the lockfile: offline=true reports no findings, package-lock=false checks other versions than the locked ones, and npm has well over a hundred settings, too many to allow some safely. Adding an .npmrc needs a deliberate change to scripts/check-dependency-policy.mjs, approved by the code owner (AGENTS.md, section 7).`,
+  );
 }
 
 // --- CLI ------------------------------------------------------------------
@@ -408,7 +440,7 @@ export function main({
   const problems = [
     ...checkOverrides(pkg, approvals, today),
     ...checkAuditJob(read(WORKFLOW)),
-    ...checkNpmrc(readIfExists(NPMRC)),
+    ...checkNpmrc(npmrcFiles(cwd)),
   ];
 
   for (const warning of expiryWarnings(pkg, approvals, today)) {

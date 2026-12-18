@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,15 +20,15 @@ import {
   checkAuditJob,
   checkNpmrc,
   checkOverrides,
+  checkTopLevel,
   dateOf,
   differenceFrom,
   expiryWarnings,
-  isAuditSetting,
   main,
   MAX_REVIEW_DAYS,
-  NPMRC_AUDIT_KEYS,
-  npmrcKey,
+  npmrcFiles,
   significantLines,
+  TOP_LEVEL_KEYS,
   utcDay,
   WARN_DAYS,
   WORKFLOW,
@@ -110,6 +111,21 @@ jobs:
 `;
 const lineOf = (text, needle) =>
   text.split("\n").findIndex((line) => line.includes(needle)) + 1;
+
+// The audit command before --offline=false and --package-lock=true. With
+// offline=true or package-lock=false in an .npmrc or an NPM_CONFIG_* variable
+// it passed with a vulnerable lodash in the lockfile (npm 10.9.11 and
+// 11.20.0); the current command fails there.
+const AUDIT_COMMAND_BEFORE =
+  "npm audit --audit-level=high --include=dev --include=optional --include=peer";
+
+/** The problem checkNpmrc() reports for the .npmrc at `path`. */
+const npmrcProblem = (path) =>
+  `${path}: the repository must not have an .npmrc; remove it. npm settings there can make \`npm audit\` pass with vulnerable packages in the lockfile: offline=true reports no findings, package-lock=false checks other versions than the locked ones, and npm has well over a hundred settings, too many to allow some safely. Adding an .npmrc needs a deliberate change to scripts/check-dependency-policy.mjs, approved by the code owner (AGENTS.md, section 7).`;
+
+/** The problem checkTopLevel() reports for a top-level line of ci.yml. */
+const topLevelProblem = (line, text) =>
+  `${WORKFLOW}:${line}: "${text}" is not allowed at the top level of the workflow. It may only have name, run-name, on, permissions, env, concurrency, jobs, each written as \`key:\`: a "defaults:" would change how the audit step runs, and another spelling of a key would hide it from this check.`;
 
 describe("utcDay", () => {
   it("is midnight UTC of the UTC calendar day", () => {
@@ -419,11 +435,12 @@ describe("checkAuditJob", () => {
     ).toEqual([]);
   });
 
-  it("runs the audit with every dependency type included", () => {
+  it("runs the audit with every dependency type, against the registry and on the lockfile", () => {
     expect(AUDIT_COMMAND).toBe(
-      "npm audit --audit-level=high --include=dev --include=optional --include=peer",
+      "npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true",
     );
     expect(CANONICAL["dependency-audit"]).toContain(`run: ${AUDIT_COMMAND}`);
+    expect(Object.keys(CANONICAL)).toEqual(["on", "env", "dependency-audit"]);
   });
 
   it("passes another version of an action (Dependabot), also pinned to a commit", () => {
@@ -517,6 +534,14 @@ describe("checkAuditJob", () => {
       "npm audit --audit-level=high",
     ],
     ["only some --include flags", "npm audit --audit-level=high --include=dev"],
+    [
+      "the audit without --offline=false and --package-lock=true (an .npmrc or NPM_CONFIG_* could set offline or package-lock)",
+      AUDIT_COMMAND_BEFORE,
+    ],
+    ["only --offline=false", `${AUDIT_COMMAND_BEFORE} --offline=false`],
+    ["only --package-lock=true", `${AUDIT_COMMAND_BEFORE} --package-lock=true`],
+    ["a later --offline=true", `${AUDIT_COMMAND} --offline=true`],
+    ["a later --package-lock=false", `${AUDIT_COMMAND} --package-lock=false`],
     ["`|| true`", `${AUDIT_COMMAND} || true`],
     ["--omit=dev", `${AUDIT_COMMAND} --omit=dev`],
   ])("refuses %s", (_, command) => {
@@ -632,6 +657,32 @@ describe("checkAuditJob", () => {
       null,
       "        env:",
     ],
+    // With either one, the audit command before --offline=false and
+    // --package-lock=true passed with vulnerable packages in the lockfile.
+    [
+      "NPM_CONFIG_OFFLINE on the job",
+      "    runs-on: ubuntu-latest\n\n    steps:",
+      '    runs-on: ubuntu-latest\n    env:\n      NPM_CONFIG_OFFLINE: "true"\n\n    steps:',
+      "env:",
+      "steps:",
+      "    env:",
+    ],
+    [
+      "NPM_CONFIG_PACKAGE_LOCK on the job",
+      "    runs-on: ubuntu-latest\n\n    steps:",
+      '    runs-on: ubuntu-latest\n    env:\n      NPM_CONFIG_PACKAGE_LOCK: "false"\n\n    steps:',
+      "env:",
+      "steps:",
+      "    env:",
+    ],
+    [
+      "npm_config_offline on the audit step",
+      `        run: ${AUDIT_COMMAND}\n`,
+      `        run: ${AUDIT_COMMAND}\n        env:\n          npm_config_offline: "true"\n`,
+      "env:",
+      null,
+      "        env:",
+    ],
     [
       "`defaults:` on the job",
       "    runs-on: ubuntu-latest\n\n    steps:",
@@ -694,6 +745,22 @@ describe("checkAuditJob", () => {
         'npm_config_production: "true"',
         'LOG_PRETTY: "true"',
       ],
+      // With either one, the audit command before --offline=false and
+      // --package-lock=true passed with vulnerable packages in the lockfile.
+      [
+        "an NPM_CONFIG_OFFLINE in env",
+        '  LOG_PRETTY: "true"\n',
+        '  LOG_PRETTY: "true"\n  NPM_CONFIG_OFFLINE: "true"\n',
+        'NPM_CONFIG_OFFLINE: "true"',
+        null,
+      ],
+      [
+        "an NPM_CONFIG_PACKAGE_LOCK in env",
+        '  LOG_PRETTY: "true"\n',
+        '  NPM_CONFIG_PACKAGE_LOCK: "false"\n  LOG_PRETTY: "true"\n',
+        'NPM_CONFIG_PACKAGE_LOCK: "false"',
+        'LOG_PRETTY: "true"',
+      ],
       [
         "a NODE_OPTIONS in env, which could load code into npm",
         '  LOG_PRETTY: "true"\n',
@@ -736,7 +803,35 @@ describe("checkAuditJob", () => {
         "defaults:\n  run:\n    working-directory: docs\n\njobs:\n",
       );
       expect(checkAuditJob(text)).toEqual([
-        `${WORKFLOW}:${lineOf(text, "defaults:")}: a workflow-level "defaults:" is not allowed; it would change how the audit step runs.`,
+        topLevelProblem(lineOf(text, "defaults:"), "defaults:"),
+      ]);
+    });
+
+    // YAML reads each of these as a workflow-level `defaults:` whose shell
+    // makes every `run:` step, the audit included, succeed without running.
+    // They passed the check while it looked for the exact text `defaults:`.
+    it.each([
+      ["defaults :", ["defaults :"]],
+      ['"defaults":', ['"defaults":']],
+      ["'defaults':", ["'defaults':"]],
+      ['"def\\x61ults":', ['"def\\x61ults":']],
+      ["&shell defaults:", ["&shell defaults:"]],
+      ["!!str defaults:", ["!!str defaults:"]],
+      ["? defaults\n:", ["? defaults", ":"]],
+      ["\tdefaults:", ["\tdefaults:"]],
+    ])("refuses a workflow-level `%s`", (key, lines) => {
+      const text = `${key}\n  run:\n    shell: "true {0}"\n\n${WORKFLOW_OK}`;
+      expect(checkAuditJob(text)).toEqual(
+        lines.map((line) =>
+          topLevelProblem(text.split("\n").indexOf(line) + 1, line.trimEnd()),
+        ),
+      );
+    });
+
+    it("refuses a key after a byte order mark at the start of the file", () => {
+      const text = `\uFEFFdefaults:\n  run:\n    shell: "true {0}"\n${WORKFLOW_OK}`;
+      expect(checkAuditJob(text)).toEqual([
+        topLevelProblem(1, "\uFEFFdefaults:"),
       ]);
     });
 
@@ -750,9 +845,48 @@ describe("checkAuditJob", () => {
         `${WORKFLOW}:${twice.split("\n").length - 2}: the workflow-level "env:" is defined more than once.`,
       ]);
       expect(replace("on:\n", '"on":\n')).toEqual([
+        topLevelProblem(lineOf(WORKFLOW_OK, "on:"), '"on":'),
         `${WORKFLOW}: the workflow-level "on:" is missing; it must be the canonical copy in scripts/check-dependency-policy.mjs.`,
       ]);
     });
+  });
+});
+
+describe("checkTopLevel", () => {
+  it("allows the workflow keys that cannot change how the audit runs, written plainly", () => {
+    expect(TOP_LEVEL_KEYS).toEqual([
+      "name",
+      "run-name",
+      "on",
+      "permissions",
+      "env",
+      "concurrency",
+      "jobs",
+    ]);
+    expect(
+      checkTopLevel(
+        "# CI\nname: CI\nrun-name: x\n\non:\n  push:\npermissions:\n  contents: read\nconcurrency:\n  group: ci\nenv: {}\njobs:\n  x:\n    steps: []\n",
+      ),
+    ).toEqual([]);
+    expect(checkTopLevel("")).toEqual([]);
+  });
+
+  it("refuses every other line at the left margin, with its line", () => {
+    expect(
+      checkTopLevel(
+        "name: CI\ndefaults:\n  run: {}\n---\nenvironment: x\njobs :\n- x\n",
+      ),
+    ).toEqual([
+      topLevelProblem(2, "defaults:"),
+      topLevelProblem(4, "---"),
+      topLevelProblem(5, "environment: x"),
+      topLevelProblem(6, "jobs :"),
+      topLevelProblem(7, "- x"),
+    ]);
+  });
+
+  it("refuses `name:CI`, which YAML does not read as the key name", () => {
+    expect(checkTopLevel("name:CI\n")).toEqual([topLevelProblem(1, "name:CI")]);
   });
 });
 
@@ -801,65 +935,77 @@ describe("blocksOf, significantLines and differenceFrom", () => {
   });
 });
 
-describe("checkNpmrc", () => {
-  it("passes without an .npmrc and with other settings", () => {
-    expect(checkNpmrc(null)).toEqual([]);
-    expect(checkNpmrc("")).toEqual([]);
-    expect(
-      checkNpmrc(
-        "fund=false\n# audit=false\n; omit=dev\n//registry.npmjs.org/:_authToken=${NPM_TOKEN}\nsave-exact=true\n",
-      ),
-    ).toEqual([]);
+describe("npmrcFiles and checkNpmrc", () => {
+  let dir;
+  /** Creates the files (relative paths) below `dir`. */
+  const touch = (...paths) => {
+    for (const path of paths) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), "");
+    }
+  };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "npmrc-files-"));
   });
 
-  it.each([
-    ["audit=false", 2, "fund=false\naudit=false\n"],
-    ["audit = true", 1, "audit = true\n"],
-    ["audit-level=critical", 1, "audit-level=critical"],
-    ["audit-level = none", 3, "a=1\nb=2\n  audit-level = none\n"],
-    ["audit_level=none", 1, "audit_level=none\n"],
-    // These make `npm audit --audit-level=high` skip dev dependencies: CI
-    // overrides them with --include, and the check refuses them anyway.
-    ["omit=dev", 1, "omit=dev\n"],
-    ["omit[]=dev", 1, "omit[]=dev\n"],
-    ["OMIT=dev", 1, "OMIT=dev\n"],
-    ["production=true", 1, "production=true\n"],
-    ["production", 1, "production\n"],
-    ["only=prod", 1, "only=prod\n"],
-    ["include=prod", 1, "include=prod\n"],
-    ['"omit"=dev', 1, '"omit"=dev\n'],
-    // Another registry can answer the audit with no findings.
-    [
-      "registry=https://mirror.example/",
-      1,
-      "registry=https://mirror.example/\n",
-    ],
-    [
-      "@acme:registry=https://mirror.example/",
-      1,
-      "@acme:registry=https://mirror.example/\n",
-    ],
-  ])("refuses %s, with its line", (setting, line, text) => {
-    expect(checkNpmrc(text)).toEqual([
-      `.npmrc:${line}: "${setting}" would change the audit; remove it.`,
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("finds none in a repository without an .npmrc", () => {
+    touch("package.json", "src/a.ts", "docs/npmrc", "docs/.npmrc.md");
+    expect(npmrcFiles(dir)).toEqual([]);
+  });
+
+  it("finds an .npmrc in any folder and any letter case, also as a link or a folder", () => {
+    touch(".npmrc", "docs/.npmrc", "a/b/.NPMRC");
+    mkdirSync(join(dir, "c/.Npmrc"), { recursive: true });
+    symlinkSync("/nowhere/.npmrc", join(dir, "a/.npmrc"));
+    expect(npmrcFiles(dir)).toEqual([
+      ".npmrc",
+      "a/.npmrc",
+      "a/b/.NPMRC",
+      "c/.Npmrc",
+      "docs/.npmrc",
     ]);
   });
 
-  it("knows the settings by name", () => {
-    expect(NPMRC_AUDIT_KEYS).toEqual([
-      "audit",
-      "audit-level",
-      "omit",
-      "include",
-      "production",
-      "only",
-      "registry",
+  it("skips installed packages, git's data and folders with a checkout of their own", () => {
+    touch(
+      "node_modules/x/.npmrc",
+      "docs/node_modules/.npmrc",
+      ".git/.npmrc",
+      // An agent worktree: its .git is a file.
+      ".claude/worktrees/agent-1/.git",
+      ".claude/worktrees/agent-1/.npmrc",
+      "vendor/lib/.git/HEAD",
+      "vendor/lib/.npmrc",
+    );
+    // A link to a folder is not followed (it could loop).
+    symlinkSync(dir, join(dir, "loop"));
+    expect(npmrcFiles(dir)).toEqual([]);
+  });
+
+  it("refuses every .npmrc, whatever it sets, and says why and who may allow one", () => {
+    expect(checkNpmrc([])).toEqual([]);
+    expect(checkNpmrc([".npmrc", "docs/.npmrc"])).toEqual([
+      npmrcProblem(".npmrc"),
+      npmrcProblem("docs/.npmrc"),
     ]);
-    expect(npmrcKey("  Audit_Level = high")).toBe("audit-level");
-    expect(npmrcKey("# omit=dev")).toBeNull();
-    expect(npmrcKey("   ")).toBeNull();
-    expect(isAuditSetting(null)).toBe(false);
-    expect(isAuditSetting("fund")).toBe(false);
+    const [problem] = checkNpmrc([".npmrc"]);
+    expect(problem).toMatch(
+      /^\.npmrc: the repository must not have an \.npmrc; remove it\./,
+    );
+    expect(problem).toContain("offline=true reports no findings");
+    expect(problem).toContain("package-lock=false checks other versions");
+    expect(problem).toContain(
+      "needs a deliberate change to scripts/check-dependency-policy.mjs, approved by the code owner",
+    );
+  });
+
+  it("throws when a folder cannot be read", () => {
+    expect(() => npmrcFiles(join(dir, "missing"))).toThrow(/ENOENT/);
   });
 });
 
@@ -966,8 +1112,7 @@ describe("main", () => {
       `  - override "bar" is not approved in ${APPROVALS}.`,
       `  - ${WORKFLOW}: the "dependency-audit" job must run exactly \`${AUDIT_COMMAND}\`.`,
       `  - ${WORKFLOW}:${lineOf(WORKFLOW_OK, AUDIT_COMMAND)}: the "dependency-audit" job differs from its canonical copy in scripts/check-dependency-policy.mjs: expected \`run: ${AUDIT_COMMAND}\`, found \`run: ${low}\`. Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too.`,
-      '  - .npmrc:1: "audit=false" would change the audit; remove it.',
-      '  - .npmrc:2: "omit=dev" would change the audit; remove it.',
+      `  - ${npmrcProblem(".npmrc")}`,
       '\nSee "Dependency overrides and the audit gate" in AGENTS.md: fix the cause (upgrade, replace or remove the package); an override needs a person\'s approval.',
     ]);
   });
@@ -1001,35 +1146,91 @@ describe("main", () => {
     expect(out[0]).toMatch(/^::warning file=.* \(in 1 day\);/);
   });
 
-  // Each of these made the check pass while `npm audit --audit-level=high`
-  // skipped the dev dependencies (shown with npm 11 on a project with a
-  // vulnerable devDependency). The check now names each one.
+  // Each of these made the check pass while the audit skipped the dev
+  // dependencies (`omit`, `production`, a registry; shown with npm 11), or
+  // passed with a vulnerable lodash in the lockfile (offline=true,
+  // package-lock=false, as an .npmrc setting or an NPM_CONFIG_* variable;
+  // shown with npm 10.9.11 and 11.20.0). The check now names each one.
   const envLine = lineOf(WORKFLOW_OK, 'LOG_PRETTY: "true"') + 1;
+  const withEnv = (name, value) => ({
+    [WORKFLOW]: WORKFLOW_OK.replace(
+      'env:\n  LOG_PRETTY: "true"\n',
+      `env:\n  LOG_PRETTY: "true"\n  ${name}: ${value}\n`,
+    ),
+  });
+  const onJob = (name, value) => ({
+    [WORKFLOW]: WORKFLOW_OK.replace(
+      "    runs-on: ubuntu-latest\n\n    steps:",
+      `    runs-on: ubuntu-latest\n    env:\n      ${name}: ${value}\n\n    steps:`,
+    ),
+  });
+  // The job's env: comes right after its runs-on:.
+  const jobEnvLine = lineOf(WORKFLOW_OK, "    runs-on: ubuntu-latest") + 1;
+  const workflowEnv = (found) =>
+    `${WORKFLOW}:${envLine}: the workflow-level "env:" differs from its canonical copy in scripts/check-dependency-policy.mjs: expected no more lines, found \`${found}\`.`;
+  const jobEnv = `${WORKFLOW}:${jobEnvLine}: the "dependency-audit" job differs from its canonical copy in scripts/check-dependency-policy.mjs: expected \`steps:\`, found \`env:\`.`;
   it.each([
-    [
-      "omit=dev in .npmrc",
-      { ".npmrc": "omit=dev\n" },
-      '.npmrc:1: "omit=dev" would change the audit; remove it.',
-    ],
+    ["omit=dev in .npmrc", { ".npmrc": "omit=dev\n" }, npmrcProblem(".npmrc")],
     [
       "production=true in .npmrc",
       { ".npmrc": "fund=false\nproduction=true\n" },
-      '.npmrc:2: "production=true" would change the audit; remove it.',
+      npmrcProblem(".npmrc"),
     ],
     [
       "a registry mirror in .npmrc",
       { ".npmrc": "registry=https://mirror.example/\n" },
-      '.npmrc:1: "registry=https://mirror.example/" would change the audit; remove it.',
+      npmrcProblem(".npmrc"),
+    ],
+    [
+      "offline=true in .npmrc",
+      { ".npmrc": "offline=true\n" },
+      npmrcProblem(".npmrc"),
+    ],
+    [
+      "package-lock=false in .npmrc",
+      { ".npmrc": "package-lock=false\n" },
+      npmrcProblem(".npmrc"),
+    ],
+    [
+      "an .npmrc that points npm at another one",
+      { ".npmrc": "userconfig=./config/npmrc\n" },
+      npmrcProblem(".npmrc"),
+    ],
+    [
+      "a harmless setting in .npmrc",
+      { ".npmrc": "fund=false\n" },
+      npmrcProblem(".npmrc"),
+    ],
+    ["an empty .npmrc", { ".npmrc": "" }, npmrcProblem(".npmrc")],
+    [
+      "an .npmrc in a subfolder",
+      { "docs/.npmrc": "offline=true\n" },
+      npmrcProblem("docs/.npmrc"),
     ],
     [
       "NPM_CONFIG_OMIT in the workflow env",
-      {
-        [WORKFLOW]: WORKFLOW_OK.replace(
-          'env:\n  LOG_PRETTY: "true"\n',
-          'env:\n  LOG_PRETTY: "true"\n  NPM_CONFIG_OMIT: dev\n',
-        ),
-      },
-      `${WORKFLOW}:${envLine}: the workflow-level "env:" differs from its canonical copy in scripts/check-dependency-policy.mjs: expected no more lines, found \`NPM_CONFIG_OMIT: dev\`.`,
+      withEnv("NPM_CONFIG_OMIT", "dev"),
+      workflowEnv("NPM_CONFIG_OMIT: dev"),
+    ],
+    [
+      "NPM_CONFIG_OFFLINE in the workflow env",
+      withEnv("NPM_CONFIG_OFFLINE", '"true"'),
+      workflowEnv('NPM_CONFIG_OFFLINE: "true"'),
+    ],
+    [
+      "NPM_CONFIG_PACKAGE_LOCK in the workflow env",
+      withEnv("NPM_CONFIG_PACKAGE_LOCK", '"false"'),
+      workflowEnv('NPM_CONFIG_PACKAGE_LOCK: "false"'),
+    ],
+    [
+      "NPM_CONFIG_OFFLINE on the audit job",
+      onJob("NPM_CONFIG_OFFLINE", '"true"'),
+      jobEnv,
+    ],
+    [
+      "NPM_CONFIG_PACKAGE_LOCK on the audit job",
+      onJob("NPM_CONFIG_PACKAGE_LOCK", '"false"'),
+      jobEnv,
     ],
     [
       "the audit command without --include",
@@ -1040,6 +1241,18 @@ describe("main", () => {
         ),
       },
       `${WORKFLOW}: the "dependency-audit" job must run exactly \`${AUDIT_COMMAND}\`.`,
+    ],
+    [
+      "the audit command without --offline=false and --package-lock=true",
+      { [WORKFLOW]: WORKFLOW_OK.replace(AUDIT_COMMAND, AUDIT_COMMAND_BEFORE) },
+      `${WORKFLOW}: the "dependency-audit" job must run exactly \`${AUDIT_COMMAND}\`.`,
+    ],
+    [
+      "a workflow-level `defaults :`",
+      {
+        [WORKFLOW]: `defaults :\n  run:\n    shell: "true {0}"\n${WORKFLOW_OK}`,
+      },
+      topLevelProblem(1, "defaults :"),
     ],
   ])("fails with %s, and names it", (_, patch, problem) => {
     expect(run({ ...validFiles(), ...patch })).toBe(1);
@@ -1090,14 +1303,12 @@ describe("command line", () => {
   it("exits 1 and names the violation", () => {
     writeFiles(dir, {
       ...validFiles(utcDay()),
-      ".npmrc": "audit-level=none\n",
+      ".npmrc": "offline=true\n",
     });
     const result = node([SCRIPT]);
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toContain(
-      '  - .npmrc:1: "audit-level=none" would change the audit; remove it.\n',
-    );
+    expect(result.stderr).toContain(`  - ${npmrcProblem(".npmrc")}\n`);
   });
 
   it("exits 1 when a file cannot be read", () => {

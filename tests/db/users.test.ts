@@ -125,6 +125,97 @@ describeDb("audit log: users", () => {
     });
   });
 
+  describe("who may do what", () => {
+    it("refuses user management to Schulbegleiter and anonymous callers, changing and recording nothing", async () => {
+      const other = await createUser(Role.ADMIN);
+      const { user: sbUser, profile } = await createSchoolAssistant();
+      await createEntry({ userId: sbUser.id, signatureKey: "sig.png" });
+      const attempts = [
+        () =>
+          inviteAdminUserAction({
+            name: "Neue Person",
+            email: "neue.person@example.test",
+            role: Role.ADMIN,
+          }),
+        () => promoteUserToOwnerAction(other.id),
+        () => removeAdminUserAction(other.id),
+        () => resetUserTwoFactorAction(other.id),
+        () => unlockUserTwoFactorAction(other.id),
+        () => getSchoolAssistantDeletionSummaryAction(profile.id),
+        () =>
+          deleteSchoolAssistantAction(profile.id, {
+            confirmation: DELETION_CONFIRMATION_PHRASE,
+          }),
+      ];
+
+      actAs(sbUser);
+      for (const attempt of attempts) {
+        await expect(attempt()).rejects.toThrow(/not an (admin|owner)/);
+      }
+      actAs(null);
+      for (const attempt of attempts) {
+        await expect(attempt()).rejects.toThrow("not signed in");
+      }
+
+      expect(await prisma.user.count()).toBe(4);
+      expect(
+        await prisma.user.findUniqueOrThrow({ where: { id: other.id } }),
+      ).toMatchObject({ role: Role.ADMIN });
+      expect(await prisma.event.count({ where: { userId: sbUser.id } })).toBe(
+        1,
+      );
+      expect(await prisma.invitation.count()).toBe(0);
+      expect(await auditRecords()).toEqual([]);
+    });
+
+    it("keeps the Hauptadmin's matters to a Hauptadmin", async () => {
+      const otherOwner = await createUser(Role.OWNER);
+      actAs(admin);
+
+      for (const attempt of [
+        () => promoteUserToOwnerAction(admin.id),
+        () => removeAdminUserAction(otherOwner.id),
+        () => resetUserTwoFactorAction(otherOwner.id),
+        () => unlockUserTwoFactorAction(otherOwner.id),
+        () =>
+          inviteAdminUserAction({
+            name: "Neue Person",
+            email: "neue.person@example.test",
+            role: Role.OWNER,
+          }),
+      ]) {
+        await expect(attempt()).rejects.toThrow("not an owner");
+      }
+
+      expect(
+        await prisma.user.findUniqueOrThrow({ where: { id: admin.id } }),
+      ).toMatchObject({ role: Role.ADMIN });
+      expect(
+        await prisma.user.findUnique({ where: { id: otherOwner.id } }),
+      ).not.toBeNull();
+      expect(await prisma.invitation.count()).toBe(0);
+      expect(await auditRecords()).toEqual([]);
+    });
+
+    it("does not remove oneself or a Schulbegleiter through the admin list", async () => {
+      const { user: sbUser } = await createSchoolAssistant();
+      actAs(admin);
+
+      expect(await removeAdminUserAction(admin.id)).toEqual({
+        ok: false,
+        error: "Du kannst dich nicht selbst entfernen.",
+      });
+      expect(await removeAdminUserAction(sbUser.id)).toEqual({
+        ok: false,
+        error:
+          "Schulbegleiter können hier nicht entfernt werden. Bitte über die Schulbegleiter-Verwaltung.",
+      });
+
+      expect(await prisma.user.count()).toBe(3);
+      expect(await auditRecords()).toEqual([]);
+    });
+  });
+
   describe("deleting a Schulbegleiter", () => {
     async function schoolAssistantWithData() {
       const { user: sb, profile } = await createSchoolAssistant();

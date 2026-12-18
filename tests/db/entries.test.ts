@@ -192,6 +192,102 @@ describeDb("audit log: entries", () => {
     ).toBe(true);
   });
 
+  it("re-applies a correction when an admin restores the replacement", async () => {
+    const original = await createEntry({
+      userId: sb.id,
+      childId,
+      signatureKey: "sig.png",
+    });
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    const replacement = await prisma.event.findFirstOrThrow({
+      where: { replacesEventId: original.id },
+    });
+    // Undo the correction, then change the mind again.
+    ok(await restoreWorkEventAsAdminAction(original.id));
+    const before = (await auditRecords()).at(-1)!.id;
+
+    ok(await restoreWorkEventAsAdminAction(replacement.id));
+
+    const rows = await prisma.event.findMany({
+      where: { id: { in: [original.id, replacement.id] } },
+    });
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.deleted]))).toEqual({
+      [original.id]: true,
+      [replacement.id]: false,
+    });
+    const records = await auditRecords({ id: { gt: before } });
+    expect(records.map((r) => [r.action, r.objectId])).toEqual([
+      ["ENTRY_RESTORED", replacement.id],
+      ["ENTRY_DELETED", original.id],
+    ]);
+    expect(records[1]).toMatchObject({
+      actorUserId: admin.id,
+      details: {
+        mode: "soft",
+        reason: "replacement-restored",
+        replacementEventId: replacement.id,
+      },
+    });
+  });
+
+  it("records an admin's delete once, even when it is sent twice", async () => {
+    const entry = await createEntry({ userId: sb.id, childId });
+    actAs(admin);
+
+    ok(await deleteWorkEventAsAdminAction(entry.id));
+    ok(await deleteWorkEventAsAdminAction(entry.id));
+
+    expect((await auditRecords()).map((r) => r.action)).toEqual([
+      "ENTRY_DELETED",
+    ]);
+    expect(
+      (await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }))
+        .deleted,
+    ).toBe(true);
+  });
+
+  it("refuses the admin entry actions to Schulbegleiter and anonymous callers", async () => {
+    const entry = await createEntry({ userId: sb.id, childId });
+    const deleted = await createEntry({
+      userId: sb.id,
+      childId,
+      deleted: true,
+    });
+    const attempts = [
+      () =>
+        createWorkEventAsAdminAction({
+          childId,
+          userId: sb.id,
+          date: MONDAY,
+          startTime: "08:00",
+          endTime: "12:00",
+        }),
+      () => updateWorkEventAsAdminAction(entry.id, { startTime: "09:00" }),
+      () => deleteWorkEventAsAdminAction(entry.id),
+      () => restoreWorkEventAsAdminAction(deleted.id),
+    ];
+
+    actAs(sb);
+    for (const attempt of attempts) {
+      await expect(attempt()).rejects.toThrow("not an admin");
+    }
+    actAs(null);
+    for (const attempt of attempts) {
+      await expect(attempt()).rejects.toThrow("not signed in");
+    }
+
+    expect(await prisma.event.count()).toBe(2);
+    expect(
+      await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+    ).toMatchObject({ startTime: "08:00", deleted: false });
+    expect(
+      (await prisma.event.findUniqueOrThrow({ where: { id: deleted.id } }))
+        .deleted,
+    ).toBe(true);
+    expect(await auditRecords()).toEqual([]);
+  });
+
   it("soft-deletes an unsigned entry an admin deletes", async () => {
     const entry = await createEntry({ userId: sb.id, childId, note: NOTE });
     actAs(admin);

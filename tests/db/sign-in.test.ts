@@ -108,6 +108,21 @@ describeDb("audit log: sign-in", () => {
     expect(asText(record)).not.toContain("niemand");
   });
 
+  it("records a sign-in without an email as failed, without a user", async () => {
+    await expect(signIn("   ")).rejects.toThrow();
+    const records = await auditRecords();
+    expect(records).toEqual([
+      expect.objectContaining({
+        action: "SIGN_IN_FAILED",
+        actorUserId: null,
+        objectType: null,
+        subjectUserId: null,
+        ipAddress: "203.0.113.7",
+        details: { stage: "password", reason: expect.any(String) },
+      }),
+    ]);
+  });
+
   it("records a password reset request without the email", async () => {
     const user = await createAccount(Role.SCHOOL_ASSISTANT);
     for (const email of [user.email, "unbekannt@example.test"]) {
@@ -188,6 +203,64 @@ describeDb("audit log: sign-in", () => {
       userAgent: BROWSER,
     });
     expect(asText(record)).not.toContain("neu@example.test");
+  });
+
+  it("records turning 2FA off", async () => {
+    const admin = await createAccount(Role.ADMIN);
+    const first = await signIn(admin.email);
+    const session = cookiesFrom(first.headers);
+    await auth.api.enableTwoFactor({
+      body: { password: PASSWORD },
+      headers: requestHeaders("203.0.113.14", session),
+    });
+    const ctx = await auth.$context;
+    const row = await prisma.twoFactor.findFirstOrThrow({
+      where: { userId: admin.id },
+    });
+    const secret = await symmetricDecrypt({
+      key: ctx.secretConfig,
+      data: row.secret,
+    });
+    const { code } = await auth.api.generateTOTP({ body: { secret } });
+    const confirmed = await auth.api.verifyTOTP({
+      body: { code },
+      headers: requestHeaders("203.0.113.14", session),
+      returnHeaders: true,
+    });
+    const twoFactorSession = cookiesFrom(confirmed.headers);
+    expect(twoFactorSession).toContain("session_token");
+
+    // A wrong password changes nothing and records nothing.
+    await expect(
+      auth.api.disableTwoFactor({
+        body: { password: "falsches-passwort-123" },
+        headers: requestHeaders("203.0.113.15", twoFactorSession),
+      }),
+    ).rejects.toThrow();
+    expect(await auditRecords({ action: "TWO_FACTOR_DISABLED" })).toEqual([]);
+
+    await auth.api.disableTwoFactor({
+      body: { password: PASSWORD },
+      headers: requestHeaders("203.0.113.15", twoFactorSession),
+    });
+
+    expect(
+      (await prisma.user.findUniqueOrThrow({ where: { id: admin.id } }))
+        .twoFactorEnabled,
+    ).toBe(false);
+    const records = await auditRecords({ action: "TWO_FACTOR_DISABLED" });
+    expect(records).toEqual([
+      expect.objectContaining({
+        actorUserId: admin.id,
+        actorRole: "ADMIN",
+        objectType: "User",
+        objectId: admin.id,
+        subjectUserId: admin.id,
+        ipAddress: "203.0.113.15",
+        userAgent: BROWSER,
+      }),
+    ]);
+    expect(asText(records)).not.toContain(PASSWORD);
   });
 
   it("records 2FA set-up, the 2FA challenge, and a wrong and a right code", async () => {

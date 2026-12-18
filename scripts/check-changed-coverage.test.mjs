@@ -46,15 +46,28 @@ const range = (startLine, startColumn, endLine, endColumn) => ({
 
 /**
  * coverage-final.json entry with real ranges:
- * statements [range, hits], branches [range, hits per path].
+ * statements [range, hits], functions [body range, calls],
+ * branches [range, hits per path].
  */
-function rangeCoverage(path, { statements = [], branches = [] }) {
+function rangeCoverage(
+  path,
+  { statements = [], functions = [], branches = [] },
+) {
   const entry = { path, statementMap: {}, s: {}, fnMap: {}, f: {} };
   entry.branchMap = {};
   entry.b = {};
   statements.forEach(([loc, hits], id) => {
     entry.statementMap[id] = loc;
     entry.s[id] = hits;
+  });
+  functions.forEach(([loc, calls], id) => {
+    entry.fnMap[id] = {
+      name: `fn${id}`,
+      decl: { start: loc.start, end: loc.start },
+      loc,
+      line: loc.start.line,
+    };
+    entry.f[id] = calls;
   });
   branches.forEach(([loc, hits], id) => {
     entry.branchMap[id] = {
@@ -146,6 +159,7 @@ const billingCoverage = (path, hits = 0) =>
   rangeCoverage(path, {
     // return prisma.event.findMany({ ... });
     statements: [[range(75, 2, 96, null), hits]],
+    functions: [[range(74, 26, 97, null), hits]], // listEventsForChildInRange
   });
 // 4. `userId,` (line 207) deleted from signWorkEvents: it would sign the
 //    entries of another Schulbegleiter whose ids are passed in.
@@ -184,6 +198,10 @@ const signCoverage = (path, hits = 0) =>
       [range(196, 2, 196, null), 0], // findEventById: return ...;
       [range(204, 2, 214, null), hits], // return prisma.event.updateMany({ ... });
     ],
+    functions: [
+      [range(195, 48, 197, null), 0], // findEventById
+      [range(203, 2, 215, null), hits], // signWorkEvents
+    ],
   });
 /** git diff -U0 of the two deletions, as git prints it. */
 const demoDeletionsDiff = [
@@ -199,6 +217,97 @@ const demoDeletionsDiff = [
   `+++ b/${signPath}`,
   "@@ -207 +206,0 @@ export async function signWorkEvents(",
   "-      userId,",
+].join("\n");
+
+// The second follow-up review's demo: a whole check deleted, and one test
+// that only imports the two files. Below are the code as on
+// test/infrastructure, at its real lines, and the ranges Vitest reported after
+// the deletion. The two functions were never called; the statements around
+// them ran when the test imported the files.
+// 5. `await requireAdmin();` (line 18) deleted from createPoolAction: a
+//    non-admin could create a pool.
+const poolActionsPath = "src/features/pools/actions.ts";
+const poolAction = {
+  firstLine: 17,
+  deletedLines: ["  await requireAdmin();"],
+  text: [
+    "export const createPoolAction = serverAction(async (input: CreatePoolInput) => {",
+    "  await requireAdmin();",
+    "  const created = await PoolsFacade.create(input);",
+    "  revalidatePath(ROUTE);",
+    "  return { success: true as const, pool: created };",
+    "});",
+  ],
+};
+const poolActionsCoverage = (path, calls = 0) =>
+  rangeCoverage(path, {
+    statements: [
+      [range(15, 14, 15, null), 1], // const ROUTE = "/admin/pools";
+      [range(17, 32, 21, null), 1], // serverAction(async (input) => { ... })
+      [range(18, 18, 18, null), calls],
+      [range(19, 2, 19, null), calls],
+      [range(20, 2, 20, null), calls],
+      [range(23, 32, 30, null), 1], // updatePoolAction: serverAction(...)
+    ],
+    functions: [[range(17, 79, 21, 1), calls]], // async (input) => { ... }
+  });
+// 6. The ownership check (lines 191-193) deleted from
+//    TimesheetFacade.deleteEvent: a Schulbegleiter could delete another
+//    Schulbegleiter's entry by its id.
+const facadePath = "src/features/timesheet/facade.ts";
+const deleteEventMethod = {
+  firstLine: 189,
+  deletedLines: [
+    "    if (!event || event.userId !== userId || event.deleted) {",
+    '      throw new UserError("Eintrag nicht gefunden.");',
+    "    }",
+  ],
+  text: [
+    "  async deleteEvent(userId: string, eventId: string) {",
+    "    const event = await findEventById(eventId);",
+    "    if (!event || event.userId !== userId || event.deleted) {",
+    '      throw new UserError("Eintrag nicht gefunden.");',
+    "    }",
+    "    const report = await findMonthlyReport(",
+    "      userId,",
+    "      event.date.getUTCFullYear(),",
+    "      event.date.getUTCMonth() + 1,",
+    "    );",
+    "    assertMonthNotLocked(report);",
+    "    await deleteEventById(eventId);",
+    "  },",
+  ],
+};
+const facadeCoverage = (path, calls = 0) =>
+  rangeCoverage(path, {
+    statements: [
+      [range(56, 31, 240, null), 1], // TimesheetFacade = { ... }
+      [range(190, 18, 190, null), calls],
+      [range(191, 19, 195, null), calls],
+      [range(196, 4, 196, null), calls],
+      [range(197, 4, 197, null), calls],
+    ],
+    functions: [
+      [range(189, 53, 198, null), calls], // deleteEvent
+      [range(200, 77, 225, null), 0], // submitMonthlyReport
+    ],
+  });
+/** git diff -U0 of the two whole-check deletions, as git prints it. */
+const wholeCheckDeletionsDiff = [
+  `diff --git a/${poolActionsPath} b/${poolActionsPath}`,
+  "index 09fdbb8..9f4270c 100644",
+  `--- a/${poolActionsPath}`,
+  `+++ b/${poolActionsPath}`,
+  "@@ -18 +17,0 @@ export const createPoolAction = serverAction(async (input: CreatePoolInput) => {",
+  "-  await requireAdmin();",
+  `diff --git a/${facadePath} b/${facadePath}`,
+  "index cab6531..b24dcfb 100644",
+  `--- a/${facadePath}`,
+  `+++ b/${facadePath}`,
+  "@@ -191,3 +190,0 @@ export const TimesheetFacade = {",
+  "-    if (!event || event.userId !== userId || event.deleted) {",
+  '-      throw new UserError("Eintrag nicht gefunden.");',
+  "-    }",
 ].join("\n");
 
 describe("parseDiff", () => {
@@ -374,6 +483,16 @@ describe("parseDeletions", () => {
     );
     // No line was added, so without the deletions nothing would count.
     expect(parseDiff(demoDeletionsDiff).size).toBe(0);
+  });
+
+  it("reads the whole-check deletions", () => {
+    expect(parseDeletions(wholeCheckDeletionsDiff)).toEqual(
+      new Map([
+        [poolActionsPath, [17]],
+        [facadePath, [190]],
+      ]),
+    );
+    expect(parseDiff(wholeCheckDeletionsDiff).size).toBe(0);
   });
 
   it("finds deletions between context lines (-U1 and up)", () => {
@@ -789,16 +908,155 @@ describe("changedStatements", () => {
     });
   });
 
-  it("does not count a deletion that no statement spans (a known limit)", () => {
-    // A whole statement deleted between two others: the one ending on line 2
-    // and the one starting on line 3 do not span the place in between.
+  it("counts the function around a whole check deleted from an action or a facade method", () => {
+    // Only the statement around the function (`serverAction(...)`, the facade
+    // object) spans the place besides the function. It ran on import; the
+    // function never ran.
+    expect(
+      changedStatements(
+        poolActionsCoverage(`/r/${poolActionsPath}`),
+        new Map(),
+        [17],
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [17],
+    });
+    expect(
+      changedStatements(facadeCoverage(`/r/${facadePath}`), new Map(), [190]),
+    ).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [190],
+    });
+  });
+
+  it("passes a whole-check deletion once a test called the function (a known limit)", () => {
+    // The gate cannot tell whether that test checks the deleted rule.
+    expect(
+      changedStatements(
+        poolActionsCoverage(`/r/${poolActionsPath}`, 1),
+        new Map(),
+        [17],
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+    expect(
+      changedStatements(
+        facadeCoverage(`/r/${facadePath}`, 3),
+        new Map(),
+        [190],
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("counts the innermost statement or function around a deletion", () => {
+    // export const handler = wrap(async () => {   <- ran on import
+    //   ...                                        <- the function: never ran
+    //   return db.find({ ... });                   <- lines 5-9
+    // });
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [
+        [range(1, 0, 20, null), 1],
+        [range(5, 4, 9, 6), 0],
+        [range(12, 4, 12, null), 0],
+      ],
+      functions: [[range(1, 40, 20, 1), 0]],
+    });
+    // Inside the query: the query counts, not the function around it.
+    expect(changedStatements(coverage, new Map(), [6])).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [6],
+    });
+    // Between two statements of the function: the function counts, not the
+    // statement around it.
+    expect(changedStatements(coverage, new Map(), [10])).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [10],
+    });
+    // Both places: the query and the function, each once.
+    expect(changedStatements(coverage, new Map(), [6, 10, 14])).toEqual({
+      total: 2,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [6, 10, 14],
+    });
+  });
+
+  it("counts the function around a deletion directly in a function declaration", () => {
+    // export async function f() {   <- no statement around the body
+    //   a();                         <- line 4
+    //   b({ ... });                  <- lines 5-6
+    //   (deleted line)
+    //   c();                         <- line 7
+    // }
+    const declaration = (calls) =>
+      rangeCoverage("/r/src/a.ts", {
+        statements: [
+          [range(4, 2, 4, null), calls],
+          [range(5, 2, 6, 4), calls],
+          [range(7, 2, 7, null), calls],
+        ],
+        functions: [[range(3, 28, 8, null), calls]],
+      });
+    expect(changedStatements(declaration(0), new Map(), [6])).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [6],
+    });
+    expect(changedStatements(declaration(2), new Map(), [6])).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("does not count a deletion that no statement or function spans (a known limit)", () => {
+    // Whole statements deleted at the top level of a file: the statement and
+    // the function ending on line 2 and the statement starting on line 3 do
+    // not span the places in between.
     const coverage = rangeCoverage("/r/src/a.ts", {
       statements: [
         [range(1, 2, 2, null), 0],
         [range(3, 2, 4, 3), 0],
       ],
+      functions: [[range(1, 20, 2, 1), 0]],
     });
     expect(changedStatements(coverage, new Map(), [0, 2, 4])).toEqual({
+      total: 0,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("does not count the function around a changed line (a known limit)", () => {
+    // Only deletions count functions. A changed line inside a function but
+    // outside any statement (a signature, a comment, a brace) counts only the
+    // statements around it, here none.
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [[range(4, 2, 4, null), 0]],
+      functions: [[range(3, 28, 8, null), 0]],
+    });
+    expect(changedStatements(coverage, lines(6), [])).toEqual({
       total: 0,
       covered: 0,
       uncoveredLines: [],
@@ -884,7 +1142,7 @@ describe("evaluate", () => {
     const report = formatReport(result, { base: "origin/main" });
     expect(report).toMatch(/src\/lib\/a\.ts\s+5\s+3\s+60\.0%\s+4-5/);
     expect(report).toContain(
-      "FAILED: 3/5 changed statements and branches covered (60.0%)",
+      "FAILED: 3/5 changed statements, functions and branches covered (60.0%)",
     );
   });
 
@@ -908,7 +1166,7 @@ describe("evaluate", () => {
     });
     expect(result.passed).toBe(true);
     expect(formatReport(result, { base: "main" })).toContain(
-      "PASSED: 4/5 changed statements and branches covered (80.0%).",
+      "PASSED: 4/5 changed statements, functions and branches covered (80.0%).",
     );
   });
 
@@ -989,7 +1247,7 @@ describe("evaluate", () => {
       "Not checked (outside the coverage scope): 1 file(s)\n  src/app/page.tsx",
     );
     expect(report).toContain(
-      "FAILED: 0/4 changed statements and branches covered (0.0%)",
+      "FAILED: 0/4 changed statements, functions and branches covered (0.0%)",
     );
   });
 
@@ -1013,7 +1271,7 @@ describe("evaluate", () => {
       /src\/features\/timesheet\/services\/index\.ts\s+1\s+0\s+0\.0%\s+deletion after 206\n/,
     );
     expect(report).toContain(
-      "FAILED: 0/2 changed statements and branches covered (0.0%)",
+      "FAILED: 0/2 changed statements, functions and branches covered (0.0%)",
     );
   });
 
@@ -1030,8 +1288,46 @@ describe("evaluate", () => {
     });
     expect(result).toMatchObject({ total: 2, covered: 2, passed: true });
     expect(formatReport(result, { base: "origin/main" })).toContain(
-      "PASSED: 2/2 changed statements and branches covered (100.0%).",
+      "PASSED: 2/2 changed statements, functions and branches covered (100.0%).",
     );
+  });
+
+  it("fails the whole checks deleted from an action and a facade method that no test called", () => {
+    const result = evaluate({
+      changes: parseDiff(wholeCheckDeletionsDiff),
+      deletions: parseDeletions(wholeCheckDeletionsDiff),
+      coverage: new Map([
+        [poolActionsPath, poolActionsCoverage(`/r/${poolActionsPath}`)],
+        [facadePath, facadeCoverage(`/r/${facadePath}`)],
+      ]),
+      inScope,
+      min: 80,
+    });
+    expect(result).toMatchObject({ total: 2, covered: 0, passed: false });
+    const report = formatReport(result, { base: "origin/main" });
+    expect(report).toMatch(
+      /src\/features\/pools\/actions\.ts\s+1\s+0\s+0\.0%\s+deletion after 17\n/,
+    );
+    expect(report).toMatch(
+      /src\/features\/timesheet\/facade\.ts\s+1\s+0\s+0\.0%\s+deletion after 190\n/,
+    );
+    expect(report).toContain(
+      "FAILED: 0/2 changed statements, functions and branches covered (0.0%)",
+    );
+  });
+
+  it("passes the same deletions once tests called both functions", () => {
+    const result = evaluate({
+      changes: parseDiff(wholeCheckDeletionsDiff),
+      deletions: parseDeletions(wholeCheckDeletionsDiff),
+      coverage: new Map([
+        [poolActionsPath, poolActionsCoverage(`/r/${poolActionsPath}`, 1)],
+        [facadePath, facadeCoverage(`/r/${facadePath}`, 2)],
+      ]),
+      inScope,
+      min: 100,
+    });
+    expect(result).toMatchObject({ total: 2, covered: 2, passed: true });
   });
 
   it("lists uncovered changed lines and deletions together", () => {
@@ -1229,24 +1525,26 @@ describe("main", () => {
     expect(report).toContain("FAILED: 0/1");
   });
 
+  /** The code at its real lines (blank lines before it), without `drop`. */
+  const atRealLines = ({ firstLine, text }, drop = []) =>
+    "\n".repeat(firstLine - 1) +
+    text.filter((line) => !drop.includes(line)).join("\n") +
+    "\n";
+
   /**
    * Commits the review's two query functions at their real lines, then a
    * branch that deletes one line from each, and writes the coverage report
    * with the ranges Vitest reported after the deletion.
    */
   const commitDemoDeletions = ({ billingHits, signHits }) => {
-    const atRealLines = ({ firstLine, text }, drop) =>
-      "\n".repeat(firstLine - 1) +
-      text.filter((line) => line !== drop).join("\n") +
-      "\n";
     git("checkout", "-q", "main");
     write(billingPath, atRealLines(billingQuery));
     write(signPath, atRealLines(signQuery));
     git("add", ".");
     git("commit", "-q", "-m", "queries");
     git("checkout", "-q", "-b", "drop-filters");
-    write(billingPath, atRealLines(billingQuery, billingQuery.deletedLine));
-    write(signPath, atRealLines(signQuery, signQuery.deletedLine));
+    write(billingPath, atRealLines(billingQuery, [billingQuery.deletedLine]));
+    write(signPath, atRealLines(signQuery, [signQuery.deletedLine]));
     git("commit", "-q", "-am", "drop two filters");
     expect(git("diff", "-U0", "main...HEAD")).toContain(
       "@@ -80 +79,0 @@ export async function listEventsForChildInRange(",
@@ -1274,6 +1572,54 @@ describe("main", () => {
 
   it("passes deletions inside statements that ran", () => {
     commitDemoDeletions({ billingHits: 1, signHits: 2 });
+    expect(main(["--base", "main", "--min", "100"], io())).toBe(0);
+    expect(output.join("\n")).toContain("PASSED: 2/2");
+  });
+
+  /**
+   * Commits the action and the facade method at their real lines, then a
+   * branch that deletes the whole check from each, and writes the coverage
+   * report with the ranges Vitest reported after the deletion.
+   */
+  const commitWholeCheckDeletions = ({ calls }) => {
+    git("checkout", "-q", "main");
+    write(poolActionsPath, atRealLines(poolAction));
+    write(facadePath, atRealLines(deleteEventMethod));
+    git("add", ".");
+    git("commit", "-q", "-m", "checks");
+    git("checkout", "-q", "-b", "drop-checks");
+    write(poolActionsPath, atRealLines(poolAction, poolAction.deletedLines));
+    write(
+      facadePath,
+      atRealLines(deleteEventMethod, deleteEventMethod.deletedLines),
+    );
+    git("commit", "-q", "-am", "drop two checks");
+    const diff = git("diff", "-U0", "main...HEAD");
+    expect(diff).toContain("@@ -18 +17,0 @@");
+    expect(diff).toContain("@@ -191,3 +190,0 @@");
+    const actions = join(repo, poolActionsPath);
+    const facade = join(repo, facadePath);
+    writeCoverage({
+      [actions]: poolActionsCoverage(actions, calls),
+      [facade]: facadeCoverage(facade, calls),
+    });
+  };
+
+  it("fails whole checks deleted from functions that no test called", () => {
+    commitWholeCheckDeletions({ calls: 0 });
+    expect(main(["--base", "main"], io())).toBe(1);
+    const report = output.join("\n");
+    expect(report).toMatch(
+      /src\/features\/pools\/actions\.ts\s+1\s+0\s+0\.0%\s+deletion after 17\n/,
+    );
+    expect(report).toMatch(
+      /src\/features\/timesheet\/facade\.ts\s+1\s+0\s+0\.0%\s+deletion after 190\n/,
+    );
+    expect(report).toContain("FAILED: 0/2");
+  });
+
+  it("passes whole checks deleted from functions that a test called", () => {
+    commitWholeCheckDeletions({ calls: 1 });
     expect(main(["--base", "main", "--min", "100"], io())).toBe(0);
     expect(output.join("\n")).toContain("PASSED: 2/2");
   });

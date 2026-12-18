@@ -16,3 +16,7 @@ export {
   type SerializedSchedule,
 } from "./serialize";
 export { ChildrenTable } from "./components/children-table";
+export {
+  SchoolAssistantCombobox,
+  type SchoolAssistantOption,
+} from "./components/calendar/school-assistant-combobox";

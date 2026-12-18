@@ -108,10 +108,10 @@ const FILES = {
 const readFile = (path) => FILES[path] ?? "";
 
 /** The hook's answer to a call in a permission mode (default: "default"). */
-const hook = (call, mode = "default") =>
+const hook = (call, mode = "default", read = readFile) =>
   decide(
     { session_id: "s", cwd: ROOT, permission_mode: mode, ...call },
-    { readFile },
+    { readFile: read },
   );
 const edit = (path, old_string, new_string, extra = {}) => ({
   tool_name: "Edit",
@@ -134,16 +134,19 @@ const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
 const packageWith = (patch) =>
   JSON.stringify({ ...JSON.parse(PACKAGE_JSON), ...patch }, null, 2);
 
-/** Asserts the call is asked about (default mode) and the reason names it. */
-function expectAsked(call, what) {
-  const answer = hook(call)?.hookSpecificOutput;
+/**
+ * Asserts the call is asked about (default mode) and the reason names it;
+ * `read` reads the files (default: the fixtures above).
+ */
+function expectAsked(call, what, read = readFile) {
+  const answer = hook(call, "default", read)?.hookSpecificOutput;
   expect(answer).toMatchObject({
     hookEventName: "PreToolUse",
     permissionDecision: "ask",
   });
   expect(answer.permissionDecisionReason).toContain(`this call ${what}`);
   // ... and denied where no one would be asked.
-  const denied = hook(call, "acceptEdits")?.hookSpecificOutput;
+  const denied = hook(call, "acceptEdits", read)?.hookSpecificOutput;
   expect(denied.permissionDecision).toBe("deny");
   expect(denied.permissionDecisionReason).toContain(`this call ${what}`);
 }
@@ -542,6 +545,69 @@ describe("other guarded files", () => {
   it("lets other jobs in ci.yml change", () => {
     expectAllowed(edit(".github/workflows/ci.yml", "app:ci", "app:test"));
     expectAllowed(edit(".github/workflows/ci.yml", "name: CI", "name: Checks"));
+  });
+
+  // Each step of the audit job names its shell, so that no `defaults: run:
+  // shell:` reaches it: with `shell: "true {0}"` there, the steps, the policy
+  // check among them, would pass without running. On the repository's own
+  // ci.yml.
+  describe("the shell of the audit job's steps", () => {
+    const CI_YML = readFileSync(
+      new URL("../../.github/workflows/ci.yml", import.meta.url),
+      "utf8",
+    );
+    const what =
+      "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml";
+    const read = (path) =>
+      path === `${ROOT}/.github/workflows/ci.yml` ? CI_YML : readFile(path);
+    const POLICY_STEP =
+      "        run: node scripts/check-dependency-policy.mjs\n        shell: bash\n";
+    const AUDIT_STEP =
+      "        run: npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true\n        shell: bash\n";
+    const NO_OP = 'shell: "true {0}"';
+
+    it.each([
+      [
+        "removes `shell: bash` from the policy step",
+        POLICY_STEP,
+        "        run: node scripts/check-dependency-policy.mjs\n",
+      ],
+      [
+        "removes `shell: bash` from the audit step",
+        AUDIT_STEP,
+        AUDIT_STEP.replace("        shell: bash\n", ""),
+      ],
+      [
+        "gives the policy step a no-op shell",
+        POLICY_STEP,
+        POLICY_STEP.replace("shell: bash", NO_OP),
+      ],
+      [
+        "adds a job-level defaults: to the audit job",
+        "    name: Dependency Vulnerability Audit\n",
+        `    name: Dependency Vulnerability Audit\n    defaults:\n      run:\n        ${NO_OP}\n`,
+      ],
+      [
+        "adds a workflow-level defaults:",
+        "\njobs:\n",
+        `\ndefaults:\n  run:\n    ${NO_OP}\n\njobs:\n`,
+      ],
+    ])("asks before an edit that %s", (_, from, to) => {
+      expect(CI_YML.split(from)).toHaveLength(2);
+      expectAsked(edit(".github/workflows/ci.yml", from, to), what, read);
+    });
+
+    it("asks before a write without the shells", () => {
+      expect(CI_YML).toContain(POLICY_STEP);
+      expectAsked(
+        write(
+          ".github/workflows/ci.yml",
+          CI_YML.replaceAll("        shell: bash\n", "        shell: sh\n"),
+        ),
+        what,
+        read,
+      );
+    });
   });
 
   // The repository must not have an .npmrc: offline=true and

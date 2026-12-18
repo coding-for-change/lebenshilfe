@@ -30,8 +30,12 @@ jobs:
       # repository contains an .npmrc. The script holds the canonical copy of
       # this job: change both or neither. See "Dependency overrides and the
       # audit gate" in AGENTS.md.
+      # Each step names its shell: a step's own `shell:` wins over any
+      # `defaults: run: shell:`, so a no-op shell there (such as
+      # `shell: "true {0}"`) cannot make this check pass without running.
       - name: Check dependency overrides and the audit gate
         run: node scripts/check-dependency-policy.mjs
+        shell: bash
 
       # Fails the build on any high/critical advisory in the committed lockfile.
       # Reads package-lock.json directly, so no install step is required.
@@ -43,6 +47,7 @@ jobs:
       # dependencies ahead of this gate.
       - name: Audit dependencies (fail on high/critical)
         run: npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true
+        shell: bash
 
   docker-build:
     name: Docker Image Build

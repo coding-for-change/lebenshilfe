@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,6 +16,7 @@ import {
   APPROVALS,
   approvalsOf,
   AUDIT_COMMAND,
+  AUDIT_JOB,
   blocksOf,
   CANONICAL,
   checkAuditJob,
@@ -27,6 +29,7 @@ import {
   main,
   MAX_REVIEW_DAYS,
   npmrcFiles,
+  POLICY_COMMAND,
   significantLines,
   TOP_LEVEL_KEYS,
   utcDay,
@@ -95,9 +98,11 @@ jobs:
       # The policy.
       - name: Check dependency overrides and the audit gate
         run: node scripts/check-dependency-policy.mjs
+        shell: bash
 
       - name: Audit dependencies (fail on high/critical)
         run: ${AUDIT_COMMAND}
+        shell: bash
 
   # Another job.
   other:
@@ -629,15 +634,15 @@ describe("checkAuditJob", () => {
     ],
     [
       "`working-directory:` on the audit step",
-      `        run: ${AUDIT_COMMAND}\n`,
-      `        run: ${AUDIT_COMMAND}\n        working-directory: docs\n`,
+      `        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
+      `        run: ${AUDIT_COMMAND}\n        shell: bash\n        working-directory: docs\n`,
       "working-directory: docs",
       null,
     ],
     [
-      "`shell:` on the audit step",
-      `        run: ${AUDIT_COMMAND}\n`,
-      `        run: ${AUDIT_COMMAND}\n        shell: "true {0}"\n`,
+      "a second `shell:` on the audit step",
+      `        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
+      `        run: ${AUDIT_COMMAND}\n        shell: bash\n        shell: "true {0}"\n`,
       'shell: "true {0}"',
       null,
     ],
@@ -651,8 +656,8 @@ describe("checkAuditJob", () => {
     ],
     [
       "`env:` on the audit step",
-      `        run: ${AUDIT_COMMAND}\n`,
-      `        run: ${AUDIT_COMMAND}\n        env:\n          npm_config_production: "true"\n`,
+      `        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
+      `        run: ${AUDIT_COMMAND}\n        shell: bash\n        env:\n          npm_config_production: "true"\n`,
       "env:",
       null,
       "        env:",
@@ -677,8 +682,8 @@ describe("checkAuditJob", () => {
     ],
     [
       "npm_config_offline on the audit step",
-      `        run: ${AUDIT_COMMAND}\n`,
-      `        run: ${AUDIT_COMMAND}\n        env:\n          npm_config_offline: "true"\n`,
+      `        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
+      `        run: ${AUDIT_COMMAND}\n        shell: bash\n        env:\n          npm_config_offline: "true"\n`,
       "env:",
       null,
       "        env:",
@@ -714,19 +719,69 @@ describe("checkAuditJob", () => {
 
   it("names the end of the job when a step is missing at its end", () => {
     const text = WORKFLOW_OK.replace(
-      `      - name: Audit dependencies (fail on high/critical)\n        run: ${AUDIT_COMMAND}\n`,
+      `      - name: Audit dependencies (fail on high/critical)\n        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
       "",
     );
+    expect(text).not.toBe(WORKFLOW_OK);
     const problems = checkAuditJob(text);
     expect(problems[0]).toBe(mustRun(AUDIT_COMMAND));
     expect(problems[1]).toBe(
       differs(
-        lineOf(text, "run: node scripts/check-dependency-policy.mjs"),
+        lineOf(text, "run: node scripts/check-dependency-policy.mjs") + 1,
         job,
         "- name: Audit dependencies (fail on high/critical)",
         null,
       ),
     );
+  });
+
+  // A step without a shell of its own runs with the shell of a `defaults:`
+  // of the job or the workflow; with `shell: "true {0}"` there, it passes
+  // without running (see "the shell of the audit job's steps" below).
+  it.each([
+    [
+      "no shell on the policy step",
+      "        run: node scripts/check-dependency-policy.mjs\n        shell: bash\n",
+      "        run: node scripts/check-dependency-policy.mjs\n",
+      "- name: Audit dependencies (fail on high/critical)",
+    ],
+    [
+      "no shell on the audit step",
+      `        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
+      `        run: ${AUDIT_COMMAND}\n`,
+      null,
+      `run: ${AUDIT_COMMAND}`,
+    ],
+    [
+      "a no-op shell on the policy step",
+      "        run: node scripts/check-dependency-policy.mjs\n        shell: bash\n",
+      '        run: node scripts/check-dependency-policy.mjs\n        shell: "true {0}"\n',
+      'shell: "true {0}"',
+    ],
+    [
+      "a no-op shell on the audit step",
+      `        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
+      `        run: ${AUDIT_COMMAND}\n        shell: "true {0}"\n`,
+      'shell: "true {0}"',
+    ],
+    [
+      "sh on the policy step",
+      "        run: node scripts/check-dependency-policy.mjs\n        shell: bash\n",
+      "        run: node scripts/check-dependency-policy.mjs\n        shell: sh\n",
+      "shell: sh",
+    ],
+    [
+      "bash without -e and pipefail on the audit step",
+      `        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
+      `        run: ${AUDIT_COMMAND}\n        shell: bash {0}\n`,
+      "shell: bash {0}",
+    ],
+  ])("refuses %s", (_, from, to, found, needle = found) => {
+    const text = WORKFLOW_OK.replace(from, to);
+    expect(text).not.toBe(WORKFLOW_OK);
+    expect(checkAuditJob(text)).toEqual([
+      differs(lineOf(text, needle), job, "shell: bash", found),
+    ]);
   });
 
   describe("workflow-level keys", () => {
@@ -849,6 +904,146 @@ describe("checkAuditJob", () => {
         `${WORKFLOW}: the workflow-level "on:" is missing; it must be the canonical copy in scripts/check-dependency-policy.mjs.`,
       ]);
     });
+  });
+});
+
+// --- How GitHub Actions runs a `run:` step ---------------------------------
+// On a Linux runner a step's own `shell:` wins over the `defaults: run:
+// shell:` of its job, which wins over the workflow's. `bash` stands for
+// `bash --noprofile --norc -eo pipefail {0}`; a step without any shell runs
+// with `bash -e {0}`; any other value with `{0}` is a command line that gets
+// the path of a file with the step's script in place of `{0}`. See
+// `defaults.run` and `jobs.<job_id>.steps[*].shell` in GitHub's workflow
+// syntax reference.
+const GITHUB_BASH = "bash --noprofile --norc -eo pipefail {0}";
+const GITHUB_NO_SHELL = "bash -e {0}";
+
+/** The value of the first `shell:` line at `indent` spaces of `lines`, unquoted. */
+function shellIn(lines, indent) {
+  const pattern = new RegExp(`^ {${indent}}shell:\\s*(.*?)\\s*$`);
+  const value = lines.map((line) => pattern.exec(line)?.[1]).find(Boolean);
+  return value?.replace(/^(["'])(.*)\1$/, "$2");
+}
+
+/** The command line GitHub runs the step `name` of the job `job` with. */
+function githubShell(workflow, job, name) {
+  const [{ lines }] = blocksOf(workflow, job, 2);
+  const step = [];
+  let inStep = false;
+  for (const line of lines) {
+    if (/^ {6}- /.test(line)) inStep = line.trim() === `- name: ${name}`;
+    if (inStep) step.push(line);
+  }
+  expect(step).not.toEqual([]);
+  const shell =
+    shellIn(step, 8) ??
+    shellIn(blocksOf(lines.join("\n"), "defaults", 4)[0]?.lines ?? [], 8) ??
+    shellIn(blocksOf(workflow, "defaults", 0)[0]?.lines ?? [], 4);
+  if (shell === undefined) return GITHUB_NO_SHELL;
+  return shell === "bash" ? GITHUB_BASH : shell;
+}
+
+/** Runs `script` in `cwd` as GitHub runs a step with the command line `shell`. */
+function runStep(shell, script, cwd) {
+  const file = join(cwd, "step-script");
+  writeFileSync(file, `${script}\n`);
+  const [command, ...args] = shell
+    .split(" ")
+    .map((part) => (part === "{0}" ? file : part));
+  return spawnSync(command, args, { cwd, encoding: "utf8" });
+}
+
+// A workflow-level `defaults:` is refused by the policy step, and a job-level
+// one by its canonical copy of the job. Neither helps if the policy step
+// itself takes the no-op shell of the `defaults:` and passes without running.
+describe("the shell of the audit job's steps", () => {
+  const STEPS = [
+    "Check dependency overrides and the audit gate",
+    "Audit dependencies (fail on high/critical)",
+  ];
+  const NO_OP = 'shell: "true {0}"';
+  const DEFAULTS = {
+    "the workflow": (text) =>
+      text.replace("\njobs:\n", `\ndefaults:\n  run:\n    ${NO_OP}\n\njobs:\n`),
+    "the audit job": (text) =>
+      text.replace(
+        "    name: Dependency Vulnerability Audit\n",
+        `    name: Dependency Vulnerability Audit\n    defaults:\n      run:\n        ${NO_OP}\n`,
+      ),
+  };
+  const ci = readFileSync(join(REPO, WORKFLOW), "utf8");
+  let dir;
+
+  /** A copy of the repository's policy files and check, with `workflow` as ci.yml. */
+  const repository = (workflow) => {
+    writeFiles(dir, { ...validFiles(utcDay()), [WORKFLOW]: workflow });
+    mkdirSync(join(dir, "scripts"));
+    copyFileSync(SCRIPT, join(dir, "scripts/check-dependency-policy.mjs"));
+  };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "dependency-policy-shell-"));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("is bash, named on every step that runs a command", () => {
+    const steps = CANONICAL[AUDIT_JOB].split("\n      - ").slice(1);
+    expect(steps).toHaveLength(4);
+    for (const step of steps.filter((text) =>
+      text.includes("\n        run: "),
+    )) {
+      expect(step).toMatch(/\n {8}shell: bash$/m);
+    }
+    for (const name of STEPS) {
+      expect(githubShell(ci, AUDIT_JOB, name)).toBe(GITHUB_BASH);
+    }
+  });
+
+  it.each(Object.keys(DEFAULTS))(
+    "stays bash with a no-op shell in the defaults of %s, so the policy step runs and fails",
+    (where) => {
+      const text = DEFAULTS[where](ci);
+      expect(text).not.toBe(ci);
+      for (const name of STEPS) {
+        expect(githubShell(text, AUDIT_JOB, name)).toBe(GITHUB_BASH);
+      }
+      repository(text);
+      const [problem] = checkAuditJob(text);
+      expect(problem).toBeDefined();
+      const result = runStep(
+        githubShell(text, AUDIT_JOB, STEPS[0]),
+        POLICY_COMMAND,
+        dir,
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`  - ${problem}\n`);
+    },
+  );
+
+  // How it was before each step named its shell.
+  it.each(Object.keys(DEFAULTS))(
+    "would be the no-op shell of the defaults of %s without the step's own, and the policy step would pass without running",
+    (where) => {
+      const text = DEFAULTS[where](ci.replaceAll("        shell: bash\n", ""));
+      expect(githubShell(text, AUDIT_JOB, STEPS[0])).toBe("true {0}");
+      expect(githubShell(text, AUDIT_JOB, STEPS[1])).toBe("true {0}");
+      repository(text);
+      expect(checkAuditJob(text)).not.toEqual([]);
+      const result = runStep("true {0}", POLICY_COMMAND, dir);
+      expect(result).toMatchObject({ status: 0, stdout: "", stderr: "" });
+    },
+  );
+
+  it("runs a step without any shell with bash -e", () => {
+    const text = ci.replace(
+      `        run: ${POLICY_COMMAND}\n        shell: bash\n`,
+      `        run: ${POLICY_COMMAND}\n`,
+    );
+    expect(text).not.toBe(ci);
+    expect(githubShell(text, AUDIT_JOB, STEPS[0])).toBe(GITHUB_NO_SHELL);
   });
 });
 

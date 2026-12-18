@@ -11,10 +11,11 @@
 //    this check would not see.
 // 3. The audit job in .github/workflows/ci.yml, and the workflow-level `on:`
 //    and `env:` that reach it, must be exactly the canonical copy below: the
-//    job runs this script and AUDIT_COMMAND, unconditionally and with nothing
-//    that could change what it checks. The workflow may only have the
-//    top-level keys in TOP_LEVEL_KEYS, written plainly, so no `defaults:` (in
-//    any YAML spelling) reaches the audit step.
+//    job runs this script and AUDIT_COMMAND, unconditionally, each with
+//    `shell: bash` (so no `defaults:` can swap in a shell that skips them) and
+//    with nothing that could change what it checks. The workflow may only have
+//    the top-level keys in TOP_LEVEL_KEYS, written plainly, so no `defaults:`
+//    (in any YAML spelling) reaches the audit step.
 // 4. The repository must not contain an .npmrc, in any folder. npm has well
 //    over a hundred settings, and several make `npm audit` pass with
 //    vulnerable packages in the lockfile (offline=true, package-lock=false,
@@ -64,6 +65,11 @@ export const WARN_DAYS = 30;
 // the version after `@` in `uses:` (Dependabot updates it) may differ. A
 // change to the job therefore needs a change here too, which the dependency
 // guard asks about and a reviewer sees.
+// Every step that runs a command names its shell (`shell: bash`): a step's own
+// `shell:` wins over the `defaults: run: shell:` of the workflow and the job.
+// Without it, a no-op shell there (`shell: "true {0}"`) would make the steps
+// pass without running, this check among them, which then could not report
+// the `defaults:` it refuses.
 export const CANONICAL = {
   on: `on:
   push:
@@ -83,8 +89,10 @@ export const CANONICAL = {
           node-version: "22"
       - name: Check dependency overrides and the audit gate
         run: ${POLICY_COMMAND}
+        shell: bash
       - name: Audit dependencies (fail on high/critical)
-        run: ${AUDIT_COMMAND}`,
+        run: ${AUDIT_COMMAND}
+        shell: bash`,
 };
 
 // The workflow-level keys ci.yml may have, each written plainly as `key:` at

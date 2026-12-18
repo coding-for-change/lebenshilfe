@@ -1087,6 +1087,19 @@ describe("exportedAuditDetails", () => {
     });
   });
 
+  it("keeps an empty ID empty, and leaves out a field that should be an object but is not", () => {
+    expect(
+      exportedAuditDetails(
+        "ENTRY_CREATED",
+        { entry: { childId: null, poolId: "pool-1", userId: USER_ID } },
+        own,
+      ),
+    ).toEqual({ entry: { childId: null, poolId: "pool-1", userId: USER_ID } });
+    expect(
+      exportedAuditDetails("ENTRY_CREATED", { entry: OTHER_SB_ID }, own),
+    ).toEqual({});
+  });
+
   it("gives an unknown action no details, and keeps a missing one as null", () => {
     expect(
       exportedAuditDetails("SOMETHING_NEW", { userId: OTHER_SB_ID }, own),

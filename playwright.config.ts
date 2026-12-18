@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { appEnv, appPort, baseURL } from "./e2e/env";
+import { appEnv, baseURL } from "./e2e/env";
 import { E2E_TEST_DIR, E2E_TEST_MATCH } from "./playwright.projects";
 
 // End-to-end smoke tests: a few core flows in a real browser against a
@@ -63,12 +63,15 @@ export default defineConfig({
       "npm run build",
       "cp -R public .next/standalone/",
       "cp -R .next/static .next/standalone/.next/",
+      // The build copies .env and .env.production next to the server, which
+      // would load them for any variable not set in its environment.
+      "rm -f .next/standalone/.env*",
       "node .next/standalone/server.js",
     ].join(" && "),
     // The login page renders without the database, which global setup only
     // creates once the app is up.
     url: `${baseURL}/login`,
-    env: { ...appEnv, PORT: String(appPort), HOSTNAME: "127.0.0.1" },
+    env: appEnv,
     reuseExistingServer: false,
     timeout: 300_000,
     stdout: "pipe",

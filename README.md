@@ -148,9 +148,12 @@ npm run test:e2e                  # Docker must be running
 
 The run builds the app and starts it on a free port. It starts a throwaway MySQL and
 S3 server (RustFS) in Docker, with their data in memory, and removes them afterwards.
-The app gets every setting it reads from `e2e/env.ts` (test values only), so your `.env`
-does not apply, and no mail leaves the machine. Every test seeds its own data (`e2e/seed.ts`, accounts in
-`e2e/test-data.ts`).
+Every setting the app reads is overridden with a test value from `e2e/env.ts`, so your
+`.env` does not apply, and no mail leaves the machine. A unit test
+(`tests/unit/e2e-env.test.ts`) fails when the app starts reading a variable that is
+not listed there. Every test seeds its own data (`e2e/seed.ts`, accounts in
+`e2e/test-data.ts`). The run needs the internet: Docker pulls the images on the first
+run, and the build downloads the Inter font from Google.
 
 - After a failure, `npx playwright show-report` shows the trace, a screenshot and a
   video of each failed test.

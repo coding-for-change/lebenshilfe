@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import type { E2eAppEnvName } from "../playwright.app-env";
 
 // The environment of one end-to-end run, in one place: ports, the database,
 // the S3 server, and the variables the app under test is built and started
@@ -7,8 +8,12 @@ import { randomBytes } from "node:crypto";
 //
 // Isolation: the app gets every variable it reads from appEnv below. Next.js
 // never overrides a variable that is already set (an empty one included), so
-// a developer's .env or .env.local cannot leak into the run. Services are only
-// ever local: the checks below refuse anything but localhost.
+// a developer's .env or .env.local cannot leak into the run. Which variables
+// those are is listed in playwright.app-env.ts, and
+// tests/unit/e2e-env.test.ts fails when the app reads one that is not there.
+// The .env files that `next build` copies next to the standalone server are
+// deleted before it starts (playwright.config.ts). Services are only ever
+// local: the checks below refuse anything but localhost.
 //
 // Values are decided once, in the Playwright runner when it loads the config,
 // and stored in process.env (E2E_*). The test workers inherit process.env, so
@@ -111,11 +116,19 @@ assertLocal(s3Endpoint, "The E2E S3 server");
 // ---- The app under test ----
 
 /**
- * Every variable the app reads (src/, next.config.ts, Better Auth), so none
- * comes from a .env file. Empty means "not configured".
+ * Every variable the app, Next.js, Prisma and Better Auth read
+ * (playwright.app-env.ts lists them), so none comes from a .env file. Empty
+ * means "not configured".
  */
-export const appEnv: Record<string, string> = {
+export const appEnv: Record<E2eAppEnvName, string> = {
+  // As in production (the standalone server sets it anyway).
+  NODE_ENV: "production",
+  PORT: String(appPort),
+  HOSTNAME: "127.0.0.1",
+
   DATABASE_URL: databaseUrl,
+  // No usage data from the Prisma CLI (prisma migrate deploy).
+  CHECKPOINT_DISABLE: "1",
 
   // Better Auth. The secret also encrypts the seeded TOTP secret.
   BETTER_AUTH_SECRET: "e2e-only-secret-never-use-it-anywhere-else",
@@ -123,6 +136,7 @@ export const appEnv: Record<string, string> = {
   AUTH_SECRET: "",
   BETTER_AUTH_URL: baseURL,
   BETTER_AUTH_TRUSTED_ORIGINS: "",
+  BETTER_AUTH_TELEMETRY: "0",
   NEXT_PUBLIC_APP_URL: baseURL,
   // As in production: the sign-in rate limit is on. Every test starts from an
   // empty database, so the counters start at zero.
@@ -130,7 +144,6 @@ export const appEnv: Record<string, string> = {
   NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: "",
 
   S3_ENDPOINT: s3Endpoint,
-  S3_REGION: S3.region,
   S3_BUCKET: S3.bucket,
   S3_ACCESS_KEY_ID: S3.accessKeyId,
   S3_SECRET_ACCESS_KEY: S3.secretAccessKey,

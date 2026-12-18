@@ -3,6 +3,7 @@ import {
   EventType,
   PendingRequestKind,
   PendingVertretungStatus,
+  type Event,
   type PendingVertretungRequest,
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
@@ -360,54 +361,59 @@ export const MAX_VERTRETUNG_CORRECTIONS = 50;
 // creates a new version pointing at it through replacesEventId; once the
 // Schulbegleiter confirms that version, the next correction points at it in
 // turn. So the corrections are followed from the signed original to the
-// newest version, and every version still active is withdrawn. Versions that
-// an admin moved to another Schulbegleiter are theirs now and are not
-// followed. Withdrawn entries are soft-deleted like every other withdrawn
-// entry, so they stay on record for the audit log.
-export async function softDeleteVertretungWorkEvents(
+// newest version. Returns every version that is still active, which is what
+// the undo withdraws. Versions that an admin moved to another Schulbegleiter
+// are theirs now and are not followed.
+export async function findVertretungEntryVersions(
   args: {
     userId: string;
     childId: string;
     signatureKey: string;
-    requestId: string;
   },
+  db: Db = prisma,
+) {
+  const scope = {
+    userId: args.userId,
+    childId: args.childId,
+    type: EventType.WORK,
+  };
+  const signed = await db.event.findMany({
+    where: { ...scope, signatureKey: args.signatureKey },
+    select: { id: true },
+  });
+  if (signed.length === 0) return [];
+  const versionIds = new Set(signed.map((e) => e.id));
+  // Breadth-first, one step of corrections per query. Ids already seen are
+  // dropped, so a loop in the links ends the walk instead of repeating it.
+  let frontier = [...versionIds];
+  for (let step = 0; frontier.length > 0; step++) {
+    const corrections = await db.event.findMany({
+      where: { ...scope, replacesEventId: { in: frontier } },
+      select: { id: true },
+    });
+    frontier = corrections.map((e) => e.id).filter((id) => !versionIds.has(id));
+    if (frontier.length > 0 && step === MAX_VERTRETUNG_CORRECTIONS) {
+      throw new UserError(
+        "Diese Vertretung wurde zu oft korrigiert und kann nicht automatisch gelöscht werden. Bitte wende dich an die Verwaltung.",
+      );
+    }
+    for (const id of frontier) versionIds.add(id);
+  }
+  return db.event.findMany({
+    where: { id: { in: [...versionIds] }, deleted: false },
+  });
+}
+
+// Withdrawn entries are soft-deleted like every other withdrawn entry, so
+// they stay on record for the audit log.
+export async function softDeleteVertretungWorkEvents(
+  events: Event[],
+  requestId: string,
   actor: AuditActor,
   db?: Db,
 ) {
+  if (events.length === 0) return 0;
   return withTransaction(db, async (tx) => {
-    const scope = {
-      userId: args.userId,
-      childId: args.childId,
-      type: EventType.WORK,
-    };
-    const signed = await tx.event.findMany({
-      where: { ...scope, signatureKey: args.signatureKey },
-      select: { id: true },
-    });
-    if (signed.length === 0) return 0;
-    const versionIds = new Set(signed.map((e) => e.id));
-    // Breadth-first, one step of corrections per query. Ids already seen are
-    // dropped, so a loop in the links ends the walk instead of repeating it.
-    let frontier = [...versionIds];
-    for (let step = 0; frontier.length > 0; step++) {
-      const corrections = await tx.event.findMany({
-        where: { ...scope, replacesEventId: { in: frontier } },
-        select: { id: true },
-      });
-      frontier = corrections
-        .map((e) => e.id)
-        .filter((id) => !versionIds.has(id));
-      if (frontier.length > 0 && step === MAX_VERTRETUNG_CORRECTIONS) {
-        throw new UserError(
-          "Diese Vertretung wurde zu oft korrigiert und kann nicht automatisch gelöscht werden. Bitte wende dich an die Verwaltung.",
-        );
-      }
-      for (const id of frontier) versionIds.add(id);
-    }
-    const events = await tx.event.findMany({
-      where: { id: { in: [...versionIds] }, deleted: false },
-    });
-    if (events.length === 0) return 0;
     await tx.event.updateMany({
       where: { id: { in: events.map((e) => e.id) } },
       data: { deleted: true },
@@ -418,10 +424,25 @@ export async function softDeleteVertretungWorkEvents(
         entryAudit("ENTRY_DELETED", actor, event, {
           mode: "soft",
           reason: "vertretung-withdrawn",
-          requestId: args.requestId,
+          requestId,
         }),
       ),
     );
     return events.length;
+  });
+}
+
+// The given months that the Schulbegleiter has already handed over to the
+// teacher (a monthly report exists for them), oldest first.
+export async function findHandedOverMonths(
+  userId: string,
+  months: { year: number; month: number }[],
+  db: Db = prisma,
+) {
+  if (months.length === 0) return [];
+  return db.monthlyReport.findMany({
+    where: { userId, OR: months },
+    select: { year: true, month: true },
+    orderBy: [{ year: "asc" }, { month: "asc" }],
   });
 }

@@ -14,7 +14,7 @@ import {
   type VertretungPrefillLookupInput,
   type VertretungPrefillResult,
 } from "./schemas";
-import { parseIsoDate, timeToMinutes } from "@/lib/dates";
+import { MONTHS_LONG, parseIsoDate, timeToMinutes } from "@/lib/dates";
 import type { AuditActor } from "@/lib/audit";
 import {
   countPendingRequests,
@@ -23,7 +23,9 @@ import {
   deleteOwnRequest,
   deletePendingVertretungRequestById,
   findExistingVertretungForSubstitute,
+  findHandedOverMonths,
   findRequestById,
+  findVertretungEntryVersions,
   getScheduleTimeBlocks,
   insertChildVertretungBlocks,
   insertIndirectWorkEvent,
@@ -291,6 +293,8 @@ export const VertretungRequestsFacade = {
    * admin correction of it, however often it was corrected and confirmed),
    * removes the ChildVertretung block(s) and the PendingVertretungRequest
    * record itself. Other entries of the SB for that child and day stay.
+   * Refused, with nothing changed, if any entry it would withdraw lies in a
+   * month the SB has already handed over to the teacher.
    */
   async deleteOwnVertretung(requestId: string, actor: AuditActor) {
     const userId = actor.userId;
@@ -303,16 +307,31 @@ export const VertretungRequestsFacade = {
     const childId = request.resolvedChildId ?? request.matchedChildId;
     await runInTransaction(async (tx) => {
       if (childId) {
-        await softDeleteVertretungWorkEvents(
-          {
-            userId,
-            childId,
-            signatureKey: request.signatureKey,
-            requestId,
-          },
-          actor,
+        const entries = await findVertretungEntryVersions(
+          { userId, childId, signatureKey: request.signatureKey },
           tx,
         );
+        // A month handed over to the teacher is locked, as it is for a single
+        // entry (TimesheetFacade.deleteEvent). Every entry the undo would
+        // withdraw counts, also a correction an admin moved to another month.
+        const months = new Map(
+          entries.map((e) => {
+            const year = e.date.getUTCFullYear();
+            const month = e.date.getUTCMonth() + 1;
+            return [`${year}-${month}`, { year, month }];
+          }),
+        );
+        const [handedOver] = await findHandedOverMonths(
+          userId,
+          [...months.values()],
+          tx,
+        );
+        if (handedOver) {
+          throw new UserError(
+            `Die Vertretung kann nicht mehr gelöscht werden: Der ${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year} wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wende dich an die Verwaltung.`,
+          );
+        }
+        await softDeleteVertretungWorkEvents(entries, requestId, actor, tx);
         await deleteChildVertretungForSubstitute(
           { childId, substituteUserId: userId, date: request.date },
           tx,

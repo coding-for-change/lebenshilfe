@@ -771,19 +771,37 @@ describeDb("Vertretung and indirect-service requests", () => {
       expect(await auditRecords({ id: { gt: lastRecordId } })).toEqual([]);
     });
 
-    it("leaves another Schulbegleiter's entries alone", async () => {
-      const { request } = await submittedVertretung();
+    it("leaves another Schulbegleiter's entries alone, even a correction of the Vertretung entry moved to them", async () => {
+      const { request, entry } = await submittedVertretung();
       const othersEntry = await createEntry({
         userId: other.id,
         childId: child.id,
         signatureKey: "signatures/events/other.png",
       });
+      // An admin moves the Vertretung entry to the other Schulbegleiter, who
+      // confirms it. The correction still points at the Vertretung's signed
+      // entry, so only the filter on the Schulbegleiter keeps it out.
+      actAs(admin);
+      ok(await updateWorkEventAsAdminAction(entry.id, { userId: other.id }));
+      const moved = await prisma.event.findFirstOrThrow({
+        where: { replacesEventId: entry.id },
+      });
+      actAs(other);
+      ok(
+        await confirmWorkEventsAction({
+          eventIds: [moved.id],
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
 
+      actAs(sb);
       ok(await deleteOwnVertretungAction(request.id));
 
-      expect(
-        await prisma.event.findUniqueOrThrow({ where: { id: othersEntry.id } }),
-      ).toMatchObject({ deleted: false });
+      for (const id of [othersEntry.id, moved.id]) {
+        expect(
+          await prisma.event.findUniqueOrThrow({ where: { id } }),
+        ).toMatchObject({ userId: other.id, deleted: false });
+      }
     });
 
     it("removes a matched request that has no entry, without withdrawing anything", async () => {

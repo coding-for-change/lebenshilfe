@@ -258,6 +258,21 @@ describe("StyleTable.indexOf", () => {
     expect(cellXf(table, hoursAgain).getAttribute("numFmtId")).toBe("164");
   });
 
+  // Regression: the built-in table was a plain object, so these codes found
+  // Object.prototype members and were written as numFmtId="function
+  // toString() { [native code] }" and the like.
+  it.each(["toString", "constructor", "__proto__", "hasOwnProperty"])(
+    "gives the number format code %j a custom id",
+    (numFmt) => {
+      const table = new StyleTable();
+      const xf = cellXf(table, table.indexOf({ numFmt }));
+      expect(xf.getAttribute("numFmtId")).toBe("164");
+      expect(elements(stylesheet(table), "numFmt").map(attributes)).toEqual([
+        { numFmtId: "164", formatCode: numFmt },
+      ]);
+    },
+  );
+
   it("writes every part of a full style into one xf", () => {
     const table = new StyleTable();
     const index = table.indexOf({

@@ -23,15 +23,16 @@ export type CellStyle = {
 const DEFAULT_FONT_SIZE = 11;
 
 // Formats Excel knows by id; any other code gets a custom id from 164 up.
-const BUILT_IN_NUM_FMTS: Record<string, number> = {
-  General: 0,
-  "0": 1,
-  "0.00": 2,
-  "#,##0": 3,
-  "#,##0.00": 4,
-  "0%": 9,
-  "0.00%": 10,
-};
+// A Map, so that a code like "toString" does not find Object.prototype.
+const BUILT_IN_NUM_FMTS = new Map<string, number>([
+  ["General", 0],
+  ["0", 1],
+  ["0.00", 2],
+  ["#,##0", 3],
+  ["#,##0.00", 4],
+  ["0%", 9],
+  ["0.00%", 10],
+]);
 const FIRST_CUSTOM_NUM_FMT = 164;
 
 /** Adds `xml` to `table` unless present and returns its index. */
@@ -112,7 +113,7 @@ export class StyleTable {
 
   private numFmtId(code: string | undefined): number {
     if (code === undefined) return 0;
-    const builtIn = BUILT_IN_NUM_FMTS[code];
+    const builtIn = BUILT_IN_NUM_FMTS.get(code);
     if (builtIn !== undefined) return builtIn;
     let id = this.numFmts.get(code);
     if (id === undefined) {

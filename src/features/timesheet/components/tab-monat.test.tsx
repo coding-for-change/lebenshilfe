@@ -11,18 +11,26 @@ const NOVEMBER = new Date("2026-11-01T00:00:00.000Z");
 
 function renderNovember(now: string, lockedMonths = new Set<string>()) {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
-  render(
+  const month = (today: Date) => (
     <TabMonat
       viewDate={NOVEMBER}
-      // As TimesheetShell computes it.
-      today={todayBerlinUtcMidnight(new Date(now))}
+      today={today}
       selectedDate={NOVEMBER}
       onViewDateChange={() => {}}
       onSelectDay={() => {}}
       events={[]}
       lockedMonths={lockedMonths}
-    />,
+    />
   );
+  // As TimesheetShell computes it.
+  const today = todayBerlinUtcMidnight(new Date(now));
+  const { rerender } = render(month(today));
+  // A render at a later time with the same `today`: the page's "today" has
+  // not moved on to the new day (yet).
+  return (later: string) => {
+    vi.setSystemTime(new Date(later));
+    rerender(month(today));
+  };
 }
 
 describe("TabMonat hand-over button", () => {
@@ -43,6 +51,19 @@ describe("TabMonat hand-over button", () => {
 
   it("offers the hand-over from midnight in Berlin, before UTC has the new month", () => {
     renderNovember("2026-11-30T23:30:00.000Z");
+
+    expect(
+      screen.getByRole("button", { name: "An Lehrkraft übergeben" }),
+    ).toBeEnabled();
+  });
+
+  it("offers the hand-over after midnight in Berlin on a page whose today is still the evening before", () => {
+    const renderLater = renderNovember("2026-11-30T22:30:00.000Z");
+    expect(
+      screen.getByRole("button", { name: "Monat noch nicht abgeschlossen" }),
+    ).toBeDisabled();
+
+    renderLater("2026-11-30T23:30:00.000Z");
 
     expect(
       screen.getByRole("button", { name: "An Lehrkraft übergeben" }),

@@ -26,17 +26,16 @@ export type InvitationTokenState =
 
 export const InvitationFacade = {
   // Sends a new invitation. Any other open invitation for this email is closed
-  // first: one email has at most one working link, so an old link can never
-  // decide the role (e.g. an old Schulbegleiter link after an Admin invite).
+  // with it (in its transaction): one email has at most one working link, so
+  // an old link can never decide the role (e.g. an old Schulbegleiter link
+  // after an Admin invite).
   async generateAndSendInvite(
     actor: AuditActor,
     email: string,
     role: Role = Role.SCHOOL_ASSISTANT,
   ) {
     CreateInvitationSchema.parse({ email, role });
-    const replaced = await expireUnusedInvitationsForEmail(email);
     return processNewInvitation(email, role, {
-      replacesEarlier: replaced.count > 0,
       actor,
       action: "USER_INVITED",
     });
@@ -47,7 +46,6 @@ export const InvitationFacade = {
   // Schulbegleiter list could go out as an Admin invite and vice versa.)
   async regenerateAndSend(actor: AuditActor, email: string, role: Role) {
     CreateInvitationSchema.parse({ email, role });
-    await expireUnusedInvitationsForEmail(email);
     return processNewInvitation(email, role, {
       replacesEarlier: true,
       actor,

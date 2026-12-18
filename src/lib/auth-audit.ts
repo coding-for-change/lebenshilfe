@@ -294,3 +294,25 @@ export async function recordPasswordReset(
     ...origin,
   });
 }
+
+/**
+ * An invitation used to sign up (the user create hook). Written after the
+ * invitation was marked used: like every sign-in event, a failure to record
+ * it is logged and does not undo the sign-up or the invitation's use.
+ */
+export async function recordInvitationAccepted(
+  user: { id: string; role?: unknown },
+  invitationId: string,
+  origin: RequestOrigin,
+) {
+  const actor = auditUser(user);
+  await writeAuthAudit({
+    actor,
+    action: "INVITATION_ACCEPTED",
+    objectType: "Invitation",
+    objectId: invitationId,
+    subjectUserId: user.id,
+    ...origin,
+    details: { role: actor.role },
+  });
+}

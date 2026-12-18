@@ -109,13 +109,24 @@ export function parseIsoDate(s: string): Date {
 }
 
 /**
- * True only for a real calendar date written as "YYYY-MM-DD": the day that
- * parseIsoDate reads from it is exactly the day written. So "2026-02-29",
- * "2026-11-31", "2026-11-32" and "2026-13-01" are false, and so is a year
- * below 1000, which Date.UTC would move into the 1900s.
+ * The first year the app accepts in any date: a day date (isValidIsoDate and
+ * everything built on it) and the year of a month (yearSchema in
+ * iso-date-schema.ts). The app's records start long after it, so an earlier
+ * year is a typo, such as "202" typed for "2026", which would be stored as the
+ * year 202. The one place to change the floor.
+ */
+export const EARLIEST_YEAR = 2020;
+
+/**
+ * True only for a real calendar date written as "YYYY-MM-DD", in the year
+ * EARLIEST_YEAR or later: the day that parseIsoDate reads from it is exactly
+ * the day written. So "2026-02-29", "2026-11-31", "2026-11-32" and
+ * "2026-13-01" are false, and so are "2019-12-31" and "0202-11-30". The
+ * four-digit format sets the upper end, 9999-12-31.
  */
 export function isValidIsoDate(s: string): boolean {
   if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  if (Number(s.slice(0, 4)) < EARLIEST_YEAR) return false;
   return parseIsoDate(s).toISOString().slice(0, 10) === s;
 }
 

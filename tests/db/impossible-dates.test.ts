@@ -53,6 +53,10 @@ import {
 // day, and a Vertretung for "2026-11-99" on Sunday 7 February 2027, past the
 // weekend rule too. Every date the client sends is now refused unless it is a
 // real calendar date, before anything is stored or uploaded.
+//
+// The same goes for a real day before 2020 (the second finding on #362): a
+// year typed as "202" for "2026" stored a signed Direkt entry and an admin's
+// work entry for 30 November 202. Every date must now lie in 2020 or later.
 
 const INVALID = { ok: false, error: "Ungültiges Datum." };
 
@@ -69,6 +73,12 @@ const IMPOSSIBLE = [
   // A half-typed date in the form's date field sends "".
   "",
 ];
+
+// Real days, but before 2020: a year typed with three digits, and the last
+// day before the earliest year.
+const TOO_EARLY = ["0202-11-30", "2019-12-31"];
+
+const REFUSED = [...IMPOSSIBLE, ...TOO_EARLY];
 
 // The days the impossible dates used to be read as.
 const READ_AS = ["2026-12-02", "2026-03-02", "2027-02-07"];
@@ -247,7 +257,7 @@ describeDb("dates that are not on the calendar", () => {
   ];
 
   describe.each(schoolAssistantCases)("$what", ({ actor, send }) => {
-    it.each(IMPOSSIBLE)(
+    it.each(REFUSED)(
       "is refused for %j, and nothing is stored or uploaded",
       async (date) => {
         actAs(actor());
@@ -259,6 +269,26 @@ describeDb("dates that are not on the calendar", () => {
         expect(uploadSignaturePng).not.toHaveBeenCalled();
       },
     );
+  });
+
+  it("still stores a Direkt entry on the first day of 2020", async () => {
+    actAs(sb);
+
+    ok(
+      await createEventAction({
+        type: "WORK",
+        date: "2020-01-01",
+        childIds: [child.id],
+        startTime: "08:00",
+        endTime: "12:00",
+        signaturePngBase64: SIGNATURE,
+      }),
+    );
+
+    const stored = await prisma.event.findMany();
+    expect(stored.map((e) => e.date.toISOString().slice(0, 10))).toEqual([
+      "2020-01-01",
+    ]);
   });
 
   describe("an admin", () => {
@@ -421,7 +451,7 @@ describeDb("dates that are not on the calendar", () => {
     ];
 
     describe.each(adminCases)("$what", ({ send }) => {
-      it.each(IMPOSSIBLE)(
+      it.each(REFUSED)(
         "is refused for %j, and nothing changes",
         async (date) => {
           actAs(admin);
@@ -458,6 +488,27 @@ describeDb("dates that are not on the calendar", () => {
       ).toEqual([
         ["2026-03-02", other.profile.id],
         ["2027-02-07", sbProfileId],
+      ]);
+    });
+
+    it("still enters work on the first day of 2020", async () => {
+      actAs(admin);
+
+      ok(
+        await createWorkEventAsAdminAction({
+          childId: child.id,
+          userId: sb.id,
+          date: "2020-01-01",
+          startTime: "08:00",
+          endTime: "12:00",
+        }),
+      );
+
+      const stored = await prisma.event.findMany({
+        where: { id: { not: entryId } },
+      });
+      expect(stored.map((e) => e.date.toISOString().slice(0, 10))).toEqual([
+        "2020-01-01",
       ]);
     });
 

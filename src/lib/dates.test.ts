@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  EARLIEST_YEAR,
   currentMonthInBerlin,
   isFutureIsoDate,
   isMonthOverInBerlin,
@@ -281,9 +282,9 @@ describe("isValidIsoDate", () => {
     ["the last day of a 31-day month", "2026-12-31"],
     ["the last day of a 30-day month", "2026-11-30"],
     ["29 February in a leap year", "2028-02-29"],
-    ["29 February in a leap year divisible by 400", "2000-02-29"],
+    ["29 February in a leap year divisible by 400", "2400-02-29"],
     ["New Year's Day", "2027-01-01"],
-    ["the first year with four digits", "1000-01-01"],
+    ["the first day of the earliest year, 2020", "2020-01-01"],
     ["the last day the format can write", "9999-12-31"],
   ])("accepts %s", (_, date) => {
     expect(isValidIsoDate(date)).toBe(true);
@@ -299,18 +300,37 @@ describe("isValidIsoDate", () => {
     ["29 February outside a leap year", "2026-02-29", "2026-03-01"],
     [
       "29 February in a century year not divisible by 400",
-      "1900-02-29",
-      "1900-03-01",
+      "2100-02-29",
+      "2100-03-01",
     ],
     ["day 99", "2026-11-99", "2027-02-07"],
     ["day 0", "2026-12-00", "2026-11-30"],
     ["month 13", "2026-13-01", "2027-01-01"],
     ["month 0", "2026-00-10", "2025-12-10"],
-    // Date.UTC reads the years 0 to 99 as 1900 to 1999.
-    ["a year below 1000", "0026-12-01", "1926-12-01"],
+    // Date.UTC reads the years 0 to 99 as 1900 to 1999 (which lie before
+    // 2020 as well).
+    ["a two-digit year", "0026-12-01", "1926-12-01"],
   ])("refuses %s, which would be read as another day", (_, date, readAs) => {
     expect(parseIsoDate(date).toISOString().slice(0, 10)).toBe(readAs);
     expect(isValidIsoDate(date)).toBe(false);
+  });
+
+  // Real days, read as written, but before the earliest year: an earlier year
+  // is a typo, such as "202" typed for "2026".
+  it.each([
+    ["the last day before 2020", "2019-12-31"],
+    ["a year typed with three digits, 202 for 2026", "0202-11-30"],
+    ["a day in the 1990s", "1999-06-15"],
+    ["the first year with four digits", "1000-01-01"],
+  ])("refuses %s, which lies before 2020", (_, date) => {
+    expect(parseIsoDate(date).toISOString().slice(0, 10)).toBe(date);
+    expect(isValidIsoDate(date)).toBe(false);
+  });
+
+  it("starts on 1 January of the earliest year, 2020", () => {
+    expect(EARLIEST_YEAR).toBe(2020);
+    expect(isValidIsoDate("2019-12-31")).toBe(false);
+    expect(isValidIsoDate("2020-01-01")).toBe(true);
   });
 
   it.each([

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { EventType } from "@/generated/prisma";
-import { isoDateSchema } from "@/lib/iso-date-schema";
+import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";
 
 const timeStringSchema = z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Zeit.");
 
@@ -101,7 +101,7 @@ export const CreateEventSchema = z
 export type CreateEventInput = z.infer<typeof CreateEventSchema>;
 
 export const SubmitMonthlyReportSchema = z.object({
-  year: z.number().int().min(2000).max(3000),
+  year: yearSchema,
   month: z.number().int().min(1).max(12),
   supervisorName: z.string().trim().min(1, "Name fehlt.").max(200),
   signaturePngBase64: signatureSchema,

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isoDateSchema } from "@/lib/iso-date-schema";
+import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";
 
 const timeString = z
   .string()
@@ -236,7 +236,7 @@ export type UpdateWorkEventInput = z.infer<typeof UpdateWorkEventSchema>;
  * signature downloads — bounded instead of loading every event at once.
  */
 export const HistoryQuerySchema = z.object({
-  year: z.number().int().min(2000).max(3000),
+  year: yearSchema,
   month: z.number().int().min(1).max(12).nullable(),
   // Date sort direction for the listed entries. "desc" = newest first.
   order: z.enum(["asc", "desc"]).default("desc"),

@@ -16,6 +16,7 @@ import {
   main,
   meetsMinimum,
   parseArgs,
+  parseDeletions,
   parseDiff,
   UsageError,
 } from "./check-changed-coverage.mjs";
@@ -98,6 +99,107 @@ const tabDayCoverage = (hits = {}) =>
       [range(390, 21, 415, null), hits.canCancel ?? [0, 0]], // canCancel && (
     ],
   });
+
+// The follow-up review's demo deletions: one line deleted from a query, with
+// no tests. Below are the query functions as on test/infrastructure, at their
+// real lines, and the ranges Vitest reported after the deletion.
+// 3. `deleted: false,` (line 80) deleted from listEventsForChildInRange, the
+//    query that loads the entries billed to a Kostenträger: deleted entries
+//    would be billed.
+const billingPath = "src/features/kostentraeger-export/services/index.ts";
+const billingQuery = {
+  firstLine: 70,
+  deletedLine: "      deleted: false,",
+  text: [
+    "export async function listEventsForChildInRange(",
+    "  childId: string,",
+    "  startInclusive: Date,",
+    "  endExclusive: Date,",
+    "): Promise<ExportEvent[]> {",
+    "  return prisma.event.findMany({",
+    "    where: {",
+    "      childId,",
+    "      type: { in: [EventType.WORK, EventType.INDIRECT] },",
+    "      date: { gte: startInclusive, lt: endExclusive },",
+    "      deleted: false,",
+    "      // Billed only once signed by the Schulbegleiter. Entries an admin created",
+    "      // or corrected stay unsigned until confirmed (listUnsignedEvents…).",
+    "      signatureKey: { not: null },",
+    "    },",
+    "    select: {",
+    "      id: true,",
+    "      type: true,",
+    "      date: true,",
+    "      startTime: true,",
+    "      endTime: true,",
+    "      note: true,",
+    "      signatureKey: true,",
+    "      userId: true,",
+    "      user: { select: { id: true, name: true } },",
+    "    },",
+    '    orderBy: [{ date: "asc" }, { startTime: "asc" }],',
+    "  });",
+    "}",
+  ],
+};
+const billingCoverage = (path, hits = 0) =>
+  rangeCoverage(path, {
+    // return prisma.event.findMany({ ... });
+    statements: [[range(75, 2, 96, null), hits]],
+  });
+// 4. `userId,` (line 207) deleted from signWorkEvents: it would sign the
+//    entries of another Schulbegleiter whose ids are passed in.
+const signPath = "src/features/timesheet/services/index.ts";
+const signQuery = {
+  firstLine: 195,
+  deletedLine: "      userId,",
+  text: [
+    "export async function findEventById(id: string) {",
+    "  return prisma.event.findUnique({ where: { id } });",
+    "}",
+    "",
+    "export async function signWorkEvents(",
+    "  userId: string,",
+    "  eventIds: string[],",
+    "  signatureKey: string,",
+    ") {",
+    "  return prisma.event.updateMany({",
+    "    where: {",
+    "      id: { in: eventIds },",
+    "      userId,",
+    "      // Admins correct both kinds in the child's history; both need the",
+    "      // Schulbegleiter's signature before they are billed.",
+    "      type: { in: [EventType.WORK, EventType.INDIRECT] },",
+    "      signatureKey: null,",
+    "      deleted: false,",
+    "    },",
+    "    data: { signatureKey },",
+    "  });",
+    "}",
+  ],
+};
+const signCoverage = (path, hits = 0) =>
+  rangeCoverage(path, {
+    statements: [
+      [range(196, 2, 196, null), 0], // findEventById: return ...;
+      [range(204, 2, 214, null), hits], // return prisma.event.updateMany({ ... });
+    ],
+  });
+/** git diff -U0 of the two deletions, as git prints it. */
+const demoDeletionsDiff = [
+  `diff --git a/${billingPath} b/${billingPath}`,
+  "index 854036c..24319e2 100644",
+  `--- a/${billingPath}`,
+  `+++ b/${billingPath}`,
+  "@@ -80 +79,0 @@ export async function listEventsForChildInRange(",
+  "-      deleted: false,",
+  `diff --git a/${signPath} b/${signPath}`,
+  "index 0a6e996..25b9ec3 100644",
+  `--- a/${signPath}`,
+  `+++ b/${signPath}`,
+  "@@ -207 +206,0 @@ export async function signWorkEvents(",
+  "-      userId,",
+].join("\n");
 
 describe("parseDiff", () => {
   it("reads the added lines of a new file", () => {
@@ -237,6 +339,102 @@ describe("parseDiff", () => {
   });
 });
 
+describe("parseDeletions", () => {
+  it("finds where a hunk removes more lines than it adds", () => {
+    const diff = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "index 1111111..2222222 100644",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -3 +3 @@ export function a() {",
+      "-  return 1;",
+      "+  return 2;",
+      "@@ -10,0 +11,2 @@ export function b() {",
+      "+  one();",
+      "+  two();",
+      "@@ -20,2 +22 @@",
+      "-  gone();",
+      "-  gone();",
+      "+  kept();",
+      "@@ -30,3 +31,0 @@",
+      "-  only();",
+      "-  removed();",
+      "-  here();",
+    ].join("\n");
+    // Two lines became one at line 22; three were removed after line 31.
+    expect(parseDeletions(diff)).toEqual(new Map([["src/a.ts", [22, 31]]]));
+  });
+
+  it("reads the review's demo deletions", () => {
+    expect(parseDeletions(demoDeletionsDiff)).toEqual(
+      new Map([
+        [billingPath, [79]],
+        [signPath, [206]],
+      ]),
+    );
+    // No line was added, so without the deletions nothing would count.
+    expect(parseDiff(demoDeletionsDiff).size).toBe(0);
+  });
+
+  it("finds deletions between context lines (-U1 and up)", () => {
+    const diff = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1,8 +1,6 @@",
+      " a();",
+      "-b();",
+      "-c();",
+      "+x();",
+      " d();",
+      "-e();",
+      " f();",
+      " g();",
+      "-h();",
+      "+y();",
+    ].join("\n");
+    // b and c became x (line 2); e was removed after d (line 3); h became y.
+    expect(parseDeletions(diff)).toEqual(new Map([["src/a.ts", [2, 3]]]));
+    const withoutReplacement = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1,5 +1,2 @@",
+      " a();",
+      "-b();",
+      "-c();",
+      " d();",
+      "-e();",
+    ].join("\n");
+    expect(parseDeletions(withoutReplacement)).toEqual(
+      new Map([["src/a.ts", [1, 2]]]),
+    );
+  });
+
+  it("ignores a deleted file and puts a deletion at the top at line 0", () => {
+    const diff = [
+      "diff --git a/src/gone.ts b/src/gone.ts",
+      "deleted file mode 100644",
+      "--- a/src/gone.ts",
+      "+++ /dev/null",
+      "@@ -1,2 +0,0 @@",
+      "-export const gone = 1;",
+      "-export const alsoGone = 2;",
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1,2 +0,0 @@",
+      '-import { x } from "./x";',
+      "-",
+    ].join("\n");
+    expect(parseDeletions(diff)).toEqual(new Map([["src/a.ts", [0]]]));
+  });
+
+  it("finds nothing in an empty diff", () => {
+    expect(parseDeletions("").size).toBe(0);
+  });
+});
+
 describe("scope", () => {
   const inScope = createScopeMatcher();
 
@@ -333,6 +531,7 @@ describe("changedStatements", () => {
       total: 4,
       covered: 1,
       uncoveredLines: [2, 4],
+      uncoveredDeletions: [],
     });
   });
 
@@ -351,6 +550,7 @@ describe("changedStatements", () => {
       total: 3,
       covered: 0,
       uncoveredLines: [6, 7, 8],
+      uncoveredDeletions: [],
     });
   });
 
@@ -365,6 +565,7 @@ describe("changedStatements", () => {
       total: 2,
       covered: 1,
       uncoveredLines: [12],
+      uncoveredDeletions: [],
     });
   });
 
@@ -380,12 +581,14 @@ describe("changedStatements", () => {
       total: 1,
       covered: 0,
       uncoveredLines: [4],
+      uncoveredDeletions: [],
     });
     // A line that only the outer statement spans counts the outer one.
     expect(changedStatements(coverage, lines(7))).toEqual({
       total: 1,
       covered: 1,
       uncoveredLines: [],
+      uncoveredDeletions: [],
     });
   });
 
@@ -401,6 +604,7 @@ describe("changedStatements", () => {
       total: 2,
       covered: 1,
       uncoveredLines: [3],
+      uncoveredDeletions: [],
     });
   });
 
@@ -415,6 +619,7 @@ describe("changedStatements", () => {
       total: 1,
       covered: 0,
       uncoveredLines: [3],
+      uncoveredDeletions: [],
     });
   });
 
@@ -428,17 +633,20 @@ describe("changedStatements", () => {
       total: 2,
       covered: 1,
       uncoveredLines: [4],
+      uncoveredDeletions: [],
     });
     expect(changedStatements(branchOn([2, 1]), lines(4))).toEqual({
       total: 2,
       covered: 2,
       uncoveredLines: [],
+      uncoveredDeletions: [],
     });
     // A branch that does not span the changed line does not count.
     expect(changedStatements(branchOn([0, 0]), lines(2))).toEqual({
       total: 1,
       covered: 1,
       uncoveredLines: [],
+      uncoveredDeletions: [],
     });
   });
 
@@ -451,6 +659,7 @@ describe("changedStatements", () => {
       total: 2,
       covered: 0,
       uncoveredLines: [1, 2, 3, 4, 5, 9],
+      uncoveredDeletions: [],
     });
   });
 
@@ -459,12 +668,14 @@ describe("changedStatements", () => {
       total: 1,
       covered: 0,
       uncoveredLines: [65],
+      uncoveredDeletions: [],
     });
     // The JSX statement around line 390 and both branches spanning it.
     expect(changedStatements(tabDayCoverage(), lines(390))).toEqual({
       total: 3,
       covered: 0,
       uncoveredLines: [390],
+      uncoveredDeletions: [],
     });
     // Rendered, but never with canCancel true: the branch is not covered.
     expect(
@@ -472,7 +683,130 @@ describe("changedStatements", () => {
         tabDayCoverage({ render: 4, outer: [4, 4], canCancel: [4, 0] }),
         lines(390),
       ),
-    ).toEqual({ total: 3, covered: 2, uncoveredLines: [390] });
+    ).toEqual({
+      total: 3,
+      covered: 2,
+      uncoveredLines: [390],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("counts the statement around lines deleted inside it", () => {
+    const statementOn = (hits) =>
+      rangeCoverage("/r/src/a.ts", {
+        statements: [
+          [range(1, 0, 1, null), 1],
+          [range(10, 2, 14, null), hits],
+        ],
+      });
+    expect(changedStatements(statementOn(0), new Map(), [12])).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [12],
+    });
+    expect(changedStatements(statementOn(3), new Map(), [12])).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("counts the review's demo deletions inside two queries", () => {
+    expect(
+      changedStatements(billingCoverage(`/r/${billingPath}`), new Map(), [79]),
+    ).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [79],
+    });
+    expect(
+      changedStatements(signCoverage(`/r/${signPath}`), new Map(), [206]),
+    ).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [206],
+    });
+  });
+
+  it("passes a deletion inside a statement that ran", () => {
+    expect(
+      changedStatements(
+        billingCoverage(`/r/${billingPath}`, 2),
+        new Map(),
+        [79],
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("counts the innermost statement and every branch around a deletion", () => {
+    const coverage = rangeCoverage("/r/src/a.tsx", {
+      statements: [
+        [range(1, 0, 20, null), 1], // export const handler = wrap(() => {
+        [range(5, 4, 9, 6), 0], //     return db.find({ ... });
+      ],
+      branches: [[range(4, 4, 10, null), [1, 0]]], // if (...) { ... }
+    });
+    // Inside the inner statement: it and the branch count, the outer does not.
+    expect(changedStatements(coverage, new Map(), [6])).toEqual({
+      total: 2,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [6],
+    });
+    // Only the outer statement spans lines 15 and 16.
+    expect(changedStatements(coverage, new Map(), [15])).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("does not count a deletion that no statement spans (a known limit)", () => {
+    // A whole statement deleted between two others: the one ending on line 2
+    // and the one starting on line 3 do not span the place in between.
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [
+        [range(1, 2, 2, null), 0],
+        [range(3, 2, 4, 3), 0],
+      ],
+    });
+    expect(changedStatements(coverage, new Map(), [0, 2, 4])).toEqual({
+      total: 0,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("counts a statement once for a changed line and a deletion inside it", () => {
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [[range(10, 2, 14, null), 0]],
+    });
+    expect(changedStatements(coverage, lines(11), [12, 12])).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [11],
+      uncoveredDeletions: [12],
+    });
+  });
+
+  it("counts every deletion in a file missing from the report", () => {
+    expect(changedStatements(undefined, lines(2), [5, 3, 5])).toEqual({
+      total: 3,
+      covered: 0,
+      uncoveredLines: [2],
+      uncoveredDeletions: [3, 5],
+    });
   });
 
   it("tells code lines from comments and blank lines", () => {
@@ -641,6 +975,85 @@ describe("evaluate", () => {
     );
   });
 
+  it("fails the follow-up review's two untested deletions", () => {
+    const result = evaluate({
+      changes: parseDiff(demoDeletionsDiff),
+      deletions: parseDeletions(demoDeletionsDiff),
+      coverage: new Map([
+        [billingPath, billingCoverage(`/r/${billingPath}`)],
+        [signPath, signCoverage(`/r/${signPath}`)],
+      ]),
+      inScope,
+      min: 80,
+    });
+    expect(result).toMatchObject({ total: 2, covered: 0, passed: false });
+    const report = formatReport(result, { base: "origin/main" });
+    expect(report).toMatch(
+      /src\/features\/kostentraeger-export\/services\/index\.ts\s+1\s+0\s+0\.0%\s+deletion after 79\n/,
+    );
+    expect(report).toMatch(
+      /src\/features\/timesheet\/services\/index\.ts\s+1\s+0\s+0\.0%\s+deletion after 206\n/,
+    );
+    expect(report).toContain(
+      "FAILED: 0/2 changed statements and branches covered (0.0%)",
+    );
+  });
+
+  it("passes the same deletions once tests run the queries", () => {
+    const result = evaluate({
+      changes: parseDiff(demoDeletionsDiff),
+      deletions: parseDeletions(demoDeletionsDiff),
+      coverage: new Map([
+        [billingPath, billingCoverage(`/r/${billingPath}`, 1)],
+        [signPath, signCoverage(`/r/${signPath}`, 4)],
+      ]),
+      inScope,
+      min: 100,
+    });
+    expect(result).toMatchObject({ total: 2, covered: 2, passed: true });
+    expect(formatReport(result, { base: "origin/main" })).toContain(
+      "PASSED: 2/2 changed statements and branches covered (100.0%).",
+    );
+  });
+
+  it("lists uncovered changed lines and deletions together", () => {
+    const result = evaluate({
+      changes: new Map([["src/lib/a.ts", lines(11, 12)]]),
+      deletions: new Map([["src/lib/a.ts", [20, 30]]]),
+      coverage: new Map([
+        [
+          "src/lib/a.ts",
+          rangeCoverage("/r/src/lib/a.ts", {
+            statements: [
+              [range(10, 2, 13, null), 0],
+              [range(19, 2, 21, null), 0],
+              [range(29, 2, 31, null), 1],
+            ],
+          }),
+        ],
+      ]),
+      inScope,
+    });
+    expect(result).toMatchObject({ total: 3, covered: 1, passed: false });
+    expect(formatReport(result, { base: "main" })).toMatch(
+      /src\/lib\/a\.ts\s+3\s+1\s+33\.3%\s+11-12, deletion after 20\n/,
+    );
+  });
+
+  it("lists a file with only deletions outside the scope as not checked", () => {
+    const result = evaluate({
+      changes: new Map(),
+      deletions: new Map([["src/app/page.tsx", [54]]]),
+      coverage: new Map(),
+      inScope,
+    });
+    expect(result).toMatchObject({
+      total: 0,
+      passed: true,
+      outOfScope: ["src/app/page.tsx"],
+    });
+  });
+
   it("passes when changed in-scope lines hold no statements", () => {
     const result = evaluate({
       changes: new Map([["src/lib/types.ts", lines(3)]]),
@@ -794,6 +1207,55 @@ describe("main", () => {
     const report = output.join("\n");
     expect(report).toMatch(/src\/lib\/query\.ts\s+1\s+0\s+0\.0%\s+3/);
     expect(report).toContain("FAILED: 0/1");
+  });
+
+  /**
+   * Commits the review's two query functions at their real lines, then a
+   * branch that deletes one line from each, and writes the coverage report
+   * with the ranges Vitest reported after the deletion.
+   */
+  const commitDemoDeletions = ({ billingHits, signHits }) => {
+    const atRealLines = ({ firstLine, text }, drop) =>
+      "\n".repeat(firstLine - 1) +
+      text.filter((line) => line !== drop).join("\n") +
+      "\n";
+    git("checkout", "-q", "main");
+    write(billingPath, atRealLines(billingQuery));
+    write(signPath, atRealLines(signQuery));
+    git("add", ".");
+    git("commit", "-q", "-m", "queries");
+    git("checkout", "-q", "-b", "drop-filters");
+    write(billingPath, atRealLines(billingQuery, billingQuery.deletedLine));
+    write(signPath, atRealLines(signQuery, signQuery.deletedLine));
+    git("commit", "-q", "-am", "drop two filters");
+    expect(git("diff", "-U0", "main...HEAD")).toContain(
+      "@@ -80 +79,0 @@ export async function listEventsForChildInRange(",
+    );
+    const billing = join(repo, billingPath);
+    const sign = join(repo, signPath);
+    writeCoverage({
+      [billing]: billingCoverage(billing, billingHits),
+      [sign]: signCoverage(sign, signHits),
+    });
+  };
+
+  it("fails the follow-up review's two untested deletions", () => {
+    commitDemoDeletions({ billingHits: 0, signHits: 0 });
+    expect(main(["--base", "main"], io())).toBe(1);
+    const report = output.join("\n");
+    expect(report).toMatch(
+      /src\/features\/kostentraeger-export\/services\/index\.ts\s+1\s+0\s+0\.0%\s+deletion after 79\n/,
+    );
+    expect(report).toMatch(
+      /src\/features\/timesheet\/services\/index\.ts\s+1\s+0\s+0\.0%\s+deletion after 206\n/,
+    );
+    expect(report).toContain("FAILED: 0/2");
+  });
+
+  it("passes deletions inside statements that ran", () => {
+    commitDemoDeletions({ billingHits: 1, signHits: 2 });
+    expect(main(["--base", "main", "--min", "100"], io())).toBe(0);
+    expect(output.join("\n")).toContain("PASSED: 2/2");
   });
 
   it("stops when the report has files outside the scope", () => {

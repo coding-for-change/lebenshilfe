@@ -6,12 +6,23 @@
 // It reads Vitest's coverage report (coverage/coverage-final.json) and
 // `git diff -U0 <base>...HEAD`. For every changed file in the coverage scope
 // (scripts/coverage-scope.mjs, shared with vitest.config.mts) it counts the
-// statements and branches that the added or changed lines touch (see
-// changedStatements), and how many of them the tests ran. It fails when fewer
-// than --min percent of those ran, and lists the uncovered changed lines per
-// file. A changed file in scope that is missing from the report counts as
-// fully uncovered. A change without any coverable lines (docs, config,
-// excluded files) passes.
+// statements and branches that the added or changed lines touch, and those
+// around each place where lines were deleted (see changedStatements), and how
+// many of them the tests ran. It fails when fewer than --min percent of those
+// ran, and lists the uncovered changed lines and deletions per file. A changed
+// file in scope that is missing from the report counts as fully uncovered. A
+// change without any coverable lines (docs, config, excluded files) passes.
+//
+// Known limit: a deletion counts only the statements and branches that span
+// the place where the lines were removed. Deleting a field from a multi-line
+// Prisma query counts the query. Deleting a whole statement, such as
+// `await requireAdmin();`, counts only what is around it:
+// - nothing at the top level of a file, or directly in the body of a
+//   `function` declaration (coverage counts the function, not a statement
+//   around its body);
+// - in `export const x = serverAction(async () => { ... })`, the
+//   `serverAction(...)` call, which ran as soon as a test loaded the file.
+// Only a test that checks the behaviour catches such a deletion.
 //
 // No dependencies: plain Node, so it runs anywhere the repository is checked
 // out.
@@ -139,11 +150,15 @@ function parseNewPath(line) {
 }
 
 /**
- * Parses `git diff -U0` output into the lines each file gained:
- * Map<path (after any rename), Map<line number, line text>>.
- * Deleted files and pure renames have no added lines and are left out.
+ * Parses `git diff -U0` output into what changed in each file:
+ * Map<path (after any rename), { added, deletions }>.
+ * - added: Map<line number, line text> of the lines the file gained.
+ * - deletions: the places where lines were removed and not replaced line for
+ *   line (a run of removed lines with fewer added lines after them), each as
+ *   the line of the new file after which they were removed (0: at the top).
+ * Deleted files are left out.
  */
-export function parseDiff(diffText) {
+function parseDiffFiles(diffText) {
   const files = new Map();
   const lines = diffText.split("\n");
   let current = null;
@@ -151,7 +166,10 @@ export function parseDiff(diffText) {
     const line = lines[i];
     if (line.startsWith("+++ ")) {
       const path = parseNewPath(line);
-      current = path === null ? null : (files.get(path) ?? new Map());
+      current =
+        path === null
+          ? null
+          : (files.get(path) ?? { added: new Map(), deletions: [] });
       if (path !== null) files.set(path, current);
       continue;
     }
@@ -161,24 +179,68 @@ export function parseDiff(diffText) {
     // "++" or "--" is not mistaken for a file header.
     let oldLeft = hunk[1] === undefined ? 1 : Number(hunk[1]);
     let newLeft = hunk[3] === undefined ? 1 : Number(hunk[3]);
-    let lineNumber = Number(hunk[2]);
+    // The number the next line of the new file gets. For an empty range
+    // ("+79,0": lines deleted after line 79) git gives the line before it.
+    let lineNumber = Number(hunk[2]) + (newLeft === 0 ? 1 : 0);
+    // One run of removed and added lines (with -U0 the whole hunk). When it
+    // removes more lines than it adds, the rest were deleted after its last
+    // added line.
+    let removed = 0;
+    let added = 0;
+    const endRun = () => {
+      if (removed > added) current?.deletions.push(lineNumber - 1);
+      removed = 0;
+      added = 0;
+    };
     while ((oldLeft > 0 || newLeft > 0) && i + 1 < lines.length) {
       const body = lines[++i];
       if (body.startsWith("+")) {
-        current?.set(lineNumber++, body.slice(1));
+        current?.added.set(lineNumber++, body.slice(1));
+        added++;
         newLeft--;
       } else if (body.startsWith("-")) {
+        removed++;
         oldLeft--;
       } else if (body.startsWith(" ")) {
         // Context line (only with -U1 and up).
+        endRun();
         lineNumber++;
         oldLeft--;
         newLeft--;
       }
       // "\ No newline at end of file" counts for nothing.
     }
+    endRun();
   }
-  for (const [path, added] of files) if (added.size === 0) files.delete(path);
+  return files;
+}
+
+/**
+ * Parses `git diff -U0` output into the lines each file gained:
+ * Map<path (after any rename), Map<line number, line text>>.
+ * Deleted files, pure renames and pure deletions have no added lines and are
+ * left out.
+ */
+export function parseDiff(diffText) {
+  const files = new Map();
+  for (const [path, { added }] of parseDiffFiles(diffText)) {
+    if (added.size > 0) files.set(path, added);
+  }
+  return files;
+}
+
+/**
+ * Parses `git diff -U0` output into the places where each file lost lines:
+ * Map<path (after any rename), new-file line numbers after which lines were
+ * removed>. Only runs that remove more lines than they add count; a line
+ * replaced by another is an added line (parseDiff). Deleted files are left
+ * out: nothing of them is left to test.
+ */
+export function parseDeletions(diffText) {
+  const files = new Map();
+  for (const [path, { deletions }] of parseDiffFiles(diffText)) {
+    if (deletions.length > 0) files.set(path, deletions);
+  }
   return files;
 }
 
@@ -200,25 +262,37 @@ export function isCodeLine(text) {
 }
 
 /**
- * Counts the statements and branches of one file that the changed lines
- * touch. For every changed line it counts:
+ * Counts the statements and branches of one file that the changed lines and
+ * the deletions touch. For every changed line it counts:
  * - the innermost statement whose range spans the line (several, when
  *   statements sit side by side on it), so that a change inside a multi-line
  *   statement (a Prisma query, a JSX tree) counts. An enclosing statement does
  *   not count as well: it ran whenever the inner one did.
  * - every branch (if, switch, &&, ||, ??, ?:, default value) whose range
  *   spans the line. A branch is covered only when every one of its paths ran.
- * Each statement and branch counts once, however many changed lines it spans.
- * A changed line is listed as uncovered when anything it touches is.
+ * For every deletion (parseDeletions: lines removed after line n) it counts
+ * the same for the place where the lines were: the innermost statement, and
+ * every branch, whose range spans both line n and line n + 1. So deleting
+ * `deleted: false,` from a query counts the query.
+ * Each statement and branch counts once, however many changed lines and
+ * deletions it spans. A changed line or deletion is listed as uncovered when
+ * anything it touches is.
  * `fileCoverage` is the file's entry in coverage-final.json, or undefined
- * when the file is missing from the report.
+ * when the file is missing from the report. Then every changed code line and
+ * every deletion counts as one uncovered statement.
  */
-export function changedStatements(fileCoverage, addedLines) {
+export function changedStatements(fileCoverage, addedLines, deletions = []) {
   if (!fileCoverage) {
     const uncovered = [...addedLines]
       .filter(([, text]) => isCodeLine(text))
       .map(([line]) => line);
-    return { total: uncovered.length, covered: 0, uncoveredLines: uncovered };
+    const uncoveredDeletions = [...new Set(deletions)].sort((a, b) => a - b);
+    return {
+      total: uncovered.length + uncoveredDeletions.length,
+      covered: 0,
+      uncoveredLines: uncovered,
+      uncoveredDeletions,
+    };
   }
   const statements = Object.entries(fileCoverage.statementMap).map(
     ([id, range]) => ({
@@ -235,26 +309,32 @@ export function changedStatements(fileCoverage, addedLines) {
     }),
   );
   const counted = new Map();
-  const uncovered = new Set();
-  for (const line of addedLines.keys()) {
-    const around = statements.filter(({ range }) => spansLine(range, line));
+  /** Counts what spans a place; returns whether all of it is covered. */
+  const count = (spans) => {
+    const around = statements.filter(({ range }) => spans(range));
     const touched = [
       ...around.filter(
         (outer) =>
           !around.some((inner) => strictlyWithin(inner.range, outer.range)),
       ),
-      ...branches.filter(({ range }) => spansLine(range, line)),
+      ...branches.filter(({ range }) => spans(range)),
     ];
-    for (const { key, covered } of touched) {
-      counted.set(key, covered);
-      if (!covered) uncovered.add(line);
-    }
-  }
+    for (const { key, covered } of touched) counted.set(key, covered);
+    return touched.every(({ covered }) => covered);
+  };
+  const uncoveredLines = [...addedLines.keys()].filter(
+    (line) => !count((range) => spansLine(range, line)),
+  );
+  const uncoveredDeletions = [...new Set(deletions)].filter(
+    (after) =>
+      !count((range) => spansLine(range, after) && spansLine(range, after + 1)),
+  );
   const results = [...counted.values()];
   return {
     total: results.length,
     covered: results.filter(Boolean).length,
-    uncoveredLines: [...uncovered].sort((a, b) => a - b),
+    uncoveredLines: uncoveredLines.sort((a, b) => a - b),
+    uncoveredDeletions: uncoveredDeletions.sort((a, b) => a - b),
   };
 }
 
@@ -306,21 +386,32 @@ export function meetsMinimum(covered, total, min) {
 }
 
 /**
- * Checks the changed lines against the coverage report.
+ * Checks the changed lines and deletions against the coverage report.
  * - changes: parseDiff() result
+ * - deletions: parseDeletions() result
  * - coverage: Map<repo path, file coverage> (coverageByRepoPath)
  * - inScope: predicate from createScopeMatcher()
  */
-export function evaluate({ changes, coverage, inScope, min = DEFAULT_MIN }) {
+export function evaluate({
+  changes,
+  deletions = new Map(),
+  coverage,
+  inScope,
+  min = DEFAULT_MIN,
+}) {
   const files = [];
   const outOfScope = [];
-  for (const [path, addedLines] of changes) {
+  for (const path of new Set([...changes.keys(), ...deletions.keys()])) {
     if (!inScope(path)) {
       outOfScope.push(path);
       continue;
     }
     const fileCoverage = coverage.get(path);
-    const counts = changedStatements(fileCoverage, addedLines);
+    const counts = changedStatements(
+      fileCoverage,
+      changes.get(path) ?? new Map(),
+      deletions.get(path) ?? [],
+    );
     if (counts.total === 0) continue;
     files.push({ path, missing: !fileCoverage, ...counts });
   }
@@ -359,11 +450,20 @@ export function formatPercent(covered, total) {
   return `${(Math.floor((covered * 1000) / total) / 10).toFixed(1)}%`;
 }
 
+/** "3-5, 9, deletion after 20": the uncovered changed lines and deletions. */
+function formatUncovered({ uncoveredLines, uncoveredDeletions }) {
+  const parts = [
+    ...(uncoveredLines.length > 0 ? [formatLineRanges(uncoveredLines)] : []),
+    ...uncoveredDeletions.map((after) => `deletion after ${after}`),
+  ];
+  return parts.length > 0 ? parts.join(", ") : "-";
+}
+
 export function formatReport(result, { base }) {
   const out = [];
   out.push(`Changed-lines coverage against ${base} (minimum ${result.min}%)`);
   out.push(
-    "Counted: the statements and branches that the changed lines touch.",
+    "Counted: the statements and branches around the changed lines and around the places where lines were deleted.",
   );
   out.push("");
   if (result.files.length === 0) {
@@ -374,7 +474,7 @@ export function formatReport(result, { base }) {
       String(file.total),
       String(file.covered),
       formatPercent(file.covered, file.total),
-      file.uncoveredLines.length ? formatLineRanges(file.uncoveredLines) : "-",
+      formatUncovered(file),
     ]);
     const header = [
       "File",
@@ -541,6 +641,7 @@ export function main(
 
   const result = evaluate({
     changes: parseDiff(diff),
+    deletions: parseDeletions(diff),
     coverage,
     inScope,
     min: options.min,

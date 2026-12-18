@@ -22,7 +22,9 @@ async function profileFor(email: string, name = "Sam Beispiel") {
 }
 
 describeDb("onboarding state of an invitation link", () => {
-  beforeEach(resetDatabase);
+  beforeEach(async () => {
+    await resetDatabase();
+  });
 
   it("tells a valid admin link by its email and role, without a name", async () => {
     const invite = await createInvitation({

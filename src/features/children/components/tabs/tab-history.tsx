@@ -49,6 +49,7 @@ import {
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
 import { currentMonthInBerlin, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
+import { isBilledEntryType } from "../../billed-entries";
 
 type Props = {
   child: SerializedChild;
@@ -94,6 +95,18 @@ function monthSummary(rows: WorkEvent[]) {
   return unsignedMins > 0
     ? `${total} · davon ${formatHours(unsignedMins)} h noch nicht unterschrieben`
     : total;
+}
+
+// A restored billed entry (work, indirect) comes back without a signature;
+// a sick day keeps its own (see handleRestore).
+function losesSignatureOnRestore(e: WorkEvent) {
+  return e.signed && isBilledEntryType(e.type);
+}
+
+function restoreLabel(e: WorkEvent) {
+  return losesSignatureOnRestore(e)
+    ? "Wiederherstellen (ohne Unterschrift)"
+    : "Wiederherstellen";
 }
 
 type Period = { year: number; month: number };
@@ -324,11 +337,26 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     });
   };
 
-  const handleRestore = (id: string) => {
+  // A restored work or indirect entry comes back without a signature. It is
+  // billed only once the Schulbegleiter confirms it again in the app, like an
+  // admin's correction. A sick day is never billed and keeps its signature.
+  const handleRestore = (e: WorkEvent) => {
+    if (
+      losesSignatureOnRestore(e) &&
+      !confirm(
+        `Eintrag wiederherstellen?\n\nDie Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn ${e.userName} ihn in der App neu bestätigt hat.`,
+      )
+    ) {
+      return;
+    }
     startTransition(async () => {
       try {
-        await runAction(restoreWorkEventAsAdminAction(id));
-        toast.success("Eintrag wiederhergestellt.");
+        await runAction(restoreWorkEventAsAdminAction(e.id));
+        toast.success(
+          isBilledEntryType(e.type)
+            ? "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat."
+            : "Eintrag wiederhergestellt.",
+        );
         reload();
       } catch (err) {
         toast.error(
@@ -551,12 +579,13 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                                   variant="ghost"
                                   size="icon"
                                   className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                  onClick={() => handleRestore(r.id)}
+                                  onClick={() => handleRestore(r)}
+                                  aria-label={restoreLabel(r)}
                                 >
                                   <Undo2 className="h-4 w-4" />
                                 </Button>
                               </TooltipTrigger>
-                              <TooltipContent>Wiederherstellen</TooltipContent>
+                              <TooltipContent>{restoreLabel(r)}</TooltipContent>
                             </Tooltip>
                           ) : (
                             <>

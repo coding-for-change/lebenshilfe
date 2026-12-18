@@ -24,7 +24,11 @@ const REDACT_PATHS = [
   "password",
   "token",
   "signaturePngBase64",
+  // Storage keys of signature images: they name the person (user ID) and, for
+  // monthly reports, the month.
   "signatureKey",
+  "supervisorSignatureKey",
+  "failedObjectKeys",
   "*.email",
   "*.firstName",
   "*.lastName",
@@ -37,6 +41,9 @@ const REDACT_PATHS = [
   "*.password",
   "*.token",
   "*.signaturePngBase64",
+  "*.signatureKey",
+  "*.supervisorSignatureKey",
+  "*.failedObjectKeys",
   "err.meta",
   "error.meta",
 ];

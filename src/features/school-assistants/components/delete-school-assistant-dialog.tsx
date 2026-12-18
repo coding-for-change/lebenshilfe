@@ -22,6 +22,7 @@ import {
   getSchoolAssistantDeletionSummaryAction,
 } from "../actions";
 import {
+  DELETION_CONFIRMATION_MISMATCH,
   DELETION_CONFIRMATION_PHRASE,
   matchesDeletionConfirmation,
   type SchoolAssistantDeletionSummary,
@@ -130,9 +131,16 @@ function DeleteSchoolAssistantForm({
       toast.success(`${name} wurde gelöscht.`);
       onClose();
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Löschen fehlgeschlagen.",
-      );
+      const message =
+        error instanceof Error ? error.message : "Löschen fehlgeschlagen.";
+      toast.error(message);
+      if (message === DELETION_CONFIRMATION_MISMATCH) {
+        // The server found a Schulbegleiter login this summary did not show,
+        // e.g. the invitation was accepted meanwhile. Load it again, so the
+        // new numbers and the phrase field appear.
+        setLoad({ status: "loading" });
+        setAttempt((n) => n + 1);
+      }
     } finally {
       onBusyChange(false);
     }

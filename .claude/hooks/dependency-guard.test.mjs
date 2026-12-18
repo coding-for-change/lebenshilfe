@@ -4,16 +4,18 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { NPMRC_AUDIT_KEYS } from "../../scripts/check-dependency-policy.mjs";
 import {
-  auditSettingsOf,
   commandChange,
   contentAfter,
   decide,
+  EditMismatch,
   fileChange,
   getopt,
   isAuditSetting,
+  lf,
   main,
+  NPMRC_AUDIT_KEYS,
+  otherTopLevel,
   overridesOf,
   parseShell,
   pathMatcher,
@@ -84,8 +86,16 @@ The hook asks.
 
 Something else.
 `;
+// A package.json as a Windows checkout (core.autocrlf) has it: CRLF line
+// endings, and no overrides yet.
+const PACKAGE_JSON_CRLF = `${JSON.stringify(
+  { name: "app", version: "0.1.0", dependencies: { next: "^16.0.0" } },
+  null,
+  2,
+)}\n`.replaceAll("\n", "\r\n");
 const FILES = {
   [`${ROOT}/package.json`]: PACKAGE_JSON,
+  [`${ROOT}/win/package.json`]: PACKAGE_JSON_CRLF,
   [`${ROOT}/.github/workflows/ci.yml`]: CI,
   [`${ROOT}/.github/dependency-overrides.json`]: '{ "overrides": {} }\n',
   [`${ROOT}/.npmrc`]: "fund=false\naudit-level=high\n",
@@ -295,12 +305,108 @@ describe("package.json", () => {
   });
 
   it("lets edits that change nothing through", () => {
-    expectAllowed(edit("package.json", "not in the file", '"overrides": {}'));
+    // Claude Code refuses an empty old_string for a file that has content.
     expectAllowed(edit("package.json", "", '"overrides": {"x": "1"}'));
     expectAllowed({
       tool_name: "MultiEdit",
       tool_input: { file_path: `${ROOT}/package.json` },
     });
+  });
+
+  // Claude Code's Edit finds an old_string whatever the line endings. The
+  // guard looked for it with LF only, found nothing in a CRLF file, took the
+  // edit for one that changes nothing and let it through (review of #383,
+  // also live in acceptEdits mode).
+  describe("in a file with Windows line endings", () => {
+    const addOverride = {
+      old_string: '    "next": "^16.0.0"\n  }\n}',
+      new_string:
+        '    "next": "^16.0.0"\n  },\n  "overrides": {\n    "lodash": "4.17.21"\n  }\n}',
+    };
+
+    it("asks when an Edit over several lines adds an override", () => {
+      expect(FILES[`${ROOT}/win/package.json`]).toContain("\r\n");
+      expectAsked(
+        edit(
+          "win/package.json",
+          addOverride.old_string,
+          addOverride.new_string,
+        ),
+        "adds or changes an override in package.json (overrides.lodash)",
+      );
+    });
+
+    it("asks when a MultiEdit adds one, also with CRLF in the edit", () => {
+      expectAsked(
+        multiEdit("win/package.json", [
+          {
+            old_string: '"version": "0.1.0",\r\n  "dependencies"',
+            new_string: '"version": "0.1.1",\r\n  "dependencies"',
+          },
+          addOverride,
+        ]),
+        "adds or changes an override in package.json (overrides.lodash)",
+      );
+    });
+
+    it("asks when a CRLF old_string adds an override to an LF file", () => {
+      expectAsked(
+        edit(
+          "package.json",
+          '"overrides": {\r\n    "@prisma/config"',
+          '"overrides": {\r\n    "lodash": "4.17.21",\r\n    "@prisma/config"',
+        ),
+        "adds or changes an override in package.json (overrides.lodash)",
+      );
+    });
+
+    it("lets other edits over several lines through", () => {
+      expectAllowed(
+        edit(
+          "win/package.json",
+          '"version": "0.1.0",\n  "dependencies"',
+          '"version": "0.2.0",\n  "dependencies"',
+        ),
+      );
+      // The same text with other line endings is no change.
+      expectAllowed(write("win/package.json", lf(PACKAGE_JSON_CRLF)));
+    });
+  });
+
+  // Claude Code may still find a text the guard does not (it also matches
+  // curly quotes as straight ones), so the guard cannot tell what such an
+  // edit does to a guarded file.
+  it("asks when the text to replace is not in a guarded file as the guard reads it", () => {
+    const what =
+      "touches a guarded file, and the guard could not check it (the text to replace is not in the file as the guard reads it)";
+    expectAsked(
+      edit("package.json", "not in the file", '"overrides": {}'),
+      what,
+    );
+    expectAsked(
+      edit(
+        "package.json",
+        "\u201ceffect\u201d: \u201c3.22.4\u201d",
+        '"effect": "3.23.0"',
+      ),
+      what,
+    );
+    expectAsked(
+      multiEdit("AGENTS.md", [
+        { old_string: "Write tests.", new_string: "Write good tests." },
+        { old_string: "not in the file", new_string: "x" },
+      ]),
+      what,
+    );
+    expectAllowed(edit("src/lib/a.ts", "not in the file", "x"));
+  });
+
+  it("asks when an Edit with an empty old_string creates a package.json with overrides", () => {
+    expectAsked(
+      edit("packages/y/package.json", "", '{"overrides": {"x": "1"}}'),
+      "adds or changes an override in package.json (overrides.x)",
+    );
+    expectAllowed(edit("packages/y/package.json", "", '{"name": "y"}'));
   });
 
   it("ignores package.json files in node_modules", () => {
@@ -329,13 +435,13 @@ describe("other guarded files", () => {
         "    branches: [main]",
         "    branches: [release]",
       ),
-      "changes the CI trigger, the workflow-level env or defaults, or the dependency-audit job in .github/workflows/ci.yml",
+      "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml",
     );
   });
 
   it("asks before the dependency-audit job changes", () => {
     const what =
-      "changes the CI trigger, the workflow-level env or defaults, or the dependency-audit job in .github/workflows/ci.yml";
+      "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml";
     expectAsked(
       edit(
         ".github/workflows/ci.yml",
@@ -357,7 +463,7 @@ describe("other guarded files", () => {
 
   it("asks before the workflow-level env or defaults change, which reach the audit job", () => {
     const what =
-      "changes the CI trigger, the workflow-level env or defaults, or the dependency-audit job in .github/workflows/ci.yml";
+      "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml";
     expectAsked(
       edit(
         ".github/workflows/ci.yml",
@@ -376,42 +482,117 @@ describe("other guarded files", () => {
     );
   });
 
+  // YAML reads each of these as a workflow-level `defaults:`; the guard
+  // looked for the exact text `defaults:` (review of #383).
+  it.each([
+    ["defaults:"],
+    ["defaults :"],
+    ['"defaults":'],
+    ["'defaults':"],
+    ["? defaults\n:"],
+    ["&x defaults:"],
+  ])("asks before a workflow-level `%s` is added", (key) => {
+    expectAsked(
+      edit(
+        ".github/workflows/ci.yml",
+        "jobs:\n",
+        `${key}\n  run:\n    shell: "true {0}"\n\njobs:\n`,
+      ),
+      "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml",
+    );
+  });
+
+  it.each([
+    ["NPM_CONFIG_OFFLINE", '"true"'],
+    ["NPM_CONFIG_PACKAGE_LOCK", '"false"'],
+  ])(
+    "asks before %s is set for the workflow or the audit job",
+    (name, value) => {
+      const what =
+        "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml";
+      expectAsked(
+        edit(
+          ".github/workflows/ci.yml",
+          '  LOG_PRETTY: "true"',
+          `  LOG_PRETTY: "true"\n  ${name}: ${value}`,
+        ),
+        what,
+      );
+      expectAsked(
+        edit(
+          ".github/workflows/ci.yml",
+          "    runs-on: ubuntu-latest\n    steps:\n      - run: node",
+          `    runs-on: ubuntu-latest\n    env:\n      ${name}: ${value}\n    steps:\n      - run: node`,
+        ),
+        what,
+      );
+    },
+  );
+
+  it("lets the top-level keys that cannot reach the audit change", () => {
+    expectAllowed(
+      edit(
+        ".github/workflows/ci.yml",
+        "jobs:\n",
+        "permissions:\n  contents: read\nconcurrency:\n  group: ci\n\njobs:\n",
+      ),
+    );
+  });
+
   it("lets other jobs in ci.yml change", () => {
     expectAllowed(edit(".github/workflows/ci.yml", "app:ci", "app:test"));
     expectAllowed(edit(".github/workflows/ci.yml", "name: CI", "name: Checks"));
   });
 
-  it("asks before the audit settings in .npmrc change", () => {
-    const what = "changes npm's audit settings in .npmrc";
-    expectAsked(
-      edit(".npmrc", "audit-level=high", "audit-level=critical"),
-      what,
-    );
-    expectAsked(edit(".npmrc", "fund=false", "fund=false\naudit=false"), what);
-    expectAsked(edit(".npmrc", "audit-level=high\n", ""), what);
-  });
+  // The repository must not have an .npmrc: offline=true and
+  // package-lock=false made the audit pass with vulnerable packages in the
+  // lockfile, and the guard only looked for some keys (review of #383).
+  describe(".npmrc", () => {
+    const what =
+      "creates or writes an .npmrc: the repository must not have one, and npm settings in an .npmrc (offline, package-lock, omit, registry and many more) can make the audit pass with vulnerable packages in the lockfile";
 
-  it.each([
-    ["omit=dev"],
-    ["omit[]=dev"],
-    ["production=true"],
-    ["production"],
-    ["only=prod"],
-    ["include=prod"],
-    ["registry=https://mirror.example/"],
-    ["@acme:registry=https://mirror.example/"],
-    ["AUDIT_LEVEL=none"],
-  ])("asks before `%s` is added to .npmrc", (line) => {
-    expectAsked(
-      edit(".npmrc", "fund=false", `fund=false\n${line}`),
-      "changes npm's audit settings in .npmrc",
-    );
-  });
+    it.each([
+      ["offline=true"],
+      ["package-lock=false"],
+      ["omit=dev"],
+      ["omit[]=dev"],
+      ["production=true"],
+      ["only=prod"],
+      ["include=prod"],
+      ["registry=https://mirror.example/"],
+      ["@acme:registry=https://mirror.example/"],
+      ["AUDIT_LEVEL=none"],
+      ["userconfig=./other-npmrc"],
+      ["fund=false"],
+      ["# a comment"],
+    ])("asks before `%s` is written to a new .npmrc", (line) => {
+      expectAsked(write("new/.npmrc", `${line}\n`), what);
+      expectAsked(write("docs/.npmrc", `${line}\n`), what);
+      expectAsked(edit("missing/.npmrc", "", `${line}\n`), what);
+    });
 
-  it("lets other .npmrc settings change", () => {
-    expectAllowed(edit(".npmrc", "fund=false", "fund=true"));
-    expectAllowed(edit(".npmrc", "fund=false", "fund=false\n# omit=dev"));
-    expectAllowed(edit(".npmrc", "fund=false", "save-exact=true"));
+    it("asks before an empty one is created, which changes no text", () => {
+      expectAsked(write("new/.npmrc", ""), what);
+    });
+
+    it("asks before any edit of an existing one, also one that removes settings", () => {
+      expectAsked(edit(".npmrc", "fund=false", "fund=true"), what);
+      expectAsked(edit(".npmrc", "audit-level=high\n", ""), what);
+      expectAsked(
+        multiEdit(".npmrc", [{ old_string: "fund", new_string: "fund" }]),
+        what,
+      );
+    });
+
+    it("knows the name in any letter case (macOS opens .NPMRC as .npmrc)", () => {
+      expectAsked(write(".NPMRC", "offline=true\n"), what);
+      expectAsked(write("docs/.Npmrc", "offline=true\n"), what);
+      expectAllowed(write("docs/npmrc.md", "offline=true\n"));
+    });
+
+    it("ignores .npmrc files in node_modules", () => {
+      expectAllowed(write("node_modules/x/.npmrc", "offline=true\n"));
+    });
   });
 
   it("asks before section 7 of AGENTS.md changes, subsections included", () => {
@@ -660,6 +841,17 @@ describe("Bash", () => {
         "scripts/check-dependency-policy.mjs",
       ],
       ["cp /tmp/package.json .", "./package.json"],
+      // Into a folder that is not guarded itself, by the trailing slash.
+      ["cp /tmp/package.json other/dir/", "other/dir/package.json"],
+      ["cp /tmp/x/.npmrc other/dir/", "other/dir/.npmrc"],
+      ["cp -t other/dir /tmp/package.json", "other/dir/package.json"],
+      // macOS opens .NPMRC as .npmrc.
+      ["echo offline=true > .NPMRC", ".NPMRC"],
+      ["cp /tmp/x docs/.Npmrc", "docs/.Npmrc"],
+      [
+        "node -e \"require('fs').writeFileSync('.NPMRC', 'offline=true')\"",
+        ".NPMRC",
+      ],
       ["cp -r /tmp/backup/.claude .", "./.claude"],
       ["mv package.json /tmp/x", "package.json"],
       ["mv .claude /tmp/claude-off", ".claude"],
@@ -733,8 +925,45 @@ describe("Bash", () => {
       ["npm config set registry https://mirror.example/"],
       ["npm c set include prod"],
       ["npm set only prod"],
+      ["npm config set offline true"],
+      ["npm set package-lock=false"],
+      ["npm config set userconfig ./.npmrc"],
     ])("asks before `%s`", (command) => {
       expectAsked(bash(command), "changes npm's audit configuration");
+    });
+
+    it.each([
+      ["npm config set fund false --location=project"],
+      ["npm config set fund=false --location project"],
+      ["npm config set fund false -L project"],
+      ["npm set save-exact true --location=project"],
+      ["npm config delete fund --location=project"],
+      ["npm config edit --location=project"],
+      ["npm config fix --location=project"],
+      ["NPM_CONFIG_LOCATION=project npm config set fund false"],
+      ["export npm_config_location=project; npm config set fund false"],
+      ["npm config set fund false --userconfig .npmrc"],
+      ["npm config set fund false --userconfig=./docs/.npmrc"],
+      ["npm_config_userconfig=.npmrc npm config set fund false"],
+      ["npm config set fund false --globalconfig ./.npmrc"],
+    ])(
+      "asks before `%s`, which writes an .npmrc in the repository",
+      (command) => {
+        expectAsked(
+          bash(command),
+          "creates or writes an .npmrc: the repository must not have one, and npm settings in an .npmrc (offline, package-lock, omit, registry and many more) can make the audit pass with vulnerable packages in the lockfile (through `npm config`)",
+        );
+      },
+    );
+
+    it.each([
+      ["npm config set fund false --location=user"],
+      ["npm config set fund false -g"],
+      ["npm config get offline --location=project"],
+      ["npm config list --location=project"],
+      ["npm install --location=project"],
+    ])("lets `%s` through", (command) => {
+      expectAllowed(bash(command));
     });
 
     it("asks when it cannot read a command that names a guarded file", () => {
@@ -1003,19 +1232,32 @@ describe("pathMatcher", () => {
   });
 });
 
-describe(".npmrc settings", () => {
-  it("are the same list as the policy check's", () => {
+describe("npm's audit settings", () => {
+  it("include offline, package-lock and the settings that name another settings file", () => {
+    expect(NPMRC_AUDIT_KEYS).toEqual([
+      "audit",
+      "audit-level",
+      "omit",
+      "include",
+      "production",
+      "only",
+      "registry",
+      "offline",
+      "package-lock",
+      "userconfig",
+      "globalconfig",
+    ]);
     for (const key of NPMRC_AUDIT_KEYS) {
       expect(isAuditSetting(key)).toBe(true);
     }
-    expect(isAuditSetting("fund")).toBe(false);
-    expect(isAuditSetting("'Omit'[]")).toBe(true);
   });
 
-  it("are found in .npmrc text", () => {
-    expect(
-      auditSettingsOf("fund=false\n# omit=dev\n; audit=false\n omit = dev \n"),
-    ).toBe("omit = dev");
+  it("are known in any spelling npm accepts", () => {
+    expect(isAuditSetting("'Omit'[]")).toBe(true);
+    expect(isAuditSetting("PACKAGE_LOCK")).toBe(true);
+    expect(isAuditSetting("@acme:registry")).toBe(true);
+    expect(isAuditSetting("fund")).toBe(false);
+    expect(isAuditSetting("package-lock-only")).toBe(false);
   });
 });
 
@@ -1155,6 +1397,49 @@ describe("contentAfter", () => {
     ).toBe("$&$&");
   });
 
+  it("reads Windows line endings as Unix ones, in the file and in the edit", () => {
+    expect(lf("a\r\nb\r\n")).toBe("a\nb\n");
+    expect(lf("a\rb")).toBe("a\rb");
+    expect(
+      contentAfter("Edit", { old_string: "a\nb", new_string: "c" }, "a\r\nb"),
+    ).toBe("c");
+    expect(
+      contentAfter(
+        "Edit",
+        { old_string: "a\r\nb", new_string: "c\r\nd" },
+        "a\nb",
+      ),
+    ).toBe("c\nd");
+    expect(contentAfter("Write", { content: "x\r\ny" }, "")).toBe("x\ny");
+  });
+
+  it("throws when a text to replace is not there", () => {
+    expect(() =>
+      contentAfter("Edit", { old_string: "z", new_string: "b" }, "a"),
+    ).toThrow(EditMismatch);
+    expect(() =>
+      contentAfter(
+        "MultiEdit",
+        {
+          edits: [
+            { old_string: "a", new_string: "b" },
+            { old_string: "a", new_string: "c" },
+          ],
+        },
+        "a",
+      ),
+    ).toThrow("the text to replace is not in the file as the guard reads it");
+  });
+
+  it("creates a missing file from an empty old_string, and leaves an existing one", () => {
+    expect(
+      contentAfter("Edit", { old_string: "", new_string: "new" }, ""),
+    ).toBe("new");
+    expect(
+      contentAfter("Edit", { old_string: "", new_string: "new" }, "old"),
+    ).toBe("old");
+  });
+
   it("applies MultiEdit edits in order", () => {
     expect(
       contentAfter(
@@ -1204,6 +1489,30 @@ describe("yamlBlock", () => {
   it("finds a key with an inline value, and none that is missing", () => {
     expect(yamlBlock("on: [push]\njobs:\n", "on", 0)).toBe("on: [push]");
     expect(yamlBlock(CI, "missing", 2)).toBeNull();
+  });
+});
+
+describe("otherTopLevel", () => {
+  it("is empty for the plain keys that cannot reach the audit, and for on: and env:", () => {
+    expect(otherTopLevel(CI)).toEqual([]);
+    expect(
+      otherTopLevel(
+        "# c\nname: x\nrun-name: y\npermissions: {}\nconcurrency:\n  group: g\n",
+      ),
+    ).toEqual([]);
+  });
+
+  it("is every other top-level line with the lines below it", () => {
+    expect(
+      otherTopLevel(
+        'name: CI\ndefaults :\n  run:\n\n    # c\n    shell: "true {0}"\njobs:\n  x: 1\n? k\n: v\n\tenv:\n',
+      ),
+    ).toEqual([
+      'defaults :\n  run:\n    shell: "true {0}"',
+      "? k",
+      ": v",
+      "\tenv:",
+    ]);
   });
 });
 

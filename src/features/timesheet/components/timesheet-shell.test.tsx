@@ -276,13 +276,23 @@ describe("SchoolAssistantApp on a page left open overnight", () => {
     expect(dateField()).toHaveValue("2027-02-01");
   });
 
-  it("stays on a day the user went to", async () => {
+  it("stays on a day, week and month the user went to", async () => {
     const { user, refreshAt } = renderAt(SUNDAY_1600_BERLIN);
     await user.click(button("Vorherige Woche"));
     expect(heading()).toHaveTextContent("Sonntag, 24. Januar");
+    await openTab(user, "Woche");
+    await user.click(button("Vorherige Woche"));
+    expect(heading()).toHaveTextContent("18.–24. Jan");
+    await openTab(user, "Lehrer Ansicht");
+    await user.click(button("Vorheriger Monat"));
+    expect(heading()).toHaveTextContent("Dezember 2026");
 
     refreshAt(MONDAY_0800_BERLIN);
 
+    expect(heading()).toHaveTextContent("Dezember 2026");
+    await openTab(user, "Woche");
+    expect(heading()).toHaveTextContent("18.–24. Jan");
+    await openTab(user, "Tag");
     expect(heading()).toHaveTextContent("Sonntag, 24. Januar");
     expect(dayLabel()).toHaveTextContent("8 Tage zurück");
   });

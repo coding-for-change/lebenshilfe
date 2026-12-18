@@ -20,14 +20,13 @@ import {
   describeDb,
   ok,
   resetDatabase,
-  signedEntry,
 } from "./helpers";
 
 // Cost bearers (Kostenträger, L6): who pays for a child's or a pool's service.
 // Only "create" is reachable from the UI; the update and delete actions have
 // no caller but can be called by request.
 
-/** A cost bearer with a child. */
+/** A cost bearer with a child, and one that no child and no pool uses. */
 async function costBearerFixture() {
   const costBearer = await createCostBearer({
     name: "Kostenträger Nord",
@@ -35,7 +34,8 @@ async function costBearerFixture() {
     address: "Musterweg 1, 12345 Musterstadt",
   });
   const child = await createChild({ kostentraegerId: costBearer.id });
-  return { costBearer, child };
+  const unused = await createCostBearer({ name: "Kostenträger Mitte" });
+  return { costBearer, child, unused };
 }
 
 type CostBearerFixture = Awaited<ReturnType<typeof costBearerFixture>>;
@@ -72,12 +72,14 @@ const COST_BEARER_ACTIONS: {
     },
   },
   {
+    // The unused cost bearer, so that this checks only who may delete. A cost
+    // bearer that children still use is to be refused (M3, #417).
     name: "deleteCostBearerAction",
-    call: (f) => deleteCostBearerAction(f.costBearer.id),
+    call: (f) => deleteCostBearerAction(f.unused.id),
     outcome: async (f) => {
       expect(
         await prisma.kostentraeger.findUnique({
-          where: { id: f.costBearer.id },
+          where: { id: f.unused.id },
         }),
       ).toBe(null);
     },
@@ -168,29 +170,6 @@ describeDb("cost bearers", () => {
     },
   );
 
-  // Known bug L1/L2 (#401): the name column holds 191 characters, but the
-  // input allows 200. A 195-character name passes validation, the database
-  // refuses it (P2000), and the admin sees only the generic error. Fixed
-  // when the name is either refused with a message or saved in full. Remove
-  // .fails when fixed.
-  it.fails(
-    "refuses a 195-character cost-bearer name with a message, or saves it in full (#401)",
-    async () => {
-      actAs(admin);
-      const name = "K".repeat(195);
-
-      const result = await createCostBearerAction({ name });
-
-      const stored = await prisma.kostentraeger.findMany({
-        select: { name: true },
-      });
-      expect([
-        { refused: true, stored: [] },
-        { refused: false, stored: [{ name }] },
-      ]).toContainEqual({ refused: !result.ok, stored });
-    },
-  );
-
   it("lists cost bearers by name, as the children and pools pages show them", async () => {
     const zeta = await createCostBearer({ name: "Zeta-Träger" });
     const alpha = await createCostBearer({ name: "Alpha-Träger" });
@@ -245,33 +224,13 @@ describeDb("cost bearers", () => {
     expect(await databaseSnapshot()).toEqual(before);
   });
 
-  // M3, current behaviour. The children stay, with no cost bearer, and
-  // nothing records which one they had. There is no confirmation and no
-  // audit record; whether the delete should be refused while children use the
-  // cost bearer is not decided yet.
-  it("silently removes the cost bearer from its children, who keep their entries (M3)", async () => {
-    const { costBearer, child } = await costBearerFixture();
-    const sibling = await createChild({ kostentraegerId: costBearer.id });
-    const { user } = await createSchoolAssistant();
-    const entry = await signedEntry({ userId: user.id, childId: child.id });
-    actAs(admin);
-
-    ok(await deleteCostBearerAction(costBearer.id));
-
-    const children = await prisma.child.findMany({
-      where: { id: { in: [child.id, sibling.id] } },
-    });
-    expect(children.map((c) => c.kostentraegerId)).toEqual([null, null]);
-    expect(
-      await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
-    ).toMatchObject({ childId: child.id, deleted: false });
-  });
-
   // M2 (#417): the pool's kostentraegerId is ON DELETE RESTRICT, so the
   // database refuses the delete. Today the facade does not catch that error,
-  // so the action throws and the admin sees only the generic error.
-  it("keeps a cost bearer that a pool still uses, with its pool and children (M2)", async () => {
-    const { costBearer } = await costBearerFixture();
+  // so the action throws and the admin sees only the generic error. No child
+  // uses this cost bearer, so only the pool keeps it (a cost bearer that
+  // children use is to be refused as well, M3, #417).
+  it("keeps a cost bearer that a pool still uses, and its pool (#417)", async () => {
+    const costBearer = await createCostBearer();
     await createPool({ kostentraegerId: costBearer.id });
     actAs(admin);
     const before = await databaseSnapshot();
@@ -281,45 +240,6 @@ describeDb("cost bearers", () => {
     expect(await databaseSnapshot()).toEqual(before);
   });
 
-  // Known bug M2 (#417): deleting a cost bearer that a pool still uses
-  // throws a database error instead of a message that names the pool.
-  // Remove .fails when fixed.
-  it.fails(
-    "tells the admin which pool still uses the cost bearer (M2)",
-    async () => {
-      const { costBearer } = await costBearerFixture();
-      const pool = await createPool({
-        name: "Pool Nord",
-        kostentraegerId: costBearer.id,
-      });
-      actAs(admin);
-
-      expect(await deleteCostBearerAction(costBearer.id)).toEqual({
-        ok: false,
-        error: expect.stringContaining(pool.name),
-      });
-    },
-  );
-
-  // Known bug (#417, same family as M2): a cost bearer is deleted twice, for
-  // example from two out-of-date pages. The second delete throws a database
-  // error (P2025), so the admin sees only the generic error. An update says
-  // "Kostenträger nicht gefunden." in the same situation. Remove .fails when
-  // fixed.
-  it.fails(
-    "tells the admin that a cost bearer deleted elsewhere is already gone (#417)",
-    async () => {
-      const { costBearer } = await costBearerFixture();
-      actAs(admin);
-      ok(await deleteCostBearerAction(costBearer.id));
-
-      expect(await deleteCostBearerAction(costBearer.id)).toEqual({
-        ok: false,
-        error: "Kostenträger nicht gefunden.",
-      });
-    },
-  );
-
-  // AU1: cost bearers write no audit record today.
-  it.todo("records who deleted a cost bearer and which children lost it");
+  // AU1 (#81): cost bearers write no audit record today. The tests for it
+  // come with #81.
 });

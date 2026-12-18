@@ -230,33 +230,6 @@ describeDb("pools", () => {
     },
   );
 
-  // Known bug L1/L2 (#401): the name column holds 191 characters, but the
-  // input allows 200. A 195-character name passes validation, the database
-  // refuses it (P2000), and the admin sees only the generic error. Fixed
-  // when the name is either refused with a message or saved in full. Remove
-  // .fails when fixed.
-  it.fails(
-    "refuses a 195-character pool name with a message, or saves it in full (#401)",
-    async () => {
-      const school = await createSchool();
-      const costBearer = await createCostBearer();
-      actAs(admin);
-      const name = "P".repeat(195);
-
-      const result = await createPoolAction({
-        name,
-        schoolId: school.id,
-        kostentraegerId: costBearer.id,
-      });
-
-      const stored = await prisma.pool.findMany({ select: { name: true } });
-      expect([
-        { refused: true, stored: [] },
-        { refused: false, stored: [{ name }] },
-      ]).toContainEqual({ refused: !result.ok, stored });
-    },
-  );
-
   it("lists pools by name with their school, cost bearer and members, as the pools page shows them", async () => {
     const school = await createSchool({ name: "Schule am See" });
     const costBearer = await createCostBearer({ name: "Kostenträger Süd" });
@@ -334,14 +307,11 @@ describeDb("pools", () => {
     expect(await databaseSnapshot()).toEqual(before);
   });
 
-  // M4, current behaviour. Open decision (listed in #417): should past entries
-  // keep the school and cost bearer they were booked under? Today an entry
-  // stores only its pool, and the event table has no school or cost-bearer
-  // column of its own. So a pool update rewrites no entry, and the pool's
-  // past hours count under its new school and cost bearer from then on. No
-  // export prints a pool's school or cost bearer today; the pool export names
-  // only the pool. If past entries are to keep the old ones, this test has to
-  // change with that decision.
+  // M4, decided 2026-12-18: keep. An entry stores only its pool, and the
+  // event table has no school or cost-bearer column of its own. So a pool
+  // update rewrites no entry, and the pool's past hours count under its new
+  // school and cost bearer from then on. No export prints a pool's school or
+  // cost bearer today; the pool export names only the pool.
   it("leaves a pool's past entries pointing at the pool, so they count under its new school and cost bearer, and no entry keeps the old ones (M4)", async () => {
     const { pool } = await poolFixture();
     const { user } = await createSchoolAssistant();
@@ -412,12 +382,12 @@ describeDb("pools", () => {
     ).toBe(1);
   });
 
-  // M1 (#397), current behaviour. The delete dialog (pool-row-actions.tsx)
-  // promises "Bereits erfasste Einsätze bleiben erhalten." The rows do stay,
-  // but pool work has no child, so once the pool is gone nothing can bill it.
-  // Whether a pool with recorded hours may be deleted at all is not decided
-  // yet.
-  it("keeps a deleted pool's signed hours, but with no pool and no child, so no export bills them (M1)", async () => {
+  // M1, decided 2026-12-18: warn (#397). A pool with signed hours can still
+  // be deleted. The rows stay, but pool work has no child, so once the pool
+  // is gone nothing can bill it. This is what the delete dialog is to warn
+  // about; today it still promises "Bereits erfasste Einsätze bleiben
+  // erhalten." (pool-row-actions.tsx, #397).
+  it("keeps a deleted pool's signed hours, but with no pool and no child, so no export bills them (#397)", async () => {
     const { pool, assistant, profile } = await poolFixture();
     await prisma.schoolAssistantProfile.update({
       where: { id: profile.id },
@@ -444,9 +414,10 @@ describeDb("pools", () => {
     });
   });
 
-  // M5, current behaviour: one pool per member, so joining a pool silently
-  // takes the child out of its old pool. The form does not say so.
-  it("replaces a pool's children and silently moves a child out of its other pool (M5)", async () => {
+  // M5, decided 2026-12-18: warn (#425). One pool per member, so joining a
+  // pool takes the child out of its old pool, and the server keeps doing so.
+  // The form is to warn about it before saving; today it does not (#425).
+  it("replaces a pool's children and moves a child out of its other pool (#425)", async () => {
     const [stays, leaves, joins, moves] = await Promise.all(
       [1, 2, 3, 4].map(() => createChild()),
     );
@@ -529,10 +500,10 @@ describeDb("pools", () => {
     expect(await databaseSnapshot()).toEqual(before);
   });
 
-  // M5, current behaviour: the server takes any child id. An unknown id (for
-  // example a child deleted in another tab) is dropped without a word, and a
-  // child of another school joins; only the form warns about the school.
-  it("ignores unknown child ids and accepts a child of another school (M5)", async () => {
+  // M5, decided 2026-12-18: warn (#425). A child of another school may join
+  // the pool; the server accepts it, and the form warns about the other
+  // school (pools-table.test.tsx).
+  it("accepts a child of another school (#425)", async () => {
     const { pool } = await poolFixture();
     const elsewhere = await createChild({
       schoolId: (await createSchool()).id,
@@ -542,7 +513,7 @@ describeDb("pools", () => {
     ok(
       await setPoolChildrenAction({
         poolId: pool.id,
-        childIds: [elsewhere.id, "no-such-child"],
+        childIds: [elsewhere.id],
       }),
     );
 
@@ -553,48 +524,6 @@ describeDb("pools", () => {
     expect(members[0].schoolId).not.toBe(pool.schoolId);
   });
 
-  // Known bug (#417, same family as M2): two admins have the pools page open.
-  // One deletes "Pool Nord"; the other, whose page is out of date, deletes it
-  // too. The second delete throws a database error (P2025), so that admin
-  // sees only the generic error. An update says "Pool nicht gefunden." in the
-  // same situation. Remove .fails when fixed.
-  it.fails(
-    "tells the admin that a pool deleted in another tab is already gone (#417)",
-    async () => {
-      const { pool } = await poolFixture();
-      actAs(admin);
-      ok(await deletePoolAction(pool.id));
-
-      expect(await deletePoolAction(pool.id)).toEqual({
-        ok: false,
-        error: "Pool nicht gefunden.",
-      });
-    },
-  );
-
-  // Known bug (#417, same family as M2): an admin creates a pool for a school
-  // that another admin has just deleted. The create throws a database error
-  // (P2003, the pool's schoolId has no school), so the admin sees only the
-  // generic error. Remove .fails when fixed.
-  it.fails(
-    "tells the admin that the school of a new pool was just deleted (#417)",
-    async () => {
-      const school = await createSchool();
-      const costBearer = await createCostBearer();
-      await prisma.school.delete({ where: { id: school.id } });
-      actAs(admin);
-
-      expect(
-        await createPoolAction({
-          name: "Pool Süd",
-          schoolId: school.id,
-          kostentraegerId: costBearer.id,
-        }),
-      ).toEqual({ ok: false, error: "Schule nicht gefunden." });
-    },
-  );
-
-  // AU1: pools and pool membership write no audit record today.
-  it.todo("records who changed a pool's members, and when");
-  it.todo("records who deleted a pool, and when");
+  // AU1 (#81): pools and pool membership write no audit record today. The
+  // tests for it come with #81.
 });

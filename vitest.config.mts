@@ -6,7 +6,8 @@ import { coverageExclude, coverageInclude } from "./scripts/coverage-scope.mjs";
 // `npm run test:coverage` for the coverage report in coverage/.
 // - src/**/*.test.ts, scripts/**/*.test.*: unit tests next to the code; they
 //   never touch a database.
-// - src/**/*.test.tsx: React component tests, run in jsdom.
+// - src/**/*.test.tsx: React component tests, run in jsdom; tests/**/*.test.tsx
+//   for the DOM test setup itself.
 // - tests/unit: unit tests that span features.
 // - tests/db: tests against a real MySQL, only when TEST_DATABASE_URL points
 //   at a test database (see tests/setup.ts); skipped otherwise.
@@ -42,7 +43,7 @@ export default defineConfig({
         test: {
           name: "dom",
           environment: "jsdom",
-          include: ["src/**/*.test.tsx"],
+          include: ["src/**/*.test.tsx", "tests/**/*.test.tsx"],
           setupFiles: ["./tests/setup-dom.ts"],
         },
       },

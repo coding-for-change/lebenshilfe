@@ -305,9 +305,13 @@ describe("SchoolAssistantApp on a page left open overnight", () => {
 
     refreshAt("2027-02-01T23:30:00.000Z");
 
-    // What was typed stays, the date included.
+    // What was typed stays, the date included, and the field says that the
+    // date is now yesterday.
     expect(dateField()).toHaveValue("2027-02-01");
     expect(screen.getByLabelText("Notiz (optional)")).toHaveValue("Ausflug");
+    expect(dateField()).toHaveAccessibleDescription(
+      "Inzwischen ist ein neuer Tag: Das Datum ist gestern. Bitte prüfen.",
+    );
 
     await user.keyboard("{Escape}");
     expect(dayLabel()).toHaveTextContent("Heute");
@@ -315,5 +319,24 @@ describe("SchoolAssistantApp on a page left open overnight", () => {
     await user.click(button("Neuer Eintrag"));
     expect(dateField()).toHaveValue("2027-02-02");
     expect(screen.getByLabelText("Notiz (optional)")).toHaveValue("");
+    expect(dateField()).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("says at an open entry form's date when the day changed offline", async () => {
+    const { user } = renderAt(SUNDAY_2330_BERLIN);
+    await user.click(button("Neuer Eintrag"));
+    expect(dateField()).not.toHaveAttribute("aria-describedby");
+
+    // No refresh: the page only learns the time from the device when it
+    // comes back into view, at 00:30 in Berlin while UTC still has Sunday.
+    vi.setSystemTime(new Date(MONDAY_0030_BERLIN));
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(dateField()).toHaveValue("2027-01-31");
+    expect(dateField()).toHaveAccessibleDescription(
+      "Inzwischen ist ein neuer Tag: Das Datum ist gestern. Bitte prüfen.",
+    );
   });
 });

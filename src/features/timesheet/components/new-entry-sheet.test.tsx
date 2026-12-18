@@ -1,7 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { emptyAssignmentsByWeekday } from "../weekday";
+import { todayIsoBerlin } from "@/lib/dates";
+import { runInTimeZone } from "../../../../tests/time-zone";
+import {
+  emptyAssignmentsByWeekday,
+  type AssignmentsByWeekday,
+} from "../weekday";
 import { NewEntrySheet } from "./new-entry-sheet";
 
 // The Server Actions the form calls on submit; these tests never submit, so
@@ -26,6 +31,7 @@ function openForm(now: string, defaultDate: string) {
     <NewEntrySheet
       open
       onOpenChange={() => {}}
+      todayIso={todayIsoBerlin(new Date(now))}
       defaultDate={new Date(`${defaultDate}T00:00:00.000Z`)}
       assignedChildren={[]}
       assignmentsByWeekday={emptyAssignmentsByWeekday()}
@@ -93,3 +99,156 @@ describe("NewEntrySheet date field", () => {
     expect(date).toHaveAttribute("max", "2026-12-01");
   });
 });
+
+const CHILD = {
+  id: "child-1",
+  firstName: "Ben",
+  lastName: "Beispiel",
+  vorviertelstunde: false,
+  nachviertelstunde: false,
+};
+
+// The child is assigned from Monday to Friday.
+const SCHOOL_DAYS: AssignmentsByWeekday = {
+  ...emptyAssignmentsByWeekday(),
+  mon: [CHILD.id],
+  tue: [CHILD.id],
+  wed: [CHILD.id],
+  thu: [CHILD.id],
+  fri: [CHILD.id],
+};
+
+/**
+ * The form as the time recording shows it at `now` (UTC), with `defaultDate`
+ * preselected. `todayIso` is the page's Berlin date, which moves on at
+ * midnight on a page left open. With the child assigned on school days, a
+ * work entry can be saved.
+ */
+function sheet(now: string, defaultDate: Date, open = true) {
+  return (
+    <NewEntrySheet
+      open={open}
+      onOpenChange={() => {}}
+      todayIso={todayIsoBerlin(new Date(now))}
+      defaultDate={defaultDate}
+      assignedChildren={[CHILD]}
+      assignmentsByWeekday={SCHOOL_DAYS}
+      currentUserName="Testperson Eins"
+      schedules={[]}
+    />
+  );
+}
+
+/**
+ * Opens the form at `now`; `moveTo` lets the clock and the page's today go on.
+ * Like the shell, it hands the form the same Date object until the form is
+ * opened for another day: a new one resets the form.
+ */
+function openFormAt(now: string, defaultDate: string) {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
+  let shownDate = new Date(`${defaultDate}T00:00:00.000Z`);
+  const { rerender } = render(sheet(now, shownDate));
+  const moveTo = (later: string, { open = true, date = defaultDate } = {}) => {
+    vi.setSystemTime(new Date(later));
+    const next = new Date(`${date}T00:00:00.000Z`);
+    if (next.getTime() !== shownDate.getTime()) shownDate = next;
+    rerender(sheet(later, shownDate, open));
+  };
+  return { date: screen.getByLabelText("Datum"), moveTo };
+}
+
+const hint = () => screen.queryByText(/Inzwischen ist ein neuer Tag/);
+
+// Berlin is UTC+1 in winter: 22:30 UTC is 23:30 in Berlin, 23:30 UTC is 00:30
+// on the next day.
+const TUESDAY_2330_BERLIN = "2027-02-02T22:30:00.000Z";
+const WEDNESDAY_0030_BERLIN = "2027-02-02T23:30:00.000Z";
+
+// A form left open overnight keeps its date, so nothing typed is lost. When
+// that date is still the day the form was opened on, the form says so at the
+// field. The day changes at midnight in Berlin; the tests run on devices in
+// other time zones, so they don't pass by chance with the device's own date.
+describe.each(["UTC", "America/New_York"])(
+  "NewEntrySheet left open past midnight, on a device in %s",
+  (timeZone) => {
+    runInTimeZone(timeZone);
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("says at the date field that the date is now yesterday, and keeps it", () => {
+      const { date, moveTo } = openFormAt(TUESDAY_2330_BERLIN, "2027-02-02");
+      expect(hint()).toBeNull();
+      expect(date).not.toHaveAttribute("aria-describedby");
+
+      moveTo(WEDNESDAY_0030_BERLIN);
+
+      expect(hint()).toBeVisible();
+      expect(date).toHaveAccessibleDescription(
+        "Inzwischen ist ein neuer Tag: Das Datum ist gestern. Bitte prüfen.",
+      );
+      // The date stays, and the entry can still be saved.
+      expect(date).toHaveValue("2027-02-02");
+      expect(
+        screen.getByRole("button", { name: "Speichern & signieren" }),
+      ).toBeEnabled();
+    });
+
+    it("says how many days back the date lies after a weekend", () => {
+      // Friday 16:00 and Monday 08:00 in Berlin.
+      const { date, moveTo } = openFormAt(
+        "2027-02-05T15:00:00.000Z",
+        "2027-02-05",
+      );
+
+      moveTo("2027-02-08T07:00:00.000Z");
+
+      expect(date).toHaveAccessibleDescription(
+        "Inzwischen ist ein neuer Tag: Das Datum liegt 3 Tage zurück. Bitte prüfen.",
+      );
+      expect(date).toHaveValue("2027-02-05");
+    });
+
+    it("gives no hint for an earlier day the user picked in the form", () => {
+      const { date, moveTo } = openFormAt(TUESDAY_2330_BERLIN, "2027-02-02");
+      fireEvent.change(date, { target: { value: "2027-02-01" } });
+
+      moveTo(WEDNESDAY_0030_BERLIN);
+
+      expect(date).toHaveValue("2027-02-01");
+      expect(hint()).toBeNull();
+      expect(date).not.toHaveAttribute("aria-describedby");
+    });
+
+    it("gives no hint for an earlier day the form was opened on", () => {
+      // The user went back a day in the day view and pressed "+".
+      const { date, moveTo } = openFormAt(TUESDAY_2330_BERLIN, "2027-02-01");
+
+      moveTo(WEDNESDAY_0030_BERLIN);
+
+      expect(date).toHaveValue("2027-02-01");
+      expect(hint()).toBeNull();
+    });
+
+    it("gives no hint on a form opened on the new day", () => {
+      const { date } = openFormAt(WEDNESDAY_0030_BERLIN, "2027-02-03");
+
+      expect(date).toHaveValue("2027-02-03");
+      expect(hint()).toBeNull();
+      expect(date).not.toHaveAttribute("aria-describedby");
+    });
+
+    it("gives no hint on a form reopened on the new day, also for the day before", () => {
+      const { moveTo } = openFormAt(TUESDAY_2330_BERLIN, "2027-02-02");
+      moveTo(TUESDAY_2330_BERLIN, { open: false });
+
+      // Closed over midnight, then opened again for Tuesday on purpose.
+      moveTo(WEDNESDAY_0030_BERLIN, { open: false });
+      moveTo(WEDNESDAY_0030_BERLIN, { date: "2027-02-02" });
+
+      expect(screen.getByLabelText("Datum")).toHaveValue("2027-02-02");
+      expect(hint()).toBeNull();
+    });
+  },
+);

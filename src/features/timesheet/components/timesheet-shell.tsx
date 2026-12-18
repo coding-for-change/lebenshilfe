@@ -175,7 +175,8 @@ export function SchoolAssistantApp({
   const [newEntryOpen, setNewEntryOpen] = useState(false);
   // The date a new entry starts with: the selected day when the form opened.
   // It stays put while the form is open, so a new day (below) doesn't reset a
-  // half-filled form.
+  // half-filled form; the form then says at the field that the date is no
+  // longer today.
   const [newEntryDate, setNewEntryDate] = useState(today);
   const [confirmDismissed, setConfirmDismissed] = useState(false);
 
@@ -441,6 +442,7 @@ export function SchoolAssistantApp({
         <NewEntrySheet
           open={newEntryOpen}
           onOpenChange={setNewEntryOpen}
+          todayIso={todayIso}
           defaultDate={newEntryDate}
           assignedChildren={assignedChildren}
           assignmentsByWeekday={assignmentsByWeekday}

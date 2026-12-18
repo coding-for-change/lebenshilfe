@@ -10,6 +10,7 @@ import {
   FileText,
   Info,
   Stethoscope,
+  TriangleAlert,
   User,
   UserPlus,
 } from "lucide-react";
@@ -63,9 +64,24 @@ function isWeekend(iso: string) {
   return dow === 0 || dow === 6;
 }
 
+/**
+ * The hint for a date that was today when the form opened, now that `todayIso`
+ * (both YYYY-MM-DD) is a later day.
+ */
+function staleDateHint(date: string, todayIso: string): string {
+  const days = Math.round(
+    (parseIsoDate(todayIso).getTime() - parseIsoDate(date).getTime()) /
+      86_400_000,
+  );
+  const when = days === 1 ? "ist gestern" : `liegt ${days} Tage zurück`;
+  return `Inzwischen ist ein neuer Tag: Das Datum ${when}. Bitte prüfen.`;
+}
+
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Today's Berlin date (YYYY-MM-DD); it moves on at midnight on a page left open. */
+  todayIso: string;
   defaultDate: Date;
   assignedChildren: ChildOption[];
   assignmentsByWeekday: AssignmentsByWeekday;
@@ -82,6 +98,7 @@ type Props = {
 export function NewEntrySheet({
   open,
   onOpenChange,
+  todayIso,
   defaultDate,
   assignedChildren,
   assignmentsByWeekday,
@@ -194,6 +211,21 @@ export function NewEntrySheet({
     }
     // Start/End are owned by the Stundenplan effect below, not reset here.
   }, [open, defaultDate]);
+
+  // The Berlin date when the form opened. On a page left open overnight
+  // `todayIso` moves on, but the form keeps its date so nothing typed is lost.
+  // While that date is still the day the form opened on, a hint at the field
+  // says it is no longer today. Another day the user picked gets no hint.
+  const [openedOn, setOpenedOn] = useState(todayIso);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (open) setOpenedOn(todayIso);
+  }
+  const dateHint =
+    date === openedOn && todayIso > openedOn
+      ? staleDateHint(date, todayIso)
+      : null;
 
   // Whenever the day's assigned children change (open, date change, or
   // the underlying data updates), preselect the only one if applicable
@@ -570,8 +602,21 @@ export function NewEntrySheet({
                 type="date"
                 value={date}
                 max={allowFutureDate ? undefined : todayIsoBerlin()}
+                aria-describedby={dateHint ? "date-hint" : undefined}
                 onChange={(e) => setDate(e.target.value)}
               />
+              {dateHint && (
+                <p
+                  id="date-hint"
+                  className="flex items-start gap-1.5 rounded-lg border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                >
+                  <TriangleAlert
+                    aria-hidden
+                    className="mt-0.5 size-4 shrink-0"
+                  />
+                  <span>{dateHint}</span>
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2">

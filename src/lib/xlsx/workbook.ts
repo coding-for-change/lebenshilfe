@@ -28,13 +28,21 @@ const REL_NS =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const CONTENT_TYPE = "application/vnd.openxmlformats-officedocument";
 
-// Excel itself stamps every part of an .xlsx with this date; a fixed date
-// also makes the output reproducible. fflate turns it into the zip's DOS time
-// with the local getters (getFullYear …), so it has to be 1 January 1980,
-// 00:00 in the device's time zone, and a date-time string without a zone is
-// read as exactly that. A UTC date would be 31 December 1979 west of UTC,
-// which fflate refuses.
-const ZIP_MTIME = "1980-01-01T00:00:00";
+/**
+ * The time every part of the .xlsx is stamped with: 1 January 1980, 00:00, as
+ * Excel itself does. A fixed time also makes the output reproducible.
+ *
+ * It wants the device's local time on purpose: a zip stores a DOS time, which
+ * has no time zone, and fflate fills it in with the local getters
+ * (getFullYear …). Local midnight is DOS time 0 in every time zone. A UTC
+ * date would be 31 December 1979 west of UTC, which fflate refuses, and 01:00
+ * or later east of it. Made on every call, so it is midnight in the time zone
+ * the zip is written in.
+ */
+function zipMtime(): Date {
+  // eslint-disable-next-line no-restricted-syntax -- a zip's DOS time is local time by definition, see above.
+  return new Date(1980, 0, 1);
+}
 
 function formatNumber(value: number): string {
   if (!Number.isFinite(value)) {
@@ -341,6 +349,6 @@ export class Workbook {
       "xl/sharedStrings.xml": strToU8(strings.toXml()),
     };
     for (const part of sheetParts) files[part.path] = strToU8(part.xml);
-    return zipSync(files, { level: 6, mtime: ZIP_MTIME });
+    return zipSync(files, { level: 6, mtime: zipMtime() });
   }
 }

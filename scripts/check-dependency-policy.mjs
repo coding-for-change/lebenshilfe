@@ -13,9 +13,12 @@
 //    and `env:` that reach it, must be exactly the canonical copy below: the
 //    job runs this script and AUDIT_COMMAND, unconditionally, each with
 //    `shell: bash` (so no `defaults:` can swap in a shell that skips them) and
-//    with nothing that could change what it checks. The workflow may only have
-//    the top-level keys in TOP_LEVEL_KEYS, written plainly, so no `defaults:`
-//    (in any YAML spelling) reaches the audit step.
+//    with nothing that could change what it checks. The job may only be
+//    stricter than its copy (see "Stricter is fine" below): a stricter
+//    --audit-level, and steps added after its last step that only run a
+//    command. The workflow may only have the top-level keys in TOP_LEVEL_KEYS,
+//    written plainly, so no `defaults:` (in any YAML spelling) reaches the
+//    audit step.
 // 4. The repository must not contain an .npmrc, in any folder. npm has well
 //    over a hundred settings, and several make `npm audit` pass with
 //    vulnerable packages in the lockfile (offline=true, package-lock=false,
@@ -62,9 +65,10 @@ export const WARN_DAYS = 30;
 
 // The canonical copy of the audit job and of the workflow-level keys that
 // reach it. ci.yml must match it line for line; only comments, blank lines and
-// the version after `@` in `uses:` (Dependabot updates it) may differ. A
-// change to the job therefore needs a change here too, which the dependency
-// guard asks about and a reviewer sees.
+// the version after `@` in `uses:` (Dependabot updates it) may differ, and in
+// the job what only makes it stricter (see "Stricter is fine" below). Any
+// other change to the job therefore needs a change here too, which the
+// dependency guard asks about and a reviewer sees.
 // Every step that runs a command names its shell (`shell: bash`): a step's own
 // `shell:` wins over the `defaults: run: shell:` of the workflow and the job.
 // Without it, a no-op shell there (`shell: "true {0}"`) would make the steps
@@ -281,23 +285,234 @@ export function significantLines(lines, firstLine = 1) {
     .filter(({ text }) => text.trim() !== "" && !text.trim().startsWith("#"));
 }
 
+// --- Stricter is fine -----------------------------------------------------
+//
+// A frozen job (the audit job here; the test and all-required jobs in
+// check-quality-gates.mjs, which uses this code) may differ from its
+// canonical copy where it is only stricter, so that such a change passes in
+// one pull request, also on the base branch's copy of a check, which compares
+// with its own canonical copy. Only two things count as stricter; any other
+// difference still needs a person's approval and a new canonical copy:
+//
+// 1. A value of a frozen command that may only get stricter, in the same
+//    command at the same place (StricterValue): --audit-level here, --min of
+//    the changed-lines gate in check-quality-gates.mjs.
+// 2. Steps added after the last step of the job, each with exactly `run:`
+//    and `shell: bash` and at most a `name:`: no `if:`, `continue-on-error:`,
+//    `env:`, `uses:`, `with:`, `id:`, `working-directory:` or
+//    `timeout-minutes:`. GitHub runs such a step after every step before it,
+//    and only when they all passed, so it cannot change what they found; when
+//    it fails, the job fails. Its own `shell: bash` wins over any `defaults:`.
+//
+// The guards (.claude/hooks/) use isSameOrStricter() to let these changes
+// through without asking.
+
 /**
- * How `block` (blocksOf()) differs from `canonical` (text), or null when it
- * does not: the first line that differs, as { line, expected, found }.
+ * npm's audit levels, from the least to the most severe; `none` fails on
+ * nothing. `npm audit --audit-level=<level>` fails on any finding at that
+ * level or above (npm-audit-report, lib/exit-code.js), so a level earlier in
+ * this list fails on everything a later one fails on, and more.
  */
-export function differenceFrom(block, canonical) {
-  const found = significantLines(block.lines, block.line);
-  const expected = significantLines(canonical.split("\n"));
-  for (let i = 0; i < Math.max(found.length, expected.length); i++) {
-    if (found[i]?.text !== expected[i]?.text) {
+export const AUDIT_LEVELS = [
+  "info",
+  "low",
+  "moderate",
+  "high",
+  "critical",
+  "none",
+];
+
+/**
+ * A value of a frozen command that may only get stricter: `pattern` matches
+ * the command with the value as its second group; the first and an optional
+ * third group are the rest of the command, which must stay the same.
+ * `stricter(found, expected)`: whether `found` is the same or stricter.
+ * `rule(expected)`: what may change, for the message.
+ * @typedef {{ pattern: RegExp, stricter: (found: string, expected: string) => boolean, rule: (expected: string) => string }} StricterValue
+ */
+
+/** @type {StricterValue} The --audit-level of AUDIT_COMMAND. */
+export const STRICTER_AUDIT_LEVEL = {
+  pattern: /^(npm audit --audit-level=)(\S+)( .*)?$/,
+  stricter: (found, expected) =>
+    AUDIT_LEVELS.includes(found) &&
+    AUDIT_LEVELS.indexOf(found) <= AUDIT_LEVELS.indexOf(expected),
+  rule: (expected) => {
+    const stricter = AUDIT_LEVELS.slice(0, AUDIT_LEVELS.indexOf(expected));
+    return `--audit-level may only stay ${[expected, ...stricter.reverse()].join(", ").replace(/, ([^,]*)$/, " or $1")}`;
+  },
+};
+
+/** What may be stricter in the audit job than in its canonical copy. */
+export const JOB_STRICTER = { stricter: [STRICTER_AUDIT_LEVEL], steps: true };
+
+/** What a step added at the end of a frozen job may have, for messages. */
+export const ADDED_STEP_RULE =
+  "a step added after the last one may only run a command: `run:` and `shell: bash`, once each, and at most a `name:`, nothing else";
+
+// The steps of a frozen job are at jobs.<id>.steps, so with the two-space
+// indentation of the canonical copies a step starts with `      - ` and its
+// keys are at 8 spaces; the lines of a `run: |` block below them at 9 or more.
+const ADDED_STEP = /^ {6}- (.*)$/;
+const ADDED_KEY = /^ {8}(\S.*)$/;
+const ADDED_BLOCK_LINE = /^ {9,}\S/;
+const ADDED_ENTRY = /^(name|run|shell): (\S.*)$/;
+const BLOCK_SCALAR = /^[|>][-+]?$/;
+const RUN_LINE = /^(\s*(?:- )?run: )(.*)$/;
+
+/**
+ * Whether `lines` (no blank lines or comments, see significantLines()) are
+ * steps that may be added after the last step of a frozen job (2. above):
+ * null when they are, otherwise { index } of the first line that is not
+ * part of an added step, or { index, reason } for an added step that has
+ * something else or misses a key.
+ */
+export function addedStepsProblem(lines) {
+  let step = null;
+  const incomplete = () =>
+    step !== null && !(step.keys.has("run") && step.keys.has("shell"));
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trimEnd();
+    const start = ADDED_STEP.exec(line);
+    // Not part of a step: a line of the step before, or of the job.
+    if (start === null && (step === null || !line.startsWith(" ".repeat(8)))) {
+      return { index: i };
+    }
+    if (start === null && step.block && ADDED_BLOCK_LINE.test(line)) continue;
+    if (start !== null) {
+      if (incomplete()) return { index: step.index, reason: ADDED_STEP_RULE };
+      step = { index: i, keys: new Set(), block: false };
+    }
+    const entry = ADDED_ENTRY.exec(
+      start?.[1] ?? ADDED_KEY.exec(line)?.[1] ?? "",
+    );
+    if (
+      entry === null ||
+      step.keys.has(entry[1]) ||
+      (entry[1] === "shell" && entry[2] !== "bash")
+    ) {
+      return { index: i, reason: ADDED_STEP_RULE };
+    }
+    step.keys.add(entry[1]);
+    step.block = entry[1] === "run" && BLOCK_SCALAR.test(entry[2]);
+  }
+  return incomplete() ? { index: step.index, reason: ADDED_STEP_RULE } : null;
+}
+
+/**
+ * Null when the line `found` is the line `expected` or only stricter in a
+ * value of `stricter` (StricterValue[]); otherwise {}, with a `reason` when
+ * only such a value differs, but not to a stricter one. Both are strings.
+ */
+function lineProblem(expected, found, stricter) {
+  if (found === expected) return null;
+  const was = RUN_LINE.exec(expected);
+  const now = RUN_LINE.exec(found);
+  if (was === null || now === null || was[1] !== now[1]) return {};
+  for (const value of stricter) {
+    const before = value.pattern.exec(was[2]);
+    const after = value.pattern.exec(now[2]);
+    if (
+      before === null ||
+      after === null ||
+      before[1] !== after[1] ||
+      before[3] !== after[3]
+    ) {
+      continue;
+    }
+    return value.stricter(after[2], before[2])
+      ? null
+      : { reason: value.rule(before[2]) };
+  }
+  return {};
+}
+
+/**
+ * Where the lines `found` differ from the lines `expected` (both without
+ * blank lines and comments) other than by being stricter, or null:
+ * { index (in `found`), expected, found (null for no line), reason? }.
+ * `stricter`: the values that may get stricter (StricterValue[]); `steps`:
+ * whether steps may be added at the end (only for a job).
+ */
+export function stricterDifference(
+  expected,
+  found,
+  { stricter = [], steps = false } = {},
+) {
+  for (let i = 0; i < expected.length; i++) {
+    const problem =
+      i < found.length ? lineProblem(expected[i], found[i], stricter) : {};
+    if (problem !== null) {
       return {
-        line: found[i]?.line ?? found.at(-1)?.line ?? block.line,
-        expected: expected[i]?.text.trim() ?? null,
-        found: found[i]?.text.trim() ?? null,
+        index: i,
+        expected: expected[i],
+        found: found[i] ?? null,
+        ...problem,
       };
     }
   }
-  return null;
+  if (found.length === expected.length) return null;
+  const problem = steps
+    ? addedStepsProblem(found.slice(expected.length))
+    : { index: 0 };
+  if (problem === null) return null;
+  const index = expected.length + problem.index;
+  return { ...problem, index, expected: null, found: found[index] };
+}
+
+/**
+ * Whether the lines `after` of a job are the lines `before`, or only
+ * stricter: a value of `stricter` (StricterValue[]) that got stricter, or
+ * steps added after the last step (between its last line and any blank lines
+ * and comments that end the job). Unlike the comparison with the canonical
+ * copy, every other change counts, also of a comment or a blank line. Null
+ * stands for no job; it is only the same as no job. For the guards.
+ */
+export function isSameOrStricter(before, after, stricter = []) {
+  if (before === null || after === null) return before === after;
+  const noise = (line) => line.trim() === "" || line.trim().startsWith("#");
+  let end = before.length;
+  while (end > 0 && noise(before[end - 1])) end--;
+  const tail = before.slice(end);
+  const added = after.slice(end, after.length - tail.length);
+  if (
+    after.length - tail.length < end ||
+    tail.some((line, i) => after[after.length - tail.length + i] !== line) ||
+    before
+      .slice(0, end)
+      .some((line, i) => lineProblem(line, after[i], stricter) !== null)
+  ) {
+    return false;
+  }
+  const steps = added.filter((line) => !noise(line));
+  return (
+    added.length === 0 ||
+    (steps.length > 0 && addedStepsProblem(steps) === null)
+  );
+}
+
+/**
+ * How `block` (blocksOf()) differs from `canonical` (text), or null when it
+ * does not: the first line that differs, as { line, expected, found } and a
+ * `reason` when a stricter change went too far. `options`: what may be
+ * stricter (see stricterDifference()).
+ */
+export function differenceFrom(block, canonical, options = {}) {
+  const found = significantLines(block.lines, block.line);
+  const expected = significantLines(canonical.split("\n"));
+  const difference = stricterDifference(
+    expected.map(({ text }) => text),
+    found.map(({ text }) => text),
+    options,
+  );
+  if (difference === null) return null;
+  const { index, reason } = difference;
+  return {
+    line: found[index]?.line ?? found.at(-1)?.line ?? block.line,
+    expected: difference.expected?.trim() ?? null,
+    found: difference.found?.trim() ?? null,
+    ...(reason === undefined ? {} : { reason }),
+  };
 }
 
 /**
@@ -339,9 +554,14 @@ export function checkAuditJob(workflow) {
     .filter((line) => line.startsWith("run:") || line.startsWith("- run:"))
     .map((line) => line.replace(/^-\s*/, "").slice("run:".length).trim());
   for (const command of REQUIRED_RUNS) {
-    if (!runs.includes(command)) {
+    const ran = runs.some(
+      (run) =>
+        lineProblem(`run: ${command}`, `run: ${run}`, JOB_STRICTER.stricter) ===
+        null,
+    );
+    if (!ran) {
       problems.push(
-        `${WORKFLOW}: the "${AUDIT_JOB}" job must run exactly \`${command}\`.`,
+        `${WORKFLOW}: the "${AUDIT_JOB}" job must run exactly \`${command}\`${command === AUDIT_COMMAND ? ", or the same with a stricter --audit-level" : ""}.`,
       );
     }
   }
@@ -356,16 +576,16 @@ export function checkAuditJob(workflow) {
   });
 
   // Then everything else: the job and the workflow-level keys must be the
-  // canonical copy.
-  const differs = (what, block, canonical) => {
-    const difference = differenceFrom(block, canonical);
+  // canonical copy; the job may also be stricter.
+  const differs = (what, block, canonical, options) => {
+    const difference = differenceFrom(block, canonical, options);
     if (!difference) return;
-    const { line, expected, found } = difference;
+    const { line, expected, found, reason } = difference;
     problems.push(
-      `${WORKFLOW}:${line}: ${what} differs from its canonical copy in scripts/check-dependency-policy.mjs: expected ${expected === null ? "no more lines" : `\`${expected}\``}, found ${found === null ? "nothing" : `\`${found}\``}. Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too.`,
+      `${WORKFLOW}:${line}: ${what} differs from its canonical copy in scripts/check-dependency-policy.mjs: expected ${expected === null ? "no more lines" : `\`${expected}\``}, found ${found === null ? "nothing" : `\`${found}\``}${reason === undefined ? "" : ` (${reason})`}. Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too.${options ? ` Only a stricter --audit-level, and steps added after the last one that only run a command, need neither.` : ""}`,
     );
   };
-  differs(`the "${AUDIT_JOB}" job`, job, CANONICAL[AUDIT_JOB]);
+  differs(`the "${AUDIT_JOB}" job`, job, CANONICAL[AUDIT_JOB], JOB_STRICTER);
   problems.push(...checkTopLevel(workflow));
   for (const key of ["on", "env"]) {
     const blocks = blocksOf(workflow, key, 0);

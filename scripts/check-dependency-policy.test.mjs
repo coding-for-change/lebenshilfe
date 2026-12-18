@@ -13,6 +13,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  ADDED_STEP_RULE,
+  addedStepsProblem,
   APPROVALS,
   approvalsOf,
   AUDIT_COMMAND,
@@ -26,11 +28,14 @@ import {
   dateOf,
   differenceFrom,
   expiryWarnings,
+  isSameOrStricter,
+  JOB_STRICTER,
   main,
   MAX_REVIEW_DAYS,
   npmrcFiles,
   POLICY_COMMAND,
   significantLines,
+  stricterDifference,
   TOP_LEVEL_KEYS,
   utcDay,
   WARN_DAYS,
@@ -423,10 +428,10 @@ describe("checkAuditJob", () => {
   const notAllowed = (line, text) =>
     `${WORKFLOW}:${line}: "${text}" is not allowed in the "dependency-audit" job; it must always run and fail the build.`;
   const mustRun = (command) =>
-    `${WORKFLOW}: the "dependency-audit" job must run exactly \`${command}\`.`;
-  const differs = (line, what, expected, found) =>
-    `${WORKFLOW}:${line}: ${what} differs from its canonical copy in scripts/check-dependency-policy.mjs: expected ${expected === null ? "no more lines" : `\`${expected}\``}, found ${found === null ? "nothing" : `\`${found}\``}. Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too.`;
+    `${WORKFLOW}: the "dependency-audit" job must run exactly \`${command}\`${command === AUDIT_COMMAND ? ", or the same with a stricter --audit-level" : ""}.`;
   const job = 'the "dependency-audit" job';
+  const differs = (line, what, expected, found, reason) =>
+    `${WORKFLOW}:${line}: ${what} differs from its canonical copy in scripts/check-dependency-policy.mjs: expected ${expected === null ? "no more lines" : `\`${expected}\``}, found ${found === null ? "nothing" : `\`${found}\``}${reason === undefined ? "" : ` (${reason})`}. Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too.${what === job ? " Only a stricter --audit-level, and steps added after the last one that only run a command, need neither." : ""}`;
 
   it("passes the canonical job, whatever other jobs do", () => {
     expect(checkAuditJob(WORKFLOW_OK)).toEqual([]);
@@ -532,7 +537,6 @@ describe("checkAuditJob", () => {
   });
 
   it.each([
-    ["a lower audit level", AUDIT_COMMAND.replace("high", "critical")],
     ["no audit level", "npm audit"],
     [
       "the audit without --include (npm settings could omit dev dependencies)",
@@ -782,6 +786,268 @@ describe("checkAuditJob", () => {
     expect(checkAuditJob(text)).toEqual([
       differs(lineOf(text, needle), job, "shell: bash", found),
     ]);
+  });
+
+  // Changes that only make the job stricter pass without a new canonical
+  // copy, so they need only one pull request (AGENTS.md, section 7). Each
+  // case that passes here failed before.
+  describe("stricter changes", () => {
+    const AUDIT_STEP = `        run: ${AUDIT_COMMAND}\n        shell: bash\n`;
+    /** WORKFLOW_OK with `from` replaced by `to`, asserting that `from` is there. */
+    const edited = (from, to) => {
+      expect(WORKFLOW_OK).toContain(from);
+      return WORKFLOW_OK.replace(from, to);
+    };
+    /** WORKFLOW_OK with `lines` added after the audit job's last step. */
+    const withAdded = (lines) => edited(AUDIT_STEP, `${AUDIT_STEP}${lines}`);
+    const withLevel = (level) =>
+      WORKFLOW_OK.replace(
+        `run: ${AUDIT_COMMAND}`,
+        `run: ${AUDIT_COMMAND.replace("high", level)}`,
+      );
+
+    it.each([["moderate"], ["low"], ["info"]])(
+      "passes a stricter audit level: %s",
+      (level) => {
+        expect(checkAuditJob(withLevel(level))).toEqual([]);
+      },
+    );
+
+    const notStricter =
+      "--audit-level may only stay high, moderate, low or info";
+    it.each([
+      ["critical", notStricter],
+      ["none", notStricter],
+      ["HIGH", notStricter],
+      ["medium", notStricter],
+      ["low,critical", notStricter],
+      // Not a value at all: the command differs.
+      ["", undefined],
+    ])("refuses an audit level that is not stricter: %j", (level, reason) => {
+      const text = withLevel(level);
+      const command = AUDIT_COMMAND.replace("high", level);
+      expect(checkAuditJob(text)).toEqual([
+        mustRun(AUDIT_COMMAND),
+        differs(
+          lineOf(text, `run: ${command}`),
+          job,
+          `run: ${AUDIT_COMMAND}`,
+          `run: ${command}`,
+          reason,
+        ),
+      ]);
+    });
+
+    it("refuses a stricter audit level with anything else changed in the command", () => {
+      const command = AUDIT_COMMAND.replace("high", "low").replace(
+        " --include=peer",
+        "",
+      );
+      const changed = edited(`run: ${AUDIT_COMMAND}`, `run: ${command}`);
+      expect(checkAuditJob(changed)).toEqual([
+        mustRun(AUDIT_COMMAND),
+        differs(
+          lineOf(changed, `run: ${command}`),
+          job,
+          `run: ${AUDIT_COMMAND}`,
+          `run: ${command}`,
+        ),
+      ]);
+    });
+
+    it.each([
+      [
+        "a check step",
+        "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n",
+      ],
+      [
+        "a check step without a name, its keys in another order",
+        "      - shell: bash\n        run: node scripts/check-action-calls.mjs\n",
+      ],
+      [
+        "a step with a run: block, comments and blank lines",
+        "\n      # A second audit, against production only.\n      - name: Audit production dependencies\n        shell: bash\n        run: |\n          set -euo pipefail\n\n          # Also the moderate ones.\n          npm audit --audit-level=moderate --omit=dev\n",
+      ],
+      [
+        "two steps",
+        "      - run: echo one\n        shell: bash\n      - name: Two\n        run: >-\n          echo\n          two\n        shell: bash\n",
+      ],
+    ])("passes %s added after the last step", (_, lines) => {
+      expect(withAdded(lines)).not.toEqual(WORKFLOW_OK);
+      expect(checkAuditJob(withAdded(lines))).toEqual([]);
+    });
+
+    it("passes a stricter audit level and an added step together", () => {
+      const text = withLevel("moderate").replace(
+        `${AUDIT_COMMAND.replace("high", "moderate")}\n        shell: bash\n`,
+        `${AUDIT_COMMAND.replace("high", "moderate")}\n        shell: bash\n      - run: echo done\n        shell: bash\n`,
+      );
+      expect(checkAuditJob(text)).toEqual([]);
+    });
+
+    // Each line is the first that is refused.
+    it.each([
+      [
+        "`continue-on-error:`",
+        "      - name: Extra\n        run: echo x\n        shell: bash\n        continue-on-error: true\n",
+        "continue-on-error: true",
+      ],
+      [
+        "`if:`",
+        "      - name: Extra\n        if: always()\n        run: echo x\n        shell: bash\n",
+        "if: always()",
+      ],
+      [
+        "`if:` as its first key",
+        "      - if: always()\n        run: echo x\n        shell: bash\n",
+        "- if: always()",
+      ],
+      [
+        "no `shell: bash`",
+        "      - name: Extra\n        run: echo x\n",
+        "- name: Extra",
+      ],
+      [
+        "another shell",
+        "      - run: echo x\n        shell: sh\n",
+        "shell: sh",
+      ],
+      [
+        "a no-op shell",
+        '      - run: echo x\n        shell: "true {0}"\n',
+        'shell: "true {0}"',
+      ],
+      [
+        "`shell: bash` with a comment",
+        "      - run: echo x\n        shell: bash # x\n",
+        "shell: bash # x",
+      ],
+      [
+        "a second `shell:`",
+        '      - run: echo x\n        shell: bash\n        shell: "true {0}"\n',
+        'shell: "true {0}"',
+      ],
+      [
+        "no `run:`",
+        "      - name: Extra\n        shell: bash\n",
+        "- name: Extra",
+      ],
+      [
+        "an empty `run:`",
+        "      - name: Extra\n        run:\n          echo x\n        shell: bash\n",
+        "run:",
+      ],
+      [
+        "`env:`",
+        "      - run: echo x\n        shell: bash\n        env:\n          NPM_CONFIG_OMIT: dev\n",
+        "env:",
+      ],
+      [
+        "`uses:`",
+        "      - uses: actions/upload-artifact@v7\n        shell: bash\n",
+        "- uses: actions/upload-artifact@<version>",
+      ],
+      [
+        "`working-directory:`",
+        "      - run: echo x\n        shell: bash\n        working-directory: docs\n",
+        "working-directory: docs",
+      ],
+      [
+        "`timeout-minutes:`",
+        "      - run: echo x\n        shell: bash\n        timeout-minutes: 1\n",
+        "timeout-minutes: 1",
+      ],
+      [
+        "a merge key",
+        "      - run: echo x\n        shell: bash\n        <<: *defaults\n",
+        "<<: *defaults",
+      ],
+      [
+        "a flow mapping",
+        "      - { run: echo x, shell: bash, continue-on-error: true }\n",
+        "- { run: echo x, shell: bash, continue-on-error: true }",
+      ],
+      [
+        "more lines below a one-line `run:`",
+        "      - run: echo x\n          continue-on-error: true\n        shell: bash\n",
+        "continue-on-error: true",
+      ],
+      [
+        "a step with something else after a good one",
+        "      - run: echo x\n        shell: bash\n      - run: echo y\n        shell: bash\n        continue-on-error: true\n",
+        "continue-on-error: true",
+      ],
+    ])("refuses a step added at the end with %s", (_, lines, found) => {
+      const text = withAdded(lines);
+      const needle = found.replace("@<version>", "@v7");
+      // The last such line of the audit job, not of the job after it.
+      const line =
+        text
+          .split("\n")
+          .slice(0, lineOf(text, "# Another job."))
+          .findLastIndex((each) => each.includes(needle)) + 1;
+      const problems = checkAuditJob(text);
+      expect(problems.at(-1)).toBe(
+        differs(line, job, null, found, ADDED_STEP_RULE),
+      );
+    });
+
+    it("refuses `continue-on-error:` and `if:` in an added step also by name", () => {
+      const text = withAdded(
+        "      - run: echo x\n        shell: bash\n        continue-on-error: true\n      - if: false\n        run: echo y\n        shell: bash\n",
+      );
+      expect(checkAuditJob(text)).toEqual([
+        notAllowed(
+          lineOf(text, "continue-on-error"),
+          "continue-on-error: true",
+        ),
+        notAllowed(lineOf(text, "- if: false"), "- if: false"),
+        differs(
+          lineOf(text, "continue-on-error"),
+          job,
+          null,
+          "continue-on-error: true",
+          ADDED_STEP_RULE,
+        ),
+      ]);
+    });
+
+    it.each([
+      [
+        "a check step before the existing ones",
+        "      - name: Checkout repository\n",
+        "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n      - name: Checkout repository\n",
+        "- name: Check licenses",
+        "- name: Checkout repository",
+      ],
+      [
+        "a check step between the policy check and the audit",
+        "      - name: Audit dependencies (fail on high/critical)\n",
+        "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n      - name: Audit dependencies (fail on high/critical)\n",
+        "- name: Check licenses",
+        "- name: Audit dependencies (fail on high/critical)",
+      ],
+      [
+        "a key added to the last step",
+        AUDIT_STEP,
+        `${AUDIT_STEP}        timeout-minutes: 1\n`,
+        "timeout-minutes: 1",
+        null,
+      ],
+      [
+        "a job-level key after the steps",
+        AUDIT_STEP,
+        `${AUDIT_STEP}      - run: echo x\n        shell: bash\n    continue-on-error: true\n`,
+        "continue-on-error: true",
+        null,
+      ],
+    ])("refuses %s", (_, from, to, found, expected) => {
+      const text = edited(from, to);
+      const problems = checkAuditJob(text);
+      expect(problems.at(-1)).toBe(
+        differs(lineOf(text, found), job, expected, found),
+      );
+    });
   });
 
   describe("workflow-level keys", () => {
@@ -1128,6 +1394,180 @@ describe("blocksOf, significantLines and differenceFrom", () => {
       found: "c: 2",
     });
   });
+
+  it("lets a job only be stricter when asked to, and says why not", () => {
+    const step = (run) => `      - run: ${run}\n        shell: bash`;
+    const canonical = `  job:\n    steps:\n${step("npm audit --audit-level=high")}`;
+    const block = (text) => ({ line: 1, lines: text.split("\n") });
+    const stricter = block(
+      `  job:\n    steps:\n${step("npm audit --audit-level=low")}\n${step("echo more")}`,
+    );
+    expect(differenceFrom(stricter, canonical, JOB_STRICTER)).toBeNull();
+    expect(differenceFrom(stricter, canonical)).toEqual({
+      line: 3,
+      expected: "- run: npm audit --audit-level=high",
+      found: "- run: npm audit --audit-level=low",
+    });
+    expect(
+      differenceFrom(block(`${canonical}\n${step("echo more")}`), canonical, {
+        steps: false,
+      }),
+    ).toEqual({ line: 5, expected: null, found: "- run: echo more" });
+    expect(
+      differenceFrom(
+        block(canonical.replace("=high", "=critical")),
+        canonical,
+        JOB_STRICTER,
+      ),
+    ).toEqual({
+      line: 3,
+      expected: "- run: npm audit --audit-level=high",
+      found: "- run: npm audit --audit-level=critical",
+      reason: "--audit-level may only stay high, moderate, low or info",
+    });
+    expect(
+      differenceFrom(
+        block(`${canonical}\n      - run: echo more`),
+        canonical,
+        JOB_STRICTER,
+      ),
+    ).toEqual({
+      line: 5,
+      expected: null,
+      found: "- run: echo more",
+      reason: ADDED_STEP_RULE,
+    });
+  });
+});
+
+describe("stricterDifference and addedStepsProblem", () => {
+  it("compares line by line, and may let steps follow", () => {
+    expect(stricterDifference(["a", "b"], ["a", "b"])).toBeNull();
+    expect(stricterDifference(["a", "b"], ["a"])).toEqual({
+      index: 1,
+      expected: "b",
+      found: null,
+    });
+    expect(stricterDifference(["a"], ["a", "      - run: x"])).toEqual({
+      index: 1,
+      expected: null,
+      found: "      - run: x",
+    });
+    expect(
+      stricterDifference(
+        ["a"],
+        ["a", "      - run: x", "        shell: bash"],
+        {
+          steps: true,
+        },
+      ),
+    ).toBeNull();
+  });
+
+  it("reads added steps: `name:`, `run:` (also as a block) and `shell: bash`, nothing else", () => {
+    expect(ADDED_STEP_RULE).toBe(
+      "a step added after the last one may only run a command: `run:` and `shell: bash`, once each, and at most a `name:`, nothing else",
+    );
+    expect(addedStepsProblem([])).toBeNull();
+    expect(
+      addedStepsProblem([
+        "      - name: x",
+        "        run: |",
+        "          echo a",
+        "            echo b",
+        "        shell: bash   ",
+        "      - shell: bash",
+        "        run: >-",
+        "          echo c",
+      ]),
+    ).toBeNull();
+    // Not part of a step: a line of the step before, or of the job.
+    expect(addedStepsProblem(["        shell: bash"])).toEqual({ index: 0 });
+    expect(addedStepsProblem(["    if: false"])).toEqual({ index: 0 });
+    expect(
+      addedStepsProblem([
+        "      - run: x",
+        "        shell: bash",
+        "    continue-on-error: true",
+      ]),
+    ).toEqual({ index: 2 });
+    const refused = (lines, index) =>
+      expect(addedStepsProblem(lines)).toEqual({
+        index,
+        reason: ADDED_STEP_RULE,
+      });
+    refused(["      - run: x"], 0);
+    refused(["      - run: x", "      - run: y", "        shell: bash"], 0);
+    refused(["      - name: x", "        name: y"], 1);
+    refused(["      - run: x", "        shell: bash", "        if: true"], 2);
+    refused(["      - run: x", "          more", "        shell: bash"], 1);
+    refused(["      - run: |2", "          x", "        shell: bash"], 1);
+    refused(["      -  run: x", "        shell: bash"], 0);
+    refused(["      - run: x", "        shell: zsh"], 1);
+  });
+});
+
+describe("isSameOrStricter", () => {
+  const JOB = [
+    "  job:",
+    "    steps:",
+    "      - run: npm audit --audit-level=high --include=dev",
+    "        shell: bash",
+    "",
+    "      # The end.",
+    "",
+  ];
+  const same = (after, before = JOB) =>
+    isSameOrStricter(before, after, JOB_STRICTER.stricter);
+  const added = (...lines) => [...JOB.slice(0, 4), ...lines, ...JOB.slice(4)];
+
+  it("is true for the same job, or none before and after", () => {
+    expect(same(JOB)).toBe(true);
+    expect(isSameOrStricter(null, null)).toBe(true);
+    expect(isSameOrStricter(null, JOB)).toBe(false);
+    expect(isSameOrStricter(JOB, null)).toBe(false);
+  });
+
+  it("is true for a stricter value and for steps added after the last one", () => {
+    expect(same(JOB.map((line) => line.replace("=high", "=moderate")))).toBe(
+      true,
+    );
+    expect(
+      same(
+        added(
+          "",
+          "      # Also this.",
+          "      - run: x",
+          "        shell: bash",
+        ),
+      ),
+    ).toBe(true);
+    // Stricter than before, not only than the canonical copy.
+    const low = JOB.map((line) => line.replace("=high", "=low"));
+    expect(same(JOB, low)).toBe(false);
+    expect(
+      same(
+        JOB.map((line) => line.replace("=high", "=info")),
+        low,
+      ),
+    ).toBe(true);
+  });
+
+  it("is false for anything else, a comment or a blank line too", () => {
+    expect(same(JOB.map((line) => line.replace("=high", "=critical")))).toBe(
+      false,
+    );
+    expect(same(JOB.map((line) => line.replace("# The end.", "# End.")))).toBe(
+      false,
+    );
+    expect(same(added("      # Only a comment."))).toBe(false);
+    expect(same(added(""))).toBe(false);
+    expect(same(added("      - run: x"))).toBe(false);
+    expect(same(added("        continue-on-error: true"))).toBe(false);
+    expect(same(JOB.slice(0, -1))).toBe(false);
+    expect(same(JOB.slice(0, 3))).toBe(false);
+    expect(same([...JOB, "      - run: x", "        shell: bash"])).toBe(false);
+  });
 });
 
 describe("npmrcFiles and checkNpmrc", () => {
@@ -1273,6 +1713,22 @@ describe("main", () => {
     ]);
   });
 
+  // The repository's own workflow, made stricter in one pull request: no
+  // change to the canonical copy is needed (AGENTS.md, section 7).
+  it("passes the repository's workflow with a stricter audit level and a check step added at the end", () => {
+    const ci = readFileSync(join(REPO, WORKFLOW), "utf8");
+    const audit = `        run: ${AUDIT_COMMAND}\n        shell: bash\n`;
+    expect(ci).toContain(audit);
+    const stricter = ci.replace(
+      audit,
+      `${audit.replace("=high", "=moderate")}\n      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n`,
+    );
+    expect(run({ ...validFiles(), [WORKFLOW]: stricter })).toBe(0);
+    expect(err).toEqual([]);
+    const looser = ci.replace(audit, audit.replace("=high", "=critical"));
+    expect(run({ ...validFiles(), [WORKFLOW]: looser })).toBe(1);
+  });
+
   it("says overrides for more than one", () => {
     const files = validFiles();
     files["package.json"].overrides.bar = "2";
@@ -1294,19 +1750,19 @@ describe("main", () => {
         },
         [WORKFLOW]: WORKFLOW_OK.replace(
           "--audit-level=high",
-          "--audit-level=low",
+          "--audit-level=critical",
         ),
         ".npmrc": "audit=false\nomit=dev\n",
       }),
     ).toBe(1);
     expect(out).toEqual([]);
-    const low = AUDIT_COMMAND.replace("high", "low");
+    const critical = AUDIT_COMMAND.replace("high", "critical");
     expect(err).toEqual([
       "Dependency policy violations:\n",
       '  - package.json: "resolutions" is not allowed; use an approved npm override.',
       `  - override "bar" is not approved in ${APPROVALS}.`,
-      `  - ${WORKFLOW}: the "dependency-audit" job must run exactly \`${AUDIT_COMMAND}\`.`,
-      `  - ${WORKFLOW}:${lineOf(WORKFLOW_OK, AUDIT_COMMAND)}: the "dependency-audit" job differs from its canonical copy in scripts/check-dependency-policy.mjs: expected \`run: ${AUDIT_COMMAND}\`, found \`run: ${low}\`. Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too.`,
+      `  - ${WORKFLOW}: the "dependency-audit" job must run exactly \`${AUDIT_COMMAND}\`, or the same with a stricter --audit-level.`,
+      `  - ${WORKFLOW}:${lineOf(WORKFLOW_OK, AUDIT_COMMAND)}: the "dependency-audit" job differs from its canonical copy in scripts/check-dependency-policy.mjs: expected \`run: ${AUDIT_COMMAND}\`, found \`run: ${critical}\` (--audit-level may only stay high, moderate, low or info). Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too. Only a stricter --audit-level, and steps added after the last one that only run a command, need neither.`,
       `  - ${npmrcProblem(".npmrc")}`,
       '\nSee "Dependency overrides and the audit gate" in AGENTS.md: fix the cause (upgrade, replace or remove the package); an override needs a person\'s approval.',
     ]);
@@ -1435,12 +1891,12 @@ describe("main", () => {
           "npm audit --audit-level=high",
         ),
       },
-      `${WORKFLOW}: the "dependency-audit" job must run exactly \`${AUDIT_COMMAND}\`.`,
+      `${WORKFLOW}: the "dependency-audit" job must run exactly \`${AUDIT_COMMAND}\`, or the same with a stricter --audit-level.`,
     ],
     [
       "the audit command without --offline=false and --package-lock=true",
       { [WORKFLOW]: WORKFLOW_OK.replace(AUDIT_COMMAND, AUDIT_COMMAND_BEFORE) },
-      `${WORKFLOW}: the "dependency-audit" job must run exactly \`${AUDIT_COMMAND}\`.`,
+      `${WORKFLOW}: the "dependency-audit" job must run exactly \`${AUDIT_COMMAND}\`, or the same with a stricter --audit-level.`,
     ],
     [
       "a workflow-level `defaults :`",

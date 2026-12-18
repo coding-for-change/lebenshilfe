@@ -1,6 +1,9 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { INVITE_TOKEN_HEADER } from "@/lib/invite-token";
 import { Role } from "@/generated/prisma";
+import { getOnboardingStateUseCase } from "@/use-cases/get-onboarding-state";
 import {
   assign,
   createAbsence,
@@ -9,6 +12,7 @@ import {
   createEntry,
   createHolidayPlan,
   createInvitation,
+  createInvitedSchoolAssistant,
   createMonthlyReport,
   createPool,
   createSchedule,
@@ -29,14 +33,35 @@ import {
 const DAY = new Date("2026-11-02T00:00:00.000Z");
 
 describe("dateOnly", () => {
-  it("turns YYYY-MM-DD into UTC midnight and leaves a Date alone", () => {
+  it("turns YYYY-MM-DD into UTC midnight and leaves a Date at UTC midnight alone", () => {
     expect(dateOnly("2026-11-02")).toEqual(DAY);
-    const date = new Date("2026-11-03T10:00:00.000Z");
+    expect(dateOnly("2028-02-29")).toEqual(
+      new Date("2028-02-29T00:00:00.000Z"),
+    );
+    const date = new Date("2026-11-03T00:00:00.000Z");
     expect(dateOnly(date)).toBe(date);
   });
 
-  it("refuses anything else", () => {
+  it("refuses text that is not YYYY-MM-DD", () => {
     expect(() => dateOnly("2.11.2026")).toThrow("expected YYYY-MM-DD");
+  });
+
+  // Date would roll these over into the next month: 2026-02-29 is 1 March.
+  it.each(["2026-02-29", "2026-04-31", "2026-11-00", "2026-13-01"])(
+    "refuses %s, a day that does not exist",
+    (value) => {
+      expect(() => dateOnly(value)).toThrow(`there is no day "${value}"`);
+    },
+  );
+
+  // The DATE column keeps only the UTC day: 00:30 in Berlin on 3 November is
+  // 2 November in UTC.
+  it.each([
+    ["a time of day", new Date("2026-11-03T10:00:00.000Z")],
+    ["00:30 in Berlin", new Date("2026-11-02T23:30:00.000Z")],
+    ["an invalid Date", new Date(Number.NaN)],
+  ])("refuses a Date with %s", (_, value) => {
+    expect(() => dateOnly(value)).toThrow("expected a Date at UTC midnight");
   });
 });
 
@@ -83,6 +108,31 @@ describeDb("test factories", () => {
         type: "SICK",
         startTime: null,
       });
+    });
+
+    it("signedEntry signs pool work, and refuses work or an indirect service for nobody", async () => {
+      const { user } = await createSchoolAssistant();
+      const pool = await createPool();
+
+      expect(
+        await signedEntry({ userId: user.id, poolId: pool.id }),
+      ).toMatchObject({ type: "WORK", poolId: pool.id, childId: null });
+      await expect(signedEntry({ userId: user.id })).rejects.toThrow(
+        "the app signs no WORK entry without a childId or a poolId",
+      );
+      await expect(
+        signedEntry({ userId: user.id, type: "INDIRECT", poolId: pool.id }),
+      ).rejects.toThrow("the app signs no INDIRECT entry without a childId");
+      expect(await prisma.event.count()).toBe(1);
+    });
+
+    it("createEntry refuses a day that does not exist instead of moving it", async () => {
+      const { user } = await createSchoolAssistant();
+
+      await expect(
+        createEntry({ userId: user.id, date: "2026-02-29" }),
+      ).rejects.toThrow('there is no day "2026-02-29"');
+      expect(await prisma.event.count()).toBe(0);
     });
   });
 
@@ -259,6 +309,34 @@ describeDb("test factories", () => {
     });
   });
 
+  describe("assign", () => {
+    it("assigns on Monday from 08:00 to 12:00 by default, overrides win", async () => {
+      const child = await createChild();
+      const { profile } = await createSchoolAssistant();
+
+      expect(await assign(child.id, profile.id)).toMatchObject({
+        childId: child.id,
+        profileId: profile.id,
+        weekday: 0,
+        startTime: "08:00",
+        endTime: "12:00",
+        tandem: false,
+      });
+      expect(
+        await assign(child.id, profile.id, 3, {
+          startTime: "07:45",
+          endTime: "13:15",
+          tandem: true,
+        }),
+      ).toMatchObject({
+        weekday: 3,
+        startTime: "07:45",
+        endTime: "13:15",
+        tandem: true,
+      });
+    });
+  });
+
   describe("a child's schedule, sick days and Vertretungen", () => {
     it("createSchedule makes a Monday block from 08:00 to 12:00", async () => {
       const child = await createChild();
@@ -338,14 +416,14 @@ describeDb("test factories", () => {
   });
 
   describe("createInvitation", () => {
-    it("makes an open Schulbegleiter invitation, valid for 7 days", async () => {
+    it("makes an open invitation for the role it is given, valid for 7 days", async () => {
       const before = Date.now();
 
-      const invitation = await createInvitation();
+      const invitation = await createInvitation({ role: Role.ADMIN });
 
       expect(invitation).toMatchObject({
         email: expect.stringMatching(/@example\.test$/),
-        role: "SCHOOL_ASSISTANT",
+        role: "ADMIN",
         isUsed: false,
         token: expect.stringMatching(/^[0-9a-f]{128}$/),
       });
@@ -357,22 +435,123 @@ describeDb("test factories", () => {
       expect(invitation.expiresAt.getTime()).toBeLessThanOrEqual(
         Date.now() + sevenDays,
       );
+      expect(await getOnboardingStateUseCase(invitation.token)).toEqual({
+        valid: true,
+        email: invitation.email,
+        role: Role.ADMIN,
+        name: null,
+      });
     });
 
-    it("takes an admin role, a used or revoked state", async () => {
+    it("takes an email, a used or revoked state", async () => {
       const invitation = await createInvitation({
         email: "neu@example.test",
-        role: Role.ADMIN,
+        role: Role.OWNER,
         expiresAt: new Date(0),
         isUsed: true,
       });
 
       expect(invitation).toMatchObject({
         email: "neu@example.test",
-        role: "ADMIN",
+        role: "OWNER",
         expiresAt: new Date(0),
         isUsed: true,
       });
+    });
+
+    it("refuses to guess the role, and points to createInvitedSchoolAssistant", async () => {
+      await expect(
+        // @ts-expect-error The role is required.
+        createInvitation({ email: "neu@example.test" }),
+      ).rejects.toThrow(
+        /createInvitation: pass the role\. .*use createInvitedSchoolAssistant\(\)/,
+      );
+      expect(await prisma.invitation.count()).toBe(0);
+    });
+
+    it("makes a Schulbegleiter invitation without a profile, which the app treats as withdrawn", async () => {
+      const invitation = await createInvitation({
+        role: Role.SCHOOL_ASSISTANT,
+      });
+
+      expect(await prisma.schoolAssistantProfile.count()).toBe(0);
+      expect(await getOnboardingStateUseCase(invitation.token)).toEqual({
+        valid: false,
+        reason: "revoked",
+      });
+    });
+  });
+
+  describe("createInvitedSchoolAssistant", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("makes the pending profile and its open invitation, as an admin does", async () => {
+      const { profile, invitation } = await createInvitedSchoolAssistant();
+
+      expect(profile).toMatchObject({
+        email: expect.stringMatching(/@example\.test$/),
+        name: expect.stringMatching(/^Schulbegleiter /),
+        status: "INVITATION_PENDING",
+        userId: null,
+      });
+      expect(invitation).toMatchObject({
+        email: profile.email,
+        role: "SCHOOL_ASSISTANT",
+        isUsed: false,
+      });
+      expect(await getOnboardingStateUseCase(invitation.token)).toEqual({
+        valid: true,
+        email: profile.email,
+        role: Role.SCHOOL_ASSISTANT,
+        name: profile.name,
+      });
+    });
+
+    it("takes profile columns, and invitation columns in `invitation`", async () => {
+      const pool = await createPool();
+
+      const { profile, invitation } = await createInvitedSchoolAssistant({
+        email: "sam@example.test",
+        name: "Sam Beispiel",
+        poolId: pool.id,
+        invitation: { expiresAt: new Date(0) },
+      });
+
+      expect(profile).toMatchObject({
+        email: "sam@example.test",
+        name: "Sam Beispiel",
+        poolId: pool.id,
+        status: "INVITATION_PENDING",
+      });
+      expect(invitation).toMatchObject({
+        email: "sam@example.test",
+        expiresAt: new Date(0),
+      });
+    });
+
+    it("is linked to the account when the Schulbegleiter signs up with the link", async () => {
+      const { profile, invitation } = await createInvitedSchoolAssistant({
+        name: "Sam Beispiel",
+      });
+      // Better Auth's leaked-password check (haveIBeenPwned) calls out.
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(""));
+
+      const { user } = await auth.api.signUpEmail({
+        body: {
+          email: profile.email,
+          password: "ein-sehr-langes-passwort",
+          name: "Sam Beispiel",
+        },
+        headers: new Headers({ [INVITE_TOKEN_HEADER]: invitation.token }),
+      });
+
+      expect(
+        await prisma.schoolAssistantProfile.findUniqueOrThrow({
+          where: { id: profile.id },
+        }),
+      ).toMatchObject({ userId: user.id, status: "ACCEPTED" });
     });
   });
 
@@ -398,6 +577,7 @@ describeDb("test factories", () => {
     await createAbsence(child.id, { createdByUserId: user.id });
     await createVertretung(child.id, profile.id);
     await createInvitation({ role: Role.ADMIN, email: admin.email });
+    await createInvitedSchoolAssistant();
 
     await resetDatabase();
 

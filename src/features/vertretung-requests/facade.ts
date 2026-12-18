@@ -284,10 +284,10 @@ export const VertretungRequestsFacade = {
 
   /**
    * Fully undoes a Vertretung the SB created via free-text (auto-matched or
-   * admin-resolved): withdraws the Vertretung's own work Event (and an admin's
-   * correction of it), removes the ChildVertretung block(s) and the
-   * PendingVertretungRequest record itself. Other entries of the SB for that
-   * child and day stay.
+   * admin-resolved): withdraws the Vertretung's own work Event (and every
+   * admin correction of it, however often it was corrected and confirmed),
+   * removes the ChildVertretung block(s) and the PendingVertretungRequest
+   * record itself. Other entries of the SB for that child and day stay.
    */
   async deleteOwnVertretung(requestId: string, actor: AuditActor) {
     const userId = actor.userId;

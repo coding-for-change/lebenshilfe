@@ -346,15 +346,24 @@ export async function insertVertretungWorkEvent(
   });
 }
 
+// The most corrections of one entry the undo follows (see below). Every step
+// is an admin correcting a version the Schulbegleiter had already confirmed,
+// so real chains are a few steps long. A longer one means the data is not
+// what this code expects, and the undo refuses instead of guessing.
+export const MAX_VERTRETUNG_CORRECTIONS = 50;
+
 // Undoing a Vertretung withdraws the entry that belongs to it, and nothing
 // else: the Schulbegleiter may have other entries for the same child on the
 // same day, and those stay. The Vertretung's entry is the one signed with the
 // request's signature (both paths that create it reuse the request's
-// signatureKey). If an admin corrected that entry, the signed original is
-// already soft-deleted and the correction is a new, unsigned entry pointing
-// at it through replacesEventId, so that one is withdrawn too. Withdrawn
-// entries are soft-deleted like every other withdrawn entry, so they stay on
-// record for the audit log.
+// signatureKey). An admin's correction of a signed entry soft-deletes it and
+// creates a new version pointing at it through replacesEventId; once the
+// Schulbegleiter confirms that version, the next correction points at it in
+// turn. So the corrections are followed from the signed original to the
+// newest version, and every version still active is withdrawn. Versions that
+// an admin moved to another Schulbegleiter are theirs now and are not
+// followed. Withdrawn entries are soft-deleted like every other withdrawn
+// entry, so they stay on record for the audit log.
 export async function softDeleteVertretungWorkEvents(
   args: {
     userId: string;
@@ -376,13 +385,27 @@ export async function softDeleteVertretungWorkEvents(
       select: { id: true },
     });
     if (signed.length === 0) return 0;
-    const signedIds = signed.map((e) => e.id);
+    const versionIds = new Set(signed.map((e) => e.id));
+    // Breadth-first, one step of corrections per query. Ids already seen are
+    // dropped, so a loop in the links ends the walk instead of repeating it.
+    let frontier = [...versionIds];
+    for (let step = 0; frontier.length > 0; step++) {
+      const corrections = await tx.event.findMany({
+        where: { ...scope, replacesEventId: { in: frontier } },
+        select: { id: true },
+      });
+      frontier = corrections
+        .map((e) => e.id)
+        .filter((id) => !versionIds.has(id));
+      if (frontier.length > 0 && step === MAX_VERTRETUNG_CORRECTIONS) {
+        throw new UserError(
+          "Diese Vertretung wurde zu oft korrigiert und kann nicht automatisch gelöscht werden. Bitte wende dich an die Verwaltung.",
+        );
+      }
+      for (const id of frontier) versionIds.add(id);
+    }
     const events = await tx.event.findMany({
-      where: {
-        ...scope,
-        deleted: false,
-        OR: [{ id: { in: signedIds } }, { replacesEventId: { in: signedIds } }],
-      },
+      where: { id: { in: [...versionIds] }, deleted: false },
     });
     if (events.length === 0) return 0;
     await tx.event.updateMany({

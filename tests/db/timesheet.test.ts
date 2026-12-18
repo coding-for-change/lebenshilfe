@@ -18,6 +18,7 @@ import {
   auditRecords,
   createChild,
   createEntry,
+  createPool,
   createSchoolAssistant,
   describeDb,
   ok,
@@ -264,22 +265,7 @@ describeDb("timesheet entries", () => {
 
   describe("pool work", () => {
     async function joinPool(userProfileId: string) {
-      const school = await prisma.school.create({ data: { name: "Schule" } });
-      const kostentraeger = await prisma.kostentraeger.create({
-        data: { name: "Kostenträger" },
-      });
-      const pool = await prisma.pool.create({
-        data: {
-          name: "Pool Nord",
-          schoolId: school.id,
-          kostentraegerId: kostentraeger.id,
-        },
-      });
-      await prisma.schoolAssistantProfile.update({
-        where: { id: userProfileId },
-        data: { poolId: pool.id },
-      });
-      return pool;
+      return createPool({ name: "Pool Nord", profileIds: [userProfileId] });
     }
 
     const poolWork = {

@@ -888,6 +888,26 @@ describe("the test job", () => {
       expect(jobDifference(canonical.slice(1), TESTS_JOB_CANONICAL)).toBeNull();
     });
 
+    it("says when a line is missing or one too many", () => {
+      const message = (text) =>
+        testsJobViolations(text).find((v) => v.target === "definition").message;
+      expect(
+        message(
+          replace(
+            CI,
+            "          path: coverage/\n",
+            "          path: coverage/\n      - run: echo more\n",
+          ),
+        ),
+      ).toContain("expected no more lines, found `- run: echo more`.");
+      const upload = TEST_JOB.slice(
+        TEST_JOB.indexOf("      - name: Upload coverage report"),
+      );
+      expect(message(replace(CI, upload, ""))).toContain(
+        "expected `- name: Upload coverage report`, found nothing.",
+      );
+    });
+
     it("lets comments, blank lines and action versions change", () => {
       expect(
         ci(
@@ -1118,6 +1138,23 @@ describe("the all-required job", () => {
         "    # Every job.\n    needs: [test, lint]   \n",
       ),
     ).toEqual([]);
+  });
+
+  it("must be defined once", () => {
+    const aggregator = CI.slice(CI.indexOf("  all-required:\n"));
+    const twice = replace(
+      CI,
+      "  all-required:\n",
+      `${aggregator.replace('.result == "success"', '.result != "failure"')}\n  all-required:\n`,
+    );
+    expect(aggregatorViolations(twice)).toEqual([
+      expect.objectContaining({
+        rule: "required-jobs",
+        target: "duplicate",
+        message:
+          '.github/workflows/ci.yml: the "all-required" job is defined more than once; this check reads only the last one.',
+      }),
+    ]);
   });
 
   it("must exist", () => {

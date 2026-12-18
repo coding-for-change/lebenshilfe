@@ -134,6 +134,40 @@ remove the old entry from your authenticator app afterwards.
 | Mailpit      | [localhost:8025](http://localhost:8025)          | Catches all outgoing mail (invitations, resets) |
 | MinIO        | [localhost:9001](http://localhost:9001)          | S3-compatible storage for signatures            |
 
+## Running the tests
+
+```bash
+npm test               # all tests once (Vitest); without a test database, the database tests are skipped
+npm run test:coverage  # the same, plus the coverage report in coverage/
+```
+
+**Database tests** (`tests/db`) run against a real MySQL and empty every table before each
+test, so they need a database of their own: its name must end in `_test` or start with
+`test_`, and any other name is refused. With the `db` container running
+(`docker compose up -d --wait db`):
+
+```bash
+export TEST_DATABASE_URL=mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test
+DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy  # creates the database, applies the migrations
+npm run test:coverage
+```
+
+Locally the database tests are skipped without `TEST_DATABASE_URL`; in CI a missing one
+fails the run.
+
+**Coverage.** `npm run test:coverage` fails when the coverage of the whole codebase drops
+below the floor in `vitest.config.mts`. CI then checks the lines your pull request
+changes:
+
+```bash
+node scripts/check-changed-coverage.mjs --base origin/main --min 80
+```
+
+Run it after `npm run test:coverage`, with the branch your pull request targets as the base.
+It fails when the tests ran less than 80% of the statements and branches around the
+changed lines and around the places where lines were deleted, and it lists the lines that
+still need tests.
+
 ## Tech stack
 
 | Layer          | Technology                                                                                      |

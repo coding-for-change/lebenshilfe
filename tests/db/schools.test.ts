@@ -19,6 +19,7 @@ import {
   createSchool,
   createSchoolAssistant,
   createUser,
+  databaseSnapshot,
   describeDb,
   ok,
   resetDatabase,
@@ -27,18 +28,6 @@ import {
 // Schools (L6): name, Google Places address with coordinates, and the holiday
 // plan the school follows. The map, the "Schulferien" banner and the holiday
 // checks in Handlungsbedarf read them.
-
-/** Everything a school action can touch, to check that a refusal changed nothing. */
-async function snapshot() {
-  return {
-    schools: await prisma.school.findMany({ orderBy: { id: "asc" } }),
-    children: await prisma.child.findMany({
-      select: { id: true, schoolId: true },
-      orderBy: { id: "asc" },
-    }),
-    pools: await prisma.pool.findMany({ orderBy: { id: "asc" } }),
-  };
-}
 
 /** A school with a child, and a holiday plan it does not follow yet. */
 async function schoolFixture() {
@@ -127,11 +116,11 @@ describeDb("schools", () => {
           ? (await createSchoolAssistant()).user
           : null,
       );
-      const before = await snapshot();
+      const before = await databaseSnapshot();
 
       await expect(call(f)).rejects.toThrow(why);
 
-      expect(await snapshot()).toEqual(before);
+      expect(await databaseSnapshot()).toEqual(before);
     });
   });
 
@@ -176,10 +165,13 @@ describeDb("schools", () => {
     });
   });
 
+  // The address input allows 2,000 characters, but the column holds only
+  // 191, so addresses between the two fail in the database (#401, pinned
+  // below). This case checks only the input limit.
   it.each<[string, SchoolInput, string]>([
     ["a blank name", { name: "  " }, "Schulname fehlt."],
     [
-      "an address over 2000 characters",
+      "a 2,001-character address, over the input limit",
       { name: "Schule", address: "x".repeat(2001) },
       "Eingabe ist zu lang.",
     ],
@@ -192,6 +184,38 @@ describeDb("schools", () => {
     });
     expect(await prisma.school.count()).toBe(0);
   });
+
+  // Known bug L1/L2 (#401): the name and address columns hold 191
+  // characters, but the input allows 200 for the name and 2,000 for the
+  // address. Longer values pass validation, the database refuses them
+  // (P2000), and the admin sees only the generic error. Fixed when the value
+  // is either refused with a message or saved in full. Remove .fails when
+  // fixed.
+  it.fails.each<[string, SchoolInput]>([
+    [
+      "a 500-character address",
+      { name: "Schule am Park", address: "x".repeat(500) },
+    ],
+    ["a 195-character name", { name: "S".repeat(195) }],
+  ])(
+    "refuses a school with %s with a message, or saves it in full (#401)",
+    async (_what, input) => {
+      actAs(admin);
+
+      const result = await createSchoolAction(input);
+
+      const stored = await prisma.school.findMany({
+        select: { name: true, address: true },
+      });
+      expect([
+        { refused: true, stored: [] },
+        {
+          refused: false,
+          stored: [{ name: input.name, address: input.address ?? null }],
+        },
+      ]).toContainEqual({ refused: !result.ok, stored });
+    },
+  );
 
   it("lists schools by name with their child count and holiday plan, as the schools page shows them", async () => {
     const plan = await createHolidayPlan({
@@ -315,7 +339,7 @@ describeDb("schools", () => {
   it("refuses an update with a blank name or for an unknown school, and changes nothing", async () => {
     const { school } = await schoolFixture();
     actAs(admin);
-    const before = await snapshot();
+    const before = await databaseSnapshot();
 
     expect(await updateSchoolAction(school.id, { name: "" })).toEqual({
       ok: false,
@@ -326,7 +350,7 @@ describeDb("schools", () => {
       error: "Schule nicht gefunden.",
     });
 
-    expect(await snapshot()).toEqual(before);
+    expect(await databaseSnapshot()).toEqual(before);
   });
 
   it("keeps the children and the holiday plan of a deleted school, without the school", async () => {
@@ -347,31 +371,55 @@ describeDb("schools", () => {
     expect(await prisma.holidayPlan.count({ where: { id: plan.id } })).toBe(1);
   });
 
-  // M2: the pool's schoolId is ON DELETE RESTRICT, so the database refuses
-  // the delete. Today the facade does not catch that error, so the action
-  // throws and the admin sees only the generic error.
+  // M2 (#417): the pool's schoolId is ON DELETE RESTRICT, so the database
+  // refuses the delete. Today the facade does not catch that error, so the
+  // action throws and the admin sees only the generic error.
   it("keeps a school that a pool still uses, with its pool and children (M2)", async () => {
     const { school, child } = await schoolFixture();
     await createPool({ schoolId: school.id, childIds: [child.id] });
     actAs(admin);
-    const before = await snapshot();
+    const before = await databaseSnapshot();
 
     await deleteSchoolAction(school.id).catch(() => undefined);
 
-    expect(await snapshot()).toEqual(before);
+    expect(await databaseSnapshot()).toEqual(before);
   });
 
-  // Known bug M2: deleting a school that a pool still uses throws a database error instead of a user message. Remove .fails when fixed.
+  // Known bug M2 (#417): deleting a school that a pool still uses throws a
+  // database error instead of a message that names the pool. Remove .fails
+  // when fixed.
   it.fails(
-    "tells the admin that a pool still uses the school (M2)",
+    "tells the admin which pool still uses the school (M2)",
     async () => {
       const { school } = await schoolFixture();
-      await createPool({ schoolId: school.id });
+      const pool = await createPool({
+        name: "Pool Nord",
+        schoolId: school.id,
+      });
       actAs(admin);
 
       expect(await deleteSchoolAction(school.id)).toEqual({
         ok: false,
-        error: expect.stringContaining("Pool"),
+        error: expect.stringContaining(pool.name),
+      });
+    },
+  );
+
+  // Known bug (#417, same family as M2): two admins have the schools page
+  // open. One deletes a school; the other, whose page is out of date,
+  // deletes it too. The second delete throws a database error (P2025), so
+  // that admin sees only the generic error. An update says "Schule nicht
+  // gefunden." in the same situation. Remove .fails when fixed.
+  it.fails(
+    "tells the admin that a school deleted in another tab is already gone (#417)",
+    async () => {
+      const { school } = await schoolFixture();
+      actAs(admin);
+      ok(await deleteSchoolAction(school.id));
+
+      expect(await deleteSchoolAction(school.id)).toEqual({
+        ok: false,
+        error: "Schule nicht gefunden.",
       });
     },
   );

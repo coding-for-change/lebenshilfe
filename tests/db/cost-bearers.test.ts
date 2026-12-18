@@ -16,6 +16,7 @@ import {
   createPool,
   createSchoolAssistant,
   createUser,
+  databaseSnapshot,
   describeDb,
   ok,
   resetDatabase,
@@ -25,20 +26,6 @@ import {
 // Cost bearers (Kostenträger, L6): who pays for a child's or a pool's service.
 // Only "create" is reachable from the UI; the update and delete actions have
 // no caller but can be called by request.
-
-/** Everything a cost-bearer action can touch, to check that a refusal changed nothing. */
-async function snapshot() {
-  return {
-    costBearers: await prisma.kostentraeger.findMany({
-      orderBy: { id: "asc" },
-    }),
-    children: await prisma.child.findMany({
-      select: { id: true, kostentraegerId: true },
-      orderBy: { id: "asc" },
-    }),
-    pools: await prisma.pool.findMany({ orderBy: { id: "asc" } }),
-  };
-}
 
 /** A cost bearer with a child. */
 async function costBearerFixture() {
@@ -125,11 +112,11 @@ describeDb("cost bearers", () => {
           ? (await createSchoolAssistant()).user
           : null,
       );
-      const before = await snapshot();
+      const before = await databaseSnapshot();
 
       await expect(call(f)).rejects.toThrow(why);
 
-      expect(await snapshot()).toEqual(before);
+      expect(await databaseSnapshot()).toEqual(before);
     });
   });
 
@@ -181,6 +168,29 @@ describeDb("cost bearers", () => {
     },
   );
 
+  // Known bug L1/L2 (#401): the name column holds 191 characters, but the
+  // input allows 200. A 195-character name passes validation, the database
+  // refuses it (P2000), and the admin sees only the generic error. Fixed
+  // when the name is either refused with a message or saved in full. Remove
+  // .fails when fixed.
+  it.fails(
+    "refuses a 195-character cost-bearer name with a message, or saves it in full (#401)",
+    async () => {
+      actAs(admin);
+      const name = "K".repeat(195);
+
+      const result = await createCostBearerAction({ name });
+
+      const stored = await prisma.kostentraeger.findMany({
+        select: { name: true },
+      });
+      expect([
+        { refused: true, stored: [] },
+        { refused: false, stored: [{ name }] },
+      ]).toContainEqual({ refused: !result.ok, stored });
+    },
+  );
+
   it("lists cost bearers by name, as the children and pools pages show them", async () => {
     const zeta = await createCostBearer({ name: "Zeta-Träger" });
     const alpha = await createCostBearer({ name: "Alpha-Träger" });
@@ -220,7 +230,7 @@ describeDb("cost bearers", () => {
   it("refuses an update for an unknown cost bearer or with an invalid email, and changes nothing", async () => {
     const { costBearer } = await costBearerFixture();
     actAs(admin);
-    const before = await snapshot();
+    const before = await databaseSnapshot();
 
     expect(
       await updateCostBearerAction("no-such-cost-bearer", { name: "X" }),
@@ -232,7 +242,7 @@ describeDb("cost bearers", () => {
       }),
     ).toEqual({ ok: false, error: "Ungültige E-Mail-Adresse." });
 
-    expect(await snapshot()).toEqual(before);
+    expect(await databaseSnapshot()).toEqual(before);
   });
 
   // M3, current behaviour. The children stay, with no cost bearer, and
@@ -257,31 +267,55 @@ describeDb("cost bearers", () => {
     ).toMatchObject({ childId: child.id, deleted: false });
   });
 
-  // M2: the pool's kostentraegerId is ON DELETE RESTRICT, so the database
-  // refuses the delete. Today the facade does not catch that error, so the
-  // action throws and the admin sees only the generic error.
+  // M2 (#417): the pool's kostentraegerId is ON DELETE RESTRICT, so the
+  // database refuses the delete. Today the facade does not catch that error,
+  // so the action throws and the admin sees only the generic error.
   it("keeps a cost bearer that a pool still uses, with its pool and children (M2)", async () => {
     const { costBearer } = await costBearerFixture();
     await createPool({ kostentraegerId: costBearer.id });
     actAs(admin);
-    const before = await snapshot();
+    const before = await databaseSnapshot();
 
     await deleteCostBearerAction(costBearer.id).catch(() => undefined);
 
-    expect(await snapshot()).toEqual(before);
+    expect(await databaseSnapshot()).toEqual(before);
   });
 
-  // Known bug M2: deleting a cost bearer that a pool still uses throws a database error instead of a user message. Remove .fails when fixed.
+  // Known bug M2 (#417): deleting a cost bearer that a pool still uses
+  // throws a database error instead of a message that names the pool.
+  // Remove .fails when fixed.
   it.fails(
-    "tells the admin that a pool still uses the cost bearer (M2)",
+    "tells the admin which pool still uses the cost bearer (M2)",
     async () => {
       const { costBearer } = await costBearerFixture();
-      await createPool({ kostentraegerId: costBearer.id });
+      const pool = await createPool({
+        name: "Pool Nord",
+        kostentraegerId: costBearer.id,
+      });
       actAs(admin);
 
       expect(await deleteCostBearerAction(costBearer.id)).toEqual({
         ok: false,
-        error: expect.stringContaining("Pool"),
+        error: expect.stringContaining(pool.name),
+      });
+    },
+  );
+
+  // Known bug (#417, same family as M2): a cost bearer is deleted twice, for
+  // example from two out-of-date pages. The second delete throws a database
+  // error (P2025), so the admin sees only the generic error. An update says
+  // "Kostenträger nicht gefunden." in the same situation. Remove .fails when
+  // fixed.
+  it.fails(
+    "tells the admin that a cost bearer deleted elsewhere is already gone (#417)",
+    async () => {
+      const { costBearer } = await costBearerFixture();
+      actAs(admin);
+      ok(await deleteCostBearerAction(costBearer.id));
+
+      expect(await deleteCostBearerAction(costBearer.id)).toEqual({
+        ok: false,
+        error: "Kostenträger nicht gefunden.",
       });
     },
   );

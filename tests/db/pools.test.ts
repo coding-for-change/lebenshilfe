@@ -21,6 +21,7 @@ import {
   createSchool,
   createSchoolAssistant,
   createUser,
+  databaseSnapshot,
   describeDb,
   ok,
   resetDatabase,
@@ -32,25 +33,6 @@ import {
 // (an entry with a pool and no child), and the pool export bills it.
 
 const NOVEMBER = { year: 2026, month: 11 };
-
-/** Everything a pool action can touch, to check that a refusal changed nothing. */
-async function snapshot() {
-  return {
-    pools: await prisma.pool.findMany({ orderBy: { id: "asc" } }),
-    children: await prisma.child.findMany({
-      select: { id: true, poolId: true },
-      orderBy: { id: "asc" },
-    }),
-    profiles: await prisma.schoolAssistantProfile.findMany({
-      select: { id: true, poolId: true },
-      orderBy: { id: "asc" },
-    }),
-    entries: await prisma.event.findMany({
-      select: { id: true, poolId: true },
-      orderBy: { id: "asc" },
-    }),
-  };
-}
 
 /** A pool with a school and a cost bearer, plus a child and a Schulbegleiter outside it. */
 async function poolFixture() {
@@ -79,6 +61,22 @@ function novemberPoolExport(poolId: string) {
     embedSignatures: false,
     exportWithoutUnsigned: false,
   });
+}
+
+/**
+ * Every column of the event table in the migrated database, with the table
+ * its foreign key points at (null if it has none).
+ */
+async function eventColumns() {
+  return prisma.$queryRaw<{ name: string; references: string | null }[]>`
+    SELECT c.COLUMN_NAME AS name, k.REFERENCED_TABLE_NAME AS \`references\`
+    FROM information_schema.COLUMNS c
+    LEFT JOIN information_schema.KEY_COLUMN_USAGE k
+      ON k.TABLE_SCHEMA = c.TABLE_SCHEMA
+      AND k.TABLE_NAME = c.TABLE_NAME
+      AND k.COLUMN_NAME = c.COLUMN_NAME
+      AND k.REFERENCED_TABLE_NAME IS NOT NULL
+    WHERE c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME = 'event'`;
 }
 
 const POOL_ACTIONS: {
@@ -178,11 +176,11 @@ describeDb("pools", () => {
           ? (await createSchoolAssistant()).user
           : null,
       );
-      const before = await snapshot();
+      const before = await databaseSnapshot();
 
       await expect(call(f)).rejects.toThrow(why);
 
-      expect(await snapshot()).toEqual(before);
+      expect(await databaseSnapshot()).toEqual(before);
     });
   });
 
@@ -229,6 +227,33 @@ describeDb("pools", () => {
 
       expect(result).toEqual({ ok: false, error: message });
       expect(await prisma.pool.count()).toBe(0);
+    },
+  );
+
+  // Known bug L1/L2 (#401): the name column holds 191 characters, but the
+  // input allows 200. A 195-character name passes validation, the database
+  // refuses it (P2000), and the admin sees only the generic error. Fixed
+  // when the name is either refused with a message or saved in full. Remove
+  // .fails when fixed.
+  it.fails(
+    "refuses a 195-character pool name with a message, or saves it in full (#401)",
+    async () => {
+      const school = await createSchool();
+      const costBearer = await createCostBearer();
+      actAs(admin);
+      const name = "P".repeat(195);
+
+      const result = await createPoolAction({
+        name,
+        schoolId: school.id,
+        kostentraegerId: costBearer.id,
+      });
+
+      const stored = await prisma.pool.findMany({ select: { name: true } });
+      expect([
+        { refused: true, stored: [] },
+        { refused: false, stored: [{ name }] },
+      ]).toContainEqual({ refused: !result.ok, stored });
     },
   );
 
@@ -291,7 +316,7 @@ describeDb("pools", () => {
   it("refuses an update with a blank name, an empty school or an unknown pool, and changes nothing", async () => {
     const { pool } = await poolFixture();
     actAs(admin);
-    const before = await snapshot();
+    const before = await databaseSnapshot();
 
     expect(await updatePoolAction(pool.id, { name: " " })).toEqual({
       ok: false,
@@ -306,13 +331,18 @@ describeDb("pools", () => {
       error: "Pool nicht gefunden.",
     });
 
-    expect(await snapshot()).toEqual(before);
+    expect(await databaseSnapshot()).toEqual(before);
   });
 
-  // M4, current behaviour. Undecided whether past entries should keep the
-  // school and cost bearer they were booked under: an entry stores only its
-  // pool, so a pool update re-labels all of its history.
-  it("moves the pool's past entries to the new school and cost bearer as well (M4)", async () => {
+  // M4, current behaviour. Open decision (listed in #417): should past entries
+  // keep the school and cost bearer they were booked under? Today an entry
+  // stores only its pool, and the event table has no school or cost-bearer
+  // column of its own. So a pool update rewrites no entry, and the pool's
+  // past hours count under its new school and cost bearer from then on. No
+  // export prints a pool's school or cost bearer today; the pool export names
+  // only the pool. If past entries are to keep the old ones, this test has to
+  // change with that decision.
+  it("leaves a pool's past entries pointing at the pool, so they count under its new school and cost bearer, and no entry keeps the old ones (M4)", async () => {
     const { pool } = await poolFixture();
     const { user } = await createSchoolAssistant();
     const entry = await signedEntry({ userId: user.id, poolId: pool.id });
@@ -327,16 +357,31 @@ describeDb("pools", () => {
       }),
     );
 
-    // The November entry now belongs to the new school and cost bearer; no
-    // row keeps the ones it was booked under.
-    const after = await prisma.event.findUniqueOrThrow({
+    // The November entry's row is unchanged: it still points at the pool...
+    const { pool: entryPool, ...row } = await prisma.event.findUniqueOrThrow({
       where: { id: entry.id },
       include: { pool: true },
     });
-    expect(after.pool).toMatchObject({
+    expect(row).toEqual(entry);
+    // ...which now has the new school and cost bearer.
+    expect(entryPool).toMatchObject({
+      id: pool.id,
       schoolId: newSchool.id,
       kostentraegerId: newCostBearer.id,
     });
+    // Nothing on the entry records the school or cost bearer it was booked
+    // under: the event table links to its pool, but no column names or
+    // points at a school or cost bearer.
+    const columns = await eventColumns();
+    expect(columns).toContainEqual({ name: "poolId", references: "pool" });
+    expect(
+      columns.filter(
+        ({ name, references }) =>
+          /school|kostentraeger|costbearer/i.test(name) ||
+          references === "school" ||
+          references === "kostentraeger",
+      ),
+    ).toEqual([]);
   });
 
   it("removes the members of a deleted pool from it but keeps them, the school and the cost bearer", async () => {
@@ -367,10 +412,11 @@ describeDb("pools", () => {
     ).toBe(1);
   });
 
-  // M1, current behaviour. The delete dialog (pool-row-actions.tsx) promises
-  // "Bereits erfasste Einsätze bleiben erhalten." The rows do stay, but pool
-  // work has no child, so once the pool is gone nothing can bill it. Whether a
-  // pool with recorded hours may be deleted at all is not decided yet.
+  // M1 (#397), current behaviour. The delete dialog (pool-row-actions.tsx)
+  // promises "Bereits erfasste Einsätze bleiben erhalten." The rows do stay,
+  // but pool work has no child, so once the pool is gone nothing can bill it.
+  // Whether a pool with recorded hours may be deleted at all is not decided
+  // yet.
   it("keeps a deleted pool's signed hours, but with no pool and no child, so no export bills them (M1)", async () => {
     const { pool, assistant, profile } = await poolFixture();
     await prisma.schoolAssistantProfile.update({
@@ -459,7 +505,7 @@ describeDb("pools", () => {
     const child = await createChild();
     const { profile } = await createSchoolAssistant();
     actAs(admin);
-    const before = await snapshot();
+    const before = await databaseSnapshot();
 
     expect(
       await setPoolChildrenAction({
@@ -480,7 +526,7 @@ describeDb("pools", () => {
       await setPoolAssistantsAction({ poolId: "", profileIds: [profile.id] }),
     ).toMatchObject({ ok: false });
 
-    expect(await snapshot()).toEqual(before);
+    expect(await databaseSnapshot()).toEqual(before);
   });
 
   // M5, current behaviour: the server takes any child id. An unknown id (for
@@ -506,6 +552,47 @@ describeDb("pools", () => {
     expect(members.map((c) => c.id)).toEqual([elsewhere.id]);
     expect(members[0].schoolId).not.toBe(pool.schoolId);
   });
+
+  // Known bug (#417, same family as M2): two admins have the pools page open.
+  // One deletes "Pool Nord"; the other, whose page is out of date, deletes it
+  // too. The second delete throws a database error (P2025), so that admin
+  // sees only the generic error. An update says "Pool nicht gefunden." in the
+  // same situation. Remove .fails when fixed.
+  it.fails(
+    "tells the admin that a pool deleted in another tab is already gone (#417)",
+    async () => {
+      const { pool } = await poolFixture();
+      actAs(admin);
+      ok(await deletePoolAction(pool.id));
+
+      expect(await deletePoolAction(pool.id)).toEqual({
+        ok: false,
+        error: "Pool nicht gefunden.",
+      });
+    },
+  );
+
+  // Known bug (#417, same family as M2): an admin creates a pool for a school
+  // that another admin has just deleted. The create throws a database error
+  // (P2003, the pool's schoolId has no school), so the admin sees only the
+  // generic error. Remove .fails when fixed.
+  it.fails(
+    "tells the admin that the school of a new pool was just deleted (#417)",
+    async () => {
+      const school = await createSchool();
+      const costBearer = await createCostBearer();
+      await prisma.school.delete({ where: { id: school.id } });
+      actAs(admin);
+
+      expect(
+        await createPoolAction({
+          name: "Pool Süd",
+          schoolId: school.id,
+          kostentraegerId: costBearer.id,
+        }),
+      ).toEqual({ ok: false, error: "Schule nicht gefunden." });
+    },
+  );
 
   // AU1: pools and pool membership write no audit record today.
   it.todo("records who changed a pool's members, and when");

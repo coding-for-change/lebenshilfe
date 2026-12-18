@@ -142,6 +142,19 @@ describe("deleteSchoolAssistantAction: typed confirmation", () => {
     expect(services.listSignatureKeysForUser).not.toHaveBeenCalled();
   });
 
+  it("refuses when the profile is gone before the deletion runs", async () => {
+    setup(impactWithAccount());
+    // Deleted in between, e.g. by a second admin.
+    vi.mocked(services.findDeletionImpact).mockResolvedValue(null);
+
+    await expect(deleteWith(DELETION_CONFIRMATION_PHRASE)).rejects.toThrow(
+      "Schulbegleiter nicht gefunden.",
+    );
+    expect(services.deleteProfileById).not.toHaveBeenCalled();
+    expect(services.deleteSignatureFiles).not.toHaveBeenCalled();
+    expect(InvitationFacade.cancelOpenForEmail).not.toHaveBeenCalled();
+  });
+
   it("does not ask for the phrase when the account has become an admin, and keeps its files", async () => {
     setup(impactWithAccount(Role.ADMIN));
 
@@ -226,6 +239,16 @@ describe("getSchoolAssistantDeletionSummaryAction", () => {
       vertretungen: 2,
       workshopAttendances: 1,
     });
+  });
+
+  it("refuses a profile that does not exist", async () => {
+    setup(impactWithAccount());
+    vi.mocked(services.findDeletionImpact).mockResolvedValue(null);
+
+    await expect(
+      runAction(getSchoolAssistantDeletionSummaryAction("no-such-profile")),
+    ).rejects.toThrow("Schulbegleiter nicht gefunden.");
+    expect(services.findDeletionImpact).toHaveBeenCalledWith("no-such-profile");
   });
 
   it("counts no entries for an account that has become an admin", async () => {

@@ -346,26 +346,42 @@ export async function insertVertretungWorkEvent(
   });
 }
 
-// Undoing a Vertretung withdraws its entries: soft-deleted like every other
-// withdrawn entry, so they stay on record for the audit log.
-export async function softDeleteWorkEventsForSubstituteOnDate(
+// Undoing a Vertretung withdraws the entry that belongs to it, and nothing
+// else: the Schulbegleiter may have other entries for the same child on the
+// same day, and those stay. The Vertretung's entry is the one signed with the
+// request's signature (both paths that create it reuse the request's
+// signatureKey). If an admin corrected that entry, the signed original is
+// already soft-deleted and the correction is a new, unsigned entry pointing
+// at it through replacesEventId, so that one is withdrawn too. Withdrawn
+// entries are soft-deleted like every other withdrawn entry, so they stay on
+// record for the audit log.
+export async function softDeleteVertretungWorkEvents(
   args: {
     userId: string;
     childId: string;
-    date: Date;
+    signatureKey: string;
     requestId: string;
   },
   actor: AuditActor,
   db?: Db,
 ) {
   return withTransaction(db, async (tx) => {
+    const scope = {
+      userId: args.userId,
+      childId: args.childId,
+      type: EventType.WORK,
+    };
+    const signed = await tx.event.findMany({
+      where: { ...scope, signatureKey: args.signatureKey },
+      select: { id: true },
+    });
+    if (signed.length === 0) return 0;
+    const signedIds = signed.map((e) => e.id);
     const events = await tx.event.findMany({
       where: {
-        userId: args.userId,
-        childId: args.childId,
-        date: args.date,
-        type: EventType.WORK,
+        ...scope,
         deleted: false,
+        OR: [{ id: { in: signedIds } }, { replacesEventId: { in: signedIds } }],
       },
     });
     if (events.length === 0) return 0;

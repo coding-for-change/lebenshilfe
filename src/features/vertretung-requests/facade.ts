@@ -34,7 +34,7 @@ import {
   rejectRequest,
   resolveRequest,
   runInTransaction,
-  softDeleteWorkEventsForSubstituteOnDate,
+  softDeleteVertretungWorkEvents,
 } from "./services";
 import {
   PendingRequestKind,
@@ -284,8 +284,10 @@ export const VertretungRequestsFacade = {
 
   /**
    * Fully undoes a Vertretung the SB created via free-text (auto-matched or
-   * admin-resolved): removes the linked work Event, the ChildVertretung
-   * block(s), and the PendingVertretungRequest record itself.
+   * admin-resolved): withdraws the Vertretung's own work Event (and an admin's
+   * correction of it), removes the ChildVertretung block(s) and the
+   * PendingVertretungRequest record itself. Other entries of the SB for that
+   * child and day stay.
    */
   async deleteOwnVertretung(requestId: string, actor: AuditActor) {
     const userId = actor.userId;
@@ -298,8 +300,13 @@ export const VertretungRequestsFacade = {
     const childId = request.resolvedChildId ?? request.matchedChildId;
     await runInTransaction(async (tx) => {
       if (childId) {
-        await softDeleteWorkEventsForSubstituteOnDate(
-          { userId, childId, date: request.date, requestId },
+        await softDeleteVertretungWorkEvents(
+          {
+            userId,
+            childId,
+            signatureKey: request.signatureKey,
+            requestId,
+          },
           actor,
           tx,
         );

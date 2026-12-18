@@ -16,12 +16,14 @@ import {
 } from "@/features/vertretung-requests/actions";
 import { resolveRequest } from "@/features/vertretung-requests/services";
 import { deleteEventAction } from "@/features/timesheet/actions";
+import { updateWorkEventAsAdminAction } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
   SIGNATURE,
   asText,
   auditRecords,
   createChild,
+  createEntry,
   createSchoolAssistant,
   createUser,
   describeDb,
@@ -471,6 +473,110 @@ describeDb("Vertretung and indirect-service requests", () => {
         }),
       ]);
       expect(asText(records)).not.toContain("Beispielkind");
+    });
+
+    it("keeps the Schulbegleiter's other entries for the same child and day", async () => {
+      const { request, entry } = await submittedVertretung();
+      // A second signed entry of the same Schulbegleiter for the same child on
+      // the same day, and an entry an admin added for them.
+      const ownAfternoon = await createEntry({
+        userId: sb.id,
+        childId: child.id,
+        startTime: "13:00",
+        endTime: "15:00",
+        signatureKey: "signatures/events/afternoon.png",
+      });
+      const addedByAdmin = await createEntry({
+        userId: sb.id,
+        childId: child.id,
+        startTime: "15:00",
+        endTime: "16:00",
+        signatureKey: null,
+      });
+      const lastRecordId = (await auditRecords()).at(-1)!.id;
+
+      ok(await deleteOwnVertretungAction(request.id));
+
+      const deleted = async (id: string) =>
+        (await prisma.event.findUniqueOrThrow({ where: { id } })).deleted;
+      expect(await deleted(entry.id)).toBe(true);
+      expect(await deleted(ownAfternoon.id)).toBe(false);
+      expect(await deleted(addedByAdmin.id)).toBe(false);
+      const withdrawn = await auditRecords({
+        id: { gt: lastRecordId },
+        action: "ENTRY_DELETED",
+      });
+      expect(withdrawn.map((r) => r.objectId)).toEqual([entry.id]);
+    });
+
+    it("also withdraws an admin's correction of the Vertretung entry", async () => {
+      const { request, entry } = await submittedVertretung();
+      actAs(admin);
+      ok(await updateWorkEventAsAdminAction(entry.id, { startTime: "09:00" }));
+      const correction = await prisma.event.findFirstOrThrow({
+        where: { replacesEventId: entry.id },
+      });
+      expect(correction).toMatchObject({ deleted: false, signatureKey: null });
+      const lastRecordId = (await auditRecords()).at(-1)!.id;
+
+      actAs(sb);
+      ok(await deleteOwnVertretungAction(request.id));
+
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: correction.id } }),
+      ).toMatchObject({ deleted: true });
+      const withdrawn = await auditRecords({
+        id: { gt: lastRecordId },
+        action: "ENTRY_DELETED",
+      });
+      expect(withdrawn).toEqual([
+        expect.objectContaining({
+          actorUserId: sb.id,
+          objectId: correction.id,
+          details: expect.objectContaining({
+            reason: "vertretung-withdrawn",
+            requestId: request.id,
+          }),
+        }),
+      ]);
+    });
+
+    it("leaves another Schulbegleiter's entries alone", async () => {
+      const { request } = await submittedVertretung();
+      const othersEntry = await createEntry({
+        userId: other.id,
+        childId: child.id,
+        signatureKey: "signatures/events/other.png",
+      });
+
+      ok(await deleteOwnVertretungAction(request.id));
+
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: othersEntry.id } }),
+      ).toMatchObject({ deleted: false });
+    });
+
+    it("removes a matched request that has no entry, without withdrawing anything", async () => {
+      const request = await storedRequest(sb.id, {
+        matchedChildId: child.id,
+        status: PendingVertretungStatus.RESOLVED,
+      });
+      const unrelated = await createEntry({
+        userId: sb.id,
+        childId: child.id,
+        signatureKey: "signatures/events/unrelated.png",
+      });
+      actAs(sb);
+
+      ok(await deleteOwnVertretungAction(request.id));
+
+      expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: unrelated.id } }),
+      ).toMatchObject({ deleted: false });
+      expect((await auditRecords()).map((r) => r.action)).toEqual([
+        "VERTRETUNG_REQUEST_WITHDRAWN",
+      ]);
     });
 
     it("records no entry when the Schulbegleiter already withdrew it", async () => {

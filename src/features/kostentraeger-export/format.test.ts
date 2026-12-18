@@ -23,12 +23,16 @@ describe("hhmmToMinutes", () => {
     }
   });
 
-  // Known bug B5: hhmmToMinutes accepts impossible clock times like 07:75 and 25:00, although it promises 0 for malformed input. Remove .fails when fixed.
+  // Known bug B5 (#399): hhmmToMinutes accepts impossible clock times like 07:75 and 25:00, although it promises 0 for malformed input. Remove .fails when fixed.
   it.fails("treats impossible clock times as malformed", () => {
     // Today 07:75 is read as 7 × 60 + 75 = 495 (the same as 08:15) and
     // 25:00 as 1500, so 08:00–25:00 would bill 17 hours.
     expect(hhmmToMinutes("07:75")).toBe(0);
     expect(hhmmToMinutes("25:00")).toBe(0);
+    // A span with a malformed time bills nothing: reading the time as 0 alone
+    // would turn 08:00–25:00 into −8 hours and 07:75–12:00 into 12 hours.
+    expect(durationHours("08:00", "25:00")).toBe(0);
+    expect(durationHours("07:75", "12:00")).toBe(0);
   });
 });
 
@@ -62,7 +66,7 @@ describe("shiftTime", () => {
     expect(shiftTime("09:05", -15)).toBe("08:50");
   });
 
-  // Part of B6 (open decision): the clamp to one day [00:00, 23:59] is
+  // Part of B6 (open decision, #399): the clamp to one day [00:00, 23:59] is
   // documented in format.ts, but at the edges of the day it bills less than a
   // quarter hour. This pins today's behaviour.
   it("keeps the shifted time within the same day", () => {

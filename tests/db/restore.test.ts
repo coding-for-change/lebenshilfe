@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects } from "@/lib/storage";
@@ -7,8 +8,8 @@ import {
   createEventAction,
   deleteEventAction,
 } from "@/features/timesheet/actions";
-import { TimesheetFacade } from "@/features/timesheet/facade";
-import { entriesAwaitingConfirmation } from "@/features/timesheet/pending-confirmations";
+import type { SchoolAssistantApp } from "@/features/timesheet";
+import LandingPage from "@/app/page";
 import {
   deleteWorkEventAsAdminAction,
   listWorkEventsForChildAction,
@@ -16,7 +17,7 @@ import {
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
-import { actAs, type TestUser } from "../session";
+import { actAs, testSession, type TestUser } from "../session";
 import {
   SIGNATURE,
   assign,
@@ -38,6 +39,10 @@ import {
 // A Monday in a month that is already over.
 const MONDAY = "2026-11-02";
 const NOVEMBER = { year: 2026, month: 11 };
+// A Monday before the months the Schulbegleiter's start page loads (from the
+// first of the month six months back), since 1 September 2026.
+const OLD_MONDAY = "2026-03-02";
+const MARCH = { year: 2026, month: 3 };
 
 describeDb("restoring a deleted entry", () => {
   let admin: TestUser;
@@ -54,15 +59,18 @@ describeDb("restoring a deleted entry", () => {
     await assign(childId, assistant.profile.id, 0);
   });
 
-  /** The child's November cost-bearer export as CSV. */
-  async function exportNovember(exportWithoutUnsigned = false) {
+  /** The child's cost-bearer export of one month as CSV. */
+  async function exportMonth(
+    month: { year: number; month: number },
+    exportWithoutUnsigned = false,
+  ) {
     return ok(
       await generateCostBearerExportAction({
         childId,
         format: "csv",
         scope: "combined",
-        from: NOVEMBER,
-        to: NOVEMBER,
+        from: month,
+        to: month,
         fillWithIndirect: false,
         embedSignatures: false,
         exportWithoutUnsigned,
@@ -70,24 +78,44 @@ describeDb("restoring a deleted entry", () => {
     );
   }
 
-  /** The hours ("Std.") the CSV bills for the Monday. */
-  function billedOnMonday(file: { base64: string }) {
+  /** The child's November cost-bearer export as CSV. */
+  async function exportNovember(exportWithoutUnsigned = false) {
+    return exportMonth(NOVEMBER, exportWithoutUnsigned);
+  }
+
+  /** The hours ("Std.") the CSV bills on a day, e.g. "Mo;02.11.26". */
+  function billedOn(file: { base64: string }, day: string) {
     const lines = Buffer.from(file.base64, "base64")
       .toString("utf8")
       .split("\r\n");
-    const row = lines.find((line) => line.startsWith("Mo;02.11.26;"));
-    expect(row, "the Monday's row in the CSV").toBeDefined();
+    const row = lines.find((line) => line.startsWith(`${day};`));
+    expect(row, `the row of ${day} in the CSV`).toBeDefined();
     return row!.split(";")[3];
   }
 
-  /** The Schulbegleiter's "Änderungen bestätigen" list, as the app builds it. */
+  /** The hours ("Std.") the CSV bills for the November Monday. */
+  function billedOnMonday(file: { base64: string }) {
+    return billedOn(file, "Mo;02.11.26");
+  }
+
+  /**
+   * What the Schulbegleiter's start page hands to the app, rendered for the
+   * Schulbegleiter whoever is signed in in the test.
+   */
+  async function startPage() {
+    const signedIn = testSession.user;
+    actAs(sb);
+    try {
+      const page = await LandingPage();
+      return page.props as ComponentProps<typeof SchoolAssistantApp>;
+    } finally {
+      actAs(signedIn);
+    }
+  }
+
+  /** The Schulbegleiter's "Änderungen bestätigen" list, from the start page. */
   async function awaitingConfirmation() {
-    const events = await TimesheetFacade.getEventsInRange(
-      sb.id,
-      new Date("2026-11-01T00:00:00.000Z"),
-      new Date("2026-12-01T00:00:00.000Z"),
-    );
-    return entriesAwaitingConfirmation(events);
+    return (await startPage()).awaitingConfirmation;
   }
 
   it("bills an entry the Schulbegleiter withdrew only once they confirm it again", async () => {
@@ -198,6 +226,81 @@ describeDb("restoring a deleted entry", () => {
       details: { signatureRemoved: true, entry: { signed: false } },
     });
   });
+
+  // Review of #380, N1: the start page loads only the months around today, but
+  // a restored entry of any month is billed only once the Schulbegleiter
+  // confirms it. Before, the confirm list came from those months only, so an
+  // older restored entry could never be billed again.
+  it.each([
+    { monthHandedOver: false, when: "" },
+    { monthHandedOver: true, when: ", also in a month handed over" },
+  ])(
+    "lets the Schulbegleiter confirm a restored entry older than the start page's months, and bills it then$when",
+    async ({ monthHandedOver }) => {
+      const date = new Date(`${OLD_MONDAY}T00:00:00.000Z`);
+      const entry = await createEntry({
+        userId: sb.id,
+        childId,
+        date,
+        signatureKey: "signatures/events/sb/march.png",
+      });
+      if (monthHandedOver) {
+        await prisma.monthlyReport.create({
+          data: {
+            userId: sb.id,
+            ...MARCH,
+            supervisorName: "Lehrkraft",
+            supervisorSignatureKey: "signatures/monthly/sb/2026-03.png",
+          },
+        });
+      }
+
+      // An admin deletes the entry by mistake and restores it.
+      actAs(admin);
+      ok(await deleteWorkEventAsAdminAction(entry.id));
+      ok(await restoreWorkEventAsAdminAction(entry.id));
+      const gate = await exportMonth(MARCH);
+      expect(gate.files).toEqual([]);
+      expect(gate.unsigned).toMatchObject([
+        { date: OLD_MONDAY, startTime: "08:00", endTime: "12:00" },
+      ]);
+
+      // The start page does not load March, yet asks the Schulbegleiter to
+      // confirm the entry, with its date.
+      const page = await startPage();
+      expect(page.events.map((e) => e.id)).not.toContain(entry.id);
+      expect(page.awaitingConfirmation).toMatchObject([
+        {
+          id: entry.id,
+          date,
+          startTime: "08:00",
+          endTime: "12:00",
+          child: { firstName: "Mia" },
+        },
+      ]);
+      expect(page.lockedMonthKeys.includes("2026-3")).toBe(monthHandedOver);
+
+      // The Schulbegleiter signs it; the list is empty again.
+      actAs(sb);
+      expect(
+        ok(
+          await confirmWorkEventsAction({
+            eventIds: [entry.id],
+            signaturePngBase64: SIGNATURE,
+          }),
+        ),
+      ).toEqual({ confirmedCount: 1 });
+      expect(await awaitingConfirmation()).toEqual([]);
+
+      // Now March bills it.
+      actAs(admin);
+      const after = await exportMonth(MARCH);
+      expect(after.unsigned).toEqual([]);
+      expect(billedOn(after.files[0], "Mo;02.03.26")).toBe("4,00");
+      // The handover stays as it was.
+      expect(await prisma.monthlyReport.count()).toBe(monthHandedOver ? 1 : 0);
+    },
+  );
 
   it("brings back the original of a correction unsigned when an admin undoes the correction", async () => {
     const original = await createEntry({

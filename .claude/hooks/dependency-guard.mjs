@@ -2,14 +2,16 @@
 // quietly changing how dependency findings are handled.
 //
 // Before an Edit, Write, MultiEdit or Bash call that would add or change an
-// npm override, edit the override approvals, weaken the audit job, its
-// trigger, the workflow-level env or add another top-level key (such as
-// defaults) in ci.yml, create or write an .npmrc (the repository must not
-// have one), change npm's audit settings, run `npm audit fix --force`, or
-// change this guard, the policy check or the policy section of AGENTS.md, it
-// asks the user and shows them the risks. In a permission mode where no one
-// would be asked (acceptEdits, bypassPermissions, dontAsk) it blocks the call
-// and tells Claude to explain the change to the user instead.
+// npm override, edit the override approvals, change the audit job (unless
+// the change only makes it stricter: a stricter --audit-level, or steps added
+// after its last step that only run a command), its trigger, the
+// workflow-level env or add another top-level key (such as defaults) in
+// ci.yml, create or write an .npmrc (the repository must not have one),
+// change npm's audit settings, run `npm audit fix --force`, or change this
+// guard, the policy check or the policy section of AGENTS.md, it asks the
+// user and shows them the risks. In a permission mode where no one would be
+// asked (acceptEdits, bypassPermissions, dontAsk) it blocks the call and
+// tells Claude to explain the change to the user instead.
 //
 // For Bash it reads the command the way the shell does, and looks at what
 // each command writes: the target of a redirect, `sed -i`, `cp`, `mv`, `rm`,
@@ -20,12 +22,41 @@
 // This is a speed bump for agents, not the gate: a determined shell command
 // can get past it. The gate is scripts/check-dependency-policy.mjs in CI.
 //
+// What counts as stricter comes from the policy check
+// (scripts/check-dependency-policy.mjs, isSameOrStricter()), so the guard and
+// CI agree. The guard loads it when it starts, not with a static import: if
+// the check is broken (merge-conflict markers while rebasing), the guard
+// still runs, and asks about every change to the audit job.
+//
 // decide() is the whole decision as a function of the hook input (tested in
 // dependency-guard.test.mjs); main() reads stdin and writes the answer.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+
+/** Where the policy check lives. */
+export const POLICY = new URL(
+  "../../scripts/check-dependency-policy.mjs",
+  import.meta.url,
+);
+let policy = null;
+
+/**
+ * Loads the policy check from `url`; returns the error when it cannot be
+ * loaded (then the guard asks about every change to the audit job), or null.
+ */
+export async function loadPolicy(url = POLICY) {
+  try {
+    policy = await import(url.href);
+    return null;
+  } catch (error) {
+    policy = null;
+    return error;
+  }
+}
+
+await loadPolicy();
 
 const ASK_MODES = new Set(["default", "auto", "plan"]);
 const POLICY_HEADING = "## 7. DEPENDENCY OVERRIDES AND THE AUDIT GATE";
@@ -200,6 +231,22 @@ const isNpmrcName = (name) => name.toLowerCase() === ".npmrc";
 const NPMRC_CHANGE =
   "creates or writes an .npmrc: the repository must not have one, and npm settings in an .npmrc (offline, package-lock, omit, registry and many more) can make the audit pass with vulnerable packages in the lockfile";
 
+/**
+ * Whether the audit job (yamlBlock(), or null) is the same after the call,
+ * or only stricter: a stricter --audit-level, or steps added after its last
+ * step that only run a command. Any other change counts, a comment too.
+ * Without the policy check (loadPolicy()) only the same job is.
+ */
+export function auditJobKept(before, after) {
+  if (before === after) return true;
+  if (policy === null || before === null || after === null) return false;
+  return policy.isSameOrStricter(
+    before.split("\n"),
+    after.split("\n"),
+    policy.JOB_STRICTER.stricter,
+  );
+}
+
 /** Why a file change needs approval, or null. */
 export function fileChange(path, before, after) {
   const name = basename(path);
@@ -223,14 +270,15 @@ export function fileChange(path, before, after) {
   }
   if (path.endsWith("/.github/workflows/ci.yml")) {
     // The trigger, the workflow-level env and defaults (they reach every
-    // job) and the audit job itself.
+    // job) and the audit job itself, which may only get stricter.
     const parts = (text) => [
       yamlBlock(text, "on", 0),
       yamlBlock(text, "env", 0),
       otherTopLevel(text),
-      yamlBlock(text, "dependency-audit", 2),
     ];
-    return isDeepStrictEqual(parts(before), parts(after))
+    const job = (text) => yamlBlock(text, "dependency-audit", 2);
+    return isDeepStrictEqual(parts(before), parts(after)) &&
+      auditJobKept(job(before), job(after))
       ? null
       : "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml";
   }

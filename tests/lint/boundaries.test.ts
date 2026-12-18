@@ -9,7 +9,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 // it lived at the path in its `// lint-as:` header (ESLint's lintText with
 // `filePath`), so the import resolver and the layer patterns see a real
 // location inside src/.
-// - forbidden/: must report exactly the rules listed in `// expect:`.
+// - forbidden/: must report exactly the rules listed in `// expect:`. Each
+//   `// message:` header must appear in one of the reported messages: it pins
+//   down which policy fired, where several would forbid the same import.
 // - allowed/: must report no architecture rule at all.
 // eslint.config.mjs ignores the fixtures themselves, so `npm run lint` stays
 // green.
@@ -26,10 +28,17 @@ type Fixture = {
   code: string;
   lintAs: string;
   expectedRules: string[];
+  expectedMessages: string[];
 };
 
 function header(code: string, key: string): string | undefined {
-  return code.match(new RegExp(`^// ${key}: (.+)$`, "m"))?.[1].trim();
+  return headers(code, key)[0];
+}
+
+function headers(code: string, key: string): string[] {
+  return [...code.matchAll(new RegExp(`^// ${key}: (.+)$`, "gm"))].map(
+    (match) => match[1].trim(),
+  );
 }
 
 function loadFixtures(kind: "forbidden" | "allowed"): Fixture[] {
@@ -52,6 +61,7 @@ function loadFixtures(kind: "forbidden" | "allowed"): Fixture[] {
         code,
         lintAs,
         expectedRules: expected ? expected.split(/,\s*/).sort() : [],
+        expectedMessages: headers(code, "message"),
       };
     });
 }
@@ -95,6 +105,10 @@ describe("architecture boundaries", () => {
       expect(messages.every((message) => message.severity === 2)).toBe(true);
       const rules = [...new Set(messages.map((message) => message.ruleId))];
       expect(rules.sort()).toEqual(fixture.expectedRules);
+      const texts = messages.map((message) => message.message);
+      for (const expectedMessage of fixture.expectedMessages) {
+        expect(texts.join("\n")).toContain(expectedMessage);
+      }
     });
   });
 

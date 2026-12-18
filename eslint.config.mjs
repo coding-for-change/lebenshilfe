@@ -17,11 +17,18 @@ const rootDir = import.meta.dirname;
 // order below matters). Feature files capture their feature name so that
 // "own feature" and "other feature" can be told apart.
 //
-// Policies use `default: "allow"` and only disallow the core rules. The tests
-// in tests/lint/boundaries.test.ts prove each rule bites; run them after any
-// change here.
+// Policies use `default: "allow"` and only disallow. The rules for
+// @/lib/prisma, src/lib/child-matching.ts and test files name who MAY import
+// them and deny every other category, so a category added later starts
+// closed for them. Every other rule names the layers it restricts. The tests in
+// tests/lint/boundaries.test.ts prove each rule bites; run them after any
+// change here. docs-internal/ARCHITECTURE.md lists the rules in prose.
 // ---------------------------------------------------------------------------
 const layerFiles = [
+  // Tests and their helpers come first: a test is a test wherever it lives.
+  // Tests may import any layer, and shipped code may not import a test.
+  { category: "test", pattern: "**/*.test.*" },
+  { category: "test", pattern: "tests/**" },
   // Boundary layer: server actions.
   { category: "action", pattern: "src/app/**/actions.ts" },
   {
@@ -59,8 +66,10 @@ const layerFiles = [
     pattern: "src/features/*/index.ts",
     capture: ["feature"],
   },
-  // Any other file inside a feature: pure helpers such as serialize.ts,
-  // format.ts or render/*.
+  // Any other file inside a feature is a helper: serialize.ts, format.ts,
+  // render/*. Helpers get the strictest rules of all feature files, so a layer
+  // file with an unexpected name or shape (facade/index.ts, facade.tsx,
+  // actions/create.ts, services.ts) lands here and may do less, not more.
   {
     category: "feature-lib",
     pattern: "src/features/*/**",
@@ -68,10 +77,12 @@ const layerFiles = [
   },
   // Orchestration.
   { category: "use-case", pattern: "src/use-cases/**" },
-  // Cross-cutting infrastructure. prisma.ts and auth-guards.ts get their own
-  // categories so that rules can single them out.
+  // Cross-cutting infrastructure. The modules that rules single out get their
+  // own categories.
   { category: "prisma", pattern: "src/lib/prisma.ts" },
   { category: "auth-guards", pattern: "src/lib/auth-guards.ts" },
+  { category: "auth", pattern: "src/lib/auth.ts" },
+  { category: "child-matching", pattern: "src/lib/child-matching.ts" },
   { category: "lib", pattern: "src/lib/**" },
   // Shared presentation.
   { category: "ui", pattern: "src/components/ui/**" },
@@ -81,6 +92,11 @@ const layerFiles = [
   { category: "generated", pattern: "src/generated/**" },
 ];
 
+const CATEGORIES = [...new Set(layerFiles.map(({ category }) => category))];
+/** Every category except the given ones, including categories added later. */
+const except = (...categories) =>
+  CATEGORIES.filter((category) => !categories.includes(category));
+
 const PRESENTATION = [
   "app",
   "feature-component",
@@ -89,7 +105,7 @@ const PRESENTATION = [
   "hook",
 ];
 const DATA_ACCESS = ["service", "prisma"];
-const LIB = ["lib", "prisma", "auth-guards"];
+const LIB = ["lib", "prisma", "auth-guards", "auth", "child-matching"];
 const FEATURE_FILES = [
   "action",
   "feature-component",
@@ -99,18 +115,65 @@ const FEATURE_FILES = [
   "feature-index",
   "feature-lib",
 ];
+// Session context. AGENTS.md keeps it out of facades and services.
+const SESSION = ["auth", "auth-guards"];
+// Request context from Next.js: headers and cookies (next/headers),
+// revalidatePath (next/cache). Needs `checkAllOrigins` below.
+const REQUEST_CONTEXT = {
+  to: { module: { source: "next", internalPath: ["headers", "cache"] } },
+};
+// The layers above facades, services and helpers. Imports flow downward.
+const UPWARD = [
+  "app",
+  "action",
+  "feature-component",
+  "feature-index",
+  "use-case",
+];
 // `!` negates the picomatch pattern: any feature except the importer's own.
 const OTHER_FEATURE = { feature: "!{{ from.file.captured.feature }}" };
+// Where a file has to live to get a layer's rules.
+const LAYER_FILE_NAMES =
+  "A feature's facade, server actions and services must be named facade.ts, actions.ts and services/**; any other file in a feature is a helper.";
 
 const fromLayer = (categories) => ({ file: { categories } });
 const toLayer = (categories, captured) => ({
   to: { file: captured ? { categories, captured } : { categories } },
 });
+// Type-only imports are erased at build time, so some rules allow them.
+const valueOnly = (selector) => ({
+  ...selector,
+  dependency: { kind: "value" },
+});
 
-// All policies disallow. With `default: "allow"` their order does not matter,
-// but the last matching policy wins: an `allow` policy added below one of
-// these can silently re-open it.
+// All policies disallow. With `default: "allow"` the last matching policy
+// decides and supplies the message: the general rules come first, and the
+// layer rules below them name the fix more precisely (the tests check some
+// messages, so a layer that drops out of its rule is noticed). An `allow` policy added
+// below one of these can silently re-open it.
 const layerPolicies = [
+  // Database: only feature services, plus two src/lib modules. src/lib/auth.ts
+  // needs the client for the better-auth adapter. src/lib/child-matching.ts
+  // queries children directly; whether it moves into a feature service is an
+  // open decision.
+  {
+    from: fromLayer(except("service", "auth", "child-matching", "test")),
+    disallow: toLayer(["prisma"]),
+    message:
+      "Only feature services may import @/lib/prisma (and src/lib/auth.ts and src/lib/child-matching.ts). Go through the feature's facade.",
+  },
+  {
+    from: fromLayer(except("facade", "use-case", "test")),
+    disallow: toLayer(["child-matching"]),
+    message:
+      "src/lib/child-matching.ts reads the database. Until it moves into a feature service (open decision), only facades and use cases may import it.",
+  },
+  {
+    from: fromLayer(except("test")),
+    disallow: toLayer(["test"]),
+    message:
+      "Tests and test helpers are not part of the app: shipped code must not import them.",
+  },
   {
     from: fromLayer(PRESENTATION),
     disallow: toLayer(DATA_ACCESS),
@@ -125,19 +188,61 @@ const layerPolicies = [
   },
   {
     from: fromLayer("facade"),
-    disallow: toLayer(["auth-guards", "use-case"]),
+    disallow: toLayer([...UPWARD, ...SESSION, "prisma"]),
     message:
-      "Facades must not import @/lib/auth-guards or use cases. Auth belongs in the action or use case; cross-feature work belongs in a use case.",
+      "Facades stay free of session context and import only downward: no @/lib/auth, @/lib/auth-guards, use cases, actions, components, pages or index.ts, and no @/lib/prisma (use the feature's services). Auth belongs in the action or use case; cross-feature work belongs in a use case.",
   },
   {
-    from: fromLayer("facade"),
+    from: fromLayer("service"),
+    disallow: toLayer([...UPWARD, ...SESSION, "facade", "child-matching"]),
+    message:
+      "Services are dumb data access: no @/lib/auth or @/lib/auth-guards, and nothing above them (their facade, use cases, actions, components, pages, index.ts).",
+  },
+  {
+    from: fromLayer(["feature-lib", "schema"]),
+    disallow: toLayer([
+      ...UPWARD,
+      ...SESSION,
+      "facade",
+      "prisma",
+      "child-matching",
+    ]),
+    message: `Feature helpers and schemas.ts are plain code: no facade, actions, use cases, components, index.ts, session context or database. ${LAYER_FILE_NAMES}`,
+  },
+  {
+    from: fromLayer([
+      "facade",
+      "service",
+      "schema",
+      "feature-index",
+      "feature-lib",
+    ]),
+    disallow: REQUEST_CONTEXT,
+    message: `Facades, services and feature helpers stay free of request context so cron jobs and scripts can reuse them: read headers and revalidate in the server action. ${LAYER_FILE_NAMES}`,
+  },
+  {
+    from: fromLayer(["feature-lib", "schema", "feature-index"]),
+    disallow: valueOnly(toLayer(["service"])),
+    message: `Only the facade may call the feature's services; helpers, schemas.ts and index.ts may import their types with \`import type\`. ${LAYER_FILE_NAMES}`,
+  },
+  {
+    from: fromLayer("feature-index"),
+    disallow: toLayer(["app", "use-case", ...SESSION, "prisma"]),
+    message:
+      "A feature index.ts is the feature's public API: it must not export pages, use cases, session context or database access.",
+  },
+  {
+    from: fromLayer([
+      "facade",
+      "service",
+      "schema",
+      "feature-index",
+      "feature-lib",
+    ]),
     disallow: toLayer(FEATURE_FILES, OTHER_FEATURE),
     message:
-      "Facades must not import anything from another feature ({{ to.file.captured.feature }}). Coordinate features in a use case.",
+      "Facades, services, helpers, schemas.ts and index.ts must not import anything from another feature ({{ to.file.captured.feature }}). Coordinate features in a use case.",
   },
-  // lib -> prisma stays allowed: src/lib/auth.ts needs it for the better-auth
-  // adapter. src/lib/child-matching.ts also queries the database directly;
-  // whether that moves into a feature service is an open decision.
   {
     from: fromLayer(LIB),
     disallow: toLayer([...FEATURE_FILES, "use-case"]),
@@ -155,10 +260,17 @@ const layerPolicies = [
 ];
 
 // Second, independent net for the security-critical rules from #98, based on
-// the import string alone (does not depend on module resolution).
+// the import string alone (does not depend on module resolution). It does not
+// see dynamic import() or require(); boundaries does.
 const SERVICES_IMPORT = {
   regex: "(^|/)services(/|$)",
   message: "Import the feature facade instead of its services.",
+};
+const SERVICES_VALUE_IMPORT = {
+  ...SERVICES_IMPORT,
+  allowTypeImports: true,
+  message:
+    "Only the facade may call the feature's services; import their types with `import type`.",
 };
 const PRISMA_IMPORT = {
   regex: "(^@/|/)lib/prisma$",
@@ -170,19 +282,84 @@ const PRISMA_CLIENT_IMPORT = {
   message:
     "Only src/lib/prisma.ts may use PrismaClient. Types and enums are fine.",
 };
-const AUTH_GUARDS_IMPORT = {
-  regex: "(^@/|/)lib/auth-guards$",
+const SESSION_IMPORT = {
+  regex: "(^@/|/)lib/auth(-guards)?$",
   message:
-    "Facades stay free of session context: call auth guards from the action or use case.",
+    "Facades, services and feature helpers stay free of session context: call auth guards from the action or use case.",
 };
+// Request context from Next.js: headers and cookies, revalidatePath.
+const REQUEST_CONTEXT_PATHS = ["next/headers", "next/cache"].map((name) => ({
+  name,
+  message:
+    "Facades, services and feature helpers stay free of request context so cron jobs and scripts can reuse them: read headers and revalidate in the server action.",
+}));
 // Tests are not part of the running app: a test reaches into the layer it
 // tests (a services test imports the service) and uses helpers in tests/.
-// The layer rules apply to the code that ships, not to its tests.
+// The layer rules apply to the code that ships, not to its tests; the
+// boundaries rules still classify tests and forbid shipped code to import
+// them.
 const TEST_FILES = ["**/*.test.*"];
 
-const restrictImports = (...patterns) => ({
-  "no-restricted-imports": ["error", { patterns }],
+// These blocks must match disjoint files: when two blocks configure
+// no-restricted-imports for the same file, the later one replaces the earlier.
+const restrictImports = ({ files, ignores = [], patterns, paths = [] }) => ({
+  files,
+  ignores: [...ignores, ...TEST_FILES],
+  rules: { "no-restricted-imports": ["error", { paths, patterns }] },
 });
+const secondNet = [
+  restrictImports({
+    files: [
+      // Presentation (includes src/app/**/actions.ts) and the root entry
+      // files.
+      "src/*",
+      "src/app/**",
+      "src/features/*/components/**",
+      "src/components/**",
+      "src/hooks/**",
+      // Server actions and use cases.
+      "src/features/*/actions.ts",
+      "src/use-cases/**",
+    ],
+    patterns: [SERVICES_IMPORT, PRISMA_IMPORT, PRISMA_CLIENT_IMPORT],
+  }),
+  restrictImports({
+    files: ["src/features/*/facade.ts"],
+    patterns: [PRISMA_IMPORT, PRISMA_CLIENT_IMPORT, SESSION_IMPORT],
+    paths: REQUEST_CONTEXT_PATHS,
+  }),
+  restrictImports({
+    files: ["src/features/*/services/**"],
+    patterns: [PRISMA_CLIENT_IMPORT, SESSION_IMPORT],
+    paths: REQUEST_CONTEXT_PATHS,
+  }),
+  // Helpers, schemas.ts and index.ts: every other file in a feature.
+  restrictImports({
+    files: ["src/features/*/**"],
+    ignores: [
+      "src/features/*/facade.ts",
+      "src/features/*/actions.ts",
+      "src/features/*/components/**",
+      "src/features/*/services/**",
+    ],
+    patterns: [
+      SERVICES_VALUE_IMPORT,
+      PRISMA_IMPORT,
+      PRISMA_CLIENT_IMPORT,
+      SESSION_IMPORT,
+    ],
+    paths: REQUEST_CONTEXT_PATHS,
+  }),
+  restrictImports({
+    files: ["src/lib/**"],
+    ignores: [
+      "src/lib/prisma.ts",
+      "src/lib/auth.ts",
+      "src/lib/child-matching.ts",
+    ],
+    patterns: [PRISMA_IMPORT, PRISMA_CLIENT_IMPORT],
+  }),
+];
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -209,7 +386,6 @@ const eslintConfig = defineConfig([
   },
   {
     files: ["src/**"],
-    ignores: TEST_FILES,
     plugins: {
       boundaries: boundariesPlugin,
     },
@@ -235,7 +411,13 @@ const eslintConfig = defineConfig([
     rules: {
       "boundaries/dependencies": [
         "error",
-        { default: "allow", policies: layerPolicies },
+        {
+          default: "allow",
+          // Also match packages, for REQUEST_CONTEXT. No other policy selects
+          // a package, so every other package import stays allowed.
+          checkAllOrigins: true,
+          policies: layerPolicies,
+        },
       ],
       // A file outside the layer model is an error until it is classified.
       "boundaries/no-unknown-files": "error",
@@ -243,29 +425,7 @@ const eslintConfig = defineConfig([
       "boundaries/no-unknown-dependencies": "error",
     },
   },
-  {
-    files: [
-      // Presentation (includes src/app/**/actions.ts).
-      "src/app/**",
-      "src/features/*/components/**",
-      "src/components/**",
-      "src/hooks/**",
-      // Server actions and use cases.
-      "src/features/*/actions.ts",
-      "src/use-cases/**",
-    ],
-    ignores: TEST_FILES,
-    rules: restrictImports(
-      SERVICES_IMPORT,
-      PRISMA_IMPORT,
-      PRISMA_CLIENT_IMPORT,
-    ),
-  },
-  {
-    files: ["src/features/*/facade.ts"],
-    ignores: TEST_FILES,
-    rules: restrictImports(AUTH_GUARDS_IMPORT),
-  },
+  ...secondNet,
 ]);
 
 export default eslintConfig;

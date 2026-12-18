@@ -14,8 +14,11 @@ import type { InviteAdminUserInput } from "./schemas";
 
 const ROUTE = "/admin/user-management";
 
+// Inviting checks users, invitations and Schulbegleiter, so it stays a use
+// case. The use case checks again and records the inviting admin.
 export const inviteAdminUserAction = serverAction(
   async (input: InviteAdminUserInput) => {
+    await requireAdmin();
     await inviteAdminUserUseCase(input);
     revalidatePath(ROUTE);
     return { success: true };

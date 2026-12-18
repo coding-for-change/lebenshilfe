@@ -1,4 +1,21 @@
 // Shared helpers for the Kinder week calendar.
+//
+// The calendar works with German calendar dates, never with the device's
+// clock or time zone. Like every calendar date in the app, a day is the UTC
+// midnight of its date (`parseIsoDate`, `startOfWeekUtc` in src/lib/dates.ts),
+// "today" is today's date in Berlin, and day arithmetic counts calendar days
+// in UTC (`addDays`). A week is therefore always Monday to Sunday, also in a
+// week with a change of summer time, where the local clock has 167 or 169
+// hours. Labels format these dates with `timeZone: "UTC"`, so they show the
+// same date on every device.
+
+import {
+  addDays,
+  parseIsoDate,
+  startOfWeekUtc,
+  todayBerlinUtcMidnight,
+} from "@/lib/dates";
+import { formatIsoDateUtc } from "@/lib/utils";
 
 export const HOUR_HEIGHT = 48; // px
 export const START_HOUR = 6; // 06:00
@@ -14,31 +31,38 @@ export const DAY_LABELS_DE = [
 ] as const;
 export const DAY_SHORT_DE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"] as const;
 
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-
-export function startOfWeekMonday(d: Date): Date {
-  const date = new Date(d);
-  date.setHours(0, 0, 0, 0);
-  const dow = date.getDay(); // 0=Sun..6=Sat
-  const diff = dow === 0 ? -6 : 1 - dow;
-  date.setDate(date.getDate() + diff);
-  return date;
-}
-
-export function addDays(d: Date, n: number): Date {
-  return new Date(d.getTime() + n * MS_PER_DAY);
+/**
+ * Monday (UTC midnight) of the week that contains today's date in Berlin: the
+ * week the calendar opens with and returns to with "Heute".
+ */
+export function currentWeekStart(now: Date = new Date()): Date {
+  return startOfWeekUtc(todayBerlinUtcMidnight(now));
 }
 
 /**
- * YYYY-MM-DD of a day of this calendar, which builds its days in the device's
- * local time. The fix for its summer/winter-time bug (issue #398) moves the
- * calendar to Berlin dates; until then this helper stays here, with it.
+ * The dates (YYYY-MM-DD) of the seven columns Mo … So of the week that starts
+ * on `weekStart`. Each column shows, and saves, exactly this date.
  */
-export function formatIsoDateLocal(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+export function weekIsoDates(weekStart: Date): string[] {
+  return DAY_SHORT_DE.map((_, weekday) =>
+    formatIsoDateUtc(addDays(weekStart, weekday)),
+  );
+}
+
+const dayMonthFormat = new Intl.DateTimeFormat("de-DE", {
+  day: "2-digit",
+  month: "2-digit",
+  timeZone: "UTC",
+});
+
+/** "26" for 2026-10-26: the day of the month in a column head. */
+export function dayOfMonthLabel(isoDate: string): string {
+  return isoDate.slice(8, 10);
+}
+
+/** "26.10." for 2026-10-26. */
+export function dayMonthLabel(isoDate: string): string {
+  return dayMonthFormat.format(parseIsoDate(isoDate));
 }
 
 // Convert "HH:MM" to fractional hours (e.g. "08:30" → 8.5).
@@ -87,13 +111,10 @@ export type CalendarEvent = {
   eventKind?: EventKind;
 };
 
+/** "26.10. – 01.11." for the week that starts on Monday 2026-10-26. */
 export function germanWeekRangeLabel(weekStart: Date) {
   const end = addDays(weekStart, 6);
-  const fmt = new Intl.DateTimeFormat("de-DE", {
-    day: "2-digit",
-    month: "2-digit",
-  });
-  return `${fmt.format(weekStart)} – ${fmt.format(end)}`;
+  return `${dayMonthFormat.format(weekStart)} – ${dayMonthFormat.format(end)}`;
 }
 
 export type PositionedEvent = CalendarEvent & { col: number; cols: number };

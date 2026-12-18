@@ -30,7 +30,6 @@ import type {
   SerializedSchedule,
   SerializedVertretung,
 } from "../../serialize";
-import { formatIsoDateLocal } from "./week-utils";
 import {
   SchoolAssistantCombobox,
   type SchoolAssistantOption,
@@ -38,7 +37,12 @@ import {
 
 type Props = {
   weekday: number;
-  date: Date;
+  /**
+   * The day's calendar date, YYYY-MM-DD, as the calendar column shows it.
+   * Every Vertretung and sick day saved from here is saved on exactly this
+   * date.
+   */
+  isoDate: string;
   childId: string;
   assignments: SerializedAssignment[];
   absence: SerializedAbsence | null;
@@ -53,7 +57,7 @@ type Step = "choose" | "assignment" | "absence" | "vertretung";
 
 export function DayQuickAddSection({
   weekday,
-  date,
+  isoDate,
   childId,
   assignments,
   absence,
@@ -133,7 +137,7 @@ export function DayQuickAddSection({
       {vertretungen.length > 0 && (
         <VertretungChip
           childId={childId}
-          date={formatIsoDateLocal(date)}
+          date={isoDate}
           substituteProfileId={vertretungen[0].substituteProfileId}
           substituteUserName={vertretungen[0].substituteUserName}
           timeBlocks={vertretungen.map((v) => ({
@@ -141,9 +145,7 @@ export function DayQuickAddSection({
             endTime: v.endTime,
           }))}
           schoolAssistantOptions={schoolAssistantOptions}
-          onDelete={() =>
-            handleDeleteVertretung(childId, formatIsoDateLocal(date))
-          }
+          onDelete={() => handleDeleteVertretung(childId, isoDate)}
           onChanged={onChanged}
         />
       )}
@@ -216,7 +218,7 @@ export function DayQuickAddSection({
           ) : step === "vertretung" ? (
             <DayVertretungForm
               childId={childId}
-              date={date}
+              isoDate={isoDate}
               daySchedules={daySchedules}
               schoolAssistantOptions={schoolAssistantOptions}
               onSaved={() => {
@@ -229,7 +231,7 @@ export function DayQuickAddSection({
           ) : (
             <DayAbsenceForm
               childId={childId}
-              date={date}
+              isoDate={isoDate}
               onSaved={() => {
                 setPopoverOpen(false);
                 reset();
@@ -530,14 +532,14 @@ function DayAssignmentForm({
 
 function DayVertretungForm({
   childId,
-  date,
+  isoDate,
   daySchedules,
   schoolAssistantOptions,
   onSaved,
   onBack,
 }: {
   childId: string;
-  date: Date;
+  isoDate: string;
   daySchedules: SerializedSchedule[];
   schoolAssistantOptions: SchoolAssistantOption[];
   onSaved: () => void;
@@ -570,7 +572,7 @@ function DayVertretungForm({
         createVertretungAction({
           childId,
           substituteProfileId,
-          date: formatIsoDateLocal(date),
+          date: isoDate,
         }),
       );
       toast.success("Vertretung gespeichert.");
@@ -628,12 +630,12 @@ function DayVertretungForm({
 
 function DayAbsenceForm({
   childId,
-  date,
+  isoDate,
   onSaved,
   onBack,
 }: {
   childId: string;
-  date: Date;
+  isoDate: string;
   onSaved: () => void;
   onBack: () => void;
 }) {
@@ -648,7 +650,7 @@ function DayAbsenceForm({
       await runAction(
         saveAbsenceAction({
           childId,
-          date: formatIsoDateLocal(date),
+          date: isoDate,
           note: note.trim() || null,
         }),
       );

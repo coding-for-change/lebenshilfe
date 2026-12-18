@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/lib/action-result";
 import { GENERIC_ACTION_ERROR } from "@/lib/run-action";
 import {
+  DELETION_CONFIRMATION_MISMATCH,
   DELETION_CONFIRMATION_PHRASE,
   type SchoolAssistantDeletionSummary,
 } from "../schemas";
@@ -400,6 +401,37 @@ describe("DeleteSchoolAssistantDialog: deleting", () => {
       screen.getByLabelText("Zum Bestätigen diesen Satz eintippen:"),
     ).toHaveValue(DELETION_CONFIRMATION_PHRASE);
     expect(deleteButton()).toBeEnabled();
+  });
+
+  it("loads the summary again when the server asks for the phrase the dialog did not show", async () => {
+    // Opened for a pending invitation, which the person accepts meanwhile.
+    summaryReturns(pendingInvitation);
+    deleteSchoolAssistant.mockResolvedValue({
+      ok: false,
+      error: DELETION_CONFIRMATION_MISMATCH,
+    });
+    const { user, onOpenChange } = renderDialog();
+
+    await screen.findByRole("list");
+    expect(
+      screen.queryByLabelText("Zum Bestätigen diesen Satz eintippen:"),
+    ).toBeNull();
+    summaryReturns(withAccount);
+    await user.click(deleteButton());
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(DELETION_CONFIRMATION_MISMATCH),
+    );
+    // Now with the account's numbers and the phrase field.
+    expect(
+      await screen.findByLabelText("Zum Bestätigen diesen Satz eintippen:"),
+    ).toHaveValue("");
+    expect(loadSummary).toHaveBeenCalledTimes(2);
+    expect(await listedItems()).toContain(
+      "1.234 Einträge (davon 1.198 unterschrieben), 03.09.2025 – 10.12.2026",
+    );
+    expect(deleteButton()).toBeDisabled();
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it("shows the generic message when the server fails", async () => {

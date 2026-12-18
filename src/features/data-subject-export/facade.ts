@@ -40,8 +40,17 @@ function fileNamePart(value: string): string {
     .replace(/^_+|_+$/g, "");
 }
 
+// The calendar date in Germany: the UTC date would still be yesterday's
+// between midnight and 1:00 (2:00 in summer).
+const berlinDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Berlin",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 function zipFileName(subject: string, generatedAt: Date): string {
-  const date = generatedAt.toISOString().slice(0, 10);
+  const date = berlinDate.format(generatedAt);
   return `${fileNamePart(`Datenauskunft_${subject}_${date}`)}.zip`;
 }
 
@@ -139,6 +148,8 @@ export const DataSubjectExportFacade = {
         formatVersion: EXPORT_FORMAT_VERSION,
         counts: {
           activeSessions: counts.aktiveSitzungen,
+          expiredSessions: counts.abgelaufeneSitzungen,
+          invitations: counts.einladungen,
           consentEvents: counts.einwilligungen,
           entries: counts.eintraege,
           deletedEntries: counts.davonGeloeschteEintraege,

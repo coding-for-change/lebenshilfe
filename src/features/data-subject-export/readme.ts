@@ -7,30 +7,38 @@ import { EXPORT_FORMAT_VERSION, SIGNATURE_FOLDER } from "./assemble";
 const FORMATS = `Formate
 -------
 - Datumsangaben ("datum", "einfuehrungstag", "teilgenommenAm"): JJJJ-MM-TT.
-- Zeitpunkte (Felder auf "...Am", "zeitpunkt", "gesperrtBis"): ISO 8601 in
-  UTC, z. B. 2026-11-02T07:30:00.000Z (Ortszeit im Winter: +1 Stunde,
-  im Sommer: +2 Stunden).
+- Zeitpunkte (Felder auf "...Am", "zeitpunkt", "gesperrtBis", "gueltigBis"):
+  ISO 8601 in UTC, z. B. 2026-11-02T07:30:00.000Z (Ortszeit im Winter:
+  +1 Stunde, im Sommer: +2 Stunden).
 - Uhrzeiten ("beginn", "ende"): HH:MM, wie erfasst.
 - Felder auf "...Bezeichnung" erklären den Code im Feld davor
   (z. B. art "WORK" = "Arbeitszeit").
 - "id", "objektId", "ersetztEintrag" und IDs in "details" sind interne
-  Kennungen der Anwendung.
+  Kennungen der Anwendung. Kennungen anderer Personen sind nicht enthalten:
+  In "details" steht an ihrer Stelle die Rolle ("Schulbegleitung" bzw.
+  "Kind").
 - Leere Werte stehen als null.`;
 
 const PROTOCOL = `protokoll
   Einträge aus dem Änderungsprotokoll (Audit-Log): wer wann welchen
   Datensatz angelegt, geändert, gelöscht, bestätigt oder exportiert hat,
   und Anmeldungen. "aktion" ist der Code des Vorgangs (z. B. ENTRY_UPDATED =
-  Eintrag geändert, SIGN_IN_SUCCEEDED = Anmeldung). "details" enthält nur
-  strukturierte Angaben (Datum, Uhrzeiten, Art); Freitexte wie Notizen sind
-  im Protokoll nie gespeichert.`;
+  Eintrag geändert, SIGN_IN_SUCCEEDED = Anmeldung). "details" enthält je
+  Vorgang ausgewählte strukturierte Angaben (z. B. Datum, Uhrzeiten, Art,
+  Zeitraum); Freitexte wie Notizen sind im Protokoll nie gespeichert.
+  Kommt in diesen Angaben eine andere Person vor, steht dort ihre Rolle
+  ("Schulbegleitung" bzw. "Kind"), nicht ihre Kennung.`;
 
-const NOT_INCLUDED = `Nicht enthalten
----------------
-- Daten, die bereits gelöscht wurden und nicht mehr gespeichert sind.
+const NOT_INCLUDED = `- Daten, die bereits gelöscht wurden und nicht mehr gespeichert sind.
 - Technische Server-Protokolle und Datensicherungen.
 - Die Informationen nach Art. 15 Abs. 1 DSGVO (Zwecke, Empfänger,
   Speicherdauer, Rechte usw.) erhalten Sie gesondert vom Verantwortlichen.`;
+
+function notIncluded(...specific: string[]): string {
+  return `Nicht enthalten
+---------------
+${[...specific, NOT_INCLUDED].join("\n")}`;
+}
 
 function header(subject: string, generatedAt: Date): string {
   return `DATENAUSKUNFT (Art. 15 und Art. 20 DSGVO)
@@ -69,12 +77,22 @@ uebersicht
 konto
   Benutzerkonto: Name, E-Mail, Rolle, ob die E-Mail bestätigt und die
   Zwei-Faktor-Anmeldung eingeschaltet ist, Sperre, angelegt und geändert am.
+  "anmeldeverfahren": wie sich die Person anmeldet (credential = E-Mail und
+  Passwort), seit wann. "zweiFaktorEinrichtung": Stand der
+  Zwei-Faktor-Einrichtung (bestätigt, Zahl der Fehlversuche, gesperrt bis).
   Passwörter, Passwort-Hashes, Zwei-Faktor-Schlüssel und Sicherungscodes
   sind nicht enthalten. null, wenn es kein Benutzerkonto gibt.
 aktiveSitzungen
   Derzeit gültige Anmeldungen: angelegt am, zuletzt aktualisiert, läuft ab
   am, IP-Adresse, Browser. Die Sitzungsschlüssel (Tokens) sind nicht
   enthalten.
+abgelaufeneSitzungen
+  Frühere Anmeldungen, die abgelaufen, aber noch gespeichert sind, mit
+  denselben Angaben.
+einladungen
+  Einladungen, die an die E-Mail-Adresse der Person verschickt wurden:
+  Rolle, verschickt am ("angelegtAm"), gültig bis, ob sie angenommen wurde.
+  Der Schlüssel aus dem Einladungslink ist nicht enthalten.
 schulbegleiterProfil
   Profil als Schulbegleiterin / Schulbegleiter: Status, Stunden pro Woche,
   Leos One, Outlook, ZV neu nach Bescheid mit Notiz, Einführungstag, Pool.
@@ -114,15 +132,29 @@ Daten anderer Personen (Art. 15 Abs. 4 DSGVO)
   Lehrkraft, nicht die der betroffenen Person.
 - Unterschriften: Enthalten sind nur Unterschriften, die die Person selbst
   gezeichnet hat (Einträge, Bestätigungen, Anträge).
-- Kinder: Von den Kindern ist nur der Name enthalten.
+- Kinder: Von den Kindern ist der Name enthalten, aber keine Kennung und
+  nichts aus ihrem Datensatz. Vollständig enthalten sind die Notizen, die
+  die Person selbst zu ihren Einträgen und Anträgen geschrieben hat, und
+  die Namen, die sie bei Anträgen eingegeben hat ("kindEingabe"). Sie
+  können Angaben über Kinder enthalten.
 - Protokoll: Hat eine andere Person gehandelt, ist nur deren Rolle
-  angegeben, nicht ihr Name oder ihre Kennung. Hat die Person selbst Daten
-  anderer Personen bearbeitet, sind nur Zeitpunkt, Vorgang und Art des
-  Datensatzes angegeben, nicht dessen Inhalt.
-- Anmeldungen: Bei Anmeldeversuchen zu diesem Konto ist die IP-Adresse
-  enthalten, auch bei fehlgeschlagenen Versuchen.
+  angegeben, nicht ihr Name oder ihre Kennung. Kommt eine andere Person in
+  den Angaben eines Vorgangs vor (z. B. die Schulbegleitung, der ein
+  Eintrag übertragen wurde, oder das Kind), steht dort ebenfalls nur ihre
+  Rolle. Hat die Person selbst Daten anderer Personen bearbeitet, sind nur
+  Zeitpunkt, Vorgang und Art des Datensatzes angegeben, nicht dessen
+  Inhalt.
+- Anmeldungen: Bei Anmeldeversuchen und Anfragen zum Zurücksetzen des
+  Passworts für dieses Konto sind IP-Adresse und Browser enthalten, auch
+  bei fehlgeschlagenen Versuchen. Solche Versuche können auch von einer
+  anderen Person stammen, die die E-Mail-Adresse eingegeben hat.
 
-${NOT_INCLUDED}
+${notIncluded(
+  `- Krankmeldungen für Kinder, die die Person eingetragen hat (Datum und
+  Notiz). Sie stehen in der Auskunft über das Kind.`,
+  `- Sitzungsschlüssel, Passwort-Hashes, Zwei-Faktor-Schlüssel,
+  Sicherungscodes und Einmal-Codes, z. B. zum Zurücksetzen des Passworts.`,
+)}
 `);
 }
 
@@ -178,11 +210,13 @@ Daten anderer Personen (Art. 15 Abs. 4 DSGVO)
   Unterschrift der Mitarbeiterin oder des Mitarbeiters, nicht die des
   Kindes.
 - Protokoll: Wer gehandelt hat, ist nur mit der Rolle angegeben, nicht mit
-  Name oder Kennung.
+  Name oder Kennung. Auch in den Angaben eines Vorgangs stehen andere
+  Personen nur mit ihrer Rolle: "Schulbegleitung" statt ihrer Kennung,
+  "Kind" für ein anderes Kind.
 - Anträge, deren eingegebener Name keinem Kind zugeordnet wurde, sind nicht
   enthalten, weil sie nicht sicher diesem Kind zugeordnet werden können.
 
-${NOT_INCLUDED}
+${notIncluded()}
 `);
 }
 

@@ -39,7 +39,7 @@ test("a Schulbegleiter records the day's work and signs it", async ({
   await expect(async () => {
     await drawWithFinger(page, signature.getByTestId("signature-canvas"));
     await expect(confirm).toBeEnabled({ timeout: 1_000 });
-  }).toPass();
+  }).toPass({ timeout: 10_000 });
   await confirm.click();
 
   await expect(page.getByText("Eintrag gespeichert (1 Kind)")).toBeVisible();

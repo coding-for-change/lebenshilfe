@@ -80,7 +80,9 @@ No Shortcuts:
 - A "use case" that touches only one feature is not a use case — collapse it into the Action.
 - Auth checks live in `lib/auth-guards.ts`, called from Actions and (cross-feature) Use Cases. Never inside a Facade.
 
-## 7. DEPENDENCY OVERRIDES AND THE AUDIT GATE
+## 7. QUALITY GATES: DEPENDENCY OVERRIDES, THE AUDIT AND TEST COVERAGE
+
+### DEPENDENCY OVERRIDES AND THE AUDIT GATE
 
 The CI dependency audit (`npm audit --audit-level=high --include=dev --include=optional --include=peer`) must pass because the vulnerable code is gone, not because it is hidden. It covers dev dependencies too: the production image ships them. When it fails, fix the cause, in this order:
 
@@ -104,3 +106,24 @@ How this is enforced:
 - **CI:** `scripts/check-dependency-policy.mjs` fails unless every override is approved in `.github/dependency-overrides.json` with the same value, a reason, the advisories it addresses, when it can go and a review date (a real day) at most a year ahead. It warns 30 days before that date and fails once it has passed. It also fails when the `dependency-audit` job, the workflow's `on:` or `env:` differ from the canonical copy kept in the script (only comments, blank lines and the version of an action may differ), when the workflow has a `defaults:`, and when `.npmrc` sets one of the audit settings above. So any change to the audit job needs the same change in the script.
 - **Claude Code:** the PreToolUse hook `.claude/hooks/dependency-guard.mjs` asks the user before such a change, and blocks it in permission modes where no one would be asked. For shell commands it looks at what a command writes (redirects, `sed -i`, `cp`, `mv`, `rm`, `tee`, `git checkout -- <path>`, inline node/python/perl code and the like), not at every mention of a file, so commit messages and PR bodies pass. It is a speed bump, not the gate: a determined command can get past it.
 - **If the hook cannot run** (no `node` on the PATH Claude Code sees, a checkout without the hook file, or a syntax error in it, such as merge-conflict markers), Claude Code blocks every Edit, Write and Bash call, because the hook is registered with `onFailure: "block"`. Fix it by hand in a terminal. Claude Code versions before 2.1.295 ignore `onFailure` and let the call through instead.
+
+### TEST COVERAGE AND THE TEST GATES
+
+CI must pass because the code is tested, not because a gate was lowered. When the coverage floor or the changed-lines gate fails, add or fix tests.
+
+Never do any of the following without first explaining it to the user in the chat and getting an explicit yes:
+
+- lower a coverage threshold in `vitest.config.mts`, or change its coverage section in any other way (raising a threshold is fine)
+- add exclude patterns to, or remove include patterns from, `scripts/coverage-scope.mjs`
+- change the `test` job or the `all-required` job in `.github/workflows/ci.yml`: removing or weakening `npm run test:coverage`, the changed-lines gate (`--min`, `if:`, `continue-on-error`) or the quality-gate step, dropping `TEST_DATABASE_URL`, or leaving a job out of `needs`
+- change the `test:coverage` script in `package.json`
+- add coverage ignore hints (`v8 ignore`, `c8 ignore`, `istanbul ignore`, `node:coverage ignore`) to code
+- skip, focus or postpone tests: `.skip`, `.only`, `.todo`, `.fails`, `skipIf`/`runIf`, `xit`/`xdescribe`, `fit`, `ctx.skip()`
+- change `scripts/check-changed-coverage.mjs`, `scripts/check-quality-gates.mjs`, `.github/quality-gate-exceptions.json`, `.claude/hooks/quality-gate-guard.mjs` or this section
+
+The explanation must say what exactly changes, why it is needed and why adding or fixing tests is not possible. A weakened gate lets untested code reach production, and it hides regressions: a test that is skipped, or code that no longer counts for coverage, cannot catch the bug it was there for. The usual legitimate case is lowering a threshold after deleting well-tested code.
+
+How this is enforced:
+
+- **CI:** `scripts/check-quality-gates.mjs` compares a pull request with its base. It fails when a threshold or `--min` drops, the coverage scope shrinks, a step of the `test` job or the `all-required` job is weakened, added lines bring coverage ignore hints or skipped tests, or a test was skipped although the test database was there. A deliberate exception needs an entry in `.github/quality-gate-exceptions.json` with the key the check prints, a reason, when it can go and a review date at most a year ahead. The check fails once that date has passed or the exception no longer applies.
+- **Claude Code:** the PreToolUse hook `.claude/hooks/quality-gate-guard.mjs` asks the user before such a change, and blocks it in permission modes where no one would be asked.

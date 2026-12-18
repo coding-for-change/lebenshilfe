@@ -9,6 +9,12 @@
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/dependency-guard.mjs\"",
             "timeout": 10,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/quality-gate-guard.mjs\"",
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       }

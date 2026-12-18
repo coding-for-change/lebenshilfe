@@ -26,14 +26,15 @@ import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
-const ASK_MODES = new Set(["default", "auto", "plan"]);
-const POLICY_HEADING = "## 7. DEPENDENCY OVERRIDES AND THE AUDIT GATE";
+/** Permission modes in which the user is asked; in the others no one is. */
+export const ASK_MODES = new Set(["default", "auto", "plan"]);
+const POLICY_HEADING = "### DEPENDENCY OVERRIDES AND THE AUDIT GATE";
 const RISKS =
   "An npm override forces a package version that its parent package was never released or tested with: it can break that package at runtime, it can silence an audit finding while the vulnerable code stays reachable, and it hides that a dependency is unmaintained. A weakened audit job lets new findings merge unnoticed.";
 
 // --- What a call would change ---------------------------------------------
 
-const normalise = (path) => path.replaceAll("\\", "/");
+export const normalise = (path) => path.replaceAll("\\", "/");
 
 /** A file's current content, or "" when it does not exist. */
 export const readCurrent = (path) =>
@@ -96,14 +97,14 @@ export function yamlBlock(text, key, indent) {
   return [lines[start], ...(end === -1 ? rest : rest.slice(0, end))].join("\n");
 }
 
-/** The policy section of AGENTS.md, or null. */
-export function policySection(text) {
-  const start = text.indexOf(POLICY_HEADING);
+/** The text under `heading` in a Markdown file, up to the next heading of level 1 to 3, or null. */
+export function markdownSection(text, heading) {
+  const start = text.indexOf(heading);
   if (start === -1) return null;
-  const next = text.slice(start + POLICY_HEADING.length).search(/\n#{1,2} /);
+  const next = text.slice(start + heading.length).search(/\n#{1,3} /);
   return next === -1
     ? text.slice(start)
-    : text.slice(start, start + POLICY_HEADING.length + next);
+    : text.slice(start, start + heading.length + next);
 }
 
 // The .npmrc settings that change what `npm audit` checks; the same list as
@@ -145,6 +146,9 @@ export function auditSettingsOf(npmrc) {
     )
     .join("\n");
 }
+
+/** The dependency policy (a subsection of section 7) of AGENTS.md, or null. */
+export const policySection = (text) => markdownSection(text, POLICY_HEADING);
 
 /** Why a file change needs approval, or null. */
 export function fileChange(path, before, after) {
@@ -1079,6 +1083,27 @@ const GUARDED_FILES = [
   ".claude/settings.local.json",
   "AGENTS.md",
 ];
+
+/**
+ * Shell constructs that write files: in-place editors, moves and copies,
+ * redirects into a file whose name matches `names`, git commands that rewrite
+ * the work tree, and scripts that open files for writing.
+ */
+export function shellWrites(names) {
+  return new RegExp(
+    [
+      /\bsed\s+(-[a-zA-Z]*i|--in-place)/,
+      /\bperl\s+-[a-zA-Z]*i/,
+      /\bawk\s+-i\b/,
+      /\b(tee|mv|cp|rm|truncate|ed|patch)\s/,
+      new RegExp(`>{1,2}\\s*["']?[^\\s;&|]*(${names.source})`),
+      /\bgit\s+(checkout|restore|apply|am|cherry-pick|stash\s+(pop|apply))\b/,
+      /writeFile|\.write\(|open\([^)]*['"][wa+]/,
+    ]
+      .map((pattern) => pattern.source)
+      .join("|"),
+  );
+}
 
 /** A shell glob (*, ?, [...], {a,b}) as a RegExp source for one path. */
 function globSource(glob) {

@@ -738,5 +738,31 @@ describeDb("deleting a Schulbegleiter", () => {
       // stays.
       expect(bucket.keys()).toEqual([otherFile]);
     });
+
+    it("deletes the signature of an indirect-service request the Schulbegleiter withdrew earlier", async () => {
+      const bucket = fakeBucket();
+      const { user, profile } = await createSchoolAssistant();
+      // A name that matches no child: the request waits for an admin.
+      const request = await VertretungRequestsFacade.createIndirectPending(
+        user.id,
+        {
+          childNameText: "Kind ohne Treffer",
+          date: WEDNESDAY,
+          startTime: "13:00",
+          endTime: "14:00",
+          note: "Gespräch mit der Lehrkraft",
+          signaturePngBase64: SIGNATURE,
+        },
+      );
+      await VertretungRequestsFacade.deleteOwn(request.id, user.id);
+      expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+      expect(bucket.keys()).toHaveLength(1);
+
+      await SchoolAssistantsFacade.delete(profile.id, {
+        confirmation: DELETION_CONFIRMATION_PHRASE,
+      });
+
+      expect(bucket.keys()).toEqual([]);
+    });
   });
 });

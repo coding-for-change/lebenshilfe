@@ -419,6 +419,29 @@ describe("renderXlsx", () => {
     expect(value(sheet, "F7")).toBe('Ausflug & "Schwimmen" <Halle> _x0041_');
   });
 
+  it("cuts Bemerkungen over Excel's 32,767-character limit and marks the cut", async () => {
+    // The facade joins all notes of a day with " | ". 20 notes of 2,000
+    // characters, the most a Schulbegleiter note may have, make 40,057.
+    const notes = Array.from({ length: 20 }, (_, index) =>
+      `Notiz ${index + 1}: `.padEnd(2_000, "x"),
+    );
+    const bemerkungen = notes.join(" | ");
+    expect(bemerkungen).toHaveLength(40_057);
+    const long = month(
+      2026,
+      3,
+      { 2: { uhrzeit: "08:00 - 09:00", hours: 1, bemerkungen } },
+      0,
+    );
+    const sheet = (await read({ ...PER_ASSISTANT, months: [long] })).sheets[0];
+    const shown = value(sheet, "F7");
+    expect(shown).toHaveLength(32_767);
+    expect(shown).toBe(`${bemerkungen.slice(0, 32_756)}… (gekürzt)`);
+    // The rest of the row is untouched.
+    expect(value(sheet, "C7")).toBe("08:00 - 09:00");
+    expect(value(sheet, "D7")).toBe(1);
+  });
+
   it("makes sheet names valid and unique", async () => {
     const labels = ["Mrz 26", "Mrz 26", "a/b:c*d?e[f]g\\h", "", "x".repeat(40)];
     const { sheets } = await read({

@@ -346,7 +346,9 @@ model Event {
   startTime       String?
   endTime         String?
   note            String?   @db.Text
-  signatureKey    String? // !null -> by school assistant, null -> by admin
+  // !null -> signed by the school assistant; null -> created, corrected or
+  // restored by an admin and not confirmed yet (not billed until it is).
+  signatureKey    String?
   // Entries are never hard-deleted one by one: a deleted entry (withdrawn by
   // the Schulbegleiter, deleted by an admin, or replaced by an admin's
   // correction) keeps its row with deleted = true, so the audit log never

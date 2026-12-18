@@ -41,6 +41,7 @@ import { todayBerlinUtcMidnight } from "@/lib/dates";
 import type { ChildOption } from "./children-filter";
 import type { ChildAbsence, Event, Schedule } from "@/generated/prisma";
 import type { AssignmentsByWeekday } from "../weekday";
+import { entriesAwaitingConfirmation } from "../pending-confirmations";
 
 type EventWithChild = Event & {
   child: { firstName: string; lastName: string } | null;
@@ -185,14 +186,11 @@ export function SchoolAssistantApp({
     setActiveTab(id);
   };
 
-  // Work and indirect entries an admin created or edited on the
-  // Schulbegleiter's behalf are stored without a signatureKey. They await the Schulbegleiter's confirming
-  // signature (soft-deleted originals are already filtered server-side).
+  // Work and indirect entries an admin created, edited or restored on the
+  // Schulbegleiter's behalf are stored without a signatureKey. They await the
+  // Schulbegleiter's confirming signature.
   const unconfirmedWorkEvents = useMemo(
-    () =>
-      events.filter(
-        (e) => (e.type === "WORK" || e.type === "INDIRECT") && !e.signatureKey,
-      ),
+    () => entriesAwaitingConfirmation(events),
     [events],
   );
 

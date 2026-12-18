@@ -54,7 +54,7 @@ export function weekIsoDates(weekStart: Date): string[] {
  *
  * The formatter is built on each call, not once when the module loads: a
  * formatter keeps the time zone that was current when it was created. Built
- * per call, it sees the device time zone that tests/time-zones.ts switches to,
+ * per call, it sees the device time zone that tests/time-zone.ts switches to,
  * so the tests fail if `timeZone: "UTC"` goes missing, also on CI in UTC.
  */
 function formatDayMonth(date: Date): string {

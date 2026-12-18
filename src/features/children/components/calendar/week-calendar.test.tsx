@@ -8,7 +8,7 @@ import type {
   SerializedVertretung,
   SerializedWorkEvent,
 } from "../../serialize";
-import { describeInEachTimeZone } from "../../../../../tests/time-zones";
+import { describeInEachTimeZone } from "../../../../../tests/time-zone";
 
 // The admin week calendar of a child (#398). It must show Monday to Sunday of
 // the shown week and save a Vertretung or sick day on the date of the column

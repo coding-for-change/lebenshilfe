@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/lib/action-result";
 import { parseIsoDate } from "@/lib/dates";
-import { describeInEachTimeZone } from "../../../../../tests/time-zones";
+import { describeInEachTimeZone } from "../../../../../tests/time-zone";
 
 // The sick-day form of the week calendar's create popover (#398). It starts on
 // the date of the column it was opened for: weekStart is a calendar date (UTC

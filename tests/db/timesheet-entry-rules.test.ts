@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { uploadSignaturePng } from "@/lib/storage";
+import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
 import { Role } from "@/generated/prisma";
 import {
   confirmWorkEventsAction,
@@ -111,6 +111,15 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
     expect(await prisma.event.count()).toBe(0);
     expect(await auditRecords()).toEqual([]);
     expect(uploadSignaturePng).not.toHaveBeenCalled();
+  }
+
+  /** The action's answer, or what it threw. */
+  async function answerOf<T>(request: Promise<T>) {
+    try {
+      return await request;
+    } catch (error) {
+      return { threw: error };
+    }
   }
 
   it.each([
@@ -334,42 +343,61 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
         },
       );
 
-      // Known bug B5: the time check wants only two digits on each side, so impossible times such as "25:00" and "07:75" are stored. Remove .fails when fixed.
+      // The pins below expect the exact message of the date or time check, so
+      // a refusal for any other reason (an assignment check that reads the
+      // weekday wrongly, say) cannot make them pass by accident.
+
+      // Known bug B5 (#399): the time check wants only two digits on each
+      // side, so impossible times such as "25:00" and "07:75" are stored.
+      // Remove .fails when fixed.
       it.fails.each([
         { what: "ending at 25:00", overrides: { endTime: "25:00" } },
         { what: "starting at 07:75", overrides: { startTime: "07:75" } },
       ])("refuses work $what, and stores nothing", async ({ overrides }) => {
         actAs(sb);
 
-        const result = await createEventAction(work(overrides));
-
-        expect(result.ok).toBe(false);
+        expect(await createEventAction(work(overrides))).toEqual({
+          ok: false,
+          error: "Ungültige Zeit.",
+        });
         await expectNothingStored();
       });
 
-      // Known bug NEW-1: the date check wants only digits, so an impossible date such as 30 February is stored as another day (2 March). Remove .fails when fixed.
+      // Known bugs NEW-1 and NEW-3 (#93; #362 fixes both). #362 brings
+      // tests/db/impossible-dates.test.ts, which covers the same two dates.
+      // Whichever of #362 and this PR merges second removes .fails here (or
+      // drops these two as duplicates of #362's tests).
+
+      // Known bug NEW-1 (#93, #362): the date check wants only digits, so an
+      // impossible date such as 30 February is stored as another day
+      // (2 March). Remove .fails when fixed.
       it.fails(
         "refuses an impossible date such as 30 February, and stores nothing",
         async () => {
           actAs(sb);
 
           // 2026-02-30 rolls over to Monday 2 March, a day Ben is assigned.
-          const result = await createEventAction(work({ date: "2026-02-30" }));
-
-          expect(result.ok).toBe(false);
+          expect(await createEventAction(work({ date: "2026-02-30" }))).toEqual(
+            { ok: false, error: "Ungültiges Datum." },
+          );
           await expectNothingStored();
         },
       );
 
-      // Known bug NEW-3: the assignment check runs before the form's checks, so work with an empty or malformed date fails with a database error instead of "Ungültiges Datum.". Remove .fails when fixed.
+      // Known bug NEW-3 (#93, #362): the assignment check runs before the
+      // form's checks, so an empty date reaches the database query as an
+      // invalid date and the request fails with an unexpected error
+      // (PrismaClientValidationError) instead of "Ungültiges Datum.". Remove
+      // .fails when fixed.
       it.fails(
         "refuses an empty date with the form's message, and stores nothing",
         async () => {
           actAs(sb);
 
-          const result = await createEventAction(work({ date: "" }));
-
-          expect(result.ok).toBe(false);
+          expect(await createEventAction(work({ date: "" }))).toEqual({
+            ok: false,
+            error: "Ungültiges Datum.",
+          });
           await expectNothingStored();
         },
       );
@@ -425,7 +453,9 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       },
     );
 
-    // Known bug E5: indirect service is accepted for any existing child, also one the Schulbegleiter is not assigned to. Remove .fails when fixed.
+    // Known bug E5: indirect service is accepted for a child the
+    // Schulbegleiter is not assigned to. Tracked privately; see the
+    // maintainers' security notes. Remove .fails when fixed.
     it.fails(
       "is refused for another Schulbegleiter's child, and stores nothing",
       async () => {
@@ -438,7 +468,9 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       },
     );
 
-    // Known bug E5: typing the exact name of another Schulbegleiter's child books indirect service for that child. Remove .fails when fixed.
+    // Known bug E5: the by-name path also accepts indirect service for a
+    // child the Schulbegleiter is not assigned to. Tracked privately; see the
+    // maintainers' security notes. Remove .fails when fixed.
     it.fails(
       "is not booked by name for another Schulbegleiter's child",
       async () => {
@@ -459,7 +491,9 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       },
     );
 
-    // Known bug NEW-2: createEventAction checks only that someone is signed in, so an admin account can record signed indirect service for any child, and the Kostenträger export bills every signed entry of a child, whoever wrote it. Remove .fails when fixed.
+    // Known bug NEW-2: the Schulbegleiter's entry action accepts indirect
+    // service from admin accounts. Tracked privately; see the maintainers'
+    // security notes. Remove .fails when fixed.
     it.fails.each([Role.ADMIN, Role.OWNER])(
       "is refused for an %s, and stores nothing",
       async (role) => {
@@ -546,6 +580,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
         ok: false,
         error: LOCKED,
       });
+      await expectNothingStored();
       ok(await createEventAction(work()));
 
       const rows = await prisma.event.findMany();
@@ -589,90 +624,126 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       },
     );
 
-    // Known bug E7: confirming does not check the month lock, so the Schulbegleiter can still sign an admin's correction in a month the teacher already signed off. Remove .fails when fixed.
-    it.fails(
-      "refuses confirming an admin's correction, and stores nothing",
-      async () => {
-        const correction = await createEntry({ userId: sb.id, childId: ben });
-        await createMonthlyReport(sb.id);
-        actAs(sb);
+    // Open decision E7 (#414): confirming does not check the month lock, so
+    // the Schulbegleiter can still sign an admin's correction in a month the
+    // teacher already signed off. Refusing only the confirmation is not the
+    // fix: admins can still correct entries in a handed-over month, and only
+    // signed entries are billed, so the corrected day would drop out of the
+    // bill. Whether admins may correct such a month, and who then signs, is
+    // undecided. This pins today's behaviour; change it with the decision.
+    it("still lets the Schulbegleiter confirm an admin's correction", async () => {
+      const correction = await createEntry({ userId: sb.id, childId: ben });
+      await createMonthlyReport(sb.id);
+      actAs(sb);
 
-        const result = await confirmWorkEventsAction({
-          eventIds: [correction.id],
-          signaturePngBase64: SIGNATURE,
-        });
+      expect(
+        ok(
+          await confirmWorkEventsAction({
+            eventIds: [correction.id],
+            signaturePngBase64: SIGNATURE,
+          }),
+        ),
+      ).toEqual({ confirmedCount: 1 });
 
-        expect(result.ok).toBe(false);
-        expect(
-          (
-            await prisma.event.findUniqueOrThrow({
-              where: { id: correction.id },
-            })
-          ).signatureKey,
-        ).toBeNull();
-        expect(await auditRecords()).toEqual([]);
-        expect(uploadSignaturePng).not.toHaveBeenCalled();
-      },
-    );
+      const { signatureKey } = await prisma.event.findUniqueOrThrow({
+        where: { id: correction.id },
+      });
+      expect(signatureKey).toMatch(`signatures/events/${sb.id}/confirm-`);
+      expect(uploadSignaturePng).toHaveBeenCalledTimes(1);
+      expect(uploadSignaturePng).toHaveBeenCalledWith(signatureKey, SIGNATURE);
+      expect(
+        (await auditRecords()).map((r) => [
+          r.action,
+          r.objectId,
+          r.actorUserId,
+        ]),
+      ).toEqual([["ENTRY_SIGNED", correction.id, sb.id]]);
+    });
   });
 
   describe("confirming and withdrawing an admin's correction", () => {
-    // Known bug E7: confirming uploads the signature image before it knows whether any entry can be signed, so a request that signs nothing leaves an unused image in storage. Remove .fails when fixed.
+    /**
+     * Two confirmations that can sign nothing: the Schulbegleiter's, for
+     * someone else's correction, an entry already signed and one that does
+     * not exist; then an admin's, for the Schulbegleiter's correction. Returns
+     * the entries and both answers (or what a request threw).
+     */
+    async function confirmNothingSignable() {
+      const othersCorrection = await createEntry({
+        userId: other.id,
+        childId: ole,
+      });
+      const alreadySigned = await signedEntry({ userId: sb.id, childId: ben });
+      const sbsCorrection = await createEntry({ userId: sb.id, childId: ben });
+
+      actAs(sb);
+      const bySchulbegleiter = await answerOf(
+        confirmWorkEventsAction({
+          eventIds: [othersCorrection.id, alreadySigned.id, "no-such-entry"],
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
+      actAs(await createUser(Role.ADMIN));
+      const byAdmin = await answerOf(
+        confirmWorkEventsAction({
+          eventIds: [sbsCorrection.id],
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
+
+      return {
+        othersCorrection,
+        alreadySigned,
+        sbsCorrection,
+        answers: [bySchulbegleiter, byAdmin],
+      };
+    }
+
+    it("signs nothing that is not the caller's own unsigned correction", async () => {
+      const { othersCorrection, alreadySigned, sbsCorrection, answers } =
+        await confirmNothingSignable();
+
+      // Today both requests succeed with nothing signed. A fix of #414 may
+      // refuse them instead; then change this answer, not the rows below.
+      expect(answers).toEqual([
+        { ok: true, data: { confirmedCount: 0 } },
+        { ok: true, data: { confirmedCount: 0 } },
+      ]);
+      const rows = await prisma.event.findMany();
+      expect(
+        Object.fromEntries(rows.map((r) => [r.id, r.signatureKey])),
+      ).toEqual({
+        [othersCorrection.id]: null,
+        [alreadySigned.id]: alreadySigned.signatureKey,
+        [sbsCorrection.id]: null,
+      });
+      expect(await auditRecords()).toEqual([]);
+    });
+
+    // Known bug E7 (#414): confirming uploads the signature image before it
+    // knows whether any entry can be signed, so a request that signs nothing
+    // leaves an unused image in storage. This checks only what stays in
+    // storage, so both fixes #414 proposes pass: upload nothing, or delete
+    // the image again. Remove .fails when fixed.
     it.fails(
-      "stores no signature image when nothing can be signed",
+      "leaves no signature image in storage when nothing is signed",
       async () => {
-        const othersCorrection = await createEntry({
-          userId: other.id,
-          childId: ole,
-        });
-        const alreadySigned = await signedEntry({
-          userId: sb.id,
-          childId: ben,
-        });
-        const sbsCorrection = await createEntry({
-          userId: sb.id,
-          childId: ben,
-        });
+        await confirmNothingSignable();
 
-        // Someone else's entry, an already signed one, and one that does not
-        // exist; then an admin trying to sign the Schulbegleiter's correction.
-        actAs(sb);
-        expect(
-          ok(
-            await confirmWorkEventsAction({
-              eventIds: [
-                othersCorrection.id,
-                alreadySigned.id,
-                "no-such-entry",
-              ],
-              signaturePngBase64: SIGNATURE,
-            }),
-          ),
-        ).toEqual({ confirmedCount: 0 });
-        actAs(await createUser(Role.ADMIN));
-        expect(
-          ok(
-            await confirmWorkEventsAction({
-              eventIds: [sbsCorrection.id],
-              signaturePngBase64: SIGNATURE,
-            }),
-          ),
-        ).toEqual({ confirmedCount: 0 });
-
-        const rows = await prisma.event.findMany();
-        expect(
-          Object.fromEntries(rows.map((r) => [r.id, r.signatureKey])),
-        ).toEqual({
-          [othersCorrection.id]: null,
-          [alreadySigned.id]: alreadySigned.signatureKey,
-          [sbsCorrection.id]: null,
-        });
-        expect(await auditRecords()).toEqual([]);
-        expect(uploadSignaturePng).not.toHaveBeenCalled();
+        const uploaded = vi
+          .mocked(uploadSignaturePng)
+          .mock.calls.map(([key]) => key);
+        const removed = vi
+          .mocked(deleteObjects)
+          .mock.calls.flatMap(([keys]) => keys);
+        expect(uploaded.filter((key) => !removed.includes(key))).toEqual([]);
       },
     );
 
-    // Known bug E8 (needs a product decision): withdrawing an admin's unsigned correction deletes it while the corrected original stays deleted, so the work drops out of the record and the export. Remove .fails when fixed.
+    // Known bug E8 (#414, needs a product decision): withdrawing an admin's
+    // unsigned correction deletes it while the corrected original stays
+    // deleted, so the work drops out of the record and the export. Remove
+    // .fails when fixed.
     it.fails(
       "keeps the work on record when the Schulbegleiter withdraws an admin's correction",
       async () => {

@@ -39,6 +39,14 @@ const IN_SUMMER = "2026-10-20T08:00:00.000Z";
 const LAST_SUMMER_EVENING = "2026-10-25T20:00:00.000Z";
 /** Page opened in winter time: the calendar was not shifted. */
 const IN_WINTER = "2026-11-03T09:00:00.000Z";
+/** In May 2026, when the calendar arrived: a week that starts in summer time. */
+const IN_MAY = "2026-05-20T08:00:00.000Z";
+
+/** The valid go-live times, as the header of the SQL file gives them. */
+const FIX_LIVE_EARLIEST = "2026-10-25 23:00:00";
+const FIX_LIVE_LATEST = "2028-03-26 22:00:00";
+const FIX_LIVE_REFUSED =
+  /Incorrect string value: 'fix_live_utc must be between 2026-10-25 23:00:00 and 2028-03-26 22:00:00 UTC'/;
 
 const ASSESSMENT = {
   1: "Sonntag: fast sicher einen Tag zu früh",
@@ -51,15 +59,30 @@ function sqlFile() {
   return readFileSync(SQL_FILE, "utf8");
 }
 
+/**
+ * The committed query as MySQL runs it: without its comments. Prisma's MySQL
+ * driver takes ":name" outside quotes for a named parameter, and it does not
+ * know "--" comments. One apostrophe in a comment ("Schulbegleiter's") makes it
+ * read the placeholder's "hh:mm:ss" as two parameters. Removes exactly what
+ * MySQL treats as a comment: "--" followed by a space or tab, or ending the
+ * line.
+ */
+function statement(sql = sqlFile()) {
+  return sql.replace(/--(?:[ \t].*)?$/gm, "");
+}
+
 /** The committed query, with the time the fix went live filled in. */
 function queryWithFixLive(fixLiveUtc: string) {
-  const sql = sqlFile();
+  const sql = statement();
   expect(sql.split(PLACEHOLDER)).toHaveLength(2);
   return sql.replace(PLACEHOLDER, `TIMESTAMP '${fixLiveUtc}'`);
 }
 
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const isoDay = (value: unknown) => (value as Date).toISOString().slice(0, 10);
+/** "2027-01-15 09:00:00" for a DATETIME, as it is filled into the query. */
+const sqlTime = (value: unknown) =>
+  (value as Date).toISOString().slice(0, 19).replace("T", " ");
 const flag = (value: unknown) => (value === null ? null : Number(value));
 
 describeDb("query for saves the calendar shifted (#398)", () => {
@@ -145,9 +168,20 @@ describeDb("query for saves the calendar shifted (#398)", () => {
     });
   }
 
+  /** A Schulbegleiter's sick report for `date`. */
+  async function sbSickReport(userId: string, date: string, deleted = false) {
+    await prisma.event.create({
+      data: { type: EventType.SICK, userId, date: day(date), deleted },
+    });
+  }
+
   async function run(fixLiveUtc = FIX_LIVE) {
     const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
       queryWithFixLive(fixLiveUtc),
+    );
+    // Every row shows the go-live time that was filled in.
+    expect(rows.map((row) => sqlTime(row.fix_live_utc))).toEqual(
+      rows.map(() => fixLiveUtc),
     );
     return rows.map((row) => ({
       child: names.get(row.childId as string),
@@ -195,7 +229,12 @@ describeDb("query for saves the calendar shifted (#398)", () => {
     names = new Map();
     const sophie = await createSchoolAssistant();
     const tom = await createSchoolAssistant();
-    substitutes = new Map([[sophie.profile.id, "Sophie"]]);
+    const max = await createSchoolAssistant();
+    const lena = await createSchoolAssistant();
+    substitutes = new Map([
+      [sophie.profile.id, "Sophie"],
+      [tom.profile.id, "Tom"],
+    ]);
     const sophieId = sophie.profile.id;
 
     // The reviewer's case: a Vertretung for Mo-Fr of the week of 26 Oct 2026,
@@ -270,12 +309,66 @@ describeDb("query for saves the calendar shifted (#398)", () => {
       await assign(tomSick, tom.profile.id, weekday);
     }
     for (const date of ["2026-10-27", "2026-10-29"]) {
-      await prisma.event.create({
-        data: { type: EventType.SICK, userId: tom.user.id, date: day(date) },
-      });
+      await sbSickReport(tom.user.id, date);
     }
     await vertretung(tomSick, sophieId, "2026-10-27", LAST_SUMMER_EVENING);
     await vertretung(tomSick, sophieId, "2026-10-28", LAST_SUMMER_EVENING);
+
+    // Max, assigned Mo-Fr, withdrew his sick reports for Mon 26 and Tue 27
+    // Oct: no hint on either day.
+    const withdrawnSick = await child("withdrawnSick", MO_FR);
+    for (const weekday of MO_FR) {
+      await assign(withdrawnSick, max.profile.id, weekday);
+    }
+    for (const date of ["2026-10-26", "2026-10-27"]) {
+      await sbSickReport(max.user.id, date, true);
+    }
+    await vertretung(withdrawnSick, sophieId, "2026-10-26", IN_SUMMER);
+
+    // Lena works with this child on Wednesdays only. She was sick on Mon 26
+    // and Tue 27 Oct, days she works with other children: no hint.
+    const otherWeekday = await child("otherWeekday", MO_FR);
+    await assign(otherWeekday, lena.profile.id, 2);
+    for (const date of ["2026-10-26", "2026-10-27"]) {
+      await sbSickReport(lena.user.id, date);
+    }
+    await vertretung(otherWeekday, sophieId, "2026-10-26", IN_SUMMER);
+
+    // Two Schulbegleiter with one child. From a shifted week, the admin
+    // planned Sophie for "Mo" and "Di" of the week of 26 Oct, saved on Sun 25
+    // and Mon 26. On Mon 26, Tom also worked with the child; his free-text
+    // Vertretung was matched to the child automatically. His request explains
+    // his own Vertretung, not Sophie's: hers stays listed, and his row on Mon
+    // 26 is a non-candidate on the meant day of her Sunday row.
+    const twoSubs = await child("twoSubs", MO_FR);
+    await vertretung(twoSubs, sophieId, "2026-10-25", IN_SUMMER);
+    await vertretung(twoSubs, sophieId, "2026-10-26", IN_SUMMER);
+    await resolvedRequest(tom.user.id, "2026-10-26", {
+      matchedChildId: twoSubs,
+    });
+    await vertretung(
+      twoSubs,
+      tom.profile.id,
+      "2026-10-26",
+      "2026-10-26T13:00:00.000Z",
+    );
+
+    // Back-dated sick days, saved in May 2026. Sun 22 Mar 2026 sat in the
+    // "Mo" column of the week of 23 Mar, which starts in winter time: listed.
+    // The week of 30 Mar starts in summer time, so a save for Sun 29 Mar is
+    // correct: not listed.
+    const spring = await child("spring", MO_FR);
+    await sickDay(spring, "2026-03-22", IN_MAY);
+    await sickDay(spring, "2026-03-29", IN_MAY);
+
+    // The exact edges of the 2026 window: it opens on Mon 30 Mar 2026, 00:00
+    // CEST (22:00 UTC the day before), and closes on Mon 26 Oct 2026, 00:00
+    // CET (23:00 UTC the day before).
+    const windowEdges = await child("windowEdges", MO_FR);
+    await sickDay(windowEdges, "2026-03-08", "2026-03-29T21:59:59.000Z");
+    await sickDay(windowEdges, "2026-03-15", "2026-03-29T22:00:00.000Z");
+    await sickDay(windowEdges, "2026-11-01", "2026-10-25T22:59:59.000Z");
+    await sickDay(windowEdges, "2026-11-08", "2026-10-25T23:00:00.000Z");
 
     // Not listed: saved from a page opened in winter time, saved for a week
     // that starts in summer time, and saved in summer 2027, after the fix went
@@ -402,6 +495,48 @@ describeDb("query for saves the calendar shifted (#398)", () => {
         nonCandidateOnMeantDay: 0,
         priority: 4,
       }),
+      ...["withdrawnSick", "otherWeekday", "twoSubs"].map((name) =>
+        listed({
+          child: name,
+          saved: "2026-10-26",
+          weekday: "Mo",
+          column: "Di 26.10.",
+          meant: "2026-10-27",
+          plan: [1, 1],
+          sbSick: [0, 0],
+          nonCandidateOnMeantDay: 0,
+          priority: 4,
+        }),
+      ),
+      listed({
+        child: "twoSubs",
+        saved: "2026-10-25",
+        weekday: "So",
+        column: "Mo 25.10.",
+        meant: "2026-10-26",
+        plan: [0, 1],
+        sbSick: [0, 0],
+        nonCandidateOnMeantDay: 1,
+        priority: 2,
+      }),
+      ...[
+        ["spring", "2026-03-22", "Mo 22.03.", "2026-03-23"],
+        ["windowEdges", "2026-03-15", "Mo 15.03.", "2026-03-16"],
+        ["windowEdges", "2026-11-01", "Mo 01.11.", "2026-11-02"],
+      ].map(([name, saved, column, meant]) =>
+        listed({
+          child: name,
+          kind: "Krankheitstag",
+          saved,
+          weekday: "So",
+          column,
+          meant,
+          plan: [0, 1],
+          sbSick: [null, null],
+          nonCandidateOnMeantDay: 0,
+          priority: 1,
+        }),
+      ),
     ];
   });
 
@@ -443,33 +578,54 @@ describeDb("query for saves the calendar shifted (#398)", () => {
   });
 
   it("ends the summer-time windows when the fix went live", async () => {
-    // Had the fix gone live only in December 2027, the save of June 2027 for
-    // Sunday 7 Nov would be listed, as a Sunday.
-    const rows = await run("2027-12-01 00:00:00");
+    // Had the fix gone live only in December 2027, or as late as the query
+    // accepts, the save of June 2027 for Sunday 7 Nov would be listed, as a
+    // Sunday.
+    for (const fixLive of ["2027-12-01 00:00:00", FIX_LIVE_LATEST]) {
+      const rows = await run(fixLive);
 
-    expect(sorted(rows)).toEqual(
-      sorted([
-        ...expected,
-        listed({
-          child: "notShifted",
-          times: "00:00-23:59",
-          saved: "2027-11-07",
-          weekday: "So",
-          column: "Mo 07.11.",
-          meant: "2027-11-08",
-          plan: [0, 1],
-          sbSick: [0, 0],
-          nonCandidateOnMeantDay: 0,
-          priority: 1,
-        }),
-      ]),
-    );
+      expect(sorted(rows)).toEqual(
+        sorted([
+          ...expected,
+          listed({
+            child: "notShifted",
+            times: "00:00-23:59",
+            saved: "2027-11-07",
+            weekday: "So",
+            column: "Mo 07.11.",
+            meant: "2027-11-08",
+            plan: [0, 1],
+            sbSick: [0, 0],
+            nonCandidateOnMeantDay: 0,
+            priority: 1,
+          }),
+        ]),
+      );
+    }
   });
 
   it("refuses to run until the time the fix went live is filled in", async () => {
-    await expect(prisma.$queryRawUnsafe(sqlFile())).rejects.toThrow(
+    await expect(prisma.$queryRawUnsafe(statement())).rejects.toThrow(
       /Incorrect DATETIME value: 'YYYY-MM-DD hh:mm:ss'/,
     );
+  });
+
+  it("refuses a go-live time outside the range the header gives", async () => {
+    // 2026-01-15 typed for 2027-01-15 would empty the 2026 window, and the
+    // empty result would read as "nothing affected".
+    for (const fixLive of [
+      "2026-01-15 09:00:00",
+      "2026-10-25 22:59:59",
+      "2028-03-26 22:00:01",
+    ]) {
+      await expect(
+        prisma.$queryRawUnsafe(queryWithFixLive(fixLive)),
+      ).rejects.toThrow(FIX_LIVE_REFUSED);
+    }
+    // Up to the 2027 summer time, any accepted time gives the same result.
+    for (const fixLive of [FIX_LIVE_EARLIEST, "2027-03-28 22:00:00"]) {
+      expect(sorted(await run(fixLive))).toEqual(sorted(expected));
+    }
   });
 
   it("only reads", async () => {

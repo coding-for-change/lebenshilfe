@@ -8,8 +8,17 @@
 -- BEFORE RUNNING: in `params` below, replace YYYY-MM-DD hh:mm:ss with the time
 -- this fix went live in production, in UTC like createdAt. Saves made after
 -- that are correct. Until it is replaced, MySQL refuses the query ("Incorrect
--- DATETIME value"). If the fix went live before 28 Mar 2027, any time before
--- that date gives the same result.
+-- DATETIME value").
+-- - Any time from 2026-10-25 23:00:00 to 2027-03-28 22:00:00 UTC (26 Oct 2026
+--   to 29 Mar 2027, 00:00 in Berlin) gives the same result. If the fix went
+--   live in that span, the exact time does not matter.
+-- - A later time also counts saves from summer 2027, up to the go-live.
+-- - MySQL refuses a time before 2026-10-25 23:00:00 or after 2028-03-26
+--   22:00:00 UTC ("Incorrect string value: 'fix_live_utc must be ...'"). An
+--   earlier time would cut the 2026 window short and silently drop rows:
+--   2026-01-15 typed for 2027-01-15 would list nothing. For a later one the
+--   query lacks the 2028 window.
+-- - The last column, fix_live_utc, shows the time used: check it.
 --
 -- DO NOT MOVE OR DELETE ANY ROW BECAUSE IT IS LISTED HERE. Confirm each one
 -- with the admin who entered it first. The query only finds saves whose
@@ -73,10 +82,13 @@
 --     day early.
 --   4 Mo-Sa: one day early if it was entered in the calendar, unless the
 --     admin went by the day number.
+-- - fix_live_utc: the go-live time filled in above.
 --
 -- WHAT COUNTS
 -- - Vertretungen, except those made by approving or automatically matching a
---   Schulbegleiter's Vertretung request. child_vertretung does not store who
+--   Schulbegleiter's Vertretung request: a resolved request for the same
+--   child, date and Schulbegleiter. Another Schulbegleiter's Vertretung for
+--   that child and day still counts. child_vertretung does not store who
 --   made a row; a Stundenplan change deletes and recreates the Vertretungen
 --   of that weekday with a new createdAt, so such rows can be missing or
 --   wrongly listed.
@@ -86,8 +98,19 @@
 -- - Anything already deleted is not visible.
 WITH
   params AS (
-    -- ▶ Replace with the time this fix went live in production, in UTC.
-    SELECT TIMESTAMP 'YYYY-MM-DD hh:mm:ss' AS fix_live_utc
+    SELECT filled_in.fix_live_utc
+    FROM (
+      -- ▶ Replace with the time this fix went live in production, in UTC.
+      SELECT TIMESTAMP 'YYYY-MM-DD hh:mm:ss' AS fix_live_utc
+    ) AS filled_in
+    -- Refuses a time outside the range given in BEFORE RUNNING. MySQL has no
+    -- assertion in a SELECT; UUID_TO_BIN fails on any text that is no UUID.
+    WHERE UUID_TO_BIN(
+      IF(filled_in.fix_live_utc BETWEEN TIMESTAMP '2026-10-25 23:00:00'
+                                    AND TIMESTAMP '2028-03-26 22:00:00',
+         '00000000-0000-0000-0000-000000000000',
+         'fix_live_utc must be between 2026-10-25 23:00:00 and 2028-03-26 22:00:00 UTC')
+    ) IS NOT NULL
   ),
   summer_opened AS (
     -- From Monday 00:00 CEST of the first week that starts in summer time to
@@ -119,13 +142,16 @@ WITH
            GROUP_CONCAT(CONCAT(v.startTime, '-', v.endTime)
                         ORDER BY v.startTime SEPARATOR ', ') AS times,
            -- A request matched to the child automatically keeps
-           -- resolvedChildId empty; an admin's approval sets it.
+           -- resolvedChildId empty; an admin's approval sets it. Either way
+           -- it makes a Vertretung only for the Schulbegleiter who sent it.
            NOT EXISTS (
              SELECT 1 FROM pending_vertretung_request r
+             JOIN school_assistant_profile sp ON sp.userId = r.substituteUserId
              WHERE r.kind = 'VERTRETUNG'
                AND r.status = 'RESOLVED'
                AND COALESCE(r.resolvedChildId, r.matchedChildId) = v.childId
                AND r.date = v.date
+               AND sp.id = v.substituteProfileId
            ) AS from_calendar_possible
     FROM child_vertretung v
     GROUP BY v.childId, v.date, v.substituteProfileId
@@ -226,6 +252,9 @@ SELECT
       'Sonntag vor der Winterzeit: zu früh oder richtig',
       'Stundenplan nur am Folgetag: fast sicher einen Tag zu früh',
       'Mo-Sa: einen Tag zu früh, falls im Kalender angelegt')
-    AS assessment
+    AS assessment,
+  p.fix_live_utc
 FROM ranked r
+-- Also makes sure the range check in params runs when nothing is listed.
+CROSS JOIN params p
 ORDER BY r.priority, r.date, r.childId, r.kind;

@@ -21,6 +21,7 @@ Imports must only flow downward. Violation of these rules is a build-breaking er
 - **Responsibilities**: auth checks (via `lib/auth-guards`), `revalidatePath`/`revalidateTag`, response shaping for the UI.
 - **Law**: Calls a Use Case (cross-feature) OR a Facade directly (single-feature). Never calls Services or DB.
 - **Rule of thumb**: If the work touches only one feature, the Action calls the Facade directly. A Use Case is only created when the Action would have to coordinate two or more Facades.
+- **Enforced**: `scripts/check-action-guards.mjs` (CI) fails unless every action starts with an awaited guard from `lib/auth-guards`; an action that must be public is listed with its reason in `scripts/action-guard-exceptions.json`.
 
 ### THE ORCHESTRATION LAYER (`src/use-cases/`)
 - **Role**: Coordinates workflows across multiple features.

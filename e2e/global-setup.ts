@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import {
   BucketAlreadyOwnedByYou,
   CreateBucketCommand,
-  S3Client,
 } from "@aws-sdk/client-s3";
 import {
   CONTAINER_LABEL,
@@ -11,8 +10,8 @@ import {
   databaseUrl,
   localMysql,
   localS3,
-  s3Endpoint,
 } from "./env";
+import { createS3Client } from "./s3";
 
 // Runs once per `npm run test:e2e`, after Playwright has started the app
 // (the webServer in playwright.config.ts). The app starts without a database
@@ -137,15 +136,7 @@ export default async function globalSetup() {
       }),
     );
 
-    const s3 = new S3Client({
-      endpoint: s3Endpoint,
-      region: S3.region,
-      forcePathStyle: true,
-      credentials: {
-        accessKeyId: S3.accessKeyId,
-        secretAccessKey: S3.secretAccessKey,
-      },
-    });
+    const s3 = createS3Client();
     await retry("Creating the S3 bucket", 60, async () => {
       try {
         await s3.send(new CreateBucketCommand({ Bucket: S3.bucket }));

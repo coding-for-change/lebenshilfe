@@ -61,6 +61,7 @@ src/
 ## 4. LINTER ENFORCEMENT (NON-NEGOTIABLE)
 Install `eslint-plugin-boundaries`. Configure `.eslintrc.json` (or equivalent) with strict boundaries zones.
 Constraint: If an import statement violates this map, you MUST refactor the logic rather than disabling the rule.
+What lint enforces, and the exceptions still open, are listed in `docs-internal/ARCHITECTURE.md` ("What lint enforces").
 
 ## 5. DOCUMENTATION REQUIREMENTS
 - `docs/ARCHITECTURE.md`: Maintain this file as the source of truth. It must explain the Facade-Service-UseCase hierarchy.

@@ -5,16 +5,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // request goes to `send`, which the tests control.
 vi.unmock("@/lib/storage");
 
+type CommandInput = {
+  Bucket: string;
+  Key: string;
+  Prefix?: string;
+  ContinuationToken?: string;
+};
+
 const s3 = vi.hoisted(() => ({
   send: vi.fn<
-    (command: { input: { Bucket: string; Key: string } }) => Promise<unknown>
+    (command: { kind: string; input: CommandInput }) => Promise<unknown>
   >(),
   clients: [] as unknown[],
 }));
 
 vi.mock("@aws-sdk/client-s3", () => {
   class Command {
-    constructor(public input: { Bucket: string; Key: string }) {}
+    kind = "";
+    constructor(public input: CommandInput) {}
   }
   return {
     S3Client: class {
@@ -23,9 +31,18 @@ vi.mock("@aws-sdk/client-s3", () => {
       }
       send = s3.send;
     },
-    DeleteObjectCommand: class extends Command {},
-    GetObjectCommand: class extends Command {},
-    PutObjectCommand: class extends Command {},
+    DeleteObjectCommand: class extends Command {
+      kind = "DeleteObject";
+    },
+    GetObjectCommand: class extends Command {
+      kind = "GetObject";
+    },
+    ListObjectsV2Command: class extends Command {
+      kind = "ListObjectsV2";
+    },
+    PutObjectCommand: class extends Command {
+      kind = "PutObject";
+    },
   };
 });
 
@@ -171,6 +188,88 @@ describe("deleteObjects", () => {
     const result = await deleteObjects(["a.png"]);
 
     expect(result).toMatchObject({ deleted: 0, failed: ["a.png"] });
+    expect(s3.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("listObjectKeys", () => {
+  const FOLDER = "signatures/events/user-1/";
+
+  it("lists every key under the folder, page after page", async () => {
+    const { listObjectKeys } = await loadStorage();
+    s3.send
+      .mockResolvedValueOnce({
+        Contents: [{ Key: `${FOLDER}a.png` }, { Key: `${FOLDER}b.png` }],
+        IsTruncated: true,
+        NextContinuationToken: "page-2",
+      })
+      .mockResolvedValueOnce({
+        Contents: [{ Key: `${FOLDER}c.png` }, {}],
+        IsTruncated: false,
+      });
+
+    await expect(listObjectKeys(FOLDER)).resolves.toEqual([
+      `${FOLDER}a.png`,
+      `${FOLDER}b.png`,
+      `${FOLDER}c.png`,
+    ]);
+    expect(
+      s3.send.mock.calls.map(([command]) => [command.kind, command.input]),
+    ).toEqual([
+      [
+        "ListObjectsV2",
+        {
+          Bucket: "signatures-test",
+          Prefix: FOLDER,
+          ContinuationToken: undefined,
+        },
+      ],
+      [
+        "ListObjectsV2",
+        {
+          Bucket: "signatures-test",
+          Prefix: FOLDER,
+          ContinuationToken: "page-2",
+        },
+      ],
+    ]);
+  });
+
+  it("is empty for a folder without objects", async () => {
+    const { listObjectKeys } = await loadStorage();
+    s3.send.mockResolvedValueOnce({ KeyCount: 0, IsTruncated: false });
+
+    await expect(listObjectKeys(FOLDER)).resolves.toEqual([]);
+    expect(s3.send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["an empty prefix", ""],
+    ["the bucket root", "/"],
+    ["a top-level folder", "signatures/"],
+    ["a prefix without the closing slash", "signatures/events/user-1"],
+    ["an empty folder name", "signatures/events//"],
+    ["a leading slash", "/signatures/events/user-1/"],
+  ])("refuses %s, so it can never list the whole bucket", async (_, prefix) => {
+    const { listObjectKeys } = await loadStorage();
+
+    await expect(listObjectKeys(prefix)).rejects.toThrow(
+      "Ungültiger Speicherpfad",
+    );
+    expect(s3.send).not.toHaveBeenCalled();
+  });
+
+  it("throws when a request fails", async () => {
+    const { listObjectKeys } = await loadStorage();
+    s3.send.mockRejectedValueOnce(new Error("AccessDenied"));
+
+    await expect(listObjectKeys(FOLDER)).rejects.toThrow("AccessDenied");
+  });
+
+  it("throws when storage is not configured", async () => {
+    const { listObjectKeys } = await loadStorage({});
+
+    await expect(listObjectKeys(FOLDER)).rejects.toThrow("not configured");
     expect(s3.send).not.toHaveBeenCalled();
   });
 });

@@ -302,7 +302,8 @@ export async function signWorkEvents(
 }
 
 // A withdrawn entry is kept as a soft delete (hidden everywhere but the
-// admin's history), so the audit log never points at a record that is gone.
+// admin's history), so the audit log keeps pointing at it. Only deleting the
+// Schulbegleiter removes their entries; the audit records stay.
 export async function softDeleteEventById(id: string, actor: AuditActor) {
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.event.updateMany({

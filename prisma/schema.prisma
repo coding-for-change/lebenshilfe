@@ -351,8 +351,9 @@ model Event {
   signatureKey    String?
   // Entries are never hard-deleted one by one: a deleted entry (withdrawn by
   // the Schulbegleiter, deleted by an admin, or replaced by an admin's
-  // correction) keeps its row with deleted = true, so the audit log never
-  // points at a record that is gone (issue #81).
+  // correction) keeps its row with deleted = true, so the audit log keeps
+  // pointing at it (issue #81). Deleting the Schulbegleiter is the exception:
+  // their entries go, the audit records about them stay.
   deleted         Boolean   @default(false)
   // Set when an admin edits a signed event: the new (unsigned) row points at
   // the soft-deleted original. Lets `restore` undo the edit by also removing

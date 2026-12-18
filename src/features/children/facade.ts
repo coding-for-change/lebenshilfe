@@ -118,9 +118,12 @@ function childFieldsFromUpdate(input: UpdateChildInput) {
 }
 
 /**
- * Deletes the image of a signature an entry lost on restore, once no entry or
- * request points at it any more; otherwise it would stay in storage for good,
- * since a Schulbegleiter's deletion only finds files through those rows.
+ * Deletes the image of a signature an entry lost on restore, once no entry,
+ * request or monthly report points at it any more. Otherwise the image would
+ * stay in storage without a record until the Schulbegleiter is deleted, which
+ * empties their storage folders; an image under an old request key
+ * (`signatures/vertretung-requests/<uuid>.png`, outside those folders) would
+ * stay for good.
  * Storage is not part of the restore's transaction: the restore stands either
  * way, and a file that could not be removed is logged with its key (made of
  * IDs, no names) so it can be removed by hand.

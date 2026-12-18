@@ -144,8 +144,9 @@ export async function updateWorkEventAsAdmin(
 
 // Every delete by an admin is a soft delete, signed or not: the row stays (and
 // shows as deleted in the child's history, where it can be restored), so the
-// audit log never points at an entry that is gone and a deleted entry keeps
-// its full content, the note included (issue #81).
+// audit log keeps pointing at it and a deleted entry keeps its full content,
+// the note included (issue #81). Only deleting the Schulbegleiter removes
+// their entries; the audit records stay.
 export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.event.findUniqueOrThrow({ where: { id } });

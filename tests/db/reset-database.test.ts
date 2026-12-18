@@ -1,10 +1,14 @@
-import { afterAll, expect, it } from "vitest";
+import { afterAll, beforeEach, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { describeDb, resetDatabase } from "./helpers";
 
 // Checks the database test setup itself: migrations applied, and
 // resetDatabase() empties tables linked by foreign keys.
 describeDb("resetDatabase", () => {
+  // Start empty like every other database test: an earlier run (sign-in or
+  // sign-up tests) can leave sessions behind, which made the counts below
+  // depend on what ran before.
+  beforeEach(resetDatabase);
   afterAll(async () => {
     await prisma.$disconnect();
   });

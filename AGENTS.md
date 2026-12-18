@@ -21,7 +21,7 @@ Imports must only flow downward. Violation of these rules is a build-breaking er
 - **Responsibilities**: auth checks (via `lib/auth-guards`), `revalidatePath`/`revalidateTag`, response shaping for the UI.
 - **Law**: Calls a Use Case (cross-feature) OR a Facade directly (single-feature). Never calls Services or DB.
 - **Rule of thumb**: If the work touches only one feature, the Action calls the Facade directly. A Use Case is only created when the Action would have to coordinate two or more Facades.
-- **Enforced**: `scripts/check-action-guards.mjs` (CI) fails unless every action starts with an awaited guard from `lib/auth-guards`; an action that must be public is listed with its reason in `scripts/action-guard-exceptions.json`.
+- **Enforced**: `scripts/check-action-guards.mjs` (CI) fails unless every action starts with the awaited sign-in or role check that `scripts/action-guards.json` lists for it: `requireAuth` (any signed-in user, including every Schulbegleiter), `requireAdmin` or `requireOwner` from `lib/auth-guards`, or `{ "public": "<why>" }` for an action that must work without a login. A new action needs a line in that table; a changed guard changes its line. Never weaken an entry (e.g. `requireAdmin` → `requireAuth`) just to make CI pass: that lets more people run the action, so explain it to the user and wait for their yes. The table is code-owned (`.github/CODEOWNERS`).
 
 ### THE ORCHESTRATION LAYER (`src/use-cases/`)
 - **Role**: Coordinates workflows across multiple features.

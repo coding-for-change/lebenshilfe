@@ -146,7 +146,7 @@ jobs:
       - name: Check that Server Actions are called through runAction
         run: node scripts/check-action-calls.mjs
 
-      - name: Check that every Server Action starts with a permission check
+      - name: Check that every Server Action starts with the sign-in or role check listed for it
         run: node scripts/check-action-guards.mjs
 
       - name: Build Application

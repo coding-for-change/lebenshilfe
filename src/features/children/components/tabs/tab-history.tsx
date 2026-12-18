@@ -96,6 +96,11 @@ function monthSummary(rows: WorkEvent[]) {
     : total;
 }
 
+// A restored entry comes back without a signature (see handleRestore).
+function restoreLabel(e: WorkEvent) {
+  return e.signed ? "Wiederherstellen (ohne Unterschrift)" : "Wiederherstellen";
+}
+
 type Period = { year: number; month: number };
 // month null = "Alle" (the whole selected year)
 type Selection = { year: number; month: number | null };
@@ -563,15 +568,12 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                                   size="icon"
                                   className="h-8 w-8 text-muted-foreground hover:text-foreground"
                                   onClick={() => handleRestore(r)}
+                                  aria-label={restoreLabel(r)}
                                 >
                                   <Undo2 className="h-4 w-4" />
                                 </Button>
                               </TooltipTrigger>
-                              <TooltipContent>
-                                {r.signed
-                                  ? "Wiederherstellen (ohne Unterschrift)"
-                                  : "Wiederherstellen"}
-                              </TooltipContent>
+                              <TooltipContent>{restoreLabel(r)}</TooltipContent>
                             </Tooltip>
                           ) : (
                             <>

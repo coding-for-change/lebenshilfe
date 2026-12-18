@@ -1,18 +1,25 @@
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   classifyImport,
   collectGraph,
   firstDifference,
+  gitFiles,
+  GraphError,
+  isEntryPoint,
+  isUseCaseFile,
   main,
   mermaidIds,
   normalizeGraph,
@@ -25,6 +32,20 @@ import {
   toUseCaseName,
   UsageError,
 } from "./generate-dependency-graph.mjs";
+
+const SCRIPT = fileURLToPath(
+  new URL("./generate-dependency-graph.mjs", import.meta.url),
+);
+
+/** A use case in a graph, with the lists it does not name left empty. */
+const useCase = (name, lists = {}) => ({
+  name,
+  features: [],
+  featureFiles: [],
+  database: [],
+  useCases: [],
+  ...lists,
+});
 
 describe("parseImports", () => {
   it.for([
@@ -93,6 +114,8 @@ describe("classifyImport", () => {
     ["@/features/school-assistants/facade", "school-assistants"],
     ["../features/users/facade", "users"],
     ["../features/users", "users"],
+    ["@/features/users/", "users"],
+    ["../features/users/", "users"],
   ])("%s is the feature %s", ([specifier, name]) => {
     expect(classifyImport(specifier, from)).toEqual({ kind: "feature", name });
   });
@@ -104,6 +127,8 @@ describe("classifyImport", () => {
     ["./nested/c", "nested/c"],
     ["./nested", "nested"],
     ["./nested/index", "nested"],
+    ["./nested/", "nested"],
+    ["@/use-cases/b/", "b"],
   ])("%s is the use case %s", ([specifier, name]) => {
     expect(classifyImport(specifier, from)).toEqual({ kind: "use-case", name });
   });
@@ -119,15 +144,48 @@ describe("classifyImport", () => {
   });
 
   it.for([
-    ["@/features/users/schemas"],
-    ["@/features/users/services"],
-    ["@/features/users/components/table"],
-    ["@/lib/auth-guards"],
-    ["@/generated/prisma"],
+    ["@/features/users/schemas", "users", "users/schemas"],
+    ["@/features/users/schemas.ts", "users", "users/schemas"],
+    ["@/features/users/services", "users", "users/services"],
+    ["@/features/users/components/table", "users", "users/components/table"],
+    ["../features/timesheet/schemas", "timesheet", "timesheet/schemas"],
+  ])("%s is the feature file %s", ([specifier, name, file]) => {
+    expect(classifyImport(specifier, from)).toEqual({
+      kind: "feature-file",
+      name,
+      file,
+    });
+  });
+
+  it.for([
+    ["@/lib/child-matching", "src/lib/child-matching.ts"],
+    ["../lib/child-matching", "src/lib/child-matching.ts"],
+    ["@/lib/prisma", "src/lib/prisma.ts"],
+  ])("%s is the database module %s", ([specifier, name]) => {
+    expect(classifyImport(specifier, from)).toEqual({ kind: "database", name });
+  });
+
+  it.for([
     ["@/use-cases"],
+    ["@/use-cases/"],
+    ["@/use-cases/index"],
+    ["."],
+    ["./"],
+    ["./index"],
+  ])("%s is the use case barrel", ([specifier]) => {
+    expect(classifyImport(specifier, from)).toEqual({
+      kind: "use-case-barrel",
+    });
+  });
+
+  it.for([
+    ["@/lib/auth-guards"],
+    ["@/lib/utils"],
+    ["@/generated/prisma"],
+    ["@/features"],
     ["react"],
     ["node:fs"],
-  ])("%s is neither", ([specifier]) => {
+  ])("%s is none of these", ([specifier]) => {
     expect(classifyImport(specifier, from)).toBeNull();
   });
 });
@@ -139,6 +197,29 @@ describe("toUseCaseName", () => {
     ["src/use-cases/nested/index.ts", "nested"],
   ])("%s is %s", ([path, name]) => {
     expect(toUseCaseName(path)).toBe(name);
+  });
+});
+
+describe("isUseCaseFile", () => {
+  it.for([
+    ["src/use-cases/a.ts"],
+    ["src/use-cases/nested/c.tsx"],
+    ["src/use-cases/nested/index.ts"],
+  ])("%s is a use case", ([file]) => {
+    expect(isUseCaseFile(file)).toBe(true);
+  });
+
+  it.for([
+    ["src/use-cases/a.test.ts"],
+    ["src/use-cases/a.spec.ts"],
+    ["src/use-cases/types.d.ts"],
+    ["src/use-cases/__tests__/helpers.ts"],
+    ["src/use-cases/nested/__tests__/fixture.ts"],
+    ["src/use-cases/index.ts"],
+    ["src/use-cases/README.md"],
+    ["src/features/users/facade.ts"],
+  ])("%s is not", ([file]) => {
+    expect(isUseCaseFile(file)).toBe(false);
   });
 });
 
@@ -154,14 +235,34 @@ describe("normalizeGraph", () => {
     });
     expect(graph).toEqual({
       useCases: [
-        { name: "a", features: ["missing"], useCases: ["b"] },
-        {
-          name: "b",
+        useCase("a", { features: ["missing"], useCases: ["b"] }),
+        useCase("b", {
           features: ["children", "timesheet", "users"],
           useCases: ["c"],
-        },
+        }),
       ],
       features: ["children", "consent", "missing", "timesheet", "users"],
+    });
+  });
+
+  it("sorts feature files and database modules, and adds their features", () => {
+    const graph = normalizeGraph({
+      useCases: [
+        useCase("a", {
+          featureFiles: ["users/schemas", "children/schemas", "users/schemas"],
+          database: ["src/lib/prisma.ts", "src/lib/child-matching.ts"],
+        }),
+      ],
+      features: [],
+    });
+    expect(graph).toEqual({
+      useCases: [
+        useCase("a", {
+          featureFiles: ["children/schemas", "users/schemas"],
+          database: ["src/lib/child-matching.ts", "src/lib/prisma.ts"],
+        }),
+      ],
+      features: ["children", "users"],
     });
   });
 
@@ -195,6 +296,8 @@ const sample = normalizeGraph({
     {
       name: "create-indirect-event",
       features: ["vertretung-requests"],
+      featureFiles: ["timesheet/schemas"],
+      database: ["src/lib/child-matching.ts"],
       useCases: ["create-timesheet-event"],
     },
     {
@@ -224,6 +327,38 @@ describe("mermaidIds", () => {
 });
 
 describe("renderMermaid", () => {
+  it("labels arrows to other feature files and draws database modules", () => {
+    const graph = normalizeGraph({
+      useCases: [
+        useCase("a", {
+          features: ["users"],
+          featureFiles: ["users/schemas", "timesheet/components/form"],
+          database: ["src/lib/child-matching.ts"],
+        }),
+      ],
+      features: [],
+    });
+    expect(renderMermaid(graph)).toBe(
+      [
+        "flowchart LR",
+        '  subgraph use_cases["Use cases"]',
+        '    uc_a["a"]',
+        "  end",
+        '  subgraph features["Features"]',
+        '    f_timesheet["timesheet"]',
+        '    f_users["users"]',
+        "  end",
+        '  subgraph database["Database access in src/lib"]',
+        '    db_src_lib_child_matching_ts["src/lib/child-matching.ts"]',
+        "  end",
+        "  uc_a --> f_users",
+        '  uc_a -->|"components/form"| f_timesheet',
+        '  uc_a -->|"schemas"| f_users',
+        "  uc_a --> db_src_lib_child_matching_ts",
+      ].join("\n"),
+    );
+  });
+
   it("draws use cases on the left and the features they use on the right", () => {
     expect(renderMermaid(sample)).toBe(
       [
@@ -241,7 +376,12 @@ describe("renderMermaid", () => {
         '    f_users["users"]',
         '    f_vertretung_requests["vertretung-requests"]',
         "  end",
+        '  subgraph database["Database access in src/lib"]',
+        '    db_src_lib_child_matching_ts["src/lib/child-matching.ts"]',
+        "  end",
         "  uc_create_indirect_event --> f_vertretung_requests",
+        '  uc_create_indirect_event -->|"schemas"| f_timesheet',
+        "  uc_create_indirect_event --> db_src_lib_child_matching_ts",
         "  uc_create_indirect_event -.-> uc_create_timesheet_event",
         "  uc_create_school_assistant --> f_invitations",
         "  uc_create_school_assistant --> f_school_assistants",
@@ -275,11 +415,11 @@ describe("renderTable", () => {
   it("lists every use case with its features and calls, padded", () => {
     expect(renderTable(sample)).toBe(
       [
-        "| Use case                  | Features                                    | Calls use cases          |",
-        "| ------------------------- | ------------------------------------------- | ------------------------ |",
-        "| `create-indirect-event`   | `vertretung-requests`                       | `create-timesheet-event` |",
-        "| `create-school-assistant` | `invitations`, `school-assistants`, `users` | —                        |",
-        "| `create-timesheet-event`  | `children`, `timesheet`                     | —                        |",
+        "| Use case                  | Features (facade)                           | Other feature files | Database (src/lib)          | Calls use cases          |",
+        "| ------------------------- | ------------------------------------------- | ------------------- | --------------------------- | ------------------------ |",
+        "| `create-indirect-event`   | `vertretung-requests`                       | `timesheet/schemas` | `src/lib/child-matching.ts` | `create-timesheet-event` |",
+        "| `create-school-assistant` | `invitations`, `school-assistants`, `users` | —                   | —                           | —                        |",
+        "| `create-timesheet-event`  | `children`, `timesheet`                     | —                   | —                           | —                        |",
       ].join("\n"),
     );
   });
@@ -290,7 +430,7 @@ describe("renderTable", () => {
       features: [],
     });
     expect(renderTable(graph).split("\n")[2]).toMatch(
-      /^\| `a\\\|b` +\| — +\| — +\|$/,
+      /^\| `a\\\|b` +\| — +\| — +\| — +\| — +\|$/,
     );
   });
 });
@@ -317,15 +457,21 @@ describe("renderMarkdown", () => {
     expect(table).toBeGreaterThan(diagram);
   });
 
-  it("lists the features no use case uses", () => {
-    expect(markdown).toContain("Features that no use case uses: `consent`.");
+  it("lists the features whose facade no use case calls", () => {
+    const line =
+      "Features whose facade no use case calls (server actions may still call them):";
+    expect(markdown).toContain(`${line} \`consent\`.`);
     const allUsed = normalizeGraph({
       useCases: [{ name: "a", features: ["users"], useCases: [] }],
       features: ["users"],
     });
-    expect(renderMarkdown(allUsed)).toContain(
-      "Features that no use case uses: —.",
-    );
+    expect(renderMarkdown(allUsed)).toContain(`${line} —.`);
+    // Importing only a feature's schemas does not call its facade.
+    const schemasOnly = normalizeGraph({
+      useCases: [useCase("a", { featureFiles: ["users/schemas"] })],
+      features: ["users"],
+    });
+    expect(renderMarkdown(schemasOnly)).toContain(`${line} \`users\`.`);
   });
 
   it("is the same for the same graph and ends with one newline", () => {
@@ -339,6 +485,14 @@ describe("parseArgs", () => {
   it("reads --check", () => {
     expect(parseArgs([])).toEqual({ check: false });
     expect(parseArgs(["--check"])).toEqual({ check: true });
+  });
+
+  it("reads --root", () => {
+    expect(parseArgs(["--check", "--root", "repo"])).toEqual({
+      check: true,
+      root: "repo",
+    });
+    expect(() => parseArgs(["--root"])).toThrow(UsageError);
   });
 
   it("rejects anything else", () => {
@@ -362,6 +516,46 @@ describe("firstDifference", () => {
   });
 });
 
+/** A new, empty git repository in the temp directory. */
+function newRepository() {
+  const dir = mkdtempSync(join(tmpdir(), "dependency-graph-"));
+  const init = spawnSync("git", ["init", "-q"], { cwd: dir, encoding: "utf8" });
+  if (init.status !== 0) throw new Error(`git init failed: ${init.stderr}`);
+  return dir;
+}
+
+describe("isEntryPoint", () => {
+  let dir;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "dependency-graph-entry-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("is true for the script itself, also through a symlink", () => {
+    expect(isEntryPoint(SCRIPT)).toBe(true);
+    const link = join(dir, "link.mjs");
+    symlinkSync(SCRIPT, link);
+    expect(isEntryPoint(link)).toBe(true);
+  });
+
+  it("is false for another file, a missing path or none", () => {
+    writeFileSync(join(dir, "other.mjs"), "");
+    expect(isEntryPoint(join(dir, "other.mjs"))).toBe(false);
+    expect(isEntryPoint(join(dir, "missing.mjs"))).toBe(false);
+    expect(isEntryPoint(undefined)).toBe(false);
+  });
+});
+
+describe("gitFiles", () => {
+  it("fails with a GraphError outside a usable directory", () => {
+    expect(() =>
+      gitFiles(join(tmpdir(), "dependency-graph-does-not-exist"), ["src"]),
+    ).toThrow(GraphError);
+  });
+});
+
 describe("with a repository on disk", () => {
   let root;
   let out;
@@ -377,17 +571,19 @@ describe("with a repository on disk", () => {
   };
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), "dependency-graph-"));
+    root = newRepository();
     out = [];
     err = [];
     for (const feature of ["children", "consent", "invitations", "users"]) {
       write(`src/features/${feature}/facade.ts`, "export const Facade = {};\n");
     }
-    // A use case that uses two features, through the facade and the index.
+    // A use case that uses two features, through the facade and the index,
+    // imports a third feature's schemas and reads the database itself.
     write(
       "src/use-cases/invite.ts",
       [
         'import { requireAdmin } from "@/lib/auth-guards";',
+        'import { exactMatchChild } from "@/lib/child-matching";',
         'import { InvitationFacade } from "@/features/invitations/facade";',
         'import { UserFacade } from "@/features/users";',
         'import type { ChildInput } from "@/features/children";',
@@ -419,12 +615,15 @@ describe("with a repository on disk", () => {
   it("collects the graph", () => {
     expect(collectGraph(root)).toEqual({
       useCases: [
-        { name: "invite", features: ["invitations", "users"], useCases: [] },
-        {
-          name: "nested/onboard",
+        useCase("invite", {
+          features: ["invitations", "users"],
+          featureFiles: ["children/schemas"],
+          database: ["src/lib/child-matching.ts"],
+        }),
+        useCase("nested/onboard", {
           features: ["children"],
           useCases: ["invite"],
-        },
+        }),
       ],
       features: ["children", "consent", "invitations", "users"],
     });
@@ -432,7 +631,7 @@ describe("with a repository on disk", () => {
 
   it("does not depend on the order files were created in", () => {
     const first = renderMarkdown(collectGraph(root));
-    const other = mkdtempSync(join(tmpdir(), "dependency-graph-"));
+    const other = newRepository();
     try {
       // Same files, created in reverse order.
       for (const path of [
@@ -452,9 +651,56 @@ describe("with a repository on disk", () => {
     }
   });
 
+  it("leaves out spec files, __tests__ helpers and a barrel of use cases", () => {
+    write(
+      "src/use-cases/invite.spec.ts",
+      'import { ConsentFacade } from "@/features/consent";\n',
+    );
+    write(
+      "src/use-cases/__tests__/helpers.ts",
+      'import { ConsentFacade } from "@/features/consent";\n',
+    );
+    write("src/use-cases/index.ts", 'export * from "./invite";\n');
+    expect(collectGraph(root).useCases.map((u) => u.name)).toEqual([
+      "invite",
+      "nested/onboard",
+    ]);
+  });
+
+  it("fails with a message when a use case imports the barrel", () => {
+    write(
+      "src/use-cases/uses-barrel.ts",
+      'import { invite } from "@/use-cases";\n',
+    );
+    expect(() => collectGraph(root)).toThrow(GraphError);
+    expect(main(["--check"], io())).toBe(1);
+    expect(err).toEqual([
+      'src/use-cases/uses-barrel.ts imports "@/use-cases", a barrel of all use cases. Import the use case\'s own file, so the graph can show which one it calls.',
+    ]);
+  });
+
+  it("counts only the feature folders that git knows", () => {
+    // An empty folder, and one that .gitignore hides, are not in a fresh
+    // checkout, so they are no features. A new file that is not committed
+    // yet is: the next commit takes it along with the graph.
+    mkdirSync(join(root, "src/features/empty"), { recursive: true });
+    write(".gitignore", "src/features/ignored/\n");
+    write("src/features/ignored/facade.ts", "export const Facade = {};\n");
+    write("src/features/new/facade.ts", "export const Facade = {};\n");
+    expect(collectGraph(root).features).toEqual([
+      "children",
+      "consent",
+      "invitations",
+      "new",
+      "users",
+    ]);
+  });
+
   it("fails without src/use-cases", () => {
     rmSync(join(root, "src/use-cases"), { recursive: true });
     expect(() => collectGraph(root)).toThrow(/No src\/use-cases\/ directory/);
+    expect(main(["--check"], io())).toBe(1);
+    expect(err[0]).toMatch(/^No src\/use-cases\/ directory/);
   });
 
   it("works without src/features", () => {
@@ -476,6 +722,11 @@ describe("with a repository on disk", () => {
     expect(main(["--check"], io())).toBe(0);
     expect(out).toEqual([`${OUTPUT_FILE} is up to date.`]);
     expect(err).toEqual([]);
+  });
+
+  it("--root points at another checkout", () => {
+    expect(main(["--root", root], { ...io(), root: "/nowhere" })).toBe(0);
+    expect(existsSync(join(root, OUTPUT_FILE))).toBe(true);
   });
 
   it("--check accepts Windows line endings", () => {
@@ -516,5 +767,42 @@ describe("with a repository on disk", () => {
     expect(main(["--write"], io())).toBe(2);
     expect(err[0]).toBe("Unknown argument: --write\n");
     expect(existsSync(join(root, OUTPUT_FILE))).toBe(false);
+  });
+
+  // CI runs `node scripts/generate-dependency-graph.mjs --check` and relies
+  // on its exit code. These run it that way, as a separate process.
+  describe("as a separate process, the way CI runs it", () => {
+    const run = (script, ...args) =>
+      spawnSync(process.execPath, [script, ...args], {
+        encoding: "utf8",
+        timeout: 60_000,
+      });
+    const makeStale = () =>
+      write(
+        "src/use-cases/consent.ts",
+        'import { ConsentFacade } from "@/features/consent/facade";\n',
+      );
+
+    it("--check exits 0 on a fresh graph and 1 on a stale one", () => {
+      expect(main([], io())).toBe(0);
+      const fresh = run(SCRIPT, "--check", "--root", root);
+      expect(fresh.stdout).toBe(`${OUTPUT_FILE} is up to date.\n`);
+      expect(fresh.status).toBe(0);
+
+      makeStale();
+      const stale = run(SCRIPT, "--check", "--root", root);
+      expect(stale.stderr).toContain(`${OUTPUT_FILE} is out of date`);
+      expect(stale.status).toBe(1);
+    });
+
+    it("--check also fails when started through a symlink", () => {
+      expect(main([], io())).toBe(0);
+      makeStale();
+      const link = join(root, "generate-dependency-graph.mjs");
+      symlinkSync(SCRIPT, link);
+      const stale = run(link, "--check", "--root", root);
+      expect(stale.stderr).toContain(`${OUTPUT_FILE} is out of date`);
+      expect(stale.status).toBe(1);
+    });
   });
 });

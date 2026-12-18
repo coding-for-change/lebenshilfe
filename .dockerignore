@@ -7,3 +7,8 @@ node_modules
 *.md
 docker-compose*.yml
 .DS_Store
+# End-to-end tests and their output: not part of the app image
+e2e
+playwright.config.ts
+playwright-report
+test-results

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { currentMonthInBerlin } from "@/lib/dates";
 
 const MonthMarkerSchema = z.object({
   year: z.number().int().min(2000).max(3000),
@@ -37,9 +38,8 @@ export const ExportRequestSchema = z
       });
     }
 
-    const now = new Date();
-    const currentMonthIndex = now.getFullYear() * 12 + now.getMonth();
-    if (monthIndex(value.to) > currentMonthIndex) {
+    // The Berlin month, here in the browser and on the server alike.
+    if (monthIndex(value.to) > monthIndex(currentMonthInBerlin())) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["to"],
@@ -78,9 +78,8 @@ export const PoolExportRequestSchema = z
       });
     }
 
-    const now = new Date();
-    const currentMonthIndex = now.getFullYear() * 12 + now.getMonth();
-    if (monthIndex(value.to) > currentMonthIndex) {
+    // The Berlin month, here in the browser and on the server alike.
+    if (monthIndex(value.to) > monthIndex(currentMonthInBerlin())) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["to"],

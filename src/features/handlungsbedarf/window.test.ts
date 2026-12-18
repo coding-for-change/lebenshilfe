@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { WINDOW_DAYS, upcomingWindow } from "./window";
+
+const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+
+describe("upcomingWindow", () => {
+  it.each([
+    // [what, now (UTC), first day, last day]
+    [
+      "the previous day until midnight in Berlin",
+      "2026-11-30T22:30:00.000Z",
+      "2026-11-30",
+      "2026-12-07",
+    ],
+    [
+      "the new day from midnight in Berlin, before UTC has it",
+      "2026-11-30T23:30:00.000Z",
+      "2026-12-01",
+      "2026-12-08",
+    ],
+    [
+      "the new day from midnight in Berlin in summer time",
+      "2026-06-30T22:30:00.000Z",
+      "2026-07-01",
+      "2026-07-08",
+    ],
+    [
+      "the new year from midnight in Berlin",
+      "2026-12-31T23:30:00.000Z",
+      "2027-01-01",
+      "2027-01-08",
+    ],
+  ])("starts on %s", (_, now, from, to) => {
+    expect(upcomingWindow(new Date(now))).toEqual({
+      from: day(from),
+      to: day(to),
+    });
+  });
+
+  it("starts on the day summer time begins and ends WINDOW_DAYS days later", () => {
+    const { from, to } = upcomingWindow(new Date("2026-03-28T23:30:00.000Z"));
+
+    expect(from).toEqual(day("2026-03-29"));
+    expect((to.getTime() - from.getTime()) / 86_400_000).toBe(WINDOW_DAYS);
+  });
+});

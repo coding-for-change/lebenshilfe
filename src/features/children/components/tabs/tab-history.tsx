@@ -47,6 +47,7 @@ import {
   restoreWorkEventAsAdminAction,
 } from "../../actions";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
+import { currentMonthInBerlin, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
 
 type Props = {
@@ -280,19 +281,16 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     dispatch({ type: "SET_YEAR", year });
 
   // Selectable range floor: earliest month with data, or — for a child with no
-  // data yet — the current month, so it is always selectable.
-  const now = new Date();
-  const periodFloor = state.earliest ?? {
-    year: now.getFullYear(),
-    month: now.getMonth() + 1,
-  };
+  // data yet — the current Berlin month (as the server's default period), so
+  // it is always selectable.
+  const periodFloor = state.earliest ?? currentMonthInBerlin();
   const minYear = state.earliest?.year;
 
   const handleOpenAdd = () => {
     setEditingEvent(null);
     setFormData({
       userId: "",
-      date: new Date().toISOString().slice(0, 10),
+      date: todayIsoBerlin(),
       startTime: "",
       endTime: "",
       note: "",

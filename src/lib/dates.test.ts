@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  currentMonthInBerlin,
   isMonthOverInBerlin,
   isoDateInBerlin,
   todayBerlinUtcMidnight,
@@ -106,6 +107,20 @@ describe("isoDateInBerlin", () => {
     ["22:00 UTC in summer time", "2026-06-30T22:00:00.000Z", "2026-07-01"],
   ])("gives the Berlin date of an instant at %s", (_, at, expected) => {
     expect(isoDateInBerlin(new Date(at))).toBe(expected);
+  });
+});
+
+describe("currentMonthInBerlin", () => {
+  it.each([
+    // [what, now (UTC), year, month]
+    ["23:59:59 on 30 November", "2026-11-30T22:59:59.999Z", 2026, 11],
+    ["00:00 on 1 December", "2026-11-30T23:00:00.000Z", 2026, 12],
+    ["23:59:59 on 30 June in summer time", "2026-06-30T21:59:59.999Z", 2026, 6],
+    ["00:00 on 1 July in summer time", "2026-06-30T22:00:00.000Z", 2026, 7],
+    ["23:59:59 on New Year's Eve", "2026-12-31T22:59:59.999Z", 2026, 12],
+    ["00:00 on New Year's Day", "2026-12-31T23:00:00.000Z", 2027, 1],
+  ] as const)("is the Berlin month at %s", (_, now, year, month) => {
+    expect(currentMonthInBerlin(new Date(now))).toEqual({ year, month });
   });
 });
 

@@ -1,19 +1,21 @@
+import { currentMonthInBerlin } from "@/lib/dates";
 import type { HistoryQuery } from "./schemas";
 
 // Resolves which period the history tab should show. An explicit query wins;
 // otherwise default to the most recent month that has data, falling back to
-// the current month when the child has none.
+// the current Berlin month when the child has none.
 export function resolveHistoryPeriod(
   query: HistoryQuery | undefined,
   bounds: { earliest: Date; latest: Date } | null,
 ): HistoryQuery {
   if (query) return query;
-  const base = bounds ? bounds.latest : new Date();
-  return {
-    year: base.getUTCFullYear(),
-    month: base.getUTCMonth() + 1,
-    order: "desc",
-  };
+  const { year, month } = bounds
+    ? {
+        year: bounds.latest.getUTCFullYear(),
+        month: bounds.latest.getUTCMonth() + 1,
+      }
+    : currentMonthInBerlin();
+  return { year, month, order: "desc" };
 }
 
 // Half-open [from, to) UTC range for a single month, or the whole year when

@@ -131,10 +131,24 @@ export function todayIsoBerlin(now: Date = new Date()): string {
 /**
  * Today in Europe/Berlin as a calendar date: UTC midnight of the Berlin date,
  * like every other calendar date in the app (`parseIsoDate`, `startOfDayUtc`).
- * The time recording uses it wherever "today" means the user's current day.
+ * Used wherever "today" means the user's current day.
  */
 export function todayBerlinUtcMidnight(now: Date = new Date()): Date {
   return parseIsoDate(todayIsoBerlin(now));
+}
+
+/**
+ * The current month (1–12) and year by the Berlin clock. It starts at midnight
+ * on the 1st in Europe/Berlin, not at midnight UTC (1:00, or 2:00 in summer,
+ * in Berlin). Used wherever "this month" limits what the user may pick, in the
+ * browser and on the server alike.
+ */
+export function currentMonthInBerlin(now: Date = new Date()): {
+  year: number;
+  month: number;
+} {
+  const [year, month] = todayIsoBerlin(now).split("-").map(Number);
+  return { year, month };
 }
 
 /**
@@ -148,10 +162,10 @@ export function isMonthOverInBerlin(
   month: number,
   now: Date = new Date(),
 ): boolean {
-  const [currentYear, currentMonth] = todayIsoBerlin(now)
-    .split("-")
-    .map(Number);
-  return year < currentYear || (year === currentYear && month < currentMonth);
+  const current = currentMonthInBerlin(now);
+  return (
+    year < current.year || (year === current.year && month < current.month)
+  );
 }
 
 /** "HH:MM" → minutes since midnight. */

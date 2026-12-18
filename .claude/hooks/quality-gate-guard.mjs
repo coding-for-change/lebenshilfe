@@ -2,72 +2,102 @@
 // quietly weakening the test gates.
 //
 // Before an Edit, Write, MultiEdit or Bash call that would change the coverage
-// settings in vitest.config.mts (raising a threshold is fine), the coverage
-// scope, the changed-lines or quality-gate check, their exceptions, the "test"
-// or "all-required" job in ci.yml (adding a job to its needs is fine), the
-// test:coverage script, the test-gate rules in AGENTS.md or this guard, or
-// that would add coverage ignore hints to code or skip, focus or postpone
-// tests, it asks the user and shows them the risks. In a permission mode where
-// no one would be asked (acceptEdits, bypassPermissions, dontAsk) it blocks
-// the call and tells Claude to explain the change to the user instead.
+// settings in vitest.config.mts (raising a threshold is fine) or which test
+// files it runs (include, exclude, projects), create or change another Vitest
+// config, change the coverage scope, the changed-lines or quality-gate check,
+// their exceptions, the "test" or "all-required" job in ci.yml (adding a job
+// to its needs is fine), the test:coverage script, the test-gate rules in
+// AGENTS.md or this guard, or that would add coverage ignore hints to code or
+// skip, focus or postpone tests, it asks the user and shows them the risks.
+// In a permission mode where no one would be asked (acceptEdits,
+// bypassPermissions, dontAsk) it blocks the call and tells Claude to explain
+// the change to the user instead.
 //
 // This is a speed bump for agents, not the gate: a determined shell command
 // can get past it. The gate is scripts/check-quality-gates.mjs in CI, whose
-// parsing this guard shares. The sibling dependency-guard.mjs covers
-// dependency overrides, the audit job, .npmrc and .claude/settings.json.
+// parsing this guard shares, as it shares the shell reader of the sibling
+// dependency-guard.mjs (dependency overrides, the audit job, .npmrc and
+// .claude/settings.json).
+//
+// It loads both files when it starts, not with a static import: if one of
+// them is broken (merge-conflict markers while rebasing), a crashing hook
+// would block every call, the edit that fixes it included. Instead the guard
+// then still asks or denies for calls that name a guarded file or skip
+// tests, and lets the others through with a warning (fallback()).
 //
 // decide() is the whole decision as a function of the hook input (tested in
 // quality-gate-guard.test.mjs); main() reads stdin and writes the answer.
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  AGGREGATOR_JOB,
-  blankLiterals,
-  coverageSection,
-  hasIgnoreHint,
-  hasSkip,
-  isCodeFile,
-  isTestFile,
-  jobNeeds,
-  objectEntries,
-  TESTS_JOB,
-  testScriptOf,
-  thresholdsOf,
-  workflowJobs,
-} from "../../scripts/check-quality-gates.mjs";
-import {
-  ASK_MODES,
-  contentAfter,
-  markdownSection,
-  normalise,
-  readCurrent,
-  shellWrites,
-} from "./dependency-guard.mjs";
 
+/** Permission modes in which the user is asked; the same as the dependency guard's. */
+export const ASK_MODES = new Set(["default", "auto", "plan"]);
 const SECTION_HEADING = "### TEST COVERAGE AND THE TEST GATES";
+const VITEST_CONFIG = "vitest.config.mts";
 const RISKS =
-  "The coverage floor, the changed-lines gate and the test steps in CI are what keep untested code out of production. A lowered threshold, a smaller coverage scope, an ignore hint or a skipped test lets them pass without tests, and a regression then stays hidden until users hit it.";
+  "The coverage floor, the changed-lines gate and the test steps in CI are what keep untested code out of production. A lowered threshold, a smaller coverage scope, an ignore hint, a skipped test or a test file that no longer runs lets them pass without tests, and a regression then stays hidden until users hit it.";
+
+// --- The shared code --------------------------------------------------------
+
+/** Where the shared code lives. */
+export const SHARED = {
+  gates: new URL("../../scripts/check-quality-gates.mjs", import.meta.url),
+  guard: new URL("./dependency-guard.mjs", import.meta.url),
+};
+let gates;
+let guard;
+let loadError = null;
+
+/**
+ * Loads the shared code from `urls`; returns the error when it cannot be
+ * loaded (then decide() is unavailable and main() uses fallback()).
+ */
+export async function load(urls = SHARED) {
+  try {
+    [gates, guard] = await Promise.all([
+      import(urls.gates.href),
+      import(urls.guard.href),
+    ]);
+    loadError = null;
+  } catch (error) {
+    gates = undefined;
+    guard = undefined;
+    loadError = error;
+  }
+  return loadError;
+}
+
+await load();
+
+const normalise = (path) => path.replaceAll("\\", "/");
+
+/** A file's current content, or "" when it does not exist. */
+export const readCurrent = (path) =>
+  existsSync(path) ? readFileSync(path, "utf8") : "";
 
 // --- What a call would change ---------------------------------------------
 
 /** Whether `path` (absolute or relative, with "/") is the file `file` of the repository. */
 const isFile = (path, file) => path === file || path.endsWith(`/${file}`);
+/** Vitest configs; any but vitest.config.mts can shadow or replace it. */
+const VITEST_CONFIGS =
+  /(?:^|\/)vitest\.(?:config|workspace|projects)\.(?:[cm]?[jt]s|jsonc?)$/;
 
 /** The coverage section without its thresholds object, to compare the rest. */
 function withoutThresholds(section) {
   if (section === null) return null;
-  const thresholds = objectEntries(section).get("thresholds");
+  const thresholds = gates.objectEntries(section).get("thresholds");
   return thresholds ? section.replace(thresholds, "{}") : section;
 }
 
 /** Why a change to a Vitest config needs approval, or null. */
 export function coverageChange(name, before, after) {
-  const was = coverageSection(before);
-  const now = coverageSection(after);
+  const was = gates.coverageSection(before);
+  const now = gates.coverageSection(after);
   if (was === now) return null;
-  const old = thresholdsOf(before) ?? {};
-  const next = thresholdsOf(after) ?? {};
+  const old = gates.thresholdsOf(before) ?? {};
+  const next = gates.thresholdsOf(after) ?? {};
   const lowered = Object.entries(old)
     .filter(([metric, value]) => !((next[metric] ?? -Infinity) >= value))
     .map(
@@ -81,13 +111,22 @@ export function coverageChange(name, before, after) {
     : `changes the coverage section of ${name}`;
 }
 
+/** Why a change to which test files a Vitest config runs needs approval, or null. */
+export function selectionChange(name, before, after) {
+  const was = gates.testSelection(before);
+  const now = gates.testSelection(after);
+  return JSON.stringify(was) === JSON.stringify(now)
+    ? null
+    : `changes which test files ${name} runs (include, exclude or projects), which can take tests out of the run`;
+}
+
 /** Why a change to ci.yml needs approval, or null. */
 export function workflowChange(before, after) {
-  const old = workflowJobs(before);
-  const next = workflowJobs(after);
+  const old = gates.workflowJobs(before);
+  const next = gates.workflowJobs(after);
   const text = (jobs, id) => jobs.get(id)?.join("\n") ?? null;
-  if (text(old, TESTS_JOB) !== text(next, TESTS_JOB)) {
-    return `changes the "${TESTS_JOB}" job in .github/workflows/ci.yml`;
+  if (text(old, gates.TESTS_JOB) !== text(next, gates.TESTS_JOB)) {
+    return `changes the "${gates.TESTS_JOB}" job in .github/workflows/ci.yml`;
   }
   // Adding a job to the needs of the aggregator is what CI asks for.
   const withoutNeeds = (lines) =>
@@ -97,33 +136,34 @@ export function workflowChange(before, after) {
           !/^ {4}needs:/.test(line) && !/^ {6,}- *[\w-]+\s*$/.test(line),
       )
       .join("\n") ?? null;
-  const was = old.get(AGGREGATOR_JOB);
-  const now = next.get(AGGREGATOR_JOB);
-  const needsKept = (was ? jobNeeds(was) : []).every((id) =>
-    (now ? jobNeeds(now) : []).includes(id),
+  const was = old.get(gates.AGGREGATOR_JOB);
+  const now = next.get(gates.AGGREGATOR_JOB);
+  const needsKept = (was ? gates.jobNeeds(was) : []).every((id) =>
+    (now ? gates.jobNeeds(now) : []).includes(id),
   );
   return withoutNeeds(was) === withoutNeeds(now) && needsKept
     ? null
-    : `changes the "${AGGREGATOR_JOB}" job in .github/workflows/ci.yml`;
+    : `changes the "${gates.AGGREGATOR_JOB}" job in .github/workflows/ci.yml`;
 }
 
 const linesMatching = (text, test, keepComments) =>
-  blankLiterals(text, { keepComments }).split("\n").filter(test).length;
+  gates.blankLiterals(text, { keepComments }).split("\n").filter(test).length;
 
 /** Why a change to code or tests needs approval, or null. */
 export function contentChange(path, before, after) {
   const name = basename(path);
   if (
-    isTestFile(path) &&
-    linesMatching(after, hasSkip, false) > linesMatching(before, hasSkip, false)
+    gates.isTestFile(path) &&
+    linesMatching(after, gates.hasSkip, false) >
+      linesMatching(before, gates.hasSkip, false)
   ) {
     return `skips, focuses or postpones tests in ${name} (.skip, .only, .todo, .fails, skipIf/runIf, xit/xdescribe, fit or ctx.skip())`;
   }
   if (
-    isCodeFile(path) &&
-    !isTestFile(path) &&
-    linesMatching(after, hasIgnoreHint, true) >
-      linesMatching(before, hasIgnoreHint, true)
+    gates.isCodeFile(path) &&
+    !gates.isTestFile(path) &&
+    linesMatching(after, gates.hasIgnoreHint, true) >
+      linesMatching(before, gates.hasIgnoreHint, true)
   ) {
     return `adds a coverage ignore hint to ${name}, which hides code from the coverage instead of testing it`;
   }
@@ -139,9 +179,13 @@ export function fileChange(path, before, after, relativePath = path) {
   if (path.includes("/node_modules/")) return null;
   const name = basename(path);
 
-  if (/(?:^|\/)vitest\.config\.[cm]?[jt]s$/.test(path)) {
+  if (VITEST_CONFIGS.test(path)) {
+    if (name !== VITEST_CONFIG) {
+      return `creates or changes ${name}, another Vitest config: Vitest loads vitest.config.ts before ${VITEST_CONFIG}, and a workspace or projects file replaces its projects, so the coverage floor and the test selection could be ignored`;
+    }
     return (
       coverageChange(name, before, after) ??
+      selectionChange(name, before, after) ??
       contentChange(relativePath, before, after)
     );
   }
@@ -162,37 +206,100 @@ export function fileChange(path, before, after, relativePath = path) {
     return workflowChange(before, after);
   }
   if (name === "package.json") {
-    return testScriptOf(before || "{}") !== testScriptOf(after)
+    return gates.testScriptOf(before || "{}") !== gates.testScriptOf(after)
       ? "changes the test:coverage script in package.json, which CI runs for the tests and the coverage"
       : null;
   }
   if (name === "AGENTS.md") {
-    return markdownSection(before, SECTION_HEADING) !==
-      markdownSection(after, SECTION_HEADING)
+    return guard.markdownSection(before, SECTION_HEADING) !==
+      guard.markdownSection(after, SECTION_HEADING)
       ? "changes the test-gate rules in AGENTS.md (section 7)"
       : null;
   }
   return contentChange(relativePath, before, after);
 }
 
+// The files this guard watches, relative to the repository; any Vitest
+// config counts too.
+const GUARDED_FILES = [
+  VITEST_CONFIG,
+  "scripts/coverage-scope.mjs",
+  "scripts/check-changed-coverage.mjs",
+  "scripts/check-quality-gates.mjs",
+  ".github/quality-gate-exceptions.json",
+  ".claude/hooks/quality-gate-guard.mjs",
+];
 const GUARDED_NAMES =
-  /vitest\.config\.[cm]?[jt]s|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|quality-gate-exceptions\.json|quality-gate-guard\.mjs/;
-const SHELL_WRITES = shellWrites(GUARDED_NAMES);
-const CODE_WRITES = shellWrites(/\.[cm]?[jt]sx?\b/);
+  /vitest\.(?:config|workspace|projects)\.\w+|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|quality-gate-exceptions\.json|quality-gate-guard\.mjs/;
+const CODE_FILE = /\.[cm]?[jt]sx?$/;
 const SKIP_COMMAND =
   /\b(?:it|test|describe|suite|bench)\s*\.\s*(?:skip|only|todo|fails|skipIf|runIf)\b|\b[xf](?:it|test|describe)\s*\(/;
 
+let isGuardedPath;
+/** Whether a shell word names a guarded file (with `tree`, a directory above one). */
+function isGuardedWord(target, options) {
+  isGuardedPath ??= guard.pathMatcher(GUARDED_FILES, () => true);
+  return (
+    isGuardedPath(target.text, options) ||
+    VITEST_CONFIGS.test(normalise(target.text))
+  );
+}
+
+/** Whether text would skip tests or hide code from the coverage. */
+const skipsOrHides = (text) =>
+  gates.hasIgnoreHint(text) || SKIP_COMMAND.test(text);
+
+const SKIPS_FROM_SHELL =
+  "may add a coverage ignore hint or skip tests from the shell, where the guard cannot see what changes";
+const shell = (what) =>
+  `may change ${what} from the shell, where the guard cannot see what changes`;
+
 /** Why a shell command needs approval, or null. */
 export function commandChange(command) {
-  const file = command.match(GUARDED_NAMES)?.[0];
-  if (file && SHELL_WRITES.test(command)) {
-    return `may change ${file} from the shell, where the guard cannot see what changes`;
+  let commands;
+  try {
+    commands = guard.simpleCommands(command);
+  } catch (error) {
+    if (!(error instanceof guard.ShellSyntaxError)) throw error;
+    const file = command.match(GUARDED_NAMES)?.[0];
+    if (file) {
+      return `${shell(file)}, and the guard could not read the command (${error.message})`;
+    }
+    return skipsOrHides(command) && /\.[cm]?[jt]sx?\b/.test(command)
+      ? `${SKIPS_FROM_SHELL}, and the guard could not read the command (${error.message})`
+      : null;
   }
-  if (
-    (hasIgnoreHint(command) || SKIP_COMMAND.test(command)) &&
-    CODE_WRITES.test(command)
-  ) {
-    return "may add a coverage ignore hint or skip tests from the shell, where the guard cannot see what changes";
+  const mention = () =>
+    guard.mentionedFile(commands, isGuardedWord, GUARDED_NAMES);
+  for (const c of commands) {
+    for (const write of guard.writesOf(c)) {
+      if (write.code !== undefined) {
+        if (!guard.writesFiles(write.code)) continue;
+        const file = write.code.match(GUARDED_NAMES)?.[0];
+        if (file) return shell(file);
+        if (/\.[cm]?[jt]sx?\b/.test(write.code) && skipsOrHides(write.code)) {
+          return SKIPS_FROM_SHELL;
+        }
+      } else if (write.unknown !== undefined) {
+        const file = mention();
+        if (file) return shell(file);
+      } else if (
+        write.ifDirectory &&
+        !isGuardedWord(write.ifDirectory, { tree: true })
+      ) {
+        continue;
+      } else if (isGuardedWord(write.target, { tree: write.tree })) {
+        return shell(write.target.text);
+      } else if (
+        CODE_FILE.test(write.target.text) &&
+        write.data.some(skipsOrHides)
+      ) {
+        return SKIPS_FROM_SHELL;
+      } else if (write.target.dynamic) {
+        const file = mention();
+        if (file) return shell(file);
+      }
+    }
   }
   return null;
 }
@@ -218,7 +325,7 @@ export function respond(mode, what) {
 
 // Files whose edits the guard reads; an internal error on one of them asks.
 const CHECKED =
-  /vitest\.config|coverage-scope|check-changed-coverage|check-quality-gates|quality-gate-|workflows\/ci\.ya?ml|package\.json|AGENTS\.md|\.[cm]?[jt]sx?$/;
+  /vitest\.(?:config|workspace|projects)|coverage-scope|check-changed-coverage|check-quality-gates|quality-gate-|workflows\/ci\.ya?ml|package\.json|AGENTS\.md|\.[cm]?[jt]sx?$/;
 
 /**
  * The hook's answer to a parsed PreToolUse input ({ tool_name, tool_input,
@@ -247,7 +354,7 @@ export function decide(input, { readFile = readCurrent } = {}) {
       what = fileChange(
         path,
         before,
-        contentAfter(tool, args, before),
+        guard.contentAfter(tool, args, before),
         relativePath,
       );
     }
@@ -264,12 +371,66 @@ export function decide(input, { readFile = readCurrent } = {}) {
   }
 }
 
+// --- Without the shared code ------------------------------------------------
+
+// What the fallback looks for: the names of the files this guard and the
+// dependency guard watch, and words that skip tests or hide code from the
+// coverage. Coarse on purpose: it only has to hold until the files are fixed.
+const FALLBACK_FILES =
+  /vitest\.(?:config|workspace|projects)\.|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|check-dependency-policy\.mjs|quality-gate-exceptions\.json|dependency-overrides\.json|quality-gate-guard\.mjs|dependency-guard\.mjs|workflows\/ci\.ya?ml|package\.json|\.npmrc|AGENTS\.md|\.claude\/settings/;
+const FALLBACK_SKIPS =
+  /\b(?:it|test|describe|suite|bench)\s*\.\s*(?:skip|only|todo|fails|skipIf|runIf)\b|\b[xf](?:it|test|describe)\s*\(|\bskip\s*\(|\b(?:v8|c8|istanbul)\s+ignore\b|\bnode:coverage\s+(?:ignore|disable)\b/i;
+
+/**
+ * The answer while the shared code cannot be loaded (`error`): ask or deny a
+ * call that names a guarded file or would skip tests or hide code from the
+ * coverage; let any other call through, with a warning for the user.
+ */
+export function fallback(input, error) {
+  const tool = input.tool_name;
+  const args = input.tool_input ?? {};
+  const why = `the quality gate guard could not load its shared code (${String(error.message).split("\n")[0]})`;
+  let text;
+  if (tool === "Bash") {
+    text = String(args.command ?? "");
+  } else if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
+    const path = normalise(String(args.file_path ?? ""));
+    if (FALLBACK_FILES.test(path)) {
+      return respond(
+        input.permission_mode,
+        `edits ${basename(path)}, a file the guards watch, and ${why}, so it cannot check the change`,
+      );
+    }
+    text = [
+      args.content,
+      args.new_string,
+      ...(Array.isArray(args.edits)
+        ? args.edits.map((edit) => edit?.new_string)
+        : []),
+    ]
+      .filter((part) => typeof part === "string")
+      .join("\n");
+  } else {
+    return null;
+  }
+  if (FALLBACK_FILES.test(text) || FALLBACK_SKIPS.test(text)) {
+    return respond(
+      input.permission_mode,
+      `may touch the test gates, and ${why}, so it cannot check the call`,
+    );
+  }
+  return {
+    systemMessage: `Warning: ${why}. Until it is fixed, it only asks about calls that name a guarded file or skip tests. Look for merge-conflict markers or syntax errors in scripts/check-quality-gates.mjs and .claude/hooks/dependency-guard.mjs.`,
+  };
+}
+
 // --- CLI ------------------------------------------------------------------
 
 /**
  * Reads the hook input from stdin and writes the answer to stdout. Input that
  * is not JSON is let through without an answer; an input that is not an
- * object throws, so the hook fails and the call is blocked.
+ * object throws, so the hook fails and the call is blocked. Without the
+ * shared code it answers with fallback().
  */
 export function main({
   readStdin = () => readFileSync(0, "utf8"),
@@ -282,7 +443,9 @@ export function main({
   } catch {
     return;
   }
-  const answer = decide(input, { readFile });
+  const answer = loadError
+    ? fallback(input, loadError)
+    : decide(input, { readFile });
   if (answer) write(JSON.stringify(answer));
 }
 

@@ -1084,27 +1084,6 @@ const GUARDED_FILES = [
   "AGENTS.md",
 ];
 
-/**
- * Shell constructs that write files: in-place editors, moves and copies,
- * redirects into a file whose name matches `names`, git commands that rewrite
- * the work tree, and scripts that open files for writing.
- */
-export function shellWrites(names) {
-  return new RegExp(
-    [
-      /\bsed\s+(-[a-zA-Z]*i|--in-place)/,
-      /\bperl\s+-[a-zA-Z]*i/,
-      /\bawk\s+-i\b/,
-      /\b(tee|mv|cp|rm|truncate|ed|patch)\s/,
-      new RegExp(`>{1,2}\\s*["']?[^\\s;&|]*(${names.source})`),
-      /\bgit\s+(checkout|restore|apply|am|cherry-pick|stash\s+(pop|apply))\b/,
-      /writeFile|\.write\(|open\([^)]*['"][wa+]/,
-    ]
-      .map((pattern) => pattern.source)
-      .join("|"),
-  );
-}
-
 /** A shell glob (*, ?, [...], {a,b}) as a RegExp source for one path. */
 function globSource(glob) {
   let source = "";
@@ -1214,15 +1193,20 @@ const isGuardedWord = (target, options) =>
 const CODE_WRITES =
   /writeFile|appendFile|copyFile|\bcpSync\b|\brename|\bunlink|\brmSync\b|\brm\s*\(|\btruncate|createWriteStream|\.write\(|\bopen\s*\([^)]*['"][wa+>]|write_text|write_bytes|shutil\.|os\.(remove|replace|rename)|print[^;]*>/;
 
+/** Whether inline code (node -e, python -c, ...) writes or removes files. */
+export const writesFiles = (code) => CODE_WRITES.test(code);
+
 /** The guarded file a code string writes, as named in it, or null. */
 function codeTarget(code) {
-  return CODE_WRITES.test(code)
-    ? (code.match(GUARDED_NAMES)?.[0] ?? null)
-    : null;
+  return writesFiles(code) ? (code.match(GUARDED_NAMES)?.[0] ?? null) : null;
 }
 
-/** The first word of the command line that names a guarded file, or null. */
-function guardedMention(commands) {
+/**
+ * The first word of simple commands (simpleCommands()) that names a guarded
+ * file, or null: `matches(word)` for a word, `names` (a RegExp) for a word
+ * that expands at run time.
+ */
+export function mentionedFile(commands, matches, names) {
   for (const command of commands) {
     const words = [
       ...(command.name === undefined ? [] : [word(command.name)]),
@@ -1231,14 +1215,17 @@ function guardedMention(commands) {
       ...command.assignments.map((text) => word(text.replace(ASSIGNMENT, ""))),
     ];
     for (const candidate of words) {
-      if (isGuardedWord(candidate)) return candidate.text;
-      if (candidate.dynamic && GUARDED_NAMES.test(candidate.text)) {
-        return candidate.text.match(GUARDED_NAMES)[0];
+      if (matches(candidate)) return candidate.text;
+      if (candidate.dynamic && names.test(candidate.text)) {
+        return candidate.text.match(names)[0];
       }
     }
   }
   return null;
 }
+
+const guardedMention = (commands) =>
+  mentionedFile(commands, isGuardedWord, GUARDED_NAMES);
 
 /** Whether npm would run with `--force` (-f, --force, NPM_CONFIG_FORCE). */
 function npmForce(command, assignments) {

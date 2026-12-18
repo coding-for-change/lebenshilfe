@@ -1,14 +1,31 @@
 import { spawnSync } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
 import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { ASK_MODES as DEPENDENCY_ASK_MODES } from "./dependency-guard.mjs";
+import {
+  ASK_MODES,
   commandChange,
   contentChange,
   coverageChange,
   decide,
+  fallback,
   fileChange,
+  load,
   main,
+  readCurrent,
   respond,
+  selectionChange,
+  SHARED,
   workflowChange,
 } from "./quality-gate-guard.mjs";
 
@@ -259,6 +276,72 @@ describe("vitest.config.mts", () => {
         "/* v8 ignore next */\nexport default",
       ),
       "adds a coverage ignore hint to vitest.config.mts",
+    );
+  });
+});
+
+// Code review of #392: an exclude in vitest.config.mts or a second config
+// took tests out of the run, and the guard let the edit through.
+describe("which tests run", () => {
+  const what =
+    "changes which test files vitest.config.mts runs (include, exclude or projects), which can take tests out of the run";
+
+  it("asks before include, exclude or projects change", () => {
+    const setup = 'setupFiles: ["./tests/setup.ts"],';
+    expectAsked(
+      edit(
+        "vitest.config.mts",
+        setup,
+        `${setup}\n    exclude: ["tests/db/**"],`,
+      ),
+      what,
+    );
+    expectAsked(
+      edit(
+        "vitest.config.mts",
+        setup,
+        `${setup}\n    projects: [{ test: { include: ["src/**/*.test.ts"] } }],`,
+      ),
+      what,
+    );
+    expectAsked(
+      edit("vitest.config.mts", setup, `${setup}\n    dir: "src",`),
+      what,
+    );
+  });
+
+  it("lets other test settings change", () => {
+    expectAllowed(
+      edit(
+        "vitest.config.mts",
+        'setupFiles: ["./tests/setup.ts"],',
+        'setupFiles: ["./tests/setup.ts", "./tests/more.ts"],',
+      ),
+    );
+    expect(selectionChange("v.mts", CONFIG, CONFIG)).toBeNull();
+  });
+
+  it.each([
+    ["vitest.config.ts"],
+    ["vitest.config.js"],
+    ["vitest.workspace.ts"],
+    ["vitest.projects.json"],
+    ["packages/x/vitest.config.ts"],
+  ])("asks before %s is created or changed", (path) => {
+    const name = path.split("/").at(-1);
+    expectAsked(
+      write(path, "export default {};\n"),
+      `creates or changes ${name}, another Vitest config: Vitest loads vitest.config.ts before vitest.config.mts`,
+    );
+  });
+
+  it("asks before vitest.config.mts is created where there is none", () => {
+    expectAsked(
+      write(
+        "packages/x/vitest.config.mts",
+        'export default { test: { include: ["a"] } };\n',
+      ),
+      "changes which test files vitest.config.mts runs",
     );
   });
 });
@@ -520,19 +603,31 @@ describe("Bash", () => {
       "sed -i '' 's/branches: 3/branches: 2/' vitest.config.mts",
       "vitest.config.mts",
     ],
-    ["echo 'x' >> scripts/coverage-scope.mjs", "coverage-scope.mjs"],
-    ["rm scripts/check-changed-coverage.mjs", "check-changed-coverage.mjs"],
+    ["echo 'x' >> scripts/coverage-scope.mjs", "scripts/coverage-scope.mjs"],
+    [
+      "rm scripts/check-changed-coverage.mjs",
+      "scripts/check-changed-coverage.mjs",
+    ],
     [
       "git checkout main -- scripts/check-quality-gates.mjs",
-      "check-quality-gates.mjs",
+      "scripts/check-quality-gates.mjs",
     ],
     [
       "cp /tmp/x .github/quality-gate-exceptions.json",
-      "quality-gate-exceptions.json",
+      ".github/quality-gate-exceptions.json",
     ],
     [
       "tee .claude/hooks/quality-gate-guard.mjs < /dev/null",
-      "quality-gate-guard.mjs",
+      ".claude/hooks/quality-gate-guard.mjs",
+    ],
+    // Code review of #392: a second config that Vitest loads first.
+    ["cp vitest.config.mts vitest.config.ts", "vitest.config.ts"],
+    ["echo 'export default {}' > vitest.workspace.ts", "vitest.workspace.ts"],
+    ["cd sub && sed -i '' s/a/b/ vitest.config.mts", "vitest.config.mts"],
+    ["rm -rf scripts", "scripts"],
+    [
+      "cat > vitest.config.ts <<'EOF'\nexport default {};\nEOF",
+      "vitest.config.ts",
     ],
   ])("asks before `%s`", (command, file) => {
     expectAsked(
@@ -563,6 +658,61 @@ describe("Bash", () => {
     ["rm -rf coverage"],
   ])("lets `%s` through", (command) => {
     expectAllowed(bash(command));
+  });
+
+  // The shell reader of dependency-guard.mjs: a command counts by what it
+  // writes, not by what it names.
+  it.each([
+    [
+      `git commit -m "$(cat <<'EOF'\ntest: stop using it.skip; cp the fixture\nEOF\n)"`,
+    ],
+    ["gh pr create --body 'Removes every it.only( and /* v8 ignore next */.'"],
+    ["cp vitest.config.mts /tmp/vitest.config.mts.bak"],
+    ["echo 'it.skip(' > /tmp/notes.txt"],
+    ["grep -rn 'v8 ignore' src > /tmp/hints.txt"],
+  ])("lets `%s` through", (command) => {
+    expectAllowed(bash(command));
+  });
+
+  it.each([
+    ["cat > src/lib/b.test.ts <<'EOF'\nit.skip('b', () => {});\nEOF"],
+    ["printf 'xit(1)' | tee -a tests/x.test.ts"],
+    ["echo 'describe.only(1)' > \"$DIR/a.test.ts\""],
+  ])("asks before `%s`", (command) => {
+    expectAsked(
+      bash(command),
+      "may add a coverage ignore hint or skip tests from the shell",
+    );
+  });
+
+  it("asks when it cannot read a command that names a guarded file or skips tests", () => {
+    expectAsked(
+      bash("sed -i 's/3/2/ vitest.config.mts"),
+      "may change vitest.config.mts from the shell, where the guard cannot see what changes, and the guard could not read the command (unterminated ' quote)",
+    );
+    expectAsked(
+      bash("echo 'it.skip( >> a.test.ts"),
+      "may add a coverage ignore hint or skip tests from the shell, where the guard cannot see what changes, and the guard could not read the command (unterminated ' quote)",
+    );
+    expectAllowed(bash("echo 'unterminated"));
+  });
+
+  it("asks about patches and git apply only when they name a guarded file", () => {
+    expectAsked(
+      bash("git apply x.patch && cat scripts/coverage-scope.mjs"),
+      "may change scripts/coverage-scope.mjs from the shell",
+    );
+    expectAllowed(bash("git apply x.patch"));
+    expectAsked(
+      bash("node -e \"fs.writeFileSync('vitest.config.ts', x)\""),
+      "may change vitest.config.ts from the shell",
+    );
+    expectAllowed(bash("node -e \"fs.writeFileSync('a.test.ts', ok)\""));
+    expectAllowed(bash("node -e \"console.log('it.skip in a.test.ts')\""));
+    expectAsked(
+      bash('f=vitest.config.mts; sed -i s/3/2/ "$f"'),
+      "may change vitest.config.mts from the shell",
+    );
   });
 
   it("lets a call without a command through", () => {
@@ -608,7 +758,172 @@ describe("failing safe", () => {
   });
 });
 
+// Code review of #392: a merge conflict in a shared file crashed the hook,
+// which then blocked every call, the fix included.
+describe("without the shared code", () => {
+  let dir;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "quality-gate-guard-"));
+    writeFileSync(
+      join(dir, "broken.mjs"),
+      "<<<<<<< HEAD\nexport const a = 1;\n=======\nexport const a = 2;\n>>>>>>> theirs\n",
+    );
+  });
+  afterAll(async () => {
+    rmSync(dir, { recursive: true, force: true });
+    expect(await load()).toBeNull();
+  });
+  afterEach(async () => {
+    expect(await load()).toBeNull();
+  });
+
+  const brokenGates = () => ({
+    gates: pathToFileURL(join(dir, "broken.mjs")),
+    guard: SHARED.guard,
+  });
+  const run = (call, mode = "default") => {
+    const written = [];
+    main({
+      readStdin: () => JSON.stringify({ ...call, permission_mode: mode }),
+      write: (text) => written.push(JSON.parse(text)),
+      readFile,
+    });
+    return written;
+  };
+
+  it("loads it, and reports when it cannot", async () => {
+    const error = await load(brokenGates());
+    // A SyntaxError in Node; Vitest's loader reports its own parse error.
+    expect(error).toBeInstanceOf(Error);
+    expect(await load()).toBeNull();
+    const missing = await load({
+      gates: SHARED.gates,
+      guard: pathToFileURL(join(dir, "missing.mjs")),
+    });
+    expect(missing.message).toContain("missing.mjs");
+  });
+
+  it.each([
+    [
+      edit("vitest.config.mts", "branches: 3,", "branches: 2,"),
+      "edits vitest.config.mts, a file the guards watch",
+    ],
+    [
+      edit("scripts/check-quality-gates.mjs", "a", "b"),
+      "edits check-quality-gates.mjs, a file the guards watch",
+    ],
+    [
+      edit(".claude/hooks/dependency-guard.mjs", "a", "b"),
+      "edits dependency-guard.mjs, a file the guards watch",
+    ],
+    [
+      edit("package.json", "a", "b"),
+      "edits package.json, a file the guards watch",
+    ],
+    [
+      edit("src/lib/a.test.ts", 'it("works"', 'it.skip("works"'),
+      "may touch the test gates",
+    ],
+    [
+      write("src/lib/b.ts", "/* v8 ignore next */\n"),
+      "may touch the test gates",
+    ],
+    [
+      {
+        tool_name: "MultiEdit",
+        tool_input: {
+          file_path: `${ROOT}/src/lib/a.test.ts`,
+          edits: [{ old_string: "it(", new_string: "xit(" }],
+        },
+      },
+      "may touch the test gates",
+    ],
+    [
+      bash("git add scripts/check-quality-gates.mjs"),
+      "may touch the test gates",
+    ],
+    [bash("sed -i '' s/it(/it.only(/ a.test.ts"), "may touch the test gates"],
+  ])(
+    "still asks or denies for a call that touches the gates: %j",
+    async (call, what) => {
+      await load(brokenGates());
+      const [asked] = run(call);
+      expect(asked.hookSpecificOutput.permissionDecision).toBe("ask");
+      expect(asked.hookSpecificOutput.permissionDecisionReason).toContain(
+        `this call ${what}`,
+      );
+      expect(asked.hookSpecificOutput.permissionDecisionReason).toContain(
+        "the quality gate guard could not load its shared code",
+      );
+      const [denied] = run(call, "acceptEdits");
+      expect(denied.hookSpecificOutput.permissionDecision).toBe("deny");
+    },
+  );
+
+  it.each([
+    [bash("git status")],
+    [bash("git diff --name-only --diff-filter=U")],
+    [edit("src/lib/a.ts", "x ? 1 : 2", "x ? 2 : 1")],
+    [write("README.md", "# Hi\n")],
+  ])("lets an unrelated call through, with a warning: %j", async (call) => {
+    await load(brokenGates());
+    expect(run(call, "bypassPermissions")).toEqual([
+      {
+        systemMessage: expect.stringMatching(
+          /^Warning: the quality gate guard could not load its shared code \(.*\)\. Until it is fixed, it only asks about calls that name a guarded file or skip tests\./,
+        ),
+      },
+    ]);
+  });
+
+  it("ignores other tools, and fails on null like the guard", async () => {
+    await load(brokenGates());
+    expect(run({ tool_name: "Read", tool_input: {} })).toEqual([]);
+    expect(() => fallback(null, new Error("x"))).toThrow(TypeError);
+  });
+
+  it("as a process: conflict markers in check-quality-gates.mjs block only guarded calls", () => {
+    const repo = join(dir, "repo");
+    mkdirSync(join(repo, ".claude/hooks"), { recursive: true });
+    mkdirSync(join(repo, "scripts"), { recursive: true });
+    const hookCopy = join(repo, ".claude/hooks/quality-gate-guard.mjs");
+    copyFileSync(HOOK, hookCopy);
+    copyFileSync(
+      join(dirname(HOOK), "dependency-guard.mjs"),
+      join(repo, ".claude/hooks/dependency-guard.mjs"),
+    );
+    writeFileSync(
+      join(repo, "scripts/check-quality-gates.mjs"),
+      `<<<<<<< HEAD\n${readFileSync(fileURLToPath(SHARED.gates), "utf8")}=======\n>>>>>>> theirs\n`,
+    );
+    const node = (call) =>
+      spawnSync(process.execPath, [hookCopy], {
+        input: JSON.stringify({ ...call, permission_mode: "default" }),
+        encoding: "utf8",
+      });
+    const harmless = node(bash("git status"));
+    expect(harmless.status).toBe(0);
+    expect(JSON.parse(harmless.stdout).systemMessage).toContain("Warning:");
+    const guarded = node(
+      edit("scripts/check-quality-gates.mjs", "<<<<<<< HEAD\n", ""),
+    );
+    expect(guarded.status).toBe(0);
+    expect(
+      JSON.parse(guarded.stdout).hookSpecificOutput.permissionDecision,
+    ).toBe("ask");
+  });
+});
+
 describe("helpers", () => {
+  it("asks in the same modes as the dependency guard", () => {
+    expect(ASK_MODES).toEqual(DEPENDENCY_ASK_MODES);
+  });
+
+  it("readCurrent reads a file, and is empty for a missing one", () => {
+    expect(readCurrent(HOOK)).toContain("PreToolUse");
+    expect(readCurrent(join(dirname(HOOK), "no-such-file"))).toBe("");
+  });
+
   it("coverageChange compares the coverage section only", () => {
     expect(
       coverageChange("v.mts", CONFIG, CONFIG.replace("@", "~")),

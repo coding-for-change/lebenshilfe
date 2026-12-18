@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import { appEnv, baseURL } from "./e2e/env";
-import { E2E_TEST_DIR, E2E_TEST_MATCH } from "./playwright.projects";
+import { E2E_PROJECT_DIRS, E2E_TEST_MATCH } from "./playwright.projects";
 
 // End-to-end smoke tests: a few core flows in a real browser against a
 // production build of the app. Run with `npm run test:e2e` (see README).
@@ -19,7 +19,6 @@ Object.assign(process.env, appEnv);
 const isCI = !!process.env.CI;
 
 export default defineConfig({
-  testDir: `./${E2E_TEST_DIR}`,
   outputDir: "./test-results",
   // One database for the whole run, emptied by every test.
   workers: 1,
@@ -42,16 +41,19 @@ export default defineConfig({
     screenshot: "only-on-failure",
     video: "retain-on-failure",
   },
+  // Each project runs the specs in its own folder (playwright.projects.ts).
   projects: [
     {
       name: "desktop-admin",
-      testMatch: E2E_TEST_MATCH.admin,
+      testDir: `./${E2E_PROJECT_DIRS.admin}`,
+      testMatch: E2E_TEST_MATCH,
       use: { ...devices["Desktop Chrome"] },
     },
     {
       // A phone with a touch screen, as the Schulbegleiter use the app.
       name: "phone-schulbegleiter",
-      testMatch: E2E_TEST_MATCH.schulbegleiter,
+      testDir: `./${E2E_PROJECT_DIRS.schulbegleiter}`,
+      testMatch: E2E_TEST_MATCH,
       use: { ...devices["Pixel 7"] },
     },
   ],

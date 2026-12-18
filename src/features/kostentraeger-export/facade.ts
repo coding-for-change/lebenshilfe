@@ -26,13 +26,13 @@ import {
   daysInMonth,
   durationHours,
   hhmmToMinutes,
-  isWeekend,
   monthLabel,
   roundHours,
   shiftTime,
   weekdayShort,
 } from "./format";
 import { UserError } from "@/lib/action-result";
+import { isWeekend } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 
 function utcDate(year: number, month: number, day: number): Date {

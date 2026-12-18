@@ -8,6 +8,8 @@ import {
   listWorkEventsForUserAction,
   updateSchoolAssistantAction,
 } from "@/features/school-assistants/actions";
+import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { serializeProfile } from "@/features/school-assistants/serialize";
 import type {
   CreateSchoolAssistantInput,
   UpdateSchoolAssistantInput,
@@ -456,6 +458,48 @@ describeDb("Schulbegleiter create and edit", () => {
           })
         ).expiresAt,
       ).toEqual(invitation.expiresAt);
+    });
+
+    it("shows the new Schulbegleiter first in the list, as the page serializes it", async () => {
+      const workshop = await createWorkshop({ name: "Erste Hilfe" });
+      await createSchoolAssistant();
+      vi.setSystemTime(new Date(NOW.getTime() + 60_000));
+      actAs(admin);
+      ok(
+        await createSchoolAssistantAction(
+          wizardInput({
+            weeklyHours: 19.5,
+            introductionDay: "2026-09-01",
+            workshops: [{ workshopId: workshop.id, attendedOn: "2026-10-05" }],
+          }),
+        ),
+      );
+
+      const [first, second] = (await SchoolAssistantsFacade.list()).map(
+        serializeProfile,
+      );
+
+      expect(first).toEqual({
+        id: expect.any(String),
+        userId: null,
+        email: "erika.beispiel@example.test",
+        name: "Erika Beispiel",
+        status: SchulbegleiterStatus.INVITATION_PENDING,
+        leosOne: false,
+        outlook: false,
+        weeklyHours: 19.5,
+        zvNeuNachBescheid: false,
+        zvNeuNote: null,
+        introductionDay: "2026-09-01",
+        pool: null,
+        attendances: [{ workshopId: workshop.id, attendedOn: "2026-10-05" }],
+      });
+      expect(second).toMatchObject({
+        status: SchulbegleiterStatus.ACCEPTED,
+        weeklyHours: null,
+        introductionDay: null,
+        attendances: [],
+      });
     });
 
     it("creates and sends nothing when a chosen workshop does not exist", async () => {

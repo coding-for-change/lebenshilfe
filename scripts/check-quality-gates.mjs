@@ -16,8 +16,10 @@
 //    lower than on the base) and this check, with TEST_DATABASE_URL set in
 //    the job's env and in no step's. Every job must be in the `needs` of the
 //    "all-required" job, which must otherwise be its canonical copy below
-//    (`if: always()` and a script that counts only "success"). So any change
-//    to either job needs the same change here.
+//    (`if: always()` and a script that counts only "success"). In both jobs
+//    every step that runs a command has `shell: bash`, so no `defaults:` can
+//    swap in a shell that skips it. So any change to either job needs the
+//    same change here.
 // 4. Coverage ignore hints (for v8, c8, istanbul or node:coverage) in code in
 //    the coverage scope, and lines that skip, focus or postpone tests in test
 //    files, need an exception entry each: every such line in the file counts,
@@ -113,10 +115,15 @@ export const isOtherVitestConfig = (path) =>
   );
 // The canonical copy of the test job. ci.yml must match it line for line;
 // only comments, blank lines and the version after `@` in `uses:` (Dependabot
-// updates it) may differ. Anything else, such as a `shell:`, a
+// updates it) may differ. Anything else, such as another shell, a
 // `working-directory:`, a job-level `defaults:`, another env key or step, or
 // a step moved, could switch the tests or the gates off, so it needs the same
 // change here, which the agent guard asks about and a reviewer sees.
+// Every step that runs a command names its shell (`shell: bash`), here and in
+// the aggregator below: a step's own `shell:` wins over the `defaults: run:
+// shell:` of the workflow and the job. Without it, a no-op shell there
+// (`shell: "true {0}"`) would make the tests and the gates, this check among
+// them, pass without running.
 export const TESTS_JOB_CANONICAL = `  ${TESTS_JOB}:
     name: Tests
     runs-on: ubuntu-latest
@@ -147,24 +154,30 @@ export const TESTS_JOB_CANONICAL = `  ${TESTS_JOB}:
           cache: "npm"
       - name: Install dependencies
         run: npm ci
+        shell: bash
       - name: Generate Prisma Client
         run: npx prisma generate
+        shell: bash
       - name: Apply migrations to the test database
         run: npx prisma migrate deploy
+        shell: bash
         env:
           DATABASE_URL: \${{ env.TEST_DATABASE_URL }}
       - name: Run tests with coverage
         run: ${TEST_COMMAND}
+        shell: bash
       - name: Check coverage of changed lines
         if: ${PR_ONLY}
         env:
           BASE_REF: ${BASE_REF}
         run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80
+        shell: bash
       - name: Check that the test gates are not weakened
         if: ${PR_ONLY}
         env:
           BASE_REF: ${BASE_REF}
         run: ${QUALITY_GATES_COMMAND}
+        shell: bash
       - name: Upload coverage report
         if: \${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -183,6 +196,7 @@ export const AGGREGATOR_CANONICAL = `  all-required:
       - name: Check that every job succeeded
         env:
           NEEDS: \${{ toJSON(needs) }}
+        shell: bash
         run: |
           set -euo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\\(.key): \\(.value.result)"'
@@ -641,7 +655,7 @@ export function testsJobViolations(ci) {
     add(
       "tests-job",
       "definition",
-      `the "${TESTS_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}. Any other key (such as shell:, working-directory:, defaults: or env:), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ. If a person approved the change, change the canonical copy too.`,
+      `the "${TESTS_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}. Any other key or value (such as a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ. If a person approved the change, change the canonical copy too.`,
     );
   }
   const always = "it must always run and fail the build";

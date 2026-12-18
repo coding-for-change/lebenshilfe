@@ -141,6 +141,7 @@ ${TEST_JOB}
       - name: Check that every job succeeded
         env:
           NEEDS: \${{ toJSON(needs) }}
+        shell: bash
         run: |
           set -euo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\\(.key): \\(.value.result)"'
@@ -649,11 +650,11 @@ describe("the test job", () => {
   const DATABASE_URL =
     "      TEST_DATABASE_URL: mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test\n";
   const TEST_STEP =
-    "      - name: Run tests with coverage\n        run: npm run test:coverage\n";
+    "      - name: Run tests with coverage\n        run: npm run test:coverage\n        shell: bash\n";
   const CHANGED_LINES_STEP =
-    '        run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80\n';
+    '        run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80\n        shell: bash\n';
   const GATE_STEP =
-    '        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json\n';
+    '        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json\n        shell: bash\n';
 
   // Code review of #392: an empty TEST_DATABASE_URL on the test step skipped
   // the database tests; the same on the gate step hid it.
@@ -771,7 +772,7 @@ describe("the test job", () => {
   // both gates off, and CI stayed green.
   describe("must be its canonical copy", () => {
     const shellTrue = (step) =>
-      step.replace(/( +)run: /, '$1shell: "true {0}"\n$1run: ');
+      replace(step, "shell: bash", 'shell: "true {0}"');
 
     it.each([
       [
@@ -864,8 +865,40 @@ describe("the test job", () => {
       expect(
         result.violations.find((v) => v.target === "definition").message,
       ).toMatch(
-        /^\.github\/workflows\/ci\.yml: the "test" job differs from its canonical copy in scripts\/check-quality-gates\.mjs: expected .*, found .*\. Any other key \(such as shell:, working-directory:, defaults: or env:\), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ\. If a person approved the change, change the canonical copy too\.$/,
+        /^\.github\/workflows\/ci\.yml: the "test" job differs from its canonical copy in scripts\/check-quality-gates\.mjs: expected .*, found .*\. Any other key or value \(such as a shell other than `shell: bash`, working-directory:, defaults: or env:\), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ\. If a person approved the change, change the canonical copy too\.$/,
       );
+    });
+
+    // Without a shell of its own, a step takes the shell of a `defaults:` of
+    // the job or the workflow; with `shell: "true {0}"` there, it passes
+    // without running (see "the shell of the steps that run the checks").
+    it.each([
+      ["npm ci"],
+      ["npx prisma generate"],
+      ["npx prisma migrate deploy"],
+      ["npm run test:coverage"],
+      [
+        'node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80',
+      ],
+      [
+        'node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json',
+      ],
+    ])("refuses `%s` without `shell: bash`, or with another shell", (run) => {
+      const step = `        run: ${run}\n        shell: bash\n`;
+      for (const shell of [
+        "",
+        '        shell: "true {0}"\n',
+        "        shell: sh\n",
+      ]) {
+        const [found] = testsJobViolations(
+          replace(CI, step, `        run: ${run}\n${shell}`),
+        );
+        expect(found).toMatchObject({
+          rule: "tests-job",
+          target: "definition",
+        });
+        expect(found.message).toContain("expected `shell: bash`, found `");
+      }
     });
 
     it("names the first line that differs", () => {
@@ -873,7 +906,7 @@ describe("the test job", () => {
         replace(CI, GATE_STEP, shellTrue(GATE_STEP)),
       );
       expect(found.message).toContain(
-        `expected \`run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json\`, found \`shell: "true {0}"\``,
+        'expected `shell: bash`, found `shell: "true {0}"`',
       );
       const canonical = TESTS_JOB_CANONICAL.split("\n");
       expect(
@@ -937,6 +970,192 @@ describe("the test job", () => {
       expect(
         jobDifference(workflowJobs(ciYml).get("test"), TESTS_JOB_CANONICAL),
       ).toBeNull();
+    });
+  });
+});
+
+// --- How GitHub Actions runs a `run:` step ------------------------------------
+// On a Linux runner a step's own `shell:` wins over the `defaults: run:
+// shell:` of its job, which wins over the workflow's. `bash` stands for
+// `bash --noprofile --norc -eo pipefail {0}`; a step without any shell runs
+// with `bash -e {0}`; any other value with `{0}` is a command line that gets
+// the path of a file with the step's script in place of `{0}`. See
+// `defaults.run` and `jobs.<job_id>.steps[*].shell` in GitHub's workflow
+// syntax reference.
+const GITHUB_BASH = "bash --noprofile --norc -eo pipefail {0}";
+const GITHUB_NO_SHELL = "bash -e {0}";
+
+const unquote = (value) => value?.replace(/^(["'])(.*)\1$/, "$2");
+
+/** The `shell:` of the `defaults:` at `indent` spaces among `lines`, or undefined. */
+function defaultsShell(lines, indent) {
+  const start = lines.indexOf(`${" ".repeat(indent)}defaults:`);
+  if (start === -1) return undefined;
+  const pattern = new RegExp(`^ {${indent + 4}}shell:\\s*(.*?)\\s*$`);
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() !== "" && line.search(/\S/) <= indent) break;
+    const value = pattern.exec(line)?.[1];
+    if (value) return unquote(value);
+  }
+  return undefined;
+}
+
+/** The command line GitHub runs `step` (a jobSteps() entry) of the job `job` with. */
+function githubShell(workflow, job, step) {
+  const shell =
+    unquote(step.get("shell")) ??
+    defaultsShell(workflowJobs(workflow).get(job), 4) ??
+    defaultsShell(workflow.split("\n"), 0);
+  if (shell === undefined) return GITHUB_NO_SHELL;
+  return shell === "bash" ? GITHUB_BASH : shell;
+}
+
+/** The script of a step: its `run:` line, or the lines of a `run: |` block. */
+function scriptOf(step) {
+  const run = step.get("run");
+  if (run !== "|") return run;
+  const start = step.lines.findIndex((line) => /^ {8}run: \|$/.test(line));
+  const block = [];
+  for (const line of step.lines.slice(start + 1)) {
+    if (line.trim() !== "" && line.search(/\S/) <= 8) break;
+    block.push(line.slice(10));
+  }
+  return block.join("\n");
+}
+
+/** Runs `script` in `cwd` as GitHub runs a step with the command line `shell`. */
+function runStep(shell, script, cwd) {
+  const file = join(cwd, "step-script");
+  writeFileSync(file, `${script}\n`);
+  const [command, ...args] = shell
+    .split(" ")
+    .map((part) => (part === "{0}" ? file : part));
+  const env = { ...process.env };
+  delete env.NEEDS;
+  return spawnSync(command, args, { cwd, encoding: "utf8", env });
+}
+
+// The canonical copies refuse a job-level `defaults:`, and the dependency
+// policy check refuses a workflow-level one. Neither helps if the steps that
+// run the checks take the no-op shell of the `defaults:` and pass without
+// running.
+describe("the shell of the steps that run the checks", () => {
+  const ci = readFileSync(join(REPO, ".github/workflows/ci.yml"), "utf8");
+  const NO_OP = 'shell: "true {0}"';
+  const DEFAULTS = {
+    "the workflow": (text) =>
+      replace(
+        text,
+        "\njobs:\n",
+        `\ndefaults:\n  run:\n    ${NO_OP}\n\njobs:\n`,
+      ),
+    'the "test" job': (text) =>
+      replace(
+        text,
+        "    name: Tests\n",
+        `    name: Tests\n    defaults:\n      run:\n        ${NO_OP}\n`,
+      ),
+    'the "all-required" job': (text) =>
+      replace(
+        text,
+        "    name: All required CI passed\n",
+        `    name: All required CI passed\n    defaults:\n      run:\n        ${NO_OP}\n`,
+      ),
+  };
+  /** The steps of the frozen jobs that run a command, as [job, step]. */
+  const runSteps = (text) =>
+    ["test", "all-required"].flatMap((job) =>
+      jobSteps(workflowJobs(text).get(job))
+        .filter((step) => step.get("run") !== undefined)
+        .map((step) => [job, step]),
+    );
+  // The steps that run the gates: they fail in a folder without the
+  // repository, unless they do not run.
+  const CHECKS = [
+    "Check coverage of changed lines",
+    "Check that the test gates are not weakened",
+    "Check that every job succeeded",
+  ];
+  let dir;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "quality-gates-shell-"));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("is bash, named on every step of the test and all-required jobs that runs a command", () => {
+    const steps = runSteps(ci);
+    expect(steps.map(([, step]) => step.get("name"))).toEqual([
+      "Install dependencies",
+      "Generate Prisma Client",
+      "Apply migrations to the test database",
+      "Run tests with coverage",
+      ...CHECKS,
+    ]);
+    for (const [job, step] of steps) {
+      expect(step.get("shell")).toBe("bash");
+      expect(githubShell(ci, job, step)).toBe(GITHUB_BASH);
+    }
+    for (const canonical of [TESTS_JOB_CANONICAL, AGGREGATOR_CANONICAL]) {
+      const steps = jobSteps(canonical.split("\n").slice(1)).filter(
+        (step) => step.get("run") !== undefined,
+      );
+      expect(steps.length).toBeGreaterThan(0);
+      for (const step of steps) expect(step.get("shell")).toBe("bash");
+    }
+  });
+
+  it.each(Object.keys(DEFAULTS))(
+    "stays bash with a no-op shell in the defaults of %s, so the checks run and can fail",
+    (where) => {
+      const text = DEFAULTS[where](ci);
+      for (const [job, step] of runSteps(text)) {
+        expect(githubShell(text, job, step)).toBe(GITHUB_BASH);
+        if (!CHECKS.includes(step.get("name"))) continue;
+        const result = runStep(
+          githubShell(text, job, step),
+          scriptOf(step),
+          dir,
+        );
+        expect(result.status).not.toBe(0);
+      }
+    },
+  );
+
+  // How it was before each step named its shell.
+  it.each(Object.keys(DEFAULTS))(
+    "would be the no-op shell of the defaults of %s without the step's own, and the checks would pass without running",
+    (where) => {
+      const text = DEFAULTS[where](ci.replaceAll("        shell: bash\n", ""));
+      const affected = runSteps(text).filter(
+        ([job]) => where === "the workflow" || where.includes(`"${job}"`),
+      );
+      expect(affected.length).toBeGreaterThan(0);
+      for (const [job, step] of affected) {
+        expect(githubShell(text, job, step)).toBe("true {0}");
+        if (!CHECKS.includes(step.get("name"))) continue;
+        expect(runStep("true {0}", scriptOf(step), dir)).toMatchObject({
+          status: 0,
+          stdout: "",
+          stderr: "",
+        });
+      }
+    },
+  );
+
+  it("runs a step without any shell with bash -e, and reads a run: block", () => {
+    const text = ci.replaceAll("        shell: bash\n", "");
+    const [[job, step]] = runSteps(text).slice(-1);
+    expect(githubShell(text, job, step)).toBe(GITHUB_NO_SHELL);
+    expect(scriptOf(step)).toMatch(
+      /^set -euo pipefail\n[^]*\necho "Every required job succeeded\."$/,
+    );
+    expect(runStep(GITHUB_BASH, scriptOf(step), dir)).toMatchObject({
+      status: 1,
+      stderr: expect.stringContaining("NEEDS: unbound variable"),
     });
   });
 });
@@ -1098,6 +1317,17 @@ describe("the all-required job", () => {
       "      - run: exit 0\n      - name: Check that every job succeeded\n",
     ],
     ["          NEEDS: ${{ toJSON(needs) }}\n", "          NEEDS: '{}'\n"],
+    // Without its own shell, a `defaults: run: shell: "true {0}"` of the job
+    // or the workflow would make the script pass without running.
+    ["        shell: bash\n        run: |\n", "        run: |\n"],
+    [
+      "        shell: bash\n        run: |\n",
+      '        shell: "true {0}"\n        run: |\n',
+    ],
+    [
+      "        shell: bash\n        run: |\n",
+      "        shell: sh\n        run: |\n",
+    ],
   ])("must keep its canonical script: refuses %j changed", (from, to) => {
     const result = check({ head: { ci: replace(CI, from, to) } });
     expect(keys(result)).toEqual([key("required-jobs", "definition")]);
@@ -2532,10 +2762,7 @@ describe("main", () => {
   it("fails when the test job's steps get a no-op shell, and passes a comment", async () => {
     write(
       ".github/workflows/ci.yml",
-      CI.replaceAll(
-        /\n( +)run: (npm run test:coverage|node scripts\/check-)/g,
-        '\n$1shell: "true {0}"\n$1run: $2',
-      ),
+      CI.replaceAll("        shell: bash\n", '        shell: "true {0}"\n'),
     );
     expect(await run(["--base", "main"])).toBe(1);
     expect(err.join("\n")).toContain(

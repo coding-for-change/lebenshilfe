@@ -11,7 +11,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { ASK_MODES as DEPENDENCY_ASK_MODES } from "./dependency-guard.mjs";
+import {
+  ASK_MODES as DEPENDENCY_ASK_MODES,
+  decide as dependencyDecide,
+} from "./dependency-guard.mjs";
 import {
   ASK_MODES,
   commandChange,
@@ -126,10 +129,10 @@ const FILES = {
 };
 const readFile = (path) => FILES[path] ?? "";
 
-const hook = (call, mode = "default") =>
+const hook = (call, mode = "default", read = readFile) =>
   decide(
     { session_id: "s", cwd: ROOT, permission_mode: mode, ...call },
-    { readFile },
+    { readFile: read },
   );
 const edit = (path, old_string, new_string, extra = {}) => ({
   tool_name: "Edit",
@@ -146,15 +149,18 @@ const write = (path, content) => ({
 });
 const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
 
-/** Asserts the call is asked about (default mode) and denied without a person, naming `what`. */
-function expectAsked(call, what) {
-  const answer = hook(call)?.hookSpecificOutput;
+/**
+ * Asserts the call is asked about (default mode) and denied without a person,
+ * naming `what`; `read` reads the files (default: the fixtures above).
+ */
+function expectAsked(call, what, read = readFile) {
+  const answer = hook(call, "default", read)?.hookSpecificOutput;
   expect(answer).toMatchObject({
     hookEventName: "PreToolUse",
     permissionDecision: "ask",
   });
   expect(answer.permissionDecisionReason).toContain(`this call ${what}`);
-  const denied = hook(call, "dontAsk")?.hookSpecificOutput;
+  const denied = hook(call, "dontAsk", read)?.hookSpecificOutput;
   expect(denied.permissionDecision).toBe("deny");
   expect(denied.permissionDecisionReason).toContain(`this call ${what}`);
 }
@@ -404,6 +410,90 @@ describe("guarded files", () => {
       what,
     );
     expectAsked(edit(".github/workflows/ci.yml", "echo ok", "exit 0"), what);
+  });
+
+  // Each step of the test and all-required jobs that runs a command names its
+  // shell, so that no `defaults: run: shell:` reaches it: with
+  // `shell: "true {0}"` there, the tests and the gates would pass without
+  // running. On the repository's own ci.yml.
+  describe("the shell of the steps that run the checks", () => {
+    const CI_YML = readFileSync(
+      new URL("../../.github/workflows/ci.yml", import.meta.url),
+      "utf8",
+    );
+    const read = (path) =>
+      path === `${ROOT}/.github/workflows/ci.yml` ? CI_YML : readFile(path);
+    const NO_OP = 'shell: "true {0}"';
+    const TEST_JOB = 'changes the "test" job in .github/workflows/ci.yml';
+    const AGGREGATOR =
+      'changes the "all-required" job in .github/workflows/ci.yml';
+    const GATE_STEP =
+      '        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json\n        shell: bash\n';
+    const TEST_STEP =
+      "        run: npm run test:coverage\n        shell: bash\n";
+    const AGGREGATOR_STEP = "        shell: bash\n        run: |\n";
+
+    it.each([
+      [
+        "removes `shell: bash` from the test step",
+        TEST_STEP,
+        "        run: npm run test:coverage\n",
+        TEST_JOB,
+      ],
+      [
+        "gives the quality-gate step a no-op shell",
+        GATE_STEP,
+        GATE_STEP.replace("shell: bash", NO_OP),
+        TEST_JOB,
+      ],
+      [
+        "adds a job-level defaults: to the test job",
+        "    name: Tests\n",
+        `    name: Tests\n    defaults:\n      run:\n        ${NO_OP}\n`,
+        TEST_JOB,
+      ],
+      [
+        "removes `shell: bash` from the all-required step",
+        AGGREGATOR_STEP,
+        "        run: |\n",
+        AGGREGATOR,
+      ],
+      [
+        "gives the all-required step a no-op shell",
+        AGGREGATOR_STEP,
+        AGGREGATOR_STEP.replace("shell: bash", NO_OP),
+        AGGREGATOR,
+      ],
+      [
+        "adds a job-level defaults: to the all-required job",
+        "    name: All required CI passed\n",
+        `    name: All required CI passed\n    defaults:\n      run:\n        ${NO_OP}\n`,
+        AGGREGATOR,
+      ],
+    ])("asks before an edit that %s", (_, from, to, what) => {
+      expect(CI_YML.split(from)).toHaveLength(2);
+      expectAsked(edit(".github/workflows/ci.yml", from, to), what, read);
+    });
+
+    // The workflow-level `defaults:` reaches every job; the dependency guard,
+    // which runs next to this one, asks about it.
+    it("leaves a workflow-level defaults: to the dependency guard, which asks", () => {
+      const call = edit(
+        ".github/workflows/ci.yml",
+        "\njobs:\n",
+        `\ndefaults:\n  run:\n    ${NO_OP}\n\njobs:\n`,
+      );
+      expect(CI_YML.split("\njobs:\n")).toHaveLength(2);
+      expect(hook(call, "default", read)).toBeNull();
+      const answer = dependencyDecide(
+        { session_id: "s", cwd: ROOT, permission_mode: "default", ...call },
+        { readFile: read },
+      )?.hookSpecificOutput;
+      expect(answer).toMatchObject({ permissionDecision: "ask" });
+      expect(answer.permissionDecisionReason).toContain(
+        "this call changes the CI trigger, the workflow-level env, defaults or another top-level key",
+      );
+    });
   });
 
   it("lets a job be added to the needs, and other jobs change", () => {

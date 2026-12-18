@@ -1003,13 +1003,23 @@ describe("main", () => {
 
   // Each of these made the check pass while `npm audit --audit-level=high`
   // skipped the dev dependencies (shown with npm 11 on a project with a
-  // vulnerable devDependency).
+  // vulnerable devDependency). The check now names each one.
+  const envLine = lineOf(WORKFLOW_OK, 'LOG_PRETTY: "true"') + 1;
   it.each([
-    ["omit=dev in .npmrc", { ".npmrc": "omit=dev\n" }],
-    ["production=true in .npmrc", { ".npmrc": "production=true\n" }],
+    [
+      "omit=dev in .npmrc",
+      { ".npmrc": "omit=dev\n" },
+      '.npmrc:1: "omit=dev" would change the audit; remove it.',
+    ],
+    [
+      "production=true in .npmrc",
+      { ".npmrc": "fund=false\nproduction=true\n" },
+      '.npmrc:2: "production=true" would change the audit; remove it.',
+    ],
     [
       "a registry mirror in .npmrc",
       { ".npmrc": "registry=https://mirror.example/\n" },
+      '.npmrc:1: "registry=https://mirror.example/" would change the audit; remove it.',
     ],
     [
       "NPM_CONFIG_OMIT in the workflow env",
@@ -1019,6 +1029,7 @@ describe("main", () => {
           'env:\n  LOG_PRETTY: "true"\n  NPM_CONFIG_OMIT: dev\n',
         ),
       },
+      `${WORKFLOW}:${envLine}: the workflow-level "env:" differs from its canonical copy in scripts/check-dependency-policy.mjs: expected no more lines, found \`NPM_CONFIG_OMIT: dev\`.`,
     ],
     [
       "the audit command without --include",
@@ -1028,11 +1039,13 @@ describe("main", () => {
           "npm audit --audit-level=high",
         ),
       },
+      `${WORKFLOW}: the "dependency-audit" job must run exactly \`${AUDIT_COMMAND}\`.`,
     ],
-  ])("fails with %s", (_, patch) => {
+  ])("fails with %s, and names it", (_, patch, problem) => {
     expect(run({ ...validFiles(), ...patch })).toBe(1);
     expect(out).toEqual([]);
     expect(err[0]).toBe("Dependency policy violations:\n");
+    expect(err.some((line) => line.startsWith(`  - ${problem}`))).toBe(true);
   });
 
   it("refuses every override when the approval file is missing", () => {

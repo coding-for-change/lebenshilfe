@@ -120,9 +120,11 @@ jobs:
 
       # Fails when the pull request weakens a test gate: a lower coverage
       # threshold or --min, a smaller coverage scope, a weakened step in this
-      # job, a job left out of all-required, added coverage ignore hints or
-      # skipped tests, or a test that was skipped although the test database
-      # was there. A deliberate exception needs an entry in
+      # job, a changed or incomplete all-required job, another Vitest config,
+      # added coverage ignore hints or skipped tests, a test that was skipped
+      # or a test file that did not run, or no TEST_DATABASE_URL here. It then
+      # runs the base branch's copies of itself and of the changed-lines gate.
+      # A deliberate exception needs an entry in
       # .github/quality-gate-exceptions.json. See "Test coverage and the test
       # gates" in AGENTS.md.
       - name: Check that the test gates are not weakened

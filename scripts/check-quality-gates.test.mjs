@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,9 +13,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createScopeMatcher } from "./check-changed-coverage.mjs";
 import {
+  AGGREGATOR_CANONICAL,
+  aggregatorDifference,
   aggregatorViolations,
   allows,
+  allowsAtRunTime,
   applyExceptions,
+  BASE_COPY_ENV,
   blankLiterals,
   changedLinesMin,
   checkQualityGates,
@@ -25,6 +30,7 @@ import {
   hasIgnoreHint,
   hasSkip,
   isCodeFile,
+  isOtherVitestConfig,
   isTestFile,
   jobEnv,
   jobNeeds,
@@ -34,13 +40,18 @@ import {
   main,
   MAX_REVIEW_DAYS,
   minViolations,
+  notRunViolations,
   objectEntries,
+  otherConfigViolations,
   parseArgs,
+  REQUIRED_TEST_GLOBS,
   RULES,
   scopeSourceViolations,
   scopeViolations,
   skippedTestViolations,
+  testIncludePatterns,
   testScriptOf,
+  testSelectionGlobs,
   testScriptViolations,
   testsJobViolations,
   thresholdsOf,
@@ -129,8 +140,19 @@ jobs:
     if: always()
     needs: [lint, test]
     runs-on: ubuntu-latest
+
     steps:
-      - run: echo ok
+      - name: Check that every job succeeded
+        env:
+          NEEDS: \${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          echo "$NEEDS" | jq -r 'to_entries[] | "\\(.key): \\(.value.result)"'
+          if ! echo "$NEEDS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null; then
+            echo "::error::Not every required job succeeded (see above)."
+            exit 1
+          fi
+          echo "Every required job succeeded."
 `;
 
 const PACKAGE_JSON = JSON.stringify({
@@ -173,6 +195,8 @@ function check({
   exceptions = null,
   testReport,
   databaseUrl,
+  testFiles,
+  repoFiles,
 } = {}) {
   const readFile = (path) => files[path] ?? null;
   const changes = new Map(
@@ -200,6 +224,8 @@ function check({
     exceptions,
     today: TODAY,
     testReport,
+    testFiles,
+    files: repoFiles,
     repoRoot: "/repo",
     databaseUrl,
   });
@@ -604,6 +630,43 @@ describe("the test:coverage script", () => {
 describe("the test job", () => {
   const ci = (from, to) => keys(check({ head: { ci: replace(CI, from, to) } }));
 
+  // Code review of #392: an empty TEST_DATABASE_URL on the test step skipped
+  // the database tests; the same on the gate step hid it.
+  it("may not set TEST_DATABASE_URL in a step", () => {
+    const result = check({
+      head: {
+        ci: replace(
+          CI,
+          "        run: npm run test:coverage\n",
+          '        run: npm run test:coverage\n        env:\n          TEST_DATABASE_URL: ""\n',
+        ),
+      },
+    });
+    expect(keys(result)).toEqual([
+      key("tests-job", "Run tests with coverage TEST_DATABASE_URL"),
+    ]);
+    expect(result.violations[0].message).toBe(
+      '.github/workflows/ci.yml: the step "Run tests with coverage" sets its own TEST_DATABASE_URL; only the job\'s env may, so the tests and the checks see the same database.',
+    );
+    expect(
+      ci(
+        '        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json\n',
+        '        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json\n',
+      ),
+    ).toEqual([]);
+    expect(
+      ci(
+        "          BASE_REF: ${{ github.base_ref }}\n        run: node scripts/check-quality-gates.mjs",
+        "          BASE_REF: ${{ github.base_ref }}\n          TEST_DATABASE_URL: x\n        run: node scripts/check-quality-gates.mjs",
+      ),
+    ).toEqual([
+      key(
+        "tests-job",
+        "Check that the test gates are not weakened TEST_DATABASE_URL",
+      ),
+    ]);
+  });
+
   it("must exist", () => {
     expect(ci("  test:\n", "  tests:\n")).toContain(
       key("tests-job", "missing"),
@@ -789,11 +852,75 @@ describe("the all-required job", () => {
   });
 
   it("must always run", () => {
-    expect(ci("    if: always()\n", "")).toEqual([key("required-jobs", "if")]);
+    expect(ci("    if: always()\n", "")).toEqual([
+      key("required-jobs", "if"),
+      key("required-jobs", "definition"),
+    ]);
     expect(ci("    if: always()\n", "    if: success()\n")).toEqual([
       key("required-jobs", "if"),
+      key("required-jobs", "definition"),
     ]);
-    expect(ci("    if: always()\n", "    if: ${{ always() }}\n")).toEqual([]);
+    // Equivalent, but not the canonical copy.
+    expect(ci("    if: always()\n", "    if: ${{ always() }}\n")).toEqual([
+      key("required-jobs", "definition"),
+    ]);
+  });
+
+  // Code review of #392: `!= "failure"` let skipped and cancelled jobs pass,
+  // and the check did not notice.
+  it.each([
+    ['.result == "success"', '.result != "failure"'],
+    ["            exit 1\n", "            exit 0\n"],
+    ["          set -euo pipefail\n", ""],
+    [
+      "    runs-on: ubuntu-latest\n\n    steps:\n      - name: Check that every job succeeded",
+      "    runs-on: ubuntu-latest\n    continue-on-error: true\n\n    steps:\n      - name: Check that every job succeeded",
+    ],
+    [
+      "      - name: Check that every job succeeded\n",
+      "      - run: exit 0\n      - name: Check that every job succeeded\n",
+    ],
+    ["          NEEDS: ${{ toJSON(needs) }}\n", "          NEEDS: '{}'\n"],
+  ])("must keep its canonical script: refuses %j changed", (from, to) => {
+    const result = check({ head: { ci: replace(CI, from, to) } });
+    expect(keys(result)).toEqual([key("required-jobs", "definition")]);
+    expect(result.violations[0].message).toMatch(
+      /^\.github\/workflows\/ci\.yml: the "all-required" job differs from its canonical copy in scripts\/check-quality-gates\.mjs: expected .*, found .*\. Its script decides whether every required job passed/,
+    );
+  });
+
+  it("names the first line that differs", () => {
+    const [found] = aggregatorViolations(
+      replace(CI, '.result == "success"', '.result != "failure"'),
+    ).filter((v) => v.target === "definition");
+    expect(found.message).toContain(
+      `expected \`if ! echo "$NEEDS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null; then\`, found \`if ! echo "$NEEDS" | jq -e 'length > 0 and all(.[]; .result != "failure")' > /dev/null; then\``,
+    );
+    expect(aggregatorDifference(["    name: x"])).toEqual({
+      expected: "name: All required CI passed",
+      found: "name: x",
+    });
+    expect(
+      aggregatorDifference(AGGREGATOR_CANONICAL.split("\n").slice(1, -1)),
+    ).toEqual({
+      expected: 'echo "Every required job succeeded."',
+      found: null,
+    });
+    expect(
+      aggregatorDifference([
+        ...AGGREGATOR_CANONICAL.split("\n").slice(1),
+        "      - run: echo more",
+      ]),
+    ).toEqual({ expected: null, found: "- run: echo more" });
+  });
+
+  it("may list its needs in any form, and have comments", () => {
+    expect(
+      ci(
+        "    needs: [lint, test]\n",
+        "    # Every job.\n    needs: [test, lint]   \n",
+      ),
+    ).toEqual([]);
   });
 
   it("must exist", () => {
@@ -924,21 +1051,144 @@ describe("skipped tests", () => {
     );
   });
 
-  it("are fine without TEST_DATABASE_URL", () => {
-    expect(
-      check({ testReport: report(["a db", "skipped"]) }).violations,
-    ).toEqual([]);
+  // Code review of #392: an empty TEST_DATABASE_URL at the gate step made it
+  // report "not checked" and pass, while the database tests were skipped.
+  it("cannot be checked without TEST_DATABASE_URL, which fails", () => {
+    for (const databaseUrl of [undefined, ""]) {
+      const result = check({
+        testReport: report(["a db", "skipped"]),
+        databaseUrl,
+      });
+      expect(keys(result)).toEqual([key("test-database", "TEST_DATABASE_URL")]);
+      expect(result.violations[0].message).toBe(
+        "TEST_DATABASE_URL is not set where this check runs, so it cannot tell whether the database tests ran. In CI the test job's env sets it for every step.",
+      );
+    }
     expect(
       skippedTestViolations({}, { repoRoot: "/repo", databaseUrl: "x" }),
     ).toEqual([]);
+    // Without a report (a local run) nothing is checked at run time.
+    expect(check({}).violations).toEqual([]);
   });
 
   it("need the report", () => {
-    const result = check({ testReport: null });
+    const result = check({ testReport: null, databaseUrl: "mysql://x/t" });
     expect(keys(result)).toEqual([key("test-report", "missing")]);
     expect(result.violations[0].message).toContain(
       "The Vitest JSON report is missing",
     );
+  });
+});
+
+// Code review of #392: tests could be taken out of the run (an exclude, a
+// narrower include, a second config) and the gate still said "no test was
+// skipped".
+describe("test files that did not run", () => {
+  const ran = (...paths) => ({
+    testResults: paths.map((path) => ({
+      name: `/repo/${path}`,
+      assertionResults: [{ fullName: "x", status: "passed" }],
+    })),
+  });
+  const testFiles = [
+    "src/a.test.ts",
+    "tests/db/b.test.ts",
+    "scripts/c.test.mjs",
+  ];
+
+  it("fail, one by one", () => {
+    const result = check({
+      testReport: ran("src/a.test.ts"),
+      testFiles,
+      databaseUrl: "mysql://x/t",
+    });
+    expect(keys(result)).toEqual([
+      key("test-file-not-run", "tests/db/b.test.ts"),
+      key("test-file-not-run", "scripts/c.test.mjs"),
+    ]);
+    expect(result.violations[0].message).toBe(
+      "tests/db/b.test.ts: this test file did not run, so its tests cannot catch anything. Vitest no longer selects it: check include, exclude and projects in vitest.config.mts.",
+    );
+  });
+
+  it("pass when every file ran, also with skipped tests allowed elsewhere", () => {
+    expect(
+      check({
+        testReport: ran(...testFiles, "src/extra.test.ts"),
+        testFiles,
+        databaseUrl: "mysql://x/t",
+      }).violations,
+    ).toEqual([]);
+    expect(notRunViolations({}, { repoRoot: "/repo", testFiles: [] })).toEqual(
+      [],
+    );
+  });
+
+  it("are not looked for without a report", () => {
+    expect(check({ testFiles }).violations).toEqual([]);
+  });
+
+  it("are the files the config's include patterns select, on the base and now, and every test below src/ and tests/", () => {
+    const config = readFileSync(join(REPO, "vitest.config.mts"), "utf8");
+    expect(testIncludePatterns(config)).toEqual([
+      "src/**/*.test.ts",
+      "tests/**/*.test.ts",
+      "scripts/**/*.test.{ts,mjs}",
+      ".claude/hooks/**/*.test.{ts,mjs}",
+      "src/**/*.test.tsx",
+    ]);
+    // A narrower include on the head does not narrow what must run.
+    const narrowed = replace(config, '"tests/**/*.test.ts",\n', "");
+    expect(testSelectionGlobs(config, narrowed)).toEqual([
+      ...REQUIRED_TEST_GLOBS,
+      ...testIncludePatterns(config),
+    ]);
+    expect(REQUIRED_TEST_GLOBS).toEqual([
+      "src/**/*.{test,spec}.*",
+      "tests/**/*.{test,spec}.*",
+    ]);
+    expect(testSelectionGlobs(null, null)).toEqual(REQUIRED_TEST_GLOBS);
+  });
+
+  it("read only string literals, and not the coverage include", () => {
+    expect(testIncludePatterns(CONFIG)).toEqual([]);
+    expect(testIncludePatterns(null)).toBeNull();
+    expect(
+      testIncludePatterns(
+        "export default { test: { include: [`a/**/*.test.ts`, 'b\\'s.test.ts', shared], coverage: { include: ['src/**'] } } };",
+      ),
+    ).toEqual(["a/**/*.test.ts", "b\\'s.test.ts"]);
+  });
+});
+
+describe("other Vitest configs", () => {
+  it.each([
+    ["vitest.config.ts"],
+    ["vitest.config.js"],
+    ["vitest.workspace.ts"],
+    ["vitest.projects.json"],
+    ["packages/x/vitest.config.mts"],
+  ])("fail: %s", (path) => {
+    const result = check({
+      repoFiles: ["vitest.config.mts", path, "src/a.ts"],
+    });
+    expect(keys(result)).toEqual([key("vitest-config", path)]);
+    expect(result.violations[0].message).toBe(
+      `${path}: another Vitest config. Vitest loads vitest.config.ts before vitest.config.mts, and a workspace or projects file replaces its projects, so the coverage floor and the test selection there could be ignored. Remove it, or move what it does into vitest.config.mts.`,
+    );
+  });
+
+  it("pass: the config itself, and configs in node_modules", () => {
+    expect(
+      otherConfigViolations([
+        "vitest.config.mts",
+        "node_modules/x/vitest.config.ts",
+        "docs/vite.config.ts",
+        "src/vitest.configure.ts",
+        "vitest.config.mts.bak",
+      ]),
+    ).toEqual([]);
+    expect(isOtherVitestConfig("a/vitest.config.mts")).toBe(true);
   });
 });
 
@@ -1070,6 +1320,88 @@ describe("exceptions", () => {
       databaseUrl: "mysql://x/app_test",
     });
     expect(result).toEqual({ violations: [], problems: [], allowed: 2 });
+  });
+
+  // Code review of #392: one entry allowed any number of identical lines,
+  // and a test-skip entry every test skipped at run time in its file.
+  describe("allow one occurrence each", () => {
+    const line = "it.fails(";
+    const twoFails =
+      'it.fails(\n  "a #1",\n  () => {},\n);\nit.fails(\n  "b #2",\n  () => {},\n);\n';
+    const entry = exception({
+      rule: "test-skip",
+      target: "src/a.test.ts",
+      value: line,
+    });
+    const run = (entries, extra = {}) =>
+      check({
+        files: { "src/a.test.ts": twoFails },
+        changed: { "src/a.test.ts": [1, 5] },
+        exceptions: file(...entries),
+        ...extra,
+      });
+
+    it("so a second identical line needs a second entry", () => {
+      const one = run([entry]);
+      expect(keys(one)).toEqual([key("test-skip", "src/a.test.ts", line)]);
+      expect(one.allowed).toBe(1);
+      expect(run([entry, entry])).toEqual({
+        violations: [],
+        problems: [],
+        allowed: 2,
+      });
+    });
+
+    it("and an entry more than there are lines is stale", () => {
+      const result = check({
+        files: { "src/a.test.ts": twoFails },
+        exceptions: file(entry, entry, entry),
+      });
+      expect(result.violations).toEqual([]);
+      expect(result.problems).toEqual([
+        `${EXCEPTIONS}: exception 3 ${exceptionKey(entry)} no longer applies: what it allows is gone; remove it.`,
+      ]);
+    });
+
+    it("and a test-skip entry stands for one test skipped at run time", () => {
+      const skippedReport = (...names) => ({
+        testResults: [
+          {
+            name: "/repo/src/a.test.ts",
+            assertionResults: names.map((fullName) => ({
+              fullName,
+              status: "skipped",
+            })),
+          },
+        ],
+      });
+      const two = check({
+        files: { "src/a.test.ts": "it.skip(\n" },
+        exceptions: file(
+          exception({
+            rule: "test-skip",
+            target: "src/a.test.ts",
+            value: "it.skip(",
+          }),
+        ),
+        testReport: skippedReport("a", "b"),
+        databaseUrl: "mysql://x/t",
+      });
+      expect(keys(two)).toEqual([key("skipped-test", "src/a.test.ts", "b")]);
+      expect(two.allowed).toBe(1);
+      expect(
+        allowsAtRunTime(
+          { rule: "test-skip", target: "src/a.test.ts" },
+          { rule: "skipped-test", target: "src/a.test.ts", value: "a" },
+        ),
+      ).toBe(true);
+      expect(
+        allows(
+          { rule: "test-skip", target: "src/a.test.ts", value: "it.skip(" },
+          { rule: "skipped-test", target: "src/a.test.ts", value: "a" },
+        ),
+      ).toBe(false);
+    });
   });
 
   describe("are checked like the override approvals", () => {
@@ -1335,37 +1667,233 @@ describe("main", () => {
     write("src/lib/a.test.ts", 'it("a", () => {});\n');
     git("add", ".");
     git("commit", "-q", "-m", "test");
-    write(
-      "coverage/r.json",
+    const report = (status) =>
       JSON.stringify({
         testResults: [
           {
             name: join(repo, "src/lib/a.test.ts"),
-            assertionResults: [{ fullName: "a", status: "skipped" }],
+            assertionResults: [{ fullName: "a", status }],
           },
         ],
-      }),
-    );
+      });
+    const database = { TEST_DATABASE_URL: "mysql://x/app_test" };
+    write("coverage/r.json", report("passed"));
     expect(
-      await run(["--base", "main", "--test-report", "coverage/r.json"]),
+      await run(["--base", "main", "--test-report", "coverage/r.json"], {
+        env: database,
+      }),
     ).toBe(0);
-    expect(out[0]).toContain("skipped tests not checked");
+    expect(out[0]).toBe(
+      "Quality gates: nothing weakened against main; no test was skipped.",
+    );
+    write("coverage/r.json", report("skipped"));
     expect(
       await run(
         ["--base", "main", "--test-report", join(repo, "coverage/r.json")],
-        {
-          env: { TEST_DATABASE_URL: "mysql://x/app_test" },
-        },
+        { env: database },
       ),
     ).toBe(1);
     expect(err).toContain(
       '  - src/lib/a.test.ts: "a" was skipped, although TEST_DATABASE_URL was set; in CI every test must run.',
     );
     err = [];
-    expect(await run(["--base", "main", "--test-report", "missing.json"])).toBe(
-      1,
-    );
+    expect(
+      await run(["--base", "main", "--test-report", "missing.json"], {
+        env: database,
+      }),
+    ).toBe(1);
     expect(err.join("\n")).toContain("The Vitest JSON report is missing");
+  });
+
+  it("fails with a test report but without TEST_DATABASE_URL", async () => {
+    write("coverage/r.json", JSON.stringify({ testResults: [] }));
+    expect(
+      await run(["--base", "main", "--test-report", "coverage/r.json"], {
+        env: { TEST_DATABASE_URL: "" },
+      }),
+    ).toBe(1);
+    expect(err.join("\n")).toContain(
+      "TEST_DATABASE_URL is not set where this check runs",
+    );
+  });
+
+  describe("when tests are taken out of the run", () => {
+    // The base runs both test files.
+    const both = () =>
+      JSON.stringify({
+        testResults: ["src/lib/a.test.ts", "tests/db/b.test.ts"]
+          .filter((path) => existsSync(join(repo, path)))
+          .map((path) => ({
+            name: join(repo, path),
+            assertionResults: [{ fullName: path, status: "passed" }],
+          })),
+      });
+    const onlyA = () =>
+      JSON.stringify({
+        testResults: [
+          {
+            name: join(repo, "src/lib/a.test.ts"),
+            assertionResults: [{ fullName: "a", status: "passed" }],
+          },
+        ],
+      });
+    const args = ["--base", "main", "--test-report", "coverage/r.json"];
+    const database = { env: { TEST_DATABASE_URL: "mysql://x/app_test" } };
+
+    beforeEach(() => {
+      git("checkout", "-q", "main");
+      write(
+        "vitest.config.mts",
+        CONFIG.replace(
+          "  test: {\n",
+          '  test: {\n    include: ["src/**/*.test.ts", "tests/**/*.test.ts"],\n',
+        ),
+      );
+      write("src/lib/a.test.ts", 'it("a", () => {});\n');
+      write("tests/db/b.test.ts", 'it("b", () => {});\n');
+      git("add", ".");
+      git("commit", "-q", "-m", "tests");
+      git("checkout", "-q", "feature");
+      git("merge", "-q", "main");
+    });
+
+    it("passes while every test file runs", async () => {
+      write("coverage/r.json", both());
+      expect(await run(args, database)).toBe(0);
+    });
+
+    it("fails when an exclude drops the database tests", async () => {
+      write(
+        "vitest.config.mts",
+        readFileSync(join(repo, "vitest.config.mts"), "utf8").replace(
+          '"tests/**/*.test.ts"],\n',
+          '"tests/**/*.test.ts"],\n    exclude: ["tests/db/**"],\n',
+        ),
+      );
+      write("coverage/r.json", onlyA());
+      expect(await run(args, database)).toBe(1);
+      expect(err).toContain(
+        "  - tests/db/b.test.ts: this test file did not run, so its tests cannot catch anything. Vitest no longer selects it: check include, exclude and projects in vitest.config.mts.",
+      );
+    });
+
+    it("fails when the include no longer selects them", async () => {
+      write(
+        "vitest.config.mts",
+        readFileSync(join(repo, "vitest.config.mts"), "utf8").replace(
+          ', "tests/**/*.test.ts"]',
+          "]",
+        ),
+      );
+      write("coverage/r.json", onlyA());
+      expect(await run(args, database)).toBe(1);
+      expect(err.join("\n")).toContain(
+        "tests/db/b.test.ts: this test file did not run",
+      );
+    });
+
+    it("fails on a second config that Vitest would load first", async () => {
+      write(
+        "vitest.config.ts",
+        'export default { test: { include: ["src/lib/a.test.ts"] } };\n',
+      );
+      write("coverage/r.json", onlyA());
+      expect(await run(args, database)).toBe(1);
+      expect(err.join("\n")).toContain(
+        "vitest.config.ts: another Vitest config.",
+      );
+      expect(err.join("\n")).toContain(
+        "tests/db/b.test.ts: this test file did not run",
+      );
+      // Also without a report, as soon as the file is there.
+      err = [];
+      expect(await run(["--base", "main"])).toBe(1);
+      expect(err.join("\n")).toContain(
+        "vitest.config.ts: another Vitest config.",
+      );
+    });
+  });
+
+  describe("runs the base branch's copies of the checks in CI", () => {
+    const args = ["--base", "main", "--test-report", "coverage/r.json"];
+    const database = { TEST_DATABASE_URL: "mysql://x/app_test" };
+    const PRINT_ARGS =
+      'console.log(process.argv.slice(2).join(" ") + " " + process.env.QUALITY_GATES_BASE_COPY);\n';
+    const commitBaseCopies = (gates, changed = PRINT_ARGS) => {
+      git("checkout", "-q", "main");
+      write("scripts/check-quality-gates.mjs", gates);
+      write("scripts/check-changed-coverage.mjs", changed);
+      git("add", ".");
+      git("commit", "-q", "-m", "base checks");
+      git("checkout", "-q", "feature");
+      git("merge", "-q", "main");
+    };
+
+    beforeEach(() => {
+      write("coverage/r.json", JSON.stringify({ testResults: [] }));
+    });
+
+    it("says so when the base has no copies yet", async () => {
+      expect(await run(args, { env: database })).toBe(0);
+      expect(out).toEqual([
+        "Quality gates: nothing weakened against main; no test was skipped.",
+        "Quality gates: main has no scripts/check-quality-gates.mjs yet, so only this branch's copy of the checks ran.",
+      ]);
+    });
+
+    it("fails when the base's copy of this check fails, and shows its output", async () => {
+      commitBaseCopies(
+        `console.error("base copy: " + process.argv.slice(2).join(" ") + " " + process.env.${BASE_COPY_ENV});\nprocess.exitCode = 1;\n`,
+      );
+      // This branch loosens its own copy.
+      write("scripts/check-quality-gates.mjs", "// looser\n");
+      expect(await run(args, { env: database })).toBe(1);
+      expect(err).toEqual([
+        "Quality gates: the copy of scripts/check-quality-gates.mjs on main fails (exit 1):",
+        "base copy: --base main --test-report coverage/r.json 1",
+      ]);
+      expect(out.slice(1)).toEqual([
+        "Quality gates: the copy of scripts/check-changed-coverage.mjs on main passes:",
+        "--base main --min 80 1",
+      ]);
+    });
+
+    it("fails when the base's copy of the changed-lines gate fails, with the head's --min", async () => {
+      commitBaseCopies("// passes\n", `${PRINT_ARGS}process.exitCode = 3;\n`);
+      // This branch loosens its own copy, and raises --min.
+      write("scripts/check-changed-coverage.mjs", "// looser\n");
+      write(".github/workflows/ci.yml", CI.replace("--min 80", "--min 85"));
+      expect(await run(args, { env: database })).toBe(1);
+      expect(err).toEqual([
+        "Quality gates: the copy of scripts/check-changed-coverage.mjs on main fails (exit 3):",
+        "--base main --min 85 1",
+      ]);
+      expect(out.slice(1)).toEqual([
+        "Quality gates: the copy of scripts/check-quality-gates.mjs on main passes.",
+      ]);
+    });
+
+    it("runs once when the copies are the same, and never from the base's copy", async () => {
+      commitBaseCopies("process.exitCode = 1;\n");
+      expect(await run(args, { env: database })).toBe(0);
+      expect(out.at(-1)).toBe(
+        "Quality gates: the checks on main are the same as this branch's; they ran once.",
+      );
+      write("scripts/check-quality-gates.mjs", "// changed\n");
+      out = [];
+      expect(
+        await run(args, { env: { ...database, [BASE_COPY_ENV]: "1" } }),
+      ).toBe(0);
+      expect(out).toEqual([
+        "Quality gates: nothing weakened against main; no test was skipped.",
+      ]);
+    });
+
+    it("does not run them without a test report (a local run)", async () => {
+      commitBaseCopies("process.exitCode = 1;\n");
+      write("scripts/check-quality-gates.mjs", "// changed\n");
+      expect(await run(["--base", "main"])).toBe(0);
+    });
   });
 
   it("stops on bad arguments, an unknown base or a broken exceptions file", async () => {

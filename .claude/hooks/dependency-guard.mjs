@@ -3,12 +3,13 @@
 //
 // Before an Edit, Write, MultiEdit or Bash call that would add or change an
 // npm override, edit the override approvals, weaken the audit job, its
-// trigger or the workflow-level env/defaults in ci.yml, change npm's audit
-// settings, run `npm audit fix --force`, or change this guard, the policy
-// check or the policy section of AGENTS.md, it asks the user and shows them
-// the risks. In a permission mode where no one would be asked (acceptEdits,
-// bypassPermissions, dontAsk) it blocks the call and tells Claude to explain
-// the change to the user instead.
+// trigger, the workflow-level env or add another top-level key (such as
+// defaults) in ci.yml, create or write an .npmrc (the repository must not
+// have one), change npm's audit settings, run `npm audit fix --force`, or
+// change this guard, the policy check or the policy section of AGENTS.md, it
+// asks the user and shows them the risks. In a permission mode where no one
+// would be asked (acceptEdits, bypassPermissions, dontAsk) it blocks the call
+// and tells Claude to explain the change to the user instead.
 //
 // For Bash it reads the command the way the shell does, and looks at what
 // each command writes: the target of a redirect, `sed -i`, `cp`, `mv`, `rm`,
@@ -40,15 +41,40 @@ export const normalise = (path) => path.replaceAll("\\", "/");
 export const readCurrent = (path) =>
   existsSync(path) ? readFileSync(path, "utf8") : "";
 
-/** The file content after the call, for the file-editing tools. */
+/**
+ * A text with Windows line endings (CRLF) as Unix ones (LF). Claude Code's
+ * Edit finds an `old_string` whatever the line endings of the file, so the
+ * guard compares the texts this way too.
+ */
+export const lf = (text) => text.replaceAll("\r\n", "\n");
+
+/** An edit the guard cannot repeat: its `old_string` is not in the file. */
+export class EditMismatch extends Error {}
+
+/**
+ * The file content after the call, for the file-editing tools, with LF line
+ * endings. An empty `old_string` creates a file that does not exist yet (and
+ * changes nothing in one that does: Claude Code refuses that). Throws
+ * EditMismatch when an `old_string` is not in the text: Claude Code may still
+ * find it (it also matches curly quotes as straight ones), so the guard
+ * cannot tell what the edit does.
+ */
 export function contentAfter(tool, input, before) {
-  if (tool === "Write") return input.content ?? "";
+  if (tool === "Write") return lf(input.content ?? "");
   const edits = tool === "MultiEdit" ? (input.edits ?? []) : [input];
-  let text = before;
+  let text = lf(before);
   for (const edit of edits) {
-    const from = edit.old_string ?? "";
-    const to = edit.new_string ?? "";
-    if (from === "") continue;
+    const from = lf(edit.old_string ?? "");
+    const to = lf(edit.new_string ?? "");
+    if (from === "") {
+      if (text === "") text = to;
+      continue;
+    }
+    if (!text.includes(from)) {
+      throw new EditMismatch(
+        "the text to replace is not in the file as the guard reads it",
+      );
+    }
     text = edit.replace_all
       ? text.split(from).join(to)
       : text.replace(from, () => to);
@@ -97,6 +123,35 @@ export function yamlBlock(text, key, indent) {
   return [lines[start], ...(end === -1 ? rest : rest.slice(0, end))].join("\n");
 }
 
+// The workflow-level keys of ci.yml that cannot change how the audit runs,
+// written plainly; `on:` and `env:` are compared on their own. Any other
+// top-level line (`defaults:`, or a key in another YAML spelling such as
+// `"defaults":`, `defaults :` or `? defaults`) counts: the policy check
+// refuses it.
+const PLAIN_TOP_LEVEL =
+  /^(name|run-name|on|permissions|env|concurrency|jobs):(\s|$)/;
+
+/**
+ * The other top-level lines of a YAML text (see PLAIN_TOP_LEVEL), each with
+ * the lines below it that are not blank or comments, joined by newlines.
+ */
+export function otherTopLevel(text) {
+  const blocks = [];
+  let block = null;
+  for (const line of text.split("\n")) {
+    if (line.trim() === "" || line.trim().startsWith("#")) continue;
+    if (line.startsWith(" ")) {
+      block?.push(line);
+    } else if (PLAIN_TOP_LEVEL.test(line)) {
+      block = null;
+    } else {
+      block = [line];
+      blocks.push(block);
+    }
+  }
+  return blocks.map((lines) => lines.join("\n"));
+}
+
 /** The text under `heading` in a Markdown file, up to the next heading of level 1 to 3, or null. */
 export function markdownSection(text, heading) {
   const start = text.indexOf(heading);
@@ -107,10 +162,11 @@ export function markdownSection(text, heading) {
     : text.slice(start, start + heading.length + next);
 }
 
-// The .npmrc settings that change what `npm audit` checks; the same list as
-// NPMRC_AUDIT_KEYS in scripts/check-dependency-policy.mjs (a test compares
-// them). Copied rather than imported, so the guard does not depend on it.
-const NPMRC_AUDIT_KEYS = [
+// The npm settings that change what `npm audit` checks, for
+// `npm config set` into the user's ~/.npmrc (it reaches the audits run on
+// this machine). The repository must not have an .npmrc at all, so any
+// write to one there counts, whatever it sets.
+export const NPMRC_AUDIT_KEYS = [
   "audit",
   "audit-level",
   "omit",
@@ -118,6 +174,13 @@ const NPMRC_AUDIT_KEYS = [
   "production",
   "only",
   "registry",
+  // npm audit then never asks the registry and finds nothing.
+  "offline",
+  // npm audit then checks fresh versions instead of the locked ones.
+  "package-lock",
+  // These point npm at another settings file.
+  "userconfig",
+  "globalconfig",
 ];
 
 /** Whether an npm setting name changes what the audit checks. */
@@ -132,29 +195,23 @@ export function isAuditSetting(name) {
   return NPMRC_AUDIT_KEYS.includes(key) || key.endsWith(":registry");
 }
 
-/** The lines of an .npmrc that change what the audit checks. */
-export function auditSettingsOf(npmrc) {
-  return npmrc
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(
-      (line) =>
-        line !== "" &&
-        !line.startsWith("#") &&
-        !line.startsWith(";") &&
-        isAuditSetting(line.split("=")[0]),
-    )
-    .join("\n");
-}
+/** Whether a file name is .npmrc, in any letter case (macOS opens `.NPMRC` as `.npmrc`). */
+const isNpmrcName = (name) => name.toLowerCase() === ".npmrc";
+
+const NPMRC_CHANGE =
+  "creates or writes an .npmrc: the repository must not have one, and npm settings in an .npmrc (offline, package-lock, omit, registry and many more) can make the audit pass with vulnerable packages in the lockfile";
 
 /** The dependency policy (a subsection of section 7) of AGENTS.md, or null. */
 export const policySection = (text) => markdownSection(text, POLICY_HEADING);
 
 /** Why a file change needs approval, or null. */
 export function fileChange(path, before, after) {
-  if (before === after) return null;
   const name = basename(path);
   if (path.includes("/node_modules/")) return null;
+  // Any write, even one that leaves the text as it is: an empty Write
+  // creates the file.
+  if (isNpmrcName(name)) return NPMRC_CHANGE;
+  if (before === after) return null;
 
   if (path.endsWith("/.github/dependency-overrides.json")) {
     return "changes the approvals of npm overrides (.github/dependency-overrides.json)";
@@ -174,17 +231,12 @@ export function fileChange(path, before, after) {
     const parts = (text) => [
       yamlBlock(text, "on", 0),
       yamlBlock(text, "env", 0),
-      yamlBlock(text, "defaults", 0),
+      otherTopLevel(text),
       yamlBlock(text, "dependency-audit", 2),
     ];
     return isDeepStrictEqual(parts(before), parts(after))
       ? null
-      : "changes the CI trigger, the workflow-level env or defaults, or the dependency-audit job in .github/workflows/ci.yml";
-  }
-  if (name === ".npmrc") {
-    return auditSettingsOf(before) !== auditSettingsOf(after)
-      ? "changes npm's audit settings in .npmrc"
-      : null;
+      : "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml";
   }
   if (name === "AGENTS.md") {
     return policySection(before) !== policySection(after)
@@ -1067,7 +1119,7 @@ export function writesOf(command) {
 // --- Which files the dependency guard watches -------------------------------
 
 const GUARDED_NAMES =
-  /package\.json|dependency-overrides\.json|\.npmrc|workflows\/ci\.ya?ml|check-dependency-policy\.mjs|dependency-guard\.mjs|\.claude\/settings(\.local)?\.json|AGENTS\.md/;
+  /package\.json|dependency-overrides\.json|\.[nN][pP][mM][rR][cC]|workflows\/ci\.ya?ml|check-dependency-policy\.mjs|dependency-guard\.mjs|\.claude\/settings(\.local)?\.json|AGENTS\.md/;
 // The guarded files, relative to the repository. A file anywhere with one of
 // these distinctive names counts (after a `cd`, a bare name is all the
 // command shows); settings files only below a .claude directory or bare.
@@ -1186,7 +1238,9 @@ const isGuardedPath = pathMatcher(
 const isBareSettings = (text) =>
   /^(?:\.\/)?settings(\.local)?\.json$/.test(normalise(text));
 const isGuardedWord = (target, options) =>
-  isGuardedPath(target.text, options) || isBareSettings(target.text);
+  isGuardedPath(target.text, options) ||
+  isBareSettings(target.text) ||
+  isNpmrcName(basename(normalise(target.text)));
 
 // Code that writes or removes files: node's fs, python's open() and os,
 // perl's and awk's open and print >.
@@ -1289,6 +1343,35 @@ function packageManagerChange(command, exported) {
   if (keys.some(isAuditSetting)) {
     return "changes npm's audit configuration";
   }
+  // npm set and npm config set|delete|edit|fix write the user's ~/.npmrc, or
+  // the repository's .npmrc with --location=project, or the file given with
+  // --userconfig or --globalconfig, whatever setting they change.
+  const writesConfig =
+    sub === "set" ||
+    ((sub === "config" || sub === "c") &&
+      ["set", "delete", "edit", "fix"].includes(action));
+  if (writesConfig) {
+    const opts = getopt(command.args, NPM_VALUES);
+    const fromEnv = (name) =>
+      [...command.assignments, ...exported]
+        .filter((text) => text.toLowerCase().startsWith(`npm_config_${name}=`))
+        .map((text) => text.slice(text.indexOf("=") + 1));
+    const locations = [
+      ...opts.values("--location", "-L"),
+      ...fromEnv("location"),
+    ];
+    const files = [
+      ...opts.values("--userconfig", "--globalconfig"),
+      ...fromEnv("userconfig"),
+      ...fromEnv("globalconfig"),
+    ];
+    if (
+      locations.includes("project") ||
+      files.some((file) => isGuardedWord(word(file)))
+    ) {
+      return `${NPMRC_CHANGE} (through \`npm config\`)`;
+    }
+  }
   if (
     sub === "audit" &&
     action === "fix" &&
@@ -1388,7 +1471,7 @@ export function decide(input, { readFile = readCurrent } = {}) {
       what = commandChange(String(args.command ?? ""));
     } else if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
       const path = normalise(String(args.file_path ?? ""));
-      const before = readFile(path);
+      const before = lf(readFile(path));
       what = fileChange(path, before, contentAfter(tool, args, before));
     }
     return what ? respond(mode, what) : null;

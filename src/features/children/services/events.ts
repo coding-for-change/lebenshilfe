@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { EventType, type Prisma } from "@/generated/prisma";
+import { UserError } from "@/lib/action-result";
+import { deleteObjects } from "@/lib/storage";
 import {
   entryAudit,
   entryChanges,
@@ -155,9 +157,35 @@ export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
   });
 }
 
+/**
+ * Brings a deleted work or indirect entry back, always without a signature.
+ * A signed entry the Schulbegleiter withdrew and then entered again would
+ * otherwise be billed twice. Like an admin's correction, the restored entry is
+ * billed only after the Schulbegleiter confirms it with a new signature
+ * (`signWorkEvents`). Returns the restored entry and the storage key of the
+ * signature it lost (null if it had none), so the caller can remove the file
+ * once nothing else points at it.
+ */
 export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
   return prisma.$transaction(async (tx) => {
     const target = await tx.event.findUniqueOrThrow({ where: { id } });
+    // Only these show in the child's history. A sick day restored without a
+    // signature could never be confirmed again (signWorkEvents skips it).
+    if (target.type !== EventType.WORK && target.type !== EventType.INDIRECT) {
+      throw new UserError(
+        "Dieser Eintrag kann nicht wiederhergestellt werden.",
+      );
+    }
+
+    // Claims the row: a live entry is never "restored", which would strip its
+    // signature, and of two restores sent at once only the first goes through.
+    const { count } = await tx.event.updateMany({
+      where: { id, deleted: true },
+      data: { deleted: false, signatureKey: null },
+    });
+    if (count === 0) {
+      throw new UserError("Dieser Eintrag ist nicht gelöscht.");
+    }
 
     // Undoing an edit: the unsigned replacement that was created when this row
     // was soft-deleted leaves the calendar too, otherwise both versions would
@@ -185,12 +213,11 @@ export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
       });
     }
 
-    const restored = await tx.event.update({
-      where: { id },
-      data: { deleted: false },
-    });
+    const restored = await tx.event.findUniqueOrThrow({ where: { id } });
     await recordAudit(tx, [
-      entryAudit("ENTRY_RESTORED", actor, restored),
+      entryAudit("ENTRY_RESTORED", actor, restored, {
+        signatureRemoved: target.signatureKey !== null,
+      }),
       ...replacements.map((r) =>
         entryAudit("ENTRY_DELETED", actor, r, {
           mode: "soft",
@@ -208,8 +235,27 @@ export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
           ]
         : []),
     ]);
-    return restored;
+    return { restored, removedSignatureKey: target.signatureKey };
   });
+}
+
+/**
+ * How many rows still point at a signature image. One image can sign several
+ * entries (one per child, or one confirmation for several entries), and a
+ * Vertretung or indirect-service request shares its image with its entry.
+ */
+export async function countSignatureKeyReferences(key: string) {
+  const [events, requests, reports] = await Promise.all([
+    prisma.event.count({ where: { signatureKey: key } }),
+    prisma.pendingVertretungRequest.count({ where: { signatureKey: key } }),
+    prisma.monthlyReport.count({ where: { supervisorSignatureKey: key } }),
+  ]);
+  return events + requests + reports;
+}
+
+/** Deletes a signature image from storage. Never throws, see deleteObjects. */
+export async function deleteSignatureFile(key: string) {
+  return deleteObjects([key]);
 }
 
 export async function listWorkEventsForChildInRange(

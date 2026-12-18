@@ -165,6 +165,9 @@ export type UnsignedEntry = {
   startTime: string | null;
   endTime: string | null;
   type: "WORK" | "INDIRECT";
-  /** true: an admin corrected a signed entry; false: an admin created it. */
+  /**
+   * true: an admin corrected a signed entry; false: an admin created it, or
+   * restored a deleted entry (which comes back without a signature).
+   */
   isCorrection: boolean;
 };

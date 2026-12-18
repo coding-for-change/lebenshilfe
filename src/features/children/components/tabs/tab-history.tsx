@@ -327,11 +327,19 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     });
   };
 
-  const handleRestore = (id: string) => {
+  // A restored entry comes back without a signature. It is billed only once
+  // the Schulbegleiter confirms it again in the app, like an admin's correction.
+  const handleRestore = (e: WorkEvent) => {
+    const confirmation = e.signed
+      ? `Eintrag wiederherstellen?\n\nDie Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn ${e.userName} ihn in der App neu bestätigt hat.`
+      : `Eintrag wiederherstellen?\n\nEr wird erst abgerechnet, wenn ${e.userName} ihn in der App bestätigt hat.`;
+    if (!confirm(confirmation)) return;
     startTransition(async () => {
       try {
-        await runAction(restoreWorkEventAsAdminAction(id));
-        toast.success("Eintrag wiederhergestellt.");
+        await runAction(restoreWorkEventAsAdminAction(e.id));
+        toast.success(
+          "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat.",
+        );
         reload();
       } catch (err) {
         toast.error(
@@ -554,12 +562,16 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                                   variant="ghost"
                                   size="icon"
                                   className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                  onClick={() => handleRestore(r.id)}
+                                  onClick={() => handleRestore(r)}
                                 >
                                   <Undo2 className="h-4 w-4" />
                                 </Button>
                               </TooltipTrigger>
-                              <TooltipContent>Wiederherstellen</TooltipContent>
+                              <TooltipContent>
+                                {r.signed
+                                  ? "Wiederherstellen (ohne Unterschrift)"
+                                  : "Wiederherstellen"}
+                              </TooltipContent>
                             </Tooltip>
                           ) : (
                             <>

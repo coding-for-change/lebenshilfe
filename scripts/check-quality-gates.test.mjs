@@ -4,13 +4,16 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { configDefaults } from "vitest/config";
 import { createScopeMatcher } from "./check-changed-coverage.mjs";
 import {
   AGGREGATOR_CANONICAL,
@@ -19,7 +22,6 @@ import {
   allows,
   allowsAtRunTime,
   applyExceptions,
-  BASE_COPY_ENV,
   blankLiterals,
   changedLinesMin,
   checkQualityGates,
@@ -32,6 +34,8 @@ import {
   isCodeFile,
   isOtherVitestConfig,
   isTestFile,
+  jobCount,
+  jobDifference,
   jobEnv,
   jobNeeds,
   jobSteps,
@@ -44,8 +48,11 @@ import {
   objectEntries,
   otherConfigViolations,
   parseArgs,
+  parseRenames,
+  renamedTestViolations,
   REQUIRED_TEST_GLOBS,
   RULES,
+  SELF,
   scopeSourceViolations,
   scopeViolations,
   skippedTestViolations,
@@ -54,6 +61,7 @@ import {
   testSelection,
   testSelectionGlobs,
   testScriptViolations,
+  TESTS_JOB_CANONICAL,
   testsJobViolations,
   thresholdsOf,
   thresholdViolations,
@@ -97,6 +105,18 @@ export default defineConfig({
 });
 `;
 
+// The test job as ci.yml has it: its canonical copy, with comments and blank
+// lines, which do not count.
+const TEST_JOB = TESTS_JOB_CANONICAL.replace(
+  "    services:\n",
+  "\n    # A throwaway database for the tests.\n    services:\n",
+)
+  .replaceAll("\n      - name: ", "\n\n      - name: ")
+  .replace(
+    "      - name: Check coverage of changed lines\n",
+    "      # The lines a pull request changes.   \n      - name: Check coverage of changed lines\n",
+  );
+
 const CI = `name: CI
 
 on:
@@ -108,32 +128,7 @@ jobs:
     steps:
       - run: npm run lint
 
-  test:
-    name: Tests
-    runs-on: ubuntu-latest
-    env:
-      TEST_DATABASE_URL: mysql://root:x@127.0.0.1:3306/app_test
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Run tests with coverage
-        run: npm run test:coverage
-
-      # The lines a pull request changes.
-      - name: Check coverage of changed lines
-        if: \${{ !cancelled() && github.event_name == 'pull_request' }}
-        env:
-          BASE_REF: \${{ github.base_ref }}
-        run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80
-
-      - name: Check that the test gates are not weakened
-        if: \${{ !cancelled() && github.event_name == 'pull_request' }}
-        env:
-          BASE_REF: \${{ github.base_ref }}
-        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json
+${TEST_JOB}
 
   # Required by branch protection.
   all-required:
@@ -183,10 +178,14 @@ const exception = (key, patch = {}) => ({
   ...patch,
 });
 
+/** An exceptions file with `entries`. */
+const file = (...entries) => ({ $comment: "x", exceptions: entries });
+
 /**
  * checkQualityGates() for a base and a head that differ by `head` (and
- * `base`). `files`: the head's files by path; `changed`: the added lines per
- * path (all lines of a file when `true`).
+ * `base`). `files`: the head's files by path (also the repository's files,
+ * unless `repoFiles` says otherwise); `changed`: the added lines per path
+ * (all lines of a file when `true`).
  */
 function check({
   base = {},
@@ -197,7 +196,9 @@ function check({
   testReport,
   databaseUrl,
   testFiles,
-  repoFiles,
+  repoFiles = Object.keys(files),
+  renames,
+  mustRun = createScopeMatcher(REQUIRED_TEST_GLOBS, []),
 } = {}) {
   const readFile = (path) => files[path] ?? null;
   const changes = new Map(
@@ -227,6 +228,8 @@ function check({
     testReport,
     testFiles,
     files: repoFiles,
+    renames,
+    mustRun,
     repoRoot: "/repo",
     databaseUrl,
   });
@@ -419,16 +422,28 @@ describe("workflow helpers", () => {
     const steps = jobSteps(jobs.get("test"));
     expect(steps.map((step) => step.get("name"))).toEqual([
       "Checkout repository",
+      "Setup Node.js",
+      "Install dependencies",
+      "Generate Prisma Client",
+      "Apply migrations to the test database",
       "Run tests with coverage",
       "Check coverage of changed lines",
       "Check that the test gates are not weakened",
+      "Upload coverage report",
     ]);
-    expect(steps[2].env("BASE_REF")).toBe("${{ github.base_ref }}");
+    expect(steps[6].env("BASE_REF")).toBe("${{ github.base_ref }}");
     expect(steps[0].env("BASE_REF")).toBeUndefined();
     expect(jobEnv(jobs.get("test"), "TEST_DATABASE_URL")).toMatch(/^mysql:/);
     expect(jobEnv(jobs.get("lint"), "TEST_DATABASE_URL")).toBeUndefined();
     expect(jobSteps(["    runs-on: x"])).toEqual([]);
     expect(workflowJobs("name: x\n").size).toBe(0);
+  });
+
+  it("counts how often a job is defined", () => {
+    expect(jobCount(CI, "test")).toBe(1);
+    expect(jobCount(`${CI}\n${TEST_JOB}\n`, "test")).toBe(2);
+    expect(jobCount(CI, "docs")).toBe(0);
+    expect(jobCount(null, "test")).toBe(0);
   });
 
   it("reads needs as an inline list, one id or a block list", () => {
@@ -630,6 +645,15 @@ describe("the test:coverage script", () => {
 
 describe("the test job", () => {
   const ci = (from, to) => keys(check({ head: { ci: replace(CI, from, to) } }));
+  const definition = key("tests-job", "definition");
+  const DATABASE_URL =
+    "      TEST_DATABASE_URL: mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test\n";
+  const TEST_STEP =
+    "      - name: Run tests with coverage\n        run: npm run test:coverage\n";
+  const CHANGED_LINES_STEP =
+    '        run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80\n';
+  const GATE_STEP =
+    '        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json\n';
 
   // Code review of #392: an empty TEST_DATABASE_URL on the test step skipped
   // the database tests; the same on the gate step hid it.
@@ -644,23 +668,19 @@ describe("the test job", () => {
       },
     });
     expect(keys(result)).toEqual([
+      definition,
       key("tests-job", "Run tests with coverage TEST_DATABASE_URL"),
     ]);
-    expect(result.violations[0].message).toBe(
+    expect(result.violations[1].message).toBe(
       '.github/workflows/ci.yml: the step "Run tests with coverage" sets its own TEST_DATABASE_URL; only the job\'s env may, so the tests and the checks see the same database.',
     );
-    expect(
-      ci(
-        '        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json\n',
-        '        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json\n',
-      ),
-    ).toEqual([]);
     expect(
       ci(
         "          BASE_REF: ${{ github.base_ref }}\n        run: node scripts/check-quality-gates.mjs",
         "          BASE_REF: ${{ github.base_ref }}\n          TEST_DATABASE_URL: x\n        run: node scripts/check-quality-gates.mjs",
       ),
     ).toEqual([
+      definition,
       key(
         "tests-job",
         "Check that the test gates are not weakened TEST_DATABASE_URL",
@@ -668,18 +688,30 @@ describe("the test job", () => {
     ]);
   });
 
-  it("must exist", () => {
+  it("must exist, once", () => {
     expect(ci("  test:\n", "  tests:\n")).toContain(
       key("tests-job", "missing"),
     );
     expect(testsJobViolations(null)[0].message).toBe(
       '.github/workflows/ci.yml: the "test" job is missing, so no tests run.',
     );
+    // A weakened copy above the canonical one, which this check reads.
+    const twice = replace(
+      CI,
+      "  test:\n",
+      `${TEST_JOB.replace(TEST_STEP, "")}\n\n  test:\n`,
+    );
+    expect(testsJobViolations(twice)).toEqual([
+      expect.objectContaining({ rule: "tests-job", target: "duplicate" }),
+    ]);
+    expect(testsJobViolations(twice)[0].message).toBe(
+      '.github/workflows/ci.yml: the "test" job is defined more than once; this check reads only the last one.',
+    );
   });
 
   it("may not be conditional or allowed to fail", () => {
     expect(ci("    name: Tests\n", "    name: Tests\n    if: false\n")).toEqual(
-      [key("tests-job", "if")],
+      [definition, key("tests-job", "if")],
     );
     const result = check({
       head: {
@@ -690,51 +722,208 @@ describe("the test job", () => {
         ),
       },
     });
-    expect(keys(result)).toEqual([key("tests-job", "continue-on-error")]);
-    expect(result.violations[0].message).toBe(
+    expect(keys(result)).toEqual([
+      definition,
+      key("tests-job", "continue-on-error"),
+    ]);
+    expect(result.violations[1].message).toBe(
       '.github/workflows/ci.yml: the "test" job has `continue-on-error:`; it must always run and fail the build.',
     );
   });
 
   it("must keep TEST_DATABASE_URL", () => {
-    expect(
-      ci(
-        "      TEST_DATABASE_URL: mysql://root:x@127.0.0.1:3306/app_test\n",
-        "      OTHER: x\n",
-      ),
-    ).toEqual([key("tests-job", "TEST_DATABASE_URL")]);
-    expect(
-      ci(
-        "    env:\n      TEST_DATABASE_URL: mysql://root:x@127.0.0.1:3306/app_test\n",
-        "",
-      ),
-    ).toEqual([key("tests-job", "TEST_DATABASE_URL")]);
+    expect(ci(DATABASE_URL, "      OTHER: x\n")).toEqual([
+      definition,
+      key("tests-job", "TEST_DATABASE_URL"),
+    ]);
+    expect(ci(`    env:\n${DATABASE_URL}`, "")).toEqual([
+      definition,
+      key("tests-job", "TEST_DATABASE_URL"),
+    ]);
   });
 
   it("must run npm run test:coverage, unconditionally", () => {
     expect(ci("run: npm run test:coverage", "run: npm test")).toEqual([
+      definition,
       key("tests-job", "npm run test:coverage"),
     ]);
     expect(
       ci("run: npm run test:coverage", "run: npm run test:coverage || true"),
-    ).toEqual([key("tests-job", "npm run test:coverage")]);
+    ).toEqual([definition, key("tests-job", "npm run test:coverage")]);
     expect(
       ci(
         "        run: npm run test:coverage\n",
         "        run: npm run test:coverage\n        continue-on-error: true\n",
       ),
-    ).toEqual([key("tests-job", "npm run test:coverage continue-on-error")]);
+    ).toEqual([
+      definition,
+      key("tests-job", "npm run test:coverage continue-on-error"),
+    ]);
     expect(
       ci(
         "      - name: Run tests with coverage\n",
         "      - name: Run tests with coverage\n        if: github.event_name == 'push'\n",
       ),
-    ).toEqual([key("tests-job", "npm run test:coverage if")]);
+    ).toEqual([definition, key("tests-job", "npm run test:coverage if")]);
+  });
+
+  // Code review of #392 (N1): keys that no rule named switched the tests and
+  // both gates off, and CI stayed green.
+  describe("must be its canonical copy", () => {
+    const shellTrue = (step) =>
+      step.replace(/( +)run: /, '$1shell: "true {0}"\n$1run: ');
+
+    it.each([
+      [
+        'shell: "true {0}" on the test, changed-lines and gate steps',
+        (text) =>
+          [TEST_STEP, CHANGED_LINES_STEP, GATE_STEP].reduce(
+            (changed, step) => replace(changed, step, shellTrue(step)),
+            text,
+          ),
+      ],
+      [
+        'a job-level defaults: run: shell: "true {0}"',
+        (text) =>
+          replace(
+            text,
+            "    runs-on: ubuntu-latest\n\n    # A throwaway",
+            '    runs-on: ubuntu-latest\n    defaults:\n      run:\n        shell: "true {0}"\n\n    # A throwaway',
+          ),
+      ],
+      [
+        "an added step that empties the gate before it runs",
+        (text) =>
+          replace(
+            text,
+            "      - name: Check that the test gates are not weakened\n",
+            "      - run: cd scripts && echo > check-quality-gates.mjs\n\n      - name: Check that the test gates are not weakened\n",
+          ),
+      ],
+      [
+        "working-directory: on the gate step",
+        (text) =>
+          replace(
+            text,
+            GATE_STEP,
+            `        working-directory: /tmp\n${GATE_STEP}`,
+          ),
+      ],
+      [
+        "another env key in the job",
+        (text) =>
+          replace(
+            text,
+            DATABASE_URL,
+            `${DATABASE_URL}      NODE_OPTIONS: --require ./x.js\n`,
+          ),
+      ],
+      [
+        "the gate moved before the tests",
+        (text) => {
+          const gate = text.slice(
+            text.indexOf("      - name: Check that the test gates"),
+            text.indexOf("      - name: Upload coverage report"),
+          );
+          return replace(
+            replace(text, gate, ""),
+            "      - name: Run tests with coverage\n",
+            `${gate}      - name: Run tests with coverage\n`,
+          );
+        },
+      ],
+      [
+        "timeout-minutes on the job",
+        (text) =>
+          replace(
+            text,
+            "    name: Tests\n",
+            "    name: Tests\n    timeout-minutes: 1\n",
+          ),
+      ],
+      [
+        "a trailing comment on a run line",
+        (text) =>
+          replace(
+            text,
+            "        run: npm run test:coverage\n",
+            "        run: npm run test:coverage # x\n",
+          ),
+      ],
+      [
+        "another services image",
+        (text) => text.replace(/mysql:8\.0@sha256:[0-9a-f]+/, "mysql:8.0"),
+      ],
+      [
+        "a raised --min (the canonical copy must change too)",
+        (text) => replace(text, "--min 80", "--min 85"),
+      ],
+    ])("refuses %s", (_, change) => {
+      const result = check({ head: { ci: change(CI) } });
+      expect(keys(result)).toContain(definition);
+      expect(
+        result.violations.find((v) => v.target === "definition").message,
+      ).toMatch(
+        /^\.github\/workflows\/ci\.yml: the "test" job differs from its canonical copy in scripts\/check-quality-gates\.mjs: expected .*, found .*\. Any other key \(such as shell:, working-directory:, defaults: or env:\), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ\. If a person approved the change, change the canonical copy too\.$/,
+      );
+    });
+
+    it("names the first line that differs", () => {
+      const [found] = testsJobViolations(
+        replace(CI, GATE_STEP, shellTrue(GATE_STEP)),
+      );
+      expect(found.message).toContain(
+        `expected \`run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json\`, found \`shell: "true {0}"\``,
+      );
+      const canonical = TESTS_JOB_CANONICAL.split("\n");
+      expect(
+        jobDifference(canonical.slice(1, -1), TESTS_JOB_CANONICAL),
+      ).toEqual({ expected: "path: coverage/", found: null });
+      expect(
+        jobDifference(
+          [...canonical.slice(1), "      - run: echo more"],
+          TESTS_JOB_CANONICAL,
+        ),
+      ).toEqual({ expected: null, found: "- run: echo more" });
+      expect(jobDifference(canonical.slice(1), TESTS_JOB_CANONICAL)).toBeNull();
+    });
+
+    it("lets comments, blank lines and action versions change", () => {
+      expect(
+        ci(
+          "      # The lines a pull request changes.   \n",
+          "\n      # Which lines count, and why.\n\n",
+        ),
+      ).toEqual([]);
+      expect(
+        ci(
+          "        uses: actions/checkout@v7\n",
+          "        uses: actions/checkout@8f4b7f84864484a7bf31766abe9204da3cbe65b3 # v8\n",
+        ),
+      ).toEqual([]);
+      expect(
+        ci(
+          "        uses: actions/checkout@v7\n",
+          "        uses: someone/checkout@v7\n",
+        ),
+      ).toEqual([definition]);
+    });
+
+    it("is the repository's own test job", () => {
+      const ciYml = readFileSync(
+        join(REPO, ".github/workflows/ci.yml"),
+        "utf8",
+      );
+      expect(
+        jobDifference(workflowJobs(ciYml).get("test"), TESTS_JOB_CANONICAL),
+      ).toBeNull();
+    });
   });
 });
 
 describe("the changed-lines gate", () => {
   const ci = (from, to) => keys(check({ head: { ci: replace(CI, from, to) } }));
+  const definition = key("tests-job", "definition");
   const step = (to) =>
     ci(
       'run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80',
@@ -747,16 +936,20 @@ describe("the changed-lines gate", () => {
         '        run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80\n',
         "",
       ),
-    ).toEqual([key("changed-lines-step", "missing")]);
+    ).toEqual([definition, key("changed-lines-step", "missing")]);
   });
 
-  it("may not lower --min, but may raise it", () => {
+  it("may not lower --min; raising it changes the canonical copy too", () => {
     const result = check({ head: { ci: replace(CI, "--min 80", "--min 70") } });
-    expect(keys(result)).toEqual([key("changed-lines-min", "--min", 70)]);
-    expect(result.violations[0].message).toBe(
+    expect(keys(result)).toEqual([
+      definition,
+      key("changed-lines-min", "--min", 70),
+    ]);
+    expect(result.violations[1].message).toBe(
       ".github/workflows/ci.yml: the changed-lines gate drops from --min 80 to --min 70.",
     );
-    expect(ci("--min 80", "--min 85")).toEqual([]);
+    expect(ci("--min 80", "--min 85")).toEqual([definition]);
+    expect(minViolations(CI, replace(CI, "--min 80", "--min 85"))).toEqual([]);
     expect(minViolations(null, CI)).toEqual([]);
   });
 
@@ -765,17 +958,17 @@ describe("the changed-lines gate", () => {
       step(
         'run: node scripts/check-changed-coverage.mjs --base "origin/main" --min 80',
       ),
-    ).toEqual([key("changed-lines-step", "run")]);
+    ).toEqual([definition, key("changed-lines-step", "run")]);
     expect(
       step(
         'run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF"',
       ),
-    ).toEqual([key("changed-lines-step", "run")]);
+    ).toEqual([definition, key("changed-lines-step", "run")]);
     expect(
       step(
         'run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80 || true',
       ),
-    ).toEqual([key("changed-lines-step", "run")]);
+    ).toEqual([definition, key("changed-lines-step", "run")]);
   });
 
   it("must keep its if:, BASE_REF and no continue-on-error", () => {
@@ -784,23 +977,24 @@ describe("the changed-lines gate", () => {
         "      - name: Check coverage of changed lines\n        if: ${{ !cancelled() && github.event_name == 'pull_request' }}",
         "      - name: Check coverage of changed lines\n        if: false",
       ),
-    ).toEqual([key("changed-lines-step", "if")]);
+    ).toEqual([definition, key("changed-lines-step", "if")]);
     expect(
       ci(
         "          BASE_REF: ${{ github.base_ref }}\n        run: node scripts/check-changed",
         "          BASE_REF: main\n        run: node scripts/check-changed",
       ),
-    ).toEqual([key("changed-lines-step", "BASE_REF")]);
+    ).toEqual([definition, key("changed-lines-step", "BASE_REF")]);
     expect(
       step(
         'run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80\n        continue-on-error: true',
       ),
-    ).toEqual([key("changed-lines-step", "continue-on-error")]);
+    ).toEqual([definition, key("changed-lines-step", "continue-on-error")]);
   });
 });
 
 describe("the quality-gate step", () => {
   const ci = (from, to) => keys(check({ head: { ci: replace(CI, from, to) } }));
+  const definition = key("tests-job", "definition");
 
   it("must exist and run exactly this check", () => {
     expect(
@@ -808,8 +1002,9 @@ describe("the quality-gate step", () => {
         '        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json\n',
         "",
       ),
-    ).toEqual([key("quality-gates-step", "missing")]);
+    ).toEqual([definition, key("quality-gates-step", "missing")]);
     expect(ci(" --test-report coverage/test-report.json", "")).toEqual([
+      definition,
       key("quality-gates-step", "run"),
     ]);
   });
@@ -821,6 +1016,7 @@ describe("the quality-gate step", () => {
         "      - name: Check that the test gates are not weakened\n        if: ${{ github.event_name == 'pull_request' }}\n        continue-on-error: true",
       ),
     ).toEqual([
+      definition,
       key("quality-gates-step", "if"),
       key("quality-gates-step", "continue-on-error"),
     ]);
@@ -961,22 +1157,39 @@ describe("added lines", () => {
     );
   });
 
-  it("let normal tests, skip words in strings and lines that were already there through", () => {
+  it("let normal tests and skip words in strings or outside test files through", () => {
     const files = {
       "src/lib/a.test.ts": `${TEST}it("names it.skip(x)", () => {}); // not .only\n`,
-      "src/lib/b.test.ts": 'it.skip("old", () => {});\nit("new", () => {});\n',
       "src/lib/c.ts": "export const skip = (x) => x.skip(1);\n",
     };
     expect(
       check({
         files,
-        changed: {
-          "src/lib/a.test.ts": true,
-          "src/lib/b.test.ts": [2],
-          "src/lib/c.ts": true,
-        },
+        changed: { "src/lib/a.test.ts": true, "src/lib/c.ts": true },
       }).violations,
     ).toEqual([]);
+  });
+
+  // Code review of #392 (O2): only added lines counted, so an entry approved
+  // in an earlier pull request covered one more identical line in each later
+  // one.
+  it("count the lines that were already there too, those first", () => {
+    const files = {
+      "src/lib/b.test.ts":
+        'it.skip("new", () => {});\nit.skip("old", () => {});\n',
+      "src/lib/c.test.ts": 'it.todo("old");\n',
+    };
+    const result = check({ files, changed: { "src/lib/b.test.ts": [1] } });
+    expect(keys(result)).toEqual([
+      key("test-skip", "src/lib/b.test.ts", 'it.skip("old", () => {});'),
+      key("test-skip", "src/lib/b.test.ts", 'it.skip("new", () => {});'),
+      key("test-skip", "src/lib/c.test.ts", 'it.todo("old");'),
+    ]);
+    expect(result.violations.map((found) => found.message)).toEqual([
+      'src/lib/b.test.ts:2: this skips, focuses or postpones tests, so tests stop running: it.skip("old", () => {}); The line was already there, but every such line in the file needs its own entry.',
+      'src/lib/b.test.ts:1: this skips, focuses or postpones tests, so tests stop running: it.skip("new", () => {});',
+      'src/lib/c.test.ts:1: this skips, focuses or postpones tests, so tests stop running: it.todo("old"); The line was already there, but every such line in the file needs its own entry.',
+    ]);
   });
 
   it("may not bring coverage ignore hints into covered code", () => {
@@ -993,12 +1206,11 @@ describe("added lines", () => {
     );
   });
 
-  it("let hints outside the coverage scope, in strings or unchanged lines through", () => {
+  it("let hints outside the coverage scope or in strings through", () => {
     const files = {
       "src/lib/a.test.ts": "/* v8 ignore next */\n",
       "docs/a.ts": "/* istanbul ignore next */\n",
-      "src/lib/b.ts":
-        'const hint = "/* c8 ignore next */";\n/* v8 ignore next */\nx();\n',
+      "src/lib/b.ts": 'const hint = "/* c8 ignore next */";\nx();\n',
       "src/lib/gone.ts": null,
     };
     expect(
@@ -1007,16 +1219,30 @@ describe("added lines", () => {
         changed: {
           "src/lib/a.test.ts": [1],
           "docs/a.ts": [1],
-          "src/lib/b.ts": [1, 3],
+          "src/lib/b.ts": [1, 2],
         },
       }).violations,
     ).toEqual([]);
     expect(
-      lineViolations(new Map([["src/lib/gone.ts", new Map([[1, "x"]])]]), {
-        readFile: () => null,
-        inScope,
-      }),
+      lineViolations(
+        ["src/lib/gone.ts"],
+        new Map([["src/lib/gone.ts", new Map([[1, "x"]])]]),
+        { readFile: () => null, inScope },
+      ),
     ).toEqual([]);
+  });
+
+  it("count hints that were already there too", () => {
+    const files = { "src/lib/b.ts": "x();\n/* v8 ignore next */\ny();\n" };
+    const result = check({ files, changed: { "src/lib/b.ts": [1, 3] } });
+    expect(keys(result)).toEqual([
+      key("coverage-hint", "src/lib/b.ts", "/* v8 ignore next */"),
+    ]);
+    expect(result.violations[0].message).toBe(
+      "src/lib/b.ts:2: a coverage ignore hint hides code from the coverage instead of testing it: /* v8 ignore next */ The line was already there, but every such line in the file needs its own entry.",
+    );
+    // The whole repository, also files this change does not touch.
+    expect(keys(check({ files }))).toEqual(keys(result));
   });
 });
 
@@ -1145,10 +1371,42 @@ describe("test files that did not run", () => {
       ...testIncludePatterns(config),
     ]);
     expect(REQUIRED_TEST_GLOBS).toEqual([
-      "src/**/*.{test,spec}.*",
-      "tests/**/*.{test,spec}.*",
+      "src/**/*.{test,spec}.{,c,m}{j,t}s{,x}",
+      "tests/**/*.{test,spec}.{,c,m}{j,t}s{,x}",
     ]);
     expect(testSelectionGlobs(null, null)).toEqual(REQUIRED_TEST_GLOBS);
+  });
+
+  // Code review of #392 (Y3): *.{test,spec}.* also matched snapshots and
+  // fixtures, so committing a file snapshot failed CI.
+  it("are below src/ and tests/ the files Vitest names test files, not snapshots or fixtures", () => {
+    const required = createScopeMatcher(REQUIRED_TEST_GLOBS, []);
+    const picomatch = createRequire(
+      createRequire(import.meta.url).resolve("vitest/package.json"),
+    )("picomatch");
+    const vitestTestFile = picomatch(configDefaults.include, { dot: true });
+    const paths = {
+      "src/lib/dates.test.ts": true,
+      "src/components/x.spec.tsx": true,
+      "src/a.test.mjs": true,
+      "src/a.test.cts": true,
+      "src/.hidden/a.test.js": true,
+      "tests/db/reset-database.test.ts": true,
+      "tests/x.spec.jsx": true,
+      "src/lib/__snapshots__/dates.test.ts.snap": false,
+      "tests/fixtures/x.test.json": false,
+      "src/a.test.ts.bak": false,
+      "src/a.test.d.ts": false,
+      "src/a.test.css": false,
+      "docs/x.test.ts": false,
+    };
+    for (const [path, expected] of Object.entries(paths)) {
+      expect([path, required(path)]).toEqual([path, expected]);
+      expect([path, required(path)]).toEqual([
+        path,
+        /^(?:src|tests)\//.test(path) && vitestTestFile(path),
+      ]);
+    }
   });
 
   it("read only string literals, and not the coverage include", () => {
@@ -1159,6 +1417,102 @@ describe("test files that did not run", () => {
         "export default { test: { include: [`a/**/*.test.ts`, 'b\\'s.test.ts', shared], coverage: { include: ['src/**'] } } };",
       ),
     ).toEqual(["a/**/*.test.ts", "b\\'s.test.ts"]);
+  });
+});
+
+// Code review of #392 (Y4): renaming x.test.ts to x.ts took its tests out of
+// the run, and no check noticed.
+describe("test files renamed to something else", () => {
+  const mustRun = createScopeMatcher(REQUIRED_TEST_GLOBS, []);
+  const renamed = {
+    from: "tests/db/reset-database.test.ts",
+    to: "tests/db/reset-database.ts",
+  };
+  const renameKey = {
+    rule: "test-file-renamed",
+    target: renamed.from,
+    value: renamed.to,
+  };
+
+  it("fail", () => {
+    const result = check({ renames: [renamed] });
+    expect(keys(result)).toEqual([
+      key("test-file-renamed", renamed.from, renamed.to),
+    ]);
+    expect(result.violations[0].message).toBe(
+      "tests/db/reset-database.test.ts: renamed to tests/db/reset-database.ts, which is not a test file's name or place, so its tests no longer run. Keep a test file's name (x.test.ts) below src/ or tests/, or where the include of vitest.config.mts selects it.",
+    );
+    expect(
+      keys(
+        check({ renames: [{ from: "src/a.test.ts", to: "docs/a.test.ts" }] }),
+      ),
+    ).toEqual([key("test-file-renamed", "src/a.test.ts", "docs/a.test.ts")]);
+  });
+
+  it("pass when the new name is a test file's, or the old one was not", () => {
+    expect(
+      renamedTestViolations(
+        [
+          { from: "src/a.test.ts", to: "src/lib/a.test.ts" },
+          { from: "src/a.ts", to: "src/b.ts" },
+          { from: "src/a.ts", to: "src/a.test.ts" },
+          { from: "docs/a.test.ts", to: "docs/a.ts" },
+        ],
+        mustRun,
+      ),
+    ).toEqual([]);
+  });
+
+  it("can be allowed, for as long as the renamed file is there", () => {
+    const allowed = file(exception(renameKey));
+    expect(
+      check({
+        renames: [renamed],
+        files: { [renamed.to]: "export {};\n" },
+        exceptions: allowed,
+      }),
+    ).toEqual({ violations: [], problems: [], allowed: 1 });
+    // A later pull request: the rename is on the base already.
+    expect(
+      check({ files: { [renamed.to]: "export {};\n" }, exceptions: allowed })
+        .problems,
+    ).toEqual([]);
+    expect(check({ exceptions: allowed }).problems).toEqual([
+      `${EXCEPTIONS}: exception 1 ${exceptionKey(renameKey)} no longer applies: what it allows is gone; remove it.`,
+    ]);
+    expect(
+      check({
+        files: { [renamed.to]: "x", [renamed.from]: "y" },
+        exceptions: allowed,
+      }).problems,
+    ).toEqual([expect.stringContaining("no longer applies")]);
+  });
+
+  it("are read from git's rename detection", () => {
+    expect(
+      parseRenames(
+        [
+          "R100",
+          "tests/db/x.test.ts",
+          "tests/db/x.ts",
+          "M",
+          "src/a.ts",
+          "C075",
+          "src/b.ts",
+          "src/c.ts",
+          "R087",
+          "src/d e.test.ts",
+          "src/d e.ts",
+          "D",
+          "src/f.ts",
+          "",
+        ].join("\0"),
+      ),
+    ).toEqual([
+      { from: "tests/db/x.test.ts", to: "tests/db/x.ts" },
+      { from: "src/d e.test.ts", to: "src/d e.ts" },
+    ]);
+    expect(parseRenames("")).toEqual([]);
   });
 });
 
@@ -1222,7 +1576,6 @@ describe("exceptions", () => {
     target: "branches",
     value: 2,
   };
-  const file = (...entries) => ({ $comment: "x", exceptions: entries });
 
   it("allow the violation they name", () => {
     expect(
@@ -1371,15 +1724,164 @@ describe("exceptions", () => {
       });
     });
 
-    it("and an entry more than there are lines is stale", () => {
-      const result = check({
-        files: { "src/a.test.ts": twoFails },
-        exceptions: file(entry, entry, entry),
+    // Code review of #392 (O2, Y5): the count of coverage-hint entries was
+    // not tested.
+    it.each([
+      ["test-skip", "src/a.test.ts", "it.fails(", twoFails],
+      [
+        "coverage-hint",
+        "src/a.ts",
+        "/* v8 ignore next */",
+        "/* v8 ignore next */\nx();\n/* v8 ignore next */\ny();\n",
+      ],
+    ])(
+      "and an entry more than there are lines is stale (%s)",
+      (rule, target, value, text) => {
+        const counted = exception({ rule, target, value });
+        const result = check({
+          files: { [target]: text },
+          exceptions: file(counted, counted, counted),
+        });
+        expect(result.violations).toEqual([]);
+        expect(result.allowed).toBe(2);
+        expect(result.problems).toEqual([
+          `${EXCEPTIONS}: exception 3 ${exceptionKey(counted)} no longer applies: what it allows is gone; remove it.`,
+        ]);
+        expect(
+          check({ files: { [target]: text }, exceptions: file(counted) }),
+        ).toEqual({
+          violations: [expect.objectContaining({ rule, target, value })],
+          problems: [],
+          allowed: 1,
+        });
+      },
+    );
+
+    // Code review of #392 (O2): pull request A adds a line with an entry;
+    // pull request B adds an identical line without one. Only B's own added
+    // lines were counted, so A's entry covered B's line too.
+    describe("across pull requests", () => {
+      const pullRequestB = (path, before, line) => ({
+        files: { [path]: `${before}${line}\n` },
+        changed: { [path]: [before.split("\n").length] },
       });
-      expect(result.violations).toEqual([]);
-      expect(result.problems).toEqual([
-        `${EXCEPTIONS}: exception 3 ${exceptionKey(entry)} no longer applies: what it allows is gone; remove it.`,
-      ]);
+
+      it.each([
+        [
+          "test-skip",
+          "src/a.test.ts",
+          'it.fails(\n  "a known bug",\n  () => {},\n);\n',
+          "it.fails(",
+        ],
+        [
+          "coverage-hint",
+          "src/a.ts",
+          "/* v8 ignore next */\nexport const a = 1;\n",
+          "/* v8 ignore next */",
+        ],
+      ])(
+        "B's second %s line needs its own entry",
+        (rule, path, before, line) => {
+          const fromA = exception({ rule, target: path, value: line });
+          // Pull request A: its line and its entry.
+          expect(
+            check({
+              files: { [path]: before },
+              changed: { [path]: [1] },
+              exceptions: file(fromA),
+            }),
+          ).toEqual({ violations: [], problems: [], allowed: 1 });
+          // Pull request B: one more identical line, no new entry.
+          const b = check({
+            ...pullRequestB(path, before, line),
+            exceptions: file(fromA),
+          });
+          expect(keys(b)).toEqual([key(rule, path, line)]);
+          // The line B added is the one reported.
+          expect(b.violations[0].message).toContain(
+            `${path}:${before.split("\n").length}: `,
+          );
+          expect(b.allowed).toBe(1);
+          // With a second entry it passes.
+          expect(
+            check({
+              ...pullRequestB(path, before, line),
+              exceptions: file(fromA, fromA),
+            }),
+          ).toEqual({ violations: [], problems: [], allowed: 2 });
+        },
+      );
+
+      it("and B's second test skipped at run time needs its own entry", () => {
+        const fromA = exception({
+          rule: "test-skip",
+          target: "src/a.test.ts",
+          value: "it.skip(",
+        });
+        const twoSkipped = {
+          testResults: [
+            {
+              name: "/repo/src/a.test.ts",
+              assertionResults: [
+                { fullName: "a", status: "skipped" },
+                { fullName: "b", status: "skipped" },
+              ],
+            },
+          ],
+        };
+        const b = check({
+          ...pullRequestB(
+            "src/a.test.ts",
+            'it.skip(\n  "a",\n);\n',
+            "it.skip(",
+          ),
+          exceptions: file(fromA),
+          testReport: twoSkipped,
+          databaseUrl: "mysql://x/t",
+        });
+        expect(keys(b)).toEqual([
+          key("test-skip", "src/a.test.ts", "it.skip("),
+          key("skipped-test", "src/a.test.ts", "b"),
+        ]);
+        expect(
+          check({
+            ...pullRequestB(
+              "src/a.test.ts",
+              'it.skip(\n  "a",\n);\n',
+              "it.skip(",
+            ),
+            exceptions: file(fromA, fromA),
+            testReport: twoSkipped,
+            databaseUrl: "mysql://x/t",
+          }),
+        ).toEqual({ violations: [], problems: [], allowed: 4 });
+      });
+
+      it("and an entry whose line is gone is stale, even if it stands in for a skipped test", () => {
+        const result = check({
+          files: { "src/a.test.ts": 'it("a", () => {});\n' },
+          exceptions: file(
+            exception({
+              rule: "test-skip",
+              target: "src/a.test.ts",
+              value: "it.skip(",
+            }),
+          ),
+          testReport: {
+            testResults: [
+              {
+                name: "/repo/src/a.test.ts",
+                assertionResults: [{ fullName: "a", status: "skipped" }],
+              },
+            ],
+          },
+          databaseUrl: "mysql://x/t",
+        });
+        expect(result.violations).toEqual([]);
+        expect(result.problems).toEqual([
+          expect.stringContaining("no longer applies"),
+        ]);
+      });
     });
 
     it("and a test-skip entry stands for one test skipped at run time", () => {
@@ -1407,7 +1909,8 @@ describe("exceptions", () => {
         databaseUrl: "mysql://x/t",
       });
       expect(keys(two)).toEqual([key("skipped-test", "src/a.test.ts", "b")]);
-      expect(two.allowed).toBe(1);
+      // Its line, and test "a" at run time.
+      expect(two.allowed).toBe(2);
       expect(
         allowsAtRunTime(
           { rule: "test-skip", target: "src/a.test.ts" },
@@ -1454,6 +1957,21 @@ describe("exceptions", () => {
           `${label}: "reviewBy" must be a date (YYYY-MM-DD).`,
         ]);
       }
+    });
+
+    // Code review of #392 (Y5): new Date() rolls 2027-02-30 over to
+    // 2027-03-02, which is within a year; no test caught it.
+    it("reviewBy must be a real calendar day", () => {
+      expect(new Date("2027-02-30").toISOString().slice(0, 10)).toBe(
+        "2027-03-02",
+      );
+      for (const reviewBy of ["2027-02-30", "2026-11-31", "2027-02-29"]) {
+        expect([reviewBy, problems({ reviewBy })]).toEqual([
+          reviewBy,
+          [`${label}: "reviewBy" must be a date (YYYY-MM-DD).`],
+        ]);
+      }
+      expect(problems({ reviewBy: "2027-02-28" })).toEqual([]);
     });
 
     it("rule, target and value", () => {
@@ -1610,6 +2128,8 @@ describe("main", () => {
       error: (text) => err.push(text),
       now: TODAY,
       env: {},
+      // This check as the repository has it, which runs the base's copy.
+      self: join(realpathSync(repo), SELF),
       ...options,
     });
   const SCOPE_TEXT =
@@ -1833,11 +2353,169 @@ describe("main", () => {
     });
   });
 
+  // Code review of #392 (O2): pull request A merges one known-bug test with
+  // an entry; pull request B adds a second one without an entry and passed.
+  describe("counts every line, also those of an earlier pull request", () => {
+    const mergePullRequestA = (path, text, value) => {
+      git("checkout", "-q", "main");
+      write(path, text);
+      write(
+        EXCEPTIONS,
+        JSON.stringify({
+          exceptions: [
+            exception({
+              rule: path.includes(".test.") ? "test-skip" : "coverage-hint",
+              target: path,
+              value,
+            }),
+          ],
+        }),
+      );
+      git("add", ".");
+      git("commit", "-q", "-m", "pull request A");
+      git("checkout", "-q", "feature");
+      git("merge", "-q", "main");
+    };
+
+    it.each([
+      [
+        "src/lib/a.test.ts",
+        'it.fails("bug 1", () => {\n  expect(1).toBe(2);\n});\n',
+        'it.fails("bug 1", () => {',
+        'it.fails("bug 1", () => {\n  expect(2).toBe(3);\n});\n',
+      ],
+      [
+        "src/lib/a.ts",
+        "/* v8 ignore next */\nexport const a = 1;\n",
+        "/* v8 ignore next */",
+        "/* v8 ignore next */\nexport const b = 2;\n",
+      ],
+    ])("%s", async (path, text, value, more) => {
+      mergePullRequestA(path, text, value);
+      expect(await run(["--base", "main"])).toBe(0);
+      expect(out).toEqual([
+        "Quality gates: nothing weakened against main (1 by exception).",
+      ]);
+      // Pull request B: one more identical line, no new entry.
+      write(path, `${text}${more}`);
+      git("commit", "-q", "-am", "pull request B");
+      out = [];
+      expect(await run(["--base", "main"])).toBe(1);
+      const line = text.split("\n").length;
+      expect(err.join("\n")).toContain(`  - ${path}:${line}: `);
+      expect(err.join("\n")).not.toContain(`  - ${path}:1: `);
+    });
+  });
+
+  // Code review of #392 (Y4): `git mv x.test.ts x.ts` took the file out of
+  // the run, and neither check noticed.
+  describe("when a test file is renamed to something else", () => {
+    const args = ["--base", "main", "--test-report", "coverage/r.json"];
+    const database = { env: { TEST_DATABASE_URL: "mysql://x/app_test" } };
+    const report = () =>
+      JSON.stringify({
+        testResults: [
+          {
+            name: join(repo, "src/lib/a.test.ts"),
+            assertionResults: [{ fullName: "a", status: "passed" }],
+          },
+        ],
+      });
+
+    beforeEach(() => {
+      git("checkout", "-q", "main");
+      write("src/lib/a.test.ts", 'it("a", () => {});\n');
+      write(
+        "tests/db/b.test.ts",
+        'it("b", () => {\n  expect(1).toBe(1);\n});\n',
+      );
+      git("add", ".");
+      git("commit", "-q", "-m", "tests");
+      git("checkout", "-q", "feature");
+      git("merge", "-q", "main");
+      git("mv", "tests/db/b.test.ts", "tests/db/b.ts");
+      write("coverage/r.json", report());
+    });
+
+    it("fails, staged or committed", async () => {
+      expect(await run(args, database)).toBe(1);
+      expect(err).toContain(
+        "  - tests/db/b.test.ts: renamed to tests/db/b.ts, which is not a test file's name or place, so its tests no longer run. Keep a test file's name (x.test.ts) below src/ or tests/, or where the include of vitest.config.mts selects it.",
+      );
+      git("commit", "-q", "-m", "rename");
+      err = [];
+      expect(await run(["--base", "main"])).toBe(1);
+      expect(err.join("\n")).toContain("tests/db/b.test.ts: renamed to");
+    });
+
+    it("passes with an exception", async () => {
+      write(
+        EXCEPTIONS,
+        JSON.stringify({
+          exceptions: [
+            exception({
+              rule: "test-file-renamed",
+              target: "tests/db/b.test.ts",
+              value: "tests/db/b.ts",
+            }),
+          ],
+        }),
+      );
+      expect(await run(args, database)).toBe(0);
+    });
+  });
+
+  // Code review of #392 (Y3): a committed file snapshot failed CI as a test
+  // file that did not run.
+  it("does not count snapshots and fixtures named like tests as test files", async () => {
+    write("src/lib/a.test.ts", 'it("a", () => {});\n');
+    write("src/lib/__snapshots__/a.test.ts.snap", "exports[`a 1`] = `1`;\n");
+    write("tests/fixtures/x.test.json", "{}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "snapshot");
+    write(
+      "coverage/r.json",
+      JSON.stringify({
+        testResults: [
+          {
+            name: join(repo, "src/lib/a.test.ts"),
+            assertionResults: [{ fullName: "a", status: "passed" }],
+          },
+        ],
+      }),
+    );
+    expect(
+      await run(["--base", "main", "--test-report", "coverage/r.json"], {
+        env: { TEST_DATABASE_URL: "mysql://x/app_test" },
+      }),
+    ).toBe(0);
+  });
+
+  // Code review of #392 (N1), on the command line.
+  it("fails when the test job's steps get a no-op shell, and passes a comment", async () => {
+    write(
+      ".github/workflows/ci.yml",
+      CI.replaceAll(
+        /\n( +)run: (npm run test:coverage|node scripts\/check-)/g,
+        '\n$1shell: "true {0}"\n$1run: $2',
+      ),
+    );
+    expect(await run(["--base", "main"])).toBe(1);
+    expect(err.join("\n")).toContain(
+      'the "test" job differs from its canonical copy',
+    );
+    write(
+      ".github/workflows/ci.yml",
+      CI.replace("    steps:\n", "    # Every step.\n    steps:\n"),
+    );
+    out = [];
+    expect(await run(["--base", "main"])).toBe(0);
+  });
+
   describe("runs the base branch's copies of the checks in CI", () => {
     const args = ["--base", "main", "--test-report", "coverage/r.json"];
     const database = { TEST_DATABASE_URL: "mysql://x/app_test" };
-    const PRINT_ARGS =
-      'console.log(process.argv.slice(2).join(" ") + " " + process.env.QUALITY_GATES_BASE_COPY);\n';
+    const PRINT_ARGS = 'console.log(process.argv.slice(2).join(" "));\n';
     const commitBaseCopies = (gates, changed = PRINT_ARGS) => {
       git("checkout", "-q", "main");
       write("scripts/check-quality-gates.mjs", gates);
@@ -1862,50 +2540,95 @@ describe("main", () => {
 
     it("fails when the base's copy of this check fails, and shows its output", async () => {
       commitBaseCopies(
-        `console.error("base copy: " + process.argv.slice(2).join(" ") + " " + process.env.${BASE_COPY_ENV});\nprocess.exitCode = 1;\n`,
+        'console.error("base copy: " + process.argv.slice(2).join(" "));\nprocess.exitCode = 1;\n',
       );
       // This branch loosens its own copy.
       write("scripts/check-quality-gates.mjs", "// looser\n");
       expect(await run(args, { env: database })).toBe(1);
       expect(err).toEqual([
         "Quality gates: the copy of scripts/check-quality-gates.mjs on main fails (exit 1):",
-        "base copy: --base main --test-report coverage/r.json 1",
+        "base copy: --base main --test-report coverage/r.json",
       ]);
       expect(out.slice(1)).toEqual([
         "Quality gates: the copy of scripts/check-changed-coverage.mjs on main passes:",
-        "--base main --min 80 1",
+        "--base main --min 80",
       ]);
     });
 
     it("fails when the base's copy of the changed-lines gate fails, with the head's --min", async () => {
       commitBaseCopies("// passes\n", `${PRINT_ARGS}process.exitCode = 3;\n`);
-      // This branch loosens its own copy, and raises --min.
+      // This branch loosens its own copy, and raises --min (which changes
+      // the test job, so this branch's copy fails too).
       write("scripts/check-changed-coverage.mjs", "// looser\n");
       write(".github/workflows/ci.yml", CI.replace("--min 80", "--min 85"));
       expect(await run(args, { env: database })).toBe(1);
-      expect(err).toEqual([
+      expect(err.slice(-2)).toEqual([
         "Quality gates: the copy of scripts/check-changed-coverage.mjs on main fails (exit 3):",
-        "--base main --min 85 1",
+        "--base main --min 85",
       ]);
-      expect(out.slice(1)).toEqual([
+      expect(out).toEqual([
         "Quality gates: the copy of scripts/check-quality-gates.mjs on main passes.",
       ]);
     });
 
-    it("runs once when the copies are the same, and never from the base's copy", async () => {
+    it("runs once when the copies are the same", async () => {
       commitBaseCopies("process.exitCode = 1;\n");
       expect(await run(args, { env: database })).toBe(0);
       expect(out.at(-1)).toBe(
         "Quality gates: the checks on main are the same as this branch's; they ran once.",
       );
-      write("scripts/check-quality-gates.mjs", "// changed\n");
-      out = [];
+    });
+
+    // Code review of #392 (Y1): QUALITY_GATES_BASE_COPY=1 in the gate step's
+    // env, which no check read, turned the base's copy off.
+    it("cannot be turned off from the environment", async () => {
+      commitBaseCopies("process.exitCode = 1;\n");
+      write("scripts/check-quality-gates.mjs", "// looser\n");
       expect(
-        await run(args, { env: { ...database, [BASE_COPY_ENV]: "1" } }),
+        await run(args, {
+          env: { ...database, QUALITY_GATES_BASE_COPY: "1" },
+        }),
+      ).toBe(1);
+      expect(err).toEqual([
+        "Quality gates: the copy of scripts/check-quality-gates.mjs on main fails (exit 1).",
+      ]);
+    });
+
+    it("runs them only from the repository's own copy, not from the base's", async () => {
+      commitBaseCopies("process.exitCode = 1;\n");
+      write("scripts/check-quality-gates.mjs", "// changed\n");
+      expect(
+        await run(args, {
+          env: database,
+          self: join(repo, "elsewhere/check-quality-gates.mjs"),
+        }),
       ).toBe(0);
       expect(out).toEqual([
         "Quality gates: nothing weakened against main; no test was skipped.",
       ]);
+    });
+
+    it("runs the base's real copy, which does not run its own base's copy", async () => {
+      const real = (name) => readFileSync(join(REPO, "scripts", name), "utf8");
+      commitBaseCopies(
+        real("check-quality-gates.mjs"),
+        real("check-changed-coverage.mjs"),
+      );
+      write(
+        "scripts/check-quality-gates.mjs",
+        `${real("check-quality-gates.mjs")}// changed\n`,
+      );
+      write("coverage/coverage-final.json", "{}");
+      expect(await run(args, { env: database })).toBe(0);
+      // The base's copy reports once, and says nothing about a base of its
+      // own (it would start itself again and again).
+      expect(out).toEqual([
+        "Quality gates: nothing weakened against main; no test was skipped.",
+        "Quality gates: the copy of scripts/check-quality-gates.mjs on main passes:",
+        "Quality gates: nothing weakened against main; no test was skipped.",
+        "Quality gates: the copy of scripts/check-changed-coverage.mjs on main passes.",
+      ]);
+      expect(err).toEqual([]);
     });
 
     it("does not run them without a test report (a local run)", async () => {

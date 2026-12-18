@@ -9,34 +9,47 @@
 //    coverage include/exclude must be the ones from scripts/coverage-scope.mjs.
 // 2. scripts/coverage-scope.mjs may not gain exclude patterns or lose include
 //    patterns.
-// 3. In .github/workflows/ci.yml the "test" job must run, unconditionally and
-//    without continue-on-error, `npm run test:coverage` (whose script in
-//    package.json may not change), the changed-lines gate (with a --min no
+// 3. In .github/workflows/ci.yml the "test" job must be exactly the canonical
+//    copy below (only comments, blank lines and the version of an action may
+//    differ): it runs, unconditionally, `npm run test:coverage` (whose script
+//    in package.json may not change), the changed-lines gate (with a --min no
 //    lower than on the base) and this check, with TEST_DATABASE_URL set in
 //    the job's env and in no step's. Every job must be in the `needs` of the
-//    "all-required" job, which must otherwise be the canonical copy below
-//    (`if: always()` and a script that counts only "success").
-// 4. Added lines may not bring coverage ignore hints (for v8, c8, istanbul or
-//    node:coverage) into code in the coverage scope, nor skip, focus or
-//    postpone tests in test files.
+//    "all-required" job, which must otherwise be its canonical copy below
+//    (`if: always()` and a script that counts only "success"). So any change
+//    to either job needs the same change here.
+// 4. Coverage ignore hints (for v8, c8, istanbul or node:coverage) in code in
+//    the coverage scope, and lines that skip, focus or postpone tests in test
+//    files, need an exception entry each: every such line in the file counts,
+//    also one that an earlier pull request added.
 // 5. No Vitest config other than vitest.config.mts may exist: Vitest loads
 //    vitest.config.ts before it, and a workspace file replaces its projects.
 // 6. With --test-report (Vitest's JSON report, see vitest.config.mts), as in
 //    CI: TEST_DATABASE_URL must be set, no test may have been skipped, and
 //    every tracked test file must be in the report: those the include
 //    patterns of vitest.config.mts select, on the base and now, and every
-//    *.test.* and *.spec.* below src/ and tests/. A test file that Vitest no
-//    longer selects (an exclude, a narrower include, other projects) fails
-//    like a skipped test. CI then also runs the base branch's copy of this
-//    check, so a pull request cannot pass by loosening the check itself.
+//    file below src/ and tests/ that Vitest names a test file
+//    (*.{test,spec}.?(c|m)[jt]s?(x), so not snapshots or fixtures). A test
+//    file that Vitest no longer selects (an exclude, a narrower include,
+//    other projects) fails like a skipped test.
+// 7. A tracked test file that git sees renamed to a path that is not a test
+//    file's (x.test.ts to x.ts) fails: its tests would leave the run unseen.
+//
+// In CI (with --test-report) this copy also runs the base branch's copies of
+// this check and of the changed-lines gate, and fails when either fails. That
+// is a second opinion, not a guarantee: it runs only because this copy calls
+// it, so a pull request that changes this copy can also drop the call. Code
+// that the test job runs before this check (tests, configs, npm scripts) could
+// also change it. These checks catch mistakes and quiet shortcuts in a review;
+// only a workflow that pull requests cannot edit would make them tamper-proof.
 //
 // A deliberate exception needs an entry in .github/quality-gate-exceptions.json
 // with the rule, target and value that this check prints, a reason, when it
 // can go and a review date at most a year ahead. One entry allows one
-// violation: two identical lines need two entries. An entry fails once its
-// date has passed or once what it allows is gone. Changing this script, the
-// exceptions or the gates is a decision for a person: see "Test coverage and
-// the test gates" in AGENTS.md.
+// violation: two identical lines need two entries, for as long as both lines
+// are there. An entry fails once its date has passed or once what it allows
+// is gone. Changing this script, the exceptions or the gates is a decision for
+// a person: see "Test coverage and the test gates" in AGENTS.md.
 //
 // No dependencies: plain Node and git, like check-changed-coverage.mjs.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -72,19 +85,24 @@ export const QUALITY_GATES_COMMAND =
   'node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json';
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const MAX_REVIEW_DAYS = 366;
-// Set for the base branch's copy of this check, which main() runs in CI, so
-// that copy does not run its own base's copy again.
-export const BASE_COPY_ENV = "QUALITY_GATES_BASE_COPY";
+// This check, as the repository has it. Only this copy runs the base branch's
+// copy (main()); that one runs from a temporary folder, so it does not start
+// its own base's copy again. No switch turns the base branch's copy off.
+export const SELF = "scripts/check-quality-gates.mjs";
 // The files the base branch's copy needs, below scripts/.
 export const BASE_COPY_FILES = [
   "check-quality-gates.mjs",
   "check-changed-coverage.mjs",
   "coverage-scope.mjs",
 ];
-// Test files that must run whatever vitest.config.mts selects.
+// Test files that must run whatever vitest.config.mts selects: the files
+// Vitest names test files (its default include,
+// `**/*.{test,spec}.?(c|m)[jt]s?(x)`) below src/ and tests/, so not
+// snapshots (x.test.ts.snap) or fixtures (x.test.json).
+const TEST_FILE_NAME = "*.{test,spec}.{,c,m}{j,t}s{,x}";
 export const REQUIRED_TEST_GLOBS = [
-  "src/**/*.{test,spec}.*",
-  "tests/**/*.{test,spec}.*",
+  `src/**/${TEST_FILE_NAME}`,
+  `tests/**/${TEST_FILE_NAME}`,
 ];
 /** Vitest configs that would replace or shadow vitest.config.mts. */
 export const isOtherVitestConfig = (path) =>
@@ -93,6 +111,66 @@ export const isOtherVitestConfig = (path) =>
   /(?:^|\/)vitest\.(?:config|workspace|projects)\.(?:[cm]?[jt]s|jsonc?)$/.test(
     path,
   );
+// The canonical copy of the test job. ci.yml must match it line for line;
+// only comments, blank lines and the version after `@` in `uses:` (Dependabot
+// updates it) may differ. Anything else, such as a `shell:`, a
+// `working-directory:`, a job-level `defaults:`, another env key or step, or
+// a step moved, could switch the tests or the gates off, so it needs the same
+// change here, which the agent guard asks about and a reviewer sees.
+export const TESTS_JOB_CANONICAL = `  ${TESTS_JOB}:
+    name: Tests
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: lebenshilfe
+          MYSQL_DATABASE: lebenshilfe_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -plebenshilfe"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      TEST_DATABASE_URL: mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install dependencies
+        run: npm ci
+      - name: Generate Prisma Client
+        run: npx prisma generate
+      - name: Apply migrations to the test database
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: \${{ env.TEST_DATABASE_URL }}
+      - name: Run tests with coverage
+        run: ${TEST_COMMAND}
+      - name: Check coverage of changed lines
+        if: ${PR_ONLY}
+        env:
+          BASE_REF: ${BASE_REF}
+        run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80
+      - name: Check that the test gates are not weakened
+        if: ${PR_ONLY}
+        env:
+          BASE_REF: ${BASE_REF}
+        run: ${QUALITY_GATES_COMMAND}
+      - name: Upload coverage report
+        if: \${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage/`;
 // The canonical copy of the aggregator job, which decides whether every
 // required job passed: only comments, blank lines and the jobs listed in
 // `needs` may differ (every job must be there, see aggregatorViolations()).
@@ -329,21 +407,29 @@ export const testSelectionGlobs = (baseConfig, headConfig) => [
 // ---------------------------------------------------------------------------
 // Reading the workflow: just enough YAML for the jobs and steps of ci.yml.
 
-/** The jobs of a workflow: Map of job id to the lines below its `  id:` line. */
-export function workflowJobs(ci) {
-  const jobs = new Map();
+/** The `  id:` lines of the jobs of a workflow, with the lines below each. */
+function jobDefinitions(ci) {
+  const definitions = [];
   const lines = (ci ?? "").split("\n");
   const start = lines.findIndex((line) => /^jobs:\s*$/.test(line));
-  if (start === -1) return jobs;
-  let current = null;
+  if (start === -1) return definitions;
   for (const line of lines.slice(start + 1)) {
     if (/^[^\s#]/.test(line)) break;
     const id = /^ {2}([\w-]+):\s*$/.exec(line);
-    if (id) jobs.set(id[1], (current = []));
-    else current?.push(line);
+    if (id) definitions.push({ id: id[1], lines: [] });
+    else definitions.at(-1)?.lines.push(line);
   }
-  return jobs;
+  return definitions;
 }
+
+/** The jobs of a workflow: Map of job id to the lines below its `  id:` line. */
+export function workflowJobs(ci) {
+  return new Map(jobDefinitions(ci).map(({ id, lines }) => [id, lines]));
+}
+
+/** How many times a workflow defines the job `id`. */
+export const jobCount = (ci, id) =>
+  jobDefinitions(ci).filter((job) => job.id === id).length;
 
 /** The value of the first `key:` line at `indent` spaces, or undefined. */
 function valueOf(lines, indent, key) {
@@ -541,6 +627,23 @@ export function testsJobViolations(ci) {
     );
     return found;
   }
+  if (jobCount(ci, TESTS_JOB) > 1) {
+    add(
+      "tests-job",
+      "duplicate",
+      `the "${TESTS_JOB}" job is defined more than once; this check reads only the last one.`,
+    );
+  }
+  // Everything the rules below do not name: the job must be its canonical
+  // copy. They stay, so that a weakened canonical copy still fails.
+  const difference = jobDifference(job, TESTS_JOB_CANONICAL);
+  if (difference !== null) {
+    add(
+      "tests-job",
+      "definition",
+      `the "${TESTS_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}. Any other key (such as shell:, working-directory:, defaults: or env:), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ. If a person approved the change, change the canonical copy too.`,
+    );
+  }
   const always = "it must always run and fail the build";
   for (const key of ["if", "continue-on-error"]) {
     if (valueOf(job, 4, key) !== undefined) {
@@ -674,6 +777,14 @@ export function aggregatorViolations(ci) {
     ];
   }
   const found = [];
+  if (jobCount(ci, AGGREGATOR_JOB) > 1) {
+    found.push(
+      add(
+        "duplicate",
+        `the "${AGGREGATOR_JOB}" job is defined more than once; this check reads only the last one.`,
+      ),
+    );
+  }
   if (unwrap(valueOf(aggregator, 4, "if")) !== "always()") {
     found.push(
       add(
@@ -687,7 +798,7 @@ export function aggregatorViolations(ci) {
     found.push(
       add(
         "definition",
-        `the "${AGGREGATOR_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${difference.expected === null ? "no more lines" : `\`${difference.expected}\``}, found ${difference.found === null ? "nothing" : `\`${difference.found}\``}. Its script decides whether every required job passed, and a skipped or cancelled job must fail it; only the jobs in \`needs\` may change.`,
+        `the "${AGGREGATOR_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}. Its script decides whether every required job passed, and a skipped or cancelled job must fail it; only the jobs in \`needs\` may change.`,
       ),
     );
   }
@@ -705,27 +816,41 @@ export function aggregatorViolations(ci) {
   return found;
 }
 
+/** A line of a job for a message; `none` when there is no such line. */
+const describeLine = (line, none) => (line === null ? none : `\`${line}\``);
+
 /**
- * The first line where the aggregator job (its lines below `  all-required:`)
- * differs from AGGREGATOR_CANONICAL, as { expected, found }, or null. Blank
- * lines, full-line comments and trailing spaces do not count, and `needs`
- * (inline or as a list) stands for "<every job>".
+ * The lines of a job that count: no blank lines or full-line comments, no
+ * trailing spaces, and `uses: owner/action@version` without its version (and
+ * a comment after it). With `anyNeeds`, `needs` (inline or as a list) stands
+ * for "<every job>".
  */
-export function aggregatorDifference(jobLines) {
-  const significant = (lines) => {
-    const kept = [];
-    let inNeeds = false;
-    for (const line of lines) {
-      const text = line.trimEnd();
-      if (text.trim() === "" || text.trim().startsWith("#")) continue;
+function significantLines(lines, { anyNeeds = false } = {}) {
+  const kept = [];
+  let inNeeds = false;
+  for (const line of lines) {
+    const text = line
+      .trimEnd()
+      .replace(/^(\s*(?:- )?uses: [^@\s]+)@\S+(?:\s+#.*)?$/, "$1@<version>");
+    if (text.trim() === "" || text.trim().startsWith("#")) continue;
+    if (anyNeeds) {
       if (inNeeds && /^ {6,}- *[\w-]+$/.test(text)) continue;
       inNeeds = /^ {4}needs:/.test(text);
-      kept.push(inNeeds ? "    needs: <every job>" : text);
     }
-    return kept;
-  };
-  const found = significant([`  ${AGGREGATOR_JOB}:`, ...jobLines]);
-  const expected = significant(AGGREGATOR_CANONICAL.split("\n"));
+    kept.push(inNeeds ? "    needs: <every job>" : text);
+  }
+  return kept;
+}
+
+/**
+ * The first line where a job (`jobLines`, the lines below its `  id:` line)
+ * differs from its canonical copy (`canonical`, with the `  id:` line), as
+ * { expected, found } (null for no line), or null. See significantLines().
+ */
+export function jobDifference(jobLines, canonical, options) {
+  const [head, ...rest] = canonical.split("\n");
+  const found = significantLines([head, ...jobLines], options);
+  const expected = significantLines([head, ...rest], options);
   for (let i = 0; i < Math.max(found.length, expected.length); i++) {
     if (found[i] !== expected[i]) {
       return {
@@ -736,6 +861,10 @@ export function aggregatorDifference(jobLines) {
   }
   return null;
 }
+
+/** jobDifference() of the aggregator job, whose `needs` may list any jobs. */
+export const aggregatorDifference = (jobLines) =>
+  jobDifference(jobLines, AGGREGATOR_CANONICAL, { anyNeeds: true });
 
 /** 5. Vitest configs besides vitest.config.mts (repository paths). */
 export function otherConfigViolations(paths) {
@@ -774,49 +903,105 @@ export function notRunViolations(report, { repoRoot, testFiles }) {
 }
 
 /**
- * 4. Added lines with coverage ignore hints (code in the coverage scope) or
- * skipped, focused or postponed tests (test files).
- * - changes: parseDiff() of the change
+ * 4. Lines with coverage ignore hints (code in the coverage scope) or that
+ * skip, focus or postpone tests (test files): every such line of each file,
+ * not only the lines the change adds, so each needs its own exception entry
+ * for as long as it is there (applyExceptions() uses one entry per line).
+ * Per file, the lines that were already there come first, so that the
+ * entries approved for them are used for them and the added lines are the
+ * ones reported.
+ * - paths: the files to read (repository paths)
+ * - changes: parseDiff() of the change: the added lines per path
  * - readFile(path): the file's content now, or null
  * - inScope(path): whether the file counts for coverage
  */
-export function lineViolations(changes, { readFile, inScope }) {
+export function lineViolations(paths, changes, { readFile, inScope }) {
   const found = [];
-  for (const [path, added] of changes) {
+  for (const path of paths) {
     const hints = isCodeFile(path) && inScope(path);
     const skips = isTestFile(path);
     const text = hints || skips ? readFile(path) : null;
     if (text === null) continue;
-    const lines = text.split("\n");
+    const added = changes.get(path) ?? new Map();
     const withComments = blankLiterals(text, { keepComments: true }).split(
       "\n",
     );
     const code = blankLiterals(text).split("\n");
-    for (const number of [...added.keys()].sort((a, b) => a - b)) {
-      const line = (lines[number - 1] ?? "").trim();
-      if (hints && hasIgnoreHint(withComments[number - 1] ?? "")) {
-        found.push(
+    const before = [];
+    const now = [];
+    text.split("\n").forEach((source, index) => {
+      const number = index + 1;
+      const line = source.trim();
+      const isAdded = added.has(number);
+      const at = `${path}:${number}`;
+      const old = isAdded
+        ? ""
+        : " The line was already there, but every such line in the file needs its own entry.";
+      const list = isAdded ? now : before;
+      if (hints && hasIgnoreHint(withComments[index])) {
+        list.push(
           violation(
             "coverage-hint",
             path,
             line,
-            `${path}:${number}: a coverage ignore hint hides code from the coverage instead of testing it: ${line}`,
+            `${at}: a coverage ignore hint hides code from the coverage instead of testing it: ${line}${old}`,
           ),
         );
       }
-      if (skips && hasSkip(code[number - 1] ?? "")) {
-        found.push(
+      if (skips && hasSkip(code[index])) {
+        list.push(
           violation(
             "test-skip",
             path,
             line,
-            `${path}:${number}: this skips, focuses or postpones tests, so tests stop running: ${line}`,
+            `${at}: this skips, focuses or postpones tests, so tests stop running: ${line}${old}`,
           ),
         );
       }
-    }
+    });
+    found.push(...before, ...now);
   }
   return found;
+}
+
+/**
+ * 7. Test files renamed to a path that is not a test file's: their tests
+ * leave the run, and neither the report nor the include patterns show it.
+ * - renames: parseRenames() of the change, [{ from, to }]
+ * - mustRun(path): whether a path is a test file that must run
+ */
+export function renamedTestViolations(renames, mustRun) {
+  return renames
+    .filter(({ from, to }) => mustRun(from) && !mustRun(to))
+    .map(({ from, to }) =>
+      violation(
+        "test-file-renamed",
+        from,
+        to,
+        `${from}: renamed to ${to}, which is not a test file's name or place, so its tests no longer run. Keep a test file's name (x.test.ts) below src/ or tests/, or where the include of ${VITEST_CONFIG} selects it.`,
+      ),
+    );
+}
+
+/**
+ * The renames in `git diff --name-status -z -M` output, as [{ from, to }].
+ * Copies and other changes are left out.
+ */
+export function parseRenames(nameStatus) {
+  const parts = nameStatus.split("\0");
+  const renames = [];
+  for (let i = 0; i < parts.length && parts[i] !== ""; ) {
+    const status = parts[i];
+    if (/^[RC]/.test(status)) {
+      if (status.startsWith("R")) {
+        renames.push({ from: parts[i + 1], to: parts[i + 2] });
+      }
+      i += 3;
+    } else {
+      i += 2;
+    }
+  }
+  return renames;
 }
 
 /**
@@ -857,10 +1042,11 @@ function realPath(path) {
 // Exceptions.
 
 // What each rule's exception names. `value`: the entry must give the value
-// the check printed. `persists(entry, now, nth)`: whether what the entry
-// allows is still there after the pull request that made it, for the `nth`
-// entry with the same key (one entry per occurrence); without it an entry
-// counts only while its violation is found. `runtime`: found only with a test
+// the check printed. `persists(entry, now)`: whether what the entry allows is
+// still there after the pull request that made it; without it an entry
+// counts only while it allows a violation that is found (one entry each).
+// Coverage hints and skipped tests are found in whole files, so their entries
+// count only while each allows a line. `runtime`: found only with a test
 // report.
 export const RULES = {
   "coverage-threshold": {
@@ -889,17 +1075,14 @@ export const RULES = {
   },
   "quality-gates-step": {},
   "required-jobs": {},
-  "coverage-hint": {
-    value: true,
-    persists: (entry, now, nth) =>
-      now.countLines(entry.target, entry.value) >= nth,
-  },
-  "test-skip": {
-    value: true,
-    persists: (entry, now, nth) =>
-      now.countLines(entry.target, entry.value) >= nth,
-  },
+  "coverage-hint": { value: true },
+  "test-skip": { value: true },
   "vitest-config": {},
+  "test-file-renamed": {
+    value: true,
+    persists: (entry, now) =>
+      now.exists(entry.value) && !now.exists(entry.target),
+  },
   "skipped-test": { value: true, runtime: true },
   "test-file-not-run": { runtime: true },
   "test-database": { runtime: true },
@@ -996,7 +1179,8 @@ export function applyExceptions(
     (entry) => entry !== null && typeof entry === "object",
   );
   // Each entry allows one violation: two identical lines need two entries.
-  // A test-skip entry may also stand for one test skipped at run time.
+  // A test-skip entry may also stand for one test skipped at run time in its
+  // file, so the tests skipped there need as many entries.
   const used = new Set();
   const usedAtRunTime = new Set();
   const remaining = violations.filter((found) => {
@@ -1015,7 +1199,6 @@ export function applyExceptions(
     usedAtRunTime.add(standIn);
     return false;
   });
-  const seen = new Map();
   entries.forEach((entry, index) => {
     const label = `${EXCEPTIONS}: exception ${index + 1}${usable[index] ? ` ${exceptionKey(entry)}` : ""}`;
     if (!usable[index]) {
@@ -1024,17 +1207,10 @@ export function applyExceptions(
     }
     problems.push(...entryProblems(entry, label, today));
     const rule = RULES[entry.rule];
-    const nth = (seen.get(exceptionKey(entry)) ?? 0) + 1;
-    seen.set(exceptionKey(entry), nth);
-    if (
-      !rule ||
-      used.has(index) ||
-      usedAtRunTime.has(index) ||
-      (rule.runtime && !runtimeChecked)
-    ) {
-      return;
-    }
-    if (rule.persists?.(entry, now, nth)) return;
+    // Standing in for a skipped test does not keep a test-skip entry: it
+    // applies only while it allows its line.
+    if (!rule || used.has(index) || (rule.runtime && !runtimeChecked)) return;
+    if (rule.persists?.(entry, now)) return;
     problems.push(
       `${label} no longer applies: what it allows is gone; remove it.`,
     );
@@ -1057,7 +1233,9 @@ export function applyExceptions(
  * `testReport`: the parsed Vitest JSON report, null when it is missing, or
  * undefined when not checked. `testFiles`: the test files that must be in it
  * (repository paths). `files`: every file of the repository, for other
- * Vitest configs.
+ * Vitest configs and the lines that need an exception. `renames`:
+ * parseRenames() of the change; `mustRun(path)`: whether a path is a test
+ * file that must run.
  */
 export function checkQualityGates({
   base,
@@ -1069,6 +1247,8 @@ export function checkQualityGates({
   testReport,
   testFiles = [],
   files = [],
+  renames = [],
+  mustRun,
   repoRoot = ".",
   databaseUrl,
 }) {
@@ -1106,8 +1286,12 @@ export function checkQualityGates({
     ...testsJobViolations(head.ci),
     ...minViolations(base.ci, head.ci),
     ...aggregatorViolations(head.ci),
-    ...lineViolations(changes, { readFile: head.readFile, inScope }),
+    ...lineViolations(new Set([...files, ...changes.keys()]), changes, {
+      readFile: head.readFile,
+      inScope,
+    }),
     ...otherConfigViolations(files),
+    ...renamedTestViolations(renames, mustRun),
     ...report,
   ];
   const now = {
@@ -1118,10 +1302,7 @@ export function checkQualityGates({
     testScript:
       head.packageJson === null ? null : testScriptOf(head.packageJson),
     changedLinesMin: head.ci === null ? null : changedLinesMin(head.ci),
-    countLines: (path, line) =>
-      (head.readFile(path) ?? "")
-        .split("\n")
-        .filter((text) => text.trim() === line).length,
+    exists: (path) => head.readFile(path) !== null,
   };
   return applyExceptions(exceptions, violations, {
     today,
@@ -1237,6 +1418,7 @@ export async function main(
     error = console.error,
     now = new Date(),
     env = process.env,
+    self = fileURLToPath(import.meta.url),
   } = {},
 ) {
   let options;
@@ -1254,8 +1436,15 @@ export async function main(
   const root = git(["rev-parse", "--show-toplevel"], cwd).trim();
   let mergeBase;
   let diff;
+  let renames;
   try {
     mergeBase = git(["merge-base", options.base, "HEAD"], root).trim();
+    renames = parseRenames(
+      git(
+        ["diff", "--name-status", "-z", "-M", "--no-ext-diff", mergeBase],
+        root,
+      ),
+    );
     diff = git(
       [
         "-c",
@@ -1349,6 +1538,8 @@ export async function main(
     testReport,
     testFiles: tracked.filter(mustRun),
     files: [...tracked, ...listed(["--others", "--exclude-standard"])],
+    renames,
+    mustRun,
     repoRoot: root,
     databaseUrl: env.TEST_DATABASE_URL,
   });
@@ -1361,9 +1552,12 @@ export async function main(
   for (const line of lines) (failed ? error : log)(line);
 
   // In CI (with a test report), the base branch's copies of this check and
-  // of the changed-lines gate run too: a pull request that loosens one of
-  // them still has to pass the old one.
-  if (options.testReport !== undefined && !env[BASE_COPY_ENV]) {
+  // of the changed-lines gate run too, as a second opinion: a pull request
+  // that loosens one of them still has to pass the old one, as long as this
+  // copy calls it. The base branch's copy runs from a temporary folder, not
+  // as the repository's own copy, so it does not call its own base's copy.
+  const ownCopy = realPath(self) === realPath(join(root, SELF));
+  if (options.testReport !== undefined && ownCopy) {
     const code = runBaseCopy({
       argv,
       root,
@@ -1422,7 +1616,7 @@ export function runBaseCopy({ argv, root, base, min, cwd, env, log, error }) {
         [join(dir, "scripts", script), ...args],
         {
           cwd,
-          env: { ...env, [BASE_COPY_ENV]: "1" },
+          env,
           encoding: "utf8",
           maxBuffer: 64 * 1024 * 1024,
         },

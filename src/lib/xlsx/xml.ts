@@ -1,4 +1,4 @@
-/** XML escaping and cell addressing for the SpreadsheetML writer. */
+/** XML escaping, cell text and cell addressing for the SpreadsheetML writer. */
 
 // Characters XML 1.0 cannot carry at all, not even as character references:
 // C0 controls other than tab, LF and CR, and U+FFFE/U+FFFF.
@@ -36,6 +36,31 @@ export function escapeCellText(value: string): string {
   return escapeXml(
     value.replace(/\r\n?/g, "\n").replace(/_(?=x[0-9A-Fa-f]{4}_)/g, "_x005F_"),
   );
+}
+
+// Excel holds at most 32,767 characters in a cell, so longer text would not
+// reach the reader in full; cutting it ourselves keeps the cut visible. Excel
+// keeps text as UTF-16, so this counts UTF-16 code units, as String.length
+// does: an emoji counts as two. Text within the limit this way also fits
+// where Excel counts an emoji as one.
+export const MAX_CELL_TEXT_LENGTH = 32_767;
+/** Ends text cut at {@link MAX_CELL_TEXT_LENGTH}, so readers see it is cut. */
+export const CELL_TEXT_CUT_MARKER = "… (gekürzt)";
+
+/**
+ * Cuts text longer than {@link MAX_CELL_TEXT_LENGTH} so that, with
+ * {@link CELL_TEXT_CUT_MARKER} at the end, it has exactly that length; shorter
+ * text is returned unchanged. Counts the text, not its escaped XML: escaping
+ * lengthens only the XML, and the rest of writing can only shorten the text
+ * (CRLF becomes LF, characters XML cannot carry are dropped). A surrogate pair
+ * at the cut is dropped whole, so the result is then one shorter.
+ */
+export function limitCellText(value: string): string {
+  if (value.length <= MAX_CELL_TEXT_LENGTH) return value;
+  let end = MAX_CELL_TEXT_LENGTH - CELL_TEXT_CUT_MARKER.length;
+  const last = value.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return value.slice(0, end) + CELL_TEXT_CUT_MARKER;
 }
 
 export const MAX_ROWS = 1_048_576;

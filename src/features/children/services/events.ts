@@ -323,22 +323,47 @@ async function checkCorrectionTakeBack(
 }
 
 /**
- * The entries among `events` whose correction an admin can take back now
- * (see checkCorrectionTakeBack). Only live, unsigned corrections are checked,
- * so a history without open corrections costs no query.
+ * The corrections an admin can take back now (see checkCorrectionTakeBack),
+ * for the rows of a history: the IDs of the corrections, and of the signed
+ * originals a take-back would bring back with their signature. An admin can
+ * move a correction to another month, so the open correction of a deleted,
+ * signed row is looked up too, even when it is not among `events`. Only live,
+ * unsigned corrections are checked, so a history without deleted, signed
+ * entries or open corrections costs no query.
  */
 export async function findCorrectionsToTakeBack(
   events: Event[],
-): Promise<Set<string>> {
-  const ids = new Set<string>();
+): Promise<{ corrections: Set<string>; originals: Set<string> }> {
+  const candidates = new Map<string, Event>();
   for (const event of events) {
-    if (event.deleted || event.signatureKey || !event.replacesEventId) {
-      continue;
+    if (!event.deleted && !event.signatureKey && event.replacesEventId) {
+      candidates.set(event.id, event);
     }
-    const check = await checkCorrectionTakeBack(prisma, event);
-    if ("predecessor" in check) ids.add(event.id);
   }
-  return ids;
+  const signedOriginalIds = events
+    .filter((e) => e.deleted && e.signatureKey)
+    .map((e) => e.id);
+  if (signedOriginalIds.length > 0) {
+    const successors = await prisma.event.findMany({
+      where: {
+        replacesEventId: { in: signedOriginalIds },
+        deleted: false,
+        signatureKey: null,
+      },
+    });
+    for (const s of successors) candidates.set(s.id, s);
+  }
+
+  const corrections = new Set<string>();
+  const originals = new Set<string>();
+  for (const candidate of candidates.values()) {
+    const check = await checkCorrectionTakeBack(prisma, candidate);
+    if ("predecessor" in check) {
+      corrections.add(candidate.id);
+      originals.add(check.predecessor.id);
+    }
+  }
+  return { corrections, originals };
 }
 
 /**

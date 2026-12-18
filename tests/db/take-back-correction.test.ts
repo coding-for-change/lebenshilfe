@@ -41,6 +41,7 @@ import {
 // A Monday in a month that is already over.
 const MONDAY = "2026-11-02";
 const NOVEMBER = { year: 2026, month: 11 };
+const OCTOBER = { year: 2026, month: 10 };
 const CANNOT = "Die Korrektur kann nicht zurückgenommen werden:";
 
 describeDb("taking back a correction", () => {
@@ -98,15 +99,26 @@ describeDb("taking back a correction", () => {
     }
   }
 
-  /** The child's November history, as the admin's history tab loads it. */
-  async function novemberHistory() {
+  /** The child's history of one month, as the admin's history tab loads it. */
+  async function historyOf(month: { year: number; month: number }) {
     actAs(admin);
     return ok(
-      await listWorkEventsForChildAction(childId, {
-        ...NOVEMBER,
-        order: "asc",
-      }),
+      await listWorkEventsForChildAction(childId, { ...month, order: "asc" }),
     ).events;
+  }
+
+  async function novemberHistory() {
+    return historyOf(NOVEMBER);
+  }
+
+  /** What the history offers on each row: take-back, and the marked original. */
+  function takeBackFlags(events: Awaited<ReturnType<typeof historyOf>>) {
+    return Object.fromEntries(
+      events.map((e) => [
+        e.id,
+        [e.canTakeBackCorrection, e.hasCorrectionToTakeBack],
+      ]),
+    );
   }
 
   /** The Schulbegleiter records and signs 08:00–12:00 on the Monday. */
@@ -157,13 +169,12 @@ describeDb("taking back a correction", () => {
     expect((await exportNovember()).unsigned).toMatchObject([
       { endTime: "13:00", isCorrection: true },
     ]);
-    // The history offers to take back the correction, and only that.
-    expect(
-      (await novemberHistory()).map((e) => [e.id, e.canTakeBackCorrection]),
-    ).toEqual([
-      [original.id, false],
-      [correction.id, true],
-    ]);
+    // The history offers to take back the correction, and only that. It
+    // marks the original that would come back, so it offers no restore there.
+    expect(takeBackFlags(await novemberHistory())).toEqual({
+      [original.id]: [false, true],
+      [correction.id]: [true, false],
+    });
     const replaced = await row(original.id);
     expect(replaced.deleted).toBe(true);
     const before = (await auditRecords()).at(-1)!.id;
@@ -222,10 +233,11 @@ describeDb("taking back a correction", () => {
         e.deleted,
         e.signed,
         e.canTakeBackCorrection,
+        e.hasCorrectionToTakeBack,
       ]),
     ).toEqual([
-      [original.id, false, true, false],
-      [correction.id, true, false, false],
+      [original.id, false, true, false, false],
+      [correction.id, true, false, false, false],
     ]);
     expect(deleteObjects).not.toHaveBeenCalled();
   });
@@ -237,6 +249,13 @@ describeDb("taking back a correction", () => {
     await confirm(first.id);
     const confirmed = await row(first.id);
     const second = await correct(first.id, "14:00");
+    // The take-back brings back the confirmed correction, so the history
+    // marks that one, not the very first version (its restore stays).
+    expect(takeBackFlags(await novemberHistory())).toEqual({
+      [original.id]: [false, false],
+      [first.id]: [false, true],
+      [second.id]: [true, false],
+    });
 
     ok(await takeBackCorrectionAsAdminAction(second.id));
 
@@ -257,6 +276,34 @@ describeDb("taking back a correction", () => {
     expect(await takeBackCorrectionAsAdminAction(first.id)).toEqual({
       ok: false,
       error: `${CANNOT} Die Schulbegleitung hat sie schon bestätigt.`,
+    });
+  });
+
+  it("marks the original also when its correction is in another month, until the correction is confirmed", async () => {
+    // The admin moves the entry to October: the correction is not in the
+    // November history, but its original still must not offer the restore.
+    const original = await signedEntry();
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { date: "2026-10-05" }));
+    const correction = await prisma.event.findFirstOrThrow({
+      where: { replacesEventId: original.id },
+    });
+
+    expect(takeBackFlags(await novemberHistory())).toEqual({
+      [original.id]: [false, true],
+    });
+    expect(takeBackFlags(await historyOf(OCTOBER))).toEqual({
+      [correction.id]: [true, false],
+    });
+
+    // Once the Schulbegleiter confirms the correction, nothing can be taken
+    // back and the original offers its restore again.
+    await confirm(correction.id);
+    expect(takeBackFlags(await novemberHistory())).toEqual({
+      [original.id]: [false, false],
+    });
+    expect(takeBackFlags(await historyOf(OCTOBER))).toEqual({
+      [correction.id]: [false, false],
     });
   });
 
@@ -282,10 +329,12 @@ describeDb("taking back a correction", () => {
   });
 
   // Each refusal leaves every table as it was, and the history does not offer
-  // to take the entry back.
+  // to take the entry back, nor mark an original that would come back.
   async function expectRefused(id: string, error: string) {
     expect(
-      (await novemberHistory()).filter((e) => e.canTakeBackCorrection),
+      (await novemberHistory()).filter(
+        (e) => e.canTakeBackCorrection || e.hasCorrectionToTakeBack,
+      ),
     ).toEqual([]);
     const before = await databaseSnapshot();
     actAs(admin);

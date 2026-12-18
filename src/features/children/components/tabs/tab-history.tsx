@@ -111,6 +111,14 @@ function restoreLabel(e: WorkEvent) {
     : "Wiederherstellen";
 }
 
+// No restore on a signed original whose correction can be taken back:
+// "Korrektur zurücknehmen" on the correction brings it back with its
+// signature, while a restore would make the Schulbegleiter confirm it again
+// for nothing.
+function offersRestore(e: WorkEvent) {
+  return !e.hasCorrectionToTakeBack;
+}
+
 // An admin's correction the Schulbegleiter has not confirmed yet: live and
 // unsigned, and the server found its signed original to bring back.
 function canTakeBack(e: WorkEvent) {
@@ -612,21 +620,25 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                         </span>
                         <div className="flex items-center gap-1">
                           {r.deleted ? (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                  onClick={() => handleRestore(r)}
-                                  aria-label={restoreLabel(r)}
-                                >
-                                  <Undo2 className="h-4 w-4" />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>{restoreLabel(r)}</TooltipContent>
-                            </Tooltip>
+                            offersRestore(r) && (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                    onClick={() => handleRestore(r)}
+                                    aria-label={restoreLabel(r)}
+                                  >
+                                    <Undo2 className="h-4 w-4" />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  {restoreLabel(r)}
+                                </TooltipContent>
+                              </Tooltip>
+                            )
                           ) : (
                             <>
                               {canTakeBack(r) && (

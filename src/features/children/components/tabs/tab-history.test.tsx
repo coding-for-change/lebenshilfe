@@ -56,6 +56,7 @@ function deletedEntry(overrides: Partial<HistoryEvent>): HistoryEvent {
     signed: false,
     signatureBase64: null,
     canTakeBackCorrection: false,
+    hasCorrectionToTakeBack: false,
     ...overrides,
   };
 }
@@ -237,6 +238,52 @@ describe("TabHistory: taking back a correction", () => {
         name: "Wiederherstellen (ohne Unterschrift)",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("offers no restore on an original whose correction can be taken back", async () => {
+    // The rows as the server sends them (see take-back-correction.test.ts):
+    // one original with an open correction, one whose correction the
+    // Schulbegleiter already confirmed.
+    showHistory([
+      deletedEntry({
+        id: "original-open",
+        signed: true,
+        hasCorrectionToTakeBack: true,
+      }),
+      liveEntry({
+        id: "open-correction",
+        endTime: "13:00",
+        canTakeBackCorrection: true,
+      }),
+      deletedEntry({
+        id: "original-confirmed",
+        date: "2026-11-03",
+        startTime: "07:00",
+        endTime: "11:00",
+        signed: true,
+      }),
+      liveEntry({
+        id: "confirmed-correction",
+        date: "2026-11-03",
+        startTime: "07:00",
+        endTime: "10:00",
+        signed: true,
+      }),
+    ]);
+
+    // The open correction is taken back on its own row.
+    expect(
+      (await screen.findByRole("button", TAKE_BACK)).closest("li"),
+    ).toHaveTextContent("08:00 – 13:00");
+    // Only the original of the confirmed correction can be restored.
+    const restores = screen.getAllByRole("button", {
+      name: /^Wiederherstellen/,
+    });
+    expect(restores).toHaveLength(1);
+    expect(restores[0]).toHaveAccessibleName(
+      "Wiederherstellen (ohne Unterschrift)",
+    );
+    expect(restores[0].closest("li")).toHaveTextContent("07:00 – 11:00");
   });
 
   it("asks first, then takes the correction back", async () => {

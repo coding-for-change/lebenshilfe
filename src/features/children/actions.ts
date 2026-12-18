@@ -306,10 +306,19 @@ export const cancelChildSickAction = serverAction(async (absenceId: string) => {
     );
   }
 
-  // "The day of the report" by the Berlin clock, as the time recording shows
-  // it, not by UTC (which has the previous day until 1:00, 2:00 in summer).
-  if (isoDateInBerlin(absence.createdAt) < todayIsoBerlin()) {
-    throw new UserError("Rücknahme ist nur am Tag der Meldung möglich.");
+  // Up to and including the day of the absence, so a report filed ahead (on
+  // Monday for Wednesday) can be taken back when plans change. A report filed
+  // afterwards for a day already past can still be taken back on the day it
+  // was made. A report covers one day (one row per child and day). Both days
+  // by the Berlin clock, as the time recording shows them, not by UTC (which
+  // has the previous day until 1:00, 2:00 in summer) or the server's zone.
+  const today = todayIsoBerlin();
+  const absenceDay = absence.date.toISOString().slice(0, 10);
+  const reportDay = isoDateInBerlin(absence.createdAt);
+  if (today > absenceDay && today > reportDay) {
+    throw new UserError(
+      "Rücknahme ist nur bis zum Tag der Abwesenheit möglich.",
+    );
   }
 
   await ChildrenFacade.deleteAbsence(absenceId);

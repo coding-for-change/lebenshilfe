@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { isMonthOverInBerlin, todayIsoBerlin } from "./dates";
+import { describe, expect, it, vi } from "vitest";
+import {
+  isMonthOverInBerlin,
+  isoDateInBerlin,
+  todayBerlinUtcMidnight,
+  todayIsoBerlin,
+} from "./dates";
 
 // Berlin is UTC+1 in winter and UTC+2 in summer (from the last Sunday in March
 // to the last Sunday in October).
@@ -29,6 +34,78 @@ describe("todayIsoBerlin", () => {
     ],
   ])("is %s", (_, now, expected) => {
     expect(todayIsoBerlin(new Date(now))).toBe(expected);
+  });
+});
+
+describe("todayBerlinUtcMidnight", () => {
+  it.each([
+    // [what, now (UTC), today in Berlin]
+    [
+      "23:59:59 on 30 November in winter",
+      "2026-11-30T22:59:59.999Z",
+      "2026-11-30",
+    ],
+    ["00:00 on 1 December in winter", "2026-11-30T23:00:00.000Z", "2026-12-01"],
+    ["00:59 on 1 December in winter", "2026-11-30T23:59:59.999Z", "2026-12-01"],
+    [
+      "23:59:59 on 30 June in summer time",
+      "2026-06-30T21:59:59.999Z",
+      "2026-06-30",
+    ],
+    [
+      "00:00 on 1 July in summer time",
+      "2026-06-30T22:00:00.000Z",
+      "2026-07-01",
+    ],
+    [
+      "01:59 on 1 July in summer time",
+      "2026-06-30T23:59:59.999Z",
+      "2026-07-01",
+    ],
+    ["23:59:59 on New Year's Eve", "2026-12-31T22:59:59.999Z", "2026-12-31"],
+    ["00:00 on New Year's Day", "2026-12-31T23:00:00.000Z", "2027-01-01"],
+    // The days the clocks change: 29 March and 25 October 2026.
+    [
+      "00:00 on the day summer time starts",
+      "2026-03-28T23:00:00.000Z",
+      "2026-03-29",
+    ],
+    [
+      "00:00 on the day summer time ends",
+      "2026-10-24T22:00:00.000Z",
+      "2026-10-25",
+    ],
+    ["noon, the same day as UTC", "2026-11-30T12:00:00.000Z", "2026-11-30"],
+  ])("is the Berlin date at %s", (_, now, expected) => {
+    expect(todayBerlinUtcMidnight(new Date(now))).toEqual(
+      new Date(`${expected}T00:00:00.000Z`),
+    );
+  });
+
+  it("reads the clock when no time is given", () => {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date("2026-11-30T23:30:00.000Z"),
+    });
+    try {
+      expect(todayBerlinUtcMidnight()).toEqual(
+        new Date("2026-12-01T00:00:00.000Z"),
+      );
+      expect(todayIsoBerlin()).toBe("2026-12-01");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("isoDateInBerlin", () => {
+  it.each([
+    ["22:59:59 UTC in winter", "2026-11-30T22:59:59.999Z", "2026-11-30"],
+    ["23:00 UTC in winter", "2026-11-30T23:00:00.000Z", "2026-12-01"],
+    ["21:59:59 UTC in summer time", "2026-06-30T21:59:59.999Z", "2026-06-30"],
+    ["22:00 UTC in summer time", "2026-06-30T22:00:00.000Z", "2026-07-01"],
+  ])("gives the Berlin date of an instant at %s", (_, at, expected) => {
+    expect(isoDateInBerlin(new Date(at))).toBe(expected);
   });
 });
 

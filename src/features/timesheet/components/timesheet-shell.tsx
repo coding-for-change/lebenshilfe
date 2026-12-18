@@ -37,7 +37,7 @@ import { TabWoche } from "./tab-woche";
 import { TabMonat } from "./tab-monat";
 import { SettingsDialog } from "./settings-dialog";
 import { ConfirmChangesDialog } from "./confirm-changes-dialog";
-import { startOfDayUtc } from "@/lib/dates";
+import { todayBerlinUtcMidnight } from "@/lib/dates";
 import type { ChildOption } from "./children-filter";
 import type { ChildAbsence, Event, Schedule } from "@/generated/prisma";
 import type { AssignmentsByWeekday } from "../weekday";
@@ -149,7 +149,9 @@ export function SchoolAssistantApp({
   pendingIndirectRequests = [],
   inPool = false,
 }: Props) {
-  const today = useMemo(() => startOfDayUtc(new Date()), []);
+  // The Berlin date, not the UTC one: from midnight to 1:00 (2:00 in summer
+  // time) UTC still has yesterday.
+  const today = useMemo(() => todayBerlinUtcMidnight(), []);
   const [activeTab, setActiveTab] = useState<Exclude<TabId, "mehr">>("tag");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState(today);

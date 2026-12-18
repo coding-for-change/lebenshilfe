@@ -42,6 +42,7 @@ import {
   formatDuration,
   parseIsoDate,
   timeToMinutes,
+  todayIsoBerlin,
   weekdayIndex,
 } from "@/lib/dates";
 import type { ChildOption } from "./children-filter";
@@ -261,9 +262,11 @@ export function NewEntrySheet({
 
   const allowFutureDate = type === EventType.SICK && sickTarget === "self";
 
+  // Only an own sick report may lie in the future. "Today" is the Berlin date,
+  // as everywhere in the time recording (also for the field's `max`).
   useEffect(() => {
     if (allowFutureDate) return;
-    const today = formatIsoDateUtc(new Date());
+    const today = todayIsoBerlin();
     setDate((cur) => (cur > today ? today : cur));
   }, [allowFutureDate]);
 
@@ -566,7 +569,7 @@ export function NewEntrySheet({
                 id="date"
                 type="date"
                 value={date}
-                max={allowFutureDate ? undefined : formatIsoDateUtc(new Date())}
+                max={allowFutureDate ? undefined : todayIsoBerlin()}
                 onChange={(e) => setDate(e.target.value)}
               />
             </div>

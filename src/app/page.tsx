@@ -6,6 +6,7 @@ import { SchoolAssistantsFacade } from "@/features/school-assistants";
 import { ChildrenFacade, serializeChild } from "@/features/children";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests";
 import { getAssignedChildrenForUser } from "@/use-cases/get-assigned-children";
+import { todayBerlinUtcMidnight } from "@/lib/dates";
 
 export default async function LandingPage() {
   const session = await getSession();
@@ -20,7 +21,9 @@ export default async function LandingPage() {
     redirect("/admin");
   }
 
-  const today = new Date();
+  // The months around today's Berlin date, the "today" the time recording
+  // opens on.
+  const today = todayBerlinUtcMidnight();
   const rangeStart = new Date(
     Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 6, 1),
   );

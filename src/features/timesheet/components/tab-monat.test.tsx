@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startOfDayUtc } from "@/lib/dates";
+import { todayBerlinUtcMidnight } from "@/lib/dates";
 import { TabMonat } from "./tab-monat";
 
 // The hand-over dialog calls this Server Action; the button tests never open
@@ -15,7 +15,7 @@ function renderNovember(now: string, lockedMonths = new Set<string>()) {
     <TabMonat
       viewDate={NOVEMBER}
       // As TimesheetShell computes it.
-      today={startOfDayUtc(new Date(now))}
+      today={todayBerlinUtcMidnight(new Date(now))}
       selectedDate={NOVEMBER}
       onViewDateChange={() => {}}
       onSelectDay={() => {}}

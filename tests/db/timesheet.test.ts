@@ -10,6 +10,7 @@ import {
   submitMonthlyReportAction,
 } from "@/features/timesheet/actions";
 import { softDeleteEventById } from "@/features/timesheet/services";
+import { cancelChildSickAction } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
   SIGNATURE,
@@ -569,6 +570,80 @@ describeDb("timesheet entries", () => {
       expect((await auditRecords()).map((r) => r.action)).toEqual([
         "ENTRY_DELETED",
       ]);
+    });
+  });
+
+  describe("withdrawing a child's sick report", () => {
+    const REFUSED = {
+      ok: false,
+      error: "Rücknahme ist nur am Tag der Meldung möglich.",
+    };
+
+    // The time recording offers "Zurücknehmen" on the day of the report, by
+    // the Berlin clock. Berlin is UTC+1 in November and December, UTC+2 in
+    // June and July.
+    it.each([
+      // [what, reported at (UTC), withdrawn at (UTC), allowed]
+      [
+        "reported at 00:30 in Berlin, withdrawn the same morning",
+        "2026-11-30T23:30:00.000Z",
+        "2026-12-01T09:00:00.000Z",
+        true,
+      ],
+      [
+        "reported at 23:30 in Berlin, withdrawn at 00:30 the next day",
+        "2026-11-30T22:30:00.000Z",
+        "2026-11-30T23:30:00.000Z",
+        false,
+      ],
+      [
+        "reported at 01:30 in Berlin in summer time, withdrawn the same day",
+        "2026-06-30T23:30:00.000Z",
+        "2026-07-01T10:00:00.000Z",
+        true,
+      ],
+      [
+        "reported at 23:30 in Berlin in summer time, withdrawn at 01:30 the next day",
+        "2026-06-30T21:30:00.000Z",
+        "2026-06-30T23:30:00.000Z",
+        false,
+      ],
+      [
+        "reported and withdrawn the same afternoon",
+        "2026-12-01T13:00:00.000Z",
+        "2026-12-01T15:00:00.000Z",
+        true,
+      ],
+      [
+        "reported one afternoon, withdrawn the next",
+        "2026-11-30T13:00:00.000Z",
+        "2026-12-01T13:00:00.000Z",
+        false,
+      ],
+    ] as const)("%s", async (_, reportedAt, withdrawnAt, allowed) => {
+      const absence = await prisma.childAbsence.create({
+        data: {
+          childId: child.id,
+          date: new Date("2026-12-01T00:00:00.000Z"),
+          createdByUserId: sb.id,
+          createdAt: new Date(reportedAt),
+        },
+      });
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date(withdrawnAt) });
+      try {
+        actAs(sb);
+        const result = await cancelChildSickAction(absence.id);
+
+        if (allowed) {
+          ok(result);
+          expect(await prisma.childAbsence.count()).toBe(0);
+        } else {
+          expect(result).toEqual(REFUSED);
+          expect(await prisma.childAbsence.count()).toBe(1);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

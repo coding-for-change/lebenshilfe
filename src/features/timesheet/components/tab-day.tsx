@@ -22,6 +22,7 @@ import {
   isSameUtcDay,
   relativeLabel,
   timeToMinutes,
+  todayBerlinUtcMidnight,
 } from "@/lib/dates";
 import { formatDate } from "@/lib/utils";
 import { WeekStrip } from "./week-strip";
@@ -372,9 +373,11 @@ export function TabDay({
                   : `${dayAbsences.length} zugewiesene Kinder sind krank gemeldet`}
               </p>
               {dayAbsences.map((a) => {
+                // Only while the page's "today" is still today (Berlin date,
+                // like `today` itself); the server has the final word.
                 const canCancel =
                   a.createdByUserId === currentUserId &&
-                  isSameUtcDay(today, new Date());
+                  isSameUtcDay(today, todayBerlinUtcMidnight());
                 return (
                   <div
                     key={a.childId}

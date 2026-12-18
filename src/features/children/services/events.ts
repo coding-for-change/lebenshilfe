@@ -325,15 +325,15 @@ async function checkCorrectionTakeBack(
 /**
  * The corrections an admin can take back now (see checkCorrectionTakeBack),
  * for the rows of a history: the IDs of the corrections, and of the signed
- * originals a take-back would bring back with their signature. An admin can
- * move a correction to another month, so the open correction of a deleted,
- * signed row is looked up too, even when it is not among `events`. Only live,
- * unsigned corrections are checked, so a history without deleted, signed
- * entries or open corrections costs no query.
+ * originals a take-back would bring back with their signature, each with the
+ * date of its correction. An admin can move a correction to another month, so
+ * the open correction of a deleted, signed row is looked up too, even when it
+ * is not among `events`. Only live, unsigned corrections are checked, so a
+ * history without deleted, signed entries or open corrections costs no query.
  */
 export async function findCorrectionsToTakeBack(
   events: Event[],
-): Promise<{ corrections: Set<string>; originals: Set<string> }> {
+): Promise<{ corrections: Set<string>; originals: Map<string, Date> }> {
   const candidates = new Map<string, Event>();
   for (const event of events) {
     if (!event.deleted && !event.signatureKey && event.replacesEventId) {
@@ -355,12 +355,12 @@ export async function findCorrectionsToTakeBack(
   }
 
   const corrections = new Set<string>();
-  const originals = new Set<string>();
+  const originals = new Map<string, Date>();
   for (const candidate of candidates.values()) {
     const check = await checkCorrectionTakeBack(prisma, candidate);
     if ("predecessor" in check) {
       corrections.add(candidate.id);
-      originals.add(check.predecessor.id);
+      originals.set(check.predecessor.id, candidate.date);
     }
   }
   return { corrections, originals };

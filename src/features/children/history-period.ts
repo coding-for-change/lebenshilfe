@@ -31,3 +31,13 @@ export function historyRange(period: HistoryQuery): { from: Date; to: Date } {
     to: new Date(Date.UTC(year, month, 1)),
   };
 }
+
+// The month of a `@db.Date`, or null without one. Such a date holds the
+// calendar day at UTC midnight, so its UTC month is the month in Berlin.
+export function monthOf(
+  date: Date | undefined,
+): { year: number; month: number } | null {
+  return date
+    ? { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 }
+    : null;
+}

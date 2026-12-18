@@ -396,7 +396,8 @@ export const ChildrenFacade = {
 
   /**
    * Corrections the admin can take back now, for a history: the IDs of the
-   * corrections and of the signed originals a take-back brings back.
+   * corrections, and the signed originals a take-back brings back, each with
+   * the date of its correction.
    */
   async findCorrectionsToTakeBack(events: Event[]) {
     return findCorrectionsToTakeBack(events);

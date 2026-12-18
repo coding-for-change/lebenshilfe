@@ -20,7 +20,7 @@ import type {
   HistoryQuery,
 } from "./schemas";
 import { HistoryQuerySchema } from "./schemas";
-import { resolveHistoryPeriod, historyRange } from "./history-period";
+import { resolveHistoryPeriod, historyRange, monthOf } from "./history-period";
 import { UserError } from "@/lib/action-result";
 
 const ROUTE = "/admin/children";
@@ -192,6 +192,10 @@ export const listWorkEventsForChildAction = serverAction(
         // A deleted, signed entry whose correction can be taken back: taking
         // it back brings this entry back with its signature.
         hasCorrectionToTakeBack: takeBacks.originals.has(e.id),
+        // The month of that correction, where it is taken back: an admin may
+        // have moved it to another month. Only the month, nothing else about
+        // the correction.
+        correctionToTakeBackMonth: monthOf(takeBacks.originals.get(e.id)),
       })),
     };
   },

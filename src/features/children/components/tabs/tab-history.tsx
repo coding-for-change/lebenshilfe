@@ -119,6 +119,51 @@ function offersRestore(e: WorkEvent) {
   return !e.hasCorrectionToTakeBack;
 }
 
+// The month of such an original's correction, when an admin moved it to
+// another month: "Korrektur zurücknehmen" is offered only there, so the
+// original points to it. In the original's own month the button is right
+// there, so null.
+function correctionInOtherMonth(e: WorkEvent) {
+  const at = e.correctionToTakeBackMonth;
+  if (!at) return null;
+  const [year, month] = e.date.split("-").map(Number);
+  return at.year === year && at.month === month ? null : at;
+}
+
+// "Oktober 2026", from the year and month alone: no time of day, so no time
+// zone can shift it into another month.
+function monthLabel({ year, month }: Period) {
+  return formatMonthYearLong(new Date(year, month - 1, 1));
+}
+
+// The hint on an original whose correction is in another month; it opens
+// that month.
+function CorrectionInOtherMonthHint({
+  entry,
+  onOpen,
+}: {
+  entry: WorkEvent;
+  onOpen: (month: Period) => void;
+}) {
+  const at = correctionInOtherMonth(entry);
+  if (!at) return null;
+  const label = monthLabel(at);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={() => onOpen(at)}
+          className="w-fit rounded bg-amber-500/15 px-1 py-0.5 text-left text-[10px] text-amber-700 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          {`Korrektur im ${label} – dort zurücknehmen`}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{`${label} anzeigen`}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 // An admin's correction the Schulbegleiter has not confirmed yet: live and
 // unsigned, and the server found its signed original to bring back.
 function canTakeBack(e: WorkEvent) {
@@ -614,6 +659,12 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                           {r.note && (
                             <span className="text-xs">Hinweis: {r.note}</span>
                           )}
+                          <CorrectionInOtherMonthHint
+                            entry={r}
+                            onOpen={(at) =>
+                              dispatch({ type: "JUMP_TO", ...at })
+                            }
+                          />
                         </span>
                         <span className="tabular-nums">
                           {r.startTime ?? "—"} – {r.endTime ?? "—"}

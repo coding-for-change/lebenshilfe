@@ -111,12 +111,19 @@ describeDb("taking back a correction", () => {
     return historyOf(NOVEMBER);
   }
 
-  /** What the history offers on each row: take-back, and the marked original. */
+  /**
+   * What the history offers on each row: take-back, and the marked original
+   * with the month of its correction.
+   */
   function takeBackFlags(events: Awaited<ReturnType<typeof historyOf>>) {
     return Object.fromEntries(
       events.map((e) => [
         e.id,
-        [e.canTakeBackCorrection, e.hasCorrectionToTakeBack],
+        [
+          e.canTakeBackCorrection,
+          e.hasCorrectionToTakeBack,
+          e.correctionToTakeBackMonth,
+        ],
       ]),
     );
   }
@@ -170,10 +177,11 @@ describeDb("taking back a correction", () => {
       { endTime: "13:00", isCorrection: true },
     ]);
     // The history offers to take back the correction, and only that. It
-    // marks the original that would come back, so it offers no restore there.
+    // marks the original that would come back, so it offers no restore there,
+    // with the correction's month: the same, so the UI shows no hint.
     expect(takeBackFlags(await novemberHistory())).toEqual({
-      [original.id]: [false, true],
-      [correction.id]: [true, false],
+      [original.id]: [false, true, NOVEMBER],
+      [correction.id]: [true, false, null],
     });
     const replaced = await row(original.id);
     expect(replaced.deleted).toBe(true);
@@ -234,10 +242,11 @@ describeDb("taking back a correction", () => {
         e.signed,
         e.canTakeBackCorrection,
         e.hasCorrectionToTakeBack,
+        e.correctionToTakeBackMonth,
       ]),
     ).toEqual([
-      [original.id, false, true, false, false],
-      [correction.id, true, false, false, false],
+      [original.id, false, true, false, false, null],
+      [correction.id, true, false, false, false, null],
     ]);
     expect(deleteObjects).not.toHaveBeenCalled();
   });
@@ -252,9 +261,9 @@ describeDb("taking back a correction", () => {
     // The take-back brings back the confirmed correction, so the history
     // marks that one, not the very first version (its restore stays).
     expect(takeBackFlags(await novemberHistory())).toEqual({
-      [original.id]: [false, false],
-      [first.id]: [false, true],
-      [second.id]: [true, false],
+      [original.id]: [false, false, null],
+      [first.id]: [false, true, NOVEMBER],
+      [second.id]: [true, false, null],
     });
 
     ok(await takeBackCorrectionAsAdminAction(second.id));
@@ -279,9 +288,10 @@ describeDb("taking back a correction", () => {
     });
   });
 
-  it("marks the original also when its correction is in another month, until the correction is confirmed", async () => {
+  it("marks the original also when its correction is in another month, with that month, until the correction is confirmed", async () => {
     // The admin moves the entry to October: the correction is not in the
-    // November history, but its original still must not offer the restore.
+    // November history, but its original still must not offer the restore,
+    // and it says where the correction is taken back: in October.
     const original = await signedEntry();
     actAs(admin);
     ok(await updateWorkEventAsAdminAction(original.id, { date: "2026-10-05" }));
@@ -290,20 +300,20 @@ describeDb("taking back a correction", () => {
     });
 
     expect(takeBackFlags(await novemberHistory())).toEqual({
-      [original.id]: [false, true],
+      [original.id]: [false, true, OCTOBER],
     });
     expect(takeBackFlags(await historyOf(OCTOBER))).toEqual({
-      [correction.id]: [true, false],
+      [correction.id]: [true, false, null],
     });
 
     // Once the Schulbegleiter confirms the correction, nothing can be taken
     // back and the original offers its restore again.
     await confirm(correction.id);
     expect(takeBackFlags(await novemberHistory())).toEqual({
-      [original.id]: [false, false],
+      [original.id]: [false, false, null],
     });
     expect(takeBackFlags(await historyOf(OCTOBER))).toEqual({
-      [correction.id]: [false, false],
+      [correction.id]: [false, false, null],
     });
   });
 
@@ -333,7 +343,10 @@ describeDb("taking back a correction", () => {
   async function expectRefused(id: string, error: string) {
     expect(
       (await novemberHistory()).filter(
-        (e) => e.canTakeBackCorrection || e.hasCorrectionToTakeBack,
+        (e) =>
+          e.canTakeBackCorrection ||
+          e.hasCorrectionToTakeBack ||
+          e.correctionToTakeBackMonth,
       ),
     ).toEqual([]);
     const before = await databaseSnapshot();

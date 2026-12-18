@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionData, ActionResult } from "@/lib/action-result";
@@ -57,6 +57,7 @@ function deletedEntry(overrides: Partial<HistoryEvent>): HistoryEvent {
     signatureBase64: null,
     canTakeBackCorrection: false,
     hasCorrectionToTakeBack: false,
+    correctionToTakeBackMonth: null,
     ...overrides,
   };
 }
@@ -284,6 +285,92 @@ describe("TabHistory: taking back a correction", () => {
       "Wiederherstellen (ohne Unterschrift)",
     );
     expect(restores[0].closest("li")).toHaveTextContent("07:00 – 11:00");
+  });
+
+  it("points from an original to its correction in another month", async () => {
+    // The rows as the server sends them (see take-back-correction.test.ts).
+    showHistory([
+      // The admin moved the correction to October.
+      deletedEntry({
+        id: "moved",
+        signed: true,
+        hasCorrectionToTakeBack: true,
+        correctionToTakeBackMonth: { year: 2026, month: 10 },
+      }),
+      // A correction in the same month: the button is right there.
+      deletedEntry({
+        id: "same-month",
+        date: "2026-11-30",
+        startTime: "07:00",
+        signed: true,
+        hasCorrectionToTakeBack: true,
+        correctionToTakeBackMonth: { year: 2026, month: 11 },
+      }),
+      liveEntry({
+        id: "open-correction",
+        date: "2026-11-30",
+        startTime: "07:00",
+        endTime: "13:00",
+        canTakeBackCorrection: true,
+      }),
+      // November a year earlier is another month, too.
+      deletedEntry({
+        id: "moved-a-year",
+        date: "2026-11-01",
+        startTime: "09:00",
+        signed: true,
+        hasCorrectionToTakeBack: true,
+        correctionToTakeBackMonth: { year: 2025, month: 11 },
+      }),
+      // The Schulbegleiter confirmed the correction: nothing to take back.
+      deletedEntry({ id: "confirmed", startTime: "10:00", signed: true }),
+    ]);
+
+    const hints = await screen.findAllByRole("button", {
+      name: /dort zurücknehmen$/,
+    });
+    expect(hints.map((h) => h.textContent)).toEqual([
+      "Korrektur im Oktober 2026 – dort zurücknehmen",
+      "Korrektur im November 2025 – dort zurücknehmen",
+    ]);
+    expect(hints[0].closest("li")).toHaveTextContent("08:00 – 12:00");
+    expect(hints[1].closest("li")).toHaveTextContent("09:00 – 12:00");
+    // The same-month original has no hint and no restore: its correction is
+    // taken back right there. The confirmed one keeps its restore.
+    const sameMonth = screen.getByText("07:00 – 12:00").closest("li")!;
+    expect(within(sameMonth).queryByRole("button")).toBeNull();
+    expect(
+      screen.getByRole("button", TAKE_BACK).closest("li"),
+    ).toHaveTextContent("07:00 – 13:00");
+    const restores = screen.getAllByRole("button", {
+      name: /^Wiederherstellen/,
+    });
+    expect(restores).toHaveLength(1);
+    expect(restores[0].closest("li")).toHaveTextContent("10:00 – 12:00");
+  });
+
+  it("opens the month of the correction from the hint", async () => {
+    showHistory([
+      deletedEntry({
+        id: "moved",
+        signed: true,
+        hasCorrectionToTakeBack: true,
+        correctionToTakeBackMonth: { year: 2026, month: 10 },
+      }),
+    ]);
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Korrektur im Oktober 2026 – dort zurücknehmen",
+      }),
+    );
+
+    await waitFor(() => expect(listEvents).toHaveBeenCalledTimes(2));
+    expect(listEvents).toHaveBeenLastCalledWith("child-1", {
+      year: 2026,
+      month: 10,
+      order: "desc",
+    });
   });
 
   it("asks first, then takes the correction back", async () => {

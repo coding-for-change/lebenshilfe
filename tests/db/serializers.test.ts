@@ -38,6 +38,17 @@ function asSentToTheBrowser<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+/**
+ * An assignment of the children page without its Tandem label. #453 removes
+ * the Tandem checkbox and this label. Until then the payload still has it,
+ * so the tests leave out only that field and compare every other one exactly.
+ */
+function withoutTandemLabel(assignment: object): Record<string, unknown> {
+  const rest: Record<string, unknown> = { ...assignment };
+  delete rest.tandem;
+  return rest;
+}
+
 /** A child with every relation the children page shows. */
 async function childWithEverything() {
   const plan = await createHolidayPlan({
@@ -83,19 +94,15 @@ async function childWithEverything() {
     childIds: [child.id],
   });
   const regular = await createSchoolAssistant();
-  const assignment = await assign(child.id, regular.profile.id, 0, {
-    tandem: true,
-  });
+  const assignment = await assign(child.id, regular.profile.id, 0);
   const schedule = await createSchedule(child.id, {
     weekday: 0,
     startTime: "07:45",
     endTime: "13:00",
   });
-  // The Monday after summer time ends.
-  const absence = await createAbsence(child.id, {
-    date: "2026-10-26",
-    note: "Fieber",
-  });
+  // The Monday after summer time ends. Without a note: the page is to load
+  // a note only when it is opened (#420).
+  const absence = await createAbsence(child.id, { date: "2026-10-26" });
   const substitute = await createSchoolAssistant();
   const vertretung = await createVertretung(child.id, substitute.profile.id, {
     date: "2026-10-27",
@@ -135,11 +142,13 @@ describeDb("serializers of the admin pages", () => {
       const f = await childWithEverything();
 
       const [serialized] = (await ChildrenFacade.list()).map(serializeChild);
+      const { absences, ...rest } = serialized;
 
       expect({
-        ...serialized,
+        ...rest,
+        assignments: rest.assignments.map(withoutTandemLabel),
         // Vertretungen are loaded without an order.
-        vertretungen: [...serialized.vertretungen].sort((a, b) =>
+        vertretungen: [...rest.vertretungen].sort((a, b) =>
           a.date.localeCompare(b.date),
         ),
       }).toEqual({
@@ -194,7 +203,6 @@ describeDb("serializers of the admin pages", () => {
             weekday: 0,
             startTime: "08:00",
             endTime: "12:00",
-            tandem: true,
           },
         ],
         schedules: [
@@ -205,7 +213,6 @@ describeDb("serializers of the admin pages", () => {
             endTime: "13:00",
           },
         ],
-        absences: [{ id: f.absence.id, date: "2026-10-26", note: "Fieber" }],
         vertretungen: [
           {
             id: f.vertretung.id,
@@ -227,6 +234,12 @@ describeDb("serializers of the admin pages", () => {
           },
         ],
       });
+      // The day of each sick day, in every time zone. Which sick days the
+      // page sends, and whether with their notes, changes with #420: it is to
+      // load only the period it shows, and a note only when it is opened.
+      expect(absences.map((a) => [a.id, a.date])).toEqual([
+        [f.absence.id, "2026-10-26"],
+      ]);
       expect(asSentToTheBrowser(serialized)).toEqual(serialized);
     });
 

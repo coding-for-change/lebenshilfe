@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { historyRange } from "./history-period";
 import { describeInEachTimeZone } from "../../../tests/time-zone";
 
-// The dates the child's Historie loads for the period the admin picked: from
-// the first day of the month (or year) up to, but not including, the first
-// day of the next one. Entry dates are UTC midnight, so the range is too, in
-// every time zone. Which period opens by default (resolveHistoryPeriod) is
-// tested with the Berlin-time fix in history-period.test.ts.
+// The dates the child's Historie loads for the month the admin picked: from
+// the first day of the month up to, but not including, the first day of the
+// next one. Entry dates are UTC midnight, so the range is too, in every time
+// zone. Which period opens by default (resolveHistoryPeriod) is tested with
+// the Berlin-time fix in history-period.test.ts. "Alle" (no month) is left
+// out: today it is the calendar year, and #452 makes it the school year; its
+// tests come with that change.
 
 /** UTC midnight of a YYYY-MM-DD day. */
 function day(iso: string): Date {
@@ -25,13 +27,6 @@ describeInEachTimeZone("historyRange", () => {
     expect(historyRange({ year, month, order: "desc" })).toEqual({
       from: day(from),
       to: day(to),
-    });
-  });
-
-  it('for "Alle" (no month) covers the whole year', () => {
-    expect(historyRange({ year: 2026, month: null, order: "asc" })).toEqual({
-      from: day("2026-01-01"),
-      to: day("2027-01-01"),
     });
   });
 

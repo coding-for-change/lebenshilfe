@@ -1,4 +1,3 @@
-export { HolidayPlansFacade } from "./facade";
 export { CreateHolidayPlanSchema, HolidayEntrySchema } from "./schemas";
 export type {
   CreateHolidayPlanInput,

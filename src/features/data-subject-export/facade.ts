@@ -1,3 +1,5 @@
+import "server-only";
+
 import { createHash } from "crypto";
 import { UserError } from "@/lib/action-result";
 import type { AuditActor } from "@/lib/audit";
@@ -6,6 +8,7 @@ import {
   EXPORT_FORMAT_VERSION,
   assembleChildExport,
   assemblePersonExport,
+  entriesWithOwnRemovedSignature,
   personSignatureKeys,
   signaturePaths,
   toJson,
@@ -21,6 +24,7 @@ import {
   insertExportAuditRecord,
   listAuditRecordsForChild,
   listAuditRecordsForPerson,
+  listEntryRestoreRecords,
 } from "./services";
 import { buildZip } from "./zip";
 
@@ -80,6 +84,23 @@ export const DataSubjectExportFacade = {
 
   async listAuditRecordsForChild(childId: string) {
     return listAuditRecordsForChild(childId);
+  },
+
+  /**
+   * The entries whose kept signature image (`previousSignatureKey`) the user
+   * drew, by the audit record of the restore that took it off: their own
+   * entries among `ownEntryIds`, and entries an admin has since moved to
+   * someone else. See entriesWithOwnRemovedSignature.
+   */
+  async listEntriesWithOwnRemovedSignature(
+    userId: string,
+    ownEntryIds: string[],
+  ): Promise<string[]> {
+    const restores = await listEntryRestoreRecords({
+      subjectUserId: userId,
+      eventIds: ownEntryIds,
+    });
+    return entriesWithOwnRemovedSignature(restores, userId);
   },
 
   /**
@@ -158,6 +179,8 @@ export const DataSubjectExportFacade = {
           assignments: counts.zuweisungen,
           vertretungen: counts.vertretungen,
           workshopAttendances: counts.workshopTeilnahmen,
+          removedSignaturesOfMovedEntries:
+            counts.entfernteUnterschriftenUebertragenerEintraege,
           auditRecords: counts.protokoll,
           signatureFiles: counts.unterschriftDateien,
           missingSignatureFiles: counts.fehlendeUnterschriftDateien,

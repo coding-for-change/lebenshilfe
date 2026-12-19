@@ -14,7 +14,7 @@ import {
 import { PageSection } from "@/components/page-section";
 import { RecordCard } from "@/components/record-card";
 import { SearchableTable } from "@/components/searchable-table";
-import { formatDate } from "@/lib/utils";
+import { formatDateInBerlin } from "@/lib/utils";
 import { WorkshopFormDialog } from "./workshop-form-dialog";
 import { WorkshopDetailSheet } from "./workshop-detail-sheet";
 import { WorkshopsRowActions } from "./workshops-row-actions";
@@ -73,7 +73,7 @@ export function WorkshopsTable({ workshops }: { workshops: WorkshopRow[] }) {
               <RecordCard
                 title={w.name}
                 subtitle={w.description ?? undefined}
-                meta={`Erstellt: ${formatDate(w.createdAt)}`}
+                meta={`Erstellt: ${formatDateInBerlin(w.createdAt)}`}
                 action={
                   <WorkshopsRowActions
                     workshopId={w.id}
@@ -106,7 +106,7 @@ export function WorkshopsTable({ workshops }: { workshops: WorkshopRow[] }) {
                       <TableCell className="max-w-md truncate text-muted-foreground">
                         {w.description ?? "—"}
                       </TableCell>
-                      <TableCell>{formatDate(w.createdAt)}</TableCell>
+                      <TableCell>{formatDateInBerlin(w.createdAt)}</TableCell>
                       <TableCell
                         className="text-right"
                         onClick={(e) => e.stopPropagation()}

@@ -14,11 +14,15 @@ vi.mock("./services", () => ({
   listAuditRecordsForChild: vi.fn(),
   insertExportAuditRecord: vi.fn(),
   downloadSignatureFiles: vi.fn(),
+  listEntryRestoreRecords: vi.fn(),
 }));
 
+import { AUDIT_ACTIONS } from "@/lib/audit";
 import {
+  DETAIL_RULES,
   assembleChildExport,
   assemblePersonExport,
+  entriesWithOwnRemovedSignature,
   exportedAuditDetails,
   personSignatureKeys,
   signaturePaths,
@@ -55,6 +59,9 @@ const ENTRY_SIGNATURE = "signatures/events/user-sb/batch-1.png";
 const CONFIRM_SIGNATURE = "signatures/events/user-sb/confirm-2.png";
 const REQUEST_SIGNATURE = "signatures/vertretung-requests/req-3.png";
 const OTHER_SB_SIGNATURE = "signatures/events/user-other/batch-9.png";
+const RESTORED_SIGNATURE = "signatures/events/user-sb/restored-4.png";
+const LEGACY_REQUEST_SIGNATURE = "signatures/vertretung-requests/legacy-5.png";
+const MOVED_AWAY_SIGNATURE = "signatures/vertretung-requests/legacy-6.png";
 
 const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const t = (iso: string) => new Date(iso);
@@ -187,6 +194,7 @@ function personSource(): PersonExportSource {
         endTime: "12:00",
         note: "Ruhiger Tag",
         signatureKey: ENTRY_SIGNATURE,
+        previousSignatureKey: null,
         deleted: false,
         replacesEventId: null,
         createdAt: t("2026-11-02T12:00:00.000Z"),
@@ -202,6 +210,7 @@ function personSource(): PersonExportSource {
         endTime: "12:30",
         note: null,
         signatureKey: CONFIRM_SIGNATURE,
+        previousSignatureKey: null,
         deleted: true,
         replacesEventId: null,
         createdAt: t("2026-11-04T12:00:00.000Z"),
@@ -217,6 +226,7 @@ function personSource(): PersonExportSource {
         endTime: null,
         note: null,
         signatureKey: null,
+        previousSignatureKey: null,
         deleted: false,
         replacesEventId: null,
         createdAt: t("2026-11-06T06:00:00.000Z"),
@@ -315,6 +325,7 @@ function personSource(): PersonExportSource {
         },
       }),
     ],
+    removedSignatures: [],
   };
 }
 
@@ -637,6 +648,70 @@ describe("person export: data.json", () => {
     );
   });
 
+  it("includes the signatures a restore took off entries while they were the person's, also of entries moved away", () => {
+    const source = personSource();
+    // Restored by an admin: the image is kept in previousSignatureKey.
+    source.entries[0].previousSignatureKey = RESTORED_SIGNATURE;
+    // Moved to the person after a restore: the image is the other
+    // Schulbegleiter's, whatever its key looks like.
+    source.entries[1].previousSignatureKey = OTHER_SB_SIGNATURE;
+    // A request's signature from an earlier app version has no user folder;
+    // no record says the person drew it.
+    source.entries[2].previousSignatureKey = LEGACY_REQUEST_SIGNATURE;
+    // What the use case found through the audit log: the person's image on
+    // evt-1, and one on an entry an admin has since moved to someone else.
+    source.removedSignatures = [
+      { eventId: "evt-1", key: RESTORED_SIGNATURE },
+      { eventId: "evt-moved", key: MOVED_AWAY_SIGNATURE },
+    ];
+
+    expect(personSignatureKeys(source).sort()).toEqual(
+      [
+        CONFIRM_SIGNATURE,
+        ENTRY_SIGNATURE,
+        MOVED_AWAY_SIGNATURE,
+        REQUEST_SIGNATURE,
+        RESTORED_SIGNATURE,
+      ].sort(),
+    );
+    const data = personJson(source);
+    expect(
+      data.eintraege.map((e) => [
+        e.unterschrieben,
+        e.unterschriftEntfernt,
+        e.entfernteUnterschriftDatei,
+      ]),
+    ).toEqual([
+      [true, true, "signaturen/restored-4.png"],
+      [true, true, null],
+      [false, true, null],
+    ]);
+    expect(data.entfernteUnterschriftenUebertragenerEintraege).toEqual([
+      {
+        eintragId: "evt-moved",
+        entfernteUnterschriftDatei: "signaturen/legacy-6.png",
+      },
+    ]);
+    expect(data.uebersicht.entfernteUnterschriftenUebertragenerEintraege).toBe(
+      1,
+    );
+    expect(JSON.stringify(data)).not.toContain("batch-9");
+    expect(JSON.stringify(data)).not.toContain("legacy-5");
+  });
+
+  it("marks an entry without a removed signature", () => {
+    expect(
+      personJson().eintraege.map((e) => [
+        e.unterschriftEntfernt,
+        e.entfernteUnterschriftDatei,
+      ]),
+    ).toEqual([
+      [false, null],
+      [false, null],
+      [false, null],
+    ]);
+  });
+
   it("lists requests, assignments, Vertretungen, workshops and pool", () => {
     const data = personJson();
     expect(data.antraege[0]).toMatchObject({
@@ -753,6 +828,49 @@ describe("person export: data.json", () => {
       ipAdresse: null,
       browser: null,
     });
+  });
+});
+
+describe("entriesWithOwnRemovedSignature", () => {
+  const restore = (
+    objectId: string | null,
+    subjectUserId: string | null,
+    details: unknown,
+  ) => ({ objectId, subjectUserId, details });
+  const removed = { signatureRemoved: true, signatureImageKept: true };
+
+  it("gives the image to whoever owned the entry at the latest restore that took a signature off", () => {
+    expect(
+      entriesWithOwnRemovedSignature(
+        [
+          // The person's: restored while theirs, since moved or not.
+          restore("evt-own", USER_ID, removed),
+          // Restored while theirs, moved, confirmed by the other person and
+          // restored again: the image now kept is the other person's.
+          restore("evt-again", USER_ID, removed),
+          restore("evt-again", OTHER_SB_ID, removed),
+          // Moved to the person after the restore: not theirs.
+          restore("evt-moved-in", OTHER_SB_ID, removed),
+          // A restore that removed no signature (a sick day, a correction
+          // taken back) does not change the image.
+          restore("evt-kept", USER_ID, removed),
+          restore("evt-kept", OTHER_SB_ID, {
+            signatureRemoved: false,
+            reason: "correction-taken-back",
+          }),
+          restore("evt-none", USER_ID, { signatureRemoved: false }),
+          // Records without an entry or with odd details count for nothing.
+          restore(null, USER_ID, removed),
+          restore("evt-odd", USER_ID, "removed"),
+          restore("evt-odd-2", USER_ID, { signatureRemoved: "yes" }),
+        ],
+        USER_ID,
+      ).sort(),
+    ).toEqual(["evt-kept", "evt-own"]);
+  });
+
+  it("finds nothing without a record", () => {
+    expect(entriesWithOwnRemovedSignature([], USER_ID)).toEqual([]);
   });
 });
 
@@ -919,6 +1037,19 @@ describe("DataSubjectExportFacade: ZIP", () => {
     const readme = strFromU8(zip["LIESMICH.txt"]);
     expect(readme).toContain("Daten anderer Personen");
     expect(readme).toContain("ihre Unterschrift nicht");
+    // The fields of a removed signature are explained, and images no row
+    // points at any more are named as not included.
+    expect(readme).toContain('"entfernteUnterschriftDatei"');
+    const notIncluded = readme.slice(readme.indexOf("Nicht enthalten"));
+    expect(notIncluded).toContain("Unterschriftsbilder, auf die kein Eintrag");
+    // Old signatures on entries moved away are explained, those without a
+    // restore record are named as not included, and so are notes the
+    // person did not write.
+    expect(readme).toContain("entfernteUnterschriftenUebertragenerEintraege");
+    expect(notIncluded).toContain(
+      "Bilder von beim Wiederherstellen entfernten Unterschriften",
+    );
+    expect(readme).toContain("Nicht jede Notiz stammt von der Person selbst.");
   });
 
   it("records the export with subject, counts and the SHA-256 of the ZIP, no content", async () => {
@@ -951,6 +1082,7 @@ describe("DataSubjectExportFacade: ZIP", () => {
           assignments: 1,
           vertretungen: 1,
           workshopAttendances: 1,
+          removedSignaturesOfMovedEntries: 0,
           auditRecords: 3,
           signatureFiles: 3,
           missingSignatureFiles: 0,
@@ -1105,6 +1237,94 @@ describe("exportedAuditDetails", () => {
       exportedAuditDetails("SOMETHING_NEW", { userId: OTHER_SB_ID }, own),
     ).toEqual({});
     expect(exportedAuditDetails("ENTRY_CREATED", null, own)).toBeNull();
+  });
+
+  it("has a rule for every action of the audit log, and none for an action it does not know", () => {
+    // A new action must be a conscious decision: which of its fields may the
+    // data subject see? Without a rule its details would silently stay out.
+    expect(
+      AUDIT_ACTIONS.filter((action) => !Object.hasOwn(DETAIL_RULES, action)),
+    ).toEqual([]);
+    const known = new Set<string>(AUDIT_ACTIONS);
+    expect(Object.keys(DETAIL_RULES).filter((a) => !known.has(a))).toEqual([]);
+  });
+
+  it("shows that a restore removed the signature and kept its image, without a storage key", () => {
+    const entry = { date: "2026-11-02", signed: false, userId: USER_ID };
+    expect(
+      exportedAuditDetails(
+        "ENTRY_RESTORED",
+        {
+          entry,
+          signatureRemoved: true,
+          signatureImageKept: true,
+          // Never written by the app; must stay out if it ever is.
+          signatureKey: ENTRY_SIGNATURE,
+          previousSignatureKey: CONFIRM_SIGNATURE,
+        },
+        own,
+      ),
+    ).toEqual({ entry, signatureRemoved: true, signatureImageKept: true });
+  });
+
+  it("shows a correction taken back, with the correction that went", () => {
+    const entry = { date: "2026-11-02", signed: true, userId: USER_ID };
+    expect(
+      exportedAuditDetails(
+        "ENTRY_RESTORED",
+        {
+          entry,
+          signatureRemoved: false,
+          reason: "correction-taken-back",
+          correctionEventId: "evt-9",
+        },
+        own,
+      ),
+    ).toEqual({
+      entry,
+      signatureRemoved: false,
+      reason: "correction-taken-back",
+      correctionEventId: "evt-9",
+    });
+    expect(
+      exportedAuditDetails(
+        "ENTRY_DELETED",
+        {
+          entry: { ...entry, signed: false },
+          mode: "soft",
+          reason: "correction-taken-back",
+          originalEventId: "evt-1",
+        },
+        own,
+      ),
+    ).toEqual({
+      entry: { ...entry, signed: false },
+      mode: "soft",
+      reason: "correction-taken-back",
+      originalEventId: "evt-1",
+    });
+  });
+
+  it("shows why signature files were deleted, with counts and no storage key", () => {
+    expect(
+      exportedAuditDetails(
+        "SIGNATURE_FILES_DELETED",
+        {
+          reason: "replaced-on-restore",
+          deleted: 1,
+          failed: 0,
+          keys: [ENTRY_SIGNATURE],
+        },
+        own,
+      ),
+    ).toEqual({ reason: "replaced-on-restore", deleted: 1, failed: 0 });
+  });
+
+  it("gives an action without details none, also if a field turns up", () => {
+    expect(
+      exportedAuditDetails("TWO_FACTOR_UNLOCKED", { userId: OTHER_SB_ID }, own),
+    ).toEqual({});
+    expect(exportedAuditDetails("SIGN_OUT", null, own)).toBeNull();
   });
 
   it("replaces another profile's ID with the role", () => {

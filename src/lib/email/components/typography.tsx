@@ -1,3 +1,5 @@
+import "server-only";
+
 import type { CSSProperties } from "react";
 
 export const emailHeading: CSSProperties = {

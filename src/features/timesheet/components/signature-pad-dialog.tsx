@@ -35,6 +35,9 @@ export function SignaturePadDialog({
 }: Props) {
   const padRef = useRef<SignaturePad | null>(null);
   const [hasInk, setHasInk] = useState(false);
+  // Whether the pad listens for strokes yet (see attachCanvas). Shown on the
+  // canvas as data-ready, which the end-to-end tests wait for before drawing.
+  const [padReady, setPadReady] = useState(false);
 
   const clear = useCallback(() => {
     padRef.current?.clear();
@@ -71,6 +74,7 @@ export function SignaturePadDialog({
       });
       pad.addEventListener("beginStroke", () => setHasInk(true));
       padRef.current = pad;
+      setPadReady(true);
     };
     requestAnimationFrame(init);
 
@@ -79,6 +83,7 @@ export function SignaturePadDialog({
       padRef.current?.off();
       padRef.current = null;
       setHasInk(false);
+      setPadReady(false);
     };
   }, []);
 
@@ -116,6 +121,7 @@ export function SignaturePadDialog({
           <canvas
             ref={attachCanvas}
             data-testid="signature-canvas"
+            data-ready={padReady}
             className="block h-[220px] w-full touch-none rounded-xl"
           />
           {!hasInk && (

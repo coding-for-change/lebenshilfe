@@ -365,3 +365,67 @@ export async function insertMonthlyReport(
 export async function uploadSignature(key: string, pngBase64: string) {
   return uploadSignaturePng(key, pngBase64);
 }
+
+/**
+ * Every entry of a user for a data-subject export, soft-deleted ones included,
+ * with the name of the child or pool it was for, and the signature an admin's
+ * restore took off it (`previousSignatureKey`).
+ */
+export async function listAllEntriesForDataExport(userId: string) {
+  return prisma.event.findMany({
+    where: { userId },
+    select: {
+      id: true,
+      type: true,
+      date: true,
+      startTime: true,
+      endTime: true,
+      note: true,
+      signatureKey: true,
+      previousSignatureKey: true,
+      deleted: true,
+      replacesEventId: true,
+      createdAt: true,
+      updatedAt: true,
+      child: { select: { firstName: true, lastName: true } },
+      pool: { select: { name: true } },
+    },
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+  });
+}
+
+/**
+ * The kept image of the signature a restore took off each of the given
+ * entries (`previousSignatureKey`), whoever the entries belong to now. For a
+ * data-subject export of the person who drew them.
+ */
+export async function listRemovedSignaturesForDataExport(eventIds: string[]) {
+  if (eventIds.length === 0) return [];
+  const events = await prisma.event.findMany({
+    where: { id: { in: eventIds }, previousSignatureKey: { not: null } },
+    select: { id: true, previousSignatureKey: true },
+    orderBy: { id: "asc" },
+  });
+  return events.flatMap((event) =>
+    event.previousSignatureKey
+      ? [{ eventId: event.id, key: event.previousSignatureKey }]
+      : [],
+  );
+}
+
+/**
+ * A user's monthly reports for a data-subject export. The storage key of the
+ * supervisor's signature is not read: that image is the supervisor's data.
+ */
+export async function listMonthlyReportsForDataExport(userId: string) {
+  return prisma.monthlyReport.findMany({
+    where: { userId },
+    select: {
+      year: true,
+      month: true,
+      supervisorName: true,
+      createdAt: true,
+    },
+    orderBy: [{ year: "asc" }, { month: "asc" }],
+  });
+}

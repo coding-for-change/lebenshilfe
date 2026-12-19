@@ -20,6 +20,7 @@ import {
   findDeletionImpact,
   findProfileByEmail,
   findProfileById,
+  findProfileForDataExport,
   linkUserToProfileByEmail,
   listProfiles,
   lockProfileForDeletion,
@@ -322,5 +323,17 @@ export const SchoolAssistantsFacade = {
 
   async listWorkEventsForUser(userId: string) {
     return listWorkEventsForUser(userId);
+  },
+
+  /**
+   * The profile of a Schulbegleiter for a data-subject export, by profile or
+   * by account. Null if there is none.
+   */
+  async getProfileForDataExport(
+    by: { profileId: string } | { userId: string },
+  ) {
+    return findProfileForDataExport(
+      "profileId" in by ? { id: by.profileId } : { userId: by.userId },
+    );
   },
 };

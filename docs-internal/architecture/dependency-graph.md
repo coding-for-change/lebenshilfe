@@ -24,6 +24,8 @@ flowchart LR
     uc_create_school_assistant["create-school-assistant"]
     uc_create_timesheet_event["create-timesheet-event"]
     uc_delete_school_assistant["delete-school-assistant"]
+    uc_export_child_data["export-child-data"]
+    uc_export_person_data["export-person-data"]
     uc_get_assigned_children["get-assigned-children"]
     uc_get_onboarding_state["get-onboarding-state"]
     uc_invite_admin_user["invite-admin-user"]
@@ -36,6 +38,8 @@ flowchart LR
   end
   subgraph features["Features"]
     f_children["children"]
+    f_consent["consent"]
+    f_data_subject_export["data-subject-export"]
     f_invitations["invitations"]
     f_school_assistants["school-assistants"]
     f_timesheet["timesheet"]
@@ -57,6 +61,18 @@ flowchart LR
   uc_create_timesheet_event --> f_timesheet
   uc_delete_school_assistant --> f_invitations
   uc_delete_school_assistant --> f_school_assistants
+  uc_export_child_data --> f_children
+  uc_export_child_data --> f_data_subject_export
+  uc_export_child_data --> f_vertretung_requests
+  uc_export_child_data -->|"schemas"| f_data_subject_export
+  uc_export_person_data --> f_consent
+  uc_export_person_data --> f_data_subject_export
+  uc_export_person_data --> f_invitations
+  uc_export_person_data --> f_school_assistants
+  uc_export_person_data --> f_timesheet
+  uc_export_person_data --> f_users
+  uc_export_person_data --> f_vertretung_requests
+  uc_export_person_data -->|"schemas"| f_data_subject_export
   uc_get_assigned_children --> f_children
   uc_get_assigned_children --> f_timesheet
   uc_get_onboarding_state --> f_invitations
@@ -77,21 +93,23 @@ flowchart LR
 
 ## Use case → features
 
-| Use case                             | Features (facade)                           | Other feature files | Database (src/lib)          | Calls use cases          |
-| ------------------------------------ | ------------------------------------------- | ------------------- | --------------------------- | ------------------------ |
-| `cancel-admin-invitation`            | `invitations`                               | —                   | —                           | —                        |
-| `create-indirect-event-by-name`      | `vertretung-requests`                       | `timesheet/schemas` | `src/lib/child-matching.ts` | `create-timesheet-event` |
-| `create-school-assistant`            | `invitations`, `school-assistants`, `users` | —                   | —                           | —                        |
-| `create-timesheet-event`             | `children`, `timesheet`                     | —                   | —                           | —                        |
-| `delete-school-assistant`            | `invitations`, `school-assistants`          | —                   | —                           | —                        |
-| `get-assigned-children`              | `children`, `timesheet`                     | —                   | —                           | —                        |
-| `get-onboarding-state`               | `invitations`, `school-assistants`, `users` | —                   | —                           | —                        |
-| `invite-admin-user`                  | `invitations`, `school-assistants`, `users` | `users/schemas`     | —                           | —                        |
-| `promote-user-to-owner`              | `users`                                     | —                   | —                           | —                        |
-| `remove-admin-user`                  | `users`                                     | —                   | —                           | —                        |
-| `resend-admin-invitation`            | `invitations`                               | —                   | —                           | —                        |
-| `resend-school-assistant-invitation` | `invitations`, `school-assistants`          | —                   | —                           | —                        |
-| `reset-user-two-factor`              | `users`                                     | —                   | —                           | —                        |
-| `unlock-user-two-factor`             | `users`                                     | —                   | —                           | —                        |
+| Use case                             | Features (facade)                                                                                                 | Other feature files           | Database (src/lib)          | Calls use cases          |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- | --------------------------- | ------------------------ |
+| `cancel-admin-invitation`            | `invitations`                                                                                                     | —                             | —                           | —                        |
+| `create-indirect-event-by-name`      | `vertretung-requests`                                                                                             | `timesheet/schemas`           | `src/lib/child-matching.ts` | `create-timesheet-event` |
+| `create-school-assistant`            | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                           | —                        |
+| `create-timesheet-event`             | `children`, `timesheet`                                                                                           | —                             | —                           | —                        |
+| `delete-school-assistant`            | `invitations`, `school-assistants`                                                                                | —                             | —                           | —                        |
+| `export-child-data`                  | `children`, `data-subject-export`, `vertretung-requests`                                                          | `data-subject-export/schemas` | —                           | —                        |
+| `export-person-data`                 | `consent`, `data-subject-export`, `invitations`, `school-assistants`, `timesheet`, `users`, `vertretung-requests` | `data-subject-export/schemas` | —                           | —                        |
+| `get-assigned-children`              | `children`, `timesheet`                                                                                           | —                             | —                           | —                        |
+| `get-onboarding-state`               | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                           | —                        |
+| `invite-admin-user`                  | `invitations`, `school-assistants`, `users`                                                                       | `users/schemas`               | —                           | —                        |
+| `promote-user-to-owner`              | `users`                                                                                                           | —                             | —                           | —                        |
+| `remove-admin-user`                  | `users`                                                                                                           | —                             | —                           | —                        |
+| `resend-admin-invitation`            | `invitations`                                                                                                     | —                             | —                           | —                        |
+| `resend-school-assistant-invitation` | `invitations`, `school-assistants`                                                                                | —                             | —                           | —                        |
+| `reset-user-two-factor`              | `users`                                                                                                           | —                             | —                           | —                        |
+| `unlock-user-two-factor`             | `users`                                                                                                           | —                             | —                           | —                        |
 
-Features whose facade no use case calls (server actions may still call them): `consent`, `cost-bearers`, `handlungsbedarf`, `holiday-plans`, `kostentraeger-export`, `pools`, `schools`, `workshops`.
+Features whose facade no use case calls (server actions may still call them): `cost-bearers`, `handlungsbedarf`, `holiday-plans`, `kostentraeger-export`, `pools`, `schools`, `workshops`.

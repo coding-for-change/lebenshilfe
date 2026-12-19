@@ -114,6 +114,26 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
   </Accordion>
 </AccordionGroup>
 
+## Datenauskunft exportieren (nur Hauptadmin)
+
+Für eine Auskunft nach Art. 15 DSGVO (bzw. eine Kopie nach Art. 20 DSGVO) über ein Kind
+öffnen Sie das Kind über **Details bearbeiten** und wählen im Reiter **Allgemeines** unten
+**Datenauskunft exportieren**. Die ZIP-Datei enthält eine maschinenlesbare **data.json**
+mit allen Feldern des Kindes, Stundenplan, Fehlzeiten und Krankmeldungen, Zuweisungen,
+Vertretungen, allen für das Kind erfassten Einträgen (auch gelöschten) und den
+zugeordneten Anträgen, dazu eine **LIESMICH.txt** mit der Beschreibung.
+
+Die Namen der Schulbegleitungen, die die Leistungen erbracht haben, gehören zum
+Leistungsnachweis und sind enthalten; ihre Unterschriften nicht. Im Änderungsprotokoll
+stehen andere Personen nur mit ihrer Rolle. Jeder Export wird im Änderungsprotokoll
+vermerkt. Die Schaltfläche sehen nur Hauptadmins.
+
+<Warning>
+  Für ein bereits gelöschtes Kind ist keine Datenauskunft über die App möglich, obwohl
+  Einträge im Änderungsprotokoll zu ihm gespeichert bleiben. Wenden Sie sich in diesem
+  Fall an die technische Betreuung.
+</Warning>
+
 ## Ein Kind löschen
 
 Über **Löschen** entfernen Sie ein Kind. Eine Sicherheitsabfrage **Kind löschen?** weist

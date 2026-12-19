@@ -173,3 +173,50 @@ export async function deleteUserWithLastOwnerGuard(
     return user;
   });
 }
+
+/**
+ * The account fields for a data-subject export (Art. 15/20 DSGVO), every
+ * stored session (also the expired ones, which still hold an IP address and a
+ * browser), the sign-in methods and the 2FA state. Selected field by field:
+ * password hashes and provider tokens (account table), 2FA secrets and backup
+ * codes, and session tokens are never read here.
+ */
+export async function findAccountForDataExport(userId: string) {
+  return prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      emailVerified: true,
+      twoFactorEnabled: true,
+      banned: true,
+      banReason: true,
+      banExpires: true,
+      createdAt: true,
+      updatedAt: true,
+      sessions: {
+        select: {
+          createdAt: true,
+          updatedAt: true,
+          expiresAt: true,
+          ipAddress: true,
+          userAgent: true,
+        },
+        orderBy: { createdAt: "asc" },
+      },
+      accounts: {
+        select: { providerId: true, createdAt: true, updatedAt: true },
+        orderBy: { createdAt: "asc" },
+      },
+      twoFactors: {
+        select: {
+          verified: true,
+          failedVerificationCount: true,
+          lockedUntil: true,
+        },
+      },
+    },
+  });
+}

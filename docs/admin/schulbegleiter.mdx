@@ -81,3 +81,45 @@ verwiesen.
   Eine Schulbegleitung kann ihre eigenen Stammdaten nicht selbst ändern – diese pflegen Sie
   als Verwaltung hier zentral.
 </Tip>
+
+## Datenauskunft exportieren (nur Hauptadmin)
+
+Verlangt eine Schulbegleitung Auskunft über ihre Daten (Art. 15 DSGVO) oder eine Kopie zur
+Mitnahme (Art. 20 DSGVO), öffnen Sie ihr Profil über **Details bearbeiten** und wählen
+unten **Datenauskunft exportieren**. Nach der Bestätigung wird eine ZIP-Datei
+heruntergeladen – am Computer wie am Smartphone. Sie enthält:
+
+- **data.json** – die gespeicherten Daten maschinenlesbar: Konto (mit Anmeldeverfahren
+  und Stand der Zwei-Faktor-Anmeldung), Anmeldungen (auch abgelaufene, die noch
+  gespeichert sind), Einladungen, Einwilligungen, alle Einträge (auch gelöschte),
+  Monatsberichte, Anträge, Zuweisungen, Vertretungen, Workshops und die Einträge im
+  Änderungsprotokoll,
+- **LIESMICH.txt** – eine Beschreibung des Inhalts und dessen, was nicht enthalten ist,
+- **signaturen/** – die Unterschriften, die die Person selbst gezeichnet hat, auch die
+  alten Unterschriften von Einträgen, die Sie wiederhergestellt haben – selbst wenn Sie
+  den Eintrag danach einer anderen Schulbegleitung übertragen haben.
+
+Passwörter, Zwei-Faktor-Schlüssel und Sitzungsschlüssel sind nie enthalten. Von der
+gegenzeichnenden Lehrkraft eines Monatsberichts steht nur der Name in der Datei, ihre
+Unterschrift nicht. Andere Personen stehen im Änderungsprotokoll nur mit ihrer Rolle.
+Die Notizen zu den Einträgen und Anträgen der Person sind vollständig enthalten; sie
+können Angaben über Kinder enthalten. Nicht jede Notiz stammt von der Person selbst: Die
+Verwaltung kann Notizen eintragen oder ändern, und ein übertragener Eintrag behält die
+Notiz der Schulbegleitung, die ihn erfasst hat. Nicht enthalten sind die Krankmeldungen für
+Kinder, die die Person eingetragen hat (sie stehen in der Auskunft über das Kind), und
+Unterschriften-Bilder, auf die kein Eintrag und kein Antrag mehr verweist – etwa die
+Unterschrift eines Antrags, den die Person zurückgezogen hat. Wer eine beim
+Wiederherstellen entfernte Unterschrift gezeichnet hat, liest die App aus dem
+Änderungsprotokoll: Das Bild steht nur in der Auskunft dieser Person, nie in der
+Auskunft der Schulbegleitung, der Sie den Eintrag danach übertragen haben. Jeder Export
+wird im Änderungsprotokoll vermerkt.
+
+Die Schaltfläche sehen nur Hauptadmins.
+
+<Warning>
+  Für eine bereits gelöschte Schulbegleitung ist keine Datenauskunft über die App möglich,
+  obwohl Einträge im Änderungsprotokoll zu ihr (z. B. Anmeldungen mit IP-Adresse und
+  Browser) gespeichert bleiben. Die Anfrage einer ehemaligen Schulbegleitung lässt sich
+  derzeit also nicht vollständig über die App beantworten; wenden Sie sich dafür an die
+  technische Betreuung.
+</Warning>

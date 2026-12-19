@@ -1,6 +1,10 @@
 import "server-only";
 
-import { getLatestConsent, recordConsentEvent } from "./services";
+import {
+  getLatestConsent,
+  listConsentEventsForUser,
+  recordConsentEvent,
+} from "./services";
 import { ConsentType } from "./schemas";
 
 export const ConsentFacade = {
@@ -10,5 +14,10 @@ export const ConsentFacade = {
 
   async getMapsConsent(userId: string) {
     return getLatestConsent(userId, ConsentType.GOOGLE_MAPS);
+  },
+
+  /** The full consent history of a user, for a data-subject export. */
+  async listEventsForDataExport(userId: string) {
+    return listConsentEventsForUser(userId);
   },
 };

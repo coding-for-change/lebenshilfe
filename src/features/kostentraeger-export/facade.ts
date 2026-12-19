@@ -152,14 +152,22 @@ function buildMonth(
   events: ExportEvent[],
   fillTarget: number | null,
   quarterHour: { before: boolean; after: boolean },
+  sheetUserId?: string,
 ): ExportMonth {
   const days: ExportDay[] = [];
   let directMinutes = 0;
+  // The sheet of one Schulbegleiter ("Pro Schulbegleiter") lists only their
+  // entries, but is built from the entries of every Schulbegleiter: the
+  // quarter hours go to the child's first start and last end of the day,
+  // whoever worked then, so the sheets bill what the combined export bills
+  // (#395, decided 2026-12-19: once per child and day).
+  const onSheet = (event: ExportEvent) =>
+    sheetUserId === undefined || event.userId === sheetUserId;
 
   // INDIRECT minutes across the whole month; they don't appear in day rows,
   // only in the "Indirekte Leistung" summary line.
   const loggedIndirectMinutes = sumMinutesInMonth(
-    events,
+    events.filter(onSheet),
     year,
     month,
     "INDIRECT",
@@ -175,24 +183,20 @@ function buildMonth(
         event.date.getUTCDate() === day,
     );
 
-    const assistantNames = new Set<string>();
-    const notes: string[] = [];
-    const blocks: { start: string; end: string }[] = [];
-
+    const blocks: { start: string; end: string; event: ExportEvent }[] = [];
     for (const event of dayEvents) {
       if (event.startTime && event.endTime) {
-        blocks.push({ start: event.startTime, end: event.endTime });
+        blocks.push({ start: event.startTime, end: event.endTime, event });
       }
-      if (event.user?.name) assistantNames.add(event.user.name);
-      const note = event.note?.trim();
-      if (note) notes.push(note);
     }
 
     // Vor-/Nachviertelstunde: widen the day's direct-service span by a quarter
-    // hour on each enabled side. Applied once per day — to the earliest start
-    // and the latest end, never per block — so a multi-block day still gains at
-    // most 15 min per side. This is a billing-only convention: the underlying
-    // Einträge/Historie stay untouched; the widening lives solely in the export.
+    // hour on each enabled side. Applied once per child and day — to the
+    // earliest start and the latest end of all its blocks, never per block
+    // or per Schulbegleiter — so a multi-block day still gains at most 15 min
+    // per side. On a tie, the first block listed gets it, in every scope.
+    // This is a billing-only convention: the underlying Einträge/Historie
+    // stay untouched; the widening lives solely in the export.
     // A block that is not a real span (an impossible time, or an end that is
     // not after its start, #399) bills 0 hours and gets no quarter hour.
     const billable = blocks
@@ -223,8 +227,18 @@ function buildMonth(
       }
     }
 
-    const ranges = blocks.map((block) => `${block.start} - ${block.end}`);
-    const minutes = blocks.reduce(
+    const sheetEvents = dayEvents.filter(onSheet);
+    const sheetBlocks = blocks.filter((block) => onSheet(block.event));
+    const assistantNames = new Set<string>();
+    const notes: string[] = [];
+    for (const event of sheetEvents) {
+      if (event.user?.name) assistantNames.add(event.user.name);
+      const note = event.note?.trim();
+      if (note) notes.push(note);
+    }
+
+    const ranges = sheetBlocks.map((block) => `${block.start} - ${block.end}`);
+    const minutes = sheetBlocks.reduce(
       (sum, block) => sum + spanMinutes(block.start, block.end),
       0,
     );
@@ -241,7 +255,7 @@ function buildMonth(
       hours: minutes / 60,
       schulbegleiter: [...assistantNames].join(", "),
       bemerkungen: notes.join(" | "),
-      signatureKey: dayEvents[0]?.signatureKey ?? null,
+      signatureKey: sheetEvents[0]?.signatureKey ?? null,
     });
   }
 
@@ -417,10 +431,11 @@ export const CostBearerExportFacade = {
     // per-assistant: group entries by the Schulbegleiter who logged them.
     const byAssistant = new Map<
       string,
-      { name: string; events: ExportEvent[] }
+      { userId: string; name: string; events: ExportEvent[] }
     >();
     for (const event of events) {
       const entry = byAssistant.get(event.userId) ?? {
+        userId: event.userId,
         name: event.user?.name ?? "Unbekannt",
         events: [],
       };
@@ -457,9 +472,10 @@ export const CostBearerExportFacade = {
           buildMonth(
             marker.year,
             marker.month,
-            assistant.events,
+            events,
             targetsByMonth[monthIndex][assistantIndex],
             quarterHour,
+            assistant.userId,
           ),
         ),
       })),

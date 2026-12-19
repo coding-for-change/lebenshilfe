@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, expect, it } from "vitest";
 import { Role, type Prisma } from "@/generated/prisma";
 import { getMapDataForDate } from "@/app/admin/map/actions";
 import { actAs, type TestUser } from "../session";
-import { TIME_ZONES, inTimeZone } from "./fixtures/handlungsbedarf-map";
+import { describeInEachTimeZone } from "../time-zone";
 import {
   asText,
   assign,
@@ -266,9 +266,7 @@ describeDb("admin map: getMapDataForDate", () => {
     });
   });
 
-  describe.each(TIME_ZONES)("weekdays (%s)", (zone) => {
-    inTimeZone(zone);
-
+  describeInEachTimeZone("weekdays", () => {
     it.each([
       [MON, 0, "Montag"],
       [SUN, 6, "Sonntag"],

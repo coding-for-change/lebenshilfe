@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { EventType, type Prisma } from "@/generated/prisma";
 import { HandlungsbedarfFacade } from "@/features/handlungsbedarf/facade";
 import type { ProblemFlag } from "@/features/handlungsbedarf/schemas";
-import { TIME_ZONES, inTimeZone } from "./fixtures/handlungsbedarf-map";
+import { describeInEachTimeZone } from "../time-zone";
 import {
   assign,
   createAbsence,
@@ -23,8 +23,8 @@ import {
 
 // Handlungsbedarf (L11): the admin's list of problems in a window of days.
 // The page passes the window; these tests pass it directly, so no clock is
-// mocked. The page's own window (today in Berlin, how many days) moves into
-// the facade with #388 and is tested there.
+// mocked. The page's own window (today in Berlin and the 6 days after it) is
+// tested in src/features/handlungsbedarf/window.test.ts.
 //
 // Krankheitsfälle (listKrankheitFlags):
 // - SB_SICK_NO_SUBSTITUTE: a Schulbegleiter is sick and a child they are
@@ -369,183 +369,178 @@ describeDb("Handlungsbedarf", () => {
     });
   });
 
-  describe.each(TIME_ZONES)(
-    "dates and order of the Krankheitsfälle (%s)",
-    (zone) => {
-      inTimeZone(zone);
+  describeInEachTimeZone("dates and order of the Krankheitsfälle", () => {
+    it("includes both ends of the window and ignores their time of day", async () => {
+      const mia = await child("Mia", "Beispiel");
+      for (const date of ["2026-11-01", MON, SUN, NEXT_MON]) {
+        await createAbsence(mia.id, { date });
+      }
 
-      it("includes both ends of the window and ignores their time of day", async () => {
-        const mia = await child("Mia", "Beispiel");
-        for (const date of ["2026-11-01", MON, SUN, NEXT_MON]) {
-          await createAbsence(mia.id, { date });
-        }
-
-        const flags = await HandlungsbedarfFacade.listKrankheitFlags({
-          from: new Date("2026-11-02T13:45:00.000Z"),
-          to: new Date("2026-11-08T22:30:00.000Z"),
-        });
-
-        expect(summary(flags)).toEqual([
-          ["CHILD_ABSENT_INFO", MON, "Mia Beispiel"],
-          ["CHILD_ABSENT_INFO", SUN, "Mia Beispiel"],
-        ]);
+      const flags = await HandlungsbedarfFacade.listKrankheitFlags({
+        from: new Date("2026-11-02T13:45:00.000Z"),
+        to: new Date("2026-11-08T22:30:00.000Z"),
       });
 
-      it("lists the kinds in a fixed order, each by date and then by child name", async () => {
-        const regular = await createSchoolAssistant();
-        const substitute = await createSchoolAssistant();
-        const booker = await createSchoolAssistant();
-        // Created out of order on purpose.
-        const anna = await child("Anna", "Zett");
-        const mia = await child("Mia", "Beispiel");
-        const emil = await child("Emil", "Test");
-        const lea = await child("Lea", "Probe");
-        const ben = await child("Ben", "Muster");
-        await createAbsence(mia.id, { date: WED });
-        await createAbsence(anna.id, { date: MON });
-        await createAbsence(emil.id, { date: TUE });
-        await work(booker.user.id, emil.id, TUE, "08:00", "12:00");
-        await createVertretung(lea.id, substitute.profile.id, { date: TUE });
-        await sickDay(substitute.user.id, TUE);
-        await assign(ben.id, regular.profile.id, 2);
-        await assign(mia.id, regular.profile.id, 0);
-        await assign(ben.id, regular.profile.id, 0);
-        await sickDay(regular.user.id, WED);
-        await sickDay(regular.user.id, MON);
+      expect(summary(flags)).toEqual([
+        ["CHILD_ABSENT_INFO", MON, "Mia Beispiel"],
+        ["CHILD_ABSENT_INFO", SUN, "Mia Beispiel"],
+      ]);
+    });
 
-        expect(
-          summary(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)),
-        ).toEqual([
-          ["SB_SICK_NO_SUBSTITUTE", MON, "Ben Muster"],
-          ["SB_SICK_NO_SUBSTITUTE", MON, "Mia Beispiel"],
-          ["SB_SICK_NO_SUBSTITUTE", WED, "Ben Muster"],
-          ["SUBSTITUTE_ALSO_SICK", TUE, "Lea Probe"],
-          ["CHILD_ABSENT_BUT_WORK_BOOKED", TUE, "Emil Test"],
-          ["CHILD_ABSENT_INFO", MON, "Anna Zett"],
-          ["CHILD_ABSENT_INFO", WED, "Mia Beispiel"],
-        ]);
+    it("lists the kinds in a fixed order, each by date and then by child name", async () => {
+      const regular = await createSchoolAssistant();
+      const substitute = await createSchoolAssistant();
+      const booker = await createSchoolAssistant();
+      // Created out of order on purpose.
+      const anna = await child("Anna", "Zett");
+      const mia = await child("Mia", "Beispiel");
+      const emil = await child("Emil", "Test");
+      const lea = await child("Lea", "Probe");
+      const ben = await child("Ben", "Muster");
+      await createAbsence(mia.id, { date: WED });
+      await createAbsence(anna.id, { date: MON });
+      await createAbsence(emil.id, { date: TUE });
+      await work(booker.user.id, emil.id, TUE, "08:00", "12:00");
+      await createVertretung(lea.id, substitute.profile.id, { date: TUE });
+      await sickDay(substitute.user.id, TUE);
+      await assign(ben.id, regular.profile.id, 2);
+      await assign(mia.id, regular.profile.id, 0);
+      await assign(ben.id, regular.profile.id, 0);
+      await sickDay(regular.user.id, WED);
+      await sickDay(regular.user.id, MON);
+
+      expect(
+        summary(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)),
+      ).toEqual([
+        ["SB_SICK_NO_SUBSTITUTE", MON, "Ben Muster"],
+        ["SB_SICK_NO_SUBSTITUTE", MON, "Mia Beispiel"],
+        ["SB_SICK_NO_SUBSTITUTE", WED, "Ben Muster"],
+        ["SUBSTITUTE_ALSO_SICK", TUE, "Lea Probe"],
+        ["CHILD_ABSENT_BUT_WORK_BOOKED", TUE, "Emil Test"],
+        ["CHILD_ABSENT_INFO", MON, "Anna Zett"],
+        ["CHILD_ABSENT_INFO", WED, "Mia Beispiel"],
+      ]);
+    });
+
+    it("finds the weekday across the year end, Sunday included", async () => {
+      const { user, profile } = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      const ben = await child("Ben", "Muster");
+      await assign(mia.id, profile.id, 4); // Fridays
+      await assign(ben.id, profile.id, 6); // Sundays
+      await sickDay(user.id, "2026-12-31"); // a Thursday
+      await sickDay(user.id, "2027-01-01"); // a Friday
+      await sickDay(user.id, "2027-01-03"); // a Sunday
+
+      expect(
+        summary(await HandlungsbedarfFacade.listKrankheitFlags(YEAR_END)),
+      ).toEqual([
+        ["SB_SICK_NO_SUBSTITUTE", "2027-01-01", "Mia Beispiel"],
+        ["SB_SICK_NO_SUBSTITUTE", "2027-01-03", "Ben Muster"],
+      ]);
+    });
+
+    it("finds Stundenplan days and holidays across the year end", async () => {
+      const plan = await createHolidayPlan({
+        holidays: [
+          {
+            name: "Weihnachtsferien",
+            startDate: "2026-12-21",
+            endDate: "2027-01-01",
+          },
+        ],
+      });
+      const school = await createSchool({ holidayPlanId: plan.id });
+      const mia = await child("Mia", "Beispiel", { schoolId: school.id });
+      const ben = await child("Ben", "Muster");
+      await createSchedule(mia.id, { weekday: 0 }); // 28 Dec: holidays
+      await createSchedule(mia.id, { weekday: 5 }); // 2 Jan: school again
+      await createEntry({
+        userId: (await createSchoolAssistant()).user.id,
+        childId: ben.id,
+        date: "2027-01-03",
+        startTime: "08:00",
+        endTime: "08:31",
       });
 
-      it("finds the weekday across the year end, Sunday included", async () => {
-        const { user, profile } = await createSchoolAssistant();
-        const mia = await child("Mia", "Beispiel");
-        const ben = await child("Ben", "Muster");
-        await assign(mia.id, profile.id, 4); // Fridays
-        await assign(ben.id, profile.id, 6); // Sundays
-        await sickDay(user.id, "2026-12-31"); // a Thursday
-        await sickDay(user.id, "2027-01-01"); // a Friday
-        await sickDay(user.id, "2027-01-03"); // a Sunday
+      expect(
+        summary(await HandlungsbedarfFacade.listOtherFlags(YEAR_END)),
+      ).toEqual([
+        ["SCHEDULE_BLOCK_UNASSIGNED", "2027-01-02", "Mia Beispiel"],
+        ["BOOKED_HOURS_OVER_SCHEDULE", "2027-01-03", "Ben Muster"],
+      ]);
+    });
 
-        expect(
-          summary(await HandlungsbedarfFacade.listKrankheitFlags(YEAR_END)),
-        ).toEqual([
-          ["SB_SICK_NO_SUBSTITUTE", "2027-01-01", "Mia Beispiel"],
-          ["SB_SICK_NO_SUBSTITUTE", "2027-01-03", "Ben Muster"],
-        ]);
+    it("finds a Sunday block in every week of the window", async () => {
+      const mia = await child("Mia", "Beispiel");
+      await createSchedule(mia.id, {
+        weekday: 0,
+        startTime: "08:00",
+        endTime: "12:00",
+      });
+      await createSchedule(mia.id, {
+        weekday: 6,
+        startTime: "09:00",
+        endTime: "11:00",
       });
 
-      it("finds Stundenplan days and holidays across the year end", async () => {
-        const plan = await createHolidayPlan({
-          holidays: [
-            {
-              name: "Weihnachtsferien",
-              startDate: "2026-12-21",
-              endDate: "2027-01-01",
-            },
-          ],
-        });
-        const school = await createSchool({ holidayPlanId: plan.id });
-        const mia = await child("Mia", "Beispiel", { schoolId: school.id });
-        const ben = await child("Ben", "Muster");
-        await createSchedule(mia.id, { weekday: 0 }); // 28 Dec: holidays
-        await createSchedule(mia.id, { weekday: 5 }); // 2 Jan: school again
-        await createEntry({
-          userId: (await createSchoolAssistant()).user.id,
-          childId: ben.id,
-          date: "2027-01-03",
-          startTime: "08:00",
-          endTime: "08:31",
-        });
-
-        expect(
-          summary(await HandlungsbedarfFacade.listOtherFlags(YEAR_END)),
-        ).toEqual([
-          ["SCHEDULE_BLOCK_UNASSIGNED", "2027-01-02", "Mia Beispiel"],
-          ["BOOKED_HOURS_OVER_SCHEDULE", "2027-01-03", "Ben Muster"],
-        ]);
+      const block = (date: string, startTime: string, endTime: string) => ({
+        kind: "SCHEDULE_BLOCK_UNASSIGNED",
+        date,
+        childId: mia.id,
+        childName: "Mia Beispiel",
+        startTime,
+        endTime,
       });
+      expect(await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS)).toEqual([
+        block(MON, "08:00", "12:00"),
+        block(SUN, "09:00", "11:00"),
+        block(NEXT_MON, "08:00", "12:00"),
+        block(NEXT_SUN, "09:00", "11:00"),
+      ]);
+    });
 
-      it("finds a Sunday block in every week of the window", async () => {
-        const mia = await child("Mia", "Beispiel");
-        await createSchedule(mia.id, {
-          weekday: 0,
-          startTime: "08:00",
-          endTime: "12:00",
-        });
-        await createSchedule(mia.id, {
-          weekday: 6,
-          startTime: "09:00",
-          endTime: "11:00",
-        });
-
-        const block = (date: string, startTime: string, endTime: string) => ({
-          kind: "SCHEDULE_BLOCK_UNASSIGNED",
+    // A local day is 23 or 25 hours long when the clocks change; stepping
+    // through the window in local days would drop or repeat a day there.
+    it("finds every Sunday block when the clocks change within the window", async () => {
+      const mia = await child("Mia", "Beispiel");
+      await createSchedule(mia.id, { weekday: 6 });
+      const sundays = (dates: string[]) =>
+        dates.map((date) => [
+          "SCHEDULE_BLOCK_UNASSIGNED",
           date,
-          childId: mia.id,
-          childName: "Mia Beispiel",
-          startTime,
-          endTime,
-        });
-        expect(await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS)).toEqual([
-          block(MON, "08:00", "12:00"),
-          block(SUN, "09:00", "11:00"),
-          block(NEXT_MON, "08:00", "12:00"),
-          block(NEXT_SUN, "09:00", "11:00"),
+          "Mia Beispiel",
         ]);
-      });
 
-      // A local day is 23 or 25 hours long when the clocks change; stepping
-      // through the window in local days would drop or repeat a day there.
-      it("finds every Sunday block when the clocks change within the window", async () => {
-        const mia = await child("Mia", "Beispiel");
-        await createSchedule(mia.id, { weekday: 6 });
-        const sundays = (dates: string[]) =>
-          dates.map((date) => [
-            "SCHEDULE_BLOCK_UNASSIGNED",
-            date,
-            "Mia Beispiel",
-          ]);
-
-        // The clocks go back on 25 October (Berlin) and 1 November 2026
-        // (New York).
-        expect(
-          summary(
-            await HandlungsbedarfFacade.listOtherFlags({
-              from: dateOnly("2026-10-19"),
-              to: dateOnly("2026-11-08"),
-            }),
-          ),
-        ).toEqual(sundays(["2026-10-25", "2026-11-01", "2026-11-08"]));
-        // They go forward on 8 March (New York) and 29 March 2026 (Berlin).
-        expect(
-          summary(
-            await HandlungsbedarfFacade.listOtherFlags({
-              from: dateOnly("2026-03-02"),
-              to: dateOnly("2026-04-05"),
-            }),
-          ),
-        ).toEqual(
-          sundays([
-            "2026-03-08",
-            "2026-03-15",
-            "2026-03-22",
-            "2026-03-29",
-            "2026-04-05",
-          ]),
-        );
-      });
-    },
-  );
+      // The clocks go back on 25 October (Berlin) and 1 November 2026
+      // (New York).
+      expect(
+        summary(
+          await HandlungsbedarfFacade.listOtherFlags({
+            from: dateOnly("2026-10-19"),
+            to: dateOnly("2026-11-08"),
+          }),
+        ),
+      ).toEqual(sundays(["2026-10-25", "2026-11-01", "2026-11-08"]));
+      // They go forward on 8 March (New York) and 29 March 2026 (Berlin).
+      expect(
+        summary(
+          await HandlungsbedarfFacade.listOtherFlags({
+            from: dateOnly("2026-03-02"),
+            to: dateOnly("2026-04-05"),
+          }),
+        ),
+      ).toEqual(
+        sundays([
+          "2026-03-08",
+          "2026-03-15",
+          "2026-03-22",
+          "2026-03-29",
+          "2026-04-05",
+        ]),
+      );
+    });
+  });
 
   // An assignment (Zuweisung) says who works with the child on a weekday; the
   // Stundenplan says when. The app creates assignments for the whole day

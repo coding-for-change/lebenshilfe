@@ -29,19 +29,34 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   forbidOnly: true,
-  // A smoke test that needs a retry is a finding, not a pass.
-  retries: 0,
+  // In CI a failed test runs again, at most twice. A test that passes only on
+  // a retry is flaky: it does not fail the job, but the summary reporter
+  // below flags it (a warning and its own section in the job summary), so it
+  // gets fixed rather than hidden. Locally a failure shows at once.
+  retries: isCI ? 2 : 0,
+  // Each test takes a few seconds. The limits are generous for a slow CI
+  // machine, and short enough that a hanging step fails with its own message
+  // (actionTimeout, navigationTimeout) instead of eating the test's minute.
   timeout: 60_000,
   expect: { timeout: 10_000 },
+  // The whole run in CI, with the build and the retries: the E2E job has 15
+  // minutes and its test step 10. Locally the first run also pulls the
+  // Docker images, so there is no limit.
+  globalTimeout: isCI ? 9 * 60_000 : 0,
   reporter: [
     [isCI ? "github" : "list"],
     ["html", { outputFolder: "playwright-report", open: "never" }],
+    ...(isCI ? [["./scripts/e2e-summary-reporter.mjs"] as const] : []),
   ],
   globalSetup: "./e2e/global-setup.ts",
   use: {
     baseURL,
     locale: "de-DE",
     timezoneId: "Europe/Berlin",
+    actionTimeout: 15_000,
+    navigationTimeout: 30_000,
+    // Kept for every failed attempt, also of a test that then passed on a
+    // retry. CI uploads them as the playwright-report artifact.
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",

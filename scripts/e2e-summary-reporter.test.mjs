@@ -1,0 +1,190 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import E2eSummaryReporter, {
+  summarize,
+  testName,
+} from "./e2e-summary-reporter.mjs";
+
+// What the reporter reads of Playwright's TestCase: titlePath(), outcome()
+// and the results of its attempts.
+function testCase(title, outcome, results) {
+  return {
+    titlePath: () => ["", "phone-schulbegleiter", "record-work.spec.ts", title],
+    outcome: () => outcome,
+    results: results.map((result, retry) => ({ retry, ...result })),
+  };
+}
+
+const passed = testCase("signs in", "expected", [{ status: "passed" }]);
+const flaky = testCase("records the day's work", "flaky", [
+  {
+    status: "failed",
+    error: {
+      message:
+        "\u001b[31mError: expect(locator).toBeEnabled() failed\u001b[39m\n\nLocator: getByRole('button')",
+    },
+  },
+  { status: "timedOut", error: { message: "Test timeout of 60000ms" } },
+  { status: "passed" },
+]);
+const failed = testCase("exports a month", "unexpected", [
+  { status: "failed", error: { message: "boom" } },
+  { status: "failed", error: { message: "boom" } },
+  { status: "failed", error: { message: "boom" } },
+]);
+const skipped = testCase("a | piped title", "skipped", [{ status: "skipped" }]);
+
+describe("testName", () => {
+  it("names the project, the file and the titles", () => {
+    const nested = {
+      titlePath: () => [
+        "",
+        "desktop-admin",
+        "export.spec.ts",
+        "Export",
+        "xlsx",
+      ],
+    };
+
+    expect(testName(nested)).toBe(
+      "[desktop-admin] export.spec.ts › Export › xlsx",
+    );
+  });
+});
+
+describe("summarize", () => {
+  it("counts the outcomes and lists every test with its attempts", () => {
+    const { markdown } = summarize([passed, flaky, failed, skipped], "failed");
+
+    expect(markdown).toContain("### End-to-end tests: failed");
+    expect(markdown).toContain("1 passed, 1 flaky, 1 failed, 1 skipped.");
+    expect(markdown).toContain(
+      "| [phone-schulbegleiter] record-work.spec.ts › signs in | passed | passed |",
+    );
+    expect(markdown).toContain(
+      "| [phone-schulbegleiter] record-work.spec.ts › records the day's work | flaky | failed, timedOut, passed |",
+    );
+    expect(markdown).toContain(
+      "| [phone-schulbegleiter] record-work.spec.ts › exports a month | failed | failed, failed, failed |",
+    );
+    // A pipe in a title does not break the table.
+    expect(markdown).toContain("› a \\| piped title | skipped | skipped |");
+  });
+
+  it("gives a flaky test a section of its own, with the error of each failed attempt", () => {
+    const { markdown } = summarize([passed, flaky], "passed");
+
+    expect(markdown).toContain("#### Flaky tests");
+    expect(markdown).toContain(
+      "- **[phone-schulbegleiter] record-work.spec.ts › records the day's work**: failed 2 time(s), passed on retry 2.",
+    );
+    // The first line of each error, without the terminal's colours.
+    expect(markdown).toContain(
+      "  - Attempt 1: `Error: expect(locator).toBeEnabled() failed`",
+    );
+    expect(markdown).toContain("  - Attempt 2: `Test timeout of 60000ms`");
+  });
+
+  it("warns once for each flaky test, and not for the others", () => {
+    const { warnings } = summarize([passed, flaky, failed], "failed");
+
+    expect(warnings).toEqual([
+      {
+        title: "Flaky E2E test",
+        message:
+          "[phone-schulbegleiter] record-work.spec.ts › records the day's work failed 2 time(s) and passed on retry 2. It counts as passed; fix the cause (trace in the playwright-report artifact). First error: Error: expect(locator).toBeEnabled() failed",
+      },
+    ]);
+  });
+
+  it("has no flaky section when no test is flaky", () => {
+    const { markdown, warnings } = summarize([passed], "passed");
+
+    expect(markdown).not.toContain("Flaky");
+    expect(warnings).toEqual([]);
+  });
+
+  it("names an attempt that failed without an error message by its status", () => {
+    const silent = testCase("silent", "flaky", [
+      { status: "interrupted" },
+      { status: "passed" },
+    ]);
+
+    expect(summarize([silent], "passed").markdown).toContain(
+      "  - Attempt 1: `(interrupted, no error message)`",
+    );
+  });
+});
+
+describe("E2eSummaryReporter", () => {
+  let folder;
+
+  afterEach(() => {
+    if (folder) rmSync(folder, { recursive: true, force: true });
+    folder = undefined;
+  });
+
+  function run(env, tests) {
+    const logged = [];
+    const reporter = new E2eSummaryReporter({
+      env,
+      log: (line) => logged.push(line),
+    });
+    reporter.onBegin({}, { allTests: () => tests });
+    reporter.onEnd({ status: "passed" });
+    return logged;
+  }
+
+  it("appends the summary to the job summary file and annotates flaky tests", () => {
+    folder = mkdtempSync(join(tmpdir(), "e2e-summary-"));
+    const summary = join(folder, "summary.md");
+    writeFileSync(summary, "earlier step\n");
+
+    const logged = run({ GITHUB_STEP_SUMMARY: summary }, [passed, flaky]);
+
+    const written = readFileSync(summary, "utf8");
+    expect(
+      written.startsWith("earlier step\n### End-to-end tests: passed"),
+    ).toBe(true);
+    expect(written).toContain("#### Flaky tests");
+    // A workflow command, with the characters GitHub reads escaped.
+    expect(logged).toEqual([
+      "::warning title=Flaky E2E test::[phone-schulbegleiter] record-work.spec.ts › records the day's work failed 2 time(s) and passed on retry 2. It counts as passed; fix the cause (trace in the playwright-report artifact). First error: Error: expect(locator).toBeEnabled() failed",
+    ]);
+  });
+
+  it("escapes newlines and percent signs in an annotation", () => {
+    const odd = testCase("100% done\nreally", "flaky", [
+      { status: "failed", error: { message: "50% off: a, b" } },
+      { status: "passed" },
+    ]);
+
+    const [line] = run({}, [odd]);
+
+    expect(line).toContain("record-work.spec.ts › 100%25 done%0Areally failed");
+    expect(line).toContain("First error: 50%25 off: a, b");
+    expect(line.split("::")[1]).toBe("warning title=Flaky E2E test");
+  });
+
+  it("writes no file without a job summary, as in a local run", () => {
+    expect(run({}, [passed])).toEqual([]);
+  });
+
+  it("reports an empty run when it never saw the suite", () => {
+    folder = mkdtempSync(join(tmpdir(), "e2e-summary-"));
+    const summary = join(folder, "summary.md");
+    const reporter = new E2eSummaryReporter({
+      env: { GITHUB_STEP_SUMMARY: summary },
+      log: () => {},
+    });
+
+    reporter.onEnd({ status: "interrupted" });
+
+    expect(readFileSync(summary, "utf8")).toContain(
+      "0 passed, 0 flaky, 0 failed, 0 skipped.",
+    );
+    expect(reporter.printsToStdio()).toBe(false);
+  });
+});

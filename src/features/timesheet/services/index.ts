@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma, withTransaction, type Db } from "@/lib/prisma";
-import { uploadSignaturePng } from "@/lib/storage";
+import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
 import { EventType, type Prisma } from "@/generated/prisma";
 import { entryAudit, recordAudit, type AuditActor } from "@/lib/audit";
 import { UserError } from "@/lib/action-result";
@@ -314,6 +314,16 @@ export async function findEventById(id: string) {
   return prisma.event.findUnique({ where: { id } });
 }
 
+/** How many of `eventIds` are the user's entries awaiting confirmation. */
+export async function countEntriesAwaitingConfirmation(
+  userId: string,
+  eventIds: string[],
+) {
+  return prisma.event.count({
+    where: { id: { in: eventIds }, userId, ...AWAITING_CONFIRMATION },
+  });
+}
+
 export async function signWorkEvents(
   userId: string,
   eventIds: string[],
@@ -340,11 +350,17 @@ export async function signWorkEvents(
 
 // A withdrawn entry is kept as a soft delete (hidden everywhere but the
 // admin's history), so the audit log keeps pointing at it. Only deleting the
-// Schulbegleiter removes their entries; the audit records stay.
-export async function softDeleteEventById(id: string, actor: AuditActor) {
+// Schulbegleiter removes their entries; the audit records stay. The row is
+// claimed on the state the caller checked: live, and signed with
+// `signatureKey` (or unsigned, for null) as it was read.
+export async function softDeleteEventById(
+  id: string,
+  actor: AuditActor,
+  signatureKey: string | null,
+) {
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.event.updateMany({
-      where: { id, deleted: false },
+      where: { id, deleted: false, signatureKey },
       data: { deleted: true },
     });
     if (count === 0) throw new UserError("Eintrag nicht gefunden.");
@@ -399,6 +415,11 @@ export async function insertMonthlyReport(
 
 export async function uploadSignature(key: string, pngBase64: string) {
   return uploadSignaturePng(key, pngBase64);
+}
+
+/** Deletes a signature image from storage. Never throws, see deleteObjects. */
+export async function deleteSignature(key: string) {
+  return deleteObjects([key]);
 }
 
 /**

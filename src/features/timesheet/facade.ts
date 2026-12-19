@@ -11,10 +11,12 @@ import {
   type CreatePoolWorkEventInput,
   type SubmitMonthlyReportInput,
 } from "./schemas";
-import { logBusinessEvent } from "@/lib/logger";
+import { logBusinessEvent, logger } from "@/lib/logger";
 import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
 import type { AuditActor } from "@/lib/audit";
 import {
+  countEntriesAwaitingConfirmation,
+  deleteSignature,
   findEventById,
   findMonthlyReport,
   getAssignedChildren,
@@ -43,17 +45,9 @@ import {
 import { isMonthOverInBerlin, parseIsoDate } from "@/lib/dates";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
+import { assertMonthNotLocked } from "@/lib/month-lock";
+import { isOpenCorrection } from "./open-correction";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
-
-function assertMonthNotLocked(
-  report: Awaited<ReturnType<typeof findMonthlyReport>>,
-) {
-  if (report) {
-    throw new UserError(
-      "Der Monat wurde bereits an die Lehrkraft übergeben und ist gesperrt.",
-    );
-  }
-}
 
 /**
  * Refuses a new entry when the Schulbegleiter already has an entry for one
@@ -291,11 +285,20 @@ export const TimesheetFacade = {
   // replaced (deleted: true): that row is the trail of the correction.
   // Withdrawing is a soft delete: the entry leaves the Schulbegleiter's views
   // and the export, but stays on record for the audit log (issue #81).
+  // An admin's correction they have not confirmed yet is not theirs to
+  // delete: the original it replaced would stay deleted, and the work would
+  // drop out of the bill. They confirm it, or reject it ("Ablehnen", #414),
+  // which brings their signed original back.
   async deleteEvent(actor: AuditActor, eventId: string) {
     const { userId } = actor;
     const event = await findEventById(eventId);
     if (!event || event.userId !== userId || event.deleted) {
       throw new UserError("Eintrag nicht gefunden.");
+    }
+    if (isOpenCorrection(event)) {
+      throw new UserError(
+        "Eine Korrektur der Verwaltung können Sie nicht löschen. Bitte bestätigen oder ablehnen.",
+      );
     }
     const report = await findMonthlyReport(
       userId,
@@ -303,7 +306,10 @@ export const TimesheetFacade = {
       event.date.getUTCMonth() + 1,
     );
     assertMonthNotLocked(report);
-    await softDeleteEventById(eventId, actor);
+    // Claimed with the signature as read. A confirmed correction an admin
+    // deleted and restored in between comes back unsigned, open again, and
+    // is then left alone.
+    await softDeleteEventById(eventId, actor, event.signatureKey);
   },
 
   async submitMonthlyReport(
@@ -342,9 +348,18 @@ export const TimesheetFacade = {
 
   // The Schulbegleiter confirms admin-created/edited entries with a fresh
   // signature. One signature is stored and attached to every confirmed entry.
+  // A signature is personal data, so no image is kept that signs nothing
+  // (#414): none is uploaded when no listed entry awaits the caller's
+  // confirmation, and it is deleted again when the entries were confirmed or
+  // withdrawn while it uploaded.
   async confirmWorkEvents(actor: AuditActor, input: ConfirmWorkEventsInput) {
     const { userId } = actor;
     const parsed = ConfirmWorkEventsSchema.parse(input);
+    if (
+      (await countEntriesAwaitingConfirmation(userId, parsed.eventIds)) === 0
+    ) {
+      return { confirmedCount: 0 };
+    }
     const signatureKey = `signatures/events/${userId}/confirm-${randomUUID()}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
     const { count } = await signWorkEvents(
@@ -353,6 +368,15 @@ export const TimesheetFacade = {
       signatureKey,
       actor,
     );
+    if (count === 0) {
+      const { failed, firstError } = await deleteSignature(signatureKey);
+      if (failed.length > 0) {
+        logger.error(
+          { err: firstError, userId },
+          "[timesheet] could not delete a confirmation signature that signs nothing",
+        );
+      }
+    }
     return { confirmedCount: count };
   },
 };

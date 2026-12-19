@@ -52,7 +52,20 @@ import {
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
+import { assertMonthNotLocked } from "@/lib/month-lock";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+
+/**
+ * Refuses a submission for a day in a month the Schulbegleiter has handed
+ * over to the teacher, as for an own entry (TimesheetFacade.createEvent).
+ * Called before the signature is uploaded, so a refusal stores nothing.
+ */
+async function assertSubmissionMonthOpen(userId: string, date: Date) {
+  const [handedOver] = await findHandedOverMonths(userId, [
+    { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 },
+  ]);
+  assertMonthNotLocked(handedOver);
+}
 
 /**
  * Refuses an entry when the Schulbegleiter already has one for the child at
@@ -77,9 +90,12 @@ export const VertretungRequestsFacade = {
     const substituteUserId = actor.userId;
     const parsed = CreateVertretungRequestSchema.parse(input);
     assertNotFutureDate(parsed.date);
+    const date = parseIsoDate(parsed.date);
+    // Whether the name matches a child or goes to the admin's queue, the
+    // Vertretung becomes the Schulbegleiter's own signed entry.
+    await assertSubmissionMonthOpen(substituteUserId, date);
 
     const match = await exactMatchChild(parsed.childNameText);
-    const date = parseIsoDate(parsed.date);
     // A matched child gets the entry right away, so the Schulbegleiter must
     // not have that time for the child already (#412). Checked before the
     // signature is stored, so a refused Vertretung stores nothing, and again
@@ -443,12 +459,13 @@ export const VertretungRequestsFacade = {
     const substituteUserId = actor.userId;
     const parsed = CreateIndirectPendingRequestSchema.parse(input);
     assertNotFutureDate(parsed.date);
+    const date = parseIsoDate(parsed.date);
+    await assertSubmissionMonthOpen(substituteUserId, date);
 
     // In the Schulbegleiter's own folder, see create().
     const signatureKey = `signatures/indirect-requests/${substituteUserId}/${randomUUID()}.png`;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
 
-    const date = parseIsoDate(parsed.date);
     return createPendingVertretungRequest(
       {
         kind: PendingRequestKind.INDIRECT,

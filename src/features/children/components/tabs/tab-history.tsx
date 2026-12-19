@@ -45,9 +45,11 @@ import {
   createWorkEventAsAdminAction,
   updateWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
+  previewRestoreWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
   takeBackCorrectionAsAdminAction,
 } from "../../actions";
+import { restoreQuestion } from "../../restore-question";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
 import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
@@ -403,18 +405,18 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   // A restored work or indirect entry comes back without a signature. It is
   // billed only once the Schulbegleiter confirms it again in the app, like an
   // admin's correction. A sick day is never billed and keeps its signature.
+  // A restore also withdraws every other live version of the entry, even a
+  // confirmed correction (#396): the server says which first, the question
+  // names them, and the restore refuses if that changed in between.
   const handleRestore = (e: WorkEvent) => {
-    if (
-      losesSignatureOnRestore(e) &&
-      !confirm(
-        `Eintrag wiederherstellen?\n\nDie Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn ${e.userName} ihn in der App neu bestätigt hat.`,
-      )
-    ) {
-      return;
-    }
     startTransition(async () => {
       try {
-        await runAction(restoreWorkEventAsAdminAction(e.id));
+        const { withdrawals } = await runAction(
+          previewRestoreWorkEventAsAdminAction(e.id),
+        );
+        const question = restoreQuestion(e, withdrawals);
+        if (question && !confirm(question)) return;
+        await runAction(restoreWorkEventAsAdminAction(e.id, withdrawals));
         toast.success(
           isBilledEntryType(e.type)
             ? "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat."

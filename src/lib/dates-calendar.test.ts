@@ -5,6 +5,7 @@ import {
   formatDuration,
   isSameUtcDay,
   isoWeek,
+  isoWeekYear,
   parseIsoDate,
   relativeLabel,
   isEndTime,
@@ -92,6 +93,42 @@ describeInEachTimeZone("calendar dates", () => {
       ["2021-01-03", 53],
     ])("%s is week %i", (iso, week) => {
       expect(isoWeek(day(iso))).toBe(week);
+    });
+  });
+
+  describe("isoWeekYear: the year of the KW, the year of its Thursday (#441)", () => {
+    it.each([
+      // Monday 28 December 2026 to Sunday 3 January 2027 is week 53 of 2026.
+      ["2026-12-28", 2026],
+      ["2026-12-29", 2026],
+      ["2026-12-30", 2026],
+      ["2026-12-31", 2026],
+      ["2027-01-01", 2026],
+      ["2027-01-02", 2026],
+      ["2027-01-03", 2026],
+      ["2027-01-04", 2027],
+      // Monday 30 December 2024 to Sunday 5 January 2025 is week 1 of 2025.
+      ["2024-12-29", 2024],
+      ["2024-12-30", 2025],
+      ["2024-12-31", 2025],
+      ["2025-01-01", 2025],
+      ["2025-01-02", 2025],
+      ["2025-01-03", 2025],
+      ["2025-01-04", 2025],
+      ["2025-01-05", 2025],
+      // Its Thursday is 1 January 2026, still 31 December west of Greenwich.
+      ["2025-12-29", 2026],
+      ["2026-01-04", 2026],
+      // A Sunday in January in the last week of the year before.
+      ["2021-01-03", 2020],
+      ["2026-06-15", 2026],
+    ])("%s is in a week of %i", (iso, year) => {
+      expect(isoWeekYear(day(iso))).toBe(year);
+    });
+
+    it("reads the date in UTC, whatever its time of day", () => {
+      expect(isoWeekYear(new Date("2025-12-29T23:59:59.999Z"))).toBe(2026);
+      expect(isoWeekYear(new Date("2024-12-29T23:59:59.999Z"))).toBe(2024);
     });
   });
 

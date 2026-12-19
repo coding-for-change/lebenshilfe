@@ -19,6 +19,7 @@ import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade"
 import { resolveRequest } from "@/features/vertretung-requests/services";
 import {
   confirmWorkEventsAction,
+  createIndirectEventByNameAction,
   deleteEventAction,
 } from "@/features/timesheet/actions";
 import {
@@ -34,8 +35,10 @@ import {
   auditRecords,
   createChild,
   createEntry,
+  createMonthlyReport,
   createSchoolAssistant,
   createUser,
+  createVertretung,
   databaseSnapshot,
   describeDb,
   ok,
@@ -320,6 +323,94 @@ describeDb("Vertretung and indirect-service requests", () => {
       expect(await prisma.event.count()).toBe(0);
       expect(await auditRecords()).toEqual([]);
       expect(uploadSignaturePng).not.toHaveBeenCalled();
+    });
+  });
+
+  // The month lock (#380) covers every Vertretung and indirect-service
+  // submission, as it covers the Schulbegleiter's own entries: each becomes
+  // their own signed entry, at once or once an admin assigns the child. The
+  // month is checked before the signature is uploaded.
+  describe("submitting into a month handed over to the teacher", () => {
+    const LOCKED = {
+      ok: false,
+      error:
+        "Der Monat wurde bereits an die Lehrkraft übergeben und ist gesperrt.",
+    };
+
+    function indirect(childNameText: string) {
+      return {
+        childNameText,
+        date: MONDAY,
+        startTime: "13:00",
+        endTime: "14:00",
+        note: NOTE,
+        signaturePngBase64: SIGNATURE,
+      };
+    }
+
+    it.each([
+      {
+        what: "a Vertretung for a known child",
+        setup: async () => {},
+        submit: () => createVertretungRequestAction(vertretung(childName)),
+      },
+      {
+        what: "a Vertretung an admin already planned",
+        setup: async () => {
+          await createVertretung(child.id, sbProfileId);
+        },
+        submit: () => createVertretungRequestAction(vertretung(childName)),
+      },
+      {
+        what: "a Vertretung by a name for the admin's queue",
+        setup: async () => {},
+        submit: () => createVertretungRequestAction(vertretung("Lina B.")),
+      },
+      {
+        what: "indirect service by a name for the admin's queue",
+        setup: async () => {},
+        submit: () => createIndirectEventByNameAction(indirect("Lina B.")),
+      },
+      {
+        what: "indirect service for a known child",
+        setup: async () => {},
+        submit: () => createIndirectEventByNameAction(indirect(childName)),
+      },
+    ])(
+      "refuses $what, and stores and uploads nothing",
+      async ({ setup, submit }) => {
+        await setup();
+        // November 2026, the month of MONDAY.
+        await createMonthlyReport(sb.id);
+        actAs(sb);
+        const before = await databaseSnapshot();
+
+        expect(await submit()).toEqual(LOCKED);
+
+        expect(await databaseSnapshot()).toEqual(before);
+        expect(uploadSignaturePng).not.toHaveBeenCalled();
+      },
+    );
+
+    it("takes every submission when only another month, or another Schulbegleiter's November, is handed over", async () => {
+      await createMonthlyReport(sb.id, { month: 10 });
+      await createMonthlyReport(sb.id, { year: 2025 });
+      await createMonthlyReport(other.id);
+      actAs(sb);
+
+      ok(await createVertretungRequestAction(vertretung(childName)));
+      ok(await createVertretungRequestAction(vertretung("Lina B.")));
+      expect(
+        ok(await createIndirectEventByNameAction(indirect("Lina B."))),
+      ).toMatchObject({ status: "QUEUED" });
+
+      const requests = await prisma.pendingVertretungRequest.findMany();
+      expect(requests.map((r) => `${r.kind} ${r.status}`).sort()).toEqual([
+        "INDIRECT PENDING",
+        "VERTRETUNG PENDING",
+        "VERTRETUNG RESOLVED",
+      ]);
+      expect(uploadSignaturePng).toHaveBeenCalledTimes(3);
     });
   });
 

@@ -16,7 +16,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatDateLong, formatDuration } from "@/lib/dates";
 import { SignaturePadDialog } from "./signature-pad-dialog";
-import { confirmWorkEventsAction } from "../actions";
+import { confirmWorkEventsAction, rejectCorrectionAction } from "../actions";
+import { REJECTED, REJECT_QUESTION } from "../open-correction";
 
 export type PendingConfirmEvent = {
   id: string;
@@ -26,6 +27,11 @@ export type PendingConfirmEvent = {
   note: string | null;
   type?: string;
   child: { firstName: string; lastName: string } | null;
+  /**
+   * An admin's correction of a signed entry (isOpenCorrection): it can be
+   * rejected ("Ablehnen", #414), which brings the signed entry back.
+   */
+  isCorrection?: boolean;
 };
 
 type Props = {
@@ -47,6 +53,23 @@ export function ConfirmChangesDialog({
 }: Props) {
   const [signOpen, setSignOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+
+  // The page loads the list again afterwards, without the rejected entry.
+  const handleReject = async (id: string) => {
+    if (!confirm(REJECT_QUESTION)) return;
+    setRejectingId(id);
+    try {
+      await runAction(rejectCorrectionAction(id));
+      toast.success(REJECTED);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Ablehnen fehlgeschlagen.",
+      );
+    } finally {
+      setRejectingId(null);
+    }
+  };
 
   const handleSign = async (pngBase64: string) => {
     setSubmitting(true);
@@ -87,6 +110,8 @@ export function ConfirmChangesDialog({
               {events.length === 1
                 ? "Ein Eintrag wurde von der Verwaltung erstellt, geändert oder wiederhergestellt. Bitte prüfen und signieren Sie ihn, um ihn zu bestätigen."
                 : `${events.length} Einträge wurden von der Verwaltung erstellt, geändert oder wiederhergestellt. Bitte prüfen und signieren Sie sie, um sie zu bestätigen.`}
+              {events.some((e) => e.isCorrection) &&
+                " Stimmt eine Änderung nicht, lehnen Sie sie ab: Dann gilt Ihr ursprünglicher Eintrag wieder."}
             </DialogDescription>
           </DialogHeader>
 
@@ -133,6 +158,19 @@ export function ConfirmChangesDialog({
                   </div>
                   {ev.note && (
                     <p className="mt-1 text-muted-foreground">{ev.note}</p>
+                  )}
+                  {ev.isCorrection && (
+                    <div className="mt-2 flex justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleReject(ev.id)}
+                        disabled={submitting || rejectingId !== null}
+                      >
+                        Ablehnen
+                      </Button>
+                    </div>
                   )}
                 </li>
               );

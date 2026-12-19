@@ -1,3 +1,5 @@
+import "server-only";
+
 import { Button } from "@react-email/components";
 import type { ReactNode } from "react";
 

@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 import { deleteObjects, listObjectKeys } from "@/lib/storage";
 import {

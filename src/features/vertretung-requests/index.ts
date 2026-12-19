@@ -1,1 +1,0 @@
-export { VertretungRequestsFacade } from "./facade";

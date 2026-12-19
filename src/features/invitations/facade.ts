@@ -1,3 +1,5 @@
+import "server-only";
+
 import { CreateInvitationSchema } from "./schemas";
 import {
   expireInvitationById,

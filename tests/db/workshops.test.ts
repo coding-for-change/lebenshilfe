@@ -138,19 +138,23 @@ describeDb("workshops", () => {
   describe("creating a workshop", () => {
     it.each<[string, WorkshopInput, string | null]>([
       [
-        "a description with spaces around it",
+        "a description with spaces around it, trimmed",
         { name: "Erste Hilfe", description: "  Grundkurs  " },
         "Grundkurs",
       ],
       [
-        "a blank description",
+        "a blank description as none",
         { name: "Erste Hilfe", description: "   " },
         null,
       ],
-      ["no description", { name: "Erste Hilfe", description: null }, null],
-      ["a missing description", { name: "Erste Hilfe" }, null],
+      [
+        "no description as none",
+        { name: "Erste Hilfe", description: null },
+        null,
+      ],
+      ["a missing description as none", { name: "Erste Hilfe" }, null],
     ])(
-      "stores %s as %j, with the name trimmed",
+      "stores %s, with the name trimmed",
       async (_what, input, description) => {
         actAs(admin);
 

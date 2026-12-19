@@ -601,7 +601,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-18
 - **Decision:** AGENTS.md is rewritten section by section, each outline approved by the developer first. Skills go into `skills/`, with a table in AGENTS.md. The first section is "Working with the developer": the agent is a critical sparring partner, issues are often AI-generated and not the source of truth, and decisions are recorded in the pull request.
 - **Why:** To make development hard to get wrong.
-- **Status:** Partly built: AGENTS.md has its new sections, and the first skill, `review-pr`, is in `skills/`. Planned: the skills `fix-bug-with-test`, `update-branch` and `write-tests-for-area`, and condensing the protection rules (AGENTS.md, sections 7 and 8), which the agent hooks guard word for word.
+- **Status:** Partly built: AGENTS.md has its new sections, and the skills `review-pr`, `fix-bug-with-test`, `update-branch` and `write-tests-for-area` are in `skills/`. Planned: condensing the protection rules (AGENTS.md, sections 7 and 8), which the agent hooks guard word for word.
 
 [AGENTS.md]: ../AGENTS.md
 [ARCHITECTURE.md]: ARCHITECTURE.md

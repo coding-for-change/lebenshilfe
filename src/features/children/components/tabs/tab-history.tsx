@@ -130,10 +130,10 @@ function correctionInOtherMonth(e: WorkEvent) {
   return at.year === year && at.month === month ? null : at;
 }
 
-// "Oktober 2026", from the year and month alone: no time of day, so no time
-// zone can shift it into another month.
+// "Oktober 2026", from the year and month alone, as a calendar date (UTC
+// midnight): the device's time zone cannot shift it into another month.
 function monthLabel({ year, month }: Period) {
-  return formatMonthYearLong(new Date(year, month - 1, 1));
+  return formatMonthYearLong(new Date(Date.UTC(year, month - 1, 1)));
 }
 
 // The hint on an original whose correction is in another month; it opens

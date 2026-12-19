@@ -12,6 +12,10 @@ import {
 } from "vitest";
 import type { ActionData, ActionResult } from "@/lib/action-result";
 import type { SerializedChild } from "../../serialize";
+import {
+  NON_BERLIN_TIME_ZONES,
+  runInTimeZone,
+} from "../../../../../tests/time-zone";
 
 // The Server Actions the history calls (through runAction), replaced by mocks
 // the tests control. They return an ActionResult like the real ones.
@@ -592,3 +596,31 @@ describe("TabHistory on a device set to New York time", () => {
     expect(screen.getByText("Mo., 30.11.")).toBeInTheDocument();
   });
 });
+
+// The hint names the correction's month from its year and month alone. The
+// month formatter takes only a calendar date (UTC midnight), so the month must
+// not be built in the device's time zone: 1 October 00:00 in Berlin is still
+// 30 September in UTC.
+describe.each(["Europe/Berlin", ...NON_BERLIN_TIME_ZONES])(
+  "TabHistory: the correction hint on a device in %s",
+  (timeZone) => {
+    runInTimeZone(timeZone);
+
+    it("names the month of the correction", async () => {
+      showHistory([
+        deletedEntry({
+          id: "moved",
+          signed: true,
+          hasCorrectionToTakeBack: true,
+          correctionToTakeBackMonth: { year: 2026, month: 10 },
+        }),
+      ]);
+
+      expect(
+        await screen.findByRole("button", {
+          name: "Korrektur im Oktober 2026 – dort zurücknehmen",
+        }),
+      ).toBeInTheDocument();
+    });
+  },
+);

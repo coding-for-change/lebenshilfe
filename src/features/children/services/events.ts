@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma, type Db } from "@/lib/prisma";
 import { EventType, type Event, type Prisma } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";

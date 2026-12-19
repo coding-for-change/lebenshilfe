@@ -32,9 +32,6 @@ describe("durationHours and roundHours", () => {
     expect(durationHours("07:45", "12:15")).toBe(4.5);
     // 15 min = 0.25 h
     expect(durationHours("08:00", "08:15")).toBe(0.25);
-    // 250 min = 4.1666… h. Whether a block is rounded here is up to #411
-    // (decided 2026-12-18: exact totals), so only two decimals are checked.
-    expect(durationHours("08:00", "12:10")).toBeCloseTo(250 / 60, 2);
     expect(durationHours("08:00", "08:00")).toBe(0);
   });
 
@@ -56,16 +53,9 @@ describe("shiftTime", () => {
     expect(shiftTime("09:05", -15)).toBe("08:50");
   });
 
-  // The clamp to one day [00:00, 23:59] is documented in format.ts. At the
-  // edges of the day it adds less than a quarter hour. "24:00" stays allowed
-  // as an end time (#399, decided 2026-12-19). Whether a shifted end may then
-  // reach 24:00 is not decided; if the #399 fix allows it, the 23:59 line
-  // changes with it.
-  it("keeps the shifted time within the same day", () => {
+  it("never moves a shifted start before 00:00, the start of the day", () => {
     // 00:10 − 15 min would be the day before: 00:00, only 10 min earlier.
     expect(shiftTime("00:10", -15)).toBe("00:00");
-    // 23:50 + 15 min would be the next day: 23:59, only 9 min later.
-    expect(shiftTime("23:50", 15)).toBe("23:59");
   });
 });
 

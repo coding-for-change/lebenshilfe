@@ -42,7 +42,8 @@ From the code, not the description, in plain words for a non-developer:
 
 - important behaviour without a test, or with a test that would not fail if the behaviour broke;
 - missed edge cases: holidays, month boundaries and handed-over months, Berlin time against UTC, summer time, deleted users, two people on the same child;
-- docs that now say something false (see the docs check below).
+- docs that now say something false (see the docs check below);
+- a copy of existing code that already behaves differently from the original (see the reuse check below).
 
 **🟡 Note or question.** Keep these few, so the important findings don't get lost.
 
@@ -66,6 +67,8 @@ List problems that existed before this PR separately, under "Pre-existing".
 - Public repo: no partner names, no personal data, and no security details in the diff, the PR text or the commits (section 10).
 
 **Docs check.** Are `DECISIONS.md` and the current-state docs (`ARCHITECTURE.md`, the user help in `docs/`, `README.md`, the generated dependency diagram) updated for this change (AGENTS.md, section 9)? A missing update for a behaviour change is a 🟡. It becomes a 🟠 when the docs now say something false.
+
+**Reuse check.** Does the PR write logic that already exists: a helper in `src/lib`, a UI component, a facade or service, or a test helper in `tests/` (AGENTS.md, section 2, "Reuse before you write")? Search for it by its name, its synonyms and its core expression (`git grep`). A copy is a 🟡: name the existing place, and suggest reusing, extending or moving it. It becomes a 🟠 when the copy already differs from the original in a way that changes behaviour, for example on a malformed time or an empty field.
 
 ### 3. The PR's decisions
 

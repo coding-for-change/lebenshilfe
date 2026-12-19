@@ -596,6 +596,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Docs that drift from the code mislead the next person, or agent, who reads them.
 - **Status:** Built: [AGENTS.md], section 9, and `skills/review-pr`.
 
+### Reuse existing code instead of copying it
+
+- **Date:** 2026-12-20 (decided by the developer)
+- **Decision:** Before writing new code, look for what already exists (UI components, the helpers in `src/lib`, facades and services, the test helpers in `tests/`) and reuse it. If it almost fits, extend it or move it to a shared place rather than copying it. Logic found twice gets merged; when that is outside the task, the pull request lists the copies and they become a follow-up. In a review, a copy is a note; a copy that already behaves differently from the original should be fixed before merge.
+- **Why:** Copies drift apart: a bug fixed in one copy stays in the other.
+- **Status:** Built: [AGENTS.md], section 2 ("Reuse before you write"), and `skills/review-pr`.
+
 ### AGENTS.md gets rewritten, section by section
 
 - **Date:** 2026-12-18

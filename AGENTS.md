@@ -108,7 +108,7 @@ Setup and the dev server are in the [README](README.md#local-setup): `npm ci`, `
 
 | What                                 | Command                                                             |
 | ------------------------------------ | ------------------------------------------------------------------- |
-| All tests (Vitest)                   | `npm test` (the database tests are skipped without a test database) |
+| All tests (Vitest)                   | `npm test` (Docker must be running, for the database tests) |
 | One file or folder                   | `npx vitest run <path>`                                             |
 | The tests of the scripts and hooks   | `npx vitest run scripts .claude/hooks`                              |
 | Tests with coverage, as CI runs them | `npm run test:coverage`                                             |
@@ -118,20 +118,9 @@ Setup and the dev server are in the [README](README.md#local-setup): `npm ci`, `
 | Build                                | `npm run build`                                                     |
 | User help                            | `npm run docs:dev` (preview), `npm run docs:check` (broken links)   |
 | Dependency diagram                   | `npm run docs:graph`                                                |
-| Browser tests (Playwright)           | planned in #418, not merged yet                                     |
+| Browser tests (Playwright)           | `npm run test:e2e` (Docker must be running; section 5) |
 
-**Database tests** (`tests/db/`) empty every table, so they run only against a throwaway MySQL whose database name ends in `_test`. Start your own container with `--rm`, a unique name and a free port. Never use the dev database on port 3306 or a container you did not start (such as another project's `artemis-mysql`).
-
-```bash
-NAME=lh-test-$RANDOM PORT=33061   # any free port except 3306
-docker run -d --rm --name "$NAME" -e MYSQL_ROOT_PASSWORD=lebenshilfe \
-  -e MYSQL_DATABASE=lebenshilfe_test -p "127.0.0.1:$PORT:3306" mysql:8.0
-export TEST_DATABASE_URL="mysql://root:lebenshilfe@127.0.0.1:$PORT/lebenshilfe_test"
-# MySQL restarts once while it starts, so retry until the migrations apply.
-until DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy; do sleep 3; done
-npm run test:coverage
-docker rm -f -v "$NAME"
-```
+**Database tests** (`tests/db/`) empty every table, so they run only against a throwaway MySQL whose database name ends in `_test`. `npm test` and `npm run test:coverage` start one in Docker and remove it afterwards (section 5), so don't start your own. Never use the dev database on port 3306 or a container you did not start (such as another project's `artemis-mysql`).
 
 **The CI checks**, each runnable locally (use the branch your PR targets as the base):
 
@@ -155,10 +144,35 @@ docker rm -f -v "$NAME"
   Pick the signed-in user with `actAs()` from `tests/session.ts` (`tests/setup.ts` mocks the guards). Tests that need the database go into `tests/db/`, with the factories in `tests/db/helpers.ts`.
 
 - **At least 80% of the changed lines are covered.** For each changed or deleted line, the gate counts the innermost statement or function around it and every branch around it, and a test must have reached that place itself: calling the function is not enough. So a comment-only change in untested code needs tests first. The gate can't see a changed rule in code that a test already reaches, code after a call that threw, changed imports, or module-level constants such as Zod schemas; only tests that check behaviour catch those. Details: [README, "Running the tests"](README.md#running-the-tests).
-- **No `.skip`, `.only`, `.fails` or `.todo`**, also not `skipIf`, `runIf`, `xit` or `fit`, and no coverage ignore hints. Only `describeDb` skips, when there is no test database. Tests describe only behaviour to keep. A known bug gets an issue (a security bug doesn't, section 10), and its test ships with the fix.
+- **Database tests run locally too.**
+  - `npm test` and `npm run test:coverage` start a throwaway MySQL in Docker for the tests below `tests/db/` when `TEST_DATABASE_URL` isn't set, and remove it afterwards.
+  - Docker must be running. Without Docker and without `TEST_DATABASE_URL`, the run fails: database tests never skip.
+  - A run without `tests/db/` files starts nothing.
+  - Don't start your own test MySQL. Set `TEST_DATABASE_URL` (a database name ending in `_test`, with the migrations applied) only to reuse a database of your own.
+- **No skip or focus markers:** `.skip`, `.only`, `skipIf`/`runIf`, `xit`/`xdescribe`, `fit` and `ctx.skip()` are refused, with no exception, also in `tests/db/`. No `.fails` or `.todo` either, and no coverage ignore hints. Tests describe only behaviour to keep. A known bug gets an issue (a security bug doesn't, section 10), and its test ships with the fix.
 - **Time-dependent code is tested in several time zones:** `describeInEachTimeZone` (Berlin, UTC, New York, Tokyo), or `runInTimeZone` with `NON_BERLIN_TIME_ZONES`, from `tests/time-zone.ts`.
-- **Browser tests.** A UI change that changes a flow (signing in, recording an entry, an export) needs a Playwright test, once #418 is merged. Everything else gets fast component tests (`*.test.tsx`, jsdom).
 - **Test data is made up** (section 10).
+
+### Browser tests (Playwright)
+
+- **When one is required.** A PR that adds or changes a core user flow adds or updates a browser test in `e2e/`, for example for:
+  - recording and signing work;
+  - the hand-over;
+  - corrections;
+  - exports;
+  - user management and sign-in.
+
+  Everything else gets fast component tests (`*.test.tsx`, jsdom).
+
+- **Stable by design:**
+  - web-first assertions (`await expect(locator).toBeVisible()`) and Playwright's auto-waiting, with no fixed sleeps (`waitForTimeout`);
+  - `getByRole` and `getByLabel` selectors;
+  - each test sets up its own data (`e2e/seed.ts`), so the tests pass in any order;
+  - "today" comes from the server's Berlin date;
+  - nothing depends on the day of the week or the time of day.
+- **A flaky test is a failing test.** In CI a test that passes only on a retry fails the job. Find and fix the cause; never add retries or longer timeouts to hide it.
+- **The `e2e` job is frozen.** New spec files are welcome and need no change to it: put them in `e2e/admin/` (desktop) or `e2e/schulbegleiter/` (phone), where the job runs every spec. The job's settings can only get stricter, as for the test job (section 7).
+- **Running them locally:** `npm run test:e2e`, with Docker running; see [README, "End-to-end tests"](README.md#end-to-end-tests).
 
 ## 6. Git and PRs
 

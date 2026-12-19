@@ -82,7 +82,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 ### Overlapping entries of one Schulbegleiter for one child are refused
 
 - **Date:** 2026-12-19 (first decided 2026-12-18)
-- **Decision:** A second entry of the same Schulbegleiter for the same child at an overlapping time is refused, on every way an entry is made or brought back. Overlapping entries already stored are billed once.
+- **Decision:** A second entry of the same Schulbegleiter for the same child at an overlapping time is refused, on every way an entry is made or brought back, with the times of the entry already there ("Für diese Zeit hast du bei diesem Kind bereits einen Eintrag (08:00–12:00)."). Overlapping entries already stored are billed once.
 - **Why:** A form sent twice was stored twice and billed twice.
 - **Status:** Planned in [#412]. "Korrektur zurücknehmen" already checks it (built in [#380]).
 
@@ -96,7 +96,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 ### Two Schulbegleiter with one child at the same time are allowed
 
 - **Date:** 2026-12-19
-- **Decision:** Overlapping entries of two different Schulbegleiter for the same child stay allowed. They show in Handlungsbedarf until an admin signs them off.
+- **Decision:** Overlapping entries of two different Schulbegleiter for the same child stay allowed. They show in Handlungsbedarf until an admin signs them off ([#423]), also once the "Tandem" checkbox is gone ([#453]).
 - **Why:** Depending on the organisation, two people may supervise one child together.
 - **Status:** Planned in [#412] and [#423]. How such days are billed is an open question for the partner organisation ([#453]).
 
@@ -107,10 +107,10 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** The child has no school that day.
 - **Status:** Planned in [#424]. Entries already stored on such days show in Handlungsbedarf ([#423]).
 
-### Indirect hours on a holiday, and work on a child's sick day, are allowed but flagged
+### Indirect hours on a holiday, and direct work on a child's sick day, are allowed but flagged
 
 - **Date:** 2026-12-19
-- **Decision:** Indirect hours on a public or school holiday, and work recorded on a day the child is reported sick, are accepted. They show in Handlungsbedarf for an admin to check.
+- **Decision:** Indirect hours on a public or school holiday, and direct work recorded on a day the child is reported sick, are accepted. They show in Handlungsbedarf for an admin to check. Indirect hours on a child's sick day are not flagged. Changed 2026-12-19: was any work on a sick day.
 - **Why:** Flag rather than block where blocking adds friction (as with indirect hours for any child, section 6): plans and sick reports can be wrong or late, and the admin decides.
 - **Status:** Planned in [#424] and [#423].
 
@@ -207,6 +207,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** Nothing typed is lost, and the user notices the date before saving.
 - **Status:** Built in [#388].
 
+### Open: draw the signature once, or every time
+
+- **Date:** 2026-12-19
+- **Decision:** Not decided yet: whether a Schulbegleiter draws their signature once and the app places it (or they confirm with a tap), or draws it for every entry as today.
+- **Why:** To discuss.
+- **Status:** Open, in [#471].
+
 ## 4. Month lock and Vertretungen
 
 A month is locked once the Schulbegleiter hands it over to the teacher ("an die Lehrkraft übergeben"), that is, once a monthly report exists for it.
@@ -231,6 +238,20 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** A Schulbegleiter can't undo their Vertretung once the month is handed over. Nothing changes when the Vertretung's day, or any entry the undo would withdraw, lies in a handed-over month of that Schulbegleiter.
 - **Why:** It is the same rule as for withdrawing a single entry.
 - **Status:** Built in [#387]. That either the Vertretung's own day or the month of one of its entries is enough was agreed on 2026-12-19.
+
+### No Vertretung or indirect hours into a handed-over month
+
+- **Date:** 2026-12-19
+- **Decision:** Once a month is handed over, every Vertretung and every submission of indirect hours for a day in that month is refused: one recorded at once, and one whose name goes to the admins' queue to be matched.
+- **Why:** It is the same rule as for the Schulbegleiter's own entries: a handed-over month stays as it was handed over (to confirm).
+- **Status:** Planned; no issue yet.
+
+### No hand-over while corrections are unconfirmed
+
+- **Date:** 2026-12-19
+- **Decision:** A Schulbegleiter can't hand over a month while it has corrections they haven't confirmed yet. The server refuses it, and the hand-over dialog says so.
+- **Why:** An unconfirmed correction is not signed, and only signed entries are billed, so the month would be handed over incomplete (to confirm).
+- **Status:** Planned in [#466].
 
 ### A Vertretung can be planned for someone who hasn't accepted their invitation
 
@@ -264,17 +285,10 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 
 ### Cost bearers and schools in use can't be deleted
 
-- **Date:** 2026-12-18
-- **Decision:** Deleting a cost bearer that children still use is refused, with the number of children ("Dieser Kostenträger ist noch 3 Kindern zugeordnet."). Deleting a school or cost bearer that a pool still uses is refused with a message that names the pool.
+- **Date:** 2026-12-19 (first decided 2026-12-18)
+- **Decision:** Deleting a school or cost bearer that is still in use is refused. A cost bearer that children still use is refused with the number of children ("Dieser Kostenträger ist noch 3 Kindern zugeordnet."), a school that children still attend the same way, and a school or cost bearer that a pool still uses with a message that names the pool. Changed 2026-12-19: a school that children attend was only proposed.
 - **Why:** The children would silently drop out of that cost bearer's export, and the pool case failed with a generic error.
 - **Status:** Planned in [#417].
-
-### Proposed: a school that children still attend can't be deleted
-
-- **Date:** 2026-12-19
-- **Decision:** Deleting a school that children still attend should be refused, the same way as a cost bearer in use.
-- **Why:** Not recorded yet.
-- **Status:** Proposed, awaiting the developer's decision.
 
 ### Moving someone out of another pool gives a warning
 
@@ -289,6 +303,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** Deleting a holiday plan that schools still use is refused, with the number of schools. Creating, renaming and deleting a plan, and creating, changing and deleting a holiday, are written to the audit log.
 - **Why:** Holiday plans decide which days can be recorded and billed.
 - **Status:** Planned in [#424].
+
+### Changing a holiday updates only the fields that are sent
+
+- **Date:** 2026-12-19
+- **Decision:** Changing a holiday in a holiday plan updates only the fields that are sent; the others keep their value, as for workshops.
+- **Why:** The same rule as for workshops, so a change can't clear a field it didn't send (to confirm).
+- **Status:** Planned in [#456].
 
 ### Public holidays go into the holiday plans
 
@@ -337,7 +358,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 ### What becomes an open item
 
 - **Date:** 2026-12-19
-- **Decision:** Indirect hours for a child the Schulbegleiter neither supports nor covers by a Vertretung that day; two Schulbegleiter with the same child at the same time; a correction the Schulbegleiter rejected; indirect hours on a public or school holiday; work on a day the child is reported sick; a school without a holiday plan.
+- **Decision:** Indirect hours for a child the Schulbegleiter neither supports nor covers by a Vertretung that day; two Schulbegleiter with the same child at the same time; a correction the Schulbegleiter rejected; indirect hours on a public or school holiday; direct work on a day the child is reported sick (indirect hours that day are not flagged); a school without a holiday plan; Vertretungen a Schulbegleiter entered themselves, in two sections: those whose name isn't matched yet, and those matched but entered by the Schulbegleiter themselves (item 7 in [#423]); work outside the planned times (item 8).
 - **Why:** Each of these is allowed, but an admin should check it.
 - **Status:** Planned in [#423] (from [#412], [#414] and [#424]).
 
@@ -431,6 +452,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** The software serves several organisations, and this repository is public.
 - **Status:** Built, outside this repository.
 
+### Google Maps stays
+
+- **Date:** 2026-12-19
+- **Decision:** The admin map keeps using Google Maps. An OpenStreetMap-based alternative is only a potential option, not planned.
+- **Why:** Not recorded yet.
+- **Status:** Kept as is; the alternative is described in [#460].
+
 ## 9. Development rules
 
 [AGENTS.md] spells out the rules and how CI enforces them. These entries record what was decided, and why.
@@ -448,6 +476,20 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Decision:** At least 80% of the lines a pull request changes must be covered by tests, UI components included. Only Next.js route files (pages, layouts), generated code, type declarations and tests are left out. The global coverage floor may only go up.
 - **Why:** No tests, no merge.
 - **Status:** Built in [#384].
+
+### The coverage floor follows the measured coverage
+
+- **Date:** 2026-12-19
+- **Decision:** The global coverage floor rises in steps. First to 55/50/45/55 (statements, branches, functions, lines). Next, local test runs start a throwaway MySQL in Docker by themselves and fail without Docker, instead of silently skipping the database tests. Then the floor rises to the full run's coverage, rounded down (73/70/67/73 when it was set). Changed lines stay held to 80%.
+- **Why:** A floor far below the real coverage lets coverage drop unnoticed, and only a run with the database tests measures the real coverage (to confirm).
+- **Status:** The first step is built in [#462]; the local database and the higher floor are planned, no issue yet.
+
+### Local test runs include the database tests
+
+- **Date:** 2026-12-19
+- **Decision:** Local test runs always include the database tests; there's no silent skip any more. Without Docker and without a test database of your own, the run fails.
+- **Why:** A local run that quietly skipped the database tests looked green while it tested less than CI (to confirm).
+- **Status:** Planned; no issue yet.
 
 ### The changed-lines gate is strict
 
@@ -487,7 +529,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 ### `skipIf` and `runIf` stay refused
 
 - **Date:** 2026-12-19
-- **Decision:** Tests may not be skipped or focused, also not with `skipIf` or `runIf`. Only `describeDb` may skip the database tests when no test database is set.
+- **Decision:** Tests may not be skipped or focused, also not with `skipIf` or `runIf`, and also not in `tests/db/`. Only `describeDb` may skip the database tests when no test database is set; once local runs start their own database (see "Local test runs include the database tests"), database tests never skip.
 - **Why:** A skipped test can't catch the bug it was written for.
 - **Status:** Built in [#392], with no exception route.
 
@@ -549,10 +591,17 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 
 ### Browser tests where a flow changes
 
-- **Date:** 2026-12-18
-- **Decision:** Playwright tests for UI changes that change a flow; fast component tests for everything else.
+- **Date:** 2026-12-19 (first decided 2026-12-18)
+- **Decision:** A pull request that adds or changes a core user flow adds or updates a Playwright test: recording and signing work, the hand-over, corrections, exports, user management and sign-in. Fast component tests cover everything else.
 - **Why:** End-to-end tests catch broken interplay (sign-in, server, database, storage) but are slow and costly to maintain; fast component tests cover the detailed screen behaviour.
 - **Status:** Planned; the first Playwright smoke tests are in [#418], not merged yet.
+
+### Browser tests are a required check, and a flaky one fails
+
+- **Date:** 2026-12-19
+- **Decision:** The browser tests are a required check. Their `e2e` CI job is frozen like the test job: it may only get stricter. New browser tests can be added freely, with no change to the job. A test that passes only on a retry is flaky, and a flaky test fails the job: fix the cause, never raise the retries or the timeouts. The retries (at most two) stay, only to tell a flaky test from a broken one.
+- **Why:** A browser test that sometimes fails is soon ignored, and then it catches nothing (to confirm).
+- **Status:** Planned in [#418], not merged yet.
 
 ### Merge order and deploy for the hardening stack
 
@@ -605,10 +654,24 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 
 ### AGENTS.md gets rewritten, section by section
 
-- **Date:** 2026-12-18
-- **Decision:** AGENTS.md is rewritten section by section, each outline approved by the developer first. Skills go into `skills/`, with a table in AGENTS.md. The first section is "Working with the developer": the agent is a critical sparring partner, issues are often AI-generated and not the source of truth, and decisions are recorded in the pull request.
-- **Why:** To make development hard to get wrong.
-- **Status:** Partly built: AGENTS.md has its new sections, and the skills `review-pr`, `fix-bug-with-test`, `update-branch` and `write-tests-for-area` are in `skills/`. Planned: condensing the protection rules (AGENTS.md, sections 7 and 8), which the agent hooks guard word for word.
+- **Date:** 2026-12-19 (first decided 2026-12-18)
+- **Decision:** AGENTS.md is rewritten section by section, each outline approved by the developer first. Skills go into `skills/`, with a table in AGENTS.md. The first section is "Working with the developer": the agent is a critical sparring partner, issues are often AI-generated and not the source of truth, and decisions are recorded in the pull request. Sections 7 and 8 (the quality gates and the Server Action guards) are kept word for word. Changed 2026-12-19: condensing them was planned.
+- **Why:** To make development hard to get wrong. Sections 7 and 8 describe what the guard scripts and hooks enforce, so a rewording could drift from them.
+- **Status:** Built in [#455] and [#457]: AGENTS.md has its new sections, and the skills `review-pr`, `fix-bug-with-test`, `update-branch` and `write-tests-for-area` are in `skills/`.
+
+### Open: detecting copied code in CI
+
+- **Date:** 2026-12-19
+- **Decision:** Not decided yet: whether CI should detect copy-pasted code.
+- **Why:** To discuss.
+- **Status:** Open, in [#459].
+
+### The unused child search goes
+
+- **Date:** 2026-12-19
+- **Decision:** Remove the unused child search: `child-search-combobox.tsx` and `searchAssignedChildrenAction`.
+- **Why:** Nothing uses it, and unused code still has to be kept tested and guarded (to confirm).
+- **Status:** Planned; no issue yet.
 
 [AGENTS.md]: ../AGENTS.md
 [ARCHITECTURE.md]: ARCHITECTURE.md
@@ -661,3 +724,11 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
 [#452]: https://github.com/coding-for-change/lebenshilfe/issues/452
 [#453]: https://github.com/coding-for-change/lebenshilfe/issues/453
+[#455]: https://github.com/coding-for-change/lebenshilfe/pull/455
+[#456]: https://github.com/coding-for-change/lebenshilfe/issues/456
+[#457]: https://github.com/coding-for-change/lebenshilfe/pull/457
+[#459]: https://github.com/coding-for-change/lebenshilfe/issues/459
+[#460]: https://github.com/coding-for-change/lebenshilfe/issues/460
+[#462]: https://github.com/coding-for-change/lebenshilfe/pull/462
+[#466]: https://github.com/coding-for-change/lebenshilfe/issues/466
+[#471]: https://github.com/coding-for-change/lebenshilfe/issues/471

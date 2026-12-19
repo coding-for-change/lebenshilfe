@@ -328,12 +328,15 @@ export function spanMinutes(start: string, end: string): number {
  * (±15) of the export and of the entry form's hint.
  */
 export function shiftTime(t: string, deltaMinutes: number): string {
-  const total = Math.max(
-    0,
-    Math.min(MINUTES_PER_DAY, timeToMinutes(t) + deltaMinutes),
+  return minutesToTime(
+    Math.max(0, Math.min(MINUTES_PER_DAY, timeToMinutes(t) + deltaMinutes)),
   );
-  const h = Math.floor(total / 60);
-  const m = total % 60;
+}
+
+/** Minutes since midnight, 0 to 1440, as "HH:MM" ("24:00" for 1440). */
+export function minutesToTime(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 

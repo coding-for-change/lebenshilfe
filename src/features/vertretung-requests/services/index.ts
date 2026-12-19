@@ -15,10 +15,41 @@ import {
   type AuditActor,
   type AuditDetails,
 } from "@/lib/audit";
+import {
+  findOverlappingEntries as findEntriesOverlapping,
+  lockChildren,
+  type EntrySlot,
+} from "@/lib/entry-overlap";
+
+/** The transaction client the facade hands back to these services. */
+export type { Db };
 
 /** Runs several of the writes below as one transaction. */
 export function runInTransaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
   return prisma.$transaction(fn);
+}
+
+/**
+ * Runs several of the writes below as one transaction whose first statement
+ * locks the child (lockChildren), as every write of a child's entries that
+ * checks the others does (#412).
+ */
+export function runInChildTransaction<T>(
+  childId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await lockChildren(tx, [childId]);
+    return fn(tx);
+  });
+}
+
+/**
+ * The person's live work and indirect entries for the child on the day that
+ * overlap the slot's time, earliest first (src/lib/entry-overlap.ts).
+ */
+export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
+  return findEntriesOverlapping(db, slot);
 }
 
 type RequestAuditAction = "CREATED" | "RESOLVED" | "REJECTED" | "WITHDRAWN";

@@ -1,9 +1,14 @@
 import "server-only";
 
-import { prisma, type Db } from "@/lib/prisma";
+import { prisma, withTransaction, type Db } from "@/lib/prisma";
 import { EventType, type Event, type Prisma } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import { deleteObjects } from "@/lib/storage";
+import {
+  findOverlappingEntries as findEntriesOverlapping,
+  lockChildren,
+  type EntrySlot,
+} from "@/lib/entry-overlap";
 import { isBilledEntryType } from "../billed-entries";
 import {
   entryAudit,
@@ -61,8 +66,9 @@ export async function getEventDateBoundsForChild(
 export async function createWorkEventAsAdmin(
   input: WorkEventInput,
   actor: AuditActor,
+  db?: Db,
 ) {
-  return prisma.$transaction(async (tx) => {
+  return withTransaction(db, async (tx) => {
     const event = await tx.event.create({
       data: {
         childId: input.childId,
@@ -90,7 +96,21 @@ export async function createWorkEventAsAdmin(
  * checks after taking it is everything there is.
  */
 export async function lockChildEntries(childId: string, tx: Db) {
-  await tx.$queryRaw`SELECT id FROM child WHERE id = ${childId} FOR UPDATE`;
+  await lockChildren(tx, [childId]);
+}
+
+/**
+ * Runs `fn` in one transaction whose first statement locks the child
+ * (lockChildEntries): for a new entry, which has no row to start from yet.
+ */
+export async function runInChildTransaction<T>(
+  childId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await lockChildEntries(childId, tx);
+    return fn(tx);
+  });
 }
 
 /**
@@ -229,88 +249,92 @@ export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
  * folders). Only the latest such key is kept on the row: the key it replaces
  * comes back as `replacedSignatureKey`, for the caller to delete its image
  * once no row points at it (ChildrenFacade.restoreWorkEventAsAdmin).
+ * Runs in the caller's transaction `tx` (runInEntryTransaction, taken by the
+ * facade, which checks for an overlapping entry first, #412).
  */
-export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
-  return runInEntryTransaction(id, async (tx) => {
-    const target = await tx.event.findUniqueOrThrow({ where: { id } });
-    const removedSignatureKey = isBilledEntryType(target.type)
-      ? target.signatureKey
-      : null;
+export async function restoreWorkEventAsAdmin(
+  id: string,
+  actor: AuditActor,
+  tx: Db,
+) {
+  const target = await tx.event.findUniqueOrThrow({ where: { id } });
+  const removedSignatureKey = isBilledEntryType(target.type)
+    ? target.signatureKey
+    : null;
 
-    // Claims the row: a live entry is never "restored", which would strip its
-    // signature, and of two restores sent at once only the first goes through.
-    const { count } = await tx.event.updateMany({
-      where: { id, deleted: true },
-      data: removedSignatureKey
-        ? {
-            deleted: false,
-            signatureKey: null,
-            previousSignatureKey: removedSignatureKey,
-          }
-        : { deleted: false },
-    });
-    if (count === 0) {
-      throw new UserError("Dieser Eintrag ist nicht gelöscht.");
-    }
-
-    // Undoing an edit: the unsigned replacement that was created when this row
-    // was soft-deleted leaves the calendar too, otherwise both versions would
-    // appear. It is soft-deleted as well, so it stays on record.
-    const replacements = await tx.event.findMany({
-      where: { replacesEventId: id, signatureKey: null, deleted: false },
-    });
-    if (replacements.length > 0) {
-      await tx.event.updateMany({
-        where: { id: { in: replacements.map((r) => r.id) } },
-        data: { deleted: true },
-      });
-    }
-
-    // Restoring a deleted replacement re-applies its edit: the original it
-    // replaced leaves the calendar again, so the entry is never counted twice.
-    const original = target.replacesEventId
-      ? await tx.event.findUnique({ where: { id: target.replacesEventId } })
-      : null;
-    const superseded = original && !original.deleted ? original : null;
-    if (superseded) {
-      await tx.event.update({
-        where: { id: superseded.id },
-        data: { deleted: true },
-      });
-    }
-
-    const restored = await tx.event.findUniqueOrThrow({ where: { id } });
-    await recordAudit(tx, [
-      entryAudit("ENTRY_RESTORED", actor, restored, {
-        signatureRemoved: removedSignatureKey !== null,
-        // The image is kept (previousSignatureKey); its key stays out of the
-        // log like every storage key.
-        ...(removedSignatureKey ? { signatureImageKept: true } : {}),
-      }),
-      ...replacements.map((r) =>
-        entryAudit("ENTRY_DELETED", actor, r, {
-          mode: "soft",
-          reason: "original-restored",
-          originalEventId: id,
-        }),
-      ),
-      ...(superseded
-        ? [
-            entryAudit("ENTRY_DELETED", actor, superseded, {
-              mode: "soft",
-              reason: "replacement-restored",
-              replacementEventId: id,
-            }),
-          ]
-        : []),
-    ]);
-    return {
-      restored,
-      replacedSignatureKey: removedSignatureKey
-        ? target.previousSignatureKey
-        : null,
-    };
+  // Claims the row: a live entry is never "restored", which would strip its
+  // signature, and of two restores sent at once only the first goes through.
+  const { count } = await tx.event.updateMany({
+    where: { id, deleted: true },
+    data: removedSignatureKey
+      ? {
+          deleted: false,
+          signatureKey: null,
+          previousSignatureKey: removedSignatureKey,
+        }
+      : { deleted: false },
   });
+  if (count === 0) {
+    throw new UserError("Dieser Eintrag ist nicht gelöscht.");
+  }
+
+  // Undoing an edit: the unsigned replacement that was created when this row
+  // was soft-deleted leaves the calendar too, otherwise both versions would
+  // appear. It is soft-deleted as well, so it stays on record.
+  const replacements = await tx.event.findMany({
+    where: { replacesEventId: id, signatureKey: null, deleted: false },
+  });
+  if (replacements.length > 0) {
+    await tx.event.updateMany({
+      where: { id: { in: replacements.map((r) => r.id) } },
+      data: { deleted: true },
+    });
+  }
+
+  // Restoring a deleted replacement re-applies its edit: the original it
+  // replaced leaves the calendar again, so the entry is never counted twice.
+  const original = target.replacesEventId
+    ? await tx.event.findUnique({ where: { id: target.replacesEventId } })
+    : null;
+  const superseded = original && !original.deleted ? original : null;
+  if (superseded) {
+    await tx.event.update({
+      where: { id: superseded.id },
+      data: { deleted: true },
+    });
+  }
+
+  const restored = await tx.event.findUniqueOrThrow({ where: { id } });
+  await recordAudit(tx, [
+    entryAudit("ENTRY_RESTORED", actor, restored, {
+      signatureRemoved: removedSignatureKey !== null,
+      // The image is kept (previousSignatureKey); its key stays out of the
+      // log like every storage key.
+      ...(removedSignatureKey ? { signatureImageKept: true } : {}),
+    }),
+    ...replacements.map((r) =>
+      entryAudit("ENTRY_DELETED", actor, r, {
+        mode: "soft",
+        reason: "original-restored",
+        originalEventId: id,
+      }),
+    ),
+    ...(superseded
+      ? [
+          entryAudit("ENTRY_DELETED", actor, superseded, {
+            mode: "soft",
+            reason: "replacement-restored",
+            replacementEventId: id,
+          }),
+        ]
+      : []),
+  ]);
+  return {
+    restored,
+    replacedSignatureKey: removedSignatureKey
+      ? target.previousSignatureKey
+      : null,
+  };
 }
 
 /**
@@ -404,40 +428,17 @@ export async function listEntryVersions(
 /**
  * The live work and indirect entries of one person for one child on one day
  * whose time overlaps `startTime`–`endTime` (touching ends do not overlap),
- * leaving out `excludeIds`. An entry without times counts as the whole day.
+ * leaving out `excludeIds`, earliest first. An entry without times counts as
+ * the whole day. The query is shared with the other features that write
+ * entries (src/lib/entry-overlap.ts, #412).
  */
-export async function findOverlappingEntries(
-  args: {
-    userId: string;
-    childId: string;
-    date: Date;
-    startTime: string;
-    endTime: string;
-    excludeIds: string[];
-  },
-  db: Db = prisma,
-) {
-  return db.event.findMany({
-    where: {
-      userId: args.userId,
-      childId: args.childId,
-      date: args.date,
-      deleted: false,
-      type: { in: [EventType.WORK, EventType.INDIRECT] },
-      id: { notIn: args.excludeIds },
-      OR: [
-        { startTime: null },
-        { endTime: null },
-        { startTime: { lt: args.endTime }, endTime: { gt: args.startTime } },
-      ],
-    },
-    select: { id: true },
-  });
+export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
+  return findEntriesOverlapping(db, slot);
 }
 
 /** The live, unsigned entries that replace one of `ids` (open corrections). */
-export async function listOpenCorrectionsOf(ids: string[]) {
-  return prisma.event.findMany({
+export async function listOpenCorrectionsOf(ids: string[], db: Db = prisma) {
+  return db.event.findMany({
     where: { replacesEventId: { in: ids }, deleted: false, signatureKey: null },
   });
 }

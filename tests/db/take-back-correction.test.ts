@@ -47,6 +47,9 @@ const NOVEMBER = { year: 2026, month: 11 };
 const OCTOBER = { year: 2026, month: 10 };
 const CANNOT = "Die Korrektur kann nicht zurückgenommen werden:";
 const OVERLAP = `${CANNOT} Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.`;
+/** An admin's restore over a time the Schulbegleiter has for the child (#412). */
+const takenForAdmin = (span: string) =>
+  `Für diese Zeit hat die Schulbegleitung bei diesem Kind bereits einen Eintrag (${span}).`;
 const CHANGED =
   "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.";
 /** How long a call may take before it counts as waiting for a lock. */
@@ -499,12 +502,27 @@ describeDb("taking back a correction", () => {
 
   it("refuses when another version of the entry is live", async () => {
     // correct → confirm → correct, then the admin restores the very first
-    // version (unsigned): it is live next to the open correction.
+    // version (unsigned): it would be live next to the open correction.
     const original = await signedEntry();
     const first = await correct(original.id, "13:00");
     await confirm(first.id);
     const second = await correct(first.id, "14:00");
-    ok(await restoreWorkEventAsAdminAction(original.id));
+    // Since #412 the restore itself is refused: the open correction covers
+    // the time. Data stored before can still hold both versions, so the
+    // original is brought back as the restore did (unsigned, its image
+    // kept), to check that the take-back refuses too.
+    expect(await restoreWorkEventAsAdminAction(original.id)).toEqual({
+      ok: false,
+      error: takenForAdmin("08:00–14:00"),
+    });
+    await prisma.event.update({
+      where: { id: original.id },
+      data: {
+        deleted: false,
+        signatureKey: null,
+        previousSignatureKey: original.signatureKey,
+      },
+    });
     expect((await row(second.id)).deleted).toBe(false);
 
     await expectRefused(
@@ -599,10 +617,19 @@ describeDb("taking back a correction", () => {
     actAs(sb);
     ok(await deleteEventAction(correction.id));
     const again = await recordMorning();
-    // Later an admin restores the correction from the history (it is
-    // unsigned, so there is no prompt).
+    // Later an admin restores the correction from the history. Since #412
+    // the restore is refused: the morning is entered again. Data stored
+    // before can still hold both, so the correction is brought back as the
+    // restore did (it is unsigned), to check that the take-back refuses too.
     actAs(admin);
-    ok(await restoreWorkEventAsAdminAction(correction.id));
+    expect(await restoreWorkEventAsAdminAction(correction.id)).toEqual({
+      ok: false,
+      error: takenForAdmin("08:00–12:00"),
+    });
+    await prisma.event.update({
+      where: { id: correction.id },
+      data: { deleted: false },
+    });
 
     await expectRefused(correction.id, OVERLAP);
     await expectBilledOnce(again.id);
@@ -615,8 +642,16 @@ describeDb("taking back a correction", () => {
     actAs(sb);
     ok(await deleteEventAction(original.id));
     const again = await recordMorning();
+    // Refused since #412, as in V1; brought back directly as stored data.
     actAs(admin);
-    ok(await restoreWorkEventAsAdminAction(correction.id));
+    expect(await restoreWorkEventAsAdminAction(correction.id)).toEqual({
+      ok: false,
+      error: takenForAdmin("08:00–12:00"),
+    });
+    await prisma.event.update({
+      where: { id: correction.id },
+      data: { deleted: false },
+    });
 
     await expectRefused(correction.id, OVERLAP);
     await expectBilledOnce(again.id);

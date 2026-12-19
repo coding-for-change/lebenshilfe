@@ -70,6 +70,7 @@ import {
   listEntryVersions,
   findOverlappingEntries,
   listOpenCorrectionsOf,
+  runInChildTransaction,
   runInEntryTransaction,
   takeBackCorrectionRows,
   type Db,
@@ -77,6 +78,9 @@ import {
 import { UserError } from "@/lib/action-result";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
+import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+import { parseIsoDate } from "@/lib/dates";
+import { isBilledEntryType } from "./billed-entries";
 
 function childFieldsFromCreate(input: CreateChildInput) {
   return {
@@ -169,6 +173,16 @@ async function deleteReplacedSignatureImage(
       "[children] could not delete the signature image a restore replaced",
     );
   }
+}
+
+/**
+ * Refuses an admin's entry, correction or restore that would give the
+ * Schulbegleiter a second live entry for the child at an overlapping time
+ * (#412). Call it in the transaction that writes, after the child's lock.
+ */
+async function assertNoOverlappingEntry(tx: Db, slot: EntrySlot) {
+  const [existing] = await findOverlappingEntries(slot, tx);
+  if (existing) throw new UserError(overlapRefusal(existing, "admin"));
 }
 
 // ----- Taking back a correction ("Korrektur zurücknehmen") -----------------
@@ -481,14 +495,26 @@ export const ChildrenFacade = {
 
   async createWorkEventAsAdmin(actor: AuditActor, input: WorkEventInput) {
     const parsed = WorkEventSchema.parse(input);
-    return createWorkEventAsAdmin(parsed, actor);
+    return runInChildTransaction(parsed.childId, async (tx) => {
+      await assertNoOverlappingEntry(tx, {
+        userId: parsed.userId,
+        childId: parsed.childId,
+        date: parseIsoDate(parsed.date),
+        startTime: parsed.startTime,
+        endTime: parsed.endTime,
+      });
+      return createWorkEventAsAdmin(parsed, actor, tx);
+    });
   },
 
   /**
    * An admin's change of an entry (updateWorkEventAsAdmin). A change may send
    * only one of the two times, so whether the end still lies after the start
    * is checked against the stored entry (#399), in the transaction that
-   * writes it. The transaction locks the child first (runInEntryTransaction).
+   * writes it. So is whether the changed entry would overlap another of the
+   * Schulbegleiter's entries for the child (#412); the entry itself doesn't
+   * count, since the change replaces it. The transaction locks the child
+   * first (runInEntryTransaction).
    */
   async updateWorkEventAsAdmin(
     actor: AuditActor,
@@ -503,6 +529,22 @@ export const ChildrenFacade = {
       const endTime = parsed.endTime ?? existing.endTime;
       if (startTime && endTime && !endsAfterStart(startTime, endTime)) {
         throw new UserError(END_NOT_AFTER_START_ERROR);
+      }
+      // A withdrawn entry is never edited (updateWorkEventAsAdmin refuses it).
+      if (
+        !existing.deleted &&
+        existing.childId &&
+        isBilledEntryType(existing.type)
+      ) {
+        await assertNoOverlappingEntry(tx, {
+          userId: parsed.userId ?? existing.userId,
+          childId: existing.childId,
+          date: parsed.date ? parseIsoDate(parsed.date) : existing.date,
+          // Billed entries always have times; one without counts as the day.
+          startTime: startTime ?? "00:00",
+          endTime: endTime ?? "24:00",
+          excludeIds: [existing.id],
+        });
       }
       return updateWorkEventAsAdmin(existing, parsed, actor, tx);
     });
@@ -525,10 +567,36 @@ export const ChildrenFacade = {
   // is kept, and a sick day keeps its signature (see restoreWorkEventAsAdmin).
   // The image of an older signature the row no longer remembers is deleted
   // once nothing points at it (deleteReplacedSignatureImage).
+  // A restore that would give the Schulbegleiter a second live entry for the
+  // child at an overlapping time is refused (#412). The versions the restore
+  // itself withdraws don't count: the open correction of the restored entry,
+  // and the entry a restored correction replaced.
   async restoreWorkEventAsAdmin(actor: AuditActor, id: string) {
-    const { restored, replacedSignatureKey } = await restoreWorkEventAsAdmin(
+    const { restored, replacedSignatureKey } = await runInEntryTransaction(
       id,
-      actor,
+      async (tx) => {
+        const target = await findEventById(id, tx);
+        if (
+          target?.deleted &&
+          target.childId &&
+          isBilledEntryType(target.type)
+        ) {
+          const withdrawn = await listOpenCorrectionsOf([id], tx);
+          await assertNoOverlappingEntry(tx, {
+            userId: target.userId,
+            childId: target.childId,
+            date: target.date,
+            startTime: target.startTime ?? "00:00",
+            endTime: target.endTime ?? "24:00",
+            excludeIds: [
+              id,
+              ...withdrawn.map((version) => version.id),
+              ...(target.replacesEventId ? [target.replacesEventId] : []),
+            ],
+          });
+        }
+        return restoreWorkEventAsAdmin(id, actor, tx);
+      },
     );
     if (replacedSignatureKey) {
       await deleteReplacedSignatureImage(actor, restored, replacedSignatureKey);

@@ -26,6 +26,7 @@ import {
   deletePendingVertretungRequestById,
   findExistingVertretungForSubstitute,
   findHandedOverMonths,
+  findOverlappingEntries,
   findRequestById,
   findVertretungEntryVersions,
   getScheduleTimeBlocks,
@@ -39,8 +40,10 @@ import {
   listRequestsForUser,
   rejectRequest,
   resolveRequest,
+  runInChildTransaction,
   runInTransaction,
   softDeleteVertretungWorkEvents,
+  type Db,
 } from "./services";
 import {
   PendingRequestKind,
@@ -48,6 +51,22 @@ import {
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
+import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+
+/**
+ * Refuses an entry when the Schulbegleiter already has one for the child at
+ * an overlapping time (#412), naming its time: to the Schulbegleiter when
+ * they enter a Vertretung, to the admin who assigns a request. Run it in the
+ * transaction that writes, after the child's lock.
+ */
+async function assertNoOverlappingEntry(
+  slot: EntrySlot,
+  to: "schulbegleiter" | "admin",
+  db?: Db,
+) {
+  const [existing] = await findOverlappingEntries(slot, db);
+  if (existing) throw new UserError(overlapRefusal(existing, to));
+}
 
 // Every write records who did it (the actor, passed down from the action) in
 // the audit log, in the same transaction as the change.
@@ -58,16 +77,28 @@ export const VertretungRequestsFacade = {
     const parsed = CreateVertretungRequestSchema.parse(input);
     assertNotFutureDate(parsed.date);
 
+    const match = await exactMatchChild(parsed.childNameText);
+    const date = parseIsoDate(parsed.date);
+    // A matched child gets the entry right away, so the Schulbegleiter must
+    // not have that time for the child already (#412). Checked before the
+    // signature is stored, so a refused Vertretung stores nothing, and again
+    // under the child's lock when the entry is written.
+    const slot = match && {
+      userId: substituteUserId,
+      childId: match.childId,
+      date,
+      startTime: parsed.startTime,
+      endTime: parsed.endTime,
+    };
+    if (slot) await assertNoOverlappingEntry(slot, "schulbegleiter");
+
     // The user ID in the path puts the file into the Schulbegleiter's own
     // folder, so it is deleted with them even after the request is withdrawn
     // (school-assistants signatureFolderPrefixes).
     const signatureKey = `signatures/vertretung-requests/${substituteUserId}/${randomUUID()}.png`;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
 
-    const match = await exactMatchChild(parsed.childNameText);
-    const date = parseIsoDate(parsed.date);
-
-    if (match) {
+    if (match && slot) {
       // If a Vertretung already exists for this SB+child+date, leave it alone —
       // it was either set up by the admin or by a prior SB submission. Just
       // create the work Event and skip the request entirely. This preserves
@@ -78,17 +109,21 @@ export const VertretungRequestsFacade = {
         substituteUserId,
       });
       if (existingVertretung) {
-        await insertVertretungWorkEvent(
-          {
-            childId: match.childId,
-            userId: substituteUserId,
-            date,
-            startTime: parsed.startTime,
-            endTime: parsed.endTime,
-            signatureKey,
-          },
-          actor,
-        );
+        await runInChildTransaction(match.childId, async (tx) => {
+          await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
+          await insertVertretungWorkEvent(
+            {
+              childId: match.childId,
+              userId: substituteUserId,
+              date,
+              startTime: parsed.startTime,
+              endTime: parsed.endTime,
+              signatureKey,
+            },
+            actor,
+            tx,
+          );
+        });
         return null;
       }
 
@@ -106,7 +141,8 @@ export const VertretungRequestsFacade = {
             }))
           : [{ startTime: parsed.startTime, endTime: parsed.endTime }];
 
-      return runInTransaction(async (tx) => {
+      return runInChildTransaction(match.childId, async (tx) => {
+        await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
         await insertChildVertretungBlocks(
           {
             childId: match.childId,
@@ -238,10 +274,23 @@ export const VertretungRequestsFacade = {
         ? schedules.map((s) => ({ startTime: s.startTime, endTime: s.endTime }))
         : [{ startTime: request.startTime, endTime: request.endTime }];
 
-    return runInTransaction(async (tx) => {
+    return runInChildTransaction(parsed.childId, async (tx) => {
       // Resolving first claims the request (only a PENDING one), so a second,
       // concurrent decision rolls back before it writes anything.
       const resolved = await resolveRequest(id, parsed.childId, actor, tx);
+      // The entry must not give the Schulbegleiter a second one for the
+      // child at that time (#412); refusing rolls the claim back.
+      await assertNoOverlappingEntry(
+        {
+          userId: request.substituteUserId,
+          childId: parsed.childId,
+          date,
+          startTime: request.startTime,
+          endTime: request.endTime,
+        },
+        "admin",
+        tx,
+      );
 
       await deleteChildVertretungForSubstitute(
         {
@@ -445,8 +494,20 @@ export const VertretungRequestsFacade = {
     }
 
     const note = request.note;
-    return runInTransaction(async (tx) => {
+    return runInChildTransaction(parsed.childId, async (tx) => {
       const resolved = await resolveRequest(id, parsed.childId, actor, tx);
+      // As in resolve(): refusing rolls the claim back (#412).
+      await assertNoOverlappingEntry(
+        {
+          userId: request.substituteUserId,
+          childId: parsed.childId,
+          date: request.date,
+          startTime: request.startTime,
+          endTime: request.endTime,
+        },
+        "admin",
+        tx,
+      );
       await insertIndirectWorkEvent(
         {
           childId: parsed.childId,

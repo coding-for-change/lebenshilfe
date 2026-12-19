@@ -280,6 +280,87 @@ describe("a day's direct hours and the Vor-/Nachviertelstunde", () => {
     expect(monday.hours).toBe(5.75);
   });
 
+  // B4 (#412, decided 2026-12-19): overlapping entries of the same Schulbegleiter for the same child are refused when they are entered, and those already stored are billed once. Two different Schulbegleiter at the same time (tandem) stay allowed and are flagged in Handlungsbedarf (#423), so they are not pinned here.
+  it("bills a duplicate entry of the same Schulbegleiter only once", async () => {
+    events = [
+      work(SAM, "2026-11-02", "08:00", "12:00"),
+      work(SAM, "2026-11-02", "08:00", "12:00"),
+    ];
+
+    const [november] = await combined();
+    const [sheet] = await perAssistant();
+
+    // 08:00 → 12:00 = 4.00 h, once, in both scopes. Today the day lists the
+    // entry twice and bills 4.00 + 4.00 = 8.00 h.
+    expect(day(november, "2026-11-02").hours).toBe(4);
+    expect(november.directHours).toBe(4);
+    expect(sheet.months[0].directHours).toBe(4);
+  });
+
+  // B4 (#412, decided 2026-12-18), as above, for an overlap that is not a plain duplicate.
+  it("bills overlapping entries of the same Schulbegleiter for one child only once", async () => {
+    withQuarterHour(true, true);
+    events = [
+      work(SAM, "2026-11-02", "08:00", "12:00"),
+      work(SAM, "2026-11-02", "09:00", "10:00"),
+    ];
+
+    const [november] = await combined();
+
+    // 08:00–12:00 counts once, with one quarter hour on each side:
+    // 07:45 → 12:15 = 4.50 h. Today the overlap is added on top:
+    // 4.50 + 1.00 = 5.50 h.
+    expect(day(november, "2026-11-02").hours).toBe(4.5);
+    expect(november.directHours).toBe(4.5);
+  });
+
+  // #412: a block that overlaps two of the Schulbegleiter's earlier blocks
+  // joins all three into one, wherever it is listed.
+  it("bills a Schulbegleiter's blocks joined by an overlapping one as one span", async () => {
+    events = [
+      work(SAM, "2026-11-02", "08:00", "09:00"),
+      work(SAM, "2026-11-02", "10:00", "11:00"),
+      work(SAM, "2026-11-02", "13:00", "14:00"),
+      work(SAM, "2026-11-02", "08:30", "10:30"),
+    ];
+
+    const [november] = await combined();
+    const [sheet] = await perAssistant();
+
+    // 08:00–09:00, 10:00–11:00 and 08:30–10:30 cover 08:00–11:00 = 3.00 h
+    // once; 13:00–14:00 = 1.00 h. 4.00 h, not 1 + 1 + 1 + 2 = 5.00 h.
+    expect(day(november, "2026-11-02")).toMatchObject({
+      uhrzeit: "08:00 - 11:00, 13:00 - 14:00",
+      hours: 4,
+    });
+    expect(sheet.months[0]).toEqual(november);
+  });
+
+  // #412: the same for indirect service: a Schulbegleiter's overlapping
+  // indirect entries for the child on one day count once.
+  it("bills a Schulbegleiter's overlapping indirect entries only once", async () => {
+    withApprovedIndirect(10);
+    events = [
+      indirect(SAM, "2026-11-03", "13:00", "14:00"),
+      indirect(SAM, "2026-11-03", "13:00", "14:00"),
+      indirect(SAM, "2026-11-03", "13:30", "14:30"),
+      indirect(SAM, "2026-11-04", "13:00", "14:00"),
+      indirect(ALEX, "2026-11-05", "08:00", "09:00"),
+    ];
+
+    const [november] = await combined();
+    const documents = await perAssistant({ fillWithIndirect: true });
+
+    // Sam: 13:00–14:30 on Tuesday = 1.50 h, and 1.00 h on Wednesday (another
+    // day, not merged): 2.50 h. Alex: 1.00 h. 3.50 h, not 4.50 h.
+    expect(november.indirectHours).toBe(3.5);
+    // Auffüllen shares the approved 10 h by the hours billed: 1 : 2.5.
+    expect(documents.map((d) => d.months[0].indirectHours)).toEqual([
+      10 / 3.5,
+      25 / 3.5,
+    ]);
+  });
+
   it("does not bill the gap between two blocks, and adds the Nachviertelstunde to the last one only", async () => {
     withQuarterHour(false, true);
     events = [

@@ -7,7 +7,10 @@ import {
   isoWeek,
   parseIsoDate,
   relativeLabel,
+  isEndTime,
+  isStartTime,
   shiftTime,
+  spanMinutes,
   startOfDayUtc,
   startOfWeekUtc,
   timeToMinutes,
@@ -176,14 +179,83 @@ describeInEachTimeZone("calendar dates", () => {
   });
 });
 
+// One reading of a time of day for the entry forms, the
+// Vor-/Nachviertelstunde hint and the Kostenträger export (#399, #458). The
+// export used to have its own copy, which read "8:00" as 00:00 where this one
+// read it as 08:00; the cases of both copies' tests are here.
 describe("times of day (HH:MM)", () => {
   describe("timeToMinutes", () => {
     it.each([
       ["00:00", 0],
+      // 8 × 60 + 15 = 495
+      ["08:15", 495],
       ["08:30", 510],
+      // 23 × 60 + 59 = 1439
       ["23:59", 1439],
+      // "24:00", the end of the day, is an end time.
+      ["24:00", 1440],
     ])("%s is minute %i of the day", (time, minutes) => {
       expect(timeToMinutes(time)).toBe(minutes);
+    });
+
+    it("reads malformed text as 0", () => {
+      for (const malformed of ["8:15", "", "08:15:00", "08.15", "ab:cd"]) {
+        expect(timeToMinutes(malformed)).toBe(0);
+      }
+    });
+
+    // B5 (#399): impossible clock times like 07:75 and 25:00 count as
+    // malformed.
+    it("treats impossible clock times as malformed", () => {
+      // The old copies read 07:75 as 7 × 60 + 75 = 495 minutes (the same as
+      // 08:15), and 25:00 as 1500 minutes.
+      expect(timeToMinutes("07:75")).toBe(0);
+      expect(timeToMinutes("25:00")).toBe(0);
+      expect(timeToMinutes("24:01")).toBe(0);
+    });
+  });
+
+  describe("isStartTime and isEndTime: what an entry may be given", () => {
+    it.each([
+      ["00:00", true, true],
+      ["07:05", true, true],
+      ["23:59", true, true],
+      // The end of the day ends an entry; nothing starts there.
+      ["24:00", false, true],
+      ["24:01", false, false],
+      ["25:00", false, false],
+      ["07:60", false, false],
+      ["07:75", false, false],
+      ["8:00", false, false],
+      ["08:00:00", false, false],
+      ["", false, false],
+    ])("%s: start %s, end %s", (time, start, end) => {
+      expect(isStartTime(time)).toBe(start);
+      expect(isEndTime(time)).toBe(end);
+    });
+
+    it("takes only text", () => {
+      expect(isStartTime(480)).toBe(false);
+      expect(isEndTime(null)).toBe(false);
+    });
+  });
+
+  describe("spanMinutes: the length of an entry", () => {
+    it.each([
+      ["08:00", "12:00", 240],
+      ["07:45", "12:15", 270],
+      ["20:00", "24:00", 240],
+      // An end that is not after the start is no span: never negative, and
+      // never read as running past midnight (14:00 → 08:00 is not 18 h).
+      ["08:00", "08:00", 0],
+      ["14:00", "08:00", 0],
+      // A time that is not a time makes the whole span 0, not a span from or
+      // to 00:00 (08:00 → "25:00" is not −8 h or 17 h).
+      ["08:00", "25:00", 0],
+      ["07:75", "12:00", 0],
+      ["24:00", "24:00", 0],
+    ])("%s → %s is %i minutes", (start, end, minutes) => {
+      expect(spanMinutes(start, end)).toBe(minutes);
     });
   });
 
@@ -193,10 +265,16 @@ describe("times of day (HH:MM)", () => {
       ["12:00", 15, "12:15"],
       ["09:55", 15, "10:10"],
       ["10:05", -15, "09:50"],
-      // A shifted start stops at 00:00, never in the day before. Where a
-      // shifted end stops is left to #399: the hint shows the span the
-      // export bills, and the export's end is to stop at 24:00.
+      ["10:50", 15, "11:05"],
+      ["09:05", -15, "08:50"],
+      // A shifted start stops at 00:00, never in the day before. A shifted
+      // end stops at 24:00, the end of the day, like the span the export
+      // bills (#399).
       ["00:05", -15, "00:00"],
+      ["00:10", -15, "00:00"],
+      ["23:50", 15, "24:00"],
+      // An entry may end at 24:00; its Nachviertelstunde stays at 24:00.
+      ["24:00", 15, "24:00"],
     ])("%s shifted by %i minutes is %s", (time, minutes, shifted) => {
       expect(shiftTime(time, minutes)).toBe(shifted);
     });

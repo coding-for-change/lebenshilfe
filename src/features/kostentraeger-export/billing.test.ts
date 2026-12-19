@@ -299,6 +299,77 @@ describe("a day's direct hours and the Vor-/Nachviertelstunde", () => {
     });
   });
 
+  // B5 (#399): an entry that ends before it starts is not a valid span and bills nothing. If #399 decides that the export refuses such entries instead, expect that refusal.
+  it("bills no hours for an entry that ends before it starts", async () => {
+    events = [
+      work(SAM, "2026-11-02", "08:00", "12:00"),
+      work(SAM, "2026-11-03", "14:00", "08:00"),
+    ];
+
+    const [november] = await combined();
+
+    // Mon: 4.00 h. Tue: 14:00 → 08:00 is not a valid span, so the day bills
+    // 0.00 h and the month 4.00 h. Today Tue is −6.00 h and the month
+    // −2.00 h. Reading the span as +6.00 h, or as 18.00 h overnight, is
+    // wrong too.
+    expect(day(november, "2026-11-03").hours).toBe(0);
+    expect(november.directHours).toBe(4);
+  });
+
+  // B5 (#399): an end time like 25:00 is not a clock time, so the entry bills nothing. If #399 decides that the export refuses such entries instead, expect that refusal.
+  it("bills no hours for an entry that ends at an impossible clock time", async () => {
+    events = [
+      work(SAM, "2026-11-02", "08:00", "12:00"),
+      work(SAM, "2026-11-03", "08:00", "25:00"),
+    ];
+
+    const [november] = await combined();
+
+    // Mon: 4.00 h. Tue: 25:00 is not a clock time, so the day bills 0.00 h
+    // and the month 4.00 h. Today 25:00 is read as 1500 minutes. Reading
+    // 25:00 as 0 alone would give 0 − 8 = −8.00 h for Tue.
+    expect(day(november, "2026-11-03").hours).toBe(0);
+    expect(november.directHours).toBe(4);
+  });
+
+  // B5 (#399): a block that is not a real span gets no quarter hour. The
+  // quarter hours go to the earliest start and the latest end of the day's
+  // real blocks.
+  it("gives the quarter hours to the real blocks, not to one with an impossible time", async () => {
+    withQuarterHour(true, true);
+    events = [
+      work(SAM, "2026-11-02", "07:75", "13:00"),
+      work(SAM, "2026-11-02", "08:00", "12:00"),
+    ];
+
+    const [november] = await combined();
+
+    // 07:75 → 13:00 is no span: 0 h, and listed as stored. 08:00 → 12:00 is
+    // the day's only real block: 07:45 → 12:15 = 4.50 h. Read as 00:00, 07:75
+    // would be the earliest start and take the Vorviertelstunde, and 13:00
+    // the latest end and take the Nachviertelstunde: the day would bill 4 h.
+    expect(day(november, "2026-11-02")).toMatchObject({
+      uhrzeit: "07:75 - 13:00, 07:45 - 12:15",
+      hours: 4.5,
+    });
+  });
+
+  // B6 (#399, decided 2026-12-19): "24:00" stays allowed as an end time, and a shifted end stops at 24:00, the exact end of the day. So the Nachviertelstunde never lowers the bill. Today the shifted end is clamped to 23:59.
+  it("never bills less with the Nachviertelstunde than without it", async () => {
+    withQuarterHour(false, true);
+    events = [work(SAM, "2026-11-02", "20:00", "24:00")];
+
+    const [november] = await combined();
+
+    // 20:00 → 24:00 = 4.00 h. The Nachviertelstunde stops at 24:00, the end
+    // of the day, so the day bills exactly 4.00 h. Today the end becomes
+    // 23:59: 20:00 → 23:59 = 239 min = 3.98 h.
+    expect(day(november, "2026-11-02")).toMatchObject({
+      uhrzeit: "20:00 - 24:00",
+      hours: 4,
+    });
+  });
+
   it("widens every worked day once and leaves the other days of the month empty", async () => {
     withQuarterHour(true, true);
     events = [

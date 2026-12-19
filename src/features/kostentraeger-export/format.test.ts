@@ -2,29 +2,33 @@ import { describe, expect, it } from "vitest";
 import {
   durationHours,
   formatHoursDe,
-  hhmmToMinutes,
   roundHours,
   sanitizeFileName,
-  shiftTime,
 } from "./format";
 
 // The small helpers the billed numbers of the Einsatznachweis are made of
-// (test package L1). Expected values are worked out by hand.
-
-describe("hhmmToMinutes", () => {
-  it("reads an HH:MM time as minutes since midnight, and malformed text as 0", () => {
-    expect(hhmmToMinutes("00:00")).toBe(0);
-    // 8 × 60 + 15 = 495
-    expect(hhmmToMinutes("08:15")).toBe(495);
-    // 23 × 60 + 59 = 1439
-    expect(hhmmToMinutes("23:59")).toBe(1439);
-    for (const malformed of ["8:15", "", "08:15:00", "08.15", "ab:cd"]) {
-      expect(hhmmToMinutes(malformed)).toBe(0);
-    }
-  });
-});
+// (test package L1). Expected values are worked out by hand. Times of day are
+// read and shifted by the app's one parser (timeToMinutes, spanMinutes and
+// shiftTime in src/lib/dates.ts), tested in src/lib/dates-calendar.test.ts.
 
 describe("durationHours and roundHours", () => {
+  // B5 (#399): impossible clock times like 07:75 and 25:00 count as
+  // malformed, and a span with one lasts 0 hours.
+  it("gives 0 hours for a span with an impossible clock time", () => {
+    // A span with a malformed time gives 0 hours. Reading only the malformed
+    // time as 0 is not enough, because the span would then be measured from
+    // or to 00:00.
+    expect(durationHours("08:00", "25:00")).toBe(0);
+    expect(durationHours("07:75", "12:00")).toBe(0);
+  });
+
+  // B5 (#399): an end that is not after the start bills nothing, never
+  // negative hours.
+  it("gives 0 hours for a span that ends before it starts", () => {
+    // 14:00 → 08:00 would be −6.00 h, or 18.00 h read across midnight.
+    expect(durationHours("14:00", "08:00")).toBe(0);
+  });
+
   it("gives the hours between two times", () => {
     // 240 min = 4.00 h
     expect(durationHours("08:00", "12:00")).toBe(4);
@@ -42,20 +46,6 @@ describe("durationHours and roundHours", () => {
     expect(roundHours(0.125)).toBe(0.13);
     // 0.1 + 0.2 is 0.30000000000000004 in floating point.
     expect(roundHours(0.1 + 0.2)).toBe(0.3);
-  });
-});
-
-describe("shiftTime", () => {
-  it("moves a time by a quarter hour across the full hour", () => {
-    expect(shiftTime("08:00", -15)).toBe("07:45");
-    expect(shiftTime("12:00", 15)).toBe("12:15");
-    expect(shiftTime("10:50", 15)).toBe("11:05");
-    expect(shiftTime("09:05", -15)).toBe("08:50");
-  });
-
-  it("never moves a shifted start before 00:00, the start of the day", () => {
-    // 00:10 − 15 min would be the day before: 00:00, only 10 min earlier.
-    expect(shiftTime("00:10", -15)).toBe("00:00");
   });
 });
 

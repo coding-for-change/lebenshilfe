@@ -1,13 +1,32 @@
 import { z } from "zod";
 import { isoDateSchema } from "@/lib/iso-date-schema";
+import {
+  END_NOT_AFTER_START_ERROR,
+  endTimeSchema,
+  endsAfterStart,
+  startTimeSchema,
+} from "@/lib/time-schema";
 
-export const CreateVertretungRequestSchema = z.object({
-  childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
-  date: isoDateSchema,
-  startTime: z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Startzeit."),
-  endTime: z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Endzeit."),
-  signaturePngBase64: z.string().min(1, "Unterschrift fehlt."),
-});
+const startTime = startTimeSchema("Ungültige Startzeit.");
+const endTime = endTimeSchema("Ungültige Endzeit.");
+
+/** A request whose end is not after its start is refused (#399). */
+const endAfterStart = (v: { startTime: string; endTime: string }) =>
+  endsAfterStart(v.startTime, v.endTime);
+const endAfterStartError = {
+  message: END_NOT_AFTER_START_ERROR,
+  path: ["endTime"],
+};
+
+export const CreateVertretungRequestSchema = z
+  .object({
+    childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
+    date: isoDateSchema,
+    startTime,
+    endTime,
+    signaturePngBase64: z.string().min(1, "Unterschrift fehlt."),
+  })
+  .refine(endAfterStart, endAfterStartError);
 
 export type CreateVertretungRequestInput = z.infer<
   typeof CreateVertretungRequestSchema
@@ -21,18 +40,20 @@ export type ResolveVertretungRequestInput = z.infer<
   typeof ResolveVertretungRequestSchema
 >;
 
-export const CreateIndirectPendingRequestSchema = z.object({
-  childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
-  date: isoDateSchema,
-  startTime: z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Startzeit."),
-  endTime: z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Endzeit."),
-  note: z
-    .string()
-    .trim()
-    .min(1, "Notiz ist Pflicht (mind. 1 Zeichen).")
-    .max(2000),
-  signaturePngBase64: z.string().min(1, "Unterschrift fehlt."),
-});
+export const CreateIndirectPendingRequestSchema = z
+  .object({
+    childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
+    date: isoDateSchema,
+    startTime,
+    endTime,
+    note: z
+      .string()
+      .trim()
+      .min(1, "Notiz ist Pflicht (mind. 1 Zeichen).")
+      .max(2000),
+    signaturePngBase64: z.string().min(1, "Unterschrift fehlt."),
+  })
+  .refine(endAfterStart, endAfterStartError);
 
 export type CreateIndirectPendingRequestInput = z.infer<
   typeof CreateIndirectPendingRequestSchema

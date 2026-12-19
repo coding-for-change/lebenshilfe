@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shiftTime as billedTime } from "@/features/kostentraeger-export/format";
+import { shiftTime as billedTime } from "@/lib/dates";
 import { quarterHourHint } from "./quarter-hour";
 
 // The Vor-/Nachviertelstunde hint in the Schulbegleiter's form. It only shows
@@ -33,11 +33,11 @@ describe("quarterHourHint", () => {
     },
   );
 
-  // This compares the hint's widening with the export's shiftTime, one block
-  // at a time. The rule that matters for billing, ±15 once per day on the
-  // child's earliest start and latest end (not on every block of a split
-  // day), lives in tab-day.tsx (workBoundsByChild, isEarliest/isLatest) and
-  // is not tested here.
+  // This compares the hint's widening with shiftTime, which the export uses
+  // too (one copy since #399), one block at a time. The rule that matters for
+  // billing, ±15 once per day on the child's earliest start and latest end
+  // (not on every block of a split day), lives in tab-day.tsx
+  // (workBoundsByChild, isEarliest/isLatest) and is not tested here.
   it("widens like the export's shiftTime, clamped to the day", () => {
     const blocks = [
       ["08:00", "12:00"],
@@ -52,5 +52,16 @@ describe("quarterHourHint", () => {
         `${billedTime(start, -15)}–${billedTime(end, 15)}`,
       );
     }
+  });
+
+  // #399, decided 2026-12-19: a shifted end stops at 24:00, the exact end of
+  // the day, not at 23:59. The export's shifted end does the same.
+  it("lets the shifted end reach 24:00, the end of the day (#399)", () => {
+    expect(quarterHourHint(true, true, "00:05", "23:50")?.billed).toBe(
+      "00:00–24:00",
+    );
+    expect(quarterHourHint(false, true, "20:00", "23:50")?.billed).toBe(
+      "bis 24:00",
+    );
   });
 });

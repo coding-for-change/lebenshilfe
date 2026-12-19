@@ -293,17 +293,61 @@ export function isFutureIsoDate(
   return isoDate > todayIsoBerlin(now);
 }
 
-/** "HH:MM" → minutes since midnight. */
-export function timeToMinutes(t: string): number {
-  const [h, m] = t.split(":").map(Number);
-  return h * 60 + m;
+// ----- Times of day ("HH:MM") ----------------------------------------------
+// The app's one reading of a time of day, for the entry forms, the
+// Vor-/Nachviertelstunde hint and the Kostenträger export alike (#399, #458).
+// A time is two digits for the hour, 00 to 23, a colon and two digits for the
+// minute, 00 to 59. "24:00", the end of the day, is also an end time. Anything
+// else, such as "8:00", "25:00" or "07:75", is not a time.
+
+/** Minutes in a day: "24:00", the end of the day, is minute 1440. */
+const MINUTES_PER_DAY = 24 * 60;
+
+const CLOCK_TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+/** Whether `value` is a start time: "HH:MM" from 00:00 to 23:59. */
+export function isStartTime(value: unknown): value is string {
+  return typeof value === "string" && CLOCK_TIME.test(value);
 }
 
-/** Shift "HH:MM" by signed minutes, clamped to [00:00, 23:59]. */
+/**
+ * Whether `value` is an end time: "HH:MM" from 00:00 to 23:59, or "24:00",
+ * the end of the day.
+ */
+export function isEndTime(value: unknown): value is string {
+  return value === "24:00" || isStartTime(value);
+}
+
+/**
+ * Minutes since midnight of a start or end time, 0 to 1440. Not a time
+ * ("8:00", "25:00", "07:75") counts as 0: never as another time of the day.
+ * Use spanMinutes for the length of an entry.
+ */
+export function timeToMinutes(t: string): number {
+  if (!isEndTime(t)) return 0;
+  return Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+}
+
+/**
+ * Minutes from `start` to `end`. 0 for a span that is not a real one: a
+ * start or end that is not a time, or an end that is not after the start.
+ * Such an entry lasts no time; it is never read as running backwards or past
+ * midnight.
+ */
+export function spanMinutes(start: string, end: string): number {
+  if (!isStartTime(start) || !isEndTime(end)) return 0;
+  return Math.max(0, timeToMinutes(end) - timeToMinutes(start));
+}
+
+/**
+ * Shifts "HH:MM" by signed minutes, clamped to the day: a start stops at
+ * 00:00, an end at 24:00, the end of the day. The Vor-/Nachviertelstunde
+ * (±15) of the export and of the entry form's hint.
+ */
 export function shiftTime(t: string, deltaMinutes: number): string {
   const total = Math.max(
     0,
-    Math.min(24 * 60 - 1, timeToMinutes(t) + deltaMinutes),
+    Math.min(MINUTES_PER_DAY, timeToMinutes(t) + deltaMinutes),
   );
   const h = Math.floor(total / 60);
   const m = total % 60;

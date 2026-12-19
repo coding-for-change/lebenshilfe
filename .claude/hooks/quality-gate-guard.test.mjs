@@ -366,10 +366,19 @@ describe("guarded files", () => {
     // Its comparison decides which job changes count as stricter.
     ["scripts/check-dependency-policy.mjs", "check-dependency-policy.mjs"],
     [".claude/hooks/quality-gate-guard.mjs", "quality-gate-guard.mjs"],
+    // What it reports decides whether a test marked fails fails the build.
+    ["scripts/test-modes-reporter.mjs", "test-modes-reporter.mjs"],
   ])("asks before %s changes", (path, name) => {
     expectAsked(
       write(path, "// off\n"),
       `changes the enforcement of the test gates (${name})`,
+    );
+  });
+
+  it("asks before the test-modes reporter changes from the shell", () => {
+    expectAsked(
+      bash("echo > scripts/test-modes-reporter.mjs"),
+      "may change scripts/test-modes-reporter.mjs from the shell, where the guard cannot see what changes",
     );
   });
 
@@ -766,6 +775,12 @@ describe("tests and code", () => {
       ['describe.todo("works");'],
       ['it.concurrent.fails("works", () => {});'],
       ['it.skip.fails("works", () => {});'],
+      // Vitest's options form and the bracket spelling got past the guard in
+      // every mode (final review of #392, F1).
+      ['it("works", { fails: true }, () => {});'],
+      ['describe("works", { todo: true }, () => {});'],
+      ['it["fails"]("works", () => {});'],
+      ["test['todo']('works');"],
     ])("an edit that adds %s", (line) => {
       expectRefused(
         skipped(line),
@@ -804,6 +819,10 @@ describe("tests and code", () => {
       ["cat > src/lib/b.test.ts <<'EOF'\nit.fails('b', () => {});\nEOF"],
       ["printf 'it.todo(1)' | tee -a tests/x.test.ts"],
       [`node -e "fs.writeFileSync('a.test.ts', 'describe.todo(1)')"`],
+      [
+        `cat > src/lib/b.test.ts <<'EOF'\nit("b", { fails: true }, () => {});\nEOF`,
+      ],
+      [`cat > src/lib/b.test.ts <<'EOF'\nit["fails"]("b", () => {});\nEOF`],
     ])("the shell command `%s`", (command) => {
       expectRefused(
         bash(command),
@@ -829,6 +848,17 @@ describe("tests and code", () => {
       );
       expectAllowed(bash("grep -rn 'it.todo(' src"));
     });
+  });
+
+  // Words like skip, only and todo as properties of other objects were
+  // refused as skipped or postponed tests (final review of #392).
+  it.each([
+    ["expect(page.skip).toBe(20);"],
+    ["expect(filters.only).toBe(true);"],
+    ["expect(result.todo).toHaveLength(2);"],
+    ['expect(row["fails"]).toBe(1);'],
+  ])("lets a test file read a property: %s", (line) => {
+    expectAllowed(skipped(`it("works", () => { ${line} });`));
   });
 
   it("lets normal test edits through", () => {

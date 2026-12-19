@@ -5,6 +5,7 @@
 // settings in vitest.config.mts (raising a threshold is fine) or which test
 // files it runs (include, exclude, projects), create or change another Vitest
 // config, change the coverage scope, the changed-lines or quality-gate check,
+// the test-modes reporter,
 // their exceptions, the "test" or "all-required" job in ci.yml (what only
 // makes them stricter is fine: a higher --min, steps added after the last one
 // that only run a command, a job added to the needs), the test:coverage
@@ -14,8 +15,9 @@
 // In a permission mode where no one would be asked (acceptEdits,
 // bypassPermissions, dontAsk) it blocks the call and tells Claude to explain
 // the change to the user instead.
-// A call that would add `.fails` or `.todo` to a test file it refuses in
-// every permission mode, and says why: the repository never uses them, a
+// A call that would add `.fails` or `.todo` to a test file (also as
+// it["fails"] or { fails: true }) it refuses in every permission mode, and
+// says why: the repository never uses them, a
 // bug's test comes in the pull request that fixes it, and CI refuses them
 // with no exception, so there is nothing anyone could approve.
 //
@@ -167,8 +169,12 @@ export function workflowChange(before, after) {
     : `changes the "${gates.AGGREGATOR_JOB}" job in .github/workflows/ci.yml`;
 }
 
+// keepKeys: `it["fails"]` counts like `it.fails`.
 const linesMatching = (text, test, keepComments) =>
-  gates.blankLiterals(text, { keepComments }).split("\n").filter(test).length;
+  gates
+    .blankLiterals(text, { keepComments, keepKeys: true })
+    .split("\n")
+    .filter(test).length;
 
 /** A change that is refused in every permission mode (respond()). */
 const refused = (what) => ({ refused: what });
@@ -229,6 +235,9 @@ export function fileChange(path, before, after, relativePath = path) {
   if (
     isFile(path, "scripts/check-changed-coverage.mjs") ||
     isFile(path, "scripts/check-quality-gates.mjs") ||
+    // What it reports decides whether tests marked `fails`, skipped,
+    // focused or to do fail the build.
+    isFile(path, "scripts/test-modes-reporter.mjs") ||
     // Its comparison of a frozen job decides what the test gates accept as
     // stricter; the dependency guard asks about it too.
     isFile(path, "scripts/check-dependency-policy.mjs") ||
@@ -263,18 +272,20 @@ const GUARDED_FILES = [
   "scripts/coverage-scope.mjs",
   "scripts/check-changed-coverage.mjs",
   "scripts/check-quality-gates.mjs",
+  "scripts/test-modes-reporter.mjs",
   "scripts/check-dependency-policy.mjs",
   ".github/quality-gate-exceptions.json",
   ".claude/hooks/quality-gate-guard.mjs",
 ];
 const GUARDED_NAMES =
-  /vitest\.(?:config|workspace|projects)\.\w+|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|check-dependency-policy\.mjs|quality-gate-exceptions\.json|quality-gate-guard\.mjs/;
+  /vitest\.(?:config|workspace|projects)\.\w+|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|test-modes-reporter\.mjs|check-dependency-policy\.mjs|quality-gate-exceptions\.json|quality-gate-guard\.mjs/;
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
 const SKIP_COMMAND =
-  /\b(?:it|test|describe|suite|bench)\s*\.\s*(?:skip|only|todo|fails|skipIf|runIf)\b|\b[xf](?:it|test|describe)\s*\(/;
-// `.fails` or `.todo` on a test, also chained (`it.concurrent.fails`).
+  /\b(?:it|test|describe|suite|bench)\s*(?:\.\s*|\[\s*["'`])(?:skip|only|todo|fails|skipIf|runIf)\b|\b[xf](?:it|test|describe)\s*\(/;
+// `.fails` or `.todo` on a test, also chained (`it.concurrent.fails`) or in
+// brackets (`it["fails"]`), and Vitest's options form ({ fails: true }).
 const FAILS_OR_TODO_COMMAND =
-  /\b(?:it|test|describe|suite|bench)(?:\s*\.\s*\w+)*?\s*\.\s*(?:fails|todo)\b/;
+  /\b(?:it|test|describe|suite|bench)(?:\s*\.\s*\w+)*?\s*(?:\.\s*|\[\s*["'`])(?:fails|todo)\b|\b(?:fails|todo)\s*:\s*true\b/;
 
 let isGuardedPath;
 /** Whether a shell word names a guarded file (with `tree`, a directory above one). */
@@ -441,7 +452,7 @@ export function decide(input, { readFile = readCurrent } = {}) {
 // dependency guard watch, and words that skip tests or hide code from the
 // coverage. Coarse on purpose: it only has to hold until the files are fixed.
 const FALLBACK_FILES =
-  /vitest\.(?:config|workspace|projects)\.|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|check-dependency-policy\.mjs|quality-gate-exceptions\.json|dependency-overrides\.json|quality-gate-guard\.mjs|dependency-guard\.mjs|workflows\/ci\.ya?ml|package\.json|\.npmrc|AGENTS\.md|\.claude\/settings/;
+  /vitest\.(?:config|workspace|projects)\.|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|test-modes-reporter\.mjs|check-dependency-policy\.mjs|quality-gate-exceptions\.json|dependency-overrides\.json|quality-gate-guard\.mjs|dependency-guard\.mjs|workflows\/ci\.ya?ml|package\.json|\.npmrc|AGENTS\.md|\.claude\/settings/;
 const FALLBACK_SKIPS =
   /\b(?:it|test|describe|suite|bench)\s*\.\s*(?:skip|only|todo|fails|skipIf|runIf)\b|\b[xf](?:it|test|describe)\s*\(|\bskip\s*\(|\b(?:v8|c8|istanbul)\s+ignore\b|\bnode:coverage\s+(?:ignore|disable)\b/i;
 

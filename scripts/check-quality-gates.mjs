@@ -25,7 +25,10 @@
 //    that only run a command. So a stricter job changes its canonical copy
 //    in the same pull request, and that becomes the floor: a later pull
 //    request that lowers --min again or removes the step fails, also when it
-//    changes the canonical copy back.
+//    changes the canonical copy back. No exception can allow any other change
+//    to the two jobs: an entry could not say what may differ, and it would
+//    also cover later changes. A neutral change (a MySQL digest, a Node
+//    version) has no route yet; it needs a change to this comparison.
 // 5. Coverage ignore hints (for v8, c8, istanbul or node:coverage) in code in
 //    the coverage scope need an exception entry each: every such line in the
 //    file counts, also one that an earlier pull request added. Lines that
@@ -39,12 +42,17 @@
 //    vitest.config.ts before it, and a workspace file replaces its projects.
 // 7. With --test-report (Vitest's JSON report, see vitest.config.mts), as in
 //    CI: TEST_DATABASE_URL must be set, no test may have been skipped (no
-//    exception), and every tracked test file must be in the report: those
+//    exception), no test may be marked `fails`, skipped, focused or to do in
+//    the report of scripts/test-modes-reporter.mjs next to it (no exception;
+//    it sees every spelling, such as { fails: true } or a helper; only the
+//    database tests may be skipped without a test database), and every
+//    tracked test file must be in the report: those
 //    the include patterns of vitest.config.mts select, on the base and now,
 //    and every file below src/ and tests/ that Vitest names a test file
 //    (*.{test,spec}.?(c|m)[jt]s?(x), so not snapshots or fixtures). A test
 //    file that Vitest no longer selects (an exclude, a narrower include,
-//    other projects) fails like a skipped test.
+//    other projects) fails like a skipped test. The line patterns of 5. are
+//    a fast first look; this is the check.
 // 8. A tracked test file that git sees renamed to a path that is not a test
 //    file's (x.test.ts to x.ts) fails: its tests would leave the run unseen.
 //
@@ -84,7 +92,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -284,11 +292,13 @@ const violation = (rule, target, value, message) => ({
 /**
  * `text` with the inside of string literals (unless `keepStrings`) and of
  * comments (unless `keepComments`) replaced by spaces, so lines and columns
- * stay put. Regular expression literals count as code.
+ * stay put. Regular expression literals count as code. With `keepKeys`, a
+ * string that names a property in brackets (`it["fails"]`) stays: it is code
+ * in all but spelling.
  */
 export function blankLiterals(
   text,
-  { keepComments = false, keepStrings = false } = {},
+  { keepComments = false, keepStrings = false, keepKeys = false } = {},
 ) {
   const blank = (part) => part.replace(/[^\n]/g, " ");
   let out = "";
@@ -316,7 +326,13 @@ export function blankLiterals(
       }
       const closed = j < text.length && text[j] === char;
       const inside = text.slice(i + 1, Math.min(j, text.length));
-      out += char + (keepStrings ? inside : blank(inside));
+      const key =
+        keepKeys &&
+        closed &&
+        /^[\w$]+$/.test(inside) &&
+        /\[\s*$/.test(out) &&
+        /^\s*\]/.test(text.slice(j + 1));
+      out += char + (keepStrings || key ? inside : blank(inside));
       if (closed) out += char;
       i = closed ? j + 1 : Math.min(j, text.length);
     } else {
@@ -329,12 +345,34 @@ export function blankLiterals(
 
 const HINT =
   /\b(?:v8|c8|istanbul)\s+ignore\b|\bnode:coverage\s+(?:ignore|disable)\b/i;
-const SKIP =
-  /\.\s*(?:skip|only|todo|fails|skipIf|runIf)\b|\b[xf](?:it|test|describe)\s*\(|(?:^|[^\w$.])skip\s*\(/;
+// A test function: it, test, describe, suite or bench, or a name that ends in
+// one in camel case (describeDb, dbTest, ...). Only what is read from one of
+// these counts, so a property such as `page.skip`, `filters.only` or
+// `result.todo` does not.
+const TEST_FUNCTION = String.raw`(?<![\w$.])(?:it|test|describe|suite|bench|[A-Za-z_$][\w$]*(?:It|Test|Describe|Suite|Bench|Db))(?![\w$])`;
+// The properties read on the way: `.concurrent`, or `["concurrent"]`
+// (blankLiterals() with keepKeys), then the one that names the mode.
+const CHAIN = String.raw`(?:\s*(?:\.\s*[\w$]+|\[\s*["'\`][\w$]+["'\`]\s*\]))*?\s*(?:\.\s*|\[\s*["'\`])`;
+const modeOf = (modes) =>
+  new RegExp(`${TEST_FUNCTION}${CHAIN}(?:${modes})(?![\\w$])`);
 // `.fails` (a test that passes while it fails, for a known bug) and `.todo`
 // (a test to write later), on it, test, describe, suite or bench, also
-// chained (`it.concurrent.fails`, `test.fails.each`).
-const FAILS_OR_TODO = /\.\s*(?:fails|todo)\b/;
+// chained (`it.concurrent.fails`, `test.fails.each`) or in brackets
+// (`it["fails"]`), and Vitest's options form (`it("x", { fails: true }, ...)`).
+// The run-time check (testModeViolations()) sees every other spelling.
+const FAILS_OR_TODO = new RegExp(
+  `${modeOf("fails|todo").source}|\\b(?:fails|todo)\\s*:\\s*true\\b`,
+);
+const SKIP = new RegExp(
+  [
+    modeOf("skip|only|todo|fails|skipIf|runIf").source,
+    FAILS_OR_TODO.source,
+    // ctx.skip(), and skip() from the test context.
+    String.raw`\.\s*skip\s*\(`,
+    String.raw`(?:^|[^\w$.])skip\s*\(`,
+    String.raw`\b[xf](?:it|test|describe)\s*\(`,
+  ].join("|"),
+);
 // Database tests skip without a test database (describeDb in
 // tests/db/helpers.ts); in CI the skipped-test check makes sure they ran.
 const DATABASE_CONDITION =
@@ -342,10 +380,10 @@ const DATABASE_CONDITION =
 
 /** Whether a line (blankLiterals() with comments) holds a coverage ignore hint. */
 export const hasIgnoreHint = (line) => HINT.test(line);
-/** Whether a line of code (blankLiterals()) skips, focuses or postpones a test. */
+/** Whether a line of code (blankLiterals() with keepKeys) skips, focuses or postpones a test. */
 export const hasSkip = (line) =>
   SKIP.test(line.replace(DATABASE_CONDITION, ""));
-/** Whether a line of code (blankLiterals()) marks a test `.fails` or `.todo`. */
+/** Whether a line of code (blankLiterals() with keepKeys) marks a test `.fails` or `.todo`. */
 export const hasFailsOrTodo = (line) => FAILS_OR_TODO.test(line);
 
 /** Why `.fails` and `.todo` are refused, for messages here and in the agent guard. */
@@ -354,6 +392,12 @@ export const FAILS_OR_TODO_RULE =
 /** Why skipping and focusing tests is refused, for messages. */
 export const SKIP_RULE =
   "Skipping or focusing tests (.skip, .only, skipIf/runIf, xit/xdescribe, fit, skip()) is not allowed, and no exception can allow it; only describeDb's describe.skipIf(!process.env.TEST_DATABASE_URL) in tests/db/helpers.ts may skip.";
+/** Why the frozen jobs get no exception, for messages. */
+export const FROZEN_JOB_RULE =
+  'The "test" and "all-required" jobs are frozen, and no exception can allow a change to them: an entry could not say what may differ, and it would also cover what later pull requests change in the job. Only comments, blank lines, the versions of actions and the stricter changes may differ (a higher --min, steps added after the last one that only run a command, a job added to the needs), with the same change to the canonical copy. A neutral change, such as a new digest of the MySQL image or another Node version, has no route yet: it needs a deliberate change to how this check compares, approved by the code owner.';
+/** Why tests that are marked to fail, skipped, focused or to do at run time are refused, for messages. */
+export const TEST_MODE_RULE =
+  'At run time no test may be marked `fails` (in any spelling: it.fails, { fails: true }, it["fails"], a helper), skipped, focused or to do, and no exception can allow one; only describeDb\'s database tests (tests/db/) may be skipped, and only without a test database.';
 /** Test files: *.test.*, *.spec.* and code under tests/, test/ or __tests__/. */
 export const isTestFile = (path) =>
   /(?:^|\/)(?:tests?|__tests__)\/.+\.[cm]?[jt]sx?$|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(
@@ -499,20 +543,37 @@ export const testSelectionGlobs = (baseConfig, headConfig) => [
 // ---------------------------------------------------------------------------
 // Reading the workflow: just enough YAML for the jobs and steps of ci.yml.
 
+// A job's `  id:` line, also with a comment after it.
+const JOB_ID = /^ {2}([\w-]+):\s*(?:#.*)?$/;
+
 /** The `  id:` lines of the jobs of a workflow, with the lines below each. */
 function jobDefinitions(ci) {
   const definitions = [];
-  const lines = (ci ?? "").split("\n");
-  const start = lines.findIndex((line) => /^jobs:\s*$/.test(line));
-  if (start === -1) return definitions;
-  for (const line of lines.slice(start + 1)) {
-    if (/^[^\s#]/.test(line)) break;
-    const id = /^ {2}([\w-]+):\s*$/.exec(line);
+  for (const line of jobLines(ci)) {
+    const id = JOB_ID.exec(line);
     if (id) definitions.push({ id: id[1], lines: [] });
     else definitions.at(-1)?.lines.push(line);
   }
   return definitions;
 }
+
+/** The lines below `jobs:`, up to the next top-level key. */
+function jobLines(ci) {
+  const lines = (ci ?? "").split("\n");
+  const start = lines.findIndex((line) => /^jobs:\s*$/.test(line));
+  if (start === -1) return [];
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^[^\s#]/.test(line));
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
+/**
+ * The lines at a job's indent below `jobs:` that are not a job's `  id:`
+ * line as this check reads it (a quoted id, a value on the same line):
+ * such a job would escape the `needs` of the "all-required" job.
+ */
+export const unreadableJobLines = (ci) =>
+  jobLines(ci).filter((line) => /^ {2}[^\s#]/.test(line) && !JOB_ID.test(line));
 
 /** The jobs of a workflow: Map of job id to the lines below its `  id:` line. */
 export function workflowJobs(ci) {
@@ -761,7 +822,7 @@ export function testsJobViolations(
     add(
       "tests-job",
       "definition",
-      `the "${TESTS_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Any other key or value (such as a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ. What only makes the job stricter (a higher --min, up to 100, and steps added after the last one that only run a command) needs the same change to the canonical copy; anything else a person's approval too.`,
+      `the "${TESTS_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Any other key or value (such as a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ. What only makes the job stricter (a higher --min, up to 100, and steps added after the last one that only run a command) needs the same change to the canonical copy. Anything else has no route, not even with a person's yes: no exception can allow it, and it needs a deliberate change to how this check compares, approved by the code owner.`,
     );
   } else if (exact) {
     const stricter = notInCanonicalCopy(TESTS_JOB, job, canonical);
@@ -927,7 +988,7 @@ export function aggregatorViolations(
     found.push(
       add(
         "definition",
-        `the "${AGGREGATOR_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Its script decides whether every required job passed, and a skipped or cancelled job must fail it; only the jobs in \`needs\` may change, and steps added after the last one that only run a command, with the same change to the canonical copy.`,
+        `the "${AGGREGATOR_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Its script decides whether every required job passed, and a skipped or cancelled job must fail it; only the jobs in \`needs\` may change, and steps added after the last one that only run a command, with the same change to the canonical copy. Anything else has no route, not even with a person's yes: no exception can allow it, and it needs a deliberate change to how this check compares, approved by the code owner.`,
       ),
     );
   } else if (exact) {
@@ -935,6 +996,14 @@ export function aggregatorViolations(
       anyNeeds: true,
     });
     if (stricter) found.push(stricter);
+  }
+  for (const line of unreadableJobLines(ci)) {
+    found.push(
+      add(
+        line.trim(),
+        `\`${line.trim()}\` below \`jobs:\` is not a job id as this check reads it (\`  <id>:\`, with at most a comment after it), so it cannot tell whether that job is in the needs of "${AGGREGATOR_JOB}". Write it plainly.`,
+      ),
+    );
   }
   const needs = jobNeeds(aggregator);
   for (const id of jobs.keys()) {
@@ -1129,7 +1198,7 @@ export function lineViolations(paths, changes, { readFile, inScope }) {
     const withComments = blankLiterals(text, { keepComments: true }).split(
       "\n",
     );
-    const code = blankLiterals(text).split("\n");
+    const code = blankLiterals(text, { keepKeys: true }).split("\n");
     const before = [];
     const now = [];
     text.split("\n").forEach((source, index) => {
@@ -1243,6 +1312,71 @@ export function skippedTestViolations(report, { repoRoot, databaseUrl }) {
   return found;
 }
 
+// The report of scripts/test-modes-reporter.mjs, next to the Vitest JSON
+// report.
+export const TEST_MODES_REPORT = "test-modes.json";
+// The modes of a test that never run it as written: skipped, focused (the
+// others in its file are then skipped) or to do.
+const REFUSED_MODES = new Set(["skip", "only", "todo"]);
+
+/**
+ * 7. Tests that the test-modes report (scripts/test-modes-reporter.mjs; null
+ * when it is missing) shows as marked `fails`, in any spelling, or as
+ * skipped, focused or to do; no exception can allow one. Without a test
+ * database the tests below tests/db/ may be skipped (describeDb). The
+ * report must list as many tests as the Vitest JSON report `report`.
+ */
+export function testModeViolations(modes, report, { repoRoot, databaseUrl }) {
+  if (modes === null || !Array.isArray(modes?.tests)) {
+    return [
+      violation(
+        "test-mode",
+        "report",
+        "missing",
+        `The report of the tests' modes (${TEST_MODES_REPORT} next to the Vitest JSON report, written by scripts/test-modes-reporter.mjs, a reporter in vitest.config.mts) is missing, so tests marked \`fails\`, skipped, focused or to do cannot be checked. ${TEST_MODE_RULE}`,
+      ),
+    ];
+  }
+  const found = [];
+  const counted = (report.testResults ?? []).reduce(
+    (sum, file) => sum + (file.assertionResults ?? []).length,
+    0,
+  );
+  if (modes.tests.length !== counted) {
+    found.push(
+      violation(
+        "test-mode",
+        "report",
+        "incomplete",
+        `The report of the tests' modes lists ${modes.tests.length} tests, the Vitest JSON report ${counted}, so some tests cannot be checked. ${TEST_MODE_RULE}`,
+      ),
+    );
+  }
+  for (const test of modes.tests) {
+    const path = relative(realPath(repoRoot), realPath(String(test.file)))
+      .split(sep)
+      .join("/");
+    const skippedForDatabase =
+      test.mode === "skip" && !databaseUrl && path.startsWith("tests/db/");
+    const what = test.fails
+      ? "is marked `fails`, so it passes while it fails"
+      : REFUSED_MODES.has(test.mode) && !skippedForDatabase
+        ? `has the mode "${test.mode}", so it did not run`
+        : null;
+    if (what) {
+      found.push(
+        violation(
+          "test-mode",
+          path,
+          test.name,
+          `${path}: "${test.name}" ${what}. ${TEST_MODE_RULE}`,
+        ),
+      );
+    }
+  }
+  return found;
+}
+
 function realPath(path) {
   try {
     return realpathSync(path);
@@ -1261,7 +1395,9 @@ function realPath(path) {
 // Coverage hints are found in whole files, so their entries count only while
 // each allows a line. `runtime`: found only with a test report. `refused`:
 // the rule has no exception, and an entry for it fails with this reason:
-// tests that are skipped, focused, failing on purpose or to do, and a job
+// tests that are skipped, focused, failing on purpose or to do (in the code
+// or at run time), the frozen jobs (an entry could not say what may differ,
+// and it would also cover what later pull requests change there), and a job
 // that is stricter than its canonical copy, or a canonical copy that is
 // weaker than the base branch's.
 export const RULES = {
@@ -1283,14 +1419,14 @@ export const RULES = {
     value: true,
     persists: (entry, now) => now.testScript === entry.value,
   },
-  "tests-job": {},
-  "changed-lines-step": {},
+  "tests-job": { refused: FROZEN_JOB_RULE },
+  "changed-lines-step": { refused: FROZEN_JOB_RULE },
   "changed-lines-min": {
     value: true,
     persists: (entry, now) => now.changedLinesMin === entry.value,
   },
-  "quality-gates-step": {},
-  "required-jobs": {},
+  "quality-gates-step": { refused: FROZEN_JOB_RULE },
+  "required-jobs": { refused: FROZEN_JOB_RULE },
   "coverage-hint": { value: true },
   "test-skip": { value: true, refused: SKIP_RULE },
   "test-fails-todo": { value: true, refused: FAILS_OR_TODO_RULE },
@@ -1305,6 +1441,11 @@ export const RULES = {
     runtime: true,
     refused:
       "A test skipped at run time gets no exception: in CI, with the test database, every test must run.",
+  },
+  "test-mode": {
+    value: true,
+    runtime: true,
+    refused: TEST_MODE_RULE,
   },
   "test-file-not-run": { runtime: true },
   "test-database": { runtime: true },
@@ -1462,6 +1603,8 @@ export function applyExceptions(
  * readFile(path) (content or null). `changes`: parseDiff(). `inScope(path)`:
  * the coverage scope now. `exceptions`: the parsed exceptions file or null.
  * `testReport`: the parsed Vitest JSON report, null when it is missing, or
+ * undefined when not checked; `testModes`: the parsed test-modes report
+ * (scripts/test-modes-reporter.mjs) beside it, null when it is missing, or
  * undefined when not checked. `testFiles`: the test files that must be in it
  * (repository paths). `files`: every file of the repository, for other
  * Vitest configs and the lines that need an exception. `renames`:
@@ -1481,6 +1624,7 @@ export function checkQualityGates({
   exceptions,
   today,
   testReport,
+  testModes,
   testFiles = [],
   files = [],
   renames = [],
@@ -1516,6 +1660,9 @@ export function checkQualityGates({
     report.push(
       ...skippedTestViolations(testReport, { repoRoot, databaseUrl }),
       ...notRunViolations(testReport, { repoRoot, testFiles }),
+      ...(testModes === undefined
+        ? []
+        : testModeViolations(testModes, testReport, { repoRoot, databaseUrl })),
     );
   }
   const violations = [
@@ -1734,13 +1881,15 @@ export async function main(
   }
 
   let testReport;
+  let testModes;
   if (options.testReport !== undefined) {
     const path = isAbsolute(options.testReport)
       ? options.testReport
       : resolve(cwd, options.testReport);
-    testReport = existsSync(path)
-      ? JSON.parse(readFileSync(path, "utf8"))
-      : null;
+    const readJson = (file) =>
+      existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+    testReport = readJson(path);
+    testModes = readJson(join(dirname(path), TEST_MODES_REPORT));
   }
 
   // Imported here, so the agent guard, which imports this file, does not
@@ -1805,6 +1954,7 @@ export async function main(
     exceptions,
     today: new Date(now.toISOString().slice(0, 10)),
     testReport,
+    testModes,
     testFiles: tracked.filter(mustRun),
     files: [...tracked, ...listed(["--others", "--exclude-standard"])],
     renames,

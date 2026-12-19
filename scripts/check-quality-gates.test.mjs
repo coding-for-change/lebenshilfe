@@ -32,6 +32,7 @@ import {
   EXCEPTIONS,
   exceptionKey,
   FAILS_OR_TODO_RULE,
+  FROZEN_JOB_RULE,
   formatResult,
   hasFailsOrTodo,
   hasIgnoreHint,
@@ -70,9 +71,12 @@ import {
   testSelectionGlobs,
   testScriptViolations,
   TESTS_JOB_CANONICAL,
+  TEST_MODE_RULE,
+  testModeViolations,
   testsJobViolations,
   thresholdsOf,
   thresholdViolations,
+  unreadableJobLines,
   UsageError,
   workflowJobs,
 } from "./check-quality-gates.mjs";
@@ -203,6 +207,7 @@ function check({
   changed = {},
   exceptions = null,
   testReport,
+  testModes,
   databaseUrl,
   testFiles,
   repoFiles = Object.keys(files),
@@ -239,6 +244,7 @@ function check({
     exceptions,
     today: TODAY,
     testReport,
+    testModes,
     testFiles,
     files: repoFiles,
     renames,
@@ -291,7 +297,7 @@ describe("blankLiterals", () => {
 });
 
 describe("hasSkip", () => {
-  const code = (line) => hasSkip(blankLiterals(line));
+  const code = (line) => hasSkip(blankLiterals(line, { keepKeys: true }));
 
   it.each([
     ['it.skip("x", () => {});'],
@@ -310,6 +316,9 @@ describe("hasSkip", () => {
     ["it('x', (ctx) => { ctx.skip(); });"],
     ["it('x', ({ skip }) => { skip(); });"],
     ["const maybe = flaky ? it.skip : it;"],
+    ['it["skip"]("x", () => {});'],
+    ["describeDb.skip('x', () => {});"],
+    ["const dbTest = it; dbTest.only('x', () => {});"],
   ])("finds %s", (line) => {
     expect(code(line)).toBe(true);
   });
@@ -325,6 +334,14 @@ describe("hasSkip", () => {
       "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
     ],
     ["const itDb = it.runIf(process.env.TEST_DATABASE_URL);"],
+    // Properties of other objects (final review of #392): only what is read
+    // from a test function counts.
+    ["expect(page.skip).toBe(20);"],
+    ["expect(filters.only).toBe(true);"],
+    ["expect(result.todo).toHaveLength(2);"],
+    ['expect(row["skip"]).toBe(1);'],
+    ["findMany({ skip: 10, only: false });"],
+    ["const items = list.only;"],
   ])("ignores %s", (line) => {
     expect(code(line)).toBe(false);
   });
@@ -333,7 +350,8 @@ describe("hasSkip", () => {
 // The repository never uses `.fails` or `.todo`: a bug's test comes in the
 // pull request that fixes it. They are refused with no exception.
 describe("hasFailsOrTodo", () => {
-  const code = (line) => hasFailsOrTodo(blankLiterals(line));
+  const blanked = (line) => blankLiterals(line, { keepKeys: true });
+  const code = (line) => hasFailsOrTodo(blanked(line));
 
   it.each([
     ['it.fails("x", () => {});'],
@@ -345,10 +363,17 @@ describe("hasFailsOrTodo", () => {
     ['it.concurrent.fails("x", () => {});'],
     ['test.fails.each([1])("x %i", () => {});'],
     ["it . fails('x', () => {});"],
+    // Vitest's options form and the bracket spelling (final review of #392,
+    // F1); the run-time check sees the others.
+    ['it("x", { fails: true }, () => {});'],
+    ['describe("x", { todo: true }, () => {});'],
+    ['it["fails"]("x", () => {});'],
+    ["test[`todo`]('x');"],
+    ['it.concurrent["fails"]("x", () => {});'],
   ])("finds %s", (line) => {
     expect(code(line)).toBe(true);
     // A line that skips tests too, so the agent guard notices it either way.
-    expect(hasSkip(blankLiterals(line))).toBe(true);
+    expect(hasSkip(blanked(line))).toBe(true);
   });
 
   it.each([
@@ -358,6 +383,10 @@ describe("hasFailsOrTodo", () => {
     ['const label = "it.todo(x)";'],
     ["// it.fails for later"],
     ["expect(failsCount).toBe(1);"],
+    ["expect(result.todo).toHaveLength(2);"],
+    ['expect(row["fails"]).toBe(1);'],
+    ["expect(counts).toEqual({ passes: 2, fails: 1 });"],
+    ['const label = "it[\"fails\"]";'],
   ])("ignores %s", (line) => {
     expect(code(line)).toBe(false);
   });
@@ -952,7 +981,7 @@ describe("the test job", () => {
       expect(
         result.violations.find((v) => v.target === "definition").message,
       ).toMatch(
-        /^\.github\/workflows\/ci\.yml: the "test" job differs from its canonical copy in scripts\/check-quality-gates\.mjs: expected .*, found .*\. Any other key or value \(such as a shell other than `shell: bash`, working-directory:, defaults: or env:\), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ\. What only makes the job stricter \(a higher --min, up to 100, and steps added after the last one that only run a command\) needs the same change to the canonical copy; anything else a person's approval too\.$/,
+        /^\.github\/workflows\/ci\.yml: the "test" job differs from its canonical copy in scripts\/check-quality-gates\.mjs: expected .*, found .*\. Any other key or value \(such as a shell other than `shell: bash`, working-directory:, defaults: or env:\), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ\. What only makes the job stricter \(a higher --min, up to 100, and steps added after the last one that only run a command\) needs the same change to the canonical copy\. Anything else has no route, not even with a person's yes: no exception can allow it, and it needs a deliberate change to how this check compares, approved by the code owner\.$/,
       );
     });
 
@@ -1538,6 +1567,40 @@ describe("the all-required job", () => {
     ).toEqual([]);
   });
 
+  // Final review of #392: a job whose id line had a comment after it was not
+  // seen as a job, so it could be left out of the needs unnoticed.
+  it("must need a job whose id line has a comment after it", () => {
+    const commented = replace(CI, "  lint:\n", "  lint: # the linter\n");
+    expect(workflowJobs(commented).has("lint")).toBe(true);
+    expect(aggregatorViolations(commented)).toEqual([]);
+    expect(
+      aggregatorViolations(
+        replace(commented, "needs: [lint, test]", "needs: [test]"),
+      ),
+    ).toEqual([
+      expect.objectContaining({ rule: "required-jobs", target: "lint" }),
+    ]);
+  });
+
+  it("refuses a line at a job's indent that is not a job id as it reads it", () => {
+    for (const line of ['  "lint":', "  lint: {runs-on: x}", "  lint:x"]) {
+      const text = replace(CI, "  lint:\n", `${line}\n`);
+      expect(unreadableJobLines(text)).toEqual([line]);
+      expect(aggregatorViolations(text)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            rule: "required-jobs",
+            target: line.trim(),
+            message: expect.stringContaining(
+              "is not a job id as this check reads it",
+            ),
+          }),
+        ]),
+      );
+    }
+    expect(unreadableJobLines(CI)).toEqual([]);
+  });
+
   it("must be defined once", () => {
     const aggregator = CI.slice(CI.indexOf("  all-required:\n"));
     const twice = replace(
@@ -2085,6 +2148,141 @@ describe("skipped tests", () => {
   });
 });
 
+// Final review of #392 (F1): a test marked `fails` in another spelling than
+// `.fails` ({ fails: true }, it["fails"], a line break after the dot, a
+// unicode escape, a helper) was reported as passed, and the gate passed.
+// The test-modes report shows the flag Vitest collected for every test.
+describe("tests marked fails, skipped, focused or to do at run time", () => {
+  const FILE = "/repo/src/lib/a.test.ts";
+  const report = (...names) => ({
+    testResults: [
+      {
+        name: FILE,
+        assertionResults: names.map((fullName) => ({
+          fullName,
+          status: "passed",
+        })),
+      },
+    ],
+  });
+  const modes = (...tests) => ({
+    tests: tests.map(([name, mode = "run", fails = false, file = FILE]) => ({
+      file,
+      name,
+      mode,
+      fails,
+    })),
+  });
+  const databaseUrl = "mysql://x/app_test";
+
+  it("fail for a test marked fails, whatever its status, with no exception", () => {
+    const entry = exception({
+      rule: "test-mode",
+      target: "src/lib/a.test.ts",
+      value: "a known bug",
+    });
+    const result = check({
+      testReport: report("a works", "a known bug"),
+      testModes: modes(["a works"], ["a known bug", "run", true]),
+      databaseUrl,
+      exceptions: file(entry),
+    });
+    expect(keys(result)).toEqual([
+      key("test-mode", "src/lib/a.test.ts", "a known bug"),
+    ]);
+    expect(result.violations[0].message).toBe(
+      `src/lib/a.test.ts: "a known bug" is marked \`fails\`, so it passes while it fails. ${TEST_MODE_RULE}`,
+    );
+    expect(result.problems).toEqual([
+      `${EXCEPTIONS}: exception 1 ${exceptionKey(entry)}: no exception is possible for this rule. ${TEST_MODE_RULE}`,
+    ]);
+  });
+
+  it("fail for a test skipped, focused or to do, also without a test database outside tests/db/", () => {
+    for (const url of [databaseUrl, undefined]) {
+      const found = testModeViolations(
+        modes(["a"], ["b", "skip"], ["c", "todo"], ["d", "only"]),
+        report("a", "b", "c", "d"),
+        { repoRoot: "/repo", databaseUrl: url },
+      );
+      expect(found.map(exceptionKey)).toEqual([
+        key("test-mode", "src/lib/a.test.ts", "b"),
+        key("test-mode", "src/lib/a.test.ts", "c"),
+        key("test-mode", "src/lib/a.test.ts", "d"),
+      ]);
+      expect(found[0].message).toBe(
+        `src/lib/a.test.ts: "b" has the mode "skip", so it did not run. ${TEST_MODE_RULE}`,
+      );
+    }
+  });
+
+  it("let describeDb skip the database tests, only without a test database", () => {
+    const db = "/repo/tests/db/a.test.ts";
+    const dbModes = modes(
+      ["a db", "skip", false, db],
+      ["a later", "todo", false, db],
+    );
+    const dbReport = {
+      testResults: [
+        {
+          name: db,
+          assertionResults: [
+            { fullName: "a db", status: "skipped" },
+            { fullName: "a later", status: "todo" },
+          ],
+        },
+      ],
+    };
+    expect(
+      testModeViolations(dbModes, dbReport, { repoRoot: "/repo" }).map(
+        exceptionKey,
+      ),
+    ).toEqual([key("test-mode", "tests/db/a.test.ts", "a later")]);
+    expect(
+      testModeViolations(dbModes, dbReport, {
+        repoRoot: "/repo",
+        databaseUrl,
+      }).map(exceptionKey),
+    ).toEqual([
+      key("test-mode", "tests/db/a.test.ts", "a db"),
+      key("test-mode", "tests/db/a.test.ts", "a later"),
+    ]);
+  });
+
+  it("need the report, with every test of the JSON report", () => {
+    for (const missing of [null, {}, { tests: "x" }]) {
+      const result = check({
+        testReport: report("a"),
+        testModes: missing,
+        databaseUrl,
+      });
+      expect(keys(result)).toEqual([key("test-mode", "report", "missing")]);
+      expect(result.violations[0].message).toContain(
+        "The report of the tests' modes (test-modes.json next to the Vitest JSON report, written by scripts/test-modes-reporter.mjs, a reporter in vitest.config.mts) is missing",
+      );
+    }
+    const result = check({
+      testReport: report("a", "b"),
+      testModes: modes(["a"]),
+      databaseUrl,
+    });
+    expect(keys(result)).toEqual([key("test-mode", "report", "incomplete")]);
+    expect(result.violations[0].message).toContain(
+      "lists 1 tests, the Vitest JSON report 2",
+    );
+  });
+
+  it("pass when every test runs as written", () => {
+    expect(
+      check({
+        testReport: report("a", "b"),
+        testModes: modes(["a"], ["b"]),
+        databaseUrl,
+      }),
+    ).toEqual({ violations: [], problems: [], allowed: 0 });
+  });
+});
+
 // Code review of #392: tests could be taken out of the run (an exclude, a
 // narrower include, a second config) and the gate still said "no test was
 // skipped".
@@ -2426,8 +2624,7 @@ describe("exceptions", () => {
         value: "/* v8 ignore next */",
       },
     ],
-    ["tests-job", { rule: "tests-job", target: "if" }],
-    ["required-jobs", { rule: "required-jobs", target: "docs" }],
+    ["vitest-config", { rule: "vitest-config", target: "vitest.config.ts" }],
   ])("fail once what they allow is gone (%s)", (_, entryKey) => {
     expect(check({ exceptions: file(exception(entryKey)) }).problems).toEqual([
       `${EXCEPTIONS}: exception 1 ${exceptionKey(entryKey)} no longer applies: what it allows is gone; remove it.`,
@@ -2625,6 +2822,157 @@ describe("exceptions", () => {
     });
   });
 
+  // Final review of #392 (E1): one entry for the "test" or "all-required"
+  // job unfroze the whole job, also for what later pull requests changed
+  // there. The rules of the frozen jobs now have no exception at all.
+  describe("are not possible for the frozen jobs", () => {
+    const refused = (index, entry) =>
+      `${EXCEPTIONS}: exception ${index} ${exceptionKey(entry)}: no exception is possible for this rule. ${FROZEN_JOB_RULE}`;
+    const SHELL = "        shell: bash\n";
+    const NO_OP = '        shell: "true {0}"\n';
+    const STEPS = [
+      "        run: npm run test:coverage\n",
+      '        run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80\n',
+      '        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json\n',
+    ];
+    /** `ci` with a no-op shell on the test, changed-lines and gate steps. */
+    const noOpShells = (ci) =>
+      STEPS.reduce(
+        (text, run) => replace(text, `${run}${SHELL}`, `${run}${NO_OP}`),
+        ci,
+      );
+    const DIGEST = /mysql:8\.0@sha256:[0-9a-f]+/;
+    const mysql84 = (ci) => {
+      expect(ci).toMatch(DIGEST);
+      return ci.replace(DIGEST, "mysql:8.4");
+    };
+    const testsJob = { rule: "tests-job", target: "definition" };
+    const aggregator = { rule: "required-jobs", target: "definition" };
+    const STEP =
+      "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n";
+
+    it("no-op shells on the test, changed-lines and gate steps, with an entry", () => {
+      const result = check({
+        head: { ci: noOpShells(CI) },
+        exceptions: file(exception(testsJob)),
+      });
+      expect(keys(result)).toEqual([key("tests-job", "definition")]);
+      expect(result.allowed).toBe(0);
+      expect(result.problems).toEqual([refused(1, testsJob)]);
+    });
+
+    it("an aggregator that counts skipped jobs as passed, with an entry", () => {
+      const result = check({
+        head: {
+          ci: replace(CI, '.result == "success"', '.result != "failure"'),
+        },
+        exceptions: file(exception(aggregator)),
+      });
+      expect(keys(result)).toEqual([key("required-jobs", "definition")]);
+      expect(result.problems).toEqual([refused(1, aggregator)]);
+    });
+
+    it("a floor step removed from ci.yml only, with an entry", () => {
+      // An earlier pull request added the step to the job and its canonical
+      // copy; this one removes it from the job.
+      const floor = withTestJob((job) => `${job}\n${STEP.replace(/\n$/, "")}`);
+      const result = check({
+        base: {
+          ci: replace(
+            CI,
+            "          path: coverage/\n",
+            `          path: coverage/\n${STEP}`,
+          ),
+        },
+        head: { ci: CI },
+        canonical: floor,
+        baseCanonical: floor,
+        exceptions: file(exception(testsJob)),
+      });
+      expect(keys(result)).toEqual([key("tests-job", "definition")]);
+      expect(result.problems).toEqual([refused(1, testsJob)]);
+    });
+
+    it("--min lowered in ci.yml only, with a second entry for the --min", () => {
+      const min90 = (text) => replace(text, "--min 80", "--min 90");
+      const floor = withTestJob(min90);
+      const lowered = { rule: "changed-lines-min", target: "--min", value: 80 };
+      const result = check({
+        base: { ci: min90(CI) },
+        head: { ci: CI },
+        canonical: floor,
+        baseCanonical: floor,
+        exceptions: file(exception(testsJob), exception(lowered)),
+      });
+      expect(keys(result)).toEqual([key("tests-job", "definition")]);
+      expect(result.allowed).toBe(1);
+      expect(result.problems).toEqual([refused(1, testsJob)]);
+    });
+
+    it("a neutral change (another MySQL image), with an entry: it has no route yet", () => {
+      const result = check({
+        head: { ci: mysql84(CI) },
+        exceptions: file(exception(testsJob)),
+      });
+      expect(keys(result)).toEqual([key("tests-job", "definition")]);
+      expect(result.problems).toEqual([refused(1, testsJob)]);
+      expect(FROZEN_JOB_RULE).toContain(
+        "A neutral change, such as a new digest of the MySQL image or another Node version, has no route yet",
+      );
+    });
+
+    it("a later pull request riding on an entry that was merged before", () => {
+      const result = check({
+        base: { ci: mysql84(CI) },
+        head: { ci: noOpShells(mysql84(CI)) },
+        exceptions: file(exception(testsJob)),
+      });
+      expect(keys(result)).toEqual([key("tests-job", "definition")]);
+      expect(result.allowed).toBe(0);
+      expect(result.problems).toEqual([refused(1, testsJob)]);
+    });
+
+    it("the gate steps and a job left out of the needs, with entries", () => {
+      const ifLine =
+        "        if: ${{ !cancelled() && github.event_name == 'pull_request' }}\n";
+      const head = replace(
+        replace(CI, "needs: [lint, test]", "needs: [test]"),
+        `${ifLine}        env:\n          BASE_REF: \${{ github.base_ref }}\n        run: node scripts/check-quality-gates.mjs`,
+        `        env:\n          BASE_REF: \${{ github.base_ref }}\n        run: node scripts/check-quality-gates.mjs`,
+      );
+      const entries = [
+        { rule: "quality-gates-step", target: "if" },
+        { rule: "required-jobs", target: "lint" },
+      ];
+      const result = check({
+        head: { ci: head },
+        exceptions: file(...entries.map((entry) => exception(entry))),
+      });
+      expect(keys(result)).toEqual(
+        expect.arrayContaining([
+          key("quality-gates-step", "if"),
+          key("required-jobs", "lint"),
+        ]),
+      );
+      expect(result.allowed).toBe(0);
+      expect(result.problems).toEqual([
+        refused(1, entries[0]),
+        refused(2, entries[1]),
+      ]);
+    });
+
+    it("for every rule of the two jobs", () => {
+      for (const rule of [
+        "tests-job",
+        "changed-lines-step",
+        "quality-gates-step",
+        "required-jobs",
+      ]) {
+        expect([rule, RULES[rule].refused]).toEqual([rule, FROZEN_JOB_RULE]);
+      }
+    });
+  });
+
   describe("are checked like the override approvals", () => {
     const problems = (patch) =>
       check({ head: lowered, exceptions: file(exception(thresholdKey, patch)) })
@@ -2714,12 +3062,11 @@ describe("exceptions", () => {
     expect(allows({ ...found }, found)).toBe(true);
     expect(allows({ ...found, value: 1 }, found)).toBe(false);
     expect(allows({ ...found, target: "branches" }, found)).toBe(false);
-    expect(
-      allows(
-        { rule: "tests-job", target: "if", value: "ignored" },
-        { rule: "tests-job", target: "if" },
-      ),
-    ).toBe(true);
+    const config = { rule: "vitest-config", target: "vitest.config.ts" };
+    expect(allows({ ...config, value: "ignored" }, config)).toBe(true);
+    // Never for a rule without exceptions.
+    const job = { rule: "tests-job", target: "if" };
+    expect(allows({ ...job }, job)).toBe(false);
     expect(
       applyExceptions(null, [found], {
         today: TODAY,
@@ -2755,7 +3102,11 @@ describe("formatResult", () => {
     const lines = formatResult(
       {
         violations: [
-          { rule: "tests-job", target: "if", message: "the job has if." },
+          {
+            rule: "vitest-config",
+            target: "vitest.config.ts",
+            message: "another config.",
+          },
         ],
         problems: ["an entry expired."],
         allowed: 0,
@@ -2765,8 +3116,8 @@ describe("formatResult", () => {
     expect(lines.slice(0, 5)).toEqual([
       "Quality gate violations:",
       "",
-      "  - the job has if.",
-      '    exception key: {"rule":"tests-job","target":"if"}',
+      "  - another config.",
+      '    exception key: {"rule":"vitest-config","target":"vitest.config.ts"}',
       "  - an entry expired.",
     ]);
     expect(lines.at(-1)).toContain(
@@ -2780,7 +3131,12 @@ describe("formatResult for rules without exceptions", () => {
     ["test-fails-todo"],
     ["test-skip"],
     ["skipped-test"],
+    ["test-mode"],
     ["canonical-copy"],
+    ["tests-job"],
+    ["changed-lines-step"],
+    ["quality-gates-step"],
+    ["required-jobs"],
   ])("says that no exception is possible for %s, instead of a key", (rule) => {
     const lines = formatResult(
       {
@@ -2841,6 +3197,22 @@ const NOT_COMPARED =
 /** The start of a copy of this check that a test puts on a base branch, with the canonical copies of this one. */
 const WITH_CANONICAL = `export const TESTS_JOB_CANONICAL = ${JSON.stringify(TESTS_JOB_CANONICAL)};\nexport const AGGREGATOR_CANONICAL = ${JSON.stringify(AGGREGATOR_CANONICAL)};\n`;
 
+/**
+ * The test-modes report for a Vitest JSON report (text): every test runs as
+ * written, and those named in `failing` are marked `fails`.
+ */
+const modesFor = (reportText, failing = []) =>
+  JSON.stringify({
+    tests: (JSON.parse(reportText).testResults ?? []).flatMap((file) =>
+      (file.assertionResults ?? []).map((test) => ({
+        file: file.name,
+        name: test.fullName,
+        mode: "run",
+        fails: failing.includes(test.fullName),
+      })),
+    ),
+  });
+
 describe("main", () => {
   let repo;
   let out;
@@ -2850,6 +3222,11 @@ describe("main", () => {
   const write = (path, text) => {
     mkdirSync(dirname(join(repo, path)), { recursive: true });
     writeFileSync(join(repo, path), text);
+    // The reporter writes the modes next to the JSON report: here every test
+    // runs as written, unless a test writes them itself afterwards.
+    if (path === "coverage/r.json") {
+      write("coverage/test-modes.json", modesFor(text));
+    }
   };
   const run = (argv, options = {}) =>
     main(argv, {
@@ -2977,6 +3354,40 @@ describe("main", () => {
       }),
     ).toBe(1);
     expect(err.join("\n")).toContain("The Vitest JSON report is missing");
+  });
+
+  // Final review of #392 (F1): the gate reads the test-modes report next to
+  // the JSON report, and fails without it.
+  it("checks the test-modes report next to the test report", async () => {
+    write("src/lib/a.test.ts", 'it("a", () => {});\n');
+    git("add", ".");
+    git("commit", "-q", "-m", "test");
+    const database = { env: { TEST_DATABASE_URL: "mysql://x/app_test" } };
+    const args = ["--base", "main", "--test-report", "coverage/r.json"];
+    write(
+      "coverage/r.json",
+      JSON.stringify({
+        testResults: [
+          {
+            name: join(repo, "src/lib/a.test.ts"),
+            assertionResults: [{ fullName: "a", status: "passed" }],
+          },
+        ],
+      }),
+    );
+    expect(await run(args, database)).toBe(0);
+    write(
+      "coverage/test-modes.json",
+      modesFor(readFileSync(join(repo, "coverage/r.json"), "utf8"), ["a"]),
+    );
+    expect(await run(args, database)).toBe(1);
+    expect(err).toContain(
+      `  - src/lib/a.test.ts: "a" is marked \`fails\`, so it passes while it fails. ${TEST_MODE_RULE}`,
+    );
+    rmSync(join(repo, "coverage/test-modes.json"));
+    err = [];
+    expect(await run(args, database)).toBe(1);
+    expect(err.join("\n")).toContain("The report of the tests' modes");
   });
 
   it("fails with a test report but without TEST_DATABASE_URL", async () => {

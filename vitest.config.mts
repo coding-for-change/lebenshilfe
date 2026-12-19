@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 import { coverageExclude, coverageInclude } from "./scripts/coverage-scope.mjs";
+import TestModesReporter from "./scripts/test-modes-reporter.mjs";
 
 // One test setup for the whole project. Run with `npm test`, or
 // `npm run test:coverage` for the coverage report in coverage/.
@@ -23,10 +24,12 @@ export default defineConfig({
   },
   test: {
     setupFiles: ["./tests/setup.ts"],
-    // Vitest's default reporters, plus a JSON report of every test. In CI,
-    // scripts/check-quality-gates.mjs reads it to fail the build when a test
-    // was skipped although the test database was there.
-    reporters: [...configDefaults.reporters, "json"],
+    // Vitest's default reporters, plus a JSON report of every test and the
+    // mode of every test (coverage/test-modes.json). In CI,
+    // scripts/check-quality-gates.mjs reads both to fail the build when a test
+    // was skipped although the test database was there, or is marked `fails`,
+    // skipped, focused or to do in any spelling.
+    reporters: [...configDefaults.reporters, "json", new TestModesReporter()],
     outputFile: { json: "./coverage/test-report.json" },
     // The database tests share one database and empty it before each test,
     // so test files run one after another.

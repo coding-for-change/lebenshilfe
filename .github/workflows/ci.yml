@@ -15,8 +15,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # Full history, so the policy check can compare its canonical copy of
+      # this job with the base branch's (origin/$GITHUB_BASE_REF).
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -28,10 +32,11 @@ jobs:
       # `on:` or `env:` differ from what the audit needs, when the workflow
       # has another top-level key (such as `defaults:`), or when the
       # repository contains an .npmrc. The script holds the canonical copy of
-      # this job: change both or neither. Only a stricter --audit-level, and
-      # steps added after the last one that only run a command (run: and
-      # shell: bash), pass without it. See "Dependency overrides and the
-      # audit gate" in AGENTS.md.
+      # this job: change both or neither. In a pull request that copy may
+      # only get stricter than the base branch's: a stricter --audit-level,
+      # and steps added after the last one that only run a command (run: and
+      # shell: bash). So a stricter job changes the copy too and becomes the
+      # floor. See "Dependency overrides and the audit gate" in AGENTS.md.
       # Each step names its shell: a step's own `shell:` wins over any
       # `defaults: run: shell:`, so a no-op shell there (such as
       # `shell: "true {0}"`) cannot make this check pass without running.

@@ -467,9 +467,10 @@ describe("other guarded files", () => {
     expectAsked(write(".github/workflows/ci.yml", "name: CI\n"), what);
   });
 
-  // Changes that only make the audit job stricter pass CI without a new
-  // canonical copy (scripts/check-dependency-policy.mjs), so the guard lets
-  // them through too; it asked before. Stricter than the file as it is.
+  // Changes that only make the audit job stricter weaken nothing, so the
+  // guard lets them through; it asked before. Stricter than the file as it
+  // is. CI also needs the same change to the canonical copy in
+  // scripts/check-dependency-policy.mjs, which the guard asks about.
   describe("stricter changes to the dependency-audit job", () => {
     const what =
       "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml";

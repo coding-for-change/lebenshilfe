@@ -19,13 +19,16 @@ import {
   approvalsOf,
   AUDIT_COMMAND,
   AUDIT_JOB,
+  baseOf,
   blocksOf,
   CANONICAL,
   checkAuditJob,
+  checkCanonicalCopy,
   checkNpmrc,
   checkOverrides,
   checkTopLevel,
   dateOf,
+  exportsAtCommit,
   differenceFrom,
   expiryWarnings,
   isSameOrStricter,
@@ -37,6 +40,7 @@ import {
   significantLines,
   stricterDifference,
   TOP_LEVEL_KEYS,
+  UsageError,
   utcDay,
   WARN_DAYS,
   WORKFLOW,
@@ -94,6 +98,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -132,6 +138,28 @@ const AUDIT_COMMAND_BEFORE =
 /** The problem checkNpmrc() reports for the .npmrc at `path`. */
 const npmrcProblem = (path) =>
   `${path}: the repository must not have an .npmrc; remove it. npm settings there can make \`npm audit\` pass with vulnerable packages in the lockfile: offline=true reports no findings, package-lock=false checks other versions than the locked ones, and npm has well over a hundred settings, too many to allow some safely. Adding an .npmrc needs a deliberate change to scripts/check-dependency-policy.mjs, approved by the code owner (AGENTS.md, section 7).`;
+
+const quoted = (text, none) => (text === null ? none : `\`${text}\``);
+
+/** The problem checkAuditJob() reports for a part of ci.yml that differs from its canonical copy. */
+const differsProblem = (line, what, expected, found, reason) =>
+  `${WORKFLOW}:${line}: ${what} differs from its canonical copy in scripts/check-dependency-policy.mjs: expected ${quoted(expected, "no more lines")}, found ${quoted(found, "nothing")}${reason === undefined ? "" : ` (${reason})`}. Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too, which may only get stricter than the base branch's.`;
+
+/** The problem checkAuditJob() reports for an audit job that is only stricter than its canonical copy. */
+const stricterProblem = (line, expected, found) =>
+  `${WORKFLOW}:${line}: the "dependency-audit" job is stricter than its canonical copy in scripts/check-dependency-policy.mjs: expected ${quoted(expected, "no more lines")}, found ${quoted(found, "nothing")}. Make the same change to the canonical copy in this pull request, so that the stricter job becomes the floor, which a later pull request cannot undo (AGENTS.md, section 7).`;
+
+/** The problem checkCanonicalCopy() reports for a canonical copy that got weaker than the base's, or changed otherwise. */
+const floorProblem = (what, where, expected, found, reason) =>
+  `scripts/check-dependency-policy.mjs: the canonical copy of ${what} is neither the same as on ${where} nor only stricter: expected ${quoted(expected, "no more lines")}, found ${quoted(found, "nothing")}${reason === undefined ? "" : ` (${reason})`}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (in the job: a stricter --audit-level, and steps added after the last one that only run a command). Any other change to it fails here; it needs a deliberate change to this comparison, approved by the code owner (AGENTS.md, section 7).`;
+
+/** The environment of the test run without what names a pull request's base, as outside a pull request. */
+const withoutPullRequest = () => {
+  const env = { ...process.env };
+  delete env.GITHUB_BASE_REF;
+  delete env.GITHUB_EVENT_NAME;
+  return env;
+};
 
 /** The problem checkTopLevel() reports for a top-level line of ci.yml. */
 const topLevelProblem = (line, text) =>
@@ -431,7 +459,7 @@ describe("checkAuditJob", () => {
     `${WORKFLOW}: the "dependency-audit" job must run exactly \`${command}\`${command === AUDIT_COMMAND ? ", or the same with a stricter --audit-level" : ""}.`;
   const job = 'the "dependency-audit" job';
   const differs = (line, what, expected, found, reason) =>
-    `${WORKFLOW}:${line}: ${what} differs from its canonical copy in scripts/check-dependency-policy.mjs: expected ${expected === null ? "no more lines" : `\`${expected}\``}, found ${found === null ? "nothing" : `\`${found}\``}${reason === undefined ? "" : ` (${reason})`}. Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too.${what === job ? " Only a stricter --audit-level, and steps added after the last one that only run a command, need neither." : ""}`;
+    differsProblem(line, what, expected, found, reason);
 
   it("passes the canonical job, whatever other jobs do", () => {
     expect(checkAuditJob(WORKFLOW_OK)).toEqual([]);
@@ -788,9 +816,11 @@ describe("checkAuditJob", () => {
     ]);
   });
 
-  // Changes that only make the job stricter pass without a new canonical
-  // copy, so they need only one pull request (AGENTS.md, section 7). Each
-  // case that passes here failed before.
+  // A change that only makes the job stricter fails until the canonical copy
+  // changes with it, in the same pull request; then it passes, and the
+  // canonical copy may only get stricter than the base branch's
+  // (checkCanonicalCopy() below), so it is the new floor (AGENTS.md,
+  // section 7).
   describe("stricter changes", () => {
     const AUDIT_STEP = `        run: ${AUDIT_COMMAND}\n        shell: bash\n`;
     /** WORKFLOW_OK with `from` replaced by `to`, asserting that `from` is there. */
@@ -805,11 +835,35 @@ describe("checkAuditJob", () => {
         `run: ${AUDIT_COMMAND}`,
         `run: ${AUDIT_COMMAND.replace("high", level)}`,
       );
+    /** CANONICAL with its audit job changed by `change`. */
+    const canonicalWith = (change) => ({
+      ...CANONICAL,
+      [AUDIT_JOB]: change(CANONICAL[AUDIT_JOB]),
+    });
+    /** CANONICAL with `lines` added after the audit job's last step. */
+    const canonicalAdded = (lines) =>
+      canonicalWith((text) => `${text}\n${lines.replace(/\n$/, "")}`);
+    const canonicalLevel = (level) =>
+      canonicalWith((text) =>
+        text.replace("--audit-level=high", `--audit-level=${level}`),
+      );
+    const job = 'the "dependency-audit" job';
 
     it.each([["moderate"], ["low"], ["info"]])(
-      "passes a stricter audit level: %s",
+      "fail with a stricter audit level alone, and pass with the canonical copy changed too: %s",
       (level) => {
-        expect(checkAuditJob(withLevel(level))).toEqual([]);
+        const text = withLevel(level);
+        const command = AUDIT_COMMAND.replace("high", level);
+        expect(checkAuditJob(text)).toEqual([
+          stricterProblem(
+            lineOf(text, `run: ${command}`),
+            `run: ${AUDIT_COMMAND}`,
+            `run: ${command}`,
+          ),
+        ]);
+        const canonical = canonicalLevel(level);
+        expect(checkAuditJob(text, { canonical })).toEqual([]);
+        expect(checkCanonicalCopy(canonical, CANONICAL, "main")).toEqual([]);
       },
     );
 
@@ -836,6 +890,18 @@ describe("checkAuditJob", () => {
           reason,
         ),
       ]);
+      // Also in the canonical copy, against the base branch's.
+      expect(
+        checkCanonicalCopy(canonicalLevel(level), CANONICAL, "main"),
+      ).toEqual([
+        floorProblem(
+          job,
+          "main",
+          `run: ${AUDIT_COMMAND}`,
+          `run: ${command}`,
+          reason,
+        ),
+      ]);
     });
 
     it("refuses a stricter audit level with anything else changed in the command", () => {
@@ -853,8 +919,24 @@ describe("checkAuditJob", () => {
           `run: ${command}`,
         ),
       ]);
+      expect(
+        checkCanonicalCopy(
+          canonicalWith((text) => text.replace(AUDIT_COMMAND, command)),
+          CANONICAL,
+          "main",
+        ),
+      ).toEqual([
+        floorProblem(job, "main", `run: ${AUDIT_COMMAND}`, `run: ${command}`),
+      ]);
     });
 
+    const STEP_FIRST = {
+      "a check step": "- name: Check licenses",
+      "a check step without a name, its keys in another order": "- shell: bash",
+      "a step with a run: block, comments and blank lines":
+        "- name: Audit production dependencies",
+      "two steps": "- run: echo one",
+    };
     it.each([
       [
         "a check step",
@@ -872,17 +954,39 @@ describe("checkAuditJob", () => {
         "two steps",
         "      - run: echo one\n        shell: bash\n      - name: Two\n        run: >-\n          echo\n          two\n        shell: bash\n",
       ],
-    ])("passes %s added after the last step", (_, lines) => {
-      expect(withAdded(lines)).not.toEqual(WORKFLOW_OK);
-      expect(checkAuditJob(withAdded(lines))).toEqual([]);
-    });
+    ])(
+      "fail with %s added after the last step alone, and pass with the canonical copy changed too",
+      (name, lines) => {
+        const text = withAdded(lines);
+        expect(text).not.toEqual(WORKFLOW_OK);
+        expect(checkAuditJob(text)).toEqual([
+          stricterProblem(
+            lineOf(text, STEP_FIRST[name]),
+            null,
+            STEP_FIRST[name],
+          ),
+        ]);
+        const canonical = canonicalAdded(lines);
+        expect(checkAuditJob(text, { canonical })).toEqual([]);
+        expect(checkCanonicalCopy(canonical, CANONICAL, "main")).toEqual([]);
+      },
+    );
 
-    it("passes a stricter audit level and an added step together", () => {
+    it("pass a stricter audit level and an added step together, with the canonical copy", () => {
+      const step = "      - run: echo done\n        shell: bash\n";
       const text = withLevel("moderate").replace(
         `${AUDIT_COMMAND.replace("high", "moderate")}\n        shell: bash\n`,
-        `${AUDIT_COMMAND.replace("high", "moderate")}\n        shell: bash\n      - run: echo done\n        shell: bash\n`,
+        `${AUDIT_COMMAND.replace("high", "moderate")}\n        shell: bash\n${step}`,
       );
-      expect(checkAuditJob(text)).toEqual([]);
+      expect(checkAuditJob(text)).toHaveLength(1);
+      const canonical = canonicalWith((each) =>
+        `${each}\n${step.replace(/\n$/, "")}`.replace(
+          "--audit-level=high",
+          "--audit-level=moderate",
+        ),
+      );
+      expect(checkAuditJob(text, { canonical })).toEqual([]);
+      expect(checkCanonicalCopy(canonical, CANONICAL, "main")).toEqual([]);
     });
 
     // Each line is the first that is refused.
@@ -990,6 +1094,10 @@ describe("checkAuditJob", () => {
       expect(problems.at(-1)).toBe(
         differs(line, job, null, found, ADDED_STEP_RULE),
       );
+      // Also in the canonical copy, against the base branch's.
+      expect(
+        checkCanonicalCopy(canonicalAdded(lines), CANONICAL, "main"),
+      ).toEqual([floorProblem(job, "main", null, found, ADDED_STEP_RULE)]);
     });
 
     it("refuses `continue-on-error:` and `if:` in an added step also by name", () => {
@@ -1216,7 +1324,11 @@ function runStep(shell, script, cwd) {
   const [command, ...args] = shell
     .split(" ")
     .map((part) => (part === "{0}" ? file : part));
-  return spawnSync(command, args, { cwd, encoding: "utf8" });
+  return spawnSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    env: withoutPullRequest(),
+  });
 }
 
 // A workflow-level `defaults:` is refused by the policy step, and a job-level
@@ -1668,6 +1780,10 @@ const validFiles = (now = TODAY) => {
   };
 };
 
+/** What main() says when there is no base branch to compare the canonical copy with. */
+const NO_BASE =
+  "Dependency policy: no base branch to compare the canonical copy with (no --base, and GITHUB_BASE_REF is not set, as outside a pull request).";
+
 describe("main", () => {
   let dir;
   let out;
@@ -1679,6 +1795,7 @@ describe("main", () => {
       now,
       log: (text) => out.push(text),
       error: (text) => err.push(text),
+      env: {},
     });
   };
 
@@ -1692,17 +1809,18 @@ describe("main", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("passes and counts the approved overrides", () => {
-    expect(run(validFiles())).toBe(0);
+  it("passes and counts the approved overrides", async () => {
+    expect(await run(validFiles())).toBe(0);
     expect(out).toEqual([
       "Dependency policy: 1 override, all approved; the audit job runs unconditionally.",
+      NO_BASE,
     ]);
     expect(err).toEqual([]);
   });
 
-  it("passes without overrides, approval file or .npmrc", () => {
+  it("passes without overrides, approval file or .npmrc", async () => {
     expect(
-      run({
+      await run({
         ...validFiles(),
         "package.json": { name: "x" },
         [APPROVALS]: null,
@@ -1710,12 +1828,14 @@ describe("main", () => {
     ).toBe(0);
     expect(out).toEqual([
       "Dependency policy: 0 overrides, all approved; the audit job runs unconditionally.",
+      NO_BASE,
     ]);
   });
 
-  // The repository's own workflow, made stricter in one pull request: no
-  // change to the canonical copy is needed (AGENTS.md, section 7).
-  it("passes the repository's workflow with a stricter audit level and a check step added at the end", () => {
+  // The repository's own workflow, made stricter, without the same change to
+  // the canonical copy: it fails, or a later pull request could undo it
+  // unnoticed (AGENTS.md, section 7). It passed before.
+  it("fails the repository's workflow with a stricter audit level and a check step added at the end, until the canonical copy changes too", async () => {
     const ci = readFileSync(join(REPO, WORKFLOW), "utf8");
     const audit = `        run: ${AUDIT_COMMAND}\n        shell: bash\n`;
     expect(ci).toContain(audit);
@@ -1723,26 +1843,31 @@ describe("main", () => {
       audit,
       `${audit.replace("=high", "=moderate")}\n      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n`,
     );
-    expect(run({ ...validFiles(), [WORKFLOW]: stricter })).toBe(0);
-    expect(err).toEqual([]);
+    expect(await run({ ...validFiles(), [WORKFLOW]: stricter })).toBe(1);
+    const moderate = AUDIT_COMMAND.replace("high", "moderate");
+    expect(err).toEqual([
+      "Dependency policy violations:\n",
+      `  - ${stricterProblem(lineOf(stricter, moderate), `run: ${AUDIT_COMMAND}`, `run: ${moderate}`)}`,
+      expect.stringContaining("See "),
+    ]);
     const looser = ci.replace(audit, audit.replace("=high", "=critical"));
-    expect(run({ ...validFiles(), [WORKFLOW]: looser })).toBe(1);
+    expect(await run({ ...validFiles(), [WORKFLOW]: looser })).toBe(1);
   });
 
-  it("says overrides for more than one", () => {
+  it("says overrides for more than one", async () => {
     const files = validFiles();
     files["package.json"].overrides.bar = "2";
     files[APPROVALS].overrides.bar = approval({
       value: "2",
       reviewBy: files[APPROVALS].overrides.foo.reviewBy,
     });
-    expect(run(files)).toBe(0);
+    expect(await run(files)).toBe(0);
     expect(out[0]).toMatch(/^Dependency policy: 2 overrides,/);
   });
 
-  it("lists every violation of every file and returns 1", () => {
+  it("lists every violation of every file and returns 1", async () => {
     expect(
-      run({
+      await run({
         ...validFiles(),
         "package.json": {
           overrides: { foo: "1.2.3", bar: "1" },
@@ -1755,45 +1880,46 @@ describe("main", () => {
         ".npmrc": "audit=false\nomit=dev\n",
       }),
     ).toBe(1);
-    expect(out).toEqual([]);
+    expect(out).toEqual([NO_BASE]);
     const critical = AUDIT_COMMAND.replace("high", "critical");
     expect(err).toEqual([
       "Dependency policy violations:\n",
       '  - package.json: "resolutions" is not allowed; use an approved npm override.',
       `  - override "bar" is not approved in ${APPROVALS}.`,
       `  - ${WORKFLOW}: the "dependency-audit" job must run exactly \`${AUDIT_COMMAND}\`, or the same with a stricter --audit-level.`,
-      `  - ${WORKFLOW}:${lineOf(WORKFLOW_OK, AUDIT_COMMAND)}: the "dependency-audit" job differs from its canonical copy in scripts/check-dependency-policy.mjs: expected \`run: ${AUDIT_COMMAND}\`, found \`run: ${critical}\` (--audit-level may only stay high, moderate, low or info). Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too. Only a stricter --audit-level, and steps added after the last one that only run a command, need neither.`,
+      `  - ${differsProblem(lineOf(WORKFLOW_OK, AUDIT_COMMAND), 'the "dependency-audit" job', `run: ${AUDIT_COMMAND}`, `run: ${critical}`, "--audit-level may only stay high, moderate, low or info")}`,
       `  - ${npmrcProblem(".npmrc")}`,
       '\nSee "Dependency overrides and the audit gate" in AGENTS.md: fix the cause (upgrade, replace or remove the package); an override needs a person\'s approval.',
     ]);
   });
 
-  it("checks review dates against the given day", () => {
+  it("checks review dates against the given day", async () => {
     const files = validFiles();
-    expect(run(files)).toBe(0);
+    expect(await run(files)).toBe(0);
     const later = new Date(TODAY.getTime() + 61 * 24 * 60 * 60 * 1000);
-    expect(run(files, later)).toBe(1);
+    expect(await run(files, later)).toBe(1);
     expect(err[1]).toMatch(/^ {2}- approval of "foo" expired on /);
   });
 
-  it("warns, as a GitHub annotation, when an approval expires within 30 days, and still passes", () => {
+  it("warns, as a GitHub annotation, when an approval expires within 30 days, and still passes", async () => {
     const files = validFiles();
     const reviewBy = files[APPROVALS].overrides.foo.reviewBy;
     const soon = new Date(TODAY.getTime() + 50 * 24 * 60 * 60 * 1000);
-    expect(run(files, soon)).toBe(0);
+    expect(await run(files, soon)).toBe(0);
     expect(out).toEqual([
       `::warning file=${APPROVALS}::Dependency policy: the approval of override "foo" expires on ${reviewBy} (in 10 days); after that the audit job fails on every pull request. Check whether a real fix exists, then remove the override or renew the approval in ${APPROVALS}.`,
       "Dependency policy: 1 override, all approved; the audit job runs unconditionally.",
+      NO_BASE,
     ]);
     expect(err).toEqual([]);
   });
 
-  it("warns also when something else fails", () => {
+  it("warns also when something else fails", async () => {
     const files = validFiles();
     files[".npmrc"] = "omit=dev\n";
     const soon = new Date(TODAY.getTime() + 59 * 24 * 60 * 60 * 1000);
-    expect(run(files, soon)).toBe(1);
-    expect(out).toHaveLength(1);
+    expect(await run(files, soon)).toBe(1);
+    expect(out).toHaveLength(2);
     expect(out[0]).toMatch(/^::warning file=.* \(in 1 day\);/);
   });
 
@@ -1818,8 +1944,13 @@ describe("main", () => {
   // The job's env: comes right after its runs-on:.
   const jobEnvLine = lineOf(WORKFLOW_OK, "    runs-on: ubuntu-latest") + 1;
   const workflowEnv = (found) =>
-    `${WORKFLOW}:${envLine}: the workflow-level "env:" differs from its canonical copy in scripts/check-dependency-policy.mjs: expected no more lines, found \`${found}\`.`;
-  const jobEnv = `${WORKFLOW}:${jobEnvLine}: the "dependency-audit" job differs from its canonical copy in scripts/check-dependency-policy.mjs: expected \`steps:\`, found \`env:\`.`;
+    differsProblem(envLine, 'the workflow-level "env:"', null, found);
+  const jobEnv = differsProblem(
+    jobEnvLine,
+    'the "dependency-audit" job',
+    "steps:",
+    "env:",
+  );
   it.each([
     ["omit=dev in .npmrc", { ".npmrc": "omit=dev\n" }, npmrcProblem(".npmrc")],
     [
@@ -1905,33 +2036,584 @@ describe("main", () => {
       },
       topLevelProblem(1, "defaults :"),
     ],
-  ])("fails with %s, and names it", (_, patch, problem) => {
-    expect(run({ ...validFiles(), ...patch })).toBe(1);
-    expect(out).toEqual([]);
+  ])("fails with %s, and names it", async (_, patch, problem) => {
+    expect(await run({ ...validFiles(), ...patch })).toBe(1);
+    expect(out).toEqual([NO_BASE]);
     expect(err[0]).toBe("Dependency policy violations:\n");
     expect(err.some((line) => line.startsWith(`  - ${problem}`))).toBe(true);
   });
 
-  it("refuses every override when the approval file is missing", () => {
-    expect(run({ ...validFiles(), [APPROVALS]: null })).toBe(1);
+  it("refuses every override when the approval file is missing", async () => {
+    expect(await run({ ...validFiles(), [APPROVALS]: null })).toBe(1);
     expect(err).toContain(
       `  - override "foo" is not approved in ${APPROVALS}.`,
     );
   });
 
-  it("throws when a required file is missing or not JSON", () => {
-    expect(() => run({ ...validFiles(), [WORKFLOW]: null })).toThrow(/ENOENT/);
-    expect(() => run({ "package.json": "{ nope" })).toThrow(SyntaxError);
+  it("throws when a required file is missing or not JSON", async () => {
+    await expect(run({ ...validFiles(), [WORKFLOW]: null })).rejects.toThrow(
+      /ENOENT/,
+    );
+    await expect(run({ "package.json": "{ nope" })).rejects.toThrow(
+      SyntaxError,
+    );
     rmSync(join(dir, "package.json"));
-    expect(() => run({})).toThrow(/ENOENT/);
+    await expect(run({})).rejects.toThrow(/ENOENT/);
+  });
+});
+
+describe("checkCanonicalCopy", () => {
+  const job = 'the "dependency-audit" job';
+  const STEP =
+    "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash";
+  /** CANONICAL with its audit job changed by `change`. */
+  const withJob = (change) => ({
+    ...CANONICAL,
+    [AUDIT_JOB]: change(CANONICAL[AUDIT_JOB]),
+  });
+  /** A base whose canonical copy already has the check step and a lower level. */
+  const STRICTER_BASE = withJob(
+    (text) =>
+      `${text.replace("--audit-level=high", "--audit-level=moderate")}\n${STEP}`,
+  );
+
+  it("passes the same copy, also with comments, blank lines and other action versions", () => {
+    expect(checkCanonicalCopy(CANONICAL, CANONICAL, "main")).toEqual([]);
+    const noisy = withJob((text) =>
+      text
+        .replace("    steps:\n", "\n    # The steps.\n    steps:\n")
+        .replace("actions/checkout@v7", "actions/checkout@v9"),
+    );
+    expect(checkCanonicalCopy(noisy, CANONICAL, "main")).toEqual([]);
+  });
+
+  it("passes a copy that is only stricter than the base's", () => {
+    expect(checkCanonicalCopy(STRICTER_BASE, CANONICAL, "main")).toEqual([]);
+  });
+
+  // The gap of the stricter rule: a later pull request removed a step that an
+  // earlier one had added, or lowered a raised level, and CI passed, since it
+  // compared only with the pull request's own canonical copy.
+  it("fails when a later pull request removes a step an earlier one added", () => {
+    const removed = withJob((text) =>
+      text.replace("--audit-level=high", "--audit-level=moderate"),
+    );
+    expect(checkCanonicalCopy(removed, STRICTER_BASE, "origin/main")).toEqual([
+      floorProblem(job, "origin/main", "- name: Check licenses", null),
+    ]);
+  });
+
+  it("fails when a later pull request lowers a raised audit level", () => {
+    const lowered = withJob((text) => `${text}\n${STEP}`);
+    expect(checkCanonicalCopy(lowered, STRICTER_BASE, "origin/main")).toEqual([
+      floorProblem(
+        job,
+        "origin/main",
+        `run: ${AUDIT_COMMAND.replace("high", "moderate")}`,
+        `run: ${AUDIT_COMMAND}`,
+        "--audit-level may only stay moderate, low or info",
+      ),
+    ]);
+  });
+
+  it.each([
+    [
+      "another Node.js version",
+      job,
+      withJob((text) => text.replace('"22"', '"24"')),
+      'node-version: "22"',
+      'node-version: "24"',
+    ],
+    [
+      "no full history",
+      job,
+      withJob((text) =>
+        text.replace("        with:\n          fetch-depth: 0\n", ""),
+      ),
+      "with:",
+      "- name: Setup Node.js",
+    ],
+    [
+      "a step between the others",
+      job,
+      withJob((text) =>
+        text.replace(
+          "      - name: Audit dependencies",
+          `${STEP}\n      - name: Audit dependencies`,
+        ),
+      ),
+      "- name: Audit dependencies (fail on high/critical)",
+      "- name: Check licenses",
+    ],
+    [
+      "a key on the job",
+      job,
+      withJob((text) =>
+        text.replace("    steps:\n", "    timeout-minutes: 5\n    steps:\n"),
+      ),
+      "steps:",
+      "timeout-minutes: 5",
+    ],
+    [
+      "another trigger",
+      '"on:"',
+      { ...CANONICAL, on: `${CANONICAL.on}\n  merge_group:` },
+      null,
+      "merge_group:",
+    ],
+    [
+      "another workflow-level variable",
+      '"env:"',
+      {
+        ...CANONICAL,
+        env: `${CANONICAL.env}\n  NODE_OPTIONS: --require ./x.js`,
+      },
+      null,
+      "NODE_OPTIONS: --require ./x.js",
+    ],
+  ])(
+    "fails a change that is not stricter: %s",
+    (_, what, copy, expected, found) => {
+      expect(checkCanonicalCopy(copy, CANONICAL, "main")).toEqual([
+        floorProblem(what, "main", expected, found),
+      ]);
+    },
+  );
+
+  it("fails when a part of the base's copy is gone, and passes a new part", () => {
+    const withoutEnv = { ...CANONICAL };
+    delete withoutEnv.env;
+    expect(checkCanonicalCopy(withoutEnv, CANONICAL, "main")).toEqual([
+      'scripts/check-dependency-policy.mjs: the canonical copy of "env:" is gone or no text, while main has one: the canonical copy may only get stricter (AGENTS.md, section 7).',
+    ]);
+    expect(
+      checkCanonicalCopy(
+        CANONICAL,
+        { [AUDIT_JOB]: CANONICAL[AUDIT_JOB] },
+        "main",
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails when the base's copy of the check has no canonical copy", () => {
+    for (const base of [undefined, null, "text"]) {
+      expect(checkCanonicalCopy(CANONICAL, base, "main")).toEqual([
+        "scripts/check-dependency-policy.mjs on main has no canonical copy (CANONICAL) to compare this one with, so this check cannot tell whether the canonical copy got weaker.",
+      ]);
+    }
+  });
+});
+
+describe("exportsAtCommit", () => {
+  let repo;
+  const git = (...args) =>
+    spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+
+  beforeEach(() => {
+    repo = mkdtempSync(join(tmpdir(), "dependency-policy-exports-"));
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.test");
+    git("config", "user.name", "Test");
+    git("config", "commit.gpgsign", "false");
+    writeFiles(repo, {
+      "scripts/a.mjs":
+        'import { B } from "./b.mjs";\nexport const A = `a${B}`;\nexport const C = { c: [1] };\nconsole.log("loaded");\nprocess.exitCode = 3;\n',
+      "scripts/b.mjs": 'export const B = "b";\n',
+    });
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+  });
+
+  afterEach(() => {
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("reads the exports of a copy at a commit, in a process of their own", () => {
+    const before = process.exitCode;
+    expect(
+      exportsAtCommit({
+        root: repo,
+        ref: "main",
+        entry: "a.mjs",
+        files: ["b.mjs"],
+        names: ["A", "C", "MISSING"],
+      }),
+    ).toEqual({ A: "ab", C: { c: [1] } });
+    // What the copy did while it loaded stayed in its own process.
+    expect(process.exitCode).toBe(before);
+  });
+
+  it("is null without the copy, and throws when it cannot be loaded", () => {
+    expect(
+      exportsAtCommit({ root: repo, ref: "main", entry: "x.mjs", names: [] }),
+    ).toBeNull();
+    expect(() =>
+      exportsAtCommit({ root: repo, ref: "main", entry: "a.mjs", names: [] }),
+    ).toThrow(/^scripts\/a\.mjs on main could not be loaded: .*b\.mjs/s);
+    writeFiles(repo, { "scripts/c.mjs": "process.exit(5);\n" });
+    git("add", "-A");
+    git("commit", "-q", "-m", "a copy that stops while it loads");
+    expect(() =>
+      exportsAtCommit({ root: repo, ref: "main", entry: "c.mjs", names: [] }),
+    ).toThrow("scripts/c.mjs on main could not be loaded: exit 5");
+  });
+});
+
+describe("baseOf", () => {
+  it("reads --base, in both forms", () => {
+    expect(baseOf(["--base", "origin/main"], {})).toBe("origin/main");
+    expect(baseOf(["--base=main"], { GITHUB_BASE_REF: "x" })).toBe("main");
+  });
+
+  it("is origin/$GITHUB_BASE_REF in a pull request run, and null outside one", () => {
+    expect(
+      baseOf([], {
+        GITHUB_BASE_REF: "main",
+        GITHUB_EVENT_NAME: "pull_request",
+      }),
+    ).toBe("origin/main");
+    expect(baseOf([], {})).toBeNull();
+    expect(
+      baseOf([], { GITHUB_BASE_REF: "", GITHUB_EVENT_NAME: "push" }),
+    ).toBeNull();
+  });
+
+  it.each([
+    [["--nope"], "Unknown argument: --nope"],
+    [["--base"], '--base needs a git ref, got ""'],
+    [["--base", "-x"], '--base needs a git ref, got "-x"'],
+    [["--base="], '--base needs a git ref, got ""'],
+  ])("refuses %j", (argv, message) => {
+    expect(() => baseOf(argv, {})).toThrow(UsageError);
+    expect(() => baseOf(argv, {})).toThrow(message);
+  });
+
+  it("refuses a pull request run without GITHUB_BASE_REF", () => {
+    for (const event of ["pull_request", "pull_request_target"]) {
+      expect(() => baseOf([], { GITHUB_EVENT_NAME: event })).toThrow(
+        "GITHUB_BASE_REF is not set in a pull request run",
+      );
+    }
+  });
+});
+
+// The whole route on a throwaway git repository, with this script as each
+// branch has it, run as CI runs it.
+describe("main, against the base branch", () => {
+  let repo;
+  const git = (...args) =>
+    spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+  const write = (files) => writeFiles(repo, files);
+  const commit = (message) => {
+    git("add", "-A");
+    expect(git("commit", "-q", "-m", message).status).toBe(0);
+  };
+  const check = (args = ["--base", "main"], env = withoutPullRequest()) =>
+    spawnSync(process.execPath, [SELF_SCRIPT, ...args], {
+      cwd: repo,
+      encoding: "utf8",
+      env,
+    });
+  const SELF_SCRIPT = "scripts/check-dependency-policy.mjs";
+  const script = readFileSync(SCRIPT, "utf8");
+  const ci = readFileSync(join(REPO, WORKFLOW), "utf8");
+  const AUDIT_STEP = `        run: ${AUDIT_COMMAND}\n        shell: bash\n`;
+  const CHECK_STEP =
+    "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n";
+  const LAST_CANONICAL_LINES =
+    "        run: ${AUDIT_COMMAND}\n        shell: bash`,\n};";
+  const moderate = AUDIT_COMMAND.replace("high", "moderate");
+  /** ci.yml with a stricter audit level and a check step at the end of the audit job. */
+  const stricterCi = ci.replace(
+    AUDIT_STEP,
+    `${AUDIT_STEP.replace("=high", "=moderate")}\n${CHECK_STEP}`,
+  );
+  /** This script with the same change to its canonical copy. */
+  const stricterScript = script
+    .replace(
+      '"npm audit --audit-level=high ',
+      '"npm audit --audit-level=moderate ',
+    )
+    .replace(
+      LAST_CANONICAL_LINES,
+      LAST_CANONICAL_LINES.replace(
+        "`,\n};",
+        `\n${CHECK_STEP.trimEnd()}\`,\n};`,
+      ),
+    );
+
+  beforeEach(() => {
+    repo = mkdtempSync(join(tmpdir(), "dependency-policy-base-"));
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.test");
+    git("config", "user.name", "Test");
+    git("config", "commit.gpgsign", "false");
+    write({ ...validFiles(utcDay()), [WORKFLOW]: ci, [SELF_SCRIPT]: script });
+    commit("base");
+    git("checkout", "-q", "-b", "feature");
+  });
+
+  afterEach(() => {
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  /** main() in this process, with this check's own canonical copy, in the repository. */
+  const inProcess = async (argv = ["--base", "main"], env = {}) => {
+    const out = [];
+    const err = [];
+    const code = await main({
+      cwd: repo,
+      now: new Date(),
+      log: (text) => out.push(text),
+      error: (text) => err.push(text),
+      argv,
+      env,
+    });
+    return { code, out, err };
+  };
+
+  it("compares in this process too, and says what it compared", async () => {
+    expect(await inProcess()).toEqual({
+      code: 0,
+      out: [
+        "Dependency policy: 1 override, all approved; the audit job runs unconditionally.",
+        "Dependency policy: the canonical copy is compared with the one on main.",
+      ],
+      err: [],
+    });
+    git("update-ref", "refs/remotes/origin/main", "main");
+    expect((await inProcess([], { GITHUB_BASE_REF: "main" })).out.at(-1)).toBe(
+      "Dependency policy: the canonical copy is compared with the one on origin/main.",
+    );
+  });
+
+  it("fails in this process when the base's canonical copy is stricter than this one", async () => {
+    git("checkout", "-q", "main");
+    write({ [WORKFLOW]: stricterCi, [SELF_SCRIPT]: stricterScript });
+    commit("pull request A: a stricter audit job");
+    git("checkout", "-q", "feature");
+    expect(git("merge", "-q", "main").status).toBe(0);
+    // This branch takes both back.
+    write({ [WORKFLOW]: ci, [SELF_SCRIPT]: script });
+    const result = await inProcess();
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(
+      `  - ${floorProblem('the "dependency-audit" job', "main", `run: ${moderate}`, `run: ${AUDIT_COMMAND}`, "--audit-level may only stay moderate, low or info")}`,
+    );
+    expect(result.out).toEqual([
+      "Dependency policy: the canonical copy is compared with the one on main.",
+    ]);
+  });
+
+  it("says so in this process when the base has no copy yet, and stops on bad arguments or an unknown base", async () => {
+    git("checkout", "-q", "main");
+    git("rm", "-q", SELF_SCRIPT);
+    commit("no check yet");
+    git("checkout", "-q", "-B", "feature");
+    expect((await inProcess()).out.at(-1)).toBe(
+      `Dependency policy: main has no ${SELF_SCRIPT} yet, so the canonical copy is not compared with the base branch's.`,
+    );
+    let result = await inProcess(["--base", "no-such-branch"]);
+    expect(result.code).toBe(2);
+    expect(result.err[0]).toMatch(
+      /^Could not compare the canonical copy with no-such-branch\. Is the base fetched, with enough history for a merge base \(fetch-depth: 0\)\?\n/,
+    );
+    result = await inProcess(["--base"]);
+    expect(result).toEqual({
+      code: 2,
+      out: [],
+      err: [
+        '--base needs a git ref, got ""\n',
+        "Usage: node scripts/check-dependency-policy.mjs [--base <git ref>] (in a pull request run the base is origin/$GITHUB_BASE_REF)",
+      ],
+    });
+    expect(
+      (await inProcess([], { GITHUB_EVENT_NAME: "pull_request" })).code,
+    ).toBe(2);
+  });
+
+  it("changes only what the fixtures expect", () => {
+    expect(stricterScript).not.toBe(script);
+    expect(stricterScript.split("--audit-level=moderate")).toHaveLength(2);
+    expect(stricterScript).toContain(
+      `        shell: bash\n${CHECK_STEP.trimEnd()}\`,\n};`,
+    );
+    expect(stricterCi).toContain(moderate);
+  });
+
+  it("passes an unchanged branch, and says what it compared", () => {
+    const result = check();
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(
+      "Dependency policy: the canonical copy is compared with the one on main.\n",
+    );
+  });
+
+  it("says so when the base has no copy of the check yet (the bootstrap)", () => {
+    git("checkout", "-q", "main");
+    git("rm", "-q", SELF_SCRIPT);
+    commit("no check yet");
+    git("checkout", "-q", "-B", "feature");
+    write({ [SELF_SCRIPT]: stricterScript, [WORKFLOW]: stricterCi });
+    const result = check();
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(
+      `Dependency policy: main has no ${SELF_SCRIPT} yet, so the canonical copy is not compared with the base branch's.\n`,
+    );
+  });
+
+  it("fails a stricter job without the same change to the canonical copy", () => {
+    write({ [WORKFLOW]: stricterCi });
+    const result = check();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      `  - ${stricterProblem(lineOf(stricterCi, moderate), `run: ${AUDIT_COMMAND}`, `run: ${moderate}`)}\n`,
+    );
+  });
+
+  it("passes a stricter job with the canonical copy changed in the same pull request", () => {
+    write({ [WORKFLOW]: stricterCi, [SELF_SCRIPT]: stricterScript });
+    const result = check();
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
+  it("finds the base through GITHUB_BASE_REF in a pull request run", () => {
+    git("update-ref", "refs/remotes/origin/main", "main");
+    write({ [WORKFLOW]: stricterCi, [SELF_SCRIPT]: stricterScript });
+    const env = {
+      ...withoutPullRequest(),
+      GITHUB_BASE_REF: "main",
+      GITHUB_EVENT_NAME: "pull_request",
+    };
+    const result = check([], env);
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(
+      "the canonical copy is compared with the one on origin/main.",
+    );
+  });
+
+  describe("after a pull request made the job stricter", () => {
+    beforeEach(() => {
+      git("checkout", "-q", "main");
+      write({ [WORKFLOW]: stricterCi, [SELF_SCRIPT]: stricterScript });
+      commit("pull request A: a stricter audit job");
+      git("checkout", "-q", "feature");
+      expect(git("merge", "-q", "main").status).toBe(0);
+    });
+
+    it("passes the next pull request", () => {
+      expect(check()).toMatchObject({ status: 0, stderr: "" });
+    });
+
+    // The gap this closes: each of these passed before.
+    it("fails a later pull request that removes the added step, also from the canonical copy", () => {
+      write({
+        [WORKFLOW]: stricterCi.replace(CHECK_STEP, ""),
+        [SELF_SCRIPT]: stricterScript.replace(`\n${CHECK_STEP.trimEnd()}`, ""),
+      });
+      const result = check();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        `  - ${floorProblem('the "dependency-audit" job', "main", "- name: Check licenses", null)}\n`,
+      );
+    });
+
+    it("fails a later pull request that lowers the audit level again, also in the canonical copy", () => {
+      write({
+        [WORKFLOW]: stricterCi.replace("=moderate", "=high"),
+        [SELF_SCRIPT]: stricterScript.replace(
+          "--audit-level=moderate",
+          "--audit-level=high",
+        ),
+      });
+      const result = check();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        "--audit-level may only stay moderate, low or info",
+      );
+    });
+
+    it("fails a later pull request that removes the step from the job only", () => {
+      write({ [WORKFLOW]: stricterCi.replace(CHECK_STEP, "") });
+      const result = check();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        'the "dependency-audit" job differs from its canonical copy',
+      );
+    });
+  });
+
+  it("fails a canonical copy changed in a way that is not stricter, with the job", () => {
+    const newCi = ci.replace(
+      'node-version: "22"\n\n      # Fails',
+      'node-version: "24"\n\n      # Fails',
+    );
+    const newScript = script.replace(
+      'node-version: "22"\n      - name: Check dependency overrides',
+      'node-version: "24"\n      - name: Check dependency overrides',
+    );
+    expect(newCi).not.toBe(ci);
+    expect(newScript).not.toBe(script);
+    write({ [WORKFLOW]: newCi, [SELF_SCRIPT]: newScript });
+    const result = check();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      `  - ${floorProblem('the "dependency-audit" job', "main", 'node-version: "22"', 'node-version: "24"')}\n`,
+    );
+    expect(result.stderr).not.toContain("differs from its canonical copy");
+  });
+
+  it("fails when the base's copy of the check has no canonical copy, and stops when it cannot be loaded", () => {
+    git("checkout", "-q", "main");
+    write({ [SELF_SCRIPT]: "export const OTHER = 1;\n" });
+    commit("a copy without CANONICAL");
+    git("checkout", "-q", "feature");
+    git("merge", "-q", "-X", "theirs", "main");
+    write({ [SELF_SCRIPT]: script });
+    let result = check();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "  - scripts/check-dependency-policy.mjs on main has no canonical copy (CANONICAL) to compare this one with",
+    );
+    git("checkout", "-q", "main");
+    write({ [SELF_SCRIPT]: 'throw new Error("broken on purpose");\n' });
+    commit("a broken copy");
+    git("checkout", "-q", "feature");
+    git("merge", "-q", "-X", "theirs", "main");
+    write({ [SELF_SCRIPT]: script });
+    result = check();
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("scripts/check-dependency-policy.mjs on ");
+    expect(result.stderr).toContain("broken on purpose");
+  });
+
+  it("stops when the base cannot be compared with, or on bad arguments", () => {
+    let result = check(["--base", "no-such-branch"]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(
+      "Could not compare the canonical copy with no-such-branch. Is the base fetched, with enough history for a merge base (fetch-depth: 0)?",
+    );
+    result = check(["--nope"]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("Unknown argument: --nope");
+    result = check([], {
+      ...withoutPullRequest(),
+      GITHUB_EVENT_NAME: "pull_request",
+    });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("GITHUB_BASE_REF is not set");
   });
 });
 
 // The script as CI runs it, as a process.
 describe("command line", () => {
   let dir;
-  const node = (args, cwd = dir) =>
-    spawnSync(process.execPath, args, { cwd, encoding: "utf8" });
+  const node = (args, cwd = dir, env = withoutPullRequest()) =>
+    spawnSync(process.execPath, args, { cwd, encoding: "utf8", env });
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "dependency-policy-cli-"));
@@ -1946,7 +2628,7 @@ describe("command line", () => {
     const result = node([SCRIPT]);
     expect(result.status).toBe(0);
     expect(result.stdout).toBe(
-      "Dependency policy: 1 override, all approved; the audit job runs unconditionally.\n",
+      `Dependency policy: 1 override, all approved; the audit job runs unconditionally.\n${NO_BASE}\n`,
     );
     expect(result.stderr).toBe("");
   });
@@ -1958,7 +2640,7 @@ describe("command line", () => {
     });
     const result = node([SCRIPT]);
     expect(result.status).toBe(1);
-    expect(result.stdout).toBe("");
+    expect(result.stdout).toBe(`${NO_BASE}\n`);
     expect(result.stderr).toContain(`  - ${npmrcProblem(".npmrc")}\n`);
   });
 

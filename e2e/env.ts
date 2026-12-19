@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import path from "node:path";
 import type { E2eAppEnvName } from "../playwright.app-env";
 
 // The environment of one end-to-end run, in one place: ports, the database,
@@ -30,19 +31,32 @@ export const IMAGES = {
   s3: "rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2",
 } as const;
 
-/** A port nothing listens on right now (asked from the OS, synchronously). */
+/** The ports this run has picked so far, so none is picked twice. */
+const pickedPorts: string[] = [];
+
+/**
+ * A port nothing listens on right now, outside the range the OS hands out to
+ * outgoing connections: the app, MySQL and S3 bind it only after the build,
+ * and a port from that range could be taken by then (see
+ * scripts/e2e-free-port.mjs). Synchronous, because the config needs it.
+ */
 function freePort(): number {
-  const script =
-    "const s=require('node:net').createServer();" +
-    "s.listen(0,'127.0.0.1',()=>{process.stdout.write(String(s.address().port));s.close()})";
   return Number(
-    execFileSync(process.execPath, ["-e", script], { encoding: "utf8" }),
+    execFileSync(
+      process.execPath,
+      [
+        path.join(__dirname, "..", "scripts", "e2e-free-port.mjs"),
+        ...pickedPorts,
+      ],
+      { encoding: "utf8" },
+    ),
   );
 }
 
 /** Reads a port from process.env, or picks a free one and stores it there. */
 function portFrom(name: string): number {
   process.env[name] ??= String(freePort());
+  pickedPorts.push(process.env[name]);
   return Number(process.env[name]);
 }
 

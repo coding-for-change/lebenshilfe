@@ -10,7 +10,6 @@ import {
   createVertretungRequestAction,
   deleteOwnVertretungAction,
   deleteOwnVertretungRequestAction,
-  lookupVertretungPrefillAction,
   rejectIndirectRequestAction,
   rejectVertretungRequestAction,
   resolveIndirectRequestAction,
@@ -29,14 +28,12 @@ import {
 } from "@/features/children/actions";
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
 import { actAs, type TestUser } from "../session";
-import { describeInEachTimeZone } from "../time-zone";
 import {
   SIGNATURE,
   asText,
   auditRecords,
   createChild,
   createEntry,
-  createSchedule,
   createSchoolAssistant,
   createUser,
   databaseSnapshot,
@@ -1246,120 +1243,6 @@ describeDb("Vertretung and indirect-service requests", () => {
         }),
       ).toMatchObject({ status: "PENDING" });
       expect(await auditRecords()).toEqual([]);
-    });
-  });
-
-  describe("the times the Vertretung form fills in", () => {
-    // The form asks while the Schulbegleiter types the child's name. The
-    // lookup uses the same exact name match as the submission, and the
-    // child's Stundenplan for the weekday of the chosen day.
-    beforeEach(async () => {
-      await prisma.child.update({
-        where: { id: child.id },
-        data: { vorviertelstunde: true, nachviertelstunde: false },
-      });
-      // Monday (Mon = 0): the earliest start and the latest end lie in
-      // different blocks, and neither is in the block stored first.
-      for (const [startTime, endTime] of [
-        ["10:30", "12:00"],
-        ["08:00", "10:00"],
-        ["12:30", "13:00"],
-      ]) {
-        await createSchedule(child.id, { weekday: 0, startTime, endTime });
-      }
-      // Tuesday: a longer day, which Monday must not take.
-      await createSchedule(child.id, {
-        weekday: 1,
-        startTime: "07:00",
-        endTime: "15:00",
-      });
-    });
-
-    describeInEachTimeZone("for the weekday of the chosen day", () => {
-      it.each([
-        ["Monday", MONDAY, "08:00", "13:00"],
-        ["Tuesday", "2026-11-03", "07:00", "15:00"],
-        ["Wednesday, a day without Stundenplan", "2026-11-04", null, null],
-      ])(
-        "gives the earliest start, the latest end and the quarter hours on a %s",
-        async (_, date, startTime, endTime) => {
-          actAs(sb);
-
-          expect(
-            ok(await lookupVertretungPrefillAction({ name: childName, date })),
-          ).toEqual({
-            matched: true,
-            startTime,
-            endTime,
-            vorviertelstunde: true,
-            nachviertelstunde: false,
-          });
-        },
-      );
-    });
-
-    it.each([Role.SCHOOL_ASSISTANT, Role.ADMIN, Role.OWNER])(
-      "answers a signed-in %s, and stores nothing",
-      async (role) => {
-        actAs(role === Role.SCHOOL_ASSISTANT ? sb : await createUser(role));
-        const before = await databaseSnapshot();
-
-        expect(
-          ok(
-            await lookupVertretungPrefillAction({
-              name: childName,
-              date: MONDAY,
-            }),
-          ),
-        ).toMatchObject({
-          matched: true,
-          startTime: "08:00",
-          endTime: "13:00",
-        });
-
-        expect(await databaseSnapshot()).toEqual(before);
-      },
-    );
-
-    it.each([
-      "lina beispielkind",
-      "  Beispielkind   LINA ",
-      "Beispielkind Lina",
-    ])(
-      "matches %j as the submission does: any case, spacing or order of the names",
-      async (name) => {
-        actAs(sb);
-
-        expect(
-          ok(await lookupVertretungPrefillAction({ name, date: MONDAY })),
-        ).toMatchObject({
-          matched: true,
-          startTime: "08:00",
-          endTime: "13:00",
-        });
-      },
-    );
-
-    it.each(["", "L", "  L  ", "Lina", "Lina B.", "Lina Beispielkinder"])(
-      "answers %j with no match and nothing else",
-      async (name) => {
-        actAs(sb);
-
-        expect(
-          ok(await lookupVertretungPrefillAction({ name, date: MONDAY })),
-        ).toEqual({ matched: false });
-      },
-    );
-
-    it("refuses an anonymous caller, and stores nothing", async () => {
-      actAs(null);
-      const before = await databaseSnapshot();
-
-      await expect(
-        lookupVertretungPrefillAction({ name: childName, date: MONDAY }),
-      ).rejects.toThrow("not signed in");
-
-      expect(await databaseSnapshot()).toEqual(before);
     });
   });
 

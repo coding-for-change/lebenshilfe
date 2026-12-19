@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Role } from "@/generated/prisma";
+import { prisma } from "@/lib/prisma";
 import { downloadObject } from "@/lib/storage";
 import {
   generateCostBearerExportAction,
@@ -142,8 +143,10 @@ describeDb("Kostenträger export: a period that ends in December", () => {
       });
     });
 
-    it("names the Schulbegleiter on each December sheet of a per-Schulbegleiter PDF", async () => {
+    it("names the Schulbegleiter on each December sheet of a per-Schulbegleiter PDF, and makes none for January's", async () => {
       const alex = (await namedAssistant("Alex Muster")).user;
+      // Worked for the child in the next January only: no December sheet.
+      const kim = (await namedAssistant("Kim Probe")).user;
       await signedEntry({ userId: sb.id, childId, date: "2025-12-31" });
       await signedEntry({
         userId: alex.id,
@@ -152,6 +155,7 @@ describeDb("Kostenträger export: a period that ends in December", () => {
         startTime: "10:00",
         endTime: "12:00",
       });
+      await signedEntry({ userId: kim.id, childId, date: "2026-01-02" });
       actAs(admin);
 
       const { files } = ok(
@@ -191,6 +195,38 @@ describeDb("Kostenträger export: a period that ends in December", () => {
           ["SchulbegleiterIn:", SB_NAME],
           ["Gesamt:", "4,00"],
         ],
+      ]);
+    });
+
+    it("makes a pool's per-Schulbegleiter December sheet only for those who worked in December", async () => {
+      // Kim Probe is in the pool too, but worked there in January only.
+      const kim = await namedAssistant("Kim Probe");
+      await prisma.schoolAssistantProfile.update({
+        where: { id: kim.profile.id },
+        data: { poolId },
+      });
+      await signedEntry({ userId: sb.id, poolId, date: "2025-12-31" });
+      await signedEntry({ userId: kim.user.id, poolId, date: "2026-01-02" });
+      actAs(admin);
+
+      const { files, unsigned } = ok(
+        await generatePoolExportAction({
+          poolId,
+          format: "csv",
+          scope: "per-assistant",
+          from: DECEMBER_2025,
+          to: DECEMBER_2025,
+          embedSignatures: false,
+          exportWithoutUnsigned: false,
+        }),
+      );
+
+      expect(unsigned).toEqual([]);
+      expect(files.map((f) => f.filename)).toEqual([
+        "Einsatznachweis_Pool_Nord_Sam_Beispiel_2025-12.csv",
+      ]);
+      expect(csvMonth(files[0]).billedDays).toEqual([
+        ["Mi", "31.12.25", "08:00 - 12:00", "4,00", SB_NAME, ""],
       ]);
     });
   });

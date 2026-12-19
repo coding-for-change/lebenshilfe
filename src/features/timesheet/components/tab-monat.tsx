@@ -27,6 +27,10 @@ type Props = {
   lockedMonths: Set<string>;
   childSchoolHolidays?: ChildSchoolHolidayItem[];
   substituteOn?: VertretungDay[];
+  /** The entries of any month that wait for the Schulbegleiter's confirmation. */
+  entriesAwaitingConfirmation?: Array<Pick<Event, "date">>;
+  /** Opens the confirmation of those entries. */
+  onReviewCorrections?: () => void;
 };
 
 export function TabMonat({
@@ -39,6 +43,8 @@ export function TabMonat({
   lockedMonths,
   childSchoolHolidays = [],
   substituteOn = [],
+  entriesAwaitingConfirmation = [],
+  onReviewCorrections,
 }: Props) {
   const year = viewDate.getUTCFullYear();
   const month = viewDate.getUTCMonth() + 1;
@@ -52,6 +58,17 @@ export function TabMonat({
           e.date.getUTCMonth() + 1 === month,
       ),
     [events, year, month],
+  );
+
+  // The hand-over waits until these are confirmed (#466).
+  const openCorrections = useMemo(
+    () =>
+      entriesAwaitingConfirmation.filter(
+        (e) =>
+          e.date.getUTCFullYear() === year &&
+          e.date.getUTCMonth() + 1 === month,
+      ).length,
+    [entriesAwaitingConfirmation, year, month],
   );
 
   // Filter Vertretung days to the current month for the calendar.
@@ -150,6 +167,8 @@ export function TabMonat({
         month={month}
         events={monthEvents}
         substituteOn={monthSubstituteOn}
+        openCorrections={openCorrections}
+        onReviewCorrections={onReviewCorrections}
       />
     </div>
   );

@@ -14,6 +14,7 @@ import {
 import { logBusinessEvent } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
 import {
+  countEntriesAwaitingConfirmationInMonth,
   findEventById,
   findMonthlyReport,
   getAssignedChildren,
@@ -39,6 +40,7 @@ import {
 import { isMonthOverInBerlin, parseIsoDate } from "@/lib/dates";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
+import { openCorrectionsMessage } from "./open-corrections";
 
 function assertMonthNotLocked(
   report: Awaited<ReturnType<typeof findMonthlyReport>>,
@@ -270,6 +272,18 @@ export const TimesheetFacade = {
     const existing = await findMonthlyReport(userId, parsed.year, parsed.month);
     if (existing) {
       throw new UserError("Monat bereits freigegeben.");
+    }
+    // The teacher signs the month's total. An admin's correction, or an entry
+    // an admin added or restored, is billed only once the Schulbegleiter
+    // confirms it, so the hand-over waits for every such entry of the month
+    // (#466), and refuses before the signature is uploaded.
+    const openCorrections = await countEntriesAwaitingConfirmationInMonth(
+      userId,
+      parsed.year,
+      parsed.month,
+    );
+    if (openCorrections > 0) {
+      throw new UserError(openCorrectionsMessage(openCorrections));
     }
     const key = `signatures/monthly/${userId}/${parsed.year}-${String(
       parsed.month,

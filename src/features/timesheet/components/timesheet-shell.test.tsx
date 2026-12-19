@@ -555,4 +555,45 @@ describe("SchoolAssistantApp: entries to confirm", () => {
       screen.queryByRole("dialog", { name: "Änderungen bestätigen" }),
     ).not.toBeInTheDocument();
   });
+
+  it("leads from the hand-over of a month with an open correction back to the confirmation (#466)", async () => {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date("2026-12-15T12:00:00.000Z"),
+    });
+    try {
+      const user = userEvent.setup();
+      renderApp({
+        events: [],
+        awaitingConfirmation: [unsignedEntry("open", "2026-11-03")],
+      });
+      await user.click(button("Später"));
+      expect(
+        screen.queryByRole("dialog", { name: "Änderungen bestätigen" }),
+      ).not.toBeInTheDocument();
+
+      await openTab(user, "Lehrer Ansicht");
+      await user.click(button("Vorheriger Monat"));
+      await user.click(button("An Lehrkraft übergeben"));
+      const handover = screen.getByRole("dialog", {
+        name: "Freigabe — November 2026",
+      });
+      expect(within(handover).getByRole("alert")).toHaveTextContent(
+        "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfe sie zuerst.",
+      );
+
+      await user.click(
+        within(handover).getByRole("button", { name: "Korrekturen prüfen" }),
+      );
+
+      expect(
+        screen.getByRole("dialog", { name: "Änderungen bestätigen" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("dialog", { name: "Freigabe — November 2026" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -16,7 +16,7 @@ import {
 } from "@/features/children/actions";
 import { Role } from "@/generated/prisma";
 import { actAs, type TestUser } from "../session";
-import { runInTimeZone } from "../time-zone";
+import { NON_BERLIN_TIME_ZONES, runInTimeZone } from "../time-zone";
 import {
   SIGNATURE,
   asText,
@@ -686,6 +686,43 @@ describeDb("timesheet entries", () => {
 
       expect(await prisma.monthlyReport.count()).toBe(1);
     });
+
+    // The month's first and last day count, the days just outside it don't,
+    // whatever time zone the server runs in. An entry an admin added stands
+    // for any entry awaiting confirmation here.
+    describe.each(["Europe/Berlin", ...NON_BERLIN_TIME_ZONES])(
+      "at the month's edges (server time zone %s)",
+      (zone) => {
+        runInTimeZone(zone);
+
+        async function openEntries(...dates: string[]) {
+          for (const date of dates) {
+            await createEntry({ userId: sb.id, childId: child.id, date });
+          }
+        }
+
+        it("counts open entries on 1 and on 30 November", async () => {
+          await openEntries("2026-11-01", "2026-11-30");
+          actAs(sb);
+
+          expect(await submitMonthlyReportAction(november)).toEqual({
+            ok: false,
+            error:
+              "Es gibt noch 2 offene Korrekturen in diesem Monat. Bitte prüfen Sie sie zuerst.",
+          });
+          expect(await prisma.monthlyReport.count()).toBe(0);
+        });
+
+        it("is not held up by open entries on 31 October and on 1 December", async () => {
+          await openEntries("2026-10-31", "2026-12-01");
+          actAs(sb);
+
+          ok(await submitMonthlyReportAction(november));
+
+          expect(await prisma.monthlyReport.count()).toBe(1);
+        });
+      },
+    );
   });
 
   describe("withdrawing an own entry", () => {

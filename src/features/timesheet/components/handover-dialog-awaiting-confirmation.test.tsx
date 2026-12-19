@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HandoverDialog } from "./handover-dialog";
 import { TabMonat } from "./tab-monat";
+import { describeInEachTimeZone } from "../../../../tests/time-zone";
 
 // The hand-over waits until the Schulbegleiter has confirmed every correction
 // of the month (#466): the dialog names how many are open, keeps the teacher
@@ -80,7 +81,7 @@ describe("the hand-over dialog with open corrections (#466)", () => {
     },
   );
 
-  describe("opened from the month view", () => {
+  describeInEachTimeZone("opened from the month view", () => {
     afterEach(() => {
       vi.useRealTimers();
     });

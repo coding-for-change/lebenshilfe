@@ -679,7 +679,8 @@ describeDb("timesheet entries", () => {
 
       const REFUSED = {
         ok: false,
-        error: "Rücknahme ist nur bis zum Tag der Abwesenheit möglich.",
+        error:
+          "Rücknahme ist nur bis zum Tag der Abwesenheit oder am Tag der Meldung möglich.",
       };
 
       // Monday 30 November 2026, 10:00 in Berlin.

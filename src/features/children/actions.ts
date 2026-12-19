@@ -342,7 +342,7 @@ export const cancelChildSickAction = serverAction(async (absenceId: string) => {
   const reportDay = isoDateInBerlin(absence.createdAt);
   if (today > absenceDay && today > reportDay) {
     throw new UserError(
-      "Rücknahme ist nur bis zum Tag der Abwesenheit möglich.",
+      "Rücknahme ist nur bis zum Tag der Abwesenheit oder am Tag der Meldung möglich.",
     );
   }
 

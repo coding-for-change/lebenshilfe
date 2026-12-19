@@ -83,8 +83,8 @@ const sortByDateName = <T extends { date: string; childName: string }>(
 
 export const HandlungsbedarfFacade = {
   /**
-   * The days /admin/handlungsbedarf shows: from today's Berlin date to
-   * WINDOW_DAYS days later (see window.ts). Pass the result to the list
+   * The days /admin/handlungsbedarf shows: WINDOW_DAYS days from today's
+   * Berlin date, today included (see window.ts). Pass the result to the list
    * methods below.
    */
   upcomingWindow,

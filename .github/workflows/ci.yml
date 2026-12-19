@@ -178,8 +178,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # Full history, so the Server Action guard check can read the table at
+      # the merge base with the base branch (or with the commit before a push).
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -204,6 +208,15 @@ jobs:
 
       - name: Check that Server Actions are called through runAction
         run: node scripts/check-action-calls.mjs
+
+      # Also compares scripts/action-guards.json with its copy on the base: on
+      # a pull request the base branch, on a push to main the commit main
+      # pointed at before. An entry that lets more people call an action
+      # needs a person's approval recorded next to it (AGENTS.md, section 8).
+      - name: Check that every Server Action starts with the sign-in or role check listed for it
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: node scripts/check-action-guards.mjs --base "$BASE"
 
       - name: Check the dependency graph is up to date
         run: node scripts/generate-dependency-graph.mjs --check

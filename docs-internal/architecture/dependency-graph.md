@@ -19,7 +19,6 @@ do not count. Dashed arrows lead to the other use cases a use case calls.
 ```mermaid
 flowchart LR
   subgraph use_cases["Use cases"]
-    uc_cancel_admin_invitation["cancel-admin-invitation"]
     uc_create_indirect_event_by_name["create-indirect-event-by-name"]
     uc_create_school_assistant["create-school-assistant"]
     uc_create_timesheet_event["create-timesheet-event"]
@@ -29,12 +28,7 @@ flowchart LR
     uc_get_assigned_children["get-assigned-children"]
     uc_get_onboarding_state["get-onboarding-state"]
     uc_invite_admin_user["invite-admin-user"]
-    uc_promote_user_to_owner["promote-user-to-owner"]
-    uc_remove_admin_user["remove-admin-user"]
-    uc_resend_admin_invitation["resend-admin-invitation"]
     uc_resend_school_assistant_invitation["resend-school-assistant-invitation"]
-    uc_reset_user_two_factor["reset-user-two-factor"]
-    uc_unlock_user_two_factor["unlock-user-two-factor"]
   end
   subgraph features["Features"]
     f_children["children"]
@@ -49,7 +43,6 @@ flowchart LR
   subgraph database["Database access in src/lib"]
     db_src_lib_child_matching_ts["src/lib/child-matching.ts"]
   end
-  uc_cancel_admin_invitation --> f_invitations
   uc_create_indirect_event_by_name --> f_vertretung_requests
   uc_create_indirect_event_by_name -->|"schemas"| f_timesheet
   uc_create_indirect_event_by_name --> db_src_lib_child_matching_ts
@@ -82,20 +75,14 @@ flowchart LR
   uc_invite_admin_user --> f_school_assistants
   uc_invite_admin_user --> f_users
   uc_invite_admin_user -->|"schemas"| f_users
-  uc_promote_user_to_owner --> f_users
-  uc_remove_admin_user --> f_users
-  uc_resend_admin_invitation --> f_invitations
   uc_resend_school_assistant_invitation --> f_invitations
   uc_resend_school_assistant_invitation --> f_school_assistants
-  uc_reset_user_two_factor --> f_users
-  uc_unlock_user_two_factor --> f_users
 ```
 
 ## Use case → features
 
 | Use case                             | Features (facade)                                                                                                 | Other feature files           | Database (src/lib)          | Calls use cases          |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- | --------------------------- | ------------------------ |
-| `cancel-admin-invitation`            | `invitations`                                                                                                     | —                             | —                           | —                        |
 | `create-indirect-event-by-name`      | `vertretung-requests`                                                                                             | `timesheet/schemas`           | `src/lib/child-matching.ts` | `create-timesheet-event` |
 | `create-school-assistant`            | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                           | —                        |
 | `create-timesheet-event`             | `children`, `timesheet`                                                                                           | —                             | —                           | —                        |
@@ -105,11 +92,6 @@ flowchart LR
 | `get-assigned-children`              | `children`, `timesheet`                                                                                           | —                             | —                           | —                        |
 | `get-onboarding-state`               | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                           | —                        |
 | `invite-admin-user`                  | `invitations`, `school-assistants`, `users`                                                                       | `users/schemas`               | —                           | —                        |
-| `promote-user-to-owner`              | `users`                                                                                                           | —                             | —                           | —                        |
-| `remove-admin-user`                  | `users`                                                                                                           | —                             | —                           | —                        |
-| `resend-admin-invitation`            | `invitations`                                                                                                     | —                             | —                           | —                        |
 | `resend-school-assistant-invitation` | `invitations`, `school-assistants`                                                                                | —                             | —                           | —                        |
-| `reset-user-two-factor`              | `users`                                                                                                           | —                             | —                           | —                        |
-| `unlock-user-two-factor`             | `users`                                                                                                           | —                             | —                           | —                        |
 
 Features whose facade no use case calls (server actions may still call them): `cost-bearers`, `handlungsbedarf`, `holiday-plans`, `kostentraeger-export`, `pools`, `schools`, `workshops`.

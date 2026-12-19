@@ -49,6 +49,17 @@ src/
 - **Deep-linking into a feature's `/services` folder is a build-breaking offense.**
 - **Every Feature MUST expose its logic through a single `facade.ts`.**
 
+## Server Action guards (CI, `scripts/check-action-guards.mjs`)
+
+A browser can call every exported Server Action with a plain POST request, whatever page normally calls it. So every action starts with a sign-in or role check from `src/lib/auth-guards.ts`, and CI checks which one.
+
+- **The guards.** `requireAuth()`: any signed-in user, including every Schulbegleiter. `requireAdmin()`: admins and the Hauptadmin, once they have set up 2FA. `requireOwner()`: only the Hauptadmin, once they have set up 2FA. The action's first statement awaits one of them, e.g. `const actor = auditActor(await requireAdmin());`.
+- **The table.** `scripts/action-guards.json` lists every action by module with the guard it must start with, sorted by module and action. An action that must work without a login is listed as `{ "public": "<why>" }`; there is none today.
+- **The check fails** when an action starts with another guard than its entry, when an action is missing from the table, when the table lists an action that no longer exists, and on code it cannot read (re-exports, `let`/`var` actions, CommonJS, inline `"use server"`, guards imported under another name, names that hide a guard, default values in an action's parameters). Each message says what to change.
+- **Review.** A new action, a stricter or a weaker guard is always a one-line diff in the table. `.github/CODEOWNERS` names the code owner for the table, the check, its Claude Code hook and `auth-guards.ts`.
+- **A weaker entry needs a recorded approval.** With `--base` (always in CI), the check compares the table with its copy at the merge base. An entry weaker than there (public < `requireAuth` < `requireAdmin` < `requireOwner`), a new public action, or a new action weaker than the strictest entry the same change removes (a possible rename), needs an `"approval"` record next to it: `"from"` (the entry on the base, `"new"`, or the strictest removed entry), `"renamedFrom"` for a possible rename, `"reason"`, `"approvedBy"` (a GitHub login) and `"approvedOn"`. The record stays while the entry stays that weak. The hook `.claude/hooks/action-guards-guard.mjs` asks the user before an agent loosens an entry or writes a record. See AGENTS.md, section 8.
+- **What it does not check.** The table says who may *call* an action, not whose data it may touch: an action open to every Schulbegleiter must still limit itself to the caller's own data in its facade. Route handlers (`src/app/**/route.ts`) are not covered yet.
+
 ## Audit log (cross-cutting, `src/lib/audit.ts`)
 
 Who signed in, and who created, changed, deleted, confirmed or exported which record, is written to the append-only `audit_log` table (issue #81).

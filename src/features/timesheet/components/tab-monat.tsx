@@ -61,7 +61,7 @@ export function TabMonat({
   );
 
   // The hand-over waits until these are confirmed (#466).
-  const openCorrections = useMemo(
+  const awaitingConfirmationCount = useMemo(
     () =>
       entriesAwaitingConfirmation.filter(
         (e) =>
@@ -167,7 +167,7 @@ export function TabMonat({
         month={month}
         events={monthEvents}
         substituteOn={monthSubstituteOn}
-        openCorrections={openCorrections}
+        awaitingConfirmationCount={awaitingConfirmationCount}
         onReviewCorrections={onReviewCorrections}
       />
     </div>

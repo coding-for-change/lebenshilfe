@@ -16,7 +16,7 @@ vi.mock("../actions", () => ({
 const ONE_OPEN =
   "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfe sie zuerst.";
 
-function renderDialog(openCorrections?: number) {
+function renderDialog(awaitingConfirmationCount?: number) {
   const onOpenChange = vi.fn();
   const onReviewCorrections = vi.fn();
   render(
@@ -26,7 +26,7 @@ function renderDialog(openCorrections?: number) {
       year={2026}
       month={11}
       events={[]}
-      openCorrections={openCorrections}
+      awaitingConfirmationCount={awaitingConfirmationCount}
       onReviewCorrections={onReviewCorrections}
     />,
   );
@@ -67,9 +67,9 @@ describe("the hand-over dialog with open corrections (#466)", () => {
     ["no count given", undefined],
   ])(
     "with %s, shows no notice and lets the teacher go on to sign",
-    async (_, openCorrections) => {
+    async (_, awaitingConfirmationCount) => {
       const user = userEvent.setup();
-      renderDialog(openCorrections);
+      renderDialog(awaitingConfirmationCount);
 
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(

@@ -28,10 +28,14 @@ vi.mock("next/cache", () => ({
   revalidateTag: vi.fn(),
 }));
 
-// No object storage in tests. (#381 also mocks deleteObjects, which the
-// feature PR adds to src/lib/storage.ts.)
+// No object storage in tests.
 vi.mock("@/lib/storage", () => ({
   getBucketName: () => "test-bucket",
   uploadSignaturePng: vi.fn(async () => undefined),
   downloadObject: vi.fn(async () => Buffer.from("")),
+  listObjectKeys: vi.fn(async () => [] as string[]),
+  deleteObjects: vi.fn(async (keys: string[]) => ({
+    deleted: new Set(keys).size,
+    failed: [] as string[],
+  })),
 }));

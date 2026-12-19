@@ -46,7 +46,10 @@ export const VertretungRequestsFacade = {
   async create(substituteUserId: string, input: CreateVertretungRequestInput) {
     const parsed = CreateVertretungRequestSchema.parse(input);
 
-    const signatureKey = `signatures/vertretung-requests/${randomUUID()}.png`;
+    // The user ID in the path puts the file into the Schulbegleiter's own
+    // folder, so it is deleted with them even after the request is withdrawn
+    // (school-assistants signatureFolderPrefixes).
+    const signatureKey = `signatures/vertretung-requests/${substituteUserId}/${randomUUID()}.png`;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
 
     const match = await exactMatchChild(parsed.childNameText);
@@ -288,7 +291,8 @@ export const VertretungRequestsFacade = {
   ) {
     const parsed = CreateIndirectPendingRequestSchema.parse(input);
 
-    const signatureKey = `signatures/indirect-requests/${randomUUID()}.png`;
+    // In the Schulbegleiter's own folder, see create().
+    const signatureKey = `signatures/indirect-requests/${substituteUserId}/${randomUUID()}.png`;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
 
     const date = parseIsoDate(parsed.date);

@@ -4,9 +4,11 @@ import { serverAction } from "@/lib/server-action";
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth-guards";
+import { UserError } from "@/lib/action-result";
 import { SchoolAssistantsFacade } from "./facade";
 import type {
   CreateSchoolAssistantInput,
+  DeleteSchoolAssistantInput,
   UpdateSchoolAssistantInput,
 } from "./schemas";
 import { createSchoolAssistantUseCase } from "@/use-cases/create-school-assistant";
@@ -35,9 +37,21 @@ export const updateSchoolAssistantAction = serverAction(
   },
 );
 
-export const deleteSchoolAssistantAction = serverAction(
+// What the delete dialog lists before the admin confirms.
+export const getSchoolAssistantDeletionSummaryAction = serverAction(
   async (profileId: string) => {
-    await deleteSchoolAssistantUseCase(profileId);
+    await requireAdmin();
+    const summary = await SchoolAssistantsFacade.getDeletionSummary(profileId);
+    if (!summary) throw new UserError("Schulbegleiter nicht gefunden.");
+    return summary;
+  },
+);
+
+// `input.confirmation` is the phrase the admin typed; the deletion checks it
+// whenever an account goes with the profile.
+export const deleteSchoolAssistantAction = serverAction(
+  async (profileId: string, input: DeleteSchoolAssistantInput) => {
+    await deleteSchoolAssistantUseCase(profileId, input);
     revalidatePath(ROUTE);
     return { success: true };
   },

@@ -13,7 +13,7 @@ A bug fix in this repository is two things in one pull request: a test that fail
 - **Don't trust the issue.** It is often written by an AI assistant. Find the bug in the code before you rely on the issue's description, cause or proposed fix.
 - Read the matching entry in [`docs-internal/DECISIONS.md`](../../docs-internal/DECISIONS.md). It says what the correct behaviour is, and the fix builds that behaviour, even where the issue suggests something else.
 - **If the correct behaviour isn't decided, ask the developer instead of guessing.** That is the case when there is no entry, when it is "Open", "Proposed" or "To confirm", or when the issue and the entry disagree. Ask a concrete question, such as "What should happen when the child is sick that day?". Billing rules and what an organisation needs go to the project lead (AGENTS.md, section 1).
-- Branch `fix/<topic>` from `origin/main`, or from the branch of the PR the fix builds on. Set up as in AGENTS.md, section 4: `npm ci`, `npx prisma generate`, and a throwaway test database for the tests in `tests/db/`.
+- Branch `fix/<topic>` from `origin/main`, or from the branch of the PR the fix builds on. Set up as in AGENTS.md, section 4: `npm ci`, `npx prisma generate`, and Docker running for the tests in `tests/db/`.
 - Keep notes, patches and logs in a unique temporary folder of your own. Never run scripts from a folder that other agents share.
 
 ## The fix, in this order
@@ -60,7 +60,7 @@ Run all of them and record each exit code (AGENTS.md, section 4). `<base>` is th
 
 ```bash
 npx tsc --noEmit; npm run lint; npm run format:check
-npm run test:coverage   # with the throwaway test database
+npm run test:coverage   # Docker running, for the database tests
 TZ=UTC npx vitest run <changed test files>
 TZ=America/New_York npx vitest run <changed test files>
 node scripts/check-quality-gates.mjs --base origin/<base> --test-report coverage/test-report.json
@@ -99,7 +99,7 @@ A bug that lets someone see or change data that isn't theirs, or do what their r
 - **Never claim a check you didn't do.**
 - **Never `--no-verify`, never a bare `git stash`.** Set work aside with a WIP commit.
 - **Restore every temporary change** (undone fixes, wrong fixes), and check that `git status` is clean.
-- **Database tests only against a throwaway MySQL** (AGENTS.md, section 4): your own container with `--rm`, a unique name and a free port. Remove it with `docker rm -f -v` when you're done.
+- **Database tests only against the throwaway MySQL that the test run starts** (AGENTS.md, section 5): don't start your own, and never use the dev database on port 3306.
 - **Never merge,** and never name a partner organisation.
 - Disk space is limited: in a worktree of your own, remove `.next`, `coverage` and `node_modules` when you're done.
 

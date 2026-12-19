@@ -12,7 +12,7 @@ While a PR waits, main moves on. Bringing the PR up to date means merging main i
 - Read [`AGENTS.md`](../../AGENTS.md).
 - **Know the PR's base:** `gh pr view <number> -R coding-for-change/lebenshilfe --json baseRefName,headRefName`. A stacked PR's base is the PR below it (AGENTS.md, section 6). Update a stack from the bottom up: each PR merges its updated base. When the base PR has been merged, the PR targets main; ask the developer before you change a PR's base on GitHub.
 - **Read what the base changed** since the branch split off: `git log --oneline origin/<branch>..origin/<base>`, and the entries of [`docs-internal/DECISIONS.md`](../../docs-internal/DECISIONS.md) that changed there. A behaviour the base decided wins over the branch's older assumptions.
-- Work in a worktree of your own: `git fetch origin`, then `git switch -c <branch>-up origin/<branch>`. Set up as in AGENTS.md, section 4, with a throwaway test database.
+- Work in a worktree of your own: `git fetch origin`, then `git switch -c <branch>-up origin/<branch>`. Set up as in AGENTS.md, section 4, with Docker running for the database tests.
 - Keep notes and logs in a unique temporary folder of your own. Never run scripts from a folder that other agents share.
 
 ## The update, in this order
@@ -54,7 +54,7 @@ A merge without conflicts can still be broken. Look for:
 
 ```bash
 npx tsc --noEmit; npm run lint; npm run format:check
-npm run test:coverage   # with the throwaway test database
+npm run test:coverage   # Docker running, for the database tests
 TZ=UTC npx vitest run <the PR's test files>
 TZ=America/New_York npx vitest run <the PR's test files>
 node scripts/check-quality-gates.mjs --base origin/<base> --test-report coverage/test-report.json
@@ -90,7 +90,7 @@ Add a section on the update that lists **what was resolved, file by file:** the 
 
 - **Never claim a check you didn't do.**
 - **Never rebase, force-push, `--no-verify` or use a bare `git stash`.** Set work aside with a WIP commit.
-- **Database tests only against a throwaway MySQL** (AGENTS.md, section 4): your own container with `--rm`, a unique name and a free port. Remove it with `docker rm -f -v` when you're done.
+- **Database tests only against the throwaway MySQL that the test run starts** (AGENTS.md, section 5): don't start your own, and never use the dev database on port 3306.
 - **Never merge the PR,** and never name a partner organisation.
 - Disk space is limited: remove `.next`, `coverage` and `node_modules` from your worktree when you're done.
 

@@ -19,7 +19,7 @@ A test-only pull request makes an area safer to change: afterwards, a change tha
 - **Don't copy a test helper into a test file,** such as a factory, a session helper or a time-zone helper. If one almost fits, extend it in its shared file, without weakening it (AGENTS.md, section 2, "Reuse before you write").
 - **Read the area's entries in [`docs-internal/DECISIONS.md`](../../docs-internal/DECISIONS.md).** A test of a decided rule tests the decided behaviour.
 - **Read the area's existing tests,** so you add to them and don't duplicate them. Look for open PRs that change the area (`gh pr list -R coding-for-change/lebenshilfe`): don't pin behaviour they change, and don't duplicate their tests. Test around them, and list what you left out.
-- Branch `test/<area>` from `origin/main`. Set up as in AGENTS.md, section 4, with a throwaway test database. Run `npm run test:coverage` once and note the coverage of the area's files (`coverage/coverage-summary.json`): that is "before".
+- Branch `test/<area>` from `origin/main`. Set up as in AGENTS.md, section 4, with Docker running for the database tests. Run `npm run test:coverage` once and note the coverage of the area's files (`coverage/coverage-summary.json`): that is "before".
 - Keep notes, patches and drafts in a unique temporary folder of your own. Never run scripts from a folder that other agents share.
 
 ## The tests, in this order
@@ -44,7 +44,7 @@ Then the area's rules: the edge cases from `DECISIONS.md`, and the usual ones (h
 
 ### 3. Only tests that pass today and describe behaviour to keep
 
-- **No `it.fails`, `.todo`, `.skip` or `.only`,** and no `skipIf`, `runIf`, `xit` or `fit`. Only `describeDb` skips.
+- **No `it.fails`, `.todo`, `.skip` or `.only`,** and no `skipIf`, `runIf`, `xit`, `xdescribe`, `fit` or `ctx.skip()`, also not in `tests/db/`. Database tests never skip.
 - **A bug found on the way** doesn't go into the PR, and neither does a test that pins it:
   - Write the test for the correct behaviour (the decided one, if `DECISIONS.md` has it), and confirm that it fails on today's code.
   - Keep it outside the PR as a ready-to-apply patch (`git diff` of a new test file or a separate `describe` block, applying cleanly onto your branch), with a draft issue next to it: the problem in plain words, a concrete scenario, where in the code, and what "fixed" means.
@@ -52,7 +52,19 @@ Then the area's rules: the edge cases from `DECISIONS.md`, and the usual ones (h
 - **A security bug** (access to data that isn't the caller's, a missing permission check) is reported privately to the developer: name its files `SECURITY-<id>`, and write nothing about it into committed code, test names, commit messages or the PR (AGENTS.md, section 10).
 - **Behaviour that isn't decided,** or that the developer decided is wrong, isn't pinned either: ask, or leave it out and list it.
 
-### 4. Prove the tests' strength with targeted mutations
+### 4. Browser tests for the area's core flows
+
+A core user flow needs a browser test (AGENTS.md, section 5, "Browser tests (Playwright)"): recording and signing work, the hand-over, corrections, exports, user management and sign-in. If the area has one that no spec in `e2e/` covers, add one; if a spec covers it, extend it rather than write a second. Make it stable by design:
+
+- web-first assertions and Playwright's auto-waiting, with no fixed sleeps (`waitForTimeout`);
+- `getByRole` and `getByLabel` selectors;
+- the test sets up its own data (`e2e/seed.ts`), so it passes in any order;
+- "today" comes from the server's Berlin date;
+- nothing depends on the day of the week or the time of day.
+
+Put the spec in `e2e/admin/` (desktop) or `e2e/schulbegleiter/` (phone). Run the suite at least three times, each with a fresh build, the way the README's "End-to-end tests" shows. A test that passes only on a retry is flaky, and it fails CI: find and fix the cause; never add retries, longer timeouts or a skip.
+
+### 5. Prove the tests' strength with targeted mutations
 
 For the important behaviour, break the code on purpose, run the tests, see one fail, and restore the code:
 
@@ -66,13 +78,14 @@ git status                   # clean
 
 Make at least five such mutations across the area, with guards, own-data checks, billed numbers and dates first. If a mutation survives, a test is too weak: strengthen it and try again.
 
-### 5. Checks
+### 6. Checks
 
 Run all of them and record each exit code (AGENTS.md, section 4). `<base>` is the branch your PR targets.
 
 ```bash
 npx tsc --noEmit; npm run lint; npm run format:check
-npm run test:coverage   # with the throwaway test database: "after"
+npm run test:coverage   # Docker running, for the database tests: "after"
+npm run test:e2e        # if you added or changed a browser test: three runs, step 4
 TZ=UTC npx vitest run <the new test files>
 TZ=America/New_York npx vitest run <the new test files>
 node scripts/check-quality-gates.mjs --base origin/<base> --test-report coverage/test-report.json
@@ -90,7 +103,7 @@ Commit as `test(<area>): …` with the trailer, through the normal pre-commit ho
 - **Don't change app code** in a test-only PR, and never loosen a helper, a check or a gate to make a test pass.
 - **Restore every mutation,** and check that `git status` is clean.
 - **Never `--no-verify`, never a bare `git stash`.** Set work aside with a WIP commit.
-- **Database tests only against a throwaway MySQL** (AGENTS.md, section 4): your own container with `--rm`, a unique name and a free port. Remove it with `docker rm -f -v` when you're done.
+- **Database tests only against the throwaway MySQL that the test run starts** (AGENTS.md, section 5): don't start your own, and never use the dev database on port 3306.
 - **Never name a partner organisation,** not even in a local report.
 - Disk space is limited: in a worktree of your own, remove `.next`, `coverage` and `node_modules` when you're done.
 

@@ -43,7 +43,9 @@ From the code, not the description, in plain words for a non-developer:
 - important behaviour without a test, or with a test that would not fail if the behaviour broke;
 - missed edge cases: holidays, month boundaries and handed-over months, Berlin time against UTC, summer time, deleted users, two people on the same child;
 - docs that now say something false (see the docs check below);
-- a copy of existing code that already behaves differently from the original (see the reuse check below).
+- a copy of existing code that already behaves differently from the original (see the reuse check below);
+- a core user flow added or changed without a browser test: recording and signing work, the hand-over, corrections, exports, user management and sign-in (AGENTS.md, section 5, "Browser tests (Playwright)");
+- retries, longer timeouts or a skip added to make a flaky browser test pass: a flaky test is a failing test, and its cause must be fixed.
 
 **🟡 Note or question.** Keep these few, so the important findings don't get lost.
 
@@ -89,7 +91,7 @@ See AGENTS.md, section 4. Usually:
 ```bash
 npx tsc --noEmit; npm run lint; npm run format:check
 npx vitest run <the changed areas>
-npm run test:coverage   # with a throwaway test database, see below
+npm run test:coverage   # Docker running, for the database tests
 node scripts/check-changed-coverage.mjs --base origin/<base> --min 80
 node scripts/check-quality-gates.mjs --base origin/<base> --test-report coverage/test-report.json
 node scripts/check-action-guards.mjs --base origin/<base>
@@ -100,7 +102,7 @@ node scripts/check-action-guards.mjs --base origin/<base>
 - **Never claim a check you didn't do.**
 - **Don't approve, comment, post, commit or push.** The developer decides.
 - **Restore every temporary change,** and leave the checkout clean.
-- **Database tests only against a throwaway MySQL** (AGENTS.md, section 4): your own container with `--rm`, a unique name and a free port, never the dev database on port 3306 or a container you did not start. Remove it with `docker rm -f -v` when you're done.
+- **Database tests only against the throwaway MySQL that the test run starts** (AGENTS.md, section 5): don't start your own, and never use the dev database on port 3306 or a container you did not start.
 - **Never name a partner organisation,** not even in a local report.
 - Disk space is limited: remove `.next`, `coverage` and `node_modules` when you're done.
 

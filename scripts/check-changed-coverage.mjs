@@ -1035,14 +1035,18 @@ export function main(
 
 /**
  * Whether this file is the script node was started with (not imported).
- * Node names the started script by its real path, so the path it was started
- * with is compared as a real path too: started through a link (macOS's temp
- * folder is one, and the base branch's copy runs from there), the check
- * would otherwise do nothing and exit 0.
+ * Both paths are compared as real paths. Node names the started script by its
+ * real path, or by the link with `--preserve-symlinks-main` (also when set in
+ * NODE_OPTIONS), and the path it was started with may be a link (macOS's temp
+ * folder is one, and the base branch's copy runs from there). Compared as
+ * given, a start through a link would do nothing and exit 0.
  */
 function isEntryPoint() {
   try {
-    return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+    return (
+      realpathSync(process.argv[1]) ===
+      realpathSync(fileURLToPath(import.meta.url))
+    );
   } catch {
     return false;
   }

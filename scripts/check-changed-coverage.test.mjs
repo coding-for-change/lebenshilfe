@@ -3854,6 +3854,24 @@ describe("as a command", () => {
     },
   );
 
+  // With --preserve-symlinks-main (also in NODE_OPTIONS) node names the
+  // started script by the link, not its real path.
+  it.each([
+    ["as an option", ["--preserve-symlinks-main"], {}],
+    ["in NODE_OPTIONS", [], { NODE_OPTIONS: "--preserve-symlinks-main" }],
+  ])(
+    "runs when started through the link with --preserve-symlinks-main %s",
+    (_, flags, env) => {
+      const result = spawnSync(
+        process.execPath,
+        [...flags, join(dir, "link/check-changed-coverage.mjs"), "--nope"],
+        { cwd: dir, encoding: "utf8", env: { ...process.env, ...env } },
+      );
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("Unknown argument: --nope");
+    },
+  );
+
   it("does nothing when imported", () => {
     const result = spawnSync(
       process.execPath,

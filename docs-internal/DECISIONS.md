@@ -11,7 +11,7 @@ Read the entries for the area you are about to change before you change its beha
   - **Date:** when it was decided, as `YYYY-MM-DD` (`YYYY-MM` where only the month is known).
   - **Decision:** what was decided, in plain words.
   - **Why:** the reason, in one line.
-  - **Status:** "Built in #PR", "Planned in #issue", "Kept as is" (today's behaviour stays) or "Open" (not decided yet), with links.
+  - **Status:** "Built in #PR", "Planned in #issue", "Kept as is" (today's behaviour stays), "Open" (not decided yet) or "Proposed" (suggested, awaiting the developer's decision), with links.
 - **Planned** means the code does not do it yet. Check the linked issue before relying on it.
 - **"To confirm"** marks a detail the written sources don't settle. Ask the developer before relying on it.
 - **Adding an entry.** Put it in the right section, and link the issue or pull request where the decision was made.
@@ -90,8 +90,8 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 
 - **Date:** 2026-12-18
 - **Decision:** The time counts once for the Schulbegleiter, and once for each child.
-- **Why:** To confirm.
-- **Status:** To confirm: no issue records this decision; [#412] is the closest.
+- **Why:** The Schulbegleiter works that time once, but each child receives the service.
+- **Status:** Planned in [#412].
 
 ### Two Schulbegleiter with one child at the same time are allowed
 
@@ -111,7 +111,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 
 - **Date:** 2026-12-19
 - **Decision:** Indirect hours on a public or school holiday, and work recorded on a day the child is reported sick, are accepted. They show in Handlungsbedarf for an admin to check.
-- **Why:** To confirm.
+- **Why:** Flag rather than block where blocking adds friction (as with indirect hours for any child, section 6): plans and sick reports can be wrong or late, and the admin decides.
 - **Status:** Planned in [#424] and [#423].
 
 ### No built-in list of public holidays
@@ -132,8 +132,8 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 
 - **Date:** 2026-12-18
 - **Decision:** These stay unchanged for now: pool billing (B14), weekend work, free-text notes in the cost bearer's file, and past pool hours that follow a pool's new school or cost bearer (M4, see [#417]).
-- **Why:** To confirm.
-- **Status:** Kept as is. What exactly "pool billing (B14)" and "weekend work" cover: to confirm.
+- **Why:** The developer was unsure and chose not to change them yet.
+- **Status:** Kept as is for now, not finally decided.
 
 ## 3. Entries and corrections
 
@@ -230,7 +230,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-19
 - **Decision:** A Schulbegleiter can't undo their Vertretung once the month is handed over. Nothing changes when the Vertretung's day, or any entry the undo would withdraw, lies in a handed-over month of that Schulbegleiter.
 - **Why:** It is the same rule as for withdrawing a single entry.
-- **Status:** Built in [#387]. That both the Vertretung's day and the entries' months count is the pull request's reading of the decision: to confirm.
+- **Status:** Built in [#387]. That either the Vertretung's own day or the month of one of its entries is enough was agreed on 2026-12-19.
 
 ### A Vertretung can be planned for someone who hasn't accepted their invitation
 
@@ -268,6 +268,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** Deleting a cost bearer that children still use is refused, with the number of children ("Dieser Kostenträger ist noch 3 Kindern zugeordnet."). Deleting a school or cost bearer that a pool still uses is refused with a message that names the pool.
 - **Why:** The children would silently drop out of that cost bearer's export, and the pool case failed with a generic error.
 - **Status:** Planned in [#417].
+
+### Proposed: a school that children still attend can't be deleted
+
+- **Date:** 2026-12-19
+- **Decision:** Deleting a school that children still attend should be refused, the same way as a cost bearer in use.
+- **Why:** Not recorded yet.
+- **Status:** Proposed, awaiting the developer's decision.
 
 ### Moving someone out of another pool gives a warning
 
@@ -345,7 +352,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 
 - **Date:** 2026-12-19
 - **Decision:** A notification email goes only to the admin involved, for example the admin whose correction was rejected: never to all admins, and never to a shared office address. Each admin can switch notification emails off for themselves. Events without one responsible admin show in Handlungsbedarf, not by email.
-- **Why:** To confirm.
+- **Why:** It avoids notification noise and mass emails (for example on the demo, with many testers) and still reaches the person who has to act; everyone else sees the item in Handlungsbedarf.
 - **Status:** Planned in [#374]; the first event is a rejected correction ([#414]). Which other events send email is still open there.
 
 ### The demo keeps sending real emails
@@ -370,8 +377,8 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 
 - **Date:** 2026-12-18
 - **Decision:** When an invited person signs up, the app uses the name the admin entered for them (A2).
-- **Why:** To confirm.
-- **Status:** To confirm: no issue or pull request found.
+- **Why:** Not recorded.
+- **Status:** Planned, as a fix after the hardening stack.
 
 ## 8. Data protection
 
@@ -524,7 +531,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-18
 - **Decision:** Facades, services and the server-side `src/lib` modules start with `import "server-only"`. A feature's `index.ts` exports only what the browser may load (components, schemas, types); server code imports the facade from `facade.ts`.
 - **Why:** Feature indexes re-exported their facades, so database code ended up in browser JavaScript.
-- **Status:** Built in [#390]. This reverses an older AGENTS.md line ("index.ts exports only the facade and components"); whether that reversal was agreed was left open in the pull request: to confirm.
+- **Status:** Built in [#390]. It replaces an older AGENTS.md line ("index.ts exports only the facade and components"); the developer accepted that on 2026-12-19.
 
 ### The dependency graph is generated
 
@@ -542,9 +549,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 
 ### Browser tests where a flow changes
 
-- **Date:** 2026-12-19
+- **Date:** 2026-12-18
 - **Decision:** Playwright tests for UI changes that change a flow; fast component tests for everything else.
-- **Why:** To confirm.
+- **Why:** End-to-end tests catch broken interplay (sign-in, server, database, storage) but are slow and costly to maintain; fast component tests cover the detailed screen behaviour.
 - **Status:** Planned; the first Playwright smoke tests are in [#418], not merged yet.
 
 ### Merge order and deploy for the hardening stack
@@ -552,7 +559,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-18
 - **Decision:** The hardening stack was merged in an agreed order: each pull request only with green CI and an independent review with no red or orange (blocking) findings left, and with CI on main green before the next merge. This covered only that stack. Deploys were paused during the merge, with one deploy at the end, so that [#380] and [#387] reach production together.
 - **Why:** Each merge would otherwise have been a production deploy with migrations and visible changes.
-- **Status:** The stack was merged on 2026-12-19. On that day the deploy workflow was still paused; whether the final deploy has run since: to confirm.
+- **Status:** The stack was merged on 2026-12-19. The final deploy is planned: deploys stay paused until the remaining test pull requests are merged.
 
 ### Reviews and merging
 

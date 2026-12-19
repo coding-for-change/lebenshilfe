@@ -484,28 +484,9 @@ describeDb("holiday plans", () => {
       ]);
     });
 
-    // A change replaces the whole holiday: a name left out is removed. The
-    // app's only caller, the holiday editor (holiday-entry-editor.tsx), always
-    // sends the full holiday (name, start and end), so it loses no name. A
-    // future caller that changes only part of a holiday has to send the full
-    // holiday too.
-    it("removes the name when the change leaves it out", async () => {
-      const f = await plansFixture();
-      actAs(admin);
-
-      ok(
-        await updateHolidayEntryAction(f.autumn.id, {
-          startDate: "2026-10-19",
-          endDate: "2026-10-30",
-        }),
-      );
-
-      expect((await holidaysOf(f.nord.id))[0]).toEqual([
-        null,
-        "2026-10-19",
-        "2026-10-30",
-      ]);
-    });
+    // Not here: a change that leaves out the name. Today it clears the name;
+    // it is decided that a change touches only the fields it sends, as for
+    // workshops. Its test comes with that fix.
 
     it("refuses an end before the start and keeps the holiday as it was", async () => {
       const f = await plansFixture();

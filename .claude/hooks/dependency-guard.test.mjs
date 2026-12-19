@@ -745,6 +745,14 @@ describe("other guarded files", () => {
         "\njobs:\n",
         `\ndefaults:\n  run:\n    ${NO_OP}\n\njobs:\n`,
       ],
+      // YAML ignores the comment, so the key belongs to the audit step; the
+      // guard ended the job at the comment and let it through (final review
+      // of #383).
+      [
+        "hides a continue-on-error behind a comment at column 0",
+        AUDIT_STEP,
+        `${AUDIT_STEP}\n# note\n        continue-on-error: true\n`,
+      ],
     ])("asks before an edit that %s", (_, from, to) => {
       expect(CI_YML.split(from)).toHaveLength(2);
       expectAsked(edit(".github/workflows/ci.yml", from, to), what, read);
@@ -822,6 +830,51 @@ describe("other guarded files", () => {
 
     it("ignores .npmrc files in node_modules", () => {
       expectAllowed(write("node_modules/x/.npmrc", "offline=true\n"));
+    });
+  });
+
+  // npm reads an npm-shrinkwrap.json instead of package-lock.json, so a
+  // shrinkwrap with fixed versions made the audit pass while the Docker image
+  // ships the vulnerable ones from package-lock.json; the guard allowed both
+  // calls in bypass mode (final review of #383).
+  describe("npm-shrinkwrap.json", () => {
+    const what =
+      "creates or writes an npm-shrinkwrap.json: the repository must not have one, because npm reads it instead of package-lock.json, so the audit would check its versions while the Docker image installs the vulnerable ones locked in package-lock.json";
+    const LOCK = '{ "lockfileVersion": 3, "packages": {} }\n';
+
+    it("asks before any write, in any folder and any letter case, also an empty one", () => {
+      expectAsked(write("npm-shrinkwrap.json", LOCK), what);
+      expectAsked(write("docs/NPM-Shrinkwrap.json", LOCK), what);
+      expectAsked(write("npm-shrinkwrap.json", ""), what);
+      expectAsked(edit("npm-shrinkwrap.json", "", LOCK), what);
+      expectAllowed(write("docs/npm-shrinkwrap.json.md", LOCK));
+      expectAllowed(write("node_modules/x/npm-shrinkwrap.json", LOCK));
+    });
+
+    it.each([
+      ["cp /tmp/x.json npm-shrinkwrap.json", "npm-shrinkwrap.json"],
+      ["mv package-lock.json npm-shrinkwrap.json", "npm-shrinkwrap.json"],
+      ["cat lock.json > NPM-SHRINKWRAP.JSON", "NPM-SHRINKWRAP.JSON"],
+      [
+        "node -e \"require('fs').writeFileSync('npm-shrinkwrap.json', '{}')\"",
+        "npm-shrinkwrap.json",
+      ],
+    ])("asks before `%s`", (command, file) => {
+      expectAsked(
+        bash(command),
+        `may change ${file} from the shell, where the guard cannot see what changes`,
+      );
+    });
+
+    it("asks before `npm shrinkwrap`, which turns package-lock.json into one", () => {
+      expectAsked(
+        bash("npm shrinkwrap"),
+        `${what} (through \`npm shrinkwrap\`)`,
+      );
+    });
+
+    it("lets reading one through", () => {
+      expectAllowed(bash("cat npm-shrinkwrap.json"));
     });
   });
 
@@ -1716,6 +1769,17 @@ describe("yamlBlock", () => {
     );
     expect(yamlBlock(CI, "docker-build", 2)).toBe(
       "  docker-build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: docker build -t app:ci .\n",
+    );
+  });
+
+  // YAML ignores comments, so a line after a comment at column 0 still
+  // belongs to the step above it: the guard let a `continue-on-error: true`
+  // there through in bypass mode (final review of #383).
+  it("is not ended by a comment, wherever it starts", () => {
+    const text =
+      "jobs:\n  audit:\n    steps:\n      - run: x\n\n# note\n        continue-on-error: true\n  next:\n    steps: []\n";
+    expect(yamlBlock(text, "audit", 2)).toBe(
+      "  audit:\n    steps:\n      - run: x\n\n# note\n        continue-on-error: true",
     );
   });
 

@@ -6,10 +6,10 @@
 // the change only makes it stricter: a stricter --audit-level, or steps added
 // after its last step that only run a command), its trigger, the
 // workflow-level env or add another top-level key (such as defaults) in
-// ci.yml, create or write an .npmrc (the repository must not have one),
-// change npm's audit settings, run `npm audit fix --force`, or change this
-// guard, the policy check or the policy section of AGENTS.md, it asks the
-// user and shows them the risks. In a permission mode where no one would be
+// ci.yml, create or write an .npmrc or an npm-shrinkwrap.json (the
+// repository must not have either), change npm's audit settings, run
+// `npm audit fix --force`, or change this guard, the policy check or the
+// policy section of AGENTS.md, it asks the user and shows them the risks. In a permission mode where no one would be
 // asked (acceptEdits, bypassPermissions, dontAsk) it blocks the call and
 // tells Claude to explain the change to the user instead.
 //
@@ -138,7 +138,12 @@ export function overridesOf(text) {
   };
 }
 
-/** The lines of a YAML block: `key:` at `indent` spaces up to the next key at that level or above. */
+/**
+ * The lines of a YAML block: `key:` at `indent` spaces up to the next key at
+ * that level or above. Comments do not end it, wherever they start: YAML
+ * ignores them, so a line after a comment at column 0 still belongs to the
+ * block (as in blocksOf() of the policy check).
+ */
 export function yamlBlock(text, key, indent) {
   const lines = text.split("\n");
   const start = lines.findIndex(
@@ -149,7 +154,10 @@ export function yamlBlock(text, key, indent) {
   if (start === -1) return null;
   const rest = lines.slice(start + 1);
   const end = rest.findIndex(
-    (line) => line.trim() !== "" && line.search(/\S/) <= indent,
+    (line) =>
+      line.trim() !== "" &&
+      !line.trimStart().startsWith("#") &&
+      line.search(/\S/) <= indent,
   );
   return [lines[start], ...(end === -1 ? rest : rest.slice(0, end))].join("\n");
 }
@@ -229,11 +237,17 @@ export function isAuditSetting(name) {
 /** Whether a file name is .npmrc, in any letter case (macOS opens `.NPMRC` as `.npmrc`). */
 const isNpmrcName = (name) => name.toLowerCase() === ".npmrc";
 
+/** Whether a file name is npm-shrinkwrap.json, in any letter case. */
+const isShrinkwrapName = (name) => name.toLowerCase() === "npm-shrinkwrap.json";
+
 const NPMRC_CHANGE =
   "creates or writes an .npmrc: the repository must not have one, and npm settings in an .npmrc (offline, package-lock, omit, registry and many more) can make the audit pass with vulnerable packages in the lockfile";
 
 /** The dependency policy (a subsection of section 7) of AGENTS.md, or null. */
 export const policySection = (text) => markdownSection(text, POLICY_HEADING);
+
+const SHRINKWRAP_CHANGE =
+  "creates or writes an npm-shrinkwrap.json: the repository must not have one, because npm reads it instead of package-lock.json, so the audit would check its versions while the Docker image installs the vulnerable ones locked in package-lock.json";
 
 /**
  * Whether the audit job (yamlBlock(), or null) is the same after the call,
@@ -258,6 +272,7 @@ export function fileChange(path, before, after) {
   // Any write, even one that leaves the text as it is: an empty Write
   // creates the file.
   if (isNpmrcName(name)) return NPMRC_CHANGE;
+  if (isShrinkwrapName(name)) return SHRINKWRAP_CHANGE;
   if (before === after) return null;
 
   if (path.endsWith("/.github/dependency-overrides.json")) {
@@ -1167,13 +1182,14 @@ export function writesOf(command) {
 // --- Which files the dependency guard watches -------------------------------
 
 const GUARDED_NAMES =
-  /package\.json|dependency-overrides\.json|\.[nN][pP][mM][rR][cC]|workflows\/ci\.ya?ml|check-dependency-policy\.mjs|dependency-guard\.mjs|\.claude\/settings(\.local)?\.json|AGENTS\.md/;
+  /package\.json|dependency-overrides\.json|\.[nN][pP][mM][rR][cC]|[nN][pP][mM]-[sS][hH][rR][iI][nN][kK][wW][rR][aA][pP]\.[jJ][sS][oO][nN]|workflows\/ci\.ya?ml|check-dependency-policy\.mjs|dependency-guard\.mjs|\.claude\/settings(\.local)?\.json|AGENTS\.md/;
 // The guarded files, relative to the repository. A file anywhere with one of
 // these distinctive names counts (after a `cd`, a bare name is all the
 // command shows); settings files only below a .claude directory or bare.
 const GUARDED_FILES = [
   "package.json",
   ".npmrc",
+  "npm-shrinkwrap.json",
   ".github/dependency-overrides.json",
   ".github/workflows/ci.yml",
   ".github/workflows/ci.yaml",
@@ -1288,7 +1304,8 @@ const isBareSettings = (text) =>
 const isGuardedWord = (target, options) =>
   isGuardedPath(target.text, options) ||
   isBareSettings(target.text) ||
-  isNpmrcName(basename(normalise(target.text)));
+  isNpmrcName(basename(normalise(target.text))) ||
+  isShrinkwrapName(basename(normalise(target.text)));
 
 // Code that writes or removes files: node's fs, python's open() and os,
 // perl's and awk's open and print >.
@@ -1419,6 +1436,10 @@ function packageManagerChange(command, exported) {
     ) {
       return `${NPMRC_CHANGE} (through \`npm config\`)`;
     }
+  }
+  // npm shrinkwrap turns package-lock.json into an npm-shrinkwrap.json.
+  if (sub === "shrinkwrap") {
+    return `${SHRINKWRAP_CHANGE} (through \`npm shrinkwrap\`)`;
   }
   if (
     sub === "audit" &&

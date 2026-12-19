@@ -108,6 +108,28 @@ export async function getEntriesAwaitingConfirmation(userId: string) {
   });
 }
 
+/**
+ * How many of the Schulbegleiter's entries in a month wait for their
+ * confirmation, with the same condition as the list above. The hand-over of
+ * the month waits for them (#466).
+ */
+export async function countEntriesAwaitingConfirmationInMonth(
+  userId: string,
+  year: number,
+  month: number,
+) {
+  return prisma.event.count({
+    where: {
+      userId,
+      ...AWAITING_CONFIRMATION,
+      date: {
+        gte: new Date(Date.UTC(year, month - 1, 1)),
+        lt: new Date(Date.UTC(year, month, 1)),
+      },
+    },
+  });
+}
+
 export async function getEventsForUserInMonth(
   userId: string,
   year: number,

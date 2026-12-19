@@ -1,3 +1,5 @@
+import "server-only";
+
 import type { Event, Prisma } from "@/generated/prisma";
 
 /**
@@ -9,10 +11,16 @@ import type { Event, Prisma } from "@/generated/prisma";
  *   (`recordAudit(tx, …)`), so the change and its record commit or fail
  *   together. Sign-in events have no change of ours to share a transaction
  *   with and are written right after Better Auth's own write.
- * - Never write free text or health data into `details`: notes, absence
- *   reasons, support needs and typed child names are recorded as "changed"
- *   (or "present"), never with their content. Structured fields (dates, times,
- *   child, person, type) are stored with their values.
+ * - Never write free text into `details`: notes are recorded only as
+ *   "changed" or "present" (`hasNote`), never with their content, and typed
+ *   child names not at all. Structured fields (dates, times, child, person,
+ *   entry type, counts) are stored with their values.
+ * - That includes health data: the record of a sick day stores its type
+ *   ("SICK") and date, so it shows that the person was ill on that day.
+ *   Sign-in records also store the full IP address and the browser's user
+ *   agent (in their own columns, not in `details`).
+ * - How long records are kept is not decided yet: there is no deletion period,
+ *   also not after the person is deleted. That is open in issue #75.
  * - The app only inserts here. There is no update or delete of audit records,
  *   and the table has no foreign keys, so records survive the deletion of the
  *   acting user and of the records they point to.

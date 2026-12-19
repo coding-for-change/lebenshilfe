@@ -48,11 +48,6 @@ export function weekdayShort(date: Date): string {
   return WEEKDAYS_SHORT[date.getUTCDay()];
 }
 
-export function isWeekend(date: Date): boolean {
-  const day = date.getUTCDay();
-  return day === 0 || day === 6;
-}
-
 export function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }

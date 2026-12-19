@@ -86,6 +86,10 @@ This starts the containers, rebuilds the database from the migrations in
 (`scripts/seed.ts`). It **deletes all local data**, so run it again whenever you want a
 fresh start.
 
+Scripts in `scripts/` run with `npx tsx --tsconfig tsconfig.scripts.json`: server code
+starts with `import "server-only"`, which throws outside Next.js, and that tsconfig maps
+it to an empty stub for the scripts only.
+
 > [!WARNING]
 > **Known issue: MinIO images are no longer available.** MinIO removed the
 > `minio/minio` and `minio/mc` images from Docker Hub, so `docker compose up` and
@@ -95,7 +99,7 @@ fresh start.
 > ```bash
 > docker compose up -d --wait db mailpit
 > npx dotenv -e .env -- prisma migrate reset --force --skip-seed
-> BETTER_AUTH_URL=http://localhost:3000 npx dotenv -e .env -- npx tsx scripts/seed.ts
+> BETTER_AUTH_URL=http://localhost:3000 npx dotenv -e .env -- npx tsx --tsconfig tsconfig.scripts.json scripts/seed.ts
 > ```
 >
 > The app runs, but signing entries fails because signatures are stored in S3 (MinIO).
@@ -133,6 +137,104 @@ remove the old entry from your authenticator app afterwards.
 | MySQL 8      | `localhost:3306` (user `root`, pw `lebenshilfe`) | Database `lebenshilfe_dev`                      |
 | Mailpit      | [localhost:8025](http://localhost:8025)          | Catches all outgoing mail (invitations, resets) |
 | MinIO        | [localhost:9001](http://localhost:9001)          | S3-compatible storage for signatures            |
+
+## Running the tests
+
+```bash
+npm test               # all tests once (Vitest); without a test database, the database tests are skipped
+npm run test:coverage  # the same, plus the coverage report in coverage/
+```
+
+**Database tests** (`tests/db`) run against a real MySQL and empty every table before each
+test, so they need a database of their own: its name must end in `_test` or start with
+`test_`, and any other name is refused. With the `db` container running
+(`docker compose up -d --wait db`):
+
+```bash
+export TEST_DATABASE_URL=mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test
+DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy  # creates the database, applies the migrations
+npm run test:coverage
+```
+
+Locally the database tests are skipped without `TEST_DATABASE_URL`; in CI a missing one
+fails the run.
+
+**Coverage.** `npm run test:coverage` fails when the coverage of the whole codebase drops
+below the floor in `vitest.config.mts`. CI then checks the lines your pull request
+changes:
+
+```bash
+node scripts/check-changed-coverage.mjs --base origin/main --min 80
+```
+
+Run it after `npm run test:coverage`, with the branch your pull request targets as the base.
+It fails when the tests ran less than 80% of the code around the changed lines and the
+places where lines were deleted, and it lists the lines that still need tests. For each it
+counts the innermost statement or function around it, and every branch: changing a
+function's signature, or deleting a check from it, needs a test that calls that function.
+
+A test must also have **reached** the place. This applies to a deleted line, a changed comment
+or blank line, and a line of code in a function's body that is no statement of its own (such
+as `const {` … `} =`). The gate reads the file to find the block the place sits in (the
+`{ … }` of a function, an `if` or `else`, a `try` or `catch`, a loop), and in that block:
+
+- the next statement after the place must have run (but see the limit on a call that threw,
+  below);
+- at the end of the block, the statement before the place must have run. If that is an `if`
+  that can `return`, `throw`, `break` or `continue` (a guard), the tests must have run it
+  every way, as any branch, and one of its paths must stay in the block: a path that can
+  leave proves nothing, even when it ran, so an `if` that leaves the block both ways lets no
+  test through. This is strict on purpose: the coverage report can't show that a test got
+  past a guard. For an `if` without `else`, "condition false" is worked out as (the `if`
+  ran) minus (its then-part ran), and the `if` counts as run when a call before it, or its
+  own condition, threw. So a test that stopped before the guard looks exactly like one that
+  got past it, and a guard right before a changed place needs a test for each of its paths.
+  A visible false failure is safer than a silent false pass;
+- statements inside a function or event handler in that block don't count: they run when
+  something calls them, not because a test passed the place.
+
+Calling the function is not enough: a test that stops at an early "not found" does not reach
+a check further down, so deleting or commenting out that check fails. For you as an author
+this means that these fail too, unless a test runs the code there:
+
+- a changed comment, blank line, local type or destructuring line in a function that no
+  test calls, or below a `return`, `throw` or guard where every test of it stops (not below
+  a call that threw: see below);
+- a changed signature or parameter type of a function that no test calls;
+- a comment changed, or the last line deleted, in a `catch` block or loop body that has no
+  statements left: coverage can't show that a test entered it;
+- a place at the end of a block right after a guard, until the tests run the guard every
+  way, even when every test got past it (see above).
+
+So a comment-only or refactoring change in untested code needs tests for that code first.
+
+Coverage only shows that code ran, so the gate can't see:
+
+- a changed or deleted rule in code that a test reached, when no test checks that rule;
+- code after a call that threw. Coverage comes from V8, which counts code in blocks, not
+  statements: after a plain call that throws (an assert, `Schema.parse()`, `redirect()`),
+  the statements that follow in the same block count as run, up to the next `if`, loop,
+  `try`, `return` or `await`. So a deleted line, a changed comment or a changed line of code
+  there passes when every test stopped at the call, also in the middle of a block. Example:
+  the only test of a facade method passes invalid input, so `VertretungSchema.parse(input)`
+  throws, and a comment changed below that call passes. Statement-level coverage (the
+  istanbul provider) would catch this; switching to it is a follow-up. It reaches one step
+  further: an `if` without `else` after such a call, or whose own condition threw, counts its
+  "condition false" path as run. So once a test took a guard's other path, a test that threw
+  before the guard still counts as having got past it;
+- at the end of a block, a statement before the place that ran but never let a test through:
+  a call that threw every time (also inside an `if`), or a loop, `switch` or `try` that
+  returned, threw or broke out (`break label`, `continue label`) every time;
+- between two `case`s of a `switch`, the next case's first statement stands in, which also
+  runs when that case matches;
+- code right after a `return` or `throw`, which never runs: a change there passes once that
+  statement ran;
+- a deletion at the top level of a file, or a whole method deleted from a facade (only the
+  facade object counts, which ran on import);
+- an optional call (`a?.b(x)`), which is no branch: when `a` was undefined in every test, a
+  changed argument in the call that never happened passes;
+- changed import lines; module-level constants (a Zod schema) count as covered once a test
+  imports the file.
 
 ## Tech stack
 

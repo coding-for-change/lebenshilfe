@@ -1,10 +1,11 @@
 import { requireAdmin } from "@/lib/auth-guards";
 import { Suspense } from "react";
-import { PoolsFacade, PoolsTable, serializePool } from "@/features/pools";
-import { ChildrenFacade } from "@/features/children";
-import { CostBearersFacade } from "@/features/cost-bearers";
-import { SchoolAssistantsFacade } from "@/features/school-assistants";
-import { SchoolsFacade } from "@/features/schools";
+import { PoolsTable, serializePool } from "@/features/pools";
+import { PoolsFacade } from "@/features/pools/facade";
+import { ChildrenFacade } from "@/features/children/facade";
+import { CostBearersFacade } from "@/features/cost-bearers/facade";
+import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { SchoolsFacade } from "@/features/schools/facade";
 
 export default async function PoolsPage() {
   // Every admin page checks access itself. The admin layout's check is not

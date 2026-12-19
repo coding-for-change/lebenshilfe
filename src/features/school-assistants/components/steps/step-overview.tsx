@@ -1,6 +1,7 @@
 "use client";
 
 import { FlagCell } from "@/components/flag-cell";
+import { ANY_YEAR, isValidIsoDate } from "@/lib/dates";
 import { formatDate } from "@/lib/utils";
 import type { WizardFormState, WorkshopOption } from "../wizard-types";
 
@@ -43,7 +44,9 @@ export function StepOverview({ value, workshops }: Props) {
         <Row
           label="Einführungstag"
           value={
-            value.introductionDay ? formatDate(value.introductionDay) : "—"
+            isValidIsoDate(value.introductionDay, ANY_YEAR)
+              ? formatDate(value.introductionDay)
+              : "—"
           }
         />
         <Row
@@ -78,7 +81,9 @@ export function StepOverview({ value, workshops }: Props) {
               >
                 <span>{w.workshop?.name ?? w.workshopId}</span>
                 <span className="text-muted-foreground">
-                  {w.attendedOn ? formatDate(w.attendedOn) : "—"}
+                  {isValidIsoDate(w.attendedOn, ANY_YEAR)
+                    ? formatDate(w.attendedOn)
+                    : "—"}
                 </span>
               </li>
             ))}

@@ -17,17 +17,19 @@ import {
   END_HOUR,
   HOUR_HEIGHT,
   START_HOUR,
-  addDays,
   clampHours,
+  currentWeekStart,
+  dayOfMonthLabel,
   germanWeekRangeLabel,
   hoursToTime,
   packEvents,
   parseTime,
   snapHours,
-  startOfWeekMonday,
+  weekIsoDates,
   type CalendarEvent,
 } from "./week-utils";
-import { formatDate, formatIsoDateLocal } from "@/lib/utils";
+import { addDays, todayIsoBerlin } from "@/lib/dates";
+import { formatDate } from "@/lib/utils";
 import { EventCreateForm } from "./event-create-dialog";
 import { EventBlock } from "./event-block";
 import { ScheduleEinsatzBlock } from "./schedule-einsatz-block";
@@ -96,20 +98,23 @@ export function KinderWeekCalendar({
   schoolAssistantOptions,
   onChanged,
 }: Props) {
-  const [weekStart, setWeekStart] = useState<Date>(() =>
-    startOfWeekMonday(new Date()),
-  );
+  // Monday of the shown week, UTC midnight of its date (see week-utils.ts).
+  const [weekStart, setWeekStart] = useState<Date>(() => currentWeekStart());
   const [workEvents, setWorkEvents] = useState<SerializedWorkEvent[]>([]);
   const [drag, setDrag] = useState<DragState>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const gridRef = useRef<HTMLDivElement>(null);
 
+  // The dates of the columns Mo … So. Everything a column shows or saves is
+  // looked up by, or sent as, its date from this list.
+  const weekDates = useMemo(() => weekIsoDates(weekStart), [weekStart]);
+  const weekStartIso = weekDates[0];
+
   useEffect(() => {
-    const weekStartIso = formatIsoDateLocal(weekStart);
     runAction(listWorkEventsForChildInRangeAction(childId, weekStartIso))
       .then(setWorkEvents)
       .catch(() => setWorkEvents([]));
-  }, [childId, weekStart]);
+  }, [childId, weekStartIso]);
 
   const workEventsByDate = useMemo(() => {
     const map = new Map<string, SerializedWorkEvent[]>();
@@ -135,21 +140,15 @@ export function KinderWeekCalendar({
     return packEvents(stackable);
   }, [schedules]);
 
-  // Map absence date → entry, restricted to the visible week.
-  // Use ISO string comparison (YYYY-MM-DD) to avoid local-vs-UTC timezone
-  // issues: addDays uses raw ms (local midnight), but stored dates are UTC.
+  // Map column → sick day on its date, restricted to the visible week.
   const absencesByWeekday = useMemo(() => {
     const map = new Map<number, SerializedAbsence>();
-    const isoFrom = formatIsoDateLocal(weekStart);
-    const isoTo = formatIsoDateLocal(addDays(weekStart, 6));
     for (const ab of absences) {
-      if (ab.date < isoFrom || ab.date > isoTo) continue;
-      // Parse as UTC to get the correct weekday.
-      const wd = (new Date(ab.date).getUTCDay() + 6) % 7;
-      map.set(wd, ab);
+      const wd = weekDates.indexOf(ab.date);
+      if (wd !== -1) map.set(wd, ab);
     }
     return map;
-  }, [absences, weekStart]);
+  }, [absences, weekDates]);
 
   const assignmentsByWeekday = useMemo(() => {
     const map = new Map<number, SerializedAssignment[]>();
@@ -161,27 +160,23 @@ export function KinderWeekCalendar({
   }, [assignments]);
 
   // Map ISO date string → vertretungen for that date (restricted to visible week).
-  // Use ISO string comparison (YYYY-MM-DD) to avoid local-vs-UTC timezone
-  // issues: addDays uses raw ms (local midnight), but stored dates are UTC.
   const vertretungenByDate = useMemo(() => {
     const map = new Map<string, SerializedVertretung[]>();
-    const isoFrom = formatIsoDateLocal(weekStart);
-    const isoTo = formatIsoDateLocal(addDays(weekStart, 6));
     for (const v of vertretungen) {
-      if (v.date < isoFrom || v.date > isoTo) continue;
+      if (!weekDates.includes(v.date)) continue;
       if (!map.has(v.date)) map.set(v.date, []);
       map.get(v.date)!.push(v);
     }
     return map;
-  }, [vertretungen, weekStart]);
+  }, [vertretungen, weekDates]);
 
   // For each weekday in the visible week, the school holiday covering it (if
-  // any), keeping the latest end date for the "bis …" hint. ISO-string compare
-  // matches the absence handling and avoids timezone drift.
+  // any), keeping the latest end date for the "bis …" hint. Compares the
+  // YYYY-MM-DD strings.
   const holidayByWeekday = useMemo(() => {
     const map = new Map<number, SerializedSchoolHoliday>();
     for (let wd = 0; wd < 7; wd++) {
-      const iso = formatIsoDateLocal(addDays(weekStart, wd));
+      const iso = weekDates[wd];
       let match: SerializedSchoolHoliday | null = null;
       for (const h of holidays) {
         if (iso < h.startDate || iso > h.endDate) continue;
@@ -190,11 +185,13 @@ export function KinderWeekCalendar({
       if (match) map.set(wd, match);
     }
     return map;
-  }, [holidays, weekStart]);
+  }, [holidays, weekDates]);
 
+  // Seven calendar days, not 7 × 24 hours: see week-utils.ts.
   const goPrevWeek = () => setWeekStart((w) => addDays(w, -7));
   const goNextWeek = () => setWeekStart((w) => addDays(w, 7));
-  const goToday = () => setWeekStart(startOfWeekMonday(new Date()));
+  const goToday = () => setWeekStart(currentWeekStart());
+  const todayIso = todayIsoBerlin();
 
   // Drag-to-create wiring on a per-day column.
   const handlePointerDown = useCallback(
@@ -350,13 +347,11 @@ export function KinderWeekCalendar({
           <div className="grid grid-cols-[64px_repeat(7,1fr)] border-b bg-muted/40 text-xs">
             <div />
             {DAY_LABELS_DE.map((label, weekday) => {
-              const date = addDays(weekStart, weekday);
-              const isToday =
-                formatIsoDateLocal(date) === formatIsoDateLocal(new Date());
+              const isoDate = weekDates[weekday];
+              const isToday = isoDate === todayIso;
               const dayAssignments = assignmentsByWeekday.get(weekday) ?? [];
               const dayAbsence = absencesByWeekday.get(weekday) ?? null;
               const dayHoliday = holidayByWeekday.get(weekday) ?? null;
-              const isoDate = formatIsoDateLocal(date);
               const dayVertretungen = vertretungenByDate.get(isoDate) ?? [];
               const daySchedules = schedules.filter(
                 (s) => s.weekday === weekday,
@@ -374,7 +369,7 @@ export function KinderWeekCalendar({
                     {DAY_SHORT_DE[weekday]}
                   </div>
                   <div className="text-sm font-medium">
-                    {date.getDate().toString().padStart(2, "0")}
+                    {dayOfMonthLabel(isoDate)}
                   </div>
                   {dayHoliday ? (
                     <div
@@ -386,7 +381,7 @@ export function KinderWeekCalendar({
                   ) : null}
                   <DayQuickAddSection
                     weekday={weekday}
-                    date={date}
+                    isoDate={isoDate}
                     childId={childId}
                     assignments={dayAssignments}
                     absence={dayAbsence}
@@ -416,7 +411,7 @@ export function KinderWeekCalendar({
 
             {DAY_LABELS_DE.map((label, weekday) => {
               const dayStacked = stacked.filter((e) => e.weekday === weekday);
-              const dateIso = formatIsoDateLocal(addDays(weekStart, weekday));
+              const dateIso = weekDates[weekday];
               const dayEinsaetze = workEventsByDate.get(dateIso) ?? [];
               const dayHoliday = holidayByWeekday.get(weekday) ?? null;
               return (

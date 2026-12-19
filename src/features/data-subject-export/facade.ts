@@ -1,3 +1,5 @@
+import "server-only";
+
 import { createHash } from "crypto";
 import { UserError } from "@/lib/action-result";
 import type { AuditActor } from "@/lib/audit";

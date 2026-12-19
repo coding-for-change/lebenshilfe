@@ -10,7 +10,9 @@ import {
   submitMonthlyReportAction,
 } from "@/features/timesheet/actions";
 import { softDeleteEventById } from "@/features/timesheet/services";
+import { cancelChildSickAction } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
+import { runInTimeZone } from "../time-zone";
 import {
   SIGNATURE,
   asText,
@@ -49,6 +51,25 @@ describeDb("timesheet entries", () => {
     child = await createChild({ firstName: "Ben", lastName: "Beispiel" });
     await assign(child.id, profileId, 0);
   });
+
+  async function joinPool(userProfileId: string) {
+    const school = await prisma.school.create({ data: { name: "Schule" } });
+    const kostentraeger = await prisma.kostentraeger.create({
+      data: { name: "Kostenträger" },
+    });
+    const pool = await prisma.pool.create({
+      data: {
+        name: "Pool Nord",
+        schoolId: school.id,
+        kostentraegerId: kostentraeger.id,
+      },
+    });
+    await prisma.schoolAssistantProfile.update({
+      where: { id: userProfileId },
+      data: { poolId: pool.id },
+    });
+    return pool;
+  }
 
   async function lockNovember(userId: string) {
     await prisma.monthlyReport.create({
@@ -263,25 +284,6 @@ describeDb("timesheet entries", () => {
   });
 
   describe("pool work", () => {
-    async function joinPool(userProfileId: string) {
-      const school = await prisma.school.create({ data: { name: "Schule" } });
-      const kostentraeger = await prisma.kostentraeger.create({
-        data: { name: "Kostenträger" },
-      });
-      const pool = await prisma.pool.create({
-        data: {
-          name: "Pool Nord",
-          schoolId: school.id,
-          kostentraegerId: kostentraeger.id,
-        },
-      });
-      await prisma.schoolAssistantProfile.update({
-        where: { id: userProfileId },
-        data: { poolId: pool.id },
-      });
-      return pool;
-    }
-
     const poolWork = {
       date: MONDAY,
       startTime: "08:00",
@@ -354,6 +356,98 @@ describeDb("timesheet entries", () => {
     });
   });
 
+  // Regular work, for a child or in a pool, only on a school day. The server
+  // refuses a weekend itself, also when the action is called directly. A
+  // calendar date is UTC midnight, which west of UTC is still the evening
+  // before: the check must read the weekday in UTC, whatever time zone the
+  // server is set to.
+  describe.each(["UTC", "America/New_York"])(
+    "regular work only from Monday to Friday, on a server set to %s",
+    (timeZone) => {
+      runInTimeZone(timeZone);
+
+      const WEEKEND = [
+        ["Saturday", "2026-11-07"],
+        ["Sunday", "2026-11-08"],
+      ];
+      const REFUSED = {
+        ok: false,
+        error: "Reguläre Arbeit ist nur an Werktagen möglich.",
+      };
+      const childWork = (date: string) => ({
+        type: "WORK" as const,
+        date,
+        childIds: [child.id],
+        startTime: "08:00",
+        endTime: "12:00",
+        signaturePngBase64: SIGNATURE,
+      });
+      const poolWork = (date: string) => ({
+        date,
+        startTime: "08:00",
+        endTime: "12:00",
+        signaturePngBase64: SIGNATURE,
+      });
+
+      async function expectNothingStored() {
+        expect(await prisma.event.count()).toBe(0);
+        expect(await auditRecords()).toEqual([]);
+        expect(uploadSignaturePng).not.toHaveBeenCalled();
+      }
+
+      beforeEach(async () => {
+        // Assigned on Saturday and Sunday too (Mon=0 … Sun=6), so only the
+        // weekend rule can refuse the child's work.
+        await assign(child.id, profileId, 5);
+        await assign(child.id, profileId, 6);
+        actAs(sb);
+      });
+
+      it.each(WEEKEND)(
+        "refuses work for a child on a %s and stores nothing",
+        async (_, date) => {
+          expect(await createEventAction(childWork(date))).toEqual(REFUSED);
+          await expectNothingStored();
+        },
+      );
+
+      it("stores work for a child on a Monday", async () => {
+        ok(await createEventAction(childWork(MONDAY)));
+
+        expect(await prisma.event.findFirstOrThrow()).toMatchObject({
+          type: "WORK",
+          childId: child.id,
+          date: MONDAY_DATE,
+        });
+      });
+
+      it.each(WEEKEND)(
+        "refuses pool work on a %s and stores nothing",
+        async (_, date) => {
+          await joinPool(profileId);
+
+          expect(await createPoolWorkEventAction(poolWork(date))).toEqual(
+            REFUSED,
+          );
+          await expectNothingStored();
+        },
+      );
+
+      it("stores pool work on a Monday", async () => {
+        const pool = await joinPool(profileId);
+
+        ok(await createPoolWorkEventAction(poolWork(MONDAY)));
+
+        expect(await prisma.event.findFirstOrThrow()).toMatchObject({
+          type: "WORK",
+          poolId: pool.id,
+          childId: null,
+          date: MONDAY_DATE,
+        });
+      });
+    },
+  );
+
   describe("confirming entries and handing over a month", () => {
     it("signs only the Schulbegleiter's own unsigned entries", async () => {
       const mine = await createEntry({ userId: sb.id, childId: child.id });
@@ -420,6 +514,59 @@ describeDb("timesheet entries", () => {
       expect(await prisma.monthlyReport.count()).toBe(0);
       expect(await auditRecords()).toEqual([]);
     });
+
+    // November and December are winter time in Berlin (UTC+1), June summer
+    // time (UTC+2). The Schulbegleiter may hand over a month from midnight on
+    // the 1st in Berlin, not only from midnight UTC.
+    it.each([
+      ["23:30 on 30 November in Berlin", "2026-11-30T22:30:00.000Z", 11, false],
+      ["00:30 on 1 December in Berlin", "2026-11-30T23:30:00.000Z", 11, true],
+      [
+        "23:30 on 30 June in Berlin (summer time)",
+        "2026-06-30T21:30:00.000Z",
+        6,
+        false,
+      ],
+      [
+        "00:30 on 1 July in Berlin (summer time)",
+        "2026-06-30T22:30:00.000Z",
+        6,
+        true,
+      ],
+      [
+        "00:30 on New Year's Day in Berlin",
+        "2026-12-31T23:30:00.000Z",
+        12,
+        true,
+      ],
+    ] as const)(
+      "counts the month as ended by the Berlin clock: %s",
+      async (_, now, month, allowed) => {
+        vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
+        try {
+          actAs(sb);
+          const result = await submitMonthlyReportAction({
+            year: 2026,
+            month,
+            supervisorName: "Lehrkraft",
+            signaturePngBase64: SIGNATURE,
+          });
+          if (allowed) {
+            ok(result);
+            expect(await prisma.monthlyReport.count()).toBe(1);
+          } else {
+            expect(result).toEqual({
+              ok: false,
+              error:
+                "Der Monat ist noch nicht abgeschlossen und kann erst nach Monatsende übergeben werden.",
+            });
+            expect(await prisma.monthlyReport.count()).toBe(0);
+          }
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
 
     it("hands over a month only once, and only after it ended", async () => {
       vi.useFakeTimers({
@@ -518,4 +665,151 @@ describeDb("timesheet entries", () => {
       ]);
     });
   });
+
+  // A child's Krankmeldung can be taken back up to and including the day of
+  // the absence, so one filed ahead (on Monday for Wednesday) can be taken
+  // back when plans change. A report filed afterwards for a day already past
+  // can still be taken back on the day it was made. Both days count by the
+  // Berlin clock, whatever time zone the server is set to: Berlin is UTC+1 in
+  // November and December, UTC+2 in June and July. New York is UTC-5 then.
+  describe.each(["UTC", "America/New_York"])(
+    "withdrawing a child's sick report, on a server set to %s",
+    (timeZone) => {
+      runInTimeZone(timeZone);
+
+      const REFUSED = {
+        ok: false,
+        error:
+          "Rücknahme ist nur bis zum Tag der Abwesenheit oder am Tag der Meldung möglich.",
+      };
+
+      // Monday 30 November 2026, 10:00 in Berlin.
+      const MONDAY_MORNING = "2026-11-30T09:00:00.000Z";
+      // Monday 29 June 2026, 10:00 in Berlin (summer time).
+      const SUMMER_MONDAY_MORNING = "2026-06-29T08:00:00.000Z";
+
+      it.each([
+        // [what, day of the absence, reported at (UTC), withdrawn at (UTC), allowed]
+        [
+          "filed on Monday for Wednesday, withdrawn on Tuesday",
+          "2026-12-02",
+          MONDAY_MORNING,
+          "2026-12-01T09:00:00.000Z",
+          true,
+        ],
+        [
+          "filed on Monday for Wednesday, withdrawn on Wednesday morning",
+          "2026-12-02",
+          MONDAY_MORNING,
+          "2026-12-02T07:00:00.000Z",
+          true,
+        ],
+        [
+          "filed on Monday for Wednesday, withdrawn at 23:30 on Wednesday in Berlin",
+          "2026-12-02",
+          MONDAY_MORNING,
+          "2026-12-02T22:30:00.000Z",
+          true,
+        ],
+        [
+          "filed on Monday for Wednesday, withdrawn at 23:30 UTC on Wednesday, already Thursday in Berlin",
+          "2026-12-02",
+          MONDAY_MORNING,
+          "2026-12-02T23:30:00.000Z",
+          false,
+        ],
+        [
+          "filed on Monday for Wednesday, withdrawn at 04:00 on Thursday in Berlin, still Wednesday in New York",
+          "2026-12-02",
+          MONDAY_MORNING,
+          "2026-12-03T03:00:00.000Z",
+          false,
+        ],
+        [
+          "filed on Monday for Wednesday, withdrawn on Thursday afternoon",
+          "2026-12-02",
+          MONDAY_MORNING,
+          "2026-12-03T13:00:00.000Z",
+          false,
+        ],
+        [
+          "filed on a Monday in summer time for Wednesday, withdrawn at 23:30 on Wednesday in Berlin",
+          "2026-07-01",
+          SUMMER_MONDAY_MORNING,
+          "2026-07-01T21:30:00.000Z",
+          true,
+        ],
+        [
+          "filed on a Monday in summer time for Wednesday, withdrawn at 00:30 on Thursday in Berlin",
+          "2026-07-01",
+          SUMMER_MONDAY_MORNING,
+          "2026-07-01T22:30:00.000Z",
+          false,
+        ],
+        [
+          "filed and withdrawn on the day of the absence",
+          "2026-12-01",
+          "2026-12-01T07:00:00.000Z",
+          "2026-12-01T15:00:00.000Z",
+          true,
+        ],
+        // Filed afterwards, for a day already past: on the day of the report.
+        [
+          "filed on Thursday for Wednesday, withdrawn the same Thursday",
+          "2026-12-02",
+          "2026-12-03T08:00:00.000Z",
+          "2026-12-03T15:00:00.000Z",
+          true,
+        ],
+        [
+          "filed at 00:30 on Thursday in Berlin (23:30 UTC on Wednesday) for Wednesday, withdrawn on Thursday",
+          "2026-12-02",
+          "2026-12-02T23:30:00.000Z",
+          "2026-12-03T09:00:00.000Z",
+          true,
+        ],
+        [
+          "filed at 23:30 on Thursday in Berlin for Wednesday, withdrawn at 00:30 on Friday",
+          "2026-12-02",
+          "2026-12-03T22:30:00.000Z",
+          "2026-12-03T23:30:00.000Z",
+          false,
+        ],
+        [
+          "filed on Thursday for Wednesday, withdrawn on Friday",
+          "2026-12-02",
+          "2026-12-03T08:00:00.000Z",
+          "2026-12-04T09:00:00.000Z",
+          false,
+        ],
+      ] as const)(
+        "%s",
+        async (_, absenceDay, reportedAt, withdrawnAt, allowed) => {
+          const absence = await prisma.childAbsence.create({
+            data: {
+              childId: child.id,
+              date: new Date(`${absenceDay}T00:00:00.000Z`),
+              createdByUserId: sb.id,
+              createdAt: new Date(reportedAt),
+            },
+          });
+          vi.useFakeTimers({ toFake: ["Date"], now: new Date(withdrawnAt) });
+          try {
+            actAs(sb);
+            const result = await cancelChildSickAction(absence.id);
+
+            if (allowed) {
+              ok(result);
+              expect(await prisma.childAbsence.count()).toBe(0);
+            } else {
+              expect(result).toEqual(REFUSED);
+              expect(await prisma.childAbsence.count()).toBe(1);
+            }
+          } finally {
+            vi.useRealTimers();
+          }
+        },
+      );
+    },
+  );
 });

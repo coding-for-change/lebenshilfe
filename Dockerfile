@@ -41,6 +41,12 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=3000
+# The demo seeds its database with the tsx scripts in scripts/ on every start.
+# They import server code that starts with `import "server-only"`, which throws
+# outside Next.js; tsconfig.scripts.json maps it to an empty stub. tsx reads
+# this variable, so every tsx call in the image uses that tsconfig without a
+# --tsconfig flag. The app itself does not run tsx and ignores it.
+ENV TSX_TSCONFIG_PATH=tsconfig.scripts.json
 
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs

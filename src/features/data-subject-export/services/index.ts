@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 import { downloadObject } from "@/lib/storage";
 import { recordAudit, type AuditEntry } from "@/lib/audit";

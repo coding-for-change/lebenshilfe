@@ -1,3 +1,5 @@
+import "server-only";
+
 import { randomUUID } from "crypto";
 import {
   ConfirmWorkEventsSchema,
@@ -16,6 +18,7 @@ import {
   findMonthlyReport,
   getAssignedChildren,
   getAssignmentsByWeekday,
+  getEntriesAwaitingConfirmation,
   getEventsForUserInMonth,
   getEventsForUserInRange,
   getSchedulesForChildren,
@@ -32,8 +35,9 @@ import {
   softDeleteEventById,
   uploadSignature,
 } from "./services";
-import { parseIsoDate } from "@/lib/dates";
+import { isMonthOverInBerlin, parseIsoDate } from "@/lib/dates";
 import { UserError } from "@/lib/action-result";
+import { assertNotFutureDate } from "@/lib/future-date";
 
 function assertMonthNotLocked(
   report: Awaited<ReturnType<typeof findMonthlyReport>>,
@@ -46,10 +50,7 @@ function assertMonthNotLocked(
 }
 
 function checkIsMonthFinished(year: number, month: number) {
-  const now = new Date();
-  const currentYear = now.getUTCFullYear();
-  const currentMonth = now.getUTCMonth() + 1;
-  if (year > currentYear || (year === currentYear && month >= currentMonth)) {
+  if (!isMonthOverInBerlin(year, month)) {
     throw new UserError(
       "Der Monat ist noch nicht abgeschlossen und kann erst nach Monatsende übergeben werden.",
     );
@@ -77,6 +78,13 @@ export const TimesheetFacade = {
 
   async getEventsInRange(userId: string, start: Date, endExclusive: Date) {
     return getEventsForUserInRange(userId, start, endExclusive);
+  },
+
+  // The entries the "Änderungen bestätigen" dialog asks the Schulbegleiter to
+  // confirm. Of any date, not only of the range the start page loads: see
+  // getEntriesAwaitingConfirmation.
+  async listEntriesAwaitingConfirmation(userId: string) {
+    return getEntriesAwaitingConfirmation(userId);
   },
 
   async getEventsForMonth(userId: string, year: number, month: number) {
@@ -114,6 +122,9 @@ export const TimesheetFacade = {
     const { userId } = actor;
     logBusinessEvent("TIMESHEET_CREATED", { userId, type: input.type });
     const parsed = CreateEventSchema.parse(input);
+    // Work and indirect entries record what happened; only an own sick note
+    // may be filed ahead.
+    if (parsed.type !== "SICK") assertNotFutureDate(parsed.date);
     const date = parseIsoDate(parsed.date);
 
     const report = await findMonthlyReport(
@@ -183,6 +194,7 @@ export const TimesheetFacade = {
   ) {
     const { userId } = actor;
     const parsed = CreatePoolWorkEventSchema.parse(input);
+    assertNotFutureDate(parsed.date);
     const poolId = await getUserPoolId(userId);
     if (!poolId) {
       throw new UserError("Du bist keinem Pool zugewiesen.");

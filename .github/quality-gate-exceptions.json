@@ -1,0 +1,4 @@
+{
+  "$comment": "Deliberate exceptions to scripts/check-quality-gates.mjs, which fails a pull request that weakens the test gates. An entry names what is allowed with the exception key the check prints (rule, target and, for some rules, value), why (reason), when it can go (removeWhen) and a review date at most a year ahead (reviewBy). The check fails once a review date has passed or once what an entry allows is gone. Some rules have no exception, and an entry for them fails: .fails, .todo, skipped or focused tests (in the code or at run time), any difference of the test or all-required job from its canonical copy, and a frozen job's canonical copy. An exception is the last resort: read \"Test coverage and the test gates\" in AGENTS.md first.",
+  "exceptions": []
+}

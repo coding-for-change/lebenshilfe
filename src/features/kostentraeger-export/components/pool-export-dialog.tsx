@@ -20,6 +20,7 @@ import { Separator } from "@/components/ui/separator";
 import { MonthYearPicker } from "@/components/month-year-picker";
 import { FlagRow } from "@/components/flag-row";
 import { cn } from "@/lib/utils";
+import { currentMonthInBerlin } from "@/lib/dates";
 import { generatePoolExportAction } from "../actions";
 import {
   PoolExportRequestSchema,
@@ -36,8 +37,6 @@ type Props = {
 
 type PeriodMode = "single" | "range";
 
-const NOW = new Date();
-
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
     <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -48,10 +47,13 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 
 export function PoolExportDialog({ poolId, poolName }: Props) {
   const [mode, setMode] = useState<PeriodMode>("single");
-  const [fromMonth, setFromMonth] = useState(NOW.getMonth() + 1);
-  const [fromYear, setFromYear] = useState(NOW.getFullYear());
-  const [toMonth, setToMonth] = useState(NOW.getMonth() + 1);
-  const [toYear, setToYear] = useState(NOW.getFullYear());
+  // Starts on the current Berlin month, read when the dialog is mounted (not
+  // when the page loaded), the month the server's check allows at most.
+  const [initial] = useState(() => currentMonthInBerlin());
+  const [fromMonth, setFromMonth] = useState(initial.month);
+  const [fromYear, setFromYear] = useState(initial.year);
+  const [toMonth, setToMonth] = useState(initial.month);
+  const [toYear, setToYear] = useState(initial.year);
   const [scope, setScope] = useState<ExportScope>("combined");
   const [format, setFormat] = useState<ExportFormat>("pdf");
   const [embedSignatures, setEmbedSignatures] = useState(false);

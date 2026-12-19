@@ -1,12 +1,10 @@
 import { z } from "zod";
-
-const dateStringSchema = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Ungültiges Datum.");
+import type { IsoDate } from "@/lib/dates";
+import { isoDateSchema } from "@/lib/iso-date-schema";
 
 export const WorkshopSelectionSchema = z.object({
   workshopId: z.string().min(1),
-  attendedOn: dateStringSchema,
+  attendedOn: isoDateSchema,
 });
 
 export type WorkshopSelectionInput = z.infer<typeof WorkshopSelectionSchema>;
@@ -26,7 +24,7 @@ const profileFieldsSchema = z.object({
     .optional(),
   zvNeuNachBescheid: z.boolean(),
   zvNeuNote: z.string().max(2000, "Notiz ist zu lang.").nullable().optional(),
-  introductionDay: dateStringSchema.nullable().optional(),
+  introductionDay: isoDateSchema.nullable().optional(),
   workshops: z.array(WorkshopSelectionSchema),
 });
 
@@ -155,9 +153,9 @@ export type SchoolAssistantDeletionSummary = {
   entries: {
     total: number;
     signed: number;
-    /** YYYY-MM-DD, null without entries. */
-    firstDate: string | null;
-    lastDate: string | null;
+    /** null without entries. */
+    firstDate: IsoDate | null;
+    lastDate: IsoDate | null;
     /** Earlier versions of edited or removed signed entries, kept for history. */
     history: number;
   };

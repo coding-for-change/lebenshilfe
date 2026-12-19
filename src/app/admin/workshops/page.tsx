@@ -1,5 +1,6 @@
 import { requireAdmin } from "@/lib/auth-guards";
-import { WorkshopsFacade, WorkshopsTable } from "@/features/workshops";
+import { WorkshopsTable } from "@/features/workshops";
+import { WorkshopsFacade } from "@/features/workshops/facade";
 
 export default async function WorkshopsPage() {
   // Every admin page checks access itself. The admin layout's check is not

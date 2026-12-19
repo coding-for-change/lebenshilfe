@@ -1,3 +1,5 @@
+import "server-only";
+
 import { Heading, Section, Text } from "@react-email/components";
 import { Role } from "@/generated/prisma";
 import { BrandButton } from "@/lib/email/components/button";

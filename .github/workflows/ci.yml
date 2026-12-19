@@ -173,6 +173,98 @@ jobs:
           name: coverage
           path: coverage/
 
+  # End-to-end smoke tests (npm run test:e2e, see playwright.config.ts): a
+  # production build in Chromium against MySQL and an S3 server, both
+  # throwaway service containers with test values only. A required check (in
+  # the needs of all-required). A failed test runs again, at most twice; one
+  # that passes only on a retry is flaky: the job stays green, but the job
+  # summary lists it and it gets a warning (scripts/e2e-summary-reporter.mjs).
+  # A run takes about two minutes; the limits leave room for a slow machine.
+  e2e:
+    name: E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # GitHub starts the steps once both services report healthy.
+    services:
+      mysql:
+        image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: e2e-root-password
+          MYSQL_DATABASE: lebenshilfe_e2e
+        ports:
+          - 3306:3306
+        # Over TCP: while the image initialises, it runs a temporary server
+        # without networking and then restarts, and a ping over the socket
+        # (-h localhost) would already pass then.
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --protocol=tcp --user=root --password=e2e-root-password --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      # The same image as docker-compose.yml. Its credentials must match S3 in
+      # e2e/env.ts; global setup creates the bucket.
+      s3:
+        image: rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+        env:
+          RUSTFS_ACCESS_KEY: lebenshilfe-e2e
+          RUSTFS_SECRET_KEY: lebenshilfe-e2e-secret
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd="curl -f http://127.0.0.1:9000/health"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    # With these set, global setup uses the services instead of starting
+    # its own containers.
+    env:
+      E2E_DATABASE_URL: mysql://root:e2e-root-password@127.0.0.1:3306/lebenshilfe_e2e
+      E2E_S3_ENDPOINT: http://127.0.0.1:9000
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      # Playwright's own install, so the browser is the build that the
+      # pinned @playwright/test (an exact version in package.json) was
+      # released with. Headless only, so the headless shell is enough.
+      - name: Install Chromium and its system dependencies
+        run: npx playwright install --with-deps --only-shell chromium
+
+      # Builds the app with the E2E environment, starts it, waits for its
+      # login page, applies the migrations and runs the tests (see
+      # playwright.config.ts). Its own time limit, so the upload below still
+      # runs when it hangs.
+      - name: Build the app and run the E2E tests
+        timeout-minutes: 10
+        run: npm run test:e2e
+
+      # Also after a run that passed: a flaky test's failed attempts keep
+      # their trace, screenshot and video too.
+      - name: Upload the Playwright report and traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
   lint-and-format:
     name: Lint, Format, and Build
     runs-on: ubuntu-latest
@@ -230,7 +322,7 @@ jobs:
   all-required:
     name: All required CI passed
     if: always()
-    needs: [dependency-audit, docker-build, test, lint-and-format]
+    needs: [dependency-audit, docker-build, test, e2e, lint-and-format]
     runs-on: ubuntu-latest
 
     steps:

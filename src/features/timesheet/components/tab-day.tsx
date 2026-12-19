@@ -661,7 +661,13 @@ export function TabDay({
       )}
 
       {workEvents.length > 0 && (
-        <div className="space-y-2">
+        // Only the work and indirect entries: a sick day, Vertretungen and
+        // pending requests have cards of their own above.
+        <div
+          className="space-y-2"
+          role="list"
+          aria-label="Arbeitseinträge"
+        >
           {workEvents.map((ev) => {
             const child = ev.child;
             const dur =
@@ -704,6 +710,7 @@ export function TabDay({
             return (
               <Card
                 key={ev.id}
+                role="listitem"
                 className="p-4"
               >
                 <div>

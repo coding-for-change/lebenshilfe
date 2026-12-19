@@ -82,6 +82,11 @@ No Shortcuts:
 - A "use case" that touches only one feature is not a use case — collapse it into the Action.
 - Auth checks live in `lib/auth-guards.ts`, called from Actions and (cross-feature) Use Cases. Never inside a Facade.
 
+End-to-end tests (a required check):
+- The `e2e` CI job runs the Playwright smoke tests in `e2e/` against a production build, and `all-required` needs it. Run them before you push a change to a flow they cover (sign-in and 2FA, the Schulbegleiter's day view, entry form and signature, the admin's child dialog and export): `npx playwright install chromium` once, then `npm run test:e2e` with Docker running. It builds the app, starts a throwaway MySQL and S3 server and removes them afterwards. See "End-to-end tests" in the README.
+- Write them like the existing specs: `getByRole`/`getByLabel`, web-first assertions, no fixed waits (`waitForTimeout`); wait for a real signal instead (a heading, a URL, `data-ready` on the signature canvas). Every test seeds its own data (`e2e/seed.ts`) and must pass in any order and on any day of the week.
+- In CI a test that passes only on a retry is listed as flaky in the job summary. Fix the cause; don't add retries or longer timeouts to hide it.
+
 ## 7. QUALITY GATES: DEPENDENCY OVERRIDES, THE AUDIT AND TEST COVERAGE
 
 ### DEPENDENCY OVERRIDES AND THE AUDIT GATE

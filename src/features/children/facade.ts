@@ -19,6 +19,8 @@ import {
   type VertretungInput,
   type WorkEventInput,
   type UpdateWorkEventInput,
+  ExpectedRestoreWithdrawalsSchema,
+  type ExpectedRestoreWithdrawals,
 } from "./schemas";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
@@ -69,6 +71,7 @@ import {
   listEntryVersions,
   findOverlappingEntries,
   listOpenCorrectionsOf,
+  listOtherLiveVersions,
   runInEntryTransaction,
   takeBackCorrectionRows,
   type CorrectionWithdrawal,
@@ -76,7 +79,9 @@ import {
 } from "./services";
 import { UserError } from "@/lib/action-result";
 import { parseValidIsoDate } from "@/lib/iso-date";
+import { formatIsoDateUtc } from "@/lib/utils";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
+import type { RestoreWithdrawal } from "./restore-question";
 
 function childFieldsFromCreate(input: CreateChildInput) {
   return {
@@ -572,15 +577,51 @@ export const ChildrenFacade = {
   // is kept, and a sick day keeps its signature (see restoreWorkEventAsAdmin).
   // The image of an older signature the row no longer remembers is deleted
   // once nothing points at it (deleteReplacedSignatureImage).
-  async restoreWorkEventAsAdmin(actor: AuditActor, id: string) {
+  //
+  // Every other live version of the entry is withdrawn (#396).
+  // `expectedWithdrawals` is what previewRestoreWorkEventAsAdmin told the
+  // admin; when given and no longer true, nothing is restored.
+  async restoreWorkEventAsAdmin(
+    actor: AuditActor,
+    id: string,
+    expectedWithdrawals?: ExpectedRestoreWithdrawals,
+  ) {
+    const expected =
+      expectedWithdrawals === undefined
+        ? undefined
+        : ExpectedRestoreWithdrawalsSchema.parse(expectedWithdrawals).map(
+            (w) => ({ id: w.id, signed: w.confirmed }),
+          );
     const { restored, replacedSignatureKey } = await restoreWorkEventAsAdmin(
       id,
       actor,
+      expected,
     );
     if (replacedSignatureKey) {
       await deleteReplacedSignatureImage(actor, restored, replacedSignatureKey);
     }
     return restored;
+  },
+
+  /**
+   * What a restore of `id` would withdraw (#396): the other live versions of
+   * the entry, with who they belong to, their day and times, whether they are
+   * signed (confirmed) and whether they are a correction. The admin's restore
+   * question names them; an empty list leaves it as it is.
+   */
+  async previewRestoreWorkEventAsAdmin(id: string) {
+    const versions = await listOtherLiveVersions(id);
+    return versions.map(
+      (v): RestoreWithdrawal => ({
+        id: v.id,
+        userName: v.user.name,
+        date: formatIsoDateUtc(v.date),
+        startTime: v.startTime,
+        endTime: v.endTime,
+        confirmed: v.signatureKey !== null,
+        isCorrection: v.replacesEventId !== null,
+      }),
+    );
   },
 
   /**

@@ -110,6 +110,16 @@ export async function runInEntryTransaction<T>(
   });
 }
 
+/**
+ * An admin's edit of an entry. A signed entry is replaced by an unsigned
+ * correction, an unsigned one is changed in place. Each write claims the row
+ * on the state read here: live, and signed or not as it was. If it changed in
+ * between (the Schulbegleiter withdrew or confirmed it while the admin's
+ * dialog was open, or at that very moment), nothing changes and null comes
+ * back. A deleted entry is never edited: a "correction" of an entry the
+ * Schulbegleiter withdrew could be taken back, and the withdrawn hours would
+ * count again with the old signature (review of #380, D1).
+ */
 export async function updateWorkEventAsAdmin(
   id: string,
   input: UpdateWorkEventInput,
@@ -117,12 +127,14 @@ export async function updateWorkEventAsAdmin(
 ) {
   return runInEntryTransaction(id, async (tx) => {
     const existing = await tx.event.findUniqueOrThrow({ where: { id } });
+    const claim = { id, deleted: false, signatureKey: existing.signatureKey };
     // we care about what the original event looks like, not what admins moved around.
     if (existing.signatureKey) {
-      await tx.event.update({
-        where: { id },
+      const { count } = await tx.event.updateMany({
+        where: claim,
         data: { deleted: true },
       });
+      if (count === 0) return null;
 
       const replacement = await tx.event.create({
         data: {
@@ -157,8 +169,8 @@ export async function updateWorkEventAsAdmin(
 
     // An unsigned entry (created or corrected by an admin) is changed in
     // place; the audit record keeps the old values of the structured fields.
-    const updated = await tx.event.update({
-      where: { id },
+    const { count } = await tx.event.updateMany({
+      where: claim,
       data: {
         userId: input.userId ?? undefined,
         date: input.date ? new Date(`${input.date}T00:00:00.000Z`) : undefined,
@@ -167,6 +179,8 @@ export async function updateWorkEventAsAdmin(
         note: input.note !== undefined ? input.note : undefined,
       },
     });
+    if (count === 0) return null;
+    const updated = await tx.event.findUniqueOrThrow({ where: { id } });
     await recordAudit(
       tx,
       entryAudit("ENTRY_UPDATED", actor, existing, {

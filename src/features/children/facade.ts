@@ -487,7 +487,15 @@ export const ChildrenFacade = {
     input: UpdateWorkEventInput,
   ) {
     const parsed = UpdateWorkEventSchema.parse(input);
-    return updateWorkEventAsAdmin(id, parsed, actor);
+    // The dialog was opened on an older state of the entry: the
+    // Schulbegleiter withdrew or confirmed it since (updateWorkEventAsAdmin).
+    const updated = await updateWorkEventAsAdmin(id, parsed, actor);
+    if (!updated) {
+      throw new UserError(
+        "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.",
+      );
+    }
+    return updated;
   },
 
   async deleteWorkEventAsAdmin(actor: AuditActor, id: string) {

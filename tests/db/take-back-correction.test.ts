@@ -47,6 +47,8 @@ const NOVEMBER = { year: 2026, month: 11 };
 const OCTOBER = { year: 2026, month: 10 };
 const CANNOT = "Die Korrektur kann nicht zurückgenommen werden:";
 const OVERLAP = `${CANNOT} Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.`;
+const CHANGED =
+  "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.";
 /** How long a call may take before it counts as waiting for a lock. */
 const WAIT_MS = 1000;
 
@@ -1006,5 +1008,107 @@ describeDb("taking back a correction", () => {
       { ok: false, error: OVERLAP },
     ]);
     await expectBilledOnce(results[0].ok ? first.id : again.id);
+  });
+
+  // Review of #380, D1: an admin's edit dialog stays open while the
+  // Schulbegleiter withdraws the entry. Before the fix, the save turned the
+  // withdrawn, signed entry into a "correction", and taking that back billed
+  // the withdrawn hours with the old signature, with nothing for the
+  // Schulbegleiter to confirm.
+
+  it.each([
+    {
+      what: "a signed entry the Schulbegleiter withdrew",
+      withdraw: async (original: { id: string }) => original.id,
+    },
+    {
+      what: "a correction the Schulbegleiter deleted",
+      withdraw: async (original: { id: string }) =>
+        (await correct(original.id, "13:00")).id,
+    },
+  ])(
+    "refuses an admin's edit, opened before, of $what, so nothing comes back",
+    async ({ withdraw }) => {
+      const original = await signedEntry();
+      // The admin opens the edit dialog. Meanwhile the Schulbegleiter
+      // withdraws the entry ("I was not there") in the app.
+      const id = await withdraw(original);
+      actAs(sb);
+      ok(await deleteEventAction(id));
+      const before = await databaseSnapshot();
+
+      // Then the admin saves the dialog.
+      actAs(admin);
+      expect(
+        await updateWorkEventAsAdminAction(id, { endTime: "14:00" }),
+      ).toEqual({ ok: false, error: CHANGED });
+
+      // Nothing changed and nothing is live: no correction to take back or
+      // confirm, and the export bills nothing for the Monday.
+      expect(await databaseSnapshot()).toEqual(before);
+      expect(await prisma.event.count({ where: { deleted: false } })).toBe(0);
+      expect(
+        (await novemberHistory()).filter(
+          (e) => e.canTakeBackCorrection || e.hasCorrectionToTakeBack,
+        ),
+      ).toEqual([]);
+      expect(await awaitingConfirmation()).toEqual([]);
+      const exported = await exportNovember();
+      expect(exported.unsigned).toEqual([]);
+      expect(billedOnMonday(exported.files[0])).toBe("");
+    },
+  );
+
+  it("refuses an admin's edit when the Schulbegleiter withdraws the entry at that moment", async () => {
+    const original = await signedEntry();
+    actAs(admin);
+
+    // The withdrawal has written but not committed when the admin's save
+    // reads the entry: the save still sees it live, then waits for its row
+    // and must not turn what is now withdrawn into a correction.
+    const { outcome, result } = await whileHeld(
+      (tx) =>
+        tx.event.update({
+          where: { id: original.id },
+          data: { deleted: true },
+        }),
+      () => updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }),
+    );
+
+    expect(outcome).toBe("waiting");
+    expect(result).toEqual({ ok: false, error: CHANGED });
+    expect(
+      await prisma.event.findMany({ select: { id: true, deleted: true } }),
+    ).toEqual([{ id: original.id, deleted: true }]);
+  });
+
+  it("refuses an admin's edit of a correction the Schulbegleiter confirms at that moment", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+    const key = `signatures/events/${sb.id}/confirm-at-once.png`;
+
+    // The confirmation has signed the correction but not committed yet when
+    // the admin's save reads it: the save still sees it unsigned, then waits
+    // for its row and must not change in place what is now signed.
+    const { outcome, result } = await whileHeld(
+      (tx) =>
+        tx.event.update({
+          where: { id: correction.id },
+          data: { signatureKey: key },
+        }),
+      () => updateWorkEventAsAdminAction(correction.id, { endTime: "14:00" }),
+    );
+
+    expect(outcome).toBe("waiting");
+    expect(result).toEqual({ ok: false, error: CHANGED });
+    // It stays as the Schulbegleiter signed it.
+    expect(await row(correction.id)).toMatchObject({
+      deleted: false,
+      signatureKey: key,
+      endTime: "13:00",
+    });
+    expect(
+      await prisma.event.count({ where: { replacesEventId: correction.id } }),
+    ).toBe(0);
   });
 });

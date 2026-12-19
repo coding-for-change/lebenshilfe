@@ -87,45 +87,27 @@ function sumMinutesInMonth(
 }
 
 /**
- * Distributes `total` across slots in proportion to `weights`, with each
- * share rounded to a multiple of 0.5. Uses the largest-remainder method so
- * the rounded shares still sum to `total` (when `total` lies on the 0.5
- * grid; otherwise the sum lands on the nearest 0.5).
+ * Splits `total` across slots in proportion to `weights`, exactly: no share
+ * is rounded, so the shares add up to `total` (#410). The weights add up to
+ * more than 0 (monthlyFillTargets weighs an equal split as 1 each).
  */
-function distributeToHalfPreserveSum(
-  total: number,
-  weights: number[],
-): number[] {
-  if (weights.length === 0) return [];
-
+function shareExactly(total: number, weights: number[]): number[] {
   const sumWeights = weights.reduce((sum, w) => sum + w, 0);
-  const raw =
-    sumWeights > 0
-      ? weights.map((w) => total * (w / sumWeights))
-      : weights.map(() => total / weights.length);
-
-  const floors = raw.map((share) => Math.floor(share * 2) / 2);
-  const sumFloors = floors.reduce((sum, value) => sum + value, 0);
-  const gridded = Math.round(total * 2) / 2;
-  const extras = Math.max(0, Math.round((gridded - sumFloors) * 2));
-  if (extras === 0) return floors;
-
-  const order = raw
-    .map((share, index) => ({ index, remainder: share - floors[index] }))
-    .sort((a, b) => b.remainder - a.remainder);
-
-  const result = [...floors];
-  for (let k = 0; k < extras && k < order.length; k += 1) {
-    result[order[k].index] += 0.5;
-  }
-  return result;
+  return weights.map((w) => (total * w) / sumWeights);
 }
 
 /**
  * Per-month, per-Schulbegleiter share of the auffüllen budget. Weighted by
- * each assistant's logged INDIRECT hours; falls back to logged WORK hours;
- * finally an equal split. Rounded to 0.5 via largest-remainder so the shares
- * still sum to the approved indirect target.
+ * each assistant's logged INDIRECT minutes; falls back to logged WORK
+ * minutes; finally an equal split. The shares are exact (#410), so the sheets
+ * bill exactly what the combined export bills:
+ * - With logged indirect time, each share is the approved hours times the
+ *   assistant's part of it. When the approved hours are more than was
+ *   logged, every share is above what its assistant logged, and the shares
+ *   add up to the approved hours. When less, every share is below, so each
+ *   sheet bills what was logged (buildMonth never bills less), as the
+ *   combined export does.
+ * - Without, nobody logged any, and the shares add up to the approved hours.
  */
 function monthlyFillTargets(
   fillTarget: number | null,
@@ -140,7 +122,7 @@ function monthlyFillTargets(
   const indirect = assistants.map((a) =>
     sumMinutesInMonth(a.events, year, month, "INDIRECT"),
   );
-  const totalIndirect = indirect.reduce((sum, hours) => sum + hours, 0);
+  const totalIndirect = indirect.reduce((sum, minutes) => sum + minutes, 0);
 
   let weights: number[];
   if (totalIndirect > 0) {
@@ -149,11 +131,11 @@ function monthlyFillTargets(
     const direct = assistants.map((a) =>
       sumMinutesInMonth(a.events, year, month, "WORK"),
     );
-    const totalDirect = direct.reduce((sum, hours) => sum + hours, 0);
+    const totalDirect = direct.reduce((sum, minutes) => sum + minutes, 0);
     weights = totalDirect > 0 ? direct : assistants.map(() => 1);
   }
 
-  return distributeToHalfPreserveSum(fillTarget, weights);
+  return shareExactly(fillTarget, weights);
 }
 
 /**
@@ -457,7 +439,7 @@ export const CostBearerExportFacade = {
     );
 
     // Distribute the auffüllen budget across all assistants per month once,
-    // so the rounded per-sheet shares still sum to the approved target.
+    // so the per-sheet shares add up to the approved target.
     const targetsByMonth = months.map((marker) =>
       monthlyFillTargets(
         fillTarget,

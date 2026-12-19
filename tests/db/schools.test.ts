@@ -29,12 +29,17 @@ import {
 // plan the school follows. The map, the "Schulferien" banner and the holiday
 // checks in Handlungsbedarf read them.
 
-/** A school with a child, and a holiday plan it does not follow yet. */
+/**
+ * A school with a child, a school no child attends, and a holiday plan
+ * neither follows yet. Deleting a school that children attend is to be
+ * refused (decided 2026-12-19), so deletes use the school without children.
+ */
 async function schoolFixture() {
   const school = await createSchool({ name: "Schule am Park" });
   const child = await createChild({ schoolId: school.id });
+  const emptySchool = await createSchool({ name: "Schule am Bach" });
   const plan = await createHolidayPlan({ name: "Ferienplan Nord" });
-  return { school, child, plan };
+  return { school, child, emptySchool, plan };
 }
 
 type SchoolFixture = Awaited<ReturnType<typeof schoolFixture>>;
@@ -65,10 +70,10 @@ const SCHOOL_ACTIONS: {
   },
   {
     name: "deleteSchoolAction",
-    call: (f) => deleteSchoolAction(f.school.id),
+    call: (f) => deleteSchoolAction(f.emptySchool.id),
     outcome: async (f) => {
       expect(
-        await prisma.school.findUnique({ where: { id: f.school.id } }),
+        await prisma.school.findUnique({ where: { id: f.emptySchool.id } }),
       ).toBe(null);
     },
   },
@@ -321,34 +326,17 @@ describeDb("schools", () => {
     expect(await databaseSnapshot()).toEqual(before);
   });
 
-  it("keeps the children and the holiday plan of a deleted school, without the school", async () => {
-    const { school, child, plan } = await schoolFixture();
-    await prisma.school.update({
-      where: { id: school.id },
-      data: { holidayPlanId: plan.id },
-    });
-    const sibling = await createChild({ schoolId: school.id });
-    actAs(admin);
-
-    ok(await deleteSchoolAction(school.id));
-
-    const children = await prisma.child.findMany({
-      where: { id: { in: [child.id, sibling.id] } },
-    });
-    expect(children.map((c) => c.schoolId)).toEqual([null, null]);
-    expect(await prisma.holidayPlan.count({ where: { id: plan.id } })).toBe(1);
-  });
-
   // M2 (#417): the pool's schoolId is ON DELETE RESTRICT, so the database
   // refuses the delete. Today the facade does not catch that error, so the
-  // action throws and the admin sees only the generic error.
+  // action throws and the admin sees only the generic error. No child
+  // attends this school, so only the pool rule applies.
   it("keeps a school that a pool still uses, with its pool and children (#417)", async () => {
-    const { school, child } = await schoolFixture();
-    await createPool({ schoolId: school.id, childIds: [child.id] });
+    const { emptySchool, child } = await schoolFixture();
+    await createPool({ schoolId: emptySchool.id, childIds: [child.id] });
     actAs(admin);
     const before = await databaseSnapshot();
 
-    await deleteSchoolAction(school.id).catch(() => undefined);
+    await deleteSchoolAction(emptySchool.id).catch(() => undefined);
 
     expect(await databaseSnapshot()).toEqual(before);
   });

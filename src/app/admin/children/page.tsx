@@ -1,12 +1,9 @@
 import { requireAdmin } from "@/lib/auth-guards";
-import {
-  ChildrenFacade,
-  ChildrenTable,
-  serializeChild,
-} from "@/features/children";
-import { CostBearersFacade } from "@/features/cost-bearers";
-import { SchoolAssistantsFacade } from "@/features/school-assistants";
-import { SchoolsFacade } from "@/features/schools";
+import { ChildrenTable, serializeChild } from "@/features/children";
+import { ChildrenFacade } from "@/features/children/facade";
+import { CostBearersFacade } from "@/features/cost-bearers/facade";
+import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { SchoolsFacade } from "@/features/schools/facade";
 
 export default async function ChildrenPage() {
   // Every admin page checks access itself. The admin layout's check is not

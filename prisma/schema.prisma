@@ -337,27 +337,36 @@ model Schedule {
 }
 
 model Event {
-  id              String    @id @default(cuid())
-  childId         String?
-  poolId          String?
-  userId          String
-  type            EventType
-  date            DateTime  @db.Date
-  startTime       String?
-  endTime         String?
-  note            String?   @db.Text
+  id                   String    @id @default(cuid())
+  childId              String?
+  poolId               String?
+  userId               String
+  type                 EventType
+  date                 DateTime  @db.Date
+  startTime            String?
+  endTime              String?
+  note                 String?   @db.Text
   // !null -> signed by the school assistant; null -> created, corrected or
   // restored by an admin and not confirmed yet (not billed until it is).
-  signatureKey    String?
+  signatureKey         String?
+  // The signature a restore took off this entry (restoreWorkEventAsAdmin).
+  // The image stays in storage as evidence that the entry was once signed;
+  // it is never billed and never counts as signed. It goes with the
+  // Schulbegleiter (listSignatureKeysForUser). Only the latest one is kept:
+  // the image of the one it replaces is deleted once no row points at it.
+  previousSignatureKey String?
   // Entries are never hard-deleted one by one: a deleted entry (withdrawn by
   // the Schulbegleiter, deleted by an admin, or replaced by an admin's
-  // correction) keeps its row with deleted = true, so the audit log never
-  // points at a record that is gone (issue #81).
-  deleted         Boolean   @default(false)
+  // correction) keeps its row with deleted = true, so the audit log keeps
+  // pointing at it (issue #81). Deleting the Schulbegleiter is the exception:
+  // their entries go, the audit records about them stay.
+  deleted              Boolean   @default(false)
   // Set when an admin edits a signed event: the new (unsigned) row points at
   // the soft-deleted original. Lets `restore` undo the edit by also removing
-  // the replacement.
-  replacesEventId String?
+  // the replacement, and "Korrektur zurücknehmen" bring the signed original
+  // back while the Schulbegleiter has not confirmed the correction
+  // (takeBackCorrectionAsAdmin).
+  replacesEventId      String?
   // The Vertretung or indirect-service request (PendingVertretungRequest.id)
   // this entry was created from; null for every other entry. Every version
   // of the entry keeps it: an admin's correction copies it, and a restore or
@@ -367,14 +376,14 @@ model Event {
   // and the withdrawn entries keep its id as history, like the audit log's
   // ids. A foreign key would have to clear the id (SetNull), block the
   // delete (Restrict) or delete the entries (Cascade).
-  requestId       String?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  child           Child?    @relation(fields: [childId], references: [id])
-  pool            Pool?     @relation(fields: [poolId], references: [id], onDelete: SetNull)
-  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  replaces        Event?    @relation("EventReplacement", fields: [replacesEventId], references: [id], onDelete: SetNull)
-  replacedBy      Event[]   @relation("EventReplacement")
+  requestId            String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  child                Child?    @relation(fields: [childId], references: [id])
+  pool                 Pool?     @relation(fields: [poolId], references: [id], onDelete: SetNull)
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replaces             Event?    @relation("EventReplacement", fields: [replacesEventId], references: [id], onDelete: SetNull)
+  replacedBy           Event[]   @relation("EventReplacement")
 
   @@index([userId, date])
   @@index([childId, date])

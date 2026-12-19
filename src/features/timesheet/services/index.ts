@@ -1,6 +1,8 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 import { uploadSignaturePng } from "@/lib/storage";
-import { EventType } from "@/generated/prisma";
+import { EventType, type Prisma } from "@/generated/prisma";
 import { entryAudit, recordAudit, type AuditActor } from "@/lib/audit";
 import { UserError } from "@/lib/action-result";
 import {
@@ -65,6 +67,35 @@ export async function getEventsForUserInRange(
 ) {
   return prisma.event.findMany({
     where: { userId, deleted: false, date: { gte: start, lt: endExclusive } },
+    include: {
+      child: { select: { id: true, firstName: true, lastName: true } },
+    },
+    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+  });
+}
+
+/**
+ * The entries that wait for the Schulbegleiter's confirming signature: live
+ * work and indirect entries without one, because an admin created, corrected
+ * or restored them. They are billed only once confirmed (signWorkEvents). The
+ * list and the signing share this condition, so every listed entry can be
+ * confirmed.
+ */
+const AWAITING_CONFIRMATION = {
+  type: { in: [EventType.WORK, EventType.INDIRECT] },
+  signatureKey: null,
+  deleted: false,
+} satisfies Prisma.EventWhereInput;
+
+/**
+ * All of the Schulbegleiter's entries awaiting confirmation, whatever their
+ * date. An admin can create, correct or restore an entry in any month, and it
+ * is billed only once confirmed, so this list must not be cut to the range the
+ * start page loads (review of #380, N1). The (userId, date) index serves it.
+ */
+export async function getEntriesAwaitingConfirmation(userId: string) {
+  return prisma.event.findMany({
+    where: { userId, ...AWAITING_CONFIRMATION },
     include: {
       child: { select: { id: true, firstName: true, lastName: true } },
     },
@@ -256,15 +287,7 @@ export async function signWorkEvents(
 ) {
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.event.updateMany({
-      where: {
-        id: { in: eventIds },
-        userId,
-        // Admins correct both kinds in the child's history; both need the
-        // Schulbegleiter's signature before they are billed.
-        type: { in: [EventType.WORK, EventType.INDIRECT] },
-        signatureKey: null,
-        deleted: false,
-      },
+      where: { id: { in: eventIds }, userId, ...AWAITING_CONFIRMATION },
       data: { signatureKey },
     });
     // The key is new for every confirmation, so exactly the rows this call
@@ -281,7 +304,8 @@ export async function signWorkEvents(
 }
 
 // A withdrawn entry is kept as a soft delete (hidden everywhere but the
-// admin's history), so the audit log never points at a record that is gone.
+// admin's history), so the audit log keeps pointing at it. Only deleting the
+// Schulbegleiter removes their entries; the audit records stay.
 export async function softDeleteEventById(id: string, actor: AuditActor) {
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.event.updateMany({

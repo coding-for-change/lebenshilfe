@@ -8,6 +8,7 @@ import {
 } from "@/lib/storage";
 import { EventType, PendingVertretungStatus, Role } from "@/generated/prisma";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { ChildrenFacade } from "@/features/children/facade";
 import { TimesheetFacade } from "@/features/timesheet/facade";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import {
@@ -294,6 +295,81 @@ describeDb("deleting a Schulbegleiter", () => {
         "signatures/requests/done.png",
         "signatures/requests/open.png",
       ]);
+    });
+
+    it("collects the signature a restore took off an entry", async () => {
+      const { user } = await createSchoolAssistant();
+      const other = await createSchoolAssistant();
+      // A Vertretung's entry from a request of an earlier app version (its
+      // key has no user ID, so no folder of the person holds it), restored
+      // after the request was withdrawn; and one restored entry whose image
+      // also signs an entry still live.
+      await createEntry({
+        userId: user.id,
+        previousSignatureKey: "signatures/vertretung-requests/legacy.png",
+      });
+      await createEntry({
+        userId: user.id,
+        previousSignatureKey: "signatures/events/two-children.png",
+      });
+      await createEntry({
+        userId: user.id,
+        signatureKey: "signatures/events/two-children.png",
+      });
+      // The other person's restored entry is not theirs to delete.
+      await createEntry({
+        userId: other.user.id,
+        previousSignatureKey: "signatures/events/other.png",
+      });
+
+      expect((await listSignatureKeysForUser(user.id)).sort()).toEqual([
+        "signatures/events/two-children.png",
+        "signatures/vertretung-requests/legacy.png",
+      ]);
+    });
+
+    it("leaves a restored entry's image that a row of someone else still points at", async () => {
+      // Entries an admin moved from one person to another after a restore
+      // keep the image of the person who signed them.
+      const { user } = await createSchoolAssistant();
+      const signer = await createSchoolAssistant();
+      const keys = {
+        entry: "signatures/events/signer/entry.png",
+        restored: "signatures/events/signer/restored.png",
+        report: "signatures/monthly/signer/2026-11.png",
+        request: "signatures/vertretung-requests/signer/request.png",
+        orphan: "signatures/events/signer/orphan.png",
+      };
+      for (const key of Object.values(keys)) {
+        await createEntry({ userId: user.id, previousSignatureKey: key });
+      }
+      await createEntry({ userId: signer.user.id, signatureKey: keys.entry });
+      await createEntry({
+        userId: signer.user.id,
+        previousSignatureKey: keys.restored,
+      });
+      await prisma.monthlyReport.create({
+        data: {
+          userId: signer.user.id,
+          year: 2026,
+          month: 11,
+          supervisorName: "Lehrkraft Beispiel",
+          supervisorSignatureKey: keys.report,
+        },
+      });
+      await prisma.pendingVertretungRequest.create({
+        data: {
+          substituteUserId: signer.user.id,
+          childNameText: "Kind Beispiel",
+          date: day("2026-11-03"),
+          startTime: "08:00",
+          endTime: "12:00",
+          signatureKey: keys.request,
+        },
+      });
+
+      // Only the image no one else points at goes with the person.
+      expect(await listSignatureKeysForUser(user.id)).toEqual([keys.orphan]);
     });
 
     it("is empty for a user without signatures", async () => {
@@ -802,6 +878,107 @@ describeDb("deleting a Schulbegleiter", () => {
       expect(bucket.keys()).toEqual([
         "signatures/events/someone-else/keep.png",
       ]);
+    });
+
+    it("keeps the image of a signature a restore took off, until the Schulbegleiter is deleted", async () => {
+      const legacyKey = "signatures/vertretung-requests/legacy-request.png";
+      const bucket = fakeBucket([legacyKey]);
+      const { user, profile } = await createSchoolAssistant();
+      const admin = auditActor(await createUser(Role.ADMIN));
+      const child = await createChild();
+      // An entry the Schulbegleiter signed, which an admin deletes and
+      // restores; and the entry of a Vertretung from a request of an earlier
+      // app version, withdrawn with its request, which an admin restores.
+      await TimesheetFacade.createEvent(auditActor(user), {
+        type: EventType.WORK,
+        date: WEDNESDAY,
+        childIds: [child.id],
+        startTime: "08:00",
+        endTime: "12:00",
+        signaturePngBase64: SIGNATURE,
+      });
+      const entry = await prisma.event.findFirstOrThrow({
+        where: { userId: user.id },
+      });
+      const [entryKey] = bucket.keysContaining(user.id);
+      const vertretung = await createEntry({
+        userId: user.id,
+        childId: child.id,
+        signatureKey: legacyKey,
+        deleted: true,
+      });
+      await ChildrenFacade.deleteWorkEventAsAdmin(admin, entry.id);
+      await ChildrenFacade.restoreWorkEventAsAdmin(admin, entry.id);
+      await ChildrenFacade.restoreWorkEventAsAdmin(admin, vertretung.id);
+
+      // Both are back unsigned; their images stay, and the rows remember them.
+      expect(
+        await prisma.event.findMany({
+          where: { userId: user.id },
+          select: { signatureKey: true, previousSignatureKey: true },
+          orderBy: { createdAt: "asc" },
+        }),
+      ).toEqual([
+        { signatureKey: null, previousSignatureKey: entryKey },
+        { signatureKey: null, previousSignatureKey: legacyKey },
+      ]);
+      expect(bucket.keys()).toEqual([entryKey, legacyKey].sort());
+
+      await SchoolAssistantsFacade.delete(
+        profile.id,
+        { confirmation: DELETION_CONFIRMATION_PHRASE },
+        ACTOR,
+      );
+
+      // Both go with the Schulbegleiter, also the one outside their folders.
+      expect(bucket.keys()).toEqual([]);
+    });
+
+    // Review of #380, Y5: an entry keeps only the latest signature a restore
+    // took off it. Before, the older image stayed in storage with no row
+    // pointing at it; under a request key of an earlier app version (outside
+    // the person's folders) even the deletion of the Schulbegleiter missed it.
+    it("leaves no image without a row when a second restore replaces the remembered signature", async () => {
+      const legacyKey = "signatures/vertretung-requests/legacy-twice.png";
+      const bucket = fakeBucket([legacyKey]);
+      const { user, profile } = await createSchoolAssistant();
+      const admin = auditActor(await createUser(Role.ADMIN));
+      const child = await createChild();
+      // The entry of a Vertretung from a request of an earlier app version,
+      // withdrawn with its request. An admin restores it, the Schulbegleiter
+      // confirms it, and it is deleted and restored once more.
+      const entry = await createEntry({
+        userId: user.id,
+        childId: child.id,
+        signatureKey: legacyKey,
+        deleted: true,
+      });
+      await ChildrenFacade.restoreWorkEventAsAdmin(admin, entry.id);
+      await TimesheetFacade.confirmWorkEvents(auditActor(user), {
+        eventIds: [entry.id],
+        signaturePngBase64: SIGNATURE,
+      });
+      const [confirmKey] = bucket.keysContaining(user.id);
+      await ChildrenFacade.deleteWorkEventAsAdmin(admin, entry.id);
+      await ChildrenFacade.restoreWorkEventAsAdmin(admin, entry.id);
+
+      // Every image left is one a row points at, so the person's data export
+      // finds it through their rows.
+      expect(
+        await prisma.event.findUniqueOrThrow({
+          where: { id: entry.id },
+          select: { signatureKey: true, previousSignatureKey: true },
+        }),
+      ).toEqual({ signatureKey: null, previousSignatureKey: confirmKey });
+      expect(bucket.keys()).toEqual([confirmKey]);
+
+      await SchoolAssistantsFacade.delete(
+        profile.id,
+        { confirmation: DELETION_CONFIRMATION_PHRASE },
+        ACTOR,
+      );
+
+      expect(bucket.keys()).toEqual([]);
     });
 
     it("deletes the signature of a Vertretung the Schulbegleiter withdrew earlier", async () => {

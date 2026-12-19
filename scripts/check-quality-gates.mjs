@@ -36,16 +36,16 @@
 //    no exception: `.fails` and `.todo` (a bug's test comes in the pull
 //    request that fixes it, as an ordinary test that passes), and `.skip`,
 //    `.only`, `skipIf`/`runIf`, `xit`/`fit` and `skip()`, which nothing
-//    needs. Only describeDb's describe.skipIf(!process.env.TEST_DATABASE_URL)
-//    (tests/db/helpers.ts) may skip, and in CI rule 7 makes sure it did not.
+//    needs. The database tests do not skip either: without a test database
+//    they fail (describeDb in tests/db/helpers.ts).
 // 6. No Vitest config other than vitest.config.mts may exist: Vitest loads
 //    vitest.config.ts before it, and a workspace file replaces its projects.
 // 7. With --test-report (Vitest's JSON report, see vitest.config.mts), as in
 //    CI: TEST_DATABASE_URL must be set, no test may have been skipped (no
 //    exception), no test may be marked `fails`, skipped, focused or to do in
-//    the report of scripts/test-modes-reporter.mjs next to it (no exception;
-//    it sees every spelling, such as { fails: true } or a helper; only the
-//    database tests may be skipped without a test database), and every
+//    the report of scripts/test-modes-reporter.mjs next to it (no exception,
+//    also not for the database tests; it sees every spelling, such as
+//    { fails: true } or a helper), and every
 //    tracked test file must be in the report: those
 //    the include patterns of vitest.config.mts select, on the base and now,
 //    and every file below src/ and tests/ that Vitest names a test file
@@ -377,16 +377,10 @@ const SKIP = new RegExp(
     String.raw`\b[xf](?:it|test|describe)\s*\(`,
   ].join("|"),
 );
-// Database tests skip without a test database (describeDb in
-// tests/db/helpers.ts); in CI the skipped-test check makes sure they ran.
-const DATABASE_CONDITION =
-  /\.\s*(?:skipIf|runIf)\s*\(\s*!?\s*process\.env\.TEST_DATABASE_URL\s*\)/g;
-
 /** Whether a line (blankLiterals() with comments) holds a coverage ignore hint. */
 export const hasIgnoreHint = (line) => HINT.test(line);
 /** Whether a line of code (blankLiterals() with keepKeys) skips, focuses or postpones a test. */
-export const hasSkip = (line) =>
-  SKIP.test(line.replace(DATABASE_CONDITION, ""));
+export const hasSkip = (line) => SKIP.test(line);
 /** Whether a line of code (blankLiterals() with keepKeys) marks a test `.fails` or `.todo`. */
 export const hasFailsOrTodo = (line) => FAILS_OR_TODO.test(line);
 
@@ -395,13 +389,13 @@ export const FAILS_OR_TODO_RULE =
   "`.fails` and `.todo` (it.fails, test.todo, describe.todo, ...) are never allowed, and no exception can allow them: a bug's test comes in the same pull request as its fix, as an ordinary test that passes.";
 /** Why skipping and focusing tests is refused, for messages. */
 export const SKIP_RULE =
-  "Skipping or focusing tests (.skip, .only, skipIf/runIf, xit/xdescribe, fit, skip()) is not allowed, and no exception can allow it; only describeDb's describe.skipIf(!process.env.TEST_DATABASE_URL) in tests/db/helpers.ts may skip.";
+  "Skipping or focusing tests (.skip, .only, skipIf/runIf, xit/xdescribe, fit, skip()) is not allowed, and no exception can allow it, also not for the database tests: without a test database they fail.";
 /** Why the frozen jobs get no exception, for messages. */
 export const FROZEN_JOB_RULE =
   'The "test" and "all-required" jobs are frozen, and no exception can allow a change to them: an entry could not say what may differ, and it would also cover what later pull requests change in the job. Only comments, blank lines, the versions of actions and the stricter changes may differ (a higher --min, steps added after the last one that only run a command, a job added to the needs), with the same change to the canonical copy. A neutral change, such as a new digest of the MySQL image or another Node version, has no route yet: it needs a deliberate change to how this check compares, approved by the code owner.';
 /** Why tests that are marked to fail, skipped, focused or to do at run time are refused, for messages. */
 export const TEST_MODE_RULE =
-  'At run time no test may be marked `fails` (in any spelling: it.fails, { fails: true }, it["fails"], a helper), skipped, focused or to do, and no exception can allow one; only describeDb\'s database tests (tests/db/) may be skipped, and only without a test database.';
+  'At run time no test may be marked `fails` (in any spelling: it.fails, { fails: true }, it["fails"], a helper), skipped, focused or to do, and no exception can allow one, also not for the database tests (tests/db/).';
 /** Test files: *.test.*, *.spec.* and code under tests/, test/ or __tests__/. */
 export const isTestFile = (path) =>
   /(?:^|\/)(?:tests?|__tests__)\/.+\.[cm]?[jt]sx?$|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(
@@ -1326,11 +1320,11 @@ const REFUSED_MODES = new Set(["skip", "only", "todo"]);
 /**
  * 7. Tests that the test-modes report (scripts/test-modes-reporter.mjs; null
  * when it is missing) shows as marked `fails`, in any spelling, or as
- * skipped, focused or to do; no exception can allow one. Without a test
- * database the tests below tests/db/ may be skipped (describeDb). The
- * report must list as many tests as the Vitest JSON report `report`.
+ * skipped, focused or to do; no exception can allow one, also not for the
+ * tests below tests/db/. The report must list as many tests as the Vitest
+ * JSON report `report`.
  */
-export function testModeViolations(modes, report, { repoRoot, databaseUrl }) {
+export function testModeViolations(modes, report, { repoRoot }) {
   if (modes === null || !Array.isArray(modes?.tests)) {
     return [
       violation(
@@ -1360,11 +1354,9 @@ export function testModeViolations(modes, report, { repoRoot, databaseUrl }) {
     const path = relative(realPath(repoRoot), realPath(String(test.file)))
       .split(sep)
       .join("/");
-    const skippedForDatabase =
-      test.mode === "skip" && !databaseUrl && path.startsWith("tests/db/");
     const what = test.fails
       ? "is marked `fails`, so it passes while it fails"
-      : REFUSED_MODES.has(test.mode) && !skippedForDatabase
+      : REFUSED_MODES.has(test.mode)
         ? `has the mode "${test.mode}", so it did not run`
         : null;
     if (what) {
@@ -1666,7 +1658,7 @@ export function checkQualityGates({
       ...notRunViolations(testReport, { repoRoot, testFiles }),
       ...(testModes === undefined
         ? []
-        : testModeViolations(testModes, testReport, { repoRoot, databaseUrl })),
+        : testModeViolations(testModes, testReport, { repoRoot })),
     );
   }
   const violations = [

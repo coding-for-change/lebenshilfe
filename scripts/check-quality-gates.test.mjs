@@ -319,6 +319,11 @@ describe("hasSkip", () => {
     ['it["skip"]("x", () => {});'],
     ["describeDb.skip('x', () => {});"],
     ["const dbTest = it; dbTest.only('x', () => {});"],
+    // The database tests' old skip (describeDb before it failed instead).
+    [
+      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
+    ],
+    ["const itDb = it.runIf(process.env.TEST_DATABASE_URL);"],
   ])("finds %s", (line) => {
     expect(code(line)).toBe(true);
   });
@@ -330,10 +335,6 @@ describe("hasSkip", () => {
     ["// it.only for debugging"],
     ["findMany({ skip: 10 });"],
     ["benefit(1); exit(0);"],
-    [
-      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
-    ],
-    ["const itDb = it.runIf(process.env.TEST_DATABASE_URL);"],
     // Properties of other objects (final review of #392): only what is read
     // from a test function counts.
     ["expect(page.skip).toBe(20);"],
@@ -1987,16 +1988,19 @@ describe("added lines", () => {
     );
   });
 
-  it("let the describeDb skip through, without an exception", () => {
+  it("refuse the database tests' old skip too", () => {
+    const line =
+      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);";
     const files = {
-      "tests/db/helpers.ts":
-        'import { describe } from "vitest";\nexport const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);\n',
+      "tests/db/helpers.ts": `import { describe } from "vitest";\n${line}\n`,
     };
-    expect(check({ files, changed: { "tests/db/helpers.ts": true } })).toEqual({
-      violations: [],
-      problems: [],
-      allowed: 0,
-    });
+    const result = check({ files, changed: { "tests/db/helpers.ts": true } });
+    expect(keys(result)).toEqual([
+      key("test-skip", "tests/db/helpers.ts", line),
+    ]);
+    expect(result.violations[0].message).toBe(
+      `tests/db/helpers.ts:2: this skips or focuses tests, so tests stop running: ${line} ${SKIP_RULE}`,
+    );
   });
 
   it("let normal tests and skip words in strings or outside test files through", () => {
@@ -2198,25 +2202,23 @@ describe("tests marked fails, skipped, focused or to do at run time", () => {
     ]);
   });
 
-  it("fail for a test skipped, focused or to do, also without a test database outside tests/db/", () => {
-    for (const url of [databaseUrl, undefined]) {
-      const found = testModeViolations(
-        modes(["a"], ["b", "skip"], ["c", "todo"], ["d", "only"]),
-        report("a", "b", "c", "d"),
-        { repoRoot: "/repo", databaseUrl: url },
-      );
-      expect(found.map(exceptionKey)).toEqual([
-        key("test-mode", "src/lib/a.test.ts", "b"),
-        key("test-mode", "src/lib/a.test.ts", "c"),
-        key("test-mode", "src/lib/a.test.ts", "d"),
-      ]);
-      expect(found[0].message).toBe(
-        `src/lib/a.test.ts: "b" has the mode "skip", so it did not run. ${TEST_MODE_RULE}`,
-      );
-    }
+  it("fail for a test skipped, focused or to do", () => {
+    const found = testModeViolations(
+      modes(["a"], ["b", "skip"], ["c", "todo"], ["d", "only"]),
+      report("a", "b", "c", "d"),
+      { repoRoot: "/repo" },
+    );
+    expect(found.map(exceptionKey)).toEqual([
+      key("test-mode", "src/lib/a.test.ts", "b"),
+      key("test-mode", "src/lib/a.test.ts", "c"),
+      key("test-mode", "src/lib/a.test.ts", "d"),
+    ]);
+    expect(found[0].message).toBe(
+      `src/lib/a.test.ts: "b" has the mode "skip", so it did not run. ${TEST_MODE_RULE}`,
+    );
   });
 
-  it("let describeDb skip the database tests, only without a test database", () => {
+  it("fail for skipped database tests, also without a test database", () => {
     const db = "/repo/tests/db/a.test.ts";
     const dbModes = modes(
       ["a db", "skip", false, db],
@@ -2237,12 +2239,6 @@ describe("tests marked fails, skipped, focused or to do at run time", () => {
       testModeViolations(dbModes, dbReport, { repoRoot: "/repo" }).map(
         exceptionKey,
       ),
-    ).toEqual([key("test-mode", "tests/db/a.test.ts", "a later")]);
-    expect(
-      testModeViolations(dbModes, dbReport, {
-        repoRoot: "/repo",
-        databaseUrl,
-      }).map(exceptionKey),
     ).toEqual([
       key("test-mode", "tests/db/a.test.ts", "a db"),
       key("test-mode", "tests/db/a.test.ts", "a later"),
@@ -2338,6 +2334,7 @@ describe("test files that did not run", () => {
       "tests/**/*.test.ts",
       "scripts/**/*.test.{ts,mjs}",
       ".claude/hooks/**/*.test.{ts,mjs}",
+      "tests/db/**/*.test.ts",
       "src/**/*.test.tsx",
       "tests/**/*.test.tsx",
     ]);

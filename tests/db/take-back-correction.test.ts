@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects } from "@/lib/storage";
-import { EventType, Role } from "@/generated/prisma";
+import { EventType, Role, type Prisma } from "@/generated/prisma";
 import {
   confirmWorkEventsAction,
   createEventAction,
@@ -46,6 +46,8 @@ const NOVEMBER = { year: 2026, month: 11 };
 const OCTOBER = { year: 2026, month: 10 };
 const CANNOT = "Die Korrektur kann nicht zurückgenommen werden:";
 const OVERLAP = `${CANNOT} Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.`;
+/** How long a call may take before it counts as waiting for a lock. */
+const WAIT_MS = 1000;
 
 describeDb("taking back a correction", () => {
   let admin: TestUser;
@@ -167,6 +169,50 @@ describeDb("taking back a correction", () => {
       }),
     ).toEqual([{ id: entryId }]);
     expect(billedOnMonday((await exportNovember(true)).files[0])).toBe("4,00");
+  }
+
+  /**
+   * Runs `hold` in a transaction and keeps it open, with its locks, while
+   * `act` runs on another connection. Tells whether `act` waited for it, then
+   * commits and returns what `act` returned.
+   */
+  async function whileHeld<T>(
+    hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    act: () => Promise<T>,
+  ) {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let held!: () => void;
+    const holding = new Promise<void>((resolve) => (held = resolve));
+    const holder = prisma.$transaction(
+      async (tx) => {
+        await hold(tx);
+        held();
+        await released;
+      },
+      { timeout: 30_000 },
+    );
+    await holding;
+
+    const acting = act();
+    let outcome: "done" | "waiting";
+    try {
+      outcome = await Promise.race([
+        acting.then(() => "done" as const),
+        new Promise<"waiting">((resolve) =>
+          setTimeout(() => resolve("waiting"), WAIT_MS),
+        ),
+      ]);
+    } finally {
+      release();
+      await holder;
+    }
+    return { outcome, result: await acting };
+  }
+
+  /** Locks the child's row, as an admin's restore or take-back does first. */
+  function lockChild(tx: Prisma.TransactionClient) {
+    return tx.$queryRaw`SELECT id FROM child WHERE id = ${childId} FOR UPDATE`;
   }
 
   /** The Schulbegleiter records and signs 08:00–12:00 on the Monday. */
@@ -767,5 +813,126 @@ describeDb("taking back a correction", () => {
     expect(await row(original.id)).toMatchObject({ deleted: false });
     expect(await row(correction.id)).toMatchObject({ deleted: true });
     expect(billedOnMonday((await exportNovember()).files[0])).toBe("4,00");
+  });
+
+  // Review of #380, Y3: the races of a take-back, held open on purpose.
+
+  it("leaves a correction alone that the Schulbegleiter confirms while it is taken back", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+    const key = `signatures/events/${sb.id}/confirm-at-once.png`;
+
+    // The confirmation has signed the correction but not committed yet when
+    // the take-back checks it: the take-back still sees it unsigned, then
+    // waits for its row, and must not take back what is now confirmed.
+    const { outcome, result } = await whileHeld(
+      (tx) =>
+        tx.event.update({
+          where: { id: correction.id },
+          data: { signatureKey: key },
+        }),
+      () => takeBackCorrectionAsAdminAction(correction.id),
+    );
+
+    expect(outcome).toBe("waiting");
+    expect(result).toEqual({
+      ok: false,
+      error: `${CANNOT} Der Eintrag wurde inzwischen geändert.`,
+    });
+    expect(await row(correction.id)).toMatchObject({
+      deleted: false,
+      signatureKey: key,
+    });
+    expect(await row(original.id)).toMatchObject({ deleted: true });
+  });
+
+  it("waits for an entry being saved for the child, and refuses when it covers the same time", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+
+    // The Schulbegleiter's new entry for the morning is written but not
+    // committed yet when the admin takes the correction back.
+    const { outcome, result } = await whileHeld(
+      (tx) =>
+        tx.event.create({
+          data: {
+            userId: sb.id,
+            childId,
+            type: EventType.WORK,
+            date: new Date(`${MONDAY}T00:00:00.000Z`),
+            startTime: "08:00",
+            endTime: "12:00",
+            signatureKey: `signatures/events/${sb.id}/again.png`,
+          },
+        }),
+      () => takeBackCorrectionAsAdminAction(correction.id),
+    );
+
+    expect(outcome).toBe("waiting");
+    expect(result).toEqual({ ok: false, error: OVERLAP });
+    const again = await prisma.event.findFirstOrThrow({
+      where: { signatureKey: `signatures/events/${sb.id}/again.png` },
+    });
+    await expectBilledOnce(again.id);
+  });
+
+  it.each([
+    {
+      what: "a restore of the original",
+      act: (ids: { original: string; correction: string }) =>
+        restoreWorkEventAsAdminAction(ids.original),
+    },
+    {
+      what: "a take-back of the correction",
+      act: (ids: { original: string; correction: string }) =>
+        takeBackCorrectionAsAdminAction(ids.correction),
+    },
+    {
+      what: "an admin's edit of the original's correction",
+      act: (ids: { original: string; correction: string }) =>
+        updateWorkEventAsAdminAction(ids.correction, { endTime: "14:00" }),
+    },
+  ])(
+    "makes $what wait for the child's lock before it changes anything",
+    async ({ act }) => {
+      const original = await signedEntry();
+      const correction = await correct(original.id, "13:00");
+      const ids = { original: original.id, correction: correction.id };
+      const before = await databaseSnapshot();
+
+      const { outcome, result } = await whileHeld(lockChild, async () => {
+        const acting = act(ids);
+        // Nothing has changed while it waits.
+        await new Promise((resolve) => setTimeout(resolve, WAIT_MS / 2));
+        expect(await databaseSnapshot()).toEqual(before);
+        return acting;
+      });
+
+      expect(outcome).toBe("waiting");
+      expect(result).toMatchObject({ ok: true });
+    },
+  );
+
+  it("runs a restore and a take-back of the same entry one after the other, without a deadlock", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+
+    const results = await Promise.all([
+      restoreWorkEventAsAdminAction(original.id),
+      takeBackCorrectionAsAdminAction(correction.id),
+    ]);
+
+    // Whichever came first went through; the other one found the entry
+    // changed and was refused.
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok)).toEqual([
+      {
+        ok: false,
+        error: expect.stringMatching(
+          /^(Dieser Eintrag ist nicht gelöscht\.|Die Korrektur kann nicht zurückgenommen werden: Sie ist gelöscht\.)$/,
+        ),
+      },
+    ]);
+    expect(await prisma.event.count({ where: { deleted: false } })).toBe(1);
   });
 });

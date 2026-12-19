@@ -64,7 +64,7 @@ import {
   listEntryVersions,
   findOverlappingEntries,
   listOpenCorrectionsOf,
-  runInTransaction,
+  runInEntryTransaction,
   takeBackCorrectionRows,
 } from "./services";
 import { UserError } from "@/lib/action-result";
@@ -466,11 +466,14 @@ export const ChildrenFacade = {
    * comes back with its signature unchanged, so nobody has to sign again and
    * the export bills it as signed. One call takes back one correction, the
    * latest: if the predecessor was itself a correction the Schulbegleiter
-   * confirmed, that one counts again. Allowed also in a month the
+   * confirmed, that one counts again. The transaction locks the child first
+   * (runInEntryTransaction): the checks then see every entry of the child,
+   * also one the Schulbegleiter was saving at that moment, and a restore of
+   * the same entry waits instead of deadlocking. Allowed also in a month the
    * Schulbegleiter handed over: the month lock is for their own changes.
    */
   async takeBackCorrectionAsAdmin(actor: AuditActor, id: string) {
-    return runInTransaction(async (tx) => {
+    return runInEntryTransaction(id, async (tx) => {
       const check = await checkCorrectionTakeBack(
         await findEventById(id, tx),
         tx,

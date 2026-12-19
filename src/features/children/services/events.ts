@@ -73,12 +73,48 @@ export async function createWorkEventAsAdmin(
   });
 }
 
+/**
+ * Locks the child's row until the transaction ends (SELECT … FOR UPDATE).
+ * The admin changes that touch two versions of an entry (an edit of a signed
+ * entry, a restore, taking back a correction) take it first, before they read
+ * or lock any entry (runInEntryTransaction). So two of them never lock the
+ * same two entries in opposite order, which would deadlock: they run one
+ * after the other for a child. A new entry for the child waits for the lock
+ * too, since its foreign-key check reads the locked row; so what a take-back
+ * checks after taking it is everything there is.
+ */
+export async function lockChildEntries(childId: string, tx: Db) {
+  await tx.$queryRaw`SELECT id FROM child WHERE id = ${childId} FOR UPDATE`;
+}
+
+/**
+ * Runs `fn` in one transaction whose first statement locks the child of the
+ * entry `id` (lockChildEntries). The child is read before the transaction
+ * starts: a read inside it would fix the transaction's snapshot before the
+ * lock is held, and later reads would miss entries added while it waited.
+ * An entry's child never changes. Entries without a child (a sick day, pool
+ * work) have no child to lock.
+ */
+export async function runInEntryTransaction<T>(
+  id: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  const entry = await prisma.event.findUnique({
+    where: { id },
+    select: { childId: true },
+  });
+  return prisma.$transaction(async (tx) => {
+    if (entry?.childId) await lockChildEntries(entry.childId, tx);
+    return fn(tx);
+  });
+}
+
 export async function updateWorkEventAsAdmin(
   id: string,
   input: UpdateWorkEventInput,
   actor: AuditActor,
 ) {
-  return prisma.$transaction(async (tx) => {
+  return runInEntryTransaction(id, async (tx) => {
     const existing = await tx.event.findUniqueOrThrow({ where: { id } });
     // we care about what the original event looks like, not what admins moved around.
     if (existing.signatureKey) {
@@ -173,7 +209,7 @@ export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
  * in the Schulbegleiter's storage folder.
  */
 export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
-  return prisma.$transaction(async (tx) => {
+  return runInEntryTransaction(id, async (tx) => {
     const target = await tx.event.findUniqueOrThrow({ where: { id } });
     const removedSignatureKey = isBilledEntryType(target.type)
       ? target.signatureKey
@@ -253,11 +289,6 @@ export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
 // ----- Taking back a correction ("Korrektur zurücknehmen") -----------------
 // The rules (which correction can be taken back, and why not) are in
 // ChildrenFacade; these are the reads and writes they use.
-
-/** Runs several of the reads and writes here as one transaction. */
-export function runInTransaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
-  return prisma.$transaction(fn);
-}
 
 export async function findEventById(id: string, db: Db = prisma) {
   return db.event.findUnique({ where: { id } });

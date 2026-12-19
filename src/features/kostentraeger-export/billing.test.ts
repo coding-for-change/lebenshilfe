@@ -442,6 +442,49 @@ describe("a day's direct hours and the Vor-/Nachviertelstunde", () => {
   });
 });
 
+describe("rounding of the direct hours", () => {
+  // B7 (#411, decided 2026-12-18: exact totals): the minutes are added up first and converted to hours once, with no rounding, so the export keeps the exact value.
+  it("bills three 20-minute blocks as one hour", async () => {
+    events = [
+      work(SAM, "2026-11-02", "08:00", "08:20"),
+      work(SAM, "2026-11-02", "09:00", "09:20"),
+      work(SAM, "2026-11-02", "10:00", "10:20"),
+    ];
+
+    const [november] = await combined();
+
+    // 3 × 20 min = 60 min = 60/60 h = 1 h exactly. Today each block is
+    // rounded first: 3 × 0.33 = 0.99 h.
+    expect(day(november, "2026-11-02").hours).toBe(1);
+    expect(november.directHours).toBe(1);
+  });
+
+  // B7 (#411, decided 2026-12-18: exact totals): the month total is exact, and the day rows add up to it, as Excel's SUM over the rows does.
+  it("bills 20 days of 08:00–12:10 as 83.33 h", async () => {
+    const weekdays = [
+      2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 16, 17, 18, 19, 20, 23, 24, 25, 26, 27,
+    ];
+    events = weekdays.map((d) =>
+      work(SAM, `2026-11-${String(d).padStart(2, "0")}`, "08:00", "12:10"),
+    );
+
+    const [november] = await combined();
+
+    // Each day: 250 min = 250/60 h = 4.1666… h. Month: 20 × 250 = 5000 min
+    // = 5000/60 h = 83.33… h, shown as 83,33. Today each day is rounded to
+    // 4.17 h first: 20 × 4.17 = 83.40 h.
+    expect(day(november, "2026-11-02").hours).toBe(250 / 60);
+    expect(november.directHours).toBe(5000 / 60);
+    expect(november.totalHours).toBe(5000 / 60);
+    // The rows add up to the total, up to floating-point noise in the last
+    // digits. Rows rounded to 4.17 h would add up to 83.40 h.
+    expect(sum(november.days.map((d) => d.hours))).toBeCloseTo(
+      november.directHours,
+      9,
+    );
+  });
+});
+
 describe("indirect hours and auffüllen", () => {
   it("counts INDIRECT entries only in the indirect line, without a quarter hour", async () => {
     withQuarterHour(true, true);

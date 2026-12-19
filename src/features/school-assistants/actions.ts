@@ -17,8 +17,12 @@ import { deleteSchoolAssistantUseCase } from "@/use-cases/delete-school-assistan
 
 const ROUTE = "/admin/school-assistants";
 
+// Creating, deleting and re-inviting a Schulbegleiter also touch accounts and
+// invitations, so they stay use cases. Each use case checks again and records
+// the acting admin.
 export const createSchoolAssistantAction = serverAction(
   async (input: CreateSchoolAssistantInput) => {
+    await requireAdmin();
     await createSchoolAssistantUseCase(input);
     revalidatePath(ROUTE);
     return { success: true };
@@ -51,6 +55,7 @@ export const getSchoolAssistantDeletionSummaryAction = serverAction(
 // whenever an account goes with the profile.
 export const deleteSchoolAssistantAction = serverAction(
   async (profileId: string, input: DeleteSchoolAssistantInput) => {
+    await requireAdmin();
     await deleteSchoolAssistantUseCase(profileId, input);
     revalidatePath(ROUTE);
     return { success: true };
@@ -59,6 +64,7 @@ export const deleteSchoolAssistantAction = serverAction(
 
 export const resendSchoolAssistantInvitationAction = serverAction(
   async (profileId: string) => {
+    await requireAdmin();
     await resendSchoolAssistantInvitationUseCase(profileId);
     revalidatePath(ROUTE);
     return { success: true };

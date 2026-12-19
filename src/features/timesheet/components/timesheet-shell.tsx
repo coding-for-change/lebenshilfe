@@ -291,6 +291,8 @@ export function SchoolAssistantApp({
             lockedMonths={lockedMonths}
             childSchoolHolidays={childSchoolHolidays}
             substituteOn={substituteOn}
+            entriesAwaitingConfirmation={awaitingConfirmation}
+            onReviewCorrections={() => setConfirmDismissed(false)}
           />
         );
     }

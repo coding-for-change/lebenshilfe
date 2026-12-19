@@ -133,9 +133,12 @@ jobs:
         shell: bash
 
       # At least 80% of what the lines a pull request adds or changes touch
-      # must be covered: for each line, the innermost statement around it and
-      # every branch around it. Also runs when the floor above failed, so the
-      # PR shows which lines need tests.
+      # must be covered: for each line, the innermost statement or function
+      # around it and every branch around it; the same for each place where
+      # lines were deleted. A place between statements (a deletion, a comment)
+      # also needs the statement a test had to reach for it to have run. Also
+      # runs when the floor above failed, so the PR shows which lines need
+      # tests.
       - name: Check coverage of changed lines
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:

@@ -29,16 +29,6 @@ import { formatIsoDateUtc } from "@/lib/utils";
 
 const ROUTE = "/admin/children";
 
-// Search children assigned to the current Schulbegleiter. Lives in the
-// children feature because it queries child data; the timesheet entry form
-// calls it to pick a child for indirect work.
-export const searchAssignedChildrenAction = serverAction(
-  async (query: string) => {
-    const { id: userId } = await requireAuth();
-    return ChildrenFacade.searchAssignedChildren(userId, query);
-  },
-);
-
 export const createChildAction = serverAction(
   async (input: CreateChildInput) => {
     await requireAdmin();

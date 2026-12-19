@@ -1,24 +1,18 @@
 import { requireAdmin } from "@/lib/auth-guards";
-import { VertretungRequestsFacade } from "@/features/vertretung-requests";
-import { ChildrenFacade } from "@/features/children";
-import { SchoolAssistantsFacade } from "@/features/school-assistants";
-import { HandlungsbedarfFacade } from "@/features/handlungsbedarf";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
+import { ChildrenFacade } from "@/features/children/facade";
+import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { HandlungsbedarfFacade } from "@/features/handlungsbedarf/facade";
 import { PendingRequestsTable } from "@/features/vertretung-requests/components/pending-requests-table";
 import { PendingIndirectRequestsTable } from "@/features/vertretung-requests/components/pending-indirect-requests-table";
 import { SickFlagsList } from "@/features/handlungsbedarf/components/sick-flags-list";
 import { OtherFlagsList } from "@/features/handlungsbedarf/components/other-flags-list";
 import { PageSection } from "@/components/page-section";
 
-const WINDOW_DAYS = 7;
-
 export default async function HandlungsbedarfPage() {
   await requireAdmin();
 
-  const now = new Date();
-  const from = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
-  );
-  const to = new Date(from.getTime() + WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const { from, to } = HandlungsbedarfFacade.upcomingWindow();
 
   const [
     rawRequests,

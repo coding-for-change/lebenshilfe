@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CalendarGrid } from "./calendar-grid";
 import { HandoverDialog } from "./handover-dialog";
-import { MONTHS_LONG, isSameUtcDay } from "@/lib/dates";
+import { MONTHS_LONG, isMonthOverInBerlin, isSameUtcDay } from "@/lib/dates";
 import type { Event } from "@/generated/prisma";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
 
@@ -65,7 +65,7 @@ export function TabMonat({
   );
 
   const locked = lockedMonths.has(`${year}-${month}`);
-  const monthCompleted = new Date(Date.UTC(year, month, 1)) <= today;
+  const monthCompleted = isMonthOverInBerlin(year, month);
 
   return (
     <div className="space-y-4">

@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import { coverageExclude, coverageInclude } from "./scripts/coverage-scope.mjs";
+import TestModesReporter from "./scripts/test-modes-reporter.mjs";
 
 // One test setup for the whole project. Run with `npm test`, or
 // `npm run test:coverage` for the coverage report in coverage/.
@@ -19,10 +20,28 @@ import { coverageExclude, coverageInclude } from "./scripts/coverage-scope.mjs";
 // section are new here.
 export default defineConfig({
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+      // Server code starts with `import "server-only"`. That package throws
+      // on import unless the `react-server` export condition is set, which
+      // plain Node never sets. Setting that condition here instead would also
+      // load React's server build and break the component tests, so the
+      // import resolves to an empty stub. Next.js still enforces the marker in
+      // `next build`; tests/lint/server-only.test.ts checks it is in place.
+      "server-only": fileURLToPath(
+        new URL("./tests/stubs/server-only.ts", import.meta.url),
+      ),
+    },
   },
   test: {
     setupFiles: ["./tests/setup.ts"],
+    // Vitest's default reporters, plus a JSON report of every test and the
+    // mode of every test (coverage/test-modes.json). In CI,
+    // scripts/check-quality-gates.mjs reads both to fail the build when a test
+    // was skipped although the test database was there, or is marked `fails`,
+    // skipped, focused or to do in any spelling.
+    reporters: [...configDefaults.reporters, "json", new TestModesReporter()],
+    outputFile: { json: "./coverage/test-report.json" },
     // The database tests share one database and empty it before each test,
     // so test files run one after another.
     fileParallelism: false,
@@ -63,13 +82,13 @@ export default defineConfig({
       // lowered. Raise them when coverage grows. New code is held to 80% of
       // its changed lines by scripts/check-changed-coverage.mjs, which keeps
       // the totals going up.
-      // Measured on test/infrastructure: statements 3.38%, branches 3.14%,
-      // functions 1.78%, lines 3.19%.
+      // Last measured on test/infrastructure (#384), with the test database:
+      // statements 9.06%, branches 8.86%, functions 7.02%, lines 8.76%.
       thresholds: {
-        statements: 3,
-        branches: 3,
-        functions: 1,
-        lines: 3,
+        statements: 7,
+        branches: 6,
+        functions: 5,
+        lines: 7,
       },
     },
   },

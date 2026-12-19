@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 
 // Replaces the full set of members on a pool: unlinks those removed, links the

@@ -37,11 +37,17 @@ import { TabWoche } from "./tab-woche";
 import { TabMonat } from "./tab-monat";
 import { SettingsDialog } from "./settings-dialog";
 import { ConfirmChangesDialog } from "./confirm-changes-dialog";
-import { startOfDayUtc } from "@/lib/dates";
+import {
+  hourInBerlin,
+  isSameUtcDay,
+  parseIsoDate,
+  startOfWeekUtc,
+  type IsoDate,
+} from "@/lib/dates";
+import { useBerlinToday } from "@/hooks/use-berlin-today";
 import type { ChildOption } from "./children-filter";
 import type { ChildAbsence, Event, Schedule } from "@/generated/prisma";
 import type { AssignmentsByWeekday } from "../weekday";
-import { entriesAwaitingConfirmation } from "../pending-confirmations";
 
 type EventWithChild = Event & {
   child: { firstName: string; lastName: string } | null;
@@ -58,8 +64,8 @@ export type ChildAbsenceItem = Pick<ChildAbsence, "childId" | "note"> & {
 export type ChildSchoolHolidayItem = {
   childId: string;
   name: string | null;
-  startDate: string; // YYYY-MM-DD
-  endDate: string; // YYYY-MM-DD
+  startDate: IsoDate;
+  endDate: IsoDate;
 };
 
 export type VertretungDay = {
@@ -98,9 +104,17 @@ export type PendingIndirectRequestItem = {
 };
 
 type Props = {
+  /** Today's Berlin date (YYYY-MM-DD) when the server rendered the page. */
+  today: string;
   currentUser: { id: string; name: string; email: string };
   assignedChildren: ChildOption[];
   events: EventWithChild[];
+  /**
+   * Work and indirect entries an admin created, corrected or restored on the
+   * user's behalf, which await their confirming signature. Of any date, not
+   * only of the range `events` covers.
+   */
+  awaitingConfirmation: EventWithChild[];
   schedules: Schedule[];
   lockedMonthKeys: string[];
   childAbsences: ChildAbsenceItem[];
@@ -127,7 +141,8 @@ const NAV_ITEMS: Array<{
 ];
 
 function greet(name: string): string {
-  const h = new Date().getHours();
+  // The Berlin clock, so a device set to another time zone greets the same.
+  const h = hourInBerlin();
   const firstName = name.split(" ")[0] || name;
   if (h < 5) return `Gute Nacht, ${firstName}`;
   if (h < 11) return `Guten Morgen, ${firstName}`;
@@ -136,10 +151,17 @@ function greet(name: string): string {
   return `Guten Abend, ${firstName}`;
 }
 
+// The first day of a date's month (UTC midnight, like every calendar date).
+function startOfMonthUtc(date: Date): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
+}
+
 export function SchoolAssistantApp({
+  today: serverToday,
   currentUser,
   assignedChildren,
   events,
+  awaitingConfirmation,
   schedules,
   lockedMonthKeys,
   childAbsences,
@@ -150,26 +172,54 @@ export function SchoolAssistantApp({
   pendingIndirectRequests = [],
   inPool = false,
 }: Props) {
-  const today = useMemo(() => startOfDayUtc(new Date()), []);
+  // The Berlin date, not the UTC one: from midnight to 1:00 (2:00 in summer
+  // time) UTC still has yesterday. It moves on to the new day on a page that
+  // stays open overnight (see useBerlinToday).
+  const todayIso = useBerlinToday(serverToday);
+  const today = useMemo(() => parseIsoDate(todayIso), [todayIso]);
   const [activeTab, setActiveTab] = useState<Exclude<TabId, "mehr">>("tag");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState(today);
-  const [monthViewDate, setMonthViewDate] = useState(
-    new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1)),
-  );
+  const [monthViewDate, setMonthViewDate] = useState(startOfMonthUtc(today));
   const [weekAnchor, setWeekAnchor] = useState(today);
   const [selectedChildIds, setSelectedChildIds] = useState<string[]>(
     assignedChildren.map((c) => c.id),
   );
   const [newEntryOpen, setNewEntryOpen] = useState(false);
+  // The date a new entry starts with: the selected day when the form opened.
+  // It stays put while the form is open, so a new day (below) doesn't reset a
+  // half-filled form; the form then says at the field that the date is no
+  // longer today.
+  const [newEntryDate, setNewEntryDate] = useState(today);
   const [confirmDismissed, setConfirmDismissed] = useState(false);
+
+  // A new day on a page that stayed open: the day, week and month views that
+  // still show the old today move on to the new one, as on a freshly opened
+  // page. "+" then starts a new entry on the new day. A view the user moved to
+  // another day, week or month stays there, and an open entry form keeps what
+  // was typed, its date included.
+  const [shownToday, setShownToday] = useState(todayIso);
+  if (shownToday !== todayIso) {
+    const previous = parseIsoDate(shownToday);
+    setShownToday(todayIso);
+    if (isSameUtcDay(selectedDate, previous)) setSelectedDate(today);
+    if (isSameUtcDay(startOfWeekUtc(weekAnchor), startOfWeekUtc(previous))) {
+      setWeekAnchor(today);
+    }
+    if (isSameUtcDay(monthViewDate, startOfMonthUtc(previous))) {
+      setMonthViewDate(startOfMonthUtc(today));
+    }
+  }
 
   const lockedMonths = useMemo(
     () => new Set(lockedMonthKeys),
     [lockedMonthKeys],
   );
 
-  const openNewEntry = () => setNewEntryOpen(true);
+  const openNewEntry = () => {
+    setNewEntryDate(selectedDate);
+    setNewEntryOpen(true);
+  };
 
   const jumpToDay = (d: Date) => {
     setSelectedDate(d);
@@ -183,14 +233,6 @@ export function SchoolAssistantApp({
     }
     setActiveTab(id);
   };
-
-  // Work and indirect entries an admin created, edited or restored on the
-  // Schulbegleiter's behalf are stored without a signatureKey. They await the
-  // Schulbegleiter's confirming signature.
-  const unconfirmedWorkEvents = useMemo(
-    () => entriesAwaitingConfirmation(events),
-    [events],
-  );
 
   const greeting = useMemo(() => greet(currentUser.name), [currentUser.name]);
 
@@ -405,7 +447,8 @@ export function SchoolAssistantApp({
         <NewEntrySheet
           open={newEntryOpen}
           onOpenChange={setNewEntryOpen}
-          defaultDate={selectedDate}
+          todayIso={todayIso}
+          defaultDate={newEntryDate}
           assignedChildren={assignedChildren}
           assignmentsByWeekday={assignmentsByWeekday}
           currentUserName={currentUser.name}
@@ -423,10 +466,10 @@ export function SchoolAssistantApp({
         />
 
         <ConfirmChangesDialog
-          open={unconfirmedWorkEvents.length > 0 && !confirmDismissed}
+          open={awaitingConfirmation.length > 0 && !confirmDismissed}
           onLater={() => setConfirmDismissed(true)}
           onConfirmed={() => setConfirmDismissed(true)}
-          events={unconfirmedWorkEvents.map((e) => ({
+          events={awaitingConfirmation.map((e) => ({
             id: e.id,
             date: e.date,
             startTime: e.startTime,

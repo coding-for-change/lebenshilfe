@@ -42,10 +42,28 @@ export function weekdayIndex(date: Date): number {
   return (date.getUTCDay() + 6) % 7;
 }
 
+/** Whether a calendar date (UTC midnight) is a Saturday or a Sunday. */
+export function isWeekend(date: Date): boolean {
+  return weekdayIndex(date) >= 5;
+}
+
+/**
+ * UTC midnight of a year, month (0–11) and day. Unlike `Date.UTC`, it takes the
+ * years 0–99 as written, not as 1900–1999, so a stored `0050-09-01` stays in
+ * the year 50.
+ */
+function utcMidnight(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(0);
+  date.setUTCFullYear(year, monthIndex, day);
+  return date;
+}
+
 /** UTC midnight of the date represented by any Date. */
 export function startOfDayUtc(date: Date): Date {
-  return new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+  return utcMidnight(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate(),
   );
 }
 
@@ -97,21 +115,165 @@ export function formatDateLong(date: Date): string {
   }`;
 }
 
+/**
+ * The UTC midnight of a `YYYY-MM-DD` date, its year as written. It does not
+ * check the date: an impossible one rolls over into a real day ("2026-11-32"
+ * becomes 2 December, "2026-02-30" becomes 2 March), so a date from the client
+ * is checked with isValidIsoDate first (src/lib/iso-date.ts).
+ */
 export function parseIsoDate(s: string): Date {
   const [y, m, d] = s.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d));
+  return utcMidnight(y, m - 1, d);
 }
 
-// Today's calendar date as YYYY-MM-DD evaluated in Europe/Berlin. Matters on
-// the server: `new Date()` is UTC, which drifts off the operator's wall clock
-// in the late evening (Berlin "today" rolls over before UTC does).
-export function todayIsoBerlin(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Berlin",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+/**
+ * A calendar date as `YYYY-MM-DD`, the form the app passes calendar dates
+ * around in (`formatIsoDateUtc` makes one from a `@db.Date`). A plain `string`
+ * is not one: a timestamp such as `createdAt`, or a date-time without a zone,
+ * must not reach code that reads it as a calendar date. The type can't check
+ * the digits; `isValidIsoDate` does.
+ */
+export type IsoDate = `${number}-${number}-${number}`;
+
+/**
+ * The first year the app accepts in a date someone enters: a day date
+ * (isValidIsoDate and everything built on it) and the year of a month
+ * (yearSchema in iso-date-schema.ts). Generous on purpose: an Einführungstag or
+ * a workshop may lie decades back. A year before it is a typo, such as "202"
+ * or "0202" typed for "2026", which would be stored as the year 202. The one
+ * place to change the floor.
+ */
+export const EARLIEST_YEAR = 1900;
+
+/**
+ * For code that only shows a date, never accepts one: any four-digit year. A
+ * date stored with a typo year ("0202-09-01") is shown as it is, rather than
+ * break the page (formatIsoDateUtc in utils.ts) or hide behind a dash. Every
+ * input check keeps the default, EARLIEST_YEAR.
+ */
+export const ANY_YEAR = { earliestYear: 0 } as const;
+
+/**
+ * Whether `value` is a real calendar date written as `YYYY-MM-DD`, in the year
+ * EARLIEST_YEAR or later: the day that parseIsoDate reads from it is exactly
+ * the day written. So "2026-02-29", "2026-11-31", "2026-11-32" and
+ * "2026-13-01" are false, and so are "1899-12-31" and "0202-11-30". The
+ * four-digit format sets the upper end, 9999-12-31.
+ *
+ * The app's one date check, in the browser and on the server. Only code that
+ * shows a date passes ANY_YEAR. The floor comes in an object, so that a stray
+ * second argument (an array index from `.filter`, a context from Zod) leaves
+ * it at EARLIEST_YEAR.
+ */
+export function isValidIsoDate(
+  value: unknown,
+  { earliestYear = EARLIEST_YEAR }: { earliestYear?: number } = {},
+): value is IsoDate {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  if (Number(value.slice(0, 4)) < earliestYear) return false;
+  return parseIsoDate(value).toISOString().slice(0, 10) === value;
+}
+
+/**
+ * The time zone of every point in time the app shows or compares: "now",
+ * `createdAt` and the like. Calendar dates are UTC midnight instead, and are
+ * read and formatted in UTC.
+ */
+export const BERLIN_TIME_ZONE = "Europe/Berlin";
+
+const berlinDateFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: BERLIN_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+const berlinHourFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: BERLIN_TIME_ZONE,
+  hour: "numeric",
+  hourCycle: "h23",
+});
+
+/**
+ * The calendar date (YYYY-MM-DD) in Europe/Berlin at an instant. Built from
+ * the formatter's parts, not from a locale's date pattern, which can differ
+ * between browsers and their versions (this also runs in the browser).
+ */
+export function isoDateInBerlin(at: Date): string {
+  const parts = Object.fromEntries(
+    berlinDateFormat.formatToParts(at).map((p) => [p.type, p.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+// Today's calendar date as YYYY-MM-DD evaluated in Europe/Berlin. The UTC date
+// is still yesterday between midnight and 1:00 in Berlin (2:00 in summer
+// time).
+export function todayIsoBerlin(now: Date = new Date()): string {
+  return isoDateInBerlin(now);
+}
+
+/**
+ * Today in Europe/Berlin as a calendar date: UTC midnight of the Berlin date,
+ * like every other calendar date in the app (`parseIsoDate`, `startOfDayUtc`).
+ * Used wherever "today" means the user's current day.
+ */
+export function todayBerlinUtcMidnight(now: Date = new Date()): Date {
+  return parseIsoDate(todayIsoBerlin(now));
+}
+
+/** The hour (0–23) on the Berlin clock, whatever the device's time zone. */
+export function hourInBerlin(now: Date = new Date()): number {
+  const hour = berlinHourFormat
+    .formatToParts(now)
+    .find((part) => part.type === "hour");
+  return Number(hour?.value);
+}
+
+/**
+ * The current month (1–12) and year by the Berlin clock. It starts at midnight
+ * on the 1st in Europe/Berlin, not at midnight UTC (1:00, or 2:00 in summer,
+ * in Berlin). Used wherever "this month" limits what the user may pick, in the
+ * browser and on the server alike.
+ */
+export function currentMonthInBerlin(now: Date = new Date()): {
+  year: number;
+  month: number;
+} {
+  const [year, month] = todayIsoBerlin(now).split("-").map(Number);
+  return { year, month };
+}
+
+/**
+ * Whether a month (1–12) is over by the Berlin clock: from midnight on the 1st
+ * of the next month in Europe/Berlin, not from midnight UTC (1:00, or 2:00 in
+ * summer, in Berlin). The server check for handing over a month and the
+ * timesheet's hand-over button both use this, so they always agree.
+ */
+export function isMonthOverInBerlin(
+  year: number,
+  month: number,
+  now: Date = new Date(),
+): boolean {
+  const current = currentMonthInBerlin(now);
+  return (
+    year < current.year || (year === current.year && month < current.month)
+  );
+}
+
+/**
+ * True when a YYYY-MM-DD date lies after today in Europe/Berlin (from midnight
+ * in Berlin, not UTC). The server check for work entries uses it. The entry
+ * form compares with the page's today instead (`todayIso`), the later of the
+ * server's and the device's Berlin date.
+ */
+export function isFutureIsoDate(
+  isoDate: string,
+  now: Date = new Date(),
+): boolean {
+  return isoDate > todayIsoBerlin(now);
 }
 
 /** "HH:MM" → minutes since midnight. */

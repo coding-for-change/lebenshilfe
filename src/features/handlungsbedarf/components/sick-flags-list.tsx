@@ -25,7 +25,7 @@ import {
 import {
   SchoolAssistantCombobox,
   type SchoolAssistantOption,
-} from "@/features/children/components/calendar/school-assistant-combobox";
+} from "@/features/children";
 import type { ProblemFlag } from "../schemas";
 
 /**

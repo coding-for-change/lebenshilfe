@@ -1,3 +1,5 @@
+import "server-only";
+
 import { parseIsoDate } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 import {

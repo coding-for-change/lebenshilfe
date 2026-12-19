@@ -154,9 +154,10 @@ from `.github/workflows/ci.yml`: `mysql:8.0` with a pinned digest), the label
 `lebenshilfe-test-db=1` and a free port on 127.0.0.1. It waits for the health check,
 applies the migrations, runs the tests against it and removes the container with its
 volume at the end, also after a failure or Ctrl-C. The start adds about 10–15 seconds to
-a run (the very first one also downloads the image). Containers of runs that were killed
-are removed at the next start; other containers are never touched. Several runs can go in
-parallel: each gets its own container.
+a run (the very first one also downloads the image). Ctrl-C, `SIGTERM` and `SIGHUP` remove
+the container before the run ends. Only a run killed with `SIGKILL` (`kill -9`) leaves its
+container behind; the next run that starts a database removes it. Other containers are
+never touched. Several runs can go in parallel: each gets its own container.
 
 Without Docker and without `TEST_DATABASE_URL` the run **fails** and says so: the database
 tests never skip. To use a database of your own instead (as CI does), set

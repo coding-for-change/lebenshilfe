@@ -11,10 +11,18 @@
 //   TCP, which MySQL only answers once its first-start setup is done), then
 //   applies the migrations, retrying while MySQL warms up.
 // - stop() removes the container with its volume (docker rm -f -v). When the
-//   run ends another way (an error, Ctrl-C), the process's exit handler does.
+//   run ends another way, handlers on the process do: on exit (an error,
+//   process.exit()) and on SIGINT (Ctrl-C), SIGTERM and SIGHUP, which end
+//   Node without an exit event. After a signal the handler raises it again,
+//   so the process still ends with the signal's usual code (130 for Ctrl-C).
+//   Only SIGKILL (kill -9) leaves the container behind.
 // - At start it removes the leftovers of earlier runs: containers with the
-//   label whose run has ended (a killed process, a crash). Containers of runs
-//   that are still going, and any container without the label, stay.
+//   label whose run has ended (a process killed with SIGKILL, a crash).
+//   Containers of runs that are still going, and any container without the
+//   label, stay. The owner is a process id on this machine, so runs that
+//   share one Docker daemon from different machines or containers (a remote
+//   daemon, a devcontainer with the Docker socket) could remove each other's
+//   database; that setup is not supported.
 //
 // Every call to Docker or Prisma goes through `run`, so the unit tests
 // (tests/unit/test-database-container.test.ts) can replace it.
@@ -52,6 +60,10 @@ export interface Dependencies {
   wait: (ms: number) => Promise<void>;
   pid: number;
   log: (message: string) => void;
+  /** The process whose end removes the container (process itself). */
+  host: Host;
+  /** Removes a container at once, for the exit and signal handlers. */
+  removeNow: (name: string) => void;
   /** Milliseconds to wait for the health check, and between its looks. */
   healthTimeout: number;
   healthInterval: number;
@@ -95,15 +107,62 @@ const runCommand: Run = (command, args, options = {}) =>
     );
   });
 
-const isRunning = (pid: number) => {
+/** Whether the process with this id runs; `kill` is for the unit tests. */
+export function isRunning(
+  pid: number,
+  kill: (pid: number, signal: number) => unknown = process.kill,
+): boolean {
   try {
-    process.kill(pid, 0);
+    kill(pid, 0);
     return true;
   } catch (error) {
     // EPERM: it runs, as another user.
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/** What removeWhenTheProcessEnds() needs of the process. */
+export type Host = Pick<NodeJS.EventEmitter, "on" | "off" | "listenerCount"> & {
+  pid: number;
+  kill: (pid: number, signal: NodeJS.Signals) => unknown;
 };
+
+/** The signals that end a test run without the global teardown. */
+export const END_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+
+/**
+ * Calls `remove` (at most once) when `host` exits or gets one of
+ * END_SIGNALS. Node ends on such a signal without an exit event, so exit
+ * handlers alone miss Ctrl-C. After a signal the handlers come off and, when
+ * no other handler of that signal is left, it is raised again, so the
+ * process ends as it would have (exit code 128 + the signal's number). The
+ * handler stays on while `remove` runs, so a second Ctrl-C (npx passes one
+ * on) cannot end the process halfway. Returns the function that takes the
+ * handlers off (for stop()).
+ */
+export function removeWhenTheProcessEnds(
+  remove: () => void,
+  host: Host,
+): () => void {
+  let removed = false;
+  const removeOnce = () => {
+    if (removed) return;
+    removed = true;
+    remove();
+  };
+  const onSignal = (signal: NodeJS.Signals) => {
+    removeOnce();
+    detach();
+    if (host.listenerCount(signal) === 0) host.kill(host.pid, signal);
+  };
+  const detach = () => {
+    host.off("exit", removeOnce);
+    for (const signal of END_SIGNALS) host.off(signal, onSignal);
+  };
+  host.on("exit", removeOnce);
+  for (const signal of END_SIGNALS) host.on(signal, onSignal);
+  return detach;
+}
 
 /**
  * The MySQL image in a workflow (the `image:` of the test job's MySQL
@@ -130,6 +189,12 @@ const defaults: Dependencies = {
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   pid: process.pid,
   log: (message) => console.log(message),
+  host: process,
+  removeNow: (name) => {
+    spawnSync("docker", ["rm", "--force", "--volumes", name], {
+      stdio: "ignore",
+    });
+  },
   healthTimeout: 180_000,
   healthInterval: 500,
   migrateTries: 30,
@@ -296,15 +361,13 @@ export async function startTestDatabase(
 
   const name = `lebenshilfe-test-db-${deps.pid}-${randomBytes(4).toString("hex")}`;
   const remove = () => deps.run("docker", ["rm", "--force", "--volumes", name]);
-  // Ctrl-C and errors end the process without the global teardown.
-  const removeOnExit = () => {
-    spawnSync("docker", ["rm", "--force", "--volumes", name], {
-      stdio: "ignore",
-    });
-  };
-  process.once("exit", removeOnExit);
+  // Ctrl-C, SIGTERM and errors end the process without the global teardown.
+  const detach = removeWhenTheProcessEnds(
+    () => deps.removeNow(name),
+    deps.host,
+  );
   const stop = async () => {
-    process.off("exit", removeOnExit);
+    detach();
     await remove();
   };
 

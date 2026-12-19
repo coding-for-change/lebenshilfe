@@ -26,9 +26,7 @@ import type { AuditActor } from "@/lib/audit";
 import {
   dateLabelShort,
   daysInMonth,
-  durationHours,
   monthLabel,
-  roundHours,
   weekdayShort,
 } from "./format";
 import { UserError } from "@/lib/action-result";
@@ -58,13 +56,18 @@ function monthsInRange(
   return result;
 }
 
-function eventDuration(event: ExportEvent): number {
+/**
+ * An entry's minutes; 0 without times, or for a span that is not a real one
+ * (#399). The export adds up minutes and turns them into hours once, at the
+ * end (#411): rounding each block or day made one hour bill 0,99 h.
+ */
+function eventMinutes(event: ExportEvent): number {
   if (!event.startTime || !event.endTime) return 0;
-  return durationHours(event.startTime, event.endTime);
+  return spanMinutes(event.startTime, event.endTime);
 }
 
-/** Total hours of events of a given type that fall in a given calendar month. */
-function sumHoursInMonth(
+/** Total minutes of events of a given type that fall in a given calendar month. */
+function sumMinutesInMonth(
   events: ExportEvent[],
   year: number,
   month: number,
@@ -77,52 +80,34 @@ function sumHoursInMonth(
       event.date.getUTCFullYear() === year &&
       event.date.getUTCMonth() + 1 === month
     ) {
-      total += eventDuration(event);
+      total += eventMinutes(event);
     }
   }
   return total;
 }
 
 /**
- * Distributes `total` across slots in proportion to `weights`, with each
- * share rounded to a multiple of 0.5. Uses the largest-remainder method so
- * the rounded shares still sum to `total` (when `total` lies on the 0.5
- * grid; otherwise the sum lands on the nearest 0.5).
+ * Splits `total` across slots in proportion to `weights`, exactly: no share
+ * is rounded, so the shares add up to `total` (#410). The weights add up to
+ * more than 0 (monthlyFillTargets weighs an equal split as 1 each).
  */
-function distributeToHalfPreserveSum(
-  total: number,
-  weights: number[],
-): number[] {
-  if (weights.length === 0) return [];
-
+function shareExactly(total: number, weights: number[]): number[] {
   const sumWeights = weights.reduce((sum, w) => sum + w, 0);
-  const raw =
-    sumWeights > 0
-      ? weights.map((w) => total * (w / sumWeights))
-      : weights.map(() => total / weights.length);
-
-  const floors = raw.map((share) => Math.floor(share * 2) / 2);
-  const sumFloors = floors.reduce((sum, value) => sum + value, 0);
-  const gridded = Math.round(total * 2) / 2;
-  const extras = Math.max(0, Math.round((gridded - sumFloors) * 2));
-  if (extras === 0) return floors;
-
-  const order = raw
-    .map((share, index) => ({ index, remainder: share - floors[index] }))
-    .sort((a, b) => b.remainder - a.remainder);
-
-  const result = [...floors];
-  for (let k = 0; k < extras && k < order.length; k += 1) {
-    result[order[k].index] += 0.5;
-  }
-  return result;
+  return weights.map((w) => (total * w) / sumWeights);
 }
 
 /**
  * Per-month, per-Schulbegleiter share of the auffüllen budget. Weighted by
- * each assistant's logged INDIRECT hours; falls back to logged WORK hours;
- * finally an equal split. Rounded to 0.5 via largest-remainder so the shares
- * still sum to the approved indirect target.
+ * each assistant's logged INDIRECT minutes; falls back to logged WORK
+ * minutes; finally an equal split. The shares are exact (#410), so the sheets
+ * bill exactly what the combined export bills:
+ * - With logged indirect time, each share is the approved hours times the
+ *   assistant's part of it. When the approved hours are more than was
+ *   logged, every share is above what its assistant logged, and the shares
+ *   add up to the approved hours. When less, every share is below, so each
+ *   sheet bills what was logged (buildMonth never bills less), as the
+ *   combined export does.
+ * - Without, nobody logged any, and the shares add up to the approved hours.
  */
 function monthlyFillTargets(
   fillTarget: number | null,
@@ -135,22 +120,22 @@ function monthlyFillTargets(
   }
 
   const indirect = assistants.map((a) =>
-    sumHoursInMonth(a.events, year, month, "INDIRECT"),
+    sumMinutesInMonth(a.events, year, month, "INDIRECT"),
   );
-  const totalIndirect = indirect.reduce((sum, hours) => sum + hours, 0);
+  const totalIndirect = indirect.reduce((sum, minutes) => sum + minutes, 0);
 
   let weights: number[];
   if (totalIndirect > 0) {
     weights = indirect;
   } else {
     const direct = assistants.map((a) =>
-      sumHoursInMonth(a.events, year, month, "WORK"),
+      sumMinutesInMonth(a.events, year, month, "WORK"),
     );
-    const totalDirect = direct.reduce((sum, hours) => sum + hours, 0);
+    const totalDirect = direct.reduce((sum, minutes) => sum + minutes, 0);
     weights = totalDirect > 0 ? direct : assistants.map(() => 1);
   }
 
-  return distributeToHalfPreserveSum(fillTarget, weights);
+  return shareExactly(fillTarget, weights);
 }
 
 /**
@@ -169,21 +154,16 @@ function buildMonth(
   quarterHour: { before: boolean; after: boolean },
 ): ExportMonth {
   const days: ExportDay[] = [];
-  let directHours = 0;
-  let loggedIndirectHours = 0;
+  let directMinutes = 0;
 
-  // Sum INDIRECT hours across the whole month up front; they don't appear in
-  // day rows, only in the "Indirekte Leistung" summary line.
-  for (const event of events) {
-    if (
-      event.type === "INDIRECT" &&
-      event.date.getUTCFullYear() === year &&
-      event.date.getUTCMonth() + 1 === month
-    ) {
-      loggedIndirectHours += eventDuration(event);
-    }
-  }
-  loggedIndirectHours = roundHours(loggedIndirectHours);
+  // INDIRECT minutes across the whole month; they don't appear in day rows,
+  // only in the "Indirekte Leistung" summary line.
+  const loggedIndirectMinutes = sumMinutesInMonth(
+    events,
+    year,
+    month,
+    "INDIRECT",
+  );
 
   for (let day = 1; day <= daysInMonth(year, month); day += 1) {
     const date = utcDate(year, month, day);
@@ -244,13 +224,11 @@ function buildMonth(
     }
 
     const ranges = blocks.map((block) => `${block.start} - ${block.end}`);
-    const hours = roundHours(
-      blocks.reduce(
-        (sum, block) => sum + durationHours(block.start, block.end),
-        0,
-      ),
+    const minutes = blocks.reduce(
+      (sum, block) => sum + spanMinutes(block.start, block.end),
+      0,
     );
-    directHours += hours;
+    directMinutes += minutes;
 
     days.push({
       iso: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
@@ -258,26 +236,31 @@ function buildMonth(
       weekday: weekdayShort(date),
       isWeekend: isWeekend(date),
       uhrzeit: ranges.join(", "),
-      hours,
+      // The exact sum of the day's blocks (#411); the files show it with two
+      // decimals, the Excel cell holds it as it is.
+      hours: minutes / 60,
       schulbegleiter: [...assistantNames].join(", "),
       bemerkungen: notes.join(" | "),
       signatureKey: dayEvents[0]?.signatureKey ?? null,
     });
   }
 
-  directHours = roundHours(directHours);
-  const indirectHours = roundHours(
-    Math.max(loggedIndirectHours, fillTarget ?? 0),
+  const indirectMinutes = Math.max(
+    loggedIndirectMinutes,
+    (fillTarget ?? 0) * 60,
   );
 
+  // Exact totals (#411): the month's minutes, turned into hours once. The
+  // day rows add up to directHours, up to floating-point noise far below a
+  // hundredth.
   return {
     year,
     month,
     label: monthLabel(year, month),
     days,
-    directHours,
-    indirectHours,
-    totalHours: roundHours(directHours + indirectHours),
+    directHours: directMinutes / 60,
+    indirectHours: indirectMinutes / 60,
+    totalHours: (directMinutes + indirectMinutes) / 60,
   };
 }
 
@@ -456,7 +439,7 @@ export const CostBearerExportFacade = {
     );
 
     // Distribute the auffüllen budget across all assistants per month once,
-    // so the rounded per-sheet shares still sum to the approved target.
+    // so the per-sheet shares add up to the approved target.
     const targetsByMonth = months.map((marker) =>
       monthlyFillTargets(
         fillTarget,

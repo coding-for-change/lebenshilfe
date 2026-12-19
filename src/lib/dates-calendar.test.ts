@@ -244,6 +244,11 @@ describe("times of day (HH:MM)", () => {
     it.each([
       ["08:00", "12:00", 240],
       ["07:45", "12:15", 270],
+      ["08:00", "08:15", 15],
+      // Exact minutes, never rounded hours (#411): 250 min is 4.1666… h,
+      // not 4.17 h, and 20 min is 0.333… h, not 0.33 h.
+      ["08:00", "12:10", 250],
+      ["08:00", "08:20", 20],
       ["20:00", "24:00", 240],
       // An end that is not after the start is no span: never negative, and
       // never read as running past midnight (14:00 → 08:00 is not 18 h).

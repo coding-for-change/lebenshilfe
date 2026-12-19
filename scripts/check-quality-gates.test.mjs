@@ -3255,6 +3255,13 @@ describe("main", () => {
     const args = ["--base", "main", "--test-report", "coverage/r.json"];
     const database = { TEST_DATABASE_URL: "mysql://x/app_test" };
     const PRINT_ARGS = 'console.log(process.argv.slice(2).join(" "));\n';
+    // What the base's real copy of the changed-lines gate prints when this
+    // branch changes no line it covers. It always prints its report: before
+    // its entry-point fix it did not run at all when started from macOS's
+    // temp folder (a link), so these tests expected nothing there, and failed
+    // on the Linux runner (CI run 50413735086).
+    const gateReport = (min) =>
+      `Changed-lines coverage against main (minimum ${min}%)\nCounted: the statements and branches that the changed lines touch.\n\nNo coverable lines changed.\n\nPASSED: no coverable changed lines.`;
     const real = (name) => readFileSync(join(REPO, "scripts", name), "utf8");
     const commitBaseCopies = (gates, changed = PRINT_ARGS) => {
       git("checkout", "-q", "main");
@@ -3404,7 +3411,8 @@ describe("main", () => {
             "Quality gates: nothing weakened against main; no test was skipped.",
             "Quality gates: the copy of scripts/check-quality-gates.mjs on main passes:",
             "Quality gates: nothing weakened against main; no test was skipped.",
-            "Quality gates: the copy of scripts/check-changed-coverage.mjs on main passes.",
+            "Quality gates: the copy of scripts/check-changed-coverage.mjs on main passes:",
+            gateReport(85),
             "",
           ].join("\n"),
         );
@@ -3590,7 +3598,8 @@ describe("main", () => {
         "Quality gates: nothing weakened against main; no test was skipped.",
         "Quality gates: the copy of scripts/check-quality-gates.mjs on main passes:",
         "Quality gates: nothing weakened against main; no test was skipped.",
-        "Quality gates: the copy of scripts/check-changed-coverage.mjs on main passes.",
+        "Quality gates: the copy of scripts/check-changed-coverage.mjs on main passes:",
+        gateReport(80),
       ]);
       expect(err).toEqual([]);
     });

@@ -1,14 +1,27 @@
-import { beforeEach, expect, it } from "vitest";
+import { isValidElement, type ReactNode } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma";
+import { LOGIN_NOTICE } from "@/lib/login-notices";
 import { getOnboardingStateUseCase } from "@/use-cases/get-onboarding-state";
 import { InvitationFacade } from "@/features/invitations/facade";
+import { InvalidInvitationCard } from "@/features/invitations/components/invalid-invitation-card";
+import OnboardPage from "@/app/onboard/page";
+import { actAs } from "../session";
 import {
   createInvitation,
+  createInvitedSchoolAssistant,
   createUser,
   describeDb,
   resetDatabase,
 } from "./helpers";
+
+// redirect() never returns: Next.js throws to end the render.
+vi.mock("next/navigation", () => ({
+  redirect: (url: string): never => {
+    throw new Error(`redirect to ${url}`);
+  },
+}));
 
 // What the onboarding page (/onboard?token=…) says about an invitation link.
 // It is public: the token is the only authorization, so these answers are all
@@ -16,10 +29,6 @@ import {
 
 const DAY = 24 * 60 * 60 * 1000;
 const daysAgo = (days: number) => new Date(Date.now() - days * DAY);
-
-async function profileFor(email: string, name = "Sam Beispiel") {
-  return prisma.schoolAssistantProfile.create({ data: { email, name } });
-}
 
 describeDb("onboarding state of an invitation link", () => {
   beforeEach(async () => {
@@ -44,8 +53,10 @@ describeDb("onboarding state of an invitation link", () => {
   });
 
   it("names a Schulbegleiter as in the profile the admin created", async () => {
-    const invite = await createInvitation({ email: "sam@example.test" });
-    await profileFor("sam@example.test", "Sam Beispiel");
+    const { invitation: invite } = await createInvitedSchoolAssistant({
+      email: "sam@example.test",
+      name: "Sam Beispiel",
+    });
     expect(await getOnboardingStateUseCase(invite.token)).toEqual({
       valid: true,
       email: "sam@example.test",
@@ -59,12 +70,20 @@ describeDb("onboarding state of an invitation link", () => {
     [
       "a link that was used",
       "used",
-      async () => (await createInvitation({ isUsed: true })).token,
+      async () =>
+        (await createInvitation({ role: Role.SCHOOL_ASSISTANT, isUsed: true }))
+          .token,
     ],
     [
       "a withdrawn link",
       "revoked",
-      async () => (await createInvitation({ expiresAt: new Date(0) })).token,
+      async () =>
+        (
+          await createInvitation({
+            role: Role.SCHOOL_ASSISTANT,
+            expiresAt: new Date(0),
+          })
+        ).token,
     ],
     [
       "a link whose 7 days ran out",
@@ -72,6 +91,7 @@ describeDb("onboarding state of an invitation link", () => {
       async () =>
         (
           await createInvitation({
+            role: Role.SCHOOL_ASSISTANT,
             createdAt: daysAgo(8),
             expiresAt: daysAgo(1),
           })
@@ -83,10 +103,14 @@ describeDb("onboarding state of an invitation link", () => {
       async () => {
         const old = await createInvitation({
           email: "zweimal@example.test",
+          role: Role.SCHOOL_ASSISTANT,
           expiresAt: new Date(0),
           createdAt: daysAgo(2),
         });
-        await createInvitation({ email: "zweimal@example.test" });
+        await createInvitation({
+          email: "zweimal@example.test",
+          role: Role.SCHOOL_ASSISTANT,
+        });
         return old.token;
       },
     ],
@@ -96,10 +120,15 @@ describeDb("onboarding state of an invitation link", () => {
       async () => {
         const old = await createInvitation({
           email: "zweimal@example.test",
+          role: Role.SCHOOL_ASSISTANT,
           expiresAt: new Date(0),
           createdAt: daysAgo(2),
         });
-        await createInvitation({ email: "zweimal@example.test", isUsed: true });
+        await createInvitation({
+          email: "zweimal@example.test",
+          role: Role.SCHOOL_ASSISTANT,
+          isUsed: true,
+        });
         return old.token;
       },
     ],
@@ -178,4 +207,70 @@ describeDb("onboarding state of an invitation link", () => {
       });
     },
   );
+});
+
+describeDb("the onboarding page", () => {
+  beforeEach(async () => {
+    await resetDatabase();
+    actAs(null);
+  });
+
+  function open(token?: string) {
+    return OnboardPage({ searchParams: Promise.resolve({ token }) });
+  }
+
+  /** The props of every InvalidInvitationCard in a rendered element tree. */
+  function invalidCards(node: ReactNode): unknown[] {
+    if (Array.isArray(node)) return node.flatMap(invalidCards);
+    if (!isValidElement<{ children?: ReactNode }>(node)) return [];
+    return node.type === InvalidInvitationCard
+      ? [node.props]
+      : invalidCards(node.props.children);
+  }
+
+  // Intended: people reopen their old invitation link to get back in, and
+  // were confused by an error page.
+  it.each<[string, Partial<{ isUsed: boolean; expiresAt: Date }>]>([
+    ["an accepted link", { isUsed: true }],
+    ["a withdrawn link", { expiresAt: new Date(0) }],
+  ])(
+    "sends a visitor whose email has an account from %s to the login",
+    async (_, closed) => {
+      const invite = await createInvitation({
+        email: "hat.konto@example.test",
+        role: Role.ADMIN,
+        ...closed,
+      });
+      await createUser(Role.ADMIN, { email: "hat.konto@example.test" });
+
+      await expect(open(invite.token)).rejects.toThrow(
+        new Error(
+          `redirect to /login?notice=${LOGIN_NOTICE.INVITATION_ACCEPTED}`,
+        ),
+      );
+    },
+  );
+
+  it("shows a withdrawn link without an account as withdrawn, and stays on the page", async () => {
+    const invite = await createInvitation({
+      role: Role.ADMIN,
+      expiresAt: new Date(0),
+    });
+
+    expect(invalidCards(await open(invite.token))).toEqual([
+      { reason: "revoked" },
+    ]);
+  });
+
+  it("sends a signed-in person home", async () => {
+    const invite = await createInvitation({ role: Role.ADMIN });
+    actAs(await createUser(Role.ADMIN));
+
+    await expect(open(invite.token)).rejects.toThrow(
+      new Error("redirect to /"),
+    );
+    expect(
+      await prisma.invitation.findUniqueOrThrow({ where: { id: invite.id } }),
+    ).toMatchObject({ isUsed: false });
+  });
 });

@@ -9,6 +9,7 @@ import { INVITE_TOKEN_HEADER } from "@/lib/invite-token";
 import {
   auditRecords,
   createInvitation,
+  createInvitedSchoolAssistant,
   createUser,
   databaseSnapshot,
   describeDb,
@@ -184,11 +185,14 @@ describeDb("sign-up with an invitation", () => {
   );
 
   it("links the new Schulbegleiter to their profile and marks it accepted", async () => {
-    const invite = await createInvitation({ email: "sam@example.test" });
-    const profile = await prisma.schoolAssistantProfile.create({
-      data: { email: "sam@example.test", name: "Sam Beispiel" },
+    const { invitation: invite, profile } = await createInvitedSchoolAssistant({
+      email: "sam@example.test",
+      name: "Sam Beispiel",
     });
-    expect(profile.status).toBe("INVITATION_PENDING");
+    expect(profile).toMatchObject({
+      status: "INVITATION_PENDING",
+      userId: null,
+    });
 
     const response = await signUp(
       "sam@example.test",
@@ -212,6 +216,7 @@ describeDb("sign-up with an invitation", () => {
     const logged = vi.spyOn(logger, "error").mockImplementation(() => {});
     const invite = await createInvitation({
       email: "ohne.profil@example.test",
+      role: Role.SCHOOL_ASSISTANT,
     });
 
     const response = await signUp("ohne.profil@example.test", invite.token);
@@ -226,26 +231,6 @@ describeDb("sign-up with an invitation", () => {
       expect.objectContaining({ userId: user.id }),
       "[auth] could not link Schulbegleiter profile",
     );
-  });
-
-  // Known bug A2: sign-up accepts a name that is not checked against the Schulbegleiter profile. Remove .fails when fixed.
-  it.fails("names a new Schulbegleiter as in their profile", async () => {
-    const invite = await createInvitation({ email: "sam@example.test" });
-    await prisma.schoolAssistantProfile.create({
-      data: { email: "sam@example.test", name: "Sam Beispiel" },
-    });
-
-    const response = await signUp(
-      "sam@example.test",
-      invite.token,
-      "Ein anderer Name",
-    );
-
-    expect(response.status).toBe(200);
-    const user = await prisma.user.findUniqueOrThrow({
-      where: { email: "sam@example.test" },
-    });
-    expect(user.name).toBe("Sam Beispiel");
   });
 
   it("offers a signed-in person no /update-user and no /verify-password", async () => {

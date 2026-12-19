@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/select";
 import { MonthYearPicker } from "@/components/month-year-picker";
 import { FlagRow } from "@/components/flag-row";
+import { currentMonthInBerlin } from "@/lib/dates";
 import { generateCostBearerExportAction } from "../actions";
 import {
   ExportRequestSchema,
@@ -45,8 +46,6 @@ type Props = {
 
 type PeriodMode = "single" | "range";
 
-const NOW = new Date();
-
 export function CostBearerExportDialog({
   open,
   onOpenChange,
@@ -55,10 +54,13 @@ export function CostBearerExportDialog({
   minYear,
 }: Props) {
   const [mode, setMode] = useState<PeriodMode>("single");
-  const [fromMonth, setFromMonth] = useState(NOW.getMonth() + 1);
-  const [fromYear, setFromYear] = useState(NOW.getFullYear());
-  const [toMonth, setToMonth] = useState(NOW.getMonth() + 1);
-  const [toYear, setToYear] = useState(NOW.getFullYear());
+  // Starts on the current Berlin month, read when the dialog is mounted (not
+  // when the page loaded), the month the server's check allows at most.
+  const [initial] = useState(() => currentMonthInBerlin());
+  const [fromMonth, setFromMonth] = useState(initial.month);
+  const [fromYear, setFromYear] = useState(initial.year);
+  const [toMonth, setToMonth] = useState(initial.month);
+  const [toYear, setToYear] = useState(initial.year);
   const [scope, setScope] = useState<ExportScope>("combined");
   const [format, setFormat] = useState<ExportFormat>("pdf");
   const [fillWithIndirect, setFillWithIndirect] = useState(true);

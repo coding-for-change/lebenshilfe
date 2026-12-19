@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 import { EventType, type Prisma } from "@/generated/prisma";
 import { recordAudit, type AuditEntry } from "@/lib/audit";

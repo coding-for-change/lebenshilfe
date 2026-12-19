@@ -1,3 +1,5 @@
+import "server-only";
+
 import { Role, SchulbegleiterStatus } from "@/generated/prisma";
 import {
   CreateSchulbegleiterSchema,

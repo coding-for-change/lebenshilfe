@@ -118,6 +118,49 @@ describeDb("resetDatabase", () => {
     await resetDatabase();
     expect(await connectionsWithoutForeignKeyChecks()).toEqual([]);
   });
+
+  it("turns foreign key checks back on when a delete fails", async () => {
+    // resetDatabase() empties what information_schema.tables lists, views
+    // included. DELETE fails on a view that cannot be updated.
+    await prisma.$executeRawUnsafe(
+      "CREATE VIEW reset_test_view AS SELECT COUNT(*) AS n FROM `user`",
+    );
+    try {
+      await expect(resetDatabase()).rejects.toThrow(
+        "The target table reset_test_view of the DELETE is not updatable",
+      );
+    } finally {
+      await prisma.$executeRawUnsafe("DROP VIEW IF EXISTS reset_test_view");
+    }
+    expect(await connectionsWithoutForeignKeyChecks()).toEqual([]);
+  });
+});
+
+describe("resetDatabase when a delete fails", () => {
+  it("turns foreign key checks back on and passes the error on", async () => {
+    const statements: string[] = [];
+    const tx = {
+      $queryRawUnsafe: async (sql: string) =>
+        sql === "SELECT DATABASE() AS name"
+          ? [{ name: "lebenshilfe_test" }]
+          : [{ name: "child" }, { name: "user" }],
+      $executeRawUnsafe: async (sql: string) => {
+        statements.push(sql);
+        if (sql === "DELETE FROM `child`") throw new Error("delete failed");
+        return 0;
+      },
+    };
+    const client = {
+      $transaction: async (run: (t: typeof tx) => Promise<void>) => run(tx),
+    } as unknown as PrismaClient;
+
+    await expect(resetDatabase(client)).rejects.toThrow("delete failed");
+    expect(statements).toEqual([
+      "SET FOREIGN_KEY_CHECKS = 0",
+      "DELETE FROM `child`",
+      "SET FOREIGN_KEY_CHECKS = 1",
+    ]);
+  });
 });
 
 describe("resetDatabase on another database", () => {

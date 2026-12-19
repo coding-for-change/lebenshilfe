@@ -1,6 +1,5 @@
 import { z } from "zod";
-
-const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ungültiges Datum.");
+import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";
 
 const timeString = z
   .string()
@@ -138,7 +137,7 @@ export type ScheduleInput = z.infer<typeof ScheduleSchema>;
 
 export const AbsenceSchema = z.object({
   childId: z.string().min(1),
-  date: dateString,
+  date: isoDateSchema,
   note: optionalText(2000),
 });
 export type AbsenceInput = z.infer<typeof AbsenceSchema>;
@@ -146,7 +145,7 @@ export type AbsenceInput = z.infer<typeof AbsenceSchema>;
 export const VertretungSchema = z.object({
   childId: z.string().min(1),
   substituteProfileId: z.string().min(1),
-  date: dateString,
+  date: isoDateSchema,
   // startTime / endTime are NOT provided by the caller — they are copied
   // directly from the ChildAssignment rows for that child+weekday.
 });
@@ -215,7 +214,7 @@ export function parseHoursInput(raw: string): number | null {
 export const WorkEventSchema = z.object({
   childId: z.string().min(1),
   userId: z.string().min(1),
-  date: dateString,
+  date: isoDateSchema,
   startTime: timeString,
   endTime: timeString,
   note: optionalText(2000),
@@ -224,7 +223,7 @@ export type WorkEventInput = z.infer<typeof WorkEventSchema>;
 
 export const UpdateWorkEventSchema = z.object({
   userId: z.string().min(1).optional(),
-  date: dateString.optional(),
+  date: isoDateSchema.optional(),
   startTime: timeString.optional(),
   endTime: timeString.optional(),
   note: optionalText(2000),
@@ -237,7 +236,7 @@ export type UpdateWorkEventInput = z.infer<typeof UpdateWorkEventSchema>;
  * signature downloads — bounded instead of loading every event at once.
  */
 export const HistoryQuerySchema = z.object({
-  year: z.number().int().min(2000).max(3000),
+  year: yearSchema,
   month: z.number().int().min(1).max(12).nullable(),
   // Date sort direction for the listed entries. "desc" = newest first.
   order: z.enum(["asc", "desc"]).default("desc"),

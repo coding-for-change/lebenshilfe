@@ -1,9 +1,9 @@
 import { requireAdmin } from "@/lib/auth-guards";
 import {
-  HolidayPlansFacade,
   HolidayPlansTable,
   serializeHolidayPlan,
 } from "@/features/holiday-plans";
+import { HolidayPlansFacade } from "@/features/holiday-plans/facade";
 
 export default async function HolidayPlansPage() {
   // Every admin page checks access itself. The admin layout's check is not

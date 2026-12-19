@@ -32,7 +32,7 @@ import {
 // in Handlungsbedarf read them. No personal data, so no audit records.
 //
 // Left to other PRs: impossible days ("2026-02-30") and days before 1900 are
-// refused by #362 (tests/db/impossible-dates.test.ts there), and the dates the
+// refused by #362 (tests/db/impossible-dates.test.ts), and the dates the
 // create dialog shows are #408's. The dates here are real days from 2026 on.
 //
 // Run this file also with TZ=UTC and TZ=America/New_York: the dates must not

@@ -30,6 +30,7 @@ import {
   insertWorkEvents,
   listAllEntriesForDataExport,
   listMonthlyReportsForDataExport,
+  listRemovedSignaturesForDataExport,
   listMonthlyReportsForUser,
   signWorkEvents,
   softDeleteEventById,
@@ -115,6 +116,14 @@ export const TimesheetFacade = {
    */
   async listMonthlyReportsForDataExport(userId: string) {
     return listMonthlyReportsForDataExport(userId);
+  },
+
+  /**
+   * The kept image of the signature a restore took off each of the given
+   * entries, whoever they belong to now (data-subject export of the signer).
+   */
+  async listRemovedSignaturesForDataExport(eventIds: string[]) {
+    return listRemovedSignaturesForDataExport(eventIds);
   },
 
   // The actor is the Schulbegleiter writing their own entry.

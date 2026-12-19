@@ -111,7 +111,8 @@ eintraege
   Hat die Verwaltung einen gelöschten, unterschriebenen Eintrag
   wiederhergestellt, ist er wieder unbestätigt; die damals entfernte
   Unterschrift bleibt als Nachweis gespeichert ("unterschriftEntfernt":
-  true, das Bild unter "entfernteUnterschriftDatei").
+  true). Hat die Person sie gezeichnet, steht das Bild unter
+  "entfernteUnterschriftDatei", sonst ist dort null.
 monatsberichte
   An die Lehrkraft übergebene Monate, mit Zeitpunkt der Übergabe und dem
   Namen der gegenzeichnenden Lehrkraft ("gegengezeichnetVon").
@@ -125,6 +126,13 @@ vertretungen
   Vertretungseinsätze für Kinder mit Datum und Uhrzeit.
 workshopTeilnahmen
   Besuchte Workshops mit Datum.
+entfernteUnterschriftenUebertragenerEintraege
+  Unterschriften der Person, die die Verwaltung beim Wiederherstellen von
+  einem Eintrag entfernt hat, der danach einer anderen Person übertragen
+  wurde: die Kennung des Eintrags ("eintragId") und das Bild. Der Eintrag
+  selbst gehört nicht mehr zu den Daten der Person; im Protokoll stehen
+  das Wiederherstellen (ENTRY_RESTORED) und die Übertragung
+  (ENTRY_UPDATED).
 ${PROTOCOL}
   "bezug" gibt an, ob die Person selbst gehandelt hat (selbstHandelnd), ob
   der Vorgang ihre Daten betrifft (selbstBetroffen) oder ob ihre Einträge
@@ -137,16 +145,24 @@ Daten anderer Personen (Art. 15 Abs. 4 DSGVO)
   ihre Unterschrift nicht. Die Unterschrift ist die Unterschrift der
   Lehrkraft, nicht die der betroffenen Person.
 - Unterschriften: Enthalten sind nur Unterschriften, die die Person selbst
-  gezeichnet hat (Einträge, Bestätigungen, Anträge, auch beim
-  Wiederherstellen entfernte). Wurde ein Eintrag nach dem Wiederherstellen
-  der Person übertragen, ist das Bild der früheren Unterschrift nicht
+  gezeichnet hat (Einträge, Bestätigungen, Anträge). Dazu gehören die
+  Unterschriften, die die Verwaltung beim Wiederherstellen eines Eintrags
+  entfernt hat, solange der Eintrag der Person gehörte, auch wenn er
+  danach einer anderen Person übertragen wurde. Wer eine solche
+  Unterschrift gezeichnet hat, ergibt sich aus dem Protokoll des
+  Wiederherstellens. Wurde ein Eintrag erst nach dem Wiederherstellen der
+  Person übertragen, ist das Bild der früheren Unterschrift nicht
   enthalten ("entfernteUnterschriftDatei": null): Es ist die Unterschrift
-  der Person, die den Eintrag ursprünglich unterschrieben hat.
+  der Person, der der Eintrag damals gehörte.
 - Kinder: Von den Kindern ist der Name enthalten, aber keine Kennung und
-  nichts aus ihrem Datensatz. Vollständig enthalten sind die Notizen, die
-  die Person selbst zu ihren Einträgen und Anträgen geschrieben hat, und
-  die Namen, die sie bei Anträgen eingegeben hat ("kindEingabe"). Sie
-  können Angaben über Kinder enthalten.
+  nichts aus ihrem Datensatz. Vollständig enthalten sind die Notizen zu den
+  Einträgen und Anträgen der Person und die Namen, die sie bei Anträgen
+  eingegeben hat ("kindEingabe"). Sie können Angaben über Kinder
+  enthalten.
+- Notizen: Nicht jede Notiz stammt von der Person selbst. Die Verwaltung
+  kann Notizen zu Einträgen eintragen oder ändern. Hat die Verwaltung der
+  Person einen Eintrag einer anderen Schulbegleitung übertragen, steht
+  dort deren Notiz.
 - Protokoll: Hat eine andere Person gehandelt, ist nur deren Rolle
   angegeben, nicht ihr Name oder ihre Kennung. Kommt eine andere Person in
   den Angaben eines Vorgangs vor (z. B. die Schulbegleitung, der ein
@@ -168,6 +184,11 @@ ${notIncluded(
   verweist, z. B. die Unterschrift eines Antrags, den die Person
   zurückgezogen hat. Sie liegen noch im Dateispeicher und werden mit dem
   Schulbegleiter-Profil gelöscht.`,
+  `- Bilder von beim Wiederherstellen entfernten Unterschriften, für die
+  das Protokoll keinen Vorgang des Wiederherstellens enthält: Ohne ihn
+  lässt sich nicht sicher sagen, wer sie gezeichnet hat. Bei Einträgen,
+  die mit der Anwendung wiederhergestellt wurden, gibt es diesen Vorgang
+  immer.`,
 )}
 `);
 }

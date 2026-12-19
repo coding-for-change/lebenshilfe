@@ -11,6 +11,7 @@ import {
 import type { DataExportResult } from "@/features/data-subject-export/schemas";
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
 import { createEventAction } from "@/features/timesheet/actions";
+import { resolveVertretungRequestAction } from "@/features/vertretung-requests/actions";
 import {
   createWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
@@ -497,6 +498,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     // Mondays (weekday 0).
     const RESTORED_DAY = "2026-11-16";
     const CORRECTED_DAY = "2026-11-23";
+    const LEGACY_DAY = "2026-11-30";
 
     /** The Schulbegleiter records and signs an entry for Mia. */
     async function signedEntry(date: string) {
@@ -578,32 +580,133 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       expect(text).not.toContain(restored.key);
     });
 
-    it("leaves out the old signature of an entry moved to the person after a restore: it is the signer's", async () => {
-      const restored = await restoredEntry();
+    /** An admin moves an (unsigned) entry to another Schulbegleiter. */
+    async function moveTo(entryId: string) {
       const other = await createSchoolAssistant();
       actAs(admin);
       ok(
-        await updateWorkEventAsAdminAction(restored.id, {
-          userId: other.user.id,
-        }),
+        await updateWorkEventAsAdminAction(entryId, { userId: other.user.id }),
       );
+      return other;
+    }
+
+    /** The Hauptadmin exports a Schulbegleiter; also which images were loaded. */
+    async function exportOf(profileId: string) {
       vi.mocked(downloadObject).mockClear();
-
       actAs(owner);
-      const { paths, data, text } = unzip(
-        ok(await exportPersonDataAction({ profileId: other.profile.id })),
-      );
+      const zip = unzip(ok(await exportPersonDataAction({ profileId })));
+      const loaded = vi.mocked(downloadObject).mock.calls.map(([key]) => key);
+      return { ...zip, loaded };
+    }
 
-      expect(paths).toEqual(["LIESMICH.txt", "data.json"]);
-      expect(downloadObject).not.toHaveBeenCalled();
-      expect(data.eintraege).toEqual([
+    it("gives the old signature of an entry moved after a restore to the signer, not to the new owner", async () => {
+      const restored = await restoredEntry();
+      const other = await moveTo(restored.id);
+
+      // The signer's export has the image, under the entry that is not
+      // theirs any more.
+      const signers = await exportOf(sb.profile.id);
+      const file = `signaturen/${restored.key.split("/").pop()}`;
+      expect(signers.paths).toContain(file);
+      expect(signers.loaded).toContain(restored.key);
+      expect(
+        (signers.data.eintraege as { id: string }[]).map((e) => e.id),
+      ).not.toContain(restored.id);
+      expect(
+        signers.data.entfernteUnterschriftenUebertragenerEintraege,
+      ).toEqual([{ eintragId: restored.id, entfernteUnterschriftDatei: file }]);
+      expect(signers.text).not.toContain(other.user.id);
+
+      const theirs = await exportOf(other.profile.id);
+      expect(theirs.paths).toEqual(["LIESMICH.txt", "data.json"]);
+      expect(theirs.loaded).toEqual([]);
+      expect(theirs.data.eintraege).toEqual([
         expect.objectContaining({
           id: restored.id,
           unterschriftEntfernt: true,
           entfernteUnterschriftDatei: null,
         }),
       ]);
-      expect(text).not.toContain(sb.user.id);
+      expect(theirs.data.entfernteUnterschriftenUebertragenerEintraege).toEqual(
+        [],
+      );
+      expect(theirs.text).not.toContain(sb.user.id);
+    });
+
+    it("gives an old request signature without a user folder only to the person who signed it", async () => {
+      // A Vertretung request filed before #378: its key has no user folder.
+      const legacyKey = "signatures/vertretung-requests/LEGACY-SB-0001.png";
+      const request = await prisma.pendingVertretungRequest.create({
+        data: {
+          substituteUserId: sb.user.id,
+          childNameText: `${child.firstName} ${child.lastName}`,
+          date: new Date(`${LEGACY_DAY}T00:00:00.000Z`),
+          startTime: "08:00",
+          endTime: "12:00",
+          signatureKey: legacyKey,
+        },
+      });
+      actAs(admin);
+      ok(
+        await resolveVertretungRequestAction(request.id, { childId: child.id }),
+      );
+      const entry = await prisma.event.findFirstOrThrow({
+        where: { requestId: request.id },
+      });
+      expect(entry).toMatchObject({
+        userId: sb.user.id,
+        signatureKey: legacyKey,
+      });
+      ok(await deleteWorkEventAsAdminAction(entry.id));
+      ok(await restoreWorkEventAsAdminAction(entry.id));
+      const other = await moveTo(entry.id);
+
+      const theirs = await exportOf(other.profile.id);
+      expect(theirs.paths).toEqual(["LIESMICH.txt", "data.json"]);
+      expect(theirs.loaded).not.toContain(legacyKey);
+      expect(theirs.data.eintraege).toEqual([
+        expect.objectContaining({
+          id: entry.id,
+          unterschriftEntfernt: true,
+          entfernteUnterschriftDatei: null,
+        }),
+      ]);
+      expect(theirs.text).not.toContain("LEGACY-SB-0001");
+
+      const signers = await exportOf(sb.profile.id);
+      expect(signers.loaded).toContain(legacyKey);
+      expect(signers.paths).toContain("signaturen/LEGACY-SB-0001.png");
+      expect(
+        signers.data.entfernteUnterschriftenUebertragenerEintraege,
+      ).toEqual([
+        {
+          eintragId: entry.id,
+          entfernteUnterschriftDatei: "signaturen/LEGACY-SB-0001.png",
+        },
+      ]);
+    });
+
+    it("leaves out a kept image that no restore record names", async () => {
+      // Written without a restore (no audit record): nobody's image here.
+      const entry = await createEntry({
+        userId: sb.user.id,
+        childId: child.id,
+        date: new Date(`${LEGACY_DAY}T00:00:00.000Z`),
+        previousSignatureKey: `signatures/events/${sb.user.id}/unknown.png`,
+      });
+
+      const signers = await exportOf(sb.profile.id);
+      expect(signers.loaded).not.toContain(
+        `signatures/events/${sb.user.id}/unknown.png`,
+      );
+      expect(
+        (signers.data.eintraege as { id: string }[]).find(
+          (e) => e.id === entry.id,
+        ),
+      ).toMatchObject({
+        unterschriftEntfernt: true,
+        entfernteUnterschriftDatei: null,
+      });
     });
 
     it("shows a correction taken back in the records of the person and the child", async () => {

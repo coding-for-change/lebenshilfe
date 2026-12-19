@@ -395,6 +395,25 @@ export async function listAllEntriesForDataExport(userId: string) {
 }
 
 /**
+ * The kept image of the signature a restore took off each of the given
+ * entries (`previousSignatureKey`), whoever the entries belong to now. For a
+ * data-subject export of the person who drew them.
+ */
+export async function listRemovedSignaturesForDataExport(eventIds: string[]) {
+  if (eventIds.length === 0) return [];
+  const events = await prisma.event.findMany({
+    where: { id: { in: eventIds }, previousSignatureKey: { not: null } },
+    select: { id: true, previousSignatureKey: true },
+    orderBy: { id: "asc" },
+  });
+  return events.flatMap((event) =>
+    event.previousSignatureKey
+      ? [{ eventId: event.id, key: event.previousSignatureKey }]
+      : [],
+  );
+}
+
+/**
  * A user's monthly reports for a data-subject export. The storage key of the
  * supervisor's signature is not read: that image is the supervisor's data.
  */

@@ -14,6 +14,7 @@ vi.mock("./services", () => ({
   listAuditRecordsForChild: vi.fn(),
   insertExportAuditRecord: vi.fn(),
   downloadSignatureFiles: vi.fn(),
+  listEntryRestoreRecords: vi.fn(),
 }));
 
 import { AUDIT_ACTIONS } from "@/lib/audit";
@@ -21,6 +22,7 @@ import {
   DETAIL_RULES,
   assembleChildExport,
   assemblePersonExport,
+  entriesWithOwnRemovedSignature,
   exportedAuditDetails,
   personSignatureKeys,
   signaturePaths,
@@ -59,6 +61,7 @@ const REQUEST_SIGNATURE = "signatures/vertretung-requests/req-3.png";
 const OTHER_SB_SIGNATURE = "signatures/events/user-other/batch-9.png";
 const RESTORED_SIGNATURE = "signatures/events/user-sb/restored-4.png";
 const LEGACY_REQUEST_SIGNATURE = "signatures/vertretung-requests/legacy-5.png";
+const MOVED_AWAY_SIGNATURE = "signatures/vertretung-requests/legacy-6.png";
 
 const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const t = (iso: string) => new Date(iso);
@@ -322,6 +325,7 @@ function personSource(): PersonExportSource {
         },
       }),
     ],
+    removedSignatures: [],
   };
 }
 
@@ -644,21 +648,28 @@ describe("person export: data.json", () => {
     );
   });
 
-  it("includes the signature a restore took off an entry, but not one someone else drew", () => {
+  it("includes the signatures a restore took off entries while they were the person's, also of entries moved away", () => {
     const source = personSource();
     // Restored by an admin: the image is kept in previousSignatureKey.
     source.entries[0].previousSignatureKey = RESTORED_SIGNATURE;
     // Moved to the person after a restore: the image is the other
-    // Schulbegleiter's, in their folder.
+    // Schulbegleiter's, whatever its key looks like.
     source.entries[1].previousSignatureKey = OTHER_SB_SIGNATURE;
-    // A request's signature from an earlier app version has no folder.
+    // A request's signature from an earlier app version has no user folder;
+    // no record says the person drew it.
     source.entries[2].previousSignatureKey = LEGACY_REQUEST_SIGNATURE;
+    // What the use case found through the audit log: the person's image on
+    // evt-1, and one on an entry an admin has since moved to someone else.
+    source.removedSignatures = [
+      { eventId: "evt-1", key: RESTORED_SIGNATURE },
+      { eventId: "evt-moved", key: MOVED_AWAY_SIGNATURE },
+    ];
 
     expect(personSignatureKeys(source).sort()).toEqual(
       [
         CONFIRM_SIGNATURE,
         ENTRY_SIGNATURE,
-        LEGACY_REQUEST_SIGNATURE,
+        MOVED_AWAY_SIGNATURE,
         REQUEST_SIGNATURE,
         RESTORED_SIGNATURE,
       ].sort(),
@@ -673,9 +684,19 @@ describe("person export: data.json", () => {
     ).toEqual([
       [true, true, "signaturen/restored-4.png"],
       [true, true, null],
-      [false, true, "signaturen/legacy-5.png"],
+      [false, true, null],
     ]);
+    expect(data.entfernteUnterschriftenUebertragenerEintraege).toEqual([
+      {
+        eintragId: "evt-moved",
+        entfernteUnterschriftDatei: "signaturen/legacy-6.png",
+      },
+    ]);
+    expect(data.uebersicht.entfernteUnterschriftenUebertragenerEintraege).toBe(
+      1,
+    );
     expect(JSON.stringify(data)).not.toContain("batch-9");
+    expect(JSON.stringify(data)).not.toContain("legacy-5");
   });
 
   it("marks an entry without a removed signature", () => {
@@ -807,6 +828,49 @@ describe("person export: data.json", () => {
       ipAdresse: null,
       browser: null,
     });
+  });
+});
+
+describe("entriesWithOwnRemovedSignature", () => {
+  const restore = (
+    objectId: string | null,
+    subjectUserId: string | null,
+    details: unknown,
+  ) => ({ objectId, subjectUserId, details });
+  const removed = { signatureRemoved: true, signatureImageKept: true };
+
+  it("gives the image to whoever owned the entry at the latest restore that took a signature off", () => {
+    expect(
+      entriesWithOwnRemovedSignature(
+        [
+          // The person's: restored while theirs, since moved or not.
+          restore("evt-own", USER_ID, removed),
+          // Restored while theirs, moved, confirmed by the other person and
+          // restored again: the image now kept is the other person's.
+          restore("evt-again", USER_ID, removed),
+          restore("evt-again", OTHER_SB_ID, removed),
+          // Moved to the person after the restore: not theirs.
+          restore("evt-moved-in", OTHER_SB_ID, removed),
+          // A restore that removed no signature (a sick day, a correction
+          // taken back) does not change the image.
+          restore("evt-kept", USER_ID, removed),
+          restore("evt-kept", OTHER_SB_ID, {
+            signatureRemoved: false,
+            reason: "correction-taken-back",
+          }),
+          restore("evt-none", USER_ID, { signatureRemoved: false }),
+          // Records without an entry or with odd details count for nothing.
+          restore(null, USER_ID, removed),
+          restore("evt-odd", USER_ID, "removed"),
+          restore("evt-odd-2", USER_ID, { signatureRemoved: "yes" }),
+        ],
+        USER_ID,
+      ).sort(),
+    ).toEqual(["evt-kept", "evt-own"]);
+  });
+
+  it("finds nothing without a record", () => {
+    expect(entriesWithOwnRemovedSignature([], USER_ID)).toEqual([]);
   });
 });
 
@@ -978,6 +1042,14 @@ describe("DataSubjectExportFacade: ZIP", () => {
     expect(readme).toContain('"entfernteUnterschriftDatei"');
     const notIncluded = readme.slice(readme.indexOf("Nicht enthalten"));
     expect(notIncluded).toContain("Unterschriftsbilder, auf die kein Eintrag");
+    // Old signatures on entries moved away are explained, those without a
+    // restore record are named as not included, and so are notes the
+    // person did not write.
+    expect(readme).toContain("entfernteUnterschriftenUebertragenerEintraege");
+    expect(notIncluded).toContain(
+      "Bilder von beim Wiederherstellen entfernten Unterschriften",
+    );
+    expect(readme).toContain("Nicht jede Notiz stammt von der Person selbst.");
   });
 
   it("records the export with subject, counts and the SHA-256 of the ZIP, no content", async () => {
@@ -1010,6 +1082,7 @@ describe("DataSubjectExportFacade: ZIP", () => {
           assignments: 1,
           vertretungen: 1,
           workshopAttendances: 1,
+          removedSignaturesOfMovedEntries: 0,
           auditRecords: 3,
           signatureFiles: 3,
           missingSignatureFiles: 0,

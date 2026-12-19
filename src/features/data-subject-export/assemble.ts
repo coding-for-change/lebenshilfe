@@ -83,52 +83,50 @@ function weekday(index: number): string {
 
 // ----- Signatures ----------------------------------------------------------
 
-/** The user whose data a person export holds. */
-function personUserId(source: PersonExportSource): string | null {
-  return source.account?.id ?? source.profile?.userId ?? null;
-}
-
 /**
- * The user ID in a signature's storage key, `signatures/<kind>/<userId>/<file>`:
- * the person who drew it. null for a key without one (requests filed with an
- * earlier version of the app).
+ * Which entries' kept signature image (`Event.previousSignatureKey`) the user
+ * drew, from the `ENTRY_RESTORED` records of those entries (oldest first).
+ *
+ * Only a restore writes `previousSignatureKey`: it takes the signature off the
+ * entry and records `signatureRemoved: true`, with the entry's owner at that
+ * moment as the subject. That owner drew the signature, because a signed entry
+ * is never moved in place (an admin's change of a signed entry makes a new,
+ * unsigned row). The latest such record belongs to the image the entry keeps
+ * now: a later restore replaces the key. So the image is the user's iff that
+ * record names them, also when an admin has since moved the entry to someone
+ * else, and not when the entry was moved to the user after the restore. The
+ * storage key cannot tell: keys of requests filed before #378 have no user
+ * folder. An entry with an image but no such record is nobody's here.
  */
-function signatureFolderUser(key: string): string | null {
-  const parts = key.split("/");
-  return parts.length === 4 && parts[0] === "signatures" ? parts[2] : null;
-}
-
-/**
- * The signature an admin's restore took off the entry
- * (`previousSignatureKey`), if the person drew it. An entry an admin moved to
- * the person after such a restore keeps the image of whoever signed it before;
- * that image lies in the signer's folder and is their data, not the person's.
- */
-function ownPreviousSignatureKey(
-  entry: PersonExportSource["entries"][number],
-  userId: string | null,
-): string | null {
-  const key = entry.previousSignatureKey;
-  if (!key) return null;
-  const drawnBy = signatureFolderUser(key);
-  return drawnBy === null || drawnBy === userId ? key : null;
+export function entriesWithOwnRemovedSignature(
+  restores: Pick<AuditRecordSource, "objectId" | "subjectUserId" | "details">[],
+  userId: string,
+): string[] {
+  const latestRemoval = new Map<string, string | null>();
+  for (const record of restores) {
+    if (!record.objectId || !isPlainObject(record.details)) continue;
+    if (record.details.signatureRemoved !== true) continue;
+    latestRemoval.set(record.objectId, record.subjectUserId);
+  }
+  return [...latestRemoval]
+    .filter(([, signer]) => signer === userId)
+    .map(([eventId]) => eventId);
 }
 
 /**
  * Storage keys of the signature images the person drew themselves: on their
- * entries (deleted ones included), the ones a restore took off their entries,
- * and on their requests. The signature on a monthly report is the
- * supervisor's and is never part of it. An image no row points at any more
- * (that of a request the person withdrew) is not found and not included.
+ * entries (deleted ones included) and on their requests, and the ones a
+ * restore took off an entry while it was theirs (`removedSignatures`, also on
+ * entries since moved to someone else). The signature on a monthly report is
+ * the supervisor's and is never part of it. An image no row points at any
+ * more (that of a request the person withdrew) is not found and not included.
  */
 export function personSignatureKeys(source: PersonExportSource): string[] {
-  const userId = personUserId(source);
   const keys = new Set<string>();
   for (const entry of source.entries) {
     if (entry.signatureKey) keys.add(entry.signatureKey);
-    const previous = ownPreviousSignatureKey(entry, userId);
-    if (previous) keys.add(previous);
   }
+  for (const removed of source.removedSignatures) keys.add(removed.key);
   for (const request of source.requests) {
     if (request.signatureKey) keys.add(request.signatureKey);
   }
@@ -525,6 +523,7 @@ export type PersonExportCounts = {
   zuweisungen: number;
   vertretungen: number;
   workshopTeilnahmen: number;
+  entfernteUnterschriftenUebertragenerEintraege: number;
   protokoll: number;
   unterschriftDateien: number;
   fehlendeUnterschriftDateien: number;
@@ -544,9 +543,12 @@ export function assemblePersonExport(
   },
 ) {
   const { account, profile } = source;
-  const userId = personUserId(source);
+  const userId = account?.id ?? profile?.userId ?? null;
   const fileFor = (key: string | null) =>
     key ? (options.signatureFiles.get(key) ?? null) : null;
+  const removedSignatureKey = new Map(
+    source.removedSignatures.map((removed) => [removed.eventId, removed.key]),
+  );
 
   const konto = account
     ? {
@@ -643,7 +645,9 @@ export function assemblePersonExport(
     // The signature an admin's restore took off the entry: kept as evidence
     // that it was signed. The image only if the person drew it.
     unterschriftEntfernt: entry.previousSignatureKey !== null,
-    entfernteUnterschriftDatei: fileFor(ownPreviousSignatureKey(entry, userId)),
+    entfernteUnterschriftDatei: fileFor(
+      removedSignatureKey.get(entry.id) ?? null,
+    ),
     geloescht: entry.deleted,
     ersetztEintrag: entry.replacesEventId,
     angelegtAm: instant(entry.createdAt),
@@ -696,6 +700,17 @@ export function assemblePersonExport(
     }),
   );
 
+  // Signatures the person drew that a restore took off an entry an admin has
+  // since moved to someone else: the entry is not theirs any more, the image
+  // is. The entry itself is in the other person's export.
+  const ownEntryIds = new Set(source.entries.map((entry) => entry.id));
+  const entfernteUnterschriftenUebertragenerEintraege = source.removedSignatures
+    .filter((removed) => !ownEntryIds.has(removed.eventId))
+    .map((removed) => ({
+      eintragId: removed.eventId,
+      entfernteUnterschriftDatei: fileFor(removed.key),
+    }));
+
   const workshopTeilnahmen = (profile?.attendances ?? []).map((attendance) => ({
     workshop: attendance.workshop.name,
     teilgenommenAm: day(attendance.attendedOn),
@@ -718,6 +733,8 @@ export function assemblePersonExport(
     zuweisungen: zuweisungen.length,
     vertretungen: vertretungen.length,
     workshopTeilnahmen: workshopTeilnahmen.length,
+    entfernteUnterschriftenUebertragenerEintraege:
+      entfernteUnterschriftenUebertragenerEintraege.length,
     protokoll: protokoll.length,
     unterschriftDateien: options.signatureFiles.size,
     fehlendeUnterschriftDateien: options.missingSignatureFiles,
@@ -745,6 +762,7 @@ export function assemblePersonExport(
     zuweisungen,
     vertretungen,
     workshopTeilnahmen,
+    entfernteUnterschriftenUebertragenerEintraege,
     protokoll,
   };
 }

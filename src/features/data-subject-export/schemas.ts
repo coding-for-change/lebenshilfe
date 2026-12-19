@@ -177,7 +177,15 @@ export type PersonExportSource = {
   /** Invitations sent to the person's email addresses. */
   invitations: InvitationSource[];
   auditRecords: AuditRecordSource[];
+  /**
+   * Signature images the person drew that an admin's restore took off an
+   * entry (`previousSignatureKey`), also of entries since moved to someone
+   * else; see entriesWithOwnRemovedSignature.
+   */
+  removedSignatures: RemovedSignatureSource[];
 };
+
+export type RemovedSignatureSource = { eventId: string; key: string };
 
 export type ChildSource = Name & {
   id: string;

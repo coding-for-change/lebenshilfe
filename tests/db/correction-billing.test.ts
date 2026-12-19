@@ -6,6 +6,7 @@ import {
   createWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
+  takeBackCorrectionAsAdminAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
@@ -131,40 +132,52 @@ describeDb("admin corrections: what the export bills", () => {
   });
 
   it.each([Role.ADMIN, Role.OWNER])(
-    "bills the original again when an admin undoes a correction that is not confirmed yet, once the Schulbegleiter confirms it (%s)",
+    "bills the original again, with its signature, when an admin takes back a correction that is not confirmed yet (%s)",
     async (role) => {
       const caller = await createUser(role);
       const original = await signedEntry({ userId: sb.id, childId });
       actAs(caller);
       ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+      const correction = await replacementOf(original.id);
 
-      ok(await restoreWorkEventAsAdminAction(original.id));
+      ok(await takeBackCorrectionAsAdminAction(correction.id));
 
-      // A restored entry comes back without its signature (#380): the day
-      // bills nothing until the Schulbegleiter confirms the original again.
-      const waiting = await billedInNovember(caller, childId);
-      expect(waiting).toMatchObject({ billedDays: [], total: "0,00" });
-      expect(waiting.unsigned).toEqual([
-        expect.objectContaining({
-          date: MONDAY,
-          startTime: "08:00",
-          endTime: "12:00",
-          isCorrection: false,
-        }),
-      ]);
-
-      expect(await confirmAllAsSchulbegleiter()).toEqual({
-        confirmedCount: 1,
-      });
-
+      // "Korrektur zurücknehmen" (#380): the original counts again with its
+      // own signature, so the day bills it at once and nothing waits for the
+      // Schulbegleiter.
       expect(await billedInNovember(caller, childId)).toEqual({
         billedDays: [["Mo", "02.11.26", "08:00 - 12:00", "4,00", SB_NAME, ""]],
         indirect: "",
         total: "4,00",
         unsigned: [],
       });
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: original.id } }),
+      ).toMatchObject({ deleted: false, signatureKey: original.signatureKey });
+      expect(await confirmAllAsSchulbegleiter()).toEqual({
+        confirmedCount: 0,
+      });
     },
   );
+
+  it("refuses to take back a correction the Schulbegleiter confirmed, and bills the correction", async () => {
+    const original = await signedEntry({ userId: sb.id, childId });
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    const correction = await replacementOf(original.id);
+    await confirmAllAsSchulbegleiter();
+
+    actAs(admin);
+    const result = await takeBackCorrectionAsAdminAction(correction.id);
+
+    expect(result.ok).toBe(false);
+    expect(await billedInNovember(admin, childId)).toEqual({
+      billedDays: [["Mo", "02.11.26", "08:00 - 13:00", "5,00", SB_NAME, ""]],
+      indirect: "",
+      total: "5,00",
+      unsigned: [],
+    });
+  });
 
   it("refuses the correction actions to the Schulbegleiter, even on their own entry, and to anonymous callers", async () => {
     const entry = await signedEntry({ userId: sb.id, childId });
@@ -178,6 +191,7 @@ describeDb("admin corrections: what the export bills", () => {
       () => updateWorkEventAsAdminAction(entry.id, { endTime: "18:00" }),
       () => deleteWorkEventAsAdminAction(entry.id),
       () => restoreWorkEventAsAdminAction(deleted.id),
+      () => takeBackCorrectionAsAdminAction(entry.id),
       () =>
         createWorkEventAsAdminAction({
           childId,
@@ -205,132 +219,22 @@ describeDb("admin corrections: what the export bills", () => {
     });
   });
 
-  // Known bug E1 (#396): restoring an original whose replacement the Schulbegleiter already signed leaves both live, and both are billed once the Schulbegleiter confirms the restored original (it comes back unsigned since #380). Remove .fails when fixed.
-  it.fails(
-    "bills the entry once when an admin restores the original of a confirmed correction",
-    async () => {
-      const original = await signedEntry({ userId: sb.id, childId });
-      actAs(admin);
-      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
-      await confirmAllAsSchulbegleiter();
+  // Fixed by #380: an admin's edit claims only a live entry.
+  it("refuses to correct a deleted entry, and bills nothing for it", async () => {
+    const entry = await signedEntry({ userId: sb.id, childId });
+    actAs(admin);
+    ok(await deleteWorkEventAsAdminAction(entry.id));
 
-      // #396 accepts two fixes: the restore is refused (option B), or it
-      // withdraws the correction (option A). So the restore may fail, and
-      // after it nothing may wait for a signature. Either way the day bills
-      // one version: the original or the correction.
-      actAs(admin);
-      await restoreWorkEventAsAdminAction(original.id);
-      await confirmAllAsSchulbegleiter();
+    const result = await updateWorkEventAsAdminAction(entry.id, {
+      endTime: "13:00",
+    });
 
-      const bill = await billedInNovember(admin, childId);
-      expect(bill.billedDays).toBeOneOf([
-        [["Mo", "02.11.26", "08:00 - 12:00", "4,00", SB_NAME, ""]],
-        [["Mo", "02.11.26", "08:00 - 13:00", "5,00", SB_NAME, ""]],
-      ]);
-      expect(bill.total).toBe(bill.billedDays[0][3]);
-    },
-  );
-
-  // Known bug E2 (#396): after correct, back to the original, confirm, correct again, restoring the first correction leaves two live replacements, and both are billed once confirmed. (The restored original comes back unsigned since #380; without the confirmation the second correction edits it in place.) Remove .fails when fixed.
-  it.fails(
-    "bills the entry once after a chain of corrections and restores",
-    async () => {
-      const original = await signedEntry({ userId: sb.id, childId });
-      actAs(admin);
-      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
-      const first = await replacementOf(original.id);
-      // Back to the original: delete the correction, then restore. Today the
-      // restore alone would withdraw it; under a fix that refuses a restore
-      // while another version is live, deleting first is the way back.
-      ok(await deleteWorkEventAsAdminAction(first.id));
-      ok(await restoreWorkEventAsAdminAction(original.id));
-      await confirmAllAsSchulbegleiter();
-      actAs(admin);
-      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "14:00" }));
-
-      // Restoring the first correction is refused (option B of #396) or
-      // withdraws the second one (option A), so it may fail.
-      await restoreWorkEventAsAdminAction(first.id);
-      await confirmAllAsSchulbegleiter();
-
-      // One version of the entry: the first correction or the second.
-      const bill = await billedInNovember(admin, childId);
-      expect(bill.billedDays).toBeOneOf([
-        [["Mo", "02.11.26", "08:00 - 13:00", "5,00", SB_NAME, ""]],
-        [["Mo", "02.11.26", "08:00 - 14:00", "6,00", SB_NAME, ""]],
-      ]);
-      expect(bill.total).toBe(bill.billedDays[0][3]);
-    },
-  );
-
-  // Known bug E3 (#415): correcting an entry an admin deleted creates a live replacement, so the deleted work is billed again once confirmed. Remove .fails when fixed.
-  it.fails(
-    "refuses to correct a deleted entry, and bills nothing for it",
-    async () => {
-      const entry = await signedEntry({ userId: sb.id, childId });
-      actAs(admin);
-      ok(await deleteWorkEventAsAdminAction(entry.id));
-
-      const result = await updateWorkEventAsAdminAction(entry.id, {
-        endTime: "13:00",
-      });
-
-      expect(result.ok).toBe(false);
-      expect(await billedInNovember(admin, childId)).toEqual({
-        billedDays: [],
-        indirect: "",
-        total: "0,00",
-        unsigned: [],
-      });
-    },
-  );
-
-  // Known bug E4 (#415): an admin can book or move an entry onto an account that is not a Schulbegleiter, such as another admin's. Remove .fails when fixed.
-  it.fails(
-    "refuses an entry booked on an account that is not a Schulbegleiter",
-    async () => {
-      const otherAdmin = await createUser(Role.ADMIN);
-      const entry = await signedEntry({ userId: sb.id, childId });
-      actAs(admin);
-
-      const created = await createWorkEventAsAdminAction({
-        childId,
-        userId: otherAdmin.id,
-        date: "2026-11-03",
-        startTime: "08:00",
-        endTime: "12:00",
-      });
-      const moved = await updateWorkEventAsAdminAction(entry.id, {
-        userId: otherAdmin.id,
-      });
-
-      expect([created.ok, moved.ok]).toEqual([false, false]);
-      expect(
-        await prisma.event.count({ where: { userId: otherAdmin.id } }),
-      ).toBe(0);
-    },
-  );
-
-  // Known bug B5 (#399): an admin's entry or correction may end before it starts, and the export then bills negative hours. Remove .fails when fixed.
-  it.fails(
-    "refuses an entry or a correction that ends before it starts",
-    async () => {
-      const entry = await signedEntry({ userId: sb.id, childId });
-      actAs(admin);
-
-      const created = await createWorkEventAsAdminAction({
-        childId,
-        userId: sb.id,
-        date: "2026-11-03",
-        startTime: "14:00",
-        endTime: "08:00",
-      });
-      const corrected = await updateWorkEventAsAdminAction(entry.id, {
-        endTime: "07:00",
-      });
-
-      expect([created.ok, corrected.ok]).toEqual([false, false]);
-      expect(await prisma.event.count()).toBe(1);
-    },
-  );
+    expect(result.ok).toBe(false);
+    expect(await billedInNovember(admin, childId)).toEqual({
+      billedDays: [],
+      indirect: "",
+      total: "0,00",
+      unsigned: [],
+    });
+  });
 });

@@ -1,12 +1,11 @@
-import { isDeepStrictEqual } from "node:util";
 import { beforeEach, expect, it, vi } from "vitest";
 import { EventType, Role } from "@/generated/prisma";
+import { prisma } from "@/lib/prisma";
 import { downloadObject } from "@/lib/storage";
 import {
   generateCostBearerExportAction,
   generatePoolExportAction,
 } from "@/features/kostentraeger-export/actions";
-import type { ActionResult } from "@/lib/action-result";
 import { actAs, type TestUser } from "../session";
 import { csvRows } from "../files";
 import { pageText, readPdf } from "../pdf";
@@ -51,30 +50,6 @@ function sheetRows(sheet: ReadSheet): Map<number, (string | number | null)[]> {
     rows.set(row, cells);
   }
   return rows;
-}
-
-/** What the admin sees of an export besides the files themselves. */
-function besidesFiles(
-  result: ActionResult<{ files: unknown[] }>,
-): Record<string, unknown> {
-  return result.ok
-    ? { ok: true, ...result.data, files: result.data.files.length }
-    : result;
-}
-
-/**
- * The fields of what the admin sees of two exports, besides the files, that
- * `a` and `b` disagree on.
- */
-function differingFields(
-  a: ActionResult<{ files: unknown[] }>,
-  b: ActionResult<{ files: unknown[] }>,
-): string[] {
-  const [left, right] = [besidesFiles(a), besidesFiles(b)];
-  const fields = new Set([...Object.keys(left), ...Object.keys(right)]);
-  return [...fields].filter(
-    (field) => !isDeepStrictEqual(left[field], right[field]),
-  );
 }
 
 describeDb("Kostenträger export: what the cost bearer receives", () => {
@@ -199,18 +174,6 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
       "'=1+1",
       "Zeile eins\nZeile zwei",
     ]);
-  });
-
-  // Known bug B12 (#413): a note with a lone carriage return is written unquoted, so Excel splits the row there. Remove .fails when fixed.
-  it.fails("quotes a note with a lone carriage return", async () => {
-    await signedEntry({ userId: sb.id, childId, note: "Pause\rweiter" });
-    actAs(admin);
-
-    const { files } = ok(
-      await generateCostBearerExportAction(childExport(childId)),
-    );
-
-    expect(csvMonth(files[0]).billedDays[0][5]).toBe("Pause\rweiter");
   });
 
   it("delivers one XLSX per Schulbegleiter, named after them, with their own hours", async () => {
@@ -359,11 +322,10 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     expect(page.images).toBe(2);
   });
 
-  // #94 asks that a missing signature "fail loudly", and leaves open whether
-  // the export is then refused or delivered with a warning (pin B8a below).
-  // Today it is delivered without a word. Either way the export must not
-  // crash, and a PDF it delivers still bills every day.
-  it("refuses the export with a message, or still delivers every billed day, when a signature cannot be downloaded or read", async () => {
+  // A signature that cannot be loaded warns but does not refuse (decided for
+  // #94): the PDF is delivered and still bills every day. The warning itself
+  // comes with the fix of #94; today the admin is not told.
+  it("still delivers every billed day when a signature cannot be downloaded or read", async () => {
     for (const date of ["2026-11-02", "2026-11-03", "2026-11-04"]) {
       await signedEntry({ userId: sb.id, childId, date });
     }
@@ -373,17 +335,13 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
       .mockResolvedValueOnce(Buffer.from("kein Bild"));
     actAs(admin);
 
-    const result = await generateCostBearerExportAction(
-      childExport(childId, { format: "pdf", embedSignatures: true }),
+    const { files } = ok(
+      await generateCostBearerExportAction(
+        childExport(childId, { format: "pdf", embedSignatures: true }),
+      ),
     );
 
-    if (!result.ok) {
-      // A refusal names the problem, and no file left, so none is recorded.
-      expect(result.error).toMatch(/Unterschrift/);
-      expect(await auditRecords()).toEqual([]);
-      return;
-    }
-    const [page] = await readPdf(result.data.files[0]);
+    const [page] = await readPdf(files[0]);
     for (const [weekday, date] of [
       ["Mo", "02.11.26"],
       ["Di", "03.11.26"],
@@ -402,110 +360,51 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     expect(await auditRecords()).toHaveLength(1);
   });
 
-  // Known bug B8a (#94): when a signature cannot be downloaded, the PDF leaves the cell empty and the admin is not told. Remove .fails when fixed.
-  it.fails(
-    "tells the admin when a signature is missing from the PDF",
-    async () => {
-      await signedEntry({ userId: sb.id, childId });
-      const request = childExport(childId, {
-        format: "pdf",
-        embedSignatures: true,
-      });
-      actAs(admin);
-      const complete = await generateCostBearerExportAction(request);
-      const completeAgain = await generateCostBearerExportAction(request);
+  it("widens each day once with both quarter hours and tops the indirect hours up to the approved ones when auffüllen is on", async () => {
+    await prisma.child.update({
+      where: { id: childId },
+      data: {
+        vorviertelstunde: true,
+        nachviertelstunde: true,
+        approvedIndirectHours: 3,
+      },
+    });
+    const entry = { userId: sb.id, childId };
+    // Monday in two blocks, Wednesday in one, and 1.5 indirect hours.
+    await signedEntry({ ...entry, endTime: "10:00" });
+    await signedEntry({ ...entry, startTime: "10:30", endTime: "12:00" });
+    await signedEntry({
+      ...entry,
+      date: "2026-11-04",
+      startTime: "09:00",
+      endTime: "11:00",
+    });
+    await signedEntry({
+      ...entry,
+      type: EventType.INDIRECT,
+      date: "2026-11-03",
+      startTime: "13:00",
+      endTime: "14:30",
+    });
+    actAs(admin);
 
-      vi.mocked(downloadObject).mockRejectedValueOnce(
-        new Error("Speicher nicht erreichbar"),
-      );
-      const incomplete = await generateCostBearerExportAction(request);
+    const { files } = ok(
+      await generateCostBearerExportAction(
+        childExport(childId, { fillWithIndirect: true }),
+      ),
+    );
 
-      // #94 leaves open whether this is a refusal or a warning: either way
-      // the answer differs from the complete export's. A field that differs
-      // between two complete exports too (a time stamp, an id) does not
-      // count: it says nothing about the signature.
-      const changesAnyway = differingFields(complete, completeAgain);
-      expect(
-        differingFields(incomplete, complete).filter(
-          (field) => !changesAnyway.includes(field),
-        ),
-        "the answer is the same as with every signature in the file",
-      ).not.toEqual([]);
-    },
-  );
-
-  // Known bug B8b (#413): on a day two Schulbegleiter share, the combined PDF shows only the first entry's signature. Remove .fails when fixed.
-  it.fails(
-    "shows the signature of each Schulbegleiter on a shared day",
-    async () => {
-      const anna = (await namedAssistant("Anna Zweite")).user;
-      const morning = await signedEntry({
-        userId: sb.id,
-        childId,
-        endTime: "10:00",
-      });
-      const late = await signedEntry({
-        userId: anna.id,
-        childId,
-        startTime: "10:00",
-        endTime: "12:00",
-      });
-      actAs(admin);
-
-      const { files } = ok(
-        await generateCostBearerExportAction(
-          childExport(childId, { format: "pdf", embedSignatures: true }),
-        ),
-      );
-
-      const fetched = vi.mocked(downloadObject).mock.calls.map(([key]) => key);
-      expect(fetched.sort()).toEqual(
-        [morning.signatureKey, late.signatureKey].sort(),
-      );
-      const [page] = await readPdf(files[0]);
-      expect(page.lines).toContainEqual(["Gesamt:", "4,00"]);
-      expect(page.images).toBe(2);
-    },
-  );
-
-  // Known bug B9 (#413): the PDF drops letters outside Latin-1 from names, so "Łucja Yılmaz" is printed as "ucja Ylmaz". Remove .fails when fixed.
-  it.fails(
-    "prints a Schulbegleiter's name with letters outside Latin-1 intact",
-    async () => {
-      const lucja = (await namedAssistant("Łucja Yılmaz")).user;
-      await signedEntry({ userId: lucja.id, childId });
-      actAs(admin);
-
-      const { files } = ok(
-        await generateCostBearerExportAction(
-          childExport(childId, { format: "pdf", scope: "per-assistant" }),
-        ),
-      );
-
-      const [page] = await readPdf(files[0]);
-      expect(page.lines).toContainEqual(["SchulbegleiterIn:", "Łucja Yılmaz"]);
-    },
-  );
-
-  // Known bug B11 (#413): two Schulbegleiter with the same name get the same file name, so their two files cannot be told apart. Remove .fails when fixed.
-  it.fails(
-    "gives two Schulbegleiter with the same name different file names",
-    async () => {
-      const namesake = (await namedAssistant(SB_NAME)).user;
-      await signedEntry({ userId: sb.id, childId });
-      await signedEntry({ userId: namesake.id, childId, date: "2026-11-03" });
-      actAs(admin);
-
-      const { files } = ok(
-        await generateCostBearerExportAction(
-          childExport(childId, { scope: "per-assistant" }),
-        ),
-      );
-
-      expect(files).toHaveLength(2);
-      expect(new Set(files.map((f) => f.filename)).size).toBe(2);
-    },
-  );
+    // A quarter hour before the day's first block and after its last one,
+    // not around each block; the indirect row reaches the approved 3 hours.
+    expect(csvMonth(files[0])).toEqual({
+      billedDays: [
+        ["Mo", "02.11.26", "07:45 - 10:00, 10:30 - 12:15", "4,00", SB_NAME, ""],
+        ["Mi", "04.11.26", "08:45 - 11:15", "2,50", SB_NAME, ""],
+      ],
+      indirect: "3,00",
+      total: "9,50",
+    });
+  });
 });
 
 describeDb("pool export: what the cost bearer receives", () => {

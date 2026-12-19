@@ -11,7 +11,7 @@
 // collected for each test, where every spelling ends up the same.
 //
 // It runs in Vitest's main process, after the tests, so the tests cannot
-// change what it reports. No dependencies, like the checks.
+// change what it reports. No dependencies, like check-quality-gates.mjs.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 

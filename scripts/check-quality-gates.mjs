@@ -78,9 +78,13 @@
 // gates is a decision for a person: see "Test coverage and the test gates"
 // in AGENTS.md.
 //
-// No dependencies: plain Node and git, like check-changed-coverage.mjs. What
-// counts as stricter comes from check-dependency-policy.mjs, which the audit
-// job uses the same way.
+// No dependencies of its own: plain Node and git. It imports parseDiff and
+// createScopeMatcher from check-changed-coverage.mjs, which needs nothing on
+// import; that gate loads the `typescript` devDependency only when it reads
+// the changed files. The base branch's copy of the gate runs from a
+// temporary folder with no node_modules, in the working directory, so it
+// loads `typescript` from there (runBaseCopy). What counts as stricter comes
+// from check-dependency-policy.mjs, which the audit job uses the same way.
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,

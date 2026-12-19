@@ -944,9 +944,12 @@ describeDb("Vertretung and indirect-service requests", () => {
 
     it("leaves another Schulbegleiter's entries alone, even a correction of the Vertretung entry moved to them", async () => {
       const { request, entry } = await submittedVertretung();
+      // In the afternoon: the moved entry may not overlap it (#412).
       const othersEntry = await createEntry({
         userId: other.id,
         childId: child.id,
+        startTime: "13:00",
+        endTime: "15:00",
         signatureKey: "signatures/events/other.png",
       });
       // An admin moves the Vertretung entry to the other Schulbegleiter, who

@@ -42,6 +42,7 @@ import {
 // A Monday in a month that is already over.
 const MONDAY = "2026-11-02";
 const TUESDAY = "2026-11-03";
+const WEDNESDAY = "2026-11-04";
 const NOVEMBER = { year: 2026, month: 11 };
 const OCTOBER = { year: 2026, month: 10 };
 const CANNOT = "Die Korrektur kann nicht zurückgenommen werden:";
@@ -634,6 +635,30 @@ describeDb("taking back a correction", () => {
     await expectBilledOnce(again.id);
   });
 
+  it("refuses when the correction moved the entry to another Schulbegleiter and the first one recorded the time again", async () => {
+    // The rule is about the original's Schulbegleiter, whose signature comes
+    // back, not the correction's: an admin's correction can give the entry
+    // to someone else (review of #380, D2).
+    const other = await createSchoolAssistant();
+    await assign(childId, other.profile.id, 0);
+    const original = await signedEntry();
+    actAs(admin);
+    ok(
+      await updateWorkEventAsAdminAction(original.id, {
+        userId: other.user.id,
+      }),
+    );
+    const correction = await prisma.event.findFirstOrThrow({
+      where: { replacesEventId: original.id },
+    });
+    // The morning is gone from the first Schulbegleiter's app, so they
+    // record it again.
+    const again = await recordMorning();
+
+    await expectRefused(correction.id, OVERLAP);
+    await expectBilledOnce(again.id);
+  });
+
   it.each([
     {
       what: "an indirect entry",
@@ -934,5 +959,52 @@ describeDb("taking back a correction", () => {
       },
     ]);
     expect(await prisma.event.count({ where: { deleted: false } })).toBe(1);
+  });
+
+  it("takes back only one of two corrections that each pass alone when both run at once, so the Monday is billed once", async () => {
+    // The admin moves the signed Monday morning to Tuesday (C1). Monday looks
+    // empty, so the Schulbegleiter records it again, and the admin moves that
+    // entry to Wednesday (C2). Each take-back alone passes: nothing else
+    // covers the Monday. Both together would bring back two signed Monday
+    // mornings (review of #380, D2).
+    const first = await signedEntry();
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(first.id, { date: TUESDAY }));
+    const c1 = await prisma.event.findFirstOrThrow({
+      where: { replacesEventId: first.id },
+    });
+    const again = await recordMorning();
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(again.id, { date: WEDNESDAY }));
+    const c2 = await prisma.event.findFirstOrThrow({
+      where: { replacesEventId: again.id },
+    });
+    expect(takeBackFlags(await novemberHistory())).toMatchObject({
+      [c1.id]: [true, false, null],
+      [c2.id]: [true, false, null],
+    });
+
+    // Both corrections are held, so a take-back that has checked waits just
+    // before it writes. Without the child's lock the other one would check
+    // in that moment too, find the Monday empty, and both would go through.
+    // With it, the other one waits for the lock and checks after the first
+    // one committed.
+    const { outcome, result: results } = await whileHeld(
+      (tx) =>
+        tx.$queryRaw`SELECT id FROM event WHERE id IN (${c1.id}, ${c2.id}) FOR UPDATE`,
+      () =>
+        Promise.all([
+          takeBackCorrectionAsAdminAction(c1.id),
+          takeBackCorrectionAsAdminAction(c2.id),
+        ]),
+    );
+
+    expect(outcome).toBe("waiting");
+    expect(billedOnMonday((await exportNovember(true)).files[0])).toBe("4,00");
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok)).toEqual([
+      { ok: false, error: OVERLAP },
+    ]);
+    await expectBilledOnce(results[0].ok ? first.id : again.id);
   });
 });

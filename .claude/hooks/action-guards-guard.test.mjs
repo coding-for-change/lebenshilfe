@@ -1,7 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { LEVELS as CHECK_LEVELS } from "../../scripts/check-action-guards.mjs";
 import {
   checkSteps,
@@ -10,21 +19,26 @@ import {
   decide,
   EditMismatch,
   entriesOf,
-  getopt,
   guardSection,
   isGuarded,
   LEVELS,
   lf,
+  load,
   main,
-  parseShell,
   readCommitted,
   readCurrent,
   respond,
   SECTION_HEADING,
-  ShellSyntaxError,
-  simpleCommands,
+  SHARED,
   tableChanges,
 } from "./action-guards-guard.mjs";
+// The guard's shell reader, shared with the dependency guard.
+import {
+  getopt,
+  parseShell,
+  ShellSyntaxError,
+  simpleCommands,
+} from "./dependency-guard.mjs";
 
 const HOOK = fileURLToPath(
   new URL("./action-guards-guard.mjs", import.meta.url),
@@ -858,6 +872,9 @@ describe("Bash", () => {
       ["find . -name '*.json' -delete", "."],
       ['F=scripts/action-guards.json; echo x > "$F"', "$F"],
       ['F=scripts/action-guards.json; cp /tmp/x "$F"', "$F"],
+      // A value that expands at run time and only shows the file's name.
+      ['F="${D}action-guards.json"; cp /tmp/x "$F"', "$F"],
+      ['F="${D}AGENTS.md" sh -c \'cp /tmp/x "$F"\'', "$F"],
       ["awk -i inplace '{print}' AGENTS.md", "AGENTS.md"],
       ["awk '{print > \"AGENTS.md\"}' /tmp/a", "AGENTS.md"],
       ["yq -i '.jobs' .github/workflows/ci.yml", ".github/workflows/ci.yml"],
@@ -915,6 +932,112 @@ describe("isGuarded", () => {
     expect(isGuarded("**/action-guards.json")).toBe(true);
     expect(isGuarded("/x/**/src/*.ts")).toBe(false);
     expect(isGuarded("scri?ts/action-guards.json")).toBe(true);
+  });
+});
+
+// The shell reader comes from dependency-guard.mjs, loaded when the guard
+// starts, so that a merge conflict in that file does not crash the guard.
+describe("without the shell reader", () => {
+  let dir;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "action-guards-guard-"));
+    writeFileSync(
+      join(dir, "broken.mjs"),
+      "<<<<<<< HEAD\nexport const a = 1;\n=======\nexport const a = 2;\n>>>>>>> theirs\n",
+    );
+  });
+  afterAll(async () => {
+    rmSync(dir, { recursive: true, force: true });
+    expect(await load()).toBeNull();
+  });
+  afterEach(async () => {
+    expect(await load()).toBeNull();
+  });
+
+  const broken = () => ({ guard: pathToFileURL(join(dir, "broken.mjs")) });
+
+  it("loads it, and reports when it cannot", async () => {
+    // A SyntaxError in Node; Vitest's loader reports its own parse error.
+    expect(await load(broken())).toBeInstanceOf(Error);
+    expect(await load()).toBeNull();
+    const missing = await load({
+      guard: pathToFileURL(join(dir, "missing.mjs")),
+    });
+    expect(missing.message).toContain("missing.mjs");
+  });
+
+  it.each([
+    ["git status"],
+    ["ls"],
+    ["rm -r scripts"],
+    ["echo x > scripts/action-guards.json"],
+    ["echo 'unterminated"],
+  ])(
+    "asks about every shell command, as it cannot read them: %j",
+    async (command) => {
+      await load(broken());
+      expectAsked(
+        bash(command),
+        "runs a shell command, and the guard could not load its shell reader from .claude/hooks/dependency-guard.mjs (",
+      );
+      expect(
+        hook(bash(command))?.hookSpecificOutput.permissionDecisionReason,
+      ).toContain(
+        "so it cannot tell what the command changes. Fix that file (merge-conflict markers, a syntax error) with Edit or Write, which the guard still checks",
+      );
+    },
+  );
+
+  it("still checks edits in full", async () => {
+    await load(broken());
+    expectAsked(
+      tableEdit(
+        '"deleteChildAction": "requireAdmin"',
+        '"deleteChildAction": "requireAuth"',
+      ),
+      'loosens "deleteChildAction" under "src/features/children/actions.ts" from requireAdmin to requireAuth',
+    );
+    expectAllowed(
+      tableEdit(
+        '"deleteChildAction": "requireAdmin"',
+        '"deleteChildAction": "requireOwner"',
+      ),
+    );
+    expectAllowed(edit("src/lib/a.ts", "1", "2"));
+    expectAllowed(
+      edit(".claude/hooks/dependency-guard.mjs", "<<<<<<< HEAD\n", ""),
+    );
+  });
+
+  it("as a process: conflict markers in dependency-guard.mjs ask about shell commands only", () => {
+    const repo = join(dir, "repo");
+    mkdirSync(join(repo, ".claude/hooks"), { recursive: true });
+    const hookCopy = join(repo, ".claude/hooks/action-guards-guard.mjs");
+    copyFileSync(HOOK, hookCopy);
+    writeFileSync(
+      join(repo, ".claude/hooks/dependency-guard.mjs"),
+      `<<<<<<< HEAD\n${readFileSync(fileURLToPath(SHARED.guard), "utf8")}=======\n>>>>>>> theirs\n`,
+    );
+    const node = (call) =>
+      spawnSync(process.execPath, [hookCopy], {
+        input: JSON.stringify({ ...call, permission_mode: "default" }),
+        encoding: "utf8",
+      });
+    const shell = node(bash("git status"));
+    expect(shell.status).toBe(0);
+    expect(JSON.parse(shell.stdout).hookSpecificOutput.permissionDecision).toBe(
+      "ask",
+    );
+    const fix = node({
+      tool_name: "Edit",
+      tool_input: {
+        file_path: join(repo, ".claude/hooks/dependency-guard.mjs"),
+        old_string: "<<<<<<< HEAD\n",
+        new_string: "",
+      },
+    });
+    expect(fix.status).toBe(0);
+    expect(fix.stdout).toBe("");
   });
 });
 

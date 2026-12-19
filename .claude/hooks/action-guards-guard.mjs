@@ -25,9 +25,14 @@
 // can get past it. The gate is scripts/check-action-guards.mjs in CI, which
 // compares the table with the base branch.
 //
-// The shell reader (parseShell, getopt, the wrappers) is the one of
-// .claude/hooks/dependency-guard.mjs (#383); once both are on main, they can
-// share it.
+// The shell reader (parseShell, getopt, the wrappers) is the one of the
+// sibling .claude/hooks/dependency-guard.mjs, like quality-gate-guard.mjs's.
+// The guard loads it when it starts, not with a static import: if that file
+// is broken (merge-conflict markers while rebasing), a crashing hook would
+// block every call, the edit that fixes it included. Instead the guard then
+// still checks every Edit, Write and MultiEdit in full (they do not need the
+// reader), and asks about every shell command, or blocks it where no one
+// would be asked.
 //
 // decide() is the whole decision as a function of the hook input (tested in
 // action-guards-guard.test.mjs); main() reads stdin and writes the answer.
@@ -312,469 +317,37 @@ export function fileChange(path, before, after, committed = null) {
 }
 
 // --- Reading shell commands -------------------------------------------------
-// The reader of .claude/hooks/dependency-guard.mjs.
 
-/** A command line the shell could not run either (an unterminated quote, ...). */
-export class ShellSyntaxError extends Error {}
-
-const OUTPUT_REDIRECTS = new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
-const REDIRECTS = [
-  "&>>",
-  "&>",
-  "<<<",
-  "<<-",
-  "<<",
-  "<>",
-  "<&",
-  "<",
-  ">>",
-  ">|",
-  ">&",
-  ">",
-];
-
-/**
- * Splits a command line into simple commands, the way bash does. Returns
- * { commands, end }: each command is { words, redirects, input, pipeline }:
- * - words: { text, dynamic, quoted }: the text without quotes; `dynamic` when
- *   it expands at run time ($VAR, $(...), `...`)
- * - redirects: { op, target } (a word)
- * - input: the bodies of heredocs and here-strings, which are data
- * - pipeline: commands joined by `|` share the number
- * The commands inside $(...), `...`, <(...) and inside heredocs with an
- * unquoted delimiter come as commands of their own. `stop` (")" or "`") ends a
- * nested command at that character; `end` is its index.
- */
-export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
-  const commands = [];
-  let pipeline = ids.next++;
-  let command;
-  let word = null;
-  let redirect = null;
-  let groups = 0;
-  const pending = [];
-  const newCommand = () => {
-    command = { words: [], redirects: [], input: [], pipeline };
-  };
-  newCommand();
-  const append = (text, { dynamic = false, quoted = false } = {}) => {
-    word ??= { text: "", dynamic: false, quoted: false };
-    word.text += text;
-    word.dynamic ||= dynamic;
-    word.quoted ||= quoted;
-  };
-  const endWord = () => {
-    if (word === null) return;
-    if (redirect === "<<" || redirect === "<<-") {
-      pending.push({ command, delimiter: word.text, quoted: word.quoted });
-      command.heredoc = true;
-    } else if (redirect === "<<<") {
-      command.input.push(word.text);
-    } else if (redirect !== null) {
-      command.redirects.push({ op: redirect, target: word });
-    } else {
-      command.words.push(word);
-    }
-    redirect = null;
-    word = null;
-  };
-  const endCommand = (samePipeline = false) => {
-    endWord();
-    if (redirect !== null) {
-      throw new ShellSyntaxError(`"${redirect}" without a target`);
-    }
-    if (
-      command.words.length > 0 ||
-      command.redirects.length > 0 ||
-      command.input.length > 0 ||
-      command.heredoc
-    ) {
-      commands.push(command);
-    }
-    if (!samePipeline) pipeline = ids.next++;
-    newCommand();
-  };
-  // Reads $(...) or `...` from `i` (after the opening), adds its commands and
-  // returns the index after it.
-  const substitution = (i, close) => {
-    const inner = parseShell(source, i, close, ids);
-    commands.push(...inner.commands);
-    append(source.slice(i - (close === ")" ? 2 : 1), inner.end + 1), {
-      dynamic: true,
-    });
-    return inner.end + 1;
-  };
-  // Reads the heredoc bodies that start after the newline at `i`.
-  const heredocBodies = (i) => {
-    let at = i + 1;
-    for (const { command: owner, delimiter, quoted } of pending.splice(0)) {
-      const lines = [];
-      for (;;) {
-        if (at >= source.length) {
-          throw new ShellSyntaxError(`heredoc "${delimiter}" is not closed`);
-        }
-        const end = source.indexOf("\n", at);
-        const line = source.slice(at, end === -1 ? source.length : end);
-        at = end === -1 ? source.length : end + 1;
-        if (line.replace(/^\t+/, "") === delimiter) break;
-        lines.push(line);
-      }
-      const body = lines.join("\n");
-      owner.input.push(body);
-      if (!quoted) commands.push(...expansionsIn(body, ids));
-    }
-    return at;
-  };
-
-  const at = (pattern) => {
-    pattern.lastIndex = i;
-    return pattern.exec(source)?.[0];
-  };
-  let i = start;
-  while (i < source.length) {
-    const char = source[i];
-    if (char === stop && stop === "`") {
-      endCommand();
-      return { commands, end: i };
-    }
-    if (char === "\\") {
-      if (source[i + 1] !== "\n") append(source[i + 1] ?? "");
-      i += 2;
-    } else if (char === "'") {
-      const end = source.indexOf("'", i + 1);
-      if (end === -1) throw new ShellSyntaxError("unterminated ' quote");
-      append(source.slice(i + 1, end), { quoted: true });
-      i = end + 1;
-    } else if (source.startsWith("$'", i)) {
-      let j = i + 2;
-      let text = "";
-      while (j < source.length && source[j] !== "'") {
-        text += source[j] === "\\" ? source[++j] : source[j];
-        j++;
-      }
-      if (j >= source.length)
-        throw new ShellSyntaxError("unterminated $' quote");
-      append(text, { quoted: true });
-      i = j + 1;
-    } else if (char === '"') {
-      append("", { quoted: true });
-      let j = i + 1;
-      while (j < source.length && source[j] !== '"') {
-        if (source[j] === "\\" && '"\\$`\n'.includes(source[j + 1])) {
-          if (source[j + 1] !== "\n") append(source[j + 1]);
-          j += 2;
-        } else if (source.startsWith("$(", j)) {
-          j = substitution(j + 2, ")");
-        } else if (source[j] === "`") {
-          j = substitution(j + 1, "`");
-        } else {
-          append(source[j], { dynamic: source[j] === "$" });
-          j++;
-        }
-      }
-      if (j >= source.length)
-        throw new ShellSyntaxError('unterminated " quote');
-      i = j + 1;
-    } else if (source.startsWith("$(", i)) {
-      i = substitution(i + 2, ")");
-    } else if (char === "`") {
-      i = substitution(i + 1, "`");
-    } else if (at(/[<>]\(/y)) {
-      i = substitution(i + 2, ")");
-    } else if (char === "$") {
-      append("$", { dynamic: true });
-      i++;
-    } else if (char === "#" && word === null) {
-      const end = source.indexOf("\n", i);
-      i = end === -1 ? source.length : end;
-    } else if (char === " " || char === "\t") {
-      endWord();
-      i++;
-    } else if (char === "\n") {
-      endCommand();
-      i = pending.length > 0 ? heredocBodies(i) : i + 1;
-    } else if (char === "(") {
-      endCommand();
-      groups++;
-      i++;
-    } else if (char === ")") {
-      if (groups === 0 && stop === ")") {
-        endCommand();
-        if (pending.length > 0) {
-          throw new ShellSyntaxError("heredoc is not closed");
-        }
-        return { commands, end: i };
-      }
-      if (groups === 0) throw new ShellSyntaxError('unmatched ")"');
-      groups--;
-      endCommand();
-      i++;
-    } else if (at(/&&|\|\||;;&?|;&|;|&(?!>)/y)) {
-      const separator = at(/&&|\|\||;;&?|;&|;|&(?!>)/y);
-      endCommand();
-      i += separator.length;
-    } else if (at(/\|&?/y)) {
-      const pipe = at(/\|&?/y);
-      endCommand(true);
-      i += pipe.length;
-    } else {
-      const op = REDIRECTS.find((candidate) => source.startsWith(candidate, i));
-      if (op) {
-        // A file descriptor number right before it belongs to the operator.
-        if (word !== null && /^\d+$/.test(word.text) && !word.quoted) {
-          word = null;
-        } else {
-          endWord();
-        }
-        if (redirect !== null) {
-          throw new ShellSyntaxError(`"${redirect}" without a target`);
-        }
-        redirect = op;
-        i += op.length;
-      } else {
-        append(char);
-        i++;
-      }
-    }
-  }
-  if (stop !== null) throw new ShellSyntaxError(`missing "${stop}"`);
-  endCommand();
-  if (pending.length > 0) throw new ShellSyntaxError("heredoc is not closed");
-  return { commands, end: source.length };
-}
-
-/** The commands in the $(...) and `...` of a text that the shell expands (an unquoted heredoc). */
-function expansionsIn(text, ids) {
-  const found = [];
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === "\\") {
-      i++;
-    } else if (text.startsWith("$(", i) || text[i] === "`") {
-      const close = text[i] === "`" ? "`" : ")";
-      const inner = parseShell(text, i + (close === ")" ? 2 : 1), close, ids);
-      found.push(...inner.commands);
-      i = inner.end;
-    }
-  }
-  return found;
-}
-
-const word = (text) => ({ text, dynamic: false, quoted: false });
-
-/**
- * Options and operands of a command's arguments, getopt style. `values`:
- * the options that take a value, as "-x" or "--long".
- */
-export function getopt(args, values = []) {
-  const options = [];
-  const operands = [];
-  let afterDashes = false;
-  for (let i = 0; i < args.length; i++) {
-    const { text } = args[i];
-    if (afterDashes || !text.startsWith("-") || text === "-") {
-      operands.push(args[i]);
-    } else if (text === "--") {
-      afterDashes = true;
-      operands.dashes = operands.length;
-    } else if (text.startsWith("--")) {
-      const [name, value] = text.split(/=(.*)/s, 2);
-      options.push({
-        name,
-        value: value ?? (values.includes(name) ? args[++i]?.text : undefined),
-      });
-    } else {
-      for (let j = 1; j < text.length; j++) {
-        const name = `-${text[j]}`;
-        if (values.includes(name)) {
-          const value = text.slice(j + 1);
-          options.push({ name, value: value === "" ? args[++i]?.text : value });
-          break;
-        }
-        options.push({ name });
-      }
-    }
-  }
-  return {
-    options,
-    operands,
-    has: (...names) => options.some((option) => names.includes(option.name)),
-    values: (...names) =>
-      options
-        .filter((option) => names.includes(option.name))
-        .map((option) => option.value)
-        .filter((value) => value !== undefined),
-  };
-}
-
-const RESERVED = new Set([
-  "!",
-  "{",
-  "}",
-  "if",
-  "then",
-  "else",
-  "elif",
-  "fi",
-  "do",
-  "done",
-  "while",
-  "until",
-  "time",
-  "coproc",
-]);
-// Commands that run the command in their arguments, with the options of
-// theirs that take a value.
-const WRAPPERS = {
-  sudo: ["-u", "-g", "-C", "-h", "-p", "-U", "-r", "-t", "-D"],
-  doas: ["-u", "-C"],
-  env: ["-u", "-C", "-S", "--unset", "--chdir", "--split-string"],
-  command: [],
-  builtin: [],
-  exec: ["-a"],
-  nohup: [],
-  nice: ["-n", "--adjustment"],
-  ionice: ["-c", "-n", "-p"],
-  stdbuf: ["-i", "-o", "-e"],
-  timeout: ["-s", "-k", "--signal", "--kill-after"],
-  caffeinate: ["-t", "-w"],
-  chronic: [],
-  unbuffer: [],
+/** Where the shell reader lives. */
+export const SHARED = {
+  guard: new URL("./dependency-guard.mjs", import.meta.url),
 };
+let guard;
+let loadError = null;
+
+/**
+ * Loads the shell reader from `urls`; returns the error when it cannot be
+ * loaded (then decide() asks about every shell command).
+ */
+export async function load(urls = SHARED) {
+  try {
+    guard = await import(urls.guard.href);
+    loadError = null;
+  } catch (error) {
+    guard = undefined;
+    loadError = error;
+  }
+  return loadError;
+}
+
+await load();
+
+// The same as in the reader (dependency-guard.mjs), which does not export
+// them.
+const OUTPUT_REDIRECTS = new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
 const SHELLS = /^(?:ba|z|k|da|fi)?sh$/;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-
-/** The paths and name patterns of a find command: what it hands to -exec. */
-function findPaths(args) {
-  const first = args.findIndex((arg) => /^[-(!]/.test(arg.text));
-  const paths = first === -1 ? args : args.slice(0, first);
-  const patterns = args.filter((_, i) =>
-    /^-(i?name|i?path|i?wholename|i?regex)$/.test(args[i - 1]?.text ?? ""),
-  );
-  return [...paths, ...patterns];
-}
-
-/**
- * The simple commands a command line runs, with wrappers (sudo, env, xargs,
- * find -exec, `sh -c`, eval, a shell reading a heredoc) unwrapped: each is
- * { name, args, assignments, redirects, input, from, fed }. `assignments`:
- * the words that set variables before it. `from`: the words of the
- * commands before it in its pipeline (what xargs passes on) or of the find
- * whose -exec it is; `fed` when its arguments come from there.
- */
-export function simpleCommands(source) {
-  const { commands } = parseShell(source);
-  const result = [];
-  commands.forEach((command, index) => {
-    const before = commands
-      .slice(0, index)
-      .filter((other) => other.pipeline === command.pipeline)
-      .flatMap((other) => [...other.words, ...other.input.map(word)]);
-    result.push(
-      ...unwrap(command.words, { ...command, assignments: [], from: before }),
-    );
-  });
-  return result;
-}
-
-function unwrap(words, context) {
-  const assignments = [...context.assignments];
-  let i = 0;
-  for (;;) {
-    while (
-      i < words.length &&
-      (RESERVED.has(words[i].text) || ASSIGNMENT.test(words[i].text))
-    ) {
-      if (ASSIGNMENT.test(words[i].text)) assignments.push(words[i]);
-      i++;
-    }
-    const name = words[i]?.text;
-    if (name === undefined || !(name in WRAPPERS)) break;
-    i++;
-    if (name === "timeout") {
-      const { operands } = getopt(words.slice(i), WRAPPERS.timeout);
-      const duration = operands[0];
-      i = duration ? words.indexOf(duration, i) + 1 : words.length;
-      continue;
-    }
-    while (i < words.length && words[i].text.startsWith("-")) {
-      const option = words[i].text.split("=")[0];
-      i +=
-        WRAPPERS[name].includes(option) && !words[i].text.includes("=") ? 2 : 1;
-    }
-  }
-  const name = words[i]?.text;
-  const args = words.slice(i + 1);
-  const self = { ...context, name, args, assignments };
-  if (name === undefined) return [self];
-  if (SHELLS.test(basename(name))) {
-    const { values, operands } = getopt(args, ["-c", "-o", "-O"]);
-    const script = values("-c");
-    if (script.length > 0) return [self, ...script.flatMap(simpleCommands)];
-    if (operands.length === 0) {
-      return [self, ...context.input.flatMap(simpleCommands)];
-    }
-    return [self];
-  }
-  if (name === "eval") {
-    return [self, ...simpleCommands(args.map((arg) => arg.text).join(" "))];
-  }
-  if (name === "xargs") {
-    const { operands } = getopt(args, [
-      "-I",
-      "-n",
-      "-P",
-      "-L",
-      "-d",
-      "-E",
-      "-s",
-      "-a",
-      "--delimiter",
-      "--arg-file",
-      "--max-args",
-      "--max-procs",
-      "--max-lines",
-      "--replace",
-      "--eof",
-    ]);
-    const start = operands[0] ? args.indexOf(operands[0]) : args.length;
-    return [
-      self,
-      ...unwrap(args.slice(start), {
-        ...context,
-        assignments,
-        fed: true,
-        from: [...context.from, ...context.input.map(word)],
-      }),
-    ];
-  }
-  if (name === "find") {
-    const found = [self];
-    let at = 0;
-    while (at < args.length) {
-      if (/^-(exec|execdir|ok|okdir)$/.test(args[at].text)) {
-        const end = args.findIndex(
-          (arg, k) => k > at && (arg.text === ";" || arg.text === "+"),
-        );
-        const stopAt = end === -1 ? args.length : end;
-        found.push(
-          ...unwrap(args.slice(at + 1, stopAt), {
-            ...context,
-            redirects: [],
-            input: [],
-            assignments,
-            fed: true,
-            from: findPaths(args.slice(0, at)),
-          }),
-        );
-        at = stopAt + 1;
-      } else {
-        at++;
-      }
-    }
-    return found;
-  }
-  return [self];
-}
+const word = (text) => ({ text, dynamic: false, quoted: false });
 
 // --- Which files the guard watches -----------------------------------------
 
@@ -1067,7 +640,7 @@ function writes(command, mentioned) {
   // The commands of `sh -c`, eval and a shell reading a heredoc come on
   // their own (simpleCommands()); a script file may write what it is given.
   if (SHELLS.test(base)) {
-    const { values, operands } = getopt(args, ["-c", "-o", "-O"]);
+    const { values, operands } = guard.getopt(args, ["-c", "-o", "-O"]);
     if (values("-c").length > 0 || operands.length === 0) return null;
     const hit = operands.slice(1).find((w) => namesGuarded(w));
     return hit ? hit.text : null;
@@ -1075,7 +648,7 @@ function writes(command, mentioned) {
   if (READS.has(base) || name === "eval") return null;
   if (base === "npx" || base === "pnpm" || base === "yarn") {
     // The tool they run, with its own arguments.
-    const [tool] = getopt(args).operands;
+    const [tool] = guard.getopt(args).operands;
     if (!tool || READS.has(tool.text)) return null;
     return writes(
       {
@@ -1093,7 +666,7 @@ function writes(command, mentioned) {
     if (GIT_UNNAMED.has(sub)) {
       return mentioned ? `git ${sub}` : null;
     }
-    const operands = getopt(rest, [
+    const operands = guard.getopt(rest, [
       "-b",
       "-B",
       "--orphan",
@@ -1106,7 +679,10 @@ function writes(command, mentioned) {
     return hit ? hit.text : null;
   }
   if (base in INTERPRETERS) {
-    const opts = getopt(args, [...INTERPRETERS[base], ...INTERPRETER_VALUES]);
+    const opts = guard.getopt(args, [
+      ...INTERPRETERS[base],
+      ...INTERPRETER_VALUES,
+    ]);
     const inline = opts.values(...INTERPRETERS[base]);
     if (base === "deno" && args[0]?.text === "eval")
       inline.push(args[1]?.text ?? "");
@@ -1130,7 +706,7 @@ function writes(command, mentioned) {
     return inPlace ? named() : null;
   }
   if (/^[gmn]?awk$/.test(base)) {
-    const opts = getopt(args, [
+    const opts = guard.getopt(args, [
       "-f",
       "-v",
       "-F",
@@ -1144,7 +720,7 @@ function writes(command, mentioned) {
     return code(opts.operands.slice(0, 1).map((w) => w.text));
   }
   if (base === "yq") {
-    return getopt(args).has("-i", "--inplace") ? named() : null;
+    return guard.getopt(args).has("-i", "--inplace") ? named() : null;
   }
   if (base === "find") {
     return args.some((arg) => arg.text === "-delete") ? named(true) : null;
@@ -1175,9 +751,12 @@ function mentions(commands) {
       ...(command.name === undefined ? [] : [word(command.name)]),
       ...command.args,
       ...command.redirects.map((redirect) => redirect.target),
-      ...command.assignments.map((w) => ({
-        ...w,
-        text: w.text.replace(ASSIGNMENT, ""),
+      // The reader keeps an assignment as its text, without saying whether
+      // its value expands at run time, so it counts as one that may.
+      ...command.assignments.map((text) => ({
+        text: text.replace(ASSIGNMENT, ""),
+        dynamic: true,
+        quoted: false,
       })),
     ].some((w) => namesGuarded(w) || (w.dynamic && GUARDED_NAMES.test(w.text))),
   );
@@ -1187,9 +766,9 @@ function mentions(commands) {
 export function commandChange(command) {
   let commands;
   try {
-    commands = simpleCommands(command);
+    commands = guard.simpleCommands(command);
   } catch (error) {
-    if (!(error instanceof ShellSyntaxError)) throw error;
+    if (!(error instanceof guard.ShellSyntaxError)) throw error;
     const file = command.match(GUARDED_NAMES)?.[0];
     return file
       ? `${shell(file)}, and the guard could not read the command (${error.message})`
@@ -1202,6 +781,14 @@ export function commandChange(command) {
   }
   return null;
 }
+
+/**
+ * Why a shell command needs approval while the shell reader cannot be loaded
+ * (`error`): every command does, because a command that writes a guarded
+ * file need not name it (`rm -r scripts`, a variable, a patch).
+ */
+const withoutReader = (error) =>
+  `runs a shell command, and the guard could not load its shell reader from .claude/hooks/dependency-guard.mjs (${String(error.message).split("\n")[0]}), so it cannot tell what the command changes. Fix that file (merge-conflict markers, a syntax error) with Edit or Write, which the guard still checks`;
 
 // --- Decision -------------------------------------------------------------
 
@@ -1240,7 +827,9 @@ export function decide(
   try {
     let what = null;
     if (tool === "Bash") {
-      what = commandChange(String(args.command ?? ""));
+      what = loadError
+        ? withoutReader(loadError)
+        : commandChange(String(args.command ?? ""));
     } else if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
       const path = normalise(String(args.file_path ?? ""));
       const before = lf(readFile(path));

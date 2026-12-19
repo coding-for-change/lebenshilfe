@@ -14,16 +14,22 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { MobileSheet } from "@/components/mobile-sheet";
 import { cn } from "@/lib/utils";
+import {
+  todayBerlinUtcMidnight,
+  todayIsoBerlin,
+  weekdayIndex,
+} from "@/lib/dates";
 import { DayQuickAddSection } from "./day-quick-add";
 import { TimeRangeFields } from "./event-form-shell";
 import {
   DAY_LABELS_DE,
   DAY_SHORT_DE,
-  addDays,
+  dayMonthLabel,
+  dayOfMonthLabel,
   einsatzExceeds,
-  formatIsoDateLocal,
   germanWeekRangeLabel,
   parseTime,
+  weekIsoDates,
 } from "./week-utils";
 import {
   createScheduleAction,
@@ -42,6 +48,7 @@ type SchoolAssistantOption = { id: string; name: string };
 
 type Props = {
   childId: string;
+  /** Monday of the shown week, UTC midnight of its date (see week-utils.ts). */
   weekStart: Date;
   onPrevWeek: () => void;
   onNextWeek: () => void;
@@ -81,12 +88,13 @@ export function CalendarMobileView({
   schoolAssistantOptions,
   onChanged,
 }: Props) {
-  const todayIso = formatIsoDateLocal(new Date());
-  const [selectedWeekday, setSelectedWeekday] = useState<number>(() => {
-    // Default to today when the current week is shown.
-    const wd = (new Date().getDay() + 6) % 7;
-    return wd;
-  });
+  const todayIso = todayIsoBerlin();
+  // Default to today's weekday in Berlin (the calendar opens on today's week).
+  const [selectedWeekday, setSelectedWeekday] = useState<number>(() =>
+    weekdayIndex(todayBerlinUtcMidnight()),
+  );
+  // The dates of the days Mo … So; a day shows and saves exactly its date.
+  const weekDates = useMemo(() => weekIsoDates(weekStart), [weekStart]);
   const [scheduleSheet, setScheduleSheet] = useState<ScheduleSheetState>(null);
 
   const schedulesByWeekday = useMemo(() => {
@@ -112,32 +120,27 @@ export function CalendarMobileView({
 
   const absencesByWeekday = useMemo(() => {
     const map = new Map<number, SerializedAbsence>();
-    const isoFrom = formatIsoDateLocal(weekStart);
-    const isoTo = formatIsoDateLocal(addDays(weekStart, 6));
     for (const ab of absences) {
-      if (ab.date < isoFrom || ab.date > isoTo) continue;
-      const wd = (new Date(ab.date).getUTCDay() + 6) % 7;
-      map.set(wd, ab);
+      const wd = weekDates.indexOf(ab.date);
+      if (wd !== -1) map.set(wd, ab);
     }
     return map;
-  }, [absences, weekStart]);
+  }, [absences, weekDates]);
 
   const vertretungenByDate = useMemo(() => {
     const map = new Map<string, SerializedVertretung[]>();
-    const isoFrom = formatIsoDateLocal(weekStart);
-    const isoTo = formatIsoDateLocal(addDays(weekStart, 6));
     for (const v of vertretungen) {
-      if (v.date < isoFrom || v.date > isoTo) continue;
+      if (!weekDates.includes(v.date)) continue;
       if (!map.has(v.date)) map.set(v.date, []);
       map.get(v.date)!.push(v);
     }
     return map;
-  }, [vertretungen, weekStart]);
+  }, [vertretungen, weekDates]);
 
   const dayDots = useMemo(() => {
     const out: string[][] = [];
     for (let wd = 0; wd < 7; wd++) {
-      const iso = formatIsoDateLocal(addDays(weekStart, wd));
+      const iso = weekDates[wd];
       const dots: string[] = [];
       if (schedulesByWeekday.get(wd)?.length) dots.push("bg-sky-500");
       if (assignmentsByWeekday.get(wd)?.length) dots.push("bg-primary");
@@ -147,15 +150,14 @@ export function CalendarMobileView({
     }
     return out;
   }, [
-    weekStart,
+    weekDates,
     schedulesByWeekday,
     assignmentsByWeekday,
     vertretungenByDate,
     absencesByWeekday,
   ]);
 
-  const selectedDate = addDays(weekStart, selectedWeekday);
-  const selectedIso = formatIsoDateLocal(selectedDate);
+  const selectedIso = weekDates[selectedWeekday];
   const daySchedules = schedulesByWeekday.get(selectedWeekday) ?? [];
   const dayAssignments = assignmentsByWeekday.get(selectedWeekday) ?? [];
   const dayAbsence = absencesByWeekday.get(selectedWeekday) ?? null;
@@ -199,8 +201,7 @@ export function CalendarMobileView({
       {/* Week strip */}
       <div className="grid grid-cols-7 gap-1">
         {DAY_SHORT_DE.map((label, wd) => {
-          const d = addDays(weekStart, wd);
-          const iso = formatIsoDateLocal(d);
+          const iso = weekDates[wd];
           const isSelected = wd === selectedWeekday;
           const isToday = iso === todayIso;
           return (
@@ -219,7 +220,7 @@ export function CalendarMobileView({
             >
               <span className="uppercase text-muted-foreground">{label}</span>
               <span className="text-sm font-medium">
-                {d.getDate().toString().padStart(2, "0")}
+                {dayOfMonthLabel(iso)}
               </span>
               <span className="flex h-1.5 items-center gap-0.5">
                 {dayDots[wd].map((c, i) => (
@@ -235,9 +236,7 @@ export function CalendarMobileView({
       </div>
 
       <div className="text-sm font-semibold">
-        {DAY_LABELS_DE[selectedWeekday]},{" "}
-        {selectedDate.getDate().toString().padStart(2, "0")}.
-        {(selectedDate.getMonth() + 1).toString().padStart(2, "0")}.
+        {DAY_LABELS_DE[selectedWeekday]}, {dayMonthLabel(selectedIso)}
       </div>
 
       {/* Whole-day items: assignments, substitutions, sick days. */}
@@ -247,7 +246,7 @@ export function CalendarMobileView({
         </h4>
         <DayQuickAddSection
           weekday={selectedWeekday}
-          date={selectedDate}
+          isoDate={selectedIso}
           childId={childId}
           assignments={dayAssignments}
           absence={dayAbsence}

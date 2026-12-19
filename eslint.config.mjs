@@ -505,17 +505,6 @@ const eslintConfig = defineConfig([
     files: ["src/**/*.{ts,tsx}"],
     rules: { "no-restricted-syntax": ["error", ...localTimeRules] },
   },
-  {
-    // The children's week calendar still builds its days in the device's
-    // local time. The fix for its summer/winter-time bug (issue #398) moves it
-    // to Berlin dates; remove this exception with that fix.
-    files: [
-      "src/features/children/components/calendar/week-utils.ts",
-      "src/features/children/components/calendar/week-calendar.tsx",
-      "src/features/children/components/calendar/calendar-mobile-view.tsx",
-    ],
-    rules: { "no-restricted-syntax": "off" },
-  },
   ...secondNet,
 ]);
 

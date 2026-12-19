@@ -7,11 +7,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
 import { saveAbsenceAction } from "../../actions";
-import { addDays, formatIsoDateLocal } from "./week-utils";
+import { weekIsoDates } from "./week-utils";
 import { EventFormShell } from "./event-form-shell";
 
 type Props = {
   childId: string;
+  /** Monday of the shown week, UTC midnight of its date (see week-utils.ts). */
   weekStart: Date;
   weekday: number;
   subtitle: string;
@@ -28,7 +29,7 @@ export function EventFormAbsence({
   onCancel,
 }: Props) {
   const [absenceDate, setAbsenceDate] = useState(
-    formatIsoDateLocal(addDays(weekStart, weekday)),
+    () => weekIsoDates(weekStart)[weekday],
   );
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);

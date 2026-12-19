@@ -1,7 +1,8 @@
 // Fails when a Server Action does not start with the sign-in or role check
-// that scripts/action-guards.json lists for it.
+// that scripts/action-guards.json lists for it, and when the table lets more
+// people call an action than before without a person's recorded approval.
 //
-//   node scripts/check-action-guards.mjs
+//   node scripts/check-action-guards.mjs [--base <git ref>]
 //
 // A browser can call every exported function of a "use server" module with a
 // plain POST request, whatever page or button normally calls it. So each
@@ -34,6 +35,40 @@
 // always a visible line in the table's diff, which the code owner reviews
 // (.github/CODEOWNERS).
 //
+// A weaker entry needs more than that line: a person's approval, recorded
+// next to the entry (AGENTS.md, section 8). From the weakest to the strictest,
+// an entry is public, requireAuth, requireAdmin or requireOwner (LEVELS). With
+// --base, the check compares the table with its copy at the merge base of
+// that ref and HEAD (`git merge-base`; on a pull request the base branch, on a
+// push to main the commit main pointed at before), and an entry "loosens" when
+//
+//   - it is weaker than the same action's entry there, or
+//   - it is public and the action was not listed there (a new public action).
+//
+// Each loosening needs an approval record whose "from" is the entry there
+// ("new" for a new action):
+//
+//   "fooAction": {
+//     "guard": "requireAuth",
+//     "approval": {
+//       "from": "requireAdmin",
+//       "reason": "…why the weaker guard is right, in at least a sentence…",
+//       "approvedBy": "@<GitHub login of the person who approved it>",
+//       "approvedOn": "YYYY-MM-DD"
+//     }
+//   }
+//
+// (`{ "public": "<why>", "approval": { … } }` for a public action). The record
+// stays next to the entry for as long as the entry stays that weak: it is
+// part of why the action may be called that way. So a record that comes
+// without its loosening, a changed "from", and a record dropped while the
+// entry stays as weak fail too. A stricter entry and a new action with a guard
+// need no record. Removing an action's entry while the action still exists
+// fails anyway: every action must be in the table.
+//
+// In CI (CI=true) --base is required, so that the comparison cannot be
+// skipped by leaving it out.
+//
 // getSession() is not a guard: it only reads the session and never refuses.
 // A guard further down, inside an `if`, in a comment or in a string does not
 // count, and neither does a guard that is not awaited.
@@ -59,6 +94,7 @@
 //
 // Uses the TypeScript compiler API, not regular expressions, so comments and
 // strings are never mistaken for code.
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -78,6 +114,20 @@ export const WHO_PASSES = {
   requireOwner: "only the Hauptadmin, once they have set up 2FA",
 };
 export const GUARDS = Object.keys(WHO_PASSES);
+
+// What a table entry can be, from the weakest to the strictest: the order the
+// loosening comparison uses. The table does not record role or ownership
+// checks inside an action (e.g. "own data only"), so they cannot count here.
+export const PUBLIC = "public";
+export const LEVELS = [PUBLIC, ...GUARDS];
+const WHO_CAN_CALL = { [PUBLIC]: "anyone, without a login", ...WHO_PASSES };
+// The "from" of an approval for an action the base table did not list.
+export const NEW = "new";
+export const APPROVAL_FIELDS = ["from", "reason", "approvedBy", "approvedOn"];
+// A GitHub login, written as a mention.
+const GITHUB_LOGIN = /^@[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+// Approvals are dated in German time, like everything else in the app.
+const TIME_ZONE = "Europe/Berlin";
 
 const GUARDS_MODULE = GUARDS_FILE.replace(/\.ts$/, "");
 const SERVER_ACTION_MODULE = "src/lib/server-action";
@@ -668,19 +718,54 @@ export function checkGuardsExist(text) {
 
 const keyOf = (file, action) => `${file}#${action}`;
 
-/** The value of one table entry: { guard }, { public: reason } or undefined. */
-function readTableValue(node) {
+/**
+ * The value of one table entry, or undefined: { guard } for "<guard>",
+ * { public: reason } for { "public": "<why>" }, and either with `approval`
+ * (the record, as parsed JSON; checkApprovals() checks it) for
+ * { "guard": "<guard>", "approval": { … } } and
+ * { "public": "<why>", "approval": { … } }. A guard without an approval is
+ * written as the plain string, so every entry has one spelling.
+ */
+function readTableValue(node, json) {
   if (ts.isStringLiteral(node) && GUARDS.includes(node.text)) {
     return { guard: node.text };
   }
+  if (!ts.isObjectLiteralExpression(node)) return undefined;
+  const fields = new Map(
+    node.properties.map((property) => [
+      property.name?.text,
+      property.initializer,
+    ]),
+  );
   if (
-    ts.isObjectLiteralExpression(node) &&
-    node.properties.length === 1 &&
-    node.properties[0].name.text === "public" &&
-    ts.isStringLiteral(node.properties[0].initializer) &&
-    node.properties[0].initializer.text.trim() !== ""
+    fields.size !== node.properties.length ||
+    ![...fields.keys()].every((key) =>
+      ["guard", PUBLIC, "approval"].includes(key),
+    )
   ) {
-    return { public: node.properties[0].initializer.text };
+    return undefined;
+  }
+  const approval = fields.has("approval")
+    ? { approval: JSON.parse(fields.get("approval").getText(json)) }
+    : {};
+  const guard = fields.get("guard");
+  const reason = fields.get(PUBLIC);
+  if (
+    guard &&
+    !reason &&
+    fields.has("approval") &&
+    ts.isStringLiteral(guard) &&
+    GUARDS.includes(guard.text)
+  ) {
+    return { guard: guard.text, ...approval };
+  }
+  if (
+    reason &&
+    !guard &&
+    ts.isStringLiteral(reason) &&
+    reason.text.trim() !== ""
+  ) {
+    return { public: reason.text, ...approval };
   }
   return undefined;
 }
@@ -764,17 +849,175 @@ export function parseTable(text) {
         );
       }
       previousAction = action;
-      const value = readTableValue(item.initializer);
+      const value = readTableValue(item.initializer, json);
       if (!value) {
         problems.push(
           `${at(item)}  "${action}" under "${file}" is \`${item.initializer.getText(json)}\`. ` +
-            `Use one of ${GUARDS.map((g) => `"${g}"`).join(", ")}, or { "public": "<why it needs no login>" }.`,
+            `Use one of ${GUARDS.map((g) => `"${g}"`).join(", ")}, or { "public": "<why it needs no login>" }. ` +
+            'An entry weaker than before also needs its approval record: { "guard": "<guard>", "approval": { … } } ' +
+            'or { "public": "<why>", "approval": { … } } (AGENTS.md, section 8).',
         );
       }
       entries.set(key, { file, action, line: at(item), ...value });
     }
   }
   return { usable: true, entries, problems };
+}
+
+// ---------------------------------------------------------------------------
+// Approvals of weaker entries.
+
+/** An entry's level (LEVELS), or undefined for an entry with a wrong value. */
+export function levelOf(entry) {
+  if (entry?.public !== undefined) return PUBLIC;
+  return entry?.guard;
+}
+
+/** Whether level `a` lets more people call an action than level `b`. */
+const weaker = (a, b) => LEVELS.indexOf(a) < LEVELS.indexOf(b);
+
+/** Today in German time, as YYYY-MM-DD. */
+export function germanDay(now = new Date()) {
+  // en-CA writes dates as YYYY-MM-DD.
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(now);
+}
+
+/** Whether a text is a real day written as YYYY-MM-DD. */
+function isDay(text) {
+  if (typeof text !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    return false;
+  }
+  // new Date() rolls 2027-02-30 over to 2027-03-02 instead of failing.
+  const date = new Date(text);
+  return (
+    !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text
+  );
+}
+
+const APPROVAL_TEMPLATE = (from) =>
+  `"approval": { "from": "${from}", "reason": "<why, in at least a sentence>", "approvedBy": "@<GitHub login>", "approvedOn": "YYYY-MM-DD" }`;
+
+/**
+ * Problems with the approval records of `entries` (parseTable()), on the
+ * German day `today` (YYYY-MM-DD). A record must have all of
+ * APPROVAL_FIELDS: "from" a stricter level than the entry ("new" only for a
+ * public entry), a reason of at least a sentence, the approver's GitHub login
+ * and a real day that is not in the future. Returns the problems and the
+ * keys of the entries whose record has one, so that the comparison with the
+ * base does not report them twice.
+ */
+export function checkApprovals(entries, today) {
+  const problems = [];
+  const invalid = new Set();
+  for (const [key, entry] of entries) {
+    if (entry.approval === undefined) continue;
+    const level = levelOf(entry);
+    const record = entry.approval;
+    const where = `${entry.line}  the approval of "${entry.action}" under "${entry.file}"`;
+    const found = [];
+    if (
+      record === null ||
+      typeof record !== "object" ||
+      Array.isArray(record)
+    ) {
+      found.push(
+        `${where} must be an object with ${APPROVAL_FIELDS.map((f) => `"${f}"`).join(", ")}.`,
+      );
+    } else {
+      const { from, reason, approvedBy, approvedOn } = record;
+      if (from === NEW ? level !== PUBLIC : !weaker(level, from)) {
+        const allowed = LEVELS.filter((l) => weaker(level, l));
+        if (level === PUBLIC) allowed.push(NEW);
+        found.push(
+          allowed.length === 0
+            ? `${where}: ${level} is the strictest entry, so it needs no approval; remove it.`
+            : `${where}: "from" must be what the entry was before it was loosened: ${allowed.map((l) => `"${l}"`).join(", ")}${level === PUBLIC ? ` ("${NEW}" for a new action)` : ""}. An entry that is not weaker than before needs no approval; remove it.`,
+        );
+      }
+      if (typeof reason !== "string" || reason.trim().length < 20) {
+        found.push(
+          `${where}: "reason" must explain it in at least a sentence.`,
+        );
+      }
+      if (typeof approvedBy !== "string" || !GITHUB_LOGIN.test(approvedBy)) {
+        found.push(
+          `${where}: "approvedBy" must be the GitHub login of the person who approved it, as "@login".`,
+        );
+      }
+      if (!isDay(approvedOn)) {
+        found.push(
+          `${where}: "approvedOn" must be the day of the approval (YYYY-MM-DD).`,
+        );
+      } else if (approvedOn > today) {
+        found.push(
+          `${where}: "approvedOn" is ${approvedOn}, after today (${today}).`,
+        );
+      }
+    }
+    if (found.length > 0) invalid.add(key);
+    problems.push(...found);
+  }
+  return { problems, invalid };
+}
+
+/** "requireAdmin (admins and the Hauptadmin, …)", "public (anyone, …)". */
+const describeLevel = (level) => `${level} (${WHO_CAN_CALL[level]})`;
+
+/**
+ * The loosenings of `head` against `base` (both parseTable() entries) and
+ * what is wrong with their approvals. An entry loosens when it is weaker than
+ * the same action's entry in `base`, or public while `base` does not list the
+ * action. Returns `approved` ({ file, action, from, to }) and `problems`.
+ * Entries with a wrong value, and records in `invalid` (checkApprovals()),
+ * are already reported and skipped here.
+ */
+export function checkLoosening(base, head, invalid = new Set()) {
+  const approved = [];
+  const problems = [];
+  for (const [key, entry] of head) {
+    const to = levelOf(entry);
+    if (to === undefined || invalid.has(key)) continue;
+    const before = base.get(key);
+    const from = before ? levelOf(before) : NEW;
+    if (from === undefined) continue;
+    const where = `${entry.line}  "${entry.action}" under "${entry.file}"`;
+    const record = entry.approval;
+    const loosens = from === NEW ? to === PUBLIC : weaker(to, from);
+
+    if (loosens && record === undefined) {
+      problems.push(
+        `${where} is ${describeLevel(to)}, but ${from === NEW ? "the base does not list it: it is a new public action" : `it is ${describeLevel(from)} on the base`}. ` +
+          `That lets more people call it, so it needs a person's approval. ` +
+          (from === NEW
+            ? "Start the action with a guard and list that one, or, "
+            : `Restore "${from}" (and the action's guard), or, `) +
+          `if a person approved the weaker entry, record it next to the entry: ${APPROVAL_TEMPLATE(from)} (AGENTS.md, section 8).`,
+      );
+    } else if (loosens && record.from !== from) {
+      problems.push(
+        `${where}: its approval says it was loosened from "${record.from}", but it is "${from}" on the base. ` +
+          `An approval is for one change; ask the person again for this one and record "from": "${from}".`,
+      );
+    } else if (loosens) {
+      approved.push({ file: entry.file, action: entry.action, from, to });
+    } else if (record !== undefined) {
+      // The record of an earlier loosening stays, also when the entry gets
+      // stricter but is still weaker than "from" (checkApprovals()).
+      const kept = before?.approval?.from === record.from;
+      if (!kept) {
+        problems.push(
+          `${where} has an approval record ("from": "${record.from}"), but this change does not loosen it: it is ${from === NEW ? "new" : `"${from}" on the base`} and "${to}" now. ` +
+            'A record comes only with the loosening it approves, and its "from" never changes later; remove it, or restore the record of the base.',
+        );
+      }
+    } else if (before?.approval !== undefined && levelOf(before) === to) {
+      problems.push(
+        `${where} drops the approval record of its earlier loosening ("from": "${before.approval.from}") while it stays "${to}". ` +
+          "Keep the record next to the entry: it says who approved that more people may call the action, and why.",
+      );
+    }
+  }
+  return { approved, problems };
 }
 
 // ---------------------------------------------------------------------------
@@ -807,19 +1050,55 @@ function mismatch(action, entry) {
 }
 
 /**
- * Checks analysed files against the guards and the table.
+ * Checks analysed files against the guards and the table, and the table
+ * against its copy on the base.
  *
  * `sources` is a list of { file, text }; `guardsText` and `tableText` are the
- * contents of GUARDS_FILE and TABLE_FILE (undefined when missing). Returns
- * every action found, the public ones, and three lists of messages:
+ * contents of GUARDS_FILE and TABLE_FILE (undefined when missing). `base` is
+ * { label, tableText } for the copy on the base (`tableText` undefined when
+ * the base has no table yet), or undefined to skip the comparison. `today` is
+ * the German day (germanDay()) that approvals may not be dated after.
+ * Returns every action found, the public ones, the approved loosenings
+ * (`loosened`, undefined without a base) and four lists of messages:
  * `unguarded` (actions that do not start with a guard), `mismatches` (actions
- * whose guard differs from the table, or that it lacks or lists wrongly) and
- * `problems` (everything else).
+ * whose guard differs from the table, or that it lacks or lists wrongly),
+ * `unapproved` (entries weaker than on the base without a matching approval)
+ * and `problems` (everything else).
  */
-export function evaluate({ sources, guardsText, tableText }) {
+export function evaluate({
+  sources,
+  guardsText,
+  tableText,
+  base,
+  today = germanDay(),
+}) {
   const problems = checkGuardsExist(guardsText);
   const table = parseTable(tableText);
   problems.push(...table.problems);
+  const approvals = checkApprovals(table.entries, today);
+  problems.push(...approvals.problems);
+
+  const unapproved = [];
+  let loosened;
+  if (base !== undefined) {
+    const baseTable =
+      base.tableText === undefined
+        ? { usable: true, entries: new Map() }
+        : parseTable(base.tableText);
+    if (!baseTable.usable) {
+      problems.push(
+        `The copy of ${TABLE_FILE} on the base (${base.label}) cannot be read, so the check cannot tell which entries are weaker: ${baseTable.problems.join(" ")}`,
+      );
+    } else if (table.usable) {
+      const comparison = checkLoosening(
+        baseTable.entries,
+        table.entries,
+        approvals.invalid,
+      );
+      loosened = comparison.approved;
+      unapproved.push(...comparison.problems);
+    }
+  }
 
   const actions = [];
   let modules = 0;
@@ -870,7 +1149,17 @@ export function evaluate({ sources, guardsText, tableText }) {
     }
   }
 
-  return { modules, actions, allowed, unguarded, mismatches, problems };
+  return {
+    modules,
+    actions,
+    allowed,
+    loosened,
+    base: base?.label,
+    unguarded,
+    mismatches,
+    unapproved,
+    problems,
+  };
 }
 
 /** "15 requireAuth, 60 requireAdmin, 3 requireOwner, none public". */
@@ -904,27 +1193,123 @@ export function formatReport(result) {
     result.mismatches,
   );
   section(
+    `These entries of ${TABLE_FILE} let more people call a Server Action than on the base (${result.base}), without a matching approval:`,
+    result.unapproved ?? [],
+  );
+  section(
     "The Server Action guard check found these problems:",
     result.problems,
   );
   if (lines.length > 0) return lines.join("\n");
   return (
     `All ${result.actions.length} Server Actions in ${result.modules} "use server" modules ` +
-    `start with the sign-in or role check that ${TABLE_FILE} lists (${countByGuard(result)}).`
+    `start with the sign-in or role check that ${TABLE_FILE} lists (${countByGuard(result)}).` +
+    comparisonSummary(result)
   );
+}
+
+/** " Compared with the base (…): no entry is weaker." and the like. */
+function comparisonSummary({ base, loosened }) {
+  if (loosened === undefined) return "";
+  if (loosened.length === 0) {
+    return ` Compared with the base (${base}), no entry is weaker.`;
+  }
+  const list = loosened
+    .map(({ file, action, from, to }) => `${file} ${action}: ${from} -> ${to}`)
+    .join("; ");
+  return ` Compared with the base (${base}), ${loosened.length === 1 ? "1 entry is weaker" : `${loosened.length} entries are weaker`}, each with a person's approval: ${list}.`;
 }
 
 function readIfExists(path) {
   return existsSync(path) ? readFileSync(path, "utf8") : undefined;
 }
 
+export const USAGE =
+  "Usage: node scripts/check-action-guards.mjs [--base <git ref>]";
+
+export class UsageError extends Error {}
+
+/** Whether the environment says this runs in CI (GitHub sets CI=true). */
+const inCi = (env) => ["true", "1"].includes(String(env.CI).toLowerCase());
+
+/** The options of the command line: { base }. Throws UsageError. */
+export function parseArgs(argv, env = {}) {
+  const options = { base: undefined };
+  for (let i = 0; i < argv.length; i++) {
+    const [flag, inline] = argv[i].split(/=(.*)/s, 2);
+    if (flag !== "--base") throw new UsageError(`Unknown argument: ${argv[i]}`);
+    if (options.base !== undefined) throw new UsageError("--base given twice");
+    const value = inline ?? argv[++i];
+    if (!value) throw new UsageError("--base needs a git ref");
+    if (value.startsWith("-")) {
+      throw new UsageError(`--base must be a git ref, got "${value}"`);
+    }
+    options.base = value;
+  }
+  if (options.base === undefined && inCi(env)) {
+    throw new UsageError(
+      "In CI, --base is required: without it the check cannot tell whether an entry of the table is weaker than on the base.",
+    );
+  }
+  return options;
+}
+
+function git(args, cwd) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+/**
+ * The table at the merge base of `ref` and HEAD, as { label, tableText }:
+ * on a pull request (HEAD is GitHub's merge commit) that is the tip of the
+ * base branch, on a push the commit given, and on a branch that is behind
+ * its base the commit it branched off. `tableText` is undefined when the
+ * table did not exist there yet. Throws when git cannot find the merge base,
+ * e.g. when the ref is not fetched.
+ */
+export function readBase(ref, cwd) {
+  const commit = git(["merge-base", ref, "HEAD"], cwd).trim();
+  const label = `${ref} at ${commit.slice(0, 7)}`;
+  const listed = git(
+    ["ls-tree", "--full-tree", "--name-only", commit, "--", TABLE_FILE],
+    cwd,
+  ).trim();
+  if (listed === "")
+    return { label: `${label}, without a table yet`, tableText: undefined };
+  return { label, tableText: git(["show", `${commit}:${TABLE_FILE}`], cwd) };
+}
+
 export function main(
   argv,
-  { cwd = process.cwd(), log = console.log, error = console.error } = {},
+  {
+    cwd = process.cwd(),
+    log = console.log,
+    error = console.error,
+    env = process.env,
+    now = new Date(),
+  } = {},
 ) {
-  if (argv.length > 0) {
-    error("Usage: node scripts/check-action-guards.mjs (takes no arguments)");
+  let options;
+  try {
+    options = parseArgs(argv, env);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    error(`${e.message}\n\n${USAGE}`);
     return 2;
+  }
+  let base;
+  if (options.base !== undefined) {
+    try {
+      base = readBase(options.base, cwd);
+    } catch (e) {
+      error(
+        `Could not read ${TABLE_FILE} at the merge base of ${options.base} and HEAD. Is the base fetched, with enough history for a merge base?\n${e.stderr ?? e.message}`,
+      );
+      return 2;
+    }
   }
   const result = evaluate({
     sources: listSourceFiles(cwd).map((file) => ({
@@ -933,11 +1318,14 @@ export function main(
     })),
     guardsText: readIfExists(join(cwd, GUARDS_FILE)),
     tableText: readIfExists(join(cwd, TABLE_FILE)),
+    base,
+    today: germanDay(now),
   });
   const report = formatReport(result);
   if (
     result.unguarded.length > 0 ||
     result.mismatches.length > 0 ||
+    result.unapproved.length > 0 ||
     result.problems.length > 0
   ) {
     error(report);

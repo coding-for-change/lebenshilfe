@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -10,12 +11,18 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  checkApprovals,
   evaluate,
   formatReport,
+  germanDay,
+  GUARDS,
   GUARDS_FILE,
   HOW_TO_FIX,
+  LEVELS,
   listSourceFiles,
   main,
+  parseArgs,
+  parseTable,
   TABLE_FILE,
 } from "./check-action-guards.mjs";
 
@@ -844,6 +851,20 @@ describe("the table", () => {
       { public: "Sign-up.", guard: "requireAuth" },
     ],
     ["another object", { reason: "Sign-up." }],
+    ["a guard object without an approval", { guard: "requireAuth" }],
+    [
+      "a guard object with a misspelt guard",
+      { guard: "requireAuht", approval: {} },
+    ],
+    [
+      "a guard object with another key",
+      { guard: "requireAuth", approval: {}, note: "x" },
+    ],
+    [
+      "an object with both a guard and a reason",
+      { guard: "requireAuth", public: "Sign-up.", approval: {} },
+    ],
+    ["an approval alone", { approval: {} }],
   ])("fails an entry that is %s, and only once", (_case, value) => {
     const result = evaluate({
       sources: [{ file: FILE, text: deleteChild("requireAdmin") }],
@@ -852,7 +873,7 @@ describe("the table", () => {
     });
     expect(result.mismatches).toEqual([]);
     expect(result.problems).toEqual([
-      `${TABLE_FILE}:3  "deleteChildAction" under "${FILE}" is \`${JSON.stringify(value)}\`. Use one of "requireAuth", "requireAdmin", "requireOwner", or { "public": "<why it needs no login>" }.`,
+      `${TABLE_FILE}:3  "deleteChildAction" under "${FILE}" is \`${JSON.stringify(value)}\`. Use one of "requireAuth", "requireAdmin", "requireOwner", or { "public": "<why it needs no login>" }. An entry weaker than before also needs its approval record: { "guard": "<guard>", "approval": { … } } or { "public": "<why>", "approval": { … } } (AGENTS.md, section 8).`,
     ]);
   });
 
@@ -981,6 +1002,492 @@ describe("the table", () => {
   );
 });
 
+// Loosening: an entry weaker than on the base needs a person's approval,
+// recorded next to it (AGENTS.md, section 8).
+describe("approvals of weaker entries", () => {
+  const TODAY = "2026-12-19";
+  const approval = (from, patch = {}) => ({
+    from,
+    reason: "Schulbegleiter must load this to fill in their own entries.",
+    approvedBy: "@code-owner",
+    approvedOn: "2026-12-18",
+    ...patch,
+  });
+  /** A "use server" module whose fooAction starts with `guard`, or none. */
+  const fooModule = (guard) =>
+    actionsModule(`export async function fooAction() {
+      ${guard ? `await ${guard}();` : "const x = 1;"}
+      return DemoFacade.load();
+    }`);
+  /** The guard the code needs for a table value. */
+  const guardOf = (value) =>
+    typeof value === "string" ? value : (value.guard ?? null);
+  /**
+   * The check of fooAction listed as `head`, against a base that lists it
+   * as `base` (or not at all when undefined).
+   */
+  const compare = (base, head, { baseTable, today = TODAY } = {}) =>
+    evaluate({
+      sources: [{ file: FILE, text: fooModule(guardOf(head)) }],
+      guardsText: GUARDS_SOURCE,
+      tableText: JSON.stringify(tableOf({ fooAction: head }), null, 2),
+      base: {
+        label: "origin/main at 1234567",
+        tableText:
+          baseTable ??
+          JSON.stringify(
+            base === undefined
+              ? {
+                  "src/features/other/actions.ts": { barAction: "requireAuth" },
+                }
+              : tableOf({ fooAction: base }),
+            null,
+            2,
+          ),
+      },
+      today,
+    });
+  const everything = (result) => [...failures(result), ...result.unapproved];
+
+  it("orders the entries from the weakest to the strictest, as the guards are", () => {
+    expect(LEVELS).toEqual(["public", ...GUARDS]);
+    expect(LEVELS).toEqual([
+      "public",
+      "requireAuth",
+      "requireAdmin",
+      "requireOwner",
+    ]);
+  });
+
+  it("fails requireAdmin -> requireAuth without an approval", () => {
+    const result = compare("requireAdmin", "requireAuth");
+    expect(failures(result)).toEqual([]);
+    expect(result.unapproved).toEqual([
+      `${TABLE_FILE}:3  "fooAction" under "${FILE}" is requireAuth (any signed-in user, including every Schulbegleiter), but it is requireAdmin (admins and the Hauptadmin, once they have set up 2FA) on the base. That lets more people call it, so it needs a person's approval. Restore "requireAdmin" (and the action's guard), or, if a person approved the weaker entry, record it next to the entry: "approval": { "from": "requireAdmin", "reason": "<why, in at least a sentence>", "approvedBy": "@<GitHub login>", "approvedOn": "YYYY-MM-DD" } (AGENTS.md, section 8).`,
+    ]);
+    expect(result.loosened).toEqual([]);
+    expect(formatReport(result)).toBe(
+      [
+        `These entries of ${TABLE_FILE} let more people call a Server Action than on the base (origin/main at 1234567), without a matching approval:`,
+        `  - ${result.unapproved[0]}`,
+      ].join("\n"),
+    );
+  });
+
+  it("passes requireAdmin -> requireAuth with a complete approval", () => {
+    const result = compare("requireAdmin", {
+      guard: "requireAuth",
+      approval: approval("requireAdmin"),
+    });
+    expect(everything(result)).toEqual([]);
+    expect(result.loosened).toEqual([
+      {
+        file: FILE,
+        action: "fooAction",
+        from: "requireAdmin",
+        to: "requireAuth",
+      },
+    ]);
+    expect(formatReport(result)).toBe(
+      `All 1 Server Actions in 1 "use server" modules start with the sign-in or role check that ${TABLE_FILE} lists (1 requireAuth, 0 requireAdmin, 0 requireOwner, none public). Compared with the base (origin/main at 1234567), 1 entry is weaker, each with a person's approval: ${FILE} fooAction: requireAdmin -> requireAuth.`,
+    );
+  });
+
+  it.each([
+    ["requireOwner", "requireAdmin"],
+    ["requireOwner", "requireAuth"],
+    ["requireAdmin", "public"],
+    ["requireAuth", "public"],
+  ])(
+    "fails %s -> %s without an approval, and passes it with one",
+    (from, to) => {
+      const value = (record) =>
+        to === "public"
+          ? {
+              public: "The sign-up form, before there is an account.",
+              ...record,
+            }
+          : record
+            ? { guard: to, ...record }
+            : to;
+      expect(compare(from, value()).unapproved).toEqual([
+        expect.stringContaining(`but it is ${from} (`),
+      ]);
+      const result = compare(from, value({ approval: approval(from) }));
+      expect(everything(result)).toEqual([]);
+      expect(result.loosened).toEqual([expect.objectContaining({ from, to })]);
+    },
+  );
+
+  it("fails an approval whose from does not match the base", () => {
+    const result = compare("requireOwner", {
+      guard: "requireAuth",
+      approval: approval("requireAdmin"),
+    });
+    expect(failures(result)).toEqual([]);
+    expect(result.unapproved).toEqual([
+      `${TABLE_FILE}:3  "fooAction" under "${FILE}": its approval says it was loosened from "requireAdmin", but it is "requireOwner" on the base. An approval is for one change; ask the person again for this one and record "from": "requireOwner".`,
+    ]);
+    expect(result.loosened).toEqual([]);
+  });
+
+  it("passes requireAuth -> requireAdmin, a stricter entry, without an approval", () => {
+    const result = compare("requireAuth", "requireAdmin");
+    expect(everything(result)).toEqual([]);
+    expect(result.loosened).toEqual([]);
+    expect(formatReport(result)).toContain(
+      "Compared with the base (origin/main at 1234567), no entry is weaker.",
+    );
+  });
+
+  it("passes public -> requireAuth and an unchanged entry without an approval", () => {
+    expect(
+      everything(compare({ public: "Was public." }, "requireAuth")),
+    ).toEqual([]);
+    expect(everything(compare("requireAuth", "requireAuth"))).toEqual([]);
+  });
+
+  it("fails a new public action without an approval", () => {
+    const result = compare(undefined, {
+      public: "The sign-up form, before there is an account.",
+    });
+    expect(failures(result)).toEqual([]);
+    expect(result.unapproved).toEqual([
+      `${TABLE_FILE}:3  "fooAction" under "${FILE}" is public (anyone, without a login), but the base does not list it: it is a new public action. That lets more people call it, so it needs a person's approval. Start the action with a guard and list that one, or, if a person approved the weaker entry, record it next to the entry: "approval": { "from": "new", "reason": "<why, in at least a sentence>", "approvedBy": "@<GitHub login>", "approvedOn": "YYYY-MM-DD" } (AGENTS.md, section 8).`,
+    ]);
+  });
+
+  it('passes a new public action with an approval "from": "new"', () => {
+    const result = compare(undefined, {
+      public: "The sign-up form, before there is an account.",
+      approval: approval("new"),
+    });
+    expect(everything(result)).toEqual([]);
+    expect(result.loosened).toEqual([
+      { file: FILE, action: "fooAction", from: "new", to: "public" },
+    ]);
+  });
+
+  it("passes a new action with a guard without an approval, also against a base without a table", () => {
+    for (const guard of GUARDS) {
+      expect(everything(compare(undefined, guard))).toEqual([]);
+    }
+    const result = evaluate({
+      sources: [{ file: FILE, text: fooModule("requireAuth") }],
+      guardsText: GUARDS_SOURCE,
+      tableText: JSON.stringify(tableOf({ fooAction: "requireAuth" })),
+      base: {
+        label: "origin/x at 1234567, without a table yet",
+        tableText: undefined,
+      },
+      today: TODAY,
+    });
+    expect(everything(result)).toEqual([]);
+    expect(result.loosened).toEqual([]);
+  });
+
+  it("fails an entry removed from the table while the action still exists", () => {
+    const result = evaluate({
+      sources: [{ file: FILE, text: fooModule("requireAdmin") }],
+      guardsText: GUARDS_SOURCE,
+      tableText: JSON.stringify({ "src/features/other/actions.ts": {} }),
+      base: {
+        label: "origin/main at 1234567",
+        tableText: JSON.stringify(tableOf({ fooAction: "requireAdmin" })),
+      },
+      today: TODAY,
+    });
+    expect(result.mismatches).toEqual([
+      expect.stringContaining(
+        `fooAction starts with requireAdmin() but is not in ${TABLE_FILE}.`,
+      ),
+    ]);
+    // Unguarded and unlisted, it fails as well.
+    const unguarded = evaluate({
+      sources: [{ file: FILE, text: fooModule(null) }],
+      guardsText: GUARDS_SOURCE,
+      tableText: "{}",
+      base: {
+        label: "origin/main at 1234567",
+        tableText: JSON.stringify(
+          tableOf({ fooAction: { public: "Sign-up." } }),
+        ),
+      },
+      today: TODAY,
+    });
+    expect(unguarded.unguarded).toEqual([
+      expect.stringContaining(`It is not in ${TABLE_FILE} either.`),
+    ]);
+  });
+
+  it("keeps the approval of an earlier loosening, also with a corrected reason", () => {
+    const earlier = {
+      guard: "requireAuth",
+      approval: approval("requireAdmin"),
+    };
+    expect(everything(compare(earlier, earlier))).toEqual([]);
+    expect(
+      everything(
+        compare(earlier, {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", {
+            reason: "Schulbegleiter must load this for their own entries.",
+          }),
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("keeps the approval of an earlier loosening when the entry gets stricter, but not strict again", () => {
+    const result = compare(
+      { guard: "requireAuth", approval: approval("requireOwner") },
+      { guard: "requireAdmin", approval: approval("requireOwner") },
+    );
+    expect(everything(result)).toEqual([]);
+    // Or it goes with the loosening it no longer fully describes.
+    expect(
+      everything(
+        compare(
+          { guard: "requireAuth", approval: approval("requireOwner") },
+          "requireAdmin",
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails an approval dropped while the entry stays as weak", () => {
+    const result = compare(
+      { guard: "requireAuth", approval: approval("requireAdmin") },
+      "requireAuth",
+    );
+    expect(result.unapproved).toEqual([
+      `${TABLE_FILE}:3  "fooAction" under "${FILE}" drops the approval record of its earlier loosening ("from": "requireAdmin") while it stays "requireAuth". Keep the record next to the entry: it says who approved that more people may call the action, and why.`,
+    ]);
+    // Once the entry is strict again, the record goes with the loosening.
+    expect(
+      everything(
+        compare(
+          { guard: "requireAuth", approval: approval("requireAdmin") },
+          "requireAdmin",
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [
+      "an approval without a loosening",
+      "requireAdmin",
+      `"from": "requireOwner"`,
+      `it is "requireAdmin" on the base and "requireAdmin" now.`,
+    ],
+    [
+      "an approval on a stricter entry",
+      "requireAuth",
+      `"from": "requireOwner"`,
+      `it is "requireAuth" on the base and "requireAdmin" now.`,
+    ],
+    [
+      "an approval on a new action with a guard",
+      undefined,
+      `"from": "requireOwner"`,
+      `it is new and "requireAdmin" now.`,
+    ],
+  ])("fails %s", (_case, base, from, state) => {
+    const result = compare(base, {
+      guard: "requireAdmin",
+      approval: approval("requireOwner"),
+    });
+    expect(failures(result)).toEqual([]);
+    expect(result.unapproved).toEqual([
+      expect.stringContaining(
+        `has an approval record (${from}), but this change does not loosen it: ${state}`,
+      ),
+    ]);
+  });
+
+  it("fails an earlier approval whose from changes while the entry stays", () => {
+    const result = compare(
+      { guard: "requireAuth", approval: approval("requireAdmin") },
+      { guard: "requireAuth", approval: approval("requireOwner") },
+    );
+    expect(result.unapproved).toEqual([
+      `${TABLE_FILE}:3  "fooAction" under "${FILE}" has an approval record ("from": "requireOwner"), but this change does not loosen it: it is "requireAuth" on the base and "requireAuth" now. A record comes only with the loosening it approves, and its "from" never changes later; remove it, or restore the record of the base.`,
+    ]);
+  });
+
+  it("fails when the table on the base cannot be read", () => {
+    const result = compare("requireAdmin", "requireAuth", { baseTable: "[]" });
+    expect(result.problems).toEqual([
+      `The copy of ${TABLE_FILE} on the base (origin/main at 1234567) cannot be read, so the check cannot tell which entries are weaker: ${TABLE_FILE} must be an object: { "<module>": { "<action>": "<guard>" } }.`,
+    ]);
+    expect(result.loosened).toBeUndefined();
+  });
+
+  it("does not compare without a base", () => {
+    const result = check(fooModule("requireAuth"), {
+      table: tableOf({ fooAction: "requireAuth" }),
+    });
+    expect(result.loosened).toBeUndefined();
+    expect(result.unapproved).toEqual([]);
+  });
+
+  describe("the record", () => {
+    /** The problems of a record on fooAction listed as `value`. */
+    const problemsOf = (value) =>
+      checkApprovals(
+        parseTable(JSON.stringify(tableOf({ fooAction: value }), null, 2))
+          .entries,
+        TODAY,
+      );
+    const where = `${TABLE_FILE}:3  the approval of "fooAction" under "${FILE}"`;
+
+    it("passes a complete record", () => {
+      const { problems, invalid } = problemsOf({
+        guard: "requireAuth",
+        approval: approval("requireAdmin", { approvedOn: TODAY }),
+      });
+      expect(problems).toEqual([]);
+      expect(invalid.size).toBe(0);
+    });
+
+    it.each([
+      [
+        "not an object",
+        { guard: "requireAuth", approval: "yes" },
+        `${where} must be an object with "from", "reason", "approvedBy", "approvedOn".`,
+      ],
+      [
+        "a list",
+        { guard: "requireAuth", approval: [] },
+        `${where} must be an object with "from", "reason", "approvedBy", "approvedOn".`,
+      ],
+      [
+        "without from",
+        { guard: "requireAuth", approval: approval(undefined) },
+        `${where}: "from" must be what the entry was before it was loosened: "requireAdmin", "requireOwner". An entry that is not weaker than before needs no approval; remove it.`,
+      ],
+      [
+        "with a from that is not stricter",
+        { guard: "requireAdmin", approval: approval("requireAuth") },
+        `${where}: "from" must be what the entry was before it was loosened: "requireOwner". An entry that is not weaker than before needs no approval; remove it.`,
+      ],
+      [
+        'with "from": "new" on an entry with a guard',
+        { guard: "requireAuth", approval: approval("new") },
+        `${where}: "from" must be what the entry was before it was loosened: "requireAdmin", "requireOwner". An entry that is not weaker than before needs no approval; remove it.`,
+      ],
+      [
+        "on the strictest entry",
+        { guard: "requireOwner", approval: approval("requireOwner") },
+        `${where}: requireOwner is the strictest entry, so it needs no approval; remove it.`,
+      ],
+      [
+        "on a public entry with a misspelt from",
+        { public: "Sign-up.", approval: approval("requireAdmn") },
+        `${where}: "from" must be what the entry was before it was loosened: "requireAuth", "requireAdmin", "requireOwner", "new" ("new" for a new action). An entry that is not weaker than before needs no approval; remove it.`,
+      ],
+      [
+        "without a reason",
+        {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", { reason: undefined }),
+        },
+        `${where}: "reason" must explain it in at least a sentence.`,
+      ],
+      [
+        "with a short reason",
+        {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", { reason: " ok, approved  " }),
+        },
+        `${where}: "reason" must explain it in at least a sentence.`,
+      ],
+      [
+        "without approvedBy",
+        {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", { approvedBy: undefined }),
+        },
+        `${where}: "approvedBy" must be the GitHub login of the person who approved it, as "@login".`,
+      ],
+      [
+        "with a name instead of a login",
+        {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", { approvedBy: "the code owner" }),
+        },
+        `${where}: "approvedBy" must be the GitHub login of the person who approved it, as "@login".`,
+      ],
+      [
+        "with a login that GitHub would not allow",
+        {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", { approvedBy: "@-owner" }),
+        },
+        `${where}: "approvedBy" must be the GitHub login of the person who approved it, as "@login".`,
+      ],
+      [
+        "without approvedOn",
+        {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", { approvedOn: undefined }),
+        },
+        `${where}: "approvedOn" must be the day of the approval (YYYY-MM-DD).`,
+      ],
+      [
+        "with a day that does not exist",
+        {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", { approvedOn: "2026-02-30" }),
+        },
+        `${where}: "approvedOn" must be the day of the approval (YYYY-MM-DD).`,
+      ],
+      [
+        "with another date format",
+        {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", { approvedOn: "18.12.2026" }),
+        },
+        `${where}: "approvedOn" must be the day of the approval (YYYY-MM-DD).`,
+      ],
+      [
+        "dated after today",
+        {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", { approvedOn: "2026-12-20" }),
+        },
+        `${where}: "approvedOn" is 2026-12-20, after today (2026-12-19).`,
+      ],
+    ])("fails a record %s", (_case, value, message) => {
+      const { problems, invalid } = problemsOf(value);
+      expect(problems).toEqual([message]);
+      expect([...invalid]).toEqual([`${FILE}#fooAction`]);
+    });
+
+    it("lists every problem of a record, and reports it once, not again in the comparison", () => {
+      const result = compare("requireAdmin", {
+        guard: "requireAuth",
+        approval: { from: "requireAdmin" },
+      });
+      expect(result.problems).toEqual([
+        `${where}: "reason" must explain it in at least a sentence.`,
+        `${where}: "approvedBy" must be the GitHub login of the person who approved it, as "@login".`,
+        `${where}: "approvedOn" must be the day of the approval (YYYY-MM-DD).`,
+      ]);
+      expect(result.unapproved).toEqual([]);
+      expect(result.loosened).toEqual([]);
+    });
+  });
+
+  it("dates approvals in German time", () => {
+    // 23:30 UTC on 19 December is already 20 December in Germany.
+    expect(germanDay(new Date("2026-12-19T23:30:00Z"))).toBe("2026-12-20");
+    expect(germanDay(new Date("2026-07-01T21:59:00Z"))).toBe("2026-07-01");
+    expect(germanDay(new Date("2026-07-01T22:00:00Z"))).toBe("2026-07-02");
+  });
+});
+
 describe("the guards", () => {
   it("fails when auth-guards.ts no longer exports a guard", () => {
     const result = evaluate({
@@ -1053,6 +1560,68 @@ describe("this repository", () => {
   });
 });
 
+// The committed table as the base: loosening deleteChildAction in the code
+// and the table passes the guard check, but not the comparison, until a
+// person's approval is recorded next to it.
+describe("this repository, loosened", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const read = (file) => readFileSync(join(root, file), "utf8");
+  const file = "src/features/children/actions.ts";
+  const loosened = () =>
+    listSourceFiles(root).map((path) => {
+      const text = read(path);
+      if (path !== file) return { file: path, text };
+      const start = text.indexOf("export const deleteChildAction");
+      const guard = text.indexOf("await requireAdmin();", start);
+      return {
+        file: path,
+        text: `${text.slice(0, guard)}await requireAuth();${text.slice(guard + "await requireAdmin();".length)}`,
+      };
+    });
+  const run = (entry) => {
+    const table = JSON.parse(read(TABLE_FILE));
+    table[file].deleteChildAction = entry;
+    return evaluate({
+      sources: loosened(),
+      guardsText: read(GUARDS_FILE),
+      tableText: JSON.stringify(table, null, 2),
+      base: { label: "HEAD", tableText: read(TABLE_FILE) },
+      today: "2026-12-19",
+    });
+  };
+
+  it("fails deleteChildAction requireAdmin -> requireAuth in the code and the table, without an approval", () => {
+    const result = run("requireAuth");
+    expect(failures(result)).toEqual([]);
+    expect(result.unapproved).toEqual([
+      expect.stringMatching(
+        /^scripts\/action-guards\.json:\d+ {2}"deleteChildAction" under "src\/features\/children\/actions\.ts" is requireAuth \(any signed-in user, including every Schulbegleiter\), but it is requireAdmin /,
+      ),
+    ]);
+  });
+
+  it("passes it with a complete approval", () => {
+    const result = run({
+      guard: "requireAuth",
+      approval: {
+        from: "requireAdmin",
+        reason: "Only an example: no Schulbegleiter may ever delete a child.",
+        approvedBy: "@code-owner",
+        approvedOn: "2026-12-19",
+      },
+    });
+    expect([...failures(result), ...result.unapproved]).toEqual([]);
+    expect(result.loosened).toEqual([
+      {
+        file,
+        action: "deleteChildAction",
+        from: "requireAdmin",
+        to: "requireAuth",
+      },
+    ]);
+  });
+});
+
 // The CLI end to end, on a throwaway project.
 describe("main", () => {
   let root;
@@ -1061,6 +1630,8 @@ describe("main", () => {
     cwd: root,
     log: (text) => output.push(text),
     error: (text) => output.push(text),
+    // Not CI, whatever runs the tests: --base is optional there.
+    env: {},
   });
   const write = (path, text) => {
     mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -1068,6 +1639,22 @@ describe("main", () => {
   };
   const writeTable = (table) =>
     write(TABLE_FILE, JSON.stringify(table, null, 2) + "\n");
+  /** loadDemoAction as requireAuth with an approval dated `approvedOn`. */
+  const tableWithApproval = (approvedOn) =>
+    writeTable({
+      "src/app/demo/actions.ts": {
+        loadDemoAction: {
+          guard: "requireAuth",
+          approval: {
+            from: "requireAdmin",
+            reason: "An example of a loosening, approved by a person.",
+            approvedBy: "@code-owner",
+            approvedOn,
+          },
+        },
+      },
+      "src/features/demo/actions.ts": { removeDemoAction: "requireAdmin" },
+    });
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "action-guards-"));
@@ -1200,10 +1787,149 @@ describe("main", () => {
     );
   });
 
-  it("takes no arguments", () => {
+  describe("with --base", () => {
+    const git = (...args) =>
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.com",
+          "-c",
+          "commit.gpgsign=false",
+          ...args,
+        ],
+        { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+    const commitAll = (message) => {
+      git("add", "-A");
+      git("commit", "-q", "-m", message);
+    };
+    const removeDemo = (guard) =>
+      write(
+        "src/features/demo/actions.ts",
+        actionsModule(`export const removeDemoAction = serverAction(async (id: string) => {
+          await ${guard}();
+          await DemoFacade.remove(id);
+        });`),
+      );
+    const tableWith = (removeDemoAction) =>
+      writeTable({
+        "src/app/demo/actions.ts": { loadDemoAction: "requireAuth" },
+        "src/features/demo/actions.ts": { removeDemoAction },
+      });
+
+    beforeEach(() => {
+      git("init", "-q", "-b", "main");
+      commitAll("base");
+      git("checkout", "-q", "-b", "feature");
+    });
+
+    it("compares with the table at the merge base", () => {
+      removeDemo("requireOwner");
+      tableWith("requireOwner");
+      commitAll("stricter");
+      expect(main(["--base", "main"], io())).toBe(0);
+      const commit = git("rev-parse", "--short=7", "main").trim();
+      expect(output).toEqual([
+        `All 2 Server Actions in 2 "use server" modules start with the sign-in or role check that ${TABLE_FILE} lists (1 requireAuth, 0 requireAdmin, 1 requireOwner, none public). Compared with the base (main at ${commit}), no entry is weaker.`,
+      ]);
+    });
+
+    it("fails a weaker entry without an approval, also before it is committed", () => {
+      removeDemo("requireAuth");
+      tableWith("requireAuth");
+      expect(main(["--base=main"], io())).toBe(1);
+      expect(output.join("\n")).toContain(
+        `"removeDemoAction" under "src/features/demo/actions.ts" is requireAuth (any signed-in user, including every Schulbegleiter), but it is requireAdmin (admins and the Hauptadmin, once they have set up 2FA) on the base.`,
+      );
+    });
+
+    it("compares with the merge base, not with a base that moved on", () => {
+      // The base loosens the action after the branch was made, with an
+      // approval; the branch still has the old entry and is not weaker.
+      git("checkout", "-q", "main");
+      removeDemo("requireAuth");
+      tableWith({
+        guard: "requireAuth",
+        approval: {
+          from: "requireAdmin",
+          reason: "An example of a loosening on the base branch.",
+          approvedBy: "@code-owner",
+          approvedOn: "2026-12-01",
+        },
+      });
+      commitAll("loosened on main");
+      git("checkout", "-q", "feature");
+      expect(main(["--base", "main"], io())).toBe(0);
+    });
+
+    it("treats every action as new when the base has no table yet", () => {
+      git("rm", "-q", TABLE_FILE);
+      git("commit", "-q", "-m", "no table");
+      git("checkout", "-q", "-b", "with-table");
+      git("checkout", "-q", "main", "--", ".");
+      writeTable({
+        "src/app/demo/actions.ts": { loadDemoAction: "requireAuth" },
+        "src/features/demo/actions.ts": { removeDemoAction: "requireAdmin" },
+      });
+      expect(main(["--base", "feature"], io())).toBe(0);
+      expect(output.join("\n")).toMatch(
+        /Compared with the base \(feature at [0-9a-f]{7}, without a table yet\), no entry is weaker\.$/,
+      );
+    });
+
+    it("fails when git cannot find the base", () => {
+      expect(main(["--base", "origin/gone"], io())).toBe(2);
+      expect(output.join("\n")).toMatch(
+        /^Could not read scripts\/action-guards\.json at the merge base of origin\/gone and HEAD\. Is the base fetched, with enough history for a merge base\?\n/,
+      );
+    });
+  });
+
+  it.each([
+    [["--base"], "--base needs a git ref"],
+    [["--base="], "--base needs a git ref"],
+    [["--base", "--fix"], '--base must be a git ref, got "--fix"'],
+    [["--base", "a", "--base", "b"], "--base given twice"],
+    [["main"], "Unknown argument: main"],
+  ])("refuses %j", (argv, message) => {
+    expect(main(argv, io())).toBe(2);
+    expect(output).toEqual([
+      `${message}\n\nUsage: node scripts/check-action-guards.mjs [--base <git ref>]`,
+    ]);
+  });
+
+  it("requires --base in CI, so that the comparison cannot be left out", () => {
+    for (const CI of ["true", "1", "TRUE"]) {
+      output = [];
+      expect(main([], { ...io(), env: { CI } })).toBe(2);
+      expect(output).toEqual([
+        "In CI, --base is required: without it the check cannot tell whether an entry of the table is weaker than on the base.\n\nUsage: node scripts/check-action-guards.mjs [--base <git ref>]",
+      ]);
+    }
+    expect(parseArgs([], { CI: "false" })).toEqual({ base: undefined });
+    expect(parseArgs(["--base", "x"], { CI: "true" })).toEqual({ base: "x" });
+  });
+
+  it("dates approvals with the German day of `now`", () => {
+    tableWithApproval("2026-12-20");
+    expect(main([], { ...io(), now: new Date("2026-12-19T23:30:00Z") })).toBe(
+      0,
+    );
+    expect(main([], { ...io(), now: new Date("2026-12-19T22:30:00Z") })).toBe(
+      1,
+    );
+    expect(output.at(-1)).toContain(
+      '"approvedOn" is 2026-12-20, after today (2026-12-19).',
+    );
+  });
+
+  it("takes no other arguments than --base", () => {
     expect(main(["--fix"], io())).toBe(2);
     expect(output).toEqual([
-      "Usage: node scripts/check-action-guards.mjs (takes no arguments)",
+      "Unknown argument: --fix\n\nUsage: node scripts/check-action-guards.mjs [--base <git ref>]",
     ]);
   });
 });

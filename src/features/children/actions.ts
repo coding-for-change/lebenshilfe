@@ -20,7 +20,7 @@ import type {
   HistoryQuery,
 } from "./schemas";
 import { HistoryQuerySchema } from "./schemas";
-import { resolveHistoryPeriod, historyRange } from "./history-period";
+import { resolveHistoryPeriod, historyRange, monthOf } from "./history-period";
 import { UserError } from "@/lib/action-result";
 import { isoDateInBerlin, todayIsoBerlin } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
@@ -143,6 +143,10 @@ export const listWorkEventsForChildAction = serverAction(
       historyRange(period),
       period.order,
     );
+    // Corrections the Schulbegleiter has not confirmed yet, which the admin
+    // can take back ("Korrektur zurücknehmen"), and the signed originals
+    // that would come back.
+    const takeBacks = await ChildrenFacade.findCorrectionsToTakeBack(events);
 
     // Fetch each signed event's signature once, in parallel; failed/missing
     // fetches just leave the row without an image rather than aborting the
@@ -186,6 +190,14 @@ export const listWorkEventsForChildAction = serverAction(
         deleted: e.deleted,
         signed: !!e.signatureKey,
         signatureBase64: signaturesByEventId.get(e.id) ?? null,
+        canTakeBackCorrection: takeBacks.corrections.has(e.id),
+        // A deleted, signed entry whose correction can be taken back: taking
+        // it back brings this entry back with its signature.
+        hasCorrectionToTakeBack: takeBacks.originals.has(e.id),
+        // The month of that correction, where it is taken back: an admin may
+        // have moved it to another month. Only the month, nothing else about
+        // the correction.
+        correctionToTakeBackMonth: monthOf(takeBacks.originals.get(e.id)),
       })),
     };
   },
@@ -220,6 +232,18 @@ export const restoreWorkEventAsAdminAction = serverAction(
   async (id: string) => {
     const actor = auditActor(await requireAdmin());
     await ChildrenFacade.restoreWorkEventAsAdmin(actor, id);
+    revalidatePath(ROUTE);
+    return { success: true as const };
+  },
+);
+
+// "Korrektur zurücknehmen": takes back an admin's correction the
+// Schulbegleiter has not confirmed yet; the signed entry it replaced counts
+// again, with its signature.
+export const takeBackCorrectionAsAdminAction = serverAction(
+  async (id: string) => {
+    const actor = auditActor(await requireAdmin());
+    await ChildrenFacade.takeBackCorrectionAsAdmin(actor, id);
     revalidatePath(ROUTE);
     return { success: true as const };
   },

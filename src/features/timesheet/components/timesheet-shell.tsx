@@ -48,7 +48,6 @@ import { useBerlinToday } from "@/hooks/use-berlin-today";
 import type { ChildOption } from "./children-filter";
 import type { ChildAbsence, Event, Schedule } from "@/generated/prisma";
 import type { AssignmentsByWeekday } from "../weekday";
-import { entriesAwaitingConfirmation } from "../pending-confirmations";
 
 type EventWithChild = Event & {
   child: { firstName: string; lastName: string } | null;
@@ -110,6 +109,12 @@ type Props = {
   currentUser: { id: string; name: string; email: string };
   assignedChildren: ChildOption[];
   events: EventWithChild[];
+  /**
+   * Work and indirect entries an admin created, corrected or restored on the
+   * user's behalf, which await their confirming signature. Of any date, not
+   * only of the range `events` covers.
+   */
+  awaitingConfirmation: EventWithChild[];
   schedules: Schedule[];
   lockedMonthKeys: string[];
   childAbsences: ChildAbsenceItem[];
@@ -156,6 +161,7 @@ export function SchoolAssistantApp({
   currentUser,
   assignedChildren,
   events,
+  awaitingConfirmation,
   schedules,
   lockedMonthKeys,
   childAbsences,
@@ -182,7 +188,8 @@ export function SchoolAssistantApp({
   const [newEntryOpen, setNewEntryOpen] = useState(false);
   // The date a new entry starts with: the selected day when the form opened.
   // It stays put while the form is open, so a new day (below) doesn't reset a
-  // half-filled form.
+  // half-filled form; the form then says at the field that the date is no
+  // longer today.
   const [newEntryDate, setNewEntryDate] = useState(today);
   const [confirmDismissed, setConfirmDismissed] = useState(false);
 
@@ -226,14 +233,6 @@ export function SchoolAssistantApp({
     }
     setActiveTab(id);
   };
-
-  // Work and indirect entries an admin created, edited or restored on the
-  // Schulbegleiter's behalf are stored without a signatureKey. They await the
-  // Schulbegleiter's confirming signature.
-  const unconfirmedWorkEvents = useMemo(
-    () => entriesAwaitingConfirmation(events),
-    [events],
-  );
 
   const greeting = useMemo(() => greet(currentUser.name), [currentUser.name]);
 
@@ -448,6 +447,7 @@ export function SchoolAssistantApp({
         <NewEntrySheet
           open={newEntryOpen}
           onOpenChange={setNewEntryOpen}
+          todayIso={todayIso}
           defaultDate={newEntryDate}
           assignedChildren={assignedChildren}
           assignmentsByWeekday={assignmentsByWeekday}
@@ -466,10 +466,10 @@ export function SchoolAssistantApp({
         />
 
         <ConfirmChangesDialog
-          open={unconfirmedWorkEvents.length > 0 && !confirmDismissed}
+          open={awaitingConfirmation.length > 0 && !confirmDismissed}
           onLater={() => setConfirmDismissed(true)}
           onConfirmed={() => setConfirmDismissed(true)}
-          events={unconfirmedWorkEvents.map((e) => ({
+          events={awaitingConfirmation.map((e) => ({
             id: e.id,
             date: e.date,
             startTime: e.startTime,

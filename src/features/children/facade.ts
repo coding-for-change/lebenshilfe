@@ -1,3 +1,5 @@
+import "server-only";
+
 import {
   AbsenceSchema,
   AssignmentSchema,
@@ -20,6 +22,7 @@ import {
 } from "./schemas";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
+import type { Event } from "@/generated/prisma";
 import {
   createAssignment,
   createChild,
@@ -60,6 +63,14 @@ import {
   restoreWorkEventAsAdmin,
   countSignatureKeyReferences,
   deleteSignatureFile,
+  recordReplacedSignatureDeleted,
+  findEventById,
+  listEntryVersions,
+  findOverlappingEntries,
+  listOpenCorrectionsOf,
+  runInEntryTransaction,
+  takeBackCorrectionRows,
+  type Db,
 } from "./services";
 import { UserError } from "@/lib/action-result";
 
@@ -118,29 +129,110 @@ function childFieldsFromUpdate(input: UpdateChildInput) {
 }
 
 /**
- * Deletes the image of a signature an entry lost on restore, once no entry or
- * request points at it any more; otherwise it would stay in storage for good,
- * since a Schulbegleiter's deletion only finds files through those rows.
- * Storage is not part of the restore's transaction: the restore stands either
- * way, and a file that could not be removed is logged with its key (made of
- * IDs, no names) so it can be removed by hand.
+ * A restore keeps only the latest signature it took off an entry
+ * (`previousSignatureKey`, see restoreWorkEventAsAdmin). The image of the one
+ * it replaced is deleted once no row points at it any more (review of #380,
+ * Y5). Otherwise it would stay in storage with no row leading to it: the
+ * data export, which finds a person's images through their rows, would miss
+ * it, and under a request key of an earlier app version (outside the
+ * person's storage folders) even the Schulbegleiter's deletion would. An
+ * image another row still points at stays. Storage is not part of the
+ * restore's transaction, so the restore stands either way; the deletion has
+ * an audit record of its own (counts only), and a failure is logged without
+ * the key.
  */
-async function removeSignatureFileIfUnused(key: string, eventId: string) {
+async function deleteReplacedSignatureImage(
+  actor: AuditActor,
+  entry: Event,
+  key: string,
+) {
   try {
     if ((await countSignatureKeyReferences(key)) > 0) return;
-    const { failed, firstError } = await deleteSignatureFile(key);
+    const { deleted, failed, firstError } = await deleteSignatureFile(key);
     if (failed.length > 0) {
       logger.error(
-        { err: firstError, eventId, failedObjectKeys: failed },
-        "[children] could not delete the signature file of a restored entry",
+        { err: firstError, eventId: entry.id, failedFiles: failed.length },
+        "[children] could not delete the signature image a restore replaced",
       );
     }
+    await recordReplacedSignatureDeleted(actor, entry, {
+      deleted,
+      failed: failed.length,
+    });
   } catch (err) {
     logger.error(
-      { err, eventId, failedObjectKeys: [key] },
-      "[children] could not delete the signature file of a restored entry",
+      { err, eventId: entry.id },
+      "[children] could not delete the signature image a restore replaced",
     );
   }
+}
+
+// ----- Taking back a correction ("Korrektur zurücknehmen") -----------------
+
+const CANNOT_TAKE_BACK = "Die Korrektur kann nicht zurückgenommen werden:";
+
+/**
+ * Whether an admin's correction can be taken back, and the signed entry it
+ * replaced. Taking it back makes that signed entry count again with no new
+ * signature, so it is allowed only while the Schulbegleiter has not
+ * confirmed the correction and nothing else counts for that time:
+ * - the correction is live and unsigned, and it replaced an entry that is
+ *   deleted and still signed;
+ * - no other version of that entry (rows linked through `replacesEventId`,
+ *   both ways) is live;
+ * - no other live work or indirect entry of the same Schulbegleiter for the
+ *   same child overlaps the original's time on the original's day (the rule
+ *   of #412). Such an entry is not linked to the original: the Schulbegleiter
+ *   entered the time again, say after deleting the correction or after the
+ *   correction moved the entry to another day. Bringing the signed original
+ *   back next to it would bill the same hours twice (review of #380, T1).
+ * Only entries of a child can be taken back: the history that offers it is a
+ * child's, and the rule above is about a child. Otherwise `refusal` says why
+ * not.
+ */
+async function checkCorrectionTakeBack(
+  correction: Event | null,
+  db?: Db,
+): Promise<{ predecessor: Event } | { refusal: string }> {
+  if (!correction) return { refusal: "Eintrag nicht gefunden." };
+  const refuse = (why: string) => ({ refusal: `${CANNOT_TAKE_BACK} ${why}` });
+  if (correction.deleted) return refuse("Sie ist gelöscht.");
+  if (correction.signatureKey) {
+    return refuse("Die Schulbegleitung hat sie schon bestätigt.");
+  }
+  const predecessor = correction.replacesEventId
+    ? await findEventById(correction.replacesEventId, db)
+    : null;
+  if (!predecessor) return refuse("Dieser Eintrag ist keine Korrektur.");
+  if (!predecessor.deleted) {
+    return refuse("Der ursprüngliche Eintrag ist nicht gelöscht.");
+  }
+  if (!predecessor.signatureKey) {
+    return refuse("Der ursprüngliche Eintrag ist nicht unterschrieben.");
+  }
+  const versions = await listEntryVersions(correction, db);
+  if (versions.some((v) => v.id !== correction.id && !v.deleted)) {
+    return refuse("Von diesem Eintrag gilt noch eine andere Version.");
+  }
+  if (!correction.childId) return refuse("Sie gehört zu keinem Kind.");
+  const overlapping = await findOverlappingEntries(
+    {
+      userId: predecessor.userId,
+      childId: correction.childId,
+      date: predecessor.date,
+      // Billed entries always have times; one without counts as the day.
+      startTime: predecessor.startTime ?? "00:00",
+      endTime: predecessor.endTime ?? "24:00",
+      excludeIds: [correction.id, predecessor.id],
+    },
+    db,
+  );
+  if (overlapping.length > 0) {
+    return refuse(
+      "Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.",
+    );
+  }
+  return { predecessor };
 }
 
 export const ChildrenFacade = {
@@ -397,7 +489,15 @@ export const ChildrenFacade = {
     input: UpdateWorkEventInput,
   ) {
     const parsed = UpdateWorkEventSchema.parse(input);
-    return updateWorkEventAsAdmin(id, parsed, actor);
+    // The dialog was opened on an older state of the entry: the
+    // Schulbegleiter withdrew or confirmed it since (updateWorkEventAsAdmin).
+    const updated = await updateWorkEventAsAdmin(id, parsed, actor);
+    if (!updated) {
+      throw new UserError(
+        "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.",
+      );
+    }
+    return updated;
   },
 
   async deleteWorkEventAsAdmin(actor: AuditActor, id: string) {
@@ -405,17 +505,91 @@ export const ChildrenFacade = {
   },
 
   // A restored work or indirect entry comes back without a signature: the
-  // Schulbegleiter confirms it again before it is billed. A sick day keeps
-  // its signature (see restoreWorkEventAsAdmin).
+  // Schulbegleiter confirms it again before it is billed. The signature image
+  // is kept, and a sick day keeps its signature (see restoreWorkEventAsAdmin).
+  // The image of an older signature the row no longer remembers is deleted
+  // once nothing points at it (deleteReplacedSignatureImage).
   async restoreWorkEventAsAdmin(actor: AuditActor, id: string) {
-    const { restored, removedSignatureKey } = await restoreWorkEventAsAdmin(
+    const { restored, replacedSignatureKey } = await restoreWorkEventAsAdmin(
       id,
       actor,
     );
-    if (removedSignatureKey) {
-      await removeSignatureFileIfUnused(removedSignatureKey, restored.id);
+    if (replacedSignatureKey) {
+      await deleteReplacedSignatureImage(actor, restored, replacedSignatureKey);
     }
     return restored;
+  },
+
+  /**
+   * "Korrektur zurücknehmen": an admin takes back a correction the
+   * Schulbegleiter has not confirmed yet (see checkCorrectionTakeBack). In one
+   * transaction the correction is soft-deleted and the entry it replaced
+   * comes back with its signature unchanged, so nobody has to sign again and
+   * the export bills it as signed. One call takes back one correction, the
+   * latest: if the predecessor was itself a correction the Schulbegleiter
+   * confirmed, that one counts again. The transaction locks the child first
+   * (runInEntryTransaction): the checks then see every entry of the child,
+   * also one the Schulbegleiter was saving at that moment, and a restore of
+   * the same entry waits instead of deadlocking. Allowed also in a month the
+   * Schulbegleiter handed over: the month lock is for their own changes.
+   */
+  async takeBackCorrectionAsAdmin(actor: AuditActor, id: string) {
+    return runInEntryTransaction(id, async (tx) => {
+      const check = await checkCorrectionTakeBack(
+        await findEventById(id, tx),
+        tx,
+      );
+      if ("refusal" in check) throw new UserError(check.refusal);
+      const done = await takeBackCorrectionRows(
+        { correctionId: id, predecessor: check.predecessor },
+        actor,
+        tx,
+      );
+      if (!done) {
+        throw new UserError(
+          `${CANNOT_TAKE_BACK} Der Eintrag wurde inzwischen geändert.`,
+        );
+      }
+      return done.restored;
+    });
+  },
+
+  /**
+   * The corrections an admin can take back now (checkCorrectionTakeBack), for
+   * the rows of a history: the IDs of the corrections, and of the signed
+   * originals a take-back would bring back with their signature, each with
+   * the date of its correction. An admin can move a correction to another
+   * month, so the open correction of a deleted, signed row is looked up too,
+   * even when it is not among `events`. Only live, unsigned corrections are
+   * checked, so a history without deleted, signed entries or open
+   * corrections costs no query.
+   */
+  async findCorrectionsToTakeBack(events: Event[]) {
+    const candidates = new Map<string, Event>();
+    for (const event of events) {
+      if (!event.deleted && !event.signatureKey && event.replacesEventId) {
+        candidates.set(event.id, event);
+      }
+    }
+    const signedOriginalIds = events
+      .filter((e) => e.deleted && e.signatureKey)
+      .map((e) => e.id);
+    if (signedOriginalIds.length > 0) {
+      for (const s of await listOpenCorrectionsOf(signedOriginalIds)) {
+        candidates.set(s.id, s);
+      }
+    }
+
+    const corrections = new Set<string>();
+    const originals = new Map<string, Date>();
+    for (const candidate of candidates.values()) {
+      const check = await checkCorrectionTakeBack(candidate);
+      if ("predecessor" in check) {
+        corrections.add(candidate.id);
+        originals.set(check.predecessor.id, candidate.date);
+      }
+    }
+    return { corrections, originals };
   },
 
   async listWorkEventsForChildInRange(childId: string, from: Date, to: Date) {

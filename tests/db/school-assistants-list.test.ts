@@ -4,10 +4,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { Role } from "@/generated/prisma";
 import { updateSchoolAssistantAction } from "@/features/school-assistants/actions";
 import {
-  SchoolAssistantsFacade,
   SchoolAssistantsTable,
   serializeProfile,
 } from "@/features/school-assistants";
+import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import { actAs } from "../session";
 import { runInTimeZone } from "../time-zone";
 import {

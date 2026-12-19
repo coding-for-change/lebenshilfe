@@ -1,10 +1,10 @@
 import { requireAdmin } from "@/lib/auth-guards";
 import {
-  SchoolAssistantsFacade,
   SchoolAssistantsTable,
   serializeProfile,
 } from "@/features/school-assistants";
-import { WorkshopsFacade } from "@/features/workshops";
+import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { WorkshopsFacade } from "@/features/workshops/facade";
 
 export default async function SchulbegleiterPage() {
   // Every admin page checks access itself. The admin layout's check is not

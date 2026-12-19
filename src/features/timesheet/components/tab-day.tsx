@@ -22,7 +22,6 @@ import {
   isSameUtcDay,
   relativeLabel,
   timeToMinutes,
-  todayBerlinUtcMidnight,
   type IsoDate,
 } from "@/lib/dates";
 import { formatDate } from "@/lib/utils";
@@ -374,11 +373,10 @@ export function TabDay({
                   : `${dayAbsences.length} zugewiesene Kinder sind krank gemeldet`}
               </p>
               {dayAbsences.map((a) => {
-                // Only while the page's "today" is still today (Berlin date,
-                // like `today` itself); the server has the final word.
-                const canCancel =
-                  a.createdByUserId === currentUserId &&
-                  isSameUtcDay(today, todayBerlinUtcMidnight());
+                // Only the Schulbegleiter's own reports. The server decides
+                // whether it is still the day of the report (by the Berlin
+                // date) and refuses otherwise.
+                const canCancel = a.createdByUserId === currentUserId;
                 return (
                   <div
                     key={a.childId}

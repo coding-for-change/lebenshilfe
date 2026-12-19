@@ -15,13 +15,14 @@
 // tells Claude to explain the change to the user instead.
 //
 // For Bash it reads the command the way the shell does:
-// - a command line that only reads (git status, cat, grep, `sed -n`, awk
-//   without output, the repository's checks and tests: isReadOnly()) passes,
-//   whatever files it names;
-// - a command that writes a guarded file itself (a redirect, `sed -i`,
-//   `cp`, `mv`, `rm`, `tee`, `patch`, inline node, python or perl code and
-//   the like) is refused in every mode: such a file is changed with Edit,
-//   whose diff the user sees;
+// - a plain command line made only of a short list of reading commands (git
+//   status, cat, grep, ..., and the repository's checks and tests in their
+//   exact forms: isReadOnly()) passes, whatever files it names;
+// - a command that writes a guarded file itself (a redirect, `sed -i`, a
+//   sed `w`, `sort -o`, `cp`, `mv`, `rm`, `tee`, `patch`, `git diff
+//   --output`, a linter's or test runner's output file, inline node,
+//   python or perl code and the like) is refused in every mode: such a file
+//   is changed with Edit, whose diff the user sees;
 // - git commands that change a guarded file on the way (`git checkout --
 //   <path>`, `git stash pop`, `git apply`, ...), the npm commands above, and
 //   writes the guard cannot follow (to "$F", by a command it does not know)
@@ -534,7 +535,18 @@ export function fileChange(path, before, after, shown = path) {
 /** A command line the shell could not run either (an unterminated quote, ...). */
 export class ShellSyntaxError extends Error {}
 
-const OUTPUT_REDIRECTS = new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
+// zsh, which runs the Bash tool here, also writes with >! and >>!.
+const OUTPUT_REDIRECTS = new Set([
+  ">",
+  ">>",
+  ">|",
+  ">!",
+  ">>!",
+  "&>",
+  "&>>",
+  "<>",
+  ">&",
+]);
 const REDIRECTS = [
   "&>>",
   "&>",
@@ -544,8 +556,10 @@ const REDIRECTS = [
   "<>",
   "<&",
   "<",
+  ">>!",
   ">>",
   ">|",
+  ">!",
   ">&",
   ">",
 ];
@@ -574,14 +588,28 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
     command = { words: [], redirects: [], input: [], pipeline };
   };
   newCommand();
-  const append = (text, { dynamic = false, quoted = false } = {}) => {
+  // The word's unquoted text, with each quoted or substituted part as "Q":
+  // where the shell would expand braces ({a,b}, {1..3}).
+  let shape = "";
+  const append = (
+    text,
+    { dynamic = false, quoted = false, literal = quoted } = {},
+  ) => {
     word ??= { text: "", dynamic: false, quoted: false };
     word.text += text;
     word.dynamic ||= dynamic;
     word.quoted ||= quoted;
+    shape += literal ? "Q" : text;
   };
   const endWord = () => {
     if (word === null) return;
+    // The shell turns {-o,x} into two words: what the guards read is not
+    // what runs.
+    if (/\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(shape)) {
+      word.dynamic = true;
+      word.braces = true;
+    }
+    shape = "";
     if (redirect === "<<" || redirect === "<<-") {
       pending.push({ command, delimiter: word.text, quoted: word.quoted });
       command.heredoc = true;
@@ -618,6 +646,7 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
     commands.push(...inner.commands);
     append(source.slice(i - (close === ")" ? 2 : 1), inner.end + 1), {
       dynamic: true,
+      literal: true,
     });
     return inner.end + 1;
   };
@@ -655,7 +684,9 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
       return { commands, end: i };
     }
     if (char === "\\") {
-      if (source[i + 1] !== "\n") append(source[i + 1] ?? "");
+      if (source[i + 1] !== "\n") {
+        append(source[i + 1] ?? "", { literal: true });
+      }
       i += 2;
     } else if (char === "'") {
       const end = source.indexOf("'", i + 1);
@@ -663,11 +694,18 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
       append(source.slice(i + 1, end), { quoted: true });
       i = end + 1;
     } else if (source.startsWith("$'", i)) {
+      // ANSI-C quoting: $'\x2do' is "-o", $'\101GENTS.md' is "AGENTS.md".
       let j = i + 2;
       let text = "";
       while (j < source.length && source[j] !== "'") {
-        text += source[j] === "\\" ? source[++j] : source[j];
-        j++;
+        if (source[j] === "\\" && j + 1 < source.length) {
+          const [decoded, length] = ansiEscape(source, j + 1);
+          text += decoded;
+          j += 1 + length;
+        } else {
+          text += source[j];
+          j++;
+        }
       }
       if (j >= source.length)
         throw new ShellSyntaxError("unterminated $' quote");
@@ -678,14 +716,16 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
       let j = i + 1;
       while (j < source.length && source[j] !== '"') {
         if (source[j] === "\\" && '"\\$`\n'.includes(source[j + 1])) {
-          if (source[j + 1] !== "\n") append(source[j + 1]);
+          if (source[j + 1] !== "\n") {
+            append(source[j + 1], { literal: true });
+          }
           j += 2;
         } else if (source.startsWith("$(", j)) {
           j = substitution(j + 2, ")");
         } else if (source[j] === "`") {
           j = substitution(j + 1, "`");
         } else {
-          append(source[j], { dynamic: source[j] === "$" });
+          append(source[j], { dynamic: source[j] === "$", literal: true });
           j++;
         }
       }
@@ -740,6 +780,7 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
         // A file descriptor number right before it belongs to the operator.
         if (word !== null && /^\d+$/.test(word.text) && !word.quoted) {
           word = null;
+          shape = "";
         } else {
           endWord();
         }
@@ -758,6 +799,45 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
   endCommand();
   if (pending.length > 0) throw new ShellSyntaxError("heredoc is not closed");
   return { commands, end: source.length };
+}
+
+const ANSI_ESCAPES = {
+  a: "\x07",
+  b: "\b",
+  e: "\x1b",
+  E: "\x1b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+  "\\": "\\",
+  "'": "'",
+  '"': '"',
+  "?": "?",
+};
+
+/**
+ * The escape of $'...' that starts at `at` (after the backslash), as bash
+ * and zsh read it: [its text, how many characters it takes].
+ */
+export function ansiEscape(source, at) {
+  const char = source[at];
+  if (char in ANSI_ESCAPES) return [ANSI_ESCAPES[char], 1];
+  const code = (pattern, base, skip) => {
+    const digits = pattern.exec(source.slice(at + skip))?.[0] ?? "";
+    return digits === ""
+      ? null
+      : [String.fromCodePoint(parseInt(digits, base)), skip + digits.length];
+  };
+  if (/[0-7]/.test(char)) return code(/^[0-7]{1,3}/, 8, 0);
+  if (char === "x") return code(/^[0-9a-fA-F]{1,2}/, 16, 1) ?? ["\\x", 1];
+  if (char === "u") return code(/^[0-9a-fA-F]{1,4}/, 16, 1) ?? ["\\u", 1];
+  if (char === "U") return code(/^[0-9a-fA-F]{1,8}/, 16, 1) ?? ["\\U", 1];
+  if (char === "c" && at + 1 < source.length) {
+    return [String.fromCharCode(source.charCodeAt(at + 1) & 0x1f), 2];
+  }
+  return [`\\${char}`, 1];
 }
 
 /** The commands in the $(...) and `...` of a text that the shell expands (an unquoted heredoc). */
@@ -1088,7 +1168,60 @@ const OPERAND_VALUES = {
   truncate: ["-s", "--size", "-r", "--reference"],
 };
 
-/** In-place edits of sed, perl, ruby and awk: the files, and the script as data. */
+/**
+ * The files a sed script writes with its w and W commands and the w flag of
+ * s, as named in it (each runs to the end of its line).
+ */
+export function sedWriteFiles(script) {
+  const files = [];
+  let i = 0;
+  // Skips a regular expression or replacement up to its delimiter `d`.
+  const skipTo = (d) => {
+    while (i < script.length && script[i] !== d && script[i] !== "\n") {
+      if (script[i] === "\\") i++;
+      i++;
+    }
+    i++;
+  };
+  const restOfLine = () => {
+    const end = script.indexOf("\n", i);
+    const file = script.slice(i, end === -1 ? script.length : end).trim();
+    i = end === -1 ? script.length : end;
+    if (file !== "") files.push(file);
+  };
+  while (i < script.length) {
+    const char = script[i];
+    i++;
+    if (char === "/") {
+      skipTo("/");
+    } else if (char === "\\") {
+      skipTo(script[i++]);
+    } else if (char === "s" || char === "y") {
+      const d = script[i++];
+      skipTo(d);
+      skipTo(d);
+      if (char === "s") {
+        while (/[gpiImMe0-9]/.test(script[i] ?? "")) i++;
+        if (script[i] === "w") {
+          i++;
+          restOfLine();
+        }
+      }
+    } else if (char === "w" || char === "W") {
+      restOfLine();
+    } else if (/[aicrR:btT]/.test(char)) {
+      // Text, a file to read or a label: up to the end of the line.
+      const end = script.indexOf("\n", i);
+      i = end === -1 ? script.length : end;
+    }
+  }
+  return files;
+}
+
+/**
+ * In-place edits of sed, perl, ruby and awk: the files, and the script as
+ * data; and the files a sed script writes itself (`w file`).
+ */
 function inPlaceWrites(name, args) {
   if (name === "sed" || name === "gsed") {
     const opts = getopt(args, [
@@ -1099,7 +1232,13 @@ function inPlaceWrites(name, args) {
       "--file",
       "--line-length",
     ]);
-    if (!opts.has("-i", "--in-place")) return [];
+    if (!opts.has("-i", "--in-place")) {
+      if (opts.has("-f", "--file")) return [];
+      const scripts = opts.values("-e", "--expression");
+      return (scripts.length > 0 ? scripts : [opts.operands[0]?.text ?? ""])
+        .flatMap(sedWriteFiles)
+        .map((file) => ({ target: word(file), data: [] }));
+    }
     const operands = opts.operands.filter((arg) => arg.text !== "");
     const scripts = opts.values("-e", "--expression", "-f", "--file");
     const files = scripts.length > 0 ? operands : operands.slice(1);
@@ -1211,6 +1350,83 @@ function gitCommand(args) {
 }
 
 /**
+ * What sort writes: the file of -o (also in a cluster, -ro x) or of any
+ * unique start of --output (--out, --outp=x); a --compress-program (any
+ * start of it) runs a program.
+ */
+function sortWrites(args, data) {
+  const writes = [];
+  for (let i = 0; i < args.length && args[i].text !== "--"; i++) {
+    const text = args[i].text;
+    const value = (rest) =>
+      rest !== undefined && rest !== ""
+        ? { ...args[i], text: rest }
+        : args[++i];
+    if (text.startsWith("--")) {
+      const [name, rest] = text.split(/=(.*)/s, 2);
+      if (/^--o(u(t(p(u(t)?)?)?)?)?$/.test(name)) {
+        const target = value(rest);
+        if (target) writes.push({ target, data });
+      } else if (/^--co/.test(name)) {
+        writes.push({ unknown: "sort --compress-program" });
+      }
+    } else if (/^-[^-]/.test(text)) {
+      for (let j = 1; j < text.length; j++) {
+        if (text[j] === "o") {
+          const target = value(text.slice(j + 1));
+          if (target) writes.push({ target, data });
+          break;
+        }
+        // Options with a value: the rest of the word, or the next one.
+        if ("ktTS".includes(text[j])) {
+          if (j === text.length - 1) i++;
+          break;
+        }
+      }
+    }
+  }
+  return writes;
+}
+
+// Test runners, linters, formatters and the package managers that run
+// them, and their options that write a file or a folder.
+const TOOLS = new Set([
+  "npx",
+  "npm",
+  "pnpm",
+  "yarn",
+  "vitest",
+  "eslint",
+  "prettier",
+  "tsc",
+]);
+const TOOL_OUTPUT =
+  /^--(output-?file|outputFile(?:\.\w+)?|cache-location|cache-file|coverage\.reports-?[dD]irectory|outDir|outFile|tsBuildInfoFile|declarationDir)(?:=(.*))?$/s;
+
+/** What a test runner, linter or formatter writes through its options. */
+function toolWrites(base, args) {
+  const writes = [];
+  const eslint = base === "eslint" || args.some((arg) => arg.text === "eslint");
+  args.forEach((arg, k) => {
+    const output = TOOL_OUTPUT.exec(arg.text);
+    const target =
+      output?.[2] !== undefined
+        ? { ...arg, text: output[2] }
+        : output || (eslint && arg.text === "-o")
+          ? args[k + 1]
+          : undefined;
+    if (target) {
+      writes.push({
+        target,
+        tree: /Dir|irectory/.test(output?.[1] ?? ""),
+        data: [],
+      });
+    }
+  });
+  return writes;
+}
+
+/**
  * What one simple command writes. Returns a list of:
  * - { target, data, tree }: it writes the file (or, with `tree`, anything
  *   below the directory) named by the word `target`; `data` is text that may
@@ -1240,8 +1456,22 @@ export function writesOf(command) {
   writes.push(...inlineCode({ ...command, args }).map((code) => ({ code })));
   const base = basename(name);
   const operands = (values = []) => getopt(args, values).operands;
+  // {-o,x} becomes words the guards do not see.
+  if (args.some((arg) => arg.braces)) {
+    writes.push({ unknown: "brace expansion" });
+  }
+  if (TOOLS.has(base)) writes.push(...toolWrites(base, args));
 
   switch (base) {
+    case "sort":
+      writes.push(...sortWrites(args, pipedData));
+      break;
+    case "uniq": {
+      // The second operand is the file it writes.
+      const output = operands(["-f", "-s", "-w"])[1];
+      if (output) writes.push({ target: output, data: pipedData });
+      break;
+    }
     case "tee":
     case "sponge":
       writes.push(...operands().map((target) => ({ target, data: pipedData })));
@@ -1332,6 +1562,15 @@ export function writesOf(command) {
     }
     case "git": {
       const { sub, rest } = gitCommand(args);
+      // git diff, log and show write their output there.
+      rest.forEach((arg, k) => {
+        const output = /^--output(?:=(.*))?$/s.exec(arg.text);
+        const target =
+          output?.[1] !== undefined
+            ? { ...arg, text: output[1] }
+            : output && rest[k + 1];
+        if (target) writes.push({ target, data: [] });
+      });
       if (sub === "checkout" || sub === "restore") {
         const opts = getopt(rest, [
           "-b",
@@ -1397,113 +1636,35 @@ export function writesOf(command) {
 
 // --- Command lines that only read ---------------------------------------------
 
-// The commands that only read the files they name and write nothing but
-// their output, each with a test of its arguments for what would make it
-// write after all. Deliberately short: a command that is not here is not
-// trusted to only read, and the guards look at what it writes instead.
+// A deliberately small and boring list of commands that only read the files
+// they name and write nothing but their output, and the checks and tests of
+// this repository in their exact forms. A command line passes only when it
+// is plain (PLAIN) and made of these alone; anything else is judged by what
+// it writes, as before.
 
-/** Whether a redirect only reads, or writes to /dev/null or a file descriptor. */
-const readsOnly = ({ op, target }) =>
-  !OUTPUT_REDIRECTS.has(op) || /^(\d+|-|\/dev\/null)$/.test(target.text);
+// What makes a line too involved to call read-only: a newline, braces
+// ({a,b} expansion), parentheses ($(...), <(...), subshells, zsh glob
+// qualifiers), backticks, $'...' escapes, any > (also >|, >! and >&), |&,
+// and a lone & (a job in the background).
+const NOT_PLAIN = /[\n{}()`>]|\$'|\|&|(?<!&)&(?!&)/;
 
-/** Whether a sed script only prints: addresses and p, P, l, =, q, Q, n, N, d, D. */
-export function sedScriptReadsOnly(script) {
-  const rest = script.replace(/\/(?:\\.|[^\\/\n])*\//g, "");
-  return /^[\d\s,$~+!{};pPl=qQnNdD]*$/.test(rest);
-}
+/** Whether no word is a variable or a glob, which could hide an option. */
+const literalWords = (args) =>
+  args.every((arg) => !arg.dynamic && !/[*?[\]]/.test(arg.text));
 
-/** `sed` that prints (no -i, no -f, no w, e or s command in its script). */
-function sedReadsOnly(args) {
-  const scripts = [];
-  const operands = [];
-  for (let i = 0; i < args.length; i++) {
-    const text = args[i].text;
-    if (/^-[nsEruz]*e$/.test(text) || text === "--expression") {
-      scripts.push(args[++i]);
-    } else if (text.startsWith("--expression=")) {
-      scripts.push({ ...args[i], text: text.slice("--expression=".length) });
-    } else if (
-      /^-[nsEruz]+$/.test(text) ||
-      /^--(quiet|silent|posix|debug|sandbox|separate|regexp-extended|null-data|zero-terminated)?$/.test(
-        text,
-      )
-    ) {
-      continue;
-    } else if (text.startsWith("-") && text !== "-") {
-      // -i, -I, --in-place, -f, -l and anything unknown.
-      return false;
-    } else {
-      operands.push(args[i]);
-    }
-  }
-  if (scripts.length === 0) scripts.push(operands[0]);
-  return scripts.every(
-    (script) =>
-      script !== undefined &&
-      !script.dynamic &&
-      sedScriptReadsOnly(script.text),
-  );
-}
-
-/**
- * Whether an awk program only prints to its output: no `print >`, no pipe,
- * no system(), getline, close() or fflush(), no @include or @load.
- */
-export function awkProgramReadsOnly(program) {
-  const code = program.replace(/"(?:\\.|[^"\\])*"/g, '""');
-  return (
-    !/\b(system|getline|close|fflush)\b|[@|]/.test(code) &&
-    !/\bprintf?\b[^;}\n]*>/.test(code)
-  );
-}
-
-/** `awk` with a program on the command line that only prints. */
-function awkReadsOnly(args) {
-  for (let i = 0; i < args.length; i++) {
-    const text = args[i].text;
-    if (text === "-F" || text === "-v") {
+/** Arguments of npm test or vitest run: paths, test names and -t <name>. */
+const testArguments = (texts) => {
+  for (let i = 0; i < texts.length; i++) {
+    if (texts[i] === "-t" && i + 1 < texts.length) {
       i++;
-    } else if (/^-[Fv]./.test(text) || text === "--") {
-      continue;
-    } else if (text.startsWith("-") && text !== "-") {
-      // -f, -i inplace, -E, -l, --include and anything unknown.
+    } else if (texts[i] !== "--" && texts[i].startsWith("-")) {
       return false;
-    } else {
-      return !args[i].dynamic && awkProgramReadsOnly(text);
     }
   }
-  return false;
-}
+  return true;
+};
 
-const GIT_LISTS_BRANCHES = new Set([
-  "-a",
-  "--all",
-  "-r",
-  "--remotes",
-  "-v",
-  "-vv",
-  "--verbose",
-  "-l",
-  "--list",
-  "--show-current",
-  "--contains",
-  "--no-contains",
-  "--merged",
-  "--no-merged",
-  "--points-at",
-  "--sort",
-  "--format",
-  "--color",
-  "--no-color",
-  "--column",
-  "--no-column",
-  "-i",
-  "--ignore-case",
-  "--abbrev",
-  "--no-abbrev",
-]);
-// git subcommands that only read the files; `--output` or an external diff
-// would make them write or run something else.
+// git subcommands that only read the files.
 const GIT_READ_ONLY = new Set([
   "status",
   "diff",
@@ -1518,153 +1679,182 @@ const GIT_READ_ONLY = new Set([
   "describe",
   "rev-list",
 ]);
+const GIT_LISTS_BRANCHES = new Set([
+  "-a",
+  "--all",
+  "-r",
+  "--remotes",
+  "-v",
+  "-vv",
+  "--verbose",
+  "-l",
+  "--list",
+  "--show-current",
+]);
 
-/** `git` with -C, --no-pager and a subcommand that only reads. */
+// --output and --ext-diff, also shortened (--outp, --ext), with or without =.
+const GIT_WRITES = /^--(o(u(t(p(u(t)?)?)?)?)?|ex(t(-(d(i(f(f)?)?)?)?)?)?)(=|$)/;
+
+/**
+ * git with -C, --no-pager or --no-optional-locks only, and a subcommand that
+ * only reads; no --output or --ext-diff (GIT_WRITES).
+ */
 function gitReadsOnly(args) {
+  if (!literalWords(args)) return false;
   let i = 0;
-  while (i < args.length && args[i].text.startsWith("-")) {
+  while (args[i]?.text.startsWith("-")) {
     if (args[i].text === "-C") {
       i += 2;
     } else if (/^(--no-pager|-P|--no-optional-locks)$/.test(args[i].text)) {
       i++;
     } else {
-      // -c, --git-dir, --exec-path and the like.
+      // -c, --exec-path, --git-dir, --work-tree and the like.
       return false;
     }
   }
   const sub = args[i]?.text;
-  const rest = args.slice(i + 1);
-  if (rest.some((arg) => /^--(output|ext-diff)(=|$)/.test(arg.text))) {
-    return false;
-  }
-  if (sub === "stash") return ["list", "show"].includes(rest[0]?.text);
+  const rest = args.slice(i + 1).map((arg) => arg.text);
+  if (rest.some((text) => GIT_WRITES.test(text))) return false;
+  if (sub === "stash") return rest[0] === "list" || rest[0] === "show";
   if (sub === "branch") {
-    const options = rest.filter((arg) => arg.text.startsWith("-"));
-    const listing = options.some((arg) => /^(-l|--list)$/.test(arg.text));
     return (
-      options.every((arg) => GIT_LISTS_BRANCHES.has(arg.text.split("=")[0])) &&
-      (listing || rest.length === options.length)
+      rest.every((text) => GIT_LISTS_BRANCHES.has(text)) ||
+      (rest.some((text) => text === "-l" || text === "--list") &&
+        rest.every(
+          (text) => GIT_LISTS_BRANCHES.has(text) || !text.startsWith("-"),
+        ))
     );
   }
   return GIT_READ_ONLY.has(sub);
 }
 
-/** `npx` running a test runner or a check that writes no file it names. */
+/**
+ * node scripts/check-*.mjs, with only --base <ref>, --min <n> and
+ * --test-report <a file below coverage/>.
+ */
+function checkReadsOnly(args) {
+  const texts = args.map((arg) => arg.text);
+  if (
+    !literalWords(args) ||
+    !/^scripts\/check-[a-z-]+\.mjs$/.test(texts[0] ?? "")
+  ) {
+    return false;
+  }
+  for (let i = 1; i < texts.length; i += 2) {
+    const [option, value = ""] = [texts[i], texts[i + 1]];
+    const ok =
+      (option === "--base" &&
+        /^[\w.~^@/-]+$/.test(value) &&
+        !value.startsWith("-")) ||
+      (option === "--min" && /^\d+$/.test(value)) ||
+      (option === "--test-report" &&
+        /^coverage\/[\w.-]+(\/[\w.-]+)*$/.test(value) &&
+        !value.includes(".."));
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/**
+ * npm test (paths, test names, -t <name>), and npm run test:coverage, lint
+ * and format:check without arguments.
+ */
+function npmReadsOnly(args) {
+  const texts = args.map((arg) => arg.text);
+  if (!literalWords(args)) return false;
+  if (texts[0] === "test") return testArguments(texts.slice(1));
+  return (
+    texts[0] === "run" &&
+    ["test:coverage", "lint", "format:check"].includes(texts[1]) &&
+    texts.length === 2
+  );
+}
+
+/**
+ * npx vitest run (paths, test names, -t <name>), npx tsc --noEmit, npx
+ * eslint with paths only, npx prettier --check with paths only.
+ */
 function npxReadsOnly(args) {
   const [tool, ...rest] = args.map((arg) => arg.text);
+  if (!literalWords(args)) return false;
+  const paths = (texts) => texts.every((text) => !text.startsWith("-"));
   switch (tool) {
     case "vitest":
-      return (
-        (rest[0] === "run" || rest.includes("--run")) &&
-        !rest.some((text) => /^(-u|--update|--outputFile)(\.|=|$)/.test(text))
-      );
+      return rest[0] === "run" && testArguments(rest.slice(1));
     case "tsc":
-      return (
-        rest.includes("--noEmit") &&
-        rest.every(
-          (text, k) =>
-            /^(--noEmit|--pretty|-p|--project)$/.test(text) ||
-            /^(-p|--project)$/.test(rest[k - 1] ?? ""),
-        )
-      );
+      return rest.length === 1 && rest[0] === "--noEmit";
     case "eslint":
-      return !rest.some((text) =>
-        /^(--fix|-o|--output-file|--init)(=|$)/.test(text),
-      );
+      return paths(rest);
     case "prettier":
-      return (
-        rest.some((text) => /^(-c|--check|-l|--list-different)$/.test(text)) &&
-        !rest.some((text) => /^(-w|--write)$/.test(text))
-      );
+      return rest[0] === "--check" && paths(rest.slice(1));
     default:
       return false;
   }
 }
 
-/** `npm test` and the npm scripts that only check. */
-function npmReadsOnly(args) {
-  const texts = args.map((arg) => arg.text);
-  const test = texts[0] === "test" || texts[0] === "t";
-  const script = test
-    ? "test"
-    : /^(run|run-script)$/.test(texts[0] ?? "")
-      ? texts[1]
-      : undefined;
-  const extra = texts.slice(test ? 1 : 2);
-  if (script === "test" || script === "test:coverage") {
-    return !extra.some((text) =>
-      /^(-u|--update|--outputFile)(\.|=|$)/.test(text),
-    );
-  }
-  return (script === "lint" || script === "format:check") && extra.length === 0;
-}
-
-const always = () => true;
+const anything = () => true;
 const READ_ONLY = {
-  cat: always,
-  head: always,
-  tail: always,
-  wc: always,
-  ls: always,
-  grep: always,
-  egrep: always,
-  fgrep: always,
+  cat: anything,
+  head: anything,
+  tail: anything,
+  wc: anything,
+  ls: anything,
+  grep: anything,
+  egrep: anything,
+  fgrep: anything,
+  cut: anything,
+  nl: anything,
+  tr: anything,
+  diff: anything,
+  cmp: anything,
+  echo: anything,
+  cd: anything,
+  pwd: anything,
+  test: anything,
+  "[": anything,
+  true: anything,
+  false: anything,
+  basename: anything,
+  dirname: anything,
+  realpath: anything,
   // --pre runs a command on every file.
-  rg: (args) => !args.some((arg) => /^--pre(=|$)/.test(arg.text)),
-  sed: sedReadsOnly,
-  awk: awkReadsOnly,
-  // -o writes the output to a file.
-  sort: (args) =>
-    !args.some(
-      (arg) =>
-        /^-[^-]*o/.test(arg.text) ||
-        /^--(output|compress-program)(=|$)/.test(arg.text),
-    ),
-  // A second operand is the file it writes.
-  uniq: (args) => getopt(args, ["-f", "-s", "-w"]).operands.length <= 1,
-  cut: always,
-  nl: always,
-  tr: always,
-  diff: always,
-  cmp: always,
-  jq: always,
-  echo: always,
-  printf: always,
-  true: always,
-  false: always,
-  test: always,
-  "[": always,
-  cd: always,
-  pwd: always,
-  basename: always,
-  dirname: always,
-  realpath: always,
-  // The head of a loop; the commands of its body are checked on their own.
-  for: always,
+  rg: (args) =>
+    literalWords(args) && !args.some((arg) => /^--pre/.test(arg.text)),
+  jq: (args) =>
+    literalWords(args) &&
+    !args.some((arg) => /^--(raw|slurp)file/.test(arg.text)),
   git: gitReadsOnly,
-  // The repository's own checks.
-  node: (args) =>
-    /^(\.\/)?scripts\/check-[\w-]+\.mjs$/.test(args[0]?.text ?? ""),
-  npx: npxReadsOnly,
+  node: checkReadsOnly,
   npm: npmReadsOnly,
+  npx: npxReadsOnly,
 };
 
 /**
- * Whether a command line (its simpleCommands()) only reads: every command is
- * one of READ_ONLY with arguments that keep it so, no redirect writes to a
- * file, and no variable is set (PATH, GIT_EXTERNAL_DIFF or NODE_OPTIONS can
- * make a reading command run other code). Such a line changes no file, so
- * no guard asks about it.
+ * Whether a command line only reads: it is plain (no NOT_PLAIN), and every
+ * command on it is one of READ_ONLY, named as it is, with arguments that
+ * keep it so, without a variable set before it. Such a line changes no
+ * file, so no guard asks about it. Commands that run others (eval, exec,
+ * xargs, env, command, builtin, source, ., sh, bash, zsh) are not on the
+ * list, so a pipe into one of them is not read-only either.
  */
-export function isReadOnly(commands) {
-  return commands.every(
-    (command) =>
-      command.assignments.length === 0 &&
-      command.redirects.every(readsOnly) &&
-      (command.name === undefined ||
-        (Object.hasOwn(READ_ONLY, command.name) &&
-          READ_ONLY[command.name](command.args))),
-  );
+export function isReadOnly(source) {
+  if (NOT_PLAIN.test(source)) return false;
+  let commands;
+  try {
+    ({ commands } = parseShell(source));
+  } catch {
+    return false;
+  }
+  return commands.every((command) => {
+    const [name, ...args] = command.words;
+    return (
+      name !== undefined &&
+      !name.dynamic &&
+      command.redirects.every(({ op }) => !OUTPUT_REDIRECTS.has(op)) &&
+      Object.hasOwn(READ_ONLY, name.text) &&
+      READ_ONLY[name.text](args)
+    );
+  });
 }
 
 // --- Which files the dependency guard watches -------------------------------
@@ -1750,13 +1940,27 @@ export function pathMatcher(files, distinct) {
       .replace(/\/+$/, "");
     if (/[*?[{]/.test(path)) {
       const pattern = new RegExp(`(?:^|/)${globSource(path)}$`);
-      return (
-        files.some((file) =>
-          file
+      // An absolute glob (/x/.claude/hooks/*.mjs) names a file when its end
+      // is a whole guarded path, as an absolute path does.
+      const ends = /^[/~]/.test(path)
+        ? path
             .split("/")
-            .some((_, i, parts) => pattern.test(parts.slice(i).join("/"))),
+            .map((_, i, parts) => parts.slice(i).join("/"))
+            .filter((end) => end !== "")
+            .map((end) => new RegExp(`^${globSource(end)}$`))
+        : [];
+      return (
+        files.some(
+          (file) =>
+            file
+              .split("/")
+              .some((_, i, parts) => pattern.test(parts.slice(i).join("/"))) ||
+            ends.some((end) => end.test(file)),
         ) ||
-        (tree && [...ancestors].some((dir) => pattern.test(dir)))
+        (tree &&
+          [...ancestors].some(
+            (dir) => pattern.test(dir) || ends.some((end) => end.test(dir)),
+          ))
       );
     }
     if (
@@ -1900,7 +2104,12 @@ export function mentionedFile(commands, matches, names) {
       ...command.assignments.map((text) => word(text.replace(ASSIGNMENT, ""))),
     ];
     for (const candidate of words) {
-      if (matches(candidate)) return candidate.text;
+      if (matches(candidate)) {
+        // {x,AGENTS.md} stands for AGENTS.md among others.
+        return candidate.braces
+          ? (candidate.text.match(names)?.[0] ?? candidate.text)
+          : candidate.text;
+      }
       if (candidate.dynamic && names.test(candidate.text)) {
         return candidate.text.match(names)[0];
       }
@@ -2074,7 +2283,7 @@ export function commandChange(command) {
         )
       : null;
   }
-  if (isReadOnly(commands)) return null;
+  if (isReadOnly(command)) return null;
   // Variables set anywhere on the line (export NPM_CONFIG_FORCE=true; ...).
   const exported = commands.flatMap((c) => [
     ...c.assignments,

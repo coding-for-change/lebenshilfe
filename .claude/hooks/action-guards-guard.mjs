@@ -453,7 +453,17 @@ await load();
 
 // The same as in the reader (dependency-guard.mjs), which does not export
 // them.
-const OUTPUT_REDIRECTS = new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
+const OUTPUT_REDIRECTS = new Set([
+  ">",
+  ">>",
+  ">|",
+  ">!",
+  ">>!",
+  "&>",
+  "&>>",
+  "<>",
+  ">&",
+]);
 const SHELLS = /^(?:ba|z|k|da|fi)?sh$/;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const word = (text) => ({ text, dynamic: false, quoted: false });
@@ -547,13 +557,27 @@ export function isGuarded(text, { tree = false } = {}) {
   const absolute = /^[/~]/.test(path);
   if (/[*?[{]/.test(path)) {
     const pattern = new RegExp(`(?:^|/)${globSource(path)}$`);
-    return (
-      GUARDED_FILES.some((file) =>
-        file
+    // An absolute glob (/x/.claude/hooks/*.mjs) names a file when its end
+    // is a whole guarded path, as an absolute path does.
+    const ends = absolute
+      ? path
           .split("/")
-          .some((_, i, parts) => pattern.test(parts.slice(i).join("/"))),
+          .map((_, i, parts) => parts.slice(i).join("/"))
+          .filter((end) => end !== "")
+          .map((end) => new RegExp(`^${globSource(end)}$`))
+      : [];
+    return (
+      GUARDED_FILES.some(
+        (file) =>
+          file
+            .split("/")
+            .some((_, i, parts) => pattern.test(parts.slice(i).join("/"))) ||
+          ends.some((end) => end.test(file)),
       ) ||
-      (tree && [...ANCESTORS].some((dir) => pattern.test(dir)))
+      (tree &&
+        [...ANCESTORS].some(
+          (dir) => pattern.test(dir) || ends.some((end) => end.test(dir)),
+        ))
     );
   }
   if (
@@ -599,6 +623,9 @@ const READS = new Set([
   "diff",
   "cmp",
   "comm",
+  "cut",
+  "nl",
+  "tr",
   "jq",
   "ls",
   "tree",
@@ -632,6 +659,8 @@ const READS = new Set([
   "sleep",
   "date",
   "export",
+  // The head of a loop: its body's commands are checked on their own.
+  "for",
   "gh",
   "npm",
   "tsc",
@@ -775,6 +804,9 @@ function writes(command, mentioned) {
   if (base === "git") {
     const { sub, rest } = gitCommand(args);
     if (sub === undefined || GIT_READS.has(sub)) return null;
+    if (sub === "stash" && ["list", "show"].includes(rest[0]?.text)) {
+      return null;
+    }
     if (GIT_UNNAMED.has(sub)) {
       return mentioned ? { target: `git ${sub}`, git: true } : null;
     }
@@ -838,6 +870,27 @@ function writes(command, mentioned) {
     return args.some((arg) => arg.text === "-delete") ? named(true) : null;
   }
   if (base === "tee" || base === "sponge" || base === "dd") return named();
+  // What sort, uniq and cp write, the dependency guard's reader knows (sort
+  // -o, the second operand of uniq, cp's destination); commandChange()
+  // refused a guarded one already. What it cannot follow (a variable, a
+  // brace expansion, a program sort runs) asks when the line names a
+  // guarded file; a guarded file they only read passes.
+  if (base === "sort" || base === "uniq" || base === "cp") {
+    const unknown = guard
+      .writesOf({ ...command, redirects: [] })
+      .some((w) => w.unknown !== undefined || w.target?.dynamic);
+    const dynamic = words.find((w) => w.dynamic);
+    if (!mentioned || (!unknown && dynamic === undefined)) return null;
+    return { target: dynamic?.text ?? base, unsure: true };
+  }
+  // A patch may change any file; it asks when the line names a guarded one.
+  if (base === "patch") {
+    return (
+      named() ??
+      input.find((text) => GUARDED_NAMES.test(text))?.match(GUARDED_NAMES)[0] ??
+      (mentioned ? { target: "patch", unsure: true } : null)
+    );
+  }
   // Anything else may write what it is given: a guarded file among its
   // arguments, a directory above one for the commands that write trees, or
   // a guarded file named in the heredoc it reads (a patch, a script).
@@ -871,7 +924,10 @@ function mentions(commands) {
         quoted: false,
       })),
     ]) {
-      if (namesGuarded(w)) return w.text;
+      if (namesGuarded(w)) {
+        // {x,AGENTS.md} stands for AGENTS.md among others.
+        return w.braces ? (w.text.match(GUARDED_NAMES)?.[0] ?? w.text) : w.text;
+      }
       if (w.dynamic && GUARDED_NAMES.test(w.text)) {
         return w.text.match(GUARDED_NAMES)[0];
       }
@@ -916,8 +972,8 @@ const fileNamed = (text) => {
  * or a word or a git command that may stand for one, then shown as the
  * guarded file the line names: `mentioned`).
  */
-function shellAsk(why, target, mentioned, how) {
-  const standsFor = /^git |[$`]/.test(target);
+function shellAsk(why, target, mentioned, how, unsure = false) {
+  const standsFor = unsure || /^git |[$`]/.test(target);
   const named =
     fileNamed(target) !== undefined ? target : standsFor ? mentioned : null;
   const [part, risk] = (named && ABOUT[fileNamed(named)]) ?? [
@@ -953,7 +1009,7 @@ export function commandChange(command) {
         )
       : null;
   }
-  if (guard.isReadOnly(commands)) return null;
+  if (guard.isReadOnly(command)) return null;
   // What the commands write themselves, as the dependency guard reads it.
   for (const c of commands) {
     for (const write of guard.writesOf(c)) {
@@ -978,13 +1034,14 @@ export function commandChange(command) {
   for (const c of commands) {
     const found = writes(c, mentioned);
     if (found !== null) {
-      const { target, git } =
+      const { target, git, unsure } =
         typeof found === "string" ? { target: found } : found;
       return shellAsk(
         shell(target),
         target,
         mentioned,
         git ? guard.VIA_GIT : guard.VIA_SHELL,
+        unsure,
       );
     }
   }

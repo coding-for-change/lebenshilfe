@@ -578,7 +578,7 @@ export function commandChange(command) {
       ? skipsFromShell(`${SKIPS_FROM_SHELL}${unreadable}`, guard.VIA_UNREADABLE)
       : null;
   }
-  if (guard.isReadOnly(commands)) return null;
+  if (guard.isReadOnly(command)) return null;
   const mention = () =>
     guard.mentionedFile(commands, isGuardedWord, GUARDED_NAMES);
   const asks = [];

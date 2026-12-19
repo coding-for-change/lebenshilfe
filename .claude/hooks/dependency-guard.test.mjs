@@ -2066,7 +2066,7 @@ describe("findingOf", () => {
   });
 
   it("is the finding of a shell write that is refused", () => {
-    expect(isReadOnly(simpleCommands("cat package.json"))).toBe(true);
+    expect(isReadOnly("cat package.json")).toBe(true);
     expect(findingOf(bash("cp /tmp/x package.json"))).toEqual(
       refuse("package.json"),
     );

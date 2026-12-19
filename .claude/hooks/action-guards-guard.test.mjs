@@ -287,7 +287,7 @@ describe("permission modes", () => {
       call,
       bash("git checkout -- scripts/action-guards.json"),
       bash("git stash pop && cat AGENTS.md"),
-      bash("cp AGENTS.md /tmp/agents.md"),
+      bash("touch AGENTS.md"),
     ]) {
       const finding = findingOf(
         { ...each, cwd: ROOT, permission_mode: "default" },

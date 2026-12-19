@@ -110,25 +110,28 @@ async function prompt(call) {
 }
 
 describe("command lines that only read", () => {
+  // On the short list, and plain: they pass before any other check.
   it.each([
     ["git status"],
     ["git status --short -- AGENTS.md"],
     ["git diff origin/main -- AGENTS.md package.json"],
     ["git diff --stat HEAD~1"],
+    ["git diff --exit-code --stat"],
     ["git log --oneline -5 -- scripts/action-guards.json"],
     ["git show HEAD:AGENTS.md"],
     ["git rev-parse --show-toplevel"],
     ["git merge-base HEAD origin/main"],
     ["git branch"],
-    ["git branch -a --list 'fix/*'"],
+    ["git branch -a --list fix/x"],
     ["git branch --show-current"],
     ["git stash list"],
-    ["git stash show -p stash@{0} -- AGENTS.md"],
+    ["git stash show -p -- AGENTS.md"],
     ["git -C /repo status"],
     ["git --no-pager log -1"],
     ["git ls-files .claude"],
     ["git blame AGENTS.md"],
     ["cat AGENTS.md"],
+    ['cat "$f"'],
     ["head -50 AGENTS.md"],
     ["tail -n 20 .github/workflows/ci.yml"],
     ["wc -l AGENTS.md package.json"],
@@ -136,59 +139,43 @@ describe("command lines that only read", () => {
     ["grep -n 'Claude Code' AGENTS.md"],
     ["grep -rn overrides package.json .github/dependency-overrides.json"],
     ["rg -n requireAuth scripts/action-guards.json"],
-    ["sed -n p AGENTS.md"],
-    ["sed -n '/^## 7/,/^## 8/p' AGENTS.md"],
-    ["sed -n 90,120p AGENTS.md"],
-    ["sed -ne '1,5p' -e '$p' AGENTS.md"],
-    ["sed 5q AGENTS.md"],
-    ["awk '/^## 7/,/^## 8/' AGENTS.md"],
-    ["awk 'NR>=90 && NR<=120' AGENTS.md"],
-    ["awk -F: '{print $1}' package.json"],
-    ["awk '{ if (NR > 5) print }' AGENTS.md"],
-    ["awk -v n=3 'NR==n' AGENTS.md"],
-    ["cat AGENTS.md | sort | uniq -c | sort -rn | head"],
-    ["nl AGENTS.md | sed -n 90,120p"],
     ["cut -c1-80 AGENTS.md"],
+    ["nl AGENTS.md"],
     ["tr a b < AGENTS.md"],
     ["diff AGENTS.md /tmp/agents.md"],
     ["cmp AGENTS.md /tmp/agents.md"],
     ["jq .overrides package.json"],
-    ['for f in AGENTS.md package.json; do wc -l "$f"; done'],
     ["cd .claude/hooks && ls"],
-    ["pwd && echo done && printf '%s\\n' AGENTS.md"],
+    ["pwd && echo done"],
     ["basename AGENTS.md && dirname scripts/action-guards.json"],
     ["realpath AGENTS.md"],
     ["test -f AGENTS.md && [ -s package.json ] && true || false"],
-    ["timeout 5 cat AGENTS.md"],
-    // Chained, with $(...) and process substitution.
+    // Chained with ;, && and pipes between commands of the list.
     ["git status && grep -n x AGENTS.md"],
     ["git status; cat AGENTS.md"],
     ["git stash list && cat AGENTS.md"],
-    ["cat $(git rev-parse --show-toplevel)/AGENTS.md"],
-    ["diff <(git show HEAD:AGENTS.md) AGENTS.md"],
-    // Redirects that write no file.
-    ["grep -c x AGENTS.md 2>/dev/null"],
-    ["grep x AGENTS.md > /dev/null 2>&1"],
-    ["cat AGENTS.md >&2"],
-    // The repository's checks and tests.
+    ["cat AGENTS.md | head -5 | wc -l"],
+    // The repository's checks and tests, in their exact forms.
     ["node scripts/check-quality-gates.mjs --base origin/main"],
-    ["node ./scripts/check-dependency-policy.mjs"],
-    ["node scripts/check-action-guards.mjs --base origin/main 2>&1 | tail -5"],
+    [
+      "node scripts/check-changed-coverage.mjs --base origin/test/e2e-smoke --min 80",
+    ],
+    [
+      "node scripts/check-quality-gates.mjs --base origin/main --test-report coverage/test-report.json",
+    ],
+    ["node scripts/check-dependency-policy.mjs"],
     ["npx vitest run scripts .claude/hooks"],
-    ["npx vitest --run .claude/hooks/dependency-guard.test.mjs"],
+    ["npx vitest run .claude/hooks/guard-prompts.test.mjs -t refuses"],
     ["npm test"],
+    ["npm test -- src/lib"],
     ["npm run test:coverage"],
     ["npm run lint"],
     ["npm run format:check"],
     ["npx tsc --noEmit"],
-    ["npx tsc --noEmit -p tsconfig.scripts.json"],
     ["npx eslint .claude/hooks"],
     ["npx prettier --check AGENTS.md .claude/hooks"],
-    ["npx prettier -l AGENTS.md"],
   ])("lets `%s` through, in every guard", (command) => {
-    expect(dependency.isReadOnly(dependency.simpleCommands(command))).toBe(
-      true,
-    );
+    expect(dependency.isReadOnly(command)).toBe(true);
     for (const mode of ["default", "bypassPermissions"]) {
       expect(answers(bash(command), mode)).toEqual({
         dependency: null,
@@ -198,106 +185,37 @@ describe("command lines that only read", () => {
     }
   });
 
+  // Not on the list, or not plain: the guards look at what they write, and
+  // they write no guarded file, so they pass. The first six are the reads
+  // the review of #486 found let through correctly.
   it.each([
-    // git that writes a file or runs a command of its choice.
-    ["git diff --output=AGENTS.md"],
-    ["git log -p --output AGENTS.md"],
-    ["git diff --ext-diff"],
-    ["git -c core.fsmonitor=x status"],
-    ["git --git-dir=/x status"],
-    ["git branch -D old"],
-    ["git branch new-branch"],
-    ["git stash"],
-    ["git stash pop"],
-    ["git checkout -- AGENTS.md"],
-    ["git fetch"],
-    ["git"],
-    // sed that writes, runs or reads a script the guard cannot see.
-    ["sed -i '' p AGENTS.md"],
-    ["sed -n -i p AGENTS.md"],
-    ["sed -ni p AGENTS.md"],
-    ["sed -I '' p AGENTS.md"],
-    ["sed --in-place p AGENTS.md"],
-    ["sed -n 'w AGENTS.md' x"],
-    ["sed -n 's/a/b/w AGENTS.md' x"],
-    ["sed 1e x"],
-    ["sed -f script.sed AGENTS.md"],
-    ['sed -n "$S" AGENTS.md'],
-    ["sed -n '/a[/]b/p' x"],
-    ["sed"],
-    // awk that writes, pipes, runs a command or reads a program file.
-    ["awk '{print > \"AGENTS.md\"}' x"],
-    ["awk '{print $0 >> \"AGENTS.md\"}' x"],
-    ['awk \'{printf "%s", $0 > "x"}\' y'],
-    ["awk 'BEGIN { system(\"rm AGENTS.md\") }'"],
-    ["awk '{ print | \"sh\" }' x"],
-    ["awk '{ \"date\" | getline d }' x"],
-    ["awk -f prog.awk AGENTS.md"],
-    ["awk -i inplace '{print}' AGENTS.md"],
-    ['awk "$PROG" AGENTS.md'],
-    ["awk"],
-    // Output to a file, also through a pipe.
-    ["sort -o AGENTS.md AGENTS.md"],
-    ["sort -ro AGENTS.md x"],
-    ["sort --output=AGENTS.md x"],
-    ["uniq x AGENTS.md"],
-    ["rg --pre ./x.sh pattern"],
-    ["cat x > AGENTS.md"],
-    ["cat x >> y"],
-    ["cat x | tee AGENTS.md"],
+    ["sort AGENTS.md"],
+    ["sort -k 1 -t o AGENTS.md"],
+    ["uniq -c AGENTS.md"],
+    ["nl AGENTS.md | sed -n 90,120p"],
+    ['for f in AGENTS.md package.json; do wc -l "$f"; done'],
+    ["git stash show -p stash@{0} -- AGENTS.md"],
+    ["cat AGENTS.md | sort | uniq -c | sort -rn | head"],
+    ["sed -n '/^## 7/,/^## 8/p' AGENTS.md"],
+    ["awk '/^## 7/,/^## 8/' AGENTS.md"],
+    ["awk 'NR>=90 && NR<=120' AGENTS.md"],
+    ["cat $(git rev-parse --show-toplevel)/AGENTS.md"],
+    ["diff <(git show HEAD:AGENTS.md) AGENTS.md"],
+    ["grep -c x AGENTS.md 2>/dev/null"],
     ["grep x AGENTS.md > /tmp/y"],
-    ["head -1 AGENTS.md &> out.txt"],
-    ['grep x AGENTS.md > "$OUT/y.txt"'],
-    // Code the guards cannot read, and tools that write.
-    ['node -e "1"'],
-    ["node scripts/other.mjs"],
-    ["node --import x scripts/check-quality-gates.mjs"],
-    ["npx prettier --write AGENTS.md"],
-    ["npx prettier --check --write AGENTS.md"],
-    ["npx prettier AGENTS.md"],
-    ["npx eslint --fix ."],
-    ["npx eslint -o report.json ."],
-    ["npx vitest"],
-    ["npx vitest run -u"],
-    ["npx vitest run --outputFile=x.json"],
-    ["npx tsc"],
-    ["npx tsc --noEmit --outDir x"],
-    ["npx --yes vitest run"],
-    ["npx playwright test"],
-    ["npm run lint -- --fix"],
-    ["npm run format"],
-    ["npm test -- -u"],
-    ["npm install foo"],
-    ["npm"],
-    ["./cat AGENTS.md"],
-    ["$CAT AGENTS.md"],
-    ["xargs cat < list"],
-    ["find . -name x"],
-    ["sh -c 'cat AGENTS.md'"],
-    ["python3 x.py"],
-    ["touch AGENTS.md"],
-    // A variable can make a reading command run other code.
-    ["f=AGENTS.md"],
-    ["PATH=./bin:$PATH cat AGENTS.md"],
-    ["GIT_EXTERNAL_DIFF=./x git diff"],
-    ["env NODE_OPTIONS=--require=./x.js node scripts/check-quality-gates.mjs"],
-  ])("does not count `%s` as only reading", (command) => {
-    expect(dependency.isReadOnly(dependency.simpleCommands(command))).toBe(
-      false,
-    );
-  });
-
-  // What is not read-only is judged as before: a command that writes no
-  // guarded file still passes.
-  it.each([
+    ["timeout 5 cat AGENTS.md"],
+    // A copy from a guarded file to one that is not.
+    ["cp AGENTS.md /tmp/agents.md"],
+    ["cp -r .claude /tmp/backup"],
     ['f=AGENTS.md; cat "$f"'],
-    ["grep x AGENTS.md > /tmp/y"],
+    // As on the base: formatting, and commands that change no guarded file.
     ["npx prettier --write AGENTS.md"],
     ["npm install foo"],
     ["git merge origin/main"],
     ["git rebase origin/main"],
     ["git stash pop"],
-  ])("still lets `%s` through, as before", (command) => {
+  ])("still lets `%s` through: it writes no guarded file", (command) => {
+    expect(dependency.isReadOnly(command)).toBe(false);
     expect(answers(bash(command))).toEqual({
       dependency: null,
       quality: null,
@@ -305,20 +223,320 @@ describe("command lines that only read", () => {
     });
   });
 
-  it("reads sed scripts and awk programs strictly", () => {
-    expect(dependency.sedScriptReadsOnly("/a\\/b/,$p")).toBe(true);
-    expect(dependency.sedScriptReadsOnly("1~2{p;q}")).toBe(true);
-    expect(dependency.sedScriptReadsOnly("/write/p")).toBe(true);
-    expect(dependency.sedScriptReadsOnly("/x/w out")).toBe(false);
-    expect(dependency.sedScriptReadsOnly("s/a/b/")).toBe(false);
-    expect(dependency.awkProgramReadsOnly('{ print "a > b" }')).toBe(true);
-    expect(dependency.awkProgramReadsOnly("NR > 5 { print }")).toBe(true);
-    expect(dependency.awkProgramReadsOnly("{ print; if (x > 5) y = 1 }")).toBe(
-      true,
+  it.each([
+    // Anything of these makes a line not read-only.
+    ["cat AGENTS.md\ncat package.json"],
+    ["cat {AGENTS,README}.md"],
+    ["cat $'AGENTS.md'"],
+    ["cat $(echo AGENTS.md)"],
+    ["cat `echo AGENTS.md`"],
+    ["diff <(cat AGENTS.md) x"],
+    ["diff >(cat) x"],
+    ["cat x > /dev/null"],
+    ["cat x >| y"],
+    ["cat x >! y"],
+    ["cat x 2>&1"],
+    ["cat x |& head"],
+    ["cat x & cat y"],
+    ["(cat AGENTS.md)"],
+    ["eval cat AGENTS.md"],
+    ["exec cat AGENTS.md"],
+    ["xargs cat < list"],
+    ["env cat AGENTS.md"],
+    ["command cat AGENTS.md"],
+    ["builtin cd x"],
+    ["source x.sh"],
+    [". x.sh"],
+    ["sh -c 'cat AGENTS.md'"],
+    ["bash x.sh"],
+    ["zsh -c ls"],
+    // A pipe into anything not on the list.
+    ["cat AGENTS.md | sh"],
+    ["cat AGENTS.md | tee x"],
+    ["cat AGENTS.md | sort"],
+    // Taken off the list: they take a program, or can write or set a
+    // variable.
+    ["sed -n p AGENTS.md"],
+    ["awk '{print}' AGENTS.md"],
+    ["sort AGENTS.md"],
+    ["uniq AGENTS.md"],
+    ["printf '%s' x"],
+    ["printf -v PATH '%s' /tmp/x; cat AGENTS.md"],
+    ["for f in AGENTS.md; do cat $f; done"],
+    ["for HOME in /tmp/x; do git diff -- AGENTS.md; done"],
+    // git that writes, runs a program of its choice, or hides an option.
+    ["git diff --output=AGENTS.md"],
+    ["git log -p --output AGENTS.md"],
+    ["git diff --outp=AGENTS.md"],
+    ["git diff --o AGENTS.md"],
+    ["git diff --ext-diff"],
+    ["git diff --ext"],
+    ["git -c core.fsmonitor=x status"],
+    ["git --exec-path=/x status"],
+    ["git --git-dir=/x status"],
+    ["git --work-tree=/x status"],
+    ["git diff $OPTS"],
+    ["git diff -- '*.md'"],
+    ["git branch -D old"],
+    ["git branch new-branch"],
+    ["git stash"],
+    ["git checkout -- AGENTS.md"],
+    ["git fetch"],
+    ["git"],
+    ["rg --pre ./x.sh pattern"],
+    ['rg "$OPT" x'],
+    ["jq --rawfile x AGENTS.md -n ."],
+    // A variable set before a reading command, or a command that is one.
+    ["f=AGENTS.md"],
+    ["PATH=./bin:$PATH cat AGENTS.md"],
+    ["GIT_EXTERNAL_DIFF=./x git diff"],
+    ["$CAT AGENTS.md"],
+    ["./cat AGENTS.md"],
+    // Checks and tests in any other form; several of these write files.
+    ["npx vitest run --reporter=json --output-file=AGENTS.md"],
+    ["npx vitest run --outputFile=x.json"],
+    ["npx vitest run -u"],
+    ["npx vitest"],
+    ["npx vitest run --config other.mts"],
+    ["npm run test:coverage -- --coverage.reportsDirectory=.claude"],
+    ["npm test -- -u"],
+    ["npm test -- --coverage.reportsDirectory=.claude"],
+    ["npm run lint -- --fix"],
+    ["npm run format"],
+    ["npm install foo"],
+    ["npx eslint --cache --cache-location AGENTS.md ."],
+    ["npx eslint --fix ."],
+    ["npx eslint -o report.json ."],
+    ["npx prettier --check --write=true AGENTS.md"],
+    ["npx prettier --check --cache --cache-location=.npmrc ."],
+    ["npx prettier --write AGENTS.md"],
+    ["npx prettier AGENTS.md"],
+    ["npx tsc"],
+    ["npx tsc --noEmit -p tsconfig.scripts.json"],
+    ["npx --yes vitest run"],
+    ["node scripts/check-quality-gates.mjs --base origin/main --coverage x"],
+    ["node scripts/check-quality-gates.mjs --base -x"],
+    ["node scripts/check-quality-gates.mjs --min"],
+    ["node scripts/check-quality-gates.mjs --test-report ../x.json"],
+    ["node scripts/check-quality-gates.mjs --test-report coverage/../x.json"],
+    ["node scripts/other.mjs"],
+    ["node ./scripts/check-dependency-policy.mjs"],
+    ['node -e "1"'],
+    ["touch AGENTS.md"],
+    ["echo 'unterminated"],
+  ])("does not count `%s` as only reading", (command) => {
+    expect(dependency.isReadOnly(command)).toBe(false);
+  });
+});
+
+// The payloads of the review of #486. Each writes a guarded file, or runs a
+// program on the way; the base asked about or refused nearly all of them,
+// and the first version of the read-only list let them through. Each is
+// now asked about or refused, end to end through the three guards.
+describe("writes that hide from a quick look (review of #486)", () => {
+  it.each([
+    // Multi-line awk programs, and a } in a regular expression.
+    ['awk \'{print $0,\n"" > "AGENTS.md"}\' x'],
+    ["awk '{print \\\n> \"AGENTS.md\"}' x"],
+    ["awk '{print /}/ > \"AGENTS.md\"}' x"],
+    ['awk \'{printf "%s", $0,\n"" > "AGENTS.md"}\' x'],
+    ['awk \'{print $0,\n"" > "package.json"}\' x'],
+    ['awk \'{print $0,\n"" > ".claude/settings.json"}\' x'],
+    ['awk \'{print $0,\n"" > "vitest.config.mts"}\' x'],
+    ['awk \'{print $0,\n"" > "scripts/action-guards.json"}\' x'],
+    ['awk \'BEGIN { x = "AGENTS.md" } { print $0,\n"" > x }\' y'],
+    ['awk \'BEGIN{print "it.fails(1)",\n"" > "a.test.ts"}\''],
+    ['awk \'BEGIN{print "it.skip(1)",\n"" > "a.test.ts"}\''],
+    // sort through any unique start of --output or --compress-program.
+    ["sort --outp=AGENTS.md x"],
+    ["sort --out AGENTS.md x"],
+    ["sort --ou=.claude/settings.json x"],
+    ["sort --outp=scripts/action-guards.json x"],
+    ["cat x | sort --outp=AGENTS.md"],
+    ['for f in AGENTS.md; do sort --outp="$f" x; done'],
+    ["sort --compress=./x.sh AGENTS.md"],
+    // Brace expansion and $'...' escapes.
+    ["sort {-o,AGENTS.md} x"],
+    ["sort {-o,}AGENTS.md x"],
+    ["sort $'\\x2do' AGENTS.md x"],
+    ["sort $'-\\x6f' AGENTS.md x"],
+    ["sort $'\\055o' .claude/settings.json x"],
+    ["uniq {x,AGENTS.md}"],
+    ["uniq -c {x,.github/workflows/ci.yml}"],
+    // Holes the base had too: git --output, sed w, braces, zsh >!,
+    // $'...' file names, sort -o and uniq on files only some guards knew.
+    ["git diff --output=AGENTS.md"],
+    ["git log -p --output AGENTS.md"],
+    ["git log --output=package.json"],
+    ["git show --output=vitest.config.mts HEAD"],
+    ["sed -n 'w AGENTS.md' x"],
+    ["sed 'w AGENTS.md' x"],
+    ["sed -n '/x/w AGENTS.md' x"],
+    ["sed -n 's/a/b/w AGENTS.md' x"],
+    ["sed -n $'\\167 AGENTS.md' x"],
+    ['sed -e 1d {-i,""} AGENTS.md'],
+    ["echo x >! AGENTS.md"],
+    ["echo x >>! AGENTS.md"],
+    ["cat x > $'\\x41GENTS.md'"],
+    ["sed -i '' 1d $'\\101GENTS.md'"],
+    ["sort -o package.json x"],
+    ["sort -o vitest.config.mts x"],
+    ["uniq x package.json"],
+    // Checks and tests that write.
+    ["npx vitest run --reporter=json --output-file=AGENTS.md"],
+    ["npm run test:coverage -- --coverage.reportsDirectory=.claude"],
+    ["npx eslint --cache --cache-location AGENTS.md ."],
+    ["npx eslint -o AGENTS.md ."],
+    ["npx prettier --check --cache --cache-location=.npmrc ."],
+    ["npx tsc --outFile package.json"],
+  ])("asks about or refuses `%s`", (command) => {
+    expect(dependency.isReadOnly(command)).toBe(false);
+    for (const mode of ["default", "bypassPermissions"]) {
+      const decisions = Object.values(answers(bash(command), mode)).map(
+        (answer) => answer?.permissionDecision,
+      );
+      expect(decisions.filter(Boolean)).not.toEqual([]);
+      if (mode === "bypassPermissions") {
+        expect(decisions.filter(Boolean).every((d) => d === "deny")).toBe(true);
+      }
+    }
+  });
+
+  it("refuses the whole-file writes, naming the file they write", async () => {
+    for (const [command, target] of [
+      ["sort -o AGENTS.md x", "AGENTS.md"],
+      ["sort --output=AGENTS.md x", "AGENTS.md"],
+      ["sort $'\\x2do' AGENTS.md x", "AGENTS.md"],
+      ["uniq x AGENTS.md", "AGENTS.md"],
+      ["cat x > $'\\x41GENTS.md'", "AGENTS.md"],
+      ["git diff --output=AGENTS.md", "AGENTS.md"],
+      ["sed -n 'w AGENTS.md' x", "AGENTS.md"],
+      ["echo x >! AGENTS.md", "AGENTS.md"],
+      ["npx eslint --cache --cache-location AGENTS.md .", "AGENTS.md"],
+      [
+        "npm run test:coverage -- --coverage.reportsDirectory=.claude",
+        ".claude",
+      ],
+    ]) {
+      const reasons = (await written(bash(command))).map(
+        ([, answer]) => answer.permissionDecisionReason,
+      );
+      expect(reasons).not.toEqual([]);
+      for (const reason of reasons) {
+        expect(reason).toMatch(
+          new RegExp(
+            `^Refused by the .*: this call writes ${target.replace(/\./g, "\\.")} from the shell\\. Change this file with the Edit tool`,
+          ),
+        );
+      }
+    }
+  });
+});
+
+describe("the shell reader", () => {
+  const words = (source) =>
+    dependency.parseShell(source).commands[0].words.map((w) => w.text);
+
+  it("decodes $'...' as the shell does", () => {
+    expect(words("x $'\\x2do' $'\\055o' $'\\101GENTS.md' $'a\\tb'")).toEqual([
+      "x",
+      "-o",
+      "-o",
+      "AGENTS.md",
+      "a\tb",
+    ]);
+    expect(
+      words("x $'\\u0041' $'\\U00000041' $'\\cA' $'\\q' $'\\x' $'\\e'"),
+    ).toEqual(["x", "A", "A", "\x01", "\\q", "\\x", "\x1b"]);
+  });
+
+  it("marks words the shell turns into others by brace expansion", () => {
+    const parsed = (source) =>
+      dependency
+        .parseShell(source)
+        .commands[0].words.map((w) => [w.text, Boolean(w.braces)]);
+    expect(
+      parsed(
+        'x {-o,a} {1..3} a{b,}c \'{a,b}\' "{a,b}" \\{a,b} stash@{0} {a,"b"}',
+      ),
+    ).toEqual([
+      ["x", false],
+      ["{-o,a}", true],
+      ["{1..3}", true],
+      ["a{b,}c", true],
+      ["{a,b}", false],
+      ["{a,b}", false],
+      ["{a,b}", false],
+      ["stash@{0}", false],
+      ["{a,b}", true],
+    ]);
+  });
+
+  it("reads zsh's >! and >>! as writes", () => {
+    const [command] = dependency.parseShell("echo x >! a >>! b").commands;
+    expect(command.redirects.map((r) => [r.op, r.target.text])).toEqual([
+      [">!", "a"],
+      [">>!", "b"],
+    ]);
+  });
+
+  it("finds the files a sed script writes", () => {
+    expect(dependency.sedWriteFiles("w AGENTS.md")).toEqual(["AGENTS.md"]);
+    expect(dependency.sedWriteFiles("/x/w a b\np")).toEqual(["a b"]);
+    expect(dependency.sedWriteFiles("s/w/x/gw out")).toEqual(["out"]);
+    expect(dependency.sedWriteFiles("1W out;p")).toEqual(["out;p"]);
+    expect(dependency.sedWriteFiles("/write/p;s|a|w|;y/w/x/")).toEqual([]);
+    expect(dependency.sedWriteFiles("a w text\nr w file\n:w\nbw")).toEqual([]);
+    expect(dependency.sedWriteFiles("\\%w%p")).toEqual([]);
+    expect(dependency.sedWriteFiles("w")).toEqual([]);
+  });
+
+  it("knows what sort, uniq, git and the test tools write", () => {
+    const targets = (command) =>
+      dependency
+        .simpleCommands(command)
+        .flatMap(dependency.writesOf)
+        .map((w) => w.unknown ?? `${w.target.text}${w.tree ? "/" : ""}`);
+    expect(targets("sort -o a b")).toEqual(["a"]);
+    expect(targets("sort -roa b")).toEqual(["a"]);
+    expect(targets("sort --o a")).toEqual(["a"]);
+    expect(targets("sort --output=a")).toEqual(["a"]);
+    expect(targets("sort -k 1 -t o -S 1 a -- --output=x")).toEqual([]);
+    expect(targets("sort --compress-program=x a")).toEqual([
+      "sort --compress-program",
+    ]);
+    expect(targets("sort --check a")).toEqual([]);
+    expect(targets("uniq -f 1 a b")).toEqual(["b"]);
+    expect(targets("uniq -c a")).toEqual([]);
+    expect(targets("git diff --output a")).toEqual(["a"]);
+    expect(targets("git -C x log --output=a")).toEqual(["a"]);
+    expect(targets("npx vitest run --outputFile.json=a")).toEqual(["a"]);
+    expect(targets("vitest --coverage.reportsDirectory x")).toEqual(["x/"]);
+    expect(targets("eslint -o a .")).toEqual(["a"]);
+    expect(targets("npx prettier -o a")).toEqual([]);
+    expect(targets("tsc --outDir dist --tsBuildInfoFile b")).toEqual([
+      "dist/",
+      "b",
+    ]);
+    expect(targets("cat {a,b}")).toEqual(["brace expansion"]);
+  });
+
+  it("matches an absolute glob by its end, as an absolute path", () => {
+    const watched = dependency.pathMatcher(
+      [".claude/hooks/dependency-guard.mjs", "AGENTS.md"],
+      () => true,
     );
-    expect(dependency.awkProgramReadsOnly("{ print (a > b) }")).toBe(false);
-    expect(dependency.awkProgramReadsOnly('@include "x"')).toBe(false);
-    expect(dependency.awkProgramReadsOnly("a || b")).toBe(false);
+    expect(watched("/x/.claude/hooks/*.mjs")).toBe(true);
+    expect(watched("/x/.claude/hooks/dep*")).toBe(true);
+    expect(watched("/x/*/AGENTS.md")).toBe(true);
+    expect(watched("/x/.cl*", { tree: true })).toBe(true);
+    expect(watched("/x/.cl*")).toBe(false);
+    expect(watched("/tmp/x/*.mjs")).toBe(false);
+    expect(watched("/x/other/hooks/*.mjs")).toBe(false);
+    expect(action.isGuarded("/x/.claude/hooks/*.mjs")).toBe(true);
+    expect(action.isGuarded("/x/.claude/hooks/*.mjs")).toBe(true);
+    expect(action.isGuarded("/x/scr*", { tree: true })).toBe(true);
+    expect(action.isGuarded("/tmp/x/*.mjs")).toBe(false);
   });
 });
 
@@ -487,9 +705,14 @@ describe("the prompt the user sees", () => {
       `node -e "process.stdout.write(require('fs').readFileSync('AGENTS.md', 'utf8'))"`,
       "May change the npm override and audit rules (section 7), the test-gate rules (section 7) and the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.",
     ],
+    // A patch may change any part of the file, section 8 too.
     [
-      "cp AGENTS.md /tmp/agents.md",
-      "May change the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.",
+      "patch -p1 < x.diff && cat AGENTS.md",
+      "May change the npm override and audit rules (section 7), the test-gate rules (section 7) and the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.",
+    ],
+    [
+      "sort {-o,AGENTS.md} x",
+      "May change the npm override and audit rules (section 7), the test-gate rules (section 7) and the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.",
     ],
   ])("for `%s`", async (command, text) => {
     expect(await prompt(bash(command))).toBe(`${text}${ASKED}`);

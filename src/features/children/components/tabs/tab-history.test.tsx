@@ -114,6 +114,34 @@ function showHistory(events: HistoryEvent[]) {
   );
 }
 
+// #399: the month's summary counts like the export. An entry that ends
+// before it starts, or at an impossible time, counts no hours, never
+// negative or inflated ones.
+describe("TabHistory: the month's hours", () => {
+  it("counts an entry that is not a real span as 0 hours", async () => {
+    showHistory([
+      liveEntry({ id: "a", signed: true }),
+      liveEntry({
+        id: "b",
+        date: "2026-11-03",
+        startTime: "14:00",
+        endTime: "08:00",
+        signed: true,
+      }),
+      liveEntry({
+        id: "c",
+        date: "2026-11-04",
+        startTime: "08:00",
+        endTime: "25:00",
+        signed: true,
+      }),
+    ]);
+
+    // 08:00–12:00 = 4,00 h. 14:00–08:00 would be −6 h, 08:00–25:00 17 h.
+    expect(await screen.findByText("3 Einträge · 4,00 h")).toBeInTheDocument();
+  });
+});
+
 describe("TabHistory: restoring a deleted entry", () => {
   let confirmSpy: ReturnType<typeof vi.spyOn>;
 

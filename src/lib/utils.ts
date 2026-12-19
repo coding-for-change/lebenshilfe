@@ -1,8 +1,9 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import {
+  ANY_YEAR,
   BERLIN_TIME_ZONE,
-  isIsoDate,
+  isValidIsoDate,
   parseIsoDate,
   startOfDayUtc,
   type IsoDate,
@@ -76,7 +77,8 @@ function toCalendarDate(value: IsoDate | Date): Date {
     assertUtcMidnight(value, "formatDateInBerlin");
     return value;
   }
-  if (!isIsoDate(value)) {
+  // Any year: these show a date, and a stored typo year must still show.
+  if (!isValidIsoDate(value, ANY_YEAR)) {
     throw new RangeError(
       `Not a calendar date (YYYY-MM-DD): "${value}". Use formatDateInBerlin for a point in time.`,
     );
@@ -124,7 +126,7 @@ export function formatIsoDateUtc(date: Date): IsoDate {
   const d = String(date.getUTCDate()).padStart(2, "0");
   const iso = `${y}-${m}-${d}`;
   // Only a year outside 0000–9999 gets here (MySQL's DATE stops at 9999).
-  if (!isIsoDate(iso)) {
+  if (!isValidIsoDate(iso, ANY_YEAR)) {
     throw new RangeError(`Year outside 0000–9999: "${iso}".`);
   }
   return iso;

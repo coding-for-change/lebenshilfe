@@ -8,21 +8,24 @@ import {
   serializeProfile,
 } from "@/features/school-assistants";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { parseIsoDate } from "@/lib/dates";
+import { prisma } from "@/lib/prisma";
 import { actAs } from "../session";
 import { runInTimeZone } from "../time-zone";
 import {
   createSchoolAssistant,
   createUser,
   describeDb,
-  ok,
   resetDatabase,
 } from "./helpers";
 
 // The admin list of Schulbegleiter (/admin/school-assistants) with an
 // Einführungstag whose year is below 1000, for example when an admin drops a
-// digit (0202 for 2026). The server stores it as typed. Read back, it lost its
+// digit (0202 for 2026). The server stored it as typed. Read back, it lost its
 // leading zero ("202-09-01"), the date formatter refused it, and the list
 // failed to render for every admin, with no way to fix the date in the app.
+// The server now refuses a year before EARLIEST_YEAR (lib/dates.ts), but a row
+// saved before that check keeps its date, so the list must still show it.
 // Rendered here as the page renders it on the server; the calendar date must
 // not depend on the server's time zone.
 
@@ -48,7 +51,22 @@ describeDb(
           ["0999-12-31", "31.12.999"],
           ["0050-09-01", "01.09.50"],
         ])("%s", async (introductionDay, shown) => {
-          ok(await updateSchoolAssistantAction(profileId, { introductionDay }));
+          // Typed today, the date is refused and nothing changes.
+          expect(
+            await updateSchoolAssistantAction(profileId, { introductionDay }),
+          ).toEqual({ ok: false, error: "Ungültiges Datum." });
+          expect(
+            await prisma.schoolAssistantProfile.findUniqueOrThrow({
+              where: { id: profileId },
+              select: { introductionDay: true },
+            }),
+          ).toEqual({ introductionDay: null });
+
+          // Saved before the check, as the server stored it then.
+          await prisma.schoolAssistantProfile.update({
+            where: { id: profileId },
+            data: { introductionDay: parseIsoDate(introductionDay) },
+          });
 
           // What the page does: list, serialize, render.
           const profiles = (await SchoolAssistantsFacade.list()).map(

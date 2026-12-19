@@ -374,8 +374,9 @@ export function TabDay({
               </p>
               {dayAbsences.map((a) => {
                 // Only the Schulbegleiter's own reports. The server decides
-                // whether it is still the day of the report (by the Berlin
-                // date) and refuses otherwise.
+                // whether it may still be taken back (up to the day of the
+                // absence, or on the day of the report, by the Berlin date)
+                // and refuses otherwise.
                 const canCancel = a.createdByUserId === currentUserId;
                 return (
                   <div

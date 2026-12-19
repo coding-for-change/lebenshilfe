@@ -45,6 +45,7 @@ import {
   PendingVertretungStatus,
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
+import { assertNotFutureDate } from "@/lib/future-date";
 
 // Every write records who did it (the actor, passed down from the action) in
 // the audit log, in the same transaction as the change.
@@ -53,6 +54,7 @@ export const VertretungRequestsFacade = {
   async create(actor: AuditActor, input: CreateVertretungRequestInput) {
     const substituteUserId = actor.userId;
     const parsed = CreateVertretungRequestSchema.parse(input);
+    assertNotFutureDate(parsed.date);
 
     // The user ID in the path puts the file into the Schulbegleiter's own
     // folder, so it is deleted with them even after the request is withdrawn
@@ -373,6 +375,7 @@ export const VertretungRequestsFacade = {
   ) {
     const substituteUserId = actor.userId;
     const parsed = CreateIndirectPendingRequestSchema.parse(input);
+    assertNotFutureDate(parsed.date);
 
     // In the Schulbegleiter's own folder, see create().
     const signatureKey = `signatures/indirect-requests/${substituteUserId}/${randomUUID()}.png`;

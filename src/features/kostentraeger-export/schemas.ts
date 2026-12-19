@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { currentMonthInBerlin, type IsoDate } from "@/lib/dates";
+import { yearSchema } from "@/lib/iso-date-schema";
 
 const MonthMarkerSchema = z.object({
-  year: z.number().int().min(2000).max(3000),
+  year: yearSchema,
   month: z.number().int().min(1).max(12),
 });
 

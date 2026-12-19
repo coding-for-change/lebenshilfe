@@ -73,6 +73,7 @@ import {
   type Db,
 } from "./services";
 import { UserError } from "@/lib/action-result";
+import { parseValidIsoDate } from "@/lib/iso-date";
 
 function childFieldsFromCreate(input: CreateChildInput) {
   return {
@@ -414,16 +415,13 @@ export const ChildrenFacade = {
     const parsed = UpdateVertretungSchema.parse(input);
     await updateVertretungSubstituteForDate(
       childId,
-      new Date(`${date}T00:00:00.000Z`),
+      parseValidIsoDate(date),
       parsed.substituteProfileId,
     );
   },
 
   async deleteVertretung(childId: string, date: string) {
-    await deleteVertretungByChildAndDate(
-      childId,
-      new Date(`${date}T00:00:00.000Z`),
-    );
+    await deleteVertretungByChildAndDate(childId, parseValidIsoDate(date));
   },
 
   async listVertretungenForUserAsSubstitute(

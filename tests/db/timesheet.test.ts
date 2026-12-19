@@ -666,77 +666,150 @@ describeDb("timesheet entries", () => {
     });
   });
 
-  describe("withdrawing a child's sick report", () => {
-    const REFUSED = {
-      ok: false,
-      error: "Rücknahme ist nur am Tag der Meldung möglich.",
-    };
+  // A child's Krankmeldung can be taken back up to and including the day of
+  // the absence, so one filed ahead (on Monday for Wednesday) can be taken
+  // back when plans change. A report filed afterwards for a day already past
+  // can still be taken back on the day it was made. Both days count by the
+  // Berlin clock, whatever time zone the server is set to: Berlin is UTC+1 in
+  // November and December, UTC+2 in June and July. New York is UTC-5 then.
+  describe.each(["UTC", "America/New_York"])(
+    "withdrawing a child's sick report, on a server set to %s",
+    (timeZone) => {
+      runInTimeZone(timeZone);
 
-    // The time recording offers "Zurücknehmen" on the day of the report, by
-    // the Berlin clock. Berlin is UTC+1 in November and December, UTC+2 in
-    // June and July.
-    it.each([
-      // [what, reported at (UTC), withdrawn at (UTC), allowed]
-      [
-        "reported at 00:30 in Berlin, withdrawn the same morning",
-        "2026-11-30T23:30:00.000Z",
-        "2026-12-01T09:00:00.000Z",
-        true,
-      ],
-      [
-        "reported at 23:30 in Berlin, withdrawn at 00:30 the next day",
-        "2026-11-30T22:30:00.000Z",
-        "2026-11-30T23:30:00.000Z",
-        false,
-      ],
-      [
-        "reported at 01:30 in Berlin in summer time, withdrawn the same day",
-        "2026-06-30T23:30:00.000Z",
-        "2026-07-01T10:00:00.000Z",
-        true,
-      ],
-      [
-        "reported at 23:30 in Berlin in summer time, withdrawn at 01:30 the next day",
-        "2026-06-30T21:30:00.000Z",
-        "2026-06-30T23:30:00.000Z",
-        false,
-      ],
-      [
-        "reported and withdrawn the same afternoon",
-        "2026-12-01T13:00:00.000Z",
-        "2026-12-01T15:00:00.000Z",
-        true,
-      ],
-      [
-        "reported one afternoon, withdrawn the next",
-        "2026-11-30T13:00:00.000Z",
-        "2026-12-01T13:00:00.000Z",
-        false,
-      ],
-    ] as const)("%s", async (_, reportedAt, withdrawnAt, allowed) => {
-      const absence = await prisma.childAbsence.create({
-        data: {
-          childId: child.id,
-          date: new Date("2026-12-01T00:00:00.000Z"),
-          createdByUserId: sb.id,
-          createdAt: new Date(reportedAt),
+      const REFUSED = {
+        ok: false,
+        error:
+          "Rücknahme ist nur bis zum Tag der Abwesenheit oder am Tag der Meldung möglich.",
+      };
+
+      // Monday 30 November 2026, 10:00 in Berlin.
+      const MONDAY_MORNING = "2026-11-30T09:00:00.000Z";
+      // Monday 29 June 2026, 10:00 in Berlin (summer time).
+      const SUMMER_MONDAY_MORNING = "2026-06-29T08:00:00.000Z";
+
+      it.each([
+        // [what, day of the absence, reported at (UTC), withdrawn at (UTC), allowed]
+        [
+          "filed on Monday for Wednesday, withdrawn on Tuesday",
+          "2026-12-02",
+          MONDAY_MORNING,
+          "2026-12-01T09:00:00.000Z",
+          true,
+        ],
+        [
+          "filed on Monday for Wednesday, withdrawn on Wednesday morning",
+          "2026-12-02",
+          MONDAY_MORNING,
+          "2026-12-02T07:00:00.000Z",
+          true,
+        ],
+        [
+          "filed on Monday for Wednesday, withdrawn at 23:30 on Wednesday in Berlin",
+          "2026-12-02",
+          MONDAY_MORNING,
+          "2026-12-02T22:30:00.000Z",
+          true,
+        ],
+        [
+          "filed on Monday for Wednesday, withdrawn at 23:30 UTC on Wednesday, already Thursday in Berlin",
+          "2026-12-02",
+          MONDAY_MORNING,
+          "2026-12-02T23:30:00.000Z",
+          false,
+        ],
+        [
+          "filed on Monday for Wednesday, withdrawn at 04:00 on Thursday in Berlin, still Wednesday in New York",
+          "2026-12-02",
+          MONDAY_MORNING,
+          "2026-12-03T03:00:00.000Z",
+          false,
+        ],
+        [
+          "filed on Monday for Wednesday, withdrawn on Thursday afternoon",
+          "2026-12-02",
+          MONDAY_MORNING,
+          "2026-12-03T13:00:00.000Z",
+          false,
+        ],
+        [
+          "filed on a Monday in summer time for Wednesday, withdrawn at 23:30 on Wednesday in Berlin",
+          "2026-07-01",
+          SUMMER_MONDAY_MORNING,
+          "2026-07-01T21:30:00.000Z",
+          true,
+        ],
+        [
+          "filed on a Monday in summer time for Wednesday, withdrawn at 00:30 on Thursday in Berlin",
+          "2026-07-01",
+          SUMMER_MONDAY_MORNING,
+          "2026-07-01T22:30:00.000Z",
+          false,
+        ],
+        [
+          "filed and withdrawn on the day of the absence",
+          "2026-12-01",
+          "2026-12-01T07:00:00.000Z",
+          "2026-12-01T15:00:00.000Z",
+          true,
+        ],
+        // Filed afterwards, for a day already past: on the day of the report.
+        [
+          "filed on Thursday for Wednesday, withdrawn the same Thursday",
+          "2026-12-02",
+          "2026-12-03T08:00:00.000Z",
+          "2026-12-03T15:00:00.000Z",
+          true,
+        ],
+        [
+          "filed at 00:30 on Thursday in Berlin (23:30 UTC on Wednesday) for Wednesday, withdrawn on Thursday",
+          "2026-12-02",
+          "2026-12-02T23:30:00.000Z",
+          "2026-12-03T09:00:00.000Z",
+          true,
+        ],
+        [
+          "filed at 23:30 on Thursday in Berlin for Wednesday, withdrawn at 00:30 on Friday",
+          "2026-12-02",
+          "2026-12-03T22:30:00.000Z",
+          "2026-12-03T23:30:00.000Z",
+          false,
+        ],
+        [
+          "filed on Thursday for Wednesday, withdrawn on Friday",
+          "2026-12-02",
+          "2026-12-03T08:00:00.000Z",
+          "2026-12-04T09:00:00.000Z",
+          false,
+        ],
+      ] as const)(
+        "%s",
+        async (_, absenceDay, reportedAt, withdrawnAt, allowed) => {
+          const absence = await prisma.childAbsence.create({
+            data: {
+              childId: child.id,
+              date: new Date(`${absenceDay}T00:00:00.000Z`),
+              createdByUserId: sb.id,
+              createdAt: new Date(reportedAt),
+            },
+          });
+          vi.useFakeTimers({ toFake: ["Date"], now: new Date(withdrawnAt) });
+          try {
+            actAs(sb);
+            const result = await cancelChildSickAction(absence.id);
+
+            if (allowed) {
+              ok(result);
+              expect(await prisma.childAbsence.count()).toBe(0);
+            } else {
+              expect(result).toEqual(REFUSED);
+              expect(await prisma.childAbsence.count()).toBe(1);
+            }
+          } finally {
+            vi.useRealTimers();
+          }
         },
-      });
-      vi.useFakeTimers({ toFake: ["Date"], now: new Date(withdrawnAt) });
-      try {
-        actAs(sb);
-        const result = await cancelChildSickAction(absence.id);
-
-        if (allowed) {
-          ok(result);
-          expect(await prisma.childAbsence.count()).toBe(0);
-        } else {
-          expect(result).toEqual(REFUSED);
-          expect(await prisma.childAbsence.count()).toBe(1);
-        }
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-  });
+      );
+    },
+  );
 });

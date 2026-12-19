@@ -41,11 +41,14 @@ import {
 } from "@/features/vertretung-requests/actions";
 import {
   formatDuration,
+  isValidIsoDate,
   isWeekend,
   parseIsoDate,
   timeToMinutes,
   weekdayIndex,
 } from "@/lib/dates";
+import { FUTURE_DATE_ERROR } from "@/lib/future-date";
+import { INVALID_DATE_ERROR } from "@/lib/iso-date";
 import type { ChildOption } from "./children-filter";
 import { childIdsForDate, type AssignmentsByWeekday } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
@@ -286,16 +289,19 @@ export function NewEntrySheet({
 
   const dateIsWeekend = isWeekend(parseIsoDate(date));
 
-  const allowFutureDate = type === EventType.SICK && sickTarget === "self";
-
-  // Only an own sick report may lie in the future. "Today" is the page's
-  // today (`todayIso`), as for the field's `max`: the later of the server's
-  // and the device's Berlin date, so a device clock that is behind does not
-  // pull the date back to yesterday.
-  useEffect(() => {
-    if (allowFutureDate) return;
-    setDate((cur) => (cur > todayIso ? todayIso : cur));
-  }, [allowFutureDate, todayIso]);
+  // Work is recorded once it has happened, but a Krankmeldung (own or a
+  // child's) is announced ahead. Any other entry for a future day is refused
+  // when it is saved; the date itself is never changed behind the user's
+  // back, so it always shows the day picked in the main view. "Today" is the
+  // page's today (`todayIso`), as for the field's `max`: the later of the
+  // server's and the device's Berlin date, so a device clock that is behind
+  // does not make today a future day. At midnight the check moves on with it.
+  const allowFutureDate = type === EventType.SICK;
+  // A cleared or half-typed date leaves the field's value empty. The form has
+  // `noValidate`, so the browser no longer stops it: the form does, before
+  // the signature, instead of the server after it.
+  const dateInvalid = !isValidIsoDate(date);
+  const futureDateBlocked = !allowFutureDate && !dateInvalid && date > todayIso;
 
   const canProceed = useMemo(() => {
     if (type === EventType.SICK) {
@@ -584,9 +590,22 @@ export function NewEntrySheet({
           </SheetHeader>
 
           <form
+            // The date's `max` only limits the picker; a future or
+            // incomplete date is refused with our own message instead of the
+            // browser's.
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
-              if (canProceed && !submitting) setSigOpen(true);
+              if (!canProceed || submitting) return;
+              if (dateInvalid) {
+                toast.error(INVALID_DATE_ERROR);
+                return;
+              }
+              if (futureDateBlocked) {
+                toast.error(FUTURE_DATE_ERROR);
+                return;
+              }
+              setSigOpen(true);
             }}
             className="min-w-0 overflow-x-hidden px-4 pb-6 space-y-4"
           >
@@ -597,9 +616,34 @@ export function NewEntrySheet({
                 type="date"
                 value={date}
                 max={allowFutureDate ? undefined : todayIso}
-                aria-describedby={dateHint ? "date-hint" : undefined}
+                aria-invalid={dateInvalid || futureDateBlocked || undefined}
+                aria-describedby={
+                  dateInvalid
+                    ? "date-invalid"
+                    : futureDateBlocked
+                      ? "date-future"
+                      : dateHint
+                        ? "date-hint"
+                        : undefined
+                }
                 onChange={(e) => setDate(e.target.value)}
               />
+              {dateInvalid && (
+                <p
+                  id="date-invalid"
+                  className="text-xs text-muted-foreground"
+                >
+                  {INVALID_DATE_ERROR}
+                </p>
+              )}
+              {futureDateBlocked && (
+                <p
+                  id="date-future"
+                  className="text-xs text-muted-foreground"
+                >
+                  {FUTURE_DATE_ERROR}
+                </p>
+              )}
               {dateHint && (
                 <p
                   id="date-hint"

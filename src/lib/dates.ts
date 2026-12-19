@@ -115,7 +115,12 @@ export function formatDateLong(date: Date): string {
   }`;
 }
 
-/** The UTC midnight of a `YYYY-MM-DD` date, its year as written. */
+/**
+ * The UTC midnight of a `YYYY-MM-DD` date, its year as written. It does not
+ * check the date: an impossible one rolls over into a real day ("2026-11-32"
+ * becomes 2 December, "2026-02-30" becomes 2 March), so a date from the client
+ * is checked with isValidIsoDate first (src/lib/iso-date.ts).
+ */
 export function parseIsoDate(s: string): Date {
   const [y, m, d] = s.split("-").map(Number);
   return utcMidnight(y, m - 1, d);
@@ -126,16 +131,49 @@ export function parseIsoDate(s: string): Date {
  * around in (`formatIsoDateUtc` makes one from a `@db.Date`). A plain `string`
  * is not one: a timestamp such as `createdAt`, or a date-time without a zone,
  * must not reach code that reads it as a calendar date. The type can't check
- * the digits; `isIsoDate` does.
+ * the digits; `isValidIsoDate` does.
  */
 export type IsoDate = `${number}-${number}-${number}`;
 
-/** Whether `value` is exactly `YYYY-MM-DD`, and that day exists. */
-export function isIsoDate(value: string): value is IsoDate {
-  return (
-    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    parseIsoDate(value).toISOString().startsWith(value)
-  );
+/**
+ * The first year the app accepts in a date someone enters: a day date
+ * (isValidIsoDate and everything built on it) and the year of a month
+ * (yearSchema in iso-date-schema.ts). Generous on purpose: an Einführungstag or
+ * a workshop may lie decades back. A year before it is a typo, such as "202"
+ * or "0202" typed for "2026", which would be stored as the year 202. The one
+ * place to change the floor.
+ */
+export const EARLIEST_YEAR = 1900;
+
+/**
+ * For code that only shows a date, never accepts one: any four-digit year. A
+ * date stored with a typo year ("0202-09-01") is shown as it is, rather than
+ * break the page (formatIsoDateUtc in utils.ts) or hide behind a dash. Every
+ * input check keeps the default, EARLIEST_YEAR.
+ */
+export const ANY_YEAR = { earliestYear: 0 } as const;
+
+/**
+ * Whether `value` is a real calendar date written as `YYYY-MM-DD`, in the year
+ * EARLIEST_YEAR or later: the day that parseIsoDate reads from it is exactly
+ * the day written. So "2026-02-29", "2026-11-31", "2026-11-32" and
+ * "2026-13-01" are false, and so are "1899-12-31" and "0202-11-30". The
+ * four-digit format sets the upper end, 9999-12-31.
+ *
+ * The app's one date check, in the browser and on the server. Only code that
+ * shows a date passes ANY_YEAR. The floor comes in an object, so that a stray
+ * second argument (an array index from `.filter`, a context from Zod) leaves
+ * it at EARLIEST_YEAR.
+ */
+export function isValidIsoDate(
+  value: unknown,
+  { earliestYear = EARLIEST_YEAR }: { earliestYear?: number } = {},
+): value is IsoDate {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  if (Number(value.slice(0, 4)) < earliestYear) return false;
+  return parseIsoDate(value).toISOString().slice(0, 10) === value;
 }
 
 /**
@@ -223,6 +261,19 @@ export function isMonthOverInBerlin(
   return (
     year < current.year || (year === current.year && month < current.month)
   );
+}
+
+/**
+ * True when a YYYY-MM-DD date lies after today in Europe/Berlin (from midnight
+ * in Berlin, not UTC). The server check for work entries uses it. The entry
+ * form compares with the page's today instead (`todayIso`), the later of the
+ * server's and the device's Berlin date.
+ */
+export function isFutureIsoDate(
+  isoDate: string,
+  now: Date = new Date(),
+): boolean {
+  return isoDate > todayIsoBerlin(now);
 }
 
 /** "HH:MM" → minutes since midnight. */

@@ -20,7 +20,7 @@ import {
   FieldError,
   FieldLabel,
 } from "@/components/ui/field";
-import { isIsoDate, type IsoDate } from "@/lib/dates";
+import { isValidIsoDate, type IsoDate } from "@/lib/dates";
 import { formatDate } from "@/lib/utils";
 import { createHolidayPlanAction } from "../actions";
 import { CreateHolidayPlanSchema } from "../schemas";
@@ -69,7 +69,7 @@ export function HolidayPlanCreateDialog({
 
   function addEntry() {
     const { startDate, endDate } = range;
-    if (!isIsoDate(startDate) || !isIsoDate(endDate)) {
+    if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) {
       toast.error("Bitte einen Zeitraum wählen.");
       return;
     }

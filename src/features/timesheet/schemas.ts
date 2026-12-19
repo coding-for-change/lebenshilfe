@@ -1,12 +1,9 @@
 import { z } from "zod";
 import { EventType } from "@/generated/prisma";
 import { isWeekend, parseIsoDate } from "@/lib/dates";
+import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";
 
 const timeStringSchema = z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Zeit.");
-
-const dateStringSchema = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Ungültiges Datum.");
 
 const signatureSchema = z
   .string()
@@ -19,7 +16,7 @@ const signatureSchema = z
 export const CreateEventSchema = z
   .object({
     type: z.nativeEnum(EventType),
-    date: dateStringSchema,
+    date: isoDateSchema,
     childIds: z.array(z.string().min(1)).default([]),
     startTime: timeStringSchema.optional(),
     endTime: timeStringSchema.optional(),
@@ -99,7 +96,7 @@ export const CreateEventSchema = z
 export type CreateEventInput = z.infer<typeof CreateEventSchema>;
 
 export const SubmitMonthlyReportSchema = z.object({
-  year: z.number().int().min(2000).max(3000),
+  year: yearSchema,
   month: z.number().int().min(1).max(12),
   supervisorName: z.string().trim().min(1, "Name fehlt.").max(200),
   signaturePngBase64: signatureSchema,
@@ -124,7 +121,7 @@ export type ConfirmWorkEventsInput = z.infer<typeof ConfirmWorkEventsSchema>;
 export const CreateIndirectByNameSchema = z
   .object({
     childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
-    date: dateStringSchema,
+    date: isoDateSchema,
     startTime: timeStringSchema,
     endTime: timeStringSchema,
     note: z
@@ -147,7 +144,7 @@ export type CreateIndirectByNameInput = z.infer<
 // child. No childId; one WORK Event is stored against the SB's pool.
 export const CreatePoolWorkEventSchema = z
   .object({
-    date: dateStringSchema,
+    date: isoDateSchema,
     startTime: timeStringSchema,
     endTime: timeStringSchema,
     note: z.string().max(2000).optional(),

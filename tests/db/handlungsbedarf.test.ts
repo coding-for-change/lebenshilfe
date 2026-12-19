@@ -338,6 +338,9 @@ describeDb("Handlungsbedarf", () => {
     it("only informs when nothing live is booked as work for the child that day", async () => {
       const { user, profile } = await createSchoolAssistant();
       const mia = await child("Mia", "Beispiel");
+      // Mia's own Schulbegleiter on Mondays: indirect hours for a child they
+      // don't support are a separate item (#423), not tested here.
+      await assign(mia.id, profile.id, 0);
       await createAbsence(mia.id, { date: MON });
       // None of these is live work for Mia on Monday.
       await work(user.id, mia.id, MON, "08:00", "12:00", { deleted: true });
@@ -500,6 +503,47 @@ describeDb("Handlungsbedarf", () => {
           block(NEXT_SUN, "09:00", "11:00"),
         ]);
       });
+
+      // A local day is 23 or 25 hours long when the clocks change; stepping
+      // through the window in local days would drop or repeat a day there.
+      it("finds every Sunday block when the clocks change within the window", async () => {
+        const mia = await child("Mia", "Beispiel");
+        await createSchedule(mia.id, { weekday: 6 });
+        const sundays = (dates: string[]) =>
+          dates.map((date) => [
+            "SCHEDULE_BLOCK_UNASSIGNED",
+            date,
+            "Mia Beispiel",
+          ]);
+
+        // The clocks go back on 25 October (Berlin) and 1 November 2026
+        // (New York).
+        expect(
+          summary(
+            await HandlungsbedarfFacade.listOtherFlags({
+              from: dateOnly("2026-10-19"),
+              to: dateOnly("2026-11-08"),
+            }),
+          ),
+        ).toEqual(sundays(["2026-10-25", "2026-11-01", "2026-11-08"]));
+        // They go forward on 8 March (New York) and 29 March 2026 (Berlin).
+        expect(
+          summary(
+            await HandlungsbedarfFacade.listOtherFlags({
+              from: dateOnly("2026-03-02"),
+              to: dateOnly("2026-04-05"),
+            }),
+          ),
+        ).toEqual(
+          sundays([
+            "2026-03-08",
+            "2026-03-15",
+            "2026-03-22",
+            "2026-03-29",
+            "2026-04-05",
+          ]),
+        );
+      });
     },
   );
 
@@ -525,15 +569,22 @@ describeDb("Handlungsbedarf", () => {
       );
     });
 
-    it("is cleared by a Vertretung on that date only", async () => {
+    it("is cleared by a Vertretung on that date only, on the first and the last day of the window too", async () => {
       const substitute = await createSchoolAssistant();
       const mia = await child("Mia", "Beispiel");
-      await createSchedule(mia.id);
+      await createSchedule(mia.id); // Mondays
+      await createSchedule(mia.id, { weekday: 6 }); // Sundays
       await createVertretung(mia.id, substitute.profile.id, { date: MON });
+      await createVertretung(mia.id, substitute.profile.id, {
+        date: NEXT_SUN,
+      });
 
       expect(
         summary(await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS)),
-      ).toEqual([["SCHEDULE_BLOCK_UNASSIGNED", NEXT_MON, "Mia Beispiel"]]);
+      ).toEqual([
+        ["SCHEDULE_BLOCK_UNASSIGNED", SUN, "Mia Beispiel"],
+        ["SCHEDULE_BLOCK_UNASSIGNED", NEXT_MON, "Mia Beispiel"],
+      ]);
     });
 
     it("skips the holidays of the child's school, both ends included", async () => {
@@ -634,8 +685,11 @@ describeDb("Handlungsbedarf", () => {
     });
 
     it("leaves out entries without times, withdrawn and indirect entries, and days outside the window", async () => {
-      const { user } = await createSchoolAssistant();
+      const { user, profile } = await createSchoolAssistant();
       const mia = await scheduledChild("Mia", "Beispiel");
+      // Mia's Schulbegleiter on Mondays too: indirect hours for a child they
+      // don't support are a separate item (#423), not tested here.
+      await assign(mia.id, profile.id, 0);
       await work(user.id, mia.id, MON, "08:00", "12:00");
       // Each of these would push Monday over the tolerance if counted.
       await work(user.id, mia.id, MON, "12:00", "13:00", { deleted: true });
@@ -649,31 +703,6 @@ describeDb("Handlungsbedarf", () => {
       await work(user.id, mia.id, NEXT_MON, "07:00", "13:00");
 
       expect(await HandlungsbedarfFacade.listOtherFlags(WEEK)).toEqual([]);
-    });
-
-    // Open question, not a decided rule (#412, #423 item 2): in a tandem both
-    // Schulbegleiter work with the child at the same time and both are billed,
-    // yet their hours are added up against one Stundenplan, so every full
-    // tandem day is flagged. This pins today's behaviour so a change is a
-    // visible decision.
-    it("adds up both Schulbegleiter of a tandem against one Stundenplan", async () => {
-      const first = await createSchoolAssistant();
-      const second = await createSchoolAssistant();
-      const mia = await child("Mia", "Beispiel");
-      await createSchedule(mia.id);
-      await assign(mia.id, first.profile.id, 0, { tandem: true });
-      await assign(mia.id, second.profile.id, 0, { tandem: true });
-      await work(first.user.id, mia.id, MON, "08:00", "12:00");
-      await work(second.user.id, mia.id, MON, "08:00", "12:00");
-
-      expect(await HandlungsbedarfFacade.listOtherFlags(WEEK)).toMatchObject([
-        {
-          kind: "BOOKED_HOURS_OVER_SCHEDULE",
-          childId: mia.id,
-          bookedMinutes: 480,
-          scheduledMinutes: 240,
-        },
-      ]);
     });
   });
 

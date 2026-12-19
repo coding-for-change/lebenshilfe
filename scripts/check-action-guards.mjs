@@ -45,8 +45,13 @@
 //   - it is weaker than the same action's entry there, or
 //   - it is public and the action was not listed there (a new public action).
 //
+// A new action may also be a removed one under a new name. So when the change
+// removes actions, a new action weaker than the strictest of them loosens
+// too, from that entry: its record also names the removed action as
+// "renamedFrom". A new action at that level or stricter needs nothing.
+//
 // Each loosening needs an approval record whose "from" is the entry there
-// ("new" for a new action):
+// ("new" for a new public action, the removed entry for a possible rename):
 //
 //   "fooAction": {
 //     "guard": "requireAuth",
@@ -58,13 +63,15 @@
 //     }
 //   }
 //
-// (`{ "public": "<why>", "approval": { … } }` for a public action). The record
-// stays next to the entry for as long as the entry stays that weak: it is
-// part of why the action may be called that way. So a record that comes
-// without its loosening, a changed "from", and a record dropped while the
-// entry stays as weak fail too. A stricter entry and a new action with a guard
-// need no record. Removing an action's entry while the action still exists
-// fails anyway: every action must be in the table.
+// (`{ "public": "<why>", "approval": { … } }` for a public action, and
+// `"renamedFrom": "<removed action>"` after "from" for a possible rename).
+// The record stays next to the entry for as long as the entry stays that
+// weak: it is part of why the action may be called that way. So a record
+// that comes without its loosening, a changed "from" or "renamedFrom", and a
+// record dropped while the entry stays as weak fail too. A stricter entry,
+// and a new action with a guard that is no possible rename, need no record.
+// Removing an action's entry while the action still exists fails anyway:
+// every action must be in the table.
 //
 // In CI (CI=true) --base is required, so that the comparison cannot be
 // skipped by leaving it out.
@@ -894,8 +901,8 @@ function isDay(text) {
   );
 }
 
-const APPROVAL_TEMPLATE = (from) =>
-  `"approval": { "from": "${from}", "reason": "<why, in at least a sentence>", "approvedBy": "@<GitHub login>", "approvedOn": "YYYY-MM-DD" }`;
+const APPROVAL_TEMPLATE = (from, renamedFrom) =>
+  `"approval": { "from": "${from}", ${renamedFrom === undefined ? "" : `"renamedFrom": "${renamedFrom}", `}"reason": "<why, in at least a sentence>", "approvedBy": "@<GitHub login>", "approvedOn": "YYYY-MM-DD" }`;
 
 /**
  * Problems with the approval records of `entries` (parseTable()), on the
@@ -944,6 +951,20 @@ export function checkApprovals(entries, today) {
           `${where}: "approvedBy" must be the GitHub login of the person who approved it, as "@login".`,
         );
       }
+      if (record.renamedFrom !== undefined) {
+        if (
+          typeof record.renamedFrom !== "string" ||
+          !/^[A-Za-z_$][\w$]*$/.test(record.renamedFrom)
+        ) {
+          found.push(
+            `${where}: "renamedFrom" must be the name of the removed action it may replace, e.g. "deleteChildAction".`,
+          );
+        } else if (from === NEW) {
+          found.push(
+            `${where}: a renamed action's "from" is the entry of the removed action, not "${NEW}".`,
+          );
+        }
+      }
       if (!isDay(approvedOn)) {
         found.push(
           `${where}: "approvedOn" must be the day of the approval (YYYY-MM-DD).`,
@@ -966,25 +987,50 @@ const describeLevel = (level) => `${level} (${WHO_CAN_CALL[level]})`;
 /**
  * The loosenings of `head` against `base` (both parseTable() entries) and
  * what is wrong with their approvals. An entry loosens when it is weaker than
- * the same action's entry in `base`, or public while `base` does not list the
- * action. Returns `approved` ({ file, action, from, to }) and `problems`.
+ * the same action's entry in `base`; when it is new and weaker than the
+ * strictest entry that `head` no longer lists (a possible rename: its
+ * approval needs that entry as "from" and the removed action's name as
+ * "renamedFrom"); or when it is new and public. Returns `approved`
+ * ({ file, action, from, to, renamedFrom? }) and `problems`.
  * Entries with a wrong value, and records in `invalid` (checkApprovals()),
  * are already reported and skipped here.
  */
 export function checkLoosening(base, head, invalid = new Set()) {
   const approved = [];
   const problems = [];
+  // A new action may be a removed one under a new name. So a new action
+  // that is weaker than the strictest entry this change removes counts as
+  // loosened from that entry ("renamedFrom" names the removed action).
+  const removed = [...base]
+    .filter(([key, entry]) => !head.has(key) && levelOf(entry) !== undefined)
+    .map(([, entry]) => entry);
+  const strictest = removed
+    .map(levelOf)
+    .reduce((a, b) => (a === undefined || weaker(a, b) ? b : a), undefined);
+  const renamable = removed
+    .filter((entry) => levelOf(entry) === strictest)
+    .map((entry) => entry.action);
+  const removedList = renamable.map((action) => `"${action}"`).join(", ");
+
   for (const [key, entry] of head) {
     const to = levelOf(entry);
     if (to === undefined || invalid.has(key)) continue;
     const before = base.get(key);
-    const from = before ? levelOf(before) : NEW;
+    const rename = !before && strictest !== undefined && weaker(to, strictest);
+    const from = before ? levelOf(before) : rename ? strictest : NEW;
     if (from === undefined) continue;
     const where = `${entry.line}  "${entry.action}" under "${entry.file}"`;
     const record = entry.approval;
     const loosens = from === NEW ? to === PUBLIC : weaker(to, from);
+    const renamedFrom = renamable.length === 1 ? renamable[0] : "<one of them>";
 
-    if (loosens && record === undefined) {
+    if (loosens && record === undefined && rename) {
+      problems.push(
+        `${where} is new and ${describeLevel(to)}, while this change removes ${removedList} (${strictest}). ` +
+          `It may be ${renamable.length === 1 ? "that action" : "one of them"} under a new name, which lets more people call it, so it needs a person's approval. ` +
+          `Give it "${strictest}" (and the same guard in the code), or, if a person approved the weaker entry, record it next to the entry: ${APPROVAL_TEMPLATE(from, renamedFrom)} (AGENTS.md, section 8).`,
+      );
+    } else if (loosens && record === undefined) {
       problems.push(
         `${where} is ${describeLevel(to)}, but ${from === NEW ? "the base does not list it: it is a new public action" : `it is ${describeLevel(from)} on the base`}. ` +
           `That lets more people call it, so it needs a person's approval. ` +
@@ -995,19 +1041,38 @@ export function checkLoosening(base, head, invalid = new Set()) {
       );
     } else if (loosens && record.from !== from) {
       problems.push(
-        `${where}: its approval says it was loosened from "${record.from}", but it is "${from}" on the base. ` +
-          `An approval is for one change; ask the person again for this one and record "from": "${from}".`,
+        rename
+          ? `${where}: its approval says it was loosened from "${record.from}", but this change removes ${removedList} (${strictest}), and a new action weaker than that counts as renamed from it. ` +
+              `Ask the person again for this one and record "from": "${strictest}" and "renamedFrom".`
+          : `${where}: its approval says it was loosened from "${record.from}", but it is "${from}" on the base. ` +
+              `An approval is for one change; ask the person again for this one and record "from": "${from}".`,
+      );
+    } else if (loosens && rename && !renamable.includes(record.renamedFrom)) {
+      problems.push(
+        `${where}: its approval must name the removed action it may replace: "renamedFrom": ${renamable.length === 1 ? removedList : `one of ${removedList}`}.`,
+      );
+    } else if (loosens && !rename && record.renamedFrom !== undefined) {
+      problems.push(
+        `${where}: its approval says it was renamed from "${record.renamedFrom}", but ${before ? "the base lists this action" : "this change removes no stricter action"}. Remove "renamedFrom".`,
       );
     } else if (loosens) {
-      approved.push({ file: entry.file, action: entry.action, from, to });
+      approved.push({
+        file: entry.file,
+        action: entry.action,
+        from,
+        to,
+        ...(rename ? { renamedFrom: record.renamedFrom } : {}),
+      });
     } else if (record !== undefined) {
       // The record of an earlier loosening stays, also when the entry gets
       // stricter but is still weaker than "from" (checkApprovals()).
-      const kept = before?.approval?.from === record.from;
+      const kept =
+        before?.approval?.from === record.from &&
+        before.approval.renamedFrom === record.renamedFrom;
       if (!kept) {
         problems.push(
           `${where} has an approval record ("from": "${record.from}"), but this change does not loosen it: it is ${from === NEW ? "new" : `"${from}" on the base`} and "${to}" now. ` +
-            'A record comes only with the loosening it approves, and its "from" never changes later; remove it, or restore the record of the base.',
+            'A record comes only with the loosening it approves, and its "from" and "renamedFrom" never change later; remove it, or restore the record of the base.',
         );
       }
     } else if (before?.approval !== undefined && levelOf(before) === to) {
@@ -1215,7 +1280,10 @@ function comparisonSummary({ base, loosened }) {
     return ` Compared with the base (${base}), no entry is weaker.`;
   }
   const list = loosened
-    .map(({ file, action, from, to }) => `${file} ${action}: ${from} -> ${to}`)
+    .map(
+      ({ file, action, from, to, renamedFrom }) =>
+        `${file} ${action}: ${from} -> ${to}${renamedFrom === undefined ? "" : ` (renamed from ${renamedFrom})`}`,
+    )
     .join("; ");
   return ` Compared with the base (${base}), ${loosened.length === 1 ? "1 entry is weaker" : `${loosened.length} entries are weaker`}, each with a person's approval: ${list}.`;
 }

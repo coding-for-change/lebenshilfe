@@ -17,6 +17,7 @@ import {
   lf,
   main,
   parseShell,
+  readCommitted,
   readCurrent,
   respond,
   SECTION_HEADING,
@@ -116,11 +117,14 @@ const FILES = {
 };
 const readFile = (path) => FILES[path] ?? "";
 
-/** The hook's answer to a call in a permission mode (default: "default"). */
-const hook = (call, mode = "default", read = readFile) =>
+/**
+ * The hook's answer to a call in a permission mode (default: "default").
+ * `committed` is the table at HEAD (default: none, as in a new repository).
+ */
+const hook = (call, mode = "default", read = readFile, committed = null) =>
   decide(
     { session_id: "s", cwd: ROOT, permission_mode: mode, ...call },
-    { readFile: read },
+    { readFile: read, readCommitted: () => committed },
   );
 const edit = (path, old_string, new_string, extra = {}) => ({
   tool_name: "Edit",
@@ -154,22 +158,27 @@ const tableWrite = (patch) => {
  * Asserts the call is asked about (default mode) and the reason names it;
  * `read` reads the files (default: the fixtures above).
  */
-function expectAsked(call, what, read = readFile) {
-  const answer = hook(call, "default", read)?.hookSpecificOutput;
+function expectAsked(call, what, read = readFile, committed = null) {
+  const answer = hook(call, "default", read, committed)?.hookSpecificOutput;
   expect(answer).toMatchObject({
     hookEventName: "PreToolUse",
     permissionDecision: "ask",
   });
   expect(answer.permissionDecisionReason).toContain(`this call ${what}`);
   // ... and denied where no one would be asked.
-  const denied = hook(call, "bypassPermissions", read)?.hookSpecificOutput;
+  const denied = hook(
+    call,
+    "bypassPermissions",
+    read,
+    committed,
+  )?.hookSpecificOutput;
   expect(denied.permissionDecision).toBe("deny");
   expect(denied.permissionDecisionReason).toContain(`this call ${what}`);
 }
 
-const expectAllowed = (call) => {
-  expect(hook(call)).toBeNull();
-  expect(hook(call, "bypassPermissions")).toBeNull();
+const expectAllowed = (call, read = readFile, committed = null) => {
+  expect(hook(call, "default", read, committed)).toBeNull();
+  expect(hook(call, "bypassPermissions", read, committed)).toBeNull();
 };
 
 // --- The decision ----------------------------------------------------------
@@ -459,6 +468,97 @@ describe("the table", () => {
     expect(tableChanges("{}", TABLE)).toEqual([
       'adds the approval record of "listChildrenAction" under "src/features/children/actions.ts"',
     ]);
+  });
+});
+
+describe("possible renames in the table", () => {
+  const CHILDREN = "src/features/children/actions.ts";
+  /** An Edit that replaces deleteChildAction's line by `line`. */
+  const replaceDelete = (line) =>
+    tableEdit('"deleteChildAction": "requireAdmin",', line);
+
+  it("asks before an admin action is replaced by a new requireAuth action, and refuses in bypass mode", () => {
+    expectAsked(
+      replaceDelete('"removeChildAction": "requireAuth",'),
+      `adds "removeChildAction" under "${CHILDREN}" as requireAuth while "deleteChildAction" under "${CHILDREN}" (requireAdmin) is gone, possibly the same action renamed in scripts/action-guards.json`,
+    );
+  });
+
+  it("asks when the new action comes with its record", () => {
+    expectAsked(
+      tableWrite({
+        deleteChildAction: undefined,
+        removeChildAction: {
+          guard: "requireAuth",
+          approval: { ...APPROVAL, renamedFrom: "deleteChildAction" },
+        },
+      }),
+      `adds "removeChildAction" under "${CHILDREN}" as requireAuth while "deleteChildAction" under "${CHILDREN}" (requireAdmin) is gone, possibly the same action renamed, adds the approval record of "removeChildAction"`,
+    );
+  });
+
+  it("asks before an admin action is replaced by a new public action", () => {
+    expectAsked(
+      tableWrite({
+        deleteChildAction: undefined,
+        signUpAction: { public: "Sign-up form." },
+      }),
+      `adds "signUpAction" under "${CHILDREN}" as public while "deleteChildAction" under "${CHILDREN}" (requireAdmin) is gone, possibly the same action renamed`,
+    );
+  });
+
+  it("compares with the strictest entry gone", () => {
+    expectAsked(
+      write(
+        TABLE_PATH,
+        JSON.stringify({
+          [CHILDREN]: { newAction: "requireAdmin" },
+        }),
+      ),
+      `adds "newAction" under "${CHILDREN}" as requireAdmin while "promoteUserToOwnerAction" under "src/features/users/actions.ts" (requireOwner) is gone, possibly the same action renamed`,
+    );
+  });
+
+  it("asks when the action went in an earlier edit since the last commit", () => {
+    const withoutDelete = TABLE.replace(
+      '    "deleteChildAction": "requireAdmin",\n',
+      "",
+    );
+    const read = (path) =>
+      path.endsWith(TABLE_PATH) ? withoutDelete : readFile(path);
+    const call = tableEdit(
+      '"reportChildSickAction": "requireAuth"',
+      '"removeChildAction": "requireAuth",\n    "reportChildSickAction": "requireAuth"',
+    );
+    expectAsked(
+      call,
+      `adds "removeChildAction" under "${CHILDREN}" as requireAuth while "deleteChildAction" under "${CHILDREN}" (requireAdmin) is gone, possibly the same action renamed`,
+      read,
+      TABLE,
+    );
+    // Without the committed table, the guard cannot see that.
+    expectAllowed(call, read, null);
+    // Nor with one it cannot read.
+    expectAllowed(call, read, "not json");
+  });
+
+  it("lets a new action at the level of the entry gone, or stricter, through", () => {
+    expectAllowed(replaceDelete('"removeChildAction": "requireAdmin",'));
+    expectAllowed(replaceDelete('"removeChildAction": "requireOwner",'));
+    expectAllowed(
+      tableEdit(
+        '"reportChildSickAction": "requireAuth"',
+        '"reportSickAction": "requireAuth"',
+      ),
+    );
+  });
+
+  it("reads the committed table with git, or nothing", () => {
+    const table = fileURLToPath(
+      new URL("../../scripts/action-guards.json", import.meta.url),
+    );
+    expect(readCommitted(table)).toContain('"deleteChildAction"');
+    expect(readCommitted("/nowhere/scripts/action-guards.json")).toBeNull();
   });
 });
 

@@ -4,9 +4,10 @@
 // Before an Edit, Write or MultiEdit call that would make an entry of
 // scripts/action-guards.json weaker (requireOwner -> requireAdmin ->
 // requireAuth -> public), add a new public action, or add or change an
-// approval record, it asks the user and shows them the risks. A stricter
-// entry, a new action with a guard, a removed entry and a reordering go
-// through. It also asks before a change to this guard, the check
+// approval record, it asks the user and shows them the risks. So does a new
+// action that is weaker than the strictest entry removed since the last
+// commit (it may be that action renamed). A stricter entry, any other new
+// action with a guard, a removed entry and a reordering go through. It also asks before a change to this guard, the check
 // (scripts/check-action-guards.mjs), .claude/settings.json (which turns it
 // off), the CI step that runs the check, or section 8 of AGENTS.md. In a
 // permission mode where no one would be asked (acceptEdits,
@@ -30,8 +31,9 @@
 //
 // decide() is the whole decision as a function of the hook input (tested in
 // action-guards-guard.test.mjs); main() reads stdin and writes the answer.
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
@@ -134,13 +136,40 @@ export function entriesOf(text) {
 /**
  * What an edit of the table does that needs a person: each entry that gets
  * weaker, each new public action, each approval record that is added or
- * changed, and each entry the guard cannot rank. A stricter entry, a new
- * action with a guard, a removed entry or record and a new order need none.
+ * changed, each entry the guard cannot rank, and each new action that is
+ * weaker than the strictest entry gone from the table, in this edit or since
+ * the last commit (`committed`, the table at HEAD, or null): it may be that
+ * action under a new name. A stricter entry, any other new action with a
+ * guard, a removed entry or record and a new order need none.
  */
-export function tableChanges(before, after) {
+export function tableChanges(before, after, committed = null) {
   const old = entriesOf(before);
+  const now = entriesOf(after);
+  let earlier = new Map();
+  try {
+    if (committed !== null) earlier = entriesOf(committed);
+  } catch {
+    // A committed table the guard cannot read only removes nothing.
+  }
+  const gone = [...old, ...earlier].filter(
+    ([name, entry]) => !now.has(name) && entry.level !== undefined,
+  );
+  const strictest = gone
+    .map(([, entry]) => entry.level)
+    .reduce(
+      (a, b) =>
+        a === undefined || LEVELS.indexOf(a) < LEVELS.indexOf(b) ? b : a,
+      undefined,
+    );
+  const goneNames = [
+    ...new Set(
+      gone
+        .filter(([, entry]) => entry.level === strictest)
+        .map(([name]) => name),
+    ),
+  ].join(", ");
   const changes = [];
-  for (const [name, entry] of entriesOf(after)) {
+  for (const [name, entry] of now) {
     const previous = old.get(name);
     if (isDeepStrictEqual(previous?.value, entry.value)) continue;
     if (entry.level === undefined) {
@@ -149,7 +178,15 @@ export function tableChanges(before, after) {
       );
       continue;
     }
-    if (previous === undefined) {
+    if (
+      previous === undefined &&
+      strictest !== undefined &&
+      LEVELS.indexOf(entry.level) < LEVELS.indexOf(strictest)
+    ) {
+      changes.push(
+        `adds ${name} as ${entry.level} while ${goneNames} (${strictest}) is gone, possibly the same action renamed`,
+      );
+    } else if (previous === undefined) {
       if (entry.level === "public") changes.push(`adds ${name} as public`);
     } else if (previous.level === undefined) {
       changes.push(
@@ -234,14 +271,17 @@ export function guardSection(text) {
     : text.slice(start, start + SECTION_HEADING.length + next);
 }
 
-/** Why a file change needs approval, or null. */
-export function fileChange(path, before, after) {
+/**
+ * Why a file change needs approval, or null. `committed`: the table at HEAD,
+ * for an edit of the table (see tableChanges()).
+ */
+export function fileChange(path, before, after, committed = null) {
   if (before === after) return null;
   const name = basename(path);
   if (path.endsWith("/scripts/action-guards.json")) {
     let changes;
     try {
-      changes = tableChanges(before || "{}", after);
+      changes = tableChanges(before || "{}", after, committed);
     } catch (error) {
       return `edits scripts/action-guards.json into something the guard cannot read (${error.message}), so it cannot tell whether an entry gets weaker`;
     }
@@ -1186,10 +1226,14 @@ export function respond(mode, what) {
  * The hook's answer to a parsed PreToolUse input ({ tool_name, tool_input,
  * permission_mode, cwd, ... }), or null to let the call through. `readFile`
  * gives a file's current content ("" when it does not exist), for the diff of
- * Edit and MultiEdit. An input that is not an object throws; any other error
- * asks or denies when the call names a guarded file.
+ * Edit and MultiEdit; `readCommitted` the table at HEAD (or null). An input
+ * that is not an object throws; any other error asks or denies when the call
+ * names a guarded file.
  */
-export function decide(input, { readFile = readCurrent } = {}) {
+export function decide(
+  input,
+  { readFile = readCurrent, readCommitted: committedOf = readCommitted } = {},
+) {
   const tool = input.tool_name;
   const args = input.tool_input ?? {};
   const mode = input.permission_mode;
@@ -1200,7 +1244,11 @@ export function decide(input, { readFile = readCurrent } = {}) {
     } else if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
       const path = normalise(String(args.file_path ?? ""));
       const before = lf(readFile(path));
-      what = fileChange(path, before, contentAfter(tool, args, before));
+      const after = contentAfter(tool, args, before);
+      const committed = path.endsWith("/scripts/action-guards.json")
+        ? committedOf(path)
+        : null;
+      what = fileChange(path, before, after, committed && lf(committed));
     }
     return what ? respond(mode, what) : null;
   } catch (error) {
@@ -1226,6 +1274,7 @@ export function main({
   readStdin = () => readFileSync(0, "utf8"),
   write = (text) => process.stdout.write(text),
   readFile = readCurrent,
+  readCommitted: committedOf = readCommitted,
 } = {}) {
   let input;
   try {
@@ -1233,8 +1282,25 @@ export function main({
   } catch {
     return;
   }
-  const answer = decide(input, { readFile });
+  const answer = decide(input, { readFile, readCommitted: committedOf });
   if (answer) write(JSON.stringify(answer));
+}
+
+/**
+ * The table as committed (HEAD), for the edit at `path`, or null when git
+ * cannot show it (no repository, no commit, no table there yet).
+ */
+export function readCommitted(path) {
+  try {
+    return execFileSync("git", ["show", `HEAD:./${basename(path)}`], {
+      cwd: dirname(path),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5000,
+    });
+  } catch {
+    return null;
+  }
 }
 
 /** Whether this file is the script node was started with (not imported). */

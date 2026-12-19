@@ -1035,12 +1035,9 @@ describe("approvals of weaker entries", () => {
         label: "origin/main at 1234567",
         tableText:
           baseTable ??
+          // A base without fooAction and without anything the head drops.
           JSON.stringify(
-            base === undefined
-              ? {
-                  "src/features/other/actions.ts": { barAction: "requireAuth" },
-                }
-              : tableOf({ fooAction: base }),
+            base === undefined ? {} : tableOf({ fooAction: base }),
             null,
             2,
           ),
@@ -1312,7 +1309,7 @@ describe("approvals of weaker entries", () => {
       { guard: "requireAuth", approval: approval("requireOwner") },
     );
     expect(result.unapproved).toEqual([
-      `${TABLE_FILE}:3  "fooAction" under "${FILE}" has an approval record ("from": "requireOwner"), but this change does not loosen it: it is "requireAuth" on the base and "requireAuth" now. A record comes only with the loosening it approves, and its "from" never changes later; remove it, or restore the record of the base.`,
+      `${TABLE_FILE}:3  "fooAction" under "${FILE}" has an approval record ("from": "requireOwner"), but this change does not loosen it: it is "requireAuth" on the base and "requireAuth" now. A record comes only with the loosening it approves, and its "from" and "renamedFrom" never change later; remove it, or restore the record of the base.`,
     ]);
   });
 
@@ -1450,6 +1447,32 @@ describe("approvals of weaker entries", () => {
         `${where}: "from" must be what the entry was before it was loosened: "requireAuth", "requireAdmin", "requireOwner", "new" ("new" for a new action). An entry that is not weaker than before needs no approval; remove it.`,
       ],
       [
+        "with a renamedFrom that is no action name",
+        {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", {
+            renamedFrom: "src/features/x.ts#fooAction",
+          }),
+        },
+        `${where}: "renamedFrom" must be the name of the removed action it may replace, e.g. "deleteChildAction".`,
+      ],
+      [
+        "with a renamedFrom that is not a string",
+        {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", { renamedFrom: 1 }),
+        },
+        `${where}: "renamedFrom" must be the name of the removed action it may replace, e.g. "deleteChildAction".`,
+      ],
+      [
+        'with a renamedFrom and "from": "new"',
+        {
+          public: "Sign-up.",
+          approval: approval("new", { renamedFrom: "deleteChildAction" }),
+        },
+        `${where}: a renamed action's "from" is the entry of the removed action, not "new".`,
+      ],
+      [
         "without a reason",
         {
           guard: "requireAuth",
@@ -1547,6 +1570,228 @@ describe("approvals of weaker entries", () => {
     expect(germanDay(new Date("2026-12-19T23:30:00Z"))).toBe("2026-12-20");
     expect(germanDay(new Date("2026-07-01T21:59:00Z"))).toBe("2026-07-01");
     expect(germanDay(new Date("2026-07-01T22:00:00Z"))).toBe("2026-07-02");
+  });
+});
+
+// A new action may be a removed one under a new name: weaker than the
+// strictest entry the change removes, it needs an approval that names it.
+describe("possible renames", () => {
+  const TODAY = "2026-12-19";
+  const approval = (from, patch = {}) => ({
+    from,
+    reason: "Schulbegleiter must load this to fill in their own entries.",
+    approvedBy: "@code-owner",
+    approvedOn: "2026-12-18",
+    ...patch,
+  });
+  /**
+   * A change that drops the actions of `removed` (name -> entry) from FILE
+   * and adds those of `added` (name -> entry; the code has exactly these).
+   */
+  const change = (removed, added) => {
+    const guardOf = (value) =>
+      typeof value === "string" ? value : (value.guard ?? null);
+    const body = Object.entries(added)
+      .map(
+        ([name, value]) => `export async function ${name}() {
+          ${guardOf(value) ? `await ${guardOf(value)}();` : "const x = 1;"}
+          return DemoFacade.load();
+        }`,
+      )
+      .join("\n");
+    return evaluate({
+      sources: [{ file: FILE, text: actionsModule(body) }],
+      guardsText: GUARDS_SOURCE,
+      tableText: JSON.stringify(tableOf(added), null, 2),
+      base: {
+        label: "origin/main at 1234567",
+        tableText: JSON.stringify(tableOf(removed), null, 2),
+      },
+      today: TODAY,
+    });
+  };
+  const everything = (result) => [...failures(result), ...result.unapproved];
+
+  it("fails an admin action removed and a new requireAuth action added, without an approval", () => {
+    const result = change(
+      { deleteChildAction: "requireAdmin" },
+      { removeChildAction: "requireAuth" },
+    );
+    expect(failures(result)).toEqual([]);
+    expect(result.unapproved).toEqual([
+      `${TABLE_FILE}:3  "removeChildAction" under "${FILE}" is new and requireAuth (any signed-in user, including every Schulbegleiter), while this change removes "deleteChildAction" (requireAdmin). It may be that action under a new name, which lets more people call it, so it needs a person's approval. Give it "requireAdmin" (and the same guard in the code), or, if a person approved the weaker entry, record it next to the entry: "approval": { "from": "requireAdmin", "renamedFrom": "deleteChildAction", "reason": "<why, in at least a sentence>", "approvedBy": "@<GitHub login>", "approvedOn": "YYYY-MM-DD" } (AGENTS.md, section 8).`,
+    ]);
+    expect(result.loosened).toEqual([]);
+  });
+
+  it("passes it with a correct record", () => {
+    const result = change(
+      { deleteChildAction: "requireAdmin" },
+      {
+        removeChildAction: {
+          guard: "requireAuth",
+          approval: approval("requireAdmin", {
+            renamedFrom: "deleteChildAction",
+          }),
+        },
+      },
+    );
+    expect(everything(result)).toEqual([]);
+    expect(result.loosened).toEqual([
+      {
+        file: FILE,
+        action: "removeChildAction",
+        from: "requireAdmin",
+        to: "requireAuth",
+        renamedFrom: "deleteChildAction",
+      },
+    ]);
+    expect(formatReport(result)).toContain(
+      `1 entry is weaker, each with a person's approval: ${FILE} removeChildAction: requireAdmin -> requireAuth (renamed from deleteChildAction).`,
+    );
+  });
+
+  it.each([
+    ["requireAdmin", "requireAdmin"],
+    ["requireAdmin", "requireOwner"],
+    ["requireAuth", "requireAuth"],
+    ["public", "requireAuth"],
+  ])(
+    "passes the removal of a %s action plus a new %s action, without an approval",
+    (removed, added) => {
+      const result = change(
+        {
+          deleteChildAction:
+            removed === "public" ? { public: "Was public." } : removed,
+        },
+        { removeChildAction: added },
+      );
+      expect(everything(result)).toEqual([]);
+      expect(result.loosened).toEqual([]);
+    },
+  );
+
+  it("needs a record for the removal of an admin action plus a new public action", () => {
+    const signUp = (record) => ({
+      signUpAction: { public: "The sign-up form.", ...record },
+    });
+    const removed = { deleteChildAction: "requireAdmin" };
+    expect(change(removed, signUp()).unapproved).toEqual([
+      expect.stringContaining(
+        `"signUpAction" under "${FILE}" is new and public (anyone, without a login), while this change removes "deleteChildAction" (requireAdmin).`,
+      ),
+    ]);
+    // The record of a new public action is not enough: it may be a rename.
+    expect(
+      change(removed, signUp({ approval: approval("new") })).unapproved,
+    ).toEqual([
+      `${TABLE_FILE}:3  "signUpAction" under "${FILE}": its approval says it was loosened from "new", but this change removes "deleteChildAction" (requireAdmin), and a new action weaker than that counts as renamed from it. Ask the person again for this one and record "from": "requireAdmin" and "renamedFrom".`,
+    ]);
+    expect(
+      everything(
+        change(
+          removed,
+          signUp({
+            approval: approval("requireAdmin", {
+              renamedFrom: "deleteChildAction",
+            }),
+          }),
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it("compares with the strictest removed entry, when several are removed", () => {
+    const removed = {
+      aAction: "requireAuth",
+      bAction: "requireOwner",
+      cAction: "requireOwner",
+    };
+    expect(change(removed, { dAction: "requireAdmin" }).unapproved).toEqual([
+      expect.stringContaining(
+        `while this change removes "bAction", "cAction" (requireOwner). It may be one of them under a new name, which lets more people call it, so it needs a person's approval. Give it "requireOwner" (and the same guard in the code), or, if a person approved the weaker entry, record it next to the entry: "approval": { "from": "requireOwner", "renamedFrom": "<one of them>",`,
+      ),
+    ]);
+    const renamed = (renamedFrom) =>
+      change(removed, {
+        dAction: {
+          guard: "requireAdmin",
+          approval: approval("requireOwner", { renamedFrom }),
+        },
+      });
+    expect(renamed("aAction").unapproved).toEqual([
+      `${TABLE_FILE}:3  "dAction" under "${FILE}": its approval must name the removed action it may replace: "renamedFrom": one of "bAction", "cAction".`,
+    ]);
+    expect(everything(renamed("cAction"))).toEqual([]);
+    expect(everything(change(removed, { dAction: "requireOwner" }))).toEqual(
+      [],
+    );
+  });
+
+  it("asks for renamedFrom on a possible rename", () => {
+    const result = change(
+      { deleteChildAction: "requireAdmin" },
+      {
+        removeChildAction: {
+          guard: "requireAuth",
+          approval: approval("requireAdmin"),
+        },
+      },
+    );
+    expect(result.unapproved).toEqual([
+      `${TABLE_FILE}:3  "removeChildAction" under "${FILE}": its approval must name the removed action it may replace: "renamedFrom": "deleteChildAction".`,
+    ]);
+  });
+
+  it("fails renamedFrom on a loosening that is no rename", () => {
+    const result = evaluate({
+      sources: [
+        {
+          file: FILE,
+          text: actionsModule(
+            "export async function fooAction() { await requireAuth(); }",
+          ),
+        },
+      ],
+      guardsText: GUARDS_SOURCE,
+      tableText: JSON.stringify(
+        tableOf({
+          fooAction: {
+            guard: "requireAuth",
+            approval: approval("requireAdmin", { renamedFrom: "barAction" }),
+          },
+        }),
+      ),
+      base: {
+        label: "origin/main at 1234567",
+        tableText: JSON.stringify(tableOf({ fooAction: "requireAdmin" })),
+      },
+      today: TODAY,
+    });
+    expect(result.unapproved).toEqual([
+      `${TABLE_FILE}:1  "fooAction" under "${FILE}": its approval says it was renamed from "barAction", but the base lists this action. Remove "renamedFrom".`,
+    ]);
+  });
+
+  it("keeps a renamed action's record later, but not a changed renamedFrom", () => {
+    const renamed = (renamedFrom) => ({
+      removeChildAction: {
+        guard: "requireAuth",
+        approval: approval("requireAdmin", { renamedFrom }),
+      },
+    });
+    expect(
+      everything(
+        change(renamed("deleteChildAction"), renamed("deleteChildAction")),
+      ),
+    ).toEqual([]);
+    expect(
+      change(renamed("deleteChildAction"), renamed("otherAction")).unapproved,
+    ).toEqual([
+      expect.stringContaining(
+        `"removeChildAction" under "${FILE}" has an approval record ("from": "requireAdmin"), but this change does not loosen it`,
+      ),
+    ]);
   });
 });
 

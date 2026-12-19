@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { revalidatePath } from "next/cache";
 import { Role } from "@/generated/prisma";
 import type { ActionResult } from "@/lib/action-result";
@@ -80,36 +80,11 @@ export function describeAdminOnly<F>(
  *   before, so the local day is one day early;
  * - Pacific/Kiritimati (UTC+14): the end of a UTC day is already the next
  *   afternoon, so the local day is one day late.
+ *
+ * Use them with `runInTimeZone` from tests/time-zone.ts.
  */
 export const TIME_ZONES = [
   "UTC",
   "America/New_York",
   "Pacific/Kiritimati",
 ] as const;
-
-/**
- * Runs each test of the surrounding `describe` with the process set to
- * `timeZone` (Node.js applies a change of `process.env.TZ` right away), and
- * restores the previous setting afterwards.
- */
-export function runInTimeZone(timeZone: string) {
-  let previous: string | undefined;
-
-  beforeEach(() => {
-    previous = process.env.TZ;
-    process.env.TZ = timeZone;
-    // Fail rather than test in the wrong time zone if the change did not apply.
-    const applied = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (
-      applied !== timeZone &&
-      !(timeZone === "UTC" && applied === "Etc/UTC")
-    ) {
-      throw new Error(`Time zone ${timeZone} not applied, got ${applied}.`);
-    }
-  });
-
-  afterEach(() => {
-    if (previous === undefined) delete process.env.TZ;
-    else process.env.TZ = previous;
-  });
-}

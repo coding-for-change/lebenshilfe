@@ -18,11 +18,8 @@ import {
   resetDatabase,
   signedEntry,
 } from "./helpers";
-import {
-  TIME_ZONES,
-  describeAdminOnly,
-  runInTimeZone,
-} from "./fixtures/children-admin";
+import { TIME_ZONES, describeAdminOnly } from "./fixtures/children-admin";
+import { runInTimeZone } from "../time-zone";
 
 // A child's entry history (L7), read by admins and the Hauptadmin:
 // - the Historie tab (listWorkEventsForChildAction): one month, or a whole
@@ -32,8 +29,10 @@ import {
 // Dates are stored at UTC midnight and read as UTC, so the results must not
 // depend on the server's time zone.
 //
-// Not here: correcting, deleting, restoring and taking back entries
-// (tests/db/entries.test.ts, restore.test.ts and #380).
+// Not here: correcting, deleting, restoring and taking back entries, and
+// which entries offer "Korrektur zurücknehmen" (tests/db/entries.test.ts,
+// restore.test.ts and take-back-correction.test.ts). None of the entries
+// below has a correction to take back.
 
 type History = ActionData<typeof listWorkEventsForChildAction>;
 
@@ -169,6 +168,9 @@ describeDb("children: entry history", () => {
             deleted: true,
             signed: true,
             signatureBase64: png(deleted.signatureKey!).toString("base64"),
+            canTakeBackCorrection: false,
+            hasCorrectionToTakeBack: false,
+            correctionToTakeBackMonth: null,
           },
           {
             id: indirect.id,
@@ -182,6 +184,9 @@ describeDb("children: entry history", () => {
             deleted: false,
             signed: false,
             signatureBase64: null,
+            canTakeBackCorrection: false,
+            hasCorrectionToTakeBack: false,
+            correctionToTakeBackMonth: null,
           },
           {
             id: work.id,
@@ -195,6 +200,9 @@ describeDb("children: entry history", () => {
             deleted: false,
             signed: true,
             signatureBase64: png(work.signatureKey!).toString("base64"),
+            canTakeBackCorrection: false,
+            hasCorrectionToTakeBack: false,
+            correctionToTakeBackMonth: null,
           },
         ],
       });
@@ -394,7 +402,7 @@ describeDb("children: entry history", () => {
   it.each([
     ["month 13", { year: 2026, month: 13, order: "desc" as const }],
     ["month 0", { year: 2026, month: 0, order: "desc" as const }],
-    ["year 1999", { year: 1999, month: 1, order: "desc" as const }],
+    ["year 1899", { year: 1899, month: 1, order: "desc" as const }],
     [
       "a year that is not whole",
       { year: 2026.5, month: 1, order: "desc" as const },

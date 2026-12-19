@@ -35,11 +35,8 @@ import {
   ok,
   resetDatabase,
 } from "./helpers";
-import {
-  TIME_ZONES,
-  describeAdminOnly,
-  runInTimeZone,
-} from "./fixtures/children-admin";
+import { TIME_ZONES, describeAdminOnly } from "./fixtures/children-admin";
+import { runInTimeZone } from "../time-zone";
 
 // A child's plan (L7), kept by admins and the Hauptadmin:
 // - Zuweisungen (assignments): who accompanies the child on which weekday

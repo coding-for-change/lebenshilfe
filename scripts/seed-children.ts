@@ -59,16 +59,20 @@ async function run() {
     );
 
     if (withSchedules) {
-      for (let wd = 0; wd < 5; wd++) {
-        await prisma.schedule.create({
-          data: {
-            childId: child.id,
-            weekday: wd,
-            startTime: c.firstName === "Lena" ? "08:00" : "09:00",
-            endTime: c.firstName === "Lena" ? "13:00" : "14:30",
+      await prisma.schedulePlan.create({
+        data: {
+          childId: child.id,
+          validFrom: new Date("2026-09-01T00:00:00.000Z"),
+          blocks: {
+            create: [0, 1, 2, 3, 4].map((wd) => ({
+              childId: child.id,
+              weekday: wd,
+              startTime: c.firstName === "Lena" ? "08:00" : "09:00",
+              endTime: c.firstName === "Lena" ? "13:00" : "14:30",
+            })),
           },
-        });
-      }
+        },
+      });
       console.log(`  added Mon–Fri schedule for ${child.firstName}`);
     }
   }

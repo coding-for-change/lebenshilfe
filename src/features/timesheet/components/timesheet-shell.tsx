@@ -39,7 +39,8 @@ import { SettingsDialog } from "./settings-dialog";
 import { ConfirmChangesDialog } from "./confirm-changes-dialog";
 import { startOfDayUtc } from "@/lib/dates";
 import type { ChildOption } from "./children-filter";
-import type { ChildAbsence, Event, Schedule } from "@/generated/prisma";
+import type { ChildAbsence, Event } from "@/generated/prisma";
+import type { DatedBlock } from "@/lib/schedule";
 import type { AssignmentsByWeekday } from "../weekday";
 
 type EventWithChild = Event & {
@@ -100,7 +101,7 @@ type Props = {
   currentUser: { id: string; name: string; email: string };
   assignedChildren: ChildOption[];
   events: EventWithChild[];
-  schedules: Schedule[];
+  schedules: DatedBlock[];
   lockedMonthKeys: string[];
   childAbsences: ChildAbsenceItem[];
   assignmentsByWeekday: AssignmentsByWeekday;

@@ -10,7 +10,8 @@ import type {
   AbsenceInput,
   AssignmentInput,
   CreateChildInput,
-  ScheduleInput,
+  DayScheduleInput,
+  WeeklyPlanInput,
   UpdateChildInput,
   UpdateVertretungInput,
   VertretungInput,
@@ -21,6 +22,12 @@ import type {
 import { HistoryQuerySchema } from "./schemas";
 import { resolveHistoryPeriod, historyRange } from "./history-period";
 import { UserError } from "@/lib/action-result";
+import type {
+  SerializedChildWeekEntries,
+  SerializedSchoolAssistantWeek,
+} from "./serialize";
+import { getSchoolAssistantWeek } from "@/use-cases/get-school-assistant-week";
+import { formatIsoDateUtc } from "@/lib/utils";
 
 const ROUTE = "/admin/children";
 
@@ -88,30 +95,48 @@ export const deleteAssignmentAction = serverAction(async (id: string) => {
   return { success: true as const };
 });
 
-export const createScheduleAction = serverAction(
-  async (input: ScheduleInput) => {
-    await requireAdmin();
-    const created = await ChildrenFacade.createSchedule(input);
-    revalidatePath(ROUTE);
-    return { success: true as const, schedule: created };
-  },
-);
+// Stundenplan. The weekly plan is edited as a whole ("gültig ab"); the
+// calendar only changes single dates. The SB app ("/") shows the Stundenplan
+// too, so both routes are revalidated.
+function revalidateSchedule() {
+  revalidatePath(ROUTE);
+  revalidatePath("/");
+}
 
-export const updateScheduleAction = serverAction(
-  async (id: string, input: Partial<Omit<ScheduleInput, "childId">>) => {
+export const saveWeeklyPlanAction = serverAction(
+  async (input: WeeklyPlanInput) => {
     await requireAdmin();
-    await ChildrenFacade.updateSchedule(id, input);
-    revalidatePath(ROUTE);
+    await ChildrenFacade.saveWeeklyPlan(input);
+    revalidateSchedule();
     return { success: true as const };
   },
 );
 
-export const deleteScheduleAction = serverAction(async (id: string) => {
-  await requireAdmin();
-  await ChildrenFacade.deleteSchedule(id);
-  revalidatePath(ROUTE);
-  return { success: true as const };
-});
+/** Start dates of plan versions (on or after `validFrom`) a save replaces. */
+export const listPlanVersionsFromAction = serverAction(
+  async (childId: string, validFrom: string) => {
+    await requireAdmin();
+    return ChildrenFacade.listPlanVersionsFrom(childId, validFrom);
+  },
+);
+
+export const setDayScheduleAction = serverAction(
+  async (input: DayScheduleInput) => {
+    await requireAdmin();
+    await ChildrenFacade.setDaySchedule(input);
+    revalidateSchedule();
+    return { success: true as const };
+  },
+);
+
+export const resetDayScheduleAction = serverAction(
+  async (childId: string, date: string) => {
+    await requireAdmin();
+    await ChildrenFacade.resetDaySchedule(childId, date);
+    revalidateSchedule();
+    return { success: true as const };
+  },
+);
 
 export const saveAbsenceAction = serverAction(async (input: AbsenceInput) => {
   await requireAdmin();
@@ -222,23 +247,33 @@ export const restoreWorkEventAsAdminAction = serverAction(
   },
 );
 
-export const listWorkEventsForChildInRangeAction = serverAction(
-  async (childId: string, weekStart: string) => {
+export const listChildWeekEntriesAction = serverAction(
+  async (
+    childId: string,
+    weekStart: string,
+  ): Promise<SerializedChildWeekEntries> => {
     await requireAdmin();
     const from = new Date(`${weekStart}T00:00:00.000Z`);
     const to = new Date(from.getTime() + 6 * 24 * 60 * 60 * 1000);
-    const events = await ChildrenFacade.listWorkEventsForChildInRange(
-      childId,
-      from,
-      to,
-    );
-    return events.map((e) => ({
-      id: e.id,
-      date: e.date.toISOString().slice(0, 10),
-      startTime: e.startTime,
-      endTime: e.endTime,
-      userName: e.user.name,
-    }));
+    const [events, sick] = await Promise.all([
+      ChildrenFacade.listWorkEventsForChildInRange(childId, from, to),
+      ChildrenFacade.listSickDaysOfCoverersInRange(childId, from, to),
+    ]);
+    return {
+      entries: events.map((e) => ({
+        id: e.id,
+        date: e.date.toISOString().slice(0, 10),
+        startTime: e.startTime,
+        endTime: e.endTime,
+        userName: e.user.name,
+        signed: e.signatureKey !== null,
+        note: e.note,
+      })),
+      sick: sick.map((x) => ({
+        userId: x.userId,
+        date: x.date.toISOString().slice(0, 10),
+      })),
+    };
   },
 );
 
@@ -315,3 +350,63 @@ export const cancelChildSickAction = serverAction(async (absenceId: string) => {
   revalidatePath("/");
   return { success: true as const };
 });
+
+// Read-only Stundenplan of one Schulbegleiter for admins (Kalender tab in the
+// Schulbegleiter detail). Planned time comes from the children; entries from
+// the Schulbegleiter's timesheet.
+export const getSchoolAssistantWeekAction = serverAction(
+  async (
+    profileId: string,
+    weekStart: string,
+  ): Promise<SerializedSchoolAssistantWeek> => {
+    await requireAdmin();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) {
+      throw new UserError("Ungültiges Datum.");
+    }
+    const from = new Date(`${weekStart}T00:00:00.000Z`);
+    const { profile, children, schedule, events } =
+      await getSchoolAssistantWeek(profileId, from);
+    return {
+      weekStart,
+      children: children.map((c) => ({
+        id: c.id,
+        name: `${c.firstName} ${c.lastName}`,
+        schoolName: c.school?.name ?? null,
+        holidays: (c.school?.holidayPlan?.holidays ?? []).map((h) => ({
+          name: h.name,
+          startDate: formatIsoDateUtc(h.startDate),
+          endDate: formatIsoDateUtc(h.endDate),
+        })),
+        scheduleDays: schedule
+          .filter((d) => d.childId === c.id)
+          .map((d) => ({ date: d.date, blocks: d.blocks })),
+        assignments: c.assignments,
+        vertretungen: c.vertretungen.map((v) => ({
+          date: formatIsoDateUtc(v.date),
+          startTime: v.startTime,
+          endTime: v.endTime,
+          bySelf: v.substituteProfileId === profile.id,
+        })),
+        absenceDates: c.absences.map((a) => formatIsoDateUtc(a.date)),
+      })),
+      entries: events.flatMap((e) =>
+        e.type === "WORK" && e.childId && e.startTime && e.endTime
+          ? [
+              {
+                id: e.id,
+                childId: e.childId,
+                date: formatIsoDateUtc(e.date),
+                startTime: e.startTime,
+                endTime: e.endTime,
+                signed: e.signatureKey !== null,
+                note: e.note,
+              },
+            ]
+          : [],
+      ),
+      sickDates: events
+        .filter((e) => e.type === "SICK")
+        .map((e) => formatIsoDateUtc(e.date)),
+    };
+  },
+);

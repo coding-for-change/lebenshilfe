@@ -2,14 +2,16 @@ import {
   AbsenceSchema,
   AssignmentSchema,
   CreateChildSchema,
-  ScheduleSchema,
+  WeeklyPlanSchema,
+  DayScheduleSchema,
   UpdateChildSchema,
   UpdateVertretungSchema,
   VertretungSchema,
   type AbsenceInput,
   type AssignmentInput,
   type CreateChildInput,
-  type ScheduleInput,
+  type WeeklyPlanInput,
+  type DayScheduleInput,
   type UpdateChildInput,
   WorkEventSchema,
   UpdateWorkEventSchema,
@@ -22,12 +24,10 @@ import { logBusinessEvent } from "@/lib/logger";
 import {
   createAssignment,
   createChild,
-  createSchedule,
   createVertretungBlocks,
   deleteAbsenceById,
   deleteAssignmentById,
   deleteChildById,
-  deleteScheduleById,
   deleteVertretungByChildAndDate,
   updateVertretungSubstituteForDate,
   childExists,
@@ -42,16 +42,21 @@ import {
   listAssignmentsForChild,
   listAssignmentsForUser,
   listChildren,
-  listSchedulesForChild,
-  listSchedulesForChildren,
   listVertretungenForUserAsSubstitute,
   listWorkEventsForChild,
   getEventDateBoundsForChild,
-  syncVertretungBlocksForChildWeekday,
+  listVertretungRowsForSync,
+  replaceVertretungBlocks,
+  loadScheduleSources,
+  savePlanVersion,
+  listPlanVersionsFrom,
+  setScheduleDay,
+  deleteScheduleDay,
   listWorkEventsForChildInRange,
+  listSickDaysOfChildCoverersInRange,
+  listChildrenPlanForProfile,
   updateAssignment,
   updateChild,
-  updateSchedule,
   upsertAbsence,
   createWorkEventAsAdmin,
   updateWorkEventAsAdmin,
@@ -59,6 +64,65 @@ import {
   restoreWorkEventAsAdmin,
 } from "./services";
 import { UserError } from "@/lib/action-result";
+import {
+  resolveDay,
+  resolveRange,
+  resolveRangeDays,
+  type DayOverride,
+} from "@/lib/schedule";
+import { todayIsoBerlin } from "@/lib/dates";
+import { formatIsoDateUtc } from "@/lib/utils";
+
+const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+
+/**
+ * Re-copies the Stundenplan blocks into a child's Vertretungen after the
+ * Stundenplan changed — for the given dates, or for every date from `from`.
+ * A Vertretung covers the child's Stundenplan of its date, so its rows mirror
+ * the blocks (one row per block, same substitute). Dates that now have no
+ * blocks are left untouched: the Vertretung stays recorded, and readers take
+ * the times from the Stundenplan of the date anyway.
+ */
+async function syncVertretungen(
+  childId: string,
+  scope: { dates: string[] } | { from: string },
+) {
+  const rows = await listVertretungRowsForSync(childId, scope);
+  if (rows.length === 0) return;
+
+  const substituteByDate = new Map<string, string>();
+  for (const r of rows) {
+    const iso = formatIsoDateUtc(r.date);
+    if (!substituteByDate.has(iso)) {
+      substituteByDate.set(iso, r.substituteProfileId);
+    }
+  }
+
+  const [source] = await loadScheduleSources([childId]);
+  const dayMap = new Map<string, DayOverride>(
+    source.days.map((d) => [d.date, d]),
+  );
+  const resync = [...substituteByDate.entries()].flatMap(
+    ([iso, substituteProfileId]) => {
+      const blocks = resolveDay(source.versions, dayMap, iso).blocks;
+      return blocks.length > 0 ? [{ iso, substituteProfileId, blocks }] : [];
+    },
+  );
+  if (resync.length === 0) return;
+
+  await replaceVertretungBlocks(
+    childId,
+    resync.map((d) => isoToDate(d.iso)),
+    resync.flatMap((d) =>
+      d.blocks.map((b) => ({
+        substituteProfileId: d.substituteProfileId,
+        date: isoToDate(d.iso),
+        startTime: b.startTime,
+        endTime: b.endTime,
+      })),
+    ),
+  );
+}
 
 function childFieldsFromCreate(input: CreateChildInput) {
   return {
@@ -182,33 +246,62 @@ export const ChildrenFacade = {
     await deleteAssignmentById(id);
   },
 
-  async listSchedules(childId: string) {
-    return listSchedulesForChild(childId);
-  },
+  // ---------------------------------------------------------------------
+  // Stundenplan: weekly plan versions ("gültig ab") + per-date overrides.
+  // Every reader resolves a date through `@/lib/schedule`.
 
-  async listSchedulesForChildren(childIds: string[]) {
-    return listSchedulesForChildren(childIds);
-  },
-
-  async createSchedule(input: ScheduleInput) {
-    const parsed = ScheduleSchema.parse(input);
-    const created = await createSchedule(parsed);
-    await syncVertretungBlocksForChildWeekday(created.childId, created.weekday);
-    return created;
-  },
-
-  async updateSchedule(
-    id: string,
-    input: Partial<Omit<ScheduleInput, "childId">>,
+  /** Plan versions and day overrides (in range, if given) per child. */
+  async getScheduleSources(
+    childIds: string[],
+    range?: { from: Date; to: Date },
   ) {
-    const updated = await updateSchedule(id, input);
-    await syncVertretungBlocksForChildWeekday(updated.childId, updated.weekday);
-    return updated;
+    return loadScheduleSources(childIds, range);
   },
 
-  async deleteSchedule(id: string) {
-    const deleted = await deleteScheduleById(id);
-    await syncVertretungBlocksForChildWeekday(deleted.childId, deleted.weekday);
+  /** Concrete Stundenplan blocks per child and date (inclusive range). */
+  async getDatedSchedule(childIds: string[], from: Date, to: Date) {
+    const sources = await loadScheduleSources(childIds, { from, to });
+    return resolveRange(sources, formatIsoDateUtc(from), formatIsoDateUtc(to));
+  },
+
+  /** Start dates of versions a save from `validFrom` would replace. */
+  async listPlanVersionsFrom(childId: string, validFrom: string) {
+    const rows = await listPlanVersionsFrom(childId, validFrom);
+    return rows.map((r) => formatIsoDateUtc(r.validFrom));
+  },
+
+  /**
+   * Saves the weekly Stundenplan valid from `validFrom` (replacing versions
+   * that start on or after it). Past weeks keep their plan; dates changed
+   * individually keep their own Stundenplan. `validFrom` must not lie in the
+   * past — that would rewrite weeks already worked and billed.
+   */
+  async saveWeeklyPlan(input: WeeklyPlanInput) {
+    const parsed = WeeklyPlanSchema.parse(input);
+    if (parsed.validFrom < todayIsoBerlin()) {
+      throw new UserError(
+        "„Gültig ab“ darf nicht in der Vergangenheit liegen – einzelne vergangene Tage ändern Sie direkt im Kalender.",
+      );
+    }
+    const plan = await savePlanVersion(parsed);
+    await syncVertretungen(parsed.childId, { from: parsed.validFrom });
+    return plan;
+  },
+
+  /** Replaces the Stundenplan of one date; other dates stay unchanged. */
+  async setDaySchedule(input: DayScheduleInput) {
+    const parsed = DayScheduleSchema.parse(input);
+    await setScheduleDay(parsed);
+    await syncVertretungen(parsed.childId, { dates: [parsed.date] });
+  },
+
+  /** Drops a date's own Stundenplan: the weekly plan applies again. */
+  async resetDaySchedule(childId: string, date: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new UserError("Ungültiges Datum.");
+    }
+    await deleteScheduleDay(childId, date);
+    await syncVertretungen(childId, { dates: [date] });
   },
 
   async listAbsences(childId: string) {
@@ -260,16 +353,19 @@ export const ChildrenFacade = {
   async createVertretung(input: VertretungInput) {
     const parsed = VertretungSchema.parse(input);
     const date = new Date(`${parsed.date}T00:00:00.000Z`);
-    // Mon=0..Sun=6, matching Schedule.weekday convention.
-    const weekday = (date.getUTCDay() + 6) % 7;
 
-    // Copy each Stundenplan block for this child+weekday exactly as-is.
-    // The Schedule (Stundenplan) is the source of truth for WHEN the
-    // Schulbegleiter works — the Zuweisung only records WHO.
-    const allSchedules = await listSchedulesForChild(parsed.childId);
-    const dayBlocks = allSchedules
-      .filter((s) => s.weekday === weekday)
-      .map((s) => ({ startTime: s.startTime, endTime: s.endTime }));
+    // Copy the Stundenplan blocks of this date exactly as-is (a changed day
+    // or the weekly plan in effect). The Stundenplan is the source of truth
+    // for WHEN the Schulbegleiter works — the Zuweisung only records WHO.
+    const [source] = await loadScheduleSources([parsed.childId], {
+      from: date,
+      to: date,
+    });
+    const dayBlocks = resolveDay(
+      source.versions,
+      source.days,
+      parsed.date,
+    ).blocks.map((b) => ({ startTime: b.startTime, endTime: b.endTime }));
 
     // Fallback: if no schedule rows exist, create a single whole-day block.
     const timeBlocks =
@@ -377,5 +473,29 @@ export const ChildrenFacade = {
 
   async listWorkEventsForChildInRange(childId: string, from: Date, to: Date) {
     return listWorkEventsForChildInRange(childId, from, to);
+  },
+
+  /**
+   * The children a Schulbegleiter works with in a range (inclusive), plus the
+   * children's Stundenplan per date — only dates that have one; a date with
+   * no blocks means no school that day.
+   */
+  async getSchoolAssistantPlan(profileId: string, from: Date, to: Date) {
+    const children = await listChildrenPlanForProfile(profileId, from, to);
+    const sources = await loadScheduleSources(
+      children.map((c) => c.id),
+      { from, to },
+    );
+    const schedule = resolveRangeDays(
+      sources,
+      formatIsoDateUtc(from),
+      formatIsoDateUtc(to),
+    );
+    return { children, schedule };
+  },
+
+  /** Sick days of the Schulbegleiter covering the child (Zuweisung/Vertretung). */
+  async listSickDaysOfCoverersInRange(childId: string, from: Date, to: Date) {
+    return listSickDaysOfChildCoverersInRange(childId, from, to);
   },
 };

@@ -186,6 +186,8 @@ model Child {
   pool                       Pool?                      @relation(fields: [poolId], references: [id], onDelete: SetNull)
   assignments                ChildAssignment[]
   schedules                  Schedule[]
+  schedulePlans              SchedulePlan[]
+  scheduleDays               ScheduleDay[]
   events                     Event[]
   absences                   ChildAbsence[]
   vertretungen               ChildVertretung[]
@@ -243,14 +245,14 @@ model HolidayPlanEntry {
 }
 
 model ChildAssignment {
-  id        String   @id @default(cuid())
+  id        String                 @id @default(cuid())
   childId   String
   profileId String
-  weekday   Int      @default(0)
-  startTime String   @default("08:00")
-  endTime   String   @default("14:00")
-  tandem    Boolean  @default(false)
-  createdAt DateTime @default(now())
+  weekday   Int                    @default(0)
+  startTime String                 @default("08:00")
+  endTime   String                 @default("14:00")
+  tandem    Boolean                @default(false)
+  createdAt DateTime               @default(now())
   child     Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
   profile   SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
@@ -323,17 +325,63 @@ model ChildAbsence {
   @@map("child_absence")
 }
 
+/// One version of a child's weekly Stundenplan, valid from `validFrom` until
+/// the next version of the same child starts. The Stundenplan of a date is the
+/// version with the latest validFrom <= date, unless a ScheduleDay overrides
+/// that date. A version without blocks means: no school from that date.
+model SchedulePlan {
+  id        String     @id @default(cuid())
+  childId   String
+  validFrom DateTime   @db.Date
+  createdAt DateTime   @default(now())
+  child     Child      @relation(fields: [childId], references: [id], onDelete: Cascade)
+  blocks    Schedule[]
+
+  @@unique([childId, validFrom])
+  @@map("schedule_plan")
+}
+
+/// A block of a weekly Stundenplan version (weekday Mon=0..Sun=6).
 model Schedule {
-  id        String   @id @default(cuid())
+  id        String       @id @default(cuid())
+  planId    String
   childId   String
   weekday   Int
   startTime String
   endTime   String
-  createdAt DateTime @default(now())
-  child     Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+  plan      SchedulePlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  child     Child        @relation(fields: [childId], references: [id], onDelete: Cascade)
 
   @@index([childId, weekday])
+  @@index([planId])
   @@map("schedule")
+}
+
+/// Stundenplan of one date that differs from the weekly plan. It replaces the
+/// whole day; without blocks the child has no school that day.
+model ScheduleDay {
+  id        String             @id @default(cuid())
+  childId   String
+  date      DateTime           @db.Date
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  child     Child              @relation(fields: [childId], references: [id], onDelete: Cascade)
+  blocks    ScheduleDayBlock[]
+
+  @@unique([childId, date])
+  @@map("schedule_day")
+}
+
+model ScheduleDayBlock {
+  id        String      @id @default(cuid())
+  dayId     String
+  startTime String
+  endTime   String
+  day       ScheduleDay @relation(fields: [dayId], references: [id], onDelete: Cascade)
+
+  @@index([dayId])
+  @@map("schedule_day_block")
 }
 
 model Event {
@@ -382,24 +430,24 @@ model MonthlyReport {
 }
 
 model SchoolAssistantProfile {
-  id                String               @id @default(cuid())
-  userId            String?              @unique
-  email             String               @unique
-  name              String
-  status            SchulbegleiterStatus @default(INVITATION_PENDING)
-  leosOne           Boolean              @default(false)
-  outlook           Boolean              @default(false)
-  weeklyHours       Decimal?             @db.Decimal(5, 2)
-  zvNeuNachBescheid Boolean              @default(false)
-  zvNeuNote         String?              @db.Text
-  introductionDay   DateTime?            @db.Date
-  poolId            String?
-  createdAt         DateTime             @default(now())
-  updatedAt         DateTime             @updatedAt
-  user              User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  pool              Pool?                @relation(fields: [poolId], references: [id], onDelete: SetNull)
-  attendances       WorkshopAttendance[]
-  assignments       ChildAssignment[]
+  id                     String               @id @default(cuid())
+  userId                 String?              @unique
+  email                  String               @unique
+  name                   String
+  status                 SchulbegleiterStatus @default(INVITATION_PENDING)
+  leosOne                Boolean              @default(false)
+  outlook                Boolean              @default(false)
+  weeklyHours            Decimal?             @db.Decimal(5, 2)
+  zvNeuNachBescheid      Boolean              @default(false)
+  zvNeuNote              String?              @db.Text
+  introductionDay        DateTime?            @db.Date
+  poolId                 String?
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+  user                   User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pool                   Pool?                @relation(fields: [poolId], references: [id], onDelete: SetNull)
+  attendances            WorkshopAttendance[]
+  assignments            ChildAssignment[]
   substituteVertretungen ChildVertretung[]
 
   @@index([status])

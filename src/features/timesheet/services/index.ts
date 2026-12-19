@@ -48,14 +48,6 @@ export async function getAssignmentsByWeekday(
   return result;
 }
 
-export async function getSchedulesForChildren(childIds: string[]) {
-  if (childIds.length === 0) return [];
-  return prisma.schedule.findMany({
-    where: { childId: { in: childIds } },
-    orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
-  });
-}
-
 export async function getEventsForUserInRange(
   userId: string,
   start: Date,

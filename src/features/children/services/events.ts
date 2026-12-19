@@ -141,3 +141,42 @@ export async function listWorkEventsForChildInRange(
     orderBy: { date: "asc" },
   });
 }
+
+/**
+ * Sick days (SICK events) in a range of the Schulbegleiter who cover a child
+ * (Zuweisung or Vertretung in the range). Their blocks lose the Zuweisung.
+ */
+export async function listSickDaysOfChildCoverersInRange(
+  childId: string,
+  from: Date,
+  to: Date,
+) {
+  const [assignments, vertretungen] = await Promise.all([
+    prisma.childAssignment.findMany({
+      where: { childId },
+      select: { profile: { select: { userId: true } } },
+    }),
+    prisma.childVertretung.findMany({
+      where: { childId, date: { gte: from, lte: to } },
+      select: { substituteProfile: { select: { userId: true } } },
+    }),
+  ]);
+  const userIds = [
+    ...new Set(
+      [
+        ...assignments.map((a) => a.profile.userId),
+        ...vertretungen.map((v) => v.substituteProfile.userId),
+      ].filter((id): id is string => id !== null),
+    ),
+  ];
+  if (userIds.length === 0) return [];
+  return prisma.event.findMany({
+    where: {
+      userId: { in: userIds },
+      type: EventType.SICK,
+      date: { gte: from, lte: to },
+      deleted: false,
+    },
+    select: { userId: true, date: true },
+  });
+}

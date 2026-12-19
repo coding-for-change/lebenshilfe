@@ -166,11 +166,24 @@ export async function findExistingVertretungForSubstitute(args: {
   });
 }
 
-export async function getScheduleTimeBlocks(childId: string, weekday: number) {
-  return prisma.schedule.findMany({
-    where: { childId, weekday },
-    select: { startTime: true, endTime: true },
-  });
+/**
+ * Raw Stundenplan data of a child for one date: the weekly plan version in
+ * effect (latest `validFrom` <= date) and the date's own Stundenplan, if any.
+ * Resolution happens in the facade.
+ */
+export async function findScheduleSourceForDate(childId: string, date: Date) {
+  const [plan, day] = await Promise.all([
+    prisma.schedulePlan.findFirst({
+      where: { childId, validFrom: { lte: date } },
+      orderBy: { validFrom: "desc" },
+      include: { blocks: true },
+    }),
+    prisma.scheduleDay.findUnique({
+      where: { childId_date: { childId, date } },
+      include: { blocks: true },
+    }),
+  ]);
+  return { plan, day };
 }
 
 export async function insertChildVertretungBlocks(args: {

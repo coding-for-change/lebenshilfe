@@ -55,8 +55,26 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     [Kostenträger-Export](/admin/kostentraeger-export)).
   </Tab>
   <Tab title="Kalender">
-    Die Termine des Kindes im Kalenderüberblick – inklusive **Fehlzeiten** (Krankmeldungen)
-    und Stundenplan.
+    Die Woche des Kindes. Jeder **Stundenplan-Block** zeigt, ob er besetzt und erfasst ist:
+
+    | Darstellung | Bedeutung |
+    | --- | --- |
+    | blau ausgefüllt | Stundenplan mit Eintrag (erfasst) |
+    | blau/weiß gestreift | Stundenplan mit Zuweisung, noch offen |
+    | **rot/weiß gestreift** | **Minusstunden**: Die Zeit ist vorbei, aber es gibt keinen Eintrag |
+    | blau transparent | Stundenplan ohne Zuweisung – auch wenn die Schulbegleitung krank ist und keine Vertretung hat |
+    | **rot transparent** | **Überstunden**: Eintrag ohne Stundenplan |
+    | Spalte grünlich, leer | Ferien – kein Einsatz geplant |
+    | Spalte rötlich, leer | Kind krank – kein Einsatz geplant |
+    | Spalte orange | Vertretung an diesem Tag |
+
+    Kurz: **Blau ist der Plan, Rot eine Abweichung.** Überstunden, die direkt an einen Block
+    anschließen (z. B. geplant 10–12 Uhr, erfasst 10–13 Uhr), gehören zur selben Box. Kleine
+    rote Marken in der Box und im Tageskopf zeigen die Abweichung in Stunden, z. B. „−1:00“
+    oder „+0:30“. Ein Klick auf eine Box zeigt Minus- und Überstunden und die Einträge mit
+    **Begründung** und Bestätigung.
+    Änderungen am Stundenplan im Kalender gelten **nur für diesen Tag** – den Stundenplan für
+    alle Wochen pflegen Sie über **Wochenstundenplan**.
   </Tab>
 </Tabs>
 
@@ -73,6 +91,23 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
   <Accordion title="Stundenplan">
     Der offizielle Schulstundenplan des Kindes. Er dient den Schulbegleitungen als
     Orientierung und erscheint bei ihnen in der Tages- und Wochenansicht.
+
+    **Wochenstundenplan (für alle Wochen):** Im Reiter **Kalender** öffnet
+    **Wochenstundenplan** ein Fenster mit den Blöcken je Wochentag. Wählen Sie **Gültig
+    ab** (heute oder später): Ab diesem Datum gilt der neue Plan für alle Wochen, frühere
+    Wochen behalten ihren bisherigen Stundenplan. Ist ab diesem oder einem späteren Datum
+    bereits ein anderer Plan hinterlegt, weist das Fenster darauf hin – er wird beim Speichern
+    ersetzt. Vergangene Tage ändern Sie einzeln im Kalender.
+
+    **Einzelner Tag:** Im Kalender selbst ändern Sie den Stundenplan nur für einen Tag –
+    Block anlegen (klicken und ziehen), verschieben oder löschen. Die Tage davor und danach
+    bleiben unverändert. Ein so geänderter Tag ist im Kopf mit **Nur dieser Tag** markiert;
+    über **Zurücksetzen** gilt wieder der Wochenstundenplan. Entfernen Sie alle Blöcke, hat
+    das Kind an diesem Tag keinen Unterricht. An Ferientagen und Tagen, an denen das Kind
+    krank ist, ist kein Einsatz geplant – der Stundenplan ist dort ausgeblendet und lässt sich
+    nicht ändern.
+
+    Vertretungen übernehmen automatisch die Zeiten des Stundenplans an ihrem Datum.
   </Accordion>
   <Accordion title="Fehlzeiten">
     Krankheits- und Abwesenheitstage. Diese können Schulbegleitungen selbst melden – die

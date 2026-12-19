@@ -15,6 +15,9 @@ type Props = {
   startHour: number;
   endHour: number;
   schoolAssistantOptions: SchoolAssistantOption[];
+  /** For kind "schedule": the date and its current Stundenplan blocks. */
+  scheduleDate?: string;
+  scheduleDayBlocks?: { startTime: string; endTime: string }[];
   onSaved: () => void;
   onCancel: () => void;
 };
@@ -30,6 +33,8 @@ export function EventCreateForm({
   startHour,
   endHour,
   schoolAssistantOptions,
+  scheduleDate,
+  scheduleDayBlocks = [],
   onSaved,
   onCancel,
 }: Props) {
@@ -52,11 +57,12 @@ export function EventCreateForm({
       />
     );
   }
-  if (kind === "schedule") {
+  if (kind === "schedule" && scheduleDate) {
     return (
       <EventFormSchedule
         childId={childId}
-        weekday={weekday}
+        date={scheduleDate}
+        dayBlocks={scheduleDayBlocks}
         startHour={startHour}
         endHour={endHour}
         subtitle={subtitle}

@@ -128,13 +128,61 @@ export const AssignmentSchema = z.object({
 });
 export type AssignmentInput = z.infer<typeof AssignmentSchema>;
 
-export const ScheduleSchema = z.object({
-  childId: z.string().min(1),
-  weekday: z.number().int().min(0).max(6),
-  startTime: timeString,
-  endTime: timeString,
-});
-export type ScheduleInput = z.infer<typeof ScheduleSchema>;
+const timeRange = z
+  .object({ startTime: timeString, endTime: timeString })
+  .refine((b) => b.startTime < b.endTime, {
+    message: "Das Ende eines Blocks muss nach dem Beginn liegen.",
+  });
+
+/** Blocks of one day must not overlap (they are drawn as separate blocks). */
+function noOverlap(
+  blocks: { startTime: string; endTime: string }[],
+  ctx: z.RefinementCtx,
+) {
+  const sorted = [...blocks].sort((a, b) =>
+    a.startTime.localeCompare(b.startTime),
+  );
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i].startTime < sorted[i - 1].endTime) {
+      ctx.addIssue({
+        code: "custom",
+        message: `Blöcke überschneiden sich (${sorted[i - 1].startTime}–${sorted[i - 1].endTime} und ${sorted[i].startTime}–${sorted[i].endTime}).`,
+      });
+      return;
+    }
+  }
+}
+
+/** A weekly Stundenplan version, valid from `validFrom` on. */
+export const WeeklyPlanSchema = z
+  .object({
+    childId: z.string().min(1),
+    validFrom: dateString,
+    blocks: z
+      .array(
+        timeRange.and(z.object({ weekday: z.number().int().min(0).max(6) })),
+      )
+      .max(70),
+  })
+  .superRefine((plan, ctx) => {
+    for (let wd = 0; wd < 7; wd++) {
+      noOverlap(
+        plan.blocks.filter((b) => b.weekday === wd),
+        ctx,
+      );
+    }
+  });
+export type WeeklyPlanInput = z.infer<typeof WeeklyPlanSchema>;
+
+/** The Stundenplan of one date, replacing the weekly plan for that day. */
+export const DayScheduleSchema = z
+  .object({
+    childId: z.string().min(1),
+    date: dateString,
+    blocks: z.array(timeRange).max(10),
+  })
+  .superRefine((day, ctx) => noOverlap(day.blocks, ctx));
+export type DayScheduleInput = z.infer<typeof DayScheduleSchema>;
 
 export const AbsenceSchema = z.object({
   childId: z.string().min(1),

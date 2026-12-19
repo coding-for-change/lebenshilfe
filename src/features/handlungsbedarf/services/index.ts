@@ -88,34 +88,60 @@ export async function findWorkEventsForChildrenOnDates(
 }
 
 /**
- * Schedule blocks across all children with the child's school holiday plan
- * attached. Used to detect uncovered weekday slots (after subtracting holiday
- * dates and existing assignments / Vertretungen).
+ * Raw Stundenplan data for a range (read-only on the children's tables):
+ * children with a Stundenplan and their school holidays in the range, the
+ * weekly plan versions that can apply in the range (the one in effect at
+ * `from` per child, plus versions starting within the range) and the days
+ * changed individually in the range. Resolution happens in the facade.
  */
-export async function findAllSchedulesWithHolidayPlan() {
-  return prisma.schedule.findMany({
-    select: {
-      childId: true,
-      weekday: true,
-      startTime: true,
-      endTime: true,
-      child: {
-        select: {
-          firstName: true,
-          lastName: true,
-          school: {
-            select: {
-              holidayPlan: {
-                select: {
-                  holidays: { select: { startDate: true, endDate: true } },
+export async function findScheduleSourcesInRange(from: Date, to: Date) {
+  const inEffectAtFrom = await prisma.schedulePlan.groupBy({
+    by: ["childId"],
+    where: { validFrom: { lte: from } },
+    _max: { validFrom: true },
+  });
+  const [children, plans, days] = await Promise.all([
+    prisma.child.findMany({
+      where: {
+        OR: [{ schedulePlans: { some: {} } }, { scheduleDays: { some: {} } }],
+      },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        school: {
+          select: {
+            holidayPlan: {
+              select: {
+                holidays: {
+                  where: { startDate: { lte: to }, endDate: { gte: from } },
+                  select: { startDate: true, endDate: true },
                 },
               },
             },
           },
         },
       },
-    },
-  });
+    }),
+    prisma.schedulePlan.findMany({
+      where: {
+        OR: [
+          { validFrom: { gt: from, lte: to } },
+          ...inEffectAtFrom.flatMap((g) =>
+            g._max.validFrom
+              ? [{ childId: g.childId, validFrom: g._max.validFrom }]
+              : [],
+          ),
+        ],
+      },
+      include: { blocks: true },
+    }),
+    prisma.scheduleDay.findMany({
+      where: { date: { gte: from, lte: to } },
+      include: { blocks: true },
+    }),
+  ]);
+  return { children, plans, days };
 }
 
 /** All child assignments (weekday-based). Used for unassigned-block detection. */

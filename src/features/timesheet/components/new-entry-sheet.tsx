@@ -26,7 +26,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
-import { EventType, type Event, type Schedule } from "@/generated/prisma";
+import { EventType, type Event } from "@/generated/prisma";
+import type { DatedBlock } from "@/lib/schedule";
 import { SignaturePadDialog } from "./signature-pad-dialog";
 import {
   createEventAction,
@@ -38,12 +39,7 @@ import {
   createVertretungRequestAction,
   lookupVertretungPrefillAction,
 } from "@/features/vertretung-requests/actions";
-import {
-  formatDuration,
-  parseIsoDate,
-  timeToMinutes,
-  weekdayIndex,
-} from "@/lib/dates";
+import { formatDuration, parseIsoDate, timeToMinutes } from "@/lib/dates";
 import type { ChildOption } from "./children-filter";
 import { childIdsForDate, type AssignmentsByWeekday } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
@@ -69,7 +65,7 @@ type Props = {
   assignedChildren: ChildOption[];
   assignmentsByWeekday: AssignmentsByWeekday;
   currentUserName: string;
-  schedules: Schedule[];
+  schedules: DatedBlock[];
   /** Vertretung days for the current user — listed in the Vertretung tab. */
   substituteOn?: VertretungDay[];
   /** Existing events — used to hide Vertretungen that already have an Eintrag. */
@@ -328,11 +324,10 @@ export function NewEntrySheet({
     before: boolean;
     after: boolean;
   } | null>(() => {
-    const wd = weekdayIndex(parseIsoDate(date));
     const relevantChildIds =
       childIds.length > 0 ? childIds : dayAssignedChildren.map((c) => c.id);
     const daySchedules = schedules
-      .filter((s) => s.weekday === wd && relevantChildIds.includes(s.childId))
+      .filter((s) => s.date === date && relevantChildIds.includes(s.childId))
       .sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
     if (daySchedules.length === 0) return null;
 
@@ -344,7 +339,7 @@ export function NewEntrySheet({
         e.endTime &&
         formatIsoDateUtc(e.date) === date,
     );
-    const isCovered = (s: Schedule) =>
+    const isCovered = (s: DatedBlock) =>
       dayWorkEvents.some(
         (e) =>
           e.childId === s.childId &&

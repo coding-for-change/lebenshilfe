@@ -48,3 +48,23 @@ src/
 ## Manifesto Rules
 - **Deep-linking into a feature's `/services` folder is a build-breaking offense.**
 - **Every Feature MUST expose its logic through a single `facade.ts`.**
+
+## Domain note: Stundenplan (weekly plan versions + single days)
+
+- `SchedulePlan` is a version of a child's weekly Stundenplan, valid from `validFrom`
+  until the next version starts; its blocks are `Schedule` rows (weekday + times).
+  Saving a weekly plan "gültig ab X" replaces the versions starting on or after X, so
+  past weeks keep their plan.
+- `ScheduleDay` (+ `ScheduleDayBlock`) is the Stundenplan of one date, set in the child
+  calendar. It replaces the whole day; no blocks = no school that day.
+- **Every reader resolves a date through `src/lib/schedule.ts`** (`resolveDay`,
+  `resolveRange`): the date's own Stundenplan, else the version in effect. This covers
+  the admin calendar, the Schulbegleiter app (`ChildrenFacade.getDatedSchedule`),
+  Handlungsbedarf, and Vertretungen, which copy the blocks of their date and are re-synced
+  when the plan or the day changes (`syncVertretungen` in `ChildrenFacade`; a date that
+  now has no blocks keeps its Vertretung rows untouched).
+- Resolution is business logic: it runs in **facades** (or pure models) via
+  `src/lib/schedule.ts`. Services only load raw `SchedulePlan` / `ScheduleDay` rows.
+- A date "has a Stundenplan" (`hasStundenplan`) when it has its own day or a version is in
+  effect. Readers that fall back to Zuweisung/Vertretung times (the admin's SB calendar)
+  do so only for dates without any Stundenplan, never for a date with 0 blocks.

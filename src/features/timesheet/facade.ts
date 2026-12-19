@@ -18,7 +18,6 @@ import {
   getAssignmentsByWeekday,
   getEventsForUserInMonth,
   getEventsForUserInRange,
-  getSchedulesForChildren,
   getUserPoolId,
   insertIndirectEvent,
   insertMonthlyReport,
@@ -60,10 +59,6 @@ export const TimesheetFacade = {
 
   async getAssignmentsByWeekday(userId: string) {
     return getAssignmentsByWeekday(userId);
-  },
-
-  async getSchedulesForChildren(childIds: string[]) {
-    return getSchedulesForChildren(childIds);
   },
 
   async getEventsForWeek(userId: string, mondayUtc: Date) {

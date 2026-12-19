@@ -3,13 +3,17 @@ import { runAction } from "@/lib/run-action";
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { createScheduleAction } from "../../actions";
+import { setDayScheduleAction } from "../../actions";
+import { formatDate } from "@/lib/utils";
 import { hoursToTime } from "./week-utils";
 import { EventFormShell, TimeRangeFields } from "./event-form-shell";
 
 type Props = {
   childId: string;
-  weekday: number;
+  /** The date the block is added to (only this day changes). */
+  date: string;
+  /** The date's current Stundenplan blocks. */
+  dayBlocks: { startTime: string; endTime: string }[];
   startHour: number;
   endHour: number;
   subtitle: string;
@@ -19,7 +23,8 @@ type Props = {
 
 export function EventFormSchedule({
   childId,
-  weekday,
+  date,
+  dayBlocks,
   startHour,
   endHour,
   subtitle,
@@ -36,14 +41,21 @@ export function EventFormSchedule({
     setBusy(true);
     try {
       await runAction(
-        createScheduleAction({
+        setDayScheduleAction({
           childId,
-          weekday,
-          startTime: start,
-          endTime: end,
+          date,
+          blocks: [
+            ...dayBlocks.map(({ startTime, endTime }) => ({
+              startTime,
+              endTime,
+            })),
+            { startTime: start, endTime: end },
+          ],
         }),
       );
-      toast.success("Stundenplan gespeichert.");
+      toast.success("Block hinzugefügt.", {
+        description: `Nur am ${formatDate(date)} – andere Tage bleiben unverändert.`,
+      });
       onSaved();
     } catch (err) {
       setError(
@@ -56,7 +68,7 @@ export function EventFormSchedule({
 
   return (
     <EventFormShell
-      title="Neuer Stundenplan-Eintrag"
+      title="Block nur für diesen Tag"
       subtitle={subtitle}
       error={error}
       busy={busy}

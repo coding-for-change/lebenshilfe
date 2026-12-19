@@ -3,7 +3,8 @@ export type {
   AbsenceInput,
   AssignmentInput,
   CreateChildInput,
-  ScheduleInput,
+  DayScheduleInput,
+  WeeklyPlanInput,
   UpdateChildInput,
 } from "./schemas";
 export {

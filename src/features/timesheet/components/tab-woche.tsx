@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { addDays, isoWeek, MONTHS_SHORT, startOfWeekUtc } from "@/lib/dates";
 import { WeekGrid } from "./week-grid";
 import { ChildrenFilter, type ChildOption } from "./children-filter";
-import type { Event, Schedule } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma";
+import type { DatedBlock } from "@/lib/schedule";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
 import type { AssignmentsByWeekday } from "../weekday";
 
@@ -21,7 +22,7 @@ type Props = {
   events: Array<
     Pick<Event, "id" | "date" | "type" | "startTime" | "endTime" | "childId">
   >;
-  schedules: Schedule[];
+  schedules: DatedBlock[];
   childSchoolHolidays?: ChildSchoolHolidayItem[];
   assignmentsByWeekday: AssignmentsByWeekday;
   substituteOn?: VertretungDay[];

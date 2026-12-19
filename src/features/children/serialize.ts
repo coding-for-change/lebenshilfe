@@ -1,9 +1,12 @@
 import { formatIsoDateUtc } from "@/lib/utils";
+import type { DayOverride, PlanVersion } from "@/lib/schedule";
 import type { ChildWithRelations } from "./services";
 
 export type SerializedAssignment = {
   id: string;
   profileId: string;
+  // Linked account (null while the invitation is pending); matches sick days.
+  userId: string | null;
   userName: string;
   weekday: number;
   startTime: string;
@@ -43,6 +46,16 @@ export type SerializedWorkEvent = {
   startTime: string | null;
   endTime: string | null;
   userName: string;
+  /** Signed by the Schulbegleiter; false = entered by the Verwaltung. */
+  signed: boolean;
+  /** Begründung / Notiz of the entry. */
+  note: string | null;
+};
+
+/** Entries and Schulbegleiter sick days of one week in the child calendar. */
+export type SerializedChildWeekEntries = {
+  entries: SerializedWorkEvent[];
+  sick: { userId: string; date: string }[];
 };
 
 export type SerializedCostBearer = {
@@ -88,7 +101,10 @@ export type SerializedChild = {
   costBearer: SerializedCostBearer | null;
   pool: { id: string; name: string } | null;
   assignments: SerializedAssignment[];
-  schedules: SerializedSchedule[];
+  /** Weekly Stundenplan versions ("gültig ab"), oldest first. */
+  schedulePlans: PlanVersion[];
+  /** Dates with their own Stundenplan (replacing the weekly plan). */
+  scheduleDays: DayOverride[];
   absences: SerializedAbsence[];
   vertretungen: SerializedVertretung[];
 };
@@ -138,17 +154,30 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
     assignments: c.assignments.map((a) => ({
       id: a.id,
       profileId: a.profileId,
+      userId: a.profile.userId,
       userName: a.profile.name,
       weekday: a.weekday,
       startTime: a.startTime,
       endTime: a.endTime,
       tandem: a.tandem,
     })),
-    schedules: c.schedules.map((s) => ({
-      id: s.id,
-      weekday: s.weekday,
-      startTime: s.startTime,
-      endTime: s.endTime,
+    schedulePlans: c.schedulePlans.map((p) => ({
+      id: p.id,
+      validFrom: formatIsoDateUtc(p.validFrom),
+      blocks: p.blocks.map((b) => ({
+        id: b.id,
+        weekday: b.weekday,
+        startTime: b.startTime,
+        endTime: b.endTime,
+      })),
+    })),
+    scheduleDays: c.scheduleDays.map((d) => ({
+      date: formatIsoDateUtc(d.date),
+      blocks: d.blocks.map((b) => ({
+        id: b.id,
+        startTime: b.startTime,
+        endTime: b.endTime,
+      })),
     })),
     absences: c.absences.map((a) => ({
       id: a.id,
@@ -166,3 +195,44 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
     })),
   };
 }
+
+/** Payload of the admin's read-only Stundenplan of one Schulbegleiter. */
+export type SerializedSchoolAssistantWeek = {
+  weekStart: string; // YYYY-MM-DD, a Monday
+  children: {
+    id: string;
+    name: string;
+    schoolName: string | null;
+    holidays: { name: string | null; startDate: string; endDate: string }[];
+    /**
+     * The child's Stundenplan per date of the week (weekly plan or the day's
+     * own) — only dates that have one. No blocks = no school that day.
+     */
+    scheduleDays: {
+      date: string;
+      blocks: { startTime: string; endTime: string }[];
+    }[];
+    /** This Schulbegleiter's Zuweisungen of the child. */
+    assignments: { weekday: number; startTime: string; endTime: string }[];
+    vertretungen: {
+      date: string;
+      startTime: string;
+      endTime: string;
+      /** true = this Schulbegleiter covers; false = someone else does. */
+      bySelf: boolean;
+    }[];
+    absenceDates: string[];
+  }[];
+  /** WORK entries of the Schulbegleiter with a child and times. */
+  entries: {
+    id: string;
+    childId: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    signed: boolean;
+    note: string | null;
+  }[];
+  /** Dates the Schulbegleiter reported sick. */
+  sickDates: string[];
+};

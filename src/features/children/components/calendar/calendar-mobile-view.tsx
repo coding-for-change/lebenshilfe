@@ -3,9 +3,9 @@ import { runAction } from "@/lib/run-action";
 
 import { useMemo, useState } from "react";
 import {
+  CalendarCog,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Pencil,
   Plus,
   Trash2,
@@ -13,26 +13,40 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { MobileSheet } from "@/components/mobile-sheet";
-import { cn, formatIsoDateLocal } from "@/lib/utils";
+import { cn, formatDate, formatIsoDateLocal } from "@/lib/utils";
+import {
+  resolveDay,
+  type DayBlock,
+  type DayOverride,
+  type PlanVersion,
+} from "@/lib/schedule";
 import { DayQuickAddSection } from "./day-quick-add";
+import { buildChildDay } from "../../child-day";
+import { minutesOf, pastUntilFor } from "@/lib/calendar-fill";
+import {
+  DayNumber,
+  DeviationChips,
+  DeviationLines,
+  ENTRY_ONLY_FRAME,
+  EntryList,
+  FILL_CLASSES,
+  FillLayer,
+  PLAN_FRAME,
+  TINT_HEADER,
+  VERTRETUNG_MARK,
+} from "./plan-boxes";
 import { TimeRangeFields } from "./event-form-shell";
 import {
   DAY_LABELS_DE,
   DAY_SHORT_DE,
   addDays,
-  einsatzExceeds,
   germanWeekRangeLabel,
-  parseTime,
 } from "./week-utils";
-import {
-  createScheduleAction,
-  deleteScheduleAction,
-  updateScheduleAction,
-} from "../../actions";
+import { resetDayScheduleAction, setDayScheduleAction } from "../../actions";
 import type {
   SerializedAbsence,
   SerializedAssignment,
-  SerializedSchedule,
+  SerializedSchoolHoliday,
   SerializedVertretung,
   SerializedWorkEvent,
 } from "../../serialize";
@@ -45,18 +59,25 @@ type Props = {
   onPrevWeek: () => void;
   onNextWeek: () => void;
   onToday: () => void;
-  schedules: SerializedSchedule[];
+  /** Weekly Stundenplan versions and dates with their own Stundenplan. */
+  schedulePlans: PlanVersion[];
+  scheduleDays: DayOverride[];
+  /** Opens the "Wochenstundenplan" window. */
+  onOpenWeeklyPlan: () => void;
   assignments: SerializedAssignment[];
   absences: SerializedAbsence[];
   vertretungen: SerializedVertretung[];
   workEventsByDate: Map<string, SerializedWorkEvent[]>;
+  /** Schulbegleiter reported sick per date. */
+  sickByDate: Map<string, Set<string>>;
+  holidays: SerializedSchoolHoliday[];
   schoolAssistantOptions: SchoolAssistantOption[];
   onChanged: () => void;
 };
 
 type ScheduleSheetState =
   | { mode: "create" }
-  | { mode: "edit"; schedule: SerializedSchedule }
+  | { mode: "edit"; schedule: DayBlock }
   | null;
 
 /**
@@ -72,11 +93,15 @@ export function CalendarMobileView({
   onPrevWeek,
   onNextWeek,
   onToday,
-  schedules,
+  schedulePlans,
+  scheduleDays,
+  onOpenWeeklyPlan,
   assignments,
   absences,
   vertretungen,
   workEventsByDate,
+  sickByDate,
+  holidays,
   schoolAssistantOptions,
   onChanged,
 }: Props) {
@@ -88,17 +113,15 @@ export function CalendarMobileView({
   });
   const [scheduleSheet, setScheduleSheet] = useState<ScheduleSheetState>(null);
 
-  const schedulesByWeekday = useMemo(() => {
-    const map = new Map<number, SerializedSchedule[]>();
-    for (const s of schedules) {
-      if (!map.has(s.weekday)) map.set(s.weekday, []);
-      map.get(s.weekday)!.push(s);
-    }
-    for (const list of map.values()) {
-      list.sort((a, b) => a.startTime.localeCompare(b.startTime));
-    }
-    return map;
-  }, [schedules]);
+  // The Stundenplan of each date of the visible week (the date's own, or the
+  // weekly plan version in effect).
+  const dayPlans = useMemo(() => {
+    const dayMap = new Map(scheduleDays.map((d) => [d.date, d]));
+    return Array.from({ length: 7 }, (_, wd) => {
+      const date = formatIsoDateLocal(addDays(weekStart, wd));
+      return { date, ...resolveDay(schedulePlans, dayMap, date) };
+    });
+  }, [schedulePlans, scheduleDays, weekStart]);
 
   const assignmentsByWeekday = useMemo(() => {
     const map = new Map<number, SerializedAssignment[]>();
@@ -138,7 +161,7 @@ export function CalendarMobileView({
     for (let wd = 0; wd < 7; wd++) {
       const iso = formatIsoDateLocal(addDays(weekStart, wd));
       const dots: string[] = [];
-      if (schedulesByWeekday.get(wd)?.length) dots.push("bg-sky-500");
+      if (dayPlans[wd].blocks.length) dots.push("bg-sky-500");
       if (assignmentsByWeekday.get(wd)?.length) dots.push("bg-primary");
       if (vertretungenByDate.get(iso)?.length) dots.push("bg-amber-500");
       if (absencesByWeekday.get(wd)) dots.push("bg-red-500");
@@ -147,7 +170,7 @@ export function CalendarMobileView({
     return out;
   }, [
     weekStart,
-    schedulesByWeekday,
+    dayPlans,
     assignmentsByWeekday,
     vertretungenByDate,
     absencesByWeekday,
@@ -155,11 +178,46 @@ export function CalendarMobileView({
 
   const selectedDate = addDays(weekStart, selectedWeekday);
   const selectedIso = formatIsoDateLocal(selectedDate);
-  const daySchedules = schedulesByWeekday.get(selectedWeekday) ?? [];
+  const dayPlan = dayPlans[selectedWeekday];
+  const daySchedules = dayPlan.blocks.map((b) => ({
+    ...b,
+    weekday: selectedWeekday,
+  }));
+
+  async function resetDay() {
+    try {
+      await runAction(resetDayScheduleAction(childId, dayPlan.date));
+      toast.success("Wochenstundenplan gilt wieder.");
+      onChanged();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Zurücksetzen fehlgeschlagen.",
+      );
+    }
+  }
   const dayAssignments = assignmentsByWeekday.get(selectedWeekday) ?? [];
   const dayAbsence = absencesByWeekday.get(selectedWeekday) ?? null;
   const dayVertretungen = vertretungenByDate.get(selectedIso) ?? [];
-  const dayEinsaetze = workEventsByDate.get(selectedIso) ?? [];
+  const dayHolidayEntry =
+    holidays.find(
+      (h) => selectedIso >= h.startDate && selectedIso <= h.endDate,
+    ) ?? null;
+  const childDay = buildChildDay({
+    weekday: selectedWeekday,
+    blocks: dayPlan.blocks,
+    assignments,
+    vertretungen: dayVertretungen,
+    entries: workEventsByDate.get(selectedIso) ?? [],
+    sickUserIds: sickByDate.get(selectedIso) ?? new Set(),
+    absent: dayAbsence !== null,
+    holiday: dayHolidayEntry !== null,
+    pastUntil: pastUntilFor(
+      selectedIso,
+      todayIso,
+      new Date().getHours() * 60 + new Date().getMinutes(),
+    ),
+  });
+  const planBoxById = new Map(childDay.planBoxes.map((p) => [p.block.id, p]));
 
   return (
     <div className="flex flex-col gap-3">
@@ -217,9 +275,10 @@ export function CalendarMobileView({
               )}
             >
               <span className="uppercase text-muted-foreground">{label}</span>
-              <span className="text-sm font-medium">
-                {d.getDate().toString().padStart(2, "0")}
-              </span>
+              <DayNumber
+                date={d}
+                today={isToday}
+              />
               <span className="flex h-1.5 items-center gap-0.5">
                 {dayDots[wd].map((c, i) => (
                   <span
@@ -257,7 +316,29 @@ export function CalendarMobileView({
         />
       </section>
 
-      {/* Stundenplan + Einsatz coverage cross-check. */}
+      {/* Why nothing is planned / Vertretung: tinted like the desktop column. */}
+      {childDay.tint ? (
+        <p
+          className={cn(
+            "rounded-lg px-3 py-2 text-sm",
+            TINT_HEADER[childDay.tint],
+          )}
+        >
+          {childDay.tint === "sick"
+            ? "Kind krank – kein Einsatz geplant, Stundenplan nicht änderbar."
+            : childDay.tint === "holiday"
+              ? `${dayHolidayEntry?.name ?? "Ferien"} – kein Einsatz geplant, Stundenplan nicht änderbar.`
+              : "Vertretung an diesem Tag."}
+        </p>
+      ) : null}
+      {childDay.sickCoverers.length > 0 ? (
+        <p className="rounded-lg bg-red-500/15 px-3 py-2 text-sm">
+          Krank: {childDay.sickCoverers.join(", ")} – ohne Vertretung fehlt die
+          Zuweisung.
+        </p>
+      ) : null}
+
+      {/* Stundenplan of this date: fill = Zuweisung / Eintrag. */}
       <section className="rounded-lg border p-3">
         <div className="mb-2 flex items-center justify-between gap-2">
           <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -266,97 +347,120 @@ export function CalendarMobileView({
           <Button
             size="sm"
             variant="outline"
+            // Nothing is planned on sick days or in the holidays (see the
+            // note above), so the hidden Stundenplan can't be changed.
+            disabled={childDay.tint === "sick" || childDay.tint === "holiday"}
             onClick={() => setScheduleSheet({ mode: "create" })}
           >
-            <Plus /> Hinzufügen
+            <Plus /> Block
           </Button>
         </div>
+        {dayPlan.source === "day" ? (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-xs text-sky-900 dark:text-sky-200">
+            <span>Nur für diesen Tag geändert.</span>
+            <button
+              type="button"
+              className="font-medium underline-offset-2 hover:underline"
+              onClick={resetDay}
+            >
+              Zurücksetzen
+            </button>
+          </div>
+        ) : null}
         {daySchedules.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             Kein Stundenplan für diesen Tag.
           </p>
         ) : (
           <ul className="flex flex-col gap-2">
-            {daySchedules.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setScheduleSheet({ mode: "edit", schedule: s })
-                  }
-                  className="w-full rounded-md border border-sky-500/40 bg-sky-500/5 p-2 text-left transition-colors active:bg-sky-500/10"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 font-medium">
-                      <Clock className="size-4 text-sky-600" />
-                      <span className="tabular-nums">
-                        {s.startTime}–{s.endTime}
-                      </span>
+            {daySchedules.map((s) => {
+              const box = planBoxById.get(s.id);
+              const names = box?.coverers.map((c) => c.name).join(", ");
+              return (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setScheduleSheet({ mode: "edit", schedule: s })
+                    }
+                    className={cn(
+                      "flex w-full gap-2 rounded-md border p-2 text-left transition-colors active:brightness-95",
+                      box ? PLAN_FRAME : "border-border text-muted-foreground",
+                      box?.coverers.some((c) => c.vertretung) &&
+                        VERTRETUNG_MARK,
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className="relative w-3 shrink-0 overflow-hidden rounded-sm border"
+                    >
+                      {box ? (
+                        <FillLayer
+                          start={box.start}
+                          end={box.end}
+                          fills={box.fills}
+                        />
+                      ) : null}
                     </span>
-                    <Pencil className="size-4 text-muted-foreground" />
-                  </div>
-                  {dayEinsaetze.length > 0 ? (
-                    <div className="mt-1.5 flex flex-col gap-1 border-t border-sky-500/20 pt-1.5">
-                      {dayEinsaetze.map((e) => {
-                        const exceeds = einsatzExceeds(
-                          e,
-                          parseTime(s.startTime),
-                          parseTime(s.endTime),
-                        );
-                        return (
-                          <div
-                            key={e.id}
-                            className={cn(
-                              "flex items-center gap-1.5 text-xs",
-                              exceeds && "text-red-600 dark:text-red-400",
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "size-1.5 shrink-0 rounded-full",
-                                exceeds ? "bg-red-500" : "bg-sky-500",
-                              )}
+                    <span className="flex min-w-0 flex-1 flex-col gap-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5">
+                          <span className="font-medium tabular-nums">
+                            {s.startTime}–{s.endTime}
+                          </span>
+                          {box ? (
+                            <DeviationChips
+                              minus={minutesOf(box.fills, "planMissing")}
+                              over={minutesOf(box.fills, "entryOnly")}
                             />
-                            <span className="font-medium">{e.userName}</span>
-                            <span className="tabular-nums">
-                              {e.startTime}–{e.endTime}
-                            </span>
-                            {exceeds ? (
-                              <span className="ml-auto font-medium">
-                                außerhalb
-                              </span>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                </button>
-              </li>
-            ))}
+                          ) : null}
+                        </span>
+                        <Pencil className="size-4 text-muted-foreground" />
+                      </span>
+                      <span className="text-xs">
+                        {!box
+                          ? "Kein Einsatz geplant"
+                          : names
+                            ? box.coverers.some((c) => c.vertretung)
+                              ? `Vertretung: ${names}`
+                              : names
+                            : "Keine Zuweisung"}
+                      </span>
+                      {box ? (
+                        <DeviationLines
+                          planned={[{ start: s.startTime, end: s.endTime }]}
+                          entries={box.entries}
+                        />
+                      ) : null}
+                      {box ? <EntryList entries={box.entries} /> : null}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
 
-      {/* Logged Einsätze with no matching Stundenplan — surfaced so coverage
-          gaps are visible (the desktop grid only shows these attached to a
-          schedule block). */}
-      {daySchedules.length === 0 && dayEinsaetze.length > 0 ? (
-        <section className="rounded-lg border border-red-500/30 bg-red-500/5 p-3">
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-red-600">
-            Einsätze ohne Stundenplan
+      {/* Recorded time outside the Stundenplan: transparent red. */}
+      {childDay.extraBoxes.length > 0 ? (
+        <section
+          className={cn(
+            "rounded-lg p-3",
+            FILL_CLASSES.entryOnly,
+            ENTRY_ONLY_FRAME,
+          )}
+        >
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-red-700 dark:text-red-300">
+            Einträge ohne Stundenplan
           </h4>
-          <ul className="flex flex-col gap-1">
-            {dayEinsaetze.map((e) => (
-              <li
-                key={e.id}
-                className="flex items-center gap-1.5 text-xs"
-              >
-                <span className="size-1.5 shrink-0 rounded-full bg-red-500" />
-                <span className="font-medium">{e.userName}</span>
-                <span className="tabular-nums">
-                  {e.startTime}–{e.endTime}
-                </span>
+          <ul className="flex flex-col gap-2">
+            {childDay.extraBoxes.map((x) => (
+              <li key={x.key}>
+                <div className="text-xs font-medium tabular-nums">
+                  {x.start}–{x.end}
+                </div>
+                <EntryList entries={x.entries} />
               </li>
             ))}
           </ul>
@@ -370,14 +474,23 @@ export function CalendarMobileView({
             if (!o) setScheduleSheet(null);
           }}
           childId={childId}
-          weekday={selectedWeekday}
-          dayLabel={DAY_LABELS_DE[selectedWeekday]}
+          date={dayPlan.date}
+          dayBlocks={dayPlan.blocks}
+          dayLabel={`${DAY_LABELS_DE[selectedWeekday]}, ${formatDate(dayPlan.date)}`}
           schedule={
             scheduleSheet.mode === "edit" ? scheduleSheet.schedule : null
           }
           onChanged={onChanged}
         />
       ) : null}
+
+      <Button
+        variant="outline"
+        onClick={onOpenWeeklyPlan}
+      >
+        <CalendarCog />
+        Wochenstundenplan bearbeiten
+      </Button>
     </div>
   );
 }
@@ -386,7 +499,8 @@ function ScheduleFormSheet({
   open,
   onOpenChange,
   childId,
-  weekday,
+  date,
+  dayBlocks,
   dayLabel,
   schedule,
   onChanged,
@@ -394,9 +508,11 @@ function ScheduleFormSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   childId: string;
-  weekday: number;
+  /** Only this date's Stundenplan changes. */
+  date: string;
+  dayBlocks: DayBlock[];
   dayLabel: string;
-  schedule: SerializedSchedule | null;
+  schedule: DayBlock | null;
   onChanged: () => void;
 }) {
   const isEdit = schedule != null;
@@ -409,26 +525,24 @@ function ScheduleFormSheet({
     setError(null);
     setBusy(true);
     try {
-      if (schedule) {
-        await runAction(
-          updateScheduleAction(schedule.id, {
-            weekday,
-            startTime: start,
-            endTime: end,
-          }),
-        );
-        toast.success("Stundenplan aktualisiert.");
-      } else {
-        await runAction(
-          createScheduleAction({
-            childId,
-            weekday,
-            startTime: start,
-            endTime: end,
-          }),
-        );
-        toast.success("Stundenplan gespeichert.");
-      }
+      const blocks = schedule
+        ? dayBlocks.map((b) =>
+            b.id === schedule.id ? { ...b, startTime: start, endTime: end } : b,
+          )
+        : [...dayBlocks, { id: "new", startTime: start, endTime: end }];
+      await runAction(
+        setDayScheduleAction({
+          childId,
+          date,
+          blocks: blocks.map(({ startTime, endTime }) => ({
+            startTime,
+            endTime,
+          })),
+        }),
+      );
+      toast.success(schedule ? "Block geändert." : "Block hinzugefügt.", {
+        description: "Nur für diesen Tag – andere Tage bleiben unverändert.",
+      });
       onChanged();
       onOpenChange(false);
     } catch (err) {
@@ -445,8 +559,16 @@ function ScheduleFormSheet({
     setError(null);
     setBusy(true);
     try {
-      await runAction(deleteScheduleAction(schedule.id));
-      toast.success("Stundenplan gelöscht.");
+      await runAction(
+        setDayScheduleAction({
+          childId,
+          date,
+          blocks: dayBlocks
+            .filter((b) => b.id !== schedule.id)
+            .map(({ startTime, endTime }) => ({ startTime, endTime })),
+        }),
+      );
+      toast.success("Block für diesen Tag entfernt.");
       onChanged();
       onOpenChange(false);
     } catch (err) {
@@ -460,7 +582,7 @@ function ScheduleFormSheet({
     <MobileSheet
       open={open}
       onOpenChange={onOpenChange}
-      title={isEdit ? "Stundenplan bearbeiten" : "Neuer Stundenplan"}
+      title={isEdit ? "Block bearbeiten" : "Block hinzufügen"}
       description={dayLabel}
       footer={
         <>
@@ -500,6 +622,10 @@ function ScheduleFormSheet({
           onStartChange={setStart}
           onEndChange={setEnd}
         />
+        <p className="text-xs text-muted-foreground">
+          Gilt nur für diesen Tag. Den Stundenplan für alle Wochen ändern Sie
+          unter „Wochenstundenplan bearbeiten“.
+        </p>
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
       </div>
     </MobileSheet>

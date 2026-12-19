@@ -52,7 +52,13 @@ export default async function LandingPage() {
     pendingIndirectRequests,
   ] = await Promise.all([
     TimesheetFacade.getEventsInRange(user.id, rangeStart, rangeEnd),
-    TimesheetFacade.getSchedulesForChildren(regularChildIds),
+    // The Stundenplan of every date in the range (weekly plan version in
+    // effect, or a day changed by the Verwaltung). rangeEnd is exclusive.
+    ChildrenFacade.getDatedSchedule(
+      regularChildIds,
+      rangeStart,
+      new Date(rangeEnd.getTime() - 24 * 60 * 60 * 1000),
+    ),
     TimesheetFacade.listLockedMonthKeys(user.id),
     SchoolAssistantsFacade.getByEmail(user.email),
     ChildrenFacade.listAbsencesForChildrenInRange(

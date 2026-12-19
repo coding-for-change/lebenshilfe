@@ -13,31 +13,52 @@
 //    and `env:` that reach it, must be exactly the canonical copy below: the
 //    job runs this script and AUDIT_COMMAND, unconditionally, each with
 //    `shell: bash` (so no `defaults:` can swap in a shell that skips them) and
-//    with nothing that could change what it checks. The job may only be
-//    stricter than its copy (see "Stricter is fine" below): a stricter
-//    --audit-level, and steps added after its last step that only run a
-//    command. The workflow may only have the top-level keys in TOP_LEVEL_KEYS,
-//    written plainly, so no `defaults:` (in any YAML spelling) reaches the
-//    audit step.
-// 4. The repository must not contain an .npmrc, in any folder. npm has well
+//    with nothing that could change what it checks. The workflow may only
+//    have the top-level keys in TOP_LEVEL_KEYS, written plainly, so no
+//    `defaults:` (in any YAML spelling) reaches the audit step.
+// 4. In a pull request, the canonical copy may differ from the base branch's
+//    copy of it only by being stricter (see "Stricter is fine" below): a
+//    stricter --audit-level, and steps added after the job's last step that
+//    only run a command; `on:` and `env:` stay as they are. So a stricter job
+//    changes its canonical copy in the same pull request, and that becomes
+//    the floor: a later pull request that lowers the level or removes the
+//    step fails here, also when it changes the canonical copy back.
+// 5. The repository must not contain an .npmrc, in any folder. npm has well
 //    over a hundred settings, and several make `npm audit` pass with
 //    vulnerable packages in the lockfile (offline=true, package-lock=false,
 //    omit, registry, ...), so no list of forbidden keys is safe. Adding an
 //    .npmrc needs a deliberate change to this check, approved by the code
 //    owner.
 //
-//   node scripts/check-dependency-policy.mjs
+//   node scripts/check-dependency-policy.mjs [--base <git ref>]
+//
+// Without --base, the base is origin/$GITHUB_BASE_REF, which GitHub sets in a
+// pull request run (the audit job fetches the whole history for it); with
+// neither, as on a push to main, 4. is skipped and the check says so. While
+// the base branch has no copy of this check yet, 4. is skipped too.
 //
 // The rules are pure functions of the file contents (tested in
 // check-dependency-policy.test.mjs); main() reads the files and reports.
 //
 // Changing this script, the approval list or the workflow is a decision for a
 // person: see "Dependency overrides and the audit gate" in AGENTS.md.
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
+export const SELF = "scripts/check-dependency-policy.mjs";
 export const PACKAGE_JSON = "package.json";
 export const APPROVALS = ".github/dependency-overrides.json";
 export const WORKFLOW = ".github/workflows/ci.yml";
@@ -65,15 +86,20 @@ export const WARN_DAYS = 30;
 
 // The canonical copy of the audit job and of the workflow-level keys that
 // reach it. ci.yml must match it line for line; only comments, blank lines and
-// the version after `@` in `uses:` (Dependabot updates it) may differ, and in
-// the job what only makes it stricter (see "Stricter is fine" below). Any
+// the version after `@` in `uses:` (Dependabot updates it) may differ. Any
 // other change to the job therefore needs a change here too, which the
-// dependency guard asks about and a reviewer sees.
+// dependency guard asks about and a reviewer sees, and this copy may only get
+// stricter than the base branch's (see "Stricter is fine" below), so what one
+// pull request made stricter stays.
 // Every step that runs a command names its shell (`shell: bash`): a step's own
 // `shell:` wins over the `defaults: run: shell:` of the workflow and the job.
 // Without it, a no-op shell there (`shell: "true {0}"`) would make the steps
 // pass without running, this check among them, which then could not report
 // the `defaults:` it refuses.
+// The checkout fetches the whole history, so that origin/$GITHUB_BASE_REF is
+// there for the comparison with the base branch's canonical copy.
+// Later copies of this check read this one, when it is on their base
+// branch, through the name CANONICAL (againstBase()): keep it.
 export const CANONICAL = {
   on: `on:
   push:
@@ -87,6 +113,8 @@ export const CANONICAL = {
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -287,12 +315,15 @@ export function significantLines(lines, firstLine = 1) {
 
 // --- Stricter is fine -----------------------------------------------------
 //
-// A frozen job (the audit job here; the test and all-required jobs in
-// check-quality-gates.mjs, which uses this code) may differ from its
-// canonical copy where it is only stricter, so that such a change passes in
-// one pull request, also on the base branch's copy of a check, which compares
-// with its own canonical copy. Only two things count as stricter; any other
-// difference still needs a person's approval and a new canonical copy:
+// The canonical copy of a frozen job (the audit job here; the test and
+// all-required jobs in check-quality-gates.mjs, which uses this code) may
+// differ from the base branch's canonical copy where it is only stricter, so
+// that a stricter job passes in one pull request: its canonical copy changes
+// with it and becomes the new floor. The base branch's copy of
+// check-quality-gates.mjs, which runs as a second opinion and compares the
+// jobs with its own (older) canonical copies, accepts a job that is only
+// stricter than them for the same reason. Only two things count as stricter;
+// any other difference fails:
 //
 // 1. A value of a frozen command that may only get stricter, in the same
 //    command at the same place (StricterValue): --audit-level here, --min of
@@ -534,8 +565,17 @@ export function checkTopLevel(workflow) {
   return problems;
 }
 
-/** Problems with the audit job and the workflow-level keys in the text of ci.yml. */
-export function checkAuditJob(workflow) {
+/** A line of a block for a message; `none` when there is no such line. */
+const describeLine = (line, none) => (line === null ? none : `\`${line}\``);
+
+/**
+ * Problems with the audit job and the workflow-level keys in the text of
+ * ci.yml, against `canonical` (this check's CANONICAL unless a test gives
+ * another): they must be exactly their canonical copies. A job that is only
+ * stricter than its canonical copy fails too, with its own message: the
+ * canonical copy has to change with it, so that it becomes the floor.
+ */
+export function checkAuditJob(workflow, { canonical = CANONICAL } = {}) {
   const problems = [];
   const jobs = blocksOf(workflow, AUDIT_JOB, 2);
   if (jobs.length === 0) {
@@ -576,22 +616,31 @@ export function checkAuditJob(workflow) {
   });
 
   // Then everything else: the job and the workflow-level keys must be the
-  // canonical copy; the job may also be stricter.
-  const differs = (what, block, canonical, options) => {
-    const difference = differenceFrom(block, canonical, options);
-    if (!difference) return;
-    const { line, expected, found, reason } = difference;
+  // canonical copy.
+  const differs = (what, block, copy, options) => {
+    const exact = differenceFrom(block, copy);
+    if (!exact) return;
+    const loose = options ? differenceFrom(block, copy, options) : exact;
+    // Only stricter: right, but the canonical copy has to say so too, or a
+    // later pull request could undo it unnoticed.
+    if (loose === null) {
+      problems.push(
+        `${WORKFLOW}:${exact.line}: ${what} is stricter than its canonical copy in ${SELF}: expected ${describeLine(exact.expected, "no more lines")}, found ${describeLine(exact.found, "nothing")}. Make the same change to the canonical copy in this pull request, so that the stricter job becomes the floor, which a later pull request cannot undo (AGENTS.md, section 7).`,
+      );
+      return;
+    }
+    const { line, expected, found, reason } = loose;
     problems.push(
-      `${WORKFLOW}:${line}: ${what} differs from its canonical copy in scripts/check-dependency-policy.mjs: expected ${expected === null ? "no more lines" : `\`${expected}\``}, found ${found === null ? "nothing" : `\`${found}\``}${reason === undefined ? "" : ` (${reason})`}. Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too.${options ? ` Only a stricter --audit-level, and steps added after the last one that only run a command, need neither.` : ""}`,
+      `${WORKFLOW}:${line}: ${what} differs from its canonical copy in ${SELF}: expected ${describeLine(expected, "no more lines")}, found ${describeLine(found, "nothing")}${reason === undefined ? "" : ` (${reason})`}. Anything that changes how the audit runs needs a person's approval (AGENTS.md, section 7); if it is approved, change the canonical copy too, which may only get stricter than the base branch's.`,
     );
   };
-  differs(`the "${AUDIT_JOB}" job`, job, CANONICAL[AUDIT_JOB], JOB_STRICTER);
+  differs(`the "${AUDIT_JOB}" job`, job, canonical[AUDIT_JOB], JOB_STRICTER);
   problems.push(...checkTopLevel(workflow));
   for (const key of ["on", "env"]) {
     const blocks = blocksOf(workflow, key, 0);
     if (blocks.length === 0) {
       problems.push(
-        `${WORKFLOW}: the workflow-level "${key}:" is missing; it must be the canonical copy in scripts/check-dependency-policy.mjs.`,
+        `${WORKFLOW}: the workflow-level "${key}:" is missing; it must be the canonical copy in ${SELF}.`,
       );
       continue;
     }
@@ -600,12 +649,115 @@ export function checkAuditJob(workflow) {
         `${WORKFLOW}:${blocks[1].line}: the workflow-level "${key}:" is defined more than once.`,
       );
     }
-    differs(`the workflow-level "${key}:"`, blocks[0], CANONICAL[key]);
+    differs(`the workflow-level "${key}:"`, blocks[0], canonical[key]);
   }
   return problems;
 }
 
-// --- 4: no .npmrc ---------------------------------------------------------
+// --- 4: the canonical copy against the base branch's ---------------------
+
+/** What the canonical copy of the audit job may gain over the base branch's, for messages. */
+const STRICTER_RULE =
+  "a stricter --audit-level, and steps added after the last one that only run a command";
+
+/**
+ * Problems with the canonical copy `canonical` (CANONICAL) against `base`,
+ * the CANONICAL of the base branch's copy of this check (`where` names the
+ * base): the job may only be the same or stricter (JOB_STRICTER), `on:` and
+ * `env:` only the same; only comments, blank lines and the versions of
+ * actions aside. A part the base has and this copy lacks fails; a new one is
+ * fine.
+ */
+export function checkCanonicalCopy(canonical, base, where) {
+  if (base === null || typeof base !== "object") {
+    return [
+      `${SELF} on ${where} has no canonical copy (CANONICAL) to compare this one with, so this check cannot tell whether the canonical copy got weaker.`,
+    ];
+  }
+  const problems = [];
+  for (const [key, was] of Object.entries(base)) {
+    const what = key === AUDIT_JOB ? `the "${key}" job` : `"${key}:"`;
+    const now = canonical[key];
+    if (typeof was !== "string" || typeof now !== "string") {
+      problems.push(
+        `${SELF}: the canonical copy of ${what} is gone or no text, while ${where} has one: the canonical copy may only get stricter (AGENTS.md, section 7).`,
+      );
+      continue;
+    }
+    const lines = (text) =>
+      significantLines(text.split("\n")).map(({ text: line }) => line);
+    const difference = stricterDifference(
+      lines(was),
+      lines(now),
+      key === AUDIT_JOB ? JOB_STRICTER : {},
+    );
+    if (difference === null) continue;
+    const { expected, found, reason } = difference;
+    problems.push(
+      `${SELF}: the canonical copy of ${what} is neither the same as on ${where} nor only stricter: expected ${describeLine(expected?.trim() ?? null, "no more lines")}, found ${describeLine(found?.trim() ?? null, "nothing")}${reason === undefined ? "" : ` (${reason})`}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (in the job: ${STRICTER_RULE}). Any other change to it fails here; it needs a deliberate change to this comparison, approved by the code owner (AGENTS.md, section 7).`,
+    );
+  }
+  return problems;
+}
+
+/** Runs git in `cwd` and returns its output; throws when it fails. */
+function git(args, cwd) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+/**
+ * The exports `names` of the module scripts/`entry` as it is at the commit
+ * `ref` of the repository at `root`, as JSON values (an export it lacks is
+ * left out), or null when `ref` has no `entry` (a base branch from before
+ * that check). A separate node process loads it from a temporary folder
+ * that also holds the other `files` below scripts/ that it imports, so
+ * nothing the module does while it loads reaches this process. Throws when
+ * a file cannot be read or the module cannot be loaded.
+ */
+export function exportsAtCommit({ root, ref, entry, files = [], names }) {
+  try {
+    git(["cat-file", "-e", `${ref}:scripts/${entry}`], root);
+  } catch {
+    return null;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "base-copy-"));
+  try {
+    mkdirSync(join(dir, "scripts"));
+    for (const file of [entry, ...files]) {
+      writeFileSync(
+        join(dir, "scripts", file),
+        git(["show", `${ref}:scripts/${file}`], root),
+      );
+    }
+    const out = join(dir, "exports.json");
+    const load = [
+      `const copy = await import(${JSON.stringify(pathToFileURL(join(dir, "scripts", entry)).href)});`,
+      `const names = ${JSON.stringify(names)}.filter((name) => name in copy);`,
+      `const { writeFileSync } = await import("node:fs");`,
+      `writeFileSync(${JSON.stringify(out)}, JSON.stringify(Object.fromEntries(names.map((name) => [name, copy[name]]))));`,
+    ].join("\n");
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", load],
+      { cwd: dir, encoding: "utf8", timeout: 60_000 },
+    );
+    if (!existsSync(out)) {
+      throw new Error(
+        `scripts/${entry} on ${ref} could not be loaded: ${String(result.stderr || result.error?.message || `exit ${result.status}`).trim()}`,
+      );
+    }
+    return JSON.parse(readFileSync(out, "utf8"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// --- 5: no .npmrc ---------------------------------------------------------
 
 /**
  * The .npmrc files below `cwd`, as sorted paths relative to it: in any
@@ -646,18 +798,96 @@ export function checkNpmrc(paths) {
 
 // --- CLI ------------------------------------------------------------------
 
+export class UsageError extends Error {}
+
+/**
+ * The base branch to compare the canonical copy with: `--base <ref>` from
+ * `argv`, else origin/$GITHUB_BASE_REF from `env` (GitHub sets it in a pull
+ * request run), else null. A pull request run without GITHUB_BASE_REF, an
+ * unknown argument or a --base without a ref throws a UsageError.
+ */
+export function baseOf(argv, env) {
+  let base = null;
+  for (let i = 0; i < argv.length; i++) {
+    const [flag, inline] = argv[i].split(/=(.*)/s, 2);
+    if (flag !== "--base") throw new UsageError(`Unknown argument: ${argv[i]}`);
+    base = inline ?? argv[++i] ?? "";
+    if (base === "" || base.startsWith("-")) {
+      throw new UsageError(`--base needs a git ref, got "${base}"`);
+    }
+  }
+  if (base !== null) return base;
+  if (env.GITHUB_BASE_REF) return `origin/${env.GITHUB_BASE_REF}`;
+  if (/^pull_request/.test(env.GITHUB_EVENT_NAME ?? "")) {
+    throw new UsageError(
+      "GITHUB_BASE_REF is not set in a pull request run, so the canonical copy cannot be compared with the base branch's",
+    );
+  }
+  return null;
+}
+
+/**
+ * Compares the canonical copy with the one on `base` (a git ref) in the
+ * repository at `cwd`: { problems, note }, where `note` says what was
+ * compared. Throws an Error with a message for the user when `base` cannot
+ * be compared with (not fetched, no merge base, its copy cannot be loaded).
+ */
+function againstBase(cwd, base) {
+  let root;
+  let mergeBase;
+  try {
+    root = git(["rev-parse", "--show-toplevel"], cwd).trim();
+    mergeBase = git(["merge-base", base, "HEAD"], root).trim();
+  } catch (e) {
+    throw new Error(
+      `Could not compare the canonical copy with ${base}. Is the base fetched, with enough history for a merge base (fetch-depth: 0)?\n${String(e.stderr ?? e.message).trim()}`,
+    );
+  }
+  const copy = exportsAtCommit({
+    root,
+    ref: mergeBase,
+    entry: "check-dependency-policy.mjs",
+    names: ["CANONICAL"],
+  });
+  if (copy === null) {
+    return {
+      problems: [],
+      note: `Dependency policy: ${base} has no ${SELF} yet, so the canonical copy is not compared with the base branch's.`,
+    };
+  }
+  return {
+    problems: checkCanonicalCopy(CANONICAL, copy.CANONICAL, base),
+    note: `Dependency policy: the canonical copy is compared with the one on ${base}.`,
+  };
+}
+
 /**
  * Reads the files below `cwd`, prints the result and returns the exit code:
- * 1 when the policy is violated, 0 otherwise. Approvals that expire soon print
- * a warning (a GitHub annotation in CI) but do not fail. A file that cannot be
- * read or parsed throws.
+ * 1 when the policy is violated, 2 on bad arguments or a base that cannot be
+ * compared with, 0 otherwise. `argv` and `env` name the base branch
+ * (baseOf()). Approvals that expire soon print a warning (a GitHub
+ * annotation in CI) but do not fail. A file that cannot be read or parsed
+ * throws.
  */
-export function main({
+export async function main({
   cwd = ".",
   now = new Date(),
   log = console.log,
   error = console.error,
+  argv = [],
+  env = process.env,
 } = {}) {
+  let base;
+  try {
+    base = baseOf(argv, env);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    error(`${e.message}\n`);
+    error(
+      "Usage: node scripts/check-dependency-policy.mjs [--base <git ref>] (in a pull request run the base is origin/$GITHUB_BASE_REF)",
+    );
+    return 2;
+  }
   const read = (file) => readFileSync(join(cwd, file), "utf8");
   const readIfExists = (file) =>
     existsSync(join(cwd, file)) ? read(file) : null;
@@ -670,6 +900,18 @@ export function main({
     ...checkAuditJob(read(WORKFLOW)),
     ...checkNpmrc(npmrcFiles(cwd)),
   ];
+  let note = `Dependency policy: no base branch to compare the canonical copy with (no --base, and GITHUB_BASE_REF is not set, as outside a pull request).`;
+  if (base !== null) {
+    let compared;
+    try {
+      compared = againstBase(cwd, base);
+    } catch (e) {
+      error(e.message);
+      return 2;
+    }
+    problems.push(...compared.problems);
+    note = compared.note;
+  }
 
   for (const warning of expiryWarnings(pkg, approvals, today)) {
     log(`::warning file=${APPROVALS}::Dependency policy: ${warning}`);
@@ -680,12 +922,14 @@ export function main({
     error(
       '\nSee "Dependency overrides and the audit gate" in AGENTS.md: fix the cause (upgrade, replace or remove the package); an override needs a person\'s approval.',
     );
+    log(note);
     return 1;
   }
   const count = Object.keys(pkg.overrides ?? {}).length;
   log(
     `Dependency policy: ${count} override${count === 1 ? "" : "s"}, all approved; the audit job runs unconditionally.`,
   );
+  log(note);
   return 0;
 }
 
@@ -699,5 +943,5 @@ function isEntryPoint() {
 }
 
 if (isEntryPoint()) {
-  process.exitCode = main();
+  process.exitCode = await main({ argv: process.argv.slice(2) });
 }

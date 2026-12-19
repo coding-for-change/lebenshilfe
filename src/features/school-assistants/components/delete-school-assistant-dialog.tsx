@@ -259,8 +259,10 @@ function DeleteSchoolAssistantForm({
   );
 }
 
+const numberFormat = new Intl.NumberFormat("de-DE");
+
 function plural(n: number, one: string, many: string) {
-  return `${n.toLocaleString("de-DE")} ${n === 1 ? one : many}`;
+  return `${numberFormat.format(n)} ${n === 1 ? one : many}`;
 }
 
 function DeletionSummaryList({
@@ -276,7 +278,7 @@ function DeletionSummaryList({
     items.push(
       entries.total === 0
         ? "Keine Einträge"
-        : `${plural(entries.total, "Eintrag", "Einträge")} (davon ${entries.signed.toLocaleString("de-DE")} unterschrieben)` +
+        : `${plural(entries.total, "Eintrag", "Einträge")} (davon ${numberFormat.format(entries.signed)} unterschrieben)` +
             (entries.firstDate && entries.lastDate
               ? `, ${formatDate(entries.firstDate)} – ${formatDate(entries.lastDate)}`
               : ""),
@@ -310,7 +312,7 @@ function DeletionSummaryList({
     items.push(
       requests.total === 0
         ? "Keine Anträge auf Vertretung oder indirekte Leistung"
-        : `${plural(requests.total, "Antrag", "Anträge")} auf Vertretung oder indirekte Leistung (davon ${requests.open.toLocaleString("de-DE")} offen)`,
+        : `${plural(requests.total, "Antrag", "Anträge")} auf Vertretung oder indirekte Leistung (davon ${numberFormat.format(requests.open)} offen)`,
     );
   }
   if (summary.workshopAttendances > 0) {

@@ -1,6 +1,14 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { ComponentProps } from "react";
 import type { Event } from "@/generated/prisma";
 import { todayIsoBerlin } from "@/lib/dates";
@@ -218,6 +226,33 @@ describe("SchoolAssistantApp: today is the Berlin date", () => {
       await openTab(user, "Lehrer Ansicht");
       expect(heading()).toHaveTextContent("Januar 2027");
     });
+  });
+});
+
+describe("SchoolAssistantApp on a device set to New York time", () => {
+  beforeAll(() => {
+    vi.stubEnv("TZ", "America/New_York");
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("greets by the Berlin clock", () => {
+    // 06:30 in Berlin, 00:30 in New York.
+    renderAt("2027-02-01T05:30:00.000Z");
+
+    expect(screen.getByText("Guten Morgen, Testperson")).toBeInTheDocument();
+  });
+
+  it("shows the Berlin date as today", () => {
+    // 00:30 on Monday in Berlin, still 18:30 on Sunday in New York.
+    renderAt(MONDAY_0030_BERLIN);
+
+    expect(heading()).toHaveTextContent("Montag, 1. Februar");
+    expect(dayLabel()).toHaveTextContent("Heute");
   });
 });
 

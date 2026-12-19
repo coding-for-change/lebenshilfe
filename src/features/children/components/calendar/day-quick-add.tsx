@@ -30,7 +30,7 @@ import type {
   SerializedSchedule,
   SerializedVertretung,
 } from "../../serialize";
-import { formatIsoDateLocal } from "@/lib/utils";
+import { formatIsoDateLocal } from "./week-utils";
 import {
   SchoolAssistantCombobox,
   type SchoolAssistantOption,

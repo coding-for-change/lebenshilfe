@@ -29,6 +29,18 @@ export function addDays(d: Date, n: number): Date {
   return new Date(d.getTime() + n * MS_PER_DAY);
 }
 
+/**
+ * YYYY-MM-DD of a day of this calendar, which builds its days in the device's
+ * local time. The fix for its summer/winter-time bug (issue #398) moves the
+ * calendar to Berlin dates; until then this helper stays here, with it.
+ */
+export function formatIsoDateLocal(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 // Convert "HH:MM" to fractional hours (e.g. "08:30" → 8.5).
 export function timeToHours(hhmm: string): number {
   const [h, m] = hhmm.split(":").map(Number);

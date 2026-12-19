@@ -42,10 +42,28 @@ export function weekdayIndex(date: Date): number {
   return (date.getUTCDay() + 6) % 7;
 }
 
+/** Whether a calendar date (UTC midnight) is a Saturday or a Sunday. */
+export function isWeekend(date: Date): boolean {
+  return weekdayIndex(date) >= 5;
+}
+
+/**
+ * UTC midnight of a year, month (0–11) and day. Unlike `Date.UTC`, it takes the
+ * years 0–99 as written, not as 1900–1999, so a stored `0050-09-01` stays in
+ * the year 50.
+ */
+function utcMidnight(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(0);
+  date.setUTCFullYear(year, monthIndex, day);
+  return date;
+}
+
 /** UTC midnight of the date represented by any Date. */
 export function startOfDayUtc(date: Date): Date {
-  return new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+  return utcMidnight(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate(),
   );
 }
 
@@ -97,16 +115,47 @@ export function formatDateLong(date: Date): string {
   }`;
 }
 
+/** The UTC midnight of a `YYYY-MM-DD` date, its year as written. */
 export function parseIsoDate(s: string): Date {
   const [y, m, d] = s.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d));
+  return utcMidnight(y, m - 1, d);
 }
 
+/**
+ * A calendar date as `YYYY-MM-DD`, the form the app passes calendar dates
+ * around in (`formatIsoDateUtc` makes one from a `@db.Date`). A plain `string`
+ * is not one: a timestamp such as `createdAt`, or a date-time without a zone,
+ * must not reach code that reads it as a calendar date. The type can't check
+ * the digits; `isIsoDate` does.
+ */
+export type IsoDate = `${number}-${number}-${number}`;
+
+/** Whether `value` is exactly `YYYY-MM-DD`, and that day exists. */
+export function isIsoDate(value: string): value is IsoDate {
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    parseIsoDate(value).toISOString().startsWith(value)
+  );
+}
+
+/**
+ * The time zone of every point in time the app shows or compares: "now",
+ * `createdAt` and the like. Calendar dates are UTC midnight instead, and are
+ * read and formatted in UTC.
+ */
+export const BERLIN_TIME_ZONE = "Europe/Berlin";
+
 const berlinDateFormat = new Intl.DateTimeFormat("en-US", {
-  timeZone: "Europe/Berlin",
+  timeZone: BERLIN_TIME_ZONE,
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
+});
+
+const berlinHourFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: BERLIN_TIME_ZONE,
+  hour: "numeric",
+  hourCycle: "h23",
 });
 
 /**
@@ -135,6 +184,14 @@ export function todayIsoBerlin(now: Date = new Date()): string {
  */
 export function todayBerlinUtcMidnight(now: Date = new Date()): Date {
   return parseIsoDate(todayIsoBerlin(now));
+}
+
+/** The hour (0–23) on the Berlin clock, whatever the device's time zone. */
+export function hourInBerlin(now: Date = new Date()): number {
+  const hour = berlinHourFormat
+    .formatToParts(now)
+    .find((part) => part.type === "hour");
+  return Number(hour?.value);
 }
 
 /**

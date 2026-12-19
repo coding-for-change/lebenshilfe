@@ -23,6 +23,7 @@ import { HistoryQuerySchema } from "./schemas";
 import { resolveHistoryPeriod, historyRange, monthOf } from "./history-period";
 import { UserError } from "@/lib/action-result";
 import { isoDateInBerlin, todayIsoBerlin } from "@/lib/dates";
+import { formatIsoDateUtc } from "@/lib/utils";
 
 const ROUTE = "/admin/children";
 
@@ -179,7 +180,7 @@ export const listWorkEventsForChildAction = serverAction(
         : null,
       events: events.map((e) => ({
         id: e.id,
-        date: e.date.toISOString().slice(0, 10),
+        date: formatIsoDateUtc(e.date),
         startTime: e.startTime,
         endTime: e.endTime,
         note: e.note,

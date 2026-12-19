@@ -19,6 +19,7 @@ import {
   START_HOUR,
   addDays,
   clampHours,
+  formatIsoDateLocal,
   germanWeekRangeLabel,
   hoursToTime,
   packEvents,
@@ -27,7 +28,7 @@ import {
   startOfWeekMonday,
   type CalendarEvent,
 } from "./week-utils";
-import { formatDate, formatIsoDateLocal } from "@/lib/utils";
+import { formatDate } from "@/lib/utils";
 import { EventCreateForm } from "./event-create-dialog";
 import { EventBlock } from "./event-block";
 import { ScheduleEinsatzBlock } from "./schedule-einsatz-block";

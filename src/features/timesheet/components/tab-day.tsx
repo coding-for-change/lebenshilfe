@@ -22,6 +22,7 @@ import {
   isSameUtcDay,
   relativeLabel,
   timeToMinutes,
+  type IsoDate,
 } from "@/lib/dates";
 import { formatDate } from "@/lib/utils";
 import { WeekStrip } from "./week-strip";
@@ -132,7 +133,7 @@ export function TabDay({
   const dayHolidays = useMemo(() => {
     const byChild = new Map<
       string,
-      { child: ChildOption; endDate: string; name: string | null }
+      { child: ChildOption; endDate: IsoDate; name: string | null }
     >();
     for (const h of childSchoolHolidays) {
       if (selectedDateIso < h.startDate || selectedDateIso > h.endDate)

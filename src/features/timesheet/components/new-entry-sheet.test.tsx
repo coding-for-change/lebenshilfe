@@ -1,6 +1,14 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { todayIsoBerlin } from "@/lib/dates";
 import { runInTimeZone } from "../../../../tests/time-zone";
 import {
@@ -97,6 +105,35 @@ describe("NewEntrySheet date field", () => {
 
     await user.click(screen.getByRole("button", { name: "Arbeit" }));
     expect(date).toHaveAttribute("max", "2026-12-01");
+  });
+});
+
+describe("NewEntrySheet on a device set to New York time", () => {
+  // A calendar date is UTC midnight, which is still the evening before in New
+  // York: read in the device's time zone, Saturday would be a Friday and
+  // Monday a Sunday.
+  beforeAll(() => {
+    vi.stubEnv("TZ", "America/New_York");
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const WEEKEND_NOTE = /nur an Werktagen möglich/;
+
+  it("says that work is not possible on a Saturday", () => {
+    openForm("2027-02-08T12:00:00.000Z", "2027-02-06");
+
+    expect(screen.getByText(WEEKEND_NOTE)).toBeInTheDocument();
+  });
+
+  it("allows work on a Monday", () => {
+    openForm("2027-02-08T12:00:00.000Z", "2027-02-08");
+
+    expect(screen.queryByText(WEEKEND_NOTE)).not.toBeInTheDocument();
   });
 });
 

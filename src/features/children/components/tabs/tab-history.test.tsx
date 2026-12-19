@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
+  afterAll,
   afterEach,
   beforeAll,
   beforeEach,
@@ -11,6 +12,10 @@ import {
 } from "vitest";
 import type { ActionData, ActionResult } from "@/lib/action-result";
 import type { SerializedChild } from "../../serialize";
+import {
+  NON_BERLIN_TIME_ZONES,
+  runInTimeZone,
+} from "../../../../../tests/time-zone";
 
 // The Server Actions the history calls (through runAction), replaced by mocks
 // the tests control. They return an ActionResult like the real ones.
@@ -532,3 +537,90 @@ describe("TabHistory: today is the Berlin date", () => {
     expect(await newEntryDate(user)).toBe("2026-07-01");
   });
 });
+
+describe("TabHistory on a device set to New York time", () => {
+  // Calendar dates are shown in UTC, so every device shows the same days.
+  beforeAll(() => {
+    vi.stubEnv("TZ", "America/New_York");
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const entry = (id: string, date: string) => ({
+    id,
+    date,
+    startTime: "08:00",
+    endTime: "12:00",
+    note: null,
+    type: "WORK",
+    userName: "Testperson Eins",
+    userId: "user-1",
+    deleted: false,
+    signed: false,
+    signatureBase64: null,
+  });
+
+  it("groups the entries by their month and shows their own dates", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T12:00Z") });
+    vi.resetModules();
+    const { TabHistory: FreshTabHistory } = await import("./tab-history");
+    listEvents.mockResolvedValue({
+      ok: true,
+      data: {
+        year: 2026,
+        month: null,
+        earliest: { year: 2026, month: 11 },
+        events: [
+          entry("event-2", "2026-12-01"),
+          entry("event-1", "2026-11-30"),
+        ],
+      },
+    });
+    render(
+      <FreshTabHistory
+        child={child}
+        schoolAssistantOptions={[{ id: "user-1", name: "Testperson Eins" }]}
+      />,
+    );
+
+    const months = await screen.findAllByRole("heading", { level: 4 });
+    expect(months.map((month) => month.textContent)).toEqual([
+      "Dezember 2026",
+      "November 2026",
+    ]);
+    expect(screen.getByText("Di., 01.12.")).toBeInTheDocument();
+    expect(screen.getByText("Mo., 30.11.")).toBeInTheDocument();
+  });
+});
+
+// The hint names the correction's month from its year and month alone. The
+// month formatter takes only a calendar date (UTC midnight), so the month must
+// not be built in the device's time zone: 1 October 00:00 in Berlin is still
+// 30 September in UTC.
+describe.each(["Europe/Berlin", ...NON_BERLIN_TIME_ZONES])(
+  "TabHistory: the correction hint on a device in %s",
+  (timeZone) => {
+    runInTimeZone(timeZone);
+
+    it("names the month of the correction", async () => {
+      showHistory([
+        deletedEntry({
+          id: "moved",
+          signed: true,
+          hasCorrectionToTakeBack: true,
+          correctionToTakeBackMonth: { year: 2026, month: 10 },
+        }),
+      ]);
+
+      expect(
+        await screen.findByRole("button", {
+          name: "Korrektur im Oktober 2026 – dort zurücknehmen",
+        }),
+      ).toBeInTheDocument();
+    });
+  },
+);

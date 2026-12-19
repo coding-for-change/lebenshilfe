@@ -41,6 +41,7 @@ import {
 } from "@/features/vertretung-requests/actions";
 import {
   formatDuration,
+  isWeekend,
   parseIsoDate,
   timeToMinutes,
   weekdayIndex,
@@ -56,12 +57,6 @@ type EventLike = Pick<
   "id" | "type" | "date" | "childId" | "startTime" | "endTime"
 >;
 type WorkVariant = "OWN" | "VERTRETUNG" | "INDIRECT";
-
-function isWeekend(iso: string) {
-  const d = parseIsoDate(iso);
-  const dow = d.getDay();
-  return dow === 0 || dow === 6;
-}
 
 /**
  * The hint for a date that was today when the form opened, now that `todayIso`
@@ -111,7 +106,7 @@ export function NewEntrySheet({
   const [workVariant, setWorkVariant] = useState<WorkVariant>("OWN");
   const [sickTarget, setSickTarget] = useState<"self" | "child" | null>(null);
   const [sickChildId, setSickChildId] = useState<string | null>(null);
-  const [date, setDate] = useState(formatIsoDateUtc(defaultDate));
+  const [date, setDate] = useState<string>(formatIsoDateUtc(defaultDate));
   const [startTime, setStartTime] = useState("08:00");
   const [endTime, setEndTime] = useState("17:00");
   const [note, setNote] = useState("");
@@ -289,7 +284,7 @@ export function NewEntrySheet({
     return formatDuration(startTime, endTime);
   }, [startTime, endTime]);
 
-  const dateIsWeekend = isWeekend(date);
+  const dateIsWeekend = isWeekend(parseIsoDate(date));
 
   const allowFutureDate = type === EventType.SICK && sickTarget === "self";
 

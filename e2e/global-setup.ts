@@ -19,9 +19,14 @@ import { createS3Client } from "./s3";
 //
 // 1. Locally, starts a throwaway MySQL and S3 server in Docker (in CI they are
 //    service containers). Their data lives in memory (tmpfs), and the returned
-//    teardown removes the containers.
+//    teardown removes the containers. Each container has a health check, and
+//    setup waits until Docker reports both healthy (in CI, GitHub waits for
+//    the services' health checks before the job's steps run).
 // 2. Applies the migrations, so the database has the app's schema.
 // 3. Creates the bucket for the signature images.
+//
+// Steps 2 and 3 run once: the servers are ready, so a failure there is a real
+// one and shows at once with its own message.
 //
 // The test data is not seeded here: every test seeds its own (e2e/fixtures.ts).
 
@@ -39,6 +44,20 @@ function docker(args: string[]) {
   }
 }
 
+/**
+ * Health checks for the local containers, the same as for the services of the
+ * E2E job in .github/workflows/ci.yml.
+ * - MySQL: a ping over TCP. While the image initialises, it runs a temporary
+ *   server without networking and then restarts; a ping over the socket would
+ *   already pass then.
+ * - S3: RustFS's health endpoint.
+ */
+const HEALTH_CHECKS = {
+  mysql: (rootPassword: string) =>
+    `mysqladmin ping --host=127.0.0.1 --protocol=tcp --user=root --password=${rootPassword} --silent`,
+  s3: "curl -f http://127.0.0.1:9000/health",
+};
+
 function startContainer(
   name: string,
   port: number,
@@ -47,6 +66,7 @@ function startContainer(
   tmpfs: string,
   env: Record<string, string>,
   image: string,
+  healthCommand: string,
 ) {
   docker([
     "run",
@@ -60,6 +80,16 @@ function startContainer(
     `127.0.0.1:${port}:${containerPort}`,
     "--tmpfs",
     tmpfs,
+    "--health-cmd",
+    healthCommand,
+    "--health-interval",
+    "1s",
+    "--health-timeout",
+    "5s",
+    // Unhealthy only after two minutes of failed checks: the first run of
+    // MySQL on a slow machine takes a while to initialise.
+    "--health-retries",
+    "120",
     ...Object.entries(env).flatMap(([key, value]) => [
       "--env",
       `${key}=${value}`,
@@ -68,29 +98,49 @@ function startContainer(
   ]);
 }
 
+/**
+ * Waits until Docker reports the container healthy, by its own health check.
+ * Fails at once, with the container's last log lines, when the check reports
+ * it unhealthy or the container stopped.
+ */
+async function waitUntilHealthy(name: string, seconds: number) {
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
+    let state: string;
+    try {
+      state = docker([
+        "inspect",
+        "--format",
+        "{{.State.Status}} {{.State.Health.Status}}",
+        name,
+      ]).trim();
+    } catch {
+      // `--rm` removed a container that stopped.
+      state = "removed";
+    }
+    if (state === "running healthy") return;
+    if (state !== "running starting" || Date.now() > deadline) {
+      let logs = "";
+      try {
+        logs = docker(["logs", "--tail", "30", name]);
+      } catch {
+        logs = "(no logs: the container is gone)";
+      }
+      throw new Error(
+        `The container ${name} did not become healthy within ${seconds} s (state: ${state}). Its last log lines:\n${logs}`,
+      );
+    }
+    // Docker runs the check every second; look again in half that time.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
 function removeContainers(names: string[]) {
   for (const name of names) {
     try {
       docker(["rm", "--force", "--volumes", name]);
     } catch (error) {
       console.error(`Could not remove the container ${name}:`, error);
-    }
-  }
-}
-
-/** Calls `attempt` until it succeeds or `seconds` have passed. */
-async function retry(what: string, seconds: number, attempt: () => unknown) {
-  const deadline = Date.now() + seconds * 1000;
-  for (;;) {
-    try {
-      return await attempt();
-    } catch (error) {
-      if (Date.now() > deadline) {
-        throw new Error(`${what} did not succeed within ${seconds} s`, {
-          cause: error,
-        });
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }
 }
@@ -109,6 +159,7 @@ export default async function globalSetup() {
           MYSQL_DATABASE: localMysql.database,
         },
         IMAGES.mysql,
+        HEALTH_CHECKS.mysql(localMysql.rootPassword),
       );
       started.push(localMysql.name);
     }
@@ -124,27 +175,25 @@ export default async function globalSetup() {
           RUSTFS_SECRET_KEY: S3.secretAccessKey,
         },
         IMAGES.s3,
+        HEALTH_CHECKS.s3,
       );
       started.push(localS3.name);
     }
+    for (const name of started) await waitUntilHealthy(name, 180);
 
-    // MySQL restarts once while it initialises, so the first attempts fail.
-    await retry("Applying the migrations", 120, () =>
-      execFileSync("npx", ["prisma", "migrate", "deploy"], {
-        env: { ...process.env, DATABASE_URL: databaseUrl },
-        stdio: "pipe",
-      }),
-    );
+    execFileSync("npx", ["prisma", "migrate", "deploy"], {
+      env: { ...process.env, DATABASE_URL: databaseUrl },
+      stdio: "pipe",
+    });
 
     const s3 = createS3Client();
-    await retry("Creating the S3 bucket", 60, async () => {
-      try {
-        await s3.send(new CreateBucketCommand({ Bucket: S3.bucket }));
-      } catch (error) {
-        if (!(error instanceof BucketAlreadyOwnedByYou)) throw error;
-      }
-    });
-    s3.destroy();
+    try {
+      await s3.send(new CreateBucketCommand({ Bucket: S3.bucket }));
+    } catch (error) {
+      if (!(error instanceof BucketAlreadyOwnedByYou)) throw error;
+    } finally {
+      s3.destroy();
+    }
   } catch (error) {
     removeContainers(started);
     throw error;

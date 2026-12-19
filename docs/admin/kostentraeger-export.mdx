@@ -35,6 +35,11 @@ Der **Einsatznachweis** ist das Abrechnungsdokument für den **Kostenträger** e
     Unter **Aufteilung** entscheiden Sie:
     - **Zusammengefasst (alle Schulbegleiter)** – eine Datei für das Kind, oder
     - **Pro Schulbegleiter (eine Datei je SB)** – je Schulbegleitung eine eigene Datei.
+
+    Beide Aufteilungen rechnen gleich viel ab. Die Vor- und Nachviertelstunde zählen einmal
+    je Kind und Tag: Teilen sich mehrere Schulbegleitungen einen Tag, bekommt nur die Datei
+    der Schulbegleitung, die zuerst anfängt, die Vorviertelstunde, und nur die Datei der
+    Schulbegleitung, die zuletzt aufhört, die Nachviertelstunde.
   </Step>
   <Step title="Format wählen">
     Wählen Sie **PDF**, **Excel (.xlsx)** oder **CSV**.
@@ -51,12 +56,29 @@ Der **Einsatznachweis** ist das Abrechnungsdokument für den **Kostenträger** e
 
 <VideoPlaceholder title="Einen Einsatznachweis exportieren" />
 
+## Wie die Stunden gezählt werden
+
+Der Export addiert die Minuten aller Einträge und rechnet sie erst am Ende in
+Stunden um. Drei Einsätze von je 20 Minuten ergeben also genau **1,00** Stunde.
+Jede Tageszeile zeigt die Stunden des Tages mit zwei Nachkommastellen; „Gesamt"
+ist die genaue Summe aller Minuten des Monats. In der Excel-Datei stehen die
+genauen Werte (mit zwei Nachkommastellen angezeigt), sodass Excels eigene Summe
+mit „Gesamt" übereinstimmt.
+
 ## Zusatzoptionen
 
 <AccordionGroup>
   <Accordion title="Stunden mit indirekter Leistung auffüllen">
     Ein Sicherheitsnetz: Reichen die geloggten Stunden nicht aus, wird die Zeile
     „Indirekte Leistung" bis zur genehmigten indirekten Leistung des Kindes aufgefüllt.
+    Die Option ist zu Beginn **ausgeschaltet**, denn sie rechnet Stunden ab, die niemand
+    erfasst hat. Schalten Sie sie bewusst ein. Sie füllt jeden Monat des Zeitraums auf,
+    auch einen Monat ohne Einträge.
+
+    Bei **Pro Schulbegleiter** wird die genehmigte Leistung genau aufgeteilt, ohne Runden:
+    nach den geloggten indirekten Stunden, sonst nach den direkten Stunden, sonst zu
+    gleichen Teilen. Die Dateien rechnen zusammen genau so viel ab wie der
+    zusammengefasste Export. Niemand bekommt weniger als selbst erfasst.
   </Accordion>
   <Accordion title="Unterschriften einbetten (nur PDF)">
     Fügt je Tag die gespeicherte Unterschrift als kleine Spalte in das PDF ein. Diese Option

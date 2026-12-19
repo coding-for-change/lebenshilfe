@@ -49,7 +49,7 @@ import {
   takeBackCorrectionAsAdminAction,
 } from "../../actions";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
-import { currentMonthInBerlin, todayIsoBerlin } from "@/lib/dates";
+import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
 import { isBilledEntryType } from "../../billed-entries";
 
@@ -73,11 +73,11 @@ function groupByMonth(events: WorkEvent[]) {
   return [...groups.entries()].map(([key, val]) => ({ key, ...val }));
 }
 
+// An entry that is not a real span (it ends before it starts, or at an
+// impossible time like 25:00) counts 0 minutes, as in the export (#399).
 function minutesOf(e: WorkEvent) {
   if (!e.startTime || !e.endTime) return 0;
-  const [h1, m1] = e.startTime.split(":").map(Number);
-  const [h2, m2] = e.endTime.split(":").map(Number);
-  return h2 * 60 + m2 - (h1 * 60 + m1);
+  return spanMinutes(e.startTime, e.endTime);
 }
 
 function formatHours(mins: number) {

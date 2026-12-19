@@ -1,63 +1,12 @@
 import { describe, expect, it } from "vitest";
-import {
-  durationHours,
-  formatHoursDe,
-  hhmmToMinutes,
-  roundHours,
-  sanitizeFileName,
-  shiftTime,
-} from "./format";
+import { formatHoursDe, sanitizeFileName } from "./format";
 
 // The small helpers the billed numbers of the Einsatznachweis are made of
-// (test package L1). Expected values are worked out by hand.
-
-describe("hhmmToMinutes", () => {
-  it("reads an HH:MM time as minutes since midnight, and malformed text as 0", () => {
-    expect(hhmmToMinutes("00:00")).toBe(0);
-    // 8 × 60 + 15 = 495
-    expect(hhmmToMinutes("08:15")).toBe(495);
-    // 23 × 60 + 59 = 1439
-    expect(hhmmToMinutes("23:59")).toBe(1439);
-    for (const malformed of ["8:15", "", "08:15:00", "08.15", "ab:cd"]) {
-      expect(hhmmToMinutes(malformed)).toBe(0);
-    }
-  });
-});
-
-describe("durationHours and roundHours", () => {
-  it("gives the hours between two times", () => {
-    // 240 min = 4.00 h
-    expect(durationHours("08:00", "12:00")).toBe(4);
-    // 07:45 → 12:15 = 270 min = 4.50 h
-    expect(durationHours("07:45", "12:15")).toBe(4.5);
-    // 15 min = 0.25 h
-    expect(durationHours("08:00", "08:15")).toBe(0.25);
-    expect(durationHours("08:00", "08:00")).toBe(0);
-  });
-
-  it("rounds to two decimals, half up", () => {
-    expect(roundHours(1 / 3)).toBe(0.33);
-    expect(roundHours(2 / 3)).toBe(0.67);
-    // 0.125 × 100 = 12.5 → 13
-    expect(roundHours(0.125)).toBe(0.13);
-    // 0.1 + 0.2 is 0.30000000000000004 in floating point.
-    expect(roundHours(0.1 + 0.2)).toBe(0.3);
-  });
-});
-
-describe("shiftTime", () => {
-  it("moves a time by a quarter hour across the full hour", () => {
-    expect(shiftTime("08:00", -15)).toBe("07:45");
-    expect(shiftTime("12:00", 15)).toBe("12:15");
-    expect(shiftTime("10:50", 15)).toBe("11:05");
-    expect(shiftTime("09:05", -15)).toBe("08:50");
-  });
-
-  it("never moves a shifted start before 00:00, the start of the day", () => {
-    // 00:10 − 15 min would be the day before: 00:00, only 10 min earlier.
-    expect(shiftTime("00:10", -15)).toBe("00:00");
-  });
-});
+// (test package L1). Expected values are worked out by hand. Times of day are
+// read and measured by the app's one parser (timeToMinutes, spanMinutes and
+// shiftTime in src/lib/dates.ts), tested in src/lib/dates-calendar.test.ts.
+// The facade adds up minutes and turns them into hours once (#411); hours are
+// rounded only when they are written, here.
 
 describe("formatHoursDe", () => {
   it("writes hours with a decimal comma and two decimals", () => {
@@ -66,6 +15,18 @@ describe("formatHoursDe", () => {
     expect(formatHoursDe(0.25)).toBe("0,25");
     expect(formatHoursDe(83.33)).toBe("83,33");
     expect(formatHoursDe(0)).toBe("0,00");
+  });
+
+  // #411: the export keeps exact hours; only the written value is rounded.
+  it("writes exact hours rounded to two decimals, half up", () => {
+    // 250 min = 4.1666… h; 20 × 250 min = 83.333… h; 20 min = 0.333… h;
+    // 40 min = 0.666… h.
+    expect(formatHoursDe(250 / 60)).toBe("4,17");
+    expect(formatHoursDe(5000 / 60)).toBe("83,33");
+    expect(formatHoursDe(20 / 60)).toBe("0,33");
+    expect(formatHoursDe(40 / 60)).toBe("0,67");
+    // 0.1 + 0.2 is 0.30000000000000004 in floating point.
+    expect(formatHoursDe(0.1 + 0.2)).toBe("0,30");
   });
 });
 

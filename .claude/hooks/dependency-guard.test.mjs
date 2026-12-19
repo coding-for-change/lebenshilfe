@@ -1145,7 +1145,7 @@ describe("Bash", () => {
       ["git checkout main && cat package.json"],
       ["git checkout -- ."],
       ["git switch main && git pull && cat .npmrc"],
-      ["cp package.json /tmp/package.json.bak"],
+      ["cp package.json backup/package.json.bak"],
       ["cp .github/workflows/ci.yml /tmp/ci.yml"],
       ["mv /tmp/foo.txt ."],
       ["rm -rf .claude/worktrees/agent-1234"],

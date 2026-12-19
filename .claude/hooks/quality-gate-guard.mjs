@@ -542,10 +542,10 @@ function shellAsk(why, text, how) {
   const [part, risk] =
     VITEST_CONFIGS.test(path) && basename(path) !== VITEST_CONFIG
       ? ["a second Vitest config", CONFIG_RISK]
-      : (ABOUT[guard.namedFile(text, GUARDED_FILES, () => true)] ?? [
-          "the test-gate files",
-          GATES_RISK,
-        ]);
+      : (ABOUT[guard.namedFile(text, GUARDED_FILES, () => true)] ??
+        (guard.isHooksFolder(text)
+          ? guard.HOOKS_FOLDER
+          : ["the test-gate files", GATES_RISK]));
   return ask(
     why,
     { verb: "May change", part, file: guard.shownWord(text), how },
@@ -613,6 +613,19 @@ export function commandChange(command) {
         write.ifDirectory &&
         !isGuardedWord(write.ifDirectory, { tree: true })
       ) {
+        // A folder the guard cannot place may be the repository itself.
+        if (
+          guard.unplaced(write.ifDirectory.text) &&
+          isGuardedWord(write.target, { tree: write.tree })
+        ) {
+          asks.push(
+            shellAsk(
+              shell(write.target.text),
+              write.target.text,
+              guard.VIA_SHELL,
+            ),
+          );
+        }
         continue;
       } else if (isGuardedWord(write.target, { tree: write.tree })) {
         if (!write.git) return guard.refuse(write.target.text);

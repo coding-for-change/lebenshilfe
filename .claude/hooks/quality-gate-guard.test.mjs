@@ -1140,11 +1140,21 @@ describe("Bash", () => {
       `git commit -m "$(cat <<'EOF'\ntest: stop using it.skip; cp the fixture\nEOF\n)"`,
     ],
     ["gh pr create --body 'Removes every it.only( and /* v8 ignore next */.'"],
-    ["cp vitest.config.mts /tmp/vitest.config.mts.bak"],
+    ["cp vitest.config.mts backup/vitest.config.mts.bak"],
     ["echo 'it.skip(' > /tmp/notes.txt"],
     ["grep -rn 'v8 ignore' src > /tmp/hints.txt"],
   ])("lets `%s` through", (command) => {
     expectAllowed(bash(command));
+  });
+
+  // /tmp/x.bak may be a folder, and a folder the guard cannot place may be
+  // the repository itself (/work/app, ../app): cp of a guarded file there
+  // asks (review of 158a4e6).
+  it("asks about a copy of a guarded file into a folder it cannot place", () => {
+    expectAsked(
+      bash("cp vitest.config.mts /tmp/vitest.config.mts.bak"),
+      "may change /tmp/vitest.config.mts.bak/vitest.config.mts from the shell",
+    );
   });
 
   it.each([

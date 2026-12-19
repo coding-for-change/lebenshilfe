@@ -186,12 +186,9 @@ describe("command lines that only read", () => {
   });
 
   // Not on the list, or not plain: the guards look at what they write, and
-  // they write no guarded file, so they pass. The first six are the reads
-  // the review of #486 found let through correctly.
+  // they write no guarded file, so they pass. The first four are reads the
+  // review of #486 found let through correctly.
   it.each([
-    ["sort AGENTS.md"],
-    ["sort -k 1 -t o AGENTS.md"],
-    ["uniq -c AGENTS.md"],
     ["nl AGENTS.md | sed -n 90,120p"],
     ['for f in AGENTS.md package.json; do wc -l "$f"; done'],
     ["git stash show -p stash@{0} -- AGENTS.md"],
@@ -204,9 +201,6 @@ describe("command lines that only read", () => {
     ["grep -c x AGENTS.md 2>/dev/null"],
     ["grep x AGENTS.md > /tmp/y"],
     ["timeout 5 cat AGENTS.md"],
-    // A copy from a guarded file to one that is not.
-    ["cp AGENTS.md /tmp/agents.md"],
-    ["cp -r .claude /tmp/backup"],
     ['f=AGENTS.md; cat "$f"'],
     // As on the base: formatting, and commands that change no guarded file.
     ["npx prettier --write AGENTS.md"],
@@ -221,6 +215,19 @@ describe("command lines that only read", () => {
       quality: null,
       action: null,
     });
+  });
+
+  // sort, uniq and cp that name a guarded file ask, as on the base: the
+  // reader can miss an option that makes them write (review of 158a4e6).
+  it.each([
+    ["sort AGENTS.md"],
+    ["sort -k 1 -t o AGENTS.md"],
+    ["uniq -c AGENTS.md"],
+    ["cp AGENTS.md /tmp/agents.md"],
+    ["cp -r .claude /tmp/backup"],
+  ])("asks about `%s`, as on the base", async (command) => {
+    expect(dependency.isReadOnly(command)).toBe(false);
+    expect(await prompt(bash(command))).toMatch(/^May change /);
   });
 
   it.each([
@@ -296,6 +303,12 @@ describe("command lines that only read", () => {
     ["npx vitest run --reporter=json --output-file=AGENTS.md"],
     ["npx vitest run --outputFile=x.json"],
     ["npx vitest run -u"],
+    // -t takes a test name, not an option.
+    ["npx vitest run -t --outputFile=AGENTS.md"],
+    ["npm test -- -t --outputFile=AGENTS.md"],
+    ["npm test -t '--node-options=x'"],
+    ["npx vitest run -t"],
+    ["rg --hostname-bin=/tmp/x.sh x ."],
     ["npx vitest"],
     ["npx vitest run --config other.mts"],
     ["npm run test:coverage -- --coverage.reportsDirectory=.claude"],
@@ -389,6 +402,56 @@ describe("writes that hide from a quick look (review of #486)", () => {
     ["npx eslint -o AGENTS.md ."],
     ["npx prettier --check --cache --cache-location=.npmrc ."],
     ["npx tsc --outFile package.json"],
+    // The delta review of 158a4e6: options the reader read wrong.
+    // macOS cp -S is a flag, not GNU's -S SUFFIX.
+    ["cp -S /tmp/e/AGENTS.md ."],
+    ["cp -S /tmp/e/action-guards.json scripts"],
+    ["cp -S /tmp/e/settings.json .claude"],
+    ["cp -S /tmp/e/package.json ."],
+    ["cp -RS /tmp/e/.claude ."],
+    ["cp -S -R /tmp/e/scripts ."],
+    ["cp -SR /tmp/e/hooks .claude"],
+    ["cp --sparse=always /tmp/e/package.json /work/app"],
+    // cp into a folder written without a trailing slash, which may be the
+    // repository itself by another name.
+    ["cp /tmp/e/AGENTS.md /work/app"],
+    ["cp /tmp/e/AGENTS.md ../app"],
+    ["cp /tmp/e/AGENTS.md ~/src/app"],
+    ["cp /tmp/e/package.json /work/app"],
+    ["cp /tmp/e/vitest.config.mts ../app"],
+    // sort: a long option that takes a value swallows --, then -o writes.
+    ["sort --temporary-directory -- -o AGENTS.md x"],
+    ["sort --temp -- -o AGENTS.md x"],
+    ["sort --temp -- -o scripts/action-guards.json x"],
+    ["sort --temp -- -o .claude/settings.json x"],
+    ["sort --random-source -- -o AGENTS.md x"],
+    ["sort --temp -- -o package.json x"],
+    ["sort --temp -- -o vitest.config.mts x"],
+    ["sort --buffer-size 1M -o package.json x"],
+    ["sort --mmap -o vitest.config.mts x"],
+    ["sort --r=x AGENTS.md"],
+    // uniq long options with a separate value.
+    ["uniq --skip-fields 1 x AGENTS.md"],
+    ["uniq --skip-chars 1 x scripts/action-guards.json"],
+    ["uniq --skip-fields 1 x .claude/settings.json"],
+    ["uniq --skip-fields 1 x package.json"],
+    ["uniq --check-chars 2 x vitest.config.mts"],
+    ["uniq --fancy x package.json"],
+    // rg runs programs; sed joins -e scripts; Node runs code it is given.
+    ["rg --pre=rm x AGENTS.md"],
+    ["rg --pre rm x package.json"],
+    ["rg --hostname-bin=/tmp/x.sh --hyperlink-format=default x AGENTS.md"],
+    ["sed -e 's/a/b\\' -e '/w AGENTS.md' x"],
+    ["sed -e 's/a/b\\' -e '/w package.json' x"],
+    ["npm test '--node-options=--import=data:text/javascript;base64,eA=='"],
+    ["npm test -t '--node-options=--require=./x.js'"],
+    ["npm run lint --node_options=--require=./x.js"],
+    ["NODE_OPTIONS=--import=./x.mjs npm test"],
+    ["npx vitest run --import=data:text/javascript,1"],
+    ["node --import data:text/javascript,1 scripts/check-quality-gates.mjs"],
+    // Only the time changes, but it creates a missing file.
+    ["touch AGENTS.md"],
+    ["touch .npmrc"],
   ])("asks about or refuses `%s`", (command) => {
     expect(dependency.isReadOnly(command)).toBe(false);
     for (const mode of ["default", "bypassPermissions"]) {
@@ -519,6 +582,75 @@ describe("the shell reader", () => {
       "b",
     ]);
     expect(targets("cat {a,b}")).toEqual(["brace expansion"]);
+    // Long options that take a value consume it, -- too; unknown ones and
+    // ambiguous starts make the reader unsure.
+    expect(targets("sort --temporary-directory -- -o a x")).toEqual(["a"]);
+    expect(targets("sort --temp=/t --key 2 -o a x")).toEqual(["a"]);
+    expect(targets("sort --reverse --numeric x")).toEqual([]);
+    expect(targets("sort --r x")).toEqual([
+      "sort with an option the guard cannot read",
+    ]);
+    expect(targets("sort -X x")).toEqual([
+      "sort with an option the guard cannot read",
+    ]);
+    expect(targets("uniq --skip-fields 1 x a")).toEqual(["a"]);
+    expect(targets("uniq --skip-c=1 x")).toEqual([]);
+    expect(targets("uniq -q x")).toEqual([
+      "uniq with an option the guard cannot read",
+    ]);
+    expect(targets("cp -S /e/a .")).toEqual([
+      ".",
+      "./a",
+      "cp with an option the guard cannot read",
+    ]);
+    expect(targets("cp -Rfp x y")).toEqual(["y", "y/x/"]);
+    expect(targets("cp --target-directory d x")).toEqual(["d", "d/x"]);
+    expect(targets("rg --pre=rm x a")).toEqual(["rg --pre"]);
+    expect(targets("rg --pre-glob '*.gz' x a")).toEqual([]);
+    expect(targets("touch a")).toEqual(["touch"]);
+    expect(targets("sed -e 's/a/b\\' -e '/w out' x")).toEqual(["out"]);
+  });
+
+  it("reads options as macOS and GNU do", () => {
+    const spec = {
+      short: { a: "flag", v: "value" },
+      long: { "--alpha": "flag", "--value": "value", "--valid": "flag" },
+    };
+    const read = (command) => {
+      const { found, operands, unknown } = dependency.readOptions(
+        dependency.simpleCommands(`x ${command}`)[0].args,
+        spec,
+      );
+      return [
+        found.map(({ kind, value }) => `${kind}:${value?.text ?? ""}`),
+        operands.map((word) => word.text),
+        unknown,
+      ];
+    };
+    expect(read("-av 1 a")).toEqual([["value:1"], ["a"], false]);
+    expect(read("-vb a")).toEqual([["value:b"], ["a"], false]);
+    expect(read("--alp --valu=2 b")).toEqual([
+      ["flag:", "value:2"],
+      ["b"],
+      false,
+    ]);
+    expect(read("--val b")).toEqual([[], ["b"], true]);
+    expect(read("--value -- -- c")).toEqual([["value:--"], ["c"], false]);
+    expect(read("-b c")).toEqual([[], ["c"], true]);
+    expect(read("- c")).toEqual([[], ["-", "c"], false]);
+  });
+
+  it("knows which folders it cannot place", () => {
+    expect(dependency.unplaced("/work/app")).toBe(true);
+    expect(dependency.unplaced("~/app")).toBe(true);
+    expect(dependency.unplaced("../app")).toBe(true);
+    expect(dependency.unplaced("a/../b")).toBe(true);
+    expect(dependency.unplaced("$D")).toBe(true);
+    expect(dependency.unplaced("other/dir")).toBe(false);
+    expect(dependency.unplaced("x..y")).toBe(false);
+    expect(dependency.isHooksFolder(".claude/")).toBe(true);
+    expect(dependency.isHooksFolder("/x/.claude")).toBe(true);
+    expect(dependency.isHooksFolder(".claude/hooks")).toBe(false);
   });
 
   it("matches an absolute glob by its end, as an absolute path", () => {
@@ -713,6 +845,24 @@ describe("the prompt the user sees", () => {
     [
       "sort {-o,AGENTS.md} x",
       "May change the npm override and audit rules (section 7), the test-gate rules (section 7) and the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.",
+    ],
+    // Every section of the file the line may touch.
+    [
+      "touch AGENTS.md",
+      "May change the npm override and audit rules (section 7), the test-gate rules (section 7) and the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.",
+    ],
+    [
+      'sed -e 1d {-i,""} AGENTS.md',
+      "May change the npm override and audit rules (section 7), the test-gate rules (section 7) and the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.",
+    ],
+    // The .claude folder holds the settings that switch the guards on.
+    [
+      "git checkout origin/main -- .claude",
+      "May change the hook settings and the guard hooks in .claude, through git, which shows no diff. A change there can switch the guard hooks off.",
+    ],
+    [
+      "npm test '--node-options=--import=data:text/javascript;base64,eA=='",
+      "Runs JavaScript given on the command line (--node-options or a data: import), which the guards cannot read. That code can change any file, a protected one too.",
     ],
   ])("for `%s`", async (command, text) => {
     expect(await prompt(bash(command))).toBe(`${text}${ASKED}`);

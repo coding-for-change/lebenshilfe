@@ -1139,7 +1139,8 @@ function copyWrites(args, values, { move = false } = {}) {
 const PERL_VALUES = ["-e", "-E", "-I", "-M", "-m"];
 // The options of the copy commands that take a value.
 const COPY_VALUES = {
-  cp: ["-S", "--suffix"],
+  // -S is a flag in macOS cp (GNU's suffix is --suffix there too).
+  cp: ["--suffix"],
   install: ["-m", "--mode", "-o", "--owner", "-g", "--group", "-S", "--suffix"],
   ln: ["-S", "--suffix"],
   rsync: [
@@ -1234,10 +1235,13 @@ function inPlaceWrites(name, args) {
     ]);
     if (!opts.has("-i", "--in-place")) {
       if (opts.has("-f", "--file")) return [];
+      // sed joins its -e scripts with a newline: s/a/b\ and /w x is one.
       const scripts = opts.values("-e", "--expression");
-      return (scripts.length > 0 ? scripts : [opts.operands[0]?.text ?? ""])
-        .flatMap(sedWriteFiles)
-        .map((file) => ({ target: word(file), data: [] }));
+      return sedWriteFiles(
+        scripts.length > 0
+          ? scripts.join("\n")
+          : (opts.operands[0]?.text ?? ""),
+      ).map((file) => ({ target: word(file), data: [] }));
     }
     const operands = opts.operands.filter((arg) => arg.text !== "");
     const scripts = opts.values("-e", "--expression", "-f", "--file");
@@ -1350,42 +1354,191 @@ function gitCommand(args) {
 }
 
 /**
- * What sort writes: the file of -o (also in a cluster, -ro x) or of any
- * unique start of --output (--out, --outp=x); a --compress-program (any
- * start of it) runs a program.
+ * The options and operands of a command whose options the guard knows
+ * exactly (`spec`): `short` maps a letter to its kind, `long` a name to
+ * its kind; a kind is "flag", "value" (takes a value) or a name the caller
+ * looks for (also with a value). A long option may be any unique start of
+ * its name, as GNU and macOS accept; its value is the rest after `=` or the
+ * next word (also `--`). Returns { found: [{ kind, value }], operands,
+ * unknown }: `unknown` when an option is not in the spec, so the caller
+ * cannot trust what it read.
  */
-function sortWrites(args, data) {
-  const writes = [];
-  for (let i = 0; i < args.length && args[i].text !== "--"; i++) {
+export function readOptions(args, spec) {
+  const found = [];
+  const operands = [];
+  let unknown = false;
+  for (let i = 0; i < args.length; i++) {
     const text = args[i].text;
     const value = (rest) =>
       rest !== undefined && rest !== ""
         ? { ...args[i], text: rest }
         : args[++i];
+    if (text === "--") {
+      operands.push(...args.slice(i + 1));
+      break;
+    }
     if (text.startsWith("--")) {
       const [name, rest] = text.split(/=(.*)/s, 2);
-      if (/^--o(u(t(p(u(t)?)?)?)?)?$/.test(name)) {
-        const target = value(rest);
-        if (target) writes.push({ target, data });
-      } else if (/^--co/.test(name)) {
-        writes.push({ unknown: "sort --compress-program" });
+      const names = Object.keys(spec.long);
+      const match = names.includes(name)
+        ? [name]
+        : names.filter((option) => option.startsWith(name));
+      if (match.length !== 1) {
+        unknown = true;
+        continue;
       }
-    } else if (/^-[^-]/.test(text)) {
+      const kind = spec.long[match[0]];
+      found.push({ kind, value: kind === "flag" ? undefined : value(rest) });
+    } else if (/^-./.test(text)) {
       for (let j = 1; j < text.length; j++) {
-        if (text[j] === "o") {
-          const target = value(text.slice(j + 1));
-          if (target) writes.push({ target, data });
+        const kind = spec.short[text[j]];
+        if (kind === undefined) {
+          unknown = true;
           break;
         }
-        // Options with a value: the rest of the word, or the next one.
-        if ("ktTS".includes(text[j])) {
-          if (j === text.length - 1) i++;
+        if (kind !== "flag") {
+          // The rest of the word, or the next one.
+          found.push({ kind, value: value(text.slice(j + 1)) });
           break;
         }
       }
+    } else {
+      operands.push(args[i]);
     }
   }
-  return writes;
+  return { found, operands, unknown };
+}
+
+const SORT_OPTIONS = {
+  short: Object.fromEntries([
+    ..."bcCdfghiMmnRrsuVz".split("").map((letter) => [letter, "flag"]),
+    ["k", "value"],
+    ["t", "value"],
+    ["T", "value"],
+    ["S", "value"],
+    ["o", "output"],
+  ]),
+  long: {
+    "--output": "output",
+    "--compress-program": "program",
+    ...Object.fromEntries(
+      [
+        "--temporary-directory",
+        "--random-source",
+        "--buffer-size",
+        "--batch-size",
+        "--field-separator",
+        "--key",
+        "--parallel",
+        "--files0-from",
+        "--sort",
+      ].map((name) => [name, "value"]),
+    ),
+    ...Object.fromEntries(
+      [
+        "--reverse",
+        "--numeric-sort",
+        "--unique",
+        "--check",
+        "--stable",
+        "--merge",
+        "--ignore-case",
+        "--dictionary-order",
+        "--general-numeric-sort",
+        "--human-numeric-sort",
+        "--month-sort",
+        "--random-sort",
+        "--version-sort",
+        "--ignore-leading-blanks",
+        "--ignore-nonprinting",
+        "--zero-terminated",
+        "--debug",
+        "--help",
+        "--version",
+      ].map((name) => [name, "flag"]),
+    ),
+  },
+};
+const UNIQ_OPTIONS = {
+  short: {
+    ...Object.fromEntries("cdDuiz".split("").map((letter) => [letter, "flag"])),
+    f: "value",
+    s: "value",
+    w: "value",
+  },
+  long: {
+    "--skip-fields": "value",
+    "--skip-chars": "value",
+    "--check-chars": "value",
+    "--all-repeated": "value",
+    "--group": "value",
+    ...Object.fromEntries(
+      [
+        "--count",
+        "--repeated",
+        "--unique",
+        "--ignore-case",
+        "--zero-terminated",
+        "--help",
+        "--version",
+      ].map((name) => [name, "flag"]),
+    ),
+  },
+};
+// cp's options on macOS and in GNU coreutils; -S is a flag on macOS and
+// takes a suffix in GNU, so it counts as one the guard cannot read.
+const CP_OPTIONS = {
+  short: {
+    ...Object.fromEntries(
+      "aRrfipnvHLPcXxlsNuxdT".split("").map((letter) => [letter, "flag"]),
+    ),
+    t: "value",
+  },
+  long: {
+    "--target-directory": "value",
+    "--suffix": "value",
+    ...Object.fromEntries(
+      [
+        "--recursive",
+        "--archive",
+        "--force",
+        "--interactive",
+        "--no-clobber",
+        "--verbose",
+        "--dereference",
+        "--no-dereference",
+        "--link",
+        "--symbolic-link",
+        "--one-file-system",
+        "--parents",
+        "--remove-destination",
+        "--strip-trailing-slashes",
+        "--attributes-only",
+        "--copy-contents",
+        "--no-target-directory",
+      ].map((name) => [name, "flag"]),
+    ),
+  },
+};
+
+/**
+ * What sort writes: the file of -o (also in a cluster, -ro x) or of any
+ * unique start of --output (--out, --outp=x); a --compress-program runs a
+ * program, and an option the guard does not know may hide either.
+ */
+function sortWrites(args, data) {
+  const { found, unknown } = readOptions(args, SORT_OPTIONS);
+  return [
+    ...found
+      .filter(({ kind, value }) => kind === "output" && value !== undefined)
+      .map(({ value }) => ({ target: value, data })),
+    ...(found.some(({ kind }) => kind === "program")
+      ? [{ unknown: "sort --compress-program" }]
+      : []),
+    ...(unknown
+      ? [{ unknown: "sort with an option the guard cannot read" }]
+      : []),
+  ];
 }
 
 // Test runners, linters, formatters and the package managers that run
@@ -1468,10 +1621,26 @@ export function writesOf(command) {
       break;
     case "uniq": {
       // The second operand is the file it writes.
-      const output = operands(["-f", "-s", "-w"])[1];
-      if (output) writes.push({ target: output, data: pipedData });
+      const read = readOptions(args, UNIQ_OPTIONS);
+      if (read.operands[1]) {
+        writes.push({ target: read.operands[1], data: pipedData });
+      }
+      if (read.unknown) {
+        writes.push({ unknown: "uniq with an option the guard cannot read" });
+      }
       break;
     }
+    case "touch":
+      // It creates a missing file (an .npmrc), or only changes its time.
+      writes.push({ unknown: "touch" });
+      break;
+    case "rg":
+      // --pre runs a program on every file it searches, --hostname-bin
+      // another one.
+      if (args.some((arg) => /^--(pre|hostname-bin)(=|$)/.test(arg.text))) {
+        writes.push({ unknown: "rg --pre" });
+      }
+      break;
     case "tee":
     case "sponge":
       writes.push(...operands().map((target) => ({ target, data: pipedData })));
@@ -1485,6 +1654,9 @@ export function writesOf(command) {
       writes.push(
         ...copyWrites(args, COPY_VALUES[base], { move: base === "mv" }),
       );
+      if (base === "cp" && readOptions(args, CP_OPTIONS).unknown) {
+        writes.push({ unknown: "cp with an option the guard cannot read" });
+      }
       break;
     case "rm":
     case "unlink":
@@ -1655,7 +1827,11 @@ const literalWords = (args) =>
 /** Arguments of npm test or vitest run: paths, test names and -t <name>. */
 const testArguments = (texts) => {
   for (let i = 0; i < texts.length; i++) {
-    if (texts[i] === "-t" && i + 1 < texts.length) {
+    if (
+      texts[i] === "-t" &&
+      i + 1 < texts.length &&
+      !texts[i + 1].startsWith("-")
+    ) {
       i++;
     } else if (texts[i] !== "--" && texts[i].startsWith("-")) {
       return false;
@@ -1817,9 +1993,10 @@ const READ_ONLY = {
   basename: anything,
   dirname: anything,
   realpath: anything,
-  // --pre runs a command on every file.
+  // --pre runs a command on every file, --hostname-bin another one.
   rg: (args) =>
-    literalWords(args) && !args.some((arg) => /^--pre/.test(arg.text)),
+    literalWords(args) &&
+    !args.some((arg) => /^--(pre|hostname-bin)/.test(arg.text)),
   jq: (args) =>
     literalWords(args) &&
     !args.some((arg) => /^--(raw|slurp)file/.test(arg.text)),
@@ -1847,10 +2024,10 @@ export function isReadOnly(source) {
   }
   return commands.every((command) => {
     const [name, ...args] = command.words;
+    // NOT_PLAIN already left out every redirect that writes (any >).
     return (
       name !== undefined &&
       !name.dynamic &&
-      command.redirects.every(({ op }) => !OUTPUT_REDIRECTS.has(op)) &&
       Object.hasOwn(READ_ONLY, name.text) &&
       READ_ONLY[name.text](args)
     );
@@ -2028,6 +2205,25 @@ export function namedFile(text, files, distinctName) {
   return named.length === 1 ? named[0] : null;
 }
 
+/** Whether a word names the .claude folder, which holds the hook settings. */
+export const isHooksFolder = (text) =>
+  /(^|\/)\.claude$/.test(normalise(text).replace(/\/+$/, ""));
+/** What the .claude folder holds, and the risk of changing it. */
+export const HOOKS_FOLDER = [
+  "the hook settings and the guard hooks",
+  SETTINGS_RISK,
+];
+
+/**
+ * Whether a folder word may be any folder, the repository or a guarded one
+ * by another name: an absolute path, ~/..., one with .., or a variable. A
+ * relative path without .. is a folder below the current one.
+ */
+export const unplaced = (text) => {
+  const path = normalise(text);
+  return /^[/~$]/.test(path) || /(^|\/)\.\.(\/|$)|\$/.test(path);
+};
+
 /** "this folder" for ".", else the word as written. */
 export const shownWord = (text) =>
   /^(\.\/?)?$/.test(text) ? "this folder" : text;
@@ -2045,10 +2241,11 @@ function shellAsk(why, text, how) {
       : isBareSettings(text)
         ? ".claude/settings.json"
         : namedFile(text, GUARDED_FILES, distinct);
-  const [part, risk] = ABOUT[file] ?? [
-    "the dependency policy files",
-    AUDIT_RISK,
-  ];
+  const [part, risk] =
+    ABOUT[file] ??
+    (isHooksFolder(text)
+      ? HOOKS_FOLDER
+      : ["the dependency policy files", AUDIT_RISK]);
   return ask(
     why,
     { verb: "May change", part, file: shownWord(text), how },
@@ -2295,6 +2492,7 @@ export function commandChange(command) {
   const asks = commands
     .map((c) => packageManagerChange(c, exported))
     .filter(Boolean);
+  if (commands.some((c) => runsHiddenCode(c, exported))) asks.push(HIDDEN_CODE);
   for (const c of commands) {
     for (const write of writesOf(c)) {
       if (write.code !== undefined) {
@@ -2309,7 +2507,16 @@ export function commandChange(command) {
         write.ifDirectory &&
         !isGuardedWord(write.ifDirectory, { tree: true })
       ) {
-        // cp x dir/: only a guarded directory makes dir/x a guarded file.
+        // cp x dir: only a guarded folder makes dir/x a guarded file, unless
+        // the guard cannot tell which folder dir is (/abs/repo, ../repo).
+        if (
+          unplaced(write.ifDirectory.text) &&
+          isGuardedWord(write.target, { tree: write.tree })
+        ) {
+          asks.push(
+            shellAsk(shell(write.target.text), write.target.text, VIA_SHELL),
+          );
+        }
         continue;
       } else if (isGuardedWord(write.target, { tree: write.tree })) {
         if (!write.git) return refuse(write.target.text);
@@ -2324,6 +2531,34 @@ export function commandChange(command) {
   }
   return asks[0] ?? null;
 }
+
+// Commands that start Node, and what hands them code the guard cannot read:
+// npm's --node-options (in any spelling, also as NODE_OPTIONS) and a data:
+// URL for --import or --loader.
+const NODE_RUNNERS = /^(node|nodejs|npm|npx|pnpm|yarn|tsx|bun)$/;
+const HIDDEN_CODE_WORD = /node[-_]options|(?:^|=)data:/i;
+
+/** Whether a command starts Node with code the guard cannot read. */
+function runsHiddenCode(command, exported) {
+  return (
+    command.name !== undefined &&
+    NODE_RUNNERS.test(basename(command.name)) &&
+    [
+      ...command.args.map((arg) => arg.text),
+      ...command.assignments,
+      ...exported,
+    ].some((text) => HIDDEN_CODE_WORD.test(text))
+  );
+}
+
+/** The finding that asks about such code, whatever files the line names. */
+const HIDDEN_CODE = ask(
+  "runs JavaScript from --node-options or a data: import, which the guard cannot read",
+  {
+    text: "Runs JavaScript given on the command line (--node-options or a data: import), which the guards cannot read.",
+  },
+  "That code can change any file, a protected one too.",
+);
 
 /** How a write changes its file: through git, or the shell. */
 const via = (write) => (write.git ? VIA_GIT : VIA_SHELL);

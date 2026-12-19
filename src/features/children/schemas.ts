@@ -231,6 +231,18 @@ export const UpdateWorkEventSchema = z.object({
 export type UpdateWorkEventInput = z.infer<typeof UpdateWorkEventSchema>;
 
 /**
+ * The other versions the admin was told a restore withdraws, and whether each
+ * was confirmed (#396). The restore checks it again and refuses when it is no
+ * longer true.
+ */
+export const ExpectedRestoreWithdrawalsSchema = z
+  .array(z.object({ id: z.string().min(1).max(64), confirmed: z.boolean() }))
+  .max(100);
+export type ExpectedRestoreWithdrawals = z.infer<
+  typeof ExpectedRestoreWithdrawalsSchema
+>;
+
+/**
  * Scopes the per-child Historie to a single month, or a whole year when
  * `month` is null ("Alle"). Keeps the history query — and its per-event
  * signature downloads — bounded instead of loading every event at once.

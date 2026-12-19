@@ -5,6 +5,7 @@ import { confirmWorkEventsAction } from "@/features/timesheet/actions";
 import {
   createWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
+  previewRestoreWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
   takeBackCorrectionAsAdminAction,
   updateWorkEventAsAdminAction,
@@ -16,6 +17,7 @@ import {
   auditRecords,
   createChild,
   createUser,
+  databaseSnapshot,
   describeDb,
   ok,
   resetDatabase,
@@ -356,6 +358,149 @@ describeDb("admin corrections: what the export bills", () => {
     expect((await billedInNovember(admin, childId)).total).toBe("6,00");
   });
 
+  // #396: the admin's restore question names what a restore withdraws. The
+  // server says it first, and the restore refuses if it is no longer true.
+  it("tells the admin which versions a restore would withdraw: whose, when, confirmed or not (#396)", async () => {
+    const original = await signedEntry({ userId: sb.id, childId });
+    const unrelated = await signedEntry({
+      userId: sb.id,
+      childId,
+      date: "2026-11-03",
+      deleted: true,
+    });
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    const first = await replacementOf(original.id);
+    await confirmAllAsSchulbegleiter();
+    actAs(admin);
+    const before = await databaseSnapshot();
+
+    // The correction the Schulbegleiter confirmed.
+    expect(ok(await previewRestoreWorkEventAsAdminAction(original.id))).toEqual(
+      {
+        withdrawals: [
+          {
+            id: first.id,
+            userName: SB_NAME,
+            date: MONDAY,
+            startTime: "08:00",
+            endTime: "13:00",
+            confirmed: true,
+            isCorrection: true,
+          },
+        ],
+      },
+    );
+    // Nothing for an entry with no other version.
+    expect(
+      ok(await previewRestoreWorkEventAsAdminAction(unrelated.id)),
+    ).toEqual({ withdrawals: [] });
+    // Asking changes nothing.
+    expect(await databaseSnapshot()).toEqual(before);
+
+    // Corrected again: the later correction, not confirmed yet, is live now.
+    ok(await updateWorkEventAsAdminAction(first.id, { endTime: "14:00" }));
+    const second = await replacementOf(first.id);
+    expect(ok(await previewRestoreWorkEventAsAdminAction(original.id))).toEqual(
+      {
+        withdrawals: [
+          expect.objectContaining({
+            id: second.id,
+            endTime: "14:00",
+            confirmed: false,
+            isCorrection: true,
+          }),
+        ],
+      },
+    );
+  });
+
+  it("lists every other live version, oldest first, and withdraws exactly those (#396)", async () => {
+    // Two live versions next to a deleted one: what a restore could leave
+    // before #396, and may still be stored.
+    const original = await signedEntry({ userId: sb.id, childId });
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    const first = await replacementOf(original.id);
+    await confirmAllAsSchulbegleiter();
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(first.id, { endTime: "14:00" }));
+    const second = await replacementOf(first.id);
+    await prisma.event.update({
+      where: { id: original.id },
+      data: { deleted: false },
+    });
+
+    actAs(admin);
+    const { withdrawals } = ok(
+      await previewRestoreWorkEventAsAdminAction(first.id),
+    );
+    expect(withdrawals.map((w) => [w.id, w.confirmed, w.isCorrection])).toEqual(
+      [
+        [original.id, true, false],
+        [second.id, false, true],
+      ],
+    );
+
+    ok(await restoreWorkEventAsAdminAction(first.id, withdrawals));
+    expect(
+      await prisma.event.findMany({
+        where: { childId, deleted: false },
+        select: { id: true },
+      }),
+    ).toEqual([{ id: first.id }]);
+  });
+
+  it("refuses the restore, and changes nothing, when what it withdraws changed since the admin was told (#396)", async () => {
+    const original = await signedEntry({ userId: sb.id, childId });
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    const told = ok(await previewRestoreWorkEventAsAdminAction(original.id));
+    expect(told.withdrawals).toEqual([
+      expect.objectContaining({ confirmed: false }),
+    ]);
+    // Meanwhile the Schulbegleiter confirms the correction.
+    await confirmAllAsSchulbegleiter();
+    const before = await databaseSnapshot();
+
+    actAs(admin);
+    expect(
+      await restoreWorkEventAsAdminAction(original.id, told.withdrawals),
+    ).toEqual({
+      ok: false,
+      error:
+        "Der Eintrag wurde inzwischen geändert. Bitte die Ansicht neu laden.",
+    });
+    expect(await databaseSnapshot()).toEqual(before);
+
+    // Asked again, the admin is told the correction is confirmed now.
+    const now = ok(await previewRestoreWorkEventAsAdminAction(original.id));
+    expect(now.withdrawals).toEqual([
+      expect.objectContaining({ confirmed: true }),
+    ]);
+    ok(await restoreWorkEventAsAdminAction(original.id, now.withdrawals));
+    expect(
+      await prisma.event.findMany({
+        where: { childId, deleted: false },
+        select: { id: true },
+      }),
+    ).toEqual([{ id: original.id }]);
+  });
+
+  it("refuses a restore told that nothing is withdrawn when a version is live (#396)", async () => {
+    const original = await signedEntry({ userId: sb.id, childId });
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    const before = await databaseSnapshot();
+
+    expect(await restoreWorkEventAsAdminAction(original.id, [])).toEqual({
+      ok: false,
+      error:
+        "Der Eintrag wurde inzwischen geändert. Bitte die Ansicht neu laden.",
+    });
+    expect(await databaseSnapshot()).toEqual(before);
+  });
+
   it("refuses the correction actions to the Schulbegleiter, even on their own entry, and to anonymous callers", async () => {
     const entry = await signedEntry({ userId: sb.id, childId });
     const deleted = await signedEntry({
@@ -368,6 +513,7 @@ describeDb("admin corrections: what the export bills", () => {
       () => updateWorkEventAsAdminAction(entry.id, { endTime: "18:00" }),
       () => deleteWorkEventAsAdminAction(entry.id),
       () => restoreWorkEventAsAdminAction(deleted.id),
+      () => previewRestoreWorkEventAsAdminAction(deleted.id),
       () => takeBackCorrectionAsAdminAction(entry.id),
       () =>
         createWorkEventAsAdminAction({

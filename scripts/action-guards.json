@@ -20,6 +20,7 @@
     "deleteWorkEventAsAdminAction": "requireAdmin",
     "listWorkEventsForChildAction": "requireAdmin",
     "listWorkEventsForChildInRangeAction": "requireAdmin",
+    "previewRestoreWorkEventAsAdminAction": "requireAdmin",
     "reportChildSickAction": "requireAuth",
     "restoreWorkEventAsAdminAction": "requireAdmin",
     "saveAbsenceAction": "requireAdmin",

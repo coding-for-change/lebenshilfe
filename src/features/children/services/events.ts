@@ -217,6 +217,18 @@ export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
   });
 }
 
+function sameWithdrawals(
+  withdrawn: Pick<Event, "id" | "signatureKey">[],
+  expected: ExpectedWithdrawal[],
+) {
+  const key = (v: ExpectedWithdrawal) => `${v.id}:${v.signed}`;
+  const actual = withdrawn
+    .map((v) => key({ id: v.id, signed: v.signatureKey !== null }))
+    .sort();
+  const told = expected.map(key).sort();
+  return actual.length === told.length && actual.every((k, i) => k === told[i]);
+}
+
 /**
  * Why a restore withdrew another version of the entry, for its audit record:
  * the restored row's own correction ("original-restored"), the original the
@@ -265,7 +277,38 @@ function withdrawnOnRestore(
  * The restored row becomes the only live version of its entry: every other
  * version is withdrawn (#396, see below).
  */
-export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
+/**
+ * The live versions of an entry other than `id` itself: every live row linked
+ * to it through `replacesEventId`, both ways, along the whole chain of
+ * corrections (listEntryVersions), oldest first, with the person's name. What
+ * a restore of `id` withdraws (restoreWorkEventAsAdmin), and what the admin is
+ * told before it. None for an unknown id.
+ */
+export async function listOtherLiveVersions(id: string, db: Db = prisma) {
+  const entry = await db.event.findUnique({
+    where: { id },
+    select: { id: true, deleted: true, replacesEventId: true },
+  });
+  if (!entry) return [];
+  const ids = (await listEntryVersions(entry, db))
+    .filter((v) => v.id !== id && !v.deleted)
+    .map((v) => v.id);
+  if (ids.length === 0) return [];
+  return db.event.findMany({
+    where: { id: { in: ids } },
+    include: { user: { select: { name: true } } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+}
+
+/** A version the admin was told a restore withdraws, and whether it was signed. */
+export type ExpectedWithdrawal = { id: string; signed: boolean };
+
+export async function restoreWorkEventAsAdmin(
+  id: string,
+  actor: AuditActor,
+  expected?: ExpectedWithdrawal[],
+) {
   return runInEntryTransaction(id, async (tx) => {
     const target = await tx.event.findUniqueOrThrow({ where: { id } });
     const removedSignatureKey = isBilledEntryType(target.type)
@@ -298,19 +341,18 @@ export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
     // soft-deleted, so they stay on record. The child's lock, taken first,
     // makes two restores of the same entry run one after the other, so the
     // second sees what the first brought back.
-    const otherLiveIds = (await listEntryVersions(target, tx))
-      .filter((v) => v.id !== id && !v.deleted)
-      .map((v) => v.id);
-    const withdrawn =
-      otherLiveIds.length > 0
-        ? await tx.event.findMany({
-            where: { id: { in: otherLiveIds } },
-            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-          })
-        : [];
+    // `expected` is what the admin was told before confirming
+    // (listOtherLiveVersions): if another version became live, or one was
+    // confirmed or withdrawn since, nothing is restored.
+    const withdrawn = await listOtherLiveVersions(id, tx);
+    if (expected && !sameWithdrawals(withdrawn, expected)) {
+      throw new UserError(
+        "Der Eintrag wurde inzwischen geändert. Bitte die Ansicht neu laden.",
+      );
+    }
     if (withdrawn.length > 0) {
       await tx.event.updateMany({
-        where: { id: { in: otherLiveIds } },
+        where: { id: { in: withdrawn.map((v) => v.id) } },
         data: { deleted: true },
       });
     }

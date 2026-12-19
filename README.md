@@ -177,9 +177,15 @@ as `const {` … `} =`). The gate reads the file to find the block the place sit
 - the next statement after the place must have run (but see the limit on a call that threw,
   below);
 - at the end of the block, the statement before the place must have run. If that is an `if`
-  that can `return`, `throw`, `break` or `continue`, a path of it that stays in the block
-  must have run too, so that a test got past it: for `if (…) return;`, the condition was
-  false at least once. An `if` that leaves the block both ways lets no test through;
+  that can `return`, `throw`, `break` or `continue` (a guard), the tests must have run it
+  every way, as any branch, and one of its paths must stay in the block: a path that can
+  leave proves nothing, even when it ran, so an `if` that leaves the block both ways lets no
+  test through. This is strict on purpose: the coverage report can't show that a test got
+  past a guard. For an `if` without `else`, "condition false" is worked out as (the `if`
+  ran) minus (its then-part ran), and the `if` counts as run when a call before it, or its
+  own condition, threw. So a test that stopped before the guard looks exactly like one that
+  got past it, and a guard right before a changed place needs a test for each of its paths.
+  A visible false failure is safer than a silent false pass;
 - statements inside a function or event handler in that block don't count: they run when
   something calls them, not because a test passed the place.
 
@@ -192,7 +198,9 @@ this means that these fail too, unless a test runs the code there:
   a call that threw: see below);
 - a changed signature or parameter type of a function that no test calls;
 - a comment changed, or the last line deleted, in a `catch` block or loop body that has no
-  statements left: coverage can't show that a test entered it.
+  statements left: coverage can't show that a test entered it;
+- a place at the end of a block right after a guard, until the tests run the guard every
+  way, even when every test got past it (see above).
 
 So a comment-only or refactoring change in untested code needs tests for that code first.
 
@@ -206,7 +214,10 @@ Coverage only shows that code ran, so the gate can't see:
   there passes when every test stopped at the call, also in the middle of a block. Example:
   the only test of a facade method passes invalid input, so `VertretungSchema.parse(input)`
   throws, and a comment changed below that call passes. Statement-level coverage (the
-  istanbul provider) would catch this; switching to it is a follow-up;
+  istanbul provider) would catch this; switching to it is a follow-up. It reaches one step
+  further: an `if` without `else` after such a call, or whose own condition threw, counts its
+  "condition false" path as run. So once a test took a guard's other path, a test that threw
+  before the guard still counts as having got past it;
 - at the end of a block, a statement before the place that ran but never let a test through:
   a call that threw every time (also inside an `if`), or a loop, `switch` or `try` that
   returned, threw or broke out (`break label`, `continue label`) every time;

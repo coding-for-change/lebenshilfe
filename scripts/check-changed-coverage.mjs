@@ -42,11 +42,19 @@
 //   counts blocks, not statements, see the known limits.)
 // - At the end of the block it is the last statement before the place. When
 //   that is an `if` that can return, throw, break or continue out of the
-//   block, a path of it that stays in the block must have run too, so that a
-//   test got past it: for `if (...) return;`, the condition was false at
-//   least once. A path that can leave proves nothing, even when it ran; an
-//   `else if` counts by its own paths. So an `if` that leaves the block both
-//   ways never lets a test through.
+//   block (a guard), its branch must have gone every way, as any branch the
+//   gate counts, and one of its paths must stay in the block: a path that
+//   can leave proves nothing, even when it ran, so an `if` that leaves the
+//   block both ways never lets a test through. An `else if` must pass the
+//   same check.
+// - That is strict on purpose: a guard right before a changed place needs a
+//   test for each of its paths, even when every test got past it. The report
+//   can't show that a test got past a guard. For an `if` without `else`, the
+//   "condition false" count is worked out as (the `if` ran) minus (its
+//   then-part ran), and the `if` counts as run when a call before it in the
+//   block threw, or its own condition threw (see the known limits). So a
+//   test that stopped before the guard looks exactly like one that got past
+//   it. A visible false failure is safer than a silent false pass.
 // - Statements inside a function nested in the block (an event handler, a
 //   callback, a function declared there) never stand in: they run when
 //   something calls them, not because a test passed the place. A function
@@ -69,7 +77,9 @@
 //   that threw, see the known limits), a changed comment, blank line, local
 //   type or destructuring line fails too, as does a changed signature line of
 //   a function no test calls, and a changed comment or deleted line in a
-//   `catch` block or loop body with no statements left.
+//   `catch` block or loop body with no statements left. So does such a place
+//   right after a guard at the end of a block, until tests run the guard
+//   every way.
 //
 // Known limits. Coverage shows only that code ran, not that a test checks it.
 // - A change or deletion that a test reached passes, even when no test checks
@@ -91,12 +101,18 @@
 //   a comment changed or a line deleted below that call passes.
 //   Statement-level coverage (the istanbul provider) would catch this;
 //   switching to it is a follow-up.
+// - That reaches one step further: an `if` without `else` after such a call,
+//   or whose own condition threw, counts its "condition false" path as run.
+//   That is why a guard before a place at the end of a block must have gone
+//   every way. Once a test took the guard's other path, a test that threw
+//   before the guard (or in its condition) still counts as having got past
+//   it.
 // - At the end of a block, the statement before the place may have run
 //   without ever letting a test through: a call that threw every time (see
 //   above), also when it is all that an `if` there does, or a loop, `switch`
 //   or `try` that returned, threw or broke out (`break label`,
-//   `continue label`) every time. Only for an `if` that can leave the block
-//   must a path that stays in it have run.
+//   `continue label`) every time. Only an `if` that can leave the block must
+//   have gone every way, with a path that stays in it.
 // - A place right after a `return` or `throw` at the end of a block lies in
 //   code that never runs. It passes once that statement ran.
 // - Between two `case`s of a `switch`, the first statement of the next case
@@ -525,9 +541,9 @@ export function changedStatements(
     const missed = outermost.filter(({ covered }) => !covered);
     // At the end of a block the statement before the place stands in. When
     // it is an `if` that can return, throw, break or continue, having run is
-    // not enough: a path of it that stays in the block must have run, so that
-    // a test got past it. For `if (...) return;` that is the condition being
-    // false; the path that leaves need not have run.
+    // not enough: it must have gone every way, and one of its paths must stay
+    // in the block (see blockAround). Strict on purpose: the report can't
+    // show that a test got past it (see the header).
     if (after.length === 0) {
       // An `if`'s branch starts where it does.
       const countsAt = (position) =>
@@ -656,11 +672,10 @@ function parseSource(text, fileCoverage) {
  * - key: the block's key, when it counts as not reached.
  * - passed(position, countsAt): for the block's statement that starts at
  *   that position (as in the coverage report), when it is an `if` that can
- *   return, throw, break or continue out of the block, whether a path of it
- *   that stays in the block ran; undefined for any other statement.
- *   countsAt(position) gives the counts of the branch of the `if` that
- *   starts there: [then, else], where else is the condition being false when
- *   the `if` has no `else`.
+ *   return, throw, break or continue out of the block, whether it went every
+ *   way and one of its paths stays in the block; undefined for any other
+ *   statement. countsAt(position) gives the counts of the branch of the `if`
+ *   that starts there: [then, else].
  */
 function blockAround(tree, lastBefore, firstAfter) {
   const ts = loadTypeScript();
@@ -728,21 +743,25 @@ function blockAround(tree, lastBefore, firstAfter) {
       ) {
         return undefined;
       }
-      // A path stayed when it cannot leave the block and its count is above
-      // 0. A path that can leave proves nothing, even when it ran: it may
-      // have left every time. An `else if` stayed when one of its own paths
-      // did. A branch missing from the report proves nothing either.
-      const stayed = (node) => {
-        const [thenRan = 0, elseRan = 0] =
-          countsAt(position(node.getStart(tree))) ?? [];
-        if (thenRan > 0 && !canLeave(ts, node.thenStatement)) return true;
-        const other = node.elseStatement;
-        if (other !== undefined && ts.isIfStatement(other)) {
-          return stayed(other);
+      // Every path must have run, as for any branch the gate counts. The
+      // report can't show that a test got past the `if`: without an `else`,
+      // "condition false" is worked out as (the `if` ran) minus (its
+      // then-part ran), and the `if` counts as run when a call before it, or
+      // its own condition, threw. And a path must stay in the block: one that
+      // can leave proves nothing, even when it ran. An `else if` must pass
+      // the same check. A branch missing from the report proves nothing.
+      const passed = (node) => {
+        const counts = countsAt(position(node.getStart(tree))) ?? [];
+        if (counts.length === 0 || !counts.every((hits) => hits > 0)) {
+          return false;
         }
-        return elseRan > 0 && !(other !== undefined && canLeave(ts, other));
+        if (!canLeave(ts, node.thenStatement)) return true;
+        const other = node.elseStatement;
+        if (other === undefined) return true;
+        if (ts.isIfStatement(other)) return passed(other);
+        return !canLeave(ts, other);
       };
-      return stayed(statement);
+      return passed(statement);
     },
   };
 }

@@ -2,10 +2,11 @@ import type { ComponentProps } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects } from "@/lib/storage";
-import { Role } from "@/generated/prisma";
+import { EventType, Role } from "@/generated/prisma";
 import {
   confirmWorkEventsAction,
   createEventAction,
+  deleteEventAction,
 } from "@/features/timesheet/actions";
 import type { SchoolAssistantApp } from "@/features/timesheet";
 import LandingPage from "@/app/page";
@@ -40,9 +41,11 @@ import {
 
 // A Monday in a month that is already over.
 const MONDAY = "2026-11-02";
+const TUESDAY = "2026-11-03";
 const NOVEMBER = { year: 2026, month: 11 };
 const OCTOBER = { year: 2026, month: 10 };
 const CANNOT = "Die Korrektur kann nicht zurückgenommen werden:";
+const OVERLAP = `${CANNOT} Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.`;
 
 describeDb("taking back a correction", () => {
   let admin: TestUser;
@@ -126,6 +129,44 @@ describeDb("taking back a correction", () => {
         ],
       ]),
     );
+  }
+
+  /**
+   * The Schulbegleiter records and signs 08:00–12:00 on the Monday (again);
+   * returns the new entry.
+   */
+  async function recordMorning() {
+    const known = (await prisma.event.findMany({ select: { id: true } })).map(
+      (e) => e.id,
+    );
+    actAs(sb);
+    ok(
+      await createEventAction({
+        type: "WORK",
+        date: MONDAY,
+        childIds: [childId],
+        startTime: "08:00",
+        endTime: "12:00",
+        signaturePngBase64: SIGNATURE,
+      }),
+    );
+    return prisma.event.findFirstOrThrow({
+      where: { userId: sb.id, id: { notIn: known } },
+    });
+  }
+
+  /**
+   * The Monday morning counts once: `entryId` is the only live, signed entry,
+   * and the export, leaving out unsigned entries, bills its four hours.
+   */
+  async function expectBilledOnce(entryId: string) {
+    expect(
+      await prisma.event.findMany({
+        where: { deleted: false, signatureKey: { not: null } },
+        select: { id: true },
+      }),
+    ).toEqual([{ id: entryId }]);
+    expect(billedOnMonday((await exportNovember(true)).files[0])).toBe("4,00");
   }
 
   /** The Schulbegleiter records and signs 08:00–12:00 on the Monday. */
@@ -493,5 +534,238 @@ describeDb("taking back a correction", () => {
     ).rejects.toThrow("not signed in");
 
     expect(await databaseSnapshot()).toEqual(before);
+  });
+
+  // Review of #380, T1: the take-back brings a signed entry back with no new
+  // signature. When the Schulbegleiter has entered that time again, in an
+  // entry not linked to the original, bringing it back bills the same hours
+  // twice. Each way below is offered by the UI; before the fix each ended
+  // with two live, signed entries and 8,00 h for the 4-hour morning.
+
+  it("refuses when the Schulbegleiter deleted the correction and entered the time again (V1)", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+    // The Schulbegleiter disagrees: deletes the changed entry in the app and
+    // records the morning again.
+    actAs(sb);
+    ok(await deleteEventAction(correction.id));
+    const again = await recordMorning();
+    // Later an admin restores the correction from the history (it is
+    // unsigned, so there is no prompt).
+    actAs(admin);
+    ok(await restoreWorkEventAsAdminAction(correction.id));
+
+    await expectRefused(correction.id, OVERLAP);
+    await expectBilledOnce(again.id);
+  });
+
+  it("refuses when, after a first take-back, the Schulbegleiter withdrew the original and entered the time again (V2)", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+    ok(await takeBackCorrectionAsAdminAction(correction.id));
+    actAs(sb);
+    ok(await deleteEventAction(original.id));
+    const again = await recordMorning();
+    actAs(admin);
+    ok(await restoreWorkEventAsAdminAction(correction.id));
+
+    await expectRefused(correction.id, OVERLAP);
+    await expectBilledOnce(again.id);
+  });
+
+  it("refuses when the correction moved the entry to another day and the Schulbegleiter recorded the first day again (V4)", async () => {
+    const original = await signedEntry();
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { date: TUESDAY }));
+    const correction = await prisma.event.findFirstOrThrow({
+      where: { replacesEventId: original.id },
+    });
+    // Monday looks empty in the app now, so the Schulbegleiter records it
+    // again; nobody deleted anything.
+    const again = await recordMorning();
+
+    await expectRefused(correction.id, OVERLAP);
+    await expectBilledOnce(again.id);
+  });
+
+  it.each([
+    {
+      what: "an indirect entry",
+      entry: {
+        type: EventType.INDIRECT,
+        startTime: "11:30",
+        endTime: "12:30",
+        signatureKey: "signatures/events/sb/indirect.png",
+      },
+    },
+    {
+      what: "an unsigned entry",
+      entry: { startTime: "07:00", endTime: "08:30" },
+    },
+    {
+      what: "an entry without times",
+      entry: {
+        startTime: null,
+        endTime: null,
+        signatureKey: "signatures/events/sb/no-times.png",
+      },
+    },
+  ])(
+    "refuses when $what of the Schulbegleiter for the child overlaps the original",
+    async ({ entry }) => {
+      const original = await signedEntry();
+      const correction = await correct(original.id, "13:00");
+      await createEntry({ userId: sb.id, childId, ...entry });
+
+      await expectRefused(correction.id, OVERLAP);
+    },
+  );
+
+  it("counts an original without times as the whole day", async () => {
+    const original = await createEntry({
+      userId: sb.id,
+      childId,
+      startTime: null,
+      endTime: null,
+      signatureKey: "signatures/events/sb/original.png",
+      deleted: true,
+    });
+    const correction = await createEntry({
+      userId: sb.id,
+      childId,
+      replacesEventId: original.id,
+    });
+    await createEntry({
+      userId: sb.id,
+      childId,
+      startTime: "15:00",
+      endTime: "16:00",
+      signatureKey: "signatures/events/sb/afternoon.png",
+    });
+
+    await expectRefused(correction.id, OVERLAP);
+  });
+
+  it("does not count entries at another time or day, for another child, of another Schulbegleiter, or deleted", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+    const otherChild = await createChild();
+    const other = await createSchoolAssistant();
+    const signed = (name: string) => ({
+      signatureKey: `signatures/events/sb/${name}.png`,
+    });
+    // Right before and right after the original's 08:00–12:00.
+    await createEntry({
+      userId: sb.id,
+      childId,
+      startTime: "07:00",
+      endTime: "08:00",
+      ...signed("before"),
+    });
+    await createEntry({
+      userId: sb.id,
+      childId,
+      startTime: "12:00",
+      endTime: "14:00",
+      ...signed("after"),
+    });
+    // The same time on Tuesday, for another child, or deleted.
+    await createEntry({
+      userId: sb.id,
+      childId,
+      date: new Date(`${TUESDAY}T00:00:00.000Z`),
+      ...signed("tuesday"),
+    });
+    await createEntry({
+      userId: sb.id,
+      childId: otherChild.id,
+      ...signed("other-child"),
+    });
+    await createEntry({
+      userId: sb.id,
+      childId,
+      deleted: true,
+      ...signed("deleted"),
+    });
+    // Another Schulbegleiter at the same time: #412 leaves two people on one
+    // slot open (tandem), so it does not stop the take-back.
+    await createEntry({
+      userId: other.user.id,
+      childId,
+      signatureKey: "signatures/events/other/same-time.png",
+    });
+    expect(takeBackFlags(await novemberHistory())).toMatchObject({
+      [original.id]: [false, true, NOVEMBER],
+      [correction.id]: [true, false, null],
+    });
+
+    ok(await takeBackCorrectionAsAdminAction(correction.id));
+    expect(await row(original.id)).toMatchObject({ deleted: false });
+  });
+
+  it("refuses a correction of an entry that belongs to no child", async () => {
+    // Pool work has no child; the history that offers the take-back is a
+    // child's.
+    const original = await createEntry({
+      userId: sb.id,
+      signatureKey: "signatures/events/sb/pool.png",
+      deleted: true,
+    });
+    const correction = await createEntry({
+      userId: sb.id,
+      endTime: "13:00",
+      replacesEventId: original.id,
+    });
+
+    await expectRefused(correction.id, `${CANNOT} Sie gehört zu keinem Kind.`);
+  });
+
+  // Decided default (review of #380, Y1): a correction the Schulbegleiter
+  // deleted may still be restored by an admin and then taken back. The
+  // original carries the Schulbegleiter's own signature, and as nothing else
+  // covers that time, it is billed once.
+  it("takes back a correction the Schulbegleiter deleted, once an admin restored it", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+    actAs(sb);
+    ok(await deleteEventAction(correction.id));
+    actAs(admin);
+    ok(await restoreWorkEventAsAdminAction(correction.id));
+    expect(takeBackFlags(await novemberHistory())).toEqual({
+      [original.id]: [false, true, NOVEMBER],
+      [correction.id]: [true, false, null],
+    });
+
+    ok(await takeBackCorrectionAsAdminAction(correction.id));
+
+    expect(await row(original.id)).toMatchObject({
+      deleted: false,
+      signatureKey: original.signatureKey,
+    });
+    expect(await awaitingConfirmation()).toEqual([]);
+    const after = await exportNovember();
+    expect(after.unsigned).toEqual([]);
+    expect(billedOnMonday(after.files[0])).toBe("4,00");
+  });
+
+  // Decided default (review of #380, Y2): the month lock of #387 is for the
+  // Schulbegleiter's own changes, not for an admin's.
+  it("takes back a correction in a month the Schulbegleiter already handed over", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+    await prisma.monthlyReport.create({
+      data: {
+        userId: sb.id,
+        ...NOVEMBER,
+        supervisorName: "Lehrkraft",
+        supervisorSignatureKey: `signatures/monthly/${sb.id}/2026-11.png`,
+      },
+    });
+
+    ok(await takeBackCorrectionAsAdminAction(correction.id));
+
+    expect(await row(original.id)).toMatchObject({ deleted: false });
+    expect(await row(correction.id)).toMatchObject({ deleted: true });
+    expect(billedOnMonday((await exportNovember()).files[0])).toBe("4,00");
   });
 });

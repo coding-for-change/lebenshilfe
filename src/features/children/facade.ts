@@ -62,6 +62,7 @@ import {
   restoreWorkEventAsAdmin,
   findEventById,
   listEntryVersions,
+  findOverlappingEntries,
   listOpenCorrectionsOf,
   runInTransaction,
   takeBackCorrectionRows,
@@ -128,10 +129,22 @@ const CANNOT_TAKE_BACK = "Die Korrektur kann nicht zurückgenommen werden:";
 
 /**
  * Whether an admin's correction can be taken back, and the signed entry it
- * replaced. It can while the Schulbegleiter has not confirmed it: the
- * correction is live and unsigned, it replaced an entry that is deleted and
- * still signed, and no other version of that entry (rows linked through
- * `replacesEventId`, both ways) is live. Otherwise `refusal` says why not.
+ * replaced. Taking it back makes that signed entry count again with no new
+ * signature, so it is allowed only while the Schulbegleiter has not
+ * confirmed the correction and nothing else counts for that time:
+ * - the correction is live and unsigned, and it replaced an entry that is
+ *   deleted and still signed;
+ * - no other version of that entry (rows linked through `replacesEventId`,
+ *   both ways) is live;
+ * - no other live work or indirect entry of the same Schulbegleiter for the
+ *   same child overlaps the original's time on the original's day (the rule
+ *   of #412). Such an entry is not linked to the original: the Schulbegleiter
+ *   entered the time again, say after deleting the correction or after the
+ *   correction moved the entry to another day. Bringing the signed original
+ *   back next to it would bill the same hours twice (review of #380, T1).
+ * Only entries of a child can be taken back: the history that offers it is a
+ * child's, and the rule above is about a child. Otherwise `refusal` says why
+ * not.
  */
 async function checkCorrectionTakeBack(
   correction: Event | null,
@@ -156,6 +169,24 @@ async function checkCorrectionTakeBack(
   const versions = await listEntryVersions(correction, db);
   if (versions.some((v) => v.id !== correction.id && !v.deleted)) {
     return refuse("Von diesem Eintrag gilt noch eine andere Version.");
+  }
+  if (!correction.childId) return refuse("Sie gehört zu keinem Kind.");
+  const overlapping = await findOverlappingEntries(
+    {
+      userId: predecessor.userId,
+      childId: correction.childId,
+      date: predecessor.date,
+      // Billed entries always have times; one without counts as the day.
+      startTime: predecessor.startTime ?? "00:00",
+      endTime: predecessor.endTime ?? "24:00",
+      excludeIds: [correction.id, predecessor.id],
+    },
+    db,
+  );
+  if (overlapping.length > 0) {
+    return refuse(
+      "Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.",
+    );
   }
   return { predecessor };
 }
@@ -435,7 +466,8 @@ export const ChildrenFacade = {
    * comes back with its signature unchanged, so nobody has to sign again and
    * the export bills it as signed. One call takes back one correction, the
    * latest: if the predecessor was itself a correction the Schulbegleiter
-   * confirmed, that one counts again.
+   * confirmed, that one counts again. Allowed also in a month the
+   * Schulbegleiter handed over: the month lock is for their own changes.
    */
   async takeBackCorrectionAsAdmin(actor: AuditActor, id: string) {
     return runInTransaction(async (tx) => {

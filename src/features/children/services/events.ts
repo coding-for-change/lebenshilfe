@@ -298,6 +298,40 @@ export async function listEntryVersions(
   return [...found.values()];
 }
 
+/**
+ * The live work and indirect entries of one person for one child on one day
+ * whose time overlaps `startTime`–`endTime` (touching ends do not overlap),
+ * leaving out `excludeIds`. An entry without times counts as the whole day.
+ */
+export async function findOverlappingEntries(
+  args: {
+    userId: string;
+    childId: string;
+    date: Date;
+    startTime: string;
+    endTime: string;
+    excludeIds: string[];
+  },
+  db: Db = prisma,
+) {
+  return db.event.findMany({
+    where: {
+      userId: args.userId,
+      childId: args.childId,
+      date: args.date,
+      deleted: false,
+      type: { in: [EventType.WORK, EventType.INDIRECT] },
+      id: { notIn: args.excludeIds },
+      OR: [
+        { startTime: null },
+        { endTime: null },
+        { startTime: { lt: args.endTime }, endTime: { gt: args.startTime } },
+      ],
+    },
+    select: { id: true },
+  });
+}
+
 /** The live, unsigned entries that replace one of `ids` (open corrections). */
 export async function listOpenCorrectionsOf(ids: string[]) {
   return prisma.event.findMany({

@@ -67,6 +67,7 @@ function unsignedEntry(id: string, isoDate: string): EntryWithChild {
     previousSignatureKey: null,
     deleted: false,
     replacesEventId: null,
+    requestId: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     child: { firstName: "Mia", lastName: "Beispiel" },

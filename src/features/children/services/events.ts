@@ -159,6 +159,9 @@ export async function updateWorkEventAsAdmin(
           signatureKey: null,
           deleted: false,
           replacesEventId: existing.id,
+          // A version of a Vertretung's entry stays linked to its request, so
+          // undoing the Vertretung withdraws the correction too.
+          requestId: existing.requestId,
         },
       });
       await recordAudit(tx, [

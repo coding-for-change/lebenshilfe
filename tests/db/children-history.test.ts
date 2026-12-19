@@ -107,6 +107,7 @@ describeDb("children: entry history", () => {
   describeAdminOnly<HistoryFixture>(historyFixture, (f) => f.sb, [
     {
       name: "listWorkEventsForChildAction",
+      readOnly: true,
       call: (f) => listWorkEventsForChildAction(f.child.id),
       outcome: async (f, data) => {
         expect((data as History).events.map((e) => e.id)).toEqual([
@@ -118,6 +119,7 @@ describeDb("children: entry history", () => {
     },
     {
       name: "listWorkEventsForChildInRangeAction",
+      readOnly: true,
       call: (f) =>
         listWorkEventsForChildInRangeAction(f.child.id, "2026-11-02"),
       outcome: async (f, data) => {

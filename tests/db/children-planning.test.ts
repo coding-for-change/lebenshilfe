@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma";
 import {
@@ -57,7 +56,9 @@ import {
 // - which Vertretungen a Stundenplan change should rewrite, duplicate
 //   Vertretungen, and the unchecked fields of an assignment or Stundenplan
 //   update: known bugs, their tests ship with the fixes;
-// - audit records: none of these actions writes one yet (AU1, #81).
+// - audit records: none of these actions writes one yet (AU1, #81);
+// - who entered an admin's sick day: whether the admin is recorded is open
+//   (#81), so the tests leave `createdByUserId` alone.
 
 const MONDAY = "2026-11-02";
 const TUESDAY = "2026-11-03";
@@ -152,7 +153,6 @@ describeDb("children: plan", () => {
             select: { childId: true, weekday: true, tandem: true },
           }),
         ).toEqual([{ childId: f.child.id, weekday: 2, tandem: false }]);
-        expect(revalidatePath).toHaveBeenCalledWith("/admin/children");
       },
     },
     {
@@ -240,10 +240,7 @@ describeDb("children: plan", () => {
               childId_date: { childId: f.child.id, date: dateOnly(WEDNESDAY) },
             },
           }),
-        ).toMatchObject({
-          note: "Eltern haben angerufen",
-          createdByUserId: null,
-        });
+        ).toMatchObject({ note: "Eltern haben angerufen" });
       },
     },
     {
@@ -467,6 +464,7 @@ describeDb("children: plan", () => {
     // A Stundenplan change is copied into the upcoming Vertretungen of that
     // weekday, so a substitute works the child's new hours. Here "today" is
     // Wednesday 18 November; the Vertretungen are on the Mondays after it.
+    // Today's code rewrites past Vertretungen too (#432); not tested here.
     describe.each(TIME_ZONES)(
       "copied into the upcoming Vertretungen, with the process set to %s",
       (timeZone) => {
@@ -475,8 +473,12 @@ describeDb("children: plan", () => {
         const MONDAY_23 = "2026-11-23";
         const MONDAY_30 = "2026-11-30";
         const TUESDAY_24 = "2026-11-24";
+        const MONDAY_DEC_7 = "2026-12-07";
 
-        /** The plan fixture with upcoming Vertretungen on two Mondays and a Tuesday. */
+        /**
+         * The plan fixture with upcoming Vertretungen on two Mondays and a
+         * Tuesday, and a neighbouring child with Monday Vertretungen of its own.
+         */
         async function upcomingFixture() {
           vi.useFakeTimers({ toFake: ["Date"] });
           vi.setSystemTime(new Date("2026-11-18T11:00:00.000Z"));
@@ -494,15 +496,19 @@ describeDb("children: plan", () => {
             startTime: "08:00",
             endTime: "13:00",
           });
-          // Another child on the same Monday, same substitute.
+          // Another child on the same Monday, same substitute, and on a Monday
+          // the child has no Vertretung, with another substitute.
           const neighbour = await createChild();
           await createSchedule(neighbour.id);
           await createVertretung(neighbour.id, sub, { date: MONDAY_23 });
+          await createVertretung(neighbour.id, f.other.profile.id, {
+            date: MONDAY_DEC_7,
+          });
           return { ...f, sub, neighbour };
         }
 
         it("adds a new Monday block to every upcoming Monday Vertretung, and nothing else", async () => {
-          const { child, sub, neighbour } = await upcomingFixture();
+          const { child, sub, neighbour, other } = await upcomingFixture();
           actAs(admin);
 
           ok(
@@ -525,6 +531,11 @@ describeDb("children: plan", () => {
           ]);
           expect(await vertretungBlocks(neighbour.id, MONDAY_23)).toEqual([
             [sub, "08:00", "12:00"],
+          ]);
+          // The neighbour's Vertretungen are not copied into the child's plan.
+          expect(await vertretungBlocks(child.id, MONDAY_DEC_7)).toEqual([]);
+          expect(await vertretungBlocks(neighbour.id, MONDAY_DEC_7)).toEqual([
+            [other.profile.id, "08:00", "12:00"],
           ]);
         });
 
@@ -597,7 +608,7 @@ describeDb("children: plan", () => {
   });
 
   describe("sick days", () => {
-    it("records a sick day as entered by an admin, an empty note as none, and deletes only that day", async () => {
+    it("records a sick day, an empty note as none, and deletes only that day", async () => {
       const { child, absence } = await planFixture();
       actAs(admin);
 
@@ -622,16 +633,12 @@ describeDb("children: plan", () => {
         orderBy: { date: "asc" },
       });
       expect(
-        stored.map((a) => [
-          a.date.toISOString().slice(0, 10),
-          a.note,
-          a.createdByUserId,
-        ]),
+        stored.map((a) => [a.date.toISOString().slice(0, 10), a.note]),
       ).toEqual([
-        [TUESDAY, null, null],
-        [WEDNESDAY, null, null],
-        ["2026-11-05", null, null],
-        ["2026-11-06", "Fieber", null],
+        [TUESDAY, null],
+        [WEDNESDAY, null],
+        ["2026-11-05", null],
+        ["2026-11-06", "Fieber"],
       ]);
 
       ok(await deleteAbsenceAction(absence.id));

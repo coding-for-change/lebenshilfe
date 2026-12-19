@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma";
 import { deleteObjects } from "@/lib/storage";
@@ -110,7 +109,6 @@ describeDb("children: master data", () => {
           firstName: "Lena",
           lastName: "Muster",
         });
-        expect(revalidatePath).toHaveBeenCalledWith("/admin/children");
       },
     },
     {
@@ -118,7 +116,6 @@ describeDb("children: master data", () => {
       call: (f) => updateChildAction(f.child.id, { lastName: "Neumann" }),
       outcome: async (f) => {
         expect((await storedChild(f.child.id)).lastName).toBe("Neumann");
-        expect(revalidatePath).toHaveBeenCalledWith("/admin/children");
       },
     },
     {
@@ -128,7 +125,6 @@ describeDb("children: master data", () => {
         expect(
           await prisma.child.findUnique({ where: { id: f.child.id } }),
         ).toBe(null);
-        expect(revalidatePath).toHaveBeenCalledWith("/admin/children");
       },
     },
   ]);

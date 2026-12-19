@@ -6,7 +6,7 @@ import { HolidayPlansFacade } from "@/features/holiday-plans/facade";
 import { serializeHolidayPlan } from "@/features/holiday-plans/serialize";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import { serializeProfile } from "@/features/school-assistants/serialize";
-import { describeInEachTimeZone } from "../each-time-zone";
+import { describeInEachTimeZone } from "../time-zone";
 import {
   assign,
   createAbsence,

@@ -13,7 +13,7 @@ import {
   timeToMinutes,
   weekdayIndex,
 } from "./dates";
-import { describeInEachTimeZone } from "../../tests/each-time-zone";
+import { describeInEachTimeZone } from "../../tests/time-zone";
 
 // The calendar-date helpers of src/lib/dates.ts that the Schulbegleiter's
 // day, week and month views use. A calendar date is the UTC midnight of its
@@ -193,9 +193,10 @@ describe("times of day (HH:MM)", () => {
       ["12:00", 15, "12:15"],
       ["09:55", 15, "10:10"],
       ["10:05", -15, "09:50"],
-      // Clamped to the day, never into the day before or after.
+      // A shifted start stops at 00:00, never in the day before. Where a
+      // shifted end stops is left to #399: the hint shows the span the
+      // export bills, and the export's end is to stop at 24:00.
       ["00:05", -15, "00:00"],
-      ["23:50", 15, "23:59"],
     ])("%s shifted by %i minutes is %s", (time, minutes, shifted) => {
       expect(shiftTime(time, minutes)).toBe(shifted);
     });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { historyRange } from "./history-period";
-import { describeInEachTimeZone } from "../../../tests/each-time-zone";
+import { describeInEachTimeZone } from "../../../tests/time-zone";
 
 // The dates the child's Historie loads for the period the admin picked: from
 // the first day of the month (or year) up to, but not including, the first

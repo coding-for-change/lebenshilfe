@@ -372,48 +372,38 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
         },
       );
 
-      // The pins below expect the exact message of the date check, so a
+      // The two tests below expect the exact message of the date check, so a
       // refusal for any other reason (an assignment check that reads the
-      // weekday wrongly, say) cannot make them pass by accident.
+      // weekday wrongly, say) cannot make them pass by accident. They were
+      // the bugs NEW-1 and NEW-3 (#93), fixed by #362;
+      // tests/db/impossible-dates.test.ts covers more dates.
 
-      // Known bugs NEW-1 and NEW-3 (#93; #362 fixes both). #362 brings
-      // tests/db/impossible-dates.test.ts, which covers the same two dates.
-      // Whichever of #362 and this PR merges second removes .fails here (or
-      // drops these two as duplicates of #362's tests).
+      // NEW-1: the date check once wanted only digits, so 30 February was
+      // stored as another day (2 March).
+      it("refuses an impossible date such as 30 February, and stores nothing", async () => {
+        actAs(sb);
 
-      // Known bug NEW-1 (#93, #362): the date check wants only digits, so an
-      // impossible date such as 30 February is stored as another day
-      // (2 March). Remove .fails when fixed.
-      it.fails(
-        "refuses an impossible date such as 30 February, and stores nothing",
-        async () => {
-          actAs(sb);
+        // 2026-02-30 rolls over to Monday 2 March, a day Ben is assigned.
+        expect(await createEventAction(work({ date: "2026-02-30" }))).toEqual({
+          ok: false,
+          error: "Ungültiges Datum.",
+        });
+        await expectNothingStored();
+      });
 
-          // 2026-02-30 rolls over to Monday 2 March, a day Ben is assigned.
-          expect(await createEventAction(work({ date: "2026-02-30" }))).toEqual(
-            { ok: false, error: "Ungültiges Datum." },
-          );
-          await expectNothingStored();
-        },
-      );
+      // NEW-3: the assignment check runs before the form's checks, and once
+      // read the date unchecked, so an empty date reached the database query
+      // as an invalid date and the request failed with an unexpected error
+      // (PrismaClientValidationError) instead of "Ungültiges Datum.".
+      it("refuses an empty date with the form's message, and stores nothing", async () => {
+        actAs(sb);
 
-      // Known bug NEW-3 (#93, #362): the assignment check runs before the
-      // form's checks, so an empty date reaches the database query as an
-      // invalid date and the request fails with an unexpected error
-      // (PrismaClientValidationError) instead of "Ungültiges Datum.". Remove
-      // .fails when fixed.
-      it.fails(
-        "refuses an empty date with the form's message, and stores nothing",
-        async () => {
-          actAs(sb);
-
-          expect(await createEventAction(work({ date: "" }))).toEqual({
-            ok: false,
-            error: "Ungültiges Datum.",
-          });
-          await expectNothingStored();
-        },
-      );
+        expect(await createEventAction(work({ date: "" }))).toEqual({
+          ok: false,
+          error: "Ungültiges Datum.",
+        });
+        await expectNothingStored();
+      });
     });
   });
 

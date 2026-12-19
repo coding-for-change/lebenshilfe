@@ -24,6 +24,7 @@ import {
   assemblePersonExport,
   entriesWithOwnRemovedSignature,
   exportedAuditDetails,
+  personAuditRecords,
   personSignatureKeys,
   signaturePaths,
 } from "./assemble";
@@ -1335,5 +1336,85 @@ describe("exportedAuditDetails", () => {
         own,
       ),
     ).toEqual({ profileId: "Schulbegleitung" });
+  });
+});
+
+describe("personAuditRecords: details in an unexpected shape", () => {
+  const subject = { userId: USER_ID, profileId: PROFILE_ID };
+  // A record the person made themselves, and one an admin made about others.
+  const own = (details: unknown) =>
+    audit({
+      action: "ENTRY_CREATED",
+      actorUserId: USER_ID,
+      actorRole: "SCHOOL_ASSISTANT",
+      objectType: "Event",
+      ipAddress: "203.0.113.7",
+      details: details as AuditRecordSource["details"],
+    });
+
+  it.each([
+    ["no details", null],
+    ["a list", [USER_ID]],
+    ["a text", USER_ID],
+    ["the IDs as a text instead of a list", { schulbegleiterUserIds: USER_ID }],
+  ])(
+    "does not read a record with %s as an export that contained the person",
+    (_, details) => {
+      const [record] = personAuditRecords([own(details)], subject);
+
+      expect(record.bezug).toEqual({
+        selbstHandelnd: true,
+        selbstBetroffen: false,
+        inExportEnthalten: false,
+      });
+      expect(record).not.toHaveProperty("details");
+      expect(record).toMatchObject({ ipAdresse: "203.0.113.7" });
+    },
+  );
+
+  it("finds the person among the IDs of an export even when other values are mixed in", () => {
+    const [record] = personAuditRecords(
+      [
+        audit({
+          action: "COST_BEARER_EXPORT_GENERATED",
+          actorUserId: ADMIN_ID,
+          actorRole: "ADMIN",
+          objectType: "Child",
+          objectId: "child-mia",
+          ipAddress: "198.51.100.9",
+          details: {
+            schulbegleiterUserIds: [42, null, OTHER_SB_ID, USER_ID],
+            format: "csv",
+            from: "2026-10",
+          },
+        }),
+      ],
+      subject,
+    );
+
+    expect(record.bezug.inExportEnthalten).toBe(true);
+    expect(record).toMatchObject({
+      details: { format: "csv", from: "2026-10" },
+    });
+    // The admin's address and the other Schulbegleiter stay out.
+    expect(record).not.toHaveProperty("ipAdresse");
+    expect(JSON.stringify(record)).not.toContain(OTHER_SB_ID);
+  });
+});
+
+describe("DataSubjectExportFacade.exportPerson without a person", () => {
+  beforeEach(() => {
+    vi.mocked(services.insertExportAuditRecord).mockReset();
+    vi.mocked(services.downloadSignatureFiles).mockReset();
+  });
+
+  it("refuses with a message, and neither loads signatures nor writes an audit record", async () => {
+    const source = { ...personSource(), account: null, profile: null };
+
+    await expect(
+      DataSubjectExportFacade.exportPerson(OWNER, source),
+    ).rejects.toThrow("Person nicht gefunden.");
+    expect(services.downloadSignatureFiles).not.toHaveBeenCalled();
+    expect(services.insertExportAuditRecord).not.toHaveBeenCalled();
   });
 });

@@ -420,6 +420,116 @@ describe("a day's direct hours and the Vor-/Nachviertelstunde", () => {
     expect(november.directHours).toBe(4.5);
   });
 
+  // B1 (#395): the per-Schulbegleiter sheets bill a shared day for exactly what the combined export bills. This holds whether #395 grants the quarter hours once per child or once per Schulbegleiter.
+  it("per Schulbegleiter, bills a day shared by two Schulbegleiter as much as the combined export", async () => {
+    withQuarterHour(true, true);
+    events = [
+      work(SAM, "2026-11-02", "08:00", "10:00"),
+      work(ALEX, "2026-11-02", "10:00", "12:00"),
+    ];
+
+    const [november] = await combined();
+    const documents = await perAssistant();
+    const sheetDay = (assistant: Assistant) => {
+      const document = documents.find(
+        (d) => d.schulbegleiterName === assistant.name,
+      );
+      if (!document) throw new Error(`no sheet for ${assistant.name}`);
+      return day(document.months[0], "2026-11-02");
+    };
+
+    // The sheets together bill what the combined export bills, for the day
+    // and for the month. Today the combined export bills 07:45 → 12:15 =
+    // 4.50 h, and each sheet gets both quarter hours: 07:45 → 10:15 =
+    // 2.50 h and 09:45 → 12:15 = 2.50 h, 5.00 h in all.
+    expect(documents).toHaveLength(2);
+    expect(
+      sum(documents.map((d) => day(d.months[0], "2026-11-02").hours)),
+    ).toBeCloseTo(day(november, "2026-11-02").hours, 2);
+    expect(sum(documents.map((d) => d.months[0].directHours))).toBeCloseTo(
+      november.directHours,
+      2,
+    );
+    // Either way, Sam's block is the first of the day and starts at 07:45,
+    // and Alex's block is the last of the day and ends at 12:15. Moving both
+    // quarter hours onto one sheet would keep the sum but break these.
+    expect(sheetDay(SAM).uhrzeit).toMatch(/^07:45 - /);
+    expect(sheetDay(ALEX).uhrzeit).toMatch(/ - 12:15$/);
+  });
+
+  // #395, decided 2026-12-19 (option A): the quarter hours count once per
+  // child and day. A Schulbegleiter whose blocks lie in the middle of the
+  // day gets none on their sheet.
+  it("per Schulbegleiter, gives the quarter hours only to the sheets with the day's first start and last end", async () => {
+    const KIM = { id: "user-kim", name: "Kim Probe" };
+    withQuarterHour(true, true);
+    events = [
+      work(SAM, "2026-11-02", "08:00", "10:00"),
+      work(KIM, "2026-11-02", "10:00", "11:00"),
+      work(ALEX, "2026-11-02", "11:00", "12:00", "Übergabe"),
+    ];
+
+    const documents = await perAssistant();
+
+    // Alex 11:00 → 12:15 = 1.25 h; Kim 10:00 → 11:00 = 1.00 h, no quarter
+    // hour; Sam 07:45 → 10:00 = 2.25 h. 4.50 h in all, like 07:45 → 12:15.
+    // Each sheet names only its own Schulbegleiter and notes.
+    expect(
+      documents.map((d) => [
+        d.schulbegleiterName,
+        day(d.months[0], "2026-11-02"),
+      ]),
+    ).toEqual([
+      [
+        "Alex Muster",
+        expect.objectContaining({
+          uhrzeit: "11:00 - 12:15",
+          hours: 1.25,
+          schulbegleiter: "Alex Muster",
+          bemerkungen: "Übergabe",
+        }),
+      ],
+      [
+        "Kim Probe",
+        expect.objectContaining({
+          uhrzeit: "10:00 - 11:00",
+          hours: 1,
+          schulbegleiter: "Kim Probe",
+          bemerkungen: "",
+        }),
+      ],
+      [
+        "Sam Beispiel",
+        expect.objectContaining({
+          uhrzeit: "07:45 - 10:00",
+          hours: 2.25,
+          schulbegleiter: "Sam Beispiel",
+        }),
+      ],
+    ]);
+  });
+
+  // #395: when two Schulbegleiter start at the same time, only one sheet
+  // gets the Vorviertelstunde: the one whose block the combined export
+  // widens. How a day with two people at once is billed is open (#453);
+  // here only both scopes have to agree.
+  it("per Schulbegleiter, gives a tied first start's quarter hour to one sheet only", async () => {
+    withQuarterHour(true, false);
+    events = [
+      work(SAM, "2026-11-02", "08:00", "10:00"),
+      work(ALEX, "2026-11-02", "08:00", "12:00"),
+    ];
+
+    const [november] = await combined();
+    const documents = await perAssistant();
+
+    // Combined: the first block listed gets the quarter hour, 07:45 → 10:00
+    // = 2.25 h, and 08:00 → 12:00 = 4.00 h: 6.25 h. A quarter hour on both
+    // sheets would bill 2.25 + 4.25 = 6.50 h.
+    expect(day(november, "2026-11-02").hours).toBe(6.25);
+    expect(sum(documents.map((d) => d.months[0].directHours))).toBe(6.25);
+  });
+
   // Decided 2026-12-18: keep. The free-text notes of every Schulbegleiter go into the cost-bearer file.
   it("lists every Schulbegleiter once and joins the notes of the day", async () => {
     events = [

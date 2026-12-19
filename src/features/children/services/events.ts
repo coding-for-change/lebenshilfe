@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { prisma, type Db } from "@/lib/prisma";
 import { EventType, type Event, type Prisma } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import { isBilledEntryType } from "../billed-entries";
@@ -251,18 +251,29 @@ export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
 }
 
 // ----- Taking back a correction ("Korrektur zurücknehmen") -----------------
+// The rules (which correction can be taken back, and why not) are in
+// ChildrenFacade; these are the reads and writes they use.
 
-type Db = Pick<Prisma.TransactionClient, "event">;
+/** Runs several of the reads and writes here as one transaction. */
+export function runInTransaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
+  return prisma.$transaction(fn);
+}
+
+export async function findEventById(id: string, db: Db = prisma) {
+  return db.event.findUnique({ where: { id } });
+}
+
 type Version = Pick<Event, "id" | "deleted" | "replacesEventId">;
-
-const CANNOT_TAKE_BACK = "Die Korrektur kann nicht zurückgenommen werden:";
 
 /**
  * Every version of an entry: the rows linked to it through
  * `replacesEventId`, in both directions (originals, corrections, corrections
  * of corrections).
  */
-async function listVersions(db: Db, entry: Version): Promise<Version[]> {
+export async function listEntryVersions(
+  entry: Version,
+  db: Db = prisma,
+): Promise<Version[]> {
   const found = new Map<string, Version>([[entry.id, entry]]);
   let frontier: Version[] = [entry];
   while (frontier.length > 0) {
@@ -287,150 +298,70 @@ async function listVersions(db: Db, entry: Version): Promise<Version[]> {
   return [...found.values()];
 }
 
-/**
- * Whether an admin's correction can be taken back, and the signed entry it
- * replaced. It can while the Schulbegleiter has not confirmed it: the
- * correction is live and unsigned, it replaced an entry that is deleted and
- * still signed, and no other version of that entry is live. Then bringing the
- * predecessor back with its signature leaves exactly one signed version live,
- * the one the Schulbegleiter signed. Otherwise `refusal` says why not.
- */
-async function checkCorrectionTakeBack(
-  db: Db,
-  correction: Event | null,
-): Promise<{ predecessor: Event } | { refusal: string }> {
-  if (!correction) return { refusal: "Eintrag nicht gefunden." };
-  const refuse = (why: string) => ({ refusal: `${CANNOT_TAKE_BACK} ${why}` });
-  if (correction.deleted) return refuse("Sie ist gelöscht.");
-  if (correction.signatureKey) {
-    return refuse("Die Schulbegleitung hat sie schon bestätigt.");
-  }
-  const predecessor = correction.replacesEventId
-    ? await db.event.findUnique({ where: { id: correction.replacesEventId } })
-    : null;
-  if (!predecessor) return refuse("Dieser Eintrag ist keine Korrektur.");
-  if (!predecessor.deleted) {
-    return refuse("Der ursprüngliche Eintrag ist nicht gelöscht.");
-  }
-  if (!predecessor.signatureKey) {
-    return refuse("Der ursprüngliche Eintrag ist nicht unterschrieben.");
-  }
-  const versions = await listVersions(db, correction);
-  if (versions.some((v) => v.id !== correction.id && !v.deleted)) {
-    return refuse("Von diesem Eintrag gilt noch eine andere Version.");
-  }
-  return { predecessor };
-}
-
-/**
- * The corrections an admin can take back now (see checkCorrectionTakeBack),
- * for the rows of a history: the IDs of the corrections, and of the signed
- * originals a take-back would bring back with their signature, each with the
- * date of its correction. An admin can move a correction to another month, so
- * the open correction of a deleted, signed row is looked up too, even when it
- * is not among `events`. Only live, unsigned corrections are checked, so a
- * history without deleted, signed entries or open corrections costs no query.
- */
-export async function findCorrectionsToTakeBack(
-  events: Event[],
-): Promise<{ corrections: Set<string>; originals: Map<string, Date> }> {
-  const candidates = new Map<string, Event>();
-  for (const event of events) {
-    if (!event.deleted && !event.signatureKey && event.replacesEventId) {
-      candidates.set(event.id, event);
-    }
-  }
-  const signedOriginalIds = events
-    .filter((e) => e.deleted && e.signatureKey)
-    .map((e) => e.id);
-  if (signedOriginalIds.length > 0) {
-    const successors = await prisma.event.findMany({
-      where: {
-        replacesEventId: { in: signedOriginalIds },
-        deleted: false,
-        signatureKey: null,
-      },
-    });
-    for (const s of successors) candidates.set(s.id, s);
-  }
-
-  const corrections = new Set<string>();
-  const originals = new Map<string, Date>();
-  for (const candidate of candidates.values()) {
-    const check = await checkCorrectionTakeBack(prisma, candidate);
-    if ("predecessor" in check) {
-      corrections.add(candidate.id);
-      originals.set(check.predecessor.id, candidate.date);
-    }
-  }
-  return { corrections, originals };
-}
-
-/**
- * "Korrektur zurücknehmen": an admin takes back a correction the
- * Schulbegleiter has not confirmed yet. In one transaction the correction is
- * soft-deleted and the entry it replaced comes back with its signature
- * unchanged, so nobody has to sign again and the export bills it as signed.
- * Only `deleted` changes on both rows; every other field stays as it is.
- * One call takes back one correction, the latest: if the predecessor was
- * itself a correction the Schulbegleiter confirmed, that one counts again.
- * Every other case (an entry the Schulbegleiter withdrew, one an admin
- * deleted, a correction that was confirmed) keeps the unsigned restore
- * (restoreWorkEventAsAdmin).
- */
-export async function takeBackCorrectionAsAdmin(id: string, actor: AuditActor) {
-  return prisma.$transaction(async (tx) => {
-    const check = await checkCorrectionTakeBack(
-      tx,
-      await tx.event.findUnique({ where: { id } }),
-    );
-    if ("refusal" in check) throw new UserError(check.refusal);
-    const { predecessor } = check;
-
-    // Claims both rows on the state just checked: a confirmation or another
-    // restore that got there first leaves one of them unmatched, and the
-    // whole take-back is rolled back.
-    const takenBack = await tx.event.updateMany({
-      where: {
-        id,
-        deleted: false,
-        signatureKey: null,
-        replacesEventId: predecessor.id,
-      },
-      data: { deleted: true },
-    });
-    const broughtBack = await tx.event.updateMany({
-      where: {
-        id: predecessor.id,
-        deleted: true,
-        signatureKey: predecessor.signatureKey,
-      },
-      data: { deleted: false },
-    });
-    if (takenBack.count === 0 || broughtBack.count === 0) {
-      throw new UserError(
-        `${CANNOT_TAKE_BACK} Der Eintrag wurde inzwischen geändert.`,
-      );
-    }
-
-    const correction = await tx.event.findUniqueOrThrow({ where: { id } });
-    const restored = await tx.event.findUniqueOrThrow({
-      where: { id: predecessor.id },
-    });
-    await recordAudit(tx, [
-      entryAudit("ENTRY_DELETED", actor, correction, {
-        mode: "soft",
-        reason: "correction-taken-back",
-        originalEventId: restored.id,
-      }),
-      entryAudit("ENTRY_RESTORED", actor, restored, {
-        signatureRemoved: false,
-        reason: "correction-taken-back",
-        correctionEventId: correction.id,
-      }),
-    ]);
-    return { restored, correction };
+/** The live, unsigned entries that replace one of `ids` (open corrections). */
+export async function listOpenCorrectionsOf(ids: string[]) {
+  return prisma.event.findMany({
+    where: { replacesEventId: { in: ids }, deleted: false, signatureKey: null },
   });
+}
+
+/**
+ * Soft-deletes a correction and brings back the entry it replaced, with its
+ * signature, and records both (ENTRY_DELETED and ENTRY_RESTORED, with
+ * `reason: "correction-taken-back"`). Only `deleted` changes on the two rows.
+ * Each row is claimed on the state the caller checked: the correction live,
+ * unsigned and replacing `predecessor`, the predecessor deleted and signed
+ * with the same key. If either changed in between (the Schulbegleiter
+ * confirmed the correction, someone restored or deleted a row), nothing is
+ * recorded and null comes back; the caller then rolls the transaction back.
+ */
+export async function takeBackCorrectionRows(
+  args: {
+    correctionId: string;
+    predecessor: Pick<Event, "id" | "signatureKey">;
+  },
+  actor: AuditActor,
+  tx: Db,
+) {
+  const { correctionId, predecessor } = args;
+  const takenBack = await tx.event.updateMany({
+    where: {
+      id: correctionId,
+      deleted: false,
+      signatureKey: null,
+      replacesEventId: predecessor.id,
+    },
+    data: { deleted: true },
+  });
+  const broughtBack = await tx.event.updateMany({
+    where: {
+      id: predecessor.id,
+      deleted: true,
+      signatureKey: predecessor.signatureKey,
+    },
+    data: { deleted: false },
+  });
+  if (takenBack.count === 0 || broughtBack.count === 0) return null;
+
+  const correction = await tx.event.findUniqueOrThrow({
+    where: { id: correctionId },
+  });
+  const restored = await tx.event.findUniqueOrThrow({
+    where: { id: predecessor.id },
+  });
+  await recordAudit(tx, [
+    entryAudit("ENTRY_DELETED", actor, correction, {
+      mode: "soft",
+      reason: "correction-taken-back",
+      originalEventId: restored.id,
+    }),
+    entryAudit("ENTRY_RESTORED", actor, restored, {
+      signatureRemoved: false,
+      reason: "correction-taken-back",
+      correctionEventId: correction.id,
+    }),
+  ]);
+  return { restored, correction };
 }
 
 export async function listWorkEventsForChildInRange(

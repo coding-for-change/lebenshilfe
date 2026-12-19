@@ -20,6 +20,7 @@ import {
 } from "./schemas";
 import { logBusinessEvent } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
+import type { Db } from "@/lib/prisma";
 import type { Event } from "@/generated/prisma";
 import {
   createAssignment,
@@ -59,8 +60,11 @@ import {
   updateWorkEventAsAdmin,
   deleteWorkEventAsAdmin,
   restoreWorkEventAsAdmin,
-  takeBackCorrectionAsAdmin,
-  findCorrectionsToTakeBack,
+  findEventById,
+  listEntryVersions,
+  listOpenCorrectionsOf,
+  runInTransaction,
+  takeBackCorrectionRows,
 } from "./services";
 import { UserError } from "@/lib/action-result";
 
@@ -116,6 +120,44 @@ function childFieldsFromUpdate(input: UpdateChildInput) {
     out.schoolId = input.schoolId;
   }
   return out;
+}
+
+// ----- Taking back a correction ("Korrektur zurücknehmen") -----------------
+
+const CANNOT_TAKE_BACK = "Die Korrektur kann nicht zurückgenommen werden:";
+
+/**
+ * Whether an admin's correction can be taken back, and the signed entry it
+ * replaced. It can while the Schulbegleiter has not confirmed it: the
+ * correction is live and unsigned, it replaced an entry that is deleted and
+ * still signed, and no other version of that entry (rows linked through
+ * `replacesEventId`, both ways) is live. Otherwise `refusal` says why not.
+ */
+async function checkCorrectionTakeBack(
+  correction: Event | null,
+  db?: Db,
+): Promise<{ predecessor: Event } | { refusal: string }> {
+  if (!correction) return { refusal: "Eintrag nicht gefunden." };
+  const refuse = (why: string) => ({ refusal: `${CANNOT_TAKE_BACK} ${why}` });
+  if (correction.deleted) return refuse("Sie ist gelöscht.");
+  if (correction.signatureKey) {
+    return refuse("Die Schulbegleitung hat sie schon bestätigt.");
+  }
+  const predecessor = correction.replacesEventId
+    ? await findEventById(correction.replacesEventId, db)
+    : null;
+  if (!predecessor) return refuse("Dieser Eintrag ist keine Korrektur.");
+  if (!predecessor.deleted) {
+    return refuse("Der ursprüngliche Eintrag ist nicht gelöscht.");
+  }
+  if (!predecessor.signatureKey) {
+    return refuse("Der ursprüngliche Eintrag ist nicht unterschrieben.");
+  }
+  const versions = await listEntryVersions(correction, db);
+  if (versions.some((v) => v.id !== correction.id && !v.deleted)) {
+    return refuse("Von diesem Eintrag gilt noch eine andere Version.");
+  }
+  return { predecessor };
 }
 
 export const ChildrenFacade = {
@@ -386,21 +428,72 @@ export const ChildrenFacade = {
     return restoreWorkEventAsAdmin(id, actor);
   },
 
-  // "Korrektur zurücknehmen": while the Schulbegleiter has not confirmed an
-  // admin's correction, the admin can take it back; the signed entry it
-  // replaced counts again, with its signature (see takeBackCorrectionAsAdmin).
+  /**
+   * "Korrektur zurücknehmen": an admin takes back a correction the
+   * Schulbegleiter has not confirmed yet (see checkCorrectionTakeBack). In one
+   * transaction the correction is soft-deleted and the entry it replaced
+   * comes back with its signature unchanged, so nobody has to sign again and
+   * the export bills it as signed. One call takes back one correction, the
+   * latest: if the predecessor was itself a correction the Schulbegleiter
+   * confirmed, that one counts again.
+   */
   async takeBackCorrectionAsAdmin(actor: AuditActor, id: string) {
-    const { restored } = await takeBackCorrectionAsAdmin(id, actor);
-    return restored;
+    return runInTransaction(async (tx) => {
+      const check = await checkCorrectionTakeBack(
+        await findEventById(id, tx),
+        tx,
+      );
+      if ("refusal" in check) throw new UserError(check.refusal);
+      const done = await takeBackCorrectionRows(
+        { correctionId: id, predecessor: check.predecessor },
+        actor,
+        tx,
+      );
+      if (!done) {
+        throw new UserError(
+          `${CANNOT_TAKE_BACK} Der Eintrag wurde inzwischen geändert.`,
+        );
+      }
+      return done.restored;
+    });
   },
 
   /**
-   * Corrections the admin can take back now, for a history: the IDs of the
-   * corrections, and the signed originals a take-back brings back, each with
-   * the date of its correction.
+   * The corrections an admin can take back now (checkCorrectionTakeBack), for
+   * the rows of a history: the IDs of the corrections, and of the signed
+   * originals a take-back would bring back with their signature, each with
+   * the date of its correction. An admin can move a correction to another
+   * month, so the open correction of a deleted, signed row is looked up too,
+   * even when it is not among `events`. Only live, unsigned corrections are
+   * checked, so a history without deleted, signed entries or open
+   * corrections costs no query.
    */
   async findCorrectionsToTakeBack(events: Event[]) {
-    return findCorrectionsToTakeBack(events);
+    const candidates = new Map<string, Event>();
+    for (const event of events) {
+      if (!event.deleted && !event.signatureKey && event.replacesEventId) {
+        candidates.set(event.id, event);
+      }
+    }
+    const signedOriginalIds = events
+      .filter((e) => e.deleted && e.signatureKey)
+      .map((e) => e.id);
+    if (signedOriginalIds.length > 0) {
+      for (const s of await listOpenCorrectionsOf(signedOriginalIds)) {
+        candidates.set(s.id, s);
+      }
+    }
+
+    const corrections = new Set<string>();
+    const originals = new Map<string, Date>();
+    for (const candidate of candidates.values()) {
+      const check = await checkCorrectionTakeBack(candidate);
+      if ("predecessor" in check) {
+        corrections.add(candidate.id);
+        originals.set(check.predecessor.id, candidate.date);
+      }
+    }
+    return { corrections, originals };
   },
 
   async listWorkEventsForChildInRange(childId: string, from: Date, to: Date) {

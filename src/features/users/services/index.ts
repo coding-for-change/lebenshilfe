@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma";
 import { randomUUID } from "crypto";

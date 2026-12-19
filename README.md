@@ -86,6 +86,10 @@ This starts the containers, rebuilds the database from the migrations in
 (`scripts/seed.ts`). It **deletes all local data**, so run it again whenever you want a
 fresh start.
 
+Scripts in `scripts/` run with `npx tsx --tsconfig tsconfig.scripts.json`: server code
+starts with `import "server-only"`, which throws outside Next.js, and that tsconfig maps
+it to an empty stub for the scripts only.
+
 > [!WARNING]
 > **Known issue: MinIO images are no longer available.** MinIO removed the
 > `minio/minio` and `minio/mc` images from Docker Hub, so `docker compose up` and
@@ -95,7 +99,7 @@ fresh start.
 > ```bash
 > docker compose up -d --wait db mailpit
 > npx dotenv -e .env -- prisma migrate reset --force --skip-seed
-> BETTER_AUTH_URL=http://localhost:3000 npx dotenv -e .env -- npx tsx scripts/seed.ts
+> BETTER_AUTH_URL=http://localhost:3000 npx dotenv -e .env -- npx tsx --tsconfig tsconfig.scripts.json scripts/seed.ts
 > ```
 >
 > The app runs, but signing entries fails because signatures are stored in S3 (MinIO).

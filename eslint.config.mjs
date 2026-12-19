@@ -83,6 +83,10 @@ const layerFiles = [
   { category: "auth-guards", pattern: "src/lib/auth-guards.ts" },
   { category: "auth", pattern: "src/lib/auth.ts" },
   { category: "child-matching", pattern: "src/lib/child-matching.ts" },
+  // Mail and object storage: server credentials, `import "server-only"`.
+  { category: "server-lib", pattern: "src/lib/mail.ts" },
+  { category: "server-lib", pattern: "src/lib/storage.ts" },
+  { category: "server-lib", pattern: "src/lib/email/**" },
   { category: "lib", pattern: "src/lib/**" },
   // Shared presentation.
   { category: "ui", pattern: "src/components/ui/**" },
@@ -105,7 +109,14 @@ const PRESENTATION = [
   "hook",
 ];
 const DATA_ACCESS = ["service", "prisma"];
-const LIB = ["lib", "prisma", "auth-guards", "auth", "child-matching"];
+const LIB = [
+  "lib",
+  "prisma",
+  "auth-guards",
+  "auth",
+  "child-matching",
+  "server-lib",
+];
 const FEATURE_FILES = [
   "action",
   "feature-component",
@@ -226,12 +237,6 @@ const layerPolicies = [
     message: `Only the facade may call the feature's services; helpers, schemas.ts and index.ts may import their types with \`import type\`. ${LAYER_FILE_NAMES}`,
   },
   {
-    from: fromLayer("feature-index"),
-    disallow: toLayer(["app", "use-case", ...SESSION, "prisma"]),
-    message:
-      "A feature index.ts is the feature's public API: it must not export pages, use cases, session context or database access.",
-  },
-  {
     from: fromLayer([
       "facade",
       "service",
@@ -256,6 +261,24 @@ const layerPolicies = [
     ),
     message:
       "Components may only import another feature ({{ to.file.captured.feature }}) through its index.ts or actions.ts.",
+  },
+  // Client components import other features through their index.ts, so the
+  // index must stay browser-safe: no server code in it, not even re-exported.
+  // Facades, services and the server-side src/lib modules start with
+  // `import "server-only"`, so `next build` catches what this misses; this
+  // rule names the fix in the editor.
+  {
+    from: fromLayer("feature-index"),
+    disallow: toLayer(["app", "use-case", ...SESSION, "prisma", "server-lib"]),
+    message:
+      "A feature index.ts is also loaded in the browser, so it must not export pages, use cases or server code from src/lib (@/lib/auth, @/lib/auth-guards, @/lib/prisma, @/lib/mail, @/lib/storage, @/lib/email).",
+  },
+  // Type-only imports and exports are erased, so a facade's types are fine.
+  {
+    from: fromLayer("feature-index"),
+    disallow: valueOnly(toLayer(["facade"])),
+    message:
+      "A feature index.ts is also loaded in the browser, so it must not import or re-export the facade. Import server code from @/features/{{ from.file.captured.feature }}/facade instead.",
   },
 ];
 

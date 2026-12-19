@@ -1,10 +1,12 @@
 import { getSession } from "@/lib/auth-guards";
 import { redirect } from "next/navigation";
 import { isAdmin } from "@/lib/roles";
-import { TimesheetFacade, SchoolAssistantApp } from "@/features/timesheet";
-import { SchoolAssistantsFacade } from "@/features/school-assistants";
-import { ChildrenFacade, serializeChild } from "@/features/children";
-import { VertretungRequestsFacade } from "@/features/vertretung-requests";
+import { SchoolAssistantApp } from "@/features/timesheet";
+import { TimesheetFacade } from "@/features/timesheet/facade";
+import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { serializeChild } from "@/features/children";
+import { ChildrenFacade } from "@/features/children/facade";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { getAssignedChildrenForUser } from "@/use-cases/get-assigned-children";
 
 export default async function LandingPage() {

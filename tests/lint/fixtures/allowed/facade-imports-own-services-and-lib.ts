@@ -2,6 +2,7 @@
 // A facade calls its own services and helpers, src/lib (but not session
 // context or the database client) and, until it moves into a feature service,
 // src/lib/child-matching.ts.
+import "server-only";
 import * as services from "@/features/schools/services";
 import * as schemas from "@/features/schools/schemas";
 import * as serialize from "@/features/schools/serialize";

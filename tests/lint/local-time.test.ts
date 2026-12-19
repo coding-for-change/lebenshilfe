@@ -93,4 +93,28 @@ describe("no local time in src/", () => {
       expect(await localTimeErrors(fixture)).toEqual([]);
     });
   });
+
+  // The one decided exception is the zip timestamp (src/lib/xlsx/workbook.ts).
+  // Any other switch-off in the code needs a decision too, so this lists every
+  // comment that turns the rule off, including a bare `eslint-disable` that
+  // turns off all rules. (The file exception for the week calendar in
+  // eslint.config.mjs is removed with its fix, issue #398.)
+  it("is switched off in the code only for the zip timestamp", () => {
+    const srcDir = path.join(rootDir, "src");
+    const switchOff =
+      /eslint-disable(?:-next-line|-line)?(?:\s*(?:\*\/|--|$)|\s+(?:(?!--).)*\bno-restricted-syntax\b)/;
+    const found = readdirSync(srcDir, { recursive: true, encoding: "utf8" })
+      .map((file) => file.split(path.sep).join("/"))
+      .filter(
+        (file) =>
+          /\.[cm]?[jt]sx?$/.test(file) && !file.startsWith("generated/"),
+      )
+      .flatMap((file) =>
+        readFileSync(path.join(srcDir, file), "utf8")
+          .split("\n")
+          .filter((line) => switchOff.test(line))
+          .map(() => `src/${file}`),
+      );
+    expect(found).toEqual(["src/lib/xlsx/workbook.ts"]);
+  });
 });

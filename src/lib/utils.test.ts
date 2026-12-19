@@ -110,6 +110,16 @@ describe("formatIsoDateUtc: a stored calendar date comes back as itself", () => 
 });
 
 describe("formatIsoDateUtc refuses a Date that is not a calendar date", () => {
+  it("a timestamp such as createdAt", () => {
+    // 00:30 on 1 December in Berlin, still 30 November in UTC.
+    const createdAt = new Date("2026-11-30T23:30:00.000Z");
+    expect(() => formatIsoDateUtc(createdAt)).toThrow(RangeError);
+  });
+
+  it("an invalid Date", () => {
+    expect(() => formatIsoDateUtc(new Date(Number.NaN))).toThrow(RangeError);
+  });
+
   it("a year that has no four digits", () => {
     const yearMinusOne = new Date(0);
     yearMinusOne.setUTCFullYear(-1, 0, 1);

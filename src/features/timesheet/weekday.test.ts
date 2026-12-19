@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { runInTimeZone } from "../../../tests/time-zone";
 import {
   WEEKDAYS,
   childIdsForDate,
@@ -28,30 +29,6 @@ function endOfNovemberDay(offset: number) {
 // - Pacific/Kiritimati (UTC+14): the end of the UTC day is already the next
 //   afternoon, so the local weekday is one day late.
 const TIME_ZONES = ["America/New_York", "Pacific/Kiritimati"] as const;
-
-/**
- * Runs each test of the surrounding `describe` with the process set to
- * `timeZone` (Node.js applies a change of `process.env.TZ` right away), and
- * restores the previous setting afterwards.
- */
-function runInTimeZone(timeZone: string) {
-  let previous: string | undefined;
-
-  beforeEach(() => {
-    previous = process.env.TZ;
-    process.env.TZ = timeZone;
-    // Fail rather than test in the wrong time zone if the change did not apply.
-    const applied = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (applied !== timeZone) {
-      throw new Error(`Time zone ${timeZone} not applied, got ${applied}.`);
-    }
-  });
-
-  afterEach(() => {
-    if (previous === undefined) delete process.env.TZ;
-    else process.env.TZ = previous;
-  });
-}
 
 describe("weekday helpers", () => {
   it("names a whole week, Monday first, in the order the database counts it", () => {

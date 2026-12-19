@@ -48,3 +48,22 @@ src/
 ## Manifesto Rules
 - **Deep-linking into a feature's `/services` folder is a build-breaking offense.**
 - **Every Feature MUST expose its logic through a single `facade.ts`.**
+
+## What lint enforces
+
+`npm run lint` checks the layers with `eslint-plugin-boundaries` (`eslint.config.mjs`), plus a second check on the import text (`no-restricted-imports`). `tests/lint/boundaries.test.ts` proves each rule with a fixture. In plain words:
+
+- **Database.** Only files in `src/features/*/services/` import `@/lib/prisma`. Two files in `src/lib` are exceptions: `auth.ts` (better-auth's database adapter) and `child-matching.ts`. Only facades and use cases may import `child-matching.ts`.
+- **Services.** Only the feature's own facade, and other files in its `services/`, import a service. Pages, components, hooks, actions, use cases and `src/lib` never do. Helpers, `schemas.ts` and `index.ts` may import a service's types with `import type`, nothing else. A service imports no session or request context (`@/lib/auth`, `@/lib/auth-guards`, `next/headers`, `next/cache`), nothing above it (its facade, actions, use cases, components, pages, `index.ts`) and nothing from another feature.
+- **Facades.** A facade imports its own services, schemas and helpers, and `src/lib`. It imports no session or request context, not `@/lib/prisma` (it goes through its services), nothing above it, and nothing from another feature, not even that feature's `index.ts`.
+- **Helpers.** Every other file in a feature (`serialize.ts`, `format.ts`, `render/*`) is a helper and gets the strictest rules: no database, no session or request context, no facade, nothing above it, nothing from another feature. So a facade, server action or service must be called `facade.ts`, `actions.ts` or live in `services/`. Under another name (`facade/index.ts`, `facade.tsx`, `actions/create.ts`) it counts as a helper and fails lint as soon as it does a facade's, action's or service's work.
+- **Feature `index.ts`.** It must not export services, session context, the database client, use cases or pages.
+- **Components and pages.** A feature component reaches another feature only through that feature's `index.ts` or `actions.ts`. It must not use another feature's facade, not even through that feature's `index.ts`. Lint blocks the direct import (`@/features/<x>/facade`); the path through `index.ts` is closed only once index files stop exporting facades. Pages may import any feature's facade directly. Components are held to more than the presentation rule above because client components run in the browser, and a facade is server code.
+- **`src/lib`** imports no feature and no use case.
+- **Tests.** `*.test.*` files and the helpers in `tests/` may import any layer. App code may not import them.
+- **Unknown files.** A file under `src/` outside every layer, or an `@/` import that does not resolve, fails lint.
+
+Open exceptions, allowed for now:
+
+- `src/lib/child-matching.ts` queries the database from `src/lib`. Whether it moves into a feature service is undecided.
+- Six use cases touch only one feature, against the rule above that such use cases should not exist.

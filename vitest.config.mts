@@ -63,9 +63,8 @@ export default defineConfig({
       // lowered. Raise them when coverage grows. New code is held to 80% of
       // its changed lines by scripts/check-changed-coverage.mjs, which keeps
       // the totals going up.
-      // Measured on test/infrastructure after the merge of #382, with the
-      // test database: statements 7.52%, branches 6.96%, functions 5.45%,
-      // lines 7.33%.
+      // Last measured on test/infrastructure (#384), with the test database:
+      // statements 8.02%, branches 7.32%, functions 6.12%, lines 7.77%.
       thresholds: {
         statements: 7,
         branches: 6,

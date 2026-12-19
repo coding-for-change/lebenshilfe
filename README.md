@@ -174,10 +174,12 @@ or blank line, and a line of code in a function's body that is no statement of i
 as `const {` … `} =`). The gate reads the file to find the block the place sits in (the
 `{ … }` of a function, an `if` or `else`, a `try` or `catch`, a loop), and in that block:
 
-- the next statement after the place must have run;
+- the next statement after the place must have run (but see the limit on a call that threw,
+  below);
 - at the end of the block, the statement before the place must have run. If that is an `if`
-  that can `return`, `throw`, `break` or `continue`, a test must have run it both ways, so
-  that a test got past it;
+  that can `return`, `throw`, `break` or `continue`, a path of it that stays in the block
+  must have run too, so that a test got past it: for `if (…) return;`, the condition was
+  false at least once. An `if` that leaves the block both ways lets no test through;
 - statements inside a function or event handler in that block don't count: they run when
   something calls them, not because a test passed the place.
 
@@ -186,7 +188,8 @@ a check further down, so deleting or commenting out that check fails. For you as
 this means that these fail too, unless a test runs the code there:
 
 - a changed comment, blank line, local type or destructuring line in a function that no
-  test calls, or below the point where every test of it stops;
+  test calls, or below a `return`, `throw` or guard where every test of it stops (not below
+  a call that threw: see below);
 - a changed signature or parameter type of a function that no test calls;
 - a comment changed, or the last line deleted, in a `catch` block or loop body that has no
   statements left: coverage can't show that a test entered it.
@@ -196,15 +199,25 @@ So a comment-only or refactoring change in untested code needs tests for that co
 Coverage only shows that code ran, so the gate can't see:
 
 - a changed or deleted rule in code that a test reached, when no test checks that rule;
+- code after a call that threw. Coverage comes from V8, which counts code in blocks, not
+  statements: after a plain call that throws (an assert, `Schema.parse()`, `redirect()`),
+  the statements that follow in the same block count as run, up to the next `if`, loop,
+  `try`, `return` or `await`. So a deleted line, a changed comment or a changed line of code
+  there passes when every test stopped at the call, also in the middle of a block. Example:
+  the only test of a facade method passes invalid input, so `VertretungSchema.parse(input)`
+  throws, and a comment changed below that call passes. Statement-level coverage (the
+  istanbul provider) would catch this; switching to it is a follow-up;
 - at the end of a block, a statement before the place that ran but never let a test through:
-  a call that threw every time (`redirect()`, an assert, also inside an `if`), a loop,
-  `switch` or `try` that returned every time, or an `if` that left the block both ways;
+  a call that threw every time (also inside an `if`), or a loop, `switch` or `try` that
+  returned, threw or broke out (`break label`, `continue label`) every time;
 - between two `case`s of a `switch`, the next case's first statement stands in, which also
   runs when that case matches;
 - code right after a `return` or `throw`, which never runs: a change there passes once that
   statement ran;
 - a deletion at the top level of a file, or a whole method deleted from a facade (only the
   facade object counts, which ran on import);
+- an optional call (`a?.b(x)`), which is no branch: when `a` was undefined in every test, a
+  changed argument in the call that never happened passes;
 - changed import lines; module-level constants (a Zod schema) count as covered once a test
   imports the file.
 

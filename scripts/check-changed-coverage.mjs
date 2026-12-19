@@ -37,12 +37,16 @@
 // block, which it finds in the file's syntax tree: the `{ ... }` of a
 // function, an `if` or `else`, a `try`, `catch` or `finally`, a loop, or the
 // cases of a `switch`.
-// - Normally it is the first statement after the place in that block: it ran
-//   exactly when a test got past the place.
+// - Normally it is the first statement after the place in that block: when
+//   it ran, a test got past the place. (Not after a call that threw: V8
+//   counts blocks, not statements, see the known limits.)
 // - At the end of the block it is the last statement before the place. When
 //   that is an `if` that can return, throw, break or continue out of the
-//   block, its branch counts too: covered only when it went both ways, so
-//   that a test got past it.
+//   block, a path of it that stays in the block must have run too, so that a
+//   test got past it: for `if (...) return;`, the condition was false at
+//   least once. A path that can leave proves nothing, even when it ran; an
+//   `else if` counts by its own paths. So an `if` that leaves the block both
+//   ways never lets a test through.
 // - Statements inside a function nested in the block (an event handler, a
 //   callback, a function declared there) never stand in: they run when
 //   something calls them, not because a test passed the place. A function
@@ -60,8 +64,9 @@
 // - These statements, branches and blocks are counted only when they did not
 //   run. So this rule can turn a pass into a fail, but never a fail into a
 //   pass: counting the ones that ran would raise the share of covered items.
-// - For authors this means: in a function that no test calls, or past the
-//   point where every test of it stops, a changed comment, blank line, local
+// - For authors this means: in a function that no test calls, or past a
+//   `return`, `throw` or guard where every test of it stops (not past a call
+//   that threw, see the known limits), a changed comment, blank line, local
 //   type or destructuring line fails too, as does a changed signature line of
 //   a function no test calls, and a changed comment or deleted line in a
 //   `catch` block or loop body with no statements left.
@@ -74,13 +79,24 @@
 //   behaviour (a non-admin is refused) catches this. For the Server Actions'
 //   sign-in and role checks, #393 adds a CI check that every action starts
 //   with the check listed for it.
+// - Coverage comes from V8, which counts code in blocks, not statements: a
+//   statement gets the count of the block it sits in, and V8 starts a new
+//   block only at points such as an `if`, a loop, a `try`, a `return` or an
+//   `await`. So after a plain call that throws (an assert function,
+//   `Schema.parse()`, `redirect()`), the statements that follow in the same
+//   block count as run, up to the next such point. A place there passes when
+//   every test stopped at the call, also in the middle of a block, and so
+//   does a changed line of code there. Example: the only test of a facade
+//   method passes invalid input, so `VertretungSchema.parse(input)` throws;
+//   a comment changed or a line deleted below that call passes.
+//   Statement-level coverage (the istanbul provider) would catch this;
+//   switching to it is a follow-up.
 // - At the end of a block, the statement before the place may have run
-//   without ever letting a test through. A call that threw every time
-//   (`redirect()`, `notFound()`, an assert function), also as all an `if`
-//   does, passes once it ran. So does a loop, `switch` or `try` that returned
-//   or threw every time: only an `if` must have gone both ways. And an `if`
-//   that went both ways may still have left the block both ways (another
-//   guard in its `else`).
+//   without ever letting a test through: a call that threw every time (see
+//   above), also when it is all that an `if` there does, or a loop, `switch`
+//   or `try` that returned, threw or broke out (`break label`,
+//   `continue label`) every time. Only for an `if` that can leave the block
+//   must a path that stays in it have run.
 // - A place right after a `return` or `throw` at the end of a block lies in
 //   code that never runs. It passes once that statement ran.
 // - Between two `case`s of a `switch`, the first statement of the next case
@@ -90,6 +106,9 @@
 // - A whole method deleted from a facade, or a comment between two of its
 //   methods, counts only the facade object, which ran on import. (If
 //   anything still calls a deleted method, the build fails.)
+// - An optional call (`a?.b(x)`) is no branch in the coverage report: when
+//   `a` was undefined in every test, a changed argument in the call that
+//   never happened passes once the line ran.
 // - Lines outside every statement and function, such as imports, count
 //   nothing. Module-level constants (a Zod schema) are statements that ran on
 //   import.
@@ -393,6 +412,7 @@ export function changedStatements(
     ([id, branch]) => ({
       key: `b${id}`,
       range: branch.loc,
+      counts: fileCoverage.b[id],
       covered: fileCoverage.b[id].every((hits) => hits > 0),
     }),
   );
@@ -505,17 +525,18 @@ export function changedStatements(
     const missed = outermost.filter(({ covered }) => !covered);
     // At the end of a block the statement before the place stands in. When
     // it is an `if` that can return, throw, break or continue, having run is
-    // not enough: it must have gone both ways, so that a test got past it.
+    // not enough: a path of it that stays in the block must have run, so that
+    // a test got past it. For `if (...) return;` that is the condition being
+    // false; the path that leaves need not have run.
     if (after.length === 0) {
+      // An `if`'s branch starts where it does.
+      const countsAt = (position) =>
+        branches.find(
+          ({ range }) => comparePositions(range.start, position, 0) === 0,
+        )?.counts;
       for (const statement of outermost) {
-        if (!block.guards(statement.range.start)) continue;
-        // Its branch starts where it does.
-        const branch = branches.find(
-          ({ range }) =>
-            comparePositions(range.start, statement.range.start, 0) === 0,
-        );
-        if (!branch?.covered) {
-          missed.push(branch ?? { key: `if${statement.key}`, covered: false });
+        if (block.passed(statement.range.start, countsAt) === false) {
+          missed.push({ key: `past-${statement.key}`, covered: false });
         }
       }
     }
@@ -633,9 +654,13 @@ function parseSource(text, fileCoverage) {
  *   the file. Not a `catch` block or a loop's body: nothing counted shows
  *   that they ran.
  * - key: the block's key, when it counts as not reached.
- * - guards(position): whether the block's statement that starts at that
- *   position (as in the coverage report) is an `if` that can return, throw,
- *   break or continue out of the block.
+ * - passed(position, countsAt): for the block's statement that starts at
+ *   that position (as in the coverage report), when it is an `if` that can
+ *   return, throw, break or continue out of the block, whether a path of it
+ *   that stays in the block ran; undefined for any other statement.
+ *   countsAt(position) gives the counts of the branch of the `if` that
+ *   starts there: [then, else], where else is the condition being false when
+ *   the `if` has no `else`.
  */
 function blockAround(tree, lastBefore, firstAfter) {
   const ts = loadTypeScript();
@@ -692,15 +717,32 @@ function blockAround(tree, lastBefore, firstAfter) {
       ts.isIfStatement(parent) ||
       ts.isTryStatement(parent),
     key: `block@${start.line}:${start.column}`,
-    guards: ({ line, column }) => {
+    passed: ({ line, column }, countsAt) => {
       const statement = own.find(
         (s) => s.getStart(tree) === lineStart(line) + (column ?? 0),
       );
-      return (
-        statement !== undefined &&
-        ts.isIfStatement(statement) &&
-        canLeave(ts, statement)
-      );
+      if (
+        statement === undefined ||
+        !ts.isIfStatement(statement) ||
+        !canLeave(ts, statement)
+      ) {
+        return undefined;
+      }
+      // A path stayed when it cannot leave the block and its count is above
+      // 0. A path that can leave proves nothing, even when it ran: it may
+      // have left every time. An `else if` stayed when one of its own paths
+      // did. A branch missing from the report proves nothing either.
+      const stayed = (node) => {
+        const [thenRan = 0, elseRan = 0] =
+          countsAt(position(node.getStart(tree))) ?? [];
+        if (thenRan > 0 && !canLeave(ts, node.thenStatement)) return true;
+        const other = node.elseStatement;
+        if (other !== undefined && ts.isIfStatement(other)) {
+          return stayed(other);
+        }
+        return elseRan > 0 && !(other !== undefined && canLeave(ts, other));
+      };
+      return stayed(statement);
     },
   };
 }
@@ -762,9 +804,9 @@ export function meetsMinimum(covered, total, min) {
  * - coverage: Map<repo path, file coverage> (coverageByRepoPath)
  * - inScope: predicate from createScopeMatcher()
  * - readSource: repo path -> the file's text, to find the block of each place
- *   between statements (main reads the working tree). Without it, a place's
- *   block is unknown, and the whole statement or function around the place
- *   counts as its block.
+ *   between statements (main reads the working tree). It is required when a
+ *   changed file has such a place: without it, evaluate throws (main then
+ *   stops with exit 2).
  */
 export function evaluate({
   changes,

@@ -2152,8 +2152,8 @@ describe("changedStatements", () => {
       uncoveredDeletions: [],
     });
     // Right before the early return: it ran, so a test reached the place,
-    // however it went on. Only before the place must an `if` have gone both
-    // ways.
+    // however it went on. Only before the place must an `if` have let a
+    // test through.
     expect(changedStatements(coverage, new Map(), [2], text)).toEqual({
       total: 1,
       covered: 1,
@@ -2239,7 +2239,8 @@ describe("changedStatements", () => {
 // After the delta review: the statement that stands in for a place comes from
 // the place's own block (from the file's syntax tree), never from inside a
 // function nested there; at the end of a block an `if` before the place that
-// can return or throw must have gone both ways.
+// can return or throw must have let a test through (second delta review: a
+// path of it that stays in the block ran, not every path).
 describe("changedStatements: the place's own block", () => {
   it("fails the last guard deleted when every test stopped at the guard before it", () => {
     // The function ran, and the row guard before the place ran, but it threw
@@ -2344,7 +2345,7 @@ describe("changedStatements: the place's own block", () => {
 
   it("never takes the else's first statement for the end of a then-block", () => {
     // The `if` around the place went both ways, so it is covered. Before the
-    // place, `if (!ready) return` went one way only.
+    // place, `if (!ready) return` always returned.
     expect(
       changedStatements(routeCoverage(), new Map(), [88], atRealLines(routeFn)),
     ).toEqual({
@@ -2520,7 +2521,7 @@ describe("changedStatements: the place's own block", () => {
     });
   });
 
-  it("needs an if that can leave the block to have gone both ways, not one that cannot", () => {
+  it("needs an if that can leave the block to have let a test through, not one that cannot", () => {
     //   export function f(xs: number[], audit: (n: number) => void) {
     //     for (const n of xs) {           <- lines 2-?, the loop body
     //       <the if under test>           <- from line 3
@@ -2605,6 +2606,276 @@ describe("changedStatements: the place's own block", () => {
       // The loop alone.
       expect(check(stays), stays.join(" ")).toBe("1/1");
     }
+  });
+
+  // The second delta review's demos D1-D3, with the ranges Vitest reported
+  // (a real coverage run in a throwaway clone). Every test got past the
+  // guard before the place: its branch is [0, 3], the `throw` or `continue`
+  // never ran, the path past it ran 3 times. The gate before required both
+  // paths and failed the place, asking for a test of the guard instead.
+  it("takes an if that can leave the block as got past when its path past it ran", () => {
+    // D1: a comment added at the end of assertCellPosition; the tests pass
+    // (1, 1), (2, 3) and (100, 26).
+    const d1Text = atRealLines({
+      ...assertCellPositionFn,
+      text: [
+        ...assertCellPositionFn.text.slice(0, 7),
+        "  // Both guards passed.",
+        "}",
+      ],
+    });
+    const d1Coverage = ({ columnThrew = false } = {}) =>
+      rangeCoverage(`/r/${xmlPath}`, {
+        statements: [
+          [range(84, 2, 86, null), 3], // the row guard
+          [range(85, 4, 85, null), 0],
+          [range(87, 2, 89, null), 3], // the column guard
+          [range(88, 4, 88, null), columnThrew ? 3 : 0],
+        ],
+        functions: [[range(83, 70, 91, null), 3, { line: 83, column: 16 }]],
+        branches: [
+          [range(84, 2, 86, null), [0, 3], "if"],
+          [range(84, 6, 84, 57), [3, 3, 3]],
+          [range(87, 2, 89, null), columnThrew ? [3, 0] : [0, 3], "if"],
+          [range(87, 6, 87, 69), [3, 3, 3]],
+        ],
+      });
+    const comment = new Map([[90, "  // Both guards passed."]]);
+    expect(changedStatements(d1Coverage(), comment, [], d1Text)).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+    // Control: when the column guard threw in every test, none got past it.
+    expect(
+      changedStatements(d1Coverage({ columnThrew: true }), comment, [], d1Text),
+    ).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [90],
+      uncoveredDeletions: [],
+    });
+    // D2: a comment reworded after a guard at the end of a loop body; the
+    // tests pass [1, 2, 3] and []. D3: `log(String(n));` deleted after
+    // `if (n < 0) continue;`; the test passes [1, 2, 3].
+    const loopText = code(
+      "export function checkAll(rows: number[]): void {",
+      "  for (const n of rows) {",
+      '    if (!Number.isFinite(n)) throw new RangeError("not finite");',
+      "    // Each row must be a finite number.",
+      "  }",
+      "}",
+      "",
+      "export function logValid(rows: number[], log: (s: string) => void): number {",
+      "  let count = 0;",
+      "  for (const n of rows) {",
+      "    count += 1;",
+      "    if (n < 0) continue;",
+      "  }",
+      "  return count;",
+      "}",
+    );
+    const loopCoverage = rangeCoverage("/r/src/lib/rows.ts", {
+      statements: [
+        [range(2, 2, 5, null), 2], // for (const n of rows) { ... }
+        [range(3, 4, 3, null), 3], // if (!Number.isFinite(n)) throw ...
+        [range(3, 29, 3, null), 0],
+        [range(9, 14, 9, null), 1],
+        [range(10, 2, 13, null), 1], // for (const n of rows) { ... }
+        [range(11, 4, 11, null), 3],
+        [range(12, 4, 12, null), 3], // if (n < 0) continue;
+        [range(12, 15, 12, null), 0],
+        [range(14, 2, 14, null), 1],
+      ],
+      functions: [
+        [range(1, 47, 6, null), 2, { line: 1, column: 16 }],
+        [range(8, 75, 15, null), 1, { line: 8, column: 16 }],
+      ],
+      branches: [
+        [range(3, 4, 3, null), [0, 3], "if"],
+        [range(12, 4, 12, null), [0, 3], "if"],
+      ],
+    });
+    expect(
+      changedStatements(
+        loopCoverage,
+        new Map([[4, "    // Each row must be a finite number."]]),
+        [12],
+        loopText,
+      ),
+    ).toEqual({
+      total: 2,
+      covered: 2,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("needs a path that stays in the block, also through an else if, and never takes an if that leaves both ways", () => {
+    // Ranges from the same real coverage run.
+    //   classify: the tests pass -1 and 0, so every call returned.
+    //   classifyAll: the tests pass -1, 0 and 1.
+    //   bothLeave: both paths return, so the place after it never runs.
+    //   (deleted after lines 6 and 15: `log("positive");`)
+    const text = code(
+      "export function classify(n: number, log: (s: string) => void): void {",
+      "  if (n < 0) {",
+      '    log("negative");',
+      "    return;",
+      "  } else if (n === 0) {",
+      "    return;",
+      "  }",
+      "}",
+      "",
+      "export function classifyAll(n: number, log: (s: string) => void): void {",
+      "  if (n < 0) {",
+      '    log("negative");',
+      "    return;",
+      "  } else if (n === 0) {",
+      "    return;",
+      "  }",
+      "}",
+      "",
+      "export function bothLeave(n: number, log: (s: string) => void): string {",
+      "  if (n < 0) {",
+      '    return "negative";',
+      "  } else {",
+      '    log("other");',
+      '    return "other";',
+      "  }",
+      "  // Never reached.",
+      "}",
+    );
+    const coverage = rangeCoverage("/r/src/lib/classify.ts", {
+      statements: [
+        [range(2, 2, 7, null), 2], // classify's if
+        [range(3, 4, 3, null), 1],
+        [range(4, 4, 4, null), 1],
+        [range(5, 9, 7, null), 1], // else if (n === 0)
+        [range(6, 4, 6, null), 1],
+        [range(11, 2, 16, null), 3], // classifyAll's if
+        [range(12, 4, 12, null), 1],
+        [range(13, 4, 13, null), 1],
+        [range(14, 9, 16, null), 2], // else if (n === 0)
+        [range(15, 4, 15, null), 1],
+        [range(20, 2, 25, null), 2], // bothLeave's if
+        [range(21, 4, 21, null), 1],
+        [range(23, 4, 23, null), 1],
+        [range(24, 4, 24, null), 1],
+      ],
+      functions: [
+        [range(1, 68, 8, null), 2, { line: 1, column: 16 }],
+        [range(10, 71, 17, null), 3, { line: 10, column: 16 }],
+        [range(19, 71, 27, null), 2, { line: 19, column: 16 }],
+      ],
+      branches: [
+        [range(2, 2, 7, null), [1, 1], "if"],
+        [range(5, 9, 7, null), [1, 0], "if"],
+        [range(11, 2, 16, null), [1, 2], "if"],
+        [range(14, 9, 16, null), [1, 1], "if"],
+        [range(20, 2, 25, null), [1, 1], "if"],
+      ],
+    });
+    // The outer `if`s went both ways, so the gate before passed all three.
+    expect(
+      changedStatements(
+        coverage,
+        new Map([[26, "  // Never reached (changed)."]]),
+        [7, 16],
+        text,
+      ),
+    ).toEqual({
+      total: 5,
+      covered: 3,
+      uncoveredLines: [26],
+      uncoveredDeletions: [7],
+    });
+  });
+
+  it("takes a then-block that cannot leave as a path past the if", () => {
+    // `if (ok) { audit(); } else { return; }`: every test passed `ok`, so the
+    // else never ran, and every test got past the `if`.
+    const text = code(
+      "export function f(ok: boolean, audit: () => void, save: () => void) {",
+      "  if (ok) {",
+      "    audit();",
+      "  } else {",
+      "    return;",
+      "  }",
+      "}",
+    );
+    const coverage = (counts) =>
+      rangeCoverage("/r/src/lib/f.ts", {
+        statements: [
+          [range(2, 2, 6, null), 2],
+          [range(3, 4, 3, null), counts[0]],
+          [range(5, 4, 5, null), counts[1]],
+        ],
+        functions: [[range(1, 68, 7, null), 2, { line: 1, column: 16 }]],
+        branches: [[range(2, 2, 6, null), counts, "if"]],
+      });
+    // `save();` deleted after line 6.
+    expect(changedStatements(coverage([2, 0]), new Map(), [6], text)).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+    expect(changedStatements(coverage([0, 2]), new Map(), [6], text)).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [6],
+    });
+  });
+
+  it("takes a statement after a call that threw as run (a known limit of V8 coverage)", () => {
+    // Pinned so that a fix shows. V8 counts code in blocks, not statements:
+    // `save();` gets the count of the block it sits in, 1, although
+    // assertOpen threw in the only test and `save();` never ran. So a line
+    // deleted or a comment changed below the call passes, and so does a
+    // changed line of code there. These are the ranges Vitest reported
+    // (a real coverage run in a throwaway clone). Follow-up: switch to
+    // statement-level coverage (the istanbul provider), which counts
+    // `save();` as 0 here; then this test must expect a failure.
+    const text = code(
+      "function assertOpen(locked: boolean): void {",
+      '  if (locked) throw new Error("locked");',
+      "}",
+      "",
+      "export function saveLocked(",
+      "  locked: boolean,",
+      "  audit: () => void,",
+      "  save: () => void,",
+      "): void {",
+      "  assertOpen(locked);",
+      "  save();",
+      "}",
+    );
+    const coverage = rangeCoverage("/r/src/lib/save-locked.ts", {
+      statements: [
+        [range(2, 2, 2, null), 1], // if (locked) throw ...
+        [range(2, 14, 2, null), 1],
+        [range(10, 2, 10, null), 1], // assertOpen(locked);
+        [range(11, 2, 11, null), 1], // save(); (never ran)
+      ],
+      functions: [
+        [range(1, 43, 3, null), 1, { line: 1, column: 9 }],
+        [range(9, 8, 12, null), 1, { line: 5, column: 16 }],
+      ],
+      branches: [[range(2, 2, 2, null), [1, 0], "if"]],
+    });
+    // `audit();` deleted after line 10 (counts saveLocked), and `save();`
+    // changed (counts that statement).
+    expect(
+      changedStatements(coverage, new Map([[11, "  save();"]]), [10], text),
+    ).toEqual({
+      total: 2,
+      covered: 2,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
   });
 
   it("counts a guard whose branch is missing from the report as not got past", () => {
@@ -2827,7 +3098,7 @@ describe("changedStatements: the place's own block", () => {
   });
 
   it("takes a return, or a loop with a return inside, before the place as passed once it ran (a known limit)", () => {
-    // Only an `if` must have gone both ways. A loop or `try` that returned
+    // Only an `if` must have let a test through. A loop or `try` that returned
     // in every test is not caught; a place after a return is never reached.
     const check = (bodyLines) => {
       const end = 2 + bodyLines.length;

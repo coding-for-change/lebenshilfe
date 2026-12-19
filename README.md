@@ -242,23 +242,42 @@ A small Playwright suite checks that the core flows work together in a real brow
 against a production build: a Schulbegleiter records and signs work on a phone, the
 Hauptadmin signs in with 2FA and exports the Einsatznachweis as XLSX, and the access
 rules hold. Everything a unit or database test can check belongs in `tests/` (Vitest).
+The suite is a required check: the `e2e` job in CI must pass before a pull request can
+be merged.
 
 ```bash
 npx playwright install chromium   # once
 npm run test:e2e                  # Docker must be running
 ```
 
-The run builds the app and starts it on a free port. It starts a throwaway MySQL and
-S3 server (RustFS) in Docker, with their data in memory, and removes them afterwards.
+The run builds the app and starts it on a free port; the tests start once its login
+page answers. It starts a throwaway MySQL and S3 server (RustFS) in Docker, with their
+data in memory, waits until their health checks pass, and removes them afterwards.
 Every setting the app reads is overridden with a test value from `e2e/env.ts`, so your
 `.env` does not apply, and no mail leaves the machine. A unit test
 (`tests/unit/e2e-env.test.ts`) fails when the app starts reading a variable that is
-not listed there. Every test seeds its own data (`e2e/seed.ts`, accounts in
-`e2e/test-data.ts`). The run needs the internet: Docker pulls the images on the first
-run, and the build downloads the Inter font from Google.
+not listed there. Every test empties the database and seeds its own data
+(`e2e/seed.ts`, accounts in `e2e/test-data.ts`), so the tests pass in any order. The
+browser and the app keep the real time; the flows record and export today's work, or
+on a weekend Friday's. The run needs the internet: Docker pulls the images on the
+first run, and the build downloads the Inter font from Google.
+
+Writing a test: find elements by role or label (`getByRole`, `getByLabel`), use
+Playwright's web-first assertions (`await expect(locator).toBeVisible()` and the like),
+and never wait a fixed time (`waitForTimeout`): wait for a real signal instead, such as
+a heading, a URL or `data-ready` on the signature field.
+
+In CI the job builds the app the same way, with MySQL and S3 as service containers. A
+failed test runs again, at most twice. A test that passes only on a retry is **flaky**:
+the job passes, but the job summary lists the test with the error of each failed
+attempt, and it gets a warning. Fix the cause. The `playwright-report` artifact of the
+run holds the report with a trace, a screenshot and a video of every failed attempt.
 
 - After a failure, `npx playwright show-report` shows the trace, a screenshot and a
   video of each failed test.
+- To check a change for flakiness, run the suite several times the way CI does, each
+  time with a fresh build:
+  `for i in 1 2 3 4 5; do rm -rf .next && CI=1 npm run test:e2e || break; done`.
 - To watch the tests, run `npx playwright test --ui` or `npm run test:e2e -- --headed`.
 - If a run was killed, remove its containers with
   `docker rm -f -v $(docker ps -aq --filter label=lebenshilfe-e2e)`.

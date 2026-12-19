@@ -31,7 +31,7 @@ import {
 // The Schulbegleiter's "Heute sind Schulferien" banner and the holiday checks
 // in Handlungsbedarf read them. No personal data, so no audit records.
 //
-// Left to other PRs: impossible days ("2026-02-30") and days before 2020 are
+// Left to other PRs: impossible days ("2026-02-30") and days before 1900 are
 // refused by #362 (tests/db/impossible-dates.test.ts there), and the dates the
 // create dialog shows are #408's. The dates here are real days from 2026 on.
 //
@@ -40,7 +40,11 @@ import {
 
 const END_BEFORE_START = "Enddatum darf nicht vor dem Startdatum liegen.";
 
-/** Every page that shows holiday plans, revalidated after each change. */
+/**
+ * The pages each change refreshes: the holiday plans, the schools and the
+ * Schulbegleiter start page with its holiday banner. Handlungsbedarf and the
+ * child calendar also show holidays; they are not refreshed today.
+ */
 const ROUTES = ["/admin/holiday-plans", "/admin/schools", "/"];
 
 /** A row's day as YYYY-MM-DD (date columns are stored at UTC midnight). */
@@ -190,7 +194,7 @@ describeDb("holiday plans", () => {
 
   describe.each(HOLIDAY_PLAN_ACTIONS)("$name", ({ call, outcome }) => {
     it.each([Role.ADMIN, Role.OWNER])(
-      "succeeds for %s and refreshes every page that shows holidays",
+      "succeeds for %s and refreshes the plan list, school list and Schulbegleiter start page",
       async (role) => {
         const f = await plansFixture();
         actAs(await createUser(role));
@@ -462,8 +466,11 @@ describeDb("holiday plans", () => {
       ]);
     });
 
-    // The editor always sends the name with the dates, so a change replaces
-    // the whole holiday: a name left out is removed.
+    // A change replaces the whole holiday: a name left out is removed. The
+    // app's only caller, the holiday editor (holiday-entry-editor.tsx), always
+    // sends the full holiday (name, start and end), so it loses no name. A
+    // future caller that changes only part of a holiday has to send the full
+    // holiday too.
     it("removes the name when the change leaves it out", async () => {
       const f = await plansFixture();
       actAs(admin);

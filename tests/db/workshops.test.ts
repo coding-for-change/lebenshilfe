@@ -89,7 +89,8 @@ const WORKSHOP_ACTIONS: {
         await prisma.workshop.findUnique({ where: { id: f.autism.id } }),
       ).toBe(null);
     },
-    // Only a workshop nobody attended can be deleted, so no profile changes.
+    // Today a delete refreshes only the workshop list, not the Schulbegleiter
+    // editor that create and change also refresh.
     routes: ["/admin/workshops"],
   },
 ];

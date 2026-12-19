@@ -12,7 +12,7 @@ import {
 // goes through one of three schemas: the holidays of a new plan, a holiday
 // added to a plan, and a holiday changed.
 //
-// Impossible days ("2026-02-30") and days before 2020 are refused by #362's
+// Impossible days ("2026-02-30") and days before 1900 are refused by #362's
 // strict date schema; they are not tested here.
 
 const END_BEFORE_START = "Enddatum darf nicht vor dem Startdatum liegen.";
@@ -95,8 +95,8 @@ describe.each(RANGE_SCHEMAS)("$what", ({ parse, range, path }) => {
     expect(range(result.data)?.name).toBe(read);
   });
 
-  // The exact limit is #401's: the input allows 200 characters, the column
-  // holds 191, so the limit is going to change.
+  // The input allows 200 characters and the column holds 191; #401 may change
+  // the limit, so only 201 characters are tested here.
   it("refuses a name longer than 200 characters", () => {
     const result = parse({
       name: "F".repeat(201),

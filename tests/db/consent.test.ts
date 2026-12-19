@@ -31,7 +31,7 @@ async function decisionsOf(userId: string) {
 
 /**
  * Moves the user's decisions to one second apart, keeping their order, so
- * two quick calls in a test never share a millisecond (that case is M7).
+ * two quick calls in a test never share a millisecond (that case is #444).
  * Call it after each decision: the newest row then has the real time, later
  * than all the moved ones.
  */

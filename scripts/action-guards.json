@@ -24,6 +24,7 @@
     "restoreWorkEventAsAdminAction": "requireAdmin",
     "saveAbsenceAction": "requireAdmin",
     "searchAssignedChildrenAction": "requireAuth",
+    "takeBackCorrectionAsAdminAction": "requireAdmin",
     "updateAssignmentAction": "requireAdmin",
     "updateChildAction": "requireAdmin",
     "updateScheduleAction": "requireAdmin",

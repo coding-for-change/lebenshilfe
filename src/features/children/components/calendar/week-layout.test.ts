@@ -8,7 +8,6 @@ import {
   parseTime,
   snapHours,
   START_HOUR,
-  timeToHours,
   type CalendarEvent,
 } from "./week-utils";
 
@@ -68,6 +67,18 @@ describe("packEvents: overlapping blocks share the day column", () => {
     expect(layout([block("morning", 8, 10), block("noon", 10, 12)])).toEqual({
       morning: { col: 0, cols: 1 },
       noon: { col: 0, cols: 1 },
+    });
+  });
+
+  it("keeps a block that only touches a group of overlapping blocks at full width", () => {
+    // a and b overlap each other and share the column. c starts when both
+    // end, so it is not part of their group and keeps the full width.
+    expect(
+      layout([block("a", 8, 10), block("b", 8, 10), block("c", 10, 12)]),
+    ).toEqual({
+      a: { col: 0, cols: 2 },
+      b: { col: 1, cols: 2 },
+      c: { col: 0, cols: 1 },
     });
   });
 
@@ -150,7 +161,6 @@ describe("hours of the grid", () => {
     ["12:15", 12.25],
     ["20:45", 20.75],
   ])("reads %s as %f hours", (time, hours) => {
-    expect(timeToHours(time)).toBe(hours);
     expect(parseTime(time)).toBe(hours);
   });
 

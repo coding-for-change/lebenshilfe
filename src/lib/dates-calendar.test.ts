@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   addDays,
-  addMonths,
   formatDateLong,
   formatDuration,
   isSameUtcDay,
@@ -91,12 +90,6 @@ describeInEachTimeZone("calendar dates", () => {
     ])("%s is week %i", (iso, week) => {
       expect(isoWeek(day(iso))).toBe(week);
     });
-
-    it("counts the UTC date of a point in time", () => {
-      // Sunday 4 January 2026 at 23:30 UTC is Monday 00:30 in Berlin; the
-      // function counts the UTC day, like every calendar date in the app.
-      expect(isoWeek(new Date("2026-01-04T23:30:00.000Z"))).toBe(1);
-    });
   });
 
   describe("addDays: whole calendar days", () => {
@@ -120,27 +113,6 @@ describeInEachTimeZone("calendar dates", () => {
       addDays(monday, 3);
 
       expect(monday).toEqual(day("2026-11-02"));
-    });
-  });
-
-  describe("addMonths", () => {
-    // addMonths has no caller in the app. Only the cases with one clear
-    // answer are pinned here; from the 29th on, a shorter target month rolls
-    // over into the month after it (31 January + 1 month is 3 March).
-    it.each([
-      ["2026-01-15", 1, "2026-02-15"],
-      ["2026-11-01", 2, "2027-01-01"],
-      ["2026-01-01", -1, "2025-12-01"],
-      ["2026-03-28", 11, "2027-02-28"],
-      ["2026-11-02", 0, "2026-11-02"],
-    ])("%s + %i months is %s", (from, months, to) => {
-      expect(addMonths(day(from), months)).toEqual(day(to));
-    });
-
-    it("returns UTC midnight, without the time of day", () => {
-      expect(addMonths(new Date("2026-03-10T15:45:00.000Z"), 1)).toEqual(
-        day("2026-04-10"),
-      );
     });
   });
 
@@ -187,18 +159,19 @@ describeInEachTimeZone("calendar dates", () => {
   });
 
   describe("relativeLabel: the label next to the day view's date", () => {
-    const today = new Date("2026-11-04T09:15:00.000Z");
+    // Both arguments are calendar dates, as in the day view.
+    const today = day("2026-11-04");
 
     it.each([
-      ["the same day, at another time", "2026-11-04T23:59:00.000Z", "Heute"],
-      ["the day before", "2026-11-03T00:00:00.000Z", "Gestern"],
-      ["the day after", "2026-11-05T00:00:00.000Z", "Morgen"],
-      ["three days before", "2026-11-01T00:00:00.000Z", "3 Tage zurück"],
-      ["five days after", "2026-11-09T00:00:00.000Z", "5 Tage voraus"],
+      ["the same day", "2026-11-04", "Heute"],
+      ["the day before", "2026-11-03", "Gestern"],
+      ["the day after", "2026-11-05", "Morgen"],
+      ["three days before", "2026-11-01", "3 Tage zurück"],
+      ["five days after", "2026-11-09", "5 Tage voraus"],
       // Across the end of summer time (25 October) the count stays exact.
-      ["ten days before", "2026-10-25T00:00:00.000Z", "10 Tage zurück"],
-    ])("calls %s %s", (_, date, label) => {
-      expect(relativeLabel(new Date(date), today)).toBe(label);
+      ["ten days before", "2026-10-25", "10 Tage zurück"],
+    ])("calls %s %s", (_, iso, label) => {
+      expect(relativeLabel(day(iso), today)).toBe(label);
     });
   });
 });

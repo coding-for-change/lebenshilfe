@@ -83,15 +83,51 @@ function weekday(index: number): string {
 
 // ----- Signatures ----------------------------------------------------------
 
+/** The user whose data a person export holds. */
+function personUserId(source: PersonExportSource): string | null {
+  return source.account?.id ?? source.profile?.userId ?? null;
+}
+
+/**
+ * The user ID in a signature's storage key, `signatures/<kind>/<userId>/<file>`:
+ * the person who drew it. null for a key without one (requests filed with an
+ * earlier version of the app).
+ */
+function signatureFolderUser(key: string): string | null {
+  const parts = key.split("/");
+  return parts.length === 4 && parts[0] === "signatures" ? parts[2] : null;
+}
+
+/**
+ * The signature an admin's restore took off the entry
+ * (`previousSignatureKey`), if the person drew it. An entry an admin moved to
+ * the person after such a restore keeps the image of whoever signed it before;
+ * that image lies in the signer's folder and is their data, not the person's.
+ */
+function ownPreviousSignatureKey(
+  entry: PersonExportSource["entries"][number],
+  userId: string | null,
+): string | null {
+  const key = entry.previousSignatureKey;
+  if (!key) return null;
+  const drawnBy = signatureFolderUser(key);
+  return drawnBy === null || drawnBy === userId ? key : null;
+}
+
 /**
  * Storage keys of the signature images the person drew themselves: on their
- * entries (deleted ones included) and on their requests. The signature on a
- * monthly report is the supervisor's and is never part of it.
+ * entries (deleted ones included), the ones a restore took off their entries,
+ * and on their requests. The signature on a monthly report is the
+ * supervisor's and is never part of it. An image no row points at any more
+ * (that of a request the person withdrew) is not found and not included.
  */
 export function personSignatureKeys(source: PersonExportSource): string[] {
+  const userId = personUserId(source);
   const keys = new Set<string>();
   for (const entry of source.entries) {
     if (entry.signatureKey) keys.add(entry.signatureKey);
+    const previous = ownPreviousSignatureKey(entry, userId);
+    if (previous) keys.add(previous);
   }
   for (const request of source.requests) {
     if (request.signatureKey) keys.add(request.signatureKey);
@@ -508,6 +544,7 @@ export function assemblePersonExport(
   },
 ) {
   const { account, profile } = source;
+  const userId = personUserId(source);
   const fileFor = (key: string | null) =>
     key ? (options.signatureFiles.get(key) ?? null) : null;
 
@@ -603,6 +640,10 @@ export function assemblePersonExport(
     notiz: entry.note,
     unterschrieben: entry.signatureKey !== null,
     unterschriftDatei: fileFor(entry.signatureKey),
+    // The signature an admin's restore took off the entry: kept as evidence
+    // that it was signed. The image only if the person drew it.
+    unterschriftEntfernt: entry.previousSignatureKey !== null,
+    entfernteUnterschriftDatei: fileFor(ownPreviousSignatureKey(entry, userId)),
     geloescht: entry.deleted,
     ersetztEintrag: entry.replacesEventId,
     angelegtAm: instant(entry.createdAt),
@@ -661,7 +702,7 @@ export function assemblePersonExport(
   }));
 
   const protokoll = personAuditRecords(source.auditRecords, {
-    userId: account?.id ?? profile?.userId ?? null,
+    userId,
     profileId: profile?.id ?? null,
   });
 

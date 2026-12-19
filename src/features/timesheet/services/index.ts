@@ -368,7 +368,8 @@ export async function uploadSignature(key: string, pngBase64: string) {
 
 /**
  * Every entry of a user for a data-subject export, soft-deleted ones included,
- * with the name of the child or pool it was for.
+ * with the name of the child or pool it was for, and the signature an admin's
+ * restore took off it (`previousSignatureKey`).
  */
 export async function listAllEntriesForDataExport(userId: string) {
   return prisma.event.findMany({
@@ -381,6 +382,7 @@ export async function listAllEntriesForDataExport(userId: string) {
       endTime: true,
       note: true,
       signatureKey: true,
+      previousSignatureKey: true,
       deleted: true,
       replacesEventId: true,
       createdAt: true,

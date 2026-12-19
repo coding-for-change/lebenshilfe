@@ -120,6 +120,8 @@ export type PersonEntrySource = {
   endTime: string | null;
   note: string | null;
   signatureKey: string | null;
+  /** The signature an admin's restore took off the entry; its image is kept. */
+  previousSignatureKey: string | null;
   deleted: boolean;
   replacesEventId: string | null;
   createdAt: Date;

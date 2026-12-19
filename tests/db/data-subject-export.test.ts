@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { strFromU8, unzipSync } from "fflate";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { downloadObject } from "@/lib/storage";
 import { PendingVertretungStatus, Role } from "@/generated/prisma";
@@ -13,6 +13,9 @@ import { generateCostBearerExportAction } from "@/features/kostentraeger-export/
 import { createEventAction } from "@/features/timesheet/actions";
 import {
   createWorkEventAsAdminAction,
+  deleteWorkEventAsAdminAction,
+  restoreWorkEventAsAdminAction,
+  takeBackCorrectionAsAdminAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
@@ -52,6 +55,18 @@ function unzip(result: DataExportResult) {
 function sha256(bytes: Buffer) {
   return createHash("sha256").update(bytes).digest("hex");
 }
+
+/** The path of every field in a JSON value ("entry.date", …); lists count as one. */
+function fieldPaths(value: unknown, prefix = ""): string[] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return [prefix];
+  }
+  return Object.entries(value).flatMap(([key, field]) =>
+    fieldPaths(field, prefix ? `${prefix}.${key}` : key),
+  );
+}
+
+type ExportedRecord = { aktion: string; details: Record<string, unknown> };
 
 describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
   let owner: TestUser;
@@ -474,6 +489,177 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       mode: "in-place",
       changes: { userId: { from: sb.user.id, to: "Schulbegleitung" } },
       changedWithoutContent: [],
+    });
+  });
+
+  describe("after an admin's restore and a correction taken back", () => {
+    // Mondays in a month that is over; the Schulbegleiter is assigned on
+    // Mondays (weekday 0).
+    const RESTORED_DAY = "2026-11-16";
+    const CORRECTED_DAY = "2026-11-23";
+
+    /** The Schulbegleiter records and signs an entry for Mia. */
+    async function signedEntry(date: string) {
+      actAs(sb.user);
+      ok(
+        await createEventAction({
+          type: "WORK",
+          date,
+          childIds: [child.id],
+          startTime: "08:00",
+          endTime: "12:00",
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
+      return prisma.event.findFirstOrThrow({
+        where: { userId: sb.user.id, date: new Date(`${date}T00:00:00.000Z`) },
+      });
+    }
+
+    /** An admin deletes a signed entry and brings it back: unsigned now. */
+    async function restoredEntry() {
+      const entry = await signedEntry(RESTORED_DAY);
+      actAs(admin);
+      ok(await deleteWorkEventAsAdminAction(entry.id));
+      ok(await restoreWorkEventAsAdminAction(entry.id));
+      const restored = await prisma.event.findUniqueOrThrow({
+        where: { id: entry.id },
+      });
+      expect(restored).toMatchObject({
+        signatureKey: null,
+        previousSignatureKey: entry.signatureKey,
+      });
+      return { id: entry.id, key: entry.signatureKey! };
+    }
+
+    /** An admin corrects a signed entry and takes the correction back. */
+    async function correctionTakenBack() {
+      const original = await signedEntry(CORRECTED_DAY);
+      actAs(admin);
+      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+      const correction = await prisma.event.findFirstOrThrow({
+        where: { replacesEventId: original.id },
+      });
+      ok(await takeBackCorrectionAsAdminAction(correction.id));
+      return { originalId: original.id, correctionId: correction.id };
+    }
+
+    it("packs the signature image a restore took off the person's entry", async () => {
+      const restored = await restoredEntry();
+
+      actAs(owner);
+      const { paths, data, text } = unzip(
+        ok(await exportPersonDataAction({ profileId: sb.profile.id })),
+      );
+
+      const file = `signaturen/${restored.key.split("/").pop()}`;
+      expect(paths).toContain(file);
+      expect(
+        vi.mocked(downloadObject).mock.calls.map(([key]) => key),
+      ).toContain(restored.key);
+      const entry = (
+        data.eintraege as { id: string; [field: string]: unknown }[]
+      ).find((e) => e.id === restored.id);
+      expect(entry).toMatchObject({
+        unterschrieben: false,
+        unterschriftDatei: null,
+        unterschriftEntfernt: true,
+        entfernteUnterschriftDatei: file,
+      });
+      expect(data.uebersicht.unterschriftDateien).toBe(4);
+      // The record of the restore says so, without the storage key.
+      const record = (data.protokoll as ExportedRecord[]).find(
+        (r) => r.aktion === "ENTRY_RESTORED",
+      );
+      expect(record?.details).toMatchObject({
+        signatureRemoved: true,
+        signatureImageKept: true,
+      });
+      expect(text).not.toContain(restored.key);
+    });
+
+    it("leaves out the old signature of an entry moved to the person after a restore: it is the signer's", async () => {
+      const restored = await restoredEntry();
+      const other = await createSchoolAssistant();
+      actAs(admin);
+      ok(
+        await updateWorkEventAsAdminAction(restored.id, {
+          userId: other.user.id,
+        }),
+      );
+      vi.mocked(downloadObject).mockClear();
+
+      actAs(owner);
+      const { paths, data, text } = unzip(
+        ok(await exportPersonDataAction({ profileId: other.profile.id })),
+      );
+
+      expect(paths).toEqual(["LIESMICH.txt", "data.json"]);
+      expect(downloadObject).not.toHaveBeenCalled();
+      expect(data.eintraege).toEqual([
+        expect.objectContaining({
+          id: restored.id,
+          unterschriftEntfernt: true,
+          entfernteUnterschriftDatei: null,
+        }),
+      ]);
+      expect(text).not.toContain(sb.user.id);
+    });
+
+    it("shows a correction taken back in the records of the person and the child", async () => {
+      const { originalId, correctionId } = await correctionTakenBack();
+
+      actAs(owner);
+      for (const result of [
+        await exportPersonDataAction({ profileId: sb.profile.id }),
+        await exportChildDataAction({ childId: child.id }),
+      ]) {
+        const records = unzip(ok(result)).data.protokoll as ExportedRecord[];
+        expect(
+          records.filter((r) => r.details?.reason === "correction-taken-back"),
+        ).toEqual([
+          expect.objectContaining({
+            aktion: "ENTRY_DELETED",
+            details: expect.objectContaining({
+              mode: "soft",
+              originalEventId: originalId,
+            }),
+          }),
+          expect.objectContaining({
+            aktion: "ENTRY_RESTORED",
+            details: expect.objectContaining({
+              signatureRemoved: false,
+              correctionEventId: correctionId,
+            }),
+          }),
+        ]);
+      }
+    });
+
+    it("keeps every field these flows write to a child's records, with other people's IDs as roles", async () => {
+      await restoredEntry();
+      await correctionTakenBack();
+      // The records the child's export reads (listAuditRecordsForChild).
+      const stored = await auditRecords({
+        OR: [
+          { childId: child.id },
+          { objectType: "Child", objectId: child.id },
+        ],
+      });
+
+      actAs(owner);
+      const { data, text } = unzip(
+        ok(await exportChildDataAction({ childId: child.id })),
+      );
+
+      const records = data.protokoll as ExportedRecord[];
+      expect(
+        records.map((r) => [r.aktion, fieldPaths(r.details).sort()]),
+      ).toEqual(stored.map((r) => [r.action, fieldPaths(r.details).sort()]));
+      expect(text).not.toContain("signatures/");
+      for (const id of [sb.user.id, sb.profile.id, admin.id, owner.id]) {
+        expect(text).not.toContain(id);
+      }
     });
   });
 

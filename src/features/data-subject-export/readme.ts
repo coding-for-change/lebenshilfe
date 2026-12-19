@@ -62,7 +62,8 @@ LIESMICH.txt   Diese Beschreibung.
 data.json      Alle Daten, maschinenlesbar (JSON, UTF-8).
 ${SIGNATURE_FOLDER}/     Die Unterschriften, die die Person selbst gezeichnet hat
                (PNG). Die Einträge und Anträge in data.json verweisen mit
-               "unterschriftDatei" auf diese Bilder.
+               "unterschriftDatei" bzw. "entfernteUnterschriftDatei" auf
+               diese Bilder.
 
 ${FORMATS}
 
@@ -73,7 +74,8 @@ datenauskunft
 uebersicht
   Anzahl der Datensätze je Bereich. "fehlendeUnterschriftDateien" zählt
   Unterschriften, die gespeichert sein sollten, aber nicht geladen werden
-  konnten; bei diesen ist "unterschriftDatei" null.
+  konnten; bei diesen ist "unterschriftDatei" bzw.
+  "entfernteUnterschriftDatei" null.
 konto
   Benutzerkonto: Name, E-Mail, Rolle, ob die E-Mail bestätigt und die
   Zwei-Faktor-Anmeldung eingeschaltet ist, Sperre, angelegt und geändert am.
@@ -106,6 +108,10 @@ eintraege
   Gelöschte Einträge sind enthalten und mit "geloescht": true markiert.
   Wurde ein Eintrag von der Verwaltung korrigiert, verweist der neue
   Eintrag mit "ersetztEintrag" auf den ursprünglichen.
+  Hat die Verwaltung einen gelöschten, unterschriebenen Eintrag
+  wiederhergestellt, ist er wieder unbestätigt; die damals entfernte
+  Unterschrift bleibt als Nachweis gespeichert ("unterschriftEntfernt":
+  true, das Bild unter "entfernteUnterschriftDatei").
 monatsberichte
   An die Lehrkraft übergebene Monate, mit Zeitpunkt der Übergabe und dem
   Namen der gegenzeichnenden Lehrkraft ("gegengezeichnetVon").
@@ -131,7 +137,11 @@ Daten anderer Personen (Art. 15 Abs. 4 DSGVO)
   ihre Unterschrift nicht. Die Unterschrift ist die Unterschrift der
   Lehrkraft, nicht die der betroffenen Person.
 - Unterschriften: Enthalten sind nur Unterschriften, die die Person selbst
-  gezeichnet hat (Einträge, Bestätigungen, Anträge).
+  gezeichnet hat (Einträge, Bestätigungen, Anträge, auch beim
+  Wiederherstellen entfernte). Wurde ein Eintrag nach dem Wiederherstellen
+  der Person übertragen, ist das Bild der früheren Unterschrift nicht
+  enthalten ("entfernteUnterschriftDatei": null): Es ist die Unterschrift
+  der Person, die den Eintrag ursprünglich unterschrieben hat.
 - Kinder: Von den Kindern ist der Name enthalten, aber keine Kennung und
   nichts aus ihrem Datensatz. Vollständig enthalten sind die Notizen, die
   die Person selbst zu ihren Einträgen und Anträgen geschrieben hat, und
@@ -154,6 +164,10 @@ ${notIncluded(
   Notiz). Sie stehen in der Auskunft über das Kind.`,
   `- Sitzungsschlüssel, Passwort-Hashes, Zwei-Faktor-Schlüssel,
   Sicherungscodes und Einmal-Codes, z. B. zum Zurücksetzen des Passworts.`,
+  `- Unterschriftsbilder, auf die kein Eintrag und kein Antrag mehr
+  verweist, z. B. die Unterschrift eines Antrags, den die Person
+  zurückgezogen hat. Sie liegen noch im Dateispeicher und werden mit dem
+  Schulbegleiter-Profil gelöscht.`,
 )}
 `);
 }

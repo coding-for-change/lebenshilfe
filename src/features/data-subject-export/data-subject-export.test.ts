@@ -57,6 +57,8 @@ const ENTRY_SIGNATURE = "signatures/events/user-sb/batch-1.png";
 const CONFIRM_SIGNATURE = "signatures/events/user-sb/confirm-2.png";
 const REQUEST_SIGNATURE = "signatures/vertretung-requests/req-3.png";
 const OTHER_SB_SIGNATURE = "signatures/events/user-other/batch-9.png";
+const RESTORED_SIGNATURE = "signatures/events/user-sb/restored-4.png";
+const LEGACY_REQUEST_SIGNATURE = "signatures/vertretung-requests/legacy-5.png";
 
 const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const t = (iso: string) => new Date(iso);
@@ -189,6 +191,7 @@ function personSource(): PersonExportSource {
         endTime: "12:00",
         note: "Ruhiger Tag",
         signatureKey: ENTRY_SIGNATURE,
+        previousSignatureKey: null,
         deleted: false,
         replacesEventId: null,
         createdAt: t("2026-11-02T12:00:00.000Z"),
@@ -204,6 +207,7 @@ function personSource(): PersonExportSource {
         endTime: "12:30",
         note: null,
         signatureKey: CONFIRM_SIGNATURE,
+        previousSignatureKey: null,
         deleted: true,
         replacesEventId: null,
         createdAt: t("2026-11-04T12:00:00.000Z"),
@@ -219,6 +223,7 @@ function personSource(): PersonExportSource {
         endTime: null,
         note: null,
         signatureKey: null,
+        previousSignatureKey: null,
         deleted: false,
         replacesEventId: null,
         createdAt: t("2026-11-06T06:00:00.000Z"),
@@ -639,6 +644,53 @@ describe("person export: data.json", () => {
     );
   });
 
+  it("includes the signature a restore took off an entry, but not one someone else drew", () => {
+    const source = personSource();
+    // Restored by an admin: the image is kept in previousSignatureKey.
+    source.entries[0].previousSignatureKey = RESTORED_SIGNATURE;
+    // Moved to the person after a restore: the image is the other
+    // Schulbegleiter's, in their folder.
+    source.entries[1].previousSignatureKey = OTHER_SB_SIGNATURE;
+    // A request's signature from an earlier app version has no folder.
+    source.entries[2].previousSignatureKey = LEGACY_REQUEST_SIGNATURE;
+
+    expect(personSignatureKeys(source).sort()).toEqual(
+      [
+        CONFIRM_SIGNATURE,
+        ENTRY_SIGNATURE,
+        LEGACY_REQUEST_SIGNATURE,
+        REQUEST_SIGNATURE,
+        RESTORED_SIGNATURE,
+      ].sort(),
+    );
+    const data = personJson(source);
+    expect(
+      data.eintraege.map((e) => [
+        e.unterschrieben,
+        e.unterschriftEntfernt,
+        e.entfernteUnterschriftDatei,
+      ]),
+    ).toEqual([
+      [true, true, "signaturen/restored-4.png"],
+      [true, true, null],
+      [false, true, "signaturen/legacy-5.png"],
+    ]);
+    expect(JSON.stringify(data)).not.toContain("batch-9");
+  });
+
+  it("marks an entry without a removed signature", () => {
+    expect(
+      personJson().eintraege.map((e) => [
+        e.unterschriftEntfernt,
+        e.entfernteUnterschriftDatei,
+      ]),
+    ).toEqual([
+      [false, null],
+      [false, null],
+      [false, null],
+    ]);
+  });
+
   it("lists requests, assignments, Vertretungen, workshops and pool", () => {
     const data = personJson();
     expect(data.antraege[0]).toMatchObject({
@@ -921,6 +973,11 @@ describe("DataSubjectExportFacade: ZIP", () => {
     const readme = strFromU8(zip["LIESMICH.txt"]);
     expect(readme).toContain("Daten anderer Personen");
     expect(readme).toContain("ihre Unterschrift nicht");
+    // The fields of a removed signature are explained, and images no row
+    // points at any more are named as not included.
+    expect(readme).toContain('"entfernteUnterschriftDatei"');
+    const notIncluded = readme.slice(readme.indexOf("Nicht enthalten"));
+    expect(notIncluded).toContain("Unterschriftsbilder, auf die kein Eintrag");
   });
 
   it("records the export with subject, counts and the SHA-256 of the ZIP, no content", async () => {

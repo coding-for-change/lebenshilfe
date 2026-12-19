@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { cn, getInitials } from "./utils";
 
-// The non-date helpers of src/lib/utils.ts. Its date formatters are covered
-// with the Berlin-time work (PR #408), which rewrites them.
+// The non-date helpers of src/lib/utils.ts. Its date formatters are tested
+// in utils.test.ts.
 
 describe("getInitials", () => {
   it.each([

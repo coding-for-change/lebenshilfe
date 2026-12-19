@@ -3,9 +3,9 @@ import { ExportRequestSchema, PoolExportRequestSchema } from "./schemas";
 
 // The period of a Kostenträger export: from a month to a month, in order, at
 // most 24 months. Whether the period may reach the current month by the
-// Berlin clock is tested with PR #388, which moves that check to Berlin time;
-// here "now" is the middle of November 2026 in every time zone, and every
-// period ends in October 2026 or earlier.
+// Berlin clock is tested in schemas.test.ts (#388); here "now" is the middle
+// of November 2026 in every time zone, and every period ends in October 2026
+// or earlier.
 
 type Month = { year: number; month: number };
 
@@ -96,7 +96,8 @@ describe.each(schemas)("the period of %s", (_, parse) => {
   });
 
   // A period of that one month, so the order and length rules can't refuse
-  // it instead. The lowest year allowed is not pinned (#362 moves it).
+  // it instead. The lowest year allowed (1900, #362) is pinned in
+  // tests/unit/earliest-year.test.ts.
   it.each([
     ["month 0", { year: 2025, month: 0 }, "month"],
     ["month 13", { year: 2025, month: 13 }, "month"],

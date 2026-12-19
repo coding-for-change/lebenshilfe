@@ -78,13 +78,16 @@ export default defineConfig({
       exclude: coverageExclude,
       reporter: ["text-summary", "json", "json-summary", "lcov"],
       reportsDirectory: "./coverage",
-      // A floor for the whole codebase: the coverage measured when it was set,
-      // rounded down to whole percent. These may only be raised, never
+      // A floor for the whole codebase. These may only be raised, never
       // lowered. Raise them when coverage grows. New code is held to 80% of
       // its changed lines by scripts/check-changed-coverage.mjs, which keeps
-      // the totals going up.
-      // Last measured on test/infrastructure (#384), with the test database:
-      // statements 9.06%, branches 8.86%, functions 7.02%, lines 8.76%.
+      // the totals going up. The floor sits below the coverage of a run
+      // without TEST_DATABASE_URL (the database tests skip), so it holds in
+      // local runs too.
+      // Last measured on test/raise-coverage-floor, from main at fe872d8:
+      // with the test database statements 73.59%, branches 70.11%,
+      // functions 67.3%, lines 73.99%; without it statements 56.84%,
+      // branches 58.25%, functions 47.7%, lines 56.88%.
       thresholds: {
         statements: 55,
         branches: 50,

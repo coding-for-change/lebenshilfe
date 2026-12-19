@@ -650,14 +650,14 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-20 (decided by the developer)
 - **Decision:** Before writing new code, look for what already exists (UI components, the helpers in `src/lib`, facades and services, the test helpers in `tests/`) and reuse it. If it almost fits, extend it or move it to a shared place rather than copying it. Logic found twice gets merged; when that is outside the task, the pull request lists the copies and they become a follow-up. In a review, a copy is a note; a copy that already behaves differently from the original should be fixed before merge.
 - **Why:** Copies drift apart: a bug fixed in one copy stays in the other.
-- **Status:** Built: [AGENTS.md], section 2 ("Reuse before you write"), and `skills/review-pr`.
+- **Status:** Built: [AGENTS.md], section 2 ("Reuse before you write"), and the skills `review-pr`, `fix-bug-with-test`, `write-tests-for-area` and `update-branch`.
 
 ### AGENTS.md gets rewritten, section by section
 
 - **Date:** 2026-12-19 (first decided 2026-12-18)
 - **Decision:** AGENTS.md is rewritten section by section, each outline approved by the developer first. Skills go into `skills/`, with a table in AGENTS.md. The first section is "Working with the developer": the agent is a critical sparring partner, issues are often AI-generated and not the source of truth, and decisions are recorded in the pull request. Sections 7 and 8 (the quality gates and the Server Action guards) are kept word for word. Changed 2026-12-19: condensing them was planned.
 - **Why:** To make development hard to get wrong. Sections 7 and 8 describe what the guard scripts and hooks enforce, so a rewording could drift from them.
-- **Status:** Partly built in [#455]: AGENTS.md has its new sections, and the first skill, `review-pr`, is in `skills/`. Planned: the skills `fix-bug-with-test`, `update-branch` and `write-tests-for-area`.
+- **Status:** Built in [#455] and [#457]: AGENTS.md has its new sections, and the skills `review-pr`, `fix-bug-with-test`, `update-branch` and `write-tests-for-area` are in `skills/`.
 
 ### Open: detecting copied code in CI
 
@@ -726,6 +726,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#453]: https://github.com/coding-for-change/lebenshilfe/issues/453
 [#455]: https://github.com/coding-for-change/lebenshilfe/pull/455
 [#456]: https://github.com/coding-for-change/lebenshilfe/issues/456
+[#457]: https://github.com/coding-for-change/lebenshilfe/pull/457
 [#459]: https://github.com/coding-for-change/lebenshilfe/issues/459
 [#460]: https://github.com/coding-for-change/lebenshilfe/issues/460
 [#462]: https://github.com/coding-for-change/lebenshilfe/pull/462

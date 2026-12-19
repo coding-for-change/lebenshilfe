@@ -116,88 +116,86 @@ export async function runInEntryTransaction<T>(
 }
 
 /**
- * An admin's edit of an entry. A signed entry is replaced by an unsigned
- * correction, an unsigned one is changed in place. Each write claims the row
- * on the state read here: live, and signed or not as it was. If it changed in
- * between (the Schulbegleiter withdrew or confirmed it while the admin's
- * dialog was open, or at that very moment), nothing changes and null comes
- * back. A deleted entry is never edited: a "correction" of an entry the
- * Schulbegleiter withdrew could be taken back, and the withdrawn hours would
- * count again with the old signature (review of #380, D1).
+ * An admin's edit of the entry `existing`, read in the transaction `tx`
+ * (runInEntryTransaction, taken by the facade, which checks the edit first).
+ * A signed entry is replaced by an unsigned correction, an unsigned one is
+ * changed in place. Each write claims the row on the state read: live, and
+ * signed or not as it was. If it changed in between (the Schulbegleiter
+ * withdrew or confirmed it while the admin's dialog was open, or at that very
+ * moment), nothing changes and null comes back. A deleted entry is never
+ * edited: a "correction" of an entry the Schulbegleiter withdrew could be
+ * taken back, and the withdrawn hours would count again with the old
+ * signature (review of #380, D1).
  */
 export async function updateWorkEventAsAdmin(
-  id: string,
+  existing: Event,
   input: UpdateWorkEventInput,
   actor: AuditActor,
+  tx: Db,
 ) {
-  return runInEntryTransaction(id, async (tx) => {
-    const existing = await tx.event.findUniqueOrThrow({ where: { id } });
-    const claim = { id, deleted: false, signatureKey: existing.signatureKey };
-    // we care about what the original event looks like, not what admins moved around.
-    if (existing.signatureKey) {
-      const { count } = await tx.event.updateMany({
-        where: claim,
-        data: { deleted: true },
-      });
-      if (count === 0) return null;
-
-      const replacement = await tx.event.create({
-        data: {
-          childId: existing.childId,
-          userId: input.userId ?? existing.userId,
-          type: existing.type,
-          date: input.date
-            ? new Date(`${input.date}T00:00:00.000Z`)
-            : existing.date,
-          startTime:
-            input.startTime !== undefined
-              ? input.startTime
-              : existing.startTime,
-          endTime:
-            input.endTime !== undefined ? input.endTime : existing.endTime,
-          note: input.note !== undefined ? input.note : existing.note,
-          signatureKey: null,
-          deleted: false,
-          replacesEventId: existing.id,
-          // A version of a Vertretung's entry stays linked to its request, so
-          // undoing the Vertretung withdraws the correction too.
-          requestId: existing.requestId,
-        },
-      });
-      await recordAudit(tx, [
-        entryAudit("ENTRY_UPDATED", actor, existing, {
-          mode: "replaced",
-          replacementEventId: replacement.id,
-          ...entryChanges(existing, replacement),
-        }),
-        entryAudit("ENTRY_CREATED", actor, replacement),
-      ]);
-      return replacement;
-    }
-
-    // An unsigned entry (created or corrected by an admin) is changed in
-    // place; the audit record keeps the old values of the structured fields.
+  const { id } = existing;
+  const claim = { id, deleted: false, signatureKey: existing.signatureKey };
+  // we care about what the original event looks like, not what admins moved around.
+  if (existing.signatureKey) {
     const { count } = await tx.event.updateMany({
       where: claim,
-      data: {
-        userId: input.userId ?? undefined,
-        date: input.date ? new Date(`${input.date}T00:00:00.000Z`) : undefined,
-        startTime: input.startTime !== undefined ? input.startTime : undefined,
-        endTime: input.endTime !== undefined ? input.endTime : undefined,
-        note: input.note !== undefined ? input.note : undefined,
-      },
+      data: { deleted: true },
     });
     if (count === 0) return null;
-    const updated = await tx.event.findUniqueOrThrow({ where: { id } });
-    await recordAudit(
-      tx,
+
+    const replacement = await tx.event.create({
+      data: {
+        childId: existing.childId,
+        userId: input.userId ?? existing.userId,
+        type: existing.type,
+        date: input.date
+          ? new Date(`${input.date}T00:00:00.000Z`)
+          : existing.date,
+        startTime:
+          input.startTime !== undefined ? input.startTime : existing.startTime,
+        endTime: input.endTime !== undefined ? input.endTime : existing.endTime,
+        note: input.note !== undefined ? input.note : existing.note,
+        signatureKey: null,
+        deleted: false,
+        replacesEventId: existing.id,
+        // A version of a Vertretung's entry stays linked to its request, so
+        // undoing the Vertretung withdraws the correction too.
+        requestId: existing.requestId,
+      },
+    });
+    await recordAudit(tx, [
       entryAudit("ENTRY_UPDATED", actor, existing, {
-        mode: "in-place",
-        ...entryChanges(existing, updated),
+        mode: "replaced",
+        replacementEventId: replacement.id,
+        ...entryChanges(existing, replacement),
       }),
-    );
-    return updated;
+      entryAudit("ENTRY_CREATED", actor, replacement),
+    ]);
+    return replacement;
+  }
+
+  // An unsigned entry (created or corrected by an admin) is changed in
+  // place; the audit record keeps the old values of the structured fields.
+  const { count } = await tx.event.updateMany({
+    where: claim,
+    data: {
+      userId: input.userId ?? undefined,
+      date: input.date ? new Date(`${input.date}T00:00:00.000Z`) : undefined,
+      startTime: input.startTime !== undefined ? input.startTime : undefined,
+      endTime: input.endTime !== undefined ? input.endTime : undefined,
+      note: input.note !== undefined ? input.note : undefined,
+    },
   });
+  if (count === 0) return null;
+  const updated = await tx.event.findUniqueOrThrow({ where: { id } });
+  await recordAudit(
+    tx,
+    entryAudit("ENTRY_UPDATED", actor, existing, {
+      mode: "in-place",
+      ...entryChanges(existing, updated),
+    }),
+  );
+  return updated;
 }
 
 // Every delete by an admin is a soft delete, signed or not: the row stays (and

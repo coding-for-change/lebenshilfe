@@ -81,6 +81,7 @@
     "createIndirectEventByNameAction": "requireAuth",
     "createPoolWorkEventAction": "requireAuth",
     "deleteEventAction": "requireAuth",
+    "rejectCorrectionAction": "requireAuth",
     "submitMonthlyReportAction": "requireAuth"
   },
   "src/features/users/actions.ts": {

@@ -4,6 +4,7 @@ import { serverAction } from "@/lib/server-action";
 
 import { revalidatePath } from "next/cache";
 import { requireAuth, requireAdmin } from "@/lib/auth-guards";
+import { auditActor } from "@/lib/audit";
 import { VertretungRequestsFacade } from "./facade";
 import type {
   CreateVertretungRequestInput,
@@ -24,8 +25,8 @@ function revalidateVertretungPaths() {
 
 export const createVertretungRequestAction = serverAction(
   async (input: CreateVertretungRequestInput) => {
-    const user = await requireAuth();
-    await VertretungRequestsFacade.create(user.id, input);
+    const actor = auditActor(await requireAuth());
+    await VertretungRequestsFacade.create(actor, input);
     revalidateVertretungPaths();
   },
 );
@@ -39,44 +40,44 @@ export const lookupVertretungPrefillAction = serverAction(
 
 export const resolveVertretungRequestAction = serverAction(
   async (id: string, input: ResolveVertretungRequestInput) => {
-    const admin = await requireAdmin();
-    await VertretungRequestsFacade.resolve(id, admin.id, input);
+    const actor = auditActor(await requireAdmin());
+    await VertretungRequestsFacade.resolve(id, actor, input);
     revalidateVertretungPaths();
   },
 );
 
 export const rejectVertretungRequestAction = serverAction(
   async (id: string) => {
-    const admin = await requireAdmin();
-    await VertretungRequestsFacade.reject(id, admin.id);
+    const actor = auditActor(await requireAdmin());
+    await VertretungRequestsFacade.reject(id, actor);
     revalidateVertretungPaths();
   },
 );
 
 export const deleteOwnVertretungRequestAction = serverAction(
   async (id: string) => {
-    const user = await requireAuth();
-    await VertretungRequestsFacade.deleteOwn(id, user.id);
+    const actor = auditActor(await requireAuth());
+    await VertretungRequestsFacade.deleteOwn(id, actor);
     revalidateVertretungPaths();
   },
 );
 
 export const deleteOwnVertretungAction = serverAction(async (id: string) => {
-  const user = await requireAuth();
-  await VertretungRequestsFacade.deleteOwnVertretung(id, user.id);
+  const actor = auditActor(await requireAuth());
+  await VertretungRequestsFacade.deleteOwnVertretung(id, actor);
   revalidateVertretungPaths();
 });
 
 export const resolveIndirectRequestAction = serverAction(
   async (id: string, input: ResolveIndirectRequestInput) => {
-    const admin = await requireAdmin();
-    await VertretungRequestsFacade.resolveIndirect(id, admin.id, input);
+    const actor = auditActor(await requireAdmin());
+    await VertretungRequestsFacade.resolveIndirect(id, actor, input);
     revalidateVertretungPaths();
   },
 );
 
 export const rejectIndirectRequestAction = serverAction(async (id: string) => {
-  const admin = await requireAdmin();
-  await VertretungRequestsFacade.reject(id, admin.id);
+  const actor = auditActor(await requireAdmin());
+  await VertretungRequestsFacade.reject(id, actor);
   revalidateVertretungPaths();
 });

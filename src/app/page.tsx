@@ -44,6 +44,7 @@ export default async function LandingPage() {
 
   const [
     events,
+    awaitingConfirmation,
     schedules,
     lockedMonthKeys,
     profile,
@@ -54,6 +55,9 @@ export default async function LandingPage() {
     pendingIndirectRequests,
   ] = await Promise.all([
     TimesheetFacade.getEventsInRange(user.id, rangeStart, rangeEnd),
+    // Not cut to the range above: an admin can restore or correct an entry of
+    // any month, and it is billed only once the Schulbegleiter confirms it.
+    TimesheetFacade.listEntriesAwaitingConfirmation(user.id),
     TimesheetFacade.getSchedulesForChildren(regularChildIds),
     TimesheetFacade.listLockedMonthKeys(user.id),
     SchoolAssistantsFacade.getByEmail(user.email),
@@ -110,6 +114,7 @@ export default async function LandingPage() {
       inPool={!!profile?.poolId}
       assignedChildren={assignedChildren}
       events={events}
+      awaitingConfirmation={awaitingConfirmation}
       schedules={schedules}
       lockedMonthKeys={lockedMonthKeys}
       childAbsences={visibleAbsences.map((a) => ({

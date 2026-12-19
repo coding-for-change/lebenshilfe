@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The real chain runs: action → use case → facade. Only the edges are mocked:
 // the session, the database services, the invitations feature and the logger.
+// The deletion transaction is simulated: runInTransaction hands `TX` to the
+// services, so the tests can check what runs inside it.
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth-guards", () => ({
   requireAdmin: vi.fn(async () => ({ id: "admin-1", role: "ADMIN" })),
@@ -24,6 +26,9 @@ vi.mock("./services", async (importOriginal) => {
     findDeletionImpact: vi.fn(),
     deleteProfileById: vi.fn(),
     deleteSignatureFiles: vi.fn(),
+    runInTransaction: vi.fn(),
+    lockProfileForDeletion: vi.fn(),
+    recordSignatureFilesDeleted: vi.fn(),
   };
 });
 
@@ -43,6 +48,8 @@ import * as services from "./services";
 
 const PROFILE_ID = "profile-1";
 const USER_ID = "user-1";
+const ADMIN = { userId: "admin-1", role: "ADMIN" };
+const TX = { transaction: "deletion" };
 const USER_FOLDERS = [
   "signatures/events/user-1/",
   "signatures/monthly/user-1/",
@@ -104,6 +111,10 @@ function setup(impact: Impact) {
       unlistedFolders: [],
     }),
   );
+  vi.mocked(services.runInTransaction).mockImplementation(async (fn) =>
+    fn(TX as never),
+  );
+  vi.mocked(services.recordSignatureFilesDeleted).mockResolvedValue(undefined);
 }
 
 function deleteWith(confirmation?: string) {
@@ -148,9 +159,14 @@ describe("deleteSchoolAssistantAction: typed confirmation", () => {
       ),
     ).resolves.toEqual({ success: true });
 
-    expect(services.deleteProfileById).toHaveBeenCalledWith(PROFILE_ID, {
-      allowAccountDeletion: true,
-    });
+    expect(services.deleteProfileById).toHaveBeenCalledWith(
+      PROFILE_ID,
+      {
+        allowAccountDeletion: true,
+        audit: expect.objectContaining({ actor: ADMIN }),
+      },
+      TX,
+    );
     expect(InvitationFacade.cancelOpenForEmail).toHaveBeenCalledWith(
       "sb@example.org",
     );
@@ -160,9 +176,11 @@ describe("deleteSchoolAssistantAction: typed confirmation", () => {
     setup(pendingInvitationImpact);
 
     await expect(deleteWith(undefined)).resolves.toEqual({ success: true });
-    expect(services.deleteProfileById).toHaveBeenCalledWith(PROFILE_ID, {
-      allowAccountDeletion: false,
-    });
+    expect(services.deleteProfileById).toHaveBeenCalledWith(
+      PROFILE_ID,
+      expect.objectContaining({ allowAccountDeletion: false }),
+      TX,
+    );
     expect(services.deleteSignatureFiles).not.toHaveBeenCalled();
   });
 
@@ -198,9 +216,11 @@ describe("deleteSchoolAssistantAction: typed confirmation", () => {
     setup(impactWithAccount(Role.ADMIN));
 
     await expect(deleteWith(undefined)).resolves.toEqual({ success: true });
-    expect(services.deleteProfileById).toHaveBeenCalledWith(PROFILE_ID, {
-      allowAccountDeletion: false,
-    });
+    expect(services.deleteProfileById).toHaveBeenCalledWith(
+      PROFILE_ID,
+      expect.objectContaining({ allowAccountDeletion: false }),
+      TX,
+    );
     expect(services.deleteSignatureFiles).not.toHaveBeenCalled();
   });
 
@@ -298,6 +318,100 @@ describe("deleteSchoolAssistantAction: signature files", () => {
         signatureFilesFailed: 2,
       }),
     );
+  });
+});
+
+describe("deleteSchoolAssistantAction: audit log", () => {
+  it("checks and records the counts in the deletion transaction, after locking", async () => {
+    setup(impactWithAccount());
+
+    await deleteWith(DELETION_CONFIRMATION_PHRASE);
+
+    expect(services.lockProfileForDeletion).toHaveBeenCalledWith(
+      PROFILE_ID,
+      TX,
+    );
+    expect(services.findDeletionImpact).toHaveBeenCalledWith(PROFILE_ID, TX);
+    const locked = vi.mocked(services.lockProfileForDeletion).mock
+      .invocationCallOrder[0];
+    const counted = vi.mocked(services.findDeletionImpact).mock
+      .invocationCallOrder[0];
+    expect(locked).toBeLessThan(counted);
+    expect(services.deleteProfileById).toHaveBeenCalledWith(
+      PROFILE_ID,
+      {
+        allowAccountDeletion: true,
+        audit: {
+          actor: ADMIN,
+          details: {
+            account: "deleted",
+            typedConfirmation: true,
+            deleted: {
+              entries: {
+                total: 412,
+                signed: 398,
+                firstDate: "2025-09-03",
+                lastDate: "2026-12-10",
+                history: 4,
+              },
+              monthlyReports: 15,
+              requests: { total: 2, open: 1 },
+              assignedChildren: 3,
+              vertretungen: 2,
+              workshopAttendances: 1,
+            },
+          },
+        },
+      },
+      TX,
+    );
+  });
+
+  it("records the signature file deletion afterwards, with counts only", async () => {
+    setup(impactWithAccount());
+    vi.mocked(services.deleteSignatureFiles).mockResolvedValue({
+      deleted: 1,
+      failed: ["signatures/monthly/user-1/2026-11.png"],
+      unlistedFolders: [],
+    });
+
+    await deleteWith(DELETION_CONFIRMATION_PHRASE);
+
+    expect(services.recordSignatureFilesDeleted).toHaveBeenCalledWith(ADMIN, {
+      profileId: PROFILE_ID,
+      userId: USER_ID,
+      deleted: 1,
+      failed: 1,
+    });
+    const fileDelete = vi.mocked(services.deleteSignatureFiles).mock
+      .invocationCallOrder[0];
+    const recorded = vi.mocked(services.recordSignatureFilesDeleted).mock
+      .invocationCallOrder[0];
+    expect(fileDelete).toBeLessThan(recorded);
+  });
+
+  it("does not fail a done deletion when the file record cannot be written", async () => {
+    setup(impactWithAccount());
+    vi.mocked(services.recordSignatureFilesDeleted).mockRejectedValue(
+      new Error("database down"),
+    );
+
+    await expect(deleteWith(DELETION_CONFIRMATION_PHRASE)).resolves.toEqual({
+      success: true,
+    });
+    expect(InvitationFacade.cancelOpenForEmail).toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ profileId: PROFILE_ID, deleted: 2, failed: 0 }),
+      expect.any(String),
+    );
+  });
+
+  it("writes no file record when no account was deleted", async () => {
+    setup(impactWithAccount(Role.ADMIN));
+
+    await deleteWith(undefined);
+
+    expect(services.recordSignatureFilesDeleted).not.toHaveBeenCalled();
   });
 });
 

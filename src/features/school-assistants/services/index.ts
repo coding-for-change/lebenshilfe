@@ -1,6 +1,6 @@
 import "server-only";
 
-import { prisma } from "@/lib/prisma";
+import { prisma, type Db } from "@/lib/prisma";
 import { deleteObjects, listObjectKeys } from "@/lib/storage";
 import {
   Prisma,
@@ -9,6 +9,7 @@ import {
   EventType,
   PendingVertretungStatus,
 } from "@/generated/prisma";
+import { recordAudit, type AuditActor, type AuditDetails } from "@/lib/audit";
 
 export type ProfileWithAttendances = Prisma.SchoolAssistantProfileGetPayload<{
   include: { attendances: { include: { workshop: true } }; pool: true };
@@ -115,6 +116,30 @@ export async function updateProfilePartial(args: {
 }
 
 /**
+ * Runs `fn` in one database transaction, see `SchoolAssistantsFacade.delete`.
+ * The cascade of a long-serving Schulbegleiter (thousands of entries) must
+ * not hit Prisma's default 5 s limit for interactive transactions.
+ */
+export async function runInTransaction<T>(fn: (tx: Db) => Promise<T>) {
+  return prisma.$transaction(fn, { timeout: 30_000 });
+}
+
+/**
+ * Locks the profile row and its account row until the transaction ends. Adding
+ * an entry, report, request, assignment, Vertretung or workshop attendance for
+ * them waits for the lock (its foreign-key check reads the locked row), so the
+ * counts read after this in the same transaction are exactly what the delete
+ * removes. Run it first in the deletion transaction.
+ */
+export async function lockProfileForDeletion(profileId: string, tx: Db) {
+  const [profile] = await tx.$queryRaw<{ userId: string | null }[]>`
+    SELECT userId FROM school_assistant_profile WHERE id = ${profileId} FOR UPDATE`;
+  if (profile?.userId) {
+    await tx.$queryRaw`SELECT id FROM \`user\` WHERE id = ${profile.userId} FOR UPDATE`;
+  }
+}
+
+/**
  * Thrown by deleteProfileById when the profile's account is a Schulbegleiter
  * login but the caller did not allow deleting it. Nothing is deleted then.
  */
@@ -128,8 +153,10 @@ export class AccountDeletionNotAllowedError extends Error {
 /**
  * Deletes the profile and, if it is linked to a Schulbegleiter login, that
  * account with everything that hangs on it (entries, monthly reports,
- * requests: database cascade). Everything runs in one transaction: if any
- * step fails, nothing is deleted.
+ * requests: database cascade), on purpose (data minimisation). Everything
+ * runs in one transaction, the caller's `db` if given: if any step fails,
+ * nothing is deleted. The SCHOOL_ASSISTANT_DELETED audit record is written in
+ * the same transaction; `audit.details` are the counts the caller read in it.
  *
  * Only a Schulbegleiter login goes with its profile. If the linked account
  * has since become an Admin or Hauptadmin, it stays: deleting a Schulbegleiter
@@ -137,57 +164,94 @@ export class AccountDeletionNotAllowedError extends Error {
  * but `allowAccountDeletion` is false, the transaction is rolled back and
  * AccountDeletionNotAllowedError is thrown.
  *
- * Returns null if the profile does not exist. Otherwise `deletedAccountId` is
- * the ID of the account that was really deleted (null if none was), and
- * `signatureKeys` the storage keys its rows pointed at, read in the same
- * transaction just before they were deleted (empty if no account was).
+ * Returns null if the profile does not exist (nothing is recorded then).
+ * Otherwise `deletedAccountId` is the ID of the account that was really
+ * deleted (null if none was), and `signatureKeys` the storage keys its rows
+ * pointed at, read in the same transaction just before they were deleted
+ * (empty if no account was).
  */
 export async function deleteProfileById(
   profileId: string,
-  options: { allowAccountDeletion: boolean },
+  options: {
+    allowAccountDeletion: boolean;
+    audit: { actor: AuditActor; details: AuditDetails };
+  },
+  db?: Db,
 ): Promise<{
   deletedAccountId: string | null;
   signatureKeys: string[];
 } | null> {
-  return prisma.$transaction(
-    async (tx) => {
-      const profile = await tx.schoolAssistantProfile.findUnique({
-        where: { id: profileId },
-        select: { userId: true },
-      });
-      if (!profile) return null;
+  const run = async (tx: Db) => {
+    const profile = await tx.schoolAssistantProfile.findUnique({
+      where: { id: profileId },
+      select: { userId: true },
+    });
+    if (!profile) return null;
 
-      const { userId } = profile;
-      const signatureKeys = userId
-        ? await listSignatureKeysForUser(userId, tx)
-        : [];
-      await tx.schoolAssistantProfile.delete({ where: { id: profileId } });
-      if (!userId) return { deletedAccountId: null, signatureKeys: [] };
+    const { userId } = profile;
+    const signatureKeys = userId
+      ? await listSignatureKeysForUser(userId, tx)
+      : [];
+    await tx.schoolAssistantProfile.delete({ where: { id: profileId } });
 
+    let deletedAccountId: string | null = null;
+    if (userId) {
       // The role condition decides, at the moment of the delete, whether the
       // account goes; the caller acts on this result, not on an earlier read.
       const { count } = await tx.user.deleteMany({
         where: { id: userId, role: Role.SCHOOL_ASSISTANT },
       });
-      if (count === 0) return { deletedAccountId: null, signatureKeys: [] };
-      if (!options.allowAccountDeletion) {
-        throw new AccountDeletionNotAllowedError();
+      if (count > 0) {
+        if (!options.allowAccountDeletion) {
+          throw new AccountDeletionNotAllowedError();
+        }
+        deletedAccountId = userId;
       }
-      return { deletedAccountId: userId, signatureKeys };
-    },
-    // The cascade of a long-serving Schulbegleiter (thousands of entries) must
-    // not hit Prisma's default 5 s limit for interactive transactions.
-    { timeout: 30_000 },
-  );
+    }
+
+    await recordAudit(tx, {
+      actor: options.audit.actor,
+      action: "SCHOOL_ASSISTANT_DELETED",
+      objectType: "SchoolAssistantProfile",
+      objectId: profileId,
+      subjectUserId: userId,
+      details: options.audit.details,
+    });
+    return {
+      deletedAccountId,
+      signatureKeys: deletedAccountId ? signatureKeys : [],
+    };
+  };
+  return db ? run(db) : runInTransaction(run);
+}
+
+/**
+ * Records what became of the signature files after a deletion. Storage is not
+ * part of the database transaction, so this is a record of its own: counts
+ * only, no storage keys.
+ */
+export async function recordSignatureFilesDeleted(
+  actor: AuditActor,
+  args: { profileId: string; userId: string; deleted: number; failed: number },
+) {
+  await recordAudit(prisma, {
+    actor,
+    action: "SIGNATURE_FILES_DELETED",
+    objectType: "SchoolAssistantProfile",
+    objectId: args.profileId,
+    subjectUserId: args.userId,
+    details: { deleted: args.deleted, failed: args.failed },
+  });
 }
 
 /**
  * Raw counts of everything that is deleted with a profile, see
  * `SchoolAssistantsFacade.getDeletionSummary`. `user` is null when no account
- * is linked; the counts under it are only read when there is one.
+ * is linked; the counts under it are only read when there is one. The same
+ * counts go into the audit record when read in the deletion transaction.
  */
-export async function findDeletionImpact(profileId: string) {
-  const profile = await prisma.schoolAssistantProfile.findUnique({
+export async function findDeletionImpact(profileId: string, db: Db = prisma) {
+  const profile = await db.schoolAssistantProfile.findUnique({
     where: { id: profileId },
     select: {
       userId: true,
@@ -199,7 +263,7 @@ export async function findDeletionImpact(profileId: string) {
   });
   if (!profile) return null;
 
-  const assignedChildren = await prisma.childAssignment.findMany({
+  const assignedChildren = await db.childAssignment.findMany({
     where: { profileId },
     select: { childId: true },
     distinct: ["childId"],
@@ -222,21 +286,21 @@ export async function findDeletionImpact(profileId: string) {
     requests,
     openRequests,
   ] = await Promise.all([
-    prisma.event.count({ where: { userId, deleted: false } }),
-    prisma.event.count({
+    db.event.count({ where: { userId, deleted: false } }),
+    db.event.count({
       where: { userId, deleted: false, signatureKey: { not: null } },
     }),
-    prisma.event.aggregate({
+    db.event.aggregate({
       where: { userId, deleted: false },
       _min: { date: true },
       _max: { date: true },
     }),
-    prisma.event.count({ where: { userId, deleted: true } }),
-    prisma.monthlyReport.count({ where: { userId } }),
-    prisma.pendingVertretungRequest.count({
+    db.event.count({ where: { userId, deleted: true } }),
+    db.monthlyReport.count({ where: { userId } }),
+    db.pendingVertretungRequest.count({
       where: { substituteUserId: userId },
     }),
-    prisma.pendingVertretungRequest.count({
+    db.pendingVertretungRequest.count({
       where: {
         substituteUserId: userId,
         status: PendingVertretungStatus.PENDING,
@@ -265,6 +329,11 @@ export async function findDeletionImpact(profileId: string) {
  * Storage keys of every signature image that a row of the user points at:
  * entry and confirmation signatures, the supervisor signatures on monthly
  * reports and the signatures on Vertretung and indirect-service requests.
+ * Also the signature a restore took off an entry (`previousSignatureKey`),
+ * whose image is kept as evidence until the person is deleted. Such an entry
+ * may have been moved to this person afterwards (an admin's edit of an
+ * unsigned entry changes it in place); its image is then left alone while a
+ * row of someone else still points at it.
  * Files whose row is already gone are not found here; see
  * signatureFolderPrefixes.
  */
@@ -275,11 +344,16 @@ export async function listSignatureKeysForUser(
     "event" | "monthlyReport" | "pendingVertretungRequest"
   > = prisma,
 ): Promise<string[]> {
-  const [events, reports, requests] = await Promise.all([
+  const [events, restored, reports, requests] = await Promise.all([
     db.event.findMany({
       where: { userId, signatureKey: { not: null } },
       select: { signatureKey: true },
       distinct: ["signatureKey"],
+    }),
+    db.event.findMany({
+      where: { userId, previousSignatureKey: { not: null } },
+      select: { previousSignatureKey: true },
+      distinct: ["previousSignatureKey"],
     }),
     db.monthlyReport.findMany({
       where: { userId },
@@ -294,7 +368,54 @@ export async function listSignatureKeysForUser(
   for (const e of events) if (e.signatureKey) keys.add(e.signatureKey);
   for (const r of reports) keys.add(r.supervisorSignatureKey);
   for (const r of requests) keys.add(r.signatureKey);
+
+  const previous = restored.flatMap((e) =>
+    e.previousSignatureKey && !keys.has(e.previousSignatureKey)
+      ? [e.previousSignatureKey]
+      : [],
+  );
+  const usedByOthers = await signatureKeysUsedByOthers(userId, previous, db);
+  for (const key of previous) if (!usedByOthers.has(key)) keys.add(key);
   return [...keys];
+}
+
+/** Which of `keys` a row of someone other than `userId` points at. */
+async function signatureKeysUsedByOthers(
+  userId: string,
+  keys: string[],
+  db: Pick<
+    Prisma.TransactionClient,
+    "event" | "monthlyReport" | "pendingVertretungRequest"
+  >,
+): Promise<Set<string>> {
+  if (keys.length === 0) return new Set();
+  const [events, reports, requests] = await Promise.all([
+    db.event.findMany({
+      where: {
+        userId: { not: userId },
+        OR: [
+          { signatureKey: { in: keys } },
+          { previousSignatureKey: { in: keys } },
+        ],
+      },
+      select: { signatureKey: true, previousSignatureKey: true },
+    }),
+    db.monthlyReport.findMany({
+      where: { userId: { not: userId }, supervisorSignatureKey: { in: keys } },
+      select: { supervisorSignatureKey: true },
+    }),
+    db.pendingVertretungRequest.findMany({
+      where: { substituteUserId: { not: userId }, signatureKey: { in: keys } },
+      select: { signatureKey: true },
+    }),
+  ]);
+  return new Set(
+    [
+      ...events.flatMap((e) => [e.signatureKey, e.previousSignatureKey]),
+      ...reports.map((r) => r.supervisorSignatureKey),
+      ...requests.map((r) => r.signatureKey),
+    ].filter((key): key is string => key !== null),
+  );
 }
 
 /**

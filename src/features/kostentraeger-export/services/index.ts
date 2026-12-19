@@ -2,6 +2,12 @@ import "server-only";
 
 import { prisma } from "@/lib/prisma";
 import { EventType, type Prisma } from "@/generated/prisma";
+import { recordAudit, type AuditEntry } from "@/lib/audit";
+
+/** An export changes no data, so its audit record is a write of its own. */
+export async function insertExportAuditRecord(entry: AuditEntry) {
+  await recordAudit(prisma, entry);
+}
 
 export type ExportChild = {
   id: string;

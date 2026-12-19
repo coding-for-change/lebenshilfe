@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { describe } from "vitest";
+import { describe, expect } from "vitest";
 import { prisma } from "@/lib/prisma";
 import {
   EventType,
@@ -7,15 +7,15 @@ import {
   type Prisma,
   type PrismaClient,
 } from "@/generated/prisma";
+import type { ActionResult } from "@/lib/action-result";
 import type { TestUser } from "../session";
 import { isTestDatabaseName } from "../test-database";
 
 // Origin: describeDb and resetDatabase from tests/db/helpers.ts on
-// feat/data-subject-export (#381). The fixtures below (createUser,
-// createSchoolAssistant, createChild, assign, createEntry) come with the
-// Schulbegleiter deletion tests (#378); the other fixtures there
-// (auditRecords, ...) and ok()/asText() belong to the feature PRs whose tests
-// use them.
+// feat/data-subject-export (#381). createUser, createSchoolAssistant,
+// createChild, assign and createEntry come with the Schulbegleiter deletion
+// tests (#378); SIGNATURE, auditRecords and ok()/asText() come with the audit
+// log tests (#380).
 
 /** Runs only with a test database (TEST_DATABASE_URL, see tests/setup.ts). */
 export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);
@@ -54,6 +54,9 @@ export async function resetDatabase(client: PrismaClient = prisma) {
     }
   });
 }
+
+/** A signature as the timesheet forms send it (≥ 100 base64 characters). */
+export const SIGNATURE = "A".repeat(120);
 
 export async function createUser(
   role: Role,
@@ -123,4 +126,43 @@ export async function createEntry(
       ...data,
     },
   });
+}
+
+/**
+ * Every row of every table (except Prisma's migration history), each table's
+ * rows in a fixed order. Two snapshots are equal only if nothing was written in
+ * between.
+ */
+export async function databaseSnapshot() {
+  const tables = await prisma.$queryRawUnsafe<{ name: string }[]>(
+    "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> '_prisma_migrations' ORDER BY table_name",
+  );
+  const snapshot: Record<string, unknown[]> = {};
+  for (const { name } of tables) {
+    const rows = await prisma.$queryRawUnsafe<unknown[]>(
+      `SELECT * FROM \`${name}\``,
+    );
+    snapshot[name] = rows
+      .map((row) => [asText(row), row] as const)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, row]) => row);
+  }
+  return snapshot;
+}
+
+export async function auditRecords(where: Prisma.AuditLogWhereInput = {}) {
+  return prisma.auditLog.findMany({ where, orderBy: { id: "asc" } });
+}
+
+/** Unwraps a Server Action result, failing the test on { ok: false }. */
+export function ok<T>(result: ActionResult<T>): T {
+  if (!result.ok) expect.fail(`action failed: ${result.error}`);
+  return result.data;
+}
+
+/** All of a value as text, to check that something is not in it. */
+export function asText(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    typeof v === "bigint" ? v.toString() : v,
+  );
 }

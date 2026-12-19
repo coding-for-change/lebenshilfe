@@ -14,6 +14,7 @@ import {
 } from "./services";
 import { Role } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
+import type { AuditActor } from "@/lib/audit";
 
 type Invitation = NonNullable<
   Awaited<ReturnType<typeof findInvitationByToken>>
@@ -26,26 +27,31 @@ export type InvitationTokenState =
 
 export const InvitationFacade = {
   // Sends a new invitation. Any other open invitation for this email is closed
-  // first: one email has at most one working link, so an old link can never
-  // decide the role (e.g. an old Schulbegleiter link after an Admin invite).
+  // with it (in its transaction): one email has at most one working link, so
+  // an old link can never decide the role (e.g. an old Schulbegleiter link
+  // after an Admin invite).
   async generateAndSendInvite(
+    actor: AuditActor,
     email: string,
     role: Role = Role.SCHOOL_ASSISTANT,
   ) {
     CreateInvitationSchema.parse({ email, role });
-    const replaced = await expireUnusedInvitationsForEmail(email);
     return processNewInvitation(email, role, {
-      replacesEarlier: replaced.count > 0,
+      actor,
+      action: "USER_INVITED",
     });
   },
 
   // Resends with the role of the invitation being resent. (It used to take the
   // role of the newest invitation for the email, so a resend from the
   // Schulbegleiter list could go out as an Admin invite and vice versa.)
-  async regenerateAndSend(email: string, role: Role) {
+  async regenerateAndSend(actor: AuditActor, email: string, role: Role) {
     CreateInvitationSchema.parse({ email, role });
-    await expireUnusedInvitationsForEmail(email);
-    return processNewInvitation(email, role, { replacesEarlier: true });
+    return processNewInvitation(email, role, {
+      replacesEarlier: true,
+      actor,
+      action: "INVITATION_RESENT",
+    });
   },
 
   // What the onboarding page should say about a link. Never throws.
@@ -87,7 +93,7 @@ export const InvitationFacade = {
   },
 
   // Cancel a pending invitation by expiring it. Idempotent.
-  async cancelById(id: string) {
+  async cancelById(actor: AuditActor, id: string) {
     const invitation = await findInvitationById(id);
     if (!invitation) {
       throw new UserError("Einladung nicht gefunden.");
@@ -97,7 +103,7 @@ export const InvitationFacade = {
         "Eingelöste Einladungen können nicht widerrufen werden.",
       );
     }
-    await expireInvitationById(id);
+    await expireInvitationById(id, actor);
     return invitation;
   },
 };

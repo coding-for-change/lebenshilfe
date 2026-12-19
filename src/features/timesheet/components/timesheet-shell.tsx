@@ -100,6 +100,12 @@ type Props = {
   currentUser: { id: string; name: string; email: string };
   assignedChildren: ChildOption[];
   events: EventWithChild[];
+  /**
+   * Work and indirect entries an admin created, corrected or restored on the
+   * user's behalf, which await their confirming signature. Of any date, not
+   * only of the range `events` covers.
+   */
+  awaitingConfirmation: EventWithChild[];
   schedules: Schedule[];
   lockedMonthKeys: string[];
   childAbsences: ChildAbsenceItem[];
@@ -139,6 +145,7 @@ export function SchoolAssistantApp({
   currentUser,
   assignedChildren,
   events,
+  awaitingConfirmation,
   schedules,
   lockedMonthKeys,
   childAbsences,
@@ -182,17 +189,6 @@ export function SchoolAssistantApp({
     }
     setActiveTab(id);
   };
-
-  // Work and indirect entries an admin created or edited on the
-  // Schulbegleiter's behalf are stored without a signatureKey. They await the Schulbegleiter's confirming
-  // signature (soft-deleted originals are already filtered server-side).
-  const unconfirmedWorkEvents = useMemo(
-    () =>
-      events.filter(
-        (e) => (e.type === "WORK" || e.type === "INDIRECT") && !e.signatureKey,
-      ),
-    [events],
-  );
 
   const greeting = useMemo(() => greet(currentUser.name), [currentUser.name]);
 
@@ -425,10 +421,10 @@ export function SchoolAssistantApp({
         />
 
         <ConfirmChangesDialog
-          open={unconfirmedWorkEvents.length > 0 && !confirmDismissed}
+          open={awaitingConfirmation.length > 0 && !confirmDismissed}
           onLater={() => setConfirmDismissed(true)}
           onConfirmed={() => setConfirmDismissed(true)}
-          events={unconfirmedWorkEvents.map((e) => ({
+          events={awaitingConfirmation.map((e) => ({
             id: e.id,
             date: e.date,
             startTime: e.startTime,

@@ -85,8 +85,8 @@ export function ConfirmChangesDialog({
             </DialogTitle>
             <DialogDescription>
               {events.length === 1
-                ? "Ein Eintrag wurde von der Verwaltung erstellt oder geändert. Bitte prüfen und signieren Sie ihn, um ihn zu bestätigen."
-                : `${events.length} Einträge wurden von der Verwaltung erstellt oder geändert. Bitte prüfen und signieren Sie sie, um sie zu bestätigen.`}
+                ? "Ein Eintrag wurde von der Verwaltung erstellt, geändert oder wiederhergestellt. Bitte prüfen und signieren Sie ihn, um ihn zu bestätigen."
+                : `${events.length} Einträge wurden von der Verwaltung erstellt, geändert oder wiederhergestellt. Bitte prüfen und signieren Sie sie, um sie zu bestätigen.`}
             </DialogDescription>
           </DialogHeader>
 
@@ -118,7 +118,10 @@ export function ConfirmChangesDialog({
                     </span>
                   </div>
                   <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-                    <span>{formatDateLong(ev.date)}</span>
+                    {/* With the year: an entry can be from any month. */}
+                    <span>
+                      {formatDateLong(ev.date)} {ev.date.getUTCFullYear()}
+                    </span>
                     {dur && (
                       <Badge
                         variant="secondary"

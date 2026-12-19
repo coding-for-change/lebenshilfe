@@ -1,8 +1,20 @@
 import "server-only";
 
-import { prisma } from "@/lib/prisma";
-import { EventType, type Prisma } from "@/generated/prisma";
+import { prisma, type Db } from "@/lib/prisma";
+import { EventType, type Event, type Prisma } from "@/generated/prisma";
+import { UserError } from "@/lib/action-result";
+import { deleteObjects } from "@/lib/storage";
+import { isBilledEntryType } from "../billed-entries";
+import {
+  entryAudit,
+  entryChanges,
+  recordAudit,
+  type AuditActor,
+} from "@/lib/audit";
 import type { WorkEventInput, UpdateWorkEventInput } from "../schemas";
+
+/** The transaction client the facade hands back to these services. */
+export type { Db };
 
 export type ChildWorkEvent = Prisma.EventGetPayload<{
   include: { user: true };
@@ -46,52 +58,124 @@ export async function getEventDateBoundsForChild(
   return { earliest: _min.date, latest: _max.date };
 }
 
-export async function createWorkEventAsAdmin(input: WorkEventInput) {
-  return prisma.event.create({
-    data: {
-      childId: input.childId,
-      userId: input.userId,
-      type: EventType.WORK,
-      date: new Date(`${input.date}T00:00:00.000Z`),
-      startTime: input.startTime,
-      endTime: input.endTime,
-      note: input.note ?? null,
-    },
+export async function createWorkEventAsAdmin(
+  input: WorkEventInput,
+  actor: AuditActor,
+) {
+  return prisma.$transaction(async (tx) => {
+    const event = await tx.event.create({
+      data: {
+        childId: input.childId,
+        userId: input.userId,
+        type: EventType.WORK,
+        date: new Date(`${input.date}T00:00:00.000Z`),
+        startTime: input.startTime,
+        endTime: input.endTime,
+        note: input.note ?? null,
+      },
+    });
+    await recordAudit(tx, entryAudit("ENTRY_CREATED", actor, event));
+    return event;
   });
 }
 
+/**
+ * Locks the child's row until the transaction ends (SELECT … FOR UPDATE).
+ * The admin changes that touch two versions of an entry (an edit of a signed
+ * entry, a restore, taking back a correction) take it first, before they read
+ * or lock any entry (runInEntryTransaction). So two of them never lock the
+ * same two entries in opposite order, which would deadlock: they run one
+ * after the other for a child. A new entry for the child waits for the lock
+ * too, since its foreign-key check reads the locked row; so what a take-back
+ * checks after taking it is everything there is.
+ */
+export async function lockChildEntries(childId: string, tx: Db) {
+  await tx.$queryRaw`SELECT id FROM child WHERE id = ${childId} FOR UPDATE`;
+}
+
+/**
+ * Runs `fn` in one transaction whose first statement locks the child of the
+ * entry `id` (lockChildEntries). The child is read before the transaction
+ * starts: a read inside it would fix the transaction's snapshot before the
+ * lock is held, and later reads would miss entries added while it waited.
+ * An entry's child never changes. Entries without a child (a sick day, pool
+ * work) have no child to lock.
+ */
+export async function runInEntryTransaction<T>(
+  id: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  const entry = await prisma.event.findUnique({
+    where: { id },
+    select: { childId: true },
+  });
+  return prisma.$transaction(async (tx) => {
+    if (entry?.childId) await lockChildEntries(entry.childId, tx);
+    return fn(tx);
+  });
+}
+
+/**
+ * An admin's edit of an entry. A signed entry is replaced by an unsigned
+ * correction, an unsigned one is changed in place. Each write claims the row
+ * on the state read here: live, and signed or not as it was. If it changed in
+ * between (the Schulbegleiter withdrew or confirmed it while the admin's
+ * dialog was open, or at that very moment), nothing changes and null comes
+ * back. A deleted entry is never edited: a "correction" of an entry the
+ * Schulbegleiter withdrew could be taken back, and the withdrawn hours would
+ * count again with the old signature (review of #380, D1).
+ */
 export async function updateWorkEventAsAdmin(
   id: string,
   input: UpdateWorkEventInput,
+  actor: AuditActor,
 ) {
-  const existing = await prisma.event.findUniqueOrThrow({ where: { id } });
-  // we care about what the original event looks like, not what admins moved around.
-  if (existing.signatureKey) {
-    await prisma.event.update({
-      where: { id },
-      data: { deleted: true },
-    });
+  return runInEntryTransaction(id, async (tx) => {
+    const existing = await tx.event.findUniqueOrThrow({ where: { id } });
+    const claim = { id, deleted: false, signatureKey: existing.signatureKey };
+    // we care about what the original event looks like, not what admins moved around.
+    if (existing.signatureKey) {
+      const { count } = await tx.event.updateMany({
+        where: claim,
+        data: { deleted: true },
+      });
+      if (count === 0) return null;
 
-    return prisma.event.create({
-      data: {
-        childId: existing.childId,
-        userId: input.userId ?? existing.userId,
-        type: existing.type,
-        date: input.date
-          ? new Date(`${input.date}T00:00:00.000Z`)
-          : existing.date,
-        startTime:
-          input.startTime !== undefined ? input.startTime : existing.startTime,
-        endTime: input.endTime !== undefined ? input.endTime : existing.endTime,
-        note: input.note !== undefined ? input.note : existing.note,
-        signatureKey: null,
-        deleted: false,
-        replacesEventId: existing.id,
-      },
-    });
-  } else {
-    return prisma.event.update({
-      where: { id },
+      const replacement = await tx.event.create({
+        data: {
+          childId: existing.childId,
+          userId: input.userId ?? existing.userId,
+          type: existing.type,
+          date: input.date
+            ? new Date(`${input.date}T00:00:00.000Z`)
+            : existing.date,
+          startTime:
+            input.startTime !== undefined
+              ? input.startTime
+              : existing.startTime,
+          endTime:
+            input.endTime !== undefined ? input.endTime : existing.endTime,
+          note: input.note !== undefined ? input.note : existing.note,
+          signatureKey: null,
+          deleted: false,
+          replacesEventId: existing.id,
+        },
+      });
+      await recordAudit(tx, [
+        entryAudit("ENTRY_UPDATED", actor, existing, {
+          mode: "replaced",
+          replacementEventId: replacement.id,
+          ...entryChanges(existing, replacement),
+        }),
+        entryAudit("ENTRY_CREATED", actor, replacement),
+      ]);
+      return replacement;
+    }
+
+    // An unsigned entry (created or corrected by an admin) is changed in
+    // place; the audit record keeps the old values of the structured fields.
+    const { count } = await tx.event.updateMany({
+      where: claim,
       data: {
         userId: input.userId ?? undefined,
         date: input.date ? new Date(`${input.date}T00:00:00.000Z`) : undefined,
@@ -100,31 +184,320 @@ export async function updateWorkEventAsAdmin(
         note: input.note !== undefined ? input.note : undefined,
       },
     });
-  }
-}
-
-export async function deleteWorkEventAsAdmin(id: string) {
-  const existing = await prisma.event.findUniqueOrThrow({ where: { id } });
-  if (existing.signatureKey) {
-    await prisma.event.update({ where: { id }, data: { deleted: true } });
-  } else {
-    await prisma.event.delete({ where: { id } });
-  }
-}
-
-export async function restoreWorkEventAsAdmin(id: string) {
-  // Undoing an edit: remove any unsigned replacement that was created when
-  // this row was soft-deleted, otherwise both versions would appear in the
-  // calendar.
-  return prisma.$transaction(async (tx) => {
-    await tx.event.deleteMany({
-      where: { replacesEventId: id, signatureKey: null },
-    });
-    return tx.event.update({
-      where: { id },
-      data: { deleted: false },
-    });
+    if (count === 0) return null;
+    const updated = await tx.event.findUniqueOrThrow({ where: { id } });
+    await recordAudit(
+      tx,
+      entryAudit("ENTRY_UPDATED", actor, existing, {
+        mode: "in-place",
+        ...entryChanges(existing, updated),
+      }),
+    );
+    return updated;
   });
+}
+
+// Every delete by an admin is a soft delete, signed or not: the row stays (and
+// shows as deleted in the child's history, where it can be restored), so the
+// audit log keeps pointing at it and a deleted entry keeps its full content,
+// the note included (issue #81). Only deleting the Schulbegleiter removes
+// their entries; the audit records stay.
+export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.event.findUniqueOrThrow({ where: { id } });
+    if (existing.deleted) return;
+    await tx.event.update({ where: { id }, data: { deleted: true } });
+    await recordAudit(
+      tx,
+      entryAudit("ENTRY_DELETED", actor, existing, { mode: "soft" }),
+    );
+  });
+}
+
+/**
+ * Brings a deleted entry back. A billed entry (work, indirect) comes back
+ * without its signature: a signed entry the Schulbegleiter withdrew and then
+ * entered again would otherwise be billed twice. Like an admin's correction,
+ * it is billed only after the Schulbegleiter confirms it with a new signature
+ * (`signWorkEvents`). An entry that is never billed (a sick day) keeps its
+ * signature.
+ * The signature image is not deleted: its key moves to
+ * `previousSignatureKey`, so the image stays as evidence that the entry was
+ * once signed (billing records may have to be kept for years, #75). It goes
+ * with the Schulbegleiter (listSignatureKeysForUser and their storage
+ * folders). Only the latest such key is kept on the row: the key it replaces
+ * comes back as `replacedSignatureKey`, for the caller to delete its image
+ * once no row points at it (ChildrenFacade.restoreWorkEventAsAdmin).
+ */
+export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
+  return runInEntryTransaction(id, async (tx) => {
+    const target = await tx.event.findUniqueOrThrow({ where: { id } });
+    const removedSignatureKey = isBilledEntryType(target.type)
+      ? target.signatureKey
+      : null;
+
+    // Claims the row: a live entry is never "restored", which would strip its
+    // signature, and of two restores sent at once only the first goes through.
+    const { count } = await tx.event.updateMany({
+      where: { id, deleted: true },
+      data: removedSignatureKey
+        ? {
+            deleted: false,
+            signatureKey: null,
+            previousSignatureKey: removedSignatureKey,
+          }
+        : { deleted: false },
+    });
+    if (count === 0) {
+      throw new UserError("Dieser Eintrag ist nicht gelöscht.");
+    }
+
+    // Undoing an edit: the unsigned replacement that was created when this row
+    // was soft-deleted leaves the calendar too, otherwise both versions would
+    // appear. It is soft-deleted as well, so it stays on record.
+    const replacements = await tx.event.findMany({
+      where: { replacesEventId: id, signatureKey: null, deleted: false },
+    });
+    if (replacements.length > 0) {
+      await tx.event.updateMany({
+        where: { id: { in: replacements.map((r) => r.id) } },
+        data: { deleted: true },
+      });
+    }
+
+    // Restoring a deleted replacement re-applies its edit: the original it
+    // replaced leaves the calendar again, so the entry is never counted twice.
+    const original = target.replacesEventId
+      ? await tx.event.findUnique({ where: { id: target.replacesEventId } })
+      : null;
+    const superseded = original && !original.deleted ? original : null;
+    if (superseded) {
+      await tx.event.update({
+        where: { id: superseded.id },
+        data: { deleted: true },
+      });
+    }
+
+    const restored = await tx.event.findUniqueOrThrow({ where: { id } });
+    await recordAudit(tx, [
+      entryAudit("ENTRY_RESTORED", actor, restored, {
+        signatureRemoved: removedSignatureKey !== null,
+        // The image is kept (previousSignatureKey); its key stays out of the
+        // log like every storage key.
+        ...(removedSignatureKey ? { signatureImageKept: true } : {}),
+      }),
+      ...replacements.map((r) =>
+        entryAudit("ENTRY_DELETED", actor, r, {
+          mode: "soft",
+          reason: "original-restored",
+          originalEventId: id,
+        }),
+      ),
+      ...(superseded
+        ? [
+            entryAudit("ENTRY_DELETED", actor, superseded, {
+              mode: "soft",
+              reason: "replacement-restored",
+              replacementEventId: id,
+            }),
+          ]
+        : []),
+    ]);
+    return {
+      restored,
+      replacedSignatureKey: removedSignatureKey
+        ? target.previousSignatureKey
+        : null,
+    };
+  });
+}
+
+/**
+ * How many rows point at a signature image: as an entry's signature or as the
+ * one a restore took off it, as a request's or as a monthly report's. One
+ * image can sign several entries (one per child, or one confirmation for
+ * several entries), and a Vertretung or indirect-service request shares its
+ * image with its entry.
+ */
+export async function countSignatureKeyReferences(key: string) {
+  const [events, requests, reports] = await Promise.all([
+    prisma.event.count({
+      where: { OR: [{ signatureKey: key }, { previousSignatureKey: key }] },
+    }),
+    prisma.pendingVertretungRequest.count({ where: { signatureKey: key } }),
+    prisma.monthlyReport.count({ where: { supervisorSignatureKey: key } }),
+  ]);
+  return events + requests + reports;
+}
+
+/** Deletes a signature image from storage. Never throws, see deleteObjects. */
+export async function deleteSignatureFile(key: string) {
+  return deleteObjects([key]);
+}
+
+/**
+ * Records what became of the image of a signature a restore replaced on an
+ * entry (see restoreWorkEventAsAdmin). Storage is not part of the restore's
+ * transaction, so this is a record of its own, after it: counts only, no
+ * storage key.
+ */
+export async function recordReplacedSignatureDeleted(
+  actor: AuditActor,
+  entry: Pick<Event, "id" | "childId" | "userId">,
+  result: { deleted: number; failed: number },
+) {
+  await recordAudit(prisma, {
+    actor,
+    action: "SIGNATURE_FILES_DELETED",
+    objectType: "Event",
+    objectId: entry.id,
+    childId: entry.childId,
+    subjectUserId: entry.userId,
+    details: { reason: "replaced-on-restore", ...result },
+  });
+}
+
+// ----- Taking back a correction ("Korrektur zurücknehmen") -----------------
+// The rules (which correction can be taken back, and why not) are in
+// ChildrenFacade; these are the reads and writes they use.
+
+export async function findEventById(id: string, db: Db = prisma) {
+  return db.event.findUnique({ where: { id } });
+}
+
+type Version = Pick<Event, "id" | "deleted" | "replacesEventId">;
+
+/**
+ * Every version of an entry: the rows linked to it through
+ * `replacesEventId`, in both directions (originals, corrections, corrections
+ * of corrections).
+ */
+export async function listEntryVersions(
+  entry: Version,
+  db: Db = prisma,
+): Promise<Version[]> {
+  const found = new Map<string, Version>([[entry.id, entry]]);
+  let frontier: Version[] = [entry];
+  while (frontier.length > 0) {
+    const next = await db.event.findMany({
+      where: {
+        OR: [
+          { replacesEventId: { in: frontier.map((v) => v.id) } },
+          {
+            id: {
+              in: frontier.flatMap((v) =>
+                v.replacesEventId ? [v.replacesEventId] : [],
+              ),
+            },
+          },
+        ],
+      },
+      select: { id: true, deleted: true, replacesEventId: true },
+    });
+    frontier = next.filter((v) => !found.has(v.id));
+    for (const v of frontier) found.set(v.id, v);
+  }
+  return [...found.values()];
+}
+
+/**
+ * The live work and indirect entries of one person for one child on one day
+ * whose time overlaps `startTime`–`endTime` (touching ends do not overlap),
+ * leaving out `excludeIds`. An entry without times counts as the whole day.
+ */
+export async function findOverlappingEntries(
+  args: {
+    userId: string;
+    childId: string;
+    date: Date;
+    startTime: string;
+    endTime: string;
+    excludeIds: string[];
+  },
+  db: Db = prisma,
+) {
+  return db.event.findMany({
+    where: {
+      userId: args.userId,
+      childId: args.childId,
+      date: args.date,
+      deleted: false,
+      type: { in: [EventType.WORK, EventType.INDIRECT] },
+      id: { notIn: args.excludeIds },
+      OR: [
+        { startTime: null },
+        { endTime: null },
+        { startTime: { lt: args.endTime }, endTime: { gt: args.startTime } },
+      ],
+    },
+    select: { id: true },
+  });
+}
+
+/** The live, unsigned entries that replace one of `ids` (open corrections). */
+export async function listOpenCorrectionsOf(ids: string[]) {
+  return prisma.event.findMany({
+    where: { replacesEventId: { in: ids }, deleted: false, signatureKey: null },
+  });
+}
+
+/**
+ * Soft-deletes a correction and brings back the entry it replaced, with its
+ * signature, and records both (ENTRY_DELETED and ENTRY_RESTORED, with
+ * `reason: "correction-taken-back"`). Only `deleted` changes on the two rows.
+ * Each row is claimed on the state the caller checked: the correction live,
+ * unsigned and replacing `predecessor`, the predecessor deleted and signed
+ * with the same key. If either changed in between (the Schulbegleiter
+ * confirmed the correction, someone restored or deleted a row), nothing is
+ * recorded and null comes back; the caller then rolls the transaction back.
+ */
+export async function takeBackCorrectionRows(
+  args: {
+    correctionId: string;
+    predecessor: Pick<Event, "id" | "signatureKey">;
+  },
+  actor: AuditActor,
+  tx: Db,
+) {
+  const { correctionId, predecessor } = args;
+  const takenBack = await tx.event.updateMany({
+    where: {
+      id: correctionId,
+      deleted: false,
+      signatureKey: null,
+      replacesEventId: predecessor.id,
+    },
+    data: { deleted: true },
+  });
+  const broughtBack = await tx.event.updateMany({
+    where: {
+      id: predecessor.id,
+      deleted: true,
+      signatureKey: predecessor.signatureKey,
+    },
+    data: { deleted: false },
+  });
+  if (takenBack.count === 0 || broughtBack.count === 0) return null;
+
+  const correction = await tx.event.findUniqueOrThrow({
+    where: { id: correctionId },
+  });
+  const restored = await tx.event.findUniqueOrThrow({
+    where: { id: predecessor.id },
+  });
+  await recordAudit(tx, [
+    entryAudit("ENTRY_DELETED", actor, correction, {
+      mode: "soft",
+      reason: "correction-taken-back",
+      originalEventId: restored.id,
+    }),
+    entryAudit("ENTRY_RESTORED", actor, restored, {
+      signatureRemoved: false,
+      reason: "correction-taken-back",
+      correctionEventId: correction.id,
+    }),
+  ]);
+  return { restored, correction };
 }
 
 export async function listWorkEventsForChildInRange(

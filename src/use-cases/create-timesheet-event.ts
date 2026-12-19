@@ -17,11 +17,14 @@ import { ChildrenFacade } from "@/features/children/facade";
 import { TimesheetFacade } from "@/features/timesheet/facade";
 import type { CreateEventInput } from "@/features/timesheet/schemas";
 import { parseIsoDate } from "@/lib/dates";
+import type { AuditActor } from "@/lib/audit";
 
+// The actor is the Schulbegleiter writing their own entry.
 export async function createTimesheetEvent(
-  userId: string,
+  actor: AuditActor,
   input: CreateEventInput,
 ) {
+  const { userId } = actor;
   // Validate cross-feature access for WORK events before creating anything.
   if (
     input.type === "WORK" &&
@@ -42,5 +45,5 @@ export async function createTimesheetEvent(
     if (childId) await ChildrenFacade.assertChildExists(childId);
   }
 
-  return TimesheetFacade.createEvent(userId, input);
+  return TimesheetFacade.createEvent(actor, input);
 }

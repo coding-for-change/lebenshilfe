@@ -16,6 +16,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     "src/generated/**",
     "Design-Reference/**",
+    // Coverage report (npm run test:coverage).
+    "coverage/**",
   ]),
   eslintConfigPrettier,
   {

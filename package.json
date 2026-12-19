@@ -7,6 +7,8 @@
     "dev:local": "LOCAL_IP=$(node scripts/local-ip.mjs) && printf '\\n\\033[1;31m▲ Open the app at http://%s:3000 so that authentication works (localhost will fail).\\033[0m\\n' \"$LOCAL_IP\" && printf '\\033[36mTip: run `npm run db:seed` to (re-)populate the dev DB with comprehensive test data.\\033[0m\\n\\n' && BETTER_AUTH_URL=http://$LOCAL_IP:3000 NEXT_PUBLIC_APP_URL=http://$LOCAL_IP:3000 next dev -H 0.0.0.0",
     "build": "next build",
     "start": "next start",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "lint": "eslint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -28,7 +30,7 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^4.1.0",
-    "exceljs": "^4.4.0",
+    "fflate": "^0.8.4",
     "lucide-react": "^1.8.0",
     "next": "^16.2.6",
     "next-themes": "^0.4.6",
@@ -53,11 +55,16 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/node": "^26",
     "@types/nodemailer": "^8.0.0",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@vitest/coverage-v8": "5.1.2",
     "babel-plugin-react-compiler": "1.0.0",
     "dotenv-cli": "^11.0.0",
     "eslint": "^9",
@@ -65,17 +72,17 @@
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-boundaries": "^7.0.2",
     "husky": "^9.1.7",
+    "jsdom": "^31.3.0",
     "lint-staged": "^16.4.0",
     "prettier": "^3.8.1",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "5.1.2"
   },
   "lint-staged": {
     "*.{js,jsx,ts,tsx,mjs,cjs,json,css,md,yml,yaml}": "prettier --write"
   },
   "overrides": {
-    "tmp": "^0.2.7",
-    "fast-xml-builder": "^1.3.0",
     "@prisma/config": {
       "effect": "3.22.4",
       "deepmerge-ts": "8.0.2"

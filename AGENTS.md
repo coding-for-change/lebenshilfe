@@ -21,7 +21,7 @@ Imports must only flow downward. Violation of these rules is a build-breaking er
 - **Responsibilities**: auth checks (via `lib/auth-guards`), `revalidatePath`/`revalidateTag`, response shaping for the UI.
 - **Law**: Calls a Use Case (cross-feature) OR a Facade directly (single-feature). Never calls Services or DB.
 - **Rule of thumb**: If the work touches only one feature, the Action calls the Facade directly. A Use Case is only created when the Action would have to coordinate two or more Facades.
-- **Enforced**: `scripts/check-action-guards.mjs` (CI) fails unless every action starts with the awaited sign-in or role check that `scripts/action-guards.json` lists for it: `requireAuth` (any signed-in user, including every Schulbegleiter), `requireAdmin` or `requireOwner` from `lib/auth-guards`, or `{ "public": "<why>" }` for an action that must work without a login. A new action needs a line in that table; a changed guard changes its line. Never weaken an entry (e.g. `requireAdmin` → `requireAuth`) just to make CI pass: that lets more people run the action, so explain it to the user and wait for their yes. The table is code-owned (`.github/CODEOWNERS`).
+- **Enforced**: `scripts/check-action-guards.mjs` (CI) fails unless every action starts with the awaited sign-in or role check that `scripts/action-guards.json` lists for it: `requireAuth` (any signed-in user, including every Schulbegleiter), `requireAdmin` or `requireOwner` from `lib/auth-guards`, or `{ "public": "<why>" }` for an action that must work without a login. A new action needs a line in that table; a changed guard changes its line. Never weaken an entry (e.g. `requireAdmin` → `requireAuth`) just to make CI pass: that lets more people run the action. A weaker entry needs the user's explicit yes and an approval record next to it (section 8). The table is code-owned (`.github/CODEOWNERS`).
 
 ### THE ORCHESTRATION LAYER (`src/use-cases/`)
 - **Role**: Coordinates workflows across multiple features.
@@ -80,3 +80,24 @@ No Shortcuts:
 - Database calls MUST go through Service → Facade.
 - A "use case" that touches only one feature is not a use case — collapse it into the Action.
 - Auth checks live in `lib/auth-guards.ts`, called from Actions and (cross-feature) Use Cases. Never inside a Facade.
+
+## 8. SERVER ACTION GUARDS AND LOOSENING APPROVALS
+
+An entry of `scripts/action-guards.json` **loosens** when it is weaker than the same action's entry on the base branch (from the weakest to the strictest: `{ "public": "<why>" }`, `requireAuth`, `requireAdmin`, `requireOwner`), or when a new action is public. A stricter entry and a new action with a guard do not loosen; an action that still exists can never leave the table. Never loosen an entry without first explaining it to the user in the chat (which action, who could call it then, why) and getting an explicit yes. Then record that approval next to the entry, and keep it there for as long as the entry stays that weak:
+
+```json
+"fooAction": {
+  "guard": "requireAuth",
+  "approval": {
+    "from": "requireAdmin",
+    "reason": "Why the weaker entry is right, in at least a sentence.",
+    "approvedBy": "@<GitHub login of the person who said yes>",
+    "approvedOn": "YYYY-MM-DD"
+  }
+}
+```
+
+`"from"` is the entry on the base branch, `"new"` for a new public action (`{ "public": "<why>", "approval": { … } }`). There is no review date: unlike an npm override, a loosening is a decision about who may do what, not a workaround that should go away.
+
+- **CI:** `scripts/check-action-guards.mjs --base <ref>` compares the table with its copy at the merge base (pull request: the base branch; push to main: the commit before the push). It fails on a loosening without a complete record, a record whose `"from"` is not the entry on the base, a record without its loosening, and a record dropped while its entry stays as weak. In CI, `--base` is required.
+- **Claude Code:** the PreToolUse hook `.claude/hooks/action-guards-guard.mjs` asks the user before an edit that loosens an entry or adds or changes an approval record, and before a change to the check, the hook, `.claude/settings.json`, the CI step that runs the check or this section; it blocks them in permission modes where no one would be asked. A shell command that may write these files is asked about too. It is a speed bump, not the gate. If it cannot run, Claude Code blocks every Edit, Write and Bash call (`onFailure: "block"`); fix it by hand in a terminal.

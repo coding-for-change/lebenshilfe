@@ -56,7 +56,7 @@ src/
 │       └── schemas.ts    # Contracts: Zod schemas and TS types.
 ├── components/ui/        # ATOMIC UI: Shared, stateless shadcn components.
 └── lib/                  # INFRA: DB client, mailer, roles, auth-guards (cross-cutting).
-docs-internal/            # SYSTEM MANIFESTO: ARCHITECTURE.md (rules), architecture/dependency-graph.md (generated).
+docs-internal/            # SYSTEM MANIFESTO: ARCHITECTURE.md (rules), DECISIONS.md (decision log), architecture/dependency-graph.md (generated).
 ```
 
 ## 4. LINTER ENFORCEMENT (NON-NEGOTIABLE)
@@ -67,6 +67,7 @@ What lint enforces, and the exceptions still open, are listed in `docs-internal/
 ## 5. DOCUMENTATION REQUIREMENTS
 - `docs-internal/ARCHITECTURE.md`: Maintain this file as the source of truth. It must explain the Facade-Service-UseCase hierarchy.
 - `docs-internal/architecture/dependency-graph.md`: A Mermaid diagram of which Use Cases call which Facades, generated from the imports. Never edit it by hand: after changing a use case's imports or adding a feature, run `npm run docs:graph` and commit the result. CI fails when it is out of date.
+- `docs-internal/DECISIONS.md`: The log of product and engineering decisions. Read it before changing behaviour; add an entry when a decision is made.
 
 ## 6. AI OPERATIONAL RULES
 Actionable Chain: When asked to build a feature:

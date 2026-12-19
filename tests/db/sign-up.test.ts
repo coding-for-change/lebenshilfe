@@ -7,6 +7,7 @@ import { logger } from "@/lib/logger";
 import { Role } from "@/generated/prisma";
 import { INVITE_TOKEN_HEADER } from "@/lib/invite-token";
 import {
+  asText,
   auditRecords,
   createInvitation,
   createInvitedSchoolAssistant,
@@ -231,6 +232,84 @@ describeDb("sign-up with an invitation", () => {
       expect.objectContaining({ userId: user.id }),
       "[auth] could not link Schulbegleiter profile",
     );
+  });
+
+  // The second gate. Better Auth creates every account through its internal
+  // adapter, which runs the user.create hooks of src/lib/auth.ts. A way in
+  // other than the sign-up form (a plugin, a script, a social login added
+  // later) never passes the first gate above, so the hook checks the opened
+  // link again. Without one, it refuses, whatever invitations the email has.
+  it("refuses an account created another way than through the sign-up form, even with an open invitation for its email", async () => {
+    await createInvitation({ email: EMAIL, role: Role.ADMIN });
+    const before = await databaseSnapshot();
+    const { internalAdapter } = await auth.$context;
+
+    await expect(
+      // As Better Auth's admin plugin would create an account.
+      internalAdapter.createUser(
+        { email: EMAIL, name: "Neue Person", emailVerified: false },
+        { method: "admin" },
+      ),
+    ).rejects.toMatchObject({
+      status: "FORBIDDEN",
+      message: INVALID_INVITATION,
+    });
+
+    expect(await databaseSnapshot()).toEqual(before);
+  });
+
+  // The account exists once the invitation is to be marked as used. If the
+  // database refuses that, the sign-up still succeeds: failing it would tell
+  // the person their sign-up failed when it did not.
+  it("keeps the new account when its invitation cannot be marked as used, and logs that without the email", async () => {
+    const logged = vi.spyOn(logger, "error").mockImplementation(() => {});
+    const { invitation: invite, profile } = await createInvitedSchoolAssistant({
+      email: "sam@example.test",
+      name: "Sam Beispiel",
+    });
+    const other = await createInvitation({
+      email: "sam@example.test",
+      role: Role.ADMIN,
+    });
+    const invitationsBefore = await prisma.invitation.findMany({
+      orderBy: { id: "asc" },
+    });
+    const transaction = vi
+      .spyOn(prisma, "$transaction")
+      .mockRejectedValueOnce(new Error("database unavailable"));
+
+    const response = await signUp(
+      "sam@example.test",
+      invite.token,
+      "Sam Beispiel",
+    );
+
+    expect(response.status).toBe(200);
+    expect(transaction).toHaveBeenCalledTimes(1);
+    const user = await prisma.user.findUniqueOrThrow({
+      where: { email: "sam@example.test" },
+    });
+    expect(user.role).toBe(Role.SCHOOL_ASSISTANT);
+    // The Schulbegleiter is linked to their profile all the same.
+    expect(
+      await prisma.schoolAssistantProfile.findUniqueOrThrow({
+        where: { id: profile.id },
+      }),
+    ).toMatchObject({ userId: user.id, status: "ACCEPTED" });
+    // Marking it used and closing the other one are one transaction, so
+    // neither happened, and no acceptance is recorded.
+    expect(
+      await prisma.invitation.findMany({ orderBy: { id: "asc" } }),
+    ).toEqual(invitationsBefore);
+    expect(invitationsBefore.map((i) => i.id).sort()).toEqual(
+      [invite.id, other.id].sort(),
+    );
+    expect(await auditRecords()).toEqual([]);
+    expect(logged).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: user.id }),
+      "[auth] could not consume the invitation after sign-up",
+    );
+    expect(asText(logged.mock.calls)).not.toContain("sam@example.test");
   });
 
   it("offers a signed-in person no /update-user and no /verify-password", async () => {

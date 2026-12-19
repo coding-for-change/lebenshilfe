@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
-import { afterEach, vi } from "vitest";
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { afterEach, expect, vi } from "vitest";
 
 // Runs before every component test (the "dom" project in vitest.config.mts),
 // after tests/setup.ts. New here, not from a feature PR.
@@ -128,3 +128,25 @@ globalThis.ResizeObserver ??= ResizeObserverStub;
 
 // scrollIntoView: jsdom does not scroll (school-autocomplete.tsx, cmdk).
 Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+
+/**
+ * Signs on the open SignaturePadDialog as a finger would: waits until the
+ * dialog has started its signature pad, then draws one stroke on the canvas.
+ * The dialog's "Bestätigen" button is enabled afterwards, and confirming sends
+ * CANVAS_PNG_DATA_URL. With several canvases on the page, it signs on the one
+ * opened last.
+ */
+export async function drawSignature(): Promise<void> {
+  let canvas: HTMLCanvasElement | undefined;
+  // The dialog starts the pad on an animation frame once the canvas has a
+  // size, and scales the context to the device pixel ratio (1 in jsdom).
+  await waitFor(() => {
+    canvas = Array.from(document.querySelectorAll("canvas")).at(-1);
+    expect(canvas?.getContext("2d")?.scale).toHaveBeenCalledWith(1, 1);
+  });
+  const pen = { pointerId: 1, buttons: 1 };
+  fireEvent.pointerDown(canvas!, { ...pen, clientX: 20, clientY: 20 });
+  fireEvent.pointerMove(canvas!, { ...pen, clientX: 80, clientY: 50 });
+  fireEvent.pointerMove(canvas!, { ...pen, clientX: 140, clientY: 30 });
+  fireEvent.pointerUp(canvas!, { pointerId: 1, buttons: 0 });
+}

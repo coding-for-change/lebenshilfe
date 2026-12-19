@@ -58,7 +58,7 @@ export function HandoverDialog({
   const [sigOpen, setSigOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const daysInMonth = new Date(year, month, 0).getDate();
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
 
   const byDay = useMemo(() => {
     const map = new Map<number, typeof events>();

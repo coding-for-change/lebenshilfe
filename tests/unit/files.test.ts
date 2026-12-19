@@ -7,7 +7,15 @@ import type {
 import { csvRows } from "../files";
 
 // csvRows (tests/files.ts) reads the CSV export back. Checked against the
-// real renderer, so a change to its quoting or separators shows up here.
+// real renderer (src/features/kostentraeger-export/render/csv.ts). Each note
+// in "writes a note …" below has exactly one reason to be quoted or guarded,
+// so dropping any single one of the renderer's rules fails a test here:
+// quotes around a cell with ";", '"' or a line feed, '""' for a quote inside,
+// and the apostrophe before a leading = + - @ tab or CR. The first test checks
+// the BOM and CRLF between rows.
+// Not checked here: a note with a carriage return but no line feed. The
+// renderer writes it unquoted, which is bug #413, and csvRows refuses such a
+// file.
 
 function day(overrides: Partial<ExportDay> = {}): ExportDay {
   return {
@@ -77,6 +85,41 @@ describe("csvRows", () => {
     // The bytes themselves read the same.
     expect(csvRows(bytes)).toEqual(rows);
   });
+
+  // [what the note has, the note, the cell as written, the cell read back]
+  it.each([
+    ["a ;", "a;b", '"a;b"', "a;b"],
+    ['a "', 'sagt "hallo"', '"sagt ""hallo"""', 'sagt "hallo"'],
+    ["a line feed", "eins\nzwei", '"eins\nzwei"', "eins\nzwei"],
+    ["nothing to quote", "Ausflug Zoo", "Ausflug Zoo", "Ausflug Zoo"],
+    ["a leading =", "=1+1", "'=1+1", "'=1+1"],
+    ["a leading +", "+49 89", "'+49 89", "'+49 89"],
+    ["a leading -", "-5", "'-5", "'-5"],
+    ["a leading @", "@A1", "'@A1", "'@A1"],
+    ["a leading tab", "\tA1", "'\tA1", "'\tA1"],
+    // Quoted for its line feed; the guard is for the leading CR.
+    ["a leading CR", "\r\nA1", '"\'\r\nA1"', "'\r\nA1"],
+  ])(
+    "writes a note with %s so that it reads back as one cell",
+    (_what, note, written, readBack) => {
+      const bytes = renderCsv({
+        ...DOCUMENT,
+        months: [{ ...DOCUMENT.months[0], days: [day({ bemerkungen: note })] }],
+      });
+
+      expect(bytes.toString("utf-8")).toContain(
+        `\r\nMo;02.11.2026;08:00 - 12:00;4,00;Anna Muster;${written}\r\n`,
+      );
+      expect(csvRows(bytes)[4]).toEqual([
+        "Mo",
+        "02.11.2026",
+        "08:00 - 12:00",
+        "4,00",
+        "Anna Muster",
+        readBack,
+      ]);
+    },
+  );
 
   it("keeps a last row that has no CRLF after it", () => {
     const bytes = Buffer.from('\uFEFFa;b\r\n"c";""', "utf-8");

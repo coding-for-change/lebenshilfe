@@ -1,8 +1,11 @@
+import "server-only";
+
 import { prisma, withTransaction, type Db } from "@/lib/prisma";
 import {
   EventType,
   PendingRequestKind,
   PendingVertretungStatus,
+  type Event,
   type PendingVertretungRequest,
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
@@ -167,14 +170,13 @@ export async function insertIndirectWorkEvent(
   actor: AuditActor,
   db?: Db,
 ) {
-  const { requestId, ...fields } = args;
   return withTransaction(db, async (tx) => {
     const event = await tx.event.create({
-      data: { ...fields, type: EventType.INDIRECT, deleted: false },
+      data: { ...args, type: EventType.INDIRECT, deleted: false },
     });
     await recordAudit(
       tx,
-      entryAudit("ENTRY_CREATED", actor, event, { requestId }),
+      entryAudit("ENTRY_CREATED", actor, event, { requestId: args.requestId }),
     );
     return event;
   });
@@ -333,10 +335,12 @@ export async function insertVertretungWorkEvent(
   actor: AuditActor,
   db?: Db,
 ) {
-  const { requestId, ...fields } = args;
+  const { requestId } = args;
   return withTransaction(db, async (tx) => {
+    // The request's id links the entry to it (Event.requestId); undoing the
+    // Vertretung finds the entry by it.
     const event = await tx.event.create({
-      data: { ...fields, type: EventType.WORK, deleted: false },
+      data: { ...args, type: EventType.WORK, deleted: false },
     });
     await recordAudit(
       tx,
@@ -346,29 +350,38 @@ export async function insertVertretungWorkEvent(
   });
 }
 
-// Undoing a Vertretung withdraws its entries: soft-deleted like every other
-// withdrawn entry, so they stay on record for the audit log.
-export async function softDeleteWorkEventsForSubstituteOnDate(
-  args: {
-    userId: string;
-    childId: string;
-    date: Date;
-    requestId: string;
-  },
+// Undoing a Vertretung withdraws the entries that belong to it, and nothing
+// else: the Schulbegleiter may have other entries for the same child on the
+// same day, and those stay. The entries that belong to it carry its request's
+// id (Event.requestId): the entry created from the request, and every admin
+// correction of it, however often it was corrected, restored or confirmed.
+// Returns the ones that are still active, which is what the undo withdraws.
+// Versions that an admin moved to another Schulbegleiter carry the id too,
+// but are theirs now and stay.
+export async function findVertretungEntryVersions(
+  args: { userId: string; requestId: string },
+  db: Db = prisma,
+) {
+  return db.event.findMany({
+    where: {
+      requestId: args.requestId,
+      userId: args.userId,
+      type: EventType.WORK,
+      deleted: false,
+    },
+  });
+}
+
+// Withdrawn entries are soft-deleted like every other withdrawn entry, so
+// they stay on record for the audit log.
+export async function softDeleteVertretungWorkEvents(
+  events: Event[],
+  requestId: string,
   actor: AuditActor,
   db?: Db,
 ) {
+  if (events.length === 0) return 0;
   return withTransaction(db, async (tx) => {
-    const events = await tx.event.findMany({
-      where: {
-        userId: args.userId,
-        childId: args.childId,
-        date: args.date,
-        type: EventType.WORK,
-        deleted: false,
-      },
-    });
-    if (events.length === 0) return 0;
     await tx.event.updateMany({
       where: { id: { in: events.map((e) => e.id) } },
       data: { deleted: true },
@@ -379,11 +392,26 @@ export async function softDeleteWorkEventsForSubstituteOnDate(
         entryAudit("ENTRY_DELETED", actor, event, {
           mode: "soft",
           reason: "vertretung-withdrawn",
-          requestId: args.requestId,
+          requestId,
         }),
       ),
     );
     return events.length;
+  });
+}
+
+// The given months that the Schulbegleiter has already handed over to the
+// teacher (a monthly report exists for them), oldest first. The undo always
+// passes at least the Vertretung's own month.
+export async function findHandedOverMonths(
+  userId: string,
+  months: { year: number; month: number }[],
+  db: Db = prisma,
+) {
+  return db.monthlyReport.findMany({
+    where: { userId, OR: months },
+    select: { year: true, month: true },
+    orderBy: [{ year: "asc" }, { month: "asc" }],
   });
 }
 

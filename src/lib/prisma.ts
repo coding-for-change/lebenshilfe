@@ -1,3 +1,5 @@
+import "server-only";
+
 import { PrismaClient, type Prisma } from "@/generated/prisma";
 
 const globalForPrisma = globalThis as unknown as {

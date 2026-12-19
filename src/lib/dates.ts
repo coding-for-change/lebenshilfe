@@ -74,15 +74,32 @@ export function startOfWeekUtc(date: Date): Date {
   return d;
 }
 
+/**
+ * Thursday of the ISO week containing `date` (UTC). ISO 8601 counts a week in
+ * the year its Thursday falls in, so it decides both the week's number and
+ * its year.
+ */
+function isoWeekThursday(date: Date): Date {
+  return addDays(startOfWeekUtc(date), 3);
+}
+
 /** ISO 8601 calendar-week number. */
 export function isoWeek(date: Date): number {
-  const d = new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+  const thursday = isoWeekThursday(date);
+  const yearStart = utcMidnight(thursday.getUTCFullYear(), 0, 1);
+  return Math.ceil(
+    ((thursday.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7,
   );
-  const day = d.getUTCDay() || 7;
-  d.setUTCDate(d.getUTCDate() + 4 - day);
-  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-  return Math.ceil(((d.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
+}
+
+/**
+ * The year the ISO 8601 calendar week containing `date` belongs to (UTC): the
+ * year of its Thursday. Around New Year it can differ from the date's own
+ * year: Friday 1 January 2027 is in "KW 53 · 2026", Monday 30 December 2024
+ * in "KW 1 · 2025". Show it with `isoWeek`, never the calendar year.
+ */
+export function isoWeekYear(date: Date): number {
+  return isoWeekThursday(date).getUTCFullYear();
 }
 
 export function addDays(date: Date, days: number): Date {

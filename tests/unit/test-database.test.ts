@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isTestDatabaseName, testDatabaseUrl } from "../test-database";
+import {
+  NO_TEST_DATABASE,
+  isTestDatabaseName,
+  requireTestDatabaseUrl,
+  testDatabaseUrl,
+} from "../test-database";
 
 const url = (name: string) => `mysql://root:secret@127.0.0.1:3306/${name}`;
 
@@ -34,7 +39,8 @@ describe("testDatabaseUrl", () => {
     );
   });
 
-  it("skips the database tests locally without TEST_DATABASE_URL", () => {
+  // The database tests' global setup then starts a throwaway MySQL.
+  it("returns nothing locally without TEST_DATABASE_URL", () => {
     expect(testDatabaseUrl({})).toBeUndefined();
     expect(testDatabaseUrl({ TEST_DATABASE_URL: "" })).toBeUndefined();
   });
@@ -56,4 +62,27 @@ describe("testDatabaseUrl", () => {
       );
     },
   );
+});
+
+describe("requireTestDatabaseUrl", () => {
+  it("returns a test database's URL", () => {
+    const testUrl = url("lebenshilfe_test");
+    expect(requireTestDatabaseUrl({ TEST_DATABASE_URL: testUrl })).toBe(
+      testUrl,
+    );
+  });
+
+  it("fails without one instead of skipping, and says what to do", () => {
+    expect(() => requireTestDatabaseUrl({})).toThrow(NO_TEST_DATABASE);
+    expect(() => requireTestDatabaseUrl({ TEST_DATABASE_URL: "" })).toThrow(
+      NO_TEST_DATABASE,
+    );
+    expect(NO_TEST_DATABASE).toMatch(/Start Docker.*set TEST_DATABASE_URL/);
+  });
+
+  it("refuses a database without a test name", () => {
+    expect(() =>
+      requireTestDatabaseUrl({ TEST_DATABASE_URL: url("lebenshilfe") }),
+    ).toThrow("must point at a test database");
+  });
 });

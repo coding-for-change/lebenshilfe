@@ -53,11 +53,31 @@ const range = (startLine, startColumn, endLine, endColumn) => ({
   end: { line: endLine, column: endColumn },
 });
 
+/** A file's text: its lines, from line 1. */
+const code = (...textLines) => `${textLines.join("\n")}\n`;
+
+/**
+ * A file's text with `text` from line `firstLine` on (blank lines before),
+ * without the lines in `drop`. `before` (on the line above) and `after` wrap
+ * it, such as the facade object around a method.
+ */
+const atRealLines = ({ firstLine, text, before, after }, drop = []) =>
+  "\n".repeat(firstLine - 1 - (before === undefined ? 0 : 1)) +
+  [
+    ...(before === undefined ? [] : [before]),
+    ...text.filter((line) => !drop.includes(line)),
+    ...(after === undefined ? [] : [after]),
+  ].join("\n") +
+  "\n";
+
+/** readSource for evaluate(): the text of each repo path. */
+const sources = (texts) => (path) => texts[path];
+
 /**
  * coverage-final.json entry with real ranges:
  * statements [range, hits], functions [body range, calls, where the function
  * starts (its name, or the start of an arrow or method); default: the body],
- * branches [range, hits per path].
+ * branches [range, hits per path, type; default: "binary-expr"].
  */
 function rangeCoverage(
   path,
@@ -82,10 +102,10 @@ function rangeCoverage(
     };
     entry.f[id] = calls;
   });
-  branches.forEach(([loc, hits], id) => {
+  branches.forEach(([loc, hits, type = "binary-expr"], id) => {
     entry.branchMap[id] = {
       loc,
-      type: "binary-expr",
+      type,
       locations: hits.map(() => loc),
       line: loc.start.line,
     };
@@ -272,6 +292,8 @@ const poolActionsCoverage = (path, calls = 0) =>
 const facadePath = "src/features/timesheet/facade.ts";
 const deleteEventMethod = {
   firstLine: 189,
+  before: "export const TimesheetFacade = {",
+  after: "};",
   deletedLines: [
     "    if (!event || event.userId !== userId || event.deleted) {",
     '      throw new UserError("Eintrag nicht gefunden.");',
@@ -368,8 +390,7 @@ const childActionsCoverage = (path, calls = 0) =>
 //    `async deleteEvent(userId: string, eventId: string) {` became
 //    `async deleteEvent(eventId: string, userId: string) {`.
 const deleteEventSignature = {
-  firstLine: 189,
-  text: deleteEventMethod.text,
+  ...deleteEventMethod,
   changed: {
     "  async deleteEvent(userId: string, eventId: string) {":
       "  async deleteEvent(eventId: string, userId: string) {",
@@ -471,6 +492,12 @@ const monthLockCommentedCoverage = (path) =>
       [range(191, 8, 191, 58), [1, 0, 0]],
     ],
   });
+const monthLockCommentedText = atRealLines({
+  ...deleteEventMethod,
+  text: deleteEventMethod.text.map((line) =>
+    monthLockLines.includes(line) ? commentOut(line) : line,
+  ),
+});
 /** git diff -U0 of the commented-out month lock, as git prints it. */
 const monthLockCommentedDiff = [
   `diff --git a/${facadePath} b/${facadePath}`,
@@ -496,6 +523,20 @@ const columnNameChange = new Map([
   ],
   [75, "    name = String.fromCharCode(65 + ((rest - 1) % base)) + name;"],
 ]);
+const columnNameText = atRealLines({
+  firstLine: 70,
+  text: [
+    columnNameChange.get(70),
+    columnNameChange.get(71),
+    columnNameChange.get(72),
+    '  let name = "";',
+    columnNameChange.get(74),
+    columnNameChange.get(75),
+    "  }",
+    "  return name;",
+    "}",
+  ],
+});
 const columnNameCoverage = (path) =>
   rangeCoverage(path, {
     statements: [
@@ -508,6 +549,275 @@ const columnNameCoverage = (path) =>
     ],
     functions: [[range(70, 50, 78, null), 297, { line: 70, column: 16 }]],
   });
+
+// The delta review's demos, each with the ranges Vitest reported for it (a
+// real coverage run in a throwaway clone). In each, the place sits at the end
+// of a block, or right before a nested function, where the gate used to take
+// a statement that a test can run without reaching the place.
+// 11. The column guard of assertCellPosition (src/lib/xlsx/xml.ts:87-89)
+//     deleted, or commented out. The only test calls assertCellPosition(0, 1),
+//     which throws at the row guard, so no test got as far as the column
+//     guard. The gate before took the row guard, which ran: `PASSED: 1/1`.
+const assertCellPositionFn = {
+  firstLine: 83,
+  text: [
+    "export function assertCellPosition(row: number, column: number): void {",
+    "  if (!Number.isInteger(row) || row < 1 || row > MAX_ROWS) {",
+    "    throw new RangeError(`Invalid row ${row}: must be 1–${MAX_ROWS}.`);",
+    "  }",
+    "  if (!Number.isInteger(column) || column < 1 || column > MAX_COLUMNS) {",
+    "    throw new RangeError(`Invalid column ${column}: must be 1–${MAX_COLUMNS}.`);",
+    "  }",
+    "}",
+  ],
+};
+const columnGuard = assertCellPositionFn.text.slice(4, 7);
+const isColumnGuard = (index) => index >= 4 && index < 7;
+const columnGuardDeleted = atRealLines({
+  ...assertCellPositionFn,
+  text: assertCellPositionFn.text.filter((_, index) => !isColumnGuard(index)),
+});
+const columnGuardCommented = atRealLines({
+  ...assertCellPositionFn,
+  text: assertCellPositionFn.text.map((line, index) =>
+    isColumnGuard(index) ? line.replace(/^ {2}/, "  // ") : line,
+  ),
+});
+/** `lastLine`: where the function ends; `pastRowGuard`: a test got past it. */
+const assertCellPositionCoverage = ({ lastLine, pastRowGuard = false }) =>
+  rangeCoverage(`/r/${xmlPath}`, {
+    statements: [
+      [range(84, 2, 86, null), pastRowGuard ? 2 : 1], // the row guard
+      [range(85, 4, 85, null), 1], // throw new RangeError(...)
+    ],
+    functions: [
+      [
+        range(83, 70, lastLine, null),
+        pastRowGuard ? 2 : 1,
+        { line: 83, column: 16 },
+      ],
+    ],
+    branches: [
+      [range(84, 2, 86, null), pastRowGuard ? [1, 1] : [1, 0], "if"],
+      [range(84, 6, 84, 57), pastRowGuard ? [2, 2, 1] : [1, 1, 0]],
+    ],
+  });
+// 12. Everything after deleteEvent's first check deleted: the month lookup,
+//     the month lock and the delete itself (lines 194-200), with the "not
+//     found" test only. The gate before failed the smaller deletion (only the
+//     month lock, demo 9) but passed this one with `PASSED: 1/1`: at the end
+//     of the method it took the first check, which ran.
+const afterCheckLines = deleteEventMethod.text.slice(5, 12);
+const afterCheckDeletedCoverage = ({
+  pastCheck = false,
+  path = `/r/${facadePath}`,
+} = {}) =>
+  rangeCoverage(path, {
+    statements: [
+      [range(56, 31, 236, null), 1], // TimesheetFacade = { ... }
+      [range(190, 18, 190, null), pastCheck ? 2 : 1],
+      [range(191, 4, 193, null), pastCheck ? 2 : 1], // if (...) { throw ... }
+      [range(192, 6, 192, null), 1],
+    ],
+    functions: [
+      [range(189, 53, 194, null), pastCheck ? 2 : 1, { line: 189, column: 2 }],
+    ],
+    branches: [
+      [range(191, 4, 193, null), pastCheck ? [1, 1] : [1, 0], "if"],
+      [range(191, 8, 191, 58), pastCheck ? [2, 1, 1] : [1, 0, 0]],
+    ],
+  });
+/** git diff -U0 of that deletion, as git prints it. */
+const afterCheckDeletedDiff = [
+  `diff --git a/${facadePath} b/${facadePath}`,
+  "index cab6531..4d2e8a1 100644",
+  `--- a/${facadePath}`,
+  `+++ b/${facadePath}`,
+  "@@ -194,7 +193,0 @@ export const TimesheetFacade = {",
+  ...afterCheckLines.map((line) => `-${line}`),
+].join("\n");
+// 13. `throw e;` deleted from a `catch` that has a `finally`; the only test
+//     saves without an error, so no test entered the catch. At the end of the
+//     catch the gate before took the first statement of the `finally`, which
+//     runs on every path: `PASSED: 1/1`.
+const rethrowPath = "src/lib/save-under-lock.ts";
+const rethrowText = code(
+  "export async function saveUnderLock(",
+  "  save: () => Promise<void>,",
+  "  log: { error: (message: string) => void; release: () => void },",
+  "): Promise<void> {",
+  "  try {",
+  "    await save();",
+  "  } catch (e) {",
+  "    log.error(String(e));",
+  "  } finally {",
+  "    log.release();",
+  "  }",
+  "}",
+);
+/** `failed`: a second test lets save() throw. */
+const rethrowCoverage = ({ failed = false } = {}) =>
+  rangeCoverage(`/r/${rethrowPath}`, {
+    statements: [
+      [range(5, 2, 11, null), 1], // try { ... } catch { ... } finally { ... }
+      [range(6, 4, 6, null), 1],
+      [range(8, 4, 8, null), failed ? 1 : 0], // log.error(String(e));
+      [range(10, 4, 10, null), 1],
+    ],
+    functions: [[range(4, 17, 12, null), 1, { line: 1, column: 22 }]],
+  });
+// 14. P4: the end of a then-block that has an `else`. `audit();` deleted after
+//     `if (!ready) return "not ready";`; the tests run both ways of the outer
+//     `if`, never with `ready`. The gate before took the first statement of
+//     the `else`, which ran.
+const routeFn = {
+  firstLine: 81,
+  text: [
+    "export function route(",
+    "  isAdmin: boolean,",
+    "  ready: boolean,",
+    "  audit: () => void,",
+    "  deny: () => string,",
+    ") {",
+    "  if (isAdmin) {",
+    '    if (!ready) return "not ready";',
+    "  } else {",
+    "    return deny();",
+    "  }",
+    '  return "ok";',
+    "}",
+  ],
+};
+/** `ready`: a third test passes `ready`. */
+const routeCoverage = ({ ready = false } = {}) =>
+  rangeCoverage("/r/src/lib/route.ts", {
+    statements: [
+      [range(87, 2, 91, null), 2], // if (isAdmin) { ... } else { ... }
+      [range(88, 4, 88, null), 1], // if (!ready) return "not ready";
+      [range(88, 16, 88, null), 1],
+      [range(90, 4, 90, null), 1], // return deny();
+      [range(92, 2, 92, null), ready ? 1 : 0],
+    ],
+    functions: [[range(86, 2, 93, null), 2, { line: 81, column: 16 }]],
+    branches: [
+      [range(87, 2, 91, null), [1, 1], "if"],
+      [range(88, 4, 88, null), ready ? [1, 1] : [1, 0], "if"],
+    ],
+  });
+// 15. 🟠1: a comment added at the end of runAction's `try` block
+//     (src/lib/run-action.ts:27). Both tests run through it (one returns the
+//     data, one throws the refusal); none runs the `catch`. The gate before
+//     took the catch's first statement: `FAILED: 1/2`.
+const runActionPath = "src/lib/run-action.ts";
+const runActionComment =
+  "    // The action finished: its result says whether it succeeded.";
+const runActionText = atRealLines({
+  firstLine: 21,
+  text: [
+    "export async function runAction<T>(",
+    "  pending: Promise<ActionResult<T>>,",
+    "): Promise<T> {",
+    "  let result: ActionResult<T>;",
+    "  try {",
+    "    result = await pending;",
+    runActionComment,
+    "  } catch (error) {",
+    "    // Let Next.js redirects through, and leave stale-deployment errors to",
+    "    // DeploymentUpdateNotice, which offers a reload.",
+    "    unstable_rethrow(error);",
+    "    if (isServerActionNotFoundError(error)) throw error;",
+    "    throw new Error(GENERIC_ACTION_ERROR, { cause: error });",
+    "  }",
+    "  if (!result.ok) throw new Error(result.error);",
+    "  return result.data;",
+    "}",
+  ],
+});
+const runActionCoverage = (path = `/r/${runActionPath}`) =>
+  rangeCoverage(path, {
+    statements: [
+      [range(25, 2, 34, null), 2], // try { ... } catch { ... }
+      [range(26, 4, 26, null), 2],
+      [range(31, 4, 31, null), 0], // unstable_rethrow(error);
+      [range(32, 4, 32, null), 0],
+      [range(32, 44, 32, null), 0],
+      [range(33, 4, 33, null), 0],
+      [range(35, 2, 35, null), 2],
+      [range(35, 18, 35, null), 1],
+      [range(36, 2, 36, null), 1],
+    ],
+    functions: [[range(23, 14, 37, null), 2, { line: 21, column: 22 }]],
+    branches: [
+      [range(32, 4, 32, null), [0, 0], "if"],
+      [range(35, 2, 35, null), [1, 1], "if"],
+    ],
+  });
+/** git diff -U0 of that comment, as git prints it. */
+const runActionCommentDiff = [
+  `diff --git a/${runActionPath} b/${runActionPath}`,
+  "index 5b0e7a3..c41f9d2 100644",
+  `--- a/${runActionPath}`,
+  `+++ b/${runActionPath}`,
+  "@@ -26,0 +27 @@ export async function runAction<T>(",
+  `+${runActionComment}`,
+].join("\n");
+// 16. 🟠2: a rendered component whose test checks that `<p>Subtitle</p>` is
+//     gone (J1, the line deleted after line 17), and the same component with
+//     the comment above handleSave reworded (J2, line 11). Neither test
+//     clicks a button. The gate before took a statement inside the next
+//     event handler (J1) or inside handleSave (J2): `FAILED: 1/2` each.
+const componentPath = "src/components/review-probe.tsx";
+const componentLines = [
+  '"use client";',
+  "",
+  "export function ReviewProbe({",
+  "  onDelete,",
+  "  onSave,",
+  "}: {",
+  "  onDelete: () => void;",
+  "  onSave: (n: number) => void;",
+  "}) {",
+  "  const n = 1;",
+  "  // Saves the value that is shown.",
+  "  function handleSave() {",
+  "    onSave(n);",
+  "  }",
+  "  return (",
+  "    <div>",
+  "      <h1>Title</h1>",
+  "      <p>Subtitle</p>",
+  "      <button onClick={() => onDelete()}>Delete</button>",
+  "      <button onClick={handleSave}>Save</button>",
+  "    </div>",
+  "  );",
+  "}",
+];
+const subtitle = "      <p>Subtitle</p>";
+/**
+ * The ranges after the change: without the subtitle (J1, `deleted`) or with
+ * it (J2). `saved`: a test clicked "Save".
+ */
+const componentCoverage = ({ deleted, saved = false }) => {
+  const shift = deleted ? 0 : 1;
+  return rangeCoverage(`/r/${componentPath}`, {
+    statements: [
+      [range(1, 0, 1, null), 1], // "use client";
+      [range(10, 12, 10, null), 1], // const n = 1;
+      [range(13, 4, 13, null), saved ? 1 : 0], // onSave(n);
+      [range(15, 2, 20 + shift, null), 1], // return ( ... );
+      [range(18 + shift, 29, 18 + shift, 41), 0], // onDelete()
+    ],
+    functions: [
+      [range(9, 3, 22 + shift, null), 1, { line: 3, column: 16 }],
+      [range(12, 24, 14, null), saved ? 1 : 0, { line: 12, column: 11 }],
+      [
+        range(18 + shift, 29, 18 + shift, 41),
+        0,
+        { line: 18 + shift, column: 14 },
+      ],
+    ],
+  });
+};
 
 describe("parseDiff", () => {
   it("reads the added lines of a new file", () => {
@@ -1045,6 +1355,19 @@ describe("changedStatements", () => {
     });
   });
 
+  /** A query on lines 10-14 inside a function. */
+  const queryText = code(
+    "export const a = 1;",
+    "export async function find() {",
+    ...Array(7).fill(""),
+    "  return db.find({",
+    "    where: { a },",
+    "    take: 1,",
+    "    skip: 0,",
+    "  });",
+    "}",
+  );
+
   it("counts the statement around lines deleted inside it", () => {
     const statementOn = (hits) =>
       rangeCoverage("/r/src/a.ts", {
@@ -1053,13 +1376,17 @@ describe("changedStatements", () => {
           [range(10, 2, 14, null), hits],
         ],
       });
-    expect(changedStatements(statementOn(0), new Map(), [12])).toEqual({
+    expect(
+      changedStatements(statementOn(0), new Map(), [12], queryText),
+    ).toEqual({
       total: 1,
       covered: 0,
       uncoveredLines: [],
       uncoveredDeletions: [12],
     });
-    expect(changedStatements(statementOn(3), new Map(), [12])).toEqual({
+    expect(
+      changedStatements(statementOn(3), new Map(), [12], queryText),
+    ).toEqual({
       total: 1,
       covered: 1,
       uncoveredLines: [],
@@ -1069,7 +1396,12 @@ describe("changedStatements", () => {
 
   it("counts the review's demo deletions inside two queries", () => {
     expect(
-      changedStatements(billingCoverage(`/r/${billingPath}`), new Map(), [79]),
+      changedStatements(
+        billingCoverage(`/r/${billingPath}`),
+        new Map(),
+        [79],
+        atRealLines(billingQuery, [billingQuery.deletedLine]),
+      ),
     ).toEqual({
       total: 1,
       covered: 0,
@@ -1077,7 +1409,12 @@ describe("changedStatements", () => {
       uncoveredDeletions: [79],
     });
     expect(
-      changedStatements(signCoverage(`/r/${signPath}`), new Map(), [206]),
+      changedStatements(
+        signCoverage(`/r/${signPath}`),
+        new Map(),
+        [206],
+        atRealLines(signQuery, [signQuery.deletedLine]),
+      ),
     ).toEqual({
       total: 1,
       covered: 0,
@@ -1092,6 +1429,7 @@ describe("changedStatements", () => {
         billingCoverage(`/r/${billingPath}`, 2),
         new Map(),
         [79],
+        atRealLines(billingQuery, [billingQuery.deletedLine]),
       ),
     ).toEqual({
       total: 1,
@@ -1109,8 +1447,22 @@ describe("changedStatements", () => {
       ],
       branches: [[range(4, 4, 10, null), [1, 0]]], // if (...) { ... }
     });
+    const text = code(
+      "export const handler = wrap(() => {",
+      "  const a = load();",
+      "  const b = a.b;",
+      "  if (b) {",
+      "    return db.find({",
+      "      where: { a },",
+      "      take: 1,",
+      "      skip: 0,",
+      "    });",
+      "  }",
+      ...Array(9).fill(""),
+      "});",
+    );
     // Inside the inner statement: it and the branch count, the outer does not.
-    expect(changedStatements(coverage, new Map(), [6])).toEqual({
+    expect(changedStatements(coverage, new Map(), [6], text)).toEqual({
       total: 2,
       covered: 0,
       uncoveredLines: [],
@@ -1119,7 +1471,7 @@ describe("changedStatements", () => {
     // Only the outer statement spans lines 15 and 16. The place comes after
     // the inner statement, the last one before it in that block. That never
     // ran, so no test reached the place: it counts too.
-    expect(changedStatements(coverage, new Map(), [15])).toEqual({
+    expect(changedStatements(coverage, new Map(), [15], text)).toEqual({
       total: 2,
       covered: 1,
       uncoveredLines: [],
@@ -1137,6 +1489,7 @@ describe("changedStatements", () => {
         poolActionsCoverage(`/r/${poolActionsPath}`),
         new Map(),
         [17],
+        atRealLines(poolAction, poolAction.deletedLines),
       ),
     ).toEqual({
       total: 2,
@@ -1145,7 +1498,12 @@ describe("changedStatements", () => {
       uncoveredDeletions: [17],
     });
     expect(
-      changedStatements(facadeCoverage(`/r/${facadePath}`), new Map(), [190]),
+      changedStatements(
+        facadeCoverage(`/r/${facadePath}`),
+        new Map(),
+        [190],
+        atRealLines(deleteEventMethod, deleteEventMethod.deletedLines),
+      ),
     ).toEqual({
       total: 2,
       covered: 0,
@@ -1161,6 +1519,7 @@ describe("changedStatements", () => {
         poolActionsCoverage(`/r/${poolActionsPath}`, 1),
         new Map(),
         [17],
+        atRealLines(poolAction, poolAction.deletedLines),
       ),
     ).toEqual({
       total: 1,
@@ -1173,6 +1532,7 @@ describe("changedStatements", () => {
         facadeCoverage(`/r/${facadePath}`, 3),
         new Map(),
         [190],
+        atRealLines(deleteEventMethod, deleteEventMethod.deletedLines),
       ),
     ).toEqual({
       total: 1,
@@ -1195,8 +1555,23 @@ describe("changedStatements", () => {
       ],
       functions: [[range(1, 40, 20, 1), 0]],
     });
+    const text = code(
+      "export const handler = wrap(async () => {",
+      "  const a = 1;",
+      "  const b = 2;",
+      "  // the query",
+      "  await db.find({",
+      "    where: { a },",
+      "    take: 1,",
+      "    skip: b,",
+      "  });",
+      ...Array(2).fill(""),
+      "  log(a);",
+      ...Array(7).fill(""),
+      "});",
+    );
     // Inside the query: the query counts, not the function around it.
-    expect(changedStatements(coverage, new Map(), [6])).toEqual({
+    expect(changedStatements(coverage, new Map(), [6], text)).toEqual({
       total: 1,
       covered: 0,
       uncoveredLines: [],
@@ -1205,7 +1580,7 @@ describe("changedStatements", () => {
     // Between two statements of the function: the function counts, not the
     // statement around it, and the statement after the place (line 12),
     // which never ran either.
-    expect(changedStatements(coverage, new Map(), [10])).toEqual({
+    expect(changedStatements(coverage, new Map(), [10], text)).toEqual({
       total: 2,
       covered: 0,
       uncoveredLines: [],
@@ -1213,7 +1588,7 @@ describe("changedStatements", () => {
     });
     // All three places: the query, the function and the statement on line 12
     // (after line 10; the last one before line 14), each once.
-    expect(changedStatements(coverage, new Map(), [6, 10, 14])).toEqual({
+    expect(changedStatements(coverage, new Map(), [6, 10, 14], text)).toEqual({
       total: 3,
       covered: 0,
       uncoveredLines: [],
@@ -1237,15 +1612,25 @@ describe("changedStatements", () => {
         ],
         functions: [[range(3, 28, 8, null), calls]],
       });
+    const text = code(
+      "// A function declaration.",
+      "",
+      "export async function f() {",
+      "  a();",
+      "  b({",
+      "  });",
+      "  c();",
+      "}",
+    );
     // The function and `c();`, the statement after the place: neither ran.
-    expect(changedStatements(declaration(0), new Map(), [6])).toEqual({
+    expect(changedStatements(declaration(0), new Map(), [6], text)).toEqual({
       total: 2,
       covered: 0,
       uncoveredLines: [],
       uncoveredDeletions: [6],
     });
     // `c();` ran, so a test reached the place: only the function counts.
-    expect(changedStatements(declaration(2), new Map(), [6])).toEqual({
+    expect(changedStatements(declaration(2), new Map(), [6], text)).toEqual({
       total: 1,
       covered: 1,
       uncoveredLines: [],
@@ -1264,12 +1649,27 @@ describe("changedStatements", () => {
       ],
       functions: [[range(1, 20, 2, 1), 0]],
     });
-    expect(changedStatements(coverage, new Map(), [0, 2, 4])).toEqual({
+    const text = code(
+      "export const f = () => {",
+      "};",
+      "export const g = [",
+      "];",
+    );
+    expect(changedStatements(coverage, new Map(), [0, 2, 4], text)).toEqual({
       total: 0,
       covered: 0,
       uncoveredLines: [],
       uncoveredDeletions: [],
     });
+    // The same at the end of a file without a final newline.
+    expect(changedStatements(coverage, new Map(), [4], text.trimEnd())).toEqual(
+      {
+        total: 0,
+        covered: 0,
+        uncoveredLines: [],
+        uncoveredDeletions: [],
+      },
+    );
   });
 
   it("counts the function around a changed signature line of an action or a facade method", () => {
@@ -1340,8 +1740,21 @@ describe("changedStatements", () => {
       ],
       functions: [[range(4, 5, 12, 1), 0, { line: 1, column: 25 }]],
     });
+    const text = code(
+      "export const save = wrap(async (",
+      "  userId: string,",
+      "  input: Input,",
+      ") => {",
+      "  // a comment",
+      "  return db.save({",
+      "    userId,",
+      "    input,",
+      "  });",
+      ...Array(2).fill(""),
+      "});",
+    );
     // Inside the query: the query counts, not the function around it.
-    expect(changedStatements(coverage, lines(7))).toEqual({
+    expect(changedStatements(coverage, lines(7), [], text)).toEqual({
       total: 1,
       covered: 0,
       uncoveredLines: [7],
@@ -1354,7 +1767,7 @@ describe("changedStatements", () => {
       [2, "  userId: string,"],
       [5, "  // a comment"],
     ]);
-    expect(changedStatements(coverage, signatureAndComment)).toEqual({
+    expect(changedStatements(coverage, signatureAndComment, [], text)).toEqual({
       total: 2,
       covered: 0,
       uncoveredLines: [2, 5],
@@ -1362,7 +1775,12 @@ describe("changedStatements", () => {
     });
     // The parameter line alone: a test that called the function got there.
     expect(
-      changedStatements(coverage, new Map([[2, "  userId: string,"]])),
+      changedStatements(
+        coverage,
+        new Map([[2, "  userId: string,"]]),
+        [],
+        text,
+      ),
     ).toEqual({
       total: 1,
       covered: 0,
@@ -1370,7 +1788,7 @@ describe("changedStatements", () => {
       uncoveredDeletions: [],
     });
     // Line 1 holds the start of the function: it counts, once with the rest.
-    expect(changedStatements(coverage, lines(1, 2, 7))).toEqual({
+    expect(changedStatements(coverage, lines(1, 2, 7), [], text)).toEqual({
       total: 2,
       covered: 0,
       uncoveredLines: [1, 2, 7],
@@ -1397,12 +1815,14 @@ describe("changedStatements", () => {
     const coverage = rangeCoverage("/r/src/a.ts", {
       statements: [[range(10, 2, 14, null), 0]],
     });
-    expect(changedStatements(coverage, lines(11), [12, 12])).toEqual({
-      total: 1,
-      covered: 0,
-      uncoveredLines: [11],
-      uncoveredDeletions: [12],
-    });
+    expect(changedStatements(coverage, lines(11), [12, 12], queryText)).toEqual(
+      {
+        total: 1,
+        covered: 0,
+        uncoveredLines: [11],
+        uncoveredDeletions: [12],
+      },
+    );
   });
 
   it("counts every deletion in a file missing from the report", () => {
@@ -1423,6 +1843,7 @@ describe("changedStatements", () => {
         monthLockDeletedCoverage(`/r/${facadePath}`),
         new Map(),
         [193],
+        atRealLines(deleteEventMethod, monthLockLines),
       ),
     ).toEqual({
       total: 2,
@@ -1440,6 +1861,7 @@ describe("changedStatements", () => {
         monthLockDeletedCoverage(`/r/${facadePath}`, { pastCheck: true }),
         new Map(),
         [193],
+        atRealLines(deleteEventMethod, monthLockLines),
       ),
     ).toEqual({
       total: 1,
@@ -1457,6 +1879,8 @@ describe("changedStatements", () => {
       changedStatements(
         monthLockCommentedCoverage(`/r/${facadePath}`),
         commented,
+        [],
+        monthLockCommentedText,
       ),
     ).toEqual({
       total: 2,
@@ -1470,7 +1894,12 @@ describe("changedStatements", () => {
     // The function, the new constant, the loop's start value and the loop
     // body. The comment's next statement ran, so it adds nothing.
     expect(
-      changedStatements(columnNameCoverage(`/r/${xmlPath}`), columnNameChange),
+      changedStatements(
+        columnNameCoverage(`/r/${xmlPath}`),
+        columnNameChange,
+        [],
+        columnNameText,
+      ),
     ).toEqual({
       total: 4,
       covered: 4,
@@ -1501,24 +1930,41 @@ describe("changedStatements", () => {
         ],
         functions: [[range(10, 30, 17, 3), 2, { line: 10, column: 2 }]],
       });
+    const text = atRealLines({
+      firstLine: 10,
+      before: "export const Loader = {",
+      text: [
+        "  async load(userId: string) {",
+        "    const user = await findUser(userId);",
+        '    if (!user) throw new UserError("…");',
+        "    const {",
+        "      plan,",
+        "    } = await loadPlan(user.id);",
+        "    return plan;",
+        "  },",
+      ],
+      after: "};",
+    });
     const pattern = new Map([
       [13, "    const {"],
       [14, "      plan,"],
     ]);
-    expect(changedStatements(load(false), pattern)).toEqual({
+    expect(changedStatements(load(false), pattern, [], text)).toEqual({
       total: 2,
       covered: 1,
       uncoveredLines: [13, 14],
       uncoveredDeletions: [],
     });
-    expect(changedStatements(load(true), pattern)).toEqual({
+    expect(changedStatements(load(true), pattern, [], text)).toEqual({
       total: 1,
       covered: 1,
       uncoveredLines: [],
       uncoveredDeletions: [],
     });
     // The closing brace: the last statement before it never ran.
-    expect(changedStatements(load(false), new Map([[17, "  },"]]))).toEqual({
+    expect(
+      changedStatements(load(false), new Map([[17, "  },"]]), [], text),
+    ).toEqual({
       total: 2,
       covered: 1,
       uncoveredLines: [17],
@@ -1529,6 +1975,8 @@ describe("changedStatements", () => {
       changedStatements(
         load(false),
         new Map([[10, "  async load(userId: string) {"]]),
+        [],
+        text,
       ),
     ).toEqual({
       total: 1,
@@ -1560,13 +2008,21 @@ describe("changedStatements", () => {
           [range(6, 13, 6, 21), 0, { line: 6, column: 9 }],
         ],
       });
-    expect(changedStatements(coverage(false), new Map(), [4])).toEqual({
+    const text = code(
+      "function f() {",
+      "  a();",
+      "  if (done) return;",
+      "  b();",
+      "}",
+      "function g() { c(); }",
+    );
+    expect(changedStatements(coverage(false), new Map(), [4], text)).toEqual({
       total: 2,
       covered: 1,
       uncoveredLines: [],
       uncoveredDeletions: [4],
     });
-    expect(changedStatements(coverage(true), new Map(), [4])).toEqual({
+    expect(changedStatements(coverage(true), new Map(), [4], text)).toEqual({
       total: 1,
       covered: 1,
       uncoveredLines: [],
@@ -1591,13 +2047,52 @@ describe("changedStatements", () => {
       functions: [[range(1, 24, 6, 1), 3, { line: 1, column: 15 }]],
       branches: [[range(2, 2, 5, 3), [2, 1]]],
     });
+    const text = code(
+      "async function f(input) {",
+      "  if (input.date) {",
+      "    await checkDate(input);",
+      "    await save(input);",
+      "  }",
+      "}",
+    );
     // The if statement around the place and its branch ran; the statement
     // after the place did not.
-    expect(changedStatements(coverage, new Map(), [3])).toEqual({
+    expect(changedStatements(coverage, new Map(), [3], text)).toEqual({
       total: 3,
       covered: 2,
       uncoveredLines: [],
       uncoveredDeletions: [3],
+    });
+    // The same for a comment there, though only a statement spans it.
+    const commented = rangeCoverage("/r/src/a.ts", {
+      statements: [
+        [range(2, 2, 6, 3), 3],
+        [range(3, 4, 3, null), 2],
+        [range(5, 4, 5, null), 0],
+      ],
+      functions: [[range(1, 24, 7, 1), 3, { line: 1, column: 15 }]],
+      branches: [[range(2, 2, 6, 3), [2, 1]]],
+    });
+    expect(
+      changedStatements(
+        commented,
+        new Map([[4, "    // Checked above."]]),
+        [],
+        code(
+          "async function f(input) {",
+          "  if (input.date) {",
+          "    await checkDate(input);",
+          "    // Checked above.",
+          "    await save(input);",
+          "  }",
+          "}",
+        ),
+      ),
+    ).toEqual({
+      total: 3,
+      covered: 2,
+      uncoveredLines: [4],
+      uncoveredDeletions: [],
     });
   });
 
@@ -1617,7 +2112,8 @@ describe("changedStatements", () => {
       ],
       functions: [[range(1, 14, 4, 1), 1, { line: 1, column: 9 }]],
     });
-    expect(changedStatements(coverage, new Map(), [2])).toEqual({
+    const text = code("function f(x) {", "  a();", "  if (x) { b(); }", "}");
+    expect(changedStatements(coverage, new Map(), [2], text)).toEqual({
       total: 1,
       covered: 1,
       uncoveredLines: [],
@@ -1640,8 +2136,25 @@ describe("changedStatements", () => {
         [range(4, 2, 4, null), 0],
       ],
       functions: [[range(1, 14, 5, 1), 1, { line: 1, column: 9 }]],
+      branches: [[range(3, 2, 3, 16), [1, 0], "if"]],
     });
-    expect(changedStatements(coverage, new Map(), [1])).toEqual({
+    const text = code(
+      "function f(x) {",
+      "  a();",
+      "  if (x) return;",
+      "  b();",
+      "}",
+    );
+    expect(changedStatements(coverage, new Map(), [1], text)).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+    // Right before the early return: it ran, so a test reached the place,
+    // however it went on. Only before the place must an `if` have gone both
+    // ways.
+    expect(changedStatements(coverage, new Map(), [2], text)).toEqual({
       total: 1,
       covered: 1,
       uncoveredLines: [],
@@ -1649,7 +2162,13 @@ describe("changedStatements", () => {
     });
   });
 
-  it("counts the method below a comment between two methods of a facade", () => {
+  // Changed after the delta review (🟠2): the gate counted the first
+  // statement of the method below, as if control flowed from the comment into
+  // it. It does not: the object literal runs when the file is loaded, and the
+  // method below runs only when something calls it, which says nothing about
+  // the comment. So a place between two methods counts the facade object
+  // alone, whatever ran of the methods around it.
+  it("counts only the facade object for a comment between two of its methods", () => {
     // export const F = {     <- lines 10-18, ran on import
     //   async a() {          <- lines 11-13, called
     //     return 1;
@@ -1659,6 +2178,20 @@ describe("changedStatements", () => {
     //     return 2;
     //   },
     // };
+    const text = atRealLines({
+      firstLine: 10,
+      text: [
+        "export const F = {",
+        "  async a() {",
+        "    return 1;",
+        "  },",
+        "  // a comment",
+        "  async b() {",
+        "    return 2;",
+        "  },",
+        "};",
+      ],
+    });
     const facade = (bCalls) =>
       rangeCoverage("/r/src/a.ts", {
         statements: [
@@ -1672,18 +2205,14 @@ describe("changedStatements", () => {
         ],
       });
     const comment = new Map([[14, "  // a comment"]]);
-    expect(changedStatements(facade(0), comment)).toEqual({
-      total: 2,
-      covered: 1,
-      uncoveredLines: [14],
-      uncoveredDeletions: [],
-    });
-    expect(changedStatements(facade(1), comment)).toEqual({
-      total: 1,
-      covered: 1,
-      uncoveredLines: [],
-      uncoveredDeletions: [],
-    });
+    for (const bCalls of [0, 1]) {
+      expect(changedStatements(facade(bCalls), comment, [], text)).toEqual({
+        total: 1,
+        covered: 1,
+        uncoveredLines: [],
+        uncoveredDeletions: [],
+      });
+    }
   });
 
   it("keeps a function and a statement with the same id apart", () => {
@@ -1704,6 +2233,642 @@ describe("changedStatements", () => {
     expect(isCodeLine("  const a = 1;")).toBe(true);
     expect(isCodeLine("   ")).toBe(false);
     expect(isCodeLine("  // note")).toBe(false);
+  });
+});
+
+// After the delta review: the statement that stands in for a place comes from
+// the place's own block (from the file's syntax tree), never from inside a
+// function nested there; at the end of a block an `if` before the place that
+// can return or throw must have gone both ways.
+describe("changedStatements: the place's own block", () => {
+  it("fails the last guard deleted when every test stopped at the guard before it", () => {
+    // The function ran, and the row guard before the place ran, but it threw
+    // every time: its branch went one way only, so no test got past it.
+    expect(
+      changedStatements(
+        assertCellPositionCoverage({ lastLine: 87 }),
+        new Map(),
+        [86],
+        columnGuardDeleted,
+      ),
+    ).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [86],
+    });
+    // A test that passes a valid position got past it.
+    expect(
+      changedStatements(
+        assertCellPositionCoverage({ lastLine: 87, pastRowGuard: true }),
+        new Map(),
+        [86],
+        columnGuardDeleted,
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("fails the last guard commented out when every test stopped at the guard before it", () => {
+    const commented = new Map(
+      columnGuard.map((line, index) => [87 + index, `  // ${line.slice(2)}`]),
+    );
+    expect(
+      changedStatements(
+        assertCellPositionCoverage({ lastLine: 90 }),
+        commented,
+        [],
+        columnGuardCommented,
+      ),
+    ).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [87, 88, 89],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("fails everything deleted after deleteEvent's first check, like the month lock alone", () => {
+    const text = atRealLines(deleteEventMethod, afterCheckLines);
+    expect(
+      changedStatements(afterCheckDeletedCoverage(), new Map(), [193], text),
+    ).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [193],
+    });
+    expect(
+      changedStatements(
+        afterCheckDeletedCoverage({ pastCheck: true }),
+        new Map(),
+        [193],
+        text,
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("never takes the finally's first statement for the end of a catch", () => {
+    // The catch's own statement before the place never ran.
+    expect(
+      changedStatements(rethrowCoverage(), new Map(), [8], rethrowText),
+    ).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [8],
+    });
+    expect(
+      changedStatements(
+        rethrowCoverage({ failed: true }),
+        new Map(),
+        [8],
+        rethrowText,
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("never takes the else's first statement for the end of a then-block", () => {
+    // The `if` around the place went both ways, so it is covered. Before the
+    // place, `if (!ready) return` went one way only.
+    expect(
+      changedStatements(routeCoverage(), new Map(), [88], atRealLines(routeFn)),
+    ).toEqual({
+      total: 3,
+      covered: 2,
+      uncoveredLines: [],
+      uncoveredDeletions: [88],
+    });
+    expect(
+      changedStatements(
+        routeCoverage({ ready: true }),
+        new Map(),
+        [88],
+        atRealLines(routeFn),
+      ),
+    ).toEqual({
+      total: 2,
+      covered: 2,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("passes a comment at the end of a try block that both tests ran through (🟠1)", () => {
+    // Only the try statement counts: the statement before the comment ran,
+    // and the catch (never run) is another block.
+    expect(
+      changedStatements(
+        runActionCoverage(),
+        new Map([[27, runActionComment]]),
+        [],
+        runActionText,
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("passes a line deleted at the end of a try block that the tests ran", () => {
+    // F1: `result.reverse();` deleted after line 40; the catch never ran.
+    const text = atRealLines({
+      firstLine: 36,
+      text: [
+        "export async function loadPositive(load: () => Promise<number[]>) {",
+        "  let result: number[] = [];",
+        "  try {",
+        "    result = await load();",
+        "    result = result.filter((n) => n > 0);",
+        "  } catch (error) {",
+        '    throw new Error("load failed", { cause: error });',
+        "  }",
+        "  return result;",
+        "}",
+      ],
+    });
+    const coverage = rangeCoverage("/r/src/lib/load.ts", {
+      statements: [
+        [range(37, 25, 37, null), 2],
+        [range(38, 2, 43, null), 2], // try { ... } catch { ... }
+        [range(39, 4, 39, null), 2],
+        [range(40, 4, 40, null), 2],
+        [range(40, 34, 40, 39), 4], // n > 0
+        [range(42, 4, 42, null), 0], // throw new Error(...)
+        [range(44, 2, 44, null), 2],
+      ],
+      functions: [
+        [range(36, 66, 45, null), 2, { line: 36, column: 22 }],
+        [range(40, 34, 40, 39), 4, { line: 40, column: 20 }],
+      ],
+    });
+    expect(changedStatements(coverage, new Map(), [40], text)).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("passes JSX deleted, or a comment changed, above an event handler no test ran (🟠2)", () => {
+    // J1: the return statement ran; the handler below the place is a function
+    // of its own, not a statement a test had to reach.
+    expect(
+      changedStatements(
+        componentCoverage({ deleted: true }),
+        new Map(),
+        [17],
+        code(...componentLines.filter((line) => line !== subtitle)),
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+    // J2: the next statement after the comment is the return statement, not
+    // `onSave(n)` in the function declared below it.
+    expect(
+      changedStatements(
+        componentCoverage({ deleted: false }),
+        new Map([[11, componentLines[10]]]),
+        [],
+        code(...componentLines),
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("fails a line deleted inside an event handler that no test ran", () => {
+    // J3: `onSave(n);` deleted from handleSave: the handler itself counts.
+    const text = code(
+      ...componentLines.filter((line) => line !== "    onSave(n);"),
+    );
+    const coverage = rangeCoverage(`/r/${componentPath}`, {
+      statements: [
+        [range(1, 0, 1, null), 1],
+        [range(10, 12, 10, null), 1],
+        [range(14, 2, 20, null), 1],
+        [range(18, 29, 18, 41), 0],
+      ],
+      functions: [
+        [range(9, 3, 22, null), 1, { line: 3, column: 16 }],
+        [range(12, 24, 13, null), 0, { line: 12, column: 11 }],
+        [range(18, 29, 18, 41), 0, { line: 18, column: 14 }],
+      ],
+    });
+    expect(changedStatements(coverage, new Map(), [12], text)).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [12],
+    });
+  });
+
+  it("does not take a statement of a function declared below the place, which may have run before it", () => {
+    // `audit(x);` deleted after line 3. The only test calls outer(null):
+    // helper() runs at the top (declarations are hoisted), then the early
+    // return. The gate before took `log("ready")` in helper, which ran: a
+    // false pass. Now the guard before the place counts, and it went one way.
+    const text = code(
+      "export function outer(x: number | null, audit: (n: number) => void) {",
+      "  helper();",
+      "  if (x === null) return;",
+      "  function helper() {",
+      '    log("ready");',
+      "  }",
+      "}",
+    );
+    const coverage = rangeCoverage("/r/src/lib/outer.ts", {
+      statements: [
+        [range(2, 2, 2, null), 1], // helper();
+        [range(3, 2, 3, null), 1], // if (x === null) return;
+        [range(3, 18, 3, null), 1],
+        [range(5, 4, 5, null), 1], // log("ready");
+      ],
+      functions: [
+        [range(1, 69, 7, null), 1, { line: 1, column: 16 }],
+        [range(4, 20, 6, null), 1, { line: 4, column: 11 }], // helper
+      ],
+      branches: [[range(3, 2, 3, null), [1, 0], "if"]],
+    });
+    expect(changedStatements(coverage, new Map(), [3], text)).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [3],
+    });
+  });
+
+  it("needs an if that can leave the block to have gone both ways, not one that cannot", () => {
+    //   export function f(xs: number[], audit: (n: number) => void) {
+    //     for (const n of xs) {           <- lines 2-?, the loop body
+    //       <the if under test>           <- from line 3
+    //       (deleted: audit(n);)          <- at the end of the loop body
+    //     }
+    //   }
+    // Every test ran the `if` one way only (its branch: [1, 0]).
+    const check = (ifLines) => {
+      const end = 2 + ifLines.length;
+      const text = code(
+        "export function f(xs: number[], audit: (n: number) => void) {",
+        "  outer: for (const n of xs) {",
+        ...ifLines.map((line) => `    ${line}`),
+        "  }",
+        "}",
+      );
+      const coverage = rangeCoverage("/r/src/lib/f.ts", {
+        statements: [
+          [range(2, 2, end + 1, null), 1], // the loop
+          [range(3, 4, end, null), 1], // the if
+        ],
+        functions: [[range(1, 61, end + 2, null), 1, { line: 1, column: 16 }]],
+        branches: [[range(3, 4, end, null), [1, 0], "if"]],
+      });
+      const { covered, total } = changedStatements(
+        coverage,
+        new Map(),
+        [end],
+        text,
+      );
+      return `${covered}/${total}`;
+    };
+    // It leaves the loop body: a test may never have got past it.
+    for (const leaves of [
+      ["if (n < 0) continue;"],
+      ["if (n < 0) break;"],
+      ["if (n < 0) return;"],
+      ["if (n < 0) {", '  throw new RangeError("n");', "}"],
+      [
+        "if (n < 0) {",
+        "  for (const m of xs) {",
+        "    if (m) continue outer;",
+        "  }",
+        "}",
+      ],
+      [
+        "if (n < 0) {",
+        "  for (const m of xs) {",
+        "    if (m) break outer;",
+        "  }",
+        "}",
+      ],
+    ]) {
+      // The loop and the if's branch, which went one way only.
+      expect(check(leaves), leaves.join(" ")).toBe("1/2");
+    }
+    // It cannot leave: having run is enough.
+    for (const stays of [
+      ["if (n < 0) {", "  audit(-n);", "}"],
+      [
+        "if (n < 0) {",
+        "  for (const m of xs) {",
+        "    if (m) continue;",
+        "    if (m > n) break;",
+        "  }",
+        "  switch (n) {",
+        "    case -1:",
+        "      break;",
+        "  }",
+        "  xs.forEach(() => {",
+        "    return;",
+        "  });",
+        "  class Local {",
+        "    get size() {",
+        "      return 1;",
+        "    }",
+        "  }",
+        "  audit(new Local().size);",
+        "}",
+      ],
+    ]) {
+      // The loop alone.
+      expect(check(stays), stays.join(" ")).toBe("1/1");
+    }
+  });
+
+  it("counts a guard whose branch is missing from the report as not got past", () => {
+    const coverage = rangeCoverage("/r/src/lib/outer.ts", {
+      statements: [
+        [range(2, 2, 2, null), 1], // if (x === null) return;
+        [range(2, 18, 2, null), 1],
+      ],
+      functions: [[range(1, 30, 3, null), 1, { line: 1, column: 16 }]],
+    });
+    const text = code(
+      "export function f(x: unknown) {",
+      "  if (x === null) return;",
+      "}",
+    );
+    expect(changedStatements(coverage, new Map(), [2], text)).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [2],
+    });
+  });
+
+  it("counts an emptied block as reached only when what is counted around it shows that it ran", () => {
+    const text = code(
+      "export function f(x: boolean, xs: number[], log: () => void) {",
+      "  if (x) {",
+      "  }",
+      "  for (const n of xs) {",
+      "  }",
+      "  try {",
+      "  } finally {",
+      "    log();",
+      "  }",
+      "}",
+      "export function g() {",
+      "}",
+    );
+    const coverage = rangeCoverage("/r/src/lib/f.ts", {
+      statements: [
+        [range(2, 2, 3, null), 1], // if (x) { }
+        [range(4, 2, 5, null), 1], // for (...) { }
+        [range(6, 2, 9, null), 1], // try { } finally { ... }
+        [range(8, 4, 8, null), 1],
+      ],
+      functions: [
+        [range(1, 61, 10, null), 1, { line: 1, column: 16 }],
+        [range(11, 20, 12, null), 1, { line: 11, column: 16 }],
+      ],
+      branches: [[range(2, 2, 3, null), [1, 1], "if"]],
+    });
+    // A line deleted from the if's block (its branch went both ways), the
+    // try block (the try ran) and g's body (g was called) was reached. Not
+    // from the loop's body: the loop ran, but nothing shows that its body
+    // did (with an empty list it does not). That block counts as uncovered.
+    expect(changedStatements(coverage, new Map(), [2, 4, 6, 11], text)).toEqual(
+      {
+        total: 6,
+        covered: 5,
+        uncoveredLines: [],
+        uncoveredDeletions: [4],
+      },
+    );
+    // The same for the emptied catch block of the review's probe: nothing
+    // shows that a test entered it.
+    const catchText = code(
+      "export async function f(save: () => Promise<void>, log: () => void) {",
+      "  try {",
+      "    await save();",
+      "  } catch (error) {",
+      "  } finally {",
+      "    log();",
+      "  }",
+      "}",
+    );
+    const catchCoverage = rangeCoverage("/r/src/lib/f.ts", {
+      statements: [
+        [range(2, 2, 7, null), 1],
+        [range(3, 4, 3, null), 1],
+        [range(6, 4, 6, null), 1],
+      ],
+      functions: [[range(1, 68, 8, null), 1, { line: 1, column: 22 }]],
+    });
+    expect(changedStatements(catchCoverage, new Map(), [4], catchText)).toEqual(
+      {
+        total: 2,
+        covered: 1,
+        uncoveredLines: [],
+        uncoveredDeletions: [4],
+      },
+    );
+  });
+
+  it("counts the statement around a place inside a statement of a catch block", () => {
+    // A field deleted from the call in the catch, after line 6: the call
+    // spans the place, so it counts, and nothing else.
+    const text = code(
+      "export async function f(save: () => Promise<void>, log: Log) {",
+      "  try {",
+      "    await save();",
+      "  } catch (e) {",
+      "    log.error({",
+      "      error: e,",
+      "    });",
+      "  }",
+      "}",
+    );
+    const coverage = (hits) =>
+      rangeCoverage("/r/src/lib/f.ts", {
+        statements: [
+          [range(2, 2, 8, null), 1],
+          [range(3, 4, 3, null), 1],
+          [range(5, 4, 7, 6), hits], // log.error({ ... });
+        ],
+        functions: [[range(1, 61, 9, null), 1, { line: 1, column: 22 }]],
+      });
+    expect(changedStatements(coverage(1), new Map(), [6], text)).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+    expect(changedStatements(coverage(0), new Map(), [6], text)).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [],
+      uncoveredDeletions: [6],
+    });
+  });
+
+  it("does not treat a changed line that a statement spans as a place between statements", () => {
+    // Line 4 ends an arrow function and holds the statement `y();`. Both ran,
+    // so the line is covered; the `x();` that no test reached in the arrow
+    // function is not next to it.
+    const text = code(
+      "export const g = (a: boolean) => {",
+      "  if (a) return;",
+      "  x();",
+      "}; y();",
+    );
+    const coverage = rangeCoverage("/r/src/lib/g.ts", {
+      statements: [
+        [range(2, 2, 2, null), 1],
+        [range(2, 9, 2, null), 1],
+        [range(3, 2, 3, null), 0], // x();
+        [range(4, 3, 4, null), 1], // y();
+      ],
+      functions: [[range(1, 33, 4, 1), 1, { line: 1, column: 17 }]],
+      branches: [[range(2, 2, 2, null), [1, 0], "if"]],
+    });
+    expect(changedStatements(coverage, lines(4), [], text)).toEqual({
+      total: 2,
+      covered: 2,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("takes the statement before the place from all cases of a switch", () => {
+    //   export function f(role: string, audit: () => void) {
+    //     switch (role) {                <- both cases ran
+    //       case "ADMIN":
+    //         audit();
+    //         break;
+    //       default:
+    //         if (!role) return;         <- returned every time
+    //         (deleted: audit();)
+    //     }
+    //   }
+    const text = code(
+      "export function f(role: string, audit: () => void) {",
+      "  switch (role) {",
+      '    case "ADMIN":',
+      "      audit();",
+      "      break;",
+      "    default:",
+      "      if (!role) return;",
+      "  }",
+      "}",
+    );
+    const coverage = rangeCoverage("/r/src/lib/f.ts", {
+      statements: [
+        [range(2, 2, 8, null), 2], // switch (role) { ... }
+        [range(4, 6, 4, null), 1],
+        [range(5, 6, 5, null), 1],
+        [range(7, 6, 7, null), 1], // if (!role) return;
+        [range(7, 17, 7, null), 1],
+      ],
+      functions: [[range(1, 53, 9, null), 2, { line: 1, column: 16 }]],
+      branches: [
+        [range(2, 2, 8, null), [1, 1], "switch"],
+        [range(7, 6, 7, null), [1, 0], "if"],
+      ],
+    });
+    expect(changedStatements(coverage, new Map(), [7], text)).toEqual({
+      total: 3,
+      covered: 2,
+      uncoveredLines: [],
+      uncoveredDeletions: [7],
+    });
+  });
+
+  it("reads a block to the end of its last line", () => {
+    // `a();` shares the line of the closing brace (not as Prettier writes
+    // it), and is still the statement after the place.
+    const text = code("function f() {", "  stop();", "  a(); }");
+    const coverage = rangeCoverage("/r/src/lib/f.ts", {
+      statements: [
+        [range(2, 2, 2, null), 1], // stop(); threw every time
+        [range(3, 2, 3, null), 0],
+      ],
+      functions: [[range(1, 13, 3, null), 1, { line: 1, column: 9 }]],
+    });
+    expect(changedStatements(coverage, new Map(), [2], text)).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [2],
+    });
+  });
+
+  it("takes a return, or a loop with a return inside, before the place as passed once it ran (a known limit)", () => {
+    // Only an `if` must have gone both ways. A loop or `try` that returned
+    // in every test is not caught; a place after a return is never reached.
+    const check = (bodyLines) => {
+      const end = 2 + bodyLines.length;
+      const text = code(
+        "export function f(xs: number[]) {",
+        "  if (xs.length > 0) {",
+        ...bodyLines.map((line) => `    ${line}`),
+        "  }",
+        "}",
+      );
+      const coverage = rangeCoverage("/r/src/lib/f.ts", {
+        statements: [
+          [range(2, 2, end + 1, null), 1], // the if
+          [range(3, 4, end, null), 1], // the statement before the place
+        ],
+        functions: [[range(1, 33, end + 2, null), 1, { line: 1, column: 16 }]],
+        branches: [[range(2, 2, end + 1, null), [1, 1], "if"]],
+      });
+      const { covered, total } = changedStatements(
+        coverage,
+        new Map(),
+        [end],
+        text,
+      );
+      return `${covered}/${total}`;
+    };
+    expect(check(["return xs[0];"])).toBe("2/2");
+    expect(check(['throw new Error("x");'])).toBe("2/2");
+    expect(check(["for (const x of xs) {", "  if (x) return x;", "}"])).toBe(
+      "2/2",
+    );
+  });
+
+  it("needs the file's text for a place between statements", () => {
+    expect(() => changedStatements(rethrowCoverage(), new Map(), [8])).toThrow(
+      `The text of /r/${rethrowPath} is needed to find the block of a place between statements.`,
+    );
+    // A line inside a statement needs no text.
+    expect(
+      changedStatements(rethrowCoverage(), new Map([[6, "    await save();"]])),
+    ).toMatchObject({ total: 1, covered: 1 });
   });
 });
 
@@ -1876,6 +3041,10 @@ describe("evaluate", () => {
       ]),
       inScope,
       min: 80,
+      readSource: sources({
+        [billingPath]: atRealLines(billingQuery, [billingQuery.deletedLine]),
+        [signPath]: atRealLines(signQuery, [signQuery.deletedLine]),
+      }),
     });
     expect(result).toMatchObject({ total: 2, covered: 0, passed: false });
     const report = formatReport(result, { base: "origin/main" });
@@ -1900,6 +3069,10 @@ describe("evaluate", () => {
       ]),
       inScope,
       min: 100,
+      readSource: sources({
+        [billingPath]: atRealLines(billingQuery, [billingQuery.deletedLine]),
+        [signPath]: atRealLines(signQuery, [signQuery.deletedLine]),
+      }),
     });
     expect(result).toMatchObject({ total: 2, covered: 2, passed: true });
     expect(formatReport(result, { base: "origin/main" })).toContain(
@@ -1917,6 +3090,13 @@ describe("evaluate", () => {
       ]),
       inScope,
       min: 80,
+      readSource: sources({
+        [poolActionsPath]: atRealLines(poolAction, poolAction.deletedLines),
+        [facadePath]: atRealLines(
+          deleteEventMethod,
+          deleteEventMethod.deletedLines,
+        ),
+      }),
     });
     // Per file: the function and the statement right after the deleted check.
     expect(result).toMatchObject({ total: 4, covered: 0, passed: false });
@@ -1942,6 +3122,13 @@ describe("evaluate", () => {
       ]),
       inScope,
       min: 100,
+      readSource: sources({
+        [poolActionsPath]: atRealLines(poolAction, poolAction.deletedLines),
+        [facadePath]: atRealLines(
+          deleteEventMethod,
+          deleteEventMethod.deletedLines,
+        ),
+      }),
     });
     expect(result).toMatchObject({ total: 2, covered: 2, passed: true });
   });
@@ -1993,6 +3180,9 @@ describe("evaluate", () => {
       ]),
       inScope,
       min: 80,
+      readSource: sources({
+        [facadePath]: atRealLines(deleteEventMethod, monthLockLines),
+      }),
     });
     expect(result).toMatchObject({ total: 2, covered: 1, passed: false });
     const report = formatReport(result, { base: "origin/main" });
@@ -2016,6 +3206,7 @@ describe("evaluate", () => {
       ]),
       inScope,
       min: 80,
+      readSource: sources({ [facadePath]: monthLockCommentedText }),
     });
     expect(result).toMatchObject({ total: 2, covered: 1, passed: false });
     const report = formatReport(result, { base: "origin/main" });
@@ -2039,6 +3230,9 @@ describe("evaluate", () => {
       ]),
       inScope,
       min: 100,
+      readSource: sources({
+        [facadePath]: atRealLines(deleteEventMethod, monthLockLines),
+      }),
     });
     expect(result).toMatchObject({ total: 1, covered: 1, passed: true });
   });
@@ -2049,11 +3243,41 @@ describe("evaluate", () => {
       coverage: new Map([[xmlPath, columnNameCoverage(`/r/${xmlPath}`)]]),
       inScope,
       min: 100,
+      readSource: sources({ [xmlPath]: columnNameText }),
     });
     expect(result).toMatchObject({ total: 4, covered: 4, passed: true });
     expect(formatReport(result, { base: "origin/main" })).toContain(
       "PASSED: 4/4 changed statements, functions and branches covered (100.0%).",
     );
+  });
+
+  it("fails the delta review's deletion of everything after the first check", () => {
+    const result = evaluate({
+      changes: parseDiff(afterCheckDeletedDiff),
+      deletions: parseDeletions(afterCheckDeletedDiff),
+      coverage: new Map([[facadePath, afterCheckDeletedCoverage()]]),
+      inScope,
+      min: 80,
+      readSource: sources({
+        [facadePath]: atRealLines(deleteEventMethod, afterCheckLines),
+      }),
+    });
+    expect(result).toMatchObject({ total: 2, covered: 1, passed: false });
+    expect(formatReport(result, { base: "origin/main" })).toMatch(
+      /src\/features\/timesheet\/facade\.ts\s+2\s+1\s+50\.0%\s+deletion after 193\n/,
+    );
+  });
+
+  it("passes the delta review's comment at the end of a try block", () => {
+    const result = evaluate({
+      changes: parseDiff(runActionCommentDiff),
+      deletions: parseDeletions(runActionCommentDiff),
+      coverage: new Map([[runActionPath, runActionCoverage()]]),
+      inScope,
+      min: 100,
+      readSource: sources({ [runActionPath]: runActionText }),
+    });
+    expect(result).toMatchObject({ total: 1, covered: 1, passed: true });
   });
 
   it("never counts a statement that ran for a place, so the rule cannot turn a fail into a pass", () => {
@@ -2080,6 +3304,18 @@ describe("evaluate", () => {
       coverage: new Map([["src/lib/a.ts", coverage]]),
       inScope,
       min: 80,
+      readSource: sources({
+        "src/lib/a.ts": code(
+          ...["a", "b", "c"].flatMap((name) => [
+            `function ${name}() {`,
+            `  ${name}1();`,
+            "}",
+            "",
+          ]),
+          ...Array(7).fill(""),
+          "code(20);",
+        ),
+      }),
     });
     expect(result).toMatchObject({ total: 4, covered: 3, passed: false });
   });
@@ -2102,6 +3338,22 @@ describe("evaluate", () => {
         ],
       ]),
       inScope,
+      readSource: sources({
+        "src/lib/a.ts": atRealLines({
+          firstLine: 9,
+          text: [
+            "export function f() {",
+            ...["a", "b", "c", "d"].flatMap((name, index) => [
+              `  ${name}({`,
+              "    x,",
+              ...(index === 0 ? ["    y,"] : []),
+              "  });",
+              ...Array(index === 0 ? 5 : 7).fill(""),
+            ]),
+            "}",
+          ],
+        }),
+      }),
     });
     expect(result).toMatchObject({ total: 4, covered: 1, passed: false });
     expect(result.files[0].uncoveredDeletions).toEqual([20, 40]);
@@ -2279,12 +3531,6 @@ describe("main", () => {
     expect(report).toContain("FAILED: 0/1");
   });
 
-  /** The code at its real lines (blank lines before it), without `drop`. */
-  const atRealLines = ({ firstLine, text }, drop = []) =>
-    "\n".repeat(firstLine - 1) +
-    text.filter((line) => !drop.includes(line)).join("\n") +
-    "\n";
-
   /**
    * Commits the review's two query functions at their real lines, then a
    * branch that deletes one line from each, and writes the coverage report
@@ -2385,9 +3631,9 @@ describe("main", () => {
    * with the ranges Vitest reported after the change.
    */
   const commitSignatureChanges = ({ calls }) => {
-    const changedAtRealLines = ({ firstLine, text, changed }) =>
+    const changedAtRealLines = ({ text, changed, ...fixture }) =>
       atRealLines({
-        firstLine,
+        ...fixture,
         text: text.map((line) => changed[line] ?? line),
       });
     git("checkout", "-q", "main");
@@ -2489,6 +3735,62 @@ describe("main", () => {
     expect(output.join("\n")).toContain("PASSED: 1/1");
   });
 
+  /**
+   * Commits deleteEvent at its real lines, then a branch that deletes
+   * everything after its first check, and writes the coverage report with
+   * the ranges Vitest reported after the deletion (only the "not found" test).
+   */
+  const commitAfterCheckDeleted = () => {
+    git("checkout", "-q", "main");
+    write(facadePath, atRealLines(deleteEventMethod));
+    git("add", ".");
+    git("commit", "-q", "-m", "deleteEvent");
+    git("checkout", "-q", "-b", "drop-after-check");
+    write(facadePath, atRealLines(deleteEventMethod, afterCheckLines));
+    git("commit", "-q", "-am", "drop everything after the first check");
+    expect(git("diff", "-U0", "main...HEAD")).toContain("@@ -194,7 +193,0 @@");
+    const facade = join(repo, facadePath);
+    writeCoverage({ [facade]: afterCheckDeletedCoverage({ path: facade }) });
+  };
+
+  it("fails everything deleted after the first check that every test stopped at", () => {
+    // The gate reads the method from the working tree to find the place's
+    // block; at its end, the check before the place went one way only.
+    commitAfterCheckDeleted();
+    expect(main(["--base", "main"], io())).toBe(1);
+    const report = output.join("\n");
+    expect(report).toMatch(
+      /src\/features\/timesheet\/facade\.ts\s+2\s+1\s+50\.0%\s+deletion after 193\n/,
+    );
+    expect(report).toContain("FAILED: 1/2");
+  });
+
+  it("stops when a changed file cannot be read", () => {
+    commitAfterCheckDeleted();
+    // A folder where the file was: it exists, but is no file to read.
+    rmSync(join(repo, facadePath));
+    mkdirSync(join(repo, facadePath));
+    expect(main(["--base", "main"], io())).toBe(2);
+    expect(output.join("\n")).toContain(
+      "Could not check the changed lines: EISDIR",
+    );
+  });
+
+  it("passes a comment at the end of a try block that both tests ran through", () => {
+    git("checkout", "-q", "main");
+    write(runActionPath, runActionText.replace(`${runActionComment}\n`, ""));
+    git("add", ".");
+    git("commit", "-q", "-m", "runAction");
+    git("checkout", "-q", "-b", "comment");
+    write(runActionPath, runActionText);
+    git("commit", "-q", "-am", "a comment at the end of the try block");
+    expect(git("diff", "-U0", "main...HEAD")).toContain("@@ -26,0 +27 @@");
+    const path = join(repo, runActionPath);
+    writeCoverage({ [path]: runActionCoverage(path) });
+    expect(main(["--base", "main", "--min", "100"], io())).toBe(0);
+    expect(output.join("\n")).toContain("PASSED: 1/1");
+  });
+
   it("stops when the report has files outside the scope", () => {
     const path = join(repo, "tests/helper.ts");
     writeCoverage({ [path]: fileCoverage(path, [[1, 1]]) });
@@ -2563,5 +3865,55 @@ describe("as a command", () => {
       { cwd: dir, encoding: "utf8" },
     );
     expect(result).toMatchObject({ status: 0, stdout: "", stderr: "" });
+  });
+
+  // The base branch's copy runs from a temporary folder, with no
+  // node_modules: it reads the changed files with the typescript package of
+  // the repository it checks (its working directory).
+  it("reads the changed files with the typescript package of the repository it checks", () => {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: repo, encoding: "utf8" });
+    const write = (path, text) => {
+      mkdirSync(dirname(join(repo, path)), { recursive: true });
+      writeFileSync(join(repo, path), text);
+    };
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.test");
+    git("config", "user.name", "Test");
+    git("config", "commit.gpgsign", "false");
+    write(facadePath, atRealLines(deleteEventMethod));
+    git("add", ".");
+    git("commit", "-q", "-m", "deleteEvent");
+    write(facadePath, atRealLines(deleteEventMethod, afterCheckLines));
+    git("commit", "-q", "-am", "drop everything after the first check");
+    const facade = join(repo, facadePath);
+    write(
+      "coverage/coverage-final.json",
+      JSON.stringify({
+        [facade]: afterCheckDeletedCoverage({ path: facade }),
+      }),
+    );
+    const gate = () =>
+      spawnSync(
+        process.execPath,
+        [join(dir, "real/check-changed-coverage.mjs"), "--base", "HEAD~1"],
+        { cwd: repo, encoding: "utf8" },
+      );
+    symlinkSync(
+      fileURLToPath(new URL("../node_modules", import.meta.url)),
+      join(repo, "node_modules"),
+    );
+    const checked = gate();
+    expect(checked.status).toBe(1);
+    expect(checked.stdout).toContain("FAILED: 1/2");
+    // Without it the gate stops instead of passing.
+    rmSync(join(repo, "node_modules"));
+    const stopped = gate();
+    expect(stopped.status).toBe(2);
+    expect(stopped.stderr).toContain(
+      "Could not check the changed lines: The typescript package, which reads the changed files, is missing. Run `npm ci` first.",
+    );
   });
 });

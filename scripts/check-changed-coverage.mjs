@@ -33,23 +33,38 @@
 // place is a deletion, a changed comment or blank line, or a changed line of
 // code in a function's body that no statement spans (a destructuring pattern,
 // a closing brace). For it the gate also counts the statement a test had to
-// reach for that place to run: inside the innermost statement or function
-// around it, the first statement after it, or at the end of a block the last
-// one before it. A test that called the function but stopped earlier (an
-// early return or throw) did not reach the place.
+// reach for that place to run. It takes that statement from the place's own
+// block, which it finds in the file's syntax tree: the `{ ... }` of a
+// function, an `if` or `else`, a `try`, `catch` or `finally`, a loop, or the
+// cases of a `switch`.
+// - Normally it is the first statement after the place in that block: it ran
+//   exactly when a test got past the place.
+// - At the end of the block it is the last statement before the place. When
+//   that is an `if` that can return, throw, break or continue out of the
+//   block, its branch counts too: covered only when it went both ways, so
+//   that a test got past it.
+// - Statements inside a function nested in the block (an event handler, a
+//   callback, a function declared there) never stand in: they run when
+//   something calls them, not because a test passed the place. A function
+//   declaration is hoisted, so it can even run before the place.
+// - A block with no statement left counts as reached when what is counted
+//   around the place shows that it ran: the function around its body, an
+//   `if`'s branch, a `try` statement for its `try` or `finally` block. An
+//   emptied `catch` block or loop body counts as one uncovered item: nothing
+//   in the coverage report shows that a test entered it.
 // - Example: the only test of `TimesheetFacade.deleteEvent` passes the id of
 //   an entry that does not exist, so the method throws at its first check.
-//   Someone deletes or comments out the month-lock check further down. The
-//   method ran, but the statement after the check did not: the gate fails.
-// - That statement is counted only when it did not run. So this rule can turn
-//   a pass into a fail, but never a fail into a pass: counting the ones that
-//   ran would raise the share of covered statements.
+//   Someone deletes or comments out the month-lock check further down, or
+//   everything after the first check. The method ran, but no test got past
+//   the first check: the gate fails.
+// - These statements, branches and blocks are counted only when they did not
+//   run. So this rule can turn a pass into a fail, but never a fail into a
+//   pass: counting the ones that ran would raise the share of covered items.
 // - For authors this means: in a function that no test calls, or past the
 //   point where every test of it stops, a changed comment, blank line, local
 //   type or destructuring line fails too, as does a changed signature line of
-//   a function no test calls. A comment, blank line or method deleted between
-//   the methods of a facade object needs a test that ran the method below it
-//   (at the end of the object: the method above it).
+//   a function no test calls, and a changed comment or deleted line in a
+//   `catch` block or loop body with no statements left.
 //
 // Known limits. Coverage shows only that code ran, not that a test checks it.
 // - A change or deletion that a test reached passes, even when no test checks
@@ -59,29 +74,33 @@
 //   behaviour (a non-admin is refused) catches this. For the Server Actions'
 //   sign-in and role checks, #393 adds a CI check that every action starts
 //   with the check listed for it.
-// - The statement next to a place stands in for the place, and it can have
-//   run while the place did not. At the end of a block it is the last
-//   statement before the place, which may have returned or thrown (an `if`
-//   with a `throw` inside, a `for` or `try` with a `return`). At the end of
-//   a `try` block it is the first statement of the `catch`.
-// - That statement is picked by line, so it can sit inside a callback further
-//   down (a JSX event handler) or in a function declared in between. Then the
-//   gate asks for a test that runs that callback, more than the place needs.
+// - At the end of a block, the statement before the place may have run
+//   without ever letting a test through. A call that threw every time
+//   (`redirect()`, `notFound()`, an assert function), also as all an `if`
+//   does, passes once it ran. So does a loop, `switch` or `try` that returned
+//   or threw every time: only an `if` must have gone both ways. And an `if`
+//   that went both ways may still have left the block both ways (another
+//   guard in its `else`).
+// - A place right after a `return` or `throw` at the end of a block lies in
+//   code that never runs. It passes once that statement ran.
+// - Between two `case`s of a `switch`, the first statement of the next case
+//   stands in. It also runs when that case matches, without the place.
 // - A deletion that no statement or function spans counts nothing: at the
 //   top level of a file, such as a whole function or constant removed.
-// - A whole method deleted from a facade counts the facade object, which ran
-//   on import, and the statement next to the place in the method below or
-//   above it, not the deleted method. (If anything still calls the method,
-//   the build fails.)
+// - A whole method deleted from a facade, or a comment between two of its
+//   methods, counts only the facade object, which ran on import. (If
+//   anything still calls a deleted method, the build fails.)
 // - Lines outside every statement and function, such as imports, count
 //   nothing. Module-level constants (a Zod schema) are statements that ran on
 //   import.
 //
-// No dependencies: plain Node, so it runs anywhere the repository is checked
-// out.
+// Plain Node, except TypeScript's parser (the `typescript` devDependency),
+// which it loads on first use, from next to this file or from the
+// repository it checks. Without it (no `npm ci`) it stops with exit 2.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { createRequire } from "node:module";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { coverageExclude, coverageInclude } from "./coverage-scope.mjs";
 
@@ -345,7 +364,12 @@ export function isCodeLine(text) {
  * when the file is missing from the report. Then every changed code line and
  * every deletion counts as one uncovered statement.
  */
-export function changedStatements(fileCoverage, addedLines, deletions = []) {
+export function changedStatements(
+  fileCoverage,
+  addedLines,
+  deletions = [],
+  source = undefined,
+) {
   if (!fileCoverage) {
     const uncovered = [...addedLines]
       .filter(([, text]) => isCodeLine(text))
@@ -395,6 +419,8 @@ export function changedStatements(fileCoverage, addedLines, deletions = []) {
   // it, which ran as soon as a test imported the file.
   const candidates = [...statements, ...functions];
   const counted = new Map();
+  // The file's syntax tree, parsed when a place first needs it.
+  let tree;
   /**
    * The innermost statements or functions whose range spans a place (several
    * when they sit side by side): whatever encloses them ran whenever they did.
@@ -420,35 +446,79 @@ export function changedStatements(fileCoverage, addedLines, deletions = []) {
   };
   /**
    * Whether a test reached a place between statements, judged by the
-   * statement it had to reach for the place to run: inside the innermost
-   * statements or functions around the place, the first statement after it,
-   * or at the end of a block the last one before it. A function that ran but
-   * stopped earlier (an early return or throw) did not reach the place.
+   * statement it had to reach for the place to run. That statement lies in
+   * the place's own block (from the file's syntax tree: a function's body, an
+   * `if`'s or a `catch`'s block, a `case`), inside the innermost statements
+   * or functions around the place, and not inside a function nested in them:
+   * the first statement after the place, or at the end of the block the last
+   * one before it. A function that ran but stopped earlier (an early return
+   * or throw) did not reach the place.
    * That statement counts only when it did not run. So this rule can fail a
    * change that passed without it, but never pass one that failed: counting
    * the ones that ran would raise the share of covered statements.
    */
   const reached = (around, lastBefore, firstAfter) => {
-    const inside = statements.filter((statement) =>
-      around.some(({ range }) => strictlyWithin(statement.range, range)),
+    tree ??= parseSource(source, fileCoverage);
+    const block = blockAround(tree, lastBefore, firstAfter);
+    // A function inside `around` runs when something calls it, not because
+    // control passed the place, so its statements stand in for nothing. (One
+    // declared below the place may even have run before it: declarations are
+    // hoisted.)
+    const nested = functions.filter((fn) =>
+      around.some(({ range }) => strictlyWithin(fn.range, range)),
+    );
+    const inside = statements.filter(
+      (statement) =>
+        around.some(({ range }) => strictlyWithin(statement.range, range)) &&
+        strictlyWithin(statement.range, block.range) &&
+        !nested.some(({ range }) => strictlyWithin(statement.range, range)),
     );
     const after = inside.filter(({ range }) => range.start.line >= firstAfter);
     const before = inside.filter(({ range }) => range.end.line <= lastBefore);
-    let near = [];
+    let near;
     if (after.length > 0) {
       const first = Math.min(...after.map(({ range }) => range.start.line));
       near = after.filter(({ range }) => range.start.line === first);
     } else if (before.length > 0) {
       const last = Math.max(...before.map(({ range }) => range.end.line));
       near = before.filter(({ range }) => range.end.line === last);
+    } else {
+      // No statement of the block stands in. Then the place lies inside what
+      // is counted around it, or in a block that ran whenever that did (see
+      // blockAround). Not in an emptied `catch` block or loop body: nothing
+      // shows that a test entered it.
+      if (
+        block.entered ||
+        around.some(({ range }) => strictlyWithin(range, block.range))
+      ) {
+        return true;
+      }
+      counted.set(block.key, false);
+      return false;
     }
     // Of the statements there, the outermost: one that holds others ran
     // whenever they did.
-    const missed = near.filter(
+    const outermost = near.filter(
       (statement) =>
-        !statement.covered &&
         !near.some((other) => strictlyWithin(statement.range, other.range)),
     );
+    const missed = outermost.filter(({ covered }) => !covered);
+    // At the end of a block the statement before the place stands in. When
+    // it is an `if` that can return, throw, break or continue, having run is
+    // not enough: it must have gone both ways, so that a test got past it.
+    if (after.length === 0) {
+      for (const statement of outermost) {
+        if (!block.guards(statement.range.start)) continue;
+        // Its branch starts where it does.
+        const branch = branches.find(
+          ({ range }) =>
+            comparePositions(range.start, statement.range.start, 0) === 0,
+        );
+        if (!branch?.covered) {
+          missed.push(branch ?? { key: `if${statement.key}`, covered: false });
+        }
+      }
+    }
     for (const { key } of missed) counted.set(key, false);
     return missed.length === 0;
   };
@@ -507,6 +577,157 @@ function strictlyWithin(inner, outer) {
   return start <= 0 && end <= 0 && (start < 0 || end < 0);
 }
 
+// ---------------------------------------------------------------------------
+// The blocks of a file, from its syntax tree.
+
+let typescript;
+
+/**
+ * TypeScript's parser (the `typescript` devDependency), loaded on first use,
+ * so that importing this file needs nothing: from the node_modules next to
+ * this file, or else from those of the working directory (the base branch's
+ * copy of this script runs from a temporary folder, in the repository).
+ */
+function loadTypeScript() {
+  for (const from of [import.meta.url, join(process.cwd(), "package.json")]) {
+    if (typescript) break;
+    try {
+      typescript = createRequire(from)("typescript");
+    } catch {
+      // Not installed there.
+    }
+  }
+  if (!typescript) {
+    throw new Error(
+      "The typescript package, which reads the changed files, is missing. Run `npm ci` first.",
+    );
+  }
+  return typescript;
+}
+
+/** A file's syntax tree. Its path (.ts, .tsx, .mjs, …) tells its kind. */
+function parseSource(text, fileCoverage) {
+  if (typeof text !== "string") {
+    throw new Error(
+      `The text of ${fileCoverage.path} is needed to find the block of a place between statements.`,
+    );
+  }
+  const ts = loadTypeScript();
+  return ts.createSourceFile(
+    fileCoverage.path ?? "",
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+}
+
+/**
+ * The block a place sits in: the innermost list of statements around it (a
+ * `{ ... }` block, a `switch`'s cases, the file). The place lies between
+ * lines `lastBefore` and `firstAfter`.
+ * - range: the block's range, as in the coverage report, to its last line.
+ * - entered: whether the block runs whenever what the gate counts around the
+ *   place ran: a function's body (the function), an `if`'s block (its
+ *   branch, covered only when every path ran), a `try` or `finally` block
+ *   (the `try` statement), a `switch`'s cases (the `switch` and its branch),
+ *   the file. Not a `catch` block or a loop's body: nothing counted shows
+ *   that they ran.
+ * - key: the block's key, when it counts as not reached.
+ * - guards(position): whether the block's statement that starts at that
+ *   position (as in the coverage report) is an `if` that can return, throw,
+ *   break or continue out of the block.
+ */
+function blockAround(tree, lastBefore, firstAfter) {
+  const ts = loadTypeScript();
+  const { text } = tree;
+  const starts = tree.getLineStarts();
+  // Where a line (from 1) starts; past the last line, the end of the text.
+  const lineStart = (line) => starts[line - 1] ?? text.length;
+  // The place, as offsets in the text: for a changed line the line itself,
+  // for a deletion the start of the line after it.
+  const from = lineStart(lastBefore + 1);
+  const to = lineStart(firstAfter);
+  // The innermost node around the place (it starts before it and ends after
+  // it), then the innermost statement list around that.
+  let block = tree;
+  for (let inner = tree; inner; ) {
+    block = inner;
+    inner = ts.forEachChild(block, (child) =>
+      child.getStart(tree) < from && to < child.getEnd() ? child : undefined,
+    );
+  }
+  while (
+    !ts.isSourceFile(block) &&
+    !ts.isBlock(block) &&
+    !ts.isModuleBlock(block) &&
+    !ts.isCaseBlock(block)
+  ) {
+    block = block.parent;
+  }
+  const position = (offset) => {
+    const { line, character } = tree.getLineAndCharacterOfPosition(offset);
+    return { line: line + 1, column: character };
+  };
+  const start = ts.isSourceFile(block)
+    ? { line: 1, column: 0 }
+    : position(block.getStart(tree));
+  const parent = block.parent;
+  // Its statements; those of all its `case`s for a `switch`.
+  const own = ts.isCaseBlock(block)
+    ? block.clauses.flatMap((clause) => [...clause.statements])
+    : [...block.statements];
+  return {
+    range: {
+      start,
+      end: {
+        line: ts.isSourceFile(block)
+          ? Number.MAX_SAFE_INTEGER
+          : position(block.getEnd()).line,
+        column: null,
+      },
+    },
+    entered:
+      !ts.isBlock(block) ||
+      ts.isFunctionLike(parent) ||
+      ts.isIfStatement(parent) ||
+      ts.isTryStatement(parent),
+    key: `block@${start.line}:${start.column}`,
+    guards: ({ line, column }) => {
+      const statement = own.find(
+        (s) => s.getStart(tree) === lineStart(line) + (column ?? 0),
+      );
+      return (
+        statement !== undefined &&
+        ts.isIfStatement(statement) &&
+        canLeave(ts, statement)
+      );
+    },
+  };
+}
+
+/**
+ * Whether a statement holds a `return` or `throw`, or a `break` or
+ * `continue` that leaves it. Nested functions (and methods) do not count.
+ */
+function canLeave(ts, node, inLoop = false, inSwitch = false) {
+  if (ts.isFunctionLike(node)) return false;
+  if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) return true;
+  if (ts.isBreakStatement(node)) {
+    return node.label !== undefined || !(inLoop || inSwitch);
+  }
+  if (ts.isContinueStatement(node)) {
+    return node.label !== undefined || !inLoop;
+  }
+  const loop = inLoop || ts.isIterationStatement(node, false);
+  const cases = inSwitch || ts.isSwitchStatement(node);
+  return (
+    ts.forEachChild(
+      node,
+      (child) => canLeave(ts, child, loop, cases) || undefined,
+    ) === true
+  );
+}
+
 /**
  * Re-keys coverage-final.json (absolute paths) by repository-relative path.
  */
@@ -540,6 +761,10 @@ export function meetsMinimum(covered, total, min) {
  * - deletions: parseDeletions() result
  * - coverage: Map<repo path, file coverage> (coverageByRepoPath)
  * - inScope: predicate from createScopeMatcher()
+ * - readSource: repo path -> the file's text, to find the block of each place
+ *   between statements (main reads the working tree). Without it, a place's
+ *   block is unknown, and the whole statement or function around the place
+ *   counts as its block.
  */
 export function evaluate({
   changes,
@@ -547,6 +772,7 @@ export function evaluate({
   coverage,
   inScope,
   min = DEFAULT_MIN,
+  readSource,
 }) {
   const files = [];
   const outOfScope = [];
@@ -560,6 +786,7 @@ export function evaluate({
       fileCoverage,
       changes.get(path) ?? new Map(),
       deletions.get(path) ?? [],
+      fileCoverage && readSource ? readSource(path) : undefined,
     );
     if (counts.total === 0) continue;
     files.push({ path, missing: !fileCoverage, ...counts });
@@ -788,13 +1015,20 @@ export function main(
     return 2;
   }
 
-  const result = evaluate({
-    changes: parseDiff(diff),
-    deletions: parseDeletions(diff),
-    coverage,
-    inScope,
-    min: options.min,
-  });
+  let result;
+  try {
+    result = evaluate({
+      changes: parseDiff(diff),
+      deletions: parseDeletions(diff),
+      coverage,
+      inScope,
+      min: options.min,
+      readSource: (path) => readFileSync(join(repoRoot, path), "utf8"),
+    });
+  } catch (e) {
+    error(`Could not check the changed lines: ${e.message}`);
+    return 2;
+  }
   log(formatReport(result, options));
   return result.passed ? 0 : 1;
 }

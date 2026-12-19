@@ -169,24 +169,44 @@ places where lines were deleted, and it lists the lines that still need tests. F
 counts the innermost statement or function around it, and every branch: changing a
 function's signature, or deleting a check from it, needs a test that calls that function.
 
-A test must also have **reached** the place. For a deleted line, a changed comment or blank
-line, or a line of code in a function's body that is no statement of its own (such as
-`const {` … `} =`), the statement right after it (at the end of a block: right before it)
-must have run. Calling the function is not enough: a test that stops at an early "not
-found" does not reach a check further down, so deleting or commenting out that check fails.
+A test must also have **reached** the place. This applies to a deleted line, a changed comment
+or blank line, and a line of code in a function's body that is no statement of its own (such
+as `const {` … `} =`). The gate reads the file to find the block the place sits in (the
+`{ … }` of a function, an `if` or `else`, a `try` or `catch`, a loop), and in that block:
 
-This is strict on purpose: no change passes on a test that only touched the code around it.
-For you as an author this means that these fail too, unless a test runs the code there:
+- the next statement after the place must have run;
+- at the end of the block, the statement before the place must have run. If that is an `if`
+  that can `return`, `throw`, `break` or `continue`, a test must have run it both ways, so
+  that a test got past it;
+- statements inside a function or event handler in that block don't count: they run when
+  something calls them, not because a test passed the place.
+
+Calling the function is not enough: a test that stops at an early "not found" does not reach
+a check further down, so deleting or commenting out that check fails. For you as an author
+this means that these fail too, unless a test runs the code there:
 
 - a changed comment, blank line, local type or destructuring line in a function that no
   test calls, or below the point where every test of it stops;
 - a changed signature or parameter type of a function that no test calls;
-- a comment or blank line changed, or a whole method deleted, between two methods of a
-  facade, unless a test ran the method below it (at the end of the facade: the one above);
-- a line deleted from a JSX tree when the next event handler below it (at the end: the last
-  one above) never ran in a test.
+- a comment changed, or the last line deleted, in a `catch` block or loop body that has no
+  statements left: coverage can't show that a test entered it.
 
 So a comment-only or refactoring change in untested code needs tests for that code first.
+
+Coverage only shows that code ran, so the gate can't see:
+
+- a changed or deleted rule in code that a test reached, when no test checks that rule;
+- at the end of a block, a statement before the place that ran but never let a test through:
+  a call that threw every time (`redirect()`, an assert, also inside an `if`), a loop,
+  `switch` or `try` that returned every time, or an `if` that left the block both ways;
+- between two `case`s of a `switch`, the next case's first statement stands in, which also
+  runs when that case matches;
+- code right after a `return` or `throw`, which never runs: a change there passes once that
+  statement ran;
+- a deletion at the top level of a file, or a whole method deleted from a facade (only the
+  facade object counts, which ran on import);
+- changed import lines; module-level constants (a Zod schema) count as covered once a test
+  imports the file.
 
 ## Tech stack
 

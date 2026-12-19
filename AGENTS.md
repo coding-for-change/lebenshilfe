@@ -75,6 +75,22 @@ docs-internal/        # ARCHITECTURE.md, DECISIONS.md, architecture/dependency-g
   6. The UI, which calls the action.
 - **The dependency diagram** [`docs-internal/architecture/dependency-graph.md`](docs-internal/architecture/dependency-graph.md) shows which use cases call which facades. It is generated from the imports: after changing a use case's imports or adding a feature, run `npm run docs:graph` and commit the result. CI fails when it is out of date.
 
+### Reuse before you write
+
+- **Before you write new code, look for what already exists:**
+  - UI components in `src/components/ui/`, `src/components/` and the features' `components/` folders;
+  - helpers in `src/lib/`: dates and times (`dates.ts`), formatting (`utils.ts`), the date schemas (`iso-date-schema.ts`);
+  - the typed-confirmation matcher `matchesDeletionConfirmation` (for now in `src/features/school-assistants/schemas.ts`);
+  - the facades and services of your feature;
+  - test helpers: `tests/db/helpers.ts` (test data), `tests/time-zone.ts` (other time zones) and `tests/session.ts` (the signed-in user).
+- **Reuse it.** If it almost fits, extend it, or move it to a shared place, rather than copying it. A helper that a second feature needs moves to `src/lib/`, a component to `src/components/`.
+- **If you find the same logic twice, merge the copies.** If that's outside your task, list them in the PR description and as a follow-up issue.
+- **Why:** copies drift apart. A bug fixed in one copy stays in the other.
+- **Examples:**
+  - `shiftTime` exists twice: in `src/lib/dates.ts` for the entry form's quarter-hour hint, and in `src/features/kostentraeger-export/format.ts` for the export. They already read a malformed time differently, and a fix needs both.
+  - Two date checks, `isValidIsoDate` and `isIsoDate`, did the same job. They are now one, `isValidIsoDate` in `src/lib/dates.ts`.
+  - Two time-zone helpers for tests, whose file names differed by one letter, are now one: `tests/time-zone.ts`.
+
 ## 3. Dates, time and data
 
 - **Always Berlin time, never the device's.** "Today", "now" and "this month" are the date in Berlin, on the server (which runs in UTC) and in the browser alike. That includes summer time: a Berlin day can have 23 or 25 hours, so never get a date by adding or subtracting hours. Use the helpers in `src/lib/dates.ts` (`todayIsoBerlin`, `todayBerlinUtcMidnight`, `isoDateInBerlin`, `currentMonthInBerlin`, `hourInBerlin`). Lint forbids device-local date methods, and formatters without a `timeZone`, in `src/` (#408); each error names the helper to use.

@@ -37,6 +37,7 @@ A bug fix in this repository is two things in one pull request: a test that fail
 - **Never weaken a check** to make the bug go away or the build pass: no weaker guard in `scripts/action-guards.json`, no removed validation, no lowered gate, no disabled lint rule (AGENTS.md, sections 7 and 8). If a hook asks or refuses, stop and tell the developer.
 - Keep the layers (AGENTS.md, section 2): a business rule goes into the facade, and the action keeps its guard and its revalidation.
 - Look for the same cause elsewhere, for example with `grep` for the pattern. Fix the places that share this bug's cause, each with a test, and list the others for the developer.
+- **If the bug sits in copied code, merge the copies** into one shared helper and fix it there, so that no copy keeps the bug (AGENTS.md, section 2, "Reuse before you write"). For example, `shiftTime` exists in `src/lib/dates.ts` and in `src/features/kostentraeger-export/format.ts`: a fix in only one leaves the other wrong.
 
 ### 3. Prove the test
 

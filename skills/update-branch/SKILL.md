@@ -47,7 +47,8 @@ A merge without conflicts can still be broken. Look for:
 - **new rules:** code on the branch that the base's lint rules now refuse;
 - **generated files:** run `npm run docs:graph` and commit the result, and `npx prisma generate` after a schema change;
 - **pinned lists in tests:** a test that compares a list of all actions, tables, routes or files with a fixed list needs the entries of both sides;
-- **behaviour:** a test on the branch that still describes behaviour the base has changed (step 4).
+- **behaviour:** a test on the branch that still describes behaviour the base has changed (step 4);
+- **two versions of the same helper:** both sides added code for the same job, often under different names, so git shows no conflict. Examples: the date checks `isValidIsoDate` and `isIsoDate`, or the test helpers `tests/time-zone.ts` and `tests/time-zones.ts`. Keep one, move the other's callers to it, check that each caller still gets the behaviour it needs, and list it in the PR body (AGENTS.md, section 2, "Reuse before you write").
 
 ### 4. Run every check
 

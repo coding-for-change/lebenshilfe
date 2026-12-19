@@ -11,11 +11,12 @@ A test-only pull request makes an area safer to change: afterwards, a change tha
 
 - Read [`AGENTS.md`](../../AGENTS.md), especially section 5.
 - **Read the area's code:** `actions.ts`, `facade.ts`, the services, the components, and the use cases and pages that call them. Note each Server Action, its guard in `scripts/action-guards.json`, and whose data it may touch.
-- **Read the test helpers:**
+- **Read the test helpers, and use them:**
   - `tests/db/helpers.ts`: `describeDb`, the factories (`createUser`, `createChild`, `assign`, `createEntry`, …), `databaseSnapshot`, `auditRecords`, `ok` and `asText`;
   - `tests/session.ts`: `actAs()` picks the signed-in user for the mocked guards (`tests/setup.ts`);
   - `tests/time-zone.ts`: `describeInEachTimeZone`, `runInTimeZone` and `NON_BERLIN_TIME_ZONES`;
   - for exports, `tests/files.ts` and `tests/xlsx.ts`, which read the files back.
+- **Don't copy a test helper into a test file,** such as a factory, a session helper or a time-zone helper. If one almost fits, extend it in its shared file, without weakening it (AGENTS.md, section 2, "Reuse before you write").
 - **Read the area's entries in [`docs-internal/DECISIONS.md`](../../docs-internal/DECISIONS.md).** A test of a decided rule tests the decided behaviour.
 - **Read the area's existing tests,** so you add to them and don't duplicate them. Look for open PRs that change the area (`gh pr list -R coding-for-change/lebenshilfe`): don't pin behaviour they change, and don't duplicate their tests. Test around them, and list what you left out.
 - Branch `test/<area>` from `origin/main`. Set up as in AGENTS.md, section 4, with a throwaway test database. Run `npm run test:coverage` once and note the coverage of the area's files (`coverage/coverage-summary.json`): that is "before".

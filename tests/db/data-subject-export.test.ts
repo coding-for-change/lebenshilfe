@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { strFromU8, unzipSync } from "fflate";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { downloadObject } from "@/lib/storage";
 import { PendingVertretungStatus, Role } from "@/generated/prisma";
@@ -8,6 +8,7 @@ import {
   exportChildDataAction,
   exportPersonDataAction,
 } from "@/features/data-subject-export/actions";
+import { DataSubjectExportFacade } from "@/features/data-subject-export/facade";
 import type { DataExportResult } from "@/features/data-subject-export/schemas";
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
 import { createEventAction } from "@/features/timesheet/actions";
@@ -578,5 +579,141 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       },
     });
     expect(asText(record)).not.toContain("Fieber");
+  });
+
+  it("refuses an anonymous caller, loads nothing and writes no audit record", async () => {
+    actAs(null);
+
+    await expect(
+      exportPersonDataAction({ profileId: sb.profile.id }),
+    ).rejects.toThrow("not signed in");
+    await expect(exportChildDataAction({ childId: child.id })).rejects.toThrow(
+      "not signed in",
+    );
+    expect(downloadObject).not.toHaveBeenCalled();
+    expect(
+      await auditRecords({ action: "DATA_SUBJECT_EXPORT_GENERATED" }),
+    ).toEqual([]);
+  });
+
+  it("refuses a child that does not exist, and writes no audit record", async () => {
+    actAs(owner);
+
+    const result = await exportChildDataAction({ childId: "no-such-child" });
+
+    expect(result).toEqual({ ok: false, error: "Kind nicht gefunden." });
+    expect(
+      await auditRecords({ action: "DATA_SUBJECT_EXPORT_GENERATED" }),
+    ).toEqual([]);
+  });
+
+  it("refuses an account ID that belongs to nobody, and writes no audit record", async () => {
+    actAs(owner);
+
+    const byAccount = await exportPersonDataAction({ userId: "no-such-user" });
+    const byProfile = await exportPersonDataAction({ profileId: "nope" });
+
+    expect(byAccount).toEqual({ ok: false, error: "Person nicht gefunden." });
+    expect(byProfile).toEqual({
+      ok: false,
+      error: "Schulbegleiter nicht gefunden.",
+    });
+    expect(downloadObject).not.toHaveBeenCalled();
+    expect(
+      await auditRecords({ action: "DATA_SUBJECT_EXPORT_GENERATED" }),
+    ).toEqual([]);
+  });
+
+  it("finds no audit records for a subject without account and profile, rather than everyone's", async () => {
+    actAs(owner);
+    ok(await exportPersonDataAction({ profileId: sb.profile.id }));
+    expect(await prisma.auditLog.count()).toBeGreaterThan(0);
+
+    await expect(
+      DataSubjectExportFacade.listAuditRecordsForPerson({
+        userId: null,
+        profileId: null,
+      }),
+    ).resolves.toEqual([]);
+  });
+
+  describe("with signature images that storage cannot deliver", () => {
+    afterEach(() => {
+      vi.mocked(downloadObject).mockImplementation(async () => Buffer.from(""));
+    });
+
+    it("packs the images it could load and counts the others, in the ZIP and in the audit record", async () => {
+      const missingKey = `signatures/events/${sb.user.id}/b.png`;
+      vi.mocked(downloadObject).mockImplementation(async (key: string) => {
+        if (key === missingKey) throw new Error("NoSuchKey");
+        return Buffer.from(`png:${key}`);
+      });
+      actAs(owner);
+
+      const result = ok(
+        await exportPersonDataAction({ profileId: sb.profile.id }),
+      );
+      const { paths, data, bytes } = unzip(result);
+
+      expect(result.missingSignatures).toBe(1);
+      expect(paths).toEqual([
+        "LIESMICH.txt",
+        "data.json",
+        "signaturen/a.png",
+        "signaturen/r.png",
+      ]);
+      expect(strFromU8(unzipSync(bytes)["signaturen/a.png"])).toBe(
+        `png:signatures/events/${sb.user.id}/a.png`,
+      );
+      expect(data.eintraege[1]).toMatchObject({
+        geloescht: true,
+        unterschrieben: true,
+        unterschriftDatei: null,
+      });
+      expect(data.uebersicht).toMatchObject({
+        unterschriftDateien: 2,
+        fehlendeUnterschriftDateien: 1,
+      });
+      const [record] = await auditRecords({
+        action: "DATA_SUBJECT_EXPORT_GENERATED",
+      });
+      expect(record.details).toMatchObject({
+        counts: { signatureFiles: 2, missingSignatureFiles: 1 },
+        file: { sha256: sha256(bytes) },
+      });
+    });
+
+    it("loads many images at most ten at a time, and packs every one", async () => {
+      for (let day = 10; day < 20; day += 1) {
+        await createEntry({
+          userId: sb.user.id,
+          childId: child.id,
+          date: `2026-11-${day}`,
+          signatureKey: `signatures/events/${sb.user.id}/extra-${day}.png`,
+        });
+      }
+      let loading = 0;
+      let mostAtOnce = 0;
+      vi.mocked(downloadObject).mockImplementation(async (key: string) => {
+        loading += 1;
+        mostAtOnce = Math.max(mostAtOnce, loading);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        loading -= 1;
+        return Buffer.from(`png:${key}`);
+      });
+      actAs(owner);
+
+      const result = ok(
+        await exportPersonDataAction({ profileId: sb.profile.id }),
+      );
+      const { paths } = unzip(result);
+
+      expect(downloadObject).toHaveBeenCalledTimes(13);
+      expect(mostAtOnce).toBe(10);
+      expect(result.missingSignatures).toBe(0);
+      expect(
+        paths.filter((path) => path.startsWith("signaturen/")),
+      ).toHaveLength(13);
+    });
   });
 });

@@ -1,4 +1,3 @@
-export { SchoolAssistantsFacade } from "./facade";
 export { SchoolAssistantsTable } from "./components/school-assistants-table";
 export type { WorkshopOption } from "./components/wizard-types";
 export {

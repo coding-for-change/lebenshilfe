@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 import type { Role } from "@/generated/prisma";
 import { randomBytes } from "crypto";

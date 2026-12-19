@@ -1,3 +1,5 @@
+import "server-only";
+
 export * from "./children";
 export * from "./assignments";
 export * from "./schedules";

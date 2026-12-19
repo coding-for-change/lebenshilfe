@@ -1,6 +1,8 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
+import type { Event } from "@/generated/prisma";
 import { todayIsoBerlin } from "@/lib/dates";
 import { emptyAssignmentsByWeekday } from "../weekday";
 import type { ChildAbsenceItem } from "./timesheet-shell";
@@ -19,6 +21,7 @@ vi.mock("../actions", () => ({
 vi.mock("@/features/children/actions", () => ({
   cancelChildSickAction: vi.fn(),
   reportChildSickAction: vi.fn(),
+  searchAssignedChildrenAction: vi.fn(),
 }));
 vi.mock("@/features/vertretung-requests/actions", () => ({
   createVertretungRequestAction: vi.fn(),
@@ -30,7 +33,7 @@ vi.mock("@/features/vertretung-requests/actions", () => ({
 vi.mock("@/lib/auth-client", () => ({ authClient: { signOut: vi.fn() } }));
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
-  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
 }));
 
 beforeAll(() => {
@@ -80,6 +83,7 @@ function app(now: string, childAbsences: ChildAbsenceItem[] = []) {
       }}
       assignedChildren={[CHILD]}
       events={[]}
+      awaitingConfirmation={[]}
       schedules={[]}
       lockedMonthKeys={[]}
       childAbsences={childAbsences}
@@ -338,5 +342,90 @@ describe("SchoolAssistantApp on a page left open overnight", () => {
     expect(dateField()).toHaveAccessibleDescription(
       "Inzwischen ist ein neuer Tag: Das Datum ist gestern. Bitte prüfen.",
     );
+  });
+});
+
+type EntryWithChild = ComponentProps<
+  typeof SchoolAssistantApp
+>["events"][number];
+
+/** An unsigned work entry, as an admin restored or corrected it. */
+function unsignedEntry(id: string, isoDate: string): EntryWithChild {
+  return {
+    id,
+    childId: CHILD.id,
+    poolId: null,
+    userId: USER_ID,
+    type: "WORK",
+    date: new Date(`${isoDate}T00:00:00.000Z`),
+    startTime: "08:00",
+    endTime: "12:00",
+    note: null,
+    signatureKey: null,
+    previousSignatureKey: null,
+    deleted: false,
+    replacesEventId: null,
+    requestId: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    child: { firstName: CHILD.firstName, lastName: CHILD.lastName },
+  } satisfies Event & { child: { firstName: string; lastName: string } };
+}
+
+function renderApp(
+  props: Pick<
+    ComponentProps<typeof SchoolAssistantApp>,
+    "events" | "awaitingConfirmation"
+  >,
+) {
+  render(
+    <SchoolAssistantApp
+      today={todayIsoBerlin()}
+      currentUser={{
+        id: USER_ID,
+        name: "Testperson Eins",
+        email: "sb@example.test",
+      }}
+      assignedChildren={[CHILD]}
+      schedules={[]}
+      lockedMonthKeys={[]}
+      childAbsences={[]}
+      assignmentsByWeekday={emptyAssignmentsByWeekday()}
+      childSchoolHolidays={[]}
+      {...props}
+    />,
+  );
+}
+
+// Review of #380, N1: the start page loads only the months around today
+// (`events`). The entries to confirm come separately, of any date, so an
+// entry an admin restored in an older month can still be confirmed.
+describe("SchoolAssistantApp: entries to confirm", () => {
+  it("asks to confirm the entries it is given, also of a month it has not loaded, with the year", () => {
+    renderApp({
+      events: [],
+      awaitingConfirmation: [unsignedEntry("old", "2026-03-02")],
+    });
+
+    const dialog = screen.getByRole("dialog", {
+      name: "Änderungen bestätigen",
+    });
+    expect(
+      within(dialog).getByText("Montag, 2. März 2026"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("Ben Beispiel")).toBeInTheDocument();
+  });
+
+  it("does not take the entries to confirm from the loaded months", () => {
+    // The page passes both lists; an unsigned entry in `events` is also in
+    // `awaitingConfirmation`. Here it is not, so no dialog may open.
+    renderApp({
+      events: [unsignedEntry("recent", "2026-11-02")],
+      awaitingConfirmation: [],
+    });
+
+    expect(
+      screen.queryByRole("dialog", { name: "Änderungen bestätigen" }),
+    ).not.toBeInTheDocument();
   });
 });

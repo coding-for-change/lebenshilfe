@@ -1,10 +1,12 @@
 import { getSession } from "@/lib/auth-guards";
 import { redirect } from "next/navigation";
 import { isAdmin } from "@/lib/roles";
-import { TimesheetFacade, SchoolAssistantApp } from "@/features/timesheet";
-import { SchoolAssistantsFacade } from "@/features/school-assistants";
-import { ChildrenFacade, serializeChild } from "@/features/children";
-import { VertretungRequestsFacade } from "@/features/vertretung-requests";
+import { SchoolAssistantApp } from "@/features/timesheet";
+import { TimesheetFacade } from "@/features/timesheet/facade";
+import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { serializeChild } from "@/features/children";
+import { ChildrenFacade } from "@/features/children/facade";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { getAssignedChildrenForUser } from "@/use-cases/get-assigned-children";
 import { todayBerlinUtcMidnight } from "@/lib/dates";
 
@@ -45,6 +47,7 @@ export default async function LandingPage() {
 
   const [
     events,
+    awaitingConfirmation,
     schedules,
     lockedMonthKeys,
     profile,
@@ -55,6 +58,9 @@ export default async function LandingPage() {
     pendingIndirectRequests,
   ] = await Promise.all([
     TimesheetFacade.getEventsInRange(user.id, rangeStart, rangeEnd),
+    // Not cut to the range above: an admin can restore or correct an entry of
+    // any month, and it is billed only once the Schulbegleiter confirms it.
+    TimesheetFacade.listEntriesAwaitingConfirmation(user.id),
     TimesheetFacade.getSchedulesForChildren(regularChildIds),
     TimesheetFacade.listLockedMonthKeys(user.id),
     SchoolAssistantsFacade.getByEmail(user.email),
@@ -112,6 +118,7 @@ export default async function LandingPage() {
       inPool={!!profile?.poolId}
       assignedChildren={assignedChildren}
       events={events}
+      awaitingConfirmation={awaitingConfirmation}
       schedules={schedules}
       lockedMonthKeys={lockedMonthKeys}
       childAbsences={visibleAbsences.map((a) => ({

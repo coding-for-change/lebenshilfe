@@ -3,7 +3,7 @@
 import { serverAction } from "@/lib/server-action";
 
 import { requireAuth } from "@/lib/auth-guards";
-import { UserFacade } from "@/features/users";
+import { UserFacade } from "@/features/users/facade";
 
 // Called by the setup form right before better-auth's twoFactor.enable(). If an
 // earlier enrollment was interrupted, a stale two_factor row lingers and enable()

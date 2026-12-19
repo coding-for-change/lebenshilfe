@@ -1,14 +1,16 @@
+import type { ComponentProps } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects } from "@/lib/storage";
+import { logger } from "@/lib/logger";
 import { EventType, Role } from "@/generated/prisma";
 import {
   confirmWorkEventsAction,
   createEventAction,
   deleteEventAction,
 } from "@/features/timesheet/actions";
-import { TimesheetFacade } from "@/features/timesheet/facade";
-import { entriesAwaitingConfirmation } from "@/features/timesheet/pending-confirmations";
+import type { SchoolAssistantApp } from "@/features/timesheet";
+import LandingPage from "@/app/page";
 import {
   deleteWorkEventAsAdminAction,
   listWorkEventsForChildAction,
@@ -16,9 +18,10 @@ import {
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
-import { actAs, type TestUser } from "../session";
+import { actAs, testSession, type TestUser } from "../session";
 import {
   SIGNATURE,
+  asText,
   assign,
   auditRecords,
   createChild,
@@ -38,6 +41,10 @@ import {
 // A Monday in a month that is already over.
 const MONDAY = "2026-11-02";
 const NOVEMBER = { year: 2026, month: 11 };
+// A Monday before the months the Schulbegleiter's start page loads (from the
+// first of the month six months back), since 1 September 2026.
+const OLD_MONDAY = "2026-03-02";
+const MARCH = { year: 2026, month: 3 };
 
 describeDb("restoring a deleted entry", () => {
   let admin: TestUser;
@@ -54,15 +61,18 @@ describeDb("restoring a deleted entry", () => {
     await assign(childId, assistant.profile.id, 0);
   });
 
-  /** The child's November cost-bearer export as CSV. */
-  async function exportNovember(exportWithoutUnsigned = false) {
+  /** The child's cost-bearer export of one month as CSV. */
+  async function exportMonth(
+    month: { year: number; month: number },
+    exportWithoutUnsigned = false,
+  ) {
     return ok(
       await generateCostBearerExportAction({
         childId,
         format: "csv",
         scope: "combined",
-        from: NOVEMBER,
-        to: NOVEMBER,
+        from: month,
+        to: month,
         fillWithIndirect: false,
         embedSignatures: false,
         exportWithoutUnsigned,
@@ -70,24 +80,44 @@ describeDb("restoring a deleted entry", () => {
     );
   }
 
-  /** The hours ("Std.") the CSV bills for the Monday. */
-  function billedOnMonday(file: { base64: string }) {
+  /** The child's November cost-bearer export as CSV. */
+  async function exportNovember(exportWithoutUnsigned = false) {
+    return exportMonth(NOVEMBER, exportWithoutUnsigned);
+  }
+
+  /** The hours ("Std.") the CSV bills on a day, e.g. "Mo;02.11.26". */
+  function billedOn(file: { base64: string }, day: string) {
     const lines = Buffer.from(file.base64, "base64")
       .toString("utf8")
       .split("\r\n");
-    const row = lines.find((line) => line.startsWith("Mo;02.11.26;"));
-    expect(row, "the Monday's row in the CSV").toBeDefined();
+    const row = lines.find((line) => line.startsWith(`${day};`));
+    expect(row, `the row of ${day} in the CSV`).toBeDefined();
     return row!.split(";")[3];
   }
 
-  /** The Schulbegleiter's "Änderungen bestätigen" list, as the app builds it. */
+  /** The hours ("Std.") the CSV bills for the November Monday. */
+  function billedOnMonday(file: { base64: string }) {
+    return billedOn(file, "Mo;02.11.26");
+  }
+
+  /**
+   * What the Schulbegleiter's start page hands to the app, rendered for the
+   * Schulbegleiter whoever is signed in in the test.
+   */
+  async function startPage() {
+    const signedIn = testSession.user;
+    actAs(sb);
+    try {
+      const page = await LandingPage();
+      return page.props as ComponentProps<typeof SchoolAssistantApp>;
+    } finally {
+      actAs(signedIn);
+    }
+  }
+
+  /** The Schulbegleiter's "Änderungen bestätigen" list, from the start page. */
   async function awaitingConfirmation() {
-    const events = await TimesheetFacade.getEventsInRange(
-      sb.id,
-      new Date("2026-11-01T00:00:00.000Z"),
-      new Date("2026-12-01T00:00:00.000Z"),
-    );
-    return entriesAwaitingConfirmation(events);
+    return (await startPage()).awaitingConfirmation;
   }
 
   it("bills an entry the Schulbegleiter withdrew only once they confirm it again", async () => {
@@ -195,9 +225,88 @@ describeDb("restoring a deleted entry", () => {
       action: "ENTRY_RESTORED",
       actorUserId: admin.id,
       objectId: entry.id,
-      details: { signatureRemoved: true, entry: { signed: false } },
+      details: {
+        signatureRemoved: true,
+        signatureImageKept: true,
+        entry: { signed: false },
+      },
     });
   });
+
+  // Review of #380, N1: the start page loads only the months around today, but
+  // a restored entry of any month is billed only once the Schulbegleiter
+  // confirms it. Before, the confirm list came from those months only, so an
+  // older restored entry could never be billed again.
+  it.each([
+    { monthHandedOver: false, when: "" },
+    { monthHandedOver: true, when: ", also in a month handed over" },
+  ])(
+    "lets the Schulbegleiter confirm a restored entry older than the start page's months, and bills it then$when",
+    async ({ monthHandedOver }) => {
+      const date = new Date(`${OLD_MONDAY}T00:00:00.000Z`);
+      const entry = await createEntry({
+        userId: sb.id,
+        childId,
+        date,
+        signatureKey: "signatures/events/sb/march.png",
+      });
+      if (monthHandedOver) {
+        await prisma.monthlyReport.create({
+          data: {
+            userId: sb.id,
+            ...MARCH,
+            supervisorName: "Lehrkraft",
+            supervisorSignatureKey: "signatures/monthly/sb/2026-03.png",
+          },
+        });
+      }
+
+      // An admin deletes the entry by mistake and restores it.
+      actAs(admin);
+      ok(await deleteWorkEventAsAdminAction(entry.id));
+      ok(await restoreWorkEventAsAdminAction(entry.id));
+      const gate = await exportMonth(MARCH);
+      expect(gate.files).toEqual([]);
+      expect(gate.unsigned).toMatchObject([
+        { date: OLD_MONDAY, startTime: "08:00", endTime: "12:00" },
+      ]);
+
+      // The start page does not load March, yet asks the Schulbegleiter to
+      // confirm the entry, with its date.
+      const page = await startPage();
+      expect(page.events.map((e) => e.id)).not.toContain(entry.id);
+      expect(page.awaitingConfirmation).toMatchObject([
+        {
+          id: entry.id,
+          date,
+          startTime: "08:00",
+          endTime: "12:00",
+          child: { firstName: "Mia" },
+        },
+      ]);
+      expect(page.lockedMonthKeys.includes("2026-3")).toBe(monthHandedOver);
+
+      // The Schulbegleiter signs it; the list is empty again.
+      actAs(sb);
+      expect(
+        ok(
+          await confirmWorkEventsAction({
+            eventIds: [entry.id],
+            signaturePngBase64: SIGNATURE,
+          }),
+        ),
+      ).toEqual({ confirmedCount: 1 });
+      expect(await awaitingConfirmation()).toEqual([]);
+
+      // Now March bills it.
+      actAs(admin);
+      const after = await exportMonth(MARCH);
+      expect(after.unsigned).toEqual([]);
+      expect(billedOn(after.files[0], "Mo;02.03.26")).toBe("4,00");
+      // The handover stays as it was.
+      expect(await prisma.monthlyReport.count()).toBe(monthHandedOver ? 1 : 0);
+    },
+  );
 
   it("brings back the original of a correction unsigned when an admin undoes the correction", async () => {
     const original = await createEntry({
@@ -222,7 +331,10 @@ describeDb("restoring a deleted entry", () => {
     ]);
   });
 
-  it("deletes the signature image once no entry points at it any more", async () => {
+  // Review of #380, N3: the image of a signature may back hours that were
+  // already billed, so a restore keeps it and remembers its key. Before, it
+  // was deleted from storage.
+  it("keeps the signature image and remembers its key on the entry", async () => {
     const key = "signatures/events/sb/only-this-entry.png";
     const entry = await createEntry({
       userId: sb.id,
@@ -234,89 +346,198 @@ describeDb("restoring a deleted entry", () => {
 
     ok(await restoreWorkEventAsAdminAction(entry.id));
 
-    expect(deleteObjects).toHaveBeenCalledTimes(1);
-    expect(deleteObjects).toHaveBeenCalledWith([key]);
+    expect(
+      await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+    ).toMatchObject({
+      deleted: false,
+      signatureKey: null,
+      previousSignatureKey: key,
+    });
+    expect(deleteObjects).not.toHaveBeenCalled();
+    // The record says so, without the key.
+    const records = await auditRecords();
+    expect(records.map((r) => [r.action, r.details])).toMatchObject([
+      ["ENTRY_RESTORED", { signatureRemoved: true, signatureImageKept: true }],
+    ]);
+    expect(asText(records)).not.toContain("signatures/");
   });
 
-  it("keeps the restore when the signature image cannot be deleted", async () => {
-    const restoreWith = async (key: string) => {
-      const entry = await createEntry({
-        userId: sb.id,
-        childId,
-        signatureKey: key,
-        deleted: true,
-      });
-      ok(await restoreWorkEventAsAdminAction(entry.id));
-      return prisma.event.findUniqueOrThrow({ where: { id: entry.id } });
-    };
+  /**
+   * sign → restore → confirm → delete → restore: the second restore takes
+   * the confirmation's signature off the entry, while the row still
+   * remembers `first`, the signature the first restore took off.
+   */
+  async function restoreTwice(first: string) {
+    const entry = await createEntry({
+      userId: sb.id,
+      childId,
+      signatureKey: first,
+      deleted: true,
+    });
     actAs(admin);
+    ok(await restoreWorkEventAsAdminAction(entry.id));
+    actAs(sb);
+    ok(
+      await confirmWorkEventsAction({
+        eventIds: [entry.id],
+        signaturePngBase64: SIGNATURE,
+      }),
+    );
+    const { signatureKey: second } = await prisma.event.findUniqueOrThrow({
+      where: { id: entry.id },
+    });
+    actAs(admin);
+    ok(await deleteWorkEventAsAdminAction(entry.id));
+    const before = (await auditRecords()).at(-1)!.id;
+    ok(await restoreWorkEventAsAdminAction(entry.id));
+    return {
+      entry,
+      second,
+      recordsAfter: () => auditRecords({ id: { gt: before } }),
+    };
+  }
 
-    // Storage reports the file as not deleted …
+  // Review of #380, Y5: the row keeps only the latest signature a restore
+  // took off. The older image is deleted once no row points at it, so no
+  // image is left in storage that no row leads to: the data export and the
+  // Schulbegleiter's deletion find every image through a row. Before, it
+  // stayed in storage without a row.
+  it("deletes the image of the older signature a second restore replaces, once no row points at it", async () => {
+    const first = "signatures/events/sb/first.png";
+
+    const { entry, second, recordsAfter } = await restoreTwice(first);
+
+    expect(
+      await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+    ).toMatchObject({ signatureKey: null, previousSignatureKey: second });
+    expect(deleteObjects).toHaveBeenCalledTimes(1);
+    expect(deleteObjects).toHaveBeenCalledWith([first]);
+    // The restore's record, then the deletion's, after the commit: counts
+    // only, no storage key.
+    const records = await recordsAfter();
+    expect(records).toMatchObject([
+      {
+        action: "ENTRY_RESTORED",
+        objectId: entry.id,
+        details: { signatureRemoved: true, signatureImageKept: true },
+      },
+      {
+        action: "SIGNATURE_FILES_DELETED",
+        actorUserId: admin.id,
+        objectType: "Event",
+        objectId: entry.id,
+        childId,
+        subjectUserId: sb.id,
+        details: { reason: "replaced-on-restore", deleted: 1, failed: 0 },
+      },
+    ]);
+    expect(records).toHaveLength(2);
+    expect(asText(records)).not.toContain("signatures/");
+  });
+
+  it.each([
+    {
+      what: "another entry signed with it (one signature for two children)",
+      pointAt: async (key: string) =>
+        createEntry({
+          userId: sb.id,
+          childId: (await createChild()).id,
+          signatureKey: key,
+        }),
+    },
+    {
+      what: "another entry a restore took it off",
+      pointAt: (key: string) =>
+        createEntry({ userId: sb.id, previousSignatureKey: key }),
+    },
+    {
+      what: "a Vertretung request",
+      pointAt: (key: string) =>
+        prisma.pendingVertretungRequest.create({
+          data: {
+            substituteUserId: sb.id,
+            childNameText: "Kind Beispiel",
+            date: new Date(`${MONDAY}T00:00:00.000Z`),
+            startTime: "08:00",
+            endTime: "12:00",
+            signatureKey: key,
+          },
+        }),
+    },
+    {
+      what: "a monthly report",
+      pointAt: (key: string) =>
+        prisma.monthlyReport.create({
+          data: {
+            userId: sb.id,
+            ...NOVEMBER,
+            supervisorName: "Lehrkraft",
+            supervisorSignatureKey: key,
+          },
+        }),
+    },
+  ])(
+    "keeps the image of the older signature while $what points at it",
+    async ({ pointAt }) => {
+      const first = "signatures/events/sb/shared.png";
+      await pointAt(first);
+
+      const { entry, second, recordsAfter } = await restoreTwice(first);
+
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+      ).toMatchObject({ signatureKey: null, previousSignatureKey: second });
+      expect(deleteObjects).not.toHaveBeenCalled();
+      expect((await recordsAfter()).map((r) => r.action)).toEqual([
+        "ENTRY_RESTORED",
+      ]);
+    },
+  );
+
+  it("keeps the restore when storage cannot delete the older image, and says so without the key", async () => {
+    const first = "signatures/events/sb/stuck.png";
     vi.mocked(deleteObjects).mockResolvedValueOnce({
       deleted: 0,
-      failed: ["signatures/events/sb/a.png"],
-      firstError: new Error("storage unavailable"),
+      failed: [first],
+      firstError: new Error("storage down"),
     });
-    expect(await restoreWith("signatures/events/sb/a.png")).toMatchObject({
-      deleted: false,
-      signatureKey: null,
-    });
-    // … or fails outright.
-    vi.mocked(deleteObjects).mockRejectedValueOnce(new Error("no storage"));
-    expect(await restoreWith("signatures/events/sb/b.png")).toMatchObject({
-      deleted: false,
-      signatureKey: null,
-    });
+    const logged = vi.spyOn(logger, "error").mockImplementation(() => {});
+
+    const { entry, second, recordsAfter } = await restoreTwice(first);
+
     expect(
-      (await auditRecords()).map((r) => [r.action, r.details]),
-    ).toMatchObject([
-      ["ENTRY_RESTORED", { signatureRemoved: true }],
-      ["ENTRY_RESTORED", { signatureRemoved: true }],
-    ]);
+      await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+    ).toMatchObject({
+      deleted: false,
+      signatureKey: null,
+      previousSignatureKey: second,
+    });
+    expect((await recordsAfter()).at(-1)).toMatchObject({
+      action: "SIGNATURE_FILES_DELETED",
+      details: { reason: "replaced-on-restore", deleted: 0, failed: 1 },
+    });
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(asText(logged.mock.calls)).not.toContain("signatures/");
+    logged.mockRestore();
   });
 
-  it("keeps a signature image that still signs other entries or a request", async () => {
-    // One signature for two children's entries, and one shared by a resolved
-    // Vertretung request and its entry.
-    const shared = "signatures/events/sb/two-children.png";
-    const otherChild = await createChild();
-    const restoredA = await createEntry({
-      userId: sb.id,
-      childId,
-      signatureKey: shared,
-      deleted: true,
-    });
-    await createEntry({
-      userId: sb.id,
-      childId: otherChild.id,
-      signatureKey: shared,
-    });
-    const requestKey = "signatures/vertretung-requests/request.png";
-    await prisma.pendingVertretungRequest.create({
-      data: {
-        substituteUserId: sb.id,
-        childNameText: "Freitext",
-        date: new Date(`${MONDAY}T00:00:00.000Z`),
-        startTime: "13:00",
-        endTime: "14:00",
-        signatureKey: requestKey,
-        status: "RESOLVED",
-      },
-    });
-    const restoredB = await createEntry({
-      userId: sb.id,
-      childId,
-      startTime: "13:00",
-      endTime: "14:00",
-      signatureKey: requestKey,
-      deleted: true,
-    });
-    actAs(admin);
+  it("keeps the restore when deleting the older image fails outright, and logs it without the key", async () => {
+    vi.mocked(deleteObjects).mockRejectedValueOnce(new Error("storage down"));
+    const logged = vi.spyOn(logger, "error").mockImplementation(() => {});
 
-    ok(await restoreWorkEventAsAdminAction(restoredA.id));
-    ok(await restoreWorkEventAsAdminAction(restoredB.id));
+    const { entry, second, recordsAfter } = await restoreTwice(
+      "signatures/events/sb/broken.png",
+    );
 
-    expect(deleteObjects).not.toHaveBeenCalled();
+    expect(
+      await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+    ).toMatchObject({ deleted: false, previousSignatureKey: second });
+    expect((await recordsAfter()).map((r) => r.action)).toEqual([
+      "ENTRY_RESTORED",
+    ]);
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(asText(logged.mock.calls)).not.toContain("signatures/");
+    logged.mockRestore();
   });
 
   it("refuses to restore an entry that is not deleted, and keeps its signature", async () => {
@@ -382,7 +603,11 @@ describeDb("restoring a deleted entry", () => {
 
     expect(
       await prisma.event.findUniqueOrThrow({ where: { id: sickDay.id } }),
-    ).toMatchObject({ deleted: false, signatureKey: key });
+    ).toMatchObject({
+      deleted: false,
+      signatureKey: key,
+      previousSignatureKey: null,
+    });
     // The image stays, and the Schulbegleiter is not asked to confirm.
     expect(deleteObjects).not.toHaveBeenCalled();
     expect(await awaitingConfirmation()).toEqual([]);
@@ -395,6 +620,7 @@ describeDb("restoring a deleted entry", () => {
         entry: { type: "SICK", signed: true },
       },
     });
+    expect(record.details).not.toHaveProperty("signatureImageKept");
   });
 
   it("brings a signed indirect entry back unsigned", async () => {
@@ -418,9 +644,11 @@ describeDb("restoring a deleted entry", () => {
     expect((await awaitingConfirmation()).map((e) => e.id)).toEqual([
       indirect.id,
     ]);
-    expect(deleteObjects).toHaveBeenCalledWith([
-      "signatures/events/sb/indirect.png",
-    ]);
+    expect(
+      (await prisma.event.findUniqueOrThrow({ where: { id: indirect.id } }))
+        .previousSignatureKey,
+    ).toBe("signatures/events/sb/indirect.png");
+    expect(deleteObjects).not.toHaveBeenCalled();
   });
 
   it("never brings back an entry of any type that the export bills without a new confirmation", async () => {

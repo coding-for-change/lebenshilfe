@@ -9,6 +9,7 @@ import {
   Mail,
   Plus,
   Pencil,
+  RotateCcw,
   Trash,
   Undo2,
 } from "lucide-react";
@@ -45,6 +46,7 @@ import {
   updateWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
+  takeBackCorrectionAsAdminAction,
 } from "../../actions";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
 import { currentMonthInBerlin, todayIsoBerlin } from "@/lib/dates";
@@ -109,6 +111,67 @@ function restoreLabel(e: WorkEvent) {
     ? "Wiederherstellen (ohne Unterschrift)"
     : "Wiederherstellen";
 }
+
+// No restore on a signed original whose correction can be taken back:
+// "Korrektur zurücknehmen" on the correction brings it back with its
+// signature, while a restore would make the Schulbegleiter confirm it again
+// for nothing.
+function offersRestore(e: WorkEvent) {
+  return !e.hasCorrectionToTakeBack;
+}
+
+// The month of such an original's correction, when an admin moved it to
+// another month: "Korrektur zurücknehmen" is offered only there, so the
+// original points to it. In the original's own month the button is right
+// there, so null.
+function correctionInOtherMonth(e: WorkEvent) {
+  const at = e.correctionToTakeBackMonth;
+  if (!at) return null;
+  const [year, month] = e.date.split("-").map(Number);
+  return at.year === year && at.month === month ? null : at;
+}
+
+// "Oktober 2026", from the year and month alone: no time of day, so no time
+// zone can shift it into another month.
+function monthLabel({ year, month }: Period) {
+  return formatMonthYearLong(new Date(year, month - 1, 1));
+}
+
+// The hint on an original whose correction is in another month; it opens
+// that month.
+function CorrectionInOtherMonthHint({
+  entry,
+  onOpen,
+}: {
+  entry: WorkEvent;
+  onOpen: (month: Period) => void;
+}) {
+  const at = correctionInOtherMonth(entry);
+  if (!at) return null;
+  const label = monthLabel(at);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={() => onOpen(at)}
+          className="w-fit rounded bg-amber-500/15 px-1 py-0.5 text-left text-[10px] text-amber-700 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          {`Korrektur im ${label} – dort zurücknehmen`}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{`${label} anzeigen`}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+// An admin's correction the Schulbegleiter has not confirmed yet: live and
+// unsigned, and the server found its signed original to bring back.
+function canTakeBack(e: WorkEvent) {
+  return !e.deleted && !e.signed && e.canTakeBackCorrection;
+}
+
+const TAKE_BACK_LABEL = "Korrektur zurücknehmen";
 
 type Period = { year: number; month: number };
 // month null = "Alle" (the whole selected year)
@@ -367,6 +430,33 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     });
   };
 
+  // "Korrektur zurücknehmen": an admin's correction the Schulbegleiter has
+  // not confirmed yet is taken back, and the signed entry it replaced counts
+  // again with its signature, so nobody has to sign again. The server offers
+  // it only where that is safe (canTakeBackCorrection).
+  const handleTakeBack = (e: WorkEvent) => {
+    if (
+      !confirm(
+        `Korrektur zurücknehmen?\n\nDie Korrektur wird zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder; ${e.userName} muss nichts neu bestätigen.`,
+      )
+    ) {
+      return;
+    }
+    startTransition(async () => {
+      try {
+        await runAction(takeBackCorrectionAsAdminAction(e.id));
+        toast.success(
+          "Korrektur zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder.",
+        );
+        reload();
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Fehler beim Zurücknehmen.",
+        );
+      }
+    });
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     startTransition(async () => {
@@ -567,29 +657,58 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                           {r.note && (
                             <span className="text-xs">Hinweis: {r.note}</span>
                           )}
+                          <CorrectionInOtherMonthHint
+                            entry={r}
+                            onOpen={(at) =>
+                              dispatch({ type: "JUMP_TO", ...at })
+                            }
+                          />
                         </span>
                         <span className="tabular-nums">
                           {r.startTime ?? "—"} – {r.endTime ?? "—"}
                         </span>
                         <div className="flex items-center gap-1">
                           {r.deleted ? (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                  onClick={() => handleRestore(r)}
-                                  aria-label={restoreLabel(r)}
-                                >
-                                  <Undo2 className="h-4 w-4" />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>{restoreLabel(r)}</TooltipContent>
-                            </Tooltip>
+                            offersRestore(r) && (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                    onClick={() => handleRestore(r)}
+                                    aria-label={restoreLabel(r)}
+                                  >
+                                    <Undo2 className="h-4 w-4" />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  {restoreLabel(r)}
+                                </TooltipContent>
+                              </Tooltip>
+                            )
                           ) : (
                             <>
+                              {canTakeBack(r) && (
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                      onClick={() => handleTakeBack(r)}
+                                      aria-label={TAKE_BACK_LABEL}
+                                    >
+                                      <RotateCcw className="h-4 w-4" />
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    {TAKE_BACK_LABEL}
+                                  </TooltipContent>
+                                </Tooltip>
+                              )}
                               <Button
                                 type="button"
                                 variant="ghost"

@@ -1324,6 +1324,68 @@ describe("approvals of weaker entries", () => {
     expect(result.loosened).toBeUndefined();
   });
 
+  it("does not compare a table it cannot read, and skips entries the base got wrong", () => {
+    const broken = evaluate({
+      sources: [{ file: FILE, text: fooModule("requireAuth") }],
+      guardsText: GUARDS_SOURCE,
+      tableText: "[]",
+      base: {
+        label: "origin/main at 1234567",
+        tableText: JSON.stringify(tableOf({ fooAction: "requireAdmin" })),
+      },
+      today: TODAY,
+    });
+    expect(broken.problems).toEqual([
+      `${TABLE_FILE} must be an object: { "<module>": { "<action>": "<guard>" } }.`,
+    ]);
+    expect(broken.unapproved).toEqual([]);
+    expect(broken.loosened).toBeUndefined();
+    // A wrong entry on the base is that branch's problem, not this one's.
+    expect(everything(compare("requireAdmn", "requireAuth"))).toEqual([]);
+  });
+
+  it("lists every approved loosening", () => {
+    const other = "src/features/alpha/actions.ts";
+    const result = evaluate({
+      sources: [
+        { file: FILE, text: fooModule("requireAuth") },
+        {
+          file: other,
+          text: actionsModule(
+            "export async function barAction() { await requireAdmin(); }",
+          ),
+        },
+      ],
+      guardsText: GUARDS_SOURCE,
+      tableText: JSON.stringify({
+        [other]: {
+          barAction: {
+            guard: "requireAdmin",
+            approval: approval("requireOwner"),
+          },
+        },
+        [FILE]: {
+          fooAction: {
+            guard: "requireAuth",
+            approval: approval("requireAdmin"),
+          },
+        },
+      }),
+      base: {
+        label: "origin/main at 1234567",
+        tableText: JSON.stringify({
+          [other]: { barAction: "requireOwner" },
+          [FILE]: { fooAction: "requireAdmin" },
+        }),
+      },
+      today: TODAY,
+    });
+    expect(everything(result)).toEqual([]);
+    expect(formatReport(result)).toContain(
+      `Compared with the base (origin/main at 1234567), 2 entries are weaker, each with a person's approval: ${other} barAction: requireOwner -> requireAdmin; ${FILE} fooAction: requireAdmin -> requireAuth.`,
+    );
+  });
+
   it("does not compare without a base", () => {
     const result = check(fooModule("requireAuth"), {
       table: tableOf({ fooAction: "requireAuth" }),

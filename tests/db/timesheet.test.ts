@@ -774,11 +774,11 @@ describeDb("timesheet entries", () => {
       });
       const actor = { userId: sb.id, role: "SCHOOL_ASSISTANT" };
 
-      await softDeleteEventById(entry.id, actor);
+      await softDeleteEventById(entry.id, actor, entry.signatureKey);
       // The second one finds the entry already withdrawn.
-      await expect(softDeleteEventById(entry.id, actor)).rejects.toThrow(
-        "Eintrag nicht gefunden.",
-      );
+      await expect(
+        softDeleteEventById(entry.id, actor, entry.signatureKey),
+      ).rejects.toThrow("Eintrag nicht gefunden.");
 
       expect((await auditRecords()).map((r) => r.action)).toEqual([
         "ENTRY_DELETED",

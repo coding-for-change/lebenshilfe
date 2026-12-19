@@ -48,6 +48,19 @@ import {
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
+import { assertMonthNotLocked } from "@/lib/month-lock";
+
+/**
+ * Refuses a submission for a day in a month the Schulbegleiter has handed
+ * over to the teacher, as for an own entry (TimesheetFacade.createEvent).
+ * Called before the signature is uploaded, so a refusal stores nothing.
+ */
+async function assertSubmissionMonthOpen(userId: string, date: Date) {
+  const [handedOver] = await findHandedOverMonths(userId, [
+    { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 },
+  ]);
+  assertMonthNotLocked(handedOver);
+}
 
 // Every write records who did it (the actor, passed down from the action) in
 // the audit log, in the same transaction as the change.
@@ -57,6 +70,10 @@ export const VertretungRequestsFacade = {
     const substituteUserId = actor.userId;
     const parsed = CreateVertretungRequestSchema.parse(input);
     assertNotFutureDate(parsed.date);
+    const date = parseIsoDate(parsed.date);
+    // Whether the name matches a child or goes to the admin's queue, the
+    // Vertretung becomes the Schulbegleiter's own signed entry.
+    await assertSubmissionMonthOpen(substituteUserId, date);
 
     // The user ID in the path puts the file into the Schulbegleiter's own
     // folder, so it is deleted with them even after the request is withdrawn
@@ -65,7 +82,6 @@ export const VertretungRequestsFacade = {
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
 
     const match = await exactMatchChild(parsed.childNameText);
-    const date = parseIsoDate(parsed.date);
 
     if (match) {
       // If a Vertretung already exists for this SB+child+date, leave it alone —
@@ -388,12 +404,13 @@ export const VertretungRequestsFacade = {
     const substituteUserId = actor.userId;
     const parsed = CreateIndirectPendingRequestSchema.parse(input);
     assertNotFutureDate(parsed.date);
+    const date = parseIsoDate(parsed.date);
+    await assertSubmissionMonthOpen(substituteUserId, date);
 
     // In the Schulbegleiter's own folder, see create().
     const signatureKey = `signatures/indirect-requests/${substituteUserId}/${randomUUID()}.png`;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
 
-    const date = parseIsoDate(parsed.date);
     return createPendingVertretungRequest(
       {
         kind: PendingRequestKind.INDIRECT,

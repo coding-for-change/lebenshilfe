@@ -38,7 +38,6 @@ import {
   findAbsenceById,
   findAbsenceByIdAndCreator,
   findChildById,
-  searchAssignedChildrenByName,
   getAssignmentCoverage,
   getVertretungCoverage,
   listAbsencesForChild,
@@ -72,6 +71,7 @@ import {
   listOpenCorrectionsOf,
   runInEntryTransaction,
   takeBackCorrectionRows,
+  type CorrectionWithdrawal,
   type Db,
 } from "./services";
 import { UserError } from "@/lib/action-result";
@@ -171,15 +171,17 @@ async function deleteReplacedSignatureImage(
   }
 }
 
-// ----- Taking back a correction ("Korrektur zurücknehmen") -----------------
+// ----- Withdrawing a correction ("Korrektur zurücknehmen", "Ablehnen") ------
 
 const CANNOT_TAKE_BACK = "Die Korrektur kann nicht zurückgenommen werden:";
+const CANNOT_REJECT = "Die Korrektur kann nicht abgelehnt werden:";
 
 /**
- * Whether an admin's correction can be taken back, and the signed entry it
- * replaced. Taking it back makes that signed entry count again with no new
- * signature, so it is allowed only while the Schulbegleiter has not
- * confirmed the correction and nothing else counts for that time:
+ * Whether an admin's correction can be withdrawn (taken back by an admin or
+ * rejected by the Schulbegleiter), and the signed entry it replaced.
+ * Withdrawing it makes that signed entry count again with no new signature,
+ * so it is allowed only while the Schulbegleiter has not confirmed the
+ * correction and nothing else counts for that time:
  * - the correction is live and unsigned, and it replaced an entry that is
  *   deleted and still signed;
  * - no other version of that entry (rows linked through `replacesEventId`,
@@ -192,14 +194,15 @@ const CANNOT_TAKE_BACK = "Die Korrektur kann nicht zurückgenommen werden:";
  *   back next to it would bill the same hours twice (review of #380, T1).
  * Only entries of a child can be taken back: the history that offers it is a
  * child's, and the rule above is about a child. Otherwise `refusal` says why
- * not.
+ * not, after `cannot` (the take-back's or the rejection's wording).
  */
 async function checkCorrectionTakeBack(
   correction: Event | null,
   db?: Db,
+  cannot: string = CANNOT_TAKE_BACK,
 ): Promise<{ predecessor: Event } | { refusal: string }> {
   if (!correction) return { refusal: "Eintrag nicht gefunden." };
-  const refuse = (why: string) => ({ refusal: `${CANNOT_TAKE_BACK} ${why}` });
+  const refuse = (why: string) => ({ refusal: `${cannot} ${why}` });
   if (correction.deleted) return refuse("Sie ist gelöscht.");
   if (correction.signatureKey) {
     return refuse("Die Schulbegleitung hat sie schon bestätigt.");
@@ -239,6 +242,56 @@ async function checkCorrectionTakeBack(
   return { predecessor };
 }
 
+/**
+ * Withdraws a correction and brings back the signed entry it replaced, with
+ * its signature (checkCorrectionTakeBack, takeBackCorrectionRows), in one
+ * transaction that locks the child first (runInEntryTransaction): the checks
+ * then see every entry of the child, also one being saved at that moment, and
+ * an admin's restore or edit of the same entry waits instead of deadlocking.
+ * With `schulbegleiterId` (a rejection) only that person's correction of
+ * their own entry is withdrawn: the entry that comes back carries their
+ * signature. Anyone else's entry counts as not found.
+ */
+async function withdrawCorrection(
+  actor: AuditActor,
+  id: string,
+  how: {
+    reason: CorrectionWithdrawal;
+    cannot: string;
+    schulbegleiterId?: string;
+  },
+) {
+  const { reason, cannot, schulbegleiterId } = how;
+  return runInEntryTransaction(id, async (tx) => {
+    const correction = await findEventById(id, tx);
+    if (
+      schulbegleiterId !== undefined &&
+      correction?.userId !== schulbegleiterId
+    ) {
+      throw new UserError("Eintrag nicht gefunden.");
+    }
+    const check = await checkCorrectionTakeBack(correction, tx, cannot);
+    if ("refusal" in check) throw new UserError(check.refusal);
+    if (
+      schulbegleiterId !== undefined &&
+      check.predecessor.userId !== schulbegleiterId
+    ) {
+      throw new UserError(
+        `${cannot} Sie hat einen Eintrag einer anderen Person geändert. Bitte wenden Sie sich an die Verwaltung.`,
+      );
+    }
+    const done = await takeBackCorrectionRows(
+      { correctionId: id, predecessor: check.predecessor, reason },
+      actor,
+      tx,
+    );
+    if (!done) {
+      throw new UserError(`${cannot} Der Eintrag wurde inzwischen geändert.`);
+    }
+    return done.restored;
+  });
+}
+
 export const ChildrenFacade = {
   async list() {
     return listChildren();
@@ -252,12 +305,6 @@ export const ChildrenFacade = {
     if (!(await childExists(childId))) {
       throw new UserError("Kind nicht gefunden.");
     }
-  },
-
-  // Search children currently assigned to a given Schulbegleiter (used by the
-  // timesheet entry form to pick a child for indirect work).
-  async searchAssignedChildren(userId: string, query: string) {
-    return searchAssignedChildrenByName(userId, query);
   },
 
   async create(input: CreateChildInput) {
@@ -544,29 +591,32 @@ export const ChildrenFacade = {
    * the export bills it as signed. One call takes back one correction, the
    * latest: if the predecessor was itself a correction the Schulbegleiter
    * confirmed, that one counts again. The transaction locks the child first
-   * (runInEntryTransaction): the checks then see every entry of the child,
-   * also one the Schulbegleiter was saving at that moment, and a restore of
-   * the same entry waits instead of deadlocking. Allowed also in a month the
-   * Schulbegleiter handed over: the month lock is for their own changes.
+   * (withdrawCorrection). Allowed also in a month the Schulbegleiter handed
+   * over: the month lock is for their own changes.
    */
   async takeBackCorrectionAsAdmin(actor: AuditActor, id: string) {
-    return runInEntryTransaction(id, async (tx) => {
-      const check = await checkCorrectionTakeBack(
-        await findEventById(id, tx),
-        tx,
-      );
-      if ("refusal" in check) throw new UserError(check.refusal);
-      const done = await takeBackCorrectionRows(
-        { correctionId: id, predecessor: check.predecessor },
-        actor,
-        tx,
-      );
-      if (!done) {
-        throw new UserError(
-          `${CANNOT_TAKE_BACK} Der Eintrag wurde inzwischen geändert.`,
-        );
-      }
-      return done.restored;
+    return withdrawCorrection(actor, id, {
+      reason: "correction-taken-back",
+      cannot: CANNOT_TAKE_BACK,
+    });
+  },
+
+  /**
+   * "Ablehnen" (#414): the Schulbegleiter rejects an admin's correction of
+   * their own signed entry that they have not confirmed yet. Like the admin's
+   * take-back, the correction is withdrawn and their entry comes back with
+   * its signature, so the work stays on the bill, under the same rules and
+   * the same lock (withdrawCorrection). Only the Schulbegleiter whose entry
+   * it is may reject it. Allowed also in a month they handed over, as
+   * confirming is: otherwise a correction made after the hand-over could
+   * never be undone by them. Recorded with `reason: "correction-rejected"`,
+   * so the admin can find it.
+   */
+  async rejectCorrection(actor: AuditActor, id: string) {
+    return withdrawCorrection(actor, id, {
+      reason: "correction-rejected",
+      cannot: CANNOT_REJECT,
+      schulbegleiterId: actor.userId,
     });
   },
 

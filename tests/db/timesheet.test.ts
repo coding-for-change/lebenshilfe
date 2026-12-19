@@ -10,9 +10,13 @@ import {
   submitMonthlyReportAction,
 } from "@/features/timesheet/actions";
 import { softDeleteEventById } from "@/features/timesheet/services";
-import { cancelChildSickAction } from "@/features/children/actions";
+import {
+  cancelChildSickAction,
+  updateWorkEventAsAdminAction,
+} from "@/features/children/actions";
+import { Role } from "@/generated/prisma";
 import { actAs, type TestUser } from "../session";
-import { runInTimeZone } from "../time-zone";
+import { NON_BERLIN_TIME_ZONES, runInTimeZone } from "../time-zone";
 import {
   SIGNATURE,
   asText,
@@ -22,9 +26,12 @@ import {
   createEntry,
   createPool,
   createSchoolAssistant,
+  createUser,
+  databaseSnapshot,
   describeDb,
   ok,
   resetDatabase,
+  signedEntry,
 } from "./helpers";
 
 // A Schulbegleiter's own entries (sick days, indirect service, pool work) and
@@ -589,6 +596,133 @@ describeDb("timesheet entries", () => {
         "MONTHLY_REPORT_SUBMITTED",
       ]);
     });
+  });
+
+  // The teacher signs the month's total, and an admin's correction is billed
+  // only once the Schulbegleiter confirmed it. So the hand-over waits until
+  // every entry of the month that awaits their confirmation is confirmed
+  // (#466), and a refusal changes nothing.
+  describe("handing over a month with open corrections (#466)", () => {
+    const november = {
+      year: 2026,
+      month: 11,
+      supervisorName: "Lehrkraft",
+      signaturePngBase64: SIGNATURE,
+    };
+    let admin: TestUser;
+
+    beforeEach(async () => {
+      admin = await createUser(Role.ADMIN);
+    });
+
+    /** The admin corrects a signed entry of `userId`: the correction is open. */
+    async function openCorrection(userId: string, date = MONDAY) {
+      const entry = await signedEntry({ userId, childId: child.id, date });
+      actAs(admin);
+      ok(await updateWorkEventAsAdminAction(entry.id, { endTime: "11:00" }));
+      return prisma.event.findFirstOrThrow({
+        where: { replacesEventId: entry.id },
+      });
+    }
+
+    it("refuses the hand-over with one open correction, and changes nothing", async () => {
+      await openCorrection(sb.id);
+      actAs(sb);
+      const before = await databaseSnapshot();
+
+      expect(await submitMonthlyReportAction(november)).toEqual({
+        ok: false,
+        error:
+          "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfen Sie sie zuerst.",
+      });
+
+      expect(await databaseSnapshot()).toEqual(before);
+      expect(uploadSignaturePng).not.toHaveBeenCalled();
+    });
+
+    it("counts every entry that awaits the Schulbegleiter's confirmation, also one an admin added", async () => {
+      await openCorrection(sb.id);
+      await createEntry({
+        userId: sb.id,
+        childId: child.id,
+        date: "2026-11-30",
+      });
+      actAs(sb);
+
+      expect(await submitMonthlyReportAction(november)).toEqual({
+        ok: false,
+        error:
+          "Es gibt noch 2 offene Korrekturen in diesem Monat. Bitte prüfen Sie sie zuerst.",
+      });
+      expect(await prisma.monthlyReport.count()).toBe(0);
+    });
+
+    it("hands the month over once the Schulbegleiter confirmed the correction", async () => {
+      const correction = await openCorrection(sb.id);
+      actAs(sb);
+      ok(
+        await confirmWorkEventsAction({
+          eventIds: [correction.id],
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
+
+      ok(await submitMonthlyReportAction(november));
+
+      expect(
+        await prisma.monthlyReport.findMany({
+          select: { userId: true, year: true, month: true },
+        }),
+      ).toEqual([{ userId: sb.id, year: 2026, month: 11 }]);
+    });
+
+    it("is not held up by an open correction in another month, or of another Schulbegleiter", async () => {
+      await openCorrection(sb.id, "2026-10-26");
+      await openCorrection(sb.id, "2026-12-07");
+      await openCorrection(other.id);
+      actAs(sb);
+
+      ok(await submitMonthlyReportAction(november));
+
+      expect(await prisma.monthlyReport.count()).toBe(1);
+    });
+
+    // The month's first and last day count, the days just outside it don't,
+    // whatever time zone the server runs in. An entry an admin added stands
+    // for any entry awaiting confirmation here.
+    describe.each(["Europe/Berlin", ...NON_BERLIN_TIME_ZONES])(
+      "at the month's edges (server time zone %s)",
+      (zone) => {
+        runInTimeZone(zone);
+
+        async function openEntries(...dates: string[]) {
+          for (const date of dates) {
+            await createEntry({ userId: sb.id, childId: child.id, date });
+          }
+        }
+
+        it("counts open entries on 1 and on 30 November", async () => {
+          await openEntries("2026-11-01", "2026-11-30");
+          actAs(sb);
+
+          expect(await submitMonthlyReportAction(november)).toEqual({
+            ok: false,
+            error:
+              "Es gibt noch 2 offene Korrekturen in diesem Monat. Bitte prüfen Sie sie zuerst.",
+          });
+          expect(await prisma.monthlyReport.count()).toBe(0);
+        });
+
+        it("is not held up by open entries on 31 October and on 1 December", async () => {
+          await openEntries("2026-10-31", "2026-12-01");
+          actAs(sb);
+
+          ok(await submitMonthlyReportAction(november));
+
+          expect(await prisma.monthlyReport.count()).toBe(1);
+        });
+      },
+    );
   });
 
   describe("withdrawing an own entry", () => {

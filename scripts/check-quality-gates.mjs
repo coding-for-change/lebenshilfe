@@ -11,51 +11,64 @@
 //    patterns.
 // 3. In .github/workflows/ci.yml the "test" job must be exactly the canonical
 //    copy below (only comments, blank lines and the version of an action may
-//    differ, and what only makes the job stricter, see STRICTER): it runs,
-//    unconditionally, `npm run test:coverage` (whose script in package.json
-//    may not change), the changed-lines gate (with a --min no lower than on
-//    the base) and this check, with TEST_DATABASE_URL set in the job's env and
-//    in no step's. Every job must be in the `needs` of the "all-required"
-//    job, which must otherwise be its canonical copy below (`if: always()`
-//    and a script that counts only "success"), or only stricter. In both jobs
+//    differ): it runs, unconditionally, `npm run test:coverage` (whose script
+//    in package.json may not change), the changed-lines gate (with a --min no
+//    lower than on the base) and this check, with TEST_DATABASE_URL set in
+//    the job's env and in no step's. Every job must be in the `needs` of the
+//    "all-required" job, which must otherwise be its canonical copy below
+//    (`if: always()` and a script that counts only "success"). In both jobs
 //    every step that runs a command has `shell: bash`, so no `defaults:` can
-//    swap in a shell that skips it. So any other change to either job needs
-//    the same change here.
-// 4. Coverage ignore hints (for v8, c8, istanbul or node:coverage) in code in
-//    the coverage scope, and lines that skip, focus or postpone tests in test
-//    files, need an exception entry each: every such line in the file counts,
-//    also one that an earlier pull request added.
-// 5. No Vitest config other than vitest.config.mts may exist: Vitest loads
+//    swap in a shell that skips it. So any change to either job needs the
+//    same change here, also one that only makes it stricter.
+// 4. The canonical copies may differ from the base branch's only by being
+//    stricter (STRICTER): a higher --min, and steps added after the last one
+//    that only run a command. So a stricter job changes its canonical copy
+//    in the same pull request, and that becomes the floor: a later pull
+//    request that lowers --min again or removes the step fails, also when it
+//    changes the canonical copy back.
+// 5. Coverage ignore hints (for v8, c8, istanbul or node:coverage) in code in
+//    the coverage scope need an exception entry each: every such line in the
+//    file counts, also one that an earlier pull request added. Lines that
+//    skip, focus or postpone tests in test files are refused outright, with
+//    no exception: `.fails` and `.todo` (a bug's test comes in the pull
+//    request that fixes it, as an ordinary test that passes), and `.skip`,
+//    `.only`, `skipIf`/`runIf`, `xit`/`fit` and `skip()`, which nothing
+//    needs. Only describeDb's describe.skipIf(!process.env.TEST_DATABASE_URL)
+//    (tests/db/helpers.ts) may skip, and in CI rule 7 makes sure it did not.
+// 6. No Vitest config other than vitest.config.mts may exist: Vitest loads
 //    vitest.config.ts before it, and a workspace file replaces its projects.
-// 6. With --test-report (Vitest's JSON report, see vitest.config.mts), as in
-//    CI: TEST_DATABASE_URL must be set, no test may have been skipped, and
-//    every tracked test file must be in the report: those the include
-//    patterns of vitest.config.mts select, on the base and now, and every
-//    file below src/ and tests/ that Vitest names a test file
+// 7. With --test-report (Vitest's JSON report, see vitest.config.mts), as in
+//    CI: TEST_DATABASE_URL must be set, no test may have been skipped (no
+//    exception), and every tracked test file must be in the report: those
+//    the include patterns of vitest.config.mts select, on the base and now,
+//    and every file below src/ and tests/ that Vitest names a test file
 //    (*.{test,spec}.?(c|m)[jt]s?(x), so not snapshots or fixtures). A test
 //    file that Vitest no longer selects (an exclude, a narrower include,
 //    other projects) fails like a skipped test.
-// 7. A tracked test file that git sees renamed to a path that is not a test
+// 8. A tracked test file that git sees renamed to a path that is not a test
 //    file's (x.test.ts to x.ts) fails: its tests would leave the run unseen.
 //
 // In CI (with --test-report) this copy also runs the base branch's copies of
 // this check and of the changed-lines gate, and fails when either fails. The
 // base branch's copy compares the jobs with its own canonical copies, and
 // accepts a job that is only stricter than them, so a pull request that only
-// makes a job stricter passes there too, in one pull request. That
-// is a second opinion, not a guarantee: it runs only because this copy calls
-// it, so a pull request that changes this copy can also drop the call. Code
-// that the test job runs before this check (tests, configs, npm scripts) could
-// also change it. These checks catch mistakes and quiet shortcuts in a review;
-// only a workflow that pull requests cannot edit would make them tamper-proof.
+// makes a job stricter (and changes the canonical copy with it, see 4.)
+// passes there too, in one pull request. That is a second opinion, not a
+// guarantee: it runs only because this copy calls it, so a pull request that
+// changes this copy can also drop the call. Code that the test job runs before
+// this check (tests, configs, npm scripts) could also change it. These checks
+// catch mistakes and quiet shortcuts in a review; only a workflow that pull
+// requests cannot edit would make them tamper-proof.
 //
 // A deliberate exception needs an entry in .github/quality-gate-exceptions.json
 // with the rule, target and value that this check prints, a reason, when it
 // can go and a review date at most a year ahead. One entry allows one
 // violation: two identical lines need two entries, for as long as both lines
 // are there. An entry fails once its date has passed or once what it allows
-// is gone. Changing this script, the exceptions or the gates is a decision for
-// a person: see "Test coverage and the test gates" in AGENTS.md.
+// is gone. Some rules have no exception at all (RULES, `refused`), and an
+// entry for one of them fails. Changing this script, the exceptions or the
+// gates is a decision for a person: see "Test coverage and the test gates"
+// in AGENTS.md.
 //
 // No dependencies: plain Node and git, like check-changed-coverage.mjs. What
 // counts as stricter comes from check-dependency-policy.mjs, which the audit
@@ -75,6 +88,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import {
+  exportsAtCommit,
   isSameOrStricter,
   stricterDifference,
 } from "./check-dependency-policy.mjs";
@@ -131,7 +145,11 @@ export const isOtherVitestConfig = (path) =>
 // updates it) may differ. Anything else, such as another shell, a
 // `working-directory:`, a job-level `defaults:`, another env key or step, or
 // a step moved, could switch the tests or the gates off, so it needs the same
-// change here, which the agent guard asks about and a reviewer sees.
+// change here, which the agent guard asks about and a reviewer sees. This copy
+// may only get stricter than the base branch's (rule 4), and later copies of
+// this check read it, when it is on their base branch, through the names
+// TESTS_JOB_CANONICAL and AGGREGATOR_CANONICAL (baseCanonicalCopies()): keep
+// them.
 // Every step that runs a command names its shell (`shell: bash`), here and in
 // the aggregator below: a step's own `shell:` wins over the `defaults: run:
 // shell:` of the workflow and the job. Without it, a no-op shell there
@@ -234,15 +252,23 @@ export const STRICTER_MIN = {
     `--min may only stay ${expected} or go up, to at most 100`,
 };
 
-// What may be stricter in each job than in its canonical copy, so that it
-// passes in one pull request, also on the base branch's copy of this check
-// (see "Stricter is fine" in check-dependency-policy.mjs): a higher --min in
-// the test job, and in both jobs steps added after the last one that only run
-// a command (`run:` and `shell: bash`, at most a `name:`). A job added to the
-// needs of the aggregator was already fine.
+// What a canonical copy may gain over the base branch's (rule 4), and what
+// the base branch's copy of this check, comparing a job with its own older
+// canonical copy, accepts as only stricter, so that a stricter job passes in
+// one pull request (see "Stricter is fine" in check-dependency-policy.mjs): a
+// higher --min in the test job, and in both jobs steps added after the last
+// one that only run a command (`run:` and `shell: bash`, at most a `name:`).
+// A job added to the needs of the aggregator was already fine: its canonical
+// copy stands for every job there.
 export const STRICTER = {
   [TESTS_JOB]: { stricter: [STRICTER_MIN], steps: true },
   [AGGREGATOR_JOB]: { stricter: [], steps: true },
+};
+
+/** The canonical copies of the frozen jobs, by job id. */
+export const CANONICAL_JOBS = {
+  [TESTS_JOB]: TESTS_JOB_CANONICAL,
+  [AGGREGATOR_JOB]: AGGREGATOR_CANONICAL,
 };
 
 const violation = (rule, target, value, message) => ({
@@ -305,6 +331,10 @@ const HINT =
   /\b(?:v8|c8|istanbul)\s+ignore\b|\bnode:coverage\s+(?:ignore|disable)\b/i;
 const SKIP =
   /\.\s*(?:skip|only|todo|fails|skipIf|runIf)\b|\b[xf](?:it|test|describe)\s*\(|(?:^|[^\w$.])skip\s*\(/;
+// `.fails` (a test that passes while it fails, for a known bug) and `.todo`
+// (a test to write later), on it, test, describe, suite or bench, also
+// chained (`it.concurrent.fails`, `test.fails.each`).
+const FAILS_OR_TODO = /\.\s*(?:fails|todo)\b/;
 // Database tests skip without a test database (describeDb in
 // tests/db/helpers.ts); in CI the skipped-test check makes sure they ran.
 const DATABASE_CONDITION =
@@ -315,6 +345,15 @@ export const hasIgnoreHint = (line) => HINT.test(line);
 /** Whether a line of code (blankLiterals()) skips, focuses or postpones a test. */
 export const hasSkip = (line) =>
   SKIP.test(line.replace(DATABASE_CONDITION, ""));
+/** Whether a line of code (blankLiterals()) marks a test `.fails` or `.todo`. */
+export const hasFailsOrTodo = (line) => FAILS_OR_TODO.test(line);
+
+/** Why `.fails` and `.todo` are refused, for messages here and in the agent guard. */
+export const FAILS_OR_TODO_RULE =
+  "`.fails` and `.todo` (it.fails, test.todo, describe.todo, ...) are never allowed, and no exception can allow them: a bug's test comes in the same pull request as its fix, as an ordinary test that passes.";
+/** Why skipping and focusing tests is refused, for messages. */
+export const SKIP_RULE =
+  "Skipping or focusing tests (.skip, .only, skipIf/runIf, xit/xdescribe, fit, skip()) is not allowed, and no exception can allow it; only describeDb's describe.skipIf(!process.env.TEST_DATABASE_URL) in tests/db/helpers.ts may skip.";
 /** Test files: *.test.*, *.spec.* and code under tests/, test/ or __tests__/. */
 export const isTestFile = (path) =>
   /(?:^|\/)(?:tests?|__tests__)\/.+\.[cm]?[jt]sx?$|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(
@@ -666,8 +705,36 @@ export function testScriptViolations(basePackageJson, headPackageJson) {
       ];
 }
 
-/** 3. The "test" job and its test, changed-lines and quality-gate steps. */
-export function testsJobViolations(ci) {
+/**
+ * 3. A job that is only stricter than its canonical copy (`canonical`, with
+ * `options`, see jobDifference()): right, but its canonical copy has to
+ * change with it in the same pull request, or a later one could undo it
+ * unnoticed. Null when the job is exactly its canonical copy.
+ */
+function notInCanonicalCopy(id, jobLines, canonical, options = {}) {
+  const difference = jobDifference(jobLines, canonical, {
+    anyNeeds: options.anyNeeds,
+  });
+  if (difference === null) return null;
+  return violation(
+    "canonical-copy",
+    id,
+    undefined,
+    `${WORKFLOW}: the "${id}" job is stricter than its canonical copy in ${SELF}: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}. Make the same change to the canonical copy in this pull request, so that the stricter job becomes the floor, which a later pull request cannot undo.`,
+  );
+}
+
+/**
+ * 3. The "test" job and its test, changed-lines and quality-gate steps.
+ * With `exact` (this check as the repository has it), the job must be its
+ * canonical copy (`canonical`, TESTS_JOB_CANONICAL unless a test gives
+ * another); without (the base branch's copy, which compares with its own
+ * older canonical copy), it may also be only stricter (STRICTER).
+ */
+export function testsJobViolations(
+  ci,
+  { exact = true, canonical = TESTS_JOB_CANONICAL } = {},
+) {
   const job = workflowJobs(ci).get(TESTS_JOB);
   const found = [];
   const add = (rule, target, message) =>
@@ -689,17 +756,16 @@ export function testsJobViolations(ci) {
   }
   // Everything the rules below do not name: the job must be its canonical
   // copy. They stay, so that a weakened canonical copy still fails.
-  const difference = jobDifference(
-    job,
-    TESTS_JOB_CANONICAL,
-    STRICTER[TESTS_JOB],
-  );
+  const difference = jobDifference(job, canonical, STRICTER[TESTS_JOB]);
   if (difference !== null) {
     add(
       "tests-job",
       "definition",
-      `the "${TESTS_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Any other key or value (such as a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the tests or the gates off; only comments, blank lines, the versions of actions and what only makes the job stricter (a higher --min, up to 100, and steps added after the last one that only run a command) may differ. If a person approved the change, change the canonical copy too.`,
+      `the "${TESTS_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Any other key or value (such as a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ. What only makes the job stricter (a higher --min, up to 100, and steps added after the last one that only run a command) needs the same change to the canonical copy; anything else a person's approval too.`,
     );
+  } else if (exact) {
+    const stricter = notInCanonicalCopy(TESTS_JOB, job, canonical);
+    if (stricter) found.push(stricter);
   }
   const always = "it must always run and fail the build";
   for (const key of ["if", "continue-on-error"]) {
@@ -819,8 +885,14 @@ export function minViolations(baseCi, headCi) {
   ];
 }
 
-/** 3. Every job is in the needs of the "all-required" job, which always runs. */
-export function aggregatorViolations(ci) {
+/**
+ * 3. Every job is in the needs of the "all-required" job, which always runs.
+ * `exact` and `canonical` (AGGREGATOR_CANONICAL): as for testsJobViolations().
+ */
+export function aggregatorViolations(
+  ci,
+  { exact = true, canonical = AGGREGATOR_CANONICAL } = {},
+) {
   const jobs = workflowJobs(ci);
   const aggregator = jobs.get(AGGREGATOR_JOB);
   const add = (target, message) =>
@@ -850,14 +922,19 @@ export function aggregatorViolations(ci) {
       ),
     );
   }
-  const difference = aggregatorDifference(aggregator);
+  const difference = aggregatorDifference(aggregator, canonical);
   if (difference !== null) {
     found.push(
       add(
         "definition",
-        `the "${AGGREGATOR_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Its script decides whether every required job passed, and a skipped or cancelled job must fail it; only the jobs in \`needs\` may change, and steps added after the last one that only run a command.`,
+        `the "${AGGREGATOR_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Its script decides whether every required job passed, and a skipped or cancelled job must fail it; only the jobs in \`needs\` may change, and steps added after the last one that only run a command, with the same change to the canonical copy.`,
       ),
     );
+  } else if (exact) {
+    const stricter = notInCanonicalCopy(AGGREGATOR_JOB, aggregator, canonical, {
+      anyNeeds: true,
+    });
+    if (stricter) found.push(stricter);
   }
   const needs = jobNeeds(aggregator);
   for (const id of jobs.keys()) {
@@ -924,11 +1001,71 @@ export function jobDifference(jobLines, canonical, options = {}) {
 }
 
 /** jobDifference() of the aggregator job, whose `needs` may list any jobs. */
-export const aggregatorDifference = (jobLines) =>
-  jobDifference(jobLines, AGGREGATOR_CANONICAL, {
+export const aggregatorDifference = (
+  jobLines,
+  canonical = AGGREGATOR_CANONICAL,
+) =>
+  jobDifference(jobLines, canonical, {
     anyNeeds: true,
     ...STRICTER[AGGREGATOR_JOB],
   });
+
+/**
+ * 4. The canonical copies (`own`, CANONICAL_JOBS) against the base branch's
+ * (`base`, by job id, as baseCanonicalCopies() reads them; `where` names the
+ * base): each may only be the same or stricter (STRICTER). Undefined `base`:
+ * not compared (the base branch's copy of this check, or a base without one).
+ */
+export function canonicalViolations(base, where, own = CANONICAL_JOBS) {
+  if (base === undefined) return [];
+  return [TESTS_JOB, AGGREGATOR_JOB].flatMap((id) => {
+    const was = base?.[id];
+    if (typeof was !== "string") {
+      return [
+        violation(
+          "canonical-copy",
+          id,
+          undefined,
+          `${SELF} on ${where} has no canonical copy of the "${id}" job to compare this one with, so this check cannot tell whether it got weaker.`,
+        ),
+      ];
+    }
+    const difference = jobDifference(own[id].split("\n").slice(1), was, {
+      anyNeeds: id === AGGREGATOR_JOB,
+      ...STRICTER[id],
+    });
+    if (difference === null) return [];
+    return [
+      violation(
+        "canonical-copy",
+        id,
+        undefined,
+        `${SELF}: the canonical copy of the "${id}" job is neither the same as on ${where} nor only stricter: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (a higher --min, up to 100, and steps added after the last one that only run a command). Any other change to it fails here, and no exception can allow it; it needs a deliberate change to this comparison, approved by the code owner.`,
+      ),
+    ];
+  });
+}
+
+/**
+ * The canonical copies of the frozen jobs in the copy of this check at the
+ * commit `ref` of the repository at `root`, by job id (a missing one
+ * undefined), or null when `ref` has no copy of this check yet. A copy that
+ * cannot be loaded throws (exportsAtCommit() in check-dependency-policy.mjs).
+ */
+export function baseCanonicalCopies(root, ref) {
+  const copy = exportsAtCommit({
+    root,
+    ref,
+    entry: "check-quality-gates.mjs",
+    files: ["check-dependency-policy.mjs"],
+    names: ["TESTS_JOB_CANONICAL", "AGGREGATOR_CANONICAL"],
+  });
+  if (copy === null) return null;
+  return {
+    [TESTS_JOB]: copy.TESTS_JOB_CANONICAL,
+    [AGGREGATOR_JOB]: copy.AGGREGATOR_CANONICAL,
+  };
+}
 
 /** 5. Vitest configs besides vitest.config.mts (repository paths). */
 export function otherConfigViolations(paths) {
@@ -967,13 +1104,15 @@ export function notRunViolations(report, { repoRoot, testFiles }) {
 }
 
 /**
- * 4. Lines with coverage ignore hints (code in the coverage scope) or that
+ * 5. Lines with coverage ignore hints (code in the coverage scope) or that
  * skip, focus or postpone tests (test files): every such line of each file,
- * not only the lines the change adds, so each needs its own exception entry
- * for as long as it is there (applyExceptions() uses one entry per line).
- * Per file, the lines that were already there come first, so that the
+ * not only the lines the change adds. A hint needs its own exception entry
+ * for as long as it is there (applyExceptions() uses one entry per line);
+ * per file, the lines that were already there come first, so that the
  * entries approved for them are used for them and the added lines are the
- * ones reported.
+ * ones reported. A line that skips, focuses or postpones tests gets no
+ * exception: "test-fails-todo" for `.fails` and `.todo`, "test-skip" for the
+ * others.
  * - paths: the files to read (repository paths)
  * - changes: parseDiff() of the change: the added lines per path
  * - readFile(path): the file's content now, or null
@@ -1012,13 +1151,22 @@ export function lineViolations(paths, changes, { readFile, inScope }) {
           ),
         );
       }
-      if (skips && hasSkip(code[index])) {
+      if (skips && hasFailsOrTodo(code[index])) {
+        list.push(
+          violation(
+            "test-fails-todo",
+            path,
+            line,
+            `${at}: this marks a test as failing or to do: ${line} ${FAILS_OR_TODO_RULE}`,
+          ),
+        );
+      } else if (skips && hasSkip(code[index])) {
         list.push(
           violation(
             "test-skip",
             path,
             line,
-            `${at}: this skips, focuses or postpones tests, so tests stop running: ${line}${old}`,
+            `${at}: this skips or focuses tests, so tests stop running: ${line} ${SKIP_RULE}`,
           ),
         );
       }
@@ -1069,8 +1217,9 @@ export function parseRenames(nameStatus) {
 }
 
 /**
- * 5. Tests the Vitest JSON report shows as not run, while the test database
- * was there. `repoRoot` makes the paths relative.
+ * 7. Tests the Vitest JSON report shows as not run, while the test database
+ * was there; no exception can allow one. `repoRoot` makes the paths
+ * relative.
  */
 export function skippedTestViolations(report, { repoRoot, databaseUrl }) {
   if (!databaseUrl) return [];
@@ -1086,7 +1235,7 @@ export function skippedTestViolations(report, { repoRoot, databaseUrl }) {
           "skipped-test",
           path,
           test.fullName,
-          `${path}: "${test.fullName}" was ${test.status}, although TEST_DATABASE_URL was set; in CI every test must run.`,
+          `${path}: "${test.fullName}" was ${test.status}, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.`,
         ),
       );
     }
@@ -1109,9 +1258,12 @@ function realPath(path) {
 // the check printed. `persists(entry, now)`: whether what the entry allows is
 // still there after the pull request that made it; without it an entry
 // counts only while it allows a violation that is found (one entry each).
-// Coverage hints and skipped tests are found in whole files, so their entries
-// count only while each allows a line. `runtime`: found only with a test
-// report.
+// Coverage hints are found in whole files, so their entries count only while
+// each allows a line. `runtime`: found only with a test report. `refused`:
+// the rule has no exception, and an entry for it fails with this reason:
+// tests that are skipped, focused, failing on purpose or to do, and a job
+// that is stricter than its canonical copy, or a canonical copy that is
+// weaker than the base branch's.
 export const RULES = {
   "coverage-threshold": {
     value: true,
@@ -1140,17 +1292,27 @@ export const RULES = {
   "quality-gates-step": {},
   "required-jobs": {},
   "coverage-hint": { value: true },
-  "test-skip": { value: true },
+  "test-skip": { value: true, refused: SKIP_RULE },
+  "test-fails-todo": { value: true, refused: FAILS_OR_TODO_RULE },
   "vitest-config": {},
   "test-file-renamed": {
     value: true,
     persists: (entry, now) =>
       now.exists(entry.value) && !now.exists(entry.target),
   },
-  "skipped-test": { value: true, runtime: true },
+  "skipped-test": {
+    value: true,
+    runtime: true,
+    refused:
+      "A test skipped at run time gets no exception: in CI, with the test database, every test must run.",
+  },
   "test-file-not-run": { runtime: true },
   "test-database": { runtime: true },
   "test-report": { runtime: true },
+  "canonical-copy": {
+    refused:
+      "A job stricter than its canonical copy, or a canonical copy that is not the same as the base branch's or only stricter, gets no exception: change the canonical copy with the job, and only make it stricter.",
+  },
 };
 
 /** The key an exception needs for a violation. */
@@ -1159,9 +1321,10 @@ export const exceptionKey = ({ rule, target, value }) =>
     value === undefined ? { rule, target } : { rule, target, value },
   );
 
-/** Whether an exception entry names a violation. */
+/** Whether an exception entry names a violation; never for a rule without exceptions. */
 export function allows(entry, found) {
   return (
+    !RULES[found.rule]?.refused &&
     entry.rule === found.rule &&
     entry.target === found.target &&
     (!RULES[found.rule]?.value || isDeepStrictEqual(entry.value, found.value))
@@ -1169,16 +1332,26 @@ export function allows(entry, found) {
 }
 
 /**
- * Whether a test-skip entry stands for a test skipped at run time: the test
- * it skips on purpose is also skipped when the tests run (one test each).
+ * Why an entry for a rule without exceptions fails, or null. An entry of the
+ * old form for `.fails` or `.todo` (rule "test-skip", the line as its value)
+ * gets their reason.
  */
-export const allowsAtRunTime = (entry, found) =>
-  found.rule === "skipped-test" &&
-  entry.rule === "test-skip" &&
-  entry.target === found.target;
+function refusal(entry) {
+  const { refused } = RULES[entry.rule] ?? {};
+  if (!refused) return null;
+  return entry.rule === "test-skip" &&
+    typeof entry.value === "string" &&
+    hasFailsOrTodo(blankLiterals(entry.value))
+    ? FAILS_OR_TODO_RULE
+    : refused;
+}
 
 /** Problems with one exception entry itself. */
 export function entryProblems(entry, label, today) {
+  const refused = refusal(entry);
+  if (refused) {
+    return [`${label}: no exception is possible for this rule. ${refused}`];
+  }
   const problems = [];
   const rule = RULES[entry.rule];
   if (!rule) {
@@ -1243,24 +1416,13 @@ export function applyExceptions(
     (entry) => entry !== null && typeof entry === "object",
   );
   // Each entry allows one violation: two identical lines need two entries.
-  // A test-skip entry may also stand for one test skipped at run time in its
-  // file, so the tests skipped there need as many entries.
   const used = new Set();
-  const usedAtRunTime = new Set();
   const remaining = violations.filter((found) => {
     const index = entries.findIndex(
       (entry, i) => usable[i] && !used.has(i) && allows(entry, found),
     );
-    if (index !== -1) {
-      used.add(index);
-      return false;
-    }
-    const standIn = entries.findIndex(
-      (entry, i) =>
-        usable[i] && !usedAtRunTime.has(i) && allowsAtRunTime(entry, found),
-    );
-    if (standIn === -1) return true;
-    usedAtRunTime.add(standIn);
+    if (index === -1) return true;
+    used.add(index);
     return false;
   });
   entries.forEach((entry, index) => {
@@ -1271,9 +1433,14 @@ export function applyExceptions(
     }
     problems.push(...entryProblems(entry, label, today));
     const rule = RULES[entry.rule];
-    // Standing in for a skipped test does not keep a test-skip entry: it
-    // applies only while it allows its line.
-    if (!rule || used.has(index) || (rule.runtime && !runtimeChecked)) return;
+    if (
+      !rule ||
+      rule.refused ||
+      used.has(index) ||
+      (rule.runtime && !runtimeChecked)
+    ) {
+      return;
+    }
     if (rule.persists?.(entry, now)) return;
     problems.push(
       `${label} no longer applies: what it allows is gone; remove it.`,
@@ -1299,7 +1466,12 @@ export function applyExceptions(
  * (repository paths). `files`: every file of the repository, for other
  * Vitest configs and the lines that need an exception. `renames`:
  * parseRenames() of the change; `mustRun(path)`: whether a path is a test
- * file that must run.
+ * file that must run. `exact`: whether the jobs must be exactly their
+ * canonical copies (this check as the repository has it) or may also be
+ * only stricter (the base branch's copy). `canonical`: the canonical copies
+ * by job id (CANONICAL_JOBS unless a test gives others). `baseCanonical`:
+ * the base branch's canonical copies (baseCanonicalCopies()), undefined
+ * when not compared; `baseName` names the base for messages.
  */
 export function checkQualityGates({
   base,
@@ -1315,6 +1487,10 @@ export function checkQualityGates({
   mustRun,
   repoRoot = ".",
   databaseUrl,
+  exact = true,
+  canonical = CANONICAL_JOBS,
+  baseCanonical,
+  baseName = "the base branch",
 }) {
   const report = [];
   if (testReport !== undefined && !databaseUrl) {
@@ -1347,9 +1523,13 @@ export function checkQualityGates({
     ...scopeSourceViolations(head.vitestConfig),
     ...scopeViolations(base.scope, head.scope),
     ...testScriptViolations(base.packageJson, head.packageJson),
-    ...testsJobViolations(head.ci),
+    ...testsJobViolations(head.ci, { exact, canonical: canonical[TESTS_JOB] }),
     ...minViolations(base.ci, head.ci),
-    ...aggregatorViolations(head.ci),
+    ...aggregatorViolations(head.ci, {
+      exact,
+      canonical: canonical[AGGREGATOR_JOB],
+    }),
+    ...canonicalViolations(baseCanonical, baseName, canonical),
     ...lineViolations(new Set([...files, ...changes.keys()]), changes, {
       readFile: head.readFile,
       inScope,
@@ -1395,13 +1575,15 @@ export function formatResult(result, { base, testReport, databaseUrl }) {
   for (const found of result.violations) {
     out.push(
       `  - ${found.message}`,
-      `    exception key: ${exceptionKey(found)}`,
+      RULES[found.rule]?.refused
+        ? "    no exception is possible for this rule"
+        : `    exception key: ${exceptionKey(found)}`,
     );
   }
   for (const problem of result.problems) out.push(`  - ${problem}`);
   out.push(
     "",
-    `See "Test coverage and the test gates" in AGENTS.md: fix the cause (add or fix tests). A deliberate exception needs a person's approval and an entry in ${EXCEPTIONS} with the key above, a reason, when it can go (removeWhen) and a review date (reviewBy) at most a year ahead.`,
+    `See "Test coverage and the test gates" in AGENTS.md: fix the cause (add or fix tests). A deliberate exception, where one is possible, needs a person's approval and an entry in ${EXCEPTIONS} with the key above, a reason, when it can go (removeWhen) and a review date (reviewBy) at most a year ahead.`,
   );
   return out;
 }
@@ -1579,6 +1761,29 @@ export async function main(
     testSelectionGlobs(atBase(VITEST_CONFIG), readFile(VITEST_CONFIG)),
     [],
   );
+  // This check as the repository has it holds the jobs to its canonical
+  // copies exactly, and those to the base branch's (rule 4). The base
+  // branch's copy, which this one runs from a temporary folder, compares the
+  // jobs with its own older canonical copies, so a job that is only stricter
+  // passes there.
+  const ownCopy = realPath(self) === realPath(join(root, SELF));
+  let baseCanonical;
+  if (ownCopy) {
+    try {
+      baseCanonical = baseCanonicalCopies(root, mergeBase);
+    } catch (e) {
+      error(
+        `Could not read the canonical copies of ${SELF} on ${options.base}: ${e.message}`,
+      );
+      return 2;
+    }
+    if (baseCanonical === null) {
+      baseCanonical = undefined;
+      log(
+        `Quality gates: ${options.base} has no ${SELF} yet, so its canonical copies are not compared with the base branch's.`,
+      );
+    }
+  }
   const result = checkQualityGates({
     base: {
       vitestConfig: atBase(VITEST_CONFIG),
@@ -1606,6 +1811,9 @@ export async function main(
     mustRun,
     repoRoot: root,
     databaseUrl: env.TEST_DATABASE_URL,
+    exact: ownCopy,
+    baseCanonical,
+    baseName: options.base,
   });
   const lines = formatResult(result, {
     base: options.base,
@@ -1620,7 +1828,6 @@ export async function main(
   // that loosens one of them still has to pass the old one, as long as this
   // copy calls it. The base branch's copy runs from a temporary folder, not
   // as the repository's own copy, so it does not call its own base's copy.
-  const ownCopy = realPath(self) === realPath(join(root, SELF));
   if (options.testReport !== undefined && ownCopy) {
     const code = runBaseCopy({
       argv,

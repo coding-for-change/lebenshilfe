@@ -9,11 +9,15 @@
 // makes them stricter is fine: a higher --min, steps added after the last one
 // that only run a command, a job added to the needs), the test:coverage
 // script, the test-gate rules in AGENTS.md or this guard, or that would add
-// coverage ignore hints to code or skip, focus or postpone tests, it asks the
-// user and shows them the risks.
+// coverage ignore hints to code or skip or focus tests, it asks the user and
+// shows them the risks.
 // In a permission mode where no one would be asked (acceptEdits,
 // bypassPermissions, dontAsk) it blocks the call and tells Claude to explain
 // the change to the user instead.
+// A call that would add `.fails` or `.todo` to a test file it refuses in
+// every permission mode, and says why: the repository never uses them, a
+// bug's test comes in the pull request that fixes it, and CI refuses them
+// with no exception, so there is nothing anyone could approve.
 //
 // This is a speed bump for agents, not the gate: a determined shell command
 // can get past it. The gate is scripts/check-quality-gates.mjs in CI, whose
@@ -39,6 +43,11 @@ const SECTION_HEADING = "### TEST COVERAGE AND THE TEST GATES";
 const VITEST_CONFIG = "vitest.config.mts";
 const RISKS =
   "The coverage floor, the changed-lines gate and the test steps in CI are what keep untested code out of production. A lowered threshold, a smaller coverage scope, an ignore hint, a skipped test or a test file that no longer runs lets them pass without tests, and a regression then stays hidden until users hit it.";
+// Why `.fails` and `.todo` are refused; the same rule as FAILS_OR_TODO_RULE
+// in scripts/check-quality-gates.mjs, here too so the guard can say it
+// without its shared code.
+const FAILS_OR_TODO =
+  "`.fails` and `.todo` (it.fails, test.todo, describe.todo, ...) are never allowed in this repository: a bug's test comes in the same pull request as its fix, as an ordinary test that passes. CI refuses them, and no exception can allow them (AGENTS.md, section 7), so no one can approve this call either.";
 
 // --- The shared code --------------------------------------------------------
 
@@ -161,15 +170,28 @@ export function workflowChange(before, after) {
 const linesMatching = (text, test, keepComments) =>
   gates.blankLiterals(text, { keepComments }).split("\n").filter(test).length;
 
-/** Why a change to code or tests needs approval, or null. */
+/** A change that is refused in every permission mode (respond()). */
+const refused = (what) => ({ refused: what });
+
+/**
+ * Why a change to code or tests needs approval, or null; refused() for one
+ * that adds `.fails` or `.todo` to a test file.
+ */
 export function contentChange(path, before, after) {
   const name = basename(path);
+  if (
+    gates.isTestFile(path) &&
+    linesMatching(after, gates.hasFailsOrTodo, false) >
+      linesMatching(before, gates.hasFailsOrTodo, false)
+  ) {
+    return refused(`marks a test in ${name} as .fails or .todo`);
+  }
   if (
     gates.isTestFile(path) &&
     linesMatching(after, gates.hasSkip, false) >
       linesMatching(before, gates.hasSkip, false)
   ) {
-    return `skips, focuses or postpones tests in ${name} (.skip, .only, .todo, .fails, skipIf/runIf, xit/xdescribe, fit or ctx.skip())`;
+    return `skips or focuses tests in ${name} (.skip, .only, skipIf/runIf, xit/xdescribe, fit or ctx.skip())`;
   }
   if (
     gates.isCodeFile(path) &&
@@ -250,6 +272,9 @@ const GUARDED_NAMES =
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
 const SKIP_COMMAND =
   /\b(?:it|test|describe|suite|bench)\s*\.\s*(?:skip|only|todo|fails|skipIf|runIf)\b|\b[xf](?:it|test|describe)\s*\(/;
+// `.fails` or `.todo` on a test, also chained (`it.concurrent.fails`).
+const FAILS_OR_TODO_COMMAND =
+  /\b(?:it|test|describe|suite|bench)(?:\s*\.\s*\w+)*?\s*\.\s*(?:fails|todo)\b/;
 
 let isGuardedPath;
 /** Whether a shell word names a guarded file (with `tree`, a directory above one). */
@@ -267,6 +292,9 @@ const skipsOrHides = (text) =>
 
 const SKIPS_FROM_SHELL =
   "may add a coverage ignore hint or skip tests from the shell, where the guard cannot see what changes";
+const FAILS_OR_TODO_FROM_SHELL = refused(
+  "writes a test file with .fails or .todo from the shell",
+);
 const shell = (what) =>
   `may change ${what} from the shell, where the guard cannot see what changes`;
 
@@ -293,8 +321,11 @@ export function commandChange(command) {
         if (!guard.writesFiles(write.code)) continue;
         const file = write.code.match(GUARDED_NAMES)?.[0];
         if (file) return shell(file);
-        if (/\.[cm]?[jt]sx?\b/.test(write.code) && skipsOrHides(write.code)) {
-          return SKIPS_FROM_SHELL;
+        if (/\.[cm]?[jt]sx?\b/.test(write.code)) {
+          if (FAILS_OR_TODO_COMMAND.test(write.code)) {
+            return FAILS_OR_TODO_FROM_SHELL;
+          }
+          if (skipsOrHides(write.code)) return SKIPS_FROM_SHELL;
         }
       } else if (write.unknown !== undefined) {
         const file = mention();
@@ -306,6 +337,11 @@ export function commandChange(command) {
         continue;
       } else if (isGuardedWord(write.target, { tree: write.tree })) {
         return shell(write.target.text);
+      } else if (
+        CODE_FILE.test(write.target.text) &&
+        write.data.some((data) => FAILS_OR_TODO_COMMAND.test(data))
+      ) {
+        return FAILS_OR_TODO_FROM_SHELL;
       } else if (
         CODE_FILE.test(write.target.text) &&
         write.data.some(skipsOrHides)
@@ -322,8 +358,20 @@ export function commandChange(command) {
 
 // --- Decision -------------------------------------------------------------
 
-/** The hook's answer: ask in the modes where someone is asked, deny otherwise. */
+/**
+ * The hook's answer: ask in the modes where someone is asked, deny
+ * otherwise; deny in every mode what is refused() (`.fails` and `.todo`).
+ */
 export function respond(mode, what) {
+  if (typeof what === "object" && what !== null && "refused" in what) {
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: `Refused by the quality gate guard (.claude/hooks/quality-gate-guard.mjs): this call ${what.refused}. ${FAILS_OR_TODO} Do not try another way (another tool, a shell edit, another name for it). Write the test so that it passes, in the pull request that fixes the bug; if there is no fix yet, leave the test out and tell the user about the bug in the chat.`,
+      },
+    };
+  }
   const output =
     mode === undefined || ASK_MODES.has(mode)
       ? {
@@ -426,6 +474,16 @@ export function fallback(input, error) {
     ]
       .filter((part) => typeof part === "string")
       .join("\n");
+    // What an edit writes into code, so `.fails` or `.todo` in it can only
+    // be added (a test file or a helper it imports).
+    if (CODE_FILE.test(path) && FAILS_OR_TODO_COMMAND.test(text)) {
+      return respond(
+        input.permission_mode,
+        refused(
+          `writes .fails or .todo into ${basename(path)} (${why}, so it cannot tell whether they are new)`,
+        ),
+      );
+    }
   } else {
     return null;
   }

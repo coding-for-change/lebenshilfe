@@ -707,13 +707,11 @@ describe("tests and code", () => {
   const skipped = (line) =>
     edit("src/lib/a.test.ts", 'it("works", () => {});', line);
   const what =
-    "skips, focuses or postpones tests in a.test.ts (.skip, .only, .todo, .fails, skipIf/runIf, xit/xdescribe, fit or ctx.skip())";
+    "skips or focuses tests in a.test.ts (.skip, .only, skipIf/runIf, xit/xdescribe, fit or ctx.skip())";
 
   it.each([
     ['it.skip("works", () => {});'],
     ['it.only("works", () => {});'],
-    ['it.todo("works");'],
-    ['it.fails("works", () => {});'],
     ['describe.skipIf(true)("works", () => {});'],
     ['xit("works", () => {});'],
     ['it("works", (ctx) => ctx.skip());'],
@@ -728,12 +726,109 @@ describe("tests and code", () => {
         "export const x = 1;",
         "export const x = it.skip;",
       ),
-      "skips, focuses or postpones tests in helpers.ts",
+      "skips or focuses tests in helpers.ts",
     );
     expectAsked(
       write("src/lib/new.test.ts", 'describe.only("x", () => {});\n'),
-      "skips, focuses or postpones tests in new.test.ts",
+      "skips or focuses tests in new.test.ts",
     );
+  });
+
+  // The decision: the repository never uses `.fails` or `.todo`, and CI
+  // refuses them with no exception, so the guard refuses them in every
+  // permission mode, the default one too. It asked before.
+  describe("refuses .fails and .todo in every permission mode", () => {
+    const MODES = [
+      "default",
+      "auto",
+      "plan",
+      undefined,
+      "acceptEdits",
+      "bypassPermissions",
+      "dontAsk",
+    ];
+    /** Asserts the call is refused in every mode, naming `what` and the rule. */
+    const expectRefused = (call, what) => {
+      for (const mode of MODES) {
+        const answer = hook(call, mode)?.hookSpecificOutput;
+        expect([mode, answer?.permissionDecision]).toEqual([mode, "deny"]);
+        expect(answer.permissionDecisionReason).toBe(
+          `Refused by the quality gate guard (.claude/hooks/quality-gate-guard.mjs): this call ${what}. \`.fails\` and \`.todo\` (it.fails, test.todo, describe.todo, ...) are never allowed in this repository: a bug's test comes in the same pull request as its fix, as an ordinary test that passes. CI refuses them, and no exception can allow them (AGENTS.md, section 7), so no one can approve this call either. Do not try another way (another tool, a shell edit, another name for it). Write the test so that it passes, in the pull request that fixes the bug; if there is no fix yet, leave the test out and tell the user about the bug in the chat.`,
+        );
+        expect(answer).not.toHaveProperty("additionalContext");
+      }
+    };
+
+    it.each([
+      ['it.fails("works", () => {});'],
+      ['test.fails("works", () => {});'],
+      ['it.todo("works");'],
+      ['describe.todo("works");'],
+      ['it.concurrent.fails("works", () => {});'],
+      ['it.skip.fails("works", () => {});'],
+    ])("an edit that adds %s", (line) => {
+      expectRefused(
+        skipped(line),
+        "marks a test in a.test.ts as .fails or .todo",
+      );
+    });
+
+    it("a new test file, a MultiEdit and a test helper", () => {
+      expectRefused(
+        write("src/lib/new.test.ts", 'describe.todo("later");\n'),
+        "marks a test in new.test.ts as .fails or .todo",
+      );
+      expectRefused(
+        {
+          tool_name: "MultiEdit",
+          tool_input: {
+            file_path: `${ROOT}/src/lib/a.test.ts`,
+            edits: [
+              { old_string: 'it("works"', new_string: 'it.fails("works"' },
+            ],
+          },
+        },
+        "marks a test in a.test.ts as .fails or .todo",
+      );
+      expectRefused(
+        edit(
+          "tests/db/helpers.ts",
+          "export const x = 1;",
+          "export const x = test.todo;",
+        ),
+        "marks a test in helpers.ts as .fails or .todo",
+      );
+    });
+
+    it.each([
+      ["cat > src/lib/b.test.ts <<'EOF'\nit.fails('b', () => {});\nEOF"],
+      ["printf 'it.todo(1)' | tee -a tests/x.test.ts"],
+      [`node -e "fs.writeFileSync('a.test.ts', 'describe.todo(1)')"`],
+    ])("the shell command `%s`", (command) => {
+      expectRefused(
+        bash(command),
+        "writes a test file with .fails or .todo from the shell",
+      );
+    });
+
+    it("lets them be removed, named in strings and comments, or mentioned in a commit message", () => {
+      expect(
+        contentChange(
+          "src/a.test.ts",
+          'it.todo("a");\nit("b", () => {});\n',
+          'it("b", () => {});\n',
+        ),
+      ).toBeNull();
+      expectAllowed(
+        skipped('it("names it.fails in a string", () => {}); // not .todo'),
+      );
+      expectAllowed(
+        bash(
+          `git commit -m "$(cat <<'EOF'\ntest: replace it.fails with a passing test\nEOF\n)"`,
+        ),
+      );
+      expectAllowed(bash("grep -rn 'it.todo(' src"));
+    });
   });
 
   it("lets normal test edits through", () => {
@@ -1086,6 +1181,32 @@ describe("without the shared code", () => {
       expect(denied.hookSpecificOutput.permissionDecision).toBe("deny");
     },
   );
+
+  it("still refuses an edit that writes .fails or .todo, in every mode", async () => {
+    await load(brokenGates());
+    for (const mode of ["default", "auto", "bypassPermissions"]) {
+      const [answer] = run(
+        edit("src/lib/a.test.ts", 'it("works"', 'it.fails("works"'),
+        mode,
+      );
+      expect(answer.hookSpecificOutput.permissionDecision).toBe("deny");
+      // (Strings, not a regular expression: the quality-gate check reads a
+      // regular expression literal as code.)
+      const reason = answer.hookSpecificOutput.permissionDecisionReason;
+      expect(reason).toMatch(/^Refused by the quality gate guard /);
+      expect(reason).toContain(
+        "this call writes .fails or .todo into a.test.ts (the quality gate guard could not load its shared code",
+      );
+      expect(reason).toContain(
+        "`.fails` and `.todo` (it.fails, test.todo, describe.todo, ...) are never allowed in this repository",
+      );
+    }
+    // Text that only names them, outside code, is asked about as before.
+    const [asked] = run(
+      write("docs/testing.md", "Never use `it.fails` or `it.todo`.\n"),
+    );
+    expect(asked.hookSpecificOutput.permissionDecision).toBe("ask");
+  });
 
   it.each([
     [bash("git status")],

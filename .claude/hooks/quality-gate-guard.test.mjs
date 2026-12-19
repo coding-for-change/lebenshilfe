@@ -1367,6 +1367,77 @@ describe("helpers", () => {
   });
 });
 
+describe("the browser tests' settings", () => {
+  const PLAYWRIGHT = readFileSync(
+    new URL("../../playwright.config.ts", import.meta.url),
+    "utf8",
+  );
+  const withE2eScript = (script) => {
+    const json = JSON.parse(PACKAGE_JSON);
+    json.scripts["test:e2e"] = script;
+    return `${JSON.stringify(json, null, 2)}\n`;
+  };
+  const SPEC = 'import { test } from "@playwright/test";\n\n';
+
+  it("asks before playwright.config.ts gives more retries or time, and lets it through as it is", () => {
+    expectAsked(
+      write(
+        "playwright.config.ts",
+        PLAYWRIGHT.replace("retries: isCI ? 2 : 0", "retries: isCI ? 3 : 0"),
+      ),
+      "gives the browser tests more retries or time, or drops the flaky rule, in playwright.config.ts",
+    );
+    expectAsked(
+      write(
+        "playwright.config.ts",
+        PLAYWRIGHT.replace(
+          "failOnFlakyTests: isCI,",
+          "failOnFlakyTests: false,",
+        ),
+      ),
+      "gives the browser tests more retries or time, or drops the flaky rule, in playwright.config.ts",
+    );
+    expectAllowed(write("playwright.config.ts", PLAYWRIGHT));
+    expectAllowed(
+      write(
+        "playwright.config.ts",
+        PLAYWRIGHT.replace("retries: isCI ? 2 : 0", "retries: isCI ? 1 : 0"),
+      ),
+    );
+  });
+
+  it("asks before the test:e2e script changes, and lets `playwright test` through", () => {
+    expectAsked(
+      write("package.json", withE2eScript("playwright test --retries=3")),
+      "changes the test:e2e script in package.json, which CI runs for the browser tests",
+    );
+    expectAllowed(write("package.json", withE2eScript("playwright test")));
+  });
+
+  it("asks before a browser test gets more retries or time, or is marked slow", () => {
+    for (const line of [
+      "test.slow();",
+      "test.describe.configure({ retries: 3 });",
+      "test.setTimeout(120_000);",
+    ]) {
+      expectAsked(
+        write("e2e/admin/flow.spec.ts", `${SPEC}${line}\n`),
+        "gives a browser test in flow.spec.ts more retries or time, or marks it slow, fixme or expected to fail",
+      );
+    }
+    expectAllowed(
+      write(
+        "e2e/admin/flow.spec.ts",
+        `${SPEC}test("works", async ({ page }) => {\n  await page.goto("/");\n});\n`,
+      ),
+    );
+    // The same lines outside e2e/ are not browser tests.
+    expectAllowed(
+      write("src/lib/b.ts", "export const slow = (x) => x.slow();\n"),
+    );
+  });
+});
+
 // --- The command line ------------------------------------------------------
 
 describe("main", () => {

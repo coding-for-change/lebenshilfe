@@ -23,7 +23,14 @@ import {
   CANONICAL_JOBS,
   canonicalViolations,
   E2E_JOB_CANONICAL,
+  e2eCodeViolations,
+  e2eConfigViolations,
   e2eJobViolations,
+  e2eScriptViolations,
+  E2E_SETTINGS,
+  E2E_SETTINGS_RULE,
+  PLAYWRIGHT_CONFIG,
+  playwrightConfigViolations,
   aggregatorViolations,
   allows,
   applyExceptions,
@@ -176,6 +183,14 @@ ${E2E_TEST_JOB}
 `;
 
 // A new browser test: a spec file below e2e/ that the Playwright projects run.
+// The repository's own Playwright config: its settings pass rule 9.
+const PLAYWRIGHT = readFileSync(join(REPO, "playwright.config.ts"), "utf8");
+/** "line N" of the first line of `text` that holds `needle`. */
+const lineOf = (text, needle) => {
+  expect(text).toContain(needle);
+  return `line ${text.slice(0, text.indexOf(needle)).split("\n").length}`;
+};
+
 const SPEC_PATH = "e2e/admin/new-flow.spec.ts";
 const SPEC = `import { expect, test } from "@playwright/test";
 
@@ -1796,6 +1811,242 @@ describe("the e2e job", () => {
         baseCanonical: CANONICAL_JOBS,
       }),
     ).toEqual({ violations: [], problems: [], allowed: 0 });
+  });
+});
+
+describe("the browser tests' settings", () => {
+  const targets = (config) =>
+    e2eConfigViolations(config).map((found) => found.target);
+  const changed = (from, to) => replace(PLAYWRIGHT, from, to);
+  const RETRIES = "retries: isCI ? <0 to 2> : 0,";
+
+  it("pass as the repository has them", () => {
+    expect(E2E_SETTINGS).toHaveLength(9);
+    expect(targets(PLAYWRIGHT)).toEqual([]);
+    const packageJson = readFileSync(join(REPO, "package.json"), "utf8");
+    expect(e2eScriptViolations(packageJson, packageJson)).toEqual([]);
+    const files = execFileSync("git", ["ls-files", "e2e"], {
+      cwd: REPO,
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter(Boolean);
+    expect(files.length).toBeGreaterThan(0);
+    expect(
+      e2eCodeViolations(files, (path) =>
+        readFileSync(join(REPO, path), "utf8"),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["fewer retries", "retries: isCI ? 2 : 0", "retries: isCI ? 1 : 0"],
+    [
+      "the flaky rule also locally",
+      "failOnFlakyTests: isCI,",
+      "failOnFlakyTests: true,",
+    ],
+    ["a shorter test limit", "  timeout: 60_000,", "  timeout: 30_000,"],
+    [
+      "a shorter expect limit",
+      "expect: { timeout: 10_000 }",
+      "expect: { timeout: 5_000 }",
+    ],
+    ["a shorter run limit", "isCI ? 9 * 60_000 : 0", "isCI ? 5 * 60_000 : 0"],
+    [
+      "a shorter action limit",
+      "actionTimeout: 15_000",
+      "actionTimeout: 10_000",
+    ],
+    [
+      "a comment that names a setting",
+      "  // One database for the whole run",
+      "  // retries: isCI ? 5 : 0, one database for the whole run",
+    ],
+  ])("pass: %s", (_, from, to) => {
+    expect(targets(changed(from, to))).toEqual([]);
+  });
+
+  // `needle`: the line that is refused (null for none); `missing`: the
+  // forms that are then missing or twice there.
+  it.each([
+    [
+      "more retries",
+      "retries: isCI ? 2 : 0",
+      "retries: isCI ? 3 : 0",
+      "retries: isCI ? 3",
+      [],
+    ],
+    [
+      "retries from a variable",
+      "retries: isCI ? 2 : 0",
+      "retries: RETRIES",
+      "retries: RETRIES",
+      [RETRIES],
+    ],
+    [
+      "retries in a project",
+      '      use: { ...devices["Pixel 7"] },\n',
+      '      use: { ...devices["Pixel 7"] },\n      retries: 5,\n',
+      "      retries: 5,",
+      [],
+    ],
+    [
+      "the flaky rule off",
+      "failOnFlakyTests: isCI,",
+      "failOnFlakyTests: false,",
+      "failOnFlakyTests: false",
+      ["failOnFlakyTests: isCI,"],
+    ],
+    [
+      "the flaky rule gone",
+      "  failOnFlakyTests: isCI,\n",
+      "",
+      null,
+      ["failOnFlakyTests: isCI,"],
+    ],
+    [
+      "isCI that is never true",
+      "const isCI = !!process.env.CI;",
+      "const isCI = false;",
+      "const isCI = false;",
+      ["const isCI = !!process.env.CI;"],
+    ],
+    [
+      "a longer test limit",
+      "  timeout: 60_000,",
+      "  timeout: 120_000,",
+      "  timeout: 120_000,",
+      [],
+    ],
+    [
+      "no test limit",
+      "  timeout: 60_000,",
+      "  timeout: 0,",
+      "  timeout: 0,",
+      [],
+    ],
+    [
+      "a longer expect limit",
+      "expect: { timeout: 10_000 }",
+      "expect: { timeout: 20_000 }",
+      "expect: { timeout: 20_000 }",
+      [],
+    ],
+    [
+      "a second, longer expect limit",
+      "  expect: { timeout: 10_000 },\n",
+      "  expect: { timeout: 10_000 },\n  expect: { timeout: 60_000 },\n",
+      "expect: { timeout: 60_000 }",
+      ["expect: { timeout: <1 to 10_000> },"],
+    ],
+    [
+      "a longer run limit",
+      "isCI ? 9 * 60_000 : 0",
+      "isCI ? 20 * 60_000 : 0",
+      "isCI ? 20 * 60_000",
+      [],
+    ],
+    [
+      "no navigation limit",
+      "navigationTimeout: 30_000",
+      "navigationTimeout: 0",
+      "navigationTimeout: 0",
+      [],
+    ],
+  ])("fail: %s", (_, from, to, needle, missing) => {
+    const text = changed(from, to);
+    expect(targets(text)).toEqual([
+      ...(needle === null ? [] : [lineOf(text, needle)]),
+      ...missing,
+    ]);
+  });
+
+  it("fail when playwright.config.ts goes", () => {
+    expect(
+      playwrightConfigViolations(PLAYWRIGHT, null).map((found) => found.target),
+    ).toEqual([PLAYWRIGHT_CONFIG]);
+    expect(playwrightConfigViolations(null, null)).toEqual([]);
+    expect(playwrightConfigViolations(null, PLAYWRIGHT)).toEqual([]);
+  });
+
+  it("hold the test:e2e script to `playwright test`", () => {
+    const packageJson = (script) =>
+      JSON.stringify({
+        scripts: script === undefined ? {} : { "test:e2e": script },
+      });
+    expect(e2eScriptViolations(packageJson(), packageJson())).toEqual([]);
+    expect(
+      e2eScriptViolations(packageJson(), packageJson("playwright test")),
+    ).toEqual([]);
+    expect(
+      e2eScriptViolations(
+        packageJson("playwright test"),
+        packageJson("playwright test --retries=3"),
+      ).map((found) => found.message),
+    ).toEqual([
+      'package.json: the "test:e2e" script is `playwright test --retries=3`; it must be exactly `playwright test`, so the browser tests run with the retries and time limits of playwright.config.ts (a flag such as --retries would override them).',
+    ]);
+    expect(
+      e2eScriptViolations(packageJson("playwright test"), packageJson()).map(
+        (found) => found.target,
+      ),
+    ).toEqual(["test:e2e"]);
+  });
+
+  it.each([
+    "test.describe.configure({ retries: 3 });",
+    "test.describe.configure({ timeout: 120_000 });",
+    "test.setTimeout(120_000);",
+    "testInfo.setTimeout(0);",
+    "test.slow();",
+    "test.fixme();",
+    "test.fail();",
+    'test["fixme"]();',
+    'await expect(page.getByRole("button")).toBeVisible({ timeout: 30_000 });',
+    "test.use({ actionTimeout: 0 });",
+  ])("refuse in code below e2e/: %s", (line) => {
+    const path = "e2e/admin/flow.spec.ts";
+    const text = `import { expect, test } from "@playwright/test";\n\n${line}\n`;
+    // The same line outside e2e/ is not a browser test.
+    const found = e2eCodeViolations([path, "src/lib/a.ts"], (file) =>
+      file === path ? text : `${line}\n`,
+    );
+    expect(found.map((entry) => entry.target)).toEqual([`${path}:3`]);
+  });
+
+  it("let the rest of e2e/ through: a global setTimeout, comments and strings", () => {
+    const text =
+      'await new Promise((resolve) => setTimeout(resolve, 500));\n// test.slow() would hide it\nconst flag = "timeout: 5";\n';
+    expect(e2eCodeViolations(["e2e/global-setup.ts"], () => text)).toEqual([]);
+  });
+
+  it("have no exception, through checkQualityGates()", () => {
+    const path = "e2e/admin/flow.spec.ts";
+    const config = changed("retries: isCI ? 2 : 0", "retries: isCI ? 3 : 0");
+    const entry = { rule: "e2e-settings", target: `${path}:1` };
+    const result = check({
+      head: {
+        playwrightConfig: config,
+        packageJson: JSON.stringify({
+          scripts: {
+            ...JSON.parse(PACKAGE_JSON).scripts,
+            "test:e2e": "playwright test --retries=3",
+          },
+        }),
+      },
+      files: { [path]: "test.slow();\n" },
+      exceptions: file(exception(entry)),
+    });
+    expect(keys(result)).toEqual([
+      key("e2e-settings", lineOf(config, "retries: isCI ? 3")),
+      key("e2e-settings", "test:e2e"),
+      key("e2e-settings", `${path}:1`),
+    ]);
+    expect(result.allowed).toBe(0);
+    expect(result.problems).toEqual([
+      `${EXCEPTIONS}: exception 1 ${exceptionKey(entry)}: no exception is possible for this rule. ${E2E_SETTINGS_RULE}`,
+    ]);
   });
 });
 
@@ -3474,6 +3725,17 @@ describe("main", () => {
       NOT_COMPARED,
       "Quality gates: nothing weakened against main (1 by exception).",
     ]);
+  });
+
+  it("fails a branch that gives the browser tests more retries", async () => {
+    write(
+      "playwright.config.ts",
+      replace(PLAYWRIGHT, "retries: isCI ? 2 : 0", "retries: isCI ? 3 : 0"),
+    );
+    expect(await run(["--base", "main"])).toBe(1);
+    expect(err.join("\n")).toContain(
+      "playwright.config.ts: `retries: isCI ? 3 : 0,`",
+    );
   });
 
   it("passes a branch that only adds a browser-test spec file", async () => {

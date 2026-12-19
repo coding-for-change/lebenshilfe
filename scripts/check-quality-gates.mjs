@@ -60,6 +60,14 @@
 //    a fast first look; this is the check.
 // 8. A tracked test file that git sees renamed to a path that is not a test
 //    file's (x.test.ts to x.ts) fails: its tests would leave the run unseen.
+// 9. The browser tests keep their retries and time limits, and a flaky test
+//    keeps failing the job: every line of playwright.config.ts that sets
+//    one of them has a form of E2E_SETTINGS, once each, with a value in
+//    range (lower is stricter and passes; more retries, a longer limit or
+//    none fail), the test:e2e script is exactly `playwright test` (a flag
+//    would override the config), and no code below e2e/ sets retries or a
+//    time limit (`retries:`, `timeout:`, `.setTimeout(`) or marks a test
+//    slow, fixme or expected to fail. No exception can allow it.
 //
 // In CI (with --test-report) this copy also runs the base branch's copies of
 // this check and of the changed-lines gate, and fails when either fails. The
@@ -1102,6 +1110,214 @@ export function e2eJobViolations(
   return found;
 }
 
+export const PLAYWRIGHT_CONFIG = "playwright.config.ts";
+export const E2E_SCRIPT = "test:e2e";
+export const E2E_SCRIPT_COMMAND = "playwright test";
+export const E2E_SETTINGS_RULE =
+  "The browser tests' retries and time limits may only get stricter, and a flaky test fails the job; no exception can allow more retries, a longer time limit or none, or a test marked slow, fixme or expected to fail. Fix the cause of a slow or flaky test. Raising a limit needs a deliberate change to this check, approved by the code owner.";
+
+// A number such as 60_000, or a product of numbers (9 * 60_000).
+const AMOUNT = String.raw`(\d[\d_]*(?:\s*\*\s*\d[\d_]*)*)`;
+const amountOf = (text) =>
+  text
+    .split("*")
+    .reduce(
+      (product, factor) => product * Number(factor.trim().replaceAll("_", "")),
+      1,
+    );
+
+/**
+ * 9. The forms that the lines of playwright.config.ts setting a retry, a
+ * time limit or the flaky rule may have (as code, without comments and
+ * strings), each exactly once. `min` and `max` bound the value in CI: a
+ * lower one is stricter and passes; a time limit of 0 means none. In CI the
+ * base branch's copy of this check runs too, with its own limits, so
+ * raising a limit here and in the config together fails there.
+ */
+export const E2E_SETTINGS = [
+  {
+    form: "const isCI = !!process.env.CI;",
+    pattern: /^const isCI = !!process\.env\.CI;$/,
+  },
+  {
+    form: "  retries: isCI ? <0 to 2> : 0,",
+    pattern: new RegExp(String.raw`^  retries: isCI \? ${AMOUNT} : 0,$`),
+    min: 0,
+    max: 2,
+  },
+  {
+    form: "  failOnFlakyTests: isCI,",
+    pattern: /^  failOnFlakyTests: (?:isCI|true),$/,
+  },
+  {
+    form: "  timeout: <1 to 60_000>,",
+    pattern: new RegExp(String.raw`^  timeout: ${AMOUNT},$`),
+    min: 1,
+    max: 60_000,
+  },
+  {
+    form: "  expect: { timeout: <1 to 10_000> },",
+    pattern: new RegExp(String.raw`^  expect: \{ timeout: ${AMOUNT} \},$`),
+    min: 1,
+    max: 10_000,
+  },
+  {
+    form: "  globalTimeout: isCI ? <1 to 9 * 60_000> : 0,",
+    pattern: new RegExp(String.raw`^  globalTimeout: isCI \? ${AMOUNT} : 0,$`),
+    min: 1,
+    max: 9 * 60_000,
+  },
+  {
+    form: "    actionTimeout: <1 to 15_000>,",
+    pattern: new RegExp(String.raw`^    actionTimeout: ${AMOUNT},$`),
+    min: 1,
+    max: 15_000,
+  },
+  {
+    form: "    navigationTimeout: <1 to 30_000>,",
+    pattern: new RegExp(String.raw`^    navigationTimeout: ${AMOUNT},$`),
+    min: 1,
+    max: 30_000,
+  },
+  // The web server's start (the build), not a test's: any value.
+  {
+    form: "    timeout: <the web server's start>,",
+    pattern: new RegExp(String.raw`^    timeout: ${AMOUNT},$`),
+  },
+];
+// A line that sets one of them, in any form.
+const E2E_SETTING_WORD =
+  /(?<![\w$])(?:retries|failOnFlakyTests|timeout|globalTimeout|actionTimeout|navigationTimeout)(?![\w$])|(?<![\w$])isCI\s*=(?!=)/;
+// Code below e2e/ that gives a test more retries or time, or marks it slow,
+// fixme or expected to fail.
+const E2E_LOOSENING = new RegExp(
+  String.raw`(?<![\w$])(?:retries|timeout|actionTimeout|navigationTimeout)\s*:|\.\s*(?:setTimeout|slow|fixme|fail)\s*\(|\[\s*["'\`](?:setTimeout|slow|fixme|fail)["'\`]\s*\]`,
+);
+export const hasE2eLoosening = (line) => E2E_LOOSENING.test(line);
+export const isE2eCode = (path) => path.startsWith("e2e/") && isCodeFile(path);
+
+/** 9. The lines of playwright.config.ts (`config`) that break E2E_SETTINGS. */
+export function e2eConfigViolations(config) {
+  const found = [];
+  const add = (target, message) =>
+    found.push(
+      violation(
+        "e2e-settings",
+        target,
+        undefined,
+        `${PLAYWRIGHT_CONFIG}: ${message}`,
+      ),
+    );
+  const seen = E2E_SETTINGS.map(() => 0);
+  const forms = E2E_SETTINGS.map(({ form }) => `\`${form.trim()}\``).join(", ");
+  blankLiterals(config, { keepKeys: true })
+    .split("\n")
+    .forEach((text, index) => {
+      const line = text.trimEnd();
+      if (!E2E_SETTING_WORD.test(line)) return;
+      const at = `line ${index + 1}`;
+      const which = E2E_SETTINGS.findIndex(({ pattern }) => pattern.test(line));
+      if (which === -1) {
+        add(
+          at,
+          `\`${line.trim()}\` (${at}) sets a retry, a time limit or the flaky rule of the browser tests in a form this check cannot read. Write each as one of ${forms}, once.`,
+        );
+        return;
+      }
+      seen[which] += 1;
+      const { pattern, min, max } = E2E_SETTINGS[which];
+      if (max === undefined) return;
+      const value = amountOf(pattern.exec(line)[1]);
+      if (!(value >= min && value <= max)) {
+        add(
+          at,
+          `\`${line.trim()}\` (${at}) is outside ${min} to ${max}: more retries, a longer time limit or none (0) would let a slow or flaky test pass. Fix the cause instead.`,
+        );
+      }
+    });
+  E2E_SETTINGS.forEach(({ form }, index) => {
+    if (seen[index] === 1) return;
+    add(
+      form.trim(),
+      seen[index] === 0
+        ? `\`${form.trim()}\` is missing; without it the browser tests would run with Playwright's defaults or a setting this check cannot read.`
+        : `\`${form.trim()}\` is there ${seen[index]} times; the last one would win unseen. Keep one.`,
+    );
+  });
+  return found;
+}
+
+/**
+ * 9. playwright.config.ts on the base (`baseConfig`) and now (`headConfig`,
+ * null when it is gone): it must keep its settings (e2eConfigViolations()).
+ */
+export function playwrightConfigViolations(baseConfig, headConfig) {
+  if (headConfig != null) return e2eConfigViolations(headConfig);
+  if (baseConfig == null) return [];
+  return [
+    violation(
+      "e2e-settings",
+      PLAYWRIGHT_CONFIG,
+      undefined,
+      `${PLAYWRIGHT_CONFIG} is gone, so the browser tests would run without their retries and time limits.`,
+    ),
+  ];
+}
+
+/** The test:e2e script of a package.json text, or null. */
+export function e2eScriptOf(packageJson) {
+  try {
+    return JSON.parse(packageJson)?.scripts?.[E2E_SCRIPT] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 9. The test:e2e script is exactly E2E_SCRIPT_COMMAND (once there). */
+export function e2eScriptViolations(basePackageJson, headPackageJson) {
+  const before = basePackageJson == null ? null : e2eScriptOf(basePackageJson);
+  const after = headPackageJson == null ? null : e2eScriptOf(headPackageJson);
+  if ((before === null && after === null) || after === E2E_SCRIPT_COMMAND) {
+    return [];
+  }
+  return [
+    violation(
+      "e2e-settings",
+      E2E_SCRIPT,
+      undefined,
+      `${PACKAGE_JSON}: the "${E2E_SCRIPT}" script is ${after === null ? "gone" : `\`${after}\``}; it must be exactly \`${E2E_SCRIPT_COMMAND}\`, so the browser tests run with the retries and time limits of ${PLAYWRIGHT_CONFIG} (a flag such as --retries would override them).`,
+    ),
+  ];
+}
+
+/**
+ * 9. Lines of code below e2e/ (`paths`, read with `readFile`) that give a
+ * browser test more retries or time, or mark it slow, fixme or expected to
+ * fail. Comments and strings don't count.
+ */
+export function e2eCodeViolations(paths, readFile) {
+  const found = [];
+  for (const path of [...paths].filter(isE2eCode).sort()) {
+    const text = readFile(path);
+    if (text === null) continue;
+    const lines = text.split("\n");
+    blankLiterals(text, { keepKeys: true })
+      .split("\n")
+      .forEach((line, index) => {
+        if (!hasE2eLoosening(line)) return;
+        found.push(
+          violation(
+            "e2e-settings",
+            `${path}:${index + 1}`,
+            undefined,
+            `${path}:${index + 1}: \`${lines[index].trim()}\` gives a browser test more retries or time, or marks it slow, fixme or expected to fail. The retries and time limits live in ${PLAYWRIGHT_CONFIG} only, and may only get stricter there. Fix the cause of a slow or flaky test instead.`,
+          ),
+        );
+      });
+  }
+  return found;
+}
+
 /**
  * 3. Every job is in the needs of the "all-required" job, which always runs.
  * `exact` and `canonical` (AGGREGATOR_CANONICAL): as for testsJobViolations().
@@ -1591,6 +1807,7 @@ export const RULES = {
   "quality-gates-step": { refused: FROZEN_JOB_RULE },
   "required-jobs": { refused: FROZEN_JOB_RULE },
   "e2e-job": { refused: FROZEN_JOB_RULE },
+  "e2e-settings": { refused: E2E_SETTINGS_RULE },
   "coverage-hint": { value: true },
   "test-skip": { value: true, refused: SKIP_RULE },
   "test-fails-todo": { value: true, refused: FAILS_OR_TODO_RULE },
@@ -1841,6 +2058,9 @@ export function checkQualityGates({
       canonical: canonical[AGGREGATOR_JOB],
     }),
     ...e2eJobViolations(head.ci, { exact, canonical: canonical[E2E_JOB] }),
+    ...playwrightConfigViolations(base.playwrightConfig, head.playwrightConfig),
+    ...e2eScriptViolations(base.packageJson, head.packageJson),
+    ...e2eCodeViolations(new Set([...files, ...changes.keys()]), head.readFile),
     ...canonicalViolations(baseCanonical, baseName, canonical),
     ...lineViolations(new Set([...files, ...changes.keys()]), changes, {
       readFile: head.readFile,
@@ -2103,12 +2323,14 @@ export async function main(
       vitestConfig: atBase(VITEST_CONFIG),
       ci: atBase(WORKFLOW),
       packageJson: atBase(PACKAGE_JSON),
+      playwrightConfig: atBase(PLAYWRIGHT_CONFIG),
       scope: await loadScope(atBase(COVERAGE_SCOPE)),
     },
     head: {
       vitestConfig: readFile(VITEST_CONFIG),
       ci: readFile(WORKFLOW),
       packageJson: readFile(PACKAGE_JSON),
+      playwrightConfig: readFile(PLAYWRIGHT_CONFIG),
       scope: headScope,
       readFile,
     },

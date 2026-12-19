@@ -7,18 +7,21 @@ const db = vi.hoisted(() => ({
   findUnique: vi.fn(),
   createMany: vi.fn(),
 }));
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
-    user: { findUnique: db.findUnique },
-    auditLog: { createMany: db.createMany },
-  },
-}));
+// The database client src/lib/auth.ts passes in.
+const client = {
+  user: { findUnique: db.findUnique },
+  auditLog: { createMany: db.createMany },
+} as unknown as AuthAuditDb;
 vi.mock("@/lib/logger", () => ({
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
 import { logger } from "@/lib/logger";
-import { recordPasswordReset, recordSignOut } from "@/lib/auth-audit";
+import {
+  recordPasswordReset,
+  recordSignOut,
+  type AuthAuditDb,
+} from "@/lib/auth-audit";
 
 const ORIGIN = { ipAddress: "203.0.113.20", userAgent: "Test-Browser" };
 
@@ -30,7 +33,7 @@ beforeEach(() => {
 
 describe("sign-in events", () => {
   it("records a sign-out with the user's current role and the origin", async () => {
-    await recordSignOut({ id: "session-1", userId: "user-1" }, ORIGIN);
+    await recordSignOut(client, { id: "session-1", userId: "user-1" }, ORIGIN);
 
     expect(db.createMany).toHaveBeenCalledWith({
       data: [
@@ -54,7 +57,7 @@ describe("sign-in events", () => {
     db.createMany.mockRejectedValue(failure);
 
     await expect(
-      recordSignOut({ id: "session-1", userId: "user-1" }, ORIGIN),
+      recordSignOut(client, { id: "session-1", userId: "user-1" }, ORIGIN),
     ).resolves.toBeUndefined();
 
     expect(logger.error).toHaveBeenCalledWith(
@@ -67,7 +70,7 @@ describe("sign-in events", () => {
     db.createMany.mockRejectedValue(new Error("database down"));
 
     await expect(
-      recordPasswordReset({ id: "user-1", role: "ADMIN" }, ORIGIN),
+      recordPasswordReset(client, { id: "user-1", role: "ADMIN" }, ORIGIN),
     ).resolves.toBeUndefined();
 
     expect(logger.error).toHaveBeenCalledWith(

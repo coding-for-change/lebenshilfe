@@ -22,7 +22,6 @@ import {
 } from "./schemas";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
-import type { Db } from "@/lib/prisma";
 import type { Event } from "@/generated/prisma";
 import {
   createAssignment,
@@ -71,6 +70,7 @@ import {
   listOpenCorrectionsOf,
   runInEntryTransaction,
   takeBackCorrectionRows,
+  type Db,
 } from "./services";
 import { UserError } from "@/lib/action-result";
 

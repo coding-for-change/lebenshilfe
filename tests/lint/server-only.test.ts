@@ -20,6 +20,8 @@ const featuresDir = path.join(rootDir, "src/features");
 // auth-client, invite-token, maps/*, run-action, ...) is also imported by client
 // components and must stay loadable in the browser.
 const SERVER_ONLY_LIB_FILES = [
+  "src/lib/audit.ts", // writes the audit log
+  "src/lib/auth-audit.ts", // reads users and writes the sign-in audit log
   "src/lib/auth.ts", // better-auth server: secret, database adapter, mails
   "src/lib/auth-guards.ts", // reads the session from cookies and the database
   "src/lib/child-matching.ts", // queries the database

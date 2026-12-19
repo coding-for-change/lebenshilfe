@@ -13,6 +13,9 @@ import {
 } from "@/lib/audit";
 import type { WorkEventInput, UpdateWorkEventInput } from "../schemas";
 
+/** The transaction client the facade hands back to these services. */
+export type { Db };
+
 export type ChildWorkEvent = Prisma.EventGetPayload<{
   include: { user: true };
 }>;

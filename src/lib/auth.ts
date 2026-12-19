@@ -135,7 +135,7 @@ export const auth = betterAuth({
       backupCodeOptions: { storeBackupCodes: "encrypted" },
     }),
     // Sign-in events for the audit log. Must stay after twoFactor (see there).
-    auditLogPlugin(),
+    auditLogPlugin(prisma),
   ],
   rateLimit: {
     enabled: rateLimitEnabled,
@@ -179,7 +179,11 @@ export const auth = betterAuth({
       sendResetPasswordMail(user.email, url);
     },
     onPasswordReset: async ({ user }, request) => {
-      await recordPasswordReset(user, requestOrigin({ request }, advanced));
+      await recordPasswordReset(
+        prisma,
+        user,
+        requestOrigin({ request }, advanced),
+      );
     },
   },
   session: {
@@ -199,7 +203,7 @@ export const auth = betterAuth({
         // not sign-outs.
         after: async (session, ctx) => {
           if (ctx?.path !== "/sign-out") return;
-          await recordSignOut(session, requestOrigin(ctx, advanced));
+          await recordSignOut(prisma, session, requestOrigin(ctx, advanced));
         },
       },
     },
@@ -257,6 +261,7 @@ export const auth = betterAuth({
             // recorded.
             if (inviteId) {
               await recordInvitationAccepted(
+                prisma,
                 user,
                 inviteId,
                 requestOrigin(ctx, advanced),

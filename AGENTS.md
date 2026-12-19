@@ -54,8 +54,8 @@ src/
 │       ├── index.ts      # PUBLIC API, usable everywhere incl. the browser: components, schemas, types. Server code (the facade) is imported from facade.ts.
 │       └── schemas.ts    # Contracts: Zod schemas and TS types.
 ├── components/ui/        # ATOMIC UI: Shared, stateless shadcn components.
-├── lib/                  # INFRA: DB client, mailer, roles, auth-guards (cross-cutting).
-└── docs/architecture/    # SYSTEM MANIFESTO: Architecture diagrams and rules.
+└── lib/                  # INFRA: DB client, mailer, roles, auth-guards (cross-cutting).
+docs-internal/            # SYSTEM MANIFESTO: ARCHITECTURE.md (rules), architecture/dependency-graph.md (generated).
 ```
 
 ## 4. LINTER ENFORCEMENT (NON-NEGOTIABLE)
@@ -64,8 +64,8 @@ Constraint: If an import statement violates this map, you MUST refactor the logi
 What lint enforces, and the exceptions still open, are listed in `docs-internal/ARCHITECTURE.md` ("What lint enforces").
 
 ## 5. DOCUMENTATION REQUIREMENTS
-- `docs/ARCHITECTURE.md`: Maintain this file as the source of truth. It must explain the Facade-Service-UseCase hierarchy.
-- `docs/architecture/dependency-graph.md`: Every time a new feature is added, update a Mermaid diagram showing which Use Cases call which Facades.
+- `docs-internal/ARCHITECTURE.md`: Maintain this file as the source of truth. It must explain the Facade-Service-UseCase hierarchy.
+- `docs-internal/architecture/dependency-graph.md`: A Mermaid diagram of which Use Cases call which Facades, generated from the imports. Never edit it by hand: after changing a use case's imports or adding a feature, run `npm run docs:graph` and commit the result. CI fails when it is out of date.
 
 ## 6. AI OPERATIONAL RULES
 Actionable Chain: When asked to build a feature:

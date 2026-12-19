@@ -68,3 +68,7 @@ Open exceptions, allowed for now:
 
 - `src/lib/child-matching.ts` queries the database from `src/lib`. Whether it moves into a feature service is undecided.
 - Six use cases touch only one feature, against the rule above that such use cases should not exist.
+
+## Dependency graph
+
+[`architecture/dependency-graph.md`](architecture/dependency-graph.md) shows which use cases call which feature facades, which other feature files (such as `schemas.ts`) and database modules in `src/lib` they import, and which use cases call each other. It is generated from the imports in `src/use-cases/`: after changing a use case's imports or adding a feature, run `npm run docs:graph` and commit the result. CI runs `node scripts/generate-dependency-graph.mjs --check` and fails when the file is out of date.

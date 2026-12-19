@@ -37,6 +37,7 @@ import { TabWoche } from "./tab-woche";
 import { TabMonat } from "./tab-monat";
 import { SettingsDialog } from "./settings-dialog";
 import { ConfirmChangesDialog } from "./confirm-changes-dialog";
+import { isOpenCorrection } from "../open-correction";
 import {
   hourInBerlin,
   isSameUtcDay,
@@ -477,6 +478,7 @@ export function SchoolAssistantApp({
             note: e.note,
             type: e.type,
             child: e.child,
+            isCorrection: isOpenCorrection(e),
           }))}
           signerLabel={currentUser.name}
         />

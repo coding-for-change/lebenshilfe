@@ -445,9 +445,17 @@ export async function listOpenCorrectionsOf(ids: string[]) {
 }
 
 /**
+ * Why a correction was withdrawn: an admin took it back ("Korrektur
+ * zurücknehmen"), or the Schulbegleiter rejected it ("Ablehnen", #414).
+ */
+export type CorrectionWithdrawal =
+  | "correction-taken-back"
+  | "correction-rejected";
+
+/**
  * Soft-deletes a correction and brings back the entry it replaced, with its
  * signature, and records both (ENTRY_DELETED and ENTRY_RESTORED, with
- * `reason: "correction-taken-back"`). Only `deleted` changes on the two rows.
+ * `reason`). Only `deleted` changes on the two rows.
  * Each row is claimed on the state the caller checked: the correction live,
  * unsigned and replacing `predecessor`, the predecessor deleted and signed
  * with the same key. If either changed in between (the Schulbegleiter
@@ -458,11 +466,12 @@ export async function takeBackCorrectionRows(
   args: {
     correctionId: string;
     predecessor: Pick<Event, "id" | "signatureKey">;
+    reason: CorrectionWithdrawal;
   },
   actor: AuditActor,
   tx: Db,
 ) {
-  const { correctionId, predecessor } = args;
+  const { correctionId, predecessor, reason } = args;
   const takenBack = await tx.event.updateMany({
     where: {
       id: correctionId,
@@ -491,12 +500,12 @@ export async function takeBackCorrectionRows(
   await recordAudit(tx, [
     entryAudit("ENTRY_DELETED", actor, correction, {
       mode: "soft",
-      reason: "correction-taken-back",
+      reason,
       originalEventId: restored.id,
     }),
     entryAudit("ENTRY_RESTORED", actor, restored, {
       signatureRemoved: false,
-      reason: "correction-taken-back",
+      reason,
       correctionEventId: correction.id,
     }),
   ]);

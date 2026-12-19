@@ -7,11 +7,13 @@ import {
   confirmWorkEventsAction,
   createEventAction,
   deleteEventAction,
+  rejectCorrectionAction,
 } from "@/features/timesheet/actions";
 import type { SchoolAssistantApp } from "@/features/timesheet";
 import LandingPage from "@/app/page";
 import {
   createWorkEventAsAdminAction,
+  deleteWorkEventAsAdminAction,
   listWorkEventsForChildAction,
   restoreWorkEventAsAdminAction,
   takeBackCorrectionAsAdminAction,
@@ -591,13 +593,15 @@ describeDb("taking back a correction", () => {
   // twice. Each way below is offered by the UI; before the fix each ended
   // with two live, signed entries and 8,00 h for the 4-hour morning.
 
-  it("refuses when the Schulbegleiter deleted the correction and entered the time again (V1)", async () => {
+  // Since #414 the Schulbegleiter rejects a correction instead of deleting
+  // it. A correction an admin deleted, or one the Schulbegleiter deleted
+  // before #414, is left in the same state: it and the original deleted.
+  it("refuses when the correction was deleted and the Schulbegleiter entered the time again (V1)", async () => {
     const original = await signedEntry();
     const correction = await correct(original.id, "13:00");
-    // The Schulbegleiter disagrees: deletes the changed entry in the app and
-    // records the morning again.
-    actAs(sb);
-    ok(await deleteEventAction(correction.id));
+    // The correction is deleted, so the Monday looks empty in the app, and
+    // the Schulbegleiter records the morning again.
+    ok(await deleteWorkEventAsAdminAction(correction.id));
     const again = await recordMorning();
     // Later an admin restores the correction from the history (it is
     // unsigned, so there is no prompt).
@@ -793,16 +797,16 @@ describeDb("taking back a correction", () => {
     await expectRefused(correction.id, `${CANNOT} Sie gehört zu keinem Kind.`);
   });
 
-  // Decided default (review of #380, Y1): a correction the Schulbegleiter
-  // deleted may still be restored by an admin and then taken back. The
-  // original carries the Schulbegleiter's own signature, and as nothing else
-  // covers that time, it is billed once.
-  it("takes back a correction the Schulbegleiter deleted, once an admin restored it", async () => {
+  // Decided default (review of #380, Y1): a deleted correction may still be
+  // restored by an admin and then taken back. The original carries the
+  // Schulbegleiter's own signature, and as nothing else covers that time, it
+  // is billed once. Since #414 the Schulbegleiter rejects instead of
+  // deleting; a correction an admin deleted, or one the Schulbegleiter
+  // deleted before #414, is in this state.
+  it("takes back a deleted correction, once an admin restored it", async () => {
     const original = await signedEntry();
     const correction = await correct(original.id, "13:00");
-    actAs(sb);
-    ok(await deleteEventAction(correction.id));
-    actAs(admin);
+    ok(await deleteWorkEventAsAdminAction(correction.id));
     ok(await restoreWorkEventAsAdminAction(correction.id));
     expect(takeBackFlags(await novemberHistory())).toEqual({
       [original.id]: [false, true, NOVEMBER],
@@ -919,6 +923,13 @@ describeDb("taking back a correction", () => {
       act: (ids: { original: string; correction: string }) =>
         updateWorkEventAsAdminAction(ids.correction, { endTime: "14:00" }),
     },
+    {
+      what: "the Schulbegleiter's rejection of the correction (#414)",
+      act: (ids: { original: string; correction: string }) => {
+        actAs(sb);
+        return rejectCorrectionAction(ids.correction);
+      },
+    },
   ])(
     "makes $what wait for the child's lock before it changes anything",
     async ({ act }) => {
@@ -1019,22 +1030,30 @@ describeDb("taking back a correction", () => {
   it.each([
     {
       what: "a signed entry the Schulbegleiter withdrew",
-      withdraw: async (original: { id: string }) => original.id,
+      withdraw: async (original: { id: string }) => {
+        // The Schulbegleiter withdraws it ("I was not there") in the app.
+        actAs(sb);
+        ok(await deleteEventAction(original.id));
+        return original.id;
+      },
     },
     {
-      what: "a correction the Schulbegleiter deleted",
-      withdraw: async (original: { id: string }) =>
-        (await correct(original.id, "13:00")).id,
+      // Since #414 the Schulbegleiter rejects a correction instead of
+      // deleting it (the test below); another admin may still delete it.
+      what: "a correction another admin deleted",
+      withdraw: async (original: { id: string }) => {
+        const { id } = await correct(original.id, "13:00");
+        actAs(await createUser(Role.ADMIN));
+        ok(await deleteWorkEventAsAdminAction(id));
+        return id;
+      },
     },
   ])(
     "refuses an admin's edit, opened before, of $what, so nothing comes back",
     async ({ withdraw }) => {
       const original = await signedEntry();
-      // The admin opens the edit dialog. Meanwhile the Schulbegleiter
-      // withdraws the entry ("I was not there") in the app.
+      // The admin opens the edit dialog. Meanwhile the entry is withdrawn.
       const id = await withdraw(original);
-      actAs(sb);
-      ok(await deleteEventAction(id));
       const before = await databaseSnapshot();
 
       // Then the admin saves the dialog.
@@ -1058,6 +1077,77 @@ describeDb("taking back a correction", () => {
       expect(billedOnMonday(exported.files[0])).toBe("");
     },
   );
+
+  // "Ablehnen" (#414): the Schulbegleiter's own way back to their signed
+  // entry. It is the take-back under another name, so it follows the same
+  // rules: the overlap check, the child's lock, one withdrawal at a time.
+
+  it("refuses the Schulbegleiter's rejection when they recorded the time of the original again (#414)", async () => {
+    const original = await signedEntry();
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { date: TUESDAY }));
+    const correction = await prisma.event.findFirstOrThrow({
+      where: { replacesEventId: original.id },
+    });
+    // The Monday looks empty in the app, so the Schulbegleiter records it
+    // again before they notice the correction.
+    const again = await recordMorning();
+    const before = await databaseSnapshot();
+
+    actAs(sb);
+    expect(await rejectCorrectionAction(correction.id)).toEqual({
+      ok: false,
+      error:
+        "Die Korrektur kann nicht abgelehnt werden: Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.",
+    });
+    expect(await databaseSnapshot()).toEqual(before);
+    await expectBilledOnce(again.id);
+  });
+
+  it("withdraws a correction once when the Schulbegleiter rejects it and an admin takes it back at the same time (#414)", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+    const before = (await auditRecords()).at(-1)!.id;
+
+    actAs(sb);
+    const rejecting = rejectCorrectionAction(correction.id);
+    actAs(admin);
+    const results = await Promise.all([
+      rejecting,
+      takeBackCorrectionAsAdminAction(correction.id),
+    ]);
+
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.find((r) => !r.ok)).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(
+        /^Die Korrektur kann nicht (abgelehnt|zurückgenommen) werden: Sie ist gelöscht\.$/,
+      ),
+    });
+    expect(
+      (await auditRecords({ id: { gt: before } })).map((r) => r.action),
+    ).toEqual(["ENTRY_DELETED", "ENTRY_RESTORED"]);
+    await expectBilledOnce(original.id);
+  });
+
+  it("refuses an admin's edit, opened before, of a correction the Schulbegleiter rejected, so the signed original stays the only version (#414)", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+    // The admin opens the edit dialog of the correction. Meanwhile the
+    // Schulbegleiter rejects it in the app.
+    actAs(sb);
+    ok(await rejectCorrectionAction(correction.id));
+    const before = await databaseSnapshot();
+
+    actAs(admin);
+    expect(
+      await updateWorkEventAsAdminAction(correction.id, { endTime: "14:00" }),
+    ).toEqual({ ok: false, error: CHANGED });
+
+    expect(await databaseSnapshot()).toEqual(before);
+    expect(await awaitingConfirmation()).toEqual([]);
+    await expectBilledOnce(original.id);
+  });
 
   it("refuses an admin's edit when the Schulbegleiter withdraws the entry at that moment", async () => {
     const original = await signedEntry();

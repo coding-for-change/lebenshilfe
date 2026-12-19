@@ -43,7 +43,6 @@ import {
   formatDuration,
   parseIsoDate,
   timeToMinutes,
-  todayIsoBerlin,
   weekdayIndex,
 } from "@/lib/dates";
 import type { ChildOption } from "./children-filter";
@@ -294,13 +293,14 @@ export function NewEntrySheet({
 
   const allowFutureDate = type === EventType.SICK && sickTarget === "self";
 
-  // Only an own sick report may lie in the future. "Today" is the Berlin date,
-  // as everywhere in the time recording (also for the field's `max`).
+  // Only an own sick report may lie in the future. "Today" is the page's
+  // today (`todayIso`), as for the field's `max`: the later of the server's
+  // and the device's Berlin date, so a device clock that is behind does not
+  // pull the date back to yesterday.
   useEffect(() => {
     if (allowFutureDate) return;
-    const today = todayIsoBerlin();
-    setDate((cur) => (cur > today ? today : cur));
-  }, [allowFutureDate]);
+    setDate((cur) => (cur > todayIso ? todayIso : cur));
+  }, [allowFutureDate, todayIso]);
 
   const canProceed = useMemo(() => {
     if (type === EventType.SICK) {
@@ -601,7 +601,7 @@ export function NewEntrySheet({
                 id="date"
                 type="date"
                 value={date}
-                max={allowFutureDate ? undefined : todayIsoBerlin()}
+                max={allowFutureDate ? undefined : todayIso}
                 aria-describedby={dateHint ? "date-hint" : undefined}
                 onChange={(e) => setDate(e.target.value)}
               />

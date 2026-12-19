@@ -71,11 +71,19 @@ const CHILD = {
 const MONDAY_0030_BERLIN = "2027-01-31T23:30:00.000Z";
 const SUNDAY_2330_BERLIN = "2027-01-31T22:30:00.000Z";
 
-/** The time recording as the page renders it at `now` (UTC). */
-function app(now: string, childAbsences: ChildAbsenceItem[] = []) {
+/**
+ * The time recording as the page renders it at `now` (UTC). `serverToday` is
+ * the date the server passes; it is the Berlin date at `now` unless a test
+ * gives the server a different clock than the device.
+ */
+function app(
+  now: string,
+  childAbsences: ChildAbsenceItem[] = [],
+  serverToday = todayIsoBerlin(new Date(now)),
+) {
   return (
     <SchoolAssistantApp
-      today={todayIsoBerlin(new Date(now))}
+      today={serverToday}
       currentUser={{
         id: USER_ID,
         name: "Testperson Eins",
@@ -210,6 +218,60 @@ describe("SchoolAssistantApp: today is the Berlin date", () => {
       await openTab(user, "Lehrer Ansicht");
       expect(heading()).toHaveTextContent("Januar 2027");
     });
+  });
+});
+
+// The page's today is the later of the server's date (the `today` prop) and
+// the device's Berlin date. Here the server already has Monday 1 February,
+// while the device clock still says Sunday 23:59:30 in Berlin: the page, the
+// withdraw button and the entry form all follow the server's date.
+describe("SchoolAssistantApp with a device clock behind the server's date", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const DEVICE_SUNDAY_235930_BERLIN = "2027-01-31T22:59:30.000Z";
+  const SERVER_MONDAY = "2027-02-01";
+
+  function renderBehind(childAbsences: ChildAbsenceItem[] = []) {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date(DEVICE_SUNDAY_235930_BERLIN),
+    });
+    const user = userEvent.setup();
+    render(app(DEVICE_SUNDAY_235930_BERLIN, childAbsences, SERVER_MONDAY));
+    return user;
+  }
+
+  it("shows the server's date as Heute", () => {
+    renderBehind();
+
+    expect(heading()).toHaveTextContent("Montag, 1. Februar");
+    expect(dayLabel()).toHaveTextContent("Heute");
+  });
+
+  it("offers to withdraw a child's sick report made on the server's date", () => {
+    renderBehind([
+      {
+        id: "absence-1",
+        childId: CHILD.id,
+        date: SERVER_MONDAY,
+        note: null,
+        createdByUserId: USER_ID,
+      },
+    ]);
+
+    expect(screen.getByText("Ben Beispiel ist krank gemeldet")).toBeVisible();
+    expect(button("Zurücknehmen")).toBeEnabled();
+  });
+
+  it("starts a new entry on the server's date, and the form allows it", async () => {
+    const user = renderBehind();
+
+    await user.click(button("Neuer Eintrag"));
+
+    expect(dateField()).toHaveValue(SERVER_MONDAY);
+    expect(dateField()).toHaveAttribute("max", SERVER_MONDAY);
   });
 });
 

@@ -100,6 +100,67 @@ describe("NewEntrySheet date field", () => {
   });
 });
 
+// The page's today is the later of the server's and the device's Berlin date
+// (useBerlinToday). Here the server already has Monday 1 February, while the
+// device clock still says Sunday 23:59:30 in Berlin. The form follows the
+// page, so it neither refuses nor pulls back the page's today.
+describe("NewEntrySheet with a device clock behind the page's today", () => {
+  const DEVICE_SUNDAY_235930_BERLIN = "2027-01-31T22:59:30.000Z";
+  const PAGE_TODAY = "2027-02-01";
+
+  function openFormBehind(defaultDate: string) {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date(DEVICE_SUNDAY_235930_BERLIN),
+    });
+    render(
+      <NewEntrySheet
+        open
+        onOpenChange={() => {}}
+        todayIso={PAGE_TODAY}
+        defaultDate={new Date(`${defaultDate}T00:00:00.000Z`)}
+        assignedChildren={[]}
+        assignmentsByWeekday={emptyAssignmentsByWeekday()}
+        currentUserName="Testperson Eins"
+        schedules={[]}
+      />,
+    );
+    return screen.getByLabelText("Datum");
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("allows the page's today, not only the device's", () => {
+    const date = openFormBehind(PAGE_TODAY);
+
+    expect(date).toHaveAttribute("max", PAGE_TODAY);
+    expect(date).toHaveValue(PAGE_TODAY);
+  });
+
+  it("pulls a future date back to the page's today", () => {
+    const date = openFormBehind("2027-02-03");
+
+    expect(date).toHaveValue(PAGE_TODAY);
+  });
+
+  it("pulls a future own sick report's date back to the page's today when it becomes work", async () => {
+    const user = userEvent.setup();
+    const date = openFormBehind(PAGE_TODAY);
+    await user.click(screen.getByRole("button", { name: "Krank" }));
+    await user.click(
+      screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
+    );
+    fireEvent.change(date, { target: { value: "2027-02-05" } });
+
+    await user.click(screen.getByRole("button", { name: "Arbeit" }));
+
+    expect(date).toHaveValue(PAGE_TODAY);
+    expect(date).toHaveAttribute("max", PAGE_TODAY);
+  });
+});
+
 const CHILD = {
   id: "child-1",
   firstName: "Ben",

@@ -1,8 +1,17 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   changedStatements,
@@ -2501,5 +2510,58 @@ describe("main", () => {
   it("stops on bad arguments", () => {
     expect(main(["--min", "80"], io())).toBe(2);
     expect(output.join("\n")).toContain("Usage:");
+  });
+});
+
+// CI on #392 (run 50413735086): started through a link, as from macOS's temp
+// folder (/var/folders is a link to /private/var/folders), this script did
+// nothing and exited 0, so the base branch's copy of the gate never checked
+// anything there; on the Linux runner, whose /tmp is no link, it ran. Node
+// names the started script by its real path, the old check compared it with
+// the path as given.
+describe("as a command", () => {
+  const SCRIPT = fileURLToPath(
+    new URL("./check-changed-coverage.mjs", import.meta.url),
+  );
+  const SCOPE = fileURLToPath(new URL("./coverage-scope.mjs", import.meta.url));
+  let dir;
+
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "changed-coverage-cli-")));
+    mkdirSync(join(dir, "real"));
+    copyFileSync(SCRIPT, join(dir, "real/check-changed-coverage.mjs"));
+    copyFileSync(SCOPE, join(dir, "real/coverage-scope.mjs"));
+    symlinkSync(join(dir, "real"), join(dir, "link"));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.each([["real"], ["link"]])(
+    "runs when started through the %s path",
+    (folder) => {
+      const result = spawnSync(
+        process.execPath,
+        [join(dir, folder, "check-changed-coverage.mjs"), "--nope"],
+        { cwd: dir, encoding: "utf8" },
+      );
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("Unknown argument: --nope");
+      expect(result.stderr).toContain("Usage:");
+    },
+  );
+
+  it("does nothing when imported", () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `await import(${JSON.stringify(pathToFileURL(join(dir, "link/check-changed-coverage.mjs")).href)});`,
+      ],
+      { cwd: dir, encoding: "utf8" },
+    );
+    expect(result).toMatchObject({ status: 0, stdout: "", stderr: "" });
   });
 });

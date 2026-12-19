@@ -799,9 +799,21 @@ export function main(
   return result.passed ? 0 : 1;
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+/**
+ * Whether this file is the script node was started with (not imported).
+ * Node names the started script by its real path, so the path it was started
+ * with is compared as a real path too: started through a link (macOS's temp
+ * folder is one, and the base branch's copy runs from there), the check
+ * would otherwise do nothing and exit 0.
+ */
+function isEntryPoint() {
+  try {
+    return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
   process.exitCode = main(process.argv.slice(2));
 }

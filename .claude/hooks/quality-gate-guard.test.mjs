@@ -443,6 +443,8 @@ describe("guarded files", () => {
     const TEST_STEP =
       "        run: npm run test:coverage\n        shell: bash\n";
     const AGGREGATOR_STEP = "        shell: bash\n        run: |\n";
+    const E2E_JOB = 'changes the "e2e" job in .github/workflows/ci.yml';
+    const E2E_STEP = "        run: npm run test:e2e\n        shell: bash\n";
 
     it.each([
       [
@@ -481,6 +483,24 @@ describe("guarded files", () => {
         `    name: All required CI passed\n    defaults:\n      run:\n        ${NO_OP}\n`,
         AGGREGATOR,
       ],
+      [
+        "removes `shell: bash` from the browser-test step",
+        E2E_STEP,
+        "        run: npm run test:e2e\n",
+        E2E_JOB,
+      ],
+      [
+        "lets the browser-test step fail without failing the job",
+        E2E_STEP,
+        `${E2E_STEP}        continue-on-error: true\n`,
+        E2E_JOB,
+      ],
+      [
+        "adds a job-level defaults: to the e2e job",
+        "    name: E2E\n",
+        `    name: E2E\n    defaults:\n      run:\n        ${NO_OP}\n`,
+        E2E_JOB,
+      ],
     ])("asks before an edit that %s", (_, from, to, what) => {
       expect(CI_YML.split(from)).toHaveLength(2);
       expectAsked(edit(".github/workflows/ci.yml", from, to), what, read);
@@ -498,6 +518,16 @@ describe("guarded files", () => {
         ".github/workflows/ci.yml",
         `${CI_YML.replace("--min 80", "--min 85").replace(upload, `${upload}${step}`)}${step}`,
       );
+      expect(hook(call, "default", read)).toBeNull();
+      expect(hook(call, "bypassPermissions", read)).toBeNull();
+    });
+
+    it("lets a check step at the end of the e2e job through", () => {
+      const end = "          retention-days: 14\n";
+      const step =
+        "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n";
+      expect(CI_YML.split(end)).toHaveLength(2);
+      const call = edit(".github/workflows/ci.yml", end, `${end}${step}`);
       expect(hook(call, "default", read)).toBeNull();
       expect(hook(call, "bypassPermissions", read)).toBeNull();
     });
@@ -1315,6 +1345,17 @@ describe("helpers", () => {
     expect(coverageChange("v.mts", CONFIG, "export default {};")).toBe(
       "lowers coverage thresholds in v.mts (statements 3 to none, branches 3 to none, functions 1 to none, lines 3 to none)",
     );
+  });
+
+  it("lets a new browser-test spec file through: it is no change to the e2e job", () => {
+    expect(
+      fileChange(
+        `${ROOT}/e2e/admin/new-flow.spec.ts`,
+        "",
+        'import { expect, test } from "@playwright/test";\n\ntest("opens", async ({ page }) => {\n  await page.goto("/");\n  await expect(page).toHaveURL(/login/);\n});\n',
+        "e2e/admin/new-flow.spec.ts",
+      ),
+    ).toBeNull();
   });
 
   it("workflowChange compares only the test and all-required jobs", () => {

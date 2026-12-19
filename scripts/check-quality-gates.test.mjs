@@ -22,6 +22,8 @@ import {
   baseCanonicalCopies,
   CANONICAL_JOBS,
   canonicalViolations,
+  E2E_JOB_CANONICAL,
+  e2eJobViolations,
   aggregatorViolations,
   allows,
   applyExceptions,
@@ -129,6 +131,13 @@ const TEST_JOB = TESTS_JOB_CANONICAL.replace(
     "      # The lines a pull request changes.   \n      - name: Check coverage of changed lines\n",
   );
 
+// The e2e job as ci.yml has it: its canonical copy, with comments and blank
+// lines, which do not count.
+const E2E_TEST_JOB = E2E_JOB_CANONICAL.replace(
+  "    steps:\n",
+  "\n    # Builds the app and runs the browser tests.\n    steps:\n",
+).replaceAll("\n      - name: ", "\n\n      - name: ");
+
 const CI = `name: CI
 
 on:
@@ -142,11 +151,13 @@ jobs:
 
 ${TEST_JOB}
 
+${E2E_TEST_JOB}
+
   # Required by branch protection.
   all-required:
     name: All required CI passed
     if: always()
-    needs: [lint, test]
+    needs: [lint, test, e2e]
     runs-on: ubuntu-latest
 
     steps:
@@ -162,6 +173,16 @@ ${TEST_JOB}
             exit 1
           fi
           echo "Every required job succeeded."
+`;
+
+// A new browser test: a spec file below e2e/ that the Playwright projects run.
+const SPEC_PATH = "e2e/admin/new-flow.spec.ts";
+const SPEC = `import { expect, test } from "@playwright/test";
+
+test("shows the sign-in page", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.getByRole("button", { name: "Anmelden" })).toBeVisible();
+});
 `;
 
 const PACKAGE_JSON = JSON.stringify({
@@ -503,7 +524,7 @@ describe("workflow helpers", () => {
   const jobs = workflowJobs(CI);
 
   it("lists the jobs and their steps", () => {
-    expect([...jobs.keys()]).toEqual(["lint", "test", "all-required"]);
+    expect([...jobs.keys()]).toEqual(["lint", "test", "e2e", "all-required"]);
     const steps = jobSteps(jobs.get("test"));
     expect(steps.map((step) => step.get("name"))).toEqual([
       "Checkout repository",
@@ -532,7 +553,7 @@ describe("workflow helpers", () => {
   });
 
   it("reads needs as an inline list, one id or a block list", () => {
-    expect(jobNeeds(jobs.get("all-required"))).toEqual(["lint", "test"]);
+    expect(jobNeeds(jobs.get("all-required"))).toEqual(["lint", "test", "e2e"]);
     expect(jobNeeds(["    needs: lint"])).toEqual(["lint"]);
     expect(
       jobNeeds(["    needs:", "      - lint", "      - test", "    steps:"]),
@@ -562,9 +583,11 @@ describe("the fixtures", () => {
 
   it("include the repository's own workflow", () => {
     const ci = readFileSync(join(REPO, ".github/workflows/ci.yml"), "utf8");
-    expect([...testsJobViolations(ci), ...aggregatorViolations(ci)]).toEqual(
-      [],
-    );
+    expect([
+      ...testsJobViolations(ci),
+      ...aggregatorViolations(ci),
+      ...e2eJobViolations(ci),
+    ]).toEqual([]);
   });
 });
 
@@ -1188,10 +1211,16 @@ describe("the shell of the steps that run the checks", () => {
         "    name: All required CI passed\n",
         `    name: All required CI passed\n    defaults:\n      run:\n        ${NO_OP}\n`,
       ),
+    'the "e2e" job': (text) =>
+      replace(
+        text,
+        "    name: E2E\n",
+        `    name: E2E\n    defaults:\n      run:\n        ${NO_OP}\n`,
+      ),
   };
   /** The steps of the frozen jobs that run a command, as [job, step]. */
   const runSteps = (text) =>
-    ["test", "all-required"].flatMap((job) =>
+    ["test", "e2e", "all-required"].flatMap((job) =>
       jobSteps(workflowJobs(text).get(job))
         .filter((step) => step.get("run") !== undefined)
         .map((step) => [job, step]),
@@ -1213,20 +1242,29 @@ describe("the shell of the steps that run the checks", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("is bash, named on every step of the test and all-required jobs that runs a command", () => {
+  it("is bash, named on every step of the test, e2e and all-required jobs that runs a command", () => {
     const steps = runSteps(ci);
     expect(steps.map(([, step]) => step.get("name"))).toEqual([
       "Install dependencies",
       "Generate Prisma Client",
       "Apply migrations to the test database",
       "Run tests with coverage",
-      ...CHECKS,
+      ...CHECKS.slice(0, 2),
+      "Install dependencies",
+      "Generate Prisma Client",
+      "Install Chromium and its system dependencies",
+      "Build the app and run the E2E tests",
+      CHECKS[2],
     ]);
     for (const [job, step] of steps) {
       expect(step.get("shell")).toBe("bash");
       expect(githubShell(ci, job, step)).toBe(GITHUB_BASH);
     }
-    for (const canonical of [TESTS_JOB_CANONICAL, AGGREGATOR_CANONICAL]) {
+    for (const canonical of [
+      TESTS_JOB_CANONICAL,
+      AGGREGATOR_CANONICAL,
+      E2E_JOB_CANONICAL,
+    ]) {
       const steps = jobSteps(canonical.split("\n").slice(1)).filter(
         (step) => step.get("run") !== undefined,
       );
@@ -1382,6 +1420,7 @@ describe("the changed-lines gate", () => {
     expect(STRICTER).toEqual({
       test: { stricter: [STRICTER_MIN], steps: true },
       "all-required": { stricter: [], steps: true },
+      e2e: { stricter: [], steps: true },
     });
   });
 
@@ -1472,11 +1511,14 @@ describe("the all-required job", () => {
     expect(result.violations[0].message).toBe(
       '.github/workflows/ci.yml: the "docs" job is missing from the needs of "all-required", so it can fail without blocking the merge.',
     );
-    expect(ci("needs: [lint, test]", "needs: [test]")).toEqual([
+    expect(ci("needs: [lint, test, e2e]", "needs: [test, e2e]")).toEqual([
       key("required-jobs", "lint"),
     ]);
     expect(
-      ci("needs: [lint, test]", "needs:\n      - lint\n      - test"),
+      ci(
+        "needs: [lint, test, e2e]",
+        "needs:\n      - lint\n      - test\n      - e2e",
+      ),
     ).toEqual([]);
   });
 
@@ -1561,8 +1603,8 @@ describe("the all-required job", () => {
   it("may list its needs in any form, and have comments", () => {
     expect(
       ci(
-        "    needs: [lint, test]\n",
-        "    # Every job.\n    needs: [test, lint]   \n",
+        "    needs: [lint, test, e2e]\n",
+        "    # Every job.\n    needs: [e2e, test, lint]   \n",
       ),
     ).toEqual([]);
   });
@@ -1575,7 +1617,7 @@ describe("the all-required job", () => {
     expect(aggregatorViolations(commented)).toEqual([]);
     expect(
       aggregatorViolations(
-        replace(commented, "needs: [lint, test]", "needs: [test]"),
+        replace(commented, "needs: [lint, test, e2e]", "needs: [test, e2e]"),
       ),
     ).toEqual([
       expect.objectContaining({ rule: "required-jobs", target: "lint" }),
@@ -1636,6 +1678,127 @@ describe("the all-required job", () => {
 // passed before, and a later pull request could undo them unnoticed. A job
 // added to the needs needs no change to the canonical copy, which stands for
 // every job there.
+describe("the e2e job", () => {
+  const ci = (from, to) => keys(check({ head: { ci: replace(CI, from, to) } }));
+  const definition = key("e2e-job", "definition");
+  const E2E_STEP = "        run: npm run test:e2e\n        shell: bash\n";
+  const LAST = "          retention-days: 14\n";
+  const STEP =
+    "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n";
+
+  it("passes as its canonical copy, with comments and blank lines", () => {
+    expect(e2eJobViolations(CI)).toEqual([]);
+  });
+
+  it("must be there, once", () => {
+    const targets = (text) =>
+      e2eJobViolations(text).map((found) => found.target);
+    expect(targets(replace(CI, "  e2e:\n", "  browser:\n"))).toEqual([
+      "missing",
+    ]);
+    expect(targets(`${CI}\n${E2E_TEST_JOB}\n`)).toEqual(["duplicate"]);
+  });
+
+  // Each line is the first that is refused, and no exception can allow it.
+  it.each([
+    [
+      "continue-on-error on the job",
+      "    name: E2E\n",
+      "    name: E2E\n    continue-on-error: true\n",
+      ["continue-on-error"],
+    ],
+    [
+      "an if: on the job",
+      "    name: E2E\n",
+      "    name: E2E\n    if: github.event_name == 'push'\n",
+      ["if"],
+    ],
+    [
+      "continue-on-error on the test step",
+      E2E_STEP,
+      `${E2E_STEP}        continue-on-error: true\n`,
+      ["npm run test:e2e continue-on-error"],
+    ],
+    [
+      "an if: on the test step",
+      E2E_STEP,
+      `${E2E_STEP}        if: false\n`,
+      ["npm run test:e2e if"],
+    ],
+    [
+      "more retries on the command line",
+      "        run: npm run test:e2e\n",
+      "        run: npm run test:e2e -- --retries=5\n",
+      ["npm run test:e2e"],
+    ],
+    [
+      "no shell on the test step",
+      E2E_STEP,
+      "        run: npm run test:e2e\n",
+      [],
+    ],
+    [
+      "a longer time limit",
+      "    timeout-minutes: 15\n",
+      "    timeout-minutes: 60\n",
+      [],
+    ],
+    [
+      "another database",
+      "E2E_DATABASE_URL: mysql://",
+      "E2E_DATABASE_URL: mysqlx://",
+      [],
+    ],
+  ])("fails: %s", (_, from, to, targets) => {
+    expect(ci(from, to)).toEqual([
+      definition,
+      ...targets.map((target) => key("e2e-job", target)),
+    ]);
+    const entry = { rule: "e2e-job", target: "definition" };
+    const result = check({
+      head: { ci: replace(CI, from, to) },
+      exceptions: file(exception(entry)),
+    });
+    expect(result.allowed).toBe(0);
+    expect(result.problems).toEqual([
+      `${EXCEPTIONS}: exception 1 ${exceptionKey(entry)}: no exception is possible for this rule. ${FROZEN_JOB_RULE}`,
+    ]);
+  });
+
+  it("fails without the step that runs the browser tests", () => {
+    expect(
+      ci(
+        "      - name: Build the app and run the E2E tests\n        timeout-minutes: 10\n        run: npm run test:e2e\n        shell: bash\n",
+        "",
+      ),
+    ).toEqual([definition, key("e2e-job", "npm run test:e2e")]);
+  });
+
+  it("passes a check step added after the last one, with the canonical copy", () => {
+    const text = replace(CI, LAST, `${LAST}${STEP}`);
+    expect(ci(LAST, `${LAST}${STEP}`)).toEqual([key("canonical-copy", "e2e")]);
+    const canonical = {
+      ...CANONICAL_JOBS,
+      e2e: `${E2E_JOB_CANONICAL}\n${STEP.replace(/\n$/, "")}`,
+    };
+    expect(
+      check({ head: { ci: text }, canonical, baseCanonical: CANONICAL_JOBS }),
+    ).toEqual({ violations: [], problems: [], allowed: 0 });
+    // The base branch's copy compares with its older canonical copy.
+    expect(keys(check({ head: { ci: text }, exact: false }))).toEqual([]);
+  });
+
+  it("needs no change for a new spec file, which passes every rule", () => {
+    expect(
+      check({
+        files: { [SPEC_PATH]: SPEC },
+        changed: { [SPEC_PATH]: true },
+        baseCanonical: CANONICAL_JOBS,
+      }),
+    ).toEqual({ violations: [], problems: [], allowed: 0 });
+  });
+});
+
 describe("stricter changes to the frozen jobs", () => {
   const ci = (text) => keys(check({ head: { ci: text } }));
   const definition = key("tests-job", "definition");
@@ -1699,7 +1862,7 @@ describe("stricter changes to the frozen jobs", () => {
 
   it("pass: a job added to the needs, with the job, and no change to the canonical copy", () => {
     const text = replace(
-      replace(CI, "needs: [lint, test]", "needs: [lint, test, docs]"),
+      replace(CI, "needs: [lint, test, e2e]", "needs: [lint, test, e2e, docs]"),
       "  test:\n",
       "  docs:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run docs\n\n  test:\n",
     );
@@ -1707,9 +1870,9 @@ describe("stricter changes to the frozen jobs", () => {
   });
 
   it("fail: a job taken out of the needs", () => {
-    expect(ci(replace(CI, "needs: [lint, test]", "needs: [lint]"))).toEqual([
-      key("required-jobs", "test"),
-    ]);
+    expect(
+      ci(replace(CI, "needs: [lint, test, e2e]", "needs: [lint, e2e]")),
+    ).toEqual([key("required-jobs", "test")]);
   });
 
   // Each line is the first that is refused.
@@ -1819,6 +1982,22 @@ describe("the canonical copies against the base branch's", () => {
     expect(canonicalViolations(CANONICAL_JOBS, "main")).toEqual([]);
     expect(messages(CANONICAL_JOBS, STRICTER_BASE)).toEqual([]);
     expect(canonicalViolations(undefined, "main", {})).toEqual([]);
+  });
+
+  it("leave out the e2e job while the base's copy predates its freeze, and hold it once the base has one", () => {
+    const before = {
+      test: TESTS_JOB_CANONICAL,
+      "all-required": AGGREGATOR_CANONICAL,
+    };
+    expect(canonicalViolations(before, "main")).toEqual([]);
+    const stricter = {
+      ...CANONICAL_JOBS,
+      e2e: `${E2E_JOB_CANONICAL}\n${STEP}`,
+    };
+    expect(messages(stricter, stricter)).toEqual([]);
+    expect(messages(stricter, CANONICAL_JOBS)).toEqual([
+      floor("e2e", "- name: Check licenses", null),
+    ]);
   });
 
   it("fail when a later pull request removes a step an earlier one added, also from the canonical copy", () => {
@@ -2937,7 +3116,7 @@ describe("exceptions", () => {
       const ifLine =
         "        if: ${{ !cancelled() && github.event_name == 'pull_request' }}\n";
       const head = replace(
-        replace(CI, "needs: [lint, test]", "needs: [test]"),
+        replace(CI, "needs: [lint, test, e2e]", "needs: [test, e2e]"),
         `${ifLine}        env:\n          BASE_REF: \${{ github.base_ref }}\n        run: node scripts/check-quality-gates.mjs`,
         `        env:\n          BASE_REF: \${{ github.base_ref }}\n        run: node scripts/check-quality-gates.mjs`,
       );
@@ -3294,6 +3473,17 @@ describe("main", () => {
     expect(out).toEqual([
       NOT_COMPARED,
       "Quality gates: nothing weakened against main (1 by exception).",
+    ]);
+  });
+
+  it("passes a branch that only adds a browser-test spec file", async () => {
+    write(SPEC_PATH, SPEC);
+    git("add", ".");
+    git("commit", "-q", "-m", "a new browser test");
+    expect(await run(["--base", "main"])).toBe(0);
+    expect(out).toEqual([
+      NOT_COMPARED,
+      "Quality gates: nothing weakened against main.",
     ]);
   });
 

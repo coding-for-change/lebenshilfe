@@ -18,17 +18,22 @@
 //    "all-required" job, which must otherwise be its canonical copy below
 //    (`if: always()` and a script that counts only "success"). In both jobs
 //    every step that runs a command has `shell: bash`, so no `defaults:` can
-//    swap in a shell that skips it. So any change to either job needs the
-//    same change here, also one that only makes it stricter.
+//    swap in a shell that skips it. The "e2e" job, which runs the browser
+//    tests (`npm run test:e2e`), must be its canonical copy too, with the
+//    same rules for the shell. It runs every spec of the Playwright projects,
+//    so a new spec file needs no change to it. So any change to one of these
+//    jobs needs the same change here, also one that only makes it stricter.
 // 4. The canonical copies may differ from the base branch's only by being
 //    stricter (STRICTER): a higher --min, and steps added after the last one
 //    that only run a command. So a stricter job changes its canonical copy
 //    in the same pull request, and that becomes the floor: a later pull
 //    request that lowers --min again or removes the step fails, also when it
 //    changes the canonical copy back. No exception can allow any other change
-//    to the two jobs: an entry could not say what may differ, and it would
+//    to the frozen jobs: an entry could not say what may differ, and it would
 //    also cover later changes. A neutral change (a MySQL digest, a Node
-//    version) has no route yet; it needs a change to this comparison.
+//    version) has no route yet; it needs a change to this comparison. A base
+//    branch whose copy of this check predates the freeze of a job
+//    (FROZEN_LATER) has no canonical copy of it, so that one is not compared.
 // 5. Coverage ignore hints (for v8, c8, istanbul or node:coverage) in code in
 //    the coverage scope need an exception entry each: every such line in the
 //    file counts, also one that an earlier pull request added. Lines that
@@ -114,6 +119,8 @@ export const PACKAGE_JSON = "package.json";
 export const EXCEPTIONS = ".github/quality-gate-exceptions.json";
 export const TESTS_JOB = "test";
 export const AGGREGATOR_JOB = "all-required";
+export const E2E_JOB = "e2e";
+export const E2E_COMMAND = "npm run test:e2e";
 export const TEST_COMMAND = "npm run test:coverage";
 export const TEST_SCRIPT = "test:coverage";
 export const PR_ONLY =
@@ -249,6 +256,75 @@ export const AGGREGATOR_CANONICAL = `  all-required:
             exit 1
           fi
           echo "Every required job succeeded."`;
+// The canonical copy of the browser-test job: as for the test job, ci.yml
+// must match it line for line, and only comments, blank lines and the version
+// after `@` in `uses:` may differ, besides steps added after its last one
+// (see STRICTER). Every step that runs a command names its shell. The job
+// runs every spec of the Playwright projects (playwright.projects.ts), so a
+// new spec file needs no change here. Later copies of this check read it
+// through the name E2E_JOB_CANONICAL (baseCanonicalCopies()): keep it.
+export const E2E_JOB_CANONICAL = `  ${E2E_JOB}:
+    name: E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: e2e-root-password
+          MYSQL_DATABASE: lebenshilfe_e2e
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --protocol=tcp --user=root --password=e2e-root-password --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      s3:
+        image: rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+        env:
+          RUSTFS_ACCESS_KEY: lebenshilfe-e2e
+          RUSTFS_SECRET_KEY: lebenshilfe-e2e-secret
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd="curl -f http://127.0.0.1:9000/health"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      E2E_DATABASE_URL: mysql://root:e2e-root-password@127.0.0.1:3306/lebenshilfe_e2e
+      E2E_S3_ENDPOINT: http://127.0.0.1:9000
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install dependencies
+        run: npm ci
+        shell: bash
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        shell: bash
+      - name: Install Chromium and its system dependencies
+        run: npx playwright install --with-deps --only-shell chromium
+        shell: bash
+      - name: Build the app and run the E2E tests
+        timeout-minutes: 10
+        run: ${E2E_COMMAND}
+        shell: bash
+      - name: Upload the Playwright report and traces
+        if: \${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14`;
 
 /**
  * The --min of the changed-lines gate, which may only go up, to at most 100
@@ -275,13 +351,22 @@ export const STRICTER_MIN = {
 export const STRICTER = {
   [TESTS_JOB]: { stricter: [STRICTER_MIN], steps: true },
   [AGGREGATOR_JOB]: { stricter: [], steps: true },
+  [E2E_JOB]: { stricter: [], steps: true },
 };
 
 /** The canonical copies of the frozen jobs, by job id. */
 export const CANONICAL_JOBS = {
   [TESTS_JOB]: TESTS_JOB_CANONICAL,
   [AGGREGATOR_JOB]: AGGREGATOR_CANONICAL,
+  [E2E_JOB]: E2E_JOB_CANONICAL,
 };
+
+/**
+ * The jobs frozen after the first copy of this check: a base branch whose
+ * copy predates their freeze has no canonical copy of them to compare this
+ * one with (canonicalViolations()). Once the base has one, it is the floor.
+ */
+export const FROZEN_LATER = new Set([E2E_JOB]);
 
 const violation = (rule, target, value, message) => ({
   rule,
@@ -398,7 +483,7 @@ export const SKIP_RULE =
   "Skipping or focusing tests (.skip, .only, skipIf/runIf, xit/xdescribe, fit, skip()) is not allowed, and no exception can allow it; only describeDb's describe.skipIf(!process.env.TEST_DATABASE_URL) in tests/db/helpers.ts may skip.";
 /** Why the frozen jobs get no exception, for messages. */
 export const FROZEN_JOB_RULE =
-  'The "test" and "all-required" jobs are frozen, and no exception can allow a change to them: an entry could not say what may differ, and it would also cover what later pull requests change in the job. Only comments, blank lines, the versions of actions and the stricter changes may differ (a higher --min, steps added after the last one that only run a command, a job added to the needs), with the same change to the canonical copy. A neutral change, such as a new digest of the MySQL image or another Node version, has no route yet: it needs a deliberate change to how this check compares, approved by the code owner.';
+  'The "test", "all-required" and "e2e" jobs are frozen, and no exception can allow a change to them: an entry could not say what may differ, and it would also cover what later pull requests change in the job. Only comments, blank lines, the versions of actions and the stricter changes may differ (a higher --min, steps added after the last one that only run a command, a job added to the needs), with the same change to the canonical copy. A neutral change, such as a new digest of the MySQL image or another Node version, has no route yet: it needs a deliberate change to how this check compares, approved by the code owner.';
 /** Why tests that are marked to fail, skipped, focused or to do at run time are refused, for messages. */
 export const TEST_MODE_RULE =
   'At run time no test may be marked `fails` (in any spelling: it.fails, { fails: true }, it["fails"], a helper), skipped, focused or to do, and no exception can allow one; only describeDb\'s database tests (tests/db/) may be skipped, and only without a test database.';
@@ -951,6 +1036,73 @@ export function minViolations(baseCi, headCi) {
 }
 
 /**
+ * 3. The "e2e" job, which runs the browser tests: like the test job, it must
+ * be its canonical copy (`canonical`, E2E_JOB_CANONICAL unless a test gives
+ * another), and without `exact` (the base branch's copy) it may also be only
+ * stricter (STRICTER). The rules below stay, so that a weakened canonical
+ * copy still fails. A new spec file needs no change to the job.
+ */
+export function e2eJobViolations(
+  ci,
+  { exact = true, canonical = E2E_JOB_CANONICAL } = {},
+) {
+  const job = workflowJobs(ci).get(E2E_JOB);
+  const found = [];
+  const add = (target, message) =>
+    found.push(
+      violation("e2e-job", target, undefined, `${WORKFLOW}: ${message}`),
+    );
+  if (!job) {
+    add(
+      "missing",
+      `the "${E2E_JOB}" job is missing, so the browser tests do not run.`,
+    );
+    return found;
+  }
+  if (jobCount(ci, E2E_JOB) > 1) {
+    add(
+      "duplicate",
+      `the "${E2E_JOB}" job is defined more than once; this check reads only the last one.`,
+    );
+  }
+  const difference = jobDifference(job, canonical, STRICTER[E2E_JOB]);
+  if (difference !== null) {
+    add(
+      "definition",
+      `the "${E2E_JOB}" job differs from its canonical copy in ${SELF}: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Any other key or value (such as \`if:\`, \`continue-on-error:\`, a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the browser tests off or let them fail unseen; only comments, blank lines and the versions of actions may differ. A new spec file needs no change here. Steps added after the last one that only run a command make the job stricter and need the same change to the canonical copy. Anything else has no route, not even with a person's yes: no exception can allow it, and it needs a deliberate change to how this check compares, approved by the code owner.`,
+    );
+  } else if (exact) {
+    const stricter = notInCanonicalCopy(E2E_JOB, job, canonical);
+    if (stricter) found.push(stricter);
+  }
+  const always = "it must always run and fail the build";
+  for (const key of ["if", "continue-on-error"]) {
+    if (valueOf(job, 4, key) !== undefined) {
+      add(key, `the "${E2E_JOB}" job has \`${key}:\`; ${always}.`);
+    }
+  }
+  const step = jobSteps(job).find(
+    (candidate) => candidate.get("run") === E2E_COMMAND,
+  );
+  if (!step) {
+    add(
+      E2E_COMMAND,
+      `the "${E2E_JOB}" job has no step that runs \`${E2E_COMMAND}\`, so the browser tests do not run.`,
+    );
+    return found;
+  }
+  for (const key of ["if", "continue-on-error"]) {
+    if (step.get(key) !== undefined) {
+      add(
+        `${E2E_COMMAND} ${key}`,
+        `the step that runs \`${E2E_COMMAND}\` has \`${key}:\`; ${always}.`,
+      );
+    }
+  }
+  return found;
+}
+
+/**
  * 3. Every job is in the needs of the "all-required" job, which always runs.
  * `exact` and `canonical` (AGGREGATOR_CANONICAL): as for testsJobViolations().
  */
@@ -1087,12 +1239,18 @@ export const aggregatorDifference = (
  * 4. The canonical copies (`own`, CANONICAL_JOBS) against the base branch's
  * (`base`, by job id, as baseCanonicalCopies() reads them; `where` names the
  * base): each may only be the same or stricter (STRICTER). Undefined `base`:
- * not compared (the base branch's copy of this check, or a base without one).
+ * not compared (the base branch's copy of this check, or a base without one);
+ * a job of FROZEN_LATER that `base` has no copy of is not compared either.
  */
 export function canonicalViolations(base, where, own = CANONICAL_JOBS) {
   if (base === undefined) return [];
-  return [TESTS_JOB, AGGREGATOR_JOB].flatMap((id) => {
+  const ids = [TESTS_JOB, AGGREGATOR_JOB, E2E_JOB].filter(
+    (id) => own[id] !== undefined,
+  );
+  return ids.flatMap((id) => {
     const was = base?.[id];
+    // A base whose copy of this check predates the freeze of this job.
+    if (was === undefined && FROZEN_LATER.has(id)) return [];
     if (typeof was !== "string") {
       return [
         violation(
@@ -1131,12 +1289,13 @@ export function baseCanonicalCopies(root, ref) {
     ref,
     entry: "check-quality-gates.mjs",
     files: ["check-dependency-policy.mjs"],
-    names: ["TESTS_JOB_CANONICAL", "AGGREGATOR_CANONICAL"],
+    names: ["TESTS_JOB_CANONICAL", "AGGREGATOR_CANONICAL", "E2E_JOB_CANONICAL"],
   });
   if (copy === null) return null;
   return {
     [TESTS_JOB]: copy.TESTS_JOB_CANONICAL,
     [AGGREGATOR_JOB]: copy.AGGREGATOR_CANONICAL,
+    [E2E_JOB]: copy.E2E_JOB_CANONICAL,
   };
 }
 
@@ -1431,6 +1590,7 @@ export const RULES = {
   },
   "quality-gates-step": { refused: FROZEN_JOB_RULE },
   "required-jobs": { refused: FROZEN_JOB_RULE },
+  "e2e-job": { refused: FROZEN_JOB_RULE },
   "coverage-hint": { value: true },
   "test-skip": { value: true, refused: SKIP_RULE },
   "test-fails-todo": { value: true, refused: FAILS_OR_TODO_RULE },
@@ -1680,6 +1840,7 @@ export function checkQualityGates({
       exact,
       canonical: canonical[AGGREGATOR_JOB],
     }),
+    ...e2eJobViolations(head.ci, { exact, canonical: canonical[E2E_JOB] }),
     ...canonicalViolations(baseCanonical, baseName, canonical),
     ...lineViolations(new Set([...files, ...changes.keys()]), changes, {
       readFile: head.readFile,

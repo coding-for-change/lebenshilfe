@@ -6,9 +6,9 @@
 // files it runs (include, exclude, projects), create or change another Vitest
 // config, change the coverage scope, the changed-lines or quality-gate check,
 // the test-modes reporter,
-// their exceptions, the "test" or "all-required" job in ci.yml (what only
-// makes them stricter is fine: a higher --min, steps added after the last one
-// that only run a command, a job added to the needs), the test:coverage
+// their exceptions, the "test", "all-required" or "e2e" job in ci.yml (what
+// only makes them stricter is fine: a higher --min, steps added after the last
+// one that only run a command, a job added to the needs), the test:coverage
 // script, the test-gate rules in AGENTS.md or this guard, or that would add
 // coverage ignore hints to code or skip or focus tests, it asks the user and
 // shows them the risks.
@@ -135,9 +135,10 @@ export function selectionChange(name, before, after) {
 
 /**
  * Why a change to ci.yml needs approval, or null. A change that only makes
- * the test or the all-required job stricter than it is (gates.STRICTER, and
- * a job added to the needs of all-required) needs none; any other change to
- * them does, a comment or a blank line too.
+ * the test, the e2e or the all-required job stricter than it is
+ * (gates.STRICTER, and a job added to the needs of all-required) needs none;
+ * any other change to them does, a comment or a blank line too. A new
+ * browser-test spec file is no change to ci.yml at all.
  */
 export function workflowChange(before, after) {
   const old = gates.workflowJobs(before);
@@ -150,6 +151,10 @@ export function workflowChange(before, after) {
     );
   if (!kept(gates.TESTS_JOB)) {
     return `changes the "${gates.TESTS_JOB}" job in .github/workflows/ci.yml`;
+  }
+  // Undefined while the shared code predates the freeze of the e2e job.
+  if (gates.E2E_JOB !== undefined && !kept(gates.E2E_JOB)) {
+    return `changes the "${gates.E2E_JOB}" job in .github/workflows/ci.yml`;
   }
   // Adding a job to the needs of the aggregator is what CI asks for.
   const withoutNeeds = (jobs) =>

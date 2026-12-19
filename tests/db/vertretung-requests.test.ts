@@ -10,10 +10,12 @@ import {
   createVertretungRequestAction,
   deleteOwnVertretungAction,
   deleteOwnVertretungRequestAction,
+  rejectIndirectRequestAction,
   rejectVertretungRequestAction,
   resolveIndirectRequestAction,
   resolveVertretungRequestAction,
 } from "@/features/vertretung-requests/actions";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { resolveRequest } from "@/features/vertretung-requests/services";
 import {
   confirmWorkEventsAction,
@@ -34,6 +36,7 @@ import {
   createEntry,
   createSchoolAssistant,
   createUser,
+  databaseSnapshot,
   describeDb,
   ok,
   resetDatabase,
@@ -65,6 +68,7 @@ async function storedRequest(
     status: PendingVertretungStatus;
     note: string | null;
     matchedChildId: string | null;
+    date: Date;
   }> = {},
 ) {
   return prisma.pendingVertretungRequest.create({
@@ -1295,6 +1299,188 @@ describeDb("Vertretung and indirect-service requests", () => {
         }),
       ).toMatchObject({ status: "PENDING" });
       expect(await auditRecords()).toEqual([]);
+    });
+  });
+
+  describe("the request lists of the pages", () => {
+    // The admin's Handlungsbedarf page lists every open request, the
+    // Schulbegleiter's home page their own requests in the shown range.
+    const FROM = new Date("2026-11-02T00:00:00.000Z");
+    const TO = new Date("2026-11-09T00:00:00.000Z");
+    const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+    let ids: Record<string, string>;
+
+    beforeEach(async () => {
+      const { VERTRETUNG, INDIRECT } = PendingRequestKind;
+      const { PENDING, RESOLVED, REJECTED } = PendingVertretungStatus;
+      // Stored in no particular date order, so the lists sort by date.
+      const rows: [string, string, PendingRequestKind, string, string][] = [
+        ["open, Friday", sb.id, VERTRETUNG, PENDING, "2026-11-06"],
+        ["assigned", sb.id, VERTRETUNG, RESOLVED, "2026-11-03"],
+        ["rejected", sb.id, VERTRETUNG, REJECTED, "2026-11-04"],
+        ["open, first day", sb.id, VERTRETUNG, PENDING, "2026-11-02"],
+        ["open, day before", sb.id, VERTRETUNG, PENDING, "2026-11-01"],
+        ["open, day after", sb.id, VERTRETUNG, PENDING, "2026-11-09"],
+        ["indirect open", sb.id, INDIRECT, PENDING, "2026-11-05"],
+        ["indirect assigned", sb.id, INDIRECT, RESOLVED, "2026-11-05"],
+        ["indirect rejected", sb.id, INDIRECT, REJECTED, "2026-11-04"],
+        ["indirect day after", sb.id, INDIRECT, PENDING, "2026-11-09"],
+        ["other's open", other.id, VERTRETUNG, PENDING, "2026-11-03"],
+        ["other's indirect", other.id, INDIRECT, PENDING, "2026-11-03"],
+      ];
+      ids = {};
+      for (const [label, userId, kind, status, date] of rows) {
+        const request = await storedRequest(userId, {
+          kind,
+          status: status as PendingVertretungStatus,
+          note: kind === INDIRECT ? NOTE : null,
+          date: day(date),
+        });
+        ids[label] = request.id;
+      }
+    });
+
+    const labelsOf = (requests: { id: string }[]) =>
+      requests.map(
+        (r) => Object.entries(ids).find(([, id]) => id === r.id)?.[0],
+      );
+
+    it("gives the admin every open Vertretung request, by date, with who sent it", async () => {
+      const requests = await VertretungRequestsFacade.listPending();
+
+      expect(labelsOf(requests)).toEqual([
+        "open, day before",
+        "open, first day",
+        "other's open",
+        "open, Friday",
+        "open, day after",
+      ]);
+      expect(requests[0].substituteUser).toEqual({
+        id: sb.id,
+        name: sb.name,
+        email: sb.email,
+      });
+    });
+
+    it("gives the admin every open indirect-service request, by date", async () => {
+      expect(
+        labelsOf(await VertretungRequestsFacade.listPendingIndirect()),
+      ).toEqual(["other's indirect", "indirect open", "indirect day after"]);
+    });
+
+    it("gives a Schulbegleiter their own open and assigned Vertretung requests from the first day up to the day after", async () => {
+      expect(
+        labelsOf(await VertretungRequestsFacade.listForUser(sb.id, FROM, TO)),
+      ).toEqual(["open, first day", "assigned", "open, Friday"]);
+    });
+
+    it("gives a Schulbegleiter only their own open indirect-service requests in the range", async () => {
+      expect(
+        labelsOf(
+          await VertretungRequestsFacade.listIndirectForUser(sb.id, FROM, TO),
+        ),
+      ).toEqual(["indirect open"]);
+    });
+  });
+
+  describe("who may decide a request", () => {
+    const decisions = [
+      {
+        what: "assigning a Vertretung request",
+        kind: PendingRequestKind.VERTRETUNG,
+        decide: (id: string, childId: string) =>
+          resolveVertretungRequestAction(id, { childId }),
+        status: PendingVertretungStatus.RESOLVED,
+        action: "VERTRETUNG_REQUEST_RESOLVED",
+      },
+      {
+        what: "rejecting a Vertretung request",
+        kind: PendingRequestKind.VERTRETUNG,
+        decide: (id: string) => rejectVertretungRequestAction(id),
+        status: PendingVertretungStatus.REJECTED,
+        action: "VERTRETUNG_REQUEST_REJECTED",
+      },
+      {
+        what: "rejecting an indirect-service request",
+        kind: PendingRequestKind.INDIRECT,
+        decide: (id: string) => rejectIndirectRequestAction(id),
+        status: PendingVertretungStatus.REJECTED,
+        action: "INDIRECT_REQUEST_REJECTED",
+      },
+    ];
+
+    describe.each(decisions)("$what", ({ kind, decide, status, action }) => {
+      const open = () =>
+        storedRequest(sb.id, {
+          kind,
+          note: kind === PendingRequestKind.INDIRECT ? NOTE : null,
+        });
+
+      it.each([Role.ADMIN, Role.OWNER])(
+        "is done by an %s, and recorded",
+        async (role) => {
+          const caller = await createUser(role);
+          const request = await open();
+          actAs(caller);
+
+          ok(await decide(request.id, child.id));
+
+          const decided =
+            await prisma.pendingVertretungRequest.findUniqueOrThrow({
+              where: { id: request.id },
+            });
+          expect(decided).toMatchObject({
+            status,
+            resolvedByUserId: caller.id,
+          });
+          expect(decided.resolvedAt).toBeInstanceOf(Date);
+          expect(await auditRecords({ objectId: request.id })).toEqual([
+            expect.objectContaining({
+              action,
+              actorUserId: caller.id,
+              actorRole: role,
+              subjectUserId: sb.id,
+            }),
+          ]);
+        },
+      );
+
+      it.each([
+        ["an anonymous caller", () => null, "not signed in"],
+        ["a Schulbegleiter", () => sb, "not an admin"],
+      ])(
+        "is refused for %s, and nothing changes",
+        async (_, caller, message) => {
+          const request = await open();
+          actAs(caller());
+          const before = await databaseSnapshot();
+
+          await expect(decide(request.id, child.id)).rejects.toThrow(message);
+
+          expect(await databaseSnapshot()).toEqual(before);
+        },
+      );
+
+      it("is refused for a decided or missing request, and nothing changes", async () => {
+        const decided = await storedRequest(sb.id, {
+          kind,
+          status: PendingVertretungStatus.REJECTED,
+          note: kind === PendingRequestKind.INDIRECT ? NOTE : null,
+        });
+        actAs(admin);
+        const before = await databaseSnapshot();
+
+        expect(await decide(decided.id, child.id)).toEqual({
+          ok: false,
+          error: "Dieser Antrag wurde bereits bearbeitet.",
+        });
+        expect(await decide("no-such-request", child.id)).toEqual({
+          ok: false,
+          error: "Antrag nicht gefunden.",
+        });
+
+        expect(await databaseSnapshot()).toEqual(before);
+      });
     });
   });
 });

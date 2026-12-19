@@ -16,6 +16,11 @@ import { EventType, type Prisma } from "@/generated/prisma";
 
 type Db = Prisma.TransactionClient;
 
+/** What starts a transaction: the database client a feature's service holds. */
+type TransactionStarter = {
+  $transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T>;
+};
+
 /**
  * Locks the children's rows until the transaction ends (SELECT … FOR UPDATE),
  * one by one in a fixed order, so two writers never wait for each other in a
@@ -27,6 +32,23 @@ export async function lockChildren(tx: Db, childIds: string[]) {
   for (const id of [...new Set(childIds)].sort()) {
     await tx.$queryRaw`SELECT id FROM child WHERE id = ${id} FOR UPDATE`;
   }
+}
+
+/**
+ * Runs `fn` in one transaction whose first statements lock the children
+ * (lockChildren): every write of a new entry that checks the others for an
+ * overlap. `client` is the database client, which only a feature's services
+ * hold; each of them passes it in (runInChildTransaction).
+ */
+export function runInChildrenTransaction<T>(
+  client: TransactionStarter,
+  childIds: string[],
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return client.$transaction(async (tx) => {
+    await lockChildren(tx, childIds);
+    return fn(tx);
+  });
 }
 
 /** The time an entry would take: whose, for which child, when. */

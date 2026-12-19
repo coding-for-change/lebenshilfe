@@ -7,6 +7,7 @@ import { deleteObjects } from "@/lib/storage";
 import {
   findOverlappingEntries as findEntriesOverlapping,
   lockChildren,
+  runInChildrenTransaction,
   type EntrySlot,
 } from "@/lib/entry-overlap";
 import { isBilledEntryType } from "../billed-entries";
@@ -101,16 +102,14 @@ export async function lockChildEntries(childId: string, tx: Db) {
 
 /**
  * Runs `fn` in one transaction whose first statement locks the child
- * (lockChildEntries): for a new entry, which has no row to start from yet.
+ * (runInChildrenTransaction): for a new entry, which has no row to start
+ * from yet.
  */
 export async function runInChildTransaction<T>(
   childId: string,
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
-  return prisma.$transaction(async (tx) => {
-    await lockChildEntries(childId, tx);
-    return fn(tx);
-  });
+  return runInChildrenTransaction(prisma, [childId], fn);
 }
 
 /**
@@ -437,8 +436,8 @@ export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
 }
 
 /** The live, unsigned entries that replace one of `ids` (open corrections). */
-export async function listOpenCorrectionsOf(ids: string[], db: Db = prisma) {
-  return db.event.findMany({
+export async function listOpenCorrectionsOf(ids: string[]) {
+  return prisma.event.findMany({
     where: { replacesEventId: { in: ids }, deleted: false, signatureKey: null },
   });
 }

@@ -7,7 +7,7 @@ import { entryAudit, recordAudit, type AuditActor } from "@/lib/audit";
 import { UserError } from "@/lib/action-result";
 import {
   findOverlappingEntries as findEntriesOverlapping,
-  lockChildren,
+  runInChildrenTransaction,
   type EntrySlot,
 } from "@/lib/entry-overlap";
 import {
@@ -122,18 +122,15 @@ export async function getEventsForUserInMonth(
 export type { Db };
 
 /**
- * Runs `fn` in one transaction whose first statements lock the children
- * (lockChildren), as every write of a child's entries that checks the others
- * does (#412).
+ * Runs `fn` in one transaction whose first statements lock the children, as
+ * every write of a child's entries that checks the others does (#412,
+ * runInChildrenTransaction).
  */
 export async function runInChildTransaction<T>(
   childIds: string[],
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
-  return prisma.$transaction(async (tx) => {
-    await lockChildren(tx, childIds);
-    return fn(tx);
-  });
+  return runInChildrenTransaction(prisma, childIds, fn);
 }
 
 /**

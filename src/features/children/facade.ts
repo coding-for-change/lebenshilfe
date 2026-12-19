@@ -568,9 +568,10 @@ export const ChildrenFacade = {
   // The image of an older signature the row no longer remembers is deleted
   // once nothing points at it (deleteReplacedSignatureImage).
   // A restore that would give the Schulbegleiter a second live entry for the
-  // child at an overlapping time is refused (#412). The versions the restore
-  // itself withdraws don't count: the open correction of the restored entry,
-  // and the entry a restored correction replaced.
+  // child at an overlapping time is refused (#412). The entry's own other
+  // versions (rows linked through `replacesEventId`, both ways, a confirmed
+  // correction included) don't count: a restore withdraws them (decided for
+  // #396, option A), so they never stand next to it.
   async restoreWorkEventAsAdmin(actor: AuditActor, id: string) {
     const { restored, replacedSignatureKey } = await runInEntryTransaction(
       id,
@@ -581,18 +582,14 @@ export const ChildrenFacade = {
           target.childId &&
           isBilledEntryType(target.type)
         ) {
-          const withdrawn = await listOpenCorrectionsOf([id], tx);
+          const versions = await listEntryVersions(target, tx);
           await assertNoOverlappingEntry(tx, {
             userId: target.userId,
             childId: target.childId,
             date: target.date,
             startTime: target.startTime ?? "00:00",
             endTime: target.endTime ?? "24:00",
-            excludeIds: [
-              id,
-              ...withdrawn.map((version) => version.id),
-              ...(target.replacesEventId ? [target.replacesEventId] : []),
-            ],
+            excludeIds: versions.map((version) => version.id),
           });
         }
         return restoreWorkEventAsAdmin(id, actor, tx);

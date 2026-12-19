@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { uploadSignaturePng } from "@/lib/storage";
+import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
 import {
   PendingRequestKind,
   PendingVertretungStatus,
@@ -8,6 +8,7 @@ import {
   type Prisma,
 } from "@/generated/prisma";
 import {
+  confirmWorkEventsAction,
   createEventAction,
   createIndirectEventByNameAction,
 } from "@/features/timesheet/actions";
@@ -242,48 +243,6 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
 
       expect(await liveEntries()).toHaveLength(1);
     });
-
-    it("saves only one of two identical entries sent at the same moment", async () => {
-      actAs(sb);
-
-      const answers = await Promise.all([
-        createEventAction(work()),
-        createEventAction(work()),
-      ]);
-
-      expect(answers.filter((answer) => answer.ok)).toHaveLength(1);
-      expect(answers.filter((answer) => !answer.ok)).toEqual([
-        { ok: false, error: TAKEN },
-      ]);
-      expect(await liveEntries()).toHaveLength(1);
-    });
-
-    it("waits for the child's lock before it checks, and then sees the entry saved meanwhile", async () => {
-      actAs(sb);
-
-      // Another write holds Mia's lock and saves 08:00–12:00 in it.
-      const { outcome, result } = await whileHeld(
-        async (tx) => {
-          await tx.$queryRaw`SELECT id FROM child WHERE id = ${mia} FOR UPDATE`;
-          await tx.event.create({
-            data: {
-              userId: sb.id,
-              childId: mia,
-              type: "WORK",
-              date: MONDAY_DATE,
-              startTime: "08:00",
-              endTime: "12:00",
-              signatureKey: `signatures/events/${sb.id}/held.png`,
-            },
-          });
-        },
-        () => createEventAction(work({ startTime: "09:00", endTime: "10:00" })),
-      );
-
-      expect(outcome).toBe("waiting");
-      expect(result).toEqual({ ok: false, error: TAKEN });
-      expect(await liveEntries()).toHaveLength(1);
-    });
   });
 
   describe("a Vertretung", () => {
@@ -403,6 +362,36 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       ]);
     });
 
+    // Decided for #396 (option A): a restore withdraws every other version
+    // of the entry, a confirmed correction included. So those versions never
+    // stand next to it, and the restore isn't refused because of them; only
+    // another entry of the Schulbegleiter for the child is. Withdrawing them
+    // is #396's part (not here), so only the answer is checked.
+    it("restores an entry over its own other versions, a confirmed correction and a later one included", async () => {
+      const original = await signedEntry({ userId: sb.id, childId: mia });
+      actAs(admin);
+      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+      const first = await prisma.event.findFirstOrThrow({
+        where: { replacesEventId: original.id },
+      });
+      actAs(sb);
+      ok(
+        await confirmWorkEventsAction({
+          eventIds: [first.id],
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
+      actAs(admin);
+      ok(await updateWorkEventAsAdminAction(first.id, { endTime: "14:00" }));
+
+      // The original is deleted; its confirmed correction (08:00–13:00) is
+      // deleted too, and the correction of that (08:00–14:00) is live.
+      expect(await restoreWorkEventAsAdminAction(original.id)).toEqual({
+        ok: true,
+        data: { success: true },
+      });
+    });
+
     it("refuses a correction that moves the entry onto another Schulbegleiter's covered time", async () => {
       const entry = await signedEntry({ userId: sb.id, childId: mia });
       await signedEntry({
@@ -467,5 +456,289 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
         expect(await liveEntries()).toHaveLength(1);
       },
     );
+  });
+  // Every way in checks again after it has locked the child, in the
+  // transaction that writes (#412). A test per way: while another write holds
+  // the child's lock and saves the time, the save waits, then sees that entry
+  // and is refused. Without the lock it would check before that entry is
+  // committed; without the second check it would save over it.
+  describe("under the child's lock", () => {
+    /** Holds Mia's lock and saves Sam's 08:00–12:00 in it. */
+    async function lockMiaAndSaveTheMorning(tx: Prisma.TransactionClient) {
+      await tx.$queryRaw`SELECT id FROM child WHERE id = ${mia} FOR UPDATE`;
+      await tx.event.create({
+        data: {
+          userId: sb.id,
+          childId: mia,
+          type: "WORK",
+          date: MONDAY_DATE,
+          startTime: "08:00",
+          endTime: "12:00",
+          signatureKey: `signatures/events/${sb.id}/held.png`,
+        },
+      });
+    }
+
+    /**
+     * Every signature image that was uploaded either signs a stored row, or
+     * was deleted again: none is kept that signs nothing (#472's rule).
+     */
+    async function expectNoUnusedSignatureImage() {
+      const uploaded = vi
+        .mocked(uploadSignaturePng)
+        .mock.calls.map(([key]) => key);
+      const deleted = vi
+        .mocked(deleteObjects)
+        .mock.calls.flatMap(([keys]) => keys);
+      const [events, requests] = await Promise.all([
+        prisma.event.findMany({ select: { signatureKey: true } }),
+        prisma.pendingVertretungRequest.findMany({
+          select: { signatureKey: true },
+        }),
+      ]);
+      const signing = new Set(
+        [...events, ...requests].map((row) => row.signatureKey),
+      );
+      for (const key of uploaded) {
+        expect(signing.has(key) !== deleted.includes(key)).toBe(true);
+      }
+    }
+
+    const vertretung = {
+      childNameText: CHILD_NAME,
+      date: MONDAY,
+      startTime: "09:00",
+      endTime: "10:00",
+      signaturePngBase64: SIGNATURE,
+    };
+
+    /** A Vertretung for Mia an admin already planned for Sam that Monday. */
+    async function plannedVertretung() {
+      const profile = await prisma.schoolAssistantProfile.findUniqueOrThrow({
+        where: { userId: sb.id },
+      });
+      await prisma.childVertretung.create({
+        data: {
+          childId: mia,
+          substituteProfileId: profile.id,
+          date: MONDAY_DATE,
+          startTime: "08:00",
+          endTime: "12:00",
+        },
+      });
+    }
+
+    /** An open request of Sam for Monday 09:00–10:00. */
+    async function openRequest(kind: PendingRequestKind) {
+      return prisma.pendingVertretungRequest.create({
+        data: {
+          kind,
+          substituteUserId: sb.id,
+          childNameText: "M. Beispielkind",
+          date: MONDAY_DATE,
+          startTime: "09:00",
+          endTime: "10:00",
+          note: kind === PendingRequestKind.INDIRECT ? NOTE : null,
+          signatureKey: `signatures/requests/${sb.id}/stored.png`,
+        },
+      });
+    }
+
+    it.each<{
+      way: string;
+      as: () => TestUser;
+      before?: () => Promise<void>;
+      act: () => Promise<unknown>;
+      error: string;
+    }>([
+      {
+        way: "the Schulbegleiter's work entry",
+        as: () => sb,
+        act: () =>
+          createEventAction(work({ startTime: "09:00", endTime: "10:00" })),
+        error: TAKEN,
+      },
+      {
+        way: "the Schulbegleiter's indirect entry",
+        as: () => sb,
+        act: () =>
+          createEventAction(
+            work({
+              type: "INDIRECT",
+              startTime: "09:00",
+              endTime: "10:00",
+              note: NOTE,
+            }),
+          ),
+        error: TAKEN,
+      },
+      {
+        way: "a Vertretung with a matched name",
+        as: () => sb,
+        act: () => createVertretungRequestAction(vertretung),
+        error: TAKEN,
+      },
+      {
+        way: "a Vertretung an admin already planned",
+        as: () => sb,
+        before: plannedVertretung,
+        act: () => createVertretungRequestAction(vertretung),
+        error: TAKEN,
+      },
+      {
+        way: "the admin's new entry",
+        as: () => admin,
+        act: () =>
+          createWorkEventAsAdminAction({
+            childId: mia,
+            userId: sb.id,
+            date: MONDAY,
+            startTime: "09:00",
+            endTime: "10:00",
+          }),
+        error: takenForAdmin("08:00–12:00"),
+      },
+      {
+        way: "the admin's decision on a Vertretung request",
+        as: () => admin,
+        act: async () =>
+          resolveVertretungRequestAction(
+            (await openRequest(PendingRequestKind.VERTRETUNG)).id,
+            { childId: mia },
+          ),
+        error: takenForAdmin("08:00–12:00"),
+      },
+      {
+        way: "the admin's decision on an indirect-service request",
+        as: () => admin,
+        act: async () =>
+          resolveIndirectRequestAction(
+            (await openRequest(PendingRequestKind.INDIRECT)).id,
+            { childId: mia },
+          ),
+        error: takenForAdmin("08:00–12:00"),
+      },
+    ])(
+      "$way waits for the lock, then sees the entry saved meanwhile and is refused",
+      async ({ as, before, act, error }) => {
+        await before?.();
+        actAs(as());
+
+        const { outcome, result } = await whileHeld(
+          lockMiaAndSaveTheMorning,
+          act,
+        );
+
+        expect(outcome).toBe("waiting");
+        expect(result).toEqual({ ok: false, error });
+        expect(await liveEntries()).toEqual([
+          ["sb", "mia", "WORK", "08:00–12:00"],
+        ]);
+        expect(
+          await prisma.pendingVertretungRequest.count({
+            where: { status: { not: PendingVertretungStatus.PENDING } },
+          }),
+        ).toBe(0);
+        // The refused save had uploaded its signature (the check before the
+        // upload couldn't see the uncommitted entry); it is deleted again.
+        await expectNoUnusedSignatureImage();
+      },
+    );
+
+    it.each([
+      { way: "work", entry: () => work() },
+      {
+        way: "indirect service",
+        entry: () => work({ type: "INDIRECT", note: NOTE }),
+      },
+    ])(
+      "saves only one of two identical $way entries sent at the same moment, and keeps no image of the other",
+      async ({ entry }) => {
+        actAs(sb);
+
+        const answers = await Promise.all([
+          createEventAction(entry()),
+          createEventAction(entry()),
+        ]);
+
+        expect(answers.filter((answer) => answer.ok)).toHaveLength(1);
+        expect(answers.filter((answer) => !answer.ok)).toEqual([
+          { ok: false, error: TAKEN },
+        ]);
+        expect(await liveEntries()).toHaveLength(1);
+        await expectNoUnusedSignatureImage();
+      },
+    );
+
+    it("saves only one of two identical Vertretungen sent at the same moment, and keeps no image of the other", async () => {
+      actAs(sb);
+      const vertretungFromEight = {
+        ...vertretung,
+        startTime: "08:00",
+        endTime: "12:00",
+      };
+
+      const answers = await Promise.all([
+        createVertretungRequestAction(vertretungFromEight),
+        createVertretungRequestAction(vertretungFromEight),
+      ]);
+
+      expect(answers.filter((answer) => answer.ok)).toHaveLength(1);
+      expect(answers.filter((answer) => !answer.ok)).toEqual([
+        { ok: false, error: TAKEN },
+      ]);
+      expect(await liveEntries()).toHaveLength(1);
+      expect(await prisma.pendingVertretungRequest.count()).toBe(1);
+      await expectNoUnusedSignatureImage();
+    });
+
+    // Two saves that each lock two children must lock them in the same
+    // order, or each can hold one child and wait for the other (a deadlock:
+    // the database then cancels one of them). Here the first save waits for
+    // the first child while the second, sent in the other order, could take
+    // the second child first.
+    it("saves two entries for the same two children, sent at once in opposite order, without a deadlock", async () => {
+      const [first, second] = [mia, lea].sort();
+      actAs(sb);
+
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let held!: () => void;
+      const holding = new Promise<void>((resolve) => (held = resolve));
+      const holder = prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM child WHERE id = ${first} FOR UPDATE`;
+          held();
+          await released;
+        },
+        { timeout: 30_000 },
+      );
+      await holding;
+
+      const one = createEventAction(
+        work({
+          childIds: [first, second],
+          startTime: "08:00",
+          endTime: "09:00",
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, WAIT_MS / 2));
+      const other = createEventAction(
+        work({
+          childIds: [second, first],
+          startTime: "10:00",
+          endTime: "11:00",
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, WAIT_MS / 2));
+      release();
+      await holder;
+
+      expect(await Promise.all([one, other])).toEqual([
+        { ok: true, data: expect.anything() },
+        { ok: true, data: expect.anything() },
+      ]);
+      expect(await liveEntries()).toHaveLength(4);
+    });
   });
 });

@@ -12,6 +12,7 @@ import {
   type SubmitMonthlyReportInput,
 } from "./schemas";
 import { logBusinessEvent } from "@/lib/logger";
+import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
 import type { AuditActor } from "@/lib/audit";
 import {
   findEventById,
@@ -178,24 +179,26 @@ export const TimesheetFacade = {
       const batchId = randomUUID();
       const signatureKey = `signatures/events/${userId}/${batchId}.png`;
       await uploadSignature(signatureKey, parsed.signaturePngBase64);
-      const events = await runInChildTransaction(
-        parsed.childIds,
-        async (tx) => {
-          await assertNoOverlappingEntry(slots, tx);
-          return insertWorkEvents(
-            {
-              userId,
-              childIds: parsed.childIds,
-              date,
-              startTime: parsed.startTime!,
-              endTime: parsed.endTime!,
-              note: parsed.note ?? null,
-              signatureKey,
-            },
-            actor,
-            tx,
-          );
-        },
+      const events = await writeSignedOrDeleteSignature(
+        signatureKey,
+        userId,
+        () =>
+          runInChildTransaction(parsed.childIds, async (tx) => {
+            await assertNoOverlappingEntry(slots, tx);
+            return insertWorkEvents(
+              {
+                userId,
+                childIds: parsed.childIds,
+                date,
+                startTime: parsed.startTime!,
+                endTime: parsed.endTime!,
+                note: parsed.note ?? null,
+                signatureKey,
+              },
+              actor,
+              tx,
+            );
+          }),
       );
       return { createdCount: events.length, signatureKey };
     }
@@ -206,22 +209,24 @@ export const TimesheetFacade = {
       const eventId = randomUUID();
       const signatureKey = `signatures/events/${userId}/${eventId}.png`;
       await uploadSignature(signatureKey, parsed.signaturePngBase64);
-      await runInChildTransaction([childId], async (tx) => {
-        await assertNoOverlappingEntry(slots, tx);
-        await insertIndirectEvent(
-          {
-            userId,
-            childId,
-            date,
-            startTime: parsed.startTime!,
-            endTime: parsed.endTime!,
-            note: parsed.note!,
-            signatureKey,
-          },
-          actor,
-          tx,
-        );
-      });
+      await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+        runInChildTransaction([childId], async (tx) => {
+          await assertNoOverlappingEntry(slots, tx);
+          await insertIndirectEvent(
+            {
+              userId,
+              childId,
+              date,
+              startTime: parsed.startTime!,
+              endTime: parsed.endTime!,
+              note: parsed.note!,
+              signatureKey,
+            },
+            actor,
+            tx,
+          );
+        }),
+      );
       return { createdCount: 1, signatureKey };
     }
 

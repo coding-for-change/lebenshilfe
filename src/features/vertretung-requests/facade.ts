@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomUUID } from "crypto";
 import { uploadSignaturePng } from "@/lib/storage";
+import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
 import { exactMatchChild } from "@/lib/child-matching";
 import {
   CreateIndirectPendingRequestSchema,
@@ -109,21 +110,23 @@ export const VertretungRequestsFacade = {
         substituteUserId,
       });
       if (existingVertretung) {
-        await runInChildTransaction(match.childId, async (tx) => {
-          await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
-          await insertVertretungWorkEvent(
-            {
-              childId: match.childId,
-              userId: substituteUserId,
-              date,
-              startTime: parsed.startTime,
-              endTime: parsed.endTime,
-              signatureKey,
-            },
-            actor,
-            tx,
-          );
-        });
+        await writeSignedOrDeleteSignature(signatureKey, substituteUserId, () =>
+          runInChildTransaction(match.childId, async (tx) => {
+            await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
+            await insertVertretungWorkEvent(
+              {
+                childId: match.childId,
+                userId: substituteUserId,
+                date,
+                startTime: parsed.startTime,
+                endTime: parsed.endTime,
+                signatureKey,
+              },
+              actor,
+              tx,
+            );
+          }),
+        );
         return null;
       }
 
@@ -141,50 +144,53 @@ export const VertretungRequestsFacade = {
             }))
           : [{ startTime: parsed.startTime, endTime: parsed.endTime }];
 
-      return runInChildTransaction(match.childId, async (tx) => {
-        await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
-        await insertChildVertretungBlocks(
-          {
-            childId: match.childId,
-            substituteUserId,
-            date,
-            blocks: timeBlocks,
-          },
-          tx,
-        );
+      // A refused write leaves no image that signs nothing (#412).
+      return writeSignedOrDeleteSignature(signatureKey, substituteUserId, () =>
+        runInChildTransaction(match.childId, async (tx) => {
+          await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
+          await insertChildVertretungBlocks(
+            {
+              childId: match.childId,
+              substituteUserId,
+              date,
+              blocks: timeBlocks,
+            },
+            tx,
+          );
 
-        const request = await createPendingVertretungRequest(
-          {
-            substituteUserId,
-            childNameText: parsed.childNameText,
-            date,
-            startTime: parsed.startTime,
-            endTime: parsed.endTime,
-            signatureKey,
-            matchedChildId: match.childId,
-            matchConfidence: null,
-            status: PendingVertretungStatus.RESOLVED,
-          },
-          actor,
-          tx,
-        );
+          const request = await createPendingVertretungRequest(
+            {
+              substituteUserId,
+              childNameText: parsed.childNameText,
+              date,
+              startTime: parsed.startTime,
+              endTime: parsed.endTime,
+              signatureKey,
+              matchedChildId: match.childId,
+              matchConfidence: null,
+              status: PendingVertretungStatus.RESOLVED,
+            },
+            actor,
+            tx,
+          );
 
-        await insertVertretungWorkEvent(
-          {
-            childId: match.childId,
-            userId: substituteUserId,
-            date,
-            startTime: parsed.startTime,
-            endTime: parsed.endTime,
-            signatureKey,
-            requestId: request.id,
-          },
-          actor,
-          tx,
-        );
+          await insertVertretungWorkEvent(
+            {
+              childId: match.childId,
+              userId: substituteUserId,
+              date,
+              startTime: parsed.startTime,
+              endTime: parsed.endTime,
+              signatureKey,
+              requestId: request.id,
+            },
+            actor,
+            tx,
+          );
 
-        return request;
-      });
+          return request;
+        }),
+      );
     }
 
     // No exact match — goes to admin queue.

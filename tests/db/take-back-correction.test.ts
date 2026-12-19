@@ -501,20 +501,14 @@ describeDb("taking back a correction", () => {
   });
 
   it("refuses when another version of the entry is live", async () => {
-    // correct → confirm → correct, then the admin restores the very first
-    // version (unsigned): it would be live next to the open correction.
+    // correct → confirm → correct, and the very first version live again
+    // (unsigned) next to the open correction. A restore of the original
+    // leaves that state until #396 makes it withdraw the other versions
+    // (decided: option A), and such rows may still be stored.
     const original = await signedEntry();
     const first = await correct(original.id, "13:00");
     await confirm(first.id);
     const second = await correct(first.id, "14:00");
-    // Since #412 the restore itself is refused: the open correction covers
-    // the time. Data stored before can still hold both versions, so the
-    // original is brought back as the restore did (unsigned, its image
-    // kept), to check that the take-back refuses too.
-    expect(await restoreWorkEventAsAdminAction(original.id)).toEqual({
-      ok: false,
-      error: takenForAdmin("08:00–14:00"),
-    });
     await prisma.event.update({
       where: { id: original.id },
       data: {

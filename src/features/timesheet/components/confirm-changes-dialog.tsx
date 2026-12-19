@@ -118,7 +118,10 @@ export function ConfirmChangesDialog({
                     </span>
                   </div>
                   <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-                    <span>{formatDateLong(ev.date)}</span>
+                    {/* With the year: an entry can be from any month. */}
+                    <span>
+                      {formatDateLong(ev.date)} {ev.date.getUTCFullYear()}
+                    </span>
                     {dur && (
                       <Badge
                         variant="secondary"

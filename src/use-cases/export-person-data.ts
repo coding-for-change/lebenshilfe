@@ -69,6 +69,20 @@ export async function exportPersonData(
     }),
   ]);
 
+  // The signature images a restore took off an entry while it was the
+  // person's: the audit log says whose they are (the storage key cannot), the
+  // entries hold the keys, also of entries an admin has since moved away.
+  const removedSignatures = userId
+    ? await TimesheetFacade.listRemovedSignaturesForDataExport(
+        await DataSubjectExportFacade.listEntriesWithOwnRemovedSignature(
+          userId,
+          entries
+            .filter((entry) => entry.previousSignatureKey !== null)
+            .map((entry) => entry.id),
+        ),
+      )
+    : [];
+
   return DataSubjectExportFacade.exportPerson(actor, {
     account,
     profile,
@@ -78,5 +92,6 @@ export async function exportPersonData(
     requests,
     invitations,
     auditRecords,
+    removedSignatures,
   });
 }

@@ -18,7 +18,7 @@ import {
   CreateIndirectByNameSchema,
   type CreateIndirectByNameInput,
 } from "@/features/timesheet/schemas";
-import { VertretungRequestsFacade } from "@/features/vertretung-requests";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { createTimesheetEvent } from "./create-timesheet-event";
 
 export type CreateIndirectByNameResult =

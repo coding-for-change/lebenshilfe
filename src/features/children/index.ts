@@ -1,4 +1,3 @@
-export { ChildrenFacade } from "./facade";
 export type {
   AbsenceInput,
   AssignmentInput,

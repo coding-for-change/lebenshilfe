@@ -372,9 +372,10 @@ export function TabDay({
                   : `${dayAbsences.length} zugewiesene Kinder sind krank gemeldet`}
               </p>
               {dayAbsences.map((a) => {
-                const canCancel =
-                  a.createdByUserId === currentUserId &&
-                  isSameUtcDay(today, new Date());
+                // Only the Schulbegleiter's own reports. The server decides
+                // whether it is still the day of the report (by the Berlin
+                // date) and refuses otherwise.
+                const canCancel = a.createdByUserId === currentUserId;
                 return (
                   <div
                     key={a.childId}

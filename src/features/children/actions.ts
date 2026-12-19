@@ -22,6 +22,7 @@ import type {
 import { HistoryQuerySchema } from "./schemas";
 import { resolveHistoryPeriod, historyRange, monthOf } from "./history-period";
 import { UserError } from "@/lib/action-result";
+import { isoDateInBerlin, todayIsoBerlin } from "@/lib/dates";
 
 const ROUTE = "/admin/children";
 
@@ -328,11 +329,9 @@ export const cancelChildSickAction = serverAction(async (absenceId: string) => {
     );
   }
 
-  const today = new Date();
-  const todayUtc = new Date(
-    Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()),
-  );
-  if (absence.createdAt.getTime() < todayUtc.getTime()) {
+  // "The day of the report" by the Berlin clock, as the time recording shows
+  // it, not by UTC (which has the previous day until 1:00, 2:00 in summer).
+  if (isoDateInBerlin(absence.createdAt) < todayIsoBerlin()) {
     throw new UserError("Rücknahme ist nur am Tag der Meldung möglich.");
   }
 

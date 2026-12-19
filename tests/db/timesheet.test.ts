@@ -10,6 +10,7 @@ import {
   submitMonthlyReportAction,
 } from "@/features/timesheet/actions";
 import { softDeleteEventById } from "@/features/timesheet/services";
+import { cancelChildSickAction } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
   SIGNATURE,
@@ -421,6 +422,59 @@ describeDb("timesheet entries", () => {
       expect(await auditRecords()).toEqual([]);
     });
 
+    // November and December are winter time in Berlin (UTC+1), June summer
+    // time (UTC+2). The Schulbegleiter may hand over a month from midnight on
+    // the 1st in Berlin, not only from midnight UTC.
+    it.each([
+      ["23:30 on 30 November in Berlin", "2026-11-30T22:30:00.000Z", 11, false],
+      ["00:30 on 1 December in Berlin", "2026-11-30T23:30:00.000Z", 11, true],
+      [
+        "23:30 on 30 June in Berlin (summer time)",
+        "2026-06-30T21:30:00.000Z",
+        6,
+        false,
+      ],
+      [
+        "00:30 on 1 July in Berlin (summer time)",
+        "2026-06-30T22:30:00.000Z",
+        6,
+        true,
+      ],
+      [
+        "00:30 on New Year's Day in Berlin",
+        "2026-12-31T23:30:00.000Z",
+        12,
+        true,
+      ],
+    ] as const)(
+      "counts the month as ended by the Berlin clock: %s",
+      async (_, now, month, allowed) => {
+        vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
+        try {
+          actAs(sb);
+          const result = await submitMonthlyReportAction({
+            year: 2026,
+            month,
+            supervisorName: "Lehrkraft",
+            signaturePngBase64: SIGNATURE,
+          });
+          if (allowed) {
+            ok(result);
+            expect(await prisma.monthlyReport.count()).toBe(1);
+          } else {
+            expect(result).toEqual({
+              ok: false,
+              error:
+                "Der Monat ist noch nicht abgeschlossen und kann erst nach Monatsende übergeben werden.",
+            });
+            expect(await prisma.monthlyReport.count()).toBe(0);
+          }
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
     it("hands over a month only once, and only after it ended", async () => {
       vi.useFakeTimers({
         toFake: ["Date"],
@@ -516,6 +570,80 @@ describeDb("timesheet entries", () => {
       expect((await auditRecords()).map((r) => r.action)).toEqual([
         "ENTRY_DELETED",
       ]);
+    });
+  });
+
+  describe("withdrawing a child's sick report", () => {
+    const REFUSED = {
+      ok: false,
+      error: "Rücknahme ist nur am Tag der Meldung möglich.",
+    };
+
+    // The time recording offers "Zurücknehmen" on the day of the report, by
+    // the Berlin clock. Berlin is UTC+1 in November and December, UTC+2 in
+    // June and July.
+    it.each([
+      // [what, reported at (UTC), withdrawn at (UTC), allowed]
+      [
+        "reported at 00:30 in Berlin, withdrawn the same morning",
+        "2026-11-30T23:30:00.000Z",
+        "2026-12-01T09:00:00.000Z",
+        true,
+      ],
+      [
+        "reported at 23:30 in Berlin, withdrawn at 00:30 the next day",
+        "2026-11-30T22:30:00.000Z",
+        "2026-11-30T23:30:00.000Z",
+        false,
+      ],
+      [
+        "reported at 01:30 in Berlin in summer time, withdrawn the same day",
+        "2026-06-30T23:30:00.000Z",
+        "2026-07-01T10:00:00.000Z",
+        true,
+      ],
+      [
+        "reported at 23:30 in Berlin in summer time, withdrawn at 01:30 the next day",
+        "2026-06-30T21:30:00.000Z",
+        "2026-06-30T23:30:00.000Z",
+        false,
+      ],
+      [
+        "reported and withdrawn the same afternoon",
+        "2026-12-01T13:00:00.000Z",
+        "2026-12-01T15:00:00.000Z",
+        true,
+      ],
+      [
+        "reported one afternoon, withdrawn the next",
+        "2026-11-30T13:00:00.000Z",
+        "2026-12-01T13:00:00.000Z",
+        false,
+      ],
+    ] as const)("%s", async (_, reportedAt, withdrawnAt, allowed) => {
+      const absence = await prisma.childAbsence.create({
+        data: {
+          childId: child.id,
+          date: new Date("2026-12-01T00:00:00.000Z"),
+          createdByUserId: sb.id,
+          createdAt: new Date(reportedAt),
+        },
+      });
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date(withdrawnAt) });
+      try {
+        actAs(sb);
+        const result = await cancelChildSickAction(absence.id);
+
+        if (allowed) {
+          ok(result);
+          expect(await prisma.childAbsence.count()).toBe(0);
+        } else {
+          expect(result).toEqual(REFUSED);
+          expect(await prisma.childAbsence.count()).toBe(1);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

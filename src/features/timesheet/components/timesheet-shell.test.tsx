@@ -1,50 +1,410 @@
-import { render, screen, within } from "@testing-library/react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import type { Event } from "@/generated/prisma";
+import { todayIsoBerlin } from "@/lib/dates";
 import { emptyAssignmentsByWeekday } from "../weekday";
+import type { ChildAbsenceItem } from "./timesheet-shell";
+import { SchoolAssistantApp } from "./timesheet-shell";
 
-// The Server Actions the app's components import, replaced by mocks: these
-// tests only render the app.
+// The Server Actions the time recording calls; these tests never save, so they
+// only need to exist.
 vi.mock("../actions", () => ({
+  confirmWorkEventsAction: vi.fn(),
   createEventAction: vi.fn(),
-  createPoolWorkEventAction: vi.fn(),
   createIndirectEventByNameAction: vi.fn(),
+  createPoolWorkEventAction: vi.fn(),
   deleteEventAction: vi.fn(),
   submitMonthlyReportAction: vi.fn(),
-  confirmWorkEventsAction: vi.fn(),
 }));
 vi.mock("@/features/children/actions", () => ({
-  searchAssignedChildrenAction: vi.fn(),
-  reportChildSickAction: vi.fn(),
   cancelChildSickAction: vi.fn(),
+  reportChildSickAction: vi.fn(),
+  searchAssignedChildrenAction: vi.fn(),
 }));
 vi.mock("@/features/vertretung-requests/actions", () => ({
   createVertretungRequestAction: vi.fn(),
-  lookupVertretungPrefillAction: vi.fn(),
   deleteOwnVertretungAction: vi.fn(),
   deleteOwnVertretungRequestAction: vi.fn(),
+  lookupVertretungPrefillAction: vi.fn(),
 }));
-vi.mock("@/lib/auth-client", () => ({ authClient: {} }));
-// Rendered outside Next.js: no app router.
-vi.mock("next/navigation", () => ({
+// Sign-out in the sidebar and the settings; not used here.
+vi.mock("@/lib/auth-client", () => ({ authClient: { signOut: vi.fn() } }));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
 }));
 
-import { SchoolAssistantApp } from "./timesheet-shell";
-
-// The sidebar asks the browser for the screen width.
 beforeAll(() => {
-  window.matchMedia ??= ((query: string) => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    dispatchEvent: () => false,
-  })) as typeof window.matchMedia;
+  // jsdom has neither: the sidebar asks for the viewport width, and Radix
+  // measures some of its elements.
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  window.matchMedia = (query: string) =>
+    ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList;
+});
+
+const USER_ID = "user-1";
+const CHILD = {
+  id: "child-1",
+  firstName: "Ben",
+  lastName: "Beispiel",
+  vorviertelstunde: false,
+  nachviertelstunde: false,
+};
+
+// Monday 1 February 2027 is a new day, week and month. Berlin is UTC+1 in
+// winter, so at 00:30 there UTC still has Sunday 31 January, 23:30.
+const MONDAY_0030_BERLIN = "2027-01-31T23:30:00.000Z";
+const SUNDAY_2330_BERLIN = "2027-01-31T22:30:00.000Z";
+
+/**
+ * The time recording as the page renders it at `now` (UTC). `serverToday` is
+ * the date the server passes; it is the Berlin date at `now` unless a test
+ * gives the server a different clock than the device.
+ */
+function app(
+  now: string,
+  childAbsences: ChildAbsenceItem[] = [],
+  serverToday = todayIsoBerlin(new Date(now)),
+) {
+  return (
+    <SchoolAssistantApp
+      today={serverToday}
+      currentUser={{
+        id: USER_ID,
+        name: "Testperson Eins",
+        email: "sb@example.test",
+      }}
+      assignedChildren={[CHILD]}
+      events={[]}
+      awaitingConfirmation={[]}
+      schedules={[]}
+      lockedMonthKeys={[]}
+      childAbsences={childAbsences}
+      assignmentsByWeekday={emptyAssignmentsByWeekday()}
+      childSchoolHolidays={[]}
+    />
+  );
+}
+
+function renderAt(now: string, childAbsences: ChildAbsenceItem[] = []) {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
+  const user = userEvent.setup();
+  const { rerender } = render(app(now, childAbsences));
+  // AutoRefresh's router.refresh() at a later time: the server renders the
+  // page again, and the client keeps its state.
+  const refreshAt = (later: string, laterAbsences = childAbsences) => {
+    vi.setSystemTime(new Date(later));
+    rerender(app(later, laterAbsences));
+  };
+  return { user, refreshAt };
+}
+
+const heading = () => screen.getByRole("heading", { level: 1 });
+const dateField = () => screen.getByLabelText("Datum");
+const dayLabel = () => heading().nextElementSibling;
+const button = (name: string) => screen.getByRole("button", { name });
+// The sidebar and the bottom tab bar both switch tabs.
+const openTab = (user: ReturnType<typeof userEvent.setup>, name: string) =>
+  user.click(screen.getAllByRole("button", { name })[0]);
+
+describe("SchoolAssistantApp: today is the Berlin date", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe("at 00:30 in Berlin, before UTC has the new day", () => {
+    it("opens the day view on the new day, labelled as today", async () => {
+      const { user } = renderAt(MONDAY_0030_BERLIN);
+
+      expect(heading()).toHaveTextContent("Montag, 1. Februar");
+      expect(dayLabel()).toHaveTextContent("Heute");
+
+      // The day before is yesterday, not today.
+      await user.click(button("Vorherige Woche"));
+      await user.click(screen.getByRole("button", { name: /^So\s*31$/ }));
+      expect(heading()).toHaveTextContent("Sonntag, 31. Januar");
+      expect(dayLabel()).toHaveTextContent("Gestern");
+    });
+
+    it("goes to the new day with Heute in the day view", async () => {
+      const { user } = renderAt(MONDAY_0030_BERLIN);
+
+      await user.click(button("Vorherige Woche"));
+      expect(heading()).toHaveTextContent("Montag, 25. Januar");
+
+      await user.click(button("Heute"));
+      expect(heading()).toHaveTextContent("Montag, 1. Februar");
+      expect(dayLabel()).toHaveTextContent("Heute");
+    });
+
+    it("opens the week view on the new week and goes back to it with Heute", async () => {
+      const { user } = renderAt(MONDAY_0030_BERLIN);
+
+      await openTab(user, "Woche");
+      expect(heading()).toHaveTextContent("1.–7. Feb");
+      expect(screen.getByText("KW 5 · 2027")).toBeInTheDocument();
+
+      await user.click(button("Vorherige Woche"));
+      expect(heading()).toHaveTextContent("25.–31. Jan");
+
+      await user.click(button("Heute"));
+      expect(heading()).toHaveTextContent("1.–7. Feb");
+    });
+
+    it("opens the month view on the new month and goes back to it with Heute", async () => {
+      const { user } = renderAt(MONDAY_0030_BERLIN);
+
+      await openTab(user, "Lehrer Ansicht");
+      expect(heading()).toHaveTextContent("Februar 2027");
+
+      await user.click(button("Vorheriger Monat"));
+      expect(heading()).toHaveTextContent("Januar 2027");
+
+      await user.click(button("Heute"));
+      expect(heading()).toHaveTextContent("Februar 2027");
+    });
+
+    it("offers to withdraw a child's sick report the Schulbegleiter made for the new day", () => {
+      renderAt(MONDAY_0030_BERLIN, [
+        {
+          id: "absence-1",
+          childId: CHILD.id,
+          date: "2027-02-01",
+          note: null,
+          createdByUserId: USER_ID,
+        },
+      ]);
+
+      expect(screen.getByText("Ben Beispiel ist krank gemeldet")).toBeVisible();
+      expect(button("Zurücknehmen")).toBeEnabled();
+    });
+  });
+
+  describe("at 23:30 in Berlin, before midnight", () => {
+    it("keeps the previous day, week and month as today", async () => {
+      const { user } = renderAt(SUNDAY_2330_BERLIN, [
+        {
+          id: "absence-1",
+          childId: CHILD.id,
+          date: "2027-01-31",
+          note: null,
+          createdByUserId: USER_ID,
+        },
+      ]);
+
+      expect(heading()).toHaveTextContent("Sonntag, 31. Januar");
+      expect(dayLabel()).toHaveTextContent("Heute");
+      expect(button("Zurücknehmen")).toBeEnabled();
+
+      await openTab(user, "Woche");
+      expect(heading()).toHaveTextContent("25.–31. Jan");
+      expect(screen.getByText("KW 4 · 2027")).toBeInTheDocument();
+
+      await openTab(user, "Lehrer Ansicht");
+      expect(heading()).toHaveTextContent("Januar 2027");
+    });
+  });
+});
+
+// The page's today is the later of the server's date (the `today` prop) and
+// the device's Berlin date. Here the server already has Monday 1 February,
+// while the device clock still says Sunday 23:59:30 in Berlin: the page, the
+// withdraw button and the entry form all follow the server's date.
+describe("SchoolAssistantApp with a device clock behind the server's date", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const DEVICE_SUNDAY_235930_BERLIN = "2027-01-31T22:59:30.000Z";
+  const SERVER_MONDAY = "2027-02-01";
+
+  function renderBehind(childAbsences: ChildAbsenceItem[] = []) {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date(DEVICE_SUNDAY_235930_BERLIN),
+    });
+    const user = userEvent.setup();
+    render(app(DEVICE_SUNDAY_235930_BERLIN, childAbsences, SERVER_MONDAY));
+    return user;
+  }
+
+  it("shows the server's date as Heute", () => {
+    renderBehind();
+
+    expect(heading()).toHaveTextContent("Montag, 1. Februar");
+    expect(dayLabel()).toHaveTextContent("Heute");
+  });
+
+  it("offers to withdraw a child's sick report made on the server's date", () => {
+    renderBehind([
+      {
+        id: "absence-1",
+        childId: CHILD.id,
+        date: SERVER_MONDAY,
+        note: null,
+        createdByUserId: USER_ID,
+      },
+    ]);
+
+    expect(screen.getByText("Ben Beispiel ist krank gemeldet")).toBeVisible();
+    expect(button("Zurücknehmen")).toBeEnabled();
+  });
+
+  it("starts a new entry on the server's date, and the form allows it", async () => {
+    const user = renderBehind();
+
+    await user.click(button("Neuer Eintrag"));
+
+    expect(dateField()).toHaveValue(SERVER_MONDAY);
+    expect(dateField()).toHaveAttribute("max", SERVER_MONDAY);
+  });
+});
+
+// The iOS home-screen app stays open for days. AutoRefresh's router.refresh()
+// brings new server data when it comes back into view, but keeps the client
+// state, so the page has to move on to a new day by itself.
+describe("SchoolAssistantApp on a page left open overnight", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const SUNDAY_1600_BERLIN = "2027-01-31T15:00:00.000Z";
+  const MONDAY_0800_BERLIN = "2027-02-01T07:00:00.000Z";
+
+  it("shows the new day as Heute after the first refresh, and + starts a new entry on it", async () => {
+    const { user, refreshAt } = renderAt(SUNDAY_1600_BERLIN);
+    expect(heading()).toHaveTextContent("Sonntag, 31. Januar");
+
+    refreshAt(MONDAY_0800_BERLIN);
+
+    expect(heading()).toHaveTextContent("Montag, 1. Februar");
+    expect(dayLabel()).toHaveTextContent("Heute");
+    await user.click(button("Neuer Eintrag"));
+    expect(dateField()).toHaveValue("2027-02-01");
+  });
+
+  it("moves the week and month views on to the new week and month", async () => {
+    const { user, refreshAt } = renderAt(SUNDAY_1600_BERLIN);
+
+    refreshAt(MONDAY_0800_BERLIN);
+
+    await openTab(user, "Woche");
+    expect(heading()).toHaveTextContent("1.–7. Feb");
+    await openTab(user, "Lehrer Ansicht");
+    expect(heading()).toHaveTextContent("Februar 2027");
+  });
+
+  it("offers to withdraw a child's sick report made on the new day", () => {
+    const { refreshAt } = renderAt(SUNDAY_1600_BERLIN);
+
+    refreshAt(MONDAY_0800_BERLIN, [
+      {
+        id: "absence-1",
+        childId: CHILD.id,
+        date: "2027-02-01",
+        note: null,
+        createdByUserId: USER_ID,
+      },
+    ]);
+
+    expect(screen.getByText("Ben Beispiel ist krank gemeldet")).toBeVisible();
+    expect(button("Zurücknehmen")).toBeEnabled();
+  });
+
+  it("moves on to the new day when the page comes back into view without reaching the server", async () => {
+    const { user } = renderAt(SUNDAY_2330_BERLIN);
+
+    // Offline: no refresh, the page only learns the time from the device.
+    // 00:30 in Berlin, while UTC still has Sunday.
+    vi.setSystemTime(new Date(MONDAY_0030_BERLIN));
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(heading()).toHaveTextContent("Montag, 1. Februar");
+    expect(dayLabel()).toHaveTextContent("Heute");
+    await user.click(button("Neuer Eintrag"));
+    expect(dateField()).toHaveValue("2027-02-01");
+  });
+
+  it("stays on a day, week and month the user went to", async () => {
+    const { user, refreshAt } = renderAt(SUNDAY_1600_BERLIN);
+    await user.click(button("Vorherige Woche"));
+    expect(heading()).toHaveTextContent("Sonntag, 24. Januar");
+    await openTab(user, "Woche");
+    await user.click(button("Vorherige Woche"));
+    expect(heading()).toHaveTextContent("18.–24. Jan");
+    await openTab(user, "Lehrer Ansicht");
+    await user.click(button("Vorheriger Monat"));
+    expect(heading()).toHaveTextContent("Dezember 2026");
+
+    refreshAt(MONDAY_0800_BERLIN);
+
+    expect(heading()).toHaveTextContent("Dezember 2026");
+    await openTab(user, "Woche");
+    expect(heading()).toHaveTextContent("18.–24. Jan");
+    await openTab(user, "Tag");
+    expect(heading()).toHaveTextContent("Sonntag, 24. Januar");
+    expect(dayLabel()).toHaveTextContent("8 Tage zurück");
+  });
+
+  it("keeps an open entry form as it is; + then starts on the new day", async () => {
+    // Monday 23:30 and Tuesday 00:30 in Berlin: both are school days.
+    const { user, refreshAt } = renderAt("2027-02-01T22:30:00.000Z");
+    await user.click(button("Neuer Eintrag"));
+    await user.type(screen.getByLabelText("Notiz (optional)"), "Ausflug");
+
+    refreshAt("2027-02-01T23:30:00.000Z");
+
+    // What was typed stays, the date included, and the field says that the
+    // date is now yesterday.
+    expect(dateField()).toHaveValue("2027-02-01");
+    expect(screen.getByLabelText("Notiz (optional)")).toHaveValue("Ausflug");
+    expect(dateField()).toHaveAccessibleDescription(
+      "Inzwischen ist ein neuer Tag: Das Datum ist gestern. Bitte prüfen.",
+    );
+
+    await user.keyboard("{Escape}");
+    expect(dayLabel()).toHaveTextContent("Heute");
+    expect(heading()).toHaveTextContent("Dienstag, 2. Februar");
+    await user.click(button("Neuer Eintrag"));
+    expect(dateField()).toHaveValue("2027-02-02");
+    expect(screen.getByLabelText("Notiz (optional)")).toHaveValue("");
+    expect(dateField()).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("says at an open entry form's date when the day changed offline", async () => {
+    const { user } = renderAt(SUNDAY_2330_BERLIN);
+    await user.click(button("Neuer Eintrag"));
+    expect(dateField()).not.toHaveAttribute("aria-describedby");
+
+    // No refresh: the page only learns the time from the device when it
+    // comes back into view, at 00:30 in Berlin while UTC still has Sunday.
+    vi.setSystemTime(new Date(MONDAY_0030_BERLIN));
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(dateField()).toHaveValue("2027-01-31");
+    expect(dateField()).toHaveAccessibleDescription(
+      "Inzwischen ist ein neuer Tag: Das Datum ist gestern. Bitte prüfen.",
+    );
+  });
 });
 
 type EntryWithChild = ComponentProps<
@@ -55,9 +415,9 @@ type EntryWithChild = ComponentProps<
 function unsignedEntry(id: string, isoDate: string): EntryWithChild {
   return {
     id,
-    childId: "child-1",
+    childId: CHILD.id,
     poolId: null,
-    userId: "sb-1",
+    userId: USER_ID,
     type: "WORK",
     date: new Date(`${isoDate}T00:00:00.000Z`),
     startTime: "08:00",
@@ -70,7 +430,7 @@ function unsignedEntry(id: string, isoDate: string): EntryWithChild {
     requestId: null,
     createdAt: new Date(),
     updatedAt: new Date(),
-    child: { firstName: "Mia", lastName: "Beispiel" },
+    child: { firstName: CHILD.firstName, lastName: CHILD.lastName },
   } satisfies Event & { child: { firstName: string; lastName: string } };
 }
 
@@ -82,16 +442,13 @@ function renderApp(
 ) {
   render(
     <SchoolAssistantApp
-      currentUser={{ id: "sb-1", name: "Sam Muster", email: "sb@example.test" }}
-      assignedChildren={[
-        {
-          id: "child-1",
-          firstName: "Mia",
-          lastName: "Beispiel",
-          vorviertelstunde: false,
-          nachviertelstunde: false,
-        },
-      ]}
+      today={todayIsoBerlin()}
+      currentUser={{
+        id: USER_ID,
+        name: "Testperson Eins",
+        email: "sb@example.test",
+      }}
+      assignedChildren={[CHILD]}
       schedules={[]}
       lockedMonthKeys={[]}
       childAbsences={[]}
@@ -118,7 +475,7 @@ describe("SchoolAssistantApp: entries to confirm", () => {
     expect(
       within(dialog).getByText("Montag, 2. März 2026"),
     ).toBeInTheDocument();
-    expect(within(dialog).getByText("Mia Beispiel")).toBeInTheDocument();
+    expect(within(dialog).getByText("Ben Beispiel")).toBeInTheDocument();
   });
 
   it("does not take the entries to confirm from the loaded months", () => {

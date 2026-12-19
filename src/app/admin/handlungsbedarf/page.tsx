@@ -9,16 +9,10 @@ import { SickFlagsList } from "@/features/handlungsbedarf/components/sick-flags-
 import { OtherFlagsList } from "@/features/handlungsbedarf/components/other-flags-list";
 import { PageSection } from "@/components/page-section";
 
-const WINDOW_DAYS = 7;
-
 export default async function HandlungsbedarfPage() {
   await requireAdmin();
 
-  const now = new Date();
-  const from = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
-  );
-  const to = new Date(from.getTime() + WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const { from, to } = HandlungsbedarfFacade.upcomingWindow();
 
   const [
     rawRequests,

@@ -102,16 +102,70 @@ export function parseIsoDate(s: string): Date {
   return new Date(Date.UTC(y, m - 1, d));
 }
 
-// Today's calendar date as YYYY-MM-DD evaluated in Europe/Berlin. Matters on
-// the server: `new Date()` is UTC, which drifts off the operator's wall clock
-// in the late evening (Berlin "today" rolls over before UTC does).
-export function todayIsoBerlin(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Berlin",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+const berlinDateFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Europe/Berlin",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/**
+ * The calendar date (YYYY-MM-DD) in Europe/Berlin at an instant. Built from
+ * the formatter's parts, not from a locale's date pattern, which can differ
+ * between browsers and their versions (this also runs in the browser).
+ */
+export function isoDateInBerlin(at: Date): string {
+  const parts = Object.fromEntries(
+    berlinDateFormat.formatToParts(at).map((p) => [p.type, p.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+// Today's calendar date as YYYY-MM-DD evaluated in Europe/Berlin. The UTC date
+// is still yesterday between midnight and 1:00 in Berlin (2:00 in summer
+// time).
+export function todayIsoBerlin(now: Date = new Date()): string {
+  return isoDateInBerlin(now);
+}
+
+/**
+ * Today in Europe/Berlin as a calendar date: UTC midnight of the Berlin date,
+ * like every other calendar date in the app (`parseIsoDate`, `startOfDayUtc`).
+ * Used wherever "today" means the user's current day.
+ */
+export function todayBerlinUtcMidnight(now: Date = new Date()): Date {
+  return parseIsoDate(todayIsoBerlin(now));
+}
+
+/**
+ * The current month (1–12) and year by the Berlin clock. It starts at midnight
+ * on the 1st in Europe/Berlin, not at midnight UTC (1:00, or 2:00 in summer,
+ * in Berlin). Used wherever "this month" limits what the user may pick, in the
+ * browser and on the server alike.
+ */
+export function currentMonthInBerlin(now: Date = new Date()): {
+  year: number;
+  month: number;
+} {
+  const [year, month] = todayIsoBerlin(now).split("-").map(Number);
+  return { year, month };
+}
+
+/**
+ * Whether a month (1–12) is over by the Berlin clock: from midnight on the 1st
+ * of the next month in Europe/Berlin, not from midnight UTC (1:00, or 2:00 in
+ * summer, in Berlin). The server check for handing over a month and the
+ * timesheet's hand-over button both use this, so they always agree.
+ */
+export function isMonthOverInBerlin(
+  year: number,
+  month: number,
+  now: Date = new Date(),
+): boolean {
+  const current = currentMonthInBerlin(now);
+  return (
+    year < current.year || (year === current.year && month < current.month)
+  );
 }
 
 /** "HH:MM" → minutes since midnight. */

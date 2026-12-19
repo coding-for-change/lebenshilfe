@@ -1,5 +1,13 @@
+import { todayIsoBerlin } from "@/lib/dates";
 import { prisma } from "@/lib/prisma";
-import { drawWithFinger, expect, signIn, test } from "../fixtures";
+import {
+  dayHeading,
+  drawWithFinger,
+  expect,
+  openDay,
+  signIn,
+  test,
+} from "../fixtures";
 import { readObject } from "../s3";
 import { CHILD_NAME, SCHOOL_DAY, SCHULBEGLEITER } from "../test-data";
 
@@ -17,14 +25,12 @@ test("a Schulbegleiter records the day's work and signs it", async ({
 }) => {
   await signIn(page, SCHULBEGLEITER.email);
 
-  // The day view opens on the work day ("today" for the browser).
-  const dayTitle = new Intl.DateTimeFormat("de-DE", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    timeZone: "UTC",
-  }).format(new Date(`${workDay}T00:00:00Z`));
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(dayTitle);
+  // The day view opens on today. The work day is today, or on a weekend the
+  // Friday before, in the same week.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    dayHeading(todayIsoBerlin()),
+  );
+  await openDay(page, workDay);
   await expect(page.getByText("Keine Einträge")).toBeVisible();
 
   await page.getByRole("button", { name: "Neuer Eintrag" }).click();
@@ -42,11 +48,8 @@ test("a Schulbegleiter records the day's work and signs it", async ({
   const confirm = signature.getByRole("button", { name: "Bestätigen" });
   const canvas = signature.getByTestId("signature-canvas");
   await expect(confirm).toBeDisabled();
-  // The field takes strokes once the dialog has finished opening.
-  await expect(async () => {
-    await drawWithFinger(page, canvas);
-    await expect(confirm).toBeEnabled({ timeout: 1_000 });
-  }).toPass({ timeout: 10_000 });
+  await drawWithFinger(page, canvas);
+  await expect(confirm).toBeEnabled();
   // The size of the drawing in pixels, and how big the PNG of an empty canvas
   // of that size is: what the stored signature is checked against below.
   const drawn = await canvas.evaluate((field: HTMLCanvasElement) => {
@@ -67,6 +70,7 @@ test("a Schulbegleiter records the day's work and signs it", async ({
 
   // After a reload the entry comes from the database: signed, with its times.
   await page.reload();
+  await openDay(page, workDay);
   const entries = page.getByRole("list", { name: "Arbeitseinträge" });
   await expect(entries.getByRole("listitem")).toHaveCount(1);
   const entry = entries.getByRole("listitem").filter({ hasText: CHILD_NAME });

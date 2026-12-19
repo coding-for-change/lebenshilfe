@@ -1,12 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { readXlsx } from "../../tests/xlsx";
-import { expect, test } from "../fixtures";
+import { expect, signIn, test } from "../fixtures";
 import { addSignedWorkEntry } from "../seed";
 import { totp } from "../totp";
 import {
   CHILD_NAME,
   HAUPTADMIN,
-  PASSWORD,
   SCHOOL_DAY,
   SCHULBEGLEITER,
 } from "../test-data";
@@ -21,11 +20,13 @@ test("the Hauptadmin exports a child's month and the day's hours are billed", as
   workDay,
 }) => {
   await addSignedWorkEntry(seeded, workDay);
+  // The export dialog starts on the browser's month and year and offers no
+  // later month. On a weekend early in a month (or a year) the work day is in
+  // the one before, so the browser's clock shows the work day. Only Date is
+  // fixed; timers run.
+  await page.clock.setFixedTime(new Date(`${workDay}T12:00:00Z`));
 
-  await page.goto("/login");
-  await page.getByLabel("E-Mail").fill(HAUPTADMIN.email);
-  await page.getByLabel("Passwort").fill(PASSWORD);
-  await page.getByRole("button", { name: "Anmelden" }).click();
+  await signIn(page, HAUPTADMIN.email);
 
   // The password alone is not enough: the second step asks for the code.
   await expect(page).toHaveURL("/2fa");

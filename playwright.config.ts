@@ -19,6 +19,11 @@ Object.assign(process.env, appEnv);
 const isCI = !!process.env.CI;
 
 export default defineConfig({
+  // The seed imports the app's server modules (src/lib/prisma.ts,
+  // src/lib/auth.ts), which start with `import "server-only"`. That package
+  // throws outside Next.js; tsconfig.scripts.json maps it to an empty stub, as
+  // for the tsx scripts.
+  tsconfig: "./tsconfig.scripts.json",
   outputDir: "./test-results",
   // One database for the whole run, emptied by every test.
   workers: 1,

@@ -4,25 +4,42 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
+import {
+  WEEKDAYS_SHORT,
+  addDays,
+  isWeekend,
+  parseIsoDate,
+  todayIsoBerlin,
+  weekdayIndex,
+} from "@/lib/dates";
 import { prisma } from "@/lib/prisma";
+import { formatIsoDateUtc } from "@/lib/utils";
 import { seed, type Seeded } from "./seed";
 import { PASSWORD } from "./test-data";
 
 export { expect };
 
 /**
- * The day the flows record and export: today, or the Friday before when today
- * is a Saturday or Sunday (direct work can only be recorded on weekdays). In
- * UTC, as the app counts "today". As "YYYY-MM-DD".
+ * The day the flows record and export: today in Berlin, as the app counts
+ * "today", or the Friday before when today is a Saturday or Sunday (direct
+ * work can only be recorded on weekdays). So it is never in the future, and
+ * always in the week the day view opens on (weeks start on Monday). As
+ * "YYYY-MM-DD".
  */
 export function workDayOf(now: Date): string {
-  const day = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
-  );
-  while (day.getUTCDay() === 0 || day.getUTCDay() === 6) {
-    day.setUTCDate(day.getUTCDate() - 1);
-  }
-  return day.toISOString().slice(0, 10);
+  let day = parseIsoDate(todayIsoBerlin(now));
+  while (isWeekend(day)) day = addDays(day, -1);
+  return formatIsoDateUtc(day);
+}
+
+/** A day's heading in the day view, such as "Freitag, 18. Dezember". */
+export function dayHeading(isoDate: string): string {
+  return new Intl.DateTimeFormat("de-DE", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  }).format(parseIsoDate(isoDate));
 }
 
 type TestFixtures = {
@@ -34,8 +51,9 @@ type TestFixtures = {
 // Each fixture hands its value to the test with `provide` (Playwright's `use`
 // callback, renamed: React's lint rules take any call of `use` for a hook).
 export const test = base.extend<TestFixtures, { database: void }>({
-  // Every test starts from the same data, whatever ran before it. The tests
-  // share one database, so they run one at a time (workers: 1).
+  // Every test starts from the same data, whatever ran before it: the seed
+  // empties the database first. The tests share one database, so they run
+  // one at a time (workers: 1).
   seeded: [
     async ({}, provide) => {
       await provide(await seed());
@@ -43,15 +61,13 @@ export const test = base.extend<TestFixtures, { database: void }>({
     { auto: true },
   ],
 
+  // The browser and the server keep the real time: the server renders the
+  // time recording for its own "today", and a browser clock set to another
+  // day would not move it (src/hooks/use-berlin-today.ts takes the later
+  // date). A test that needs the browser on the work day sets its clock
+  // itself (e2e/admin/export.spec.ts).
   workDay: async ({}, provide) => {
     await provide(workDayOf(new Date()));
-  },
-
-  // The browser's clock shows noon (UTC) of the work day, so "today" in the
-  // app is the work day, also on a weekend. Only Date is fixed; timers run.
-  page: async ({ page, workDay }, provide) => {
-    await page.clock.setFixedTime(new Date(`${workDay}T12:00:00Z`));
-    await provide(page);
   },
 
   database: [
@@ -72,11 +88,35 @@ export async function signIn(page: Page, email: string) {
 }
 
 /**
+ * Opens a day of the shown week in the Schulbegleiter's day view: taps the
+ * day in the week strip (its button reads like "Fr 18"; tapping the selected
+ * day changes nothing) and waits for the day's heading.
+ */
+export async function openDay(page: Page, isoDate: string) {
+  const date = parseIsoDate(isoDate);
+  const weekday = WEEKDAYS_SHORT[weekdayIndex(date)];
+  await page
+    .getByRole("button", {
+      name: new RegExp(`^${weekday}\\s*${date.getUTCDate()}$`, "i"),
+    })
+    .click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    dayHeading(isoDate),
+  );
+}
+
+/**
  * Draws a signature with a finger: touch events through the Chrome DevTools
  * Protocol, which the browser turns into pointer events of type "touch", as
  * on a phone. (Playwright's touchscreen only taps.) Chromium only.
  */
 export async function drawWithFinger(page: Page, canvas: Locator) {
+  // The pad takes strokes once it has started on the canvas, which says so
+  // with data-ready; and the touches land where they are aimed once the
+  // dialog has stopped moving (scrollIntoViewIfNeeded waits until the canvas
+  // is stable).
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await canvas.scrollIntoViewIfNeeded();
   const box = await canvas.boundingBox();
   if (!box) throw new Error("The signature field is not visible.");
   const cdp = await page.context().newCDPSession(page);

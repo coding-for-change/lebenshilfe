@@ -9,15 +9,30 @@
 // ci.yml, create or write an .npmrc or an npm-shrinkwrap.json (the
 // repository must not have either), change npm's audit settings, run
 // `npm audit fix --force`, or change this guard, the policy check or the
-// policy section of AGENTS.md, it asks the user and shows them the risks. In a permission mode where no one would be
+// policy section of AGENTS.md, it asks the user in a short, plain prompt:
+// what changes, and its risk. In a permission mode where no one would be
 // asked (acceptEdits, bypassPermissions, dontAsk) it blocks the call and
 // tells Claude to explain the change to the user instead.
 //
-// For Bash it reads the command the way the shell does, and looks at what
-// each command writes: the target of a redirect, `sed -i`, `cp`, `mv`, `rm`,
-// `tee` and the like, `git checkout -- <path>`, inline scripts of node,
-// python and perl. A guarded file that is only read, or only named in a
-// commit message, a PR body or a heredoc, does not count.
+// For Bash it reads the command the way the shell does:
+// - a command line that only reads (git status, cat, grep, `sed -n`, awk
+//   without output, the repository's checks and tests: isReadOnly()) passes,
+//   whatever files it names;
+// - a command that writes a guarded file itself (a redirect, `sed -i`,
+//   `cp`, `mv`, `rm`, `tee`, `patch`, inline node, python or perl code and
+//   the like) is refused in every mode: such a file is changed with Edit,
+//   whose diff the user sees;
+// - git commands that change a guarded file on the way (`git checkout --
+//   <path>`, `git stash pop`, `git apply`, ...), the npm commands above, and
+//   writes the guard cannot follow (to "$F", by a command it does not know)
+//   ask, as above.
+// A guarded file that is only read, or only named in a commit message, a PR
+// body or a heredoc, does not count.
+//
+// The three guards (this one, quality-gate-guard.mjs and
+// action-guards-guard.mjs) run side by side on every call. When more than
+// one would ask, the first of them (GUARD_ORDER) asks once, with one text for
+// all, and the others stay silent (speak()).
 //
 // This is a speed bump for agents, not the gate: a determined shell command
 // can get past it. The gate is scripts/check-dependency-policy.mjs in CI.
@@ -29,7 +44,8 @@
 // still runs, and asks about every change to the audit job.
 //
 // decide() is the whole decision as a function of the hook input (tested in
-// dependency-guard.test.mjs); main() reads stdin and writes the answer.
+// dependency-guard.test.mjs); main() reads stdin, agrees with the other
+// guards who asks, and writes the answer.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,6 +79,137 @@ export const ASK_MODES = new Set(["default", "auto", "plan"]);
 const POLICY_HEADING = "### DEPENDENCY OVERRIDES AND THE AUDIT GATE";
 const RISKS =
   "An npm override forces a package version that its parent package was never released or tested with: it can break that package at runtime, it can silence an audit finding while the vulnerable code stays reachable, and it hides that a dependency is unmaintained. A weakened audit job lets new findings merge unnoticed.";
+const CONTEXT =
+  "If you have not explained it in the chat yet, do it now: what changes, which advisory it addresses, why no real fix is possible, and the risks (AGENTS.md, section 7).";
+
+// --- What the user reads ------------------------------------------------------
+
+// A finding is what a call would change that a person has to see:
+// - decision: "ask", or "deny" for a call refused in every mode
+// - why: what the call does, for Claude (and the tests): "this call <why>"
+// - say: for the user, { verb, part, file, how } ("<verb> <part> in
+//   <file><how>.") or { text } (a whole sentence)
+// - risk: one sentence, matched to the file
+// - context (ask): what Claude has to do once the user was asked
+// - refusal (deny): what Claude should do instead
+
+/** The last sentence of every prompt. */
+export const EXPLAINED =
+  "Approve only if Claude has explained this change in the chat first.";
+/** Why a shell command that writes a guarded file itself is refused. */
+export const USE_EDIT =
+  "Change this file with the Edit tool, so the developer sees a short, readable diff.";
+// How a shell command changes a file, at the end of "May change <part> in
+// <file>". The same in every guard, so that their sentences merge.
+export const VIA_GIT = ", through git, which shows no diff";
+export const VIA_SHELL = ", through the shell, which shows no diff";
+export const VIA_UNREADABLE = ", through a command the guard cannot read";
+// Risks that more than one guard names in the same words, so that a combined
+// prompt says them once.
+export const RULES_RISK =
+  "Weaker rules there let agents skip these checks without asking.";
+export const SETTINGS_RISK = "A change there can switch the guard hooks off.";
+export const GUARD_RISK = "A weaker guard stops asking before such changes.";
+
+const OVERRIDE_RISK =
+  "An override forces a package version that its parent package was never tested with, and it can hide a known vulnerability.";
+const AUDIT_RISK =
+  "A weaker audit lets packages with known vulnerabilities merge unnoticed.";
+const APPROVALS_RISK = "An approval there lets an npm override pass CI.";
+const CHECK_RISK =
+  "A weaker check lets unapproved overrides or a weaker audit pass CI.";
+const NPMRC_RISK =
+  "Settings in an .npmrc can make the audit pass with vulnerable packages, so the repository must not have one.";
+const SHRINKWRAP_RISK =
+  "npm would then audit other versions than the ones the Docker image installs, so the repository must not have one.";
+const NPM_SETTINGS_RISK =
+  "npm settings such as offline, omit or registry can make the audit pass with vulnerable packages.";
+const FORCE_RISK =
+  "It installs breaking upgrades or downgrades without review (for exceljs it proposed going back to 1.7.0).";
+
+/** "a", "a and b", "a, b and c". */
+export const joinAnd = (items) =>
+  items.length < 2
+    ? (items[0] ?? "")
+    : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+
+/** The sentence of one `say` (see the findings above). */
+const sentence = (say) =>
+  say.text ?? `${say.verb} ${say.part} in ${say.file}${say.how ?? ""}.`;
+
+/**
+ * The text of the permission prompt for findings of one call, from one guard
+ * or several: what changes, one sentence per file (parts of the same file
+ * joined), then each risk once, then EXPLAINED.
+ */
+export function promptText(findings) {
+  const sentences = new Map();
+  for (const { say } of findings) {
+    const key = say.text ?? `${say.verb}\n${say.file}\n${say.how ?? ""}`;
+    const parts = sentences.get(key)?.parts ?? [];
+    if (say.part !== undefined && !parts.includes(say.part)) {
+      parts.push(say.part);
+    }
+    sentences.set(key, { ...say, parts });
+  }
+  const risks = [...new Set(findings.map((finding) => finding.risk))];
+  return [
+    ...[...sentences.values()].map((say) =>
+      sentence({ ...say, part: joinAnd(say.parts) }),
+    ),
+    ...risks,
+    EXPLAINED,
+  ].join(" ");
+}
+
+/** The guards in the order .claude/settings.json runs them. */
+export const GUARD_ORDER = ["dependency", "quality", "action"];
+
+/**
+ * The answer that asks once for the findings of several guards (each an ask).
+ */
+export function askAnswer(findings) {
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+      permissionDecisionReason: promptText(findings),
+      additionalContext: [
+        ...new Set(findings.map((finding) => finding.context)),
+      ].join("\n"),
+    },
+  };
+}
+
+/**
+ * What the guard `self` writes when its own finding asks a person:
+ * `findings` holds every guard's finding for the call by name (GUARD_ORDER):
+ * null when it lets the call through, undefined when this process could not
+ * work it out. When an earlier guard asks too, nothing: that guard asks for
+ * both. Otherwise one prompt for every guard that asks. While an earlier
+ * guard's finding is unknown, its own answer (`own`): a second prompt is
+ * better than none.
+ */
+export function speak(self, findings, own) {
+  const earlier = GUARD_ORDER.slice(0, GUARD_ORDER.indexOf(self));
+  if (earlier.some((name) => findings[name] === undefined)) return own;
+  if (earlier.some((name) => findings[name]?.decision === "ask")) return null;
+  const asking = GUARD_ORDER.map((name) => findings[name]).filter(
+    (finding) => finding?.decision === "ask",
+  );
+  return asking.length > 1 ? askAnswer(asking) : own;
+}
+
+/** A finding that asks; `say` and `risk` for the user, `why` for Claude. */
+const ask = (why, say, risk) => ({
+  decision: "ask",
+  why,
+  say,
+  risk,
+  context: `The guard asked because this call ${why}. ${CONTEXT}`,
+});
+/** "Changes <part> in <file>." */
+const changes = (part, file) => ({ verb: "Changes", part, file });
 
 // --- What a call would change ---------------------------------------------
 
@@ -265,27 +412,59 @@ export function auditJobKept(before, after) {
   );
 }
 
-/** Why a file change needs approval, or null. */
-export function fileChange(path, before, after) {
+/**
+ * What a file change needs approval for (a finding, see above), or null.
+ * `shown`: the path as the user reads it (relative to the session's
+ * directory).
+ */
+export function fileChange(path, before, after, shown = path) {
   const name = basename(path);
   if (path.includes("/node_modules/")) return null;
   // Any write, even one that leaves the text as it is: an empty Write
   // creates the file.
-  if (isNpmrcName(name)) return NPMRC_CHANGE;
-  if (isShrinkwrapName(name)) return SHRINKWRAP_CHANGE;
+  if (isNpmrcName(name)) {
+    return ask(
+      NPMRC_CHANGE,
+      { text: `Creates or changes ${shown}, an npm settings file.` },
+      NPMRC_RISK,
+    );
+  }
+  if (isShrinkwrapName(name)) {
+    return ask(
+      SHRINKWRAP_CHANGE,
+      { text: `Creates or changes ${shown}, a second npm lockfile.` },
+      SHRINKWRAP_RISK,
+    );
+  }
   if (before === after) return null;
 
   if (path.endsWith("/.github/dependency-overrides.json")) {
-    return "changes the approvals of npm overrides (.github/dependency-overrides.json)";
+    return ask(
+      "changes the approvals of npm overrides (.github/dependency-overrides.json)",
+      changes("the approvals of npm overrides", shown),
+      APPROVALS_RISK,
+    );
   }
-  if (
-    path.endsWith("/scripts/check-dependency-policy.mjs") ||
-    path.endsWith("/.claude/hooks/dependency-guard.mjs")
-  ) {
-    return `changes the dependency policy enforcement (${name})`;
+  if (path.endsWith("/scripts/check-dependency-policy.mjs")) {
+    return ask(
+      `changes the dependency policy enforcement (${name})`,
+      changes("the dependency policy check", shown),
+      CHECK_RISK,
+    );
+  }
+  if (path.endsWith("/.claude/hooks/dependency-guard.mjs")) {
+    return ask(
+      `changes the dependency policy enforcement (${name})`,
+      changes("the dependency guard", shown),
+      GUARD_RISK,
+    );
   }
   if (/\/\.claude\/settings(\.local)?\.json$/.test(path)) {
-    return `changes .claude/${name}, which can turn the dependency guard off`;
+    return ask(
+      `changes .claude/${name}, which can turn the dependency guard off`,
+      changes("the hook settings", shown),
+      SETTINGS_RISK,
+    );
   }
   if (path.endsWith("/.github/workflows/ci.yml")) {
     // The trigger, the workflow-level env and defaults (they reach every
@@ -296,14 +475,29 @@ export function fileChange(path, before, after) {
       otherTopLevel(text),
     ];
     const job = (text) => yamlBlock(text, "dependency-audit", 2);
-    return isDeepStrictEqual(parts(before), parts(after)) &&
-      auditJobKept(job(before), job(after))
+    const changed = [
+      ...(isDeepStrictEqual(parts(before), parts(after))
+        ? []
+        : ["the workflow's trigger or top-level settings"]),
+      ...(auditJobKept(job(before), job(after))
+        ? []
+        : ["the dependency-audit job"]),
+    ];
+    return changed.length === 0
       ? null
-      : "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml";
+      : ask(
+          "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml",
+          changes(joinAnd(changed), shown),
+          AUDIT_RISK,
+        );
   }
   if (name === "AGENTS.md") {
     return policySection(before) !== policySection(after)
-      ? "changes the dependency policy section of AGENTS.md"
+      ? ask(
+          "changes the dependency policy section of AGENTS.md",
+          changes(ABOUT["AGENTS.md"][0], shown),
+          RULES_RISK,
+        )
       : null;
   }
   if (name === "package.json") {
@@ -313,13 +507,23 @@ export function fileChange(path, before, after) {
       old = overridesOf(before || "{}");
       next = overridesOf(after);
     } catch {
-      return "edits package.json into something that is not valid JSON, so the guard cannot tell whether overrides change";
+      return ask(
+        "edits package.json into something that is not valid JSON, so the guard cannot tell whether overrides change",
+        {
+          text: `Makes ${shown} invalid JSON, so the guard cannot check its npm overrides.`,
+        },
+        OVERRIDE_RISK,
+      );
     }
     const changed = Object.keys(next).filter(
       (key) => !isDeepStrictEqual(old[key], next[key]),
     );
     return changed.length > 0
-      ? `adds or changes ${changed.length === 1 ? "an override" : "overrides"} in package.json (${changed.join(", ")})`
+      ? ask(
+          `adds or changes ${changed.length === 1 ? "an override" : "overrides"} in package.json (${changed.join(", ")})`,
+          changes(`the npm overrides (${changed.join(", ")})`, shown),
+          OVERRIDE_RISK,
+        )
       : null;
   }
   return null;
@@ -1014,6 +1218,7 @@ function gitCommand(args) {
  * - { unknown }: it changes files the command line does not name (git apply,
  *   patch, ...)
  * - { code }: it runs inline code, which may write files
+ * `git` marks what git writes on the way (checkout, restore, stash, ...).
  */
 export function writesOf(command) {
   const { name, redirects, input, from } = command;
@@ -1152,7 +1357,12 @@ export function writesOf(command) {
         }
         if (sub === "restore") fromCommit = opts.has("-s", "--source");
         writes.push(
-          ...paths.map((target) => ({ target, tree: fromCommit, data: [] })),
+          ...paths.map((target) => ({
+            target,
+            tree: fromCommit,
+            data: [],
+            git: true,
+          })),
         );
       } else if (sub === "rm") {
         const opts = getopt(rest, ["--pathspec-from-file"]);
@@ -1161,15 +1371,21 @@ export function writesOf(command) {
             target,
             tree: opts.has("-r"),
             data: [],
+            git: true,
           })),
         );
       } else if (sub === "mv") {
-        writes.push(...copyWrites(rest, [], { move: true }));
+        writes.push(
+          ...copyWrites(rest, [], { move: true }).map((write) => ({
+            ...write,
+            git: true,
+          })),
+        );
       } else if (
         ["apply", "am", "cherry-pick"].includes(sub) ||
         (sub === "stash" && ["pop", "apply"].includes(rest[0]?.text))
       ) {
-        writes.push({ unknown: `git ${sub}` });
+        writes.push({ unknown: `git ${sub}`, git: true });
       }
       break;
     }
@@ -1177,6 +1393,278 @@ export function writesOf(command) {
       writes.push(...inPlaceWrites(base, args));
   }
   return writes;
+}
+
+// --- Command lines that only read ---------------------------------------------
+
+// The commands that only read the files they name and write nothing but
+// their output, each with a test of its arguments for what would make it
+// write after all. Deliberately short: a command that is not here is not
+// trusted to only read, and the guards look at what it writes instead.
+
+/** Whether a redirect only reads, or writes to /dev/null or a file descriptor. */
+const readsOnly = ({ op, target }) =>
+  !OUTPUT_REDIRECTS.has(op) || /^(\d+|-|\/dev\/null)$/.test(target.text);
+
+/** Whether a sed script only prints: addresses and p, P, l, =, q, Q, n, N, d, D. */
+export function sedScriptReadsOnly(script) {
+  const rest = script.replace(/\/(?:\\.|[^\\/\n])*\//g, "");
+  return /^[\d\s,$~+!{};pPl=qQnNdD]*$/.test(rest);
+}
+
+/** `sed` that prints (no -i, no -f, no w, e or s command in its script). */
+function sedReadsOnly(args) {
+  const scripts = [];
+  const operands = [];
+  for (let i = 0; i < args.length; i++) {
+    const text = args[i].text;
+    if (/^-[nsEruz]*e$/.test(text) || text === "--expression") {
+      scripts.push(args[++i]);
+    } else if (text.startsWith("--expression=")) {
+      scripts.push({ ...args[i], text: text.slice("--expression=".length) });
+    } else if (
+      /^-[nsEruz]+$/.test(text) ||
+      /^--(quiet|silent|posix|debug|sandbox|separate|regexp-extended|null-data|zero-terminated)?$/.test(
+        text,
+      )
+    ) {
+      continue;
+    } else if (text.startsWith("-") && text !== "-") {
+      // -i, -I, --in-place, -f, -l and anything unknown.
+      return false;
+    } else {
+      operands.push(args[i]);
+    }
+  }
+  if (scripts.length === 0) scripts.push(operands[0]);
+  return scripts.every(
+    (script) =>
+      script !== undefined &&
+      !script.dynamic &&
+      sedScriptReadsOnly(script.text),
+  );
+}
+
+/**
+ * Whether an awk program only prints to its output: no `print >`, no pipe,
+ * no system(), getline, close() or fflush(), no @include or @load.
+ */
+export function awkProgramReadsOnly(program) {
+  const code = program.replace(/"(?:\\.|[^"\\])*"/g, '""');
+  return (
+    !/\b(system|getline|close|fflush)\b|[@|]/.test(code) &&
+    !/\bprintf?\b[^;}\n]*>/.test(code)
+  );
+}
+
+/** `awk` with a program on the command line that only prints. */
+function awkReadsOnly(args) {
+  for (let i = 0; i < args.length; i++) {
+    const text = args[i].text;
+    if (text === "-F" || text === "-v") {
+      i++;
+    } else if (/^-[Fv]./.test(text) || text === "--") {
+      continue;
+    } else if (text.startsWith("-") && text !== "-") {
+      // -f, -i inplace, -E, -l, --include and anything unknown.
+      return false;
+    } else {
+      return !args[i].dynamic && awkProgramReadsOnly(text);
+    }
+  }
+  return false;
+}
+
+const GIT_LISTS_BRANCHES = new Set([
+  "-a",
+  "--all",
+  "-r",
+  "--remotes",
+  "-v",
+  "-vv",
+  "--verbose",
+  "-l",
+  "--list",
+  "--show-current",
+  "--contains",
+  "--no-contains",
+  "--merged",
+  "--no-merged",
+  "--points-at",
+  "--sort",
+  "--format",
+  "--color",
+  "--no-color",
+  "--column",
+  "--no-column",
+  "-i",
+  "--ignore-case",
+  "--abbrev",
+  "--no-abbrev",
+]);
+// git subcommands that only read the files; `--output` or an external diff
+// would make them write or run something else.
+const GIT_READ_ONLY = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "rev-parse",
+  "merge-base",
+  "ls-files",
+  "ls-tree",
+  "blame",
+  "shortlog",
+  "describe",
+  "rev-list",
+]);
+
+/** `git` with -C, --no-pager and a subcommand that only reads. */
+function gitReadsOnly(args) {
+  let i = 0;
+  while (i < args.length && args[i].text.startsWith("-")) {
+    if (args[i].text === "-C") {
+      i += 2;
+    } else if (/^(--no-pager|-P|--no-optional-locks)$/.test(args[i].text)) {
+      i++;
+    } else {
+      // -c, --git-dir, --exec-path and the like.
+      return false;
+    }
+  }
+  const sub = args[i]?.text;
+  const rest = args.slice(i + 1);
+  if (rest.some((arg) => /^--(output|ext-diff)(=|$)/.test(arg.text))) {
+    return false;
+  }
+  if (sub === "stash") return ["list", "show"].includes(rest[0]?.text);
+  if (sub === "branch") {
+    const options = rest.filter((arg) => arg.text.startsWith("-"));
+    const listing = options.some((arg) => /^(-l|--list)$/.test(arg.text));
+    return (
+      options.every((arg) => GIT_LISTS_BRANCHES.has(arg.text.split("=")[0])) &&
+      (listing || rest.length === options.length)
+    );
+  }
+  return GIT_READ_ONLY.has(sub);
+}
+
+/** `npx` running a test runner or a check that writes no file it names. */
+function npxReadsOnly(args) {
+  const [tool, ...rest] = args.map((arg) => arg.text);
+  switch (tool) {
+    case "vitest":
+      return (
+        (rest[0] === "run" || rest.includes("--run")) &&
+        !rest.some((text) => /^(-u|--update|--outputFile)(\.|=|$)/.test(text))
+      );
+    case "tsc":
+      return (
+        rest.includes("--noEmit") &&
+        rest.every(
+          (text, k) =>
+            /^(--noEmit|--pretty|-p|--project)$/.test(text) ||
+            /^(-p|--project)$/.test(rest[k - 1] ?? ""),
+        )
+      );
+    case "eslint":
+      return !rest.some((text) =>
+        /^(--fix|-o|--output-file|--init)(=|$)/.test(text),
+      );
+    case "prettier":
+      return (
+        rest.some((text) => /^(-c|--check|-l|--list-different)$/.test(text)) &&
+        !rest.some((text) => /^(-w|--write)$/.test(text))
+      );
+    default:
+      return false;
+  }
+}
+
+/** `npm test` and the npm scripts that only check. */
+function npmReadsOnly(args) {
+  const texts = args.map((arg) => arg.text);
+  const test = texts[0] === "test" || texts[0] === "t";
+  const script = test
+    ? "test"
+    : /^(run|run-script)$/.test(texts[0] ?? "")
+      ? texts[1]
+      : undefined;
+  const extra = texts.slice(test ? 1 : 2);
+  if (script === "test" || script === "test:coverage") {
+    return !extra.some((text) =>
+      /^(-u|--update|--outputFile)(\.|=|$)/.test(text),
+    );
+  }
+  return (script === "lint" || script === "format:check") && extra.length === 0;
+}
+
+const always = () => true;
+const READ_ONLY = {
+  cat: always,
+  head: always,
+  tail: always,
+  wc: always,
+  ls: always,
+  grep: always,
+  egrep: always,
+  fgrep: always,
+  // --pre runs a command on every file.
+  rg: (args) => !args.some((arg) => /^--pre(=|$)/.test(arg.text)),
+  sed: sedReadsOnly,
+  awk: awkReadsOnly,
+  // -o writes the output to a file.
+  sort: (args) =>
+    !args.some(
+      (arg) =>
+        /^-[^-]*o/.test(arg.text) ||
+        /^--(output|compress-program)(=|$)/.test(arg.text),
+    ),
+  // A second operand is the file it writes.
+  uniq: (args) => getopt(args, ["-f", "-s", "-w"]).operands.length <= 1,
+  cut: always,
+  nl: always,
+  tr: always,
+  diff: always,
+  cmp: always,
+  jq: always,
+  echo: always,
+  printf: always,
+  true: always,
+  false: always,
+  test: always,
+  "[": always,
+  cd: always,
+  pwd: always,
+  basename: always,
+  dirname: always,
+  realpath: always,
+  // The head of a loop; the commands of its body are checked on their own.
+  for: always,
+  git: gitReadsOnly,
+  // The repository's own checks.
+  node: (args) =>
+    /^(\.\/)?scripts\/check-[\w-]+\.mjs$/.test(args[0]?.text ?? ""),
+  npx: npxReadsOnly,
+  npm: npmReadsOnly,
+};
+
+/**
+ * Whether a command line (its simpleCommands()) only reads: every command is
+ * one of READ_ONLY with arguments that keep it so, no redirect writes to a
+ * file, and no variable is set (PATH, GIT_EXTERNAL_DIFF or NODE_OPTIONS can
+ * make a reading command run other code). Such a line changes no file, so
+ * no guard asks about it.
+ */
+export function isReadOnly(commands) {
+  return commands.every(
+    (command) =>
+      command.assignments.length === 0 &&
+      command.redirects.every(readsOnly) &&
+      (command.name === undefined ||
+        (Object.hasOwn(READ_ONLY, command.name) &&
+          READ_ONLY[command.name](command.args))),
+  );
 }
 
 // --- Which files the dependency guard watches -------------------------------
@@ -1295,10 +1783,8 @@ export function pathMatcher(files, distinct) {
   };
 }
 
-const isGuardedPath = pathMatcher(
-  GUARDED_FILES,
-  (name) => !name.startsWith("settings"),
-);
+const distinct = (name) => !name.startsWith("settings");
+const isGuardedPath = pathMatcher(GUARDED_FILES, distinct);
 const isBareSettings = (text) =>
   /^(?:\.\/)?settings(\.local)?\.json$/.test(normalise(text));
 const isGuardedWord = (target, options) =>
@@ -1306,6 +1792,75 @@ const isGuardedWord = (target, options) =>
   isBareSettings(target.text) ||
   isNpmrcName(basename(normalise(target.text))) ||
   isShrinkwrapName(basename(normalise(target.text)));
+
+// What each guarded file holds for this guard, and the risk of changing it,
+// as the user reads them.
+const ABOUT = {
+  "package.json": ["the npm overrides", OVERRIDE_RISK],
+  ".npmrc": ["npm's settings", NPMRC_RISK],
+  "npm-shrinkwrap.json": ["a second npm lockfile", SHRINKWRAP_RISK],
+  ".github/dependency-overrides.json": [
+    "the approvals of npm overrides",
+    APPROVALS_RISK,
+  ],
+  ".github/workflows/ci.yml": ["the dependency-audit job", AUDIT_RISK],
+  ".github/workflows/ci.yaml": ["the dependency-audit job", AUDIT_RISK],
+  "scripts/check-dependency-policy.mjs": [
+    "the dependency policy check",
+    CHECK_RISK,
+  ],
+  ".claude/hooks/dependency-guard.mjs": ["the dependency guard", GUARD_RISK],
+  ".claude/settings.json": ["the hook settings", SETTINGS_RISK],
+  ".claude/settings.local.json": ["the hook settings", SETTINGS_RISK],
+  "AGENTS.md": ["the npm override and audit rules (section 7)", RULES_RISK],
+};
+
+/**
+ * Which guarded file a shell word names, for the user: the one file of
+ * `files` it names, or (a folder, a glob, a name of several) null.
+ */
+export function namedFile(text, files, distinctName) {
+  const named = files.filter((file) => pathMatcher([file], distinctName)(text));
+  return named.length === 1 ? named[0] : null;
+}
+
+/** "this folder" for ".", else the word as written. */
+export const shownWord = (text) =>
+  /^(\.\/?)?$/.test(text) ? "this folder" : text;
+
+/**
+ * A finding that asks about a shell command that may change the guarded file
+ * named by the word `text` (`how`: VIA_GIT, VIA_SHELL or VIA_UNREADABLE).
+ */
+function shellAsk(why, text, how) {
+  const name = basename(normalise(text).replace(/\/+$/, ""));
+  const file = isNpmrcName(name)
+    ? ".npmrc"
+    : isShrinkwrapName(name)
+      ? "npm-shrinkwrap.json"
+      : isBareSettings(text)
+        ? ".claude/settings.json"
+        : namedFile(text, GUARDED_FILES, distinct);
+  const [part, risk] = ABOUT[file] ?? [
+    "the dependency policy files",
+    AUDIT_RISK,
+  ];
+  return ask(
+    why,
+    { verb: "May change", part, file: shownWord(text), how },
+    risk,
+  );
+}
+
+/**
+ * A finding that refuses a shell command that writes the guarded file `what`
+ * itself (`how`: "from the shell" or "with inline code").
+ */
+export const refuse = (what, how = "from the shell") => ({
+  decision: "deny",
+  why: `writes ${what} ${how}`,
+  refusal: USE_EDIT,
+});
 
 // Code that writes or removes files: node's fs, python's open() and os,
 // perl's and awk's open and print >.
@@ -1315,9 +1870,20 @@ const CODE_WRITES =
 /** Whether inline code (node -e, python -c, ...) writes or removes files. */
 export const writesFiles = (code) => CODE_WRITES.test(code);
 
-/** The guarded file a code string writes, as named in it, or null. */
-function codeTarget(code) {
-  return writesFiles(code) ? (code.match(GUARDED_NAMES)?.[0] ?? null) : null;
+// Printing: process.stdout.write(), sys.stderr.write() and the like.
+const PRINTS = /\b(?:stdout|stderr)\.write\(/g;
+
+/**
+ * The guarded file inline code may write, as named in it (`names`), or null:
+ * { file, sure }, `sure` unless all it does that looks like a write is
+ * printing (`process.stdout.write(readFileSync("AGENTS.md"))`), which the
+ * guard cannot tell from a write.
+ */
+export function inlineWrite(code, names) {
+  const file = writesFiles(code) ? code.match(names)?.[0] : undefined;
+  return file === undefined
+    ? null
+    : { file, sure: writesFiles(code.replace(PRINTS, "")) };
 }
 
 /**
@@ -1371,8 +1937,41 @@ const NPM_VALUES = [
 ];
 const OVERRIDE_KEY = /\b(overrides|resolutions)\b/;
 
-/** Why an npm, yarn or pnpm command needs approval, or null. */
+/** What an npm, yarn or pnpm command needs approval for (a finding), or null. */
 function packageManagerChange(command, exported) {
+  const why = whyPackageManager(command, exported);
+  if (why === null) return null;
+  const [text, risk] = [
+    ["sets yarn", "Sets yarn resolutions or pnpm overrides.", OVERRIDE_RISK],
+    [
+      "sets npm",
+      "Changes the npm overrides in package.json, through npm.",
+      OVERRIDE_RISK,
+    ],
+    [
+      "changes npm's",
+      "Changes npm's audit settings, through npm config.",
+      NPM_SETTINGS_RISK,
+    ],
+    [
+      "creates or writes an .npmrc",
+      "Writes an .npmrc in the repository, through npm config.",
+      NPMRC_RISK,
+    ],
+    [
+      "creates or writes an npm-shrinkwrap",
+      "Creates npm-shrinkwrap.json, a second npm lockfile, through npm shrinkwrap.",
+      SHRINKWRAP_RISK,
+    ],
+    ["runs", "Runs npm audit fix --force.", FORCE_RISK],
+  ]
+    .find(([start]) => why.startsWith(start))
+    .slice(1);
+  return ask(why, { text }, risk);
+}
+
+/** Why an npm, yarn or pnpm command needs approval, or null. */
+function whyPackageManager(command, exported) {
   const base = command.name === undefined ? "" : basename(command.name);
   const texts = command.args.map((arg) => arg.text);
   if (base === "yarn" || base === "pnpm") {
@@ -1454,7 +2053,12 @@ function packageManagerChange(command, exported) {
 const shell = (what) =>
   `may change ${what} from the shell, where the guard cannot see what changes`;
 
-/** Why a shell command needs approval, or null. */
+/**
+ * What a shell command needs approval for (a finding), or null: a command
+ * line that only reads passes; one that writes a guarded file itself is
+ * refused (a deny finding); one that may change a guarded file in a way the
+ * guard cannot show asks.
+ */
 export function commandChange(command) {
   let commands;
   try {
@@ -1463,9 +2067,14 @@ export function commandChange(command) {
     if (!(error instanceof ShellSyntaxError)) throw error;
     const file = command.match(GUARDED_NAMES)?.[0];
     return file
-      ? `${shell(file)}, and the guard could not read the command (${error.message})`
+      ? shellAsk(
+          `${shell(file)}, and the guard could not read the command (${error.message})`,
+          file,
+          VIA_UNREADABLE,
+        )
       : null;
   }
+  if (isReadOnly(commands)) return null;
   // Variables set anywhere on the line (export NPM_CONFIG_FORCE=true; ...).
   const exported = commands.flatMap((c) => [
     ...c.assignments,
@@ -1474,19 +2083,19 @@ export function commandChange(command) {
       : []),
   ]);
 
-  for (const c of commands) {
-    const what = packageManagerChange(c, exported);
-    if (what) return what;
-  }
-
+  const asks = commands
+    .map((c) => packageManagerChange(c, exported))
+    .filter(Boolean);
   for (const c of commands) {
     for (const write of writesOf(c)) {
       if (write.code !== undefined) {
-        const file = codeTarget(write.code);
-        if (file) return shell(file);
+        const found = inlineWrite(write.code, GUARDED_NAMES);
+        if (found?.sure) return refuse(found.file, "with inline code");
+        if (found)
+          asks.push(shellAsk(shell(found.file), found.file, VIA_SHELL));
       } else if (write.unknown !== undefined) {
         const file = guardedMention(commands);
-        if (file) return shell(file);
+        if (file) asks.push(shellAsk(shell(file), file, via(write)));
       } else if (
         write.ifDirectory &&
         !isGuardedWord(write.ifDirectory, { tree: true })
@@ -1494,79 +2103,146 @@ export function commandChange(command) {
         // cp x dir/: only a guarded directory makes dir/x a guarded file.
         continue;
       } else if (isGuardedWord(write.target, { tree: write.tree })) {
-        return shell(write.target.text);
+        if (!write.git) return refuse(write.target.text);
+        asks.push(
+          shellAsk(shell(write.target.text), write.target.text, VIA_GIT),
+        );
       } else if (write.target.dynamic) {
         const file = guardedMention(commands);
-        if (file) return shell(file);
+        if (file) asks.push(shellAsk(shell(file), file, VIA_SHELL));
       }
     }
   }
-  return null;
+  return asks[0] ?? null;
 }
+
+/** How a write changes its file: through git, or the shell. */
+const via = (write) => (write.git ? VIA_GIT : VIA_SHELL);
 
 // --- Decision -------------------------------------------------------------
 
-/** The hook's answer: ask in the modes where someone is asked, deny otherwise. */
-export function respond(mode, what) {
-  const output =
-    mode === undefined || ASK_MODES.has(mode)
-      ? {
-          permissionDecision: "ask",
-          permissionDecisionReason: `Dependency policy: this call ${what}. ${RISKS} Approve only if Claude has explained in the chat what changes, which advisory it addresses and why no real fix (upgrade, replace or remove the package) is possible. See AGENTS.md, section 7.`,
-          additionalContext:
-            "This call touched the dependency policy and needed the user's approval. If you have not explained it in the chat yet, do it now: what changes, which advisory it addresses, why no real fix is possible, and the risks (AGENTS.md, section 7).",
-        }
-      : {
-          permissionDecision: "deny",
-          permissionDecisionReason: `Blocked by the dependency policy guard (.claude/hooks/dependency-guard.mjs): this call ${what}. In the "${mode}" permission mode no one would be asked to approve it. Do not try another way (another tool or a shell edit). Stop and tell the user in the chat what exactly you want to change, which advisory or problem it addresses, why no real fix (upgrade, replace or remove the package) is possible, and the risks: ${RISKS} The user can make the change themselves, or switch to the default permission mode so they are asked.`,
-        };
-  return { hookSpecificOutput: { hookEventName: "PreToolUse", ...output } };
+/**
+ * The hook's answer to a finding: refuse what is refused in every mode; ask
+ * in the modes where someone is asked, with the plain text; deny otherwise,
+ * telling Claude why.
+ */
+export function respond(mode, finding) {
+  const deny = (reason) => ({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: reason,
+    },
+  });
+  if (finding.decision === "deny") {
+    return deny(
+      `Refused by the dependency policy guard (.claude/hooks/dependency-guard.mjs): this call ${finding.why}. ${finding.refusal}`,
+    );
+  }
+  if (mode === undefined || ASK_MODES.has(mode)) return askAnswer([finding]);
+  return deny(
+    `Blocked by the dependency policy guard (.claude/hooks/dependency-guard.mjs): this call ${finding.why}. In the "${mode}" permission mode no one would be asked to approve it. Do not try another way (another tool or a shell edit). Stop and tell the user in the chat what exactly you want to change, which advisory or problem it addresses, why no real fix (upgrade, replace or remove the package) is possible, and the risks: ${RISKS} The user can make the change themselves, or switch to the default permission mode so they are asked.`,
+  );
 }
 
+/** A path as the user reads it: relative to the session's directory. */
+export const shownPath = (path, cwd) => {
+  const base =
+    typeof cwd === "string" ? normalise(cwd).replace(/\/+$/, "") : "";
+  return base && path.startsWith(`${base}/`)
+    ? path.slice(base.length + 1)
+    : path;
+};
+
 /**
- * The hook's answer to a parsed PreToolUse input ({ tool_name, tool_input,
- * permission_mode, cwd, ... }), or null to let the call through. `readFile`
- * gives a file's current content ("" when it does not exist), for the diff of
- * Edit and MultiEdit. An input that is not an object throws; any other error
- * asks or denies when the call names a guarded file.
+ * The guard's finding for a parsed PreToolUse input ({ tool_name,
+ * tool_input, permission_mode, cwd, ... }), or null to let the call through.
+ * `readFile` gives a file's current content ("" when it does not exist), for
+ * the diff of Edit and MultiEdit. An input that is not an object throws; any
+ * other error asks when the call names a guarded file.
  */
-export function decide(input, { readFile = readCurrent } = {}) {
+export function findingOf(input, { readFile = readCurrent } = {}) {
   const tool = input.tool_name;
   const args = input.tool_input ?? {};
-  const mode = input.permission_mode;
   try {
-    let what = null;
-    if (tool === "Bash") {
-      what = commandChange(String(args.command ?? ""));
-    } else if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
+    if (tool === "Bash") return commandChange(String(args.command ?? ""));
+    if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
       const path = normalise(String(args.file_path ?? ""));
       const before = lf(readFile(path));
-      what = fileChange(path, before, contentAfter(tool, args, before));
+      return fileChange(
+        path,
+        before,
+        contentAfter(tool, args, before),
+        shownPath(path, input.cwd),
+      );
     }
-    return what ? respond(mode, what) : null;
+    return null;
   } catch (error) {
     // Never let a bug wave a guarded change through.
-    const target = String(args.file_path ?? args.command ?? "");
-    return GUARDED_NAMES.test(normalise(target))
-      ? respond(
-          mode,
+    const target = normalise(String(args.file_path ?? args.command ?? ""));
+    const file = target.match(GUARDED_NAMES)?.[0];
+    return file
+      ? ask(
           `touches a guarded file, and the guard could not check it (${error.message})`,
+          {
+            text: `May change ${file}, and the dependency guard could not check how (${error.message}).`,
+          },
+          AUDIT_RISK,
         )
       : null;
   }
 }
 
+/** The hook's answer to a parsed PreToolUse input, or null (findingOf()). */
+export function decide(input, options) {
+  const finding = findingOf(input, options);
+  return finding ? respond(input.permission_mode, finding) : null;
+}
+
 // --- CLI ------------------------------------------------------------------
+
+/** Whether someone is asked in a permission mode. */
+export const asksPerson = (mode) => mode === undefined || ASK_MODES.has(mode);
+
+/**
+ * The findings of the other guards for the same input, by name (see
+ * speak()): `others` gives each guard's module (a URL, whose findingOf() is
+ * called) or a function that returns its finding. Undefined for a guard that
+ * fails.
+ */
+export async function findingsOf(others, input, options) {
+  const found = {};
+  for (const [name, source] of Object.entries(others)) {
+    try {
+      found[name] =
+        typeof source === "function"
+          ? await source(input, options)
+          : (await import(source.href)).findingOf(input, options);
+    } catch {
+      found[name] = undefined;
+    }
+  }
+  return found;
+}
+
+/** The other two guards, which run next to this one. */
+export const OTHERS = {
+  quality: new URL("./quality-gate-guard.mjs", import.meta.url),
+  action: new URL("./action-guards-guard.mjs", import.meta.url),
+};
 
 /**
  * Reads the hook input from stdin and writes the answer to stdout. Input that
  * is not JSON is let through without an answer; an input that is not an
- * object throws, so the hook exits with an error and the call is blocked.
+ * object throws (rejects), so the hook exits with an error and the call is
+ * blocked. When it asks, it first works out with the other guards (`others`)
+ * which of them asks (speak()).
  */
-export function main({
+export async function main({
   readStdin = () => readFileSync(0, "utf8"),
   write = (text) => process.stdout.write(text),
   readFile = readCurrent,
+  others = OTHERS,
 } = {}) {
   let input;
   try {
@@ -1574,7 +2250,13 @@ export function main({
   } catch {
     return;
   }
-  const answer = decide(input, { readFile });
+  const finding = findingOf(input, { readFile });
+  if (finding === null) return;
+  let answer = respond(input.permission_mode, finding);
+  if (finding.decision === "ask" && asksPerson(input.permission_mode)) {
+    const findings = await findingsOf(others, input, { readFile });
+    answer = speak("dependency", { ...findings, dependency: finding }, answer);
+  }
   if (answer) write(JSON.stringify(answer));
 }
 
@@ -1587,4 +2269,12 @@ function isEntryPoint() {
   }
 }
 
-if (isEntryPoint()) main();
+/** Runs main(); a failure (a null input) exits with an error, which blocks the call. */
+export function run(start = main) {
+  return start().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+if (isEntryPoint()) run();

@@ -9,17 +9,21 @@
 // commit (it may be that action renamed). A stricter entry, any other new
 // action with a guard, a removed entry and a reordering go through. It also asks before a change to this guard, the check
 // (scripts/check-action-guards.mjs), .claude/settings.json (which turns it
-// off), the CI step that runs the check, or section 8 of AGENTS.md. In a
+// off), the CI step that runs the check, or section 8 of AGENTS.md, in a
+// short, plain prompt: what changes, and its risk. In a
 // permission mode where no one would be asked (acceptEdits,
 // bypassPermissions, dontAsk) it blocks the call and tells Claude to explain
 // the change to the user instead.
 //
-// For Bash it reads the command the way the shell does and asks when a
-// command may write one of those files (a redirect, `sed -i`, `cp`, `mv`,
-// `rm`, `tee`, `git checkout -- <path>`, inline code of node, python and
-// perl, any command it does not know to only read them): there it cannot
-// see what changes. A file that is only read, or only named in a commit
-// message, a PR body or a heredoc, does not count.
+// For Bash it reads the command the way the shell does. A command line that
+// only reads (isReadOnly() of dependency-guard.mjs) passes. A command that
+// writes one of those files itself (a redirect, `sed -i`, `cp`, `mv`, `rm`,
+// `tee`, `patch`, inline code of node, python and perl) is refused in every
+// mode: the change belongs in an Edit, whose diff the user sees. Any other
+// command that may write one of them (`git checkout -- <path>`, a command it
+// does not know to only read them, a write it cannot follow) asks: there it
+// cannot see what changes. A file that is only read, or only named in a
+// commit message, a PR body or a heredoc, does not count.
 //
 // This is a speed bump for agents, not the gate: a determined shell command
 // can get past it. The gate is scripts/check-action-guards.mjs in CI, which
@@ -35,7 +39,8 @@
 // would be asked.
 //
 // decide() is the whole decision as a function of the hook input (tested in
-// action-guards-guard.test.mjs); main() reads stdin and writes the answer.
+// action-guards-guard.test.mjs); main() reads stdin, agrees with the other
+// guards who asks (speak() of dependency-guard.mjs), and writes the answer.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname } from "node:path";
@@ -47,6 +52,41 @@ export const SECTION_HEADING =
   "## 8. SERVER ACTION GUARDS AND LOOSENING APPROVALS";
 const RISKS =
   "A weaker entry in scripts/action-guards.json lets more people call a Server Action: requireAuth lets every signed-in Schulbegleiter in, public anyone on the internet, and the action may read or change other people's data, including data about children. An approval record says a person decided that.";
+const CONTEXT =
+  "If you have not explained it in the chat yet, do it now: which action gets weaker, who can call it then, why, and the risks (AGENTS.md, section 8). Record only an approval the user gave, with their GitHub login.";
+
+// What the user reads (see the findings in dependency-guard.mjs). The
+// sentences that dependency-guard.mjs shares are repeated here, so that this
+// guard can still say them while that file cannot be loaded; a test keeps
+// them the same.
+const EXPLAINED =
+  "Approve only if Claude has explained this change in the chat first.";
+const RULES_RISK =
+  "Weaker rules there let agents skip these checks without asking.";
+const SETTINGS_RISK = "A change there can switch the guard hooks off.";
+const GUARD_RISK = "A weaker guard stops asking before such changes.";
+const TABLE_RISK =
+  "More people could then call the action, and it may read or change other people's data, including data about children.";
+const APPROVAL_RISK =
+  "An approval record says that a person agreed to a weaker guard.";
+const CHECK_RISK = "A weaker check lets a weaker guard merge unnoticed.";
+const CI_RISK = "Without that check, a weaker guard can merge unnoticed.";
+const FILES_RISK =
+  "A weaker Server Action guard lets more people call an action, which may reach data about children.";
+
+/** A finding that asks; `say` and `risk` for the user, `why` for Claude. */
+const ask = (why, say, risk) => ({
+  decision: "ask",
+  why,
+  say,
+  risk,
+  context: `The guard asked because this call ${why}. ${CONTEXT}`,
+});
+/** "Changes <part> in <file>." */
+const changes = (part, file) => ({ verb: "Changes", part, file });
+/** The prompt for one finding (promptText() of dependency-guard.mjs for one). */
+const plainText = ({ say, risk }) =>
+  `${say.text ?? `${say.verb} ${say.part} in ${say.file}${say.how ?? ""}.`} ${risk} ${EXPLAINED}`;
 
 // --- What a call would change ---------------------------------------------
 
@@ -132,6 +172,7 @@ export function entriesOf(text) {
         value,
         level: levelOf(value),
         approval: isObject(value) ? value.approval : undefined,
+        action,
       });
     }
   }
@@ -148,6 +189,15 @@ export function entriesOf(text) {
  * guard, a removed entry or record and a new order need none.
  */
 export function tableChanges(before, after, committed = null) {
+  return tableFindings(before, after, committed).map((change) => change.why);
+}
+
+/**
+ * The changes of tableChanges() as { why, part, approval }: `why` for
+ * Claude, `part` for the user ("the guard of the Server Action `x` (...)"),
+ * `approval` for a change of an approval record only.
+ */
+function tableFindings(before, after, committed) {
   const old = entriesOf(before);
   const now = entriesOf(after);
   let earlier = new Map();
@@ -166,20 +216,24 @@ export function tableChanges(before, after, committed = null) {
         a === undefined || LEVELS.indexOf(a) < LEVELS.indexOf(b) ? b : a,
       undefined,
     );
-  const goneNames = [
-    ...new Set(
-      gone
-        .filter(([, entry]) => entry.level === strictest)
-        .map(([name]) => name),
-    ),
+  const goneAtStrictest = gone.filter(([, entry]) => entry.level === strictest);
+  const goneNames = [...new Set(goneAtStrictest.map(([name]) => name))].join(
+    ", ",
+  );
+  const goneActions = [
+    ...new Set(goneAtStrictest.map(([, entry]) => `\`${entry.action}\``)),
   ].join(", ");
   const changes = [];
+  const add = (why, part, approval = false) =>
+    changes.push({ why, part, approval });
   for (const [name, entry] of now) {
     const previous = old.get(name);
     if (isDeepStrictEqual(previous?.value, entry.value)) continue;
+    const action = `the Server Action \`${entry.action}\``;
     if (entry.level === undefined) {
-      changes.push(
+      add(
         `makes ${name} ${JSON.stringify(entry.value)}, which the guard cannot rank`,
+        `the guard of ${action} (to a value the guard cannot rank)`,
       );
       continue;
     }
@@ -188,24 +242,36 @@ export function tableChanges(before, after, committed = null) {
       strictest !== undefined &&
       LEVELS.indexOf(entry.level) < LEVELS.indexOf(strictest)
     ) {
-      changes.push(
+      add(
         `adds ${name} as ${entry.level} while ${goneNames} (${strictest}) is gone, possibly the same action renamed`,
+        `the guard of the new Server Action \`${entry.action}\` (${entry.level}, while ${goneActions} with ${strictest} is gone, maybe renamed)`,
       );
     } else if (previous === undefined) {
-      if (entry.level === "public") changes.push(`adds ${name} as public`);
+      if (entry.level === "public") {
+        add(
+          `adds ${name} as public`,
+          `the guard of the new Server Action \`${entry.action}\` (public)`,
+        );
+      }
     } else if (previous.level === undefined) {
-      changes.push(
+      add(
         `changes ${name} from ${JSON.stringify(previous.value)}, which the guard cannot rank`,
+        `the guard of ${action} (from a value the guard cannot rank)`,
       );
     } else if (LEVELS.indexOf(entry.level) < LEVELS.indexOf(previous.level)) {
-      changes.push(`loosens ${name} from ${previous.level} to ${entry.level}`);
+      add(
+        `loosens ${name} from ${previous.level} to ${entry.level}`,
+        `the guard of ${action} (${previous.level} to ${entry.level})`,
+      );
     }
     if (
       entry.approval !== undefined &&
       !isDeepStrictEqual(entry.approval, previous?.approval)
     ) {
-      changes.push(
+      add(
         `${previous?.approval === undefined ? "adds" : "changes"} the approval record of ${name}`,
+        `the approval record of ${action}`,
+        true,
       );
     }
   }
@@ -277,40 +343,83 @@ export function guardSection(text) {
 }
 
 /**
- * Why a file change needs approval, or null. `committed`: the table at HEAD,
- * for an edit of the table (see tableChanges()).
+ * What a file change needs approval for (a finding), or null. `committed`:
+ * the table at HEAD, for an edit of the table (see tableChanges()). `shown`:
+ * the path as the user reads it (relative to the session's directory).
  */
-export function fileChange(path, before, after, committed = null) {
+export function fileChange(
+  path,
+  before,
+  after,
+  committed = null,
+  shown = path,
+) {
   if (before === after) return null;
   const name = basename(path);
   if (path.endsWith("/scripts/action-guards.json")) {
-    let changes;
+    let found;
     try {
-      changes = tableChanges(before || "{}", after, committed);
+      found = tableFindings(before || "{}", after, committed);
     } catch (error) {
-      return `edits scripts/action-guards.json into something the guard cannot read (${error.message}), so it cannot tell whether an entry gets weaker`;
+      return ask(
+        `edits scripts/action-guards.json into something the guard cannot read (${error.message}), so it cannot tell whether an entry gets weaker`,
+        {
+          text: `Makes ${shown} unreadable for the guard (${error.message}), so it cannot tell whether a Server Action gets a weaker guard.`,
+        },
+        TABLE_RISK,
+      );
     }
-    return changes.length > 0
-      ? `${changes.join(", ")} in scripts/action-guards.json`
+    const parts = [...new Set(found.map((change) => change.part))];
+    return found.length > 0
+      ? ask(
+          `${found.map((change) => change.why).join(", ")} in scripts/action-guards.json`,
+          changes(
+            parts.length < 3
+              ? parts.join(" and ")
+              : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`,
+            shown,
+          ),
+          found.every((change) => change.approval) ? APPROVAL_RISK : TABLE_RISK,
+        )
       : null;
   }
-  if (
-    path.endsWith(`/scripts/${CHECK}`) ||
-    path.endsWith("/.claude/hooks/action-guards-guard.mjs")
-  ) {
-    return `changes the enforcement of the Server Action guard table (${name})`;
+  if (path.endsWith(`/scripts/${CHECK}`)) {
+    return ask(
+      `changes the enforcement of the Server Action guard table (${name})`,
+      changes("the Server Action guard check", shown),
+      CHECK_RISK,
+    );
+  }
+  if (path.endsWith("/.claude/hooks/action-guards-guard.mjs")) {
+    return ask(
+      `changes the enforcement of the Server Action guard table (${name})`,
+      changes("the Server Action guard hook", shown),
+      GUARD_RISK,
+    );
   }
   if (/\/\.claude\/settings(\.local)?\.json$/.test(path)) {
-    return `changes .claude/${name}, which can turn the Server Action guard hook off`;
+    return ask(
+      `changes .claude/${name}, which can turn the Server Action guard hook off`,
+      changes("the hook settings", shown),
+      SETTINGS_RISK,
+    );
   }
   if (/\/\.github\/workflows\/ci\.ya?ml$/.test(path)) {
     return checkSteps(before) === checkSteps(after)
       ? null
-      : `changes how CI runs ${CHECK} (the step, its job's settings or its checkout) in .github/workflows/${name}`;
+      : ask(
+          `changes how CI runs ${CHECK} (the step, its job's settings or its checkout) in .github/workflows/${name}`,
+          changes("how CI runs the Server Action guard check", shown),
+          CI_RISK,
+        );
   }
   if (name === "AGENTS.md") {
     return guardSection(before) !== guardSection(after)
-      ? "changes section 8 of AGENTS.md (Server Action guards and loosening approvals)"
+      ? ask(
+          "changes section 8 of AGENTS.md (Server Action guards and loosening approvals)",
+          changes("the Server Action guard rules (section 8)", shown),
+          RULES_RISK,
+        )
       : null;
   }
   return null;
@@ -610,7 +719,10 @@ function gitCommand(args) {
   return { sub: args[i]?.text, rest: args.slice(i + 1) };
 }
 
-/** Why one simple command may write a guarded file, or null. */
+/**
+ * What one simple command may write that is guarded, or null: the word (its
+ * text), or { target, git } for what git changes on the way.
+ */
 function writes(command, mentioned) {
   const { name, args, input, from, fed } = command;
   for (const { op, target } of command.redirects) {
@@ -664,7 +776,7 @@ function writes(command, mentioned) {
     const { sub, rest } = gitCommand(args);
     if (sub === undefined || GIT_READS.has(sub)) return null;
     if (GIT_UNNAMED.has(sub)) {
-      return mentioned ? `git ${sub}` : null;
+      return mentioned ? { target: `git ${sub}`, git: true } : null;
     }
     const operands = guard.getopt(rest, [
       "-b",
@@ -676,7 +788,7 @@ function writes(command, mentioned) {
       "--pathspec-from-file",
     ]).operands;
     const hit = operands.find((w) => namesGuarded(w, { tree: true }));
-    return hit ? hit.text : null;
+    return hit ? { target: hit.text, git: true } : null;
   }
   if (base in INTERPRETERS) {
     const opts = guard.getopt(args, [
@@ -740,14 +852,14 @@ const shell = (what) =>
   `may change ${what} from the shell, where the guard cannot see what changes`;
 
 /**
- * Whether a command line names a guarded file in a word, a redirect or a
- * variable it sets (`F=scripts/action-guards.json; cp x "$F"`), so that a
- * write it cannot follow (to "$F", by `git apply`) may be to one. Heredoc
- * bodies are data and do not count: a PR body may name every file.
+ * The guarded file a command line names in a word, a redirect or a variable
+ * it sets (`F=scripts/action-guards.json; cp x "$F"`), or null: a write it
+ * cannot follow (to "$F", by `git apply`) may be to it. Heredoc bodies are
+ * data and do not count: a PR body may name every file.
  */
 function mentions(commands) {
-  return commands.some((command) =>
-    [
+  for (const command of commands) {
+    for (const w of [
       ...(command.name === undefined ? [] : [word(command.name)]),
       ...command.args,
       ...command.redirects.map((redirect) => redirect.target),
@@ -758,11 +870,73 @@ function mentions(commands) {
         dynamic: true,
         quoted: false,
       })),
-    ].some((w) => namesGuarded(w) || (w.dynamic && GUARDED_NAMES.test(w.text))),
+    ]) {
+      if (namesGuarded(w)) return w.text;
+      if (w.dynamic && GUARDED_NAMES.test(w.text)) {
+        return w.text.match(GUARDED_NAMES)[0];
+      }
+    }
+  }
+  return null;
+}
+
+// What each guarded file holds for this guard, and the risk of changing it,
+// as the user reads them.
+const ABOUT = {
+  "scripts/action-guards.json": ["the Server Action guards", TABLE_RISK],
+  [`scripts/${CHECK}`]: ["the Server Action guard check", CHECK_RISK],
+  ".claude/hooks/action-guards-guard.mjs": [
+    "the Server Action guard hook",
+    GUARD_RISK,
+  ],
+  ".claude/settings.json": ["the hook settings", SETTINGS_RISK],
+  ".claude/settings.local.json": ["the hook settings", SETTINGS_RISK],
+  ".github/workflows/ci.yml": [
+    "how CI runs the Server Action guard check",
+    CI_RISK,
+  ],
+  ".github/workflows/ci.yaml": [
+    "how CI runs the Server Action guard check",
+    CI_RISK,
+  ],
+  "AGENTS.md": ["the Server Action guard rules (section 8)", RULES_RISK],
+};
+
+/** The guarded file a word names by its name (dd's `of=` too), or undefined. */
+const fileNamed = (text) => {
+  const path = normalise(text.replace(/^-*[\w-]+=/, "")).replace(/\/+$/, "");
+  return /[*?[{]/.test(path)
+    ? undefined
+    : GUARDED_FILES.find((file) => basename(file) === basename(path));
+};
+
+/**
+ * A finding that asks about a shell command that may change a guarded file:
+ * `target` is what it writes (a guarded file, a folder or glob above some,
+ * or a word or a git command that may stand for one, then shown as the
+ * guarded file the line names: `mentioned`).
+ */
+function shellAsk(why, target, mentioned, how) {
+  const standsFor = /^git |[$`]/.test(target);
+  const named =
+    fileNamed(target) !== undefined ? target : standsFor ? mentioned : null;
+  const [part, risk] = (named && ABOUT[fileNamed(named)]) ?? [
+    "the Server Action guard files",
+    FILES_RISK,
+  ];
+  return ask(
+    why,
+    { verb: "May change", part, file: guard.shownWord(named ?? target), how },
+    risk,
   );
 }
 
-/** Why a shell command needs approval, or null. */
+/**
+ * What a shell command needs approval for (a finding), or null: a command
+ * line that only reads passes; one that writes a guarded file itself is
+ * refused; one that may change a guarded file in a way the guard cannot
+ * show asks.
+ */
 export function commandChange(command) {
   let commands;
   try {
@@ -771,99 +945,192 @@ export function commandChange(command) {
     if (!(error instanceof guard.ShellSyntaxError)) throw error;
     const file = command.match(GUARDED_NAMES)?.[0];
     return file
-      ? `${shell(file)}, and the guard could not read the command (${error.message})`
+      ? shellAsk(
+          `${shell(file)}, and the guard could not read the command (${error.message})`,
+          file,
+          null,
+          guard.VIA_UNREADABLE,
+        )
       : null;
+  }
+  if (guard.isReadOnly(commands)) return null;
+  // What the commands write themselves, as the dependency guard reads it.
+  for (const c of commands) {
+    for (const write of guard.writesOf(c)) {
+      if (write.code !== undefined) {
+        // Code that may only print is asked about below.
+        const found = guard.inlineWrite(write.code, GUARDED_NAMES);
+        if (found?.sure) return guard.refuse(found.file, "with inline code");
+      } else if (
+        write.target !== undefined &&
+        !write.git &&
+        !(
+          write.ifDirectory &&
+          !isGuarded(write.ifDirectory.text, { tree: true })
+        ) &&
+        isGuarded(write.target.text, { tree: write.tree })
+      ) {
+        return guard.refuse(write.target.text);
+      }
+    }
   }
   const mentioned = mentions(commands);
   for (const c of commands) {
-    const target = writes(c, mentioned);
-    if (target !== null) return shell(target);
+    const found = writes(c, mentioned);
+    if (found !== null) {
+      const { target, git } =
+        typeof found === "string" ? { target: found } : found;
+      return shellAsk(
+        shell(target),
+        target,
+        mentioned,
+        git ? guard.VIA_GIT : guard.VIA_SHELL,
+      );
+    }
   }
   return null;
 }
 
 /**
- * Why a shell command needs approval while the shell reader cannot be loaded
- * (`error`): every command does, because a command that writes a guarded
+ * The finding for a shell command while the shell reader cannot be loaded
+ * (`error`): every command asks, because a command that writes a guarded
  * file need not name it (`rm -r scripts`, a variable, a patch).
  */
-const withoutReader = (error) =>
-  `runs a shell command, and the guard could not load its shell reader from .claude/hooks/dependency-guard.mjs (${String(error.message).split("\n")[0]}), so it cannot tell what the command changes. Fix that file (merge-conflict markers, a syntax error) with Edit or Write, which the guard still checks`;
+const withoutReader = (error) => {
+  const reason = String(error.message).split("\n")[0];
+  return ask(
+    `runs a shell command, and the guard could not load its shell reader from .claude/hooks/dependency-guard.mjs (${reason}), so it cannot tell what the command changes. Fix that file (merge-conflict markers, a syntax error) with Edit or Write, which the guard still checks`,
+    {
+      text: `May change the Server Action guard files: the guard could not load its shell reader (.claude/hooks/dependency-guard.mjs: ${reason}), so it cannot tell what this command changes.`,
+    },
+    FILES_RISK,
+  );
+};
 
 // --- Decision -------------------------------------------------------------
 
-/** The hook's answer: ask in the modes where someone is asked, deny otherwise. */
-export function respond(mode, what) {
-  const output =
-    mode === undefined || ASK_MODES.has(mode)
-      ? {
-          permissionDecision: "ask",
-          permissionDecisionReason: `Server Action guards: this call ${what}. ${RISKS} Approve only if Claude has explained in the chat which action gets weaker, who can call it then, and why that is right. See AGENTS.md, section 8.`,
-          additionalContext:
-            "This call touched the Server Action guard table or its enforcement and needed the user's approval. If you have not explained it in the chat yet, do it now: which action gets weaker, who can call it then, why, and the risks (AGENTS.md, section 8). Record only an approval the user gave, with their GitHub login.",
-        }
-      : {
-          permissionDecision: "deny",
-          permissionDecisionReason: `Blocked by the Server Action guard hook (.claude/hooks/action-guards-guard.mjs): this call ${what}. In the "${mode}" permission mode no one would be asked to approve it. Do not try another way (another tool or a shell edit). Stop and tell the user in the chat which action you want to make weaker, who could call it then, why, and the risks: ${RISKS} The user can make the change themselves, or switch to the default permission mode so they are asked.`,
-        };
-  return { hookSpecificOutput: { hookEventName: "PreToolUse", ...output } };
+/**
+ * The hook's answer to a finding: refuse in every mode a shell write of a
+ * guarded file; ask in the modes where someone is asked, with the plain
+ * text; deny otherwise, telling Claude why.
+ */
+export function respond(mode, finding) {
+  const deny = (reason) => ({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: reason,
+    },
+  });
+  if (finding.decision === "deny") {
+    return deny(
+      `Refused by the Server Action guard hook (.claude/hooks/action-guards-guard.mjs): this call ${finding.why}. ${finding.refusal}`,
+    );
+  }
+  if (mode === undefined || ASK_MODES.has(mode)) {
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "ask",
+        permissionDecisionReason: plainText(finding),
+        additionalContext: finding.context,
+      },
+    };
+  }
+  return deny(
+    `Blocked by the Server Action guard hook (.claude/hooks/action-guards-guard.mjs): this call ${finding.why}. In the "${mode}" permission mode no one would be asked to approve it. Do not try another way (another tool or a shell edit). Stop and tell the user in the chat which action you want to make weaker, who could call it then, why, and the risks: ${RISKS} The user can make the change themselves, or switch to the default permission mode so they are asked.`,
+  );
 }
 
+/** A path as the user reads it: relative to the session's directory. */
+const shownPath = (path, cwd) => {
+  const base =
+    typeof cwd === "string" ? normalise(cwd).replace(/\/+$/, "") : "";
+  return base && path.startsWith(`${base}/`)
+    ? path.slice(base.length + 1)
+    : path;
+};
+
 /**
- * The hook's answer to a parsed PreToolUse input ({ tool_name, tool_input,
- * permission_mode, cwd, ... }), or null to let the call through. `readFile`
- * gives a file's current content ("" when it does not exist), for the diff of
- * Edit and MultiEdit; `readCommitted` the table at HEAD (or null). An input
- * that is not an object throws; any other error asks or denies when the call
- * names a guarded file.
+ * The guard's finding for a parsed PreToolUse input ({ tool_name,
+ * tool_input, permission_mode, cwd, ... }), or null to let the call through.
+ * `readFile` gives a file's current content ("" when it does not exist), for
+ * the diff of Edit and MultiEdit; `readCommitted` the table at HEAD (or
+ * null). An input that is not an object throws; any other error asks when
+ * the call names a guarded file.
  */
-export function decide(
+export function findingOf(
   input,
   { readFile = readCurrent, readCommitted: committedOf = readCommitted } = {},
 ) {
   const tool = input.tool_name;
   const args = input.tool_input ?? {};
-  const mode = input.permission_mode;
   try {
-    let what = null;
     if (tool === "Bash") {
-      what = loadError
+      return loadError
         ? withoutReader(loadError)
         : commandChange(String(args.command ?? ""));
-    } else if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
+    }
+    if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
       const path = normalise(String(args.file_path ?? ""));
       const before = lf(readFile(path));
       const after = contentAfter(tool, args, before);
       const committed = path.endsWith("/scripts/action-guards.json")
         ? committedOf(path)
         : null;
-      what = fileChange(path, before, after, committed && lf(committed));
+      return fileChange(
+        path,
+        before,
+        after,
+        committed && lf(committed),
+        shownPath(path, input.cwd),
+      );
     }
-    return what ? respond(mode, what) : null;
+    return null;
   } catch (error) {
     // Never let a bug wave a guarded change through.
-    const target = String(args.file_path ?? args.command ?? "");
-    return GUARDED_NAMES.test(normalise(target))
-      ? respond(
-          mode,
+    const target = normalise(String(args.file_path ?? args.command ?? ""));
+    const file = target.match(GUARDED_NAMES)?.[0];
+    return file
+      ? ask(
           `touches a guarded file, and the guard could not check it (${error.message})`,
+          {
+            text: `May change ${file}, and the Server Action guard could not check how (${error.message}).`,
+          },
+          FILES_RISK,
         )
       : null;
   }
 }
 
+/** The hook's answer to a parsed PreToolUse input, or null (findingOf()). */
+export function decide(input, options) {
+  const finding = findingOf(input, options);
+  return finding ? respond(input.permission_mode, finding) : null;
+}
+
 // --- CLI ------------------------------------------------------------------
+
+/** The other two guards, which run next to this one (see speak()). */
+export const OTHERS = {
+  dependency: new URL("./dependency-guard.mjs", import.meta.url),
+  quality: new URL("./quality-gate-guard.mjs", import.meta.url),
+};
 
 /**
  * Reads the hook input from stdin and writes the answer to stdout. Input that
  * is not JSON is let through without an answer; an input that is not an
- * object throws, so the hook exits with an error and the call is blocked.
+ * object throws (rejects), so the hook exits with an error and the call is
+ * blocked. When it asks, it first works out with the other guards (`others`)
+ * which of them asks (speak() of dependency-guard.mjs); without the shell
+ * reader, it answers alone.
  */
-export function main({
+export async function main({
   readStdin = () => readFileSync(0, "utf8"),
   write = (text) => process.stdout.write(text),
   readFile = readCurrent,
   readCommitted: committedOf = readCommitted,
+  others = OTHERS,
 } = {}) {
   let input;
   try {
@@ -871,7 +1138,18 @@ export function main({
   } catch {
     return;
   }
-  const answer = decide(input, { readFile, readCommitted: committedOf });
+  const options = { readFile, readCommitted: committedOf };
+  const finding = findingOf(input, options);
+  if (finding === null) return;
+  let answer = respond(input.permission_mode, finding);
+  if (
+    finding.decision === "ask" &&
+    guard !== undefined &&
+    guard.asksPerson(input.permission_mode)
+  ) {
+    const findings = await guard.findingsOf(others, input, options);
+    answer = guard.speak("action", { ...findings, action: finding }, answer);
+  }
   if (answer) write(JSON.stringify(answer));
 }
 
@@ -901,4 +1179,9 @@ function isEntryPoint() {
   }
 }
 
-if (isEntryPoint()) main();
+if (isEntryPoint()) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

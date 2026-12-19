@@ -149,13 +149,14 @@ npx vitest run src/lib/dates.test.ts   # single files; no database starts withou
 **Database tests** (`tests/db`) run against a real MySQL and empty every table before each
 test, so they need a database of their own. Locally you need nothing but a running
 **Docker**: when a run includes files below `tests/db/` and `TEST_DATABASE_URL` is not set,
-the test run starts a throwaway MySQL 8 container itself (label `lebenshilfe-test-db=1`, a
-free port on 127.0.0.1), waits for its health check, applies the migrations, runs the
-tests against it and removes the container with its volume at the end, also after a
-failure or Ctrl-C. The start adds about 10–15 seconds to a run (the very first one also
-downloads the `mysql:8` image). Containers of runs that were killed are removed at the
-next start; other containers are never touched. Several runs can go in parallel: each
-gets its own container.
+the test run starts a throwaway MySQL container itself, with the same image as CI (read
+from `.github/workflows/ci.yml`: `mysql:8.0` with a pinned digest), the label
+`lebenshilfe-test-db=1` and a free port on 127.0.0.1. It waits for the health check,
+applies the migrations, runs the tests against it and removes the container with its
+volume at the end, also after a failure or Ctrl-C. The start adds about 10–15 seconds to
+a run (the very first one also downloads the image). Containers of runs that were killed
+are removed at the next start; other containers are never touched. Several runs can go in
+parallel: each gets its own container.
 
 Without Docker and without `TEST_DATABASE_URL` the run **fails** and says so: the database
 tests never skip. To use a database of your own instead (as CI does), set

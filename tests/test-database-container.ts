@@ -1,10 +1,12 @@
 // A throwaway MySQL in Docker for the database tests, started by their global
 // setup (tests/db/global-setup.ts) when TEST_DATABASE_URL is not set.
 //
-// - The container runs mysql:8 with --rm, a unique name, a port that Docker
-//   picks among the free ones (bound to 127.0.0.1 only) and the label
-//   lebenshilfe-test-db=1. A second label holds the process id of the test
-//   run that owns it.
+// - The container runs the MySQL image of the CI test job, read from
+//   .github/workflows/ci.yml at run time (mysql:8.0 with a pinned digest), so
+//   local runs and CI use the same MySQL and cannot drift apart. It runs
+//   with --rm, a unique name, a port that Docker picks among the free ones
+//   (bound to 127.0.0.1 only) and the label lebenshilfe-test-db=1. A second
+//   label holds the process id of the test run that owns it.
 // - The setup waits for the container's health check (mysqladmin ping over
 //   TCP, which MySQL only answers once its first-start setup is done), then
 //   applies the migrations, retrying while MySQL warms up.
@@ -18,10 +20,14 @@
 // (tests/unit/test-database-container.test.ts) can replace it.
 import { execFile, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { NO_TEST_DATABASE } from "./test-database";
 
-export const IMAGE = "mysql:8";
+/** The CI workflow, whose test job's MySQL service names the image. */
+export const CI_WORKFLOW = fileURLToPath(
+  new URL("../.github/workflows/ci.yml", import.meta.url),
+);
 /** The label of every container this module starts, and the filter for leftovers. */
 export const LABEL = "lebenshilfe-test-db=1";
 /** The label with the process id of the test run that owns a container. */
@@ -39,6 +45,8 @@ export type Run = (
 
 export interface Dependencies {
   run: Run;
+  /** The MySQL image to run (ciMysqlImage() of the CI workflow). */
+  image: () => string;
   /** Whether the process with this id is still running. */
   isAlive: (pid: number) => boolean;
   wait: (ms: number) => Promise<void>;
@@ -97,8 +105,27 @@ const isRunning = (pid: number) => {
   }
 };
 
+/**
+ * The MySQL image in a workflow (the `image:` of the test job's MySQL
+ * service in ci.yml), digest included. Throws unless there is exactly one.
+ */
+export function ciMysqlImage(workflow: string): string {
+  const images = new Set(
+    [...workflow.matchAll(/^\s+image:\s*["']?(mysql:[^\s"'#]+)/gm)].map(
+      (match) => match[1],
+    ),
+  );
+  if (images.size !== 1) {
+    throw new Error(
+      `Expected one MySQL image in .github/workflows/ci.yml (the test job's service), found ${images.size}: the local test database runs the same image as CI.`,
+    );
+  }
+  return [...images][0];
+}
+
 const defaults: Dependencies = {
   run: runCommand,
+  image: () => ciMysqlImage(readFileSync(CI_WORKFLOW, "utf8")),
   isAlive: isRunning,
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   pid: process.pid,
@@ -110,7 +137,11 @@ const defaults: Dependencies = {
 };
 
 /** The arguments of `docker run` for a container named `name`. */
-export function runArguments(name: string, pid: number): string[] {
+export function runArguments(
+  name: string,
+  pid: number,
+  image: string,
+): string[] {
   return [
     "run",
     "--detach",
@@ -140,7 +171,7 @@ export function runArguments(name: string, pid: number): string[] {
     "3",
     "--health-start-period",
     "180s",
-    IMAGE,
+    image,
   ];
 }
 
@@ -244,6 +275,8 @@ export async function startTestDatabase(
 ): Promise<TestDatabase> {
   const deps = { ...defaults, ...overrides };
   const started = Date.now();
+  // Before Docker: a workflow without the image starts nothing.
+  const image = deps.image();
   try {
     await deps.run("docker", ["info", "--format", "{{.ServerVersion}}"], {
       timeout: 30_000,
@@ -275,10 +308,10 @@ export async function startTestDatabase(
     await remove();
   };
 
-  deps.log(`Starting a throwaway MySQL (${IMAGE}) for the database tests...`);
+  deps.log(`Starting a throwaway MySQL (${image}) for the database tests...`);
   try {
     // The first run may pull the image.
-    await deps.run("docker", runArguments(name, deps.pid), {
+    await deps.run("docker", runArguments(name, deps.pid, image), {
       timeout: 600_000,
     });
     const published = await deps.run("docker", ["port", name, "3306/tcp"]);

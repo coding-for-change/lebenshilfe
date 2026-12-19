@@ -840,7 +840,7 @@ export function testsJobViolations(
     add(
       "tests-job",
       "TEST_DATABASE_URL",
-      `the "${TESTS_JOB}" job must set TEST_DATABASE_URL in its env, or the database tests are skipped.`,
+      `the "${TESTS_JOB}" job must set TEST_DATABASE_URL in its env: in CI the database tests use the job's MySQL service, and without it the run fails.`,
     );
   }
   const steps = jobSteps(job);
@@ -1284,12 +1284,10 @@ export function parseRenames(nameStatus) {
 }
 
 /**
- * 7. Tests the Vitest JSON report shows as not run, while the test database
- * was there; no exception can allow one. `repoRoot` makes the paths
- * relative.
+ * 7. Tests the Vitest JSON report shows as not run; no exception can allow
+ * one, also not for the database tests. `repoRoot` makes the paths relative.
  */
-export function skippedTestViolations(report, { repoRoot, databaseUrl }) {
-  if (!databaseUrl) return [];
+export function skippedTestViolations(report, { repoRoot }) {
   const found = [];
   for (const file of report.testResults ?? []) {
     const path = relative(realPath(repoRoot), realPath(file.name))
@@ -1302,7 +1300,7 @@ export function skippedTestViolations(report, { repoRoot, databaseUrl }) {
           "skipped-test",
           path,
           test.fullName,
-          `${path}: "${test.fullName}" was ${test.status}, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.`,
+          `${path}: "${test.fullName}" was ${test.status}; every test must run, and no exception can allow a skipped one.`,
         ),
       );
     }
@@ -1654,7 +1652,7 @@ export function checkQualityGates({
     );
   } else if (testReport !== undefined) {
     report.push(
-      ...skippedTestViolations(testReport, { repoRoot, databaseUrl }),
+      ...skippedTestViolations(testReport, { repoRoot }),
       ...notRunViolations(testReport, { repoRoot, testFiles }),
       ...(testModes === undefined
         ? []
@@ -1699,17 +1697,12 @@ export function checkQualityGates({
 }
 
 /** The report: lines for stdout (passed) or stderr (failed). */
-export function formatResult(result, { base, testReport, databaseUrl }) {
+export function formatResult(result, { base, testReport }) {
   if (result.violations.length === 0 && result.problems.length === 0) {
     const allowed = result.allowed
       ? ` (${result.allowed} by exception${result.allowed === 1 ? "" : "s"})`
       : "";
-    const tests =
-      testReport === undefined
-        ? ""
-        : databaseUrl
-          ? "; no test was skipped"
-          : "; skipped tests not checked (TEST_DATABASE_URL is not set)";
+    const tests = testReport === undefined ? "" : "; no test was skipped";
     return [
       `Quality gates: nothing weakened against ${base}${allowed}${tests}.`,
     ];
@@ -1961,11 +1954,7 @@ export async function main(
     baseCanonical,
     baseName: options.base,
   });
-  const lines = formatResult(result, {
-    base: options.base,
-    testReport,
-    databaseUrl: env.TEST_DATABASE_URL,
-  });
+  const lines = formatResult(result, { base: options.base, testReport });
   let failed = result.violations.length > 0 || result.problems.length > 0;
   for (const line of lines) (failed ? error : log)(line);
 

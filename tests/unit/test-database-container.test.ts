@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { NO_TEST_DATABASE } from "../test-database";
 import {
-  IMAGE,
+  CI_WORKFLOW,
   LABEL,
+  ciMysqlImage,
   OWNER_LABEL,
   migrate,
   removeLeftovers,
@@ -27,7 +29,9 @@ function fake(answers: Record<string, (string | Error)[]>) {
   return { run, calls };
 }
 
+const IMAGE = "mysql:8.0@sha256:" + "ab".repeat(32);
 const quick = {
+  image: () => IMAGE,
   wait: async () => undefined,
   log: () => undefined,
   pid: 4242,
@@ -38,10 +42,32 @@ const quick = {
   migratePause: 1,
 };
 
+describe("ciMysqlImage", () => {
+  // The image is read from ci.yml at run time, so local runs use exactly the
+  // MySQL of the CI test job.
+  it("reads the pinned MySQL image of the CI test job", () => {
+    const workflow = readFileSync(CI_WORKFLOW, "utf8");
+    const image = ciMysqlImage(workflow);
+    expect(image).toMatch(/^mysql:8\.0@sha256:[0-9a-f]{64}$/);
+    expect(workflow).toContain(`        image: ${image}\n`);
+  });
+
+  it("refuses a workflow without exactly one MySQL image", () => {
+    expect(() => ciMysqlImage("jobs:\n  test:\n")).toThrow(
+      "Expected one MySQL image in .github/workflows/ci.yml",
+    );
+    expect(() =>
+      ciMysqlImage("    image: mysql:8.0\n    image: mysql:8.4\n"),
+    ).toThrow("found 2");
+    expect(
+      ciMysqlImage('        image: "mysql:8.0@sha256:ab" # pinned\n'),
+    ).toBe("mysql:8.0@sha256:ab");
+  });
+});
+
 describe("runArguments", () => {
-  it("starts mysql:8 with --rm, the labels and a free port on 127.0.0.1", () => {
-    const args = runArguments("lebenshilfe-test-db-1-ab", 1);
-    expect(IMAGE).toBe("mysql:8");
+  it("starts the image with --rm, the labels and a free port on 127.0.0.1", () => {
+    const args = runArguments("lebenshilfe-test-db-1-ab", 1, IMAGE);
     expect(args.at(-1)).toBe(IMAGE);
     expect(args.slice(0, 5)).toEqual([
       "run",
@@ -189,7 +215,7 @@ describe("startTestDatabase", () => {
       "docker rm --force",
     ]);
     expect(calls[2].args).toEqual(["rm", "--force", "--volumes", "old"]);
-    expect(calls[3].args).toEqual(runArguments(database.name, 4242));
+    expect(calls[3].args).toEqual(runArguments(database.name, 4242, IMAGE));
     expect(calls.at(-1)?.args).toEqual([
       "rm",
       "--force",
@@ -197,6 +223,18 @@ describe("startTestDatabase", () => {
       database.name,
     ]);
     expect(calls.at(-2)?.env).toEqual({ DATABASE_URL: database.url });
+  });
+
+  it("starts nothing when the CI workflow names no MySQL image", async () => {
+    const { run, calls } = fake({});
+    await expect(
+      startTestDatabase({
+        ...quick,
+        run,
+        image: () => ciMysqlImage("jobs: {}\n"),
+      }),
+    ).rejects.toThrow("Expected one MySQL image");
+    expect(calls).toEqual([]);
   });
 
   it("removes the container again when a later step fails", async () => {

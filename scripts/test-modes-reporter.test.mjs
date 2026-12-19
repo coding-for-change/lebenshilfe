@@ -198,7 +198,7 @@ describe("a real Vitest run", () => {
     const modes = JSON.parse(
       readFileSync(join(dir, "out/test-modes.json"), "utf8"),
     );
-    const options = { repoRoot: dir, databaseUrl: "mysql://x/app_test" };
+    const options = { repoRoot: dir };
     // The JSON report says they passed, so the skipped-test check sees nothing.
     expect(skippedTestViolations(report, options)).toEqual([]);
     expect(

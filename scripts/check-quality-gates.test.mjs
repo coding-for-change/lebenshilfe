@@ -826,6 +826,12 @@ describe("the test job", () => {
       definition,
       key("tests-job", "TEST_DATABASE_URL"),
     ]);
+    const missing = check({
+      head: { ci: replace(CI, DATABASE_URL, "      OTHER: x\n") },
+    }).violations.find((found) => found.target === "TEST_DATABASE_URL");
+    expect(missing?.message).toBe(
+      '.github/workflows/ci.yml: the "test" job must set TEST_DATABASE_URL in its env: in CI the database tests use the job\'s MySQL service, and without it the run fails.',
+    );
   });
 
   it("must run npm run test:coverage, unconditionally", () => {
@@ -2104,7 +2110,7 @@ describe("skipped tests", () => {
     ],
   });
 
-  it("fail while TEST_DATABASE_URL is set", () => {
+  it("fail, with or without TEST_DATABASE_URL", () => {
     const result = check({
       testReport: report(
         ["a works", "passed"],
@@ -2119,26 +2125,38 @@ describe("skipped tests", () => {
       key("skipped-test", "tests/db/a.test.ts", "a later"),
     ]);
     expect(result.violations[0].message).toBe(
-      'tests/db/a.test.ts: "a db" was skipped, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.',
+      'tests/db/a.test.ts: "a db" was skipped; every test must run, and no exception can allow a skipped one.',
     );
+    // The database tests never skip, so a skipped test fails also when the
+    // check cannot see a test database.
+    expect(
+      skippedTestViolations(report(["a db", "skipped"]), { repoRoot: "/repo" }),
+    ).toEqual([
+      expect.objectContaining({
+        rule: "skipped-test",
+        target: "tests/db/a.test.ts",
+      }),
+    ]);
   });
 
   // Code review of #392: an empty TEST_DATABASE_URL at the gate step made it
   // report "not checked" and pass, while the database tests were skipped.
-  it("cannot be checked without TEST_DATABASE_URL, which fails", () => {
+  // Now the skipped tests are reported either way.
+  it("fail without TEST_DATABASE_URL too, which fails on its own", () => {
     for (const databaseUrl of [undefined, ""]) {
       const result = check({
         testReport: report(["a db", "skipped"]),
         databaseUrl,
       });
-      expect(keys(result)).toEqual([key("test-database", "TEST_DATABASE_URL")]);
+      expect(keys(result)).toEqual([
+        key("test-database", "TEST_DATABASE_URL"),
+        key("skipped-test", "tests/db/a.test.ts", "a db"),
+      ]);
       expect(result.violations[0].message).toBe(
         "TEST_DATABASE_URL is not set where this check runs, so it cannot tell whether the database tests ran. In CI the test job's env sets it for every step.",
       );
     }
-    expect(
-      skippedTestViolations({}, { repoRoot: "/repo", databaseUrl: "x" }),
-    ).toEqual([]);
+    expect(skippedTestViolations({}, { repoRoot: "/repo" })).toEqual([]);
     // Without a report (a local run) nothing is checked at run time.
     expect(check({}).violations).toEqual([]);
   });
@@ -3082,17 +3100,14 @@ describe("formatResult", () => {
       "Quality gates: nothing weakened against origin/main.",
     ]);
     expect(
-      formatResult(
-        { ...pass, allowed: 2 },
-        { base: "main", testReport: {}, databaseUrl: "x" },
-      ),
+      formatResult({ ...pass, allowed: 2 }, { base: "main", testReport: {} }),
     ).toEqual([
       "Quality gates: nothing weakened against main (2 by exceptions); no test was skipped.",
     ]);
     expect(
       formatResult({ ...pass, allowed: 1 }, { base: "main", testReport: {} }),
     ).toEqual([
-      "Quality gates: nothing weakened against main (1 by exception); skipped tests not checked (TEST_DATABASE_URL is not set).",
+      "Quality gates: nothing weakened against main (1 by exception); no test was skipped.",
     ]);
   });
 
@@ -3343,7 +3358,7 @@ describe("main", () => {
       ),
     ).toBe(1);
     expect(err).toContain(
-      '  - src/lib/a.test.ts: "a" was skipped, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.',
+      '  - src/lib/a.test.ts: "a" was skipped; every test must run, and no exception can allow a skipped one.',
     );
     err = [];
     expect(

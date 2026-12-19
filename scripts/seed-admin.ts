@@ -1,3 +1,8 @@
+// Creates the dev admin account (admin@lebenshilfe.de).
+//
+// Usage:
+//   BETTER_AUTH_URL=http://localhost:3000 npx dotenv -e .env -- \
+//     npx tsx --tsconfig tsconfig.scripts.json scripts/seed-admin.ts
 import { auth } from "../src/lib/auth";
 import { INVITE_TOKEN_HEADER } from "../src/lib/invite-token";
 import { prisma } from "../src/lib/prisma";

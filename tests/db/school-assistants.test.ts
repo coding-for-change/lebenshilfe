@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/mail";
 import { EventType, Role, SchulbegleiterStatus } from "@/generated/prisma";
@@ -72,7 +73,12 @@ async function storedProfile(id: string) {
   });
 }
 
-/** A Schulbegleiter with an account, contract data, a workshop and an entry. */
+/**
+ * A Schulbegleiter with an account, contract data, a workshop and an entry.
+ * Every contract field holds a value other than the one a `.default()` in the
+ * shared schema would write, so a test that sends one field sees whether the
+ * others are overwritten (schemas.ts).
+ */
 async function fixture() {
   const workshop = await createWorkshop({ name: "Erste Hilfe" });
   const { user, profile } = await createSchoolAssistant();
@@ -80,6 +86,9 @@ async function fixture() {
     where: { id: profile.id },
     data: {
       leosOne: true,
+      outlook: true,
+      zvNeuNachBescheid: true,
+      zvNeuNote: "Bescheid kommt im Januar",
       weeklyHours: 20,
       introductionDay: dateOnly("2026-09-01"),
       attendances: {
@@ -93,6 +102,23 @@ async function fixture() {
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+/**
+ * Expects the action to refuse: with a thrown error or with `{ ok: false }`.
+ * A workshop that no longer exists ends in a thrown error today, which the
+ * admin sees as the generic error; #449 is about answering such cases with a
+ * message instead. Either way nothing may be saved.
+ */
+async function expectRefused(result: Promise<ActionResult<unknown>>) {
+  const outcome: unknown = await result.catch((error: unknown) => error);
+  expect(outcome).toSatisfy(
+    (value) =>
+      value instanceof Error ||
+      (typeof value === "object" &&
+        value !== null &&
+        (value as { ok?: unknown }).ok === false),
+  );
+}
 
 const ACTIONS: {
   name: string;
@@ -117,16 +143,22 @@ const ACTIONS: {
       expect(sendMail).toHaveBeenCalledWith(
         expect.objectContaining({ to: "neu@example.test" }),
       );
+      // The list shows the new Schulbegleiter.
+      expect(revalidatePath).toHaveBeenCalledWith("/admin/school-assistants");
     },
   },
   {
     name: "updateSchoolAssistantAction",
-    call: (f) => updateSchoolAssistantAction(f.profile.id, { outlook: true }),
+    call: (f) => updateSchoolAssistantAction(f.profile.id, { outlook: false }),
     outcome: async (f) => {
       expect(await storedProfile(f.profile.id)).toMatchObject({
-        outlook: true,
+        outlook: false,
         leosOne: true,
       });
+      // The detail sheet gets the saved profile; the children calendar shows
+      // the Schulbegleiter's name, which an edit may change.
+      expect(revalidatePath).toHaveBeenCalledWith("/admin/school-assistants");
+      expect(revalidatePath).toHaveBeenCalledWith("/admin/children");
     },
   },
   {
@@ -188,6 +220,7 @@ describeDb("Schulbegleiter create and edit", () => {
 
       expect(await databaseSnapshot()).toEqual(before);
       expect(sendMail).not.toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
     });
   });
 
@@ -506,7 +539,7 @@ describeDb("Schulbegleiter create and edit", () => {
       actAs(admin);
       const before = await databaseSnapshot();
 
-      await expect(
+      await expectRefused(
         createSchoolAssistantAction(
           wizardInput({
             workshops: [
@@ -514,7 +547,7 @@ describeDb("Schulbegleiter create and edit", () => {
             ],
           }),
         ),
-      ).rejects.toThrow();
+      );
 
       expect(await databaseSnapshot()).toEqual(before);
       expect(sendMail).not.toHaveBeenCalled();
@@ -527,14 +560,17 @@ describeDb("Schulbegleiter create and edit", () => {
       const before = await storedProfile(f.profile.id);
       actAs(admin);
 
-      ok(await updateSchoolAssistantAction(f.profile.id, { outlook: true }));
+      // Not a field with a schema default: its default would be written
+      // anyway, and the test could not see it.
+      ok(await updateSchoolAssistantAction(f.profile.id, { weeklyHours: 12 }));
 
       const after = await storedProfile(f.profile.id);
       expect(after).toEqual({
         ...before,
-        outlook: true,
+        weeklyHours: expect.anything(),
         updatedAt: expect.any(Date),
       });
+      expect(Number(after.weeklyHours)).toBe(12);
     });
 
     it("renames the profile and the Schulbegleiter's account, and no other account", async () => {
@@ -698,14 +734,14 @@ describeDb("Schulbegleiter create and edit", () => {
       actAs(admin);
       const before = await databaseSnapshot();
 
-      await expect(
+      await expectRefused(
         updateSchoolAssistantAction(f.profile.id, {
           name: "Erika Neuname",
           workshops: [
             { workshopId: "no-such-workshop", attendedOn: "2026-11-03" },
           ],
         }),
-      ).rejects.toThrow();
+      );
 
       expect(await databaseSnapshot()).toEqual(before);
     });

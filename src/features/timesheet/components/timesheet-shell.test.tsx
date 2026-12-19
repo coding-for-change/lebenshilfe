@@ -229,6 +229,36 @@ describe("SchoolAssistantApp: today is the Berlin date", () => {
   });
 });
 
+// "Zurücknehmen" belongs on the Schulbegleiter's own reports only. The server
+// refuses anyone else's, so the day view must not offer it on a colleague's
+// report, nor on one whose creator's account is gone (createdByUserId null).
+describe("SchoolAssistantApp: who may withdraw a child's sick report", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["the Schulbegleiter's own report", USER_ID, true],
+    ["a colleague's report", "user-2", false],
+    ["a report whose creator is gone", null, false],
+  ] as const)("%s", (_, createdByUserId, offered) => {
+    renderAt(MONDAY_0030_BERLIN, [
+      {
+        id: "absence-1",
+        childId: CHILD.id,
+        date: "2027-02-01",
+        note: null,
+        createdByUserId,
+      },
+    ]);
+
+    expect(screen.getByText("Ben Beispiel ist krank gemeldet")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Zurücknehmen" }) !== null,
+    ).toBe(offered);
+  });
+});
+
 describe("SchoolAssistantApp on a device set to New York time", () => {
   beforeAll(() => {
     vi.stubEnv("TZ", "America/New_York");

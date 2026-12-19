@@ -740,5 +740,45 @@ describe.each(["UTC", "America/New_York"])(
       expect(screen.getByLabelText("Datum")).toHaveValue("2027-02-02");
       expect(hint()).toBeNull();
     });
+
+    // Sunday 31 January, 23:58 in Berlin; midnight brings Monday 1 February.
+    const SUNDAY_2358_BERLIN = "2027-01-31T22:58:00.000Z";
+    const MONDAY_0000_BERLIN = "2027-01-31T23:00:00.000Z";
+
+    it("keeps an own sick report for a future day over midnight", async () => {
+      const user = userEvent.setup();
+      const { date, moveTo } = openFormAt(SUNDAY_2358_BERLIN, "2027-01-31");
+      await user.click(screen.getByRole("button", { name: "Krank" }));
+      await user.click(
+        screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
+      );
+      fireEvent.change(date, { target: { value: "2027-02-05" } });
+
+      moveTo(MONDAY_0000_BERLIN);
+
+      // Still Friday, with no limit and nothing to refuse.
+      expect(date).toHaveValue("2027-02-05");
+      expect(date).not.toHaveAttribute("max");
+      expect(date).not.toHaveAttribute("aria-describedby");
+      expect(
+        screen.getByRole("button", { name: "Speichern & signieren" }),
+      ).toBeEnabled();
+    });
+
+    it("checks a work entry's date again when the day changes", () => {
+      const { date, moveTo } = openFormAt(SUNDAY_2358_BERLIN, "2027-01-31");
+      fireEvent.change(date, { target: { value: "2027-02-01" } });
+      // Monday is tomorrow at 23:58 on Sunday.
+      expect(date).toHaveAttribute("max", "2027-01-31");
+      expect(date).toHaveAccessibleDescription(FUTURE_DATE_ERROR);
+
+      moveTo(MONDAY_0000_BERLIN);
+
+      // At midnight Monday is today: the same date may be saved now.
+      expect(date).toHaveValue("2027-02-01");
+      expect(date).toHaveAttribute("max", "2027-02-01");
+      expect(date).not.toHaveAttribute("aria-invalid");
+      expect(date).not.toHaveAttribute("aria-describedby");
+    });
   },
 );

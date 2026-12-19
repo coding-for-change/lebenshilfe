@@ -20,8 +20,11 @@ import type {
   HistoryQuery,
 } from "./schemas";
 import { HistoryQuerySchema } from "./schemas";
-import { resolveHistoryPeriod, historyRange } from "./history-period";
+import { resolveHistoryPeriod, historyRange, monthOf } from "./history-period";
 import { UserError } from "@/lib/action-result";
+import { isoDateInBerlin, todayIsoBerlin } from "@/lib/dates";
+import { parseValidIsoDate } from "@/lib/iso-date";
+import { formatIsoDateUtc } from "@/lib/utils";
 
 const ROUTE = "/admin/children";
 
@@ -141,6 +144,10 @@ export const listWorkEventsForChildAction = serverAction(
       historyRange(period),
       period.order,
     );
+    // Corrections the Schulbegleiter has not confirmed yet, which the admin
+    // can take back ("Korrektur zurücknehmen"), and the signed originals
+    // that would come back.
+    const takeBacks = await ChildrenFacade.findCorrectionsToTakeBack(events);
 
     // Fetch each signed event's signature once, in parallel; failed/missing
     // fetches just leave the row without an image rather than aborting the
@@ -174,7 +181,7 @@ export const listWorkEventsForChildAction = serverAction(
         : null,
       events: events.map((e) => ({
         id: e.id,
-        date: e.date.toISOString().slice(0, 10),
+        date: formatIsoDateUtc(e.date),
         startTime: e.startTime,
         endTime: e.endTime,
         note: e.note,
@@ -184,6 +191,14 @@ export const listWorkEventsForChildAction = serverAction(
         deleted: e.deleted,
         signed: !!e.signatureKey,
         signatureBase64: signaturesByEventId.get(e.id) ?? null,
+        canTakeBackCorrection: takeBacks.corrections.has(e.id),
+        // A deleted, signed entry whose correction can be taken back: taking
+        // it back brings this entry back with its signature.
+        hasCorrectionToTakeBack: takeBacks.originals.has(e.id),
+        // The month of that correction, where it is taken back: an admin may
+        // have moved it to another month. Only the month, nothing else about
+        // the correction.
+        correctionToTakeBackMonth: monthOf(takeBacks.originals.get(e.id)),
       })),
     };
   },
@@ -223,10 +238,22 @@ export const restoreWorkEventAsAdminAction = serverAction(
   },
 );
 
+// "Korrektur zurücknehmen": takes back an admin's correction the
+// Schulbegleiter has not confirmed yet; the signed entry it replaced counts
+// again, with its signature.
+export const takeBackCorrectionAsAdminAction = serverAction(
+  async (id: string) => {
+    const actor = auditActor(await requireAdmin());
+    await ChildrenFacade.takeBackCorrectionAsAdmin(actor, id);
+    revalidatePath(ROUTE);
+    return { success: true as const };
+  },
+);
+
 export const listWorkEventsForChildInRangeAction = serverAction(
   async (childId: string, weekStart: string) => {
     await requireAdmin();
-    const from = new Date(`${weekStart}T00:00:00.000Z`);
+    const from = parseValidIsoDate(weekStart);
     const to = new Date(from.getTime() + 6 * 24 * 60 * 60 * 1000);
     const events = await ChildrenFacade.listWorkEventsForChildInRange(
       childId,
@@ -273,7 +300,7 @@ export const deleteVertretungAction = serverAction(
 export const reportChildSickAction = serverAction(
   async (input: { childId: string; date: string; note?: string }) => {
     const { id: userId } = await requireAuth();
-    const date = new Date(`${input.date}T00:00:00.000Z`);
+    const date = parseValidIsoDate(input.date);
 
     await ChildrenFacade.assertChildrenAccessForUser(
       userId,
@@ -304,12 +331,19 @@ export const cancelChildSickAction = serverAction(async (absenceId: string) => {
     );
   }
 
-  const today = new Date();
-  const todayUtc = new Date(
-    Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()),
-  );
-  if (absence.createdAt.getTime() < todayUtc.getTime()) {
-    throw new UserError("Rücknahme ist nur am Tag der Meldung möglich.");
+  // Up to and including the day of the absence, so a report filed ahead (on
+  // Monday for Wednesday) can be taken back when plans change. A report filed
+  // afterwards for a day already past can still be taken back on the day it
+  // was made. A report covers one day (one row per child and day). Both days
+  // by the Berlin clock, as the time recording shows them, not by UTC (which
+  // has the previous day until 1:00, 2:00 in summer) or the server's zone.
+  const today = todayIsoBerlin();
+  const absenceDay = formatIsoDateUtc(absence.date);
+  const reportDay = isoDateInBerlin(absence.createdAt);
+  if (today > absenceDay && today > reportDay) {
+    throw new UserError(
+      "Rücknahme ist nur bis zum Tag der Abwesenheit oder am Tag der Meldung möglich.",
+    );
   }
 
   await ChildrenFacade.deleteAbsence(absenceId);

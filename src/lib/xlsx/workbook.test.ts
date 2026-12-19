@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { childNames, elements, readXlsx } from "../../../tests/xlsx";
+import { NON_BERLIN_TIME_ZONES, runInTimeZone } from "../../../tests/time-zone";
 import { Workbook, type Worksheet } from "./index";
 
 const SPREADSHEETML = "application/vnd.openxmlformats-officedocument";
@@ -700,27 +701,40 @@ describe("determinism", () => {
     );
   });
 
-  it("stamps every zip entry with 1980-01-01 00:00, not the current time", () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-12-18T10:30:00Z"));
-    const bytes = build();
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const stamps: [number, number][] = [];
-    // Walk the local file headers (fflate writes sizes into them).
-    for (let offset = 0; view.getUint32(offset, true) === 0x04034b50; ) {
-      stamps.push([
-        view.getUint16(offset + 10, true),
-        view.getUint16(offset + 12, true),
-      ]);
-      const compressedSize = view.getUint32(offset + 18, true);
-      const nameLength = view.getUint16(offset + 26, true);
-      const extraLength = view.getUint16(offset + 28, true);
-      offset += 30 + nameLength + extraLength + compressedSize;
-    }
-    expect(stamps).toHaveLength(readXlsx(bytes).entries.length);
-    // DOS time 0 = 00:00:00; DOS date (0 << 9) | (1 << 5) | 1 = 1980-01-01.
-    for (const [time, date] of stamps) {
-      expect([time, date]).toEqual([0, 0x21]);
-    }
-  });
+  // A zip's DOS time is local time. CI runs in UTC, where a UTC date and local
+  // midnight are the same, so the test sets the time zones where they differ.
+  describe.each(["Europe/Berlin", ...NON_BERLIN_TIME_ZONES])(
+    "on a device set to %s",
+    (timeZone) => {
+      runInTimeZone(timeZone);
+
+      it("stamps every zip entry with 1980-01-01 00:00, not the current time", () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date("2026-12-18T10:30:00Z"));
+        const bytes = build();
+        const view = new DataView(
+          bytes.buffer,
+          bytes.byteOffset,
+          bytes.byteLength,
+        );
+        const stamps: [number, number][] = [];
+        // Walk the local file headers (fflate writes sizes into them).
+        for (let offset = 0; view.getUint32(offset, true) === 0x04034b50; ) {
+          stamps.push([
+            view.getUint16(offset + 10, true),
+            view.getUint16(offset + 12, true),
+          ]);
+          const compressedSize = view.getUint32(offset + 18, true);
+          const nameLength = view.getUint16(offset + 26, true);
+          const extraLength = view.getUint16(offset + 28, true);
+          offset += 30 + nameLength + extraLength + compressedSize;
+        }
+        expect(stamps).toHaveLength(readXlsx(bytes).entries.length);
+        // DOS time 0 = 00:00:00; DOS date (0 << 9) | (1 << 5) | 1 = 1980-01-01.
+        for (const [time, date] of stamps) {
+          expect([time, date]).toEqual([0, 0x21]);
+        }
+      });
+    },
+  );
 });

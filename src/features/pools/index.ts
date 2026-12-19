@@ -1,4 +1,3 @@
-export { PoolsFacade } from "./facade";
 export type { CreatePoolInput, UpdatePoolInput } from "./schemas";
 export {
   serializePool,

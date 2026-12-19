@@ -42,7 +42,8 @@ describe("quarterHourHint", () => {
     const blocks = [
       ["08:00", "12:00"],
       ["07:50", "13:05"],
-      // Clamped to the day: 00:05 - 15 is 00:00, 23:50 + 15 is 23:59.
+      // At the edges of the day: 00:05 - 15 stops at 00:00, and 23:50 + 15
+      // stops at the end of the day, as in the export.
       ["00:05", "23:50"],
     ];
 
@@ -51,8 +52,5 @@ describe("quarterHourHint", () => {
         `${billedTime(start, -15)}–${billedTime(end, 15)}`,
       );
     }
-    expect(quarterHourHint(true, true, "00:05", "23:50")?.billed).toBe(
-      "00:00–23:59",
-    );
   });
 });

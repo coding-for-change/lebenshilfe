@@ -352,7 +352,8 @@ model Event {
   // The signature a restore took off this entry (restoreWorkEventAsAdmin).
   // The image stays in storage as evidence that the entry was once signed;
   // it is never billed and never counts as signed. It goes with the
-  // Schulbegleiter (listSignatureKeysForUser). Only the latest one is kept.
+  // Schulbegleiter (listSignatureKeysForUser). Only the latest one is kept:
+  // the image of the one it replaces is deleted once no row points at it.
   previousSignatureKey String?
   // Entries are never hard-deleted one by one: a deleted entry (withdrawn by
   // the Schulbegleiter, deleted by an admin, or replaced by an admin's

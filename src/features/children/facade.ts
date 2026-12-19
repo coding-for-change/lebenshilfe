@@ -18,7 +18,7 @@ import {
   type WorkEventInput,
   type UpdateWorkEventInput,
 } from "./schemas";
-import { logBusinessEvent } from "@/lib/logger";
+import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
 import type { Db } from "@/lib/prisma";
 import type { Event } from "@/generated/prisma";
@@ -60,6 +60,9 @@ import {
   updateWorkEventAsAdmin,
   deleteWorkEventAsAdmin,
   restoreWorkEventAsAdmin,
+  countSignatureKeyReferences,
+  deleteSignatureFile,
+  recordReplacedSignatureDeleted,
   findEventById,
   listEntryVersions,
   findOverlappingEntries,
@@ -121,6 +124,45 @@ function childFieldsFromUpdate(input: UpdateChildInput) {
     out.schoolId = input.schoolId;
   }
   return out;
+}
+
+/**
+ * A restore keeps only the latest signature it took off an entry
+ * (`previousSignatureKey`, see restoreWorkEventAsAdmin). The image of the one
+ * it replaced is deleted once no row points at it any more (review of #380,
+ * Y5). Otherwise it would stay in storage with no row leading to it: the
+ * data export, which finds a person's images through their rows, would miss
+ * it, and under a request key of an earlier app version (outside the
+ * person's storage folders) even the Schulbegleiter's deletion would. An
+ * image another row still points at stays. Storage is not part of the
+ * restore's transaction, so the restore stands either way; the deletion has
+ * an audit record of its own (counts only), and a failure is logged without
+ * the key.
+ */
+async function deleteReplacedSignatureImage(
+  actor: AuditActor,
+  entry: Event,
+  key: string,
+) {
+  try {
+    if ((await countSignatureKeyReferences(key)) > 0) return;
+    const { deleted, failed, firstError } = await deleteSignatureFile(key);
+    if (failed.length > 0) {
+      logger.error(
+        { err: firstError, eventId: entry.id, failedFiles: failed.length },
+        "[children] could not delete the signature image a restore replaced",
+      );
+    }
+    await recordReplacedSignatureDeleted(actor, entry, {
+      deleted,
+      failed: failed.length,
+    });
+  } catch (err) {
+    logger.error(
+      { err, eventId: entry.id },
+      "[children] could not delete the signature image a restore replaced",
+    );
+  }
 }
 
 // ----- Taking back a correction ("Korrektur zurücknehmen") -----------------
@@ -455,8 +497,17 @@ export const ChildrenFacade = {
   // A restored work or indirect entry comes back without a signature: the
   // Schulbegleiter confirms it again before it is billed. The signature image
   // is kept, and a sick day keeps its signature (see restoreWorkEventAsAdmin).
+  // The image of an older signature the row no longer remembers is deleted
+  // once nothing points at it (deleteReplacedSignatureImage).
   async restoreWorkEventAsAdmin(actor: AuditActor, id: string) {
-    return restoreWorkEventAsAdmin(id, actor);
+    const { restored, replacedSignatureKey } = await restoreWorkEventAsAdmin(
+      id,
+      actor,
+    );
+    if (replacedSignatureKey) {
+      await deleteReplacedSignatureImage(actor, restored, replacedSignatureKey);
+    }
+    return restored;
   },
 
   /**

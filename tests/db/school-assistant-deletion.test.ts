@@ -934,6 +934,53 @@ describeDb("deleting a Schulbegleiter", () => {
       expect(bucket.keys()).toEqual([]);
     });
 
+    // Review of #380, Y5: an entry keeps only the latest signature a restore
+    // took off it. Before, the older image stayed in storage with no row
+    // pointing at it; under a request key of an earlier app version (outside
+    // the person's folders) even the deletion of the Schulbegleiter missed it.
+    it("leaves no image without a row when a second restore replaces the remembered signature", async () => {
+      const legacyKey = "signatures/vertretung-requests/legacy-twice.png";
+      const bucket = fakeBucket([legacyKey]);
+      const { user, profile } = await createSchoolAssistant();
+      const admin = auditActor(await createUser(Role.ADMIN));
+      const child = await createChild();
+      // The entry of a Vertretung from a request of an earlier app version,
+      // withdrawn with its request. An admin restores it, the Schulbegleiter
+      // confirms it, and it is deleted and restored once more.
+      const entry = await createEntry({
+        userId: user.id,
+        childId: child.id,
+        signatureKey: legacyKey,
+        deleted: true,
+      });
+      await ChildrenFacade.restoreWorkEventAsAdmin(admin, entry.id);
+      await TimesheetFacade.confirmWorkEvents(auditActor(user), {
+        eventIds: [entry.id],
+        signaturePngBase64: SIGNATURE,
+      });
+      const [confirmKey] = bucket.keysContaining(user.id);
+      await ChildrenFacade.deleteWorkEventAsAdmin(admin, entry.id);
+      await ChildrenFacade.restoreWorkEventAsAdmin(admin, entry.id);
+
+      // Every image left is one a row points at, so the person's data export
+      // finds it through their rows.
+      expect(
+        await prisma.event.findUniqueOrThrow({
+          where: { id: entry.id },
+          select: { signatureKey: true, previousSignatureKey: true },
+        }),
+      ).toEqual({ signatureKey: null, previousSignatureKey: confirmKey });
+      expect(bucket.keys()).toEqual([confirmKey]);
+
+      await SchoolAssistantsFacade.delete(
+        profile.id,
+        { confirmation: DELETION_CONFIRMATION_PHRASE },
+        ACTOR,
+      );
+
+      expect(bucket.keys()).toEqual([]);
+    });
+
     it("deletes the signature of a Vertretung the Schulbegleiter withdrew earlier", async () => {
       const bucket = fakeBucket();
       const { user, profile } = await createSchoolAssistant();

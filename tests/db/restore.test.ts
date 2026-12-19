@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects } from "@/lib/storage";
+import { logger } from "@/lib/logger";
 import { EventType, Role } from "@/generated/prisma";
 import {
   confirmWorkEventsAction,
@@ -361,16 +362,20 @@ describeDb("restoring a deleted entry", () => {
     expect(asText(records)).not.toContain("signatures/");
   });
 
-  it("keeps only the latest signature it took off an entry", async () => {
+  /**
+   * sign → restore → confirm → delete → restore: the second restore takes
+   * the confirmation's signature off the entry, while the row still
+   * remembers `first`, the signature the first restore took off.
+   */
+  async function restoreTwice(first: string) {
     const entry = await createEntry({
       userId: sb.id,
       childId,
-      signatureKey: "signatures/events/sb/first.png",
+      signatureKey: first,
       deleted: true,
     });
     actAs(admin);
     ok(await restoreWorkEventAsAdminAction(entry.id));
-    // The Schulbegleiter confirms it, then it is deleted and restored again.
     actAs(sb);
     ok(
       await confirmWorkEventsAction({
@@ -383,12 +388,156 @@ describeDb("restoring a deleted entry", () => {
     });
     actAs(admin);
     ok(await deleteWorkEventAsAdminAction(entry.id));
+    const before = (await auditRecords()).at(-1)!.id;
     ok(await restoreWorkEventAsAdminAction(entry.id));
+    return {
+      entry,
+      second,
+      recordsAfter: () => auditRecords({ id: { gt: before } }),
+    };
+  }
+
+  // Review of #380, Y5: the row keeps only the latest signature a restore
+  // took off. The older image is deleted once no row points at it, so no
+  // image is left in storage that no row leads to: the data export and the
+  // Schulbegleiter's deletion find every image through a row. Before, it
+  // stayed in storage without a row.
+  it("deletes the image of the older signature a second restore replaces, once no row points at it", async () => {
+    const first = "signatures/events/sb/first.png";
+
+    const { entry, second, recordsAfter } = await restoreTwice(first);
 
     expect(
       await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
     ).toMatchObject({ signatureKey: null, previousSignatureKey: second });
-    expect(deleteObjects).not.toHaveBeenCalled();
+    expect(deleteObjects).toHaveBeenCalledTimes(1);
+    expect(deleteObjects).toHaveBeenCalledWith([first]);
+    // The restore's record, then the deletion's, after the commit: counts
+    // only, no storage key.
+    const records = await recordsAfter();
+    expect(records).toMatchObject([
+      {
+        action: "ENTRY_RESTORED",
+        objectId: entry.id,
+        details: { signatureRemoved: true, signatureImageKept: true },
+      },
+      {
+        action: "SIGNATURE_FILES_DELETED",
+        actorUserId: admin.id,
+        objectType: "Event",
+        objectId: entry.id,
+        childId,
+        subjectUserId: sb.id,
+        details: { reason: "replaced-on-restore", deleted: 1, failed: 0 },
+      },
+    ]);
+    expect(records).toHaveLength(2);
+    expect(asText(records)).not.toContain("signatures/");
+  });
+
+  it.each([
+    {
+      what: "another entry signed with it (one signature for two children)",
+      pointAt: async (key: string) =>
+        createEntry({
+          userId: sb.id,
+          childId: (await createChild()).id,
+          signatureKey: key,
+        }),
+    },
+    {
+      what: "another entry a restore took it off",
+      pointAt: (key: string) =>
+        createEntry({ userId: sb.id, previousSignatureKey: key }),
+    },
+    {
+      what: "a Vertretung request",
+      pointAt: (key: string) =>
+        prisma.pendingVertretungRequest.create({
+          data: {
+            substituteUserId: sb.id,
+            childNameText: "Kind Beispiel",
+            date: new Date(`${MONDAY}T00:00:00.000Z`),
+            startTime: "08:00",
+            endTime: "12:00",
+            signatureKey: key,
+          },
+        }),
+    },
+    {
+      what: "a monthly report",
+      pointAt: (key: string) =>
+        prisma.monthlyReport.create({
+          data: {
+            userId: sb.id,
+            ...NOVEMBER,
+            supervisorName: "Lehrkraft",
+            supervisorSignatureKey: key,
+          },
+        }),
+    },
+  ])(
+    "keeps the image of the older signature while $what points at it",
+    async ({ pointAt }) => {
+      const first = "signatures/events/sb/shared.png";
+      await pointAt(first);
+
+      const { entry, second, recordsAfter } = await restoreTwice(first);
+
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+      ).toMatchObject({ signatureKey: null, previousSignatureKey: second });
+      expect(deleteObjects).not.toHaveBeenCalled();
+      expect((await recordsAfter()).map((r) => r.action)).toEqual([
+        "ENTRY_RESTORED",
+      ]);
+    },
+  );
+
+  it("keeps the restore when storage cannot delete the older image, and says so without the key", async () => {
+    const first = "signatures/events/sb/stuck.png";
+    vi.mocked(deleteObjects).mockResolvedValueOnce({
+      deleted: 0,
+      failed: [first],
+      firstError: new Error("storage down"),
+    });
+    const logged = vi.spyOn(logger, "error").mockImplementation(() => {});
+
+    const { entry, second, recordsAfter } = await restoreTwice(first);
+
+    expect(
+      await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+    ).toMatchObject({
+      deleted: false,
+      signatureKey: null,
+      previousSignatureKey: second,
+    });
+    expect((await recordsAfter()).at(-1)).toMatchObject({
+      action: "SIGNATURE_FILES_DELETED",
+      details: { reason: "replaced-on-restore", deleted: 0, failed: 1 },
+    });
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(asText(logged.mock.calls)).not.toContain("signatures/");
+    logged.mockRestore();
+  });
+
+  it("keeps the restore when deleting the older image fails outright, and logs it without the key", async () => {
+    vi.mocked(deleteObjects).mockRejectedValueOnce(new Error("storage down"));
+    const logged = vi.spyOn(logger, "error").mockImplementation(() => {});
+
+    const { entry, second, recordsAfter } = await restoreTwice(
+      "signatures/events/sb/broken.png",
+    );
+
+    expect(
+      await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+    ).toMatchObject({ deleted: false, previousSignatureKey: second });
+    expect((await recordsAfter()).map((r) => r.action)).toEqual([
+      "ENTRY_RESTORED",
+    ]);
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(asText(logged.mock.calls)).not.toContain("signatures/");
+    logged.mockRestore();
   });
 
   it("refuses to restore an entry that is not deleted, and keeps its signature", async () => {

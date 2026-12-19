@@ -1,6 +1,7 @@
 import { prisma, type Db } from "@/lib/prisma";
 import { EventType, type Event, type Prisma } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
+import { deleteObjects } from "@/lib/storage";
 import { isBilledEntryType } from "../billed-entries";
 import {
   entryAudit,
@@ -205,8 +206,9 @@ export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
  * `previousSignatureKey`, so the image stays as evidence that the entry was
  * once signed (billing records may have to be kept for years, #75). It goes
  * with the Schulbegleiter (listSignatureKeysForUser and their storage
- * folders). Only the latest such key is kept on the row; an older one stays
- * in the Schulbegleiter's storage folder.
+ * folders). Only the latest such key is kept on the row: the key it replaces
+ * comes back as `replacedSignatureKey`, for the caller to delete its image
+ * once no row points at it (ChildrenFacade.restoreWorkEventAsAdmin).
  */
 export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
   return runInEntryTransaction(id, async (tx) => {
@@ -282,7 +284,57 @@ export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
           ]
         : []),
     ]);
-    return restored;
+    return {
+      restored,
+      replacedSignatureKey: removedSignatureKey
+        ? target.previousSignatureKey
+        : null,
+    };
+  });
+}
+
+/**
+ * How many rows point at a signature image: as an entry's signature or as the
+ * one a restore took off it, as a request's or as a monthly report's. One
+ * image can sign several entries (one per child, or one confirmation for
+ * several entries), and a Vertretung or indirect-service request shares its
+ * image with its entry.
+ */
+export async function countSignatureKeyReferences(key: string) {
+  const [events, requests, reports] = await Promise.all([
+    prisma.event.count({
+      where: { OR: [{ signatureKey: key }, { previousSignatureKey: key }] },
+    }),
+    prisma.pendingVertretungRequest.count({ where: { signatureKey: key } }),
+    prisma.monthlyReport.count({ where: { supervisorSignatureKey: key } }),
+  ]);
+  return events + requests + reports;
+}
+
+/** Deletes a signature image from storage. Never throws, see deleteObjects. */
+export async function deleteSignatureFile(key: string) {
+  return deleteObjects([key]);
+}
+
+/**
+ * Records what became of the image of a signature a restore replaced on an
+ * entry (see restoreWorkEventAsAdmin). Storage is not part of the restore's
+ * transaction, so this is a record of its own, after it: counts only, no
+ * storage key.
+ */
+export async function recordReplacedSignatureDeleted(
+  actor: AuditActor,
+  entry: Pick<Event, "id" | "childId" | "userId">,
+  result: { deleted: number; failed: number },
+) {
+  await recordAudit(prisma, {
+    actor,
+    action: "SIGNATURE_FILES_DELETED",
+    objectType: "Event",
+    objectId: entry.id,
+    childId: entry.childId,
+    subjectUserId: entry.userId,
+    details: { reason: "replaced-on-restore", ...result },
   });
 }
 

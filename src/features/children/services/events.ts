@@ -215,6 +215,10 @@ export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
   });
 }
 
+/** A restore refuses with this when the versions it would withdraw changed. */
+const VERSIONS_CHANGED =
+  "Der Eintrag wurde inzwischen geändert. Bitte die Ansicht neu laden.";
+
 function sameWithdrawals(
   withdrawn: Pick<Event, "id" | "signatureKey">[],
   expected: ExpectedWithdrawal[],
@@ -344,15 +348,27 @@ export async function restoreWorkEventAsAdmin(
     // confirmed or withdrawn since, nothing is restored.
     const withdrawn = await listOtherLiveVersions(id, tx);
     if (expected && !sameWithdrawals(withdrawn, expected)) {
-      throw new UserError(
-        "Der Eintrag wurde inzwischen geändert. Bitte die Ansicht neu laden.",
-      );
+      throw new UserError(VERSIONS_CHANGED);
     }
+    // Each version is claimed on the state read just now: live, and signed
+    // or not as it was. The Schulbegleiter's confirmation takes no child
+    // lock, so it can sign a version between that read and this write. Then
+    // nothing is restored, so the admin is never told less than what happens
+    // and the audit records below describe the rows as they were withdrawn.
     if (withdrawn.length > 0) {
-      await tx.event.updateMany({
-        where: { id: { in: withdrawn.map((v) => v.id) } },
+      const { count: claimed } = await tx.event.updateMany({
+        where: {
+          OR: withdrawn.map((v) => ({
+            id: v.id,
+            deleted: false,
+            signatureKey: v.signatureKey,
+          })),
+        },
         data: { deleted: true },
       });
+      if (claimed !== withdrawn.length) {
+        throw new UserError(VERSIONS_CHANGED);
+      }
     }
 
     const restored = await tx.event.findUniqueOrThrow({ where: { id } });

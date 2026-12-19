@@ -15,6 +15,7 @@ import {
   createWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
   listWorkEventsForChildAction,
+  previewRestoreWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
   takeBackCorrectionAsAdminAction,
   updateWorkEventAsAdminAction,
@@ -51,6 +52,9 @@ const CANNOT = "Die Korrektur kann nicht zurückgenommen werden:";
 const OVERLAP = `${CANNOT} Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.`;
 const CHANGED =
   "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.";
+/** A restore whose versions changed since the admin was told (#396). */
+const RESTORE_CHANGED =
+  "Der Eintrag wurde inzwischen geändert. Bitte die Ansicht neu laden.";
 /** How long a call may take before it counts as waiting for a lock. */
 const WAIT_MS = 1000;
 
@@ -996,6 +1000,48 @@ describeDb("taking back a correction", () => {
     });
     expect(live).toHaveLength(1);
     expect([original.id, first.id]).toContain(live[0].id);
+  });
+
+  // #396: the restore withdraws only what the admin was told. The
+  // Schulbegleiter's confirmation takes no child lock, so it can sign the
+  // correction between the restore's read and its write. The restore claims
+  // each version on the state it read, and refuses when one changed.
+  it("refuses a restore when the Schulbegleiter confirms the correction it withdraws at that moment (#396)", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+    actAs(admin);
+    const told = ok(await previewRestoreWorkEventAsAdminAction(original.id));
+    expect(told.withdrawals).toEqual([
+      expect.objectContaining({ id: correction.id, confirmed: false }),
+    ]);
+    const key = `signatures/events/${sb.id}/confirm-at-once.png`;
+    const before = (await auditRecords()).length;
+
+    // The confirmation has signed the correction but not committed yet when
+    // the restore reads it: the restore still sees it unsigned, as the admin
+    // was told, then waits for its row.
+    const { outcome, result } = await whileHeld(
+      (tx) =>
+        tx.event.update({
+          where: { id: correction.id },
+          data: { signatureKey: key },
+        }),
+      () => restoreWorkEventAsAdminAction(original.id, told.withdrawals),
+    );
+
+    expect(outcome).toBe("waiting");
+    expect(result).toEqual({ ok: false, error: RESTORE_CHANGED });
+    // Nothing was restored: the confirmed correction stays the live version,
+    // the original stays withdrawn with its signature, and nothing is recorded.
+    expect(await row(correction.id)).toMatchObject({
+      deleted: false,
+      signatureKey: key,
+    });
+    expect(await row(original.id)).toMatchObject({
+      deleted: true,
+      signatureKey: original.signatureKey,
+    });
+    expect(await auditRecords()).toHaveLength(before);
   });
 
   it("runs a restore and a take-back of the same entry one after the other, without a deadlock", async () => {

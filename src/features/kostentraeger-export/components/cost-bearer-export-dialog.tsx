@@ -63,7 +63,9 @@ export function CostBearerExportDialog({
   const [toYear, setToYear] = useState(initial.year);
   const [scope, setScope] = useState<ExportScope>("combined");
   const [format, setFormat] = useState<ExportFormat>("pdf");
-  const [fillWithIndirect, setFillWithIndirect] = useState(true);
+  // Off until the admin switches it on: it bills hours nobody recorded
+  // (#410, decided 2026-12-18).
+  const [fillWithIndirect, setFillWithIndirect] = useState(false);
   const [embedSignatures, setEmbedSignatures] = useState(false);
   const [busy, setBusy] = useState(false);
   // Entries still waiting for a signature; set when the server held the export back.

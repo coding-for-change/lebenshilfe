@@ -9,7 +9,6 @@ import {
   dateLabelShort,
   daysInMonth,
   monthLabel,
-  roundHours,
   weekdayShort,
 } from "../format";
 import type { ExportDay, ExportDocument, ExportMonth } from "../schemas";
@@ -50,7 +49,9 @@ function month(
       signatureKey: null,
     });
   }
-  const directHours = roundHours(days.reduce((sum, d) => sum + d.hours, 0));
+  // Exact sums, as the facade's (#411): nothing is rounded before it is
+  // written.
+  const directHours = days.reduce((sum, d) => sum + d.hours, 0);
   return {
     year,
     month: monthNumber,
@@ -58,7 +59,7 @@ function month(
     days,
     directHours,
     indirectHours,
-    totalHours: roundHours(directHours + indirectHours),
+    totalHours: directHours + indirectHours,
   };
 }
 

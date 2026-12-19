@@ -3,10 +3,10 @@
  *
  * Plain code only, no server modules — safe to import from the server
  * (facade, render) and from client components (the export dialog) alike.
- * Times of day are read by the app's one parser in src/lib/dates.ts.
+ * Times of day are read by the app's one parser in src/lib/dates.ts, and
+ * the facade counts in minutes; no hours are rounded before they are shown
+ * (#411).
  */
-
-import { spanMinutes } from "@/lib/dates";
 
 export const MONTHS_SHORT = [
   "Jan",
@@ -53,19 +53,6 @@ export function weekdayShort(date: Date): string {
 
 export function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
-}
-
-/**
- * Hours between two "HH:MM" times, rounded to two decimals. A span that is
- * not a real one (a time that is not a time, or an end that is not after the
- * start) lasts 0 hours (spanMinutes).
- */
-export function durationHours(start: string, end: string): number {
-  return roundHours(spanMinutes(start, end) / 60);
-}
-
-export function roundHours(value: number): number {
-  return Math.round(value * 100) / 100;
 }
 
 /** German decimal formatting, e.g. `1.5` -> `"1,50"`. */

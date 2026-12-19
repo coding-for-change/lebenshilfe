@@ -57,4 +57,22 @@ describe("StepOverview", () => {
     expect(valueOf("Einführungstag")).toHaveTextContent("—");
     expect(valueOf("Erste Hilfe")).toHaveTextContent("—");
   });
+
+  it("shows a year typed wrongly as it is, so it can be spotted", () => {
+    // 202 for 2026. Saving refuses it ("Ungültiges Datum."); the summary
+    // shows the date as typed (or as stored before that check), not a dash
+    // that reads as "no date".
+    render(
+      <StepOverview
+        value={form({
+          introductionDay: "0202-09-01",
+          attendedOn: "0202-11-30",
+        })}
+        workshops={WORKSHOPS}
+      />,
+    );
+
+    expect(valueOf("Einführungstag")).toHaveTextContent("01.09.202");
+    expect(valueOf("Erste Hilfe")).toHaveTextContent("30.11.202");
+  });
 });

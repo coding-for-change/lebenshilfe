@@ -41,17 +41,8 @@ import {
 import { isMonthOverInBerlin, parseIsoDate } from "@/lib/dates";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
+import { assertMonthNotLocked } from "@/lib/month-lock";
 import { isOpenCorrection } from "./open-correction";
-
-function assertMonthNotLocked(
-  report: Awaited<ReturnType<typeof findMonthlyReport>>,
-) {
-  if (report) {
-    throw new UserError(
-      "Der Monat wurde bereits an die Lehrkraft übergeben und ist gesperrt.",
-    );
-  }
-}
 
 function checkIsMonthFinished(year: number, month: number) {
   if (!isMonthOverInBerlin(year, month)) {

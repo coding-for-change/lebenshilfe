@@ -34,7 +34,6 @@ vi.mock("../actions", () => ({
 vi.mock("@/features/children/actions", () => ({
   cancelChildSickAction: vi.fn(),
   reportChildSickAction: vi.fn(),
-  searchAssignedChildrenAction: vi.fn(),
 }));
 vi.mock("@/features/vertretung-requests/actions", () => ({
   createVertretungRequestAction: vi.fn(),

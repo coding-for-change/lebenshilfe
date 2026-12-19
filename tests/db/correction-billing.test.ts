@@ -179,6 +179,183 @@ describeDb("admin corrections: what the export bills", () => {
     });
   });
 
+  // #396: restoring the original of a correction the Schulbegleiter already
+  // confirmed leaves both versions live, and both are billed once the restored
+  // original (it comes back unsigned, #380) is confirmed too.
+  it("bills the entry once when an admin restores the original of a confirmed correction (#396)", async () => {
+    const original = await signedEntry({ userId: sb.id, childId });
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    await confirmAllAsSchulbegleiter();
+
+    // #396 accepts two fixes: the restore is refused (option B), or it
+    // withdraws the correction (option A). So the restore may fail, and
+    // after it nothing may wait for a signature. Either way the day bills
+    // one version: the original or the correction.
+    actAs(admin);
+    await restoreWorkEventAsAdminAction(original.id);
+    await confirmAllAsSchulbegleiter();
+
+    const bill = await billedInNovember(admin, childId);
+    expect(bill.billedDays).toBeOneOf([
+      [["Mo", "02.11.26", "08:00 - 12:00", "4,00", SB_NAME, ""]],
+      [["Mo", "02.11.26", "08:00 - 13:00", "5,00", SB_NAME, ""]],
+    ]);
+    expect(bill.total).toBe(bill.billedDays[0][3]);
+    // One live version, not two that the export happens to bill once (#412
+    // bills overlapping entries of one Schulbegleiter once).
+    expect(
+      await prisma.event.count({ where: { childId, deleted: false } }),
+    ).toBe(1);
+  });
+
+  // #396: correct, take the correction back, correct again, then restore the
+  // first correction: both corrections are live, and both are billed once the
+  // Schulbegleiter confirms them.
+  it("bills the entry once after a chain of corrections, a take-back and a restore (#396)", async () => {
+    const original = await signedEntry({ userId: sb.id, childId });
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    const first = await replacementOf(original.id);
+    // Back to the original, which counts again with its signature.
+    ok(await takeBackCorrectionAsAdminAction(first.id));
+    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "14:00" }));
+
+    // Restoring the first correction is refused (option B of #396) or
+    // withdraws the second one (option A), so it may fail.
+    await restoreWorkEventAsAdminAction(first.id);
+    await confirmAllAsSchulbegleiter();
+
+    // One version of the entry: the first correction or the second.
+    const bill = await billedInNovember(admin, childId);
+    expect(bill.billedDays).toBeOneOf([
+      [["Mo", "02.11.26", "08:00 - 13:00", "5,00", SB_NAME, ""]],
+      [["Mo", "02.11.26", "08:00 - 14:00", "6,00", SB_NAME, ""]],
+    ]);
+    expect(bill.total).toBe(bill.billedDays[0][3]);
+    // One live version, not two that the export happens to bill once (#412
+    // bills overlapping entries of one Schulbegleiter once).
+    expect(
+      await prisma.event.count({ where: { childId, deleted: false } }),
+    ).toBe(1);
+  });
+
+  // #396: correcting a confirmed correction replaces the correction, not the
+  // original. Restoring the original still withdraws that later correction,
+  // and the confirmed one it replaced stays withdrawn.
+  it("bills the entry once when an admin restores the original after correcting a confirmed correction (#396)", async () => {
+    const original = await signedEntry({ userId: sb.id, childId });
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    const first = await replacementOf(original.id);
+    await confirmAllAsSchulbegleiter();
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(first.id, { endTime: "14:00" }));
+    const second = await replacementOf(first.id);
+    const before = (await auditRecords()).at(-1)!.id;
+
+    ok(await restoreWorkEventAsAdminAction(original.id));
+    await confirmAllAsSchulbegleiter();
+
+    expect(
+      await prisma.event.findMany({
+        where: { childId, deleted: false },
+        select: { id: true },
+      }),
+    ).toEqual([{ id: original.id }]);
+    const bill = await billedInNovember(admin, childId);
+    expect(bill.billedDays).toEqual([
+      ["Mo", "02.11.26", "08:00 - 12:00", "4,00", SB_NAME, ""],
+    ]);
+    expect(bill.total).toBe("4,00");
+    // The restore records what it withdrew, and why.
+    const records = await auditRecords({
+      id: { gt: before },
+      action: { in: ["ENTRY_RESTORED", "ENTRY_DELETED"] },
+    });
+    expect(
+      records.map((r) => [r.action, r.objectId, r.actorUserId, r.details]),
+    ).toEqual([
+      ["ENTRY_RESTORED", original.id, admin.id, expect.anything()],
+      [
+        "ENTRY_DELETED",
+        second.id,
+        admin.id,
+        expect.objectContaining({
+          mode: "soft",
+          reason: "other-version-restored",
+          restoredEventId: original.id,
+        }),
+      ],
+    ]);
+  });
+
+  it("records the confirmed correction a restore of the original withdraws (#396)", async () => {
+    const original = await signedEntry({ userId: sb.id, childId });
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    const correction = await replacementOf(original.id);
+    await confirmAllAsSchulbegleiter();
+    const before = (await auditRecords()).at(-1)!.id;
+
+    actAs(admin);
+    ok(await restoreWorkEventAsAdminAction(original.id));
+
+    expect(
+      await prisma.event.findUniqueOrThrow({ where: { id: correction.id } }),
+    ).toMatchObject({ deleted: true });
+    expect(
+      (await auditRecords({ id: { gt: before } })).map((r) => [
+        r.action,
+        r.objectId,
+        r.details,
+      ]),
+    ).toEqual([
+      ["ENTRY_RESTORED", original.id, expect.anything()],
+      [
+        "ENTRY_DELETED",
+        correction.id,
+        expect.objectContaining({
+          mode: "soft",
+          reason: "original-restored",
+          originalEventId: original.id,
+          // It was confirmed: the record says a signed version went.
+          entry: expect.objectContaining({ signed: true }),
+        }),
+      ],
+    ]);
+  });
+
+  it("leaves another entry of the same day alone when an admin restores a version (#396)", async () => {
+    const original = await signedEntry({ userId: sb.id, childId });
+    // The afternoon is a separate entry, not a version of the morning.
+    const afternoon = await signedEntry({
+      userId: sb.id,
+      childId,
+      startTime: "13:00",
+      endTime: "15:00",
+    });
+    actAs(admin);
+    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "11:00" }));
+    await confirmAllAsSchulbegleiter();
+
+    actAs(admin);
+    ok(await restoreWorkEventAsAdminAction(original.id));
+    await confirmAllAsSchulbegleiter();
+
+    expect(
+      (
+        await prisma.event.findMany({
+          where: { childId, deleted: false },
+          select: { id: true },
+        })
+      )
+        .map((e) => e.id)
+        .sort(),
+    ).toEqual([original.id, afternoon.id].sort());
+    expect((await billedInNovember(admin, childId)).total).toBe("6,00");
+  });
+
   it("refuses the correction actions to the Schulbegleiter, even on their own entry, and to anonymous callers", async () => {
     const entry = await signedEntry({ userId: sb.id, childId });
     const deleted = await signedEntry({

@@ -1,4 +1,3 @@
-export { CostBearersFacade } from "./facade";
 export { CostBearerSchema } from "./schemas";
 export type { CostBearerInput } from "./schemas";
 export {

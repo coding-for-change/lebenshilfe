@@ -5,6 +5,7 @@ import {
   createWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
+  takeBackCorrectionAsAdminAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
 import {
@@ -219,6 +220,23 @@ const changes: Change[] = [
       await signedInAdmin();
       ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
       return () => restoreWorkEventAsAdminAction(original.id);
+    },
+  },
+  {
+    name: "admin takes back a correction not confirmed yet",
+    arrange: async () => {
+      const { user: sb } = await createSchoolAssistant();
+      const original = await createEntry({
+        userId: sb.id,
+        childId: (await createChild()).id,
+        signatureKey: "sig.png",
+      });
+      await signedInAdmin();
+      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+      const correction = await prisma.event.findFirstOrThrow({
+        where: { replacesEventId: original.id },
+      });
+      return () => takeBackCorrectionAsAdminAction(correction.id);
     },
   },
   // Entries by the Schulbegleiter

@@ -1,3 +1,5 @@
+import "server-only";
+
 import { randomUUID } from "crypto";
 import {
   ConfirmWorkEventsSchema,
@@ -16,6 +18,7 @@ import {
   findMonthlyReport,
   getAssignedChildren,
   getAssignmentsByWeekday,
+  getEntriesAwaitingConfirmation,
   getEventsForUserInMonth,
   getEventsForUserInRange,
   getSchedulesForChildren,
@@ -72,6 +75,13 @@ export const TimesheetFacade = {
 
   async getEventsInRange(userId: string, start: Date, endExclusive: Date) {
     return getEventsForUserInRange(userId, start, endExclusive);
+  },
+
+  // The entries the "Änderungen bestätigen" dialog asks the Schulbegleiter to
+  // confirm. Of any date, not only of the range the start page loads: see
+  // getEntriesAwaitingConfirmation.
+  async listEntriesAwaitingConfirmation(userId: string) {
+    return getEntriesAwaitingConfirmation(userId);
   },
 
   async getEventsForMonth(userId: string, year: number, month: number) {

@@ -53,6 +53,18 @@ const berlinDateFormatter = new Intl.DateTimeFormat("de-DE", {
 });
 
 /**
+ * Throws unless `value` is the UTC midnight of a calendar date (an invalid
+ * Date included). `forPointInTime` names the function to use instead.
+ */
+function assertUtcMidnight(value: Date, forPointInTime: string): void {
+  if (startOfDayUtc(value).getTime() !== value.getTime()) {
+    throw new RangeError(
+      `Not a calendar date (UTC midnight): ${String(value.getTime())}. Use ${forPointInTime} for a point in time.`,
+    );
+  }
+}
+
+/**
  * The UTC midnight of a calendar date. Throws for anything else, rather than
  * show the wrong day: these formatters read the date in UTC, so a timestamp
  * (`createdAt` at 00:30 in Berlin is still the day before in UTC) or a
@@ -61,11 +73,7 @@ const berlinDateFormatter = new Intl.DateTimeFormat("de-DE", {
  */
 function toCalendarDate(value: IsoDate | Date): Date {
   if (value instanceof Date) {
-    if (startOfDayUtc(value).getTime() !== value.getTime()) {
-      throw new RangeError(
-        `Not a calendar date (UTC midnight): ${String(value.getTime())}. Use formatDateInBerlin for a point in time.`,
-      );
-    }
+    assertUtcMidnight(value, "formatDateInBerlin");
     return value;
   }
   if (!isIsoDate(value)) {
@@ -99,10 +107,25 @@ export function formatDateInBerlin(value: Date | string): string {
   return berlinDateFormatter.format(new Date(value));
 }
 
-/** YYYY-MM-DD using UTC components. Use for `@db.Date` values from Prisma. */
+/**
+ * A calendar date as `YYYY-MM-DD`: a `@db.Date` value from Prisma, or another
+ * UTC-midnight Date (`parseIsoDate`, `startOfDayUtc`). The year always has four
+ * digits, so a stored `0202-09-01` comes back as `"0202-09-01"`, which the
+ * formatters above accept.
+ *
+ * Throws for any other Date, rather than give the wrong day: a point in time
+ * such as `createdAt` has no calendar date of its own (00:30 in Berlin is
+ * still the day before in UTC). Use `isoDateInBerlin` for one.
+ */
 export function formatIsoDateUtc(date: Date): IsoDate {
-  const y = date.getUTCFullYear();
+  assertUtcMidnight(date, "isoDateInBerlin");
+  const y = String(date.getUTCFullYear()).padStart(4, "0");
   const m = String(date.getUTCMonth() + 1).padStart(2, "0");
   const d = String(date.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${d}` as IsoDate;
+  const iso = `${y}-${m}-${d}`;
+  // Only a year outside 0000–9999 gets here (MySQL's DATE stops at 9999).
+  if (!isIsoDate(iso)) {
+    throw new RangeError(`Year outside 0000–9999: "${iso}".`);
+  }
+  return iso;
 }

@@ -1,8 +1,8 @@
 import { requireAdmin } from "@/lib/auth-guards";
-import { VertretungRequestsFacade } from "@/features/vertretung-requests";
-import { ChildrenFacade } from "@/features/children";
-import { SchoolAssistantsFacade } from "@/features/school-assistants";
-import { HandlungsbedarfFacade } from "@/features/handlungsbedarf";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
+import { ChildrenFacade } from "@/features/children/facade";
+import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { HandlungsbedarfFacade } from "@/features/handlungsbedarf/facade";
 import { PendingRequestsTable } from "@/features/vertretung-requests/components/pending-requests-table";
 import { PendingIndirectRequestsTable } from "@/features/vertretung-requests/components/pending-indirect-requests-table";
 import { SickFlagsList } from "@/features/handlungsbedarf/components/sick-flags-list";

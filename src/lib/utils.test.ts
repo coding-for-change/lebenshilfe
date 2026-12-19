@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
-import type { IsoDate } from "./dates";
+import { parseIsoDate, type IsoDate } from "./dates";
 
 // A device set to New York time (UTC-5 in winter): UTC midnight of a calendar
 // date is still the evening before there. Set before the module below loads,
@@ -11,6 +11,7 @@ vi.hoisted(() => {
 const {
   formatDate,
   formatDateInBerlin,
+  formatIsoDateUtc,
   formatMonthYearLong,
   formatShortDateWithWeekday,
 } = await import("./utils");
@@ -86,5 +87,44 @@ describe("formatDateInBerlin: a point in time by the Berlin clock", () => {
   ])("%s", (_, instant, date) => {
     expect(formatDateInBerlin(instant)).toBe(date);
     expect(formatDateInBerlin(new Date(instant))).toBe(date);
+  });
+});
+
+describe("formatIsoDateUtc: a stored calendar date comes back as itself", () => {
+  // A year below 1000 is saved as typed, for example when an admin drops a
+  // digit (0202 for 2026). It came back without its leading zero ("202-09-01"),
+  // which the formatters refuse, and the whole Schulbegleiter list failed.
+  it.each([
+    // [stored date, as formatDate shows it]
+    ["0202-09-01", "01.09.202"],
+    ["0999-12-31", "31.12.999"],
+    ["0050-09-01", "01.09.50"],
+    ["2027-02-01", "01.02.2027"],
+  ] as const)("%s", (iso, shown) => {
+    // UTC midnight, as Prisma returns a @db.Date value.
+    const stored = new Date(`${iso}T00:00:00.000Z`);
+    expect(formatIsoDateUtc(stored)).toBe(iso);
+    expect(formatIsoDateUtc(parseIsoDate(iso))).toBe(iso);
+    expect(formatDate(formatIsoDateUtc(stored))).toBe(shown);
+  });
+});
+
+describe("formatIsoDateUtc refuses a Date that is not a calendar date", () => {
+  it("a timestamp such as createdAt", () => {
+    // 00:30 on 1 December in Berlin, still 30 November in UTC.
+    const createdAt = new Date("2026-11-30T23:30:00.000Z");
+    expect(() => formatIsoDateUtc(createdAt)).toThrow(RangeError);
+  });
+
+  it("an invalid Date", () => {
+    expect(() => formatIsoDateUtc(new Date(Number.NaN))).toThrow(RangeError);
+  });
+
+  it("a year that has no four digits", () => {
+    const yearMinusOne = new Date(0);
+    yearMinusOne.setUTCFullYear(-1, 0, 1);
+    for (const date of [new Date(Date.UTC(10000, 0, 1)), yearMinusOne]) {
+      expect(() => formatIsoDateUtc(date)).toThrow(RangeError);
+    }
   });
 });

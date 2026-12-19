@@ -7,6 +7,7 @@ import {
   isWeekend,
   isoDateInBerlin,
   parseIsoDate,
+  startOfDayUtc,
   todayBerlinUtcMidnight,
   todayIsoBerlin,
 } from "./dates";
@@ -204,6 +205,8 @@ describe("isIsoDate", () => {
   it.each([
     ["2027-02-01", true],
     ["2024-02-29", true], // a leap day
+    ["0202-09-01", true], // a year below 1000, as stored
+    ["0050-09-01", true], // not 1950
     ["2026-02-29", false], // 2026 has none
     ["2026-13-01", false],
     ["2026-12-1", false],
@@ -212,6 +215,36 @@ describe("isIsoDate", () => {
     ["", false],
   ])("%s → %s", (value, expected) => {
     expect(isIsoDate(value)).toBe(expected);
+  });
+});
+
+describe("parseIsoDate", () => {
+  it.each([
+    ["2027-02-01", "2027-02-01T00:00:00.000Z"],
+    ["0202-09-01", "0202-09-01T00:00:00.000Z"],
+    // Date.UTC reads the years 0–99 as 1900–1999.
+    ["0050-09-01", "0050-09-01T00:00:00.000Z"],
+    ["0000-01-01", "0000-01-01T00:00:00.000Z"],
+  ])("%s → %s", (iso, instant) => {
+    expect(parseIsoDate(iso).toISOString()).toBe(instant);
+  });
+
+  it.each(["", "2026-12", "1.12.2026", "2026-12-01T00:00:00"])(
+    "%j is no date",
+    (value) => {
+      expect(parseIsoDate(value).getTime()).toBeNaN();
+    },
+  );
+});
+
+describe("startOfDayUtc", () => {
+  it.each([
+    ["2027-02-01T23:30:00.000Z", "2027-02-01T00:00:00.000Z"],
+    ["0202-09-01T12:00:00.000Z", "0202-09-01T00:00:00.000Z"],
+    // Date.UTC reads the years 0–99 as 1900–1999.
+    ["0050-09-01T12:00:00.000Z", "0050-09-01T00:00:00.000Z"],
+  ])("%s → %s", (instant, midnight) => {
+    expect(startOfDayUtc(new Date(instant)).toISOString()).toBe(midnight);
   });
 });
 

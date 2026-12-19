@@ -47,10 +47,23 @@ export function isWeekend(date: Date): boolean {
   return weekdayIndex(date) >= 5;
 }
 
+/**
+ * UTC midnight of a year, month (0–11) and day. Unlike `Date.UTC`, it takes the
+ * years 0–99 as written, not as 1900–1999, so a stored `0050-09-01` stays in
+ * the year 50.
+ */
+function utcMidnight(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(0);
+  date.setUTCFullYear(year, monthIndex, day);
+  return date;
+}
+
 /** UTC midnight of the date represented by any Date. */
 export function startOfDayUtc(date: Date): Date {
-  return new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+  return utcMidnight(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate(),
   );
 }
 
@@ -102,9 +115,10 @@ export function formatDateLong(date: Date): string {
   }`;
 }
 
+/** The UTC midnight of a `YYYY-MM-DD` date, its year as written. */
 export function parseIsoDate(s: string): Date {
   const [y, m, d] = s.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d));
+  return utcMidnight(y, m - 1, d);
 }
 
 /**

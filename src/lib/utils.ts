@@ -99,10 +99,19 @@ export function formatDateInBerlin(value: Date | string): string {
   return berlinDateFormatter.format(new Date(value));
 }
 
-/** YYYY-MM-DD using UTC components. Use for `@db.Date` values from Prisma. */
+/**
+ * YYYY-MM-DD using UTC components. Use for `@db.Date` values from Prisma. The
+ * year always has four digits, so a stored `0202-09-01` comes back as
+ * `"0202-09-01"`, which the formatters above accept.
+ */
 export function formatIsoDateUtc(date: Date): IsoDate {
-  const y = date.getUTCFullYear();
+  const y = String(date.getUTCFullYear()).padStart(4, "0");
   const m = String(date.getUTCMonth() + 1).padStart(2, "0");
   const d = String(date.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${d}` as IsoDate;
+  const iso = `${y}-${m}-${d}`;
+  // A year outside 0000–9999 (MySQL's DATE stops at 9999), or an invalid Date.
+  if (!isIsoDate(iso)) {
+    throw new RangeError(`Not a calendar date (YYYY-MM-DD): "${iso}".`);
+  }
+  return iso;
 }

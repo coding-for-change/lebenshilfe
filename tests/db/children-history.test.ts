@@ -22,8 +22,8 @@ import { TIME_ZONES, describeAdminOnly } from "./fixtures/children-admin";
 import { runInTimeZone } from "../time-zone";
 
 // A child's entry history (L7), read by admins and the Hauptadmin:
-// - the Historie tab (listWorkEventsForChildAction): one month, or a whole
-//   year ("Alle"), with deleted entries marked and each signature image;
+// - the Historie tab (listWorkEventsForChildAction): one month, with deleted
+//   entries marked and each signature image;
 // - the week calendar (listWorkEventsForChildInRangeAction): the live work
 //   entries of one week.
 // Dates are stored at UTC midnight and read as UTC, so the results must not
@@ -32,7 +32,9 @@ import { runInTimeZone } from "../time-zone";
 // Not here: correcting, deleting, restoring and taking back entries, and
 // which entries offer "Korrektur zurücknehmen" (tests/db/entries.test.ts,
 // restore.test.ts and take-back-correction.test.ts). None of the entries
-// below has a correction to take back.
+// below has a correction to take back. Also not here: "Alle" (no month).
+// Today it is the calendar year; #452 makes it the school year, and its
+// tests come with that change.
 
 type History = ActionData<typeof listWorkEventsForChildAction>;
 
@@ -217,7 +219,7 @@ describeDb("children: entry history", () => {
 
     // The first and last day of a month are where a local-time reading
     // slips into the month before (America/New_York) or after.
-    it("keeps December and January apart, and shows a whole year for Alle", async () => {
+    it("keeps December and January apart", async () => {
       const { user: sb } = await createSchoolAssistant();
       const child = await createChild();
       const entry = (date: string) =>
@@ -255,25 +257,6 @@ describeDb("children: entry history", () => {
         }),
       );
       expect(ids(november)).toEqual([nov1.id]);
-
-      const year2026 = ok(
-        await listWorkEventsForChildAction(child.id, {
-          year: 2026,
-          month: null,
-          order: "desc",
-        }),
-      );
-      expect(year2026).toMatchObject({ year: 2026, month: null });
-      expect(ids(year2026)).toEqual([dec31.id, dec1.id, nov1.id]);
-
-      const year2027 = ok(
-        await listWorkEventsForChildAction(child.id, {
-          year: 2027,
-          month: null,
-          order: "asc",
-        }),
-      );
-      expect(ids(year2027)).toEqual([jan1.id]);
     });
 
     it("lists the work of one week, Monday to Sunday, without deleted or indirect entries", async () => {

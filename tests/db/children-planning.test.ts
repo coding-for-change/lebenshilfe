@@ -147,9 +147,9 @@ describeDb("children: plan", () => {
         expect(
           await prisma.childAssignment.findMany({
             where: { profileId: f.other.profile.id },
-            select: { childId: true, weekday: true, tandem: true },
+            select: { childId: true, weekday: true },
           }),
-        ).toEqual([{ childId: f.child.id, weekday: 2, tandem: false }]);
+        ).toEqual([{ childId: f.child.id, weekday: 2 }]);
       },
     },
     {
@@ -297,8 +297,7 @@ describeDb("children: plan", () => {
           weekday: 2,
           startTime: "10:00",
           endTime: "12:00",
-          tandem: true,
-        }),
+        } as AssignmentInput),
       );
 
       expect(
@@ -311,7 +310,6 @@ describeDb("children: plan", () => {
         weekday: 2,
         startTime: "10:00",
         endTime: "12:00",
-        tandem: true,
       });
       expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(true);
       // Only on that weekday.
@@ -322,7 +320,7 @@ describeDb("children: plan", () => {
       expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(false);
     });
 
-    it("changes the times and tandem flag of one block only", async () => {
+    it("changes the times of one block only", async () => {
       const { child, profile, assignment } = await planFixture();
       const wednesday = await assign(child.id, profile.id, 2);
       actAs(admin);
@@ -331,7 +329,6 @@ describeDb("children: plan", () => {
         await updateAssignmentAction(assignment.id, {
           startTime: "07:45",
           endTime: "11:15",
-          tandem: true,
         }),
       );
 
@@ -343,7 +340,6 @@ describeDb("children: plan", () => {
         weekday: 0,
         startTime: "07:45",
         endTime: "11:15",
-        tandem: true,
       });
       expect(
         await prisma.childAssignment.findUniqueOrThrow({
@@ -353,7 +349,6 @@ describeDb("children: plan", () => {
         weekday: 2,
         startTime: "08:00",
         endTime: "12:00",
-        tandem: false,
       });
     });
 
@@ -377,9 +372,8 @@ describeDb("children: plan", () => {
           weekday: 2,
           startTime: "08:00",
           endTime: "12:00",
-          tandem: false,
           ...change,
-        });
+        } as AssignmentInput);
 
         expect(result.ok).toBe(false);
         expect(await databaseSnapshot()).toEqual(before);

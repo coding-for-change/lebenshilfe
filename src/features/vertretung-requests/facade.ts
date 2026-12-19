@@ -299,8 +299,9 @@ export const VertretungRequestsFacade = {
    * restored it), removes the ChildVertretung block(s) and the
    * PendingVertretungRequest record itself. Other entries of the SB for that
    * child and day stay.
-   * Refused, with nothing changed, if any entry it would withdraw lies in a
-   * month the SB has already handed over to the teacher.
+   * Refused, with nothing changed, if the Vertretung's own day or any entry
+   * it would withdraw lies in a month the SB has already handed over to the
+   * teacher.
    */
   async deleteOwnVertretung(requestId: string, actor: AuditActor) {
     const userId = actor.userId;
@@ -319,12 +320,15 @@ export const VertretungRequestsFacade = {
         tx,
       );
       // A month handed over to the teacher is locked, as it is for a single
-      // entry (TimesheetFacade.deleteEvent). Every entry the undo would
-      // withdraw counts, also a correction an admin moved to another month.
+      // entry (TimesheetFacade.deleteEvent). The Vertretung's own day counts,
+      // even when no entry to withdraw lies there any more (an admin moved it
+      // to another month, or the SB withdrew it), because the undo also
+      // removes that day's blocks. So does every entry the undo would
+      // withdraw, also a correction an admin moved to another month.
       const months = new Map(
-        entries.map((e) => {
-          const year = e.date.getUTCFullYear();
-          const month = e.date.getUTCMonth() + 1;
+        [request.date, ...entries.map((e) => e.date)].map((date) => {
+          const year = date.getUTCFullYear();
+          const month = date.getUTCMonth() + 1;
           return [`${year}-${month}`, { year, month }];
         }),
       );

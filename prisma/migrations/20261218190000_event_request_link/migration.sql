@@ -16,10 +16,16 @@ CREATE INDEX `event_requestId_idx` ON `event`(`requestId`);
 -- 1. The entry a request created carries the request's signature: both paths
 --    that create it (an exact name match, an admin's decision) reuse the
 --    request's signatureKey, a random file name per request. This is the
---    lookup the undo used so far.
+--    lookup the undo used so far. An admin's restore takes the signature off
+--    the entry and keeps it in previousSignatureKey (the migration before
+--    this one), so a restored entry is found by that. Only the latest
+--    removed signature is kept there: the original entry of a request,
+--    restored, confirmed and restored again, carries neither and stays
+--    unlinked.
 UPDATE `event` `e`
 JOIN `pending_vertretung_request` `r`
-  ON `r`.`signatureKey` = `e`.`signatureKey`
+  ON (`r`.`signatureKey` = `e`.`signatureKey`
+      OR `r`.`signatureKey` = `e`.`previousSignatureKey`)
  AND `r`.`substituteUserId` = `e`.`userId`
 SET `e`.`requestId` = `r`.`id`
 WHERE `e`.`requestId` IS NULL;

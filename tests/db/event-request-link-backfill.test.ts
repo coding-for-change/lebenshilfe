@@ -210,6 +210,66 @@ describeDb("backfill of the entry-to-request link", () => {
     expect(await everythingButLinks()).toEqual(before);
   });
 
+  it("links an entry an admin restored before the migration by the signature the restore took off", async () => {
+    const vertretung = await request(
+      PendingRequestKind.VERTRETUNG,
+      "signatures/vertretung-requests/a.png",
+    );
+    const second = await request(
+      PendingRequestKind.VERTRETUNG,
+      "signatures/vertretung-requests/b.png",
+    );
+    // A restore (restoreWorkEventAsAdmin, #380) makes the entry active again
+    // without its signature, which it keeps in previousSignatureKey. Here the
+    // Schulbegleiter withdrew the Vertretung's entry, an admin restored it,
+    // the Schulbegleiter confirmed it (a new signature; previousSignatureKey
+    // stays), and an admin corrected it.
+    const restored = await entry({
+      signatureKey: "signatures/events/confirm-1.png",
+      previousSignatureKey: vertretung.signatureKey,
+      deleted: true,
+    });
+    const correction = await entry({
+      signatureKey: null,
+      replacesEventId: restored.id,
+    });
+    // Another Vertretung's entry, restored and not confirmed yet.
+    const unconfirmed = await entry({
+      signatureKey: null,
+      previousSignatureKey: second.signatureKey,
+    });
+    // Not from this Schulbegleiter's request: another Schulbegleiter's
+    // restored entry that happens to carry the request's signature, and an
+    // own restored entry with an ordinary entry's signature.
+    const othersRestored = await entry({
+      userId: other.id,
+      signatureKey: null,
+      previousSignatureKey: vertretung.signatureKey,
+    });
+    const ownRestored = await entry({
+      signatureKey: null,
+      previousSignatureKey: "signatures/events/own.png",
+    });
+
+    await runBackfill();
+
+    expect(
+      await links({
+        restored,
+        correction,
+        unconfirmed,
+        othersRestored,
+        ownRestored,
+      }),
+    ).toEqual({
+      restored: vertretung.id,
+      correction: vertretung.id,
+      unconfirmed: second.id,
+      othersRestored: null,
+      ownRestored: null,
+    });
+  });
+
   it("keeps a link that is already set", async () => {
     const vertretung = await request(
       PendingRequestKind.VERTRETUNG,

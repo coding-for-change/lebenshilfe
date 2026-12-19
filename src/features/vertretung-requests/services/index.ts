@@ -401,13 +401,13 @@ export async function softDeleteVertretungWorkEvents(
 }
 
 // The given months that the Schulbegleiter has already handed over to the
-// teacher (a monthly report exists for them), oldest first.
+// teacher (a monthly report exists for them), oldest first. The undo always
+// passes at least the Vertretung's own month.
 export async function findHandedOverMonths(
   userId: string,
   months: { year: number; month: number }[],
   db: Db = prisma,
 ) {
-  if (months.length === 0) return [];
   return db.monthlyReport.findMany({
     where: { userId, OR: months },
     select: { year: true, month: true },

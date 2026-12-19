@@ -559,6 +559,31 @@ describeDb("Vertretung and indirect-service requests", () => {
       expect(withdrawn.map((r) => r.objectId)).toEqual([entry.id]);
     });
 
+    it("withdraws only work entries, also among those linked to the request", async () => {
+      const { request, entry } = await submittedVertretung();
+      // No flow links an entry of another type to a Vertretung request (an
+      // indirect-service request's entry carries that request's id); should
+      // one ever be linked, the undo still leaves it alone.
+      const indirect = await createEntry({
+        userId: sb.id,
+        childId: child.id,
+        type: "INDIRECT",
+        startTime: "13:00",
+        endTime: "14:00",
+        signatureKey: "signatures/events/indirect.png",
+        requestId: request.id,
+      });
+
+      ok(await deleteOwnVertretungAction(request.id));
+
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+      ).toMatchObject({ deleted: true });
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: indirect.id } }),
+      ).toMatchObject({ deleted: false });
+    });
+
     it("also withdraws an admin's correction of the Vertretung entry", async () => {
       const { request, entry } = await submittedVertretung();
       actAs(admin);
@@ -840,12 +865,17 @@ describeDb("Vertretung and indirect-service requests", () => {
       );
       const entry = await prisma.event.findFirstOrThrow();
       ok(await deleteChildAction(child.id));
-      // Deleting the child clears it on the request and on the entry.
+      // Deleting the child clears it on the request (an assigned request
+      // carries it in resolvedChildId; matchedChildId was never set) and on
+      // the entry, so the undo can only find the entry by its link.
       expect(
         await prisma.pendingVertretungRequest.findUniqueOrThrow({
           where: { id: request.id },
         }),
-      ).toMatchObject({ resolvedChildId: null, matchedChildId: null });
+      ).toMatchObject({ resolvedChildId: null });
+      expect(
+        await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+      ).toMatchObject({ childId: null, requestId: request.id, deleted: false });
 
       actAs(sb);
       ok(await deleteOwnVertretungAction(request.id));
@@ -968,17 +998,20 @@ describeDb("Vertretung and indirect-service requests", () => {
 
     describe("in a month handed over to the teacher", () => {
       /** The Schulbegleiter hands the month over: it is locked from then on. */
-      async function handOver(userId: string, month: number) {
+      async function handOver(userId: string, month: number, year = 2026) {
         await prisma.monthlyReport.create({
           data: {
             userId,
-            year: 2026,
+            year,
             month,
             supervisorName: "Lehrkraft",
-            supervisorSignatureKey: `signatures/monthly/${month}.png`,
+            supervisorSignatureKey: `signatures/monthly/${year}-${month}.png`,
           },
         });
       }
+
+      const NOVEMBER_LOCKED =
+        "Die Vertretung kann nicht mehr gelöscht werden: Der November 2026 wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wende dich an die Verwaltung.";
 
       /** An admin moves the Vertretung entry to 1 December. */
       async function movedToDecember(entry: { id: string }) {
@@ -997,8 +1030,7 @@ describeDb("Vertretung and indirect-service requests", () => {
 
         expect(await deleteOwnVertretungAction(request.id)).toEqual({
           ok: false,
-          error:
-            "Die Vertretung kann nicht mehr gelöscht werden: Der November 2026 wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wende dich an die Verwaltung.",
+          error: NOVEMBER_LOCKED,
         });
 
         expect(
@@ -1029,19 +1061,55 @@ describeDb("Vertretung and indirect-service requests", () => {
         expect(await prisma.pendingVertretungRequest.count()).toBe(1);
       });
 
-      it("goes ahead when only a month without an entry to withdraw is handed over", async () => {
+      it("refuses the undo when the Vertretung's own month is handed over, even with its entry moved out of it", async () => {
         const { request, entry } = await submittedVertretung();
         const moved = await movedToDecember(entry);
         // The November original was already replaced by the correction, so
-        // the undo withdraws nothing in November.
+        // the undo would withdraw nothing in November, but it would remove
+        // the Vertretung's blocks on the November day.
         await handOver(sb.id, 11);
+        const lastRecordId = (await auditRecords()).at(-1)!.id;
         actAs(sb);
+
+        expect(await deleteOwnVertretungAction(request.id)).toEqual({
+          ok: false,
+          error: NOVEMBER_LOCKED,
+        });
+
+        expect(
+          await prisma.event.findUniqueOrThrow({ where: { id: moved.id } }),
+        ).toMatchObject({ deleted: false });
+        expect(await prisma.childVertretung.count()).toBe(1);
+        expect(await prisma.pendingVertretungRequest.count()).toBe(1);
+        expect(await auditRecords({ id: { gt: lastRecordId } })).toEqual([]);
+      });
+
+      it("refuses the undo when the Vertretung's own month is handed over after the Schulbegleiter withdrew its entry", async () => {
+        const { request, entry } = await submittedVertretung();
+        ok(await deleteEventAction(entry.id));
+        await handOver(sb.id, 11);
+        const lastRecordId = (await auditRecords()).at(-1)!.id;
+
+        expect(await deleteOwnVertretungAction(request.id)).toEqual({
+          ok: false,
+          error: NOVEMBER_LOCKED,
+        });
+
+        expect(await prisma.childVertretung.count()).toBe(1);
+        expect(await prisma.pendingVertretungRequest.count()).toBe(1);
+        expect(await auditRecords({ id: { gt: lastRecordId } })).toEqual([]);
+      });
+
+      it("goes ahead when only the same month of another year is handed over", async () => {
+        const { request, entry } = await submittedVertretung();
+        await handOver(sb.id, 11, 2025);
 
         ok(await deleteOwnVertretungAction(request.id));
 
         expect(
-          await prisma.event.findUniqueOrThrow({ where: { id: moved.id } }),
+          await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
         ).toMatchObject({ deleted: true });
+        expect(await prisma.pendingVertretungRequest.count()).toBe(0);
       });
 
       it("goes ahead when only another Schulbegleiter handed the month over", async () => {

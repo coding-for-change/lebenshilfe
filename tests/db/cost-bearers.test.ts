@@ -183,8 +183,10 @@ describeDb("cost bearers", () => {
     expect(await CostBearersFacade.getById("no-such-cost-bearer")).toBe(null);
   });
 
-  // Current behaviour: update takes the full record, so a field it does not
-  // send is cleared, not kept. Today no form calls this action.
+  // Update takes the full record, so a field it does not send is cleared,
+  // not kept. No form calls this action today (only creating a cost bearer
+  // is in the app), so nothing in the app can send a partial update. A
+  // future edit form has to send the full record.
   it("clears the email and address when an update sends only the name", async () => {
     const { costBearer } = await costBearerFixture();
     actAs(admin);

@@ -12,7 +12,6 @@ import {
 import { PoolsFacade } from "@/features/pools/facade";
 import type { CreatePoolInput } from "@/features/pools/schemas";
 import { serializePool } from "@/features/pools/serialize";
-import { generatePoolExportAction } from "@/features/kostentraeger-export/actions";
 import { actAs, type TestUser } from "../session";
 import {
   createChild,
@@ -32,8 +31,6 @@ import {
 // a pool that is billed to one cost bearer. Schulbegleiter book pool work
 // (an entry with a pool and no child), and the pool export bills it.
 
-const NOVEMBER = { year: 2026, month: 11 };
-
 /** A pool with a school and a cost bearer, plus a child and a Schulbegleiter outside it. */
 async function poolFixture() {
   const school = await createSchool({ name: "Schule am Park" });
@@ -49,19 +46,6 @@ async function poolFixture() {
 }
 
 type PoolFixture = Awaited<ReturnType<typeof poolFixture>>;
-
-/** The pool export of November, one file per Schulbegleiter. */
-function novemberPoolExport(poolId: string) {
-  return generatePoolExportAction({
-    poolId,
-    format: "csv",
-    scope: "per-assistant",
-    from: NOVEMBER,
-    to: NOVEMBER,
-    embedSignatures: false,
-    exportWithoutUnsigned: false,
-  });
-}
 
 /**
  * Every column of the event table in the migrated database, with the table
@@ -382,37 +366,9 @@ describeDb("pools", () => {
     ).toBe(1);
   });
 
-  // M1, decided 2026-12-18: warn (#397). A pool with signed hours can still
-  // be deleted. The rows stay, but pool work has no child, so once the pool
-  // is gone nothing can bill it. This is what the delete dialog is to warn
-  // about; today it still promises "Bereits erfasste Einsätze bleiben
-  // erhalten." (pool-row-actions.tsx, #397).
-  it("keeps a deleted pool's signed hours, but with no pool and no child, so no export bills them (#397)", async () => {
-    const { pool, assistant, profile } = await poolFixture();
-    await prisma.schoolAssistantProfile.update({
-      where: { id: profile.id },
-      data: { poolId: pool.id },
-    });
-    const entry = await signedEntry({ userId: assistant.id, poolId: pool.id });
-    actAs(admin);
-    // Before the delete, the pool export bills the hours.
-    expect(ok(await novemberPoolExport(pool.id)).files).toHaveLength(1);
-
-    ok(await deletePoolAction(pool.id));
-
-    expect(
-      await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
-    ).toMatchObject({
-      deleted: false,
-      signatureKey: entry.signatureKey,
-      poolId: null,
-      childId: null,
-    });
-    expect(await novemberPoolExport(pool.id)).toEqual({
-      ok: false,
-      error: "Pool nicht gefunden.",
-    });
-  });
+  // M1, decided 2026-12-18 (#397): a pool with signed hours is deleted only
+  // after the admin has seen how many hours become unbillable and typed a
+  // confirmation sentence. The tests for it come with #397.
 
   // M5, decided 2026-12-18: warn (#425). One pool per member, so joining a
   // pool takes the child out of its old pool, and the server keeps doing so.

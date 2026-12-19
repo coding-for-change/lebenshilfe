@@ -86,10 +86,10 @@ export default defineConfig({
       // Last measured on test/infrastructure (#384), with the test database:
       // statements 9.06%, branches 8.86%, functions 7.02%, lines 8.76%.
       thresholds: {
-        statements: 7,
-        branches: 6,
-        functions: 5,
-        lines: 7,
+        statements: 55,
+        branches: 50,
+        functions: 45,
+        lines: 55,
       },
     },
   },

@@ -145,8 +145,9 @@ describe("without a Resend API key", () => {
       messageId: "<smtp-1@example.test>",
     });
 
+    // Host and port only: whether a named host needs TLS is open (#448).
     expect(mail.transports).toEqual([
-      { host: "mailpit", port: 2525, secure: false },
+      expect.objectContaining({ host: "mailpit", port: 2525 }),
     ]);
     expect(mail.smtpSend.mock.calls).toEqual([
       [{ from: "team@example.test", ...MESSAGE }],

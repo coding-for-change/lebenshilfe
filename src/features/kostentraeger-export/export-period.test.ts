@@ -5,7 +5,7 @@ import { ExportRequestSchema, PoolExportRequestSchema } from "./schemas";
 // most 24 months. Whether the period may reach the current month by the
 // Berlin clock is tested with PR #388, which moves that check to Berlin time;
 // here "now" is the middle of November 2026 in every time zone, and every
-// period ends before it.
+// period ends in October 2026 or earlier.
 
 type Month = { year: number; month: number };
 
@@ -86,26 +86,34 @@ describe.each(schemas)("the period of %s", (_, parse) => {
 
   it("may cover 24 months, but not 25", () => {
     expect(
-      problems(parse, { year: 2024, month: 12 }, { year: 2026, month: 11 }),
+      problems(parse, { year: 2024, month: 11 }, { year: 2026, month: 10 }),
     ).toEqual([]);
     expect(
-      problems(parse, { year: 2024, month: 11 }, { year: 2026, month: 11 }),
+      problems(parse, { year: 2024, month: 10 }, { year: 2026, month: 10 }),
     ).toEqual([
       ["to", "Es können höchstens 24 Monate auf einmal exportiert werden."],
     ]);
   });
 
+  // A period of that one month, so the order and length rules can't refuse
+  // it instead. The lowest year allowed is not pinned (#362 moves it).
   it.each([
-    ["month 0", { year: 2026, month: 0 }],
-    ["month 13", { year: 2026, month: 13 }],
-    ["a year before 2000", { year: 1999, month: 12 }],
-    ["a month that is not a whole number", { year: 2026, month: 1.5 }],
-  ])("refuses %s", (_, month) => {
-    expect(problems(parse, month, { year: 2026, month: 10 })).not.toEqual([]);
+    ["month 0", { year: 2025, month: 0 }, "month"],
+    ["month 13", { year: 2025, month: 13 }, "month"],
+    ["a month that is not a whole number", { year: 2025, month: 1.5 }, "month"],
+    ["year 0", { year: 0, month: 6 }, "year"],
+  ])("refuses %s, and points at that field", (_, month, field) => {
+    expect(problems(parse, month, month).map(([path]) => path)).toEqual([
+      `from.${field}`,
+      `to.${field}`,
+    ]);
   });
 });
 
-it("exports unsigned entries only after the admin chose to: the choice is off unless sent", () => {
+// The flag records that the admin saw the warning about unsigned entries and
+// chose to export without them. Unsigned entries are never billed, with or
+// without it (tests/db/exports.test.ts).
+it("leaves the choice to export without the unsigned entries unmade unless it is sent", () => {
   const request = ExportRequestSchema.parse({
     childId: "child-1",
     format: "pdf",

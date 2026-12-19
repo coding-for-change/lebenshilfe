@@ -1,3 +1,4 @@
+import type { AuditAction } from "@/lib/audit";
 import type {
   AccountSource,
   AuditRecordSource,
@@ -83,15 +84,49 @@ function weekday(index: number): string {
 // ----- Signatures ----------------------------------------------------------
 
 /**
+ * Which entries' kept signature image (`Event.previousSignatureKey`) the user
+ * drew, from the `ENTRY_RESTORED` records of those entries (oldest first).
+ *
+ * Only a restore writes `previousSignatureKey`: it takes the signature off the
+ * entry and records `signatureRemoved: true`, with the entry's owner at that
+ * moment as the subject. That owner drew the signature, because a signed entry
+ * is never moved in place (an admin's change of a signed entry makes a new,
+ * unsigned row). The latest such record belongs to the image the entry keeps
+ * now: a later restore replaces the key. So the image is the user's iff that
+ * record names them, also when an admin has since moved the entry to someone
+ * else, and not when the entry was moved to the user after the restore. The
+ * storage key cannot tell: keys of requests filed before #378 have no user
+ * folder. An entry with an image but no such record is nobody's here.
+ */
+export function entriesWithOwnRemovedSignature(
+  restores: Pick<AuditRecordSource, "objectId" | "subjectUserId" | "details">[],
+  userId: string,
+): string[] {
+  const latestRemoval = new Map<string, string | null>();
+  for (const record of restores) {
+    if (!record.objectId || !isPlainObject(record.details)) continue;
+    if (record.details.signatureRemoved !== true) continue;
+    latestRemoval.set(record.objectId, record.subjectUserId);
+  }
+  return [...latestRemoval]
+    .filter(([, signer]) => signer === userId)
+    .map(([eventId]) => eventId);
+}
+
+/**
  * Storage keys of the signature images the person drew themselves: on their
- * entries (deleted ones included) and on their requests. The signature on a
- * monthly report is the supervisor's and is never part of it.
+ * entries (deleted ones included) and on their requests, and the ones a
+ * restore took off an entry while it was theirs (`removedSignatures`, also on
+ * entries since moved to someone else). The signature on a monthly report is
+ * the supervisor's and is never part of it. An image no row points at any
+ * more (that of a request the person withdrew) is not found and not included.
  */
 export function personSignatureKeys(source: PersonExportSource): string[] {
   const keys = new Set<string>();
   for (const entry of source.entries) {
     if (entry.signatureKey) keys.add(entry.signatureKey);
   }
+  for (const removed of source.removedSignatures) keys.add(removed.key);
   for (const request of source.requests) {
     if (request.signatureKey) keys.add(request.signatureKey);
   }
@@ -147,6 +182,8 @@ function pick(details: unknown, keys: string[]): Record<string, unknown> {
 // What a field of an audit record's `details` may show in an export. Only the
 // fields listed per action below are copied; any other field is left out, so
 // a field added to the audit log later stays out until it is listed here.
+// Every action of the audit log has a rule (a unit test checks it), so a new
+// action is a conscious decision too.
 // - "value": a date, time, count, code or a list of those; an object in such
 //   a field is left out.
 // - "counts": an object of numbers only.
@@ -196,6 +233,12 @@ const ENTRY_RECORD: DetailRule = {
   requestId: "value",
   originalEventId: "value",
   replacementEventId: "value",
+  // A restore that took the signature off the entry, and whether its image
+  // was kept (Event.previousSignatureKey); never the storage key itself.
+  signatureRemoved: "value",
+  signatureImageKept: "value",
+  // Taking back a correction: the correction that went.
+  correctionEventId: "value",
   changes: {
     type: fromTo("value"),
     date: fromTo("value"),
@@ -237,16 +280,24 @@ const EXPORT_RECORD = {
 
 const ROLE: DetailRule = { role: "value" };
 
-const DETAIL_RULES: Record<string, DetailRule> = {
+// For actions whose records have no details today.
+const NO_DETAILS: DetailRule = {};
+
+export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
   SIGN_IN_SUCCEEDED: { method: "value", secondFactor: "value" },
   SIGN_IN_FAILED: { stage: "value", method: "value", reason: "value" },
   SIGN_IN_SECOND_FACTOR_REQUIRED: { stage: "value" },
+  SIGN_OUT: NO_DETAILS,
   PASSWORD_RESET_REQUESTED: { reason: "value" },
+  PASSWORD_RESET_COMPLETED: NO_DETAILS,
+  TWO_FACTOR_ENABLED: NO_DETAILS,
+  TWO_FACTOR_DISABLED: NO_DETAILS,
   TWO_FACTOR_RESET: {
     targetRole: "value",
     wasEnabled: "value",
     removedEnrollments: "value",
   },
+  TWO_FACTOR_UNLOCKED: NO_DETAILS,
   INVITATION_ACCEPTED: ROLE,
   ENTRY_CREATED: ENTRY_RECORD,
   ENTRY_UPDATED: ENTRY_RECORD,
@@ -297,7 +348,11 @@ const DETAIL_RULES: Record<string, DetailRule> = {
       workshopAttendances: "value",
     },
   },
-  SIGNATURE_FILES_DELETED: { deleted: "value", failed: "value" },
+  SIGNATURE_FILES_DELETED: {
+    reason: "value",
+    deleted: "value",
+    failed: "value",
+  },
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -365,8 +420,8 @@ export function exportedAuditDetails(
   own: OwnIds,
 ): Record<string, unknown> | null {
   if (details === null || details === undefined) return null;
-  const rule = DETAIL_RULES[action];
-  if (!rule) return {};
+  if (!Object.hasOwn(DETAIL_RULES, action)) return {};
+  const rule = DETAIL_RULES[action as AuditAction];
   return (applyRule(details, rule, own) as Record<string, unknown>) ?? {};
 }
 
@@ -468,6 +523,7 @@ export type PersonExportCounts = {
   zuweisungen: number;
   vertretungen: number;
   workshopTeilnahmen: number;
+  entfernteUnterschriftenUebertragenerEintraege: number;
   protokoll: number;
   unterschriftDateien: number;
   fehlendeUnterschriftDateien: number;
@@ -487,8 +543,12 @@ export function assemblePersonExport(
   },
 ) {
   const { account, profile } = source;
+  const userId = account?.id ?? profile?.userId ?? null;
   const fileFor = (key: string | null) =>
     key ? (options.signatureFiles.get(key) ?? null) : null;
+  const removedSignatureKey = new Map(
+    source.removedSignatures.map((removed) => [removed.eventId, removed.key]),
+  );
 
   const konto = account
     ? {
@@ -582,6 +642,12 @@ export function assemblePersonExport(
     notiz: entry.note,
     unterschrieben: entry.signatureKey !== null,
     unterschriftDatei: fileFor(entry.signatureKey),
+    // The signature an admin's restore took off the entry: kept as evidence
+    // that it was signed. The image only if the person drew it.
+    unterschriftEntfernt: entry.previousSignatureKey !== null,
+    entfernteUnterschriftDatei: fileFor(
+      removedSignatureKey.get(entry.id) ?? null,
+    ),
     geloescht: entry.deleted,
     ersetztEintrag: entry.replacesEventId,
     angelegtAm: instant(entry.createdAt),
@@ -634,13 +700,24 @@ export function assemblePersonExport(
     }),
   );
 
+  // Signatures the person drew that a restore took off an entry an admin has
+  // since moved to someone else: the entry is not theirs any more, the image
+  // is. The entry itself is in the other person's export.
+  const ownEntryIds = new Set(source.entries.map((entry) => entry.id));
+  const entfernteUnterschriftenUebertragenerEintraege = source.removedSignatures
+    .filter((removed) => !ownEntryIds.has(removed.eventId))
+    .map((removed) => ({
+      eintragId: removed.eventId,
+      entfernteUnterschriftDatei: fileFor(removed.key),
+    }));
+
   const workshopTeilnahmen = (profile?.attendances ?? []).map((attendance) => ({
     workshop: attendance.workshop.name,
     teilgenommenAm: day(attendance.attendedOn),
   }));
 
   const protokoll = personAuditRecords(source.auditRecords, {
-    userId: account?.id ?? profile?.userId ?? null,
+    userId,
     profileId: profile?.id ?? null,
   });
 
@@ -656,6 +733,8 @@ export function assemblePersonExport(
     zuweisungen: zuweisungen.length,
     vertretungen: vertretungen.length,
     workshopTeilnahmen: workshopTeilnahmen.length,
+    entfernteUnterschriftenUebertragenerEintraege:
+      entfernteUnterschriftenUebertragenerEintraege.length,
     protokoll: protokoll.length,
     unterschriftDateien: options.signatureFiles.size,
     fehlendeUnterschriftDateien: options.missingSignatureFiles,
@@ -683,6 +762,7 @@ export function assemblePersonExport(
     zuweisungen,
     vertretungen,
     workshopTeilnahmen,
+    entfernteUnterschriftenUebertragenerEintraege,
     protokoll,
   };
 }

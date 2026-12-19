@@ -15,7 +15,7 @@ import { PageSection } from "@/components/page-section";
 import { RecordCard } from "@/components/record-card";
 import { SearchableTable } from "@/components/searchable-table";
 import { Role } from "@/generated/prisma";
-import { formatDate, getInitials } from "@/lib/utils";
+import { formatDateInBerlin, getInitials } from "@/lib/utils";
 import { AdminUserActions } from "./admin-user-actions";
 import { InvitationActions } from "./invitation-actions";
 import { InviteAdminDialog } from "./invite-admin-dialog";
@@ -166,7 +166,7 @@ export function UserManagementTable({
                       </>
                     )
                   }
-                  meta={`Hinzugefügt: ${formatDate(row.data.createdAt)}`}
+                  meta={`Hinzugefügt: ${formatDateInBerlin(row.data.createdAt)}`}
                   action={
                     row.kind === "user" ? (
                       <AdminUserActions
@@ -238,7 +238,7 @@ export function UserManagementTable({
                           )}
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground">
-                          {formatDate(row.data.createdAt)}
+                          {formatDateInBerlin(row.data.createdAt)}
                         </TableCell>
                         <TableCell className="text-right">
                           {row.kind === "user" ? (

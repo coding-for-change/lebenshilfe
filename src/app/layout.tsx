@@ -5,7 +5,7 @@ import { MapsConsentProvider } from "@/lib/maps/maps-consent";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { DeploymentUpdateNotice } from "@/components/deployment-update-notice";
 import { getSession } from "@/lib/auth-guards";
-import { ConsentFacade } from "@/features/consent";
+import { ConsentFacade } from "@/features/consent/facade";
 import { setMapsConsentAction } from "@/features/consent/actions";
 
 // The nonce-based CSP (src/proxy.ts) needs per-request rendering so Next can

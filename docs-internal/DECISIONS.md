@@ -638,12 +638,26 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** The repository is public.
 - **Status:** Built.
 
+### The docs change in the same pull request as the code
+
+- **Date:** 2026-12-19
+- **Decision:** A pull request that makes or implements a decision records it in this file, and one that changes the current state updates the matching document: [ARCHITECTURE.md], the user help in `docs/`, or the README (the dependency graph is generated). If a reader of the docs would be surprised by the change, the docs are part of the change; docs that contradict the code are a bug. Security findings and anything specific to a partner organisation stay out of the repository. The review skill checks it: a missing update is a note, docs that now say something false should be fixed before merge.
+- **Why:** Docs that drift from the code mislead the next person, or agent, who reads them.
+- **Status:** Built: [AGENTS.md], section 9, and `skills/review-pr`.
+
+### Reuse existing code instead of copying it
+
+- **Date:** 2026-12-20 (decided by the developer)
+- **Decision:** Before writing new code, look for what already exists (UI components, the helpers in `src/lib`, facades and services, the test helpers in `tests/`) and reuse it. If it almost fits, extend it or move it to a shared place rather than copying it. Logic found twice gets merged; when that is outside the task, the pull request lists the copies and they become a follow-up. In a review, a copy is a note; a copy that already behaves differently from the original should be fixed before merge.
+- **Why:** Copies drift apart: a bug fixed in one copy stays in the other.
+- **Status:** Built: [AGENTS.md], section 2 ("Reuse before you write"), and `skills/review-pr`.
+
 ### AGENTS.md gets rewritten, section by section
 
 - **Date:** 2026-12-19 (first decided 2026-12-18)
-- **Decision:** AGENTS.md is rewritten section by section, each outline approved by the developer first. Skills go into `skills/`, with a table in AGENTS.md. The first section is "Working with the developer": the agent is a critical sparring partner, issues are often AI-generated and not the source of truth, and decisions are recorded in the pull request. Sections 7 and 8 (the quality gates and the Server Action guards) are kept word for word.
+- **Decision:** AGENTS.md is rewritten section by section, each outline approved by the developer first. Skills go into `skills/`, with a table in AGENTS.md. The first section is "Working with the developer": the agent is a critical sparring partner, issues are often AI-generated and not the source of truth, and decisions are recorded in the pull request. Sections 7 and 8 (the quality gates and the Server Action guards) are kept word for word. Changed 2026-12-19: condensing them was planned.
 - **Why:** To make development hard to get wrong. Sections 7 and 8 describe what the guard scripts and hooks enforce, so a rewording could drift from them.
-- **Status:** In progress in [#455].
+- **Status:** Partly built in [#455]: AGENTS.md has its new sections, and the first skill, `review-pr`, is in `skills/`. Planned: the skills `fix-bug-with-test`, `update-branch` and `write-tests-for-area`.
 
 ### Open: detecting copied code in CI
 

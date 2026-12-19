@@ -15,20 +15,46 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # Full history, so the policy check can compare its canonical copy of
+      # this job with the base branch's (origin/$GITHUB_BASE_REF).
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: "22"
 
+      # Fails when an npm override is not approved in
+      # .github/dependency-overrides.json, when this job or the workflow's
+      # `on:` or `env:` differ from what the audit needs, when the workflow
+      # has another top-level key (such as `defaults:`), or when the
+      # repository contains an .npmrc. The script holds the canonical copy of
+      # this job: change both or neither. In a pull request that copy may
+      # only get stricter than the base branch's: a stricter --audit-level,
+      # and steps added after the last one that only run a command (run: and
+      # shell: bash). So a stricter job changes the copy too and becomes the
+      # floor. See "Dependency overrides and the audit gate" in AGENTS.md.
+      # Each step names its shell: a step's own `shell:` wins over any
+      # `defaults: run: shell:`, so a no-op shell there (such as
+      # `shell: "true {0}"`) cannot make this check pass without running.
+      - name: Check dependency overrides and the audit gate
+        run: node scripts/check-dependency-policy.mjs
+        shell: bash
+
       # Fails the build on any high/critical advisory in the committed lockfile.
       # Reads package-lock.json directly, so no install step is required.
+      # The flags win over any .npmrc or NPM_CONFIG_* variable: --include keeps
+      # dev, optional and peer dependencies in the audit (the production image
+      # ships them all), --offline=false makes it ask the registry, and
+      # --package-lock=true makes it check the locked versions.
       # Dependabot (see .github/dependabot.yml) opens patch PRs weekly to keep
       # dependencies ahead of this gate.
       - name: Audit dependencies (fail on high/critical)
-        run: npm audit --audit-level=high
+        run: npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true
+        shell: bash
 
   docker-build:
     name: Docker Image Build

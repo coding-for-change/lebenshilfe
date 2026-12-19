@@ -58,14 +58,15 @@ export async function loadPolicy(url = POLICY) {
 
 await loadPolicy();
 
-const ASK_MODES = new Set(["default", "auto", "plan"]);
-const POLICY_HEADING = "## 7. DEPENDENCY OVERRIDES AND THE AUDIT GATE";
+/** Permission modes in which the user is asked; in the others no one is. */
+export const ASK_MODES = new Set(["default", "auto", "plan"]);
+const POLICY_HEADING = "### DEPENDENCY OVERRIDES AND THE AUDIT GATE";
 const RISKS =
   "An npm override forces a package version that its parent package was never released or tested with: it can break that package at runtime, it can silence an audit finding while the vulnerable code stays reachable, and it hides that a dependency is unmaintained. A weakened audit job lets new findings merge unnoticed.";
 
 // --- What a call would change ---------------------------------------------
 
-const normalise = (path) => path.replaceAll("\\", "/");
+export const normalise = (path) => path.replaceAll("\\", "/");
 
 /** A file's current content, or "" when it does not exist. */
 export const readCurrent = (path) =>
@@ -190,14 +191,14 @@ export function otherTopLevel(text) {
   return blocks.map((lines) => lines.join("\n"));
 }
 
-/** The policy section of AGENTS.md, or null. */
-export function policySection(text) {
-  const start = text.indexOf(POLICY_HEADING);
+/** The text under `heading` in a Markdown file, up to the next heading of level 1 to 3, or null. */
+export function markdownSection(text, heading) {
+  const start = text.indexOf(heading);
   if (start === -1) return null;
-  const next = text.slice(start + POLICY_HEADING.length).search(/\n#{1,2} /);
+  const next = text.slice(start + heading.length).search(/\n#{1,3} /);
   return next === -1
     ? text.slice(start)
-    : text.slice(start, start + POLICY_HEADING.length + next);
+    : text.slice(start, start + heading.length + next);
 }
 
 // The npm settings that change what `npm audit` checks, for
@@ -241,6 +242,9 @@ const isShrinkwrapName = (name) => name.toLowerCase() === "npm-shrinkwrap.json";
 
 const NPMRC_CHANGE =
   "creates or writes an .npmrc: the repository must not have one, and npm settings in an .npmrc (offline, package-lock, omit, registry and many more) can make the audit pass with vulnerable packages in the lockfile";
+
+/** The dependency policy (a subsection of section 7) of AGENTS.md, or null. */
+export const policySection = (text) => markdownSection(text, POLICY_HEADING);
 
 const SHRINKWRAP_CHANGE =
   "creates or writes an npm-shrinkwrap.json: the repository must not have one, because npm reads it instead of package-lock.json, so the audit would check its versions while the Docker image installs the vulnerable ones locked in package-lock.json";
@@ -1308,15 +1312,20 @@ const isGuardedWord = (target, options) =>
 const CODE_WRITES =
   /writeFile|appendFile|copyFile|\bcpSync\b|\brename|\bunlink|\brmSync\b|\brm\s*\(|\btruncate|createWriteStream|\.write\(|\bopen\s*\([^)]*['"][wa+>]|write_text|write_bytes|shutil\.|os\.(remove|replace|rename)|print[^;]*>/;
 
+/** Whether inline code (node -e, python -c, ...) writes or removes files. */
+export const writesFiles = (code) => CODE_WRITES.test(code);
+
 /** The guarded file a code string writes, as named in it, or null. */
 function codeTarget(code) {
-  return CODE_WRITES.test(code)
-    ? (code.match(GUARDED_NAMES)?.[0] ?? null)
-    : null;
+  return writesFiles(code) ? (code.match(GUARDED_NAMES)?.[0] ?? null) : null;
 }
 
-/** The first word of the command line that names a guarded file, or null. */
-function guardedMention(commands) {
+/**
+ * The first word of simple commands (simpleCommands()) that names a guarded
+ * file, or null: `matches(word)` for a word, `names` (a RegExp) for a word
+ * that expands at run time.
+ */
+export function mentionedFile(commands, matches, names) {
   for (const command of commands) {
     const words = [
       ...(command.name === undefined ? [] : [word(command.name)]),
@@ -1325,14 +1334,17 @@ function guardedMention(commands) {
       ...command.assignments.map((text) => word(text.replace(ASSIGNMENT, ""))),
     ];
     for (const candidate of words) {
-      if (isGuardedWord(candidate)) return candidate.text;
-      if (candidate.dynamic && GUARDED_NAMES.test(candidate.text)) {
-        return candidate.text.match(GUARDED_NAMES)[0];
+      if (matches(candidate)) return candidate.text;
+      if (candidate.dynamic && names.test(candidate.text)) {
+        return candidate.text.match(names)[0];
       }
     }
   }
   return null;
 }
+
+const guardedMention = (commands) =>
+  mentionedFile(commands, isGuardedWord, GUARDED_NAMES);
 
 /** Whether npm would run with `--force` (-f, --force, NPM_CONFIG_FORCE). */
 function npmForce(command, assignments) {

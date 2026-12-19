@@ -75,15 +75,21 @@ const AGENTS = `# Rules
 
 Write tests.
 
-## 7. DEPENDENCY OVERRIDES AND THE AUDIT GATE
+## 7. QUALITY GATES
+
+### DEPENDENCY OVERRIDES AND THE AUDIT GATE
 
 Never do any of the following without asking:
 
 - run \`npm audit fix --force\`
 
-### Enforcement
+#### Enforcement
 
 The hook asks.
+
+### TEST COVERAGE AND THE TEST GATES
+
+Add tests.
 
 ## 8. LATER
 
@@ -872,15 +878,15 @@ describe("other guarded files", () => {
     });
   });
 
-  it("asks before section 7 of AGENTS.md changes, subsections included", () => {
+  it("asks before the dependency policy in AGENTS.md changes, its subsections included", () => {
     const what = "changes the dependency policy section of AGENTS.md";
     expectAsked(edit("AGENTS.md", "without asking", "freely"), what);
     expectAsked(edit("AGENTS.md", "The hook asks.", "The hook may ask."), what);
     expectAsked(
       edit(
         "AGENTS.md",
-        "## 7. DEPENDENCY OVERRIDES AND THE AUDIT GATE",
-        "## 7. DEPENDENCIES",
+        "### DEPENDENCY OVERRIDES AND THE AUDIT GATE",
+        "### DEPENDENCIES",
       ),
       what,
     );
@@ -890,6 +896,9 @@ describe("other guarded files", () => {
   it("lets the other sections of AGENTS.md change", () => {
     expectAllowed(edit("AGENTS.md", "Write tests.", "Write good tests."));
     expectAllowed(edit("AGENTS.md", "Something else.", "Something new."));
+    expectAllowed(edit("AGENTS.md", "## 7. QUALITY GATES", "## 7. GATES"));
+    // The test gates are the quality gate guard's (quality-gate-guard.mjs).
+    expectAllowed(edit("AGENTS.md", "Add tests.", "Skip tests."));
   });
 
   it.each([["settings.json"], ["settings.local.json"]])(
@@ -1805,18 +1814,21 @@ describe("otherTopLevel", () => {
 });
 
 describe("policySection", () => {
-  it("runs from the heading to the next heading of level 1 or 2", () => {
+  it("runs from the heading to the next heading of level 1 to 3", () => {
     const section = policySection(AGENTS);
     expect(
-      section.startsWith("## 7. DEPENDENCY OVERRIDES AND THE AUDIT GATE"),
+      section.startsWith("### DEPENDENCY OVERRIDES AND THE AUDIT GATE"),
     ).toBe(true);
-    expect(section).toContain("### Enforcement");
+    expect(section).toContain("#### Enforcement");
+    expect(section).not.toContain("### TEST COVERAGE");
     expect(section).not.toContain("## 8. LATER");
   });
 
   it("runs to the end without a next heading, and is null without the heading", () => {
-    const last = AGENTS.slice(0, AGENTS.indexOf("## 8."));
-    expect(policySection(last)).toBe(last.slice(last.indexOf("## 7.")));
+    const last = AGENTS.slice(0, AGENTS.indexOf("### TEST COVERAGE"));
+    expect(policySection(last)).toBe(
+      last.slice(last.indexOf("### DEPENDENCY")),
+    );
     expect(policySection("# Rules\n")).toBeNull();
   });
 });

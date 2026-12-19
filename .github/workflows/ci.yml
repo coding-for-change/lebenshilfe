@@ -95,6 +95,10 @@ jobs:
     env:
       TEST_DATABASE_URL: mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test
 
+    # Each step that runs a command names its shell: a step's own `shell:`
+    # wins over any `defaults: run: shell:`, so a no-op shell there (such as
+    # `shell: "true {0}"`) cannot make the tests or the gates pass without
+    # running.
     steps:
       # Full history, so the changed-lines check can diff against the base.
       - name: Checkout repository
@@ -110,12 +114,15 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        shell: bash
 
       - name: Generate Prisma Client
         run: npx prisma generate
+        shell: bash
 
       - name: Apply migrations to the test database
         run: npx prisma migrate deploy
+        shell: bash
         env:
           DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
 
@@ -123,6 +130,7 @@ jobs:
       # vitest.config.mts.
       - name: Run tests with coverage
         run: npm run test:coverage
+        shell: bash
 
       # At least 80% of what the lines a pull request adds or changes touch
       # must be covered: for each line, the innermost statement or function
@@ -136,6 +144,27 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80
+        shell: bash
+
+      # Fails when the pull request weakens a test gate: a lower coverage
+      # threshold or --min, a smaller coverage scope, a change to this job or
+      # the all-required job (both are frozen to a canonical copy in the
+      # script, which may only get stricter than the base branch's: a higher
+      # --min, steps added after the last one that only run a command; a job
+      # added to the needs needs no change there), another Vitest config,
+      # coverage ignore hints without an entry each, any .skip, .only, .fails
+      # or .todo, a test file renamed to a non-test name, a test that was
+      # skipped or a test file that did not run, or no TEST_DATABASE_URL here.
+      # It then runs the base branch's copies of itself and of the
+      # changed-lines gate, as a second opinion. A deliberate exception, where
+      # one is possible, needs an entry in .github/quality-gate-exceptions.json.
+      # See "Test coverage and the test gates" in AGENTS.md.
+      - name: Check that the test gates are not weakened
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json
+        shell: bash
 
       - name: Upload coverage report
         if: ${{ !cancelled() }}
@@ -192,6 +221,8 @@ jobs:
       - name: Check that every job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
+        # Its own shell, so no `defaults:` can make this step a no-op.
+        shell: bash
         run: |
           set -euo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'

@@ -403,6 +403,103 @@ const signatureChangesDiff = [
   "+  async deleteEvent(eventId: string, userId: string) {",
 ].join("\n");
 
+// The final review's demo: the month lock deleted from, or commented out in,
+// TimesheetFacade.deleteEvent, where the only test passes the id of an entry
+// that does not exist. The method throws "Eintrag nicht gefunden." at its
+// first check, so no test gets as far as the month lock. Below are the ranges
+// Vitest reported after each change.
+// 9. Lines 194-199 (the month lookup and `assertMonthNotLocked(report);`)
+//    deleted: a Schulbegleiter could delete entries of a month already handed
+//    over. The gate counted only deleteEvent, which ran: `PASSED: 1/1`.
+const monthLockLines = deleteEventMethod.text.slice(5, 11);
+/**
+ * `pastCheck`: a second test deletes the caller's own entry, so a test got
+ * past the first check.
+ */
+const monthLockDeletedCoverage = (path, { pastCheck = false } = {}) =>
+  rangeCoverage(path, {
+    statements: [
+      [range(56, 31, 237, null), 1], // TimesheetFacade = { ... }
+      [range(190, 18, 190, null), pastCheck ? 2 : 1],
+      [range(191, 4, 193, null), pastCheck ? 2 : 1], // if (...) { throw ... }
+      [range(192, 6, 192, null), 1],
+      [range(194, 4, 194, null), pastCheck ? 1 : 0], // await deleteEventById(...);
+      [range(198, 19, 198, null), 0], // submitMonthlyReport: never called
+    ],
+    functions: [
+      [range(189, 53, 195, null), pastCheck ? 2 : 1, { line: 189, column: 2 }],
+      [range(197, 77, 222, null), 0, { line: 197, column: 2 }],
+    ],
+    branches: [
+      [range(191, 4, 193, null), pastCheck ? [1, 1] : [1, 0]],
+      [range(191, 8, 191, 58), pastCheck ? [2, 1, 1] : [1, 0, 0]],
+    ],
+  });
+/** git diff -U0 of the deleted month lock, as git prints it. */
+const monthLockDeletedDiff = [
+  `diff --git a/${facadePath} b/${facadePath}`,
+  "index cab6531..8f805bb 100644",
+  `--- a/${facadePath}`,
+  `+++ b/${facadePath}`,
+  "@@ -194,6 +193,0 @@ export const TimesheetFacade = {",
+  ...monthLockLines.map((line) => `-${line}`),
+].join("\n");
+// 10. The same six lines commented out (`// ` in front of each), a debugging
+//     leftover. Again the gate counted only deleteEvent: `PASSED: 1/1`.
+const commentOut = (line) => line.replace(/^ {4}/, "    // ");
+const monthLockCommentedCoverage = (path) =>
+  rangeCoverage(path, {
+    statements: [
+      [range(56, 31, 243, null), 1], // TimesheetFacade = { ... }
+      [range(190, 18, 190, null), 1],
+      [range(191, 4, 193, null), 1], // if (...) { throw ... }
+      [range(192, 6, 192, null), 1],
+      [range(200, 4, 200, null), 0], // await deleteEventById(...);
+    ],
+    functions: [[range(189, 53, 201, null), 1, { line: 189, column: 2 }]],
+    branches: [
+      [range(191, 4, 193, null), [1, 0]],
+      [range(191, 8, 191, 58), [1, 0, 0]],
+    ],
+  });
+/** git diff -U0 of the commented-out month lock, as git prints it. */
+const monthLockCommentedDiff = [
+  `diff --git a/${facadePath} b/${facadePath}`,
+  "index cab6531..0b7e1f2 100644",
+  `--- a/${facadePath}`,
+  `+++ b/${facadePath}`,
+  "@@ -194,6 +194,6 @@ export const TimesheetFacade = {",
+  ...monthLockLines.map((line) => `-${line}`),
+  ...monthLockLines.map((line) => `+${commentOut(line)}`),
+].join("\n");
+
+// A well-tested change, which must still pass: in src/lib/xlsx/xml.ts,
+// columnName's parameter renamed, a comment and a constant added. Its tests
+// run every line. Below are the changed lines and the ranges Vitest reported.
+const xmlPath = "src/lib/xlsx/xml.ts";
+const columnNameChange = new Map([
+  [70, "export function columnName(index: number): string {"],
+  [71, "  // Bijective base 26: there is no zero digit, Z is followed by AA."],
+  [72, "  const base = 26;"],
+  [
+    74,
+    "  for (let rest = index; rest > 0; rest = Math.floor((rest - 1) / base)) {",
+  ],
+  [75, "    name = String.fromCharCode(65 + ((rest - 1) % base)) + name;"],
+]);
+const columnNameCoverage = (path) =>
+  rangeCoverage(path, {
+    statements: [
+      [range(72, 15, 72, null), 297], // const base = 26;
+      [range(73, 13, 73, null), 297], // let name = "";
+      [range(74, 2, 76, null), 297], // for (...) { ... }
+      [range(74, 18, 74, 23), 297], // let rest = index
+      [range(75, 4, 75, null), 317],
+      [range(77, 2, 77, null), 297], // return name;
+    ],
+    functions: [[range(70, 50, 78, null), 297, { line: 70, column: 16 }]],
+  });
+
 describe("parseDiff", () => {
   it("reads the added lines of a new file", () => {
     const diff = [
@@ -1010,19 +1107,22 @@ describe("changedStatements", () => {
       uncoveredLines: [],
       uncoveredDeletions: [6],
     });
-    // Only the outer statement spans lines 15 and 16.
+    // Only the outer statement spans lines 15 and 16. The place comes after
+    // the inner statement, the last one before it in that block. That never
+    // ran, so no test reached the place: it counts too.
     expect(changedStatements(coverage, new Map(), [15])).toEqual({
-      total: 1,
+      total: 2,
       covered: 1,
       uncoveredLines: [],
-      uncoveredDeletions: [],
+      uncoveredDeletions: [15],
     });
   });
 
   it("counts the function around a whole check deleted from an action or a facade method", () => {
     // Only the statement around the function (`serverAction(...)`, the facade
     // object) spans the place besides the function. It ran on import; the
-    // function never ran.
+    // function never ran. Nor did the statement right after the place, which
+    // a test had to reach: `PoolsFacade.create(input)` and the month lookup.
     expect(
       changedStatements(
         poolActionsCoverage(`/r/${poolActionsPath}`),
@@ -1030,7 +1130,7 @@ describe("changedStatements", () => {
         [17],
       ),
     ).toEqual({
-      total: 1,
+      total: 2,
       covered: 0,
       uncoveredLines: [],
       uncoveredDeletions: [17],
@@ -1038,7 +1138,7 @@ describe("changedStatements", () => {
     expect(
       changedStatements(facadeCoverage(`/r/${facadePath}`), new Map(), [190]),
     ).toEqual({
-      total: 1,
+      total: 2,
       covered: 0,
       uncoveredLines: [],
       uncoveredDeletions: [190],
@@ -1094,16 +1194,18 @@ describe("changedStatements", () => {
       uncoveredDeletions: [6],
     });
     // Between two statements of the function: the function counts, not the
-    // statement around it.
+    // statement around it, and the statement after the place (line 12),
+    // which never ran either.
     expect(changedStatements(coverage, new Map(), [10])).toEqual({
-      total: 1,
+      total: 2,
       covered: 0,
       uncoveredLines: [],
       uncoveredDeletions: [10],
     });
-    // Both places: the query and the function, each once.
+    // All three places: the query, the function and the statement on line 12
+    // (after line 10; the last one before line 14), each once.
     expect(changedStatements(coverage, new Map(), [6, 10, 14])).toEqual({
-      total: 2,
+      total: 3,
       covered: 0,
       uncoveredLines: [],
       uncoveredDeletions: [6, 10, 14],
@@ -1126,12 +1228,14 @@ describe("changedStatements", () => {
         ],
         functions: [[range(3, 28, 8, null), calls]],
       });
+    // The function and `c();`, the statement after the place: neither ran.
     expect(changedStatements(declaration(0), new Map(), [6])).toEqual({
-      total: 1,
+      total: 2,
       covered: 0,
       uncoveredLines: [],
       uncoveredDeletions: [6],
     });
+    // `c();` ran, so a test reached the place: only the function counts.
     expect(changedStatements(declaration(2), new Map(), [6])).toEqual({
       total: 1,
       covered: 1,
@@ -1235,11 +1339,25 @@ describe("changedStatements", () => {
       uncoveredDeletions: [],
     });
     // A parameter line and a comment in the body: the function counts, not
-    // the statement around it.
-    expect(changedStatements(coverage, lines(2, 5))).toEqual({
-      total: 1,
+    // the statement around it. The comment sits between statements, so the
+    // query after it counts too: a test had to reach it, and none did.
+    const signatureAndComment = new Map([
+      [2, "  userId: string,"],
+      [5, "  // a comment"],
+    ]);
+    expect(changedStatements(coverage, signatureAndComment)).toEqual({
+      total: 2,
       covered: 0,
       uncoveredLines: [2, 5],
+      uncoveredDeletions: [],
+    });
+    // The parameter line alone: a test that called the function got there.
+    expect(
+      changedStatements(coverage, new Map([[2, "  userId: string,"]])),
+    ).toEqual({
+      total: 1,
+      covered: 0,
+      uncoveredLines: [2],
       uncoveredDeletions: [],
     });
     // Line 1 holds the start of the function: it counts, once with the rest.
@@ -1284,6 +1402,292 @@ describe("changedStatements", () => {
       covered: 0,
       uncoveredLines: [2],
       uncoveredDeletions: [3, 5],
+    });
+  });
+
+  it("fails a check deleted after an early return that every test took", () => {
+    // The final review's demo. deleteEvent ran, so it counts as covered. But
+    // the statement after the deleted month lock never ran: every test
+    // stopped at the first check, so none reached the place.
+    expect(
+      changedStatements(
+        monthLockDeletedCoverage(`/r/${facadePath}`),
+        new Map(),
+        [193],
+      ),
+    ).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [193],
+    });
+  });
+
+  it("passes the same deletion once a test got past the early return", () => {
+    // The statement after the place ran, so it is not counted: only
+    // deleteEvent counts, as before.
+    expect(
+      changedStatements(
+        monthLockDeletedCoverage(`/r/${facadePath}`, { pastCheck: true }),
+        new Map(),
+        [193],
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("fails a check commented out after an early return that every test took", () => {
+    const commented = new Map(
+      monthLockLines.map((line, index) => [194 + index, commentOut(line)]),
+    );
+    expect(
+      changedStatements(
+        monthLockCommentedCoverage(`/r/${facadePath}`),
+        commented,
+      ),
+    ).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [194, 195, 196, 197, 198, 199],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("passes a well-tested change: a renamed parameter, a comment, a new statement", () => {
+    // The function, the new constant, the loop's start value and the loop
+    // body. The comment's next statement ran, so it adds nothing.
+    expect(
+      changedStatements(columnNameCoverage(`/r/${xmlPath}`), columnNameChange),
+    ).toEqual({
+      total: 4,
+      covered: 4,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("counts the statement a test had to reach for code that no statement spans", () => {
+    //   async load(userId: string) {             <- line 10, the body from here
+    //     const user = await findUser(userId);   <- line 11
+    //     if (!user) throw new UserError("…");   <- line 12
+    //     const {                                <- line 13: no statement
+    //       plan,                                <- line 14: no statement
+    //     } = await loadPlan(user.id);           <- line 15, from `await`
+    //     return plan;                           <- line 16
+    //   },                                       <- line 17
+    // pastCheck: one of the two tests found a user; otherwise both stopped at
+    // the throw on line 12.
+    const load = (pastCheck) =>
+      rangeCoverage("/r/src/a.ts", {
+        statements: [
+          [range(11, 17, 11, null), 2],
+          [range(12, 4, 12, 40), 2],
+          [range(12, 15, 12, 40), pastCheck ? 1 : 2],
+          [range(15, 8, 15, null), pastCheck ? 1 : 0],
+          [range(16, 4, 16, null), pastCheck ? 1 : 0],
+        ],
+        functions: [[range(10, 30, 17, 3), 2, { line: 10, column: 2 }]],
+      });
+    const pattern = new Map([
+      [13, "    const {"],
+      [14, "      plan,"],
+    ]);
+    expect(changedStatements(load(false), pattern)).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [13, 14],
+      uncoveredDeletions: [],
+    });
+    expect(changedStatements(load(true), pattern)).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+    // The closing brace: the last statement before it never ran.
+    expect(changedStatements(load(false), new Map([[17, "  },"]]))).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [17],
+      uncoveredDeletions: [],
+    });
+    // The signature: a test that called the function got there.
+    expect(
+      changedStatements(
+        load(false),
+        new Map([[10, "  async load(userId: string) {"]]),
+      ),
+    ).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("counts the last statement before a place at the end of a block", () => {
+    // function f() {          <- line 1, the body from here
+    //   a();                  <- line 2
+    //   if (done) return;     <- line 3
+    //   b();                  <- line 4
+    //   (deleted line)
+    // }                       <- line 5
+    // function g() { c(); }   <- line 6: never called, not inside f
+    const coverage = (bRan) =>
+      rangeCoverage("/r/src/a.ts", {
+        statements: [
+          [range(2, 2, 2, null), 1],
+          [range(3, 2, 3, 19), 1],
+          [range(3, 12, 3, 19), bRan ? 0 : 1],
+          [range(4, 2, 4, null), bRan ? 1 : 0],
+          [range(6, 15, 6, 19), 0],
+        ],
+        functions: [
+          [range(1, 13, 5, 1), 1, { line: 1, column: 9 }],
+          [range(6, 13, 6, 21), 0, { line: 6, column: 9 }],
+        ],
+      });
+    expect(changedStatements(coverage(false), new Map(), [4])).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [4],
+    });
+    expect(changedStatements(coverage(true), new Map(), [4])).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("counts the next statement in the same block for a place inside an if", () => {
+    // async function f(input) {     <- line 1
+    //   if (input.date) {           <- lines 2-5, both ways in tests
+    //     await checkDate(input);   <- line 3: throws in every test
+    //     (deleted line)
+    //     await save(input);        <- line 4
+    //   }
+    // }
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [
+        [range(2, 2, 5, 3), 3],
+        [range(3, 4, 3, null), 2],
+        [range(4, 4, 4, null), 0],
+      ],
+      functions: [[range(1, 24, 6, 1), 3, { line: 1, column: 15 }]],
+      branches: [[range(2, 2, 5, 3), [2, 1]]],
+    });
+    // The if statement around the place and its branch ran; the statement
+    // after the place did not.
+    expect(changedStatements(coverage, new Map(), [3])).toEqual({
+      total: 3,
+      covered: 2,
+      uncoveredLines: [],
+      uncoveredDeletions: [3],
+    });
+  });
+
+  it("takes the outermost of the statements on the next line", () => {
+    // function f(x) {       <- line 1
+    //   a();                <- line 2
+    //   (deleted line)
+    //   if (x) { b(); }     <- line 3: ran, never with x true
+    // }
+    // The if statement ran, so a test reached the place. That `b();` inside
+    // it never ran does not matter here.
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [
+        [range(2, 2, 2, null), 1],
+        [range(3, 2, 3, 17), 1],
+        [range(3, 11, 3, 15), 0],
+      ],
+      functions: [[range(1, 14, 4, 1), 1, { line: 1, column: 9 }]],
+    });
+    expect(changedStatements(coverage, new Map(), [2])).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("counts only the first statement after the place", () => {
+    // function f(x) {          <- line 1
+    //   (deleted line)
+    //   a();                   <- line 2: ran
+    //   if (x) return;         <- line 3: always returned
+    //   b();                   <- line 4: never ran, not next to the place
+    // }
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [
+        [range(2, 2, 2, null), 1],
+        [range(3, 2, 3, 16), 1],
+        [range(3, 9, 3, 16), 1],
+        [range(4, 2, 4, null), 0],
+      ],
+      functions: [[range(1, 14, 5, 1), 1, { line: 1, column: 9 }]],
+    });
+    expect(changedStatements(coverage, new Map(), [1])).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("counts the method below a comment between two methods of a facade", () => {
+    // export const F = {     <- lines 10-18, ran on import
+    //   async a() {          <- lines 11-13, called
+    //     return 1;
+    //   },
+    //   // a comment         <- line 14
+    //   async b() {          <- lines 15-17
+    //     return 2;
+    //   },
+    // };
+    const facade = (bCalls) =>
+      rangeCoverage("/r/src/a.ts", {
+        statements: [
+          [range(10, 17, 18, 1), 1],
+          [range(12, 4, 12, null), 1],
+          [range(16, 4, 16, null), bCalls],
+        ],
+        functions: [
+          [range(11, 12, 13, 3), 1, { line: 11, column: 2 }],
+          [range(15, 12, 17, 3), bCalls, { line: 15, column: 2 }],
+        ],
+      });
+    const comment = new Map([[14, "  // a comment"]]);
+    expect(changedStatements(facade(0), comment)).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [14],
+      uncoveredDeletions: [],
+    });
+    expect(changedStatements(facade(1), comment)).toEqual({
+      total: 1,
+      covered: 1,
+      uncoveredLines: [],
+      uncoveredDeletions: [],
+    });
+  });
+
+  it("keeps a function and a statement with the same id apart", () => {
+    // Statement 0 (line 1) ran; function 0 (lines 3-5) was never called.
+    const coverage = rangeCoverage("/r/src/a.ts", {
+      statements: [[range(1, 0, 1, null), 1]],
+      functions: [[range(3, 20, 5, 1), 0, { line: 3, column: 9 }]],
+    });
+    expect(changedStatements(coverage, lines(1, 3))).toEqual({
+      total: 2,
+      covered: 1,
+      uncoveredLines: [3],
+      uncoveredDeletions: [],
     });
   });
 
@@ -1505,16 +1909,17 @@ describe("evaluate", () => {
       inScope,
       min: 80,
     });
-    expect(result).toMatchObject({ total: 2, covered: 0, passed: false });
+    // Per file: the function and the statement right after the deleted check.
+    expect(result).toMatchObject({ total: 4, covered: 0, passed: false });
     const report = formatReport(result, { base: "origin/main" });
     expect(report).toMatch(
-      /src\/features\/pools\/actions\.ts\s+1\s+0\s+0\.0%\s+deletion after 17\n/,
+      /src\/features\/pools\/actions\.ts\s+2\s+0\s+0\.0%\s+deletion after 17\n/,
     );
     expect(report).toMatch(
-      /src\/features\/timesheet\/facade\.ts\s+1\s+0\s+0\.0%\s+deletion after 190\n/,
+      /src\/features\/timesheet\/facade\.ts\s+2\s+0\s+0\.0%\s+deletion after 190\n/,
     );
     expect(report).toContain(
-      "FAILED: 0/2 changed statements, functions and branches covered (0.0%)",
+      "FAILED: 0/4 changed statements, functions and branches covered (0.0%)",
     );
   });
 
@@ -1568,6 +1973,106 @@ describe("evaluate", () => {
       min: 100,
     });
     expect(result).toMatchObject({ total: 2, covered: 2, passed: true });
+  });
+
+  it("fails the final review's month lock deleted after an early return", () => {
+    const result = evaluate({
+      changes: parseDiff(monthLockDeletedDiff),
+      deletions: parseDeletions(monthLockDeletedDiff),
+      coverage: new Map([
+        [facadePath, monthLockDeletedCoverage(`/r/${facadePath}`)],
+      ]),
+      inScope,
+      min: 80,
+    });
+    expect(result).toMatchObject({ total: 2, covered: 1, passed: false });
+    const report = formatReport(result, { base: "origin/main" });
+    expect(report).toContain(
+      "Counted: the innermost statement or function and the branches around each changed line and each place where lines were deleted; for a place between statements also the statement a test had to reach for it, when that did not run.",
+    );
+    expect(report).toMatch(
+      /src\/features\/timesheet\/facade\.ts\s+2\s+1\s+50\.0%\s+deletion after 193\n/,
+    );
+    expect(report).toContain(
+      "FAILED: 1/2 changed statements, functions and branches covered (50.0%)",
+    );
+  });
+
+  it("fails the final review's month lock commented out after an early return", () => {
+    const result = evaluate({
+      changes: parseDiff(monthLockCommentedDiff),
+      deletions: parseDeletions(monthLockCommentedDiff),
+      coverage: new Map([
+        [facadePath, monthLockCommentedCoverage(`/r/${facadePath}`)],
+      ]),
+      inScope,
+      min: 80,
+    });
+    expect(result).toMatchObject({ total: 2, covered: 1, passed: false });
+    const report = formatReport(result, { base: "origin/main" });
+    expect(report).toMatch(
+      /src\/features\/timesheet\/facade\.ts\s+2\s+1\s+50\.0%\s+194-199\n/,
+    );
+    expect(report).toContain(
+      "FAILED: 1/2 changed statements, functions and branches covered (50.0%)",
+    );
+  });
+
+  it("passes the deleted month lock once a test got past the early return", () => {
+    const result = evaluate({
+      changes: parseDiff(monthLockDeletedDiff),
+      deletions: parseDeletions(monthLockDeletedDiff),
+      coverage: new Map([
+        [
+          facadePath,
+          monthLockDeletedCoverage(`/r/${facadePath}`, { pastCheck: true }),
+        ],
+      ]),
+      inScope,
+      min: 100,
+    });
+    expect(result).toMatchObject({ total: 1, covered: 1, passed: true });
+  });
+
+  it("passes a well-tested change", () => {
+    const result = evaluate({
+      changes: new Map([[xmlPath, columnNameChange]]),
+      coverage: new Map([[xmlPath, columnNameCoverage(`/r/${xmlPath}`)]]),
+      inScope,
+      min: 100,
+    });
+    expect(result).toMatchObject({ total: 4, covered: 4, passed: true });
+    expect(formatReport(result, { base: "origin/main" })).toContain(
+      "PASSED: 4/4 changed statements, functions and branches covered (100.0%).",
+    );
+  });
+
+  it("never counts a statement that ran for a place, so the rule cannot turn a fail into a pass", () => {
+    // Checks deleted from three functions that tests called and got past,
+    // and one changed statement that never ran: 3 of 4 covered (75%), a fail.
+    // Counting the statements after the three places, which ran, would make
+    // it 6 of 7 (85.7%): a pass.
+    const coverage = rangeCoverage("/r/src/lib/a.ts", {
+      statements: [
+        [range(2, 2, 2, null), 1],
+        [range(6, 2, 6, null), 1],
+        [range(10, 2, 10, null), 1],
+        [range(20, 0, 20, null), 0],
+      ],
+      functions: [
+        [range(1, 14, 3, 1), 1, { line: 1, column: 9 }],
+        [range(5, 14, 7, 1), 1, { line: 5, column: 9 }],
+        [range(9, 14, 11, 1), 1, { line: 9, column: 9 }],
+      ],
+    });
+    const result = evaluate({
+      changes: new Map([["src/lib/a.ts", lines(20)]]),
+      deletions: new Map([["src/lib/a.ts", [1, 5, 9]]]),
+      coverage: new Map([["src/lib/a.ts", coverage]]),
+      inScope,
+      min: 80,
+    });
+    expect(result).toMatchObject({ total: 4, covered: 3, passed: false });
   });
 
   it("lists uncovered changed lines and deletions together", () => {
@@ -1849,13 +2354,14 @@ describe("main", () => {
     commitWholeCheckDeletions({ calls: 0 });
     expect(main(["--base", "main"], io())).toBe(1);
     const report = output.join("\n");
+    // Per file: the function and the statement right after the deleted check.
     expect(report).toMatch(
-      /src\/features\/pools\/actions\.ts\s+1\s+0\s+0\.0%\s+deletion after 17\n/,
+      /src\/features\/pools\/actions\.ts\s+2\s+0\s+0\.0%\s+deletion after 17\n/,
     );
     expect(report).toMatch(
-      /src\/features\/timesheet\/facade\.ts\s+1\s+0\s+0\.0%\s+deletion after 190\n/,
+      /src\/features\/timesheet\/facade\.ts\s+2\s+0\s+0\.0%\s+deletion after 190\n/,
     );
-    expect(report).toContain("FAILED: 0/2");
+    expect(report).toContain("FAILED: 0/4");
   });
 
   it("passes whole checks deleted from functions that a test called", () => {
@@ -1912,6 +2418,66 @@ describe("main", () => {
     commitSignatureChanges({ calls: 1 });
     expect(main(["--base", "main", "--min", "100"], io())).toBe(0);
     expect(output.join("\n")).toContain("PASSED: 2/2");
+  });
+
+  /**
+   * Commits deleteEvent at its real lines, then a branch that deletes the
+   * month lock (or comments it out), and writes the coverage report with the
+   * ranges Vitest reported after the change.
+   */
+  const commitMonthLockChange = ({ commented = false, pastCheck = false }) => {
+    git("checkout", "-q", "main");
+    write(facadePath, atRealLines(deleteEventMethod));
+    git("add", ".");
+    git("commit", "-q", "-m", "deleteEvent");
+    git("checkout", "-q", "-b", "drop-month-lock");
+    write(
+      facadePath,
+      commented
+        ? atRealLines({
+            ...deleteEventMethod,
+            text: deleteEventMethod.text.map((line) =>
+              monthLockLines.includes(line) ? commentOut(line) : line,
+            ),
+          })
+        : atRealLines(deleteEventMethod, monthLockLines),
+    );
+    git("commit", "-q", "-am", "drop the month lock");
+    expect(git("diff", "-U0", "main...HEAD")).toContain(
+      commented ? "@@ -194,6 +194,6 @@" : "@@ -194,6 +193,0 @@",
+    );
+    const facade = join(repo, facadePath);
+    writeCoverage({
+      [facade]: commented
+        ? monthLockCommentedCoverage(facade)
+        : monthLockDeletedCoverage(facade, { pastCheck }),
+    });
+  };
+
+  it("fails the month lock deleted after an early return that every test took", () => {
+    commitMonthLockChange({});
+    expect(main(["--base", "main"], io())).toBe(1);
+    const report = output.join("\n");
+    expect(report).toMatch(
+      /src\/features\/timesheet\/facade\.ts\s+2\s+1\s+50\.0%\s+deletion after 193\n/,
+    );
+    expect(report).toContain("FAILED: 1/2");
+  });
+
+  it("fails the month lock commented out after an early return that every test took", () => {
+    commitMonthLockChange({ commented: true });
+    expect(main(["--base", "main"], io())).toBe(1);
+    const report = output.join("\n");
+    expect(report).toMatch(
+      /src\/features\/timesheet\/facade\.ts\s+2\s+1\s+50\.0%\s+194-199\n/,
+    );
+    expect(report).toContain("FAILED: 1/2");
+  });
+
+  it("passes the deleted month lock once a test got past the early return", () => {
+    commitMonthLockChange({ pastCheck: true });
+    expect(main(["--base", "main", "--min", "100"], io())).toBe(0);
+    expect(output.join("\n")).toContain("PASSED: 1/1");
   });
 
   it("stops when the report has files outside the scope", () => {

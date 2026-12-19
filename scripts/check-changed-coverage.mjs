@@ -29,18 +29,50 @@
 //   innermost statement would be the `serverAction(...)` call or the facade
 //   object, and those ran as soon as a test imported the file.
 //
+// A place between statements must also have been reached by a test. Such a
+// place is a deletion, a changed comment or blank line, or a changed line of
+// code in a function's body that no statement spans (a destructuring pattern,
+// a closing brace). For it the gate also counts the statement a test had to
+// reach for that place to run: inside the innermost statement or function
+// around it, the first statement after it, or at the end of a block the last
+// one before it. A test that called the function but stopped earlier (an
+// early return or throw) did not reach the place.
+// - Example: the only test of `TimesheetFacade.deleteEvent` passes the id of
+//   an entry that does not exist, so the method throws at its first check.
+//   Someone deletes or comments out the month-lock check further down. The
+//   method ran, but the statement after the check did not: the gate fails.
+// - That statement is counted only when it did not run. So this rule can turn
+//   a pass into a fail, but never a fail into a pass: counting the ones that
+//   ran would raise the share of covered statements.
+// - For authors this means: in a function that no test calls, or past the
+//   point where every test of it stops, a changed comment, blank line, local
+//   type or destructuring line fails too, as does a changed signature line of
+//   a function no test calls. A comment, blank line or method deleted between
+//   the methods of a facade object needs a test that ran the method below it
+//   (at the end of the object: the method above it).
+//
 // Known limits. Coverage shows only that code ran, not that a test checks it.
-// - A change or deletion inside a function that some test ran passes, even
-//   when no test checks the rule that was changed or deleted. Example: a
-//   test calls an action as an admin, and someone deletes the action's
-//   `await requireAdmin();`. The function still runs, so the gate passes.
-//   Only a test that checks the behaviour (a non-admin is refused) catches
-//   this. For the Server Actions' sign-in and role checks, #393 adds a CI
-//   check that every action starts with the check listed for it.
+// - A change or deletion that a test reached passes, even when no test checks
+//   the rule that was changed or deleted. Example: a test calls an action as
+//   an admin, and someone deletes the action's `await requireAdmin();`. The
+//   function still runs, so the gate passes. Only a test that checks the
+//   behaviour (a non-admin is refused) catches this. For the Server Actions'
+//   sign-in and role checks, #393 adds a CI check that every action starts
+//   with the check listed for it.
+// - The statement next to a place stands in for the place, and it can have
+//   run while the place did not. At the end of a block it is the last
+//   statement before the place, which may have returned or thrown (an `if`
+//   with a `throw` inside, a `for` or `try` with a `return`). At the end of
+//   a `try` block it is the first statement of the `catch`.
+// - That statement is picked by line, so it can sit inside a callback further
+//   down (a JSX event handler) or in a function declared in between. Then the
+//   gate asks for a test that runs that callback, more than the place needs.
 // - A deletion that no statement or function spans counts nothing: at the
 //   top level of a file, such as a whole function or constant removed.
-// - A whole method deleted from a facade counts only the facade object, which
-//   ran on import. (If anything still calls the method, the build fails.)
+// - A whole method deleted from a facade counts the facade object, which ran
+//   on import, and the statement next to the place in the method below or
+//   above it, not the deleted method. (If anything still calls the method,
+//   the build fails.)
 // - Lines outside every statement and function, such as imports, count
 //   nothing. Module-level constants (a Zod schema) are statements that ran on
 //   import.
@@ -301,9 +333,14 @@ export function isCodeLine(text) {
  * line n + 1. So deleting `deleted: false,` from a query counts the query,
  * and deleting `await requireAdmin();` from `serverAction(async () => { ... })`
  * counts the arrow function.
+ * A place between statements (a deletion, a comment or blank line, a line of
+ * code in a function's body that no statement spans) must also have been
+ * reached: the statement a test had to reach for it to run counts too when it
+ * did not run (see `reached`). So deleting a check after an early return
+ * fails when every test returned early.
  * Each statement, function and branch counts once, however many changed lines
  * and deletions it spans. A changed line or deletion is listed as uncovered
- * when anything it touches is.
+ * when anything it touches is, or when no test reached it.
  * `fileCoverage` is the file's entry in coverage-final.json, or undefined
  * when the file is missing from the report. Then every changed code line and
  * every deletion counts as one uncovered statement.
@@ -348,6 +385,8 @@ export function changedStatements(fileCoverage, addedLines, deletions = []) {
           : fn.loc.start,
       end: fn.loc.end,
     },
+    // The line where its body starts: the lines before it are the signature.
+    bodyStartLine: fn.loc.start.line,
     covered: fileCoverage.f[id] > 0,
   }));
   // Functions are candidates next to statements: a changed signature line or
@@ -357,28 +396,88 @@ export function changedStatements(fileCoverage, addedLines, deletions = []) {
   const candidates = [...statements, ...functions];
   const counted = new Map();
   /**
-   * Counts the innermost statements or functions and every branch that span
-   * a place; returns whether all of it is covered.
+   * The innermost statements or functions whose range spans a place (several
+   * when they sit side by side): whatever encloses them ran whenever they did.
    */
-  const count = (spans) => {
+  const innermost = (spans) => {
     const around = candidates.filter(({ range }) => spans(range));
+    return around.filter(
+      (outer) =>
+        !around.some((inner) => strictlyWithin(inner.range, outer.range)),
+    );
+  };
+  /**
+   * Counts the innermost statements or functions and every branch around a
+   * place; returns whether all of it is covered.
+   */
+  const count = (around, spans) => {
     const touched = [
-      ...around.filter(
-        (outer) =>
-          !around.some((inner) => strictlyWithin(inner.range, outer.range)),
-      ),
+      ...around,
       ...branches.filter(({ range }) => spans(range)),
     ];
     for (const { key, covered } of touched) counted.set(key, covered);
     return touched.every(({ covered }) => covered);
   };
-  const uncoveredLines = [...addedLines.keys()].filter(
-    (line) => !count((range) => spansLine(range, line)),
-  );
-  const uncoveredDeletions = [...new Set(deletions)].filter(
-    (after) =>
-      !count((range) => spansLine(range, after) && spansLine(range, after + 1)),
-  );
+  /**
+   * Whether a test reached a place between statements, judged by the
+   * statement it had to reach for the place to run: inside the innermost
+   * statements or functions around the place, the first statement after it,
+   * or at the end of a block the last one before it. A function that ran but
+   * stopped earlier (an early return or throw) did not reach the place.
+   * That statement counts only when it did not run. So this rule can fail a
+   * change that passed without it, but never pass one that failed: counting
+   * the ones that ran would raise the share of covered statements.
+   */
+  const reached = (around, lastBefore, firstAfter) => {
+    const inside = statements.filter((statement) =>
+      around.some(({ range }) => strictlyWithin(statement.range, range)),
+    );
+    const after = inside.filter(({ range }) => range.start.line >= firstAfter);
+    const before = inside.filter(({ range }) => range.end.line <= lastBefore);
+    let near = [];
+    if (after.length > 0) {
+      const first = Math.min(...after.map(({ range }) => range.start.line));
+      near = after.filter(({ range }) => range.start.line === first);
+    } else if (before.length > 0) {
+      const last = Math.max(...before.map(({ range }) => range.end.line));
+      near = before.filter(({ range }) => range.end.line === last);
+    }
+    // Of the statements there, the outermost: one that holds others ran
+    // whenever they did.
+    const missed = near.filter(
+      (statement) =>
+        !statement.covered &&
+        !near.some((other) => strictlyWithin(statement.range, other.range)),
+    );
+    for (const { key } of missed) counted.set(key, false);
+    return missed.length === 0;
+  };
+  const uncoveredLines = [...addedLines]
+    .filter(([line, text]) => {
+      const spans = (range) => spansLine(range, line);
+      const around = innermost(spans);
+      const ran = count(around, spans);
+      // Like a deletion, a comment or a blank line sits between statements.
+      // So does a line of code in a function's body that no statement spans:
+      // a destructuring pattern (`const {` ... `} = await load();`), a
+      // declaration without a value, a closing brace. Not the signature: a
+      // test that called the function got there.
+      const between =
+        !isCodeLine(text) ||
+        (around.length > 0 &&
+          around.every(({ bodyStartLine }) => line > bodyStartLine));
+      const wasReached = between ? reached(around, line - 1, line + 1) : true;
+      return !(ran && wasReached);
+    })
+    .map(([line]) => line);
+  const uncoveredDeletions = [...new Set(deletions)].filter((after) => {
+    const spans = (range) =>
+      spansLine(range, after) && spansLine(range, after + 1);
+    const around = innermost(spans);
+    const ran = count(around, spans);
+    const wasReached = reached(around, after, after + 1);
+    return !(ran && wasReached);
+  });
   const results = [...counted.values()];
   return {
     total: results.length,
@@ -513,7 +612,7 @@ export function formatReport(result, { base }) {
   const out = [];
   out.push(`Changed-lines coverage against ${base} (minimum ${result.min}%)`);
   out.push(
-    "Counted: the innermost statement or function and the branches around each changed line and each place where lines were deleted.",
+    "Counted: the innermost statement or function and the branches around each changed line and each place where lines were deleted; for a place between statements also the statement a test had to reach for it, when that did not run.",
   );
   out.push("");
   if (result.files.length === 0) {

@@ -169,6 +169,25 @@ places where lines were deleted, and it lists the lines that still need tests. F
 counts the innermost statement or function around it, and every branch: changing a
 function's signature, or deleting a check from it, needs a test that calls that function.
 
+A test must also have **reached** the place. For a deleted line, a changed comment or blank
+line, or a line of code in a function's body that is no statement of its own (such as
+`const {` … `} =`), the statement right after it (at the end of a block: right before it)
+must have run. Calling the function is not enough: a test that stops at an early "not
+found" does not reach a check further down, so deleting or commenting out that check fails.
+
+This is strict on purpose: no change passes on a test that only touched the code around it.
+For you as an author this means that these fail too, unless a test runs the code there:
+
+- a changed comment, blank line, local type or destructuring line in a function that no
+  test calls, or below the point where every test of it stops;
+- a changed signature or parameter type of a function that no test calls;
+- a comment or blank line changed, or a whole method deleted, between two methods of a
+  facade, unless a test ran the method below it (at the end of the facade: the one above);
+- a line deleted from a JSX tree when the next event handler below it (at the end: the last
+  one above) never ran in a test.
+
+So a comment-only or refactoring change in untested code needs tests for that code first.
+
 ## Tech stack
 
 | Layer          | Technology                                                                                      |

@@ -253,6 +253,62 @@ describeDb("Vertretung and indirect-service requests", () => {
       expect(asText(record)).not.toContain("Lina");
     });
 
+    // #399: the Schulbegleiter's form blocks such times, and now the server
+    // does too, for a matched name and for one that goes to the admin's
+    // queue alike. "24:00", the end of the day, stays allowed as an end.
+    it.each([
+      {
+        startTime: "12:00",
+        endTime: "09:30",
+        error: "Ende muss nach Start liegen.",
+      },
+      {
+        startTime: "08:00",
+        endTime: "08:00",
+        error: "Ende muss nach Start liegen.",
+      },
+      { startTime: "08:00", endTime: "25:00", error: "Ungültige Endzeit." },
+      { startTime: "07:75", endTime: "12:00", error: "Ungültige Startzeit." },
+      { startTime: "24:00", endTime: "24:00", error: "Ungültige Startzeit." },
+    ])(
+      "refuses a Vertretung from $startTime to $endTime, and writes nothing (#399)",
+      async ({ startTime, endTime, error }) => {
+        actAs(sb);
+
+        for (const name of [childName, "Lina B."]) {
+          expect(
+            await createVertretungRequestAction({
+              ...vertretung(name),
+              startTime,
+              endTime,
+            }),
+          ).toEqual({ ok: false, error });
+        }
+
+        expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+        expect(await prisma.childVertretung.count()).toBe(0);
+        expect(await prisma.event.count()).toBe(0);
+        expect(uploadSignaturePng).not.toHaveBeenCalled();
+      },
+    );
+
+    it("saves a Vertretung ending at 24:00, the end of the day (#399)", async () => {
+      actAs(sb);
+
+      ok(
+        await createVertretungRequestAction({
+          ...vertretung(childName, "20:00"),
+          endTime: "24:00",
+        }),
+      );
+
+      expect(
+        await prisma.event.findMany({
+          select: { startTime: true, endTime: true },
+        }),
+      ).toEqual([{ startTime: "20:00", endTime: "24:00" }]);
+    });
+
     it("refuses an anonymous request and writes nothing", async () => {
       actAs(null);
 

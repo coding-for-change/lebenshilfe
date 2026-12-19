@@ -350,6 +350,24 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
           overrides: { startTime: "8:00" },
           error: "Ungültige Zeit.",
         },
+        // #399: a time must be a real clock time, 00:00 to 23:59.
+        {
+          what: "ending at 25:00",
+          overrides: { endTime: "25:00" },
+          error: "Ungültige Zeit.",
+        },
+        {
+          what: "starting at 07:75",
+          overrides: { startTime: "07:75" },
+          error: "Ungültige Zeit.",
+        },
+        // #399: "24:00", the end of the day, ends an entry; nothing starts
+        // there.
+        {
+          what: "starting at 24:00",
+          overrides: { startTime: "24:00", endTime: "24:00" },
+          error: "Ungültige Zeit.",
+        },
         {
           what: "without a real signature",
           overrides: { signaturePngBase64: "abc" },
@@ -371,6 +389,23 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
           await expectNothingStored();
         },
       );
+
+      // #399, decided 2026-12-19: "24:00" stays allowed as an end time.
+      it("saves work ending at 24:00, the end of the day (#399)", async () => {
+        actAs(sb);
+
+        ok(
+          await createEventAction(
+            work({ startTime: "20:00", endTime: "24:00" }),
+          ),
+        );
+
+        expect(
+          await prisma.event.findMany({
+            select: { startTime: true, endTime: true },
+          }),
+        ).toEqual([{ startTime: "20:00", endTime: "24:00" }]);
+      });
 
       // The two tests below expect the exact message of the date check, so a
       // refusal for any other reason (an assignment check that reads the

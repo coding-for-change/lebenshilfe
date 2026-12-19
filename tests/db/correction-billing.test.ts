@@ -131,6 +131,86 @@ describeDb("admin corrections: what the export bills", () => {
     expect(await auditRecords({ action: "ENTRY_SIGNED" })).toEqual([]);
   });
 
+  // #399: an admin's entry or correction may end before it starts, and the
+  // export then bills negative hours.
+  it("refuses an entry or a correction that ends before it starts (#399)", async () => {
+    const entry = await signedEntry({ userId: sb.id, childId });
+    actAs(admin);
+
+    const created = await createWorkEventAsAdminAction({
+      childId,
+      userId: sb.id,
+      date: "2026-11-03",
+      startTime: "14:00",
+      endTime: "08:00",
+    });
+    const corrected = await updateWorkEventAsAdminAction(entry.id, {
+      endTime: "07:00",
+    });
+
+    expect([created.ok, corrected.ok]).toEqual([false, false]);
+    expect(await prisma.event.count()).toBe(1);
+  });
+
+  // #399: a correction that sends only one of the two times is checked
+  // against the other one as stored. A clock time must be real (00:00 to
+  // 23:59, or 24:00 as an end).
+  it("refuses a correction whose new start lies after the stored end, and impossible clock times (#399)", async () => {
+    const entry = await signedEntry({ userId: sb.id, childId });
+    actAs(admin);
+
+    // The stored entry runs 08:00–12:00; a start of 13:00 would end it
+    // before it starts.
+    expect(
+      await updateWorkEventAsAdminAction(entry.id, { startTime: "13:00" }),
+    ).toEqual({ ok: false, error: "Ende muss nach Start liegen." });
+    expect(
+      await updateWorkEventAsAdminAction(entry.id, { endTime: "25:00" }),
+    ).toEqual({ ok: false, error: "Ungültige Uhrzeit (HH:MM)." });
+    expect(
+      await createWorkEventAsAdminAction({
+        childId,
+        userId: sb.id,
+        date: "2026-11-03",
+        startTime: "07:75",
+        endTime: "12:00",
+      }),
+    ).toEqual({ ok: false, error: "Ungültige Uhrzeit (HH:MM)." });
+    expect(
+      await updateWorkEventAsAdminAction("no-such-entry", { endTime: "13:00" }),
+    ).toEqual({ ok: false, error: "Eintrag nicht gefunden." });
+
+    expect(await prisma.event.findMany()).toEqual([
+      expect.objectContaining({
+        id: entry.id,
+        startTime: "08:00",
+        endTime: "12:00",
+        deleted: false,
+      }),
+    ]);
+    expect(await auditRecords({ action: "ENTRY_UPDATED" })).toEqual([]);
+  });
+
+  // #399, decided 2026-12-19: "24:00" stays allowed as an end time.
+  it("bills an admin's entry that ends at 24:00, the end of the day (#399)", async () => {
+    actAs(admin);
+    ok(
+      await createWorkEventAsAdminAction({
+        childId,
+        userId: sb.id,
+        date: MONDAY,
+        startTime: "20:00",
+        endTime: "24:00",
+      }),
+    );
+
+    expect(await confirmAllAsSchulbegleiter()).toEqual({ confirmedCount: 1 });
+    expect(await billedInNovember(admin, childId)).toMatchObject({
+      billedDays: [["Mo", "02.11.26", "20:00 - 24:00", "4,00", SB_NAME, ""]],
+      total: "4,00",
+    });
+  });
+
   it.each([Role.ADMIN, Role.OWNER])(
     "bills the original again, with its signature, when an admin takes back a correction that is not confirmed yet (%s)",
     async (role) => {

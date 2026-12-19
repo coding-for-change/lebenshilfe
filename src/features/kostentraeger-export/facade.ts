@@ -27,14 +27,12 @@ import {
   dateLabelShort,
   daysInMonth,
   durationHours,
-  hhmmToMinutes,
   monthLabel,
   roundHours,
-  shiftTime,
   weekdayShort,
 } from "./format";
 import { UserError } from "@/lib/action-result";
-import { isWeekend } from "@/lib/dates";
+import { isWeekend, shiftTime, spanMinutes, timeToMinutes } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 
 function utcDate(year: number, month: number, day: number): Date {
@@ -215,20 +213,25 @@ function buildMonth(
     // and the latest end, never per block — so a multi-block day still gains at
     // most 15 min per side. This is a billing-only convention: the underlying
     // Einträge/Historie stay untouched; the widening lives solely in the export.
-    if (blocks.length > 0) {
-      let earliestIndex = 0;
-      let latestIndex = 0;
-      blocks.forEach((block, index) => {
+    // A block that is not a real span (an impossible time, or an end that is
+    // not after its start, #399) bills 0 hours and gets no quarter hour.
+    const billable = blocks
+      .map((block, index) => ({ block, index }))
+      .filter(({ block }) => spanMinutes(block.start, block.end) > 0);
+    if (billable.length > 0) {
+      let earliestIndex = billable[0].index;
+      let latestIndex = billable[0].index;
+      for (const { block, index } of billable) {
         if (
-          hhmmToMinutes(block.start) <
-          hhmmToMinutes(blocks[earliestIndex].start)
+          timeToMinutes(block.start) <
+          timeToMinutes(blocks[earliestIndex].start)
         ) {
           earliestIndex = index;
         }
-        if (hhmmToMinutes(block.end) > hhmmToMinutes(blocks[latestIndex].end)) {
+        if (timeToMinutes(block.end) > timeToMinutes(blocks[latestIndex].end)) {
           latestIndex = index;
         }
-      });
+      }
       if (quarterHour.before) {
         blocks[earliestIndex].start = shiftTime(
           blocks[earliestIndex].start,

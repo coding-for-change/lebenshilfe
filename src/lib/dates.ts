@@ -138,11 +138,12 @@ export type IsoDate = `${number}-${number}-${number}`;
 /**
  * The first year the app accepts in a date someone enters: a day date
  * (isValidIsoDate and everything built on it) and the year of a month
- * (yearSchema in iso-date-schema.ts). The app's records start long after it,
- * so an earlier year is a typo, such as "202" typed for "2026", which would be
- * stored as the year 202. The one place to change the floor.
+ * (yearSchema in iso-date-schema.ts). Generous on purpose: an Einführungstag or
+ * a workshop may lie decades back. A year before it is a typo, such as "202"
+ * or "0202" typed for "2026", which would be stored as the year 202. The one
+ * place to change the floor.
  */
-export const EARLIEST_YEAR = 2020;
+export const EARLIEST_YEAR = 1900;
 
 /**
  * For code that only shows a date, never accepts one: any four-digit year. A
@@ -156,7 +157,7 @@ export const ANY_YEAR = { earliestYear: 0 } as const;
  * Whether `value` is a real calendar date written as `YYYY-MM-DD`, in the year
  * EARLIEST_YEAR or later: the day that parseIsoDate reads from it is exactly
  * the day written. So "2026-02-29", "2026-11-31", "2026-11-32" and
- * "2026-13-01" are false, and so are "2019-12-31" and "0202-11-30". The
+ * "2026-13-01" are false, and so are "1899-12-31" and "0202-11-30". The
  * four-digit format sets the upper end, 9999-12-31.
  *
  * The app's one date check, in the browser and on the server. Only code that

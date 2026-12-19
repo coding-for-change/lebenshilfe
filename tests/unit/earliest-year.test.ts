@@ -9,35 +9,54 @@ import {
   PoolExportRequestSchema,
 } from "@/features/kostentraeger-export/schemas";
 
-// Every date the app accepts lies in 2020 or later (finding on #362): a day
+// Every date the app accepts lies in 1900 or later (finding on #362): a day
 // date and the year of a month alike. Before, a day date only had to be on
 // the calendar, so a year typed as "202" for "2026" was stored as 30 November
-// 202, and the month inputs took any year from 2000. EARLIEST_YEAR is the one
-// place for the floor; the upper ends stay: 9999-12-31 for a day date (the
-// four-digit format) and 3000 for the year of a month.
+// 202, and the month inputs took any year from 2000. The floor is generous on
+// purpose, as an Einführungstag or a workshop may lie decades back; a year
+// before it can only be a typo. EARLIEST_YEAR is the one place for the floor;
+// the upper ends stay: 9999-12-31 for a day date (the four-digit format) and
+// 3000 for the year of a month.
 
 const SIGNATURE = "A".repeat(120);
 
 describe("a day date", () => {
-  it("is refused on 31 December 2019 and accepted from 1 January 2020", () => {
-    expect(EARLIEST_YEAR).toBe(2020);
+  it("is refused on 31 December 1899 and accepted from 1 January 1900", () => {
+    expect(EARLIEST_YEAR).toBe(1900);
 
-    const refused = isoDateSchema.safeParse("2019-12-31");
+    const refused = isoDateSchema.safeParse("1899-12-31");
     expect(refused.success).toBe(false);
     expect(refused.error?.issues.map((i) => i.message)).toEqual([
       "Ungültiges Datum.",
     ]);
-    expect(() => parseValidIsoDate("2019-12-31")).toThrow("Ungültiges Datum.");
+    expect(() => parseValidIsoDate("1899-12-31")).toThrow("Ungültiges Datum.");
 
-    expect(isoDateSchema.parse("2020-01-01")).toBe("2020-01-01");
-    expect(parseValidIsoDate("2020-01-01").toISOString()).toBe(
-      "2020-01-01T00:00:00.000Z",
+    expect(isoDateSchema.parse("1900-01-01")).toBe("1900-01-01");
+    expect(parseValidIsoDate("1900-01-01").toISOString()).toBe(
+      "1900-01-01T00:00:00.000Z",
     );
   });
 
-  it("is refused for a year typed with three digits, 202 for 2026", () => {
-    expect(isoDateSchema.safeParse("0202-11-30").success).toBe(false);
-    expect(() => parseValidIsoDate("0202-11-30")).toThrow("Ungültiges Datum.");
+  it("is accepted decades back", () => {
+    expect(isoDateSchema.parse("1965-08-01")).toBe("1965-08-01");
+    expect(parseValidIsoDate("1965-08-01").toISOString()).toBe(
+      "1965-08-01T00:00:00.000Z",
+    );
+  });
+
+  it.each([
+    // A browser's date field turns the year 202 into "0202".
+    ["a year typed with three digits, 202 for 2026", "0202-11-30"],
+    ["the year 202 sent as three digits", "202-11-30"],
+    ["a year typed with two digits, 26 for 2026", "0026-11-30"],
+    ["a year with a dropped digit, 1026 for 2026", "1026-11-30"],
+  ])("is refused for %s", (_, date) => {
+    const refused = isoDateSchema.safeParse(date);
+    expect(refused.success).toBe(false);
+    expect(refused.error?.issues.map((i) => i.message)).toEqual([
+      "Ungültiges Datum.",
+    ]);
+    expect(() => parseValidIsoDate(date)).toThrow("Ungültiges Datum.");
   });
 });
 
@@ -54,9 +73,10 @@ describe("the year of a month", () => {
     vi.useRealTimers();
   });
 
-  it("runs from 2020 to 3000", () => {
-    expect(yearSchema.safeParse(2019).success).toBe(false);
-    expect(yearSchema.safeParse(2020).success).toBe(true);
+  it("runs from 1900 to 3000", () => {
+    expect(yearSchema.safeParse(202).success).toBe(false);
+    expect(yearSchema.safeParse(1899).success).toBe(false);
+    expect(yearSchema.safeParse(1900).success).toBe(true);
     expect(yearSchema.safeParse(3000).success).toBe(true);
     expect(yearSchema.safeParse(3001).success).toBe(false);
   });
@@ -104,10 +124,11 @@ describe("the year of a month", () => {
   ];
 
   it.each(monthInputs)(
-    "is refused for December 2019 and accepted for January 2020 in %s",
+    "is refused for December 1899 and accepted for January 1900 in %s",
     (_, accepts) => {
-      expect(accepts(2019, 12)).toBe(false);
-      expect(accepts(2020, 1)).toBe(true);
+      expect(accepts(202, 1)).toBe(false);
+      expect(accepts(1899, 12)).toBe(false);
+      expect(accepts(1900, 1)).toBe(true);
     },
   );
 });

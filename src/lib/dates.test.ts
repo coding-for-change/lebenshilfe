@@ -288,7 +288,9 @@ describe("isValidIsoDate", () => {
     ["29 February in a leap year", "2028-02-29"],
     ["29 February in a leap year divisible by 400", "2400-02-29"],
     ["New Year's Day", "2027-01-01"],
-    ["the first day of the earliest year, 2020", "2020-01-01"],
+    ["a day in the 1990s", "1999-06-15"],
+    ["a start decades back", "1965-08-01"],
+    ["the first day of the earliest year, 1900", "1900-01-01"],
     ["the last day the format can write", "9999-12-31"],
   ])("accepts %s", (_, date) => {
     expect(isValidIsoDate(date)).toBe(true);
@@ -317,22 +319,24 @@ describe("isValidIsoDate", () => {
   });
 
   // Real days, read as written, but before the earliest year: an earlier year
-  // is a typo, such as "202" typed for "2026".
+  // is a typo, such as "202" typed for "2026". A browser's date field turns
+  // the year 202 into "0202".
   it.each([
-    ["the last day before 2020", "2019-12-31"],
+    ["the last day before 1900", "1899-12-31"],
     ["a year typed with three digits, 202 for 2026", "0202-11-30"],
     ["a year typed with two digits, 26 for 2026", "0026-12-01"],
-    ["a day in the 1990s", "1999-06-15"],
     ["the first year with four digits", "1000-01-01"],
-  ])("refuses %s, which lies before 2020", (_, date) => {
+    ["a year typed with a dropped digit, 1026 for 2026", "1026-12-01"],
+    ["the year 0", "0000-01-01"],
+  ])("refuses %s, which lies before 1900", (_, date) => {
     expect(parseIsoDate(date).toISOString().slice(0, 10)).toBe(date);
     expect(isValidIsoDate(date)).toBe(false);
   });
 
-  it("starts on 1 January of the earliest year, 2020", () => {
-    expect(EARLIEST_YEAR).toBe(2020);
-    expect(isValidIsoDate("2019-12-31")).toBe(false);
-    expect(isValidIsoDate("2020-01-01")).toBe(true);
+  it("starts on 1 January of the earliest year, 1900", () => {
+    expect(EARLIEST_YEAR).toBe(1900);
+    expect(isValidIsoDate("1899-12-31")).toBe(false);
+    expect(isValidIsoDate("1900-01-01")).toBe(true);
   });
 
   it("keeps the floor when called with a stray second argument", () => {
@@ -357,6 +361,7 @@ describe("isValidIsoDate", () => {
     ["a date with spaces", " 2026-12-01"],
     ["a date followed by a line break", "2026-12-01\n"],
     ["a five-digit year", "12026-12-01"],
+    ["a three-digit year, 202 for 2026", "202-11-30"],
     ["signs in place of digits", "+026-12-01"],
   ])("refuses %s", (_, date) => {
     expect(isValidIsoDate(date)).toBe(false);

@@ -54,9 +54,9 @@ import {
 // weekend rule too. Every date the client sends is now refused unless it is a
 // real calendar date, before anything is stored or uploaded.
 //
-// The same goes for a real day before 2020 (the second finding on #362): a
+// The same goes for a real day before 1900 (the second finding on #362): a
 // year typed as "202" for "2026" stored a signed Direkt entry and an admin's
-// work entry for 30 November 202. Every date must now lie in 2020 or later.
+// work entry for 30 November 202. Every date must now lie in 1900 or later.
 
 const INVALID = { ok: false, error: "Ungültiges Datum." };
 
@@ -74,9 +74,9 @@ const IMPOSSIBLE = [
   "",
 ];
 
-// Real days, but before 2020: a year typed with three digits, and the last
+// Real days, but before 1900: a year typed with three digits, and the last
 // day before the earliest year.
-const TOO_EARLY = ["0202-11-30", "2019-12-31"];
+const TOO_EARLY = ["0202-11-30", "1899-12-31"];
 
 const REFUSED = [...IMPOSSIBLE, ...TOO_EARLY];
 

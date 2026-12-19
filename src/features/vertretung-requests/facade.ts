@@ -1,3 +1,5 @@
+import "server-only";
+
 import { randomUUID } from "crypto";
 import { uploadSignaturePng } from "@/lib/storage";
 import { exactMatchChild } from "@/lib/child-matching";
@@ -14,7 +16,7 @@ import {
   type VertretungPrefillLookupInput,
   type VertretungPrefillResult,
 } from "./schemas";
-import { parseIsoDate, timeToMinutes } from "@/lib/dates";
+import { MONTHS_LONG, parseIsoDate, timeToMinutes } from "@/lib/dates";
 import type { AuditActor } from "@/lib/audit";
 import {
   countPendingRequests,
@@ -23,7 +25,9 @@ import {
   deleteOwnRequest,
   deletePendingVertretungRequestById,
   findExistingVertretungForSubstitute,
+  findHandedOverMonths,
   findRequestById,
+  findVertretungEntryVersions,
   getScheduleTimeBlocks,
   insertChildVertretungBlocks,
   insertIndirectWorkEvent,
@@ -36,13 +40,14 @@ import {
   rejectRequest,
   resolveRequest,
   runInTransaction,
-  softDeleteWorkEventsForSubstituteOnDate,
+  softDeleteVertretungWorkEvents,
 } from "./services";
 import {
   PendingRequestKind,
   PendingVertretungStatus,
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
+import { assertNotFutureDate } from "@/lib/future-date";
 
 // Every write records who did it (the actor, passed down from the action) in
 // the audit log, in the same transaction as the change.
@@ -51,6 +56,7 @@ export const VertretungRequestsFacade = {
   async create(actor: AuditActor, input: CreateVertretungRequestInput) {
     const substituteUserId = actor.userId;
     const parsed = CreateVertretungRequestSchema.parse(input);
+    assertNotFutureDate(parsed.date);
 
     // The user ID in the path puts the file into the Schulbegleiter's own
     // folder, so it is deleted with them even after the request is withdrawn
@@ -257,6 +263,9 @@ export const VertretungRequestsFacade = {
 
       // Create a signed work Event so the Einsatz appears in the child's calendar.
       // The SB already signed the request — reuse the same signatureKey.
+      // The request's id links the entry to the request: undoing the
+      // Vertretung (deleteOwnVertretung) finds the entry by it, so an entry
+      // created without it would stay, and stay billed, after the undo.
       await insertVertretungWorkEvent(
         {
           childId: parsed.childId,
@@ -299,8 +308,14 @@ export const VertretungRequestsFacade = {
 
   /**
    * Fully undoes a Vertretung the SB created via free-text (auto-matched or
-   * admin-resolved): removes the linked work Event, the ChildVertretung
-   * block(s), and the PendingVertretungRequest record itself.
+   * admin-resolved): withdraws the Vertretung's own work Event (every version
+   * of it linked to the request, however often an admin corrected or
+   * restored it), removes the ChildVertretung block(s) and the
+   * PendingVertretungRequest record itself. Other entries of the SB for that
+   * child and day stay.
+   * Refused, with nothing changed, if the Vertretung's own day or any entry
+   * it would withdraw lies in a month the SB has already handed over to the
+   * teacher.
    */
   async deleteOwnVertretung(requestId: string, actor: AuditActor) {
     const userId = actor.userId;
@@ -312,12 +327,37 @@ export const VertretungRequestsFacade = {
 
     const childId = request.resolvedChildId ?? request.matchedChildId;
     await runInTransaction(async (tx) => {
-      if (childId) {
-        await softDeleteWorkEventsForSubstituteOnDate(
-          { userId, childId, date: request.date, requestId },
-          actor,
-          tx,
+      // The entries are found by their link to the request, so this needs no
+      // child: it also finds them after the child was deleted.
+      const entries = await findVertretungEntryVersions(
+        { userId, requestId },
+        tx,
+      );
+      // A month handed over to the teacher is locked, as it is for a single
+      // entry (TimesheetFacade.deleteEvent). The Vertretung's own day counts,
+      // even when no entry to withdraw lies there any more (an admin moved it
+      // to another month, or the SB withdrew it), because the undo also
+      // removes that day's blocks. So does every entry the undo would
+      // withdraw, also a correction an admin moved to another month.
+      const months = new Map(
+        [request.date, ...entries.map((e) => e.date)].map((date) => {
+          const year = date.getUTCFullYear();
+          const month = date.getUTCMonth() + 1;
+          return [`${year}-${month}`, { year, month }];
+        }),
+      );
+      const [handedOver] = await findHandedOverMonths(
+        userId,
+        [...months.values()],
+        tx,
+      );
+      if (handedOver) {
+        throw new UserError(
+          `Die Vertretung kann nicht mehr gelöscht werden: Der ${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year} wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wende dich an die Verwaltung.`,
         );
+      }
+      await softDeleteVertretungWorkEvents(entries, requestId, actor, tx);
+      if (childId) {
         await deleteChildVertretungForSubstitute(
           { childId, substituteUserId: userId, date: request.date },
           tx,
@@ -347,6 +387,7 @@ export const VertretungRequestsFacade = {
   ) {
     const substituteUserId = actor.userId;
     const parsed = CreateIndirectPendingRequestSchema.parse(input);
+    assertNotFutureDate(parsed.date);
 
     // In the Schulbegleiter's own folder, see create().
     const signatureKey = `signatures/indirect-requests/${substituteUserId}/${randomUUID()}.png`;

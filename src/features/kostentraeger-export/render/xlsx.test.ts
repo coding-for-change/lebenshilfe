@@ -8,12 +8,12 @@ import {
 import {
   dateLabelShort,
   daysInMonth,
-  isWeekend,
   monthLabel,
   roundHours,
   weekdayShort,
 } from "../format";
 import type { ExportDay, ExportDocument, ExportMonth } from "../schemas";
+import { isWeekend } from "@/lib/dates";
 import { renderXlsx } from "./xlsx";
 
 // Generated test data only: the names are made up.

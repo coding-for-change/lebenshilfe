@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 
 // Reads for a data-subject export of a child (Art. 15/20 DSGVO). Each field is

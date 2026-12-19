@@ -1,3 +1,4 @@
+import type { AuditAction } from "@/lib/audit";
 import type {
   AccountSource,
   AuditRecordSource,
@@ -147,6 +148,8 @@ function pick(details: unknown, keys: string[]): Record<string, unknown> {
 // What a field of an audit record's `details` may show in an export. Only the
 // fields listed per action below are copied; any other field is left out, so
 // a field added to the audit log later stays out until it is listed here.
+// Every action of the audit log has a rule (a unit test checks it), so a new
+// action is a conscious decision too.
 // - "value": a date, time, count, code or a list of those; an object in such
 //   a field is left out.
 // - "counts": an object of numbers only.
@@ -196,6 +199,12 @@ const ENTRY_RECORD: DetailRule = {
   requestId: "value",
   originalEventId: "value",
   replacementEventId: "value",
+  // A restore that took the signature off the entry, and whether its image
+  // was kept (Event.previousSignatureKey); never the storage key itself.
+  signatureRemoved: "value",
+  signatureImageKept: "value",
+  // Taking back a correction: the correction that went.
+  correctionEventId: "value",
   changes: {
     type: fromTo("value"),
     date: fromTo("value"),
@@ -237,16 +246,24 @@ const EXPORT_RECORD = {
 
 const ROLE: DetailRule = { role: "value" };
 
-const DETAIL_RULES: Record<string, DetailRule> = {
+// For actions whose records have no details today.
+const NO_DETAILS: DetailRule = {};
+
+export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
   SIGN_IN_SUCCEEDED: { method: "value", secondFactor: "value" },
   SIGN_IN_FAILED: { stage: "value", method: "value", reason: "value" },
   SIGN_IN_SECOND_FACTOR_REQUIRED: { stage: "value" },
+  SIGN_OUT: NO_DETAILS,
   PASSWORD_RESET_REQUESTED: { reason: "value" },
+  PASSWORD_RESET_COMPLETED: NO_DETAILS,
+  TWO_FACTOR_ENABLED: NO_DETAILS,
+  TWO_FACTOR_DISABLED: NO_DETAILS,
   TWO_FACTOR_RESET: {
     targetRole: "value",
     wasEnabled: "value",
     removedEnrollments: "value",
   },
+  TWO_FACTOR_UNLOCKED: NO_DETAILS,
   INVITATION_ACCEPTED: ROLE,
   ENTRY_CREATED: ENTRY_RECORD,
   ENTRY_UPDATED: ENTRY_RECORD,
@@ -297,7 +314,11 @@ const DETAIL_RULES: Record<string, DetailRule> = {
       workshopAttendances: "value",
     },
   },
-  SIGNATURE_FILES_DELETED: { deleted: "value", failed: "value" },
+  SIGNATURE_FILES_DELETED: {
+    reason: "value",
+    deleted: "value",
+    failed: "value",
+  },
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -365,8 +386,8 @@ export function exportedAuditDetails(
   own: OwnIds,
 ): Record<string, unknown> | null {
   if (details === null || details === undefined) return null;
-  const rule = DETAIL_RULES[action];
-  if (!rule) return {};
+  if (!Object.hasOwn(DETAIL_RULES, action)) return {};
+  const rule = DETAIL_RULES[action as AuditAction];
   return (applyRule(details, rule, own) as Record<string, unknown>) ?? {};
 }
 

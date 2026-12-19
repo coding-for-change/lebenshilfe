@@ -16,7 +16,9 @@ vi.mock("./services", () => ({
   downloadSignatureFiles: vi.fn(),
 }));
 
+import { AUDIT_ACTIONS } from "@/lib/audit";
 import {
+  DETAIL_RULES,
   assembleChildExport,
   assemblePersonExport,
   exportedAuditDetails,
@@ -1105,6 +1107,94 @@ describe("exportedAuditDetails", () => {
       exportedAuditDetails("SOMETHING_NEW", { userId: OTHER_SB_ID }, own),
     ).toEqual({});
     expect(exportedAuditDetails("ENTRY_CREATED", null, own)).toBeNull();
+  });
+
+  it("has a rule for every action of the audit log, and none for an action it does not know", () => {
+    // A new action must be a conscious decision: which of its fields may the
+    // data subject see? Without a rule its details would silently stay out.
+    expect(
+      AUDIT_ACTIONS.filter((action) => !Object.hasOwn(DETAIL_RULES, action)),
+    ).toEqual([]);
+    const known = new Set<string>(AUDIT_ACTIONS);
+    expect(Object.keys(DETAIL_RULES).filter((a) => !known.has(a))).toEqual([]);
+  });
+
+  it("shows that a restore removed the signature and kept its image, without a storage key", () => {
+    const entry = { date: "2026-11-02", signed: false, userId: USER_ID };
+    expect(
+      exportedAuditDetails(
+        "ENTRY_RESTORED",
+        {
+          entry,
+          signatureRemoved: true,
+          signatureImageKept: true,
+          // Never written by the app; must stay out if it ever is.
+          signatureKey: ENTRY_SIGNATURE,
+          previousSignatureKey: CONFIRM_SIGNATURE,
+        },
+        own,
+      ),
+    ).toEqual({ entry, signatureRemoved: true, signatureImageKept: true });
+  });
+
+  it("shows a correction taken back, with the correction that went", () => {
+    const entry = { date: "2026-11-02", signed: true, userId: USER_ID };
+    expect(
+      exportedAuditDetails(
+        "ENTRY_RESTORED",
+        {
+          entry,
+          signatureRemoved: false,
+          reason: "correction-taken-back",
+          correctionEventId: "evt-9",
+        },
+        own,
+      ),
+    ).toEqual({
+      entry,
+      signatureRemoved: false,
+      reason: "correction-taken-back",
+      correctionEventId: "evt-9",
+    });
+    expect(
+      exportedAuditDetails(
+        "ENTRY_DELETED",
+        {
+          entry: { ...entry, signed: false },
+          mode: "soft",
+          reason: "correction-taken-back",
+          originalEventId: "evt-1",
+        },
+        own,
+      ),
+    ).toEqual({
+      entry: { ...entry, signed: false },
+      mode: "soft",
+      reason: "correction-taken-back",
+      originalEventId: "evt-1",
+    });
+  });
+
+  it("shows why signature files were deleted, with counts and no storage key", () => {
+    expect(
+      exportedAuditDetails(
+        "SIGNATURE_FILES_DELETED",
+        {
+          reason: "replaced-on-restore",
+          deleted: 1,
+          failed: 0,
+          keys: [ENTRY_SIGNATURE],
+        },
+        own,
+      ),
+    ).toEqual({ reason: "replaced-on-restore", deleted: 1, failed: 0 });
+  });
+
+  it("gives an action without details none, also if a field turns up", () => {
+    expect(
+      exportedAuditDetails("TWO_FACTOR_UNLOCKED", { userId: OTHER_SB_ID }, own),
+    ).toEqual({});
+    expect(exportedAuditDetails("SIGN_OUT", null, own)).toBeNull();
   });
 
   it("replaces another profile's ID with the role", () => {

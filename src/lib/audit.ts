@@ -24,6 +24,12 @@ import type { Event, Prisma } from "@/generated/prisma";
  * - The app only inserts here. There is no update or delete of audit records,
  *   and the table has no foreign keys, so records survive the deletion of the
  *   acting user and of the records they point to.
+ * - A new action, or a new field in `details`, also gets a rule in the
+ *   data-subject export (`DETAIL_RULES` in
+ *   src/features/data-subject-export/assemble.ts): which of its fields the
+ *   person may see, and which hold someone else's ID. Until then the export
+ *   leaves the field out. A unit test checks that every action has a rule;
+ *   it cannot check the fields.
  *
  * The actor comes from the session in the Server Action (requireAuth /
  * requireAdmin) and is passed down through the facade to the service, so the

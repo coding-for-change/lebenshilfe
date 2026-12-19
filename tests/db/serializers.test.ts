@@ -404,5 +404,29 @@ describeDb("serializers of the admin pages", () => {
       });
       expect(asSentToTheBrowser(serialized)).toEqual(serialized);
     });
+
+    it("sends an invited Schulbegleiter without account, pool, hours or workshops with nulls", async () => {
+      const { profile } = await createInvitedSchoolAssistant();
+
+      const [serialized] = (await SchoolAssistantsFacade.list()).map(
+        serializeProfile,
+      );
+
+      expect(serialized).toEqual({
+        id: profile.id,
+        userId: null,
+        email: profile.email,
+        name: profile.name,
+        status: "INVITATION_PENDING",
+        leosOne: false,
+        outlook: false,
+        weeklyHours: null,
+        zvNeuNachBescheid: false,
+        zvNeuNote: null,
+        introductionDay: null,
+        pool: null,
+        attendances: [],
+      });
+    });
   });
 });

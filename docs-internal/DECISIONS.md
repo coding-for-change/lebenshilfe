@@ -589,12 +589,19 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** The repository is public.
 - **Status:** Built.
 
+### The docs change in the same pull request as the code
+
+- **Date:** 2026-12-19
+- **Decision:** A pull request that makes or implements a decision records it in this file, and one that changes the current state updates the matching document: [ARCHITECTURE.md], the user help in `docs/`, or the README (the dependency graph is generated). If a reader of the docs would be surprised by the change, the docs are part of the change; docs that contradict the code are a bug. Security findings and anything specific to a partner organisation stay out of the repository. The review skill checks it: a missing update is a note, docs that now say something false should be fixed before merge.
+- **Why:** Docs that drift from the code mislead the next person, or agent, who reads them.
+- **Status:** Built: [AGENTS.md], section 9, and `skills/review-pr`.
+
 ### AGENTS.md gets rewritten, section by section
 
 - **Date:** 2026-12-18
 - **Decision:** AGENTS.md is rewritten section by section, each outline approved by the developer first. Skills go into `skills/`, with a table in AGENTS.md. The first section is "Working with the developer": the agent is a critical sparring partner, issues are often AI-generated and not the source of truth, and decisions are recorded in the pull request.
 - **Why:** To make development hard to get wrong.
-- **Status:** Planned; no issue yet.
+- **Status:** Partly built: AGENTS.md has its new sections, and the first skill, `review-pr`, is in `skills/`. Planned: the skills `fix-bug-with-test`, `update-branch` and `write-tests-for-area`, and condensing the protection rules (AGENTS.md, sections 7 and 8), which the agent hooks guard word for word.
 
 [AGENTS.md]: ../AGENTS.md
 [ARCHITECTURE.md]: ARCHITECTURE.md

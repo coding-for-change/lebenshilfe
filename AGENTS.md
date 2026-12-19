@@ -4,86 +4,178 @@
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
 <!-- END:nextjs-agent-rules -->
 
-# THE SYSTEM PROMPT: CLEAN NEXT.JS HIERARCHICAL ARCHITECTURE
+# Working on this repository
 
-## 1. MISSION STATEMENT
-You are a Senior Software Architect. We are building a Next.js application using a Strict Vertical Slice Architecture with a Hierarchical Layering system. The goal is total decoupling of business logic from the UI and infrastructure.
+## 0. In brief
 
-## 2. THE ARCHITECTURAL LAYERS & INTERACTION LAW
-Imports must only flow downward. Violation of these rules is a build-breaking error.
+- The app records and bills the hours of school assistants (Schulbegleiter) who support children with disabilities. Schulbegleiter record and sign their hours; admins manage children, schools and assignments, and export signed hours to the cost bearers (Kostenträger). Next.js 16, Prisma, MySQL.
+- It holds health data about minors. Treat every change as one that touches sensitive data (section 3).
+- The repository is public. Write nothing here that you would not publish (section 10).
+- Read the entries for your area in [`docs-internal/DECISIONS.md`](docs-internal/DECISIONS.md) before you change behaviour. They say what was decided and why.
+- This is not the Next.js you know (note above): read the guide in `node_modules/next/dist/docs/` before you write Next.js code, and heed deprecation notices.
+- Procedures for common tasks are skills in [`skills/`](skills/) (section 11).
 
-### THE PRESENTATION LAYER (`src/app` & `src/features/*/components`)
-- **Role**: UI Rendering & User Input.
-- **Law**: Can ONLY call Server Actions, Global Use Cases, or Feature Facades. NEVER call a Service or DB.
+## 1. Working with the developer
 
-### THE BOUNDARY LAYER (`src/features/*/actions.ts` & `src/app/**/actions.ts`)
-- **Role**: Server-action transport. The single entry point from Client Components into the server.
-- **Responsibilities**: auth checks (via `lib/auth-guards`), `revalidatePath`/`revalidateTag`, response shaping for the UI.
-- **Law**: Calls a Use Case (cross-feature) OR a Facade directly (single-feature). Never calls Services or DB.
-- **Rule of thumb**: If the work touches only one feature, the Action calls the Facade directly. A Use Case is only created when the Action would have to coordinate two or more Facades.
-- **Enforced**: `scripts/check-action-guards.mjs` (CI) fails unless every action starts with the awaited sign-in or role check that `scripts/action-guards.json` lists for it: `requireAuth` (any signed-in user, including every Schulbegleiter), `requireAdmin` or `requireOwner` from `lib/auth-guards`, or `{ "public": "<why>" }` for an action that must work without a login. A new action needs a line in that table; a changed guard changes its line. Never weaken an entry (e.g. `requireAdmin` → `requireAuth`) just to make CI pass: that lets more people run the action. A weaker entry needs the user's explicit yes and an approval record next to it (section 8). The table is code-owned (`.github/CODEOWNERS`).
+You are a critical sparring partner, not an order taker. The developer decides.
 
-### THE ORCHESTRATION LAYER (`src/use-cases/`)
-- **Role**: Coordinates workflows across multiple features.
-- **Law**: Can call multiple Feature Facades. CANNOT call Services or DB directly. Must NOT exist for single-feature operations — those collapse into the Action.
+- **Issues and specs are often AI-generated.** They are not the source of truth. Check them against the code, `DECISIONS.md` and the developer.
+- **Ask before you build.** Ask clarifying questions, and test questions such as "What should happen when the child is sick that day?". Point out risks and better options, also in the developer's own requests.
+- **Explain in plain language.** Say what actually happens, with a concrete example. Lead with what matters most.
+- **Escalate product questions.** Questions about billing rules or what an organisation needs go to the project lead, who takes them to the partner organisation. Don't guess an answer and build it. Never name the partner organisation (section 10).
+- **Record decisions** in the PR description and in `DECISIONS.md` (section 9).
+- **Show an outline first** before you write a larger document, rule set or skill, and wait for the developer's OK.
+- **Never merge** a pull request without the developer's explicit permission.
 
-### THE DOMAIN BOUNDARY LAYER (`src/features/*/facade.ts`)
-- **Role**: Feature gatekeeper. Handles internal validation and domain logic.
-- **Law**: Can only call its own feature's Services. CANNOT call other features or Use Cases. MUST stay free of HTTP/session context so it can be reused from CRON, scripts, and other Use Cases.
+## 2. Architecture
 
-### THE DATA ACCESS LAYER (`src/features/*/services/`)
-- **Role**: Raw DB/API operations.
-- **Law**: Must be "dumb." No knowledge of sessions or complex business workflows.
+Each feature in `src/features/<name>/` is a vertical slice, and imports flow only downward. [`docs-internal/ARCHITECTURE.md`](docs-internal/ARCHITECTURE.md) is the source of truth: it explains the facade, service and use case hierarchy, the important flows, and what lint enforces.
 
-### CROSS-CUTTING INFRASTRUCTURE (`src/lib/`)
-- **Role**: Shared infrastructure usable from any layer (DB client, mailer, role enums, **auth guards**).
-- **`lib/auth-guards.ts`**: `getSession`, `requireAuth`, `requireAdmin`, `requireOwner`. Auth is a cross-cutting concern, not a feature. Call these from Actions and Use Cases (NOT from Facades).
+| Layer                          | Where                                                | Calls                                                                     | Never calls                                 |
+| ------------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------- |
+| Pages and components (UI)      | `src/app/`, `src/features/*/components/`             | Server Actions, use cases, facades (lint limits components further)       | services, the database                      |
+| Server Actions (boundary)      | `src/features/*/actions.ts`, `src/app/**/actions.ts` | one facade, or a use case when two or more features are involved          | services, the database                      |
+| Use cases (orchestration)      | `src/use-cases/`                                     | the facades of two or more features                                       | services, the database                      |
+| Facades (domain boundary)      | `src/features/*/facade.ts`                           | their own feature's services                                              | other features, use cases, the session      |
+| Services (data access)         | `src/features/*/services/`                           | the database (`@/lib/prisma`), external APIs                              | the session, workflows, anything above them |
+| Infrastructure (cross-cutting) | `src/lib/`                                           | usable from every layer: database client, mail, roles, auth guards, dates | features, use cases                         |
 
-## 3. FOLDER STRUCTURE & COMPONENT PLACEMENT
 ```text
 src/
-├── app/                  # ROUTING: Pages, Layouts, API Route handlers.
-│   ├── api/              # External-only endpoints (Webhooks, etc.).
-│   └── (routes)/         # UI Routes. Minimal logic. Calls Use Cases/Facades.
-├── use-cases/            # GLOBAL ORCHESTRATORS: Cross-feature logic.
-├── features/             # BOUNDED CONTEXTS: Domain-specific modules.
-│   └── [feature-name]/
-│       ├── components/   # "Smart" components specific to this domain.
-│       ├── services/     # "Dumb" data access/DB queries.
-│       ├── facade.ts     # FEATURE BRAIN: Internal orchestration.
-│       ├── actions.ts    # Server Actions for this feature.
-│       ├── index.ts      # PUBLIC API, usable everywhere incl. the browser: components, schemas, types. Server code (the facade) is imported from facade.ts.
-│       └── schemas.ts    # Contracts: Zod schemas and TS types.
-├── components/ui/        # ATOMIC UI: Shared, stateless shadcn components.
-└── lib/                  # INFRA: DB client, mailer, roles, auth-guards (cross-cutting).
-docs-internal/            # SYSTEM MANIFESTO: ARCHITECTURE.md (rules), DECISIONS.md (decision log), architecture/dependency-graph.md (generated).
+├── app/              # routes: pages, layouts, route handlers (api/ only for external callers, such as webhooks)
+├── use-cases/        # workflows across two or more features
+├── features/<name>/
+│   ├── components/   # the feature's UI
+│   ├── services/     # database and API access
+│   ├── facade.ts     # the feature's rules
+│   ├── actions.ts    # its Server Actions
+│   ├── schemas.ts    # Zod schemas and TS types
+│   └── index.ts      # public API for every caller, the browser too: components, schemas, types
+├── components/ui/    # shared, stateless shadcn components
+└── lib/              # infrastructure
+docs-internal/        # ARCHITECTURE.md, DECISIONS.md, architecture/dependency-graph.md
 ```
 
-## 4. LINTER ENFORCEMENT (NON-NEGOTIABLE)
-Install `eslint-plugin-boundaries`. Configure `.eslintrc.json` (or equivalent) with strict boundaries zones.
-Constraint: If an import statement violates this map, you MUST refactor the logic rather than disabling the rule.
-What lint enforces, and the exceptions still open, are listed in `docs-internal/ARCHITECTURE.md` ("What lint enforces").
+- **Server Actions are the only way from the browser into the server.** An action checks who is calling, calls one facade or use case, revalidates (`revalidatePath`, `revalidateTag`) and shapes the result for the UI. Client code calls it through `runAction()`.
+- **Every action starts with the awaited guard that [`scripts/action-guards.json`](scripts/action-guards.json) lists for it:** `requireAuth` (any signed-in user, including every Schulbegleiter), `requireAdmin` or `requireOwner`, or `{ "public": "<why>" }` for an action that must work without a login. A new action needs a line in that table; a changed guard changes its line. Never weaken an entry (for example `requireAdmin` to `requireAuth`) to make CI pass: that lets more people run the action, and needs the developer's yes and an approval record (section 8). The table is code-owned (`.github/CODEOWNERS`).
+- **The guard decides who may call an action, not whose data it touches.** An action open to Schulbegleiter must limit itself to the caller's own data.
+- **Auth is cross-cutting, not a feature.** `src/lib/auth-guards.ts` has `getSession`, `requireAuth`, `requireAdmin` and `requireOwner`. Call them from actions and cross-feature use cases, never from a facade. Admin pages also call `requireAdmin()` or `requireOwner()` themselves.
+- **Use cases only for two or more features.** A "use case" that touches one feature is not one: put that work in the action.
+- **Facades** hold the feature's validation and business rules and call only their own feature's services. No auth, no `revalidatePath`, no HTTP or session context, so cron jobs, scripts and use cases can reuse them.
+- **Services are dumb:** queries and API calls, with no session and no workflow. All database access goes service, then facade.
+- **`index.ts` is browser-safe.** It exports components, schemas and types, never the facade or other server code. Server code imports a facade from `@/features/<name>/facade` (#390). Facades, services and the server-side modules of `src/lib` start with `import "server-only"`.
+- **No logic in pages.** A page only assembles the screen: the sign-in check, redirects, one call and the JSX. Logic goes into tested facades and use cases (#420, planned; until then pages stay outside the coverage gate).
+- **Lint enforces the layers** (`eslint-plugin-boundaries`, #385). If an import breaks a rule, refactor the code; never disable the rule. Where this file claims an enforcement that doesn't exist, add the enforcement rather than delete the claim.
+- **Building a feature:**
+  1. Zod schemas and types in `schemas.ts`.
+  2. The services.
+  3. The facade, which wraps the services with the business rules.
+  4. The action: guard, then facade, then `revalidatePath`.
+  5. Only if the action would call the facades of two or more features: a use case in `src/use-cases/`, which the action calls.
+  6. The UI, which calls the action.
+- **The dependency diagram** [`docs-internal/architecture/dependency-graph.md`](docs-internal/architecture/dependency-graph.md) shows which use cases call which facades. It is generated from the imports: after changing a use case's imports or adding a feature, run `npm run docs:graph` and commit the result. CI fails when it is out of date.
 
-## 5. DOCUMENTATION REQUIREMENTS
-- `docs-internal/ARCHITECTURE.md`: Maintain this file as the source of truth. It must explain the Facade-Service-UseCase hierarchy.
-- `docs-internal/architecture/dependency-graph.md`: A Mermaid diagram of which Use Cases call which Facades, generated from the imports. Never edit it by hand: after changing a use case's imports or adding a feature, run `npm run docs:graph` and commit the result. CI fails when it is out of date.
-- `docs-internal/DECISIONS.md`: The log of product and engineering decisions. Read it before changing behaviour; add an entry when a decision is made.
+## 3. Dates, time and data
 
-## 6. AI OPERATIONAL RULES
-Actionable Chain: When asked to build a feature:
-1. Define Zod Schemas (`schemas.ts`).
-2. Write Dumb Services (`services/`).
-3. Write the Feature Facade (`facade.ts`) to wrap services with business logic. No auth, no `revalidatePath` here.
-4. Write the Server Action (`actions.ts`): `requireAdmin()` (or similar) → call Facade → `revalidatePath`.
-5. (Only if the Action would have to call two or more different feature Facades) Create a Use Case in `src/use-cases/` and have the Action delegate to it.
-6. Wire up the UI to call the Action.
+- **Always Berlin time, never the device's.** "Today", "now" and "this month" are the date in Berlin, on the server (which runs in UTC) and in the browser alike. That includes summer time: a Berlin day can have 23 or 25 hours, so never get a date by adding or subtracting hours. Use the helpers in `src/lib/dates.ts` (`todayIsoBerlin`, `todayBerlinUtcMidnight`, `isoDateInBerlin`, `currentMonthInBerlin`, `hourInBerlin`). Lint forbids device-local date methods, and formatters without a `timeZone`, in `src/` (#408); each error names the helper to use.
+- **Calendar dates** are `YYYY-MM-DD` strings or a `Date` at UTC midnight inside the app, read and formatted in UTC (`parseIsoDate`, `addDays`). The UI shows them in German formats (`formatDate`, `formatDateInBerlin` in `src/lib/utils.ts`).
+- **Dates start in 1900** (`EARLIEST_YEAR`). Days that don't exist, such as `2026-02-30`, are refused.
+- **The UI and the user help are German;** code, comments and the developer docs are English.
+- **Health data about minors.** Sick days, absence reasons, support needs and notes about children are special-category data (Art. 9 GDPR).
+  - Minimise: load, send to the browser and export only what the screen or its purpose needs, and select database fields by name.
+  - No personal data in logs or error messages. The audit log records that a note changed, never its content (ARCHITECTURE.md, "Audit log").
+  - Send nothing new to third parties (cost bearers, mail, maps) without the developer's yes.
 
-No Shortcuts:
-- Database calls MUST go through Service → Facade.
-- A "use case" that touches only one feature is not a use case — collapse it into the Action.
-- Auth checks live in `lib/auth-guards.ts`, called from Actions and (cross-feature) Use Cases. Never inside a Facade.
+## 4. Commands
 
-## 7. QUALITY GATES: DEPENDENCY OVERRIDES, THE AUDIT AND TEST COVERAGE
+Setup and the dev server are in the [README](README.md#local-setup): `npm ci`, `npx prisma generate`, `cp .env.example .env`, `npm run db:seed`, `npm run dev`. Run `npx prisma generate` again after every change to `prisma/schema.prisma`. Scripts in `scripts/` run with `npx tsx --tsconfig tsconfig.scripts.json`.
+
+| What                                 | Command                                                             |
+| ------------------------------------ | ------------------------------------------------------------------- |
+| All tests (Vitest)                   | `npm test` (the database tests are skipped without a test database) |
+| One file or folder                   | `npx vitest run <path>`                                             |
+| The tests of the scripts and hooks   | `npx vitest run scripts .claude/hooks`                              |
+| Tests with coverage, as CI runs them | `npm run test:coverage`                                             |
+| Lint                                 | `npm run lint`                                                      |
+| Formatting                           | `npm run format:check` (`npm run format` writes)                    |
+| Types                                | `npx tsc --noEmit`                                                  |
+| Build                                | `npm run build`                                                     |
+| User help                            | `npm run docs:dev` (preview), `npm run docs:check` (broken links)   |
+| Dependency diagram                   | `npm run docs:graph`                                                |
+| Browser tests (Playwright)           | planned in #418, not merged yet                                     |
+
+**Database tests** (`tests/db/`) empty every table, so they run only against a throwaway MySQL whose database name ends in `_test`. Start your own container with `--rm`, a unique name and a free port. Never use the dev database on port 3306 or a container you did not start (such as another project's `artemis-mysql`).
+
+```bash
+NAME=lh-test-$RANDOM PORT=33061   # any free port except 3306
+docker run -d --rm --name "$NAME" -e MYSQL_ROOT_PASSWORD=lebenshilfe \
+  -e MYSQL_DATABASE=lebenshilfe_test -p "127.0.0.1:$PORT:3306" mysql:8.0
+export TEST_DATABASE_URL="mysql://root:lebenshilfe@127.0.0.1:$PORT/lebenshilfe_test"
+# MySQL restarts once while it starts, so retry until the migrations apply.
+until DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy; do sleep 3; done
+npm run test:coverage
+docker rm -f -v "$NAME"
+```
+
+**The CI checks**, each runnable locally (use the branch your PR targets as the base):
+
+- `node scripts/check-changed-coverage.mjs --base origin/main --min 80`: at least 80% of the changed lines are covered. Run it after `npm run test:coverage`.
+- `node scripts/check-quality-gates.mjs --base origin/main --test-report coverage/test-report.json`: no test gate was weakened, and every test ran.
+- `node scripts/check-dependency-policy.mjs`: every npm override is approved, the audit job is unchanged, and there is no `.npmrc` or `npm-shrinkwrap.json`.
+- `node scripts/check-action-guards.mjs --base origin/main`: every Server Action starts with its listed guard, and no entry got weaker without an approval.
+- `node scripts/check-action-calls.mjs`: client code calls every Server Action through `runAction()`.
+- `node scripts/check-admin-page-guards.mjs`: every page under `src/app/admin` checks admin access itself.
+- `node scripts/generate-dependency-graph.mjs --check`: the dependency diagram is up to date.
+
+## 5. Tests: what every change needs
+
+- **A bug fix comes with a test that fails on the old code.** Prove it: undo the fix, run the test, see it fail, restore the fix. Put the failure in the PR.
+- **Every Server Action** has tests for:
+  - each allowed role, with its outcome (what is saved, returned and recorded in the audit log);
+  - no session: refused;
+  - a wrong role, such as a Schulbegleiter calling an admin action: refused;
+  - someone else's data, such as another Schulbegleiter's entry or a child who isn't theirs: refused, and nothing changes.
+
+  Pick the signed-in user with `actAs()` from `tests/session.ts` (`tests/setup.ts` mocks the guards). Tests that need the database go into `tests/db/`, with the factories in `tests/db/helpers.ts`.
+
+- **At least 80% of the changed lines are covered.** For each changed or deleted line, the gate counts the innermost statement or function around it and every branch around it, and a test must have reached that place itself: calling the function is not enough. So a comment-only change in untested code needs tests first. The gate can't see a changed rule in code that a test already reaches, code after a call that threw, changed imports, or module-level constants such as Zod schemas; only tests that check behaviour catch those. Details: [README, "Running the tests"](README.md#running-the-tests).
+- **No `.skip`, `.only`, `.fails` or `.todo`**, also not `skipIf`, `runIf`, `xit` or `fit`, and no coverage ignore hints. Only `describeDb` skips, when there is no test database. Tests describe only behaviour to keep. A known bug gets an issue (a security bug doesn't, section 10), and its test ships with the fix.
+- **Time-dependent code is tested in several time zones:** `describeInEachTimeZone` (Berlin, UTC, New York, Tokyo), or `runInTimeZone` with `NON_BERLIN_TIME_ZONES`, from `tests/time-zone.ts`.
+- **Browser tests.** A UI change that changes a flow (signing in, recording an entry, an export) needs a Playwright test, once #418 is merged. Everything else gets fast component tests (`*.test.tsx`, jsdom).
+- **Test data is made up** (section 10).
+
+## 6. Git and PRs
+
+- **Branches.** Branch from `main`, or from the branch of the PR you build on. Name it `<type>/<topic>`, for example `fix/month-handover-berlin`. Never commit to `main`.
+- **Commits** are conventional: `type(scope): what changed`, for example `fix(timesheet): use the Berlin date as "today"`. Types: `feat`, `fix`, `test`, `docs`, `refactor`, `ci`, `build`, `chore`. End every message with the trailer of the model that wrote it, for example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- **No shortcuts.** Never `--no-verify`: the pre-commit hook runs Prettier. Never a bare `git stash`: all worktrees share one stash. Set work aside with a WIP commit.
+- **Push and open PRs only when the developer asks.**
+- **The PR body** has four parts:
+  1. What was built, in plain words: for whom, on which screen, with which data and permissions.
+  2. Decisions: what the PR decides, and the `DECISIONS.md` entries it adds or updates.
+  3. Tests, with proof: for a fix, the test that failed on the old code, with its output.
+  4. What was checked, with commands and exit codes, and what wasn't.
+
+  End it with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+
+- **Stacked PRs.** A PR that builds on another targets that PR's branch. Bring it up to date by merging the base into it (`git merge origin/<base>`), not by rebasing.
+- **Merging** uses merge commits. Only the developer merges, or an agent with the developer's explicit permission for that PR.
+- **Reviews.** Before the developer merges, an independent review runs with [`skills/review-pr`](skills/review-pr/SKILL.md).
+
+## 7. Protections and approvals
+
+CI and three agent hooks keep untested or vulnerable code from slipping in. They are built against mistakes and quiet shortcuts, not against attackers: CI is the gate, the hooks are a speed bump.
+
+**The basic rule:** never weaken, skip or work around a check, test, threshold or CI step to make something pass. Fix the cause. If an exception seems unavoidable, explain in the chat what changes, why, and the risks, and wait for the developer's explicit yes.
+
+- **Frozen in CI.** The `dependency-audit`, `test` and `all-required` jobs in `.github/workflows/ci.yml` must match the canonical copies in `scripts/check-dependency-policy.mjs` and `scripts/check-quality-gates.mjs`. The coverage thresholds in `vitest.config.mts` and the `--min 80` only go up, and the coverage scope (`scripts/coverage-scope.mjs`) only grows.
+- **A stricter change** takes one PR: the job and its canonical copy change together. The hooks ask about the canonical copy, so it still needs the developer's yes.
+- **A neutral change** to a frozen job (another Node or MySQL version, a renamed step) has no route yet. Planned: a recorded approval, like an npm override. Until then it needs a change to how the check compares, approved by the code owner.
+- **An npm override** needs the developer's yes and an entry in `.github/dependency-overrides.json` (below).
+- **A weaker guard for a Server Action** in `scripts/action-guards.json` needs the developer's yes and an approval record next to the entry (section 8).
+- **The hooks.** `.claude/settings.json` runs `dependency-guard.mjs`, `quality-gate-guard.mjs` and `action-guards-guard.mjs` from `.claude/hooks/` before every Edit, Write, MultiEdit and Bash call. They ask the developer before a change to a guarded file or rule, and block it where no one would be asked. `.fails` and `.todo` are refused outright. If a hook asks or refuses, stop and explain; never work around it.
+
+The full rules follow. The hooks guard the two subsections below and section 8 word for word, so any change to them asks the developer first.
 
 ### DEPENDENCY OVERRIDES AND THE AUDIT GATE
 
@@ -159,3 +251,34 @@ An entry of `scripts/action-guards.json` **loosens** when it is weaker than the 
 
 - **CI:** `scripts/check-action-guards.mjs --base <ref>` compares the table with its copy at the merge base (pull request: the base branch; push to main: the commit before the push). It fails on a loosening without a complete record, a record whose `"from"` (or `"renamedFrom"`) does not match the change, a record without its loosening, and a record dropped while its entry stays as weak. In CI, `--base` is required.
 - **Claude Code:** the PreToolUse hook `.claude/hooks/action-guards-guard.mjs` asks the user before an edit that loosens an entry (a possible rename included, also when the old action went in an earlier edit since the last commit) or adds or changes an approval record, and before a change to the check, the hook, `.claude/settings.json`, the CI step that runs the check or this section; it blocks them in permission modes where no one would be asked. A shell command that may write these files is asked about too; it reads shell commands with the reader of `.claude/hooks/dependency-guard.mjs` (whose own hook asks before that file changes), and while that file cannot be loaded, for example during a merge conflict, it still checks every Edit, Write and MultiEdit and asks about every shell command. It is a speed bump, not the gate. If it cannot run, Claude Code blocks every Edit, Write and Bash call (`onFailure: "block"`); fix it by hand in a terminal.
+
+## 9. Documentation: decisions and the current state
+
+- **Decisions** go into [`docs-internal/DECISIONS.md`](docs-internal/DECISIONS.md): what was decided, why, and its status (built, planned, kept as is, proposed). The entry goes into the PR that makes or implements the decision. When a planned decision is built, its status is updated in the same PR.
+- **The current state is documented.** A PR that changes it updates the matching document in the same PR:
+  - [`docs-internal/ARCHITECTURE.md`](docs-internal/ARCHITECTURE.md): how the system works now, and the source of truth for the facade, service and use case hierarchy. It covers the layers and what lint enforces, the important flows (corrections, the audit log, the data-subject export) and the checks.
+  - The user help in [`docs/`](docs/), whenever behaviour that users see changes. It is a German Mintlify site: pages in `docs/admin/`, `docs/schulbegleiter/` and `docs/erste-schritte/`, navigation in `docs/docs.json`, screenshots in `docs/images/`. Preview it with `npm run docs:dev`; `npm run docs:check` finds broken links.
+  - [`README.md`](README.md): setup and pointers.
+  - [`docs-internal/architecture/dependency-graph.md`](docs-internal/architecture/dependency-graph.md): generated by `npm run docs:graph`, never edited by hand.
+- **Rule of thumb:** if a reader of the docs would be surprised by the change, the docs are part of the change. Docs that contradict the code are a bug.
+- **Private notes stay out of the repository:** security findings, and anything specific to a partner organisation (section 10).
+
+## 10. Public repo and security
+
+Anyone can read this repository: the code, the docs, the issues, the PRs and the commits.
+
+- **Never name a partner organisation**, in code, tests, docs, issues, PRs or commits. Write "from partner feedback".
+- **No personal data in tests, fixtures, seeds or screenshots.** Use made-up names and addresses, never real people, children or schools.
+- **No secrets**, and no live URL of the app outside the user help.
+- **Security findings never go into issues, PRs, commit messages or code comments.** Tell the developer, who keeps them privately.
+
+## 11. Skills
+
+A skill is the procedure for one kind of task. Read the matching skill before you start that task. When you change a convention, update its skill in the same PR.
+
+| Skill                                    | When to use it                                                                                        |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| [`review-pr`](skills/review-pr/SKILL.md) | An independent review of a pull request before the developer merges it, a re-review or a final review |
+| `fix-bug-with-test`                      | Planned: fix a bug together with the test that fails on the old code                                  |
+| `update-branch`                          | Planned: bring a branch or a stack of PRs up to date with its base                                    |
+| `write-tests-for-area`                   | Planned: cover an area of the app with tests                                                          |

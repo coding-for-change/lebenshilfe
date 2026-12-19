@@ -56,10 +56,11 @@ describe("shiftTime", () => {
     expect(shiftTime("09:05", -15)).toBe("08:50");
   });
 
-  // Not decided yet (B6, #399): the clamp to one day [00:00, 23:59] is
-  // documented in format.ts, but at the edges of the day it adds less than a
-  // quarter hour. Whether "24:00" may be entered is still open. This pins
-  // today's behaviour; change it with the decision.
+  // The clamp to one day [00:00, 23:59] is documented in format.ts. At the
+  // edges of the day it adds less than a quarter hour. "24:00" stays allowed
+  // as an end time (#399, decided 2026-12-19). Whether a shifted end may then
+  // reach 24:00 is not decided; if the #399 fix allows it, the 23:59 line
+  // changes with it.
   it("keeps the shifted time within the same day", () => {
     // 00:10 − 15 min would be the day before: 00:00, only 10 min earlier.
     expect(shiftTime("00:10", -15)).toBe("00:00");

@@ -39,8 +39,7 @@ import {
 // - Pools get neither the quarter hour nor auffüllen.
 //
 // Known bugs and behaviour that was decided to change are not tested here:
-// their tests ship with the fix PRs (#395, #399, #410, #411, #412). A test
-// marked "Not decided yet" pins today's behaviour until the decision is made.
+// their tests ship with the fix PRs (#395, #399, #410, #411, #412).
 
 vi.mock("./services", () => ({
   findChildForExport: vi.fn(),
@@ -580,7 +579,7 @@ describe("indirect hours and auffüllen", () => {
     expect(sheet.months[0]).toEqual(november);
   });
 
-  // Not decided yet (B3, #410): auffüllen tops up every month of the export, also a month in which the child got no service at all. What counts as a month with service is still open. This pins today's behaviour; change it with the decision.
+  // Decided 2026-12-19: keep (B3, #410). When the admin switches auffüllen on, it also tops up a month in which the child got no service at all.
   it("tops up a month without any entry to the approved hours", async () => {
     withApprovedIndirect(6);
     events = [
@@ -601,7 +600,7 @@ describe("indirect hours and auffüllen", () => {
     expect(october.totalHours).toBe(6);
   });
 
-  // Not decided yet (B3, #410): per Schulbegleiter, a month without any entry splits the approved hours equally between the sheets. This pins today's behaviour; change it with the decision.
+  // Decided 2026-12-19: keep (B3, #410). Per Schulbegleiter, a month without any entry splits the approved hours equally between the sheets.
   it("per Schulbegleiter, splits the approved hours equally in a month without any entry", async () => {
     withApprovedIndirect(6);
     events = [
@@ -696,7 +695,7 @@ describe("months and weekends", () => {
   it("bills an export from December to January into the right month each", async () => {
     events = [
       work(SAM, "2025-12-31", "08:00", "12:00"),
-      work(SAM, "2026-01-01", "10:00", "12:30"),
+      work(SAM, "2026-01-02", "10:00", "12:30"),
       work(SAM, "2026-02-01", "08:00", "12:00"),
     ];
 
@@ -708,14 +707,15 @@ describe("months and weekends", () => {
     );
     const months = build.documents[0].months;
 
-    // 31 Dec: 4.00 h in December. 1 Jan: 10:00 → 12:30 = 2.50 h in January.
+    // 31 Dec: 4.00 h in December. Fri 2 Jan: 10:00 → 12:30 = 2.50 h in
+    // January.
     // 1 Feb is outside the export.
     expect(months.map((m) => [m.label, m.days.length, m.directHours])).toEqual([
       ["Dez 25", 31, 4],
       ["Jan 26", 31, 2.5],
     ]);
     expect(day(months[0], "2025-12-31").dateLabel).toBe("31.12.25");
-    expect(day(months[1], "2026-01-01").dateLabel).toBe("01.01.26");
+    expect(day(months[1], "2026-01-02").dateLabel).toBe("02.01.26");
     expect(build.entryCount).toBe(2);
   });
 

@@ -1149,6 +1149,42 @@ describeDb("taking back a correction", () => {
     await expectBilledOnce(original.id);
   });
 
+  // #414: the Schulbegleiter may withdraw a correction they confirmed, but
+  // never an open one. The soft delete claims the row with the signature it
+  // was checked with, so a confirmed correction that turns open again at that
+  // moment (an admin deleted and restored it) is left alone.
+  it("leaves a confirmed correction alone that turns open again while the Schulbegleiter deletes it (#414)", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+    await confirm(correction.id);
+    const confirmed = await row(correction.id);
+
+    // The restore's write, made but not committed when the delete checks the
+    // row: the delete still sees it confirmed, then waits for the row.
+    actAs(sb);
+    const { outcome, result } = await whileHeld(
+      (tx) =>
+        tx.event.update({
+          where: { id: correction.id },
+          data: {
+            signatureKey: null,
+            previousSignatureKey: confirmed.signatureKey,
+          },
+        }),
+      () => deleteEventAction(correction.id),
+    );
+
+    expect(outcome).toBe("waiting");
+    expect(result).toEqual({ ok: false, error: "Eintrag nicht gefunden." });
+    expect(await row(correction.id)).toMatchObject({
+      deleted: false,
+      signatureKey: null,
+    });
+    expect(await awaitingConfirmation()).toEqual([
+      expect.objectContaining({ id: correction.id }),
+    ]);
+  });
+
   it("refuses an admin's edit when the Schulbegleiter withdraws the entry at that moment", async () => {
     const original = await signedEntry();
     actAs(admin);

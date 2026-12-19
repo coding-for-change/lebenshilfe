@@ -52,6 +52,25 @@ describeDb("timesheet entries", () => {
     await assign(child.id, profileId, 0);
   });
 
+  async function joinPool(userProfileId: string) {
+    const school = await prisma.school.create({ data: { name: "Schule" } });
+    const kostentraeger = await prisma.kostentraeger.create({
+      data: { name: "Kostenträger" },
+    });
+    const pool = await prisma.pool.create({
+      data: {
+        name: "Pool Nord",
+        schoolId: school.id,
+        kostentraegerId: kostentraeger.id,
+      },
+    });
+    await prisma.schoolAssistantProfile.update({
+      where: { id: userProfileId },
+      data: { poolId: pool.id },
+    });
+    return pool;
+  }
+
   async function lockNovember(userId: string) {
     await prisma.monthlyReport.create({
       data: {
@@ -265,25 +284,6 @@ describeDb("timesheet entries", () => {
   });
 
   describe("pool work", () => {
-    async function joinPool(userProfileId: string) {
-      const school = await prisma.school.create({ data: { name: "Schule" } });
-      const kostentraeger = await prisma.kostentraeger.create({
-        data: { name: "Kostenträger" },
-      });
-      const pool = await prisma.pool.create({
-        data: {
-          name: "Pool Nord",
-          schoolId: school.id,
-          kostentraegerId: kostentraeger.id,
-        },
-      });
-      await prisma.schoolAssistantProfile.update({
-        where: { id: userProfileId },
-        data: { poolId: pool.id },
-      });
-      return pool;
-    }
-
     const poolWork = {
       date: MONDAY,
       startTime: "08:00",
@@ -355,6 +355,98 @@ describeDb("timesheet entries", () => {
       expect(uploadSignaturePng).not.toHaveBeenCalled();
     });
   });
+
+  // Regular work, for a child or in a pool, only on a school day. The server
+  // refuses a weekend itself, also when the action is called directly. A
+  // calendar date is UTC midnight, which west of UTC is still the evening
+  // before: the check must read the weekday in UTC, whatever time zone the
+  // server is set to.
+  describe.each(["UTC", "America/New_York"])(
+    "regular work only from Monday to Friday, on a server set to %s",
+    (timeZone) => {
+      runInTimeZone(timeZone);
+
+      const WEEKEND = [
+        ["Saturday", "2026-11-07"],
+        ["Sunday", "2026-11-08"],
+      ];
+      const REFUSED = {
+        ok: false,
+        error: "Reguläre Arbeit ist nur an Werktagen möglich.",
+      };
+      const childWork = (date: string) => ({
+        type: "WORK" as const,
+        date,
+        childIds: [child.id],
+        startTime: "08:00",
+        endTime: "12:00",
+        signaturePngBase64: SIGNATURE,
+      });
+      const poolWork = (date: string) => ({
+        date,
+        startTime: "08:00",
+        endTime: "12:00",
+        signaturePngBase64: SIGNATURE,
+      });
+
+      async function expectNothingStored() {
+        expect(await prisma.event.count()).toBe(0);
+        expect(await auditRecords()).toEqual([]);
+        expect(uploadSignaturePng).not.toHaveBeenCalled();
+      }
+
+      beforeEach(async () => {
+        // Assigned on Saturday and Sunday too (Mon=0 … Sun=6), so only the
+        // weekend rule can refuse the child's work.
+        await assign(child.id, profileId, 5);
+        await assign(child.id, profileId, 6);
+        actAs(sb);
+      });
+
+      it.each(WEEKEND)(
+        "refuses work for a child on a %s and stores nothing",
+        async (_, date) => {
+          expect(await createEventAction(childWork(date))).toEqual(REFUSED);
+          await expectNothingStored();
+        },
+      );
+
+      it("stores work for a child on a Monday", async () => {
+        ok(await createEventAction(childWork(MONDAY)));
+
+        expect(await prisma.event.findFirstOrThrow()).toMatchObject({
+          type: "WORK",
+          childId: child.id,
+          date: MONDAY_DATE,
+        });
+      });
+
+      it.each(WEEKEND)(
+        "refuses pool work on a %s and stores nothing",
+        async (_, date) => {
+          await joinPool(profileId);
+
+          expect(await createPoolWorkEventAction(poolWork(date))).toEqual(
+            REFUSED,
+          );
+          await expectNothingStored();
+        },
+      );
+
+      it("stores pool work on a Monday", async () => {
+        const pool = await joinPool(profileId);
+
+        ok(await createPoolWorkEventAction(poolWork(MONDAY)));
+
+        expect(await prisma.event.findFirstOrThrow()).toMatchObject({
+          type: "WORK",
+          poolId: pool.id,
+          childId: null,
+          date: MONDAY_DATE,
+        });
+      });
+    },
+  );
 
   describe("confirming entries and handing over a month", () => {
     it("signs only the Schulbegleiter's own unsigned entries", async () => {

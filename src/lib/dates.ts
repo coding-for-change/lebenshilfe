@@ -42,10 +42,28 @@ export function weekdayIndex(date: Date): number {
   return (date.getUTCDay() + 6) % 7;
 }
 
+/** Whether a calendar date (UTC midnight) is a Saturday or a Sunday. */
+export function isWeekend(date: Date): boolean {
+  return weekdayIndex(date) >= 5;
+}
+
+/**
+ * UTC midnight of a year, month (0–11) and day. Unlike `Date.UTC`, it takes the
+ * years 0–99 as written, not as 1900–1999, so a stored `0050-09-01` stays in
+ * the year 50.
+ */
+function utcMidnight(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(0);
+  date.setUTCFullYear(year, monthIndex, day);
+  return date;
+}
+
 /** UTC midnight of the date represented by any Date. */
 export function startOfDayUtc(date: Date): Date {
-  return new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+  return utcMidnight(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate(),
   );
 }
 
@@ -98,43 +116,83 @@ export function formatDateLong(date: Date): string {
 }
 
 /**
- * "YYYY-MM-DD" → UTC midnight of that day. It does not check the date: an
- * impossible one rolls over into a real day ("2026-11-32" becomes 2 December,
- * "2026-02-30" becomes 2 March), so a date from the client is checked with
- * isValidIsoDate first (src/lib/iso-date.ts).
+ * The UTC midnight of a `YYYY-MM-DD` date, its year as written. It does not
+ * check the date: an impossible one rolls over into a real day ("2026-11-32"
+ * becomes 2 December, "2026-02-30" becomes 2 March), so a date from the client
+ * is checked with isValidIsoDate first (src/lib/iso-date.ts).
  */
 export function parseIsoDate(s: string): Date {
   const [y, m, d] = s.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d));
+  return utcMidnight(y, m - 1, d);
 }
 
 /**
- * The first year the app accepts in any date: a day date (isValidIsoDate and
- * everything built on it) and the year of a month (yearSchema in
- * iso-date-schema.ts). The app's records start long after it, so an earlier
- * year is a typo, such as "202" typed for "2026", which would be stored as the
- * year 202. The one place to change the floor.
+ * A calendar date as `YYYY-MM-DD`, the form the app passes calendar dates
+ * around in (`formatIsoDateUtc` makes one from a `@db.Date`). A plain `string`
+ * is not one: a timestamp such as `createdAt`, or a date-time without a zone,
+ * must not reach code that reads it as a calendar date. The type can't check
+ * the digits; `isValidIsoDate` does.
+ */
+export type IsoDate = `${number}-${number}-${number}`;
+
+/**
+ * The first year the app accepts in a date someone enters: a day date
+ * (isValidIsoDate and everything built on it) and the year of a month
+ * (yearSchema in iso-date-schema.ts). The app's records start long after it,
+ * so an earlier year is a typo, such as "202" typed for "2026", which would be
+ * stored as the year 202. The one place to change the floor.
  */
 export const EARLIEST_YEAR = 2020;
 
 /**
- * True only for a real calendar date written as "YYYY-MM-DD", in the year
+ * For code that only shows a date, never accepts one: any four-digit year. A
+ * date stored with a typo year ("0202-09-01") is shown as it is, rather than
+ * break the page (formatIsoDateUtc in utils.ts) or hide behind a dash. Every
+ * input check keeps the default, EARLIEST_YEAR.
+ */
+export const ANY_YEAR = { earliestYear: 0 } as const;
+
+/**
+ * Whether `value` is a real calendar date written as `YYYY-MM-DD`, in the year
  * EARLIEST_YEAR or later: the day that parseIsoDate reads from it is exactly
  * the day written. So "2026-02-29", "2026-11-31", "2026-11-32" and
  * "2026-13-01" are false, and so are "2019-12-31" and "0202-11-30". The
  * four-digit format sets the upper end, 9999-12-31.
+ *
+ * The app's one date check, in the browser and on the server. Only code that
+ * shows a date passes ANY_YEAR. The floor comes in an object, so that a stray
+ * second argument (an array index from `.filter`, a context from Zod) leaves
+ * it at EARLIEST_YEAR.
  */
-export function isValidIsoDate(s: string): boolean {
-  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
-  if (Number(s.slice(0, 4)) < EARLIEST_YEAR) return false;
-  return parseIsoDate(s).toISOString().slice(0, 10) === s;
+export function isValidIsoDate(
+  value: unknown,
+  { earliestYear = EARLIEST_YEAR }: { earliestYear?: number } = {},
+): value is IsoDate {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  if (Number(value.slice(0, 4)) < earliestYear) return false;
+  return parseIsoDate(value).toISOString().slice(0, 10) === value;
 }
 
+/**
+ * The time zone of every point in time the app shows or compares: "now",
+ * `createdAt` and the like. Calendar dates are UTC midnight instead, and are
+ * read and formatted in UTC.
+ */
+export const BERLIN_TIME_ZONE = "Europe/Berlin";
+
 const berlinDateFormat = new Intl.DateTimeFormat("en-US", {
-  timeZone: "Europe/Berlin",
+  timeZone: BERLIN_TIME_ZONE,
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
+});
+
+const berlinHourFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: BERLIN_TIME_ZONE,
+  hour: "numeric",
+  hourCycle: "h23",
 });
 
 /**
@@ -163,6 +221,14 @@ export function todayIsoBerlin(now: Date = new Date()): string {
  */
 export function todayBerlinUtcMidnight(now: Date = new Date()): Date {
   return parseIsoDate(todayIsoBerlin(now));
+}
+
+/** The hour (0–23) on the Berlin clock, whatever the device's time zone. */
+export function hourInBerlin(now: Date = new Date()): number {
+  const hour = berlinHourFormat
+    .formatToParts(now)
+    .find((part) => part.type === "hour");
+  return Number(hour?.value);
 }
 
 /**
@@ -197,9 +263,10 @@ export function isMonthOverInBerlin(
 }
 
 /**
- * True when a YYYY-MM-DD date lies after today in Europe/Berlin. The entry
- * form and the server check for work entries both use it, so they agree on
- * "today" (from midnight in Berlin, not UTC).
+ * True when a YYYY-MM-DD date lies after today in Europe/Berlin (from midnight
+ * in Berlin, not UTC). The server check for work entries uses it. The entry
+ * form compares with the page's today instead (`todayIso`), the later of the
+ * server's and the device's Berlin date.
  */
 export function isFutureIsoDate(
   isoDate: string,

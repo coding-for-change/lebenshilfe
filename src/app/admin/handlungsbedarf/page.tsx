@@ -1,19 +1,18 @@
 import { requireAdmin } from "@/lib/auth-guards";
-import { VertretungRequestsFacade } from "@/features/vertretung-requests";
-import { ChildrenFacade } from "@/features/children";
-import { SchoolAssistantsFacade } from "@/features/school-assistants";
-import { HandlungsbedarfFacade } from "@/features/handlungsbedarf";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
+import { ChildrenFacade } from "@/features/children/facade";
+import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { HandlungsbedarfFacade } from "@/features/handlungsbedarf/facade";
 import { PendingRequestsTable } from "@/features/vertretung-requests/components/pending-requests-table";
 import { PendingIndirectRequestsTable } from "@/features/vertretung-requests/components/pending-indirect-requests-table";
 import { SickFlagsList } from "@/features/handlungsbedarf/components/sick-flags-list";
 import { OtherFlagsList } from "@/features/handlungsbedarf/components/other-flags-list";
 import { PageSection } from "@/components/page-section";
-import { upcomingWindow } from "@/features/handlungsbedarf/window";
 
 export default async function HandlungsbedarfPage() {
   await requireAdmin();
 
-  const { from, to } = upcomingWindow();
+  const { from, to } = HandlungsbedarfFacade.upcomingWindow();
 
   const [
     rawRequests,

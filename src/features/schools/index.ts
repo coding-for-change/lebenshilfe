@@ -1,4 +1,3 @@
-export { SchoolsFacade } from "./facade";
 export {
   SchoolFieldsSchema,
   CreateSchoolSchema,

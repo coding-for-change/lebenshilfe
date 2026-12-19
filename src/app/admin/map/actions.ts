@@ -5,7 +5,8 @@ import { serverAction } from "@/lib/server-action";
 import { requireAdmin } from "@/lib/auth-guards";
 import { weekdayIndex } from "@/lib/dates";
 import { parseValidIsoDate } from "@/lib/iso-date";
-import { ChildrenFacade, serializeChild } from "@/features/children";
+import { serializeChild } from "@/features/children";
+import { ChildrenFacade } from "@/features/children/facade";
 import type { MapChild, MapPayload, MapSchool } from "./types";
 
 export const getMapDataForDate = serverAction(

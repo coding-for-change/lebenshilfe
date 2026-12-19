@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  ANY_YEAR,
   EARLIEST_YEAR,
   currentMonthInBerlin,
+  hourInBerlin,
   isFutureIsoDate,
   isMonthOverInBerlin,
   isValidIsoDate,
+  isWeekend,
   isoDateInBerlin,
   parseIsoDate,
+  startOfDayUtc,
   todayBerlinUtcMidnight,
   todayIsoBerlin,
 } from "./dates";
@@ -307,9 +311,6 @@ describe("isValidIsoDate", () => {
     ["day 0", "2026-12-00", "2026-11-30"],
     ["month 13", "2026-13-01", "2027-01-01"],
     ["month 0", "2026-00-10", "2025-12-10"],
-    // Date.UTC reads the years 0 to 99 as 1900 to 1999 (which lie before
-    // 2020 as well).
-    ["a two-digit year", "0026-12-01", "1926-12-01"],
   ])("refuses %s, which would be read as another day", (_, date, readAs) => {
     expect(parseIsoDate(date).toISOString().slice(0, 10)).toBe(readAs);
     expect(isValidIsoDate(date)).toBe(false);
@@ -320,6 +321,7 @@ describe("isValidIsoDate", () => {
   it.each([
     ["the last day before 2020", "2019-12-31"],
     ["a year typed with three digits, 202 for 2026", "0202-11-30"],
+    ["a year typed with two digits, 26 for 2026", "0026-12-01"],
     ["a day in the 1990s", "1999-06-15"],
     ["the first year with four digits", "1000-01-01"],
   ])("refuses %s, which lies before 2020", (_, date) => {
@@ -331,6 +333,19 @@ describe("isValidIsoDate", () => {
     expect(EARLIEST_YEAR).toBe(2020);
     expect(isValidIsoDate("2019-12-31")).toBe(false);
     expect(isValidIsoDate("2020-01-01")).toBe(true);
+  });
+
+  it("keeps the floor when called with a stray second argument", () => {
+    // TypeScript refuses `.filter(isValidIsoDate)`: an array index is no
+    // floor. Should one get through anyway, the floor stays, and so it does
+    // for a context object such as Zod's.
+    const check = isValidIsoDate as (
+      value: unknown,
+      extra?: unknown,
+    ) => boolean;
+    expect(["0202-11-30", "1899-12-31"].filter(check)).toEqual([]);
+    expect(check("0202-11-30", { addIssue: () => {} })).toBe(false);
+    expect(isValidIsoDate("0202-11-30", {})).toBe(false);
   });
 
   it.each([
@@ -354,5 +369,92 @@ describe("isValidIsoDate", () => {
     ["an object that prints as a date", { toString: () => "2026-12-01" }],
   ])("refuses %s sent in place of the text", (_, value) => {
     expect(isValidIsoDate(value as unknown as string)).toBe(false);
+  });
+});
+
+describe("isValidIsoDate with ANY_YEAR, for showing a stored date", () => {
+  it.each([
+    ["2027-02-01", true],
+    ["2024-02-29", true], // a leap day
+    ["0202-09-01", true], // a year below 1000, as stored
+    ["0050-09-01", true], // not 1950
+    ["0000-01-01", true],
+    ["2026-02-29", false], // 2026 has none
+    ["2026-13-01", false],
+    ["2026-12-1", false],
+    ["202-09-01", false],
+    ["2026-12-01T00:00:00", false],
+    ["2026-11-30T23:30:00.000Z", false],
+    ["", false],
+  ])("%s → %s", (value, expected) => {
+    expect(isValidIsoDate(value, ANY_YEAR)).toBe(expected);
+  });
+
+  it("only lowers the floor: every date accepted without it is accepted", () => {
+    for (const date of [`${EARLIEST_YEAR}-01-01`, "2026-12-01", "9999-12-31"]) {
+      expect(isValidIsoDate(date)).toBe(true);
+      expect(isValidIsoDate(date, ANY_YEAR)).toBe(true);
+    }
+    for (const date of ["0202-09-01", `${EARLIEST_YEAR - 1}-12-31`]) {
+      expect(isValidIsoDate(date)).toBe(false);
+      expect(isValidIsoDate(date, ANY_YEAR)).toBe(true);
+    }
+  });
+});
+
+describe("parseIsoDate", () => {
+  it.each([
+    ["2027-02-01", "2027-02-01T00:00:00.000Z"],
+    ["0202-09-01", "0202-09-01T00:00:00.000Z"],
+    // Date.UTC reads the years 0–99 as 1900–1999.
+    ["0050-09-01", "0050-09-01T00:00:00.000Z"],
+    ["0000-01-01", "0000-01-01T00:00:00.000Z"],
+  ])("%s → %s", (iso, instant) => {
+    expect(parseIsoDate(iso).toISOString()).toBe(instant);
+  });
+
+  it.each(["", "2026-12", "1.12.2026", "2026-12-01T00:00:00"])(
+    "%j is no date",
+    (value) => {
+      expect(parseIsoDate(value).getTime()).toBeNaN();
+    },
+  );
+});
+
+describe("startOfDayUtc", () => {
+  it.each([
+    ["2027-02-01T23:30:00.000Z", "2027-02-01T00:00:00.000Z"],
+    ["0202-09-01T12:00:00.000Z", "0202-09-01T00:00:00.000Z"],
+    // Date.UTC reads the years 0–99 as 1900–1999.
+    ["0050-09-01T12:00:00.000Z", "0050-09-01T00:00:00.000Z"],
+  ])("%s → %s", (instant, midnight) => {
+    expect(startOfDayUtc(new Date(instant)).toISOString()).toBe(midnight);
+  });
+});
+
+describe("isWeekend", () => {
+  it.each([
+    ["2027-02-05", false], // Friday
+    ["2027-02-06", true], // Saturday
+    ["2027-02-07", true], // Sunday
+    ["2027-02-08", false], // Monday
+  ])("%s → %s", (iso, weekend) => {
+    expect(isWeekend(parseIsoDate(iso))).toBe(weekend);
+  });
+});
+
+describe("hourInBerlin", () => {
+  it.each([
+    // [what, now (UTC), hour in Berlin]
+    ["23:59 in winter (UTC+1)", "2026-11-30T22:59:59.000Z", 23],
+    ["midnight in winter", "2026-11-30T23:00:00.000Z", 0],
+    ["06:30 in winter", "2027-02-01T05:30:00.000Z", 6],
+    ["midnight in summer time (UTC+2)", "2026-06-30T22:00:00.000Z", 0],
+    ["noon in summer time", "2026-07-01T10:00:00.000Z", 12],
+    // 29 March 2026: the clocks go from 02:00 straight to 03:00.
+    ["01:59 before summer time begins", "2026-03-29T00:59:00.000Z", 1],
+    ["03:00 when summer time begins", "2026-03-29T01:00:00.000Z", 3],
+  ] as const)("%s", (_, now, hour) => {
+    expect(hourInBerlin(new Date(now))).toBe(hour);
   });
 });

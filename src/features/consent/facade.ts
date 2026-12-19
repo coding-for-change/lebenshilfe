@@ -1,3 +1,5 @@
+import "server-only";
+
 import { getLatestConsent, recordConsentEvent } from "./services";
 import { ConsentType } from "./schemas";
 

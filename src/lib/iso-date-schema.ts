@@ -10,7 +10,7 @@ import { INVALID_DATE_ERROR } from "./iso-date";
  */
 export const isoDateSchema = z
   .string()
-  .refine(isValidIsoDate, INVALID_DATE_ERROR);
+  .refine((s): boolean => isValidIsoDate(s), INVALID_DATE_ERROR);
 
 /**
  * The year of a month the user picks (export, Monatsbericht, Historie): from

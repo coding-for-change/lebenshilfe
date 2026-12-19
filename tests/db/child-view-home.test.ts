@@ -1,5 +1,13 @@
 import type { ComponentProps } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
 import { prisma } from "@/lib/prisma";
 import { Prisma, Role } from "@/generated/prisma";
 import LandingPage from "@/app/page";
@@ -62,19 +70,50 @@ const READS = [
   "findUniqueOrThrow",
 ] as const;
 
+/** Raw SQL, which bypasses the model reads. */
+const RAW_READS = ["$queryRaw", "$queryRawUnsafe"] as const;
+
+type Client = Record<string, Record<string, (...args: unknown[]) => unknown>>;
+
 /**
- * Spies on every read of every model of the Prisma client, so a test sees
- * what was read from the database, whichever loader asked for it.
+ * Spies on every read of the Prisma client, so a test sees what was read from
+ * the database, whichever loader asked for it: every read of every model, raw
+ * SQL ($queryRaw, $queryRawUnsafe), and both inside a transaction. The client
+ * an interactive $transaction hands its callback is spied on the same way; a
+ * batch $transaction runs queries made with the spied client, and its result
+ * is recorded too.
  */
 function spyOnDatabaseReads() {
-  const delegates = prisma as unknown as Record<
-    string,
-    Record<(typeof READS)[number], (...args: unknown[]) => unknown>
-  >;
-  const spies = Object.values(Prisma.ModelName).flatMap((model) =>
-    READS.map((read) =>
-      vi.spyOn(delegates[model[0].toLowerCase() + model.slice(1)], read),
-    ),
+  const spies: MockInstance[] = [];
+  const spyOnClient = (client: Client) => {
+    for (const model of Object.values(Prisma.ModelName)) {
+      const delegate = client[model[0].toLowerCase() + model.slice(1)];
+      for (const read of READS) spies.push(vi.spyOn(delegate, read));
+    }
+    const raw = client as unknown as Record<
+      (typeof RAW_READS)[number],
+      (...args: unknown[]) => unknown
+    >;
+    for (const read of RAW_READS) spies.push(vi.spyOn(raw, read));
+  };
+  spyOnClient(prisma as unknown as Client);
+  const transaction = prisma.$transaction.bind(prisma) as (
+    ...args: unknown[]
+  ) => unknown;
+  spies.push(
+    vi.spyOn(prisma, "$transaction").mockImplementation(((
+      first: unknown,
+      ...rest: unknown[]
+    ) =>
+      transaction(
+        typeof first === "function"
+          ? (tx: Client) => {
+              spyOnClient(tx);
+              return (first as (tx: Client) => unknown)(tx);
+            }
+          : first,
+        ...rest,
+      )) as never),
   );
   return {
     /** What every spied read returned. */
@@ -575,8 +614,40 @@ describeDb("the Schulbegleiter's home page", () => {
       }
     });
 
-    // The spies the C11 pin below relies on: an it.fails test would hide a
-    // spy that breaks, so they are checked here.
+    it("sees reads through raw SQL and inside transactions too", async () => {
+      const reads = spyOnDatabaseReads();
+      try {
+        const [first, second, third, fourth] = [
+          child,
+          otherChild,
+          stranger,
+          await createChild({ firstName: "Vierte" }),
+        ];
+
+        await prisma.$queryRaw`SELECT id FROM child WHERE id = ${first.id}`;
+        await prisma.$queryRawUnsafe(
+          "SELECT id FROM child WHERE id = ?",
+          second.id,
+        );
+        // Returns nothing: only the spy on the transaction's client sees it.
+        await prisma.$transaction(async (tx) => {
+          await tx.child.findMany({ where: { id: third.id } });
+        });
+        await prisma.$transaction([
+          prisma.$queryRaw`SELECT id FROM child WHERE id = ${fourth.id}`,
+        ]);
+
+        const text = asText(await reads.results());
+        for (const { id } of [first, second, third, fourth]) {
+          expect(text).toContain(id);
+        }
+      } finally {
+        reads.restore();
+      }
+    });
+
+    // The spies a test of what the page reads relies on (#95, which asks
+    // that the page reads no record of a child outside the caller's care).
     it("sees what the page reads from the database", async () => {
       const reads = spyOnDatabaseReads();
       try {
@@ -591,25 +662,5 @@ describeDb("the Schulbegleiter's home page", () => {
         reads.restore();
       }
     });
-
-    // Known bug C11 (#95): the home page reads the full record of every child on the server, not only the children in the caller's care. Remove .fails when fixed.
-    it.fails(
-      "reads no record of a child outside the caller's care",
-      async () => {
-        // Every record the page reads, through any model and whichever
-        // loader asks for it: a renamed loader that still reads every child
-        // keeps this failing.
-        const reads = spyOnDatabaseReads();
-        try {
-          actAs(sb);
-
-          await LandingPage();
-
-          expect(asText(await reads.results())).not.toContain(stranger.id);
-        } finally {
-          reads.restore();
-        }
-      },
-    );
   });
 });

@@ -1,3 +1,4 @@
+import type { IsoDate } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 import type { ChildWithRelations } from "./services";
 
@@ -55,8 +56,8 @@ export type SerializedCostBearer = {
 export type SerializedSchoolHoliday = {
   id: string;
   name: string | null;
-  startDate: string; // YYYY-MM-DD
-  endDate: string; // YYYY-MM-DD
+  startDate: IsoDate;
+  endDate: IsoDate;
 };
 
 export type SerializedChildSchool = {

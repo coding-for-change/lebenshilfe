@@ -91,10 +91,16 @@ export async function resetDatabase(client: PrismaClient = prisma) {
       "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> '_prisma_migrations' ORDER BY table_name",
     );
     await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 0");
-    for (const { name } of tables) {
-      await tx.$executeRawUnsafe(`DELETE FROM \`${name}\``);
+    // A failed DELETE rolls the transaction back, but not this session
+    // setting: without the finally the pooled connection would keep foreign
+    // key checks off for the tests that use it next.
+    try {
+      for (const { name } of tables) {
+        await tx.$executeRawUnsafe(`DELETE FROM \`${name}\``);
+      }
+    } finally {
+      await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 1");
     }
-    await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 1");
   });
 }
 

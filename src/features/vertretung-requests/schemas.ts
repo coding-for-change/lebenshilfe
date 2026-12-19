@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { isoDateSchema } from "@/lib/iso-date-schema";
 
 export const CreateVertretungRequestSchema = z.object({
   childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ungültiges Datum."),
+  date: isoDateSchema,
   startTime: z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Startzeit."),
   endTime: z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Endzeit."),
   signaturePngBase64: z.string().min(1, "Unterschrift fehlt."),
@@ -22,7 +23,7 @@ export type ResolveVertretungRequestInput = z.infer<
 
 export const CreateIndirectPendingRequestSchema = z.object({
   childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ungültiges Datum."),
+  date: isoDateSchema,
   startTime: z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Startzeit."),
   endTime: z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Endzeit."),
   note: z
@@ -47,7 +48,7 @@ export type ResolveIndirectRequestInput = z.infer<
 
 export const VertretungPrefillLookupSchema = z.object({
   name: z.string(),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ungültiges Datum."),
+  date: isoDateSchema,
 });
 
 export type VertretungPrefillLookupInput = z.infer<

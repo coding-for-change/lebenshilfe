@@ -500,13 +500,22 @@ describeDb("taking back a correction", () => {
   });
 
   it("refuses when another version of the entry is live", async () => {
-    // correct → confirm → correct, then the admin restores the very first
-    // version (unsigned): it is live next to the open correction.
+    // correct → confirm → correct, and the very first version live again
+    // (unsigned) next to the open correction. A restore of the original left
+    // that state before #396; it now withdraws the open correction
+    // (correction-billing.test.ts), but such rows may still be stored.
     const original = await signedEntry();
     const first = await correct(original.id, "13:00");
     await confirm(first.id);
     const second = await correct(first.id, "14:00");
-    ok(await restoreWorkEventAsAdminAction(original.id));
+    await prisma.event.update({
+      where: { id: original.id },
+      data: {
+        deleted: false,
+        signatureKey: null,
+        previousSignatureKey: original.signatureKey,
+      },
+    });
     expect((await row(second.id)).deleted).toBe(false);
 
     await expectRefused(
@@ -950,6 +959,44 @@ describeDb("taking back a correction", () => {
       expect(result).toMatchObject({ ok: true });
     },
   );
+
+  // #396: a restore makes its version the only live one. Two restores of
+  // different versions of one entry at once must not both stay live: the
+  // child's lock makes the second see what the first brought back.
+  it("keeps one version live when two versions of an entry are restored at the same time (#396)", async () => {
+    // correct → confirm → correct: the original and the first correction are
+    // deleted, the second correction is live.
+    const original = await signedEntry();
+    const first = await correct(original.id, "13:00");
+    await confirm(first.id);
+    const second = await correct(first.id, "14:00");
+
+    // The second correction is held, so each restore that gets as far as
+    // withdrawing it waits there. Without the child's lock both would have
+    // read the other's version as deleted by then, and both would stay live.
+    actAs(admin);
+    const { outcome, result: results } = await whileHeld(
+      (tx) =>
+        tx.$queryRaw`SELECT id FROM event WHERE id = ${second.id} FOR UPDATE`,
+      () =>
+        Promise.all([
+          restoreWorkEventAsAdminAction(original.id),
+          restoreWorkEventAsAdminAction(first.id),
+        ]),
+    );
+
+    expect(outcome).toBe("waiting");
+    expect(results).toEqual([
+      { ok: true, data: { success: true } },
+      { ok: true, data: { success: true } },
+    ]);
+    const live = await prisma.event.findMany({
+      where: { deleted: false },
+      select: { id: true },
+    });
+    expect(live).toHaveLength(1);
+    expect([original.id, first.id]).toContain(live[0].id);
+  });
 
   it("runs a restore and a take-back of the same entry one after the other, without a deadlock", async () => {
     const original = await signedEntry();

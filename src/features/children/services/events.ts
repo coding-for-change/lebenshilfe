@@ -215,6 +215,49 @@ export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
   });
 }
 
+function sameWithdrawals(
+  withdrawn: Pick<Event, "id" | "signatureKey">[],
+  expected: ExpectedWithdrawal[],
+) {
+  const key = (v: ExpectedWithdrawal) => `${v.id}:${v.signed}`;
+  const actual = withdrawn
+    .map((v) => key({ id: v.id, signed: v.signatureKey !== null }))
+    .sort();
+  const told = expected.map(key).sort();
+  return actual.length === told.length && actual.every((k, i) => k === told[i]);
+}
+
+/**
+ * Why a restore withdrew another version of the entry, for its audit record:
+ * the restored row's own correction ("original-restored"), the original the
+ * restored correction replaced ("replacement-restored"), or a version further
+ * along the chain of corrections.
+ */
+function withdrawnOnRestore(
+  version: Pick<Event, "id" | "replacesEventId">,
+  restored: Pick<Event, "id" | "replacesEventId">,
+) {
+  if (version.replacesEventId === restored.id) {
+    return {
+      mode: "soft",
+      reason: "original-restored",
+      originalEventId: restored.id,
+    };
+  }
+  if (restored.replacesEventId === version.id) {
+    return {
+      mode: "soft",
+      reason: "replacement-restored",
+      replacementEventId: restored.id,
+    };
+  }
+  return {
+    mode: "soft",
+    reason: "other-version-restored",
+    restoredEventId: restored.id,
+  };
+}
+
 /**
  * Brings a deleted entry back. A billed entry (work, indirect) comes back
  * without its signature: a signed entry the Schulbegleiter withdrew and then
@@ -229,8 +272,41 @@ export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
  * folders). Only the latest such key is kept on the row: the key it replaces
  * comes back as `replacedSignatureKey`, for the caller to delete its image
  * once no row points at it (ChildrenFacade.restoreWorkEventAsAdmin).
+ * The restored row becomes the only live version of its entry: every other
+ * version is withdrawn (#396, see below).
  */
-export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
+/**
+ * The live versions of an entry other than `id` itself: every live row linked
+ * to it through `replacesEventId`, both ways, along the whole chain of
+ * corrections (listEntryVersions), oldest first, with the person's name. What
+ * a restore of `id` withdraws (restoreWorkEventAsAdmin), and what the admin is
+ * told before it. None for an unknown id.
+ */
+export async function listOtherLiveVersions(id: string, db: Db = prisma) {
+  const entry = await db.event.findUnique({
+    where: { id },
+    select: { id: true, deleted: true, replacesEventId: true },
+  });
+  if (!entry) return [];
+  const ids = (await listEntryVersions(entry, db))
+    .filter((v) => v.id !== id && !v.deleted)
+    .map((v) => v.id);
+  if (ids.length === 0) return [];
+  return db.event.findMany({
+    where: { id: { in: ids } },
+    include: { user: { select: { name: true } } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+}
+
+/** A version the admin was told a restore withdraws, and whether it was signed. */
+export type ExpectedWithdrawal = { id: string; signed: boolean };
+
+export async function restoreWorkEventAsAdmin(
+  id: string,
+  actor: AuditActor,
+  expected?: ExpectedWithdrawal[],
+) {
   return runInEntryTransaction(id, async (tx) => {
     const target = await tx.event.findUniqueOrThrow({ where: { id } });
     const removedSignatureKey = isBilledEntryType(target.type)
@@ -253,28 +329,28 @@ export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
       throw new UserError("Dieser Eintrag ist nicht gelöscht.");
     }
 
-    // Undoing an edit: the unsigned replacement that was created when this row
-    // was soft-deleted leaves the calendar too, otherwise both versions would
-    // appear. It is soft-deleted as well, so it stays on record.
-    const replacements = await tx.event.findMany({
-      where: { replacesEventId: id, signatureKey: null, deleted: false },
-    });
-    if (replacements.length > 0) {
-      await tx.event.updateMany({
-        where: { id: { in: replacements.map((r) => r.id) } },
-        data: { deleted: true },
-      });
+    // After a restore exactly one version of the entry is live: the restored
+    // one (#396). Every other version, that is every row linked to it through
+    // `replacesEventId` along the whole chain of corrections, leaves the
+    // calendar, signed or not. Undoing an edit withdraws its correction, also
+    // one the Schulbegleiter already confirmed; restoring a correction
+    // re-applies it and withdraws the original and any later correction.
+    // Otherwise two versions would be billed once both are signed. They are
+    // soft-deleted, so they stay on record. The child's lock, taken first,
+    // makes two restores of the same entry run one after the other, so the
+    // second sees what the first brought back.
+    // `expected` is what the admin was told before confirming
+    // (listOtherLiveVersions): if another version became live, or one was
+    // confirmed or withdrawn since, nothing is restored.
+    const withdrawn = await listOtherLiveVersions(id, tx);
+    if (expected && !sameWithdrawals(withdrawn, expected)) {
+      throw new UserError(
+        "Der Eintrag wurde inzwischen geändert. Bitte die Ansicht neu laden.",
+      );
     }
-
-    // Restoring a deleted replacement re-applies its edit: the original it
-    // replaced leaves the calendar again, so the entry is never counted twice.
-    const original = target.replacesEventId
-      ? await tx.event.findUnique({ where: { id: target.replacesEventId } })
-      : null;
-    const superseded = original && !original.deleted ? original : null;
-    if (superseded) {
-      await tx.event.update({
-        where: { id: superseded.id },
+    if (withdrawn.length > 0) {
+      await tx.event.updateMany({
+        where: { id: { in: withdrawn.map((v) => v.id) } },
         data: { deleted: true },
       });
     }
@@ -287,22 +363,14 @@ export async function restoreWorkEventAsAdmin(id: string, actor: AuditActor) {
         // log like every storage key.
         ...(removedSignatureKey ? { signatureImageKept: true } : {}),
       }),
-      ...replacements.map((r) =>
-        entryAudit("ENTRY_DELETED", actor, r, {
-          mode: "soft",
-          reason: "original-restored",
-          originalEventId: id,
-        }),
+      ...withdrawn.map((version) =>
+        entryAudit(
+          "ENTRY_DELETED",
+          actor,
+          version,
+          withdrawnOnRestore(version, restored),
+        ),
       ),
-      ...(superseded
-        ? [
-            entryAudit("ENTRY_DELETED", actor, superseded, {
-              mode: "soft",
-              reason: "replacement-restored",
-              replacementEventId: id,
-            }),
-          ]
-        : []),
     ]);
     return {
       restored,

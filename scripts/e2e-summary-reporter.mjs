@@ -2,12 +2,13 @@
 // when CI is set). It writes the run's outcome to the job summary on GitHub
 // (the file in $GITHUB_STEP_SUMMARY) and flags every flaky test.
 //
-// In CI a failed test is retried, at most twice. A test that fails and then
-// passes on a retry counts as passed, so the job stays green. Such a test is
-// flaky, and that must be visible rather than hidden: it gets a warning
-// annotation and a section of its own in the summary, with the error of each
-// failed attempt. Fix the cause; the trace of each failed attempt is in the
-// job's playwright-report artifact.
+// In CI a failed test is retried, at most twice, only for diagnosis. A test
+// that fails and then passes on a retry is flaky, and a flaky test fails the
+// job (failOnFlakyTests in playwright.config.ts). The summary says why: the
+// test gets an error annotation and a section of its own, with the error of
+// each failed attempt. Find and fix the cause, never raise the retries or the
+// timeouts; the trace of each attempt is in the job's playwright-report
+// artifact.
 
 import { appendFileSync } from "node:fs";
 import { stripVTControlCharacters } from "node:util";
@@ -49,8 +50,9 @@ function attempts(test) {
 }
 
 /**
- * The job summary of a run, as Markdown, and one warning for each flaky test.
- * `tests` are Playwright's TestCases, `status` the run's status from onEnd.
+ * The job summary of a run, as Markdown, and one error annotation for each
+ * flaky test. `tests` are Playwright's TestCases, `status` the run's status
+ * from onEnd.
  */
 export function summarize(tests, status) {
   const counts = { passed: 0, flaky: 0, failed: 0, skipped: 0 };
@@ -63,12 +65,12 @@ export function summarize(tests, status) {
     `${counts.passed} passed, ${counts.flaky} flaky, ${counts.failed} failed, ${counts.skipped} skipped.`,
     "",
   ];
-  const warnings = [];
+  const errors = [];
   if (flaky.length > 0) {
     lines.push(
       "#### Flaky tests",
       "",
-      "These tests failed and then passed on a retry, so they count as passed. Fix the cause: the trace of each failed attempt is in the playwright-report artifact.",
+      "These tests failed and then passed on a retry. A flaky test fails the job, like a failed one. Find and fix the cause; never raise the retries or the timeouts to hide it. The trace of each attempt is in the playwright-report artifact.",
       "",
     );
     for (const test of flaky) {
@@ -86,9 +88,9 @@ export function summarize(tests, status) {
             `  - Attempt ${result.retry + 1}: \`${cell(errorLine(result)).replace(/`/g, "'")}\``,
         ),
       );
-      warnings.push({
+      errors.push({
         title: "Flaky E2E test",
-        message: `${name} failed ${failed.length} time(s) and passed on retry ${passedOn}. It counts as passed; fix the cause (trace in the playwright-report artifact). First error: ${errorLine(failed[0])}`,
+        message: `${name} failed ${failed.length} time(s) and passed on retry ${passedOn}. A flaky test fails the job; fix the cause (trace in the playwright-report artifact). First error: ${errorLine(failed[0])}`,
       });
     }
     lines.push("");
@@ -99,10 +101,10 @@ export function summarize(tests, status) {
       `| ${cell(testName(test))} | ${OUTCOMES[test.outcome()]} | ${attempts(test)} |`,
     );
   }
-  return { markdown: `${lines.join("\n")}\n`, warnings };
+  return { markdown: `${lines.join("\n")}\n`, errors };
 }
 
-/** Escapes a value for a GitHub workflow command (::warning ...::message). */
+/** Escapes a value for a GitHub workflow command (::error ...::message). */
 function escapeData(text) {
   return text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 }
@@ -129,10 +131,10 @@ export default class E2eSummaryReporter {
 
   onEnd(result) {
     const tests = this.suite?.allTests() ?? [];
-    const { markdown, warnings } = summarize(tests, result.status);
-    for (const { title, message } of warnings) {
+    const { markdown, errors } = summarize(tests, result.status);
+    for (const { title, message } of errors) {
       this.log(
-        `::warning title=${escapeProperty(title)}::${escapeData(message)}`,
+        `::error title=${escapeProperty(title)}::${escapeData(message)}`,
       );
     }
     if (this.env.GITHUB_STEP_SUMMARY) {

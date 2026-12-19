@@ -73,10 +73,16 @@ describe("summarize", () => {
     expect(markdown).toContain("› a \\| piped title | skipped | skipped |");
   });
 
-  it("gives a flaky test a section of its own, with the error of each failed attempt", () => {
-    const { markdown } = summarize([passed, flaky], "passed");
+  it("gives a flaky test a section of its own that says it fails the job, with the error of each failed attempt", () => {
+    // With failOnFlakyTests, a run with a flaky test has failed.
+    const { markdown } = summarize([passed, flaky], "failed");
 
+    expect(markdown).toContain("### End-to-end tests: failed");
     expect(markdown).toContain("#### Flaky tests");
+    expect(markdown).toContain(
+      "These tests failed and then passed on a retry. A flaky test fails the job, like a failed one. Find and fix the cause; never raise the retries or the timeouts to hide it.",
+    );
+    expect(markdown).not.toContain("count as passed");
     expect(markdown).toContain(
       "- **[phone-schulbegleiter] record-work.spec.ts › records the day's work**: failed 2 time(s), passed on retry 2.",
     );
@@ -87,23 +93,23 @@ describe("summarize", () => {
     expect(markdown).toContain("  - Attempt 2: `Test timeout of 60000ms`");
   });
 
-  it("warns once for each flaky test, and not for the others", () => {
-    const { warnings } = summarize([passed, flaky, failed], "failed");
+  it("gives each flaky test one error saying it fails the job, and none to the others", () => {
+    const { errors } = summarize([passed, flaky, failed], "failed");
 
-    expect(warnings).toEqual([
+    expect(errors).toEqual([
       {
         title: "Flaky E2E test",
         message:
-          "[phone-schulbegleiter] record-work.spec.ts › records the day's work failed 2 time(s) and passed on retry 2. It counts as passed; fix the cause (trace in the playwright-report artifact). First error: Error: expect(locator).toBeEnabled() failed",
+          "[phone-schulbegleiter] record-work.spec.ts › records the day's work failed 2 time(s) and passed on retry 2. A flaky test fails the job; fix the cause (trace in the playwright-report artifact). First error: Error: expect(locator).toBeEnabled() failed",
       },
     ]);
   });
 
   it("has no flaky section when no test is flaky", () => {
-    const { markdown, warnings } = summarize([passed], "passed");
+    const { markdown, errors } = summarize([passed], "passed");
 
     expect(markdown).not.toContain("Flaky");
-    expect(warnings).toEqual([]);
+    expect(errors).toEqual([]);
   });
 
   it("names an attempt that failed without an error message by its status", () => {
@@ -133,11 +139,11 @@ describe("E2eSummaryReporter", () => {
       log: (line) => logged.push(line),
     });
     reporter.onBegin({}, { allTests: () => tests });
-    reporter.onEnd({ status: "passed" });
+    reporter.onEnd({ status: "failed" });
     return logged;
   }
 
-  it("appends the summary to the job summary file and annotates flaky tests", () => {
+  it("appends the summary to the job summary file and annotates flaky tests as errors", () => {
     folder = mkdtempSync(join(tmpdir(), "e2e-summary-"));
     const summary = join(folder, "summary.md");
     writeFileSync(summary, "earlier step\n");
@@ -146,12 +152,12 @@ describe("E2eSummaryReporter", () => {
 
     const written = readFileSync(summary, "utf8");
     expect(
-      written.startsWith("earlier step\n### End-to-end tests: passed"),
+      written.startsWith("earlier step\n### End-to-end tests: failed"),
     ).toBe(true);
     expect(written).toContain("#### Flaky tests");
     // A workflow command, with the characters GitHub reads escaped.
     expect(logged).toEqual([
-      "::warning title=Flaky E2E test::[phone-schulbegleiter] record-work.spec.ts › records the day's work failed 2 time(s) and passed on retry 2. It counts as passed; fix the cause (trace in the playwright-report artifact). First error: Error: expect(locator).toBeEnabled() failed",
+      "::error title=Flaky E2E test::[phone-schulbegleiter] record-work.spec.ts › records the day's work failed 2 time(s) and passed on retry 2. A flaky test fails the job; fix the cause (trace in the playwright-report artifact). First error: Error: expect(locator).toBeEnabled() failed",
     ]);
   });
 
@@ -165,7 +171,7 @@ describe("E2eSummaryReporter", () => {
 
     expect(line).toContain("record-work.spec.ts › 100%25 done%0Areally failed");
     expect(line).toContain("First error: 50%25 off: a, b");
-    expect(line.split("::")[1]).toBe("warning title=Flaky E2E test");
+    expect(line.split("::")[1]).toBe("error title=Flaky E2E test");
   });
 
   it("writes no file without a job summary, as in a local run", () => {

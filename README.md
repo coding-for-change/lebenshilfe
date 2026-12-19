@@ -268,10 +268,13 @@ and never wait a fixed time (`waitForTimeout`): wait for a real signal instead, 
 a heading, a URL or `data-ready` on the signature field.
 
 In CI the job builds the app the same way, with MySQL and S3 as service containers. A
-failed test runs again, at most twice. A test that passes only on a retry is **flaky**:
-the job passes, but the job summary lists the test with the error of each failed
-attempt, and it gets a warning. Fix the cause. The `playwright-report` artifact of the
-run holds the report with a trace, a screenshot and a video of every failed attempt.
+failed test runs again, at most twice, only for diagnosis. A test that passes only on a
+retry is **flaky**, and a flaky test **fails the job** like a failed one: the job summary
+lists it with the error of each failed attempt, and it gets an error annotation. Find and
+fix the cause; never raise the retries or the timeouts to hide it. The
+`playwright-report` artifact of the run holds the report with the trace of every attempt
+of a test that failed at least once (the passing retry too), and a screenshot and a
+video of every failed attempt.
 
 - After a failure, `npx playwright show-report` shows the trace, a screenshot and a
   video of each failed test.

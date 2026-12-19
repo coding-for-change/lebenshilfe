@@ -29,11 +29,14 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   forbidOnly: true,
-  // In CI a failed test runs again, at most twice. A test that passes only on
-  // a retry is flaky: it does not fail the job, but the summary reporter
-  // below flags it (a warning and its own section in the job summary), so it
-  // gets fixed rather than hidden. Locally a failure shows at once.
+  // In CI a failed test runs again, at most twice, only to tell a flaky test
+  // from a broken one. A test that passes only on a retry is flaky, and a
+  // flaky test fails the job (failOnFlakyTests) just like a failed one: find
+  // and fix the cause, never raise the retries or the timeouts to hide it.
+  // The summary reporter below gives it a section of its own in the job
+  // summary and an error annotation. Locally a failure shows at once.
   retries: isCI ? 2 : 0,
+  failOnFlakyTests: isCI,
   // Each test takes a few seconds. The limits are generous for a slow CI
   // machine, and short enough that a hanging step fails with its own message
   // (actionTimeout, navigationTimeout) instead of eating the test's minute.
@@ -55,9 +58,11 @@ export default defineConfig({
     timezoneId: "Europe/Berlin",
     actionTimeout: 15_000,
     navigationTimeout: 30_000,
-    // Kept for every failed attempt, also of a test that then passed on a
-    // retry. CI uploads them as the playwright-report artifact.
-    trace: "retain-on-failure",
+    // The trace of every attempt of a test that failed at least once, the
+    // passing retry of a flaky test included, to compare it with the failed
+    // ones; a screenshot and a video of every failed attempt. CI uploads
+    // them as the playwright-report artifact, also when the job fails.
+    trace: "retain-on-failure-and-retries",
     screenshot: "only-on-failure",
     video: "retain-on-failure",
   },

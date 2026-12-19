@@ -176,9 +176,10 @@ jobs:
   # End-to-end smoke tests (npm run test:e2e, see playwright.config.ts): a
   # production build in Chromium against MySQL and an S3 server, both
   # throwaway service containers with test values only. A required check (in
-  # the needs of all-required). A failed test runs again, at most twice; one
-  # that passes only on a retry is flaky: the job stays green, but the job
-  # summary lists it and it gets a warning (scripts/e2e-summary-reporter.mjs).
+  # the needs of all-required). A failed test runs again, at most twice, only
+  # for diagnosis; one that passes only on a retry is flaky, and a flaky test
+  # fails the job (failOnFlakyTests in playwright.config.ts). The job summary
+  # lists it with an error annotation (scripts/e2e-summary-reporter.mjs).
   # A run takes about two minutes; the limits leave room for a slow machine.
   e2e:
     name: E2E
@@ -253,8 +254,9 @@ jobs:
         timeout-minutes: 10
         run: npm run test:e2e
 
-      # Also after a run that passed: a flaky test's failed attempts keep
-      # their trace, screenshot and video too.
+      # Also after a run that failed: every attempt of a test that failed at
+      # least once keeps its trace (a flaky test's passing retry too), and
+      # every failed attempt its screenshot and video.
       - name: Upload the Playwright report and traces
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

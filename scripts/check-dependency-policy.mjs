@@ -23,12 +23,14 @@
 //    changes its canonical copy in the same pull request, and that becomes
 //    the floor: a later pull request that lowers the level or removes the
 //    step fails here, also when it changes the canonical copy back.
-// 5. The repository must not contain an .npmrc, in any folder. npm has well
-//    over a hundred settings, and several make `npm audit` pass with
-//    vulnerable packages in the lockfile (offline=true, package-lock=false,
-//    omit, registry, ...), so no list of forbidden keys is safe. Adding an
-//    .npmrc needs a deliberate change to this check, approved by the code
-//    owner.
+// 5. The repository must not contain an .npmrc or an npm-shrinkwrap.json, in
+//    any folder. npm has well over a hundred settings, and several make
+//    `npm audit` pass with vulnerable packages in the lockfile (offline=true,
+//    package-lock=false, omit, registry, ...), so no list of forbidden keys is
+//    safe. npm reads an npm-shrinkwrap.json instead of package-lock.json, so
+//    the audit would check the shrinkwrap's versions while the Docker image
+//    installs the ones in package-lock.json. Adding either needs a deliberate
+//    change to this check, approved by the code owner.
 //
 //   node scripts/check-dependency-policy.mjs [--base <git ref>]
 //
@@ -54,7 +56,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
@@ -63,6 +65,7 @@ export const PACKAGE_JSON = "package.json";
 export const APPROVALS = ".github/dependency-overrides.json";
 export const WORKFLOW = ".github/workflows/ci.yml";
 export const NPMRC = ".npmrc";
+export const SHRINKWRAP = "npm-shrinkwrap.json";
 export const AUDIT_JOB = "dependency-audit";
 // The command line wins over .npmrc files and NPM_CONFIG_* variables, so these
 // flags hold whatever npm finds there (a second layer behind the .npmrc ban
@@ -143,8 +146,10 @@ export const TOP_LEVEL_KEYS = [
   "jobs",
 ];
 
-// Folders the search for .npmrc files skips: installed packages (npm never
-// reads an .npmrc inside one as project settings) and git's own data.
+// Folders the search for .npmrc and npm-shrinkwrap.json files skips: installed
+// packages (npm never reads an .npmrc inside one as project settings, and a
+// package's own shrinkwrap is part of what the lockfile locks) and git's own
+// data.
 const SKIPPED_FOLDERS = new Set(["node_modules", ".git"]);
 
 /** The UTC calendar day of `now`, as a Date at midnight UTC. */
@@ -757,14 +762,18 @@ export function exportsAtCommit({ root, ref, entry, files = [], names }) {
   }
 }
 
-// --- 5: no .npmrc ---------------------------------------------------------
+// --- 5: no .npmrc, no npm-shrinkwrap.json ---------------------------------
+
+// The file names the repository must not have, in any folder and any letter
+// case.
+const FORBIDDEN_NAMES = new Set([NPMRC, SHRINKWRAP]);
 
 /**
- * The .npmrc files below `cwd`, as sorted paths relative to it: in any
- * folder, in any letter case (macOS opens `.NPMRC` as `.npmrc`), files,
- * folders and links alike. Skips node_modules and .git, and folders that hold
- * a checkout of their own (a `.git` entry, like the agent worktrees below
- * .claude/worktrees): they are not part of this repository.
+ * The .npmrc and npm-shrinkwrap.json files below `cwd`, as sorted paths
+ * relative to it: in any folder, in any letter case (macOS opens `.NPMRC` as
+ * `.npmrc`), files, folders and links alike. Skips node_modules and .git, and
+ * folders that hold a checkout of their own (a `.git` entry, like the agent
+ * worktrees below .claude/worktrees): they are not part of this repository.
  */
 export function npmrcFiles(cwd) {
   const found = [];
@@ -773,7 +782,7 @@ export function npmrcFiles(cwd) {
       withFileTypes: true,
     })) {
       const path = folder === "" ? entry.name : `${folder}/${entry.name}`;
-      if (entry.name.toLowerCase() === NPMRC) {
+      if (FORBIDDEN_NAMES.has(entry.name.toLowerCase())) {
         found.push(path);
       } else if (
         entry.isDirectory() &&
@@ -788,11 +797,15 @@ export function npmrcFiles(cwd) {
   return found.sort();
 }
 
-/** Problems with the .npmrc files of the repository (npmrcFiles()): any is one. */
+/**
+ * Problems with the .npmrc and npm-shrinkwrap.json files of the repository
+ * (npmrcFiles()): any is one.
+ */
 export function checkNpmrc(paths) {
-  return paths.map(
-    (path) =>
-      `${path}: the repository must not have an .npmrc; remove it. npm settings there can make \`npm audit\` pass with vulnerable packages in the lockfile: offline=true reports no findings, package-lock=false checks other versions than the locked ones, and npm has well over a hundred settings, too many to allow some safely. Adding an .npmrc needs a deliberate change to scripts/check-dependency-policy.mjs, approved by the code owner (AGENTS.md, section 7).`,
+  return paths.map((path) =>
+    basename(path).toLowerCase() === SHRINKWRAP
+      ? `${path}: the repository must not have an npm-shrinkwrap.json; remove it. npm reads it instead of package-lock.json, so \`npm audit\` would check the shrinkwrap's versions while the Docker image installs the ones locked in package-lock.json: a shrinkwrap with fixed versions makes the audit pass with vulnerable packages in production. Adding one needs a deliberate change to scripts/check-dependency-policy.mjs, approved by the code owner (AGENTS.md, section 7).`
+      : `${path}: the repository must not have an .npmrc; remove it. npm settings there can make \`npm audit\` pass with vulnerable packages in the lockfile: offline=true reports no findings, package-lock=false checks other versions than the locked ones, and npm has well over a hundred settings, too many to allow some safely. Adding an .npmrc needs a deliberate change to scripts/check-dependency-policy.mjs, approved by the code owner (AGENTS.md, section 7).`,
   );
 }
 

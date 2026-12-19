@@ -139,6 +139,10 @@ const AUDIT_COMMAND_BEFORE =
 const npmrcProblem = (path) =>
   `${path}: the repository must not have an .npmrc; remove it. npm settings there can make \`npm audit\` pass with vulnerable packages in the lockfile: offline=true reports no findings, package-lock=false checks other versions than the locked ones, and npm has well over a hundred settings, too many to allow some safely. Adding an .npmrc needs a deliberate change to scripts/check-dependency-policy.mjs, approved by the code owner (AGENTS.md, section 7).`;
 
+/** The problem checkNpmrc() reports for the npm-shrinkwrap.json at `path`. */
+const shrinkwrapProblem = (path) =>
+  `${path}: the repository must not have an npm-shrinkwrap.json; remove it. npm reads it instead of package-lock.json, so \`npm audit\` would check the shrinkwrap's versions while the Docker image installs the ones locked in package-lock.json: a shrinkwrap with fixed versions makes the audit pass with vulnerable packages in production. Adding one needs a deliberate change to scripts/check-dependency-policy.mjs, approved by the code owner (AGENTS.md, section 7).`;
+
 const quoted = (text, none) => (text === null ? none : `\`${text}\``);
 
 /** The problem checkAuditJob() reports for a part of ci.yml that differs from its canonical copy. */
@@ -1751,6 +1755,39 @@ describe("npmrcFiles and checkNpmrc", () => {
     );
   });
 
+  // npm reads an npm-shrinkwrap.json instead of package-lock.json, so the
+  // audit checked the shrinkwrap's versions while the Docker image installs
+  // the lockfile's (final review of #383).
+  it("finds an npm-shrinkwrap.json in any folder and any letter case, but not in installed packages", () => {
+    touch(
+      "npm-shrinkwrap.json",
+      "docs/NPM-Shrinkwrap.JSON",
+      "node_modules/x/npm-shrinkwrap.json",
+      "docs/npm-shrinkwrap.json.md",
+      "package-lock.json",
+    );
+    expect(npmrcFiles(dir)).toEqual([
+      "docs/NPM-Shrinkwrap.JSON",
+      "npm-shrinkwrap.json",
+    ]);
+  });
+
+  it("refuses every npm-shrinkwrap.json and says why and who may allow one", () => {
+    expect(
+      checkNpmrc(["npm-shrinkwrap.json", "a/NPM-SHRINKWRAP.JSON", ".npmrc"]),
+    ).toEqual([
+      shrinkwrapProblem("npm-shrinkwrap.json"),
+      shrinkwrapProblem("a/NPM-SHRINKWRAP.JSON"),
+      npmrcProblem(".npmrc"),
+    ]);
+    const [problem] = checkNpmrc(["npm-shrinkwrap.json"]);
+    expect(problem).toContain("npm reads it instead of package-lock.json");
+    expect(problem).toContain("the Docker image installs the ones locked");
+    expect(problem).toContain(
+      "needs a deliberate change to scripts/check-dependency-policy.mjs, approved by the code owner",
+    );
+  });
+
   it("throws when a folder cannot be read", () => {
     expect(() => npmrcFiles(join(dir, "missing"))).toThrow(/ENOENT/);
   });
@@ -1852,6 +1889,33 @@ describe("main", () => {
     ]);
     const looser = ci.replace(audit, audit.replace("=high", "=critical"));
     expect(await run({ ...validFiles(), [WORKFLOW]: looser })).toBe(1);
+  });
+
+  // The reviewer's scenario: an npm-shrinkwrap.json next to package-lock.json
+  // that locks other versions made `npm audit` pass, and this check exited 0
+  // (final review of #383).
+  it("fails a repository with an npm-shrinkwrap.json next to package-lock.json", async () => {
+    const lock = (version) => ({
+      name: "x",
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        "": { name: "x", devDependencies: { lodash: "^4.17.20" } },
+        "node_modules/lodash": { version, dev: true },
+      },
+    });
+    expect(
+      await run({
+        ...validFiles(),
+        "package-lock.json": lock("4.17.20"),
+        "npm-shrinkwrap.json": lock("4.18.1"),
+      }),
+    ).toBe(1);
+    expect(err).toEqual([
+      "Dependency policy violations:\n",
+      `  - ${shrinkwrapProblem("npm-shrinkwrap.json")}`,
+      expect.stringContaining("See "),
+    ]);
   });
 
   it("says overrides for more than one", async () => {

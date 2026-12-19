@@ -2,8 +2,14 @@ import { z } from "zod";
 import { EventType } from "@/generated/prisma";
 import { isWeekend, parseIsoDate } from "@/lib/dates";
 import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";
+import {
+  END_NOT_AFTER_START_ERROR,
+  endTimeSchema,
+  endsAfterStart,
+  startTimeSchema,
+} from "@/lib/time-schema";
 
-const timeStringSchema = z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Zeit.");
+const INVALID_TIME_ERROR = "Ungültige Zeit.";
 
 const signatureSchema = z
   .string()
@@ -18,8 +24,8 @@ export const CreateEventSchema = z
     type: z.nativeEnum(EventType),
     date: isoDateSchema,
     childIds: z.array(z.string().min(1)).default([]),
-    startTime: timeStringSchema.optional(),
-    endTime: timeStringSchema.optional(),
+    startTime: startTimeSchema(INVALID_TIME_ERROR).optional(),
+    endTime: endTimeSchema(INVALID_TIME_ERROR).optional(),
     note: z.string().max(2000).optional(),
     signaturePngBase64: signatureSchema,
   })
@@ -37,11 +43,15 @@ export const CreateEventSchema = z
           path: ["endTime"],
           message: "Endzeit fehlt.",
         });
-      if (val.startTime && val.endTime && !(val.endTime > val.startTime))
+      if (
+        val.startTime &&
+        val.endTime &&
+        !endsAfterStart(val.startTime, val.endTime)
+      )
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["endTime"],
-          message: "Ende muss nach Start liegen.",
+          message: END_NOT_AFTER_START_ERROR,
         });
     };
 
@@ -122,8 +132,8 @@ export const CreateIndirectByNameSchema = z
   .object({
     childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
     date: isoDateSchema,
-    startTime: timeStringSchema,
-    endTime: timeStringSchema,
+    startTime: startTimeSchema(INVALID_TIME_ERROR),
+    endTime: endTimeSchema(INVALID_TIME_ERROR),
     note: z
       .string()
       .trim()
@@ -131,8 +141,8 @@ export const CreateIndirectByNameSchema = z
       .max(2000),
     signaturePngBase64: signatureSchema,
   })
-  .refine((v) => v.endTime > v.startTime, {
-    message: "Ende muss nach Start liegen.",
+  .refine((v) => endsAfterStart(v.startTime, v.endTime), {
+    message: END_NOT_AFTER_START_ERROR,
     path: ["endTime"],
   });
 
@@ -145,8 +155,8 @@ export type CreateIndirectByNameInput = z.infer<
 export const CreatePoolWorkEventSchema = z
   .object({
     date: isoDateSchema,
-    startTime: timeStringSchema,
-    endTime: timeStringSchema,
+    startTime: startTimeSchema(INVALID_TIME_ERROR),
+    endTime: endTimeSchema(INVALID_TIME_ERROR),
     note: z.string().max(2000).optional(),
     signaturePngBase64: signatureSchema,
   })
@@ -157,11 +167,11 @@ export const CreatePoolWorkEventSchema = z
         path: ["date"],
         message: "Reguläre Arbeit ist nur an Werktagen möglich.",
       });
-    if (!(val.endTime > val.startTime))
+    if (!endsAfterStart(val.startTime, val.endTime))
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["endTime"],
-        message: "Ende muss nach Start liegen.",
+        message: END_NOT_AFTER_START_ERROR,
       });
   });
 

@@ -1,8 +1,11 @@
 /**
  * Pure formatting helpers for the Einsatznachweis export.
  *
- * No runtime dependencies — safe to import from the server (facade, render)
- * and from client components (the export dialog) alike.
+ * Plain code only, no server modules — safe to import from the server
+ * (facade, render) and from client components (the export dialog) alike.
+ * Times of day are read by the app's one parser in src/lib/dates.ts, and
+ * the facade counts in minutes; no hours are rounded before they are shown
+ * (#411).
  */
 
 export const MONTHS_SHORT = [
@@ -50,37 +53,6 @@ export function weekdayShort(date: Date): string {
 
 export function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
-}
-
-/** Minutes since midnight for a "HH:MM" string; 0 if malformed. */
-export function hhmmToMinutes(value: string): number {
-  const match = /^(\d{2}):(\d{2})$/.exec(value);
-  if (!match) return 0;
-  return Number(match[1]) * 60 + Number(match[2]);
-}
-
-/** Hours between two "HH:MM" strings, rounded to two decimals. */
-export function durationHours(start: string, end: string): number {
-  const minutes = hhmmToMinutes(end) - hhmmToMinutes(start);
-  return roundHours(minutes / 60);
-}
-
-/**
- * Shifts a "HH:MM" time by `deltaMinutes`, clamped to a single day
- * [00:00, 23:59]. Used for the Vor-/Nachviertelstunde billing convention.
- */
-export function shiftTime(value: string, deltaMinutes: number): string {
-  const total = Math.max(
-    0,
-    Math.min(24 * 60 - 1, hhmmToMinutes(value) + deltaMinutes),
-  );
-  const hours = Math.floor(total / 60);
-  const minutes = total % 60;
-  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-}
-
-export function roundHours(value: number): number {
-  return Math.round(value * 100) / 100;
 }
 
 /** German decimal formatting, e.g. `1.5` -> `"1,50"`. */

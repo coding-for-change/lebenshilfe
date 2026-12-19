@@ -75,6 +75,7 @@ import {
 } from "./services";
 import { UserError } from "@/lib/action-result";
 import { parseValidIsoDate } from "@/lib/iso-date";
+import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
 
 function childFieldsFromCreate(input: CreateChildInput) {
   return {
@@ -476,15 +477,30 @@ export const ChildrenFacade = {
     return createWorkEventAsAdmin(parsed, actor);
   },
 
+  /**
+   * An admin's change of an entry (updateWorkEventAsAdmin). A change may send
+   * only one of the two times, so whether the end still lies after the start
+   * is checked against the stored entry (#399), in the transaction that
+   * writes it. The transaction locks the child first (runInEntryTransaction).
+   */
   async updateWorkEventAsAdmin(
     actor: AuditActor,
     id: string,
     input: UpdateWorkEventInput,
   ) {
     const parsed = UpdateWorkEventSchema.parse(input);
+    const updated = await runInEntryTransaction(id, async (tx) => {
+      const existing = await findEventById(id, tx);
+      if (!existing) throw new UserError("Eintrag nicht gefunden.");
+      const startTime = parsed.startTime ?? existing.startTime;
+      const endTime = parsed.endTime ?? existing.endTime;
+      if (startTime && endTime && !endsAfterStart(startTime, endTime)) {
+        throw new UserError(END_NOT_AFTER_START_ERROR);
+      }
+      return updateWorkEventAsAdmin(existing, parsed, actor, tx);
+    });
     // The dialog was opened on an older state of the entry: the
     // Schulbegleiter withdrew or confirmed it since (updateWorkEventAsAdmin).
-    const updated = await updateWorkEventAsAdmin(id, parsed, actor);
     if (!updated) {
       throw new UserError(
         "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.",

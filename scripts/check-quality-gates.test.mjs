@@ -3672,7 +3672,7 @@ describe("main", () => {
     // temp folder (a link), so these tests expected nothing there, and failed
     // on the Linux runner (CI run 50413735086).
     const gateReport = (min) =>
-      `Changed-lines coverage against main (minimum ${min}%)\nCounted: the statements and branches that the changed lines touch.\n\nNo coverable lines changed.\n\nPASSED: no coverable changed lines.`;
+      `Changed-lines coverage against main (minimum ${min}%)\nCounted: the innermost statement or function and the branches around each changed line and each place where lines were deleted; for a place between statements also the statement a test had to reach for it, when that did not run.\n\nNo coverable lines changed.\n\nPASSED: no coverable changed lines.`;
     const real = (name) => readFileSync(join(REPO, "scripts", name), "utf8");
     const commitBaseCopies = (gates, changed = PRINT_ARGS) => {
       git("checkout", "-q", "main");

@@ -12,6 +12,7 @@ import {
   type SubmitMonthlyReportInput,
 } from "./schemas";
 import { logBusinessEvent, logger } from "@/lib/logger";
+import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
 import type { AuditActor } from "@/lib/audit";
 import {
   countEntriesAwaitingConfirmation,
@@ -31,11 +32,14 @@ import {
   insertPoolWorkEvent,
   insertSickEvent,
   insertWorkEvents,
+  findOverlappingEntries,
   listAllEntriesForDataExport,
   listMonthlyReportsForDataExport,
   listRemovedSignaturesForDataExport,
   listMonthlyReportsForUser,
+  runInChildTransaction,
   signWorkEvents,
+  type Db,
   softDeleteEventById,
   uploadSignature,
 } from "./services";
@@ -45,6 +49,23 @@ import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";
 import { isOpenCorrection } from "./open-correction";
 import { entriesAwaitingConfirmationMessage } from "./entries-awaiting-confirmation";
+import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+
+/**
+ * Refuses a new entry when the Schulbegleiter already has an entry for one
+ * of the children at an overlapping time (#412), naming its time. Checked
+ * once before the signature is stored, so a refused entry stores nothing,
+ * and again in the transaction that writes, after the children's lock, so
+ * two saves at the same moment can't both pass.
+ */
+async function assertNoOverlappingEntry(slots: EntrySlot[], db?: Db) {
+  for (const slot of slots) {
+    const [existing] = await findOverlappingEntries(slot, db);
+    if (existing) {
+      throw new UserError(overlapRefusal(existing, "schulbegleiter"));
+    }
+  }
+}
 
 function checkIsMonthFinished(year: number, month: number) {
   if (!isMonthOverInBerlin(year, month)) {
@@ -139,41 +160,68 @@ export const TimesheetFacade = {
     );
     assertMonthNotLocked(report);
 
+    // Work and indirect entries: one slot per child, refused if one of them
+    // is taken (#412).
+    const slots = parsed.childIds.map((childId) => ({
+      userId,
+      childId,
+      date,
+      startTime: parsed.startTime!,
+      endTime: parsed.endTime!,
+    }));
+
     if (parsed.type === "WORK") {
+      await assertNoOverlappingEntry(slots);
       const batchId = randomUUID();
       const signatureKey = `signatures/events/${userId}/${batchId}.png`;
       await uploadSignature(signatureKey, parsed.signaturePngBase64);
-      const events = await insertWorkEvents(
-        {
-          userId,
-          childIds: parsed.childIds,
-          date,
-          startTime: parsed.startTime!,
-          endTime: parsed.endTime!,
-          note: parsed.note ?? null,
-          signatureKey,
-        },
-        actor,
+      const events = await writeSignedOrDeleteSignature(
+        signatureKey,
+        userId,
+        () =>
+          runInChildTransaction(parsed.childIds, async (tx) => {
+            await assertNoOverlappingEntry(slots, tx);
+            return insertWorkEvents(
+              {
+                userId,
+                childIds: parsed.childIds,
+                date,
+                startTime: parsed.startTime!,
+                endTime: parsed.endTime!,
+                note: parsed.note ?? null,
+                signatureKey,
+              },
+              actor,
+              tx,
+            );
+          }),
       );
       return { createdCount: events.length, signatureKey };
     }
 
     if (parsed.type === "INDIRECT") {
       const childId = parsed.childIds[0];
+      await assertNoOverlappingEntry(slots);
       const eventId = randomUUID();
       const signatureKey = `signatures/events/${userId}/${eventId}.png`;
       await uploadSignature(signatureKey, parsed.signaturePngBase64);
-      await insertIndirectEvent(
-        {
-          userId,
-          childId,
-          date,
-          startTime: parsed.startTime!,
-          endTime: parsed.endTime!,
-          note: parsed.note!,
-          signatureKey,
-        },
-        actor,
+      await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+        runInChildTransaction([childId], async (tx) => {
+          await assertNoOverlappingEntry(slots, tx);
+          await insertIndirectEvent(
+            {
+              userId,
+              childId,
+              date,
+              startTime: parsed.startTime!,
+              endTime: parsed.endTime!,
+              note: parsed.note!,
+              signatureKey,
+            },
+            actor,
+            tx,
+          );
+        }),
       );
       return { createdCount: 1, signatureKey };
     }

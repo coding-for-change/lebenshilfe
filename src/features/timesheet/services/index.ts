@@ -1,10 +1,15 @@
 import "server-only";
 
-import { prisma } from "@/lib/prisma";
+import { prisma, withTransaction, type Db } from "@/lib/prisma";
 import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
 import { EventType, type Prisma } from "@/generated/prisma";
 import { entryAudit, recordAudit, type AuditActor } from "@/lib/audit";
 import { UserError } from "@/lib/action-result";
+import {
+  findOverlappingEntries as findEntriesOverlapping,
+  runInChildrenTransaction,
+  type EntrySlot,
+} from "@/lib/entry-overlap";
 import {
   WEEKDAYS,
   emptyAssignmentsByWeekday,
@@ -135,6 +140,29 @@ export async function getEventsForUserInMonth(
   return getEventsForUserInRange(userId, start, end);
 }
 
+/** The transaction client the facade hands back to these services. */
+export type { Db };
+
+/**
+ * Runs `fn` in one transaction whose first statements lock the children, as
+ * every write of a child's entries that checks the others does (#412,
+ * runInChildrenTransaction).
+ */
+export async function runInChildTransaction<T>(
+  childIds: string[],
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInChildrenTransaction(prisma, childIds, fn);
+}
+
+/**
+ * The person's live work and indirect entries for the child on the day that
+ * overlap the slot's time, earliest first (src/lib/entry-overlap.ts).
+ */
+export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
+  return findEntriesOverlapping(db, slot);
+}
+
 // One row per child, created one by one (not createMany) so every entry's id
 // goes into its audit record.
 export async function insertWorkEvents(
@@ -148,8 +176,9 @@ export async function insertWorkEvents(
     signatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
-  return prisma.$transaction(async (tx) => {
+  return withTransaction(db, async (tx) => {
     const events = [];
     for (const childId of args.childIds) {
       events.push(
@@ -196,8 +225,12 @@ type NewEvent = {
 };
 
 // Creates one entry and its audit record in one transaction.
-async function insertEventWithAudit(data: NewEvent, actor: AuditActor) {
-  return prisma.$transaction(async (tx) => {
+async function insertEventWithAudit(
+  data: NewEvent,
+  actor: AuditActor,
+  db?: Db,
+) {
+  return withTransaction(db, async (tx) => {
     const event = await tx.event.create({ data });
     await recordAudit(tx, entryAudit("ENTRY_CREATED", actor, event));
     return event;
@@ -267,6 +300,7 @@ export async function insertIndirectEvent(
     signatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
   return insertEventWithAudit(
     {
@@ -280,6 +314,7 @@ export async function insertIndirectEvent(
       signatureKey: args.signatureKey,
     },
     actor,
+    db,
   );
 }
 

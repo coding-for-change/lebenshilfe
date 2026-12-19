@@ -50,6 +50,9 @@ const NOVEMBER = { year: 2026, month: 11 };
 const OCTOBER = { year: 2026, month: 10 };
 const CANNOT = "Die Korrektur kann nicht zurückgenommen werden:";
 const OVERLAP = `${CANNOT} Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.`;
+/** An admin's restore over a time the Schulbegleiter has for the child (#412). */
+const takenForAdmin = (span: string) =>
+  `Für diese Zeit hat die Schulbegleitung bei diesem Kind bereits einen Eintrag (${span}).`;
 const CHANGED =
   "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.";
 /** A restore whose versions changed since the admin was told (#396). */
@@ -616,10 +619,19 @@ describeDb("taking back a correction", () => {
     // the Schulbegleiter records the morning again.
     ok(await deleteWorkEventAsAdminAction(correction.id));
     const again = await recordMorning();
-    // Later an admin restores the correction from the history (it is
-    // unsigned, so there is no prompt).
+    // Later an admin restores the correction from the history. Since #412
+    // the restore is refused: the morning is entered again. Data stored
+    // before can still hold both, so the correction is brought back as the
+    // restore did (it is unsigned), to check that the take-back refuses too.
     actAs(admin);
-    ok(await restoreWorkEventAsAdminAction(correction.id));
+    expect(await restoreWorkEventAsAdminAction(correction.id)).toEqual({
+      ok: false,
+      error: takenForAdmin("08:00–12:00"),
+    });
+    await prisma.event.update({
+      where: { id: correction.id },
+      data: { deleted: false },
+    });
 
     await expectRefused(correction.id, OVERLAP);
     await expectBilledOnce(again.id);
@@ -632,8 +644,16 @@ describeDb("taking back a correction", () => {
     actAs(sb);
     ok(await deleteEventAction(original.id));
     const again = await recordMorning();
+    // Refused since #412, as in V1; brought back directly as stored data.
     actAs(admin);
-    ok(await restoreWorkEventAsAdminAction(correction.id));
+    expect(await restoreWorkEventAsAdminAction(correction.id)).toEqual({
+      ok: false,
+      error: takenForAdmin("08:00–12:00"),
+    });
+    await prisma.event.update({
+      where: { id: correction.id },
+      data: { deleted: false },
+    });
 
     await expectRefused(correction.id, OVERLAP);
     await expectBilledOnce(again.id);

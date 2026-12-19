@@ -482,14 +482,14 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-19
 - **Decision:** The global coverage floor rises in steps. First to 55/50/45/55 (statements, branches, functions, lines). Next, local test runs start a throwaway MySQL in Docker by themselves and fail without Docker, instead of silently skipping the database tests. Then the floor rises to the full run's coverage, rounded down (73/70/67/73 when it was set). Changed lines stay held to 80%.
 - **Why:** A floor far below the real coverage lets coverage drop unnoticed, and only a run with the database tests measures the real coverage (to confirm).
-- **Status:** The first step is built in [#462]; the local database and the higher floor are planned, no issue yet.
+- **Status:** The first step is built in [#462]; the local database and the higher floor are planned in [#485].
 
 ### Local test runs include the database tests
 
 - **Date:** 2026-12-19
 - **Decision:** Local test runs always include the database tests; there's no silent skip any more. Without Docker and without a test database of your own, the run fails.
 - **Why:** A local run that quietly skipped the database tests looked green while it tested less than CI (to confirm).
-- **Status:** Planned; no issue yet.
+- **Status:** Planned in [#485].
 
 ### The changed-lines gate is strict
 
@@ -515,9 +515,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 ### Frozen CI jobs only get stricter
 
 - **Date:** 2026-12-19 (first built 2026-12-18)
-- **Decision:** The dependency audit job, the test job and the "All required CI passed" job must match canonical copies kept in their check scripts. A change that only makes a job stricter goes in one pull request, together with the same change to the canonical copy, and becomes the floor that later pull requests can't lower. The change to the canonical copy still needs a "yes" in the agent hook. "All required CI passed" is a required check on main.
+- **Decision:** The dependency audit job, the test job, the browser-test (`e2e`) job and the "All required CI passed" job must match canonical copies kept in their check scripts. A change that only makes a job stricter goes in one pull request, together with the same change to the canonical copy, and becomes the floor that later pull requests can't lower. The change to the canonical copy still needs a "yes" in the agent hook. "All required CI passed" is a required check on main.
 - **Why:** The gates only work if nobody can lower them quietly.
-- **Status:** Built in [#383] and [#392]. See [AGENTS.md], section 7.
+- **Status:** Built in [#383] and [#392]; the `e2e` job in [#418], not merged yet. See [AGENTS.md], section 7.
 
 ### Neutral changes to a frozen job need a recorded approval
 
@@ -599,7 +599,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 ### Browser tests are a required check, and a flaky one fails
 
 - **Date:** 2026-12-19
-- **Decision:** The browser tests are a required check. Their `e2e` CI job is frozen like the test job: it may only get stricter. New browser tests can be added freely, with no change to the job. A test that passes only on a retry is flaky, and a flaky test fails the job: fix the cause, never raise the retries or the timeouts. The retries (at most two) stay, only to tell a flaky test from a broken one.
+- **Decision:** The browser tests are a required check. Their `e2e` CI job is frozen like the test job: it may only get stricter. New browser tests can be added freely, with no change to the job. A test that passes only on a retry is flaky, and a flaky test fails the job: fix the cause, never raise the retries or the timeouts. The retries (at most two) stay, only to tell a flaky test from a broken one. The check holds the limits too: at most 2 retries in CI, time limits in `playwright.config.ts` that only go down, a `test:e2e` script that is exactly `playwright test`, and no `retries:`, `timeout:`, `.setTimeout(`, `.slow(`, `.fixme(` or `.fail(` in code below `e2e/`.
 - **Why:** A browser test that sometimes fails is soon ignored, and then it catches nothing (to confirm).
 - **Status:** Planned in [#418], not merged yet.
 
@@ -731,3 +731,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#462]: https://github.com/coding-for-change/lebenshilfe/pull/462
 [#466]: https://github.com/coding-for-change/lebenshilfe/issues/466
 [#471]: https://github.com/coding-for-change/lebenshilfe/issues/471
+[#485]: https://github.com/coding-for-change/lebenshilfe/pull/485

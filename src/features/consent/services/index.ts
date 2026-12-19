@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 
 // Appends a consent decision. The log is append-only: a withdrawal is a new row

@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { todayIsoBerlin } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -88,10 +89,10 @@ export function SignaturePadDialog({
     await onConfirm(data);
   };
 
-  const today = new Date();
-  const stamp = `${String(today.getDate()).padStart(2, "0")}.${String(
-    today.getMonth() + 1,
-  ).padStart(2, "0")}.${today.getFullYear()}`;
+  // The signing date by the Berlin clock, like "today" everywhere else in the
+  // time recording, whatever time zone the device is set to.
+  const [year, month, day] = todayIsoBerlin().split("-");
+  const stamp = `${day}.${month}.${year}`;
 
   return (
     <Dialog

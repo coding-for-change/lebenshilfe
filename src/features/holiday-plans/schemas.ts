@@ -1,6 +1,5 @@
 import { z } from "zod";
-
-const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ungültiges Datum.");
+import { isoDateSchema } from "@/lib/iso-date-schema";
 
 const optionalString = (max: number) =>
   z
@@ -14,8 +13,8 @@ const optionalString = (max: number) =>
 const entryRange = z
   .object({
     name: optionalString(200),
-    startDate: dateString,
-    endDate: dateString,
+    startDate: isoDateSchema,
+    endDate: isoDateSchema,
   })
   .superRefine((val, ctx) => {
     if (val.endDate < val.startDate) {
@@ -45,8 +44,8 @@ export const HolidayEntrySchema = z
   .object({
     planId: z.string().min(1),
     name: optionalString(200),
-    startDate: dateString,
-    endDate: dateString,
+    startDate: isoDateSchema,
+    endDate: isoDateSchema,
   })
   .superRefine((val, ctx) => {
     if (val.endDate < val.startDate) {

@@ -20,6 +20,7 @@ import {
   FieldError,
   FieldLabel,
 } from "@/components/ui/field";
+import { isValidIsoDate, type IsoDate } from "@/lib/dates";
 import { formatDate } from "@/lib/utils";
 import { createHolidayPlanAction } from "../actions";
 import { CreateHolidayPlanSchema } from "../schemas";
@@ -30,8 +31,8 @@ import {
 
 type DraftEntry = {
   name: string | null;
-  startDate: string;
-  endDate: string;
+  startDate: IsoDate;
+  endDate: IsoDate;
 };
 
 type Props = {
@@ -67,17 +68,14 @@ export function HolidayPlanCreateDialog({
   }
 
   function addEntry() {
-    if (!range.startDate || !range.endDate) {
+    const { startDate, endDate } = range;
+    if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) {
       toast.error("Bitte einen Zeitraum wählen.");
       return;
     }
     setEntries((prev) => [
       ...prev,
-      {
-        name: entryName.trim() || null,
-        startDate: range.startDate,
-        endDate: range.endDate,
-      },
+      { name: entryName.trim() || null, startDate, endDate },
     ]);
     setRange({ startDate: "", endDate: "" });
     setEntryName("");

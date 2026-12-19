@@ -1,5 +1,13 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
+import {
+  ANY_YEAR,
+  BERLIN_TIME_ZONE,
+  isValidIsoDate,
+  parseIsoDate,
+  startOfDayUtc,
+  type IsoDate,
+} from "./dates";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -15,56 +23,111 @@ export function getInitials(name: string) {
     .toUpperCase();
 }
 
+// Calendar dates (a `YYYY-MM-DD` string or a UTC-midnight Date) are formatted
+// in UTC, so every device shows the same date, whatever its time zone.
 const dateFormatter = new Intl.DateTimeFormat("de-DE", {
   day: "2-digit",
   month: "2-digit",
   year: "numeric",
+  timeZone: "UTC",
 });
 
 const monthYearLongFormatter = new Intl.DateTimeFormat("de-DE", {
   year: "numeric",
   month: "long",
+  timeZone: "UTC",
 });
 
 const shortDateWithWeekdayFormatter = new Intl.DateTimeFormat("de-DE", {
   weekday: "short",
   day: "2-digit",
   month: "2-digit",
+  timeZone: "UTC",
 });
 
-// `YYYY-MM-DD` strings are interpreted as local midnight to avoid a TZ shift
-// pulling the date back a day in negative-UTC zones.
-function toDate(value: Date | string): Date {
-  if (value instanceof Date) return value;
-  return /^\d{4}-\d{2}-\d{2}$/.test(value)
-    ? new Date(`${value}T00:00:00`)
-    : new Date(value);
+// Points in time (`createdAt` and the like) by the Berlin clock.
+const berlinDateFormatter = new Intl.DateTimeFormat("de-DE", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  timeZone: BERLIN_TIME_ZONE,
+});
+
+/**
+ * Throws unless `value` is the UTC midnight of a calendar date (an invalid
+ * Date included). `forPointInTime` names the function to use instead.
+ */
+function assertUtcMidnight(value: Date, forPointInTime: string): void {
+  if (startOfDayUtc(value).getTime() !== value.getTime()) {
+    throw new RangeError(
+      `Not a calendar date (UTC midnight): ${String(value.getTime())}. Use ${forPointInTime} for a point in time.`,
+    );
+  }
 }
 
-export function formatDate(value: Date | string): string {
-  return dateFormatter.format(toDate(value));
+/**
+ * The UTC midnight of a calendar date. Throws for anything else, rather than
+ * show the wrong day: these formatters read the date in UTC, so a timestamp
+ * (`createdAt` at 00:30 in Berlin is still the day before in UTC) or a
+ * date-time without a zone (read in the device's time zone) would come out a
+ * day early or late. Use `formatDateInBerlin` for a point in time.
+ */
+function toCalendarDate(value: IsoDate | Date): Date {
+  if (value instanceof Date) {
+    assertUtcMidnight(value, "formatDateInBerlin");
+    return value;
+  }
+  // Any year: these show a date, and a stored typo year must still show.
+  if (!isValidIsoDate(value, ANY_YEAR)) {
+    throw new RangeError(
+      `Not a calendar date (YYYY-MM-DD): "${value}". Use formatDateInBerlin for a point in time.`,
+    );
+  }
+  return parseIsoDate(value);
 }
 
-export function formatMonthYearLong(value: Date | string): string {
-  return monthYearLongFormatter.format(toDate(value));
+/** DD.MM.YYYY of a calendar date: `YYYY-MM-DD` or a UTC-midnight Date. */
+export function formatDate(value: IsoDate | Date): string {
+  return dateFormatter.format(toCalendarDate(value));
 }
 
-export function formatShortDateWithWeekday(value: Date | string): string {
-  return shortDateWithWeekdayFormatter.format(toDate(value));
+/** "Dezember 2026" of a calendar date: `YYYY-MM-DD` or a UTC-midnight Date. */
+export function formatMonthYearLong(value: IsoDate | Date): string {
+  return monthYearLongFormatter.format(toCalendarDate(value));
 }
 
-/** YYYY-MM-DD using UTC components. Use for `@db.Date` values from Prisma. */
-export function formatIsoDateUtc(date: Date): string {
-  const y = date.getUTCFullYear();
+/** "Di., 01.12." of a calendar date: `YYYY-MM-DD` or a UTC-midnight Date. */
+export function formatShortDateWithWeekday(value: IsoDate | Date): string {
+  return shortDateWithWeekdayFormatter.format(toCalendarDate(value));
+}
+
+/**
+ * DD.MM.YYYY of a point in time (a Date or an ISO timestamp, e.g. `createdAt`)
+ * by the Berlin clock: 23:30 UTC on 30 November is already 1 December.
+ */
+export function formatDateInBerlin(value: Date | string): string {
+  return berlinDateFormatter.format(new Date(value));
+}
+
+/**
+ * A calendar date as `YYYY-MM-DD`: a `@db.Date` value from Prisma, or another
+ * UTC-midnight Date (`parseIsoDate`, `startOfDayUtc`). The year always has four
+ * digits, so a stored `0202-09-01` comes back as `"0202-09-01"`, which the
+ * formatters above accept.
+ *
+ * Throws for any other Date, rather than give the wrong day: a point in time
+ * such as `createdAt` has no calendar date of its own (00:30 in Berlin is
+ * still the day before in UTC). Use `isoDateInBerlin` for one.
+ */
+export function formatIsoDateUtc(date: Date): IsoDate {
+  assertUtcMidnight(date, "isoDateInBerlin");
+  const y = String(date.getUTCFullYear()).padStart(4, "0");
   const m = String(date.getUTCMonth() + 1).padStart(2, "0");
   const d = String(date.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-/** YYYY-MM-DD using local components. Use for user-picked Date values. */
-export function formatIsoDateLocal(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  const iso = `${y}-${m}-${d}`;
+  // Only a year outside 0000–9999 gets here (MySQL's DATE stops at 9999).
+  if (!isValidIsoDate(iso, ANY_YEAR)) {
+    throw new RangeError(`Year outside 0000–9999: "${iso}".`);
+  }
+  return iso;
 }

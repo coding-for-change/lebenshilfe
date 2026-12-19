@@ -4,7 +4,7 @@ import { prisma } from "../src/lib/prisma";
  * Seed one or more children and assign them to a Schulbegleiter (by email).
  *
  * Usage:
- *   npx tsx scripts/seed-children.ts <schulbegleiter-email> [--schedules]
+ *   npx tsx --tsconfig tsconfig.scripts.json scripts/seed-children.ts <schulbegleiter-email> [--schedules]
  *
  * By default seeds two children: "Lena Fischer" and "Max Huber".
  * With --schedules, also adds a simple weekly schedule for each.
@@ -15,7 +15,7 @@ async function run() {
 
   if (!email) {
     console.error(
-      "Usage: npx tsx scripts/seed-children.ts <schulbegleiter-email> [--schedules]",
+      "Usage: npx tsx --tsconfig tsconfig.scripts.json scripts/seed-children.ts <schulbegleiter-email> [--schedules]",
     );
     process.exit(1);
   }

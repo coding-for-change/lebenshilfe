@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 import { downloadObject } from "@/lib/storage";
 import { recordAudit, type AuditEntry } from "@/lib/audit";
@@ -64,6 +66,40 @@ export async function listAuditRecordsForChild(
       OR: [{ childId }, { objectType: "Child", objectId: childId }],
     },
     select: auditSelect,
+    orderBy: { id: "asc" },
+  });
+}
+
+/**
+ * The `ENTRY_RESTORED` records, oldest first, of the given entries and of
+ * every entry restored while it was the given user's (wherever it is now).
+ */
+export async function listEntryRestoreRecords(args: {
+  subjectUserId: string;
+  eventIds: string[];
+}) {
+  const restoredWhileTheirs = await prisma.auditLog.findMany({
+    where: {
+      action: "ENTRY_RESTORED",
+      objectType: "Event",
+      subjectUserId: args.subjectUserId,
+    },
+    select: { objectId: true },
+  });
+  const eventIds = [
+    ...new Set([
+      ...args.eventIds,
+      ...restoredWhileTheirs.flatMap((r) => (r.objectId ? [r.objectId] : [])),
+    ]),
+  ];
+  if (eventIds.length === 0) return [];
+  return prisma.auditLog.findMany({
+    where: {
+      action: "ENTRY_RESTORED",
+      objectType: "Event",
+      objectId: { in: eventIds },
+    },
+    select: { objectId: true, subjectUserId: true, details: true },
     orderBy: { id: "asc" },
   });
 }

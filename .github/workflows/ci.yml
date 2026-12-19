@@ -15,20 +15,46 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # Full history, so the policy check can compare its canonical copy of
+      # this job with the base branch's (origin/$GITHUB_BASE_REF).
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: "22"
 
+      # Fails when an npm override is not approved in
+      # .github/dependency-overrides.json, when this job or the workflow's
+      # `on:` or `env:` differ from what the audit needs, when the workflow
+      # has another top-level key (such as `defaults:`), or when the
+      # repository contains an .npmrc. The script holds the canonical copy of
+      # this job: change both or neither. In a pull request that copy may
+      # only get stricter than the base branch's: a stricter --audit-level,
+      # and steps added after the last one that only run a command (run: and
+      # shell: bash). So a stricter job changes the copy too and becomes the
+      # floor. See "Dependency overrides and the audit gate" in AGENTS.md.
+      # Each step names its shell: a step's own `shell:` wins over any
+      # `defaults: run: shell:`, so a no-op shell there (such as
+      # `shell: "true {0}"`) cannot make this check pass without running.
+      - name: Check dependency overrides and the audit gate
+        run: node scripts/check-dependency-policy.mjs
+        shell: bash
+
       # Fails the build on any high/critical advisory in the committed lockfile.
       # Reads package-lock.json directly, so no install step is required.
+      # The flags win over any .npmrc or NPM_CONFIG_* variable: --include keeps
+      # dev, optional and peer dependencies in the audit (the production image
+      # ships them all), --offline=false makes it ask the registry, and
+      # --package-lock=true makes it check the locked versions.
       # Dependabot (see .github/dependabot.yml) opens patch PRs weekly to keep
       # dependencies ahead of this gate.
       - name: Audit dependencies (fail on high/critical)
-        run: npm audit --audit-level=high
+        run: npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true
+        shell: bash
 
   docker-build:
     name: Docker Image Build
@@ -69,6 +95,10 @@ jobs:
     env:
       TEST_DATABASE_URL: mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test
 
+    # Each step that runs a command names its shell: a step's own `shell:`
+    # wins over any `defaults: run: shell:`, so a no-op shell there (such as
+    # `shell: "true {0}"`) cannot make the tests or the gates pass without
+    # running.
     steps:
       # Full history, so the changed-lines check can diff against the base.
       - name: Checkout repository
@@ -84,12 +114,15 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        shell: bash
 
       - name: Generate Prisma Client
         run: npx prisma generate
+        shell: bash
 
       - name: Apply migrations to the test database
         run: npx prisma migrate deploy
+        shell: bash
         env:
           DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
 
@@ -97,16 +130,41 @@ jobs:
       # vitest.config.mts.
       - name: Run tests with coverage
         run: npm run test:coverage
+        shell: bash
 
       # At least 80% of what the lines a pull request adds or changes touch
-      # must be covered: for each line, the innermost statement around it and
-      # every branch around it. Also runs when the floor above failed, so the
-      # PR shows which lines need tests.
+      # must be covered: for each line, the innermost statement or function
+      # around it and every branch around it; the same for each place where
+      # lines were deleted. A place between statements (a deletion, a comment)
+      # also needs the statement a test had to reach for it to have run. Also
+      # runs when the floor above failed, so the PR shows which lines need
+      # tests.
       - name: Check coverage of changed lines
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           BASE_REF: ${{ github.base_ref }}
         run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80
+        shell: bash
+
+      # Fails when the pull request weakens a test gate: a lower coverage
+      # threshold or --min, a smaller coverage scope, a change to this job or
+      # the all-required job (both are frozen to a canonical copy in the
+      # script, which may only get stricter than the base branch's: a higher
+      # --min, steps added after the last one that only run a command; a job
+      # added to the needs needs no change there), another Vitest config,
+      # coverage ignore hints without an entry each, any .skip, .only, .fails
+      # or .todo, a test file renamed to a non-test name, a test that was
+      # skipped or a test file that did not run, or no TEST_DATABASE_URL here.
+      # It then runs the base branch's copies of itself and of the
+      # changed-lines gate, as a second opinion. A deliberate exception, where
+      # one is possible, needs an entry in .github/quality-gate-exceptions.json.
+      # See "Test coverage and the test gates" in AGENTS.md.
+      - name: Check that the test gates are not weakened
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json
+        shell: bash
 
       - name: Upload coverage report
         if: ${{ !cancelled() }}
@@ -199,8 +257,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # Full history, so the Server Action guard check can read the table at
+      # the merge base with the base branch (or with the commit before a push).
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -226,6 +288,18 @@ jobs:
       - name: Check that Server Actions are called through runAction
         run: node scripts/check-action-calls.mjs
 
+      # Also compares scripts/action-guards.json with its copy on the base: on
+      # a pull request the base branch, on a push to main the commit main
+      # pointed at before. An entry that lets more people call an action
+      # needs a person's approval recorded next to it (AGENTS.md, section 8).
+      - name: Check that every Server Action starts with the sign-in or role check listed for it
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: node scripts/check-action-guards.mjs --base "$BASE"
+
+      - name: Check the dependency graph is up to date
+        run: node scripts/generate-dependency-graph.mjs --check
+
       - name: Build Application
         run: npm run build
 
@@ -242,6 +316,8 @@ jobs:
       - name: Check that every job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
+        # Its own shell, so no `defaults:` can make this step a no-op.
+        shell: bash
         run: |
           set -euo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'

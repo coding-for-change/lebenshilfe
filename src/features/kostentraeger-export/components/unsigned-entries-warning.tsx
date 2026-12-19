@@ -45,7 +45,7 @@ export function UnsignedEntriesWarning({
               className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3 py-2"
             >
               <span className="font-medium">
-                {formatShortDateWithWeekday(`${e.date}T00:00:00`)}
+                {formatShortDateWithWeekday(e.date)}
                 {e.startTime && e.endTime
                   ? ` · ${e.startTime}–${e.endTime}`
                   : ""}

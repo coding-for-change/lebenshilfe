@@ -5,11 +5,9 @@ import { Role } from "@/generated/prisma";
 import {
   cancelChildSickAction,
   reportChildSickAction,
-  searchAssignedChildrenAction,
 } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
-  asText,
   assign,
   createAbsence,
   createChild,
@@ -23,8 +21,7 @@ import {
 } from "./helpers";
 
 // What a Schulbegleiter reports about the children in their care: a child's
-// sick day (health data about a minor) and the child search of the entry form.
-// A Schulbegleiter may only reach children assigned to them, on an assigned
+// sick day (health data about a minor). A Schulbegleiter may only reach children assigned to them, on an assigned
 // weekday or on the date of a Vertretung.
 //
 // The reporter may withdraw a report up to and including the day of the
@@ -43,7 +40,7 @@ const NOT_YOURS = "Krankmeldung nicht gefunden oder nicht von dir erstellt.";
 const TOO_LATE =
   "Rücknahme ist nur bis zum Tag der Abwesenheit oder am Tag der Meldung möglich.";
 
-describeDb("a Schulbegleiter's sick reports and child search", () => {
+describeDb("a Schulbegleiter's sick reports", () => {
   let sb: TestUser;
   let sbProfileId: string;
   let other: TestUser;
@@ -349,54 +346,6 @@ describeDb("a Schulbegleiter's sick reports and child search", () => {
 
       expect(await prisma.childAbsence.count()).toBe(1);
       expect(revalidatePath).not.toHaveBeenCalled();
-    });
-  });
-
-  describe("searching children for the entry form", () => {
-    it("finds only the caller's own children, by first or last name, with nothing but the name", async () => {
-      // Assigned on two weekdays, found once. The other Schulbegleiter's
-      // child and an unassigned child match the query but stay hidden.
-      await assign(child.id, sbProfileId, 1);
-      await createChild({
-        firstName: "Benedikt",
-        lastName: "Niemand",
-        bescheid: "Bescheid eines fremden Kindes",
-      });
-      const ownWithRecord = await createChild({
-        firstName: "Anna",
-        lastName: "Beispielhaft",
-        bescheid: "Bescheid im Datensatz",
-        bemerkung: "Bemerkung im Datensatz",
-      });
-      await assign(ownWithRecord.id, sbProfileId, 2);
-      await prisma.child.update({
-        where: { id: otherChild.id },
-        data: { firstName: "Ben" },
-      });
-
-      actAs(sb);
-      const byFirstName = ok(await searchAssignedChildrenAction("Ben"));
-      const byLastName = ok(await searchAssignedChildrenAction("Beispiel"));
-
-      expect(byFirstName).toEqual([
-        { id: child.id, firstName: "Ben", lastName: "Beispiel" },
-      ]);
-      expect(byLastName).toEqual([
-        { id: child.id, firstName: "Ben", lastName: "Beispiel" },
-        { id: ownWithRecord.id, firstName: "Anna", lastName: "Beispielhaft" },
-      ]);
-      expect(asText(byLastName)).not.toMatch(/Bescheid|Bemerkung/);
-      expect(ok(await searchAssignedChildrenAction("   "))).toEqual([]);
-    });
-
-    it("gives admins nothing and refuses anonymous callers", async () => {
-      actAs(admin);
-      expect(ok(await searchAssignedChildrenAction("Ben"))).toEqual([]);
-
-      actAs(null);
-      await expect(searchAssignedChildrenAction("Ben")).rejects.toThrow(
-        "test auth guard: not signed in",
-      );
     });
   });
 });

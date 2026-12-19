@@ -38,7 +38,6 @@ import {
   findAbsenceById,
   findAbsenceByIdAndCreator,
   findChildById,
-  searchAssignedChildrenByName,
   getAssignmentCoverage,
   getVertretungCoverage,
   listAbsencesForChild,
@@ -251,12 +250,6 @@ export const ChildrenFacade = {
     if (!(await childExists(childId))) {
       throw new UserError("Kind nicht gefunden.");
     }
-  },
-
-  // Search children currently assigned to a given Schulbegleiter (used by the
-  // timesheet entry form to pick a child for indirect work).
-  async searchAssignedChildren(userId: string, query: string) {
-    return searchAssignedChildrenByName(userId, query);
   },
 
   async create(input: CreateChildInput) {

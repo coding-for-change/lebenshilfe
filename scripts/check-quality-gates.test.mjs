@@ -2339,6 +2339,7 @@ describe("test files that did not run", () => {
       "scripts/**/*.test.{ts,mjs}",
       ".claude/hooks/**/*.test.{ts,mjs}",
       "src/**/*.test.tsx",
+      "tests/**/*.test.tsx",
     ]);
     // A narrower include on the head does not narrow what must run.
     const narrowed = replace(config, '"tests/**/*.test.ts",\n', "");

@@ -12,6 +12,7 @@ import {
   auditRecords,
   createChild,
   createEntry,
+  createPool,
   createSchoolAssistant,
   createUser,
   describeDb,
@@ -232,17 +233,7 @@ describeDb("audit log: exports", () => {
   });
 
   it("records a pool export with one file per Schulbegleiter", async () => {
-    const kostentraeger = await prisma.kostentraeger.create({
-      data: { name: "Kostenträger" },
-    });
-    const school = await prisma.school.create({ data: { name: "Schule" } });
-    const pool = await prisma.pool.create({
-      data: {
-        name: "Pool Süd",
-        schoolId: school.id,
-        kostentraegerId: kostentraeger.id,
-      },
-    });
+    const pool = await createPool({ name: "Pool Süd" });
     const second = await createUser(Role.SCHOOL_ASSISTANT, {
       name: "Anna Zweite",
     });
@@ -286,17 +277,7 @@ describeDb("audit log: exports", () => {
   });
 
   it("records a pool export", async () => {
-    const kostentraeger = await prisma.kostentraeger.create({
-      data: { name: "Kostenträger" },
-    });
-    const school = await prisma.school.create({ data: { name: "Schule" } });
-    const pool = await prisma.pool.create({
-      data: {
-        name: "Pool",
-        schoolId: school.id,
-        kostentraegerId: kostentraeger.id,
-      },
-    });
+    const pool = await createPool();
     await createEntry({
       userId: sb.id,
       poolId: pool.id,

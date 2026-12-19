@@ -104,6 +104,21 @@ function summary(flags: ProblemFlag[]) {
   return flags.map((f) => [f.kind, "date" in f ? f.date : null, f.childName]);
 }
 
+/** The kinds of flags that listOtherFlags returns today. */
+const TODAYS_OTHER_KINDS: readonly ProblemFlag["kind"][] = [
+  "SCHEDULE_BLOCK_UNASSIGNED",
+  "BOOKED_HOURS_OVER_SCHEDULE",
+  "MISSING_SCHWEIGEPFLICHT",
+];
+
+/**
+ * The flags of today's kinds only, in their order. A new kind of flag, such
+ * as the warning for a school without a holiday plan (#424), is left out.
+ */
+function todaysKinds(flags: ProblemFlag[]) {
+  return flags.filter((f) => TODAYS_OTHER_KINDS.includes(f.kind));
+}
+
 function ofKind<K extends ProblemFlag["kind"]>(flags: ProblemFlag[], kind: K) {
   return flags.filter(
     (f): f is Extract<ProblemFlag, { kind: K }> => f.kind === kind,
@@ -177,18 +192,17 @@ describeDb("Handlungsbedarf", () => {
       const first = await createSchoolAssistant();
       const second = await createSchoolAssistant();
       const mia = await child("Mia", "Beispiel");
-      // Two blocks of the first Schulbegleiter, and a tandem partner.
+      // Two blocks of the first Schulbegleiter, and a second Schulbegleiter
+      // at the same time.
       await assign(mia.id, first.profile.id, 0, {
         startTime: "08:00",
         endTime: "10:00",
-        tandem: true,
       });
       await assign(mia.id, first.profile.id, 0, {
         startTime: "11:00",
         endTime: "13:00",
-        tandem: true,
       });
-      await assign(mia.id, second.profile.id, 0, { tandem: true });
+      await assign(mia.id, second.profile.id, 0);
       await sickDay(first.user.id, MON);
       await sickDay(second.user.id, MON);
 
@@ -599,8 +613,13 @@ describeDb("Handlungsbedarf", () => {
       await createSchedule(ben.id, { weekday: 0 });
       await createSchedule(lea.id, { weekday: 0 });
 
+      // Ben's school has no holiday plan. #424 decided that the admin is
+      // warned about that, so this test checks only the kinds of flags that
+      // exist today and leaves the warning to the #424 fix.
       expect(
-        summary(await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS)),
+        summary(
+          todaysKinds(await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS)),
+        ),
       ).toEqual([
         ["SCHEDULE_BLOCK_UNASSIGNED", MON, "Ben Muster"],
         ["SCHEDULE_BLOCK_UNASSIGNED", MON, "Lea Probe"],

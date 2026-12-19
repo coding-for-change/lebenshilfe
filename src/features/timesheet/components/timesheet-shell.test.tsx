@@ -579,7 +579,7 @@ describe("SchoolAssistantApp: entries to confirm", () => {
         name: "Freigabe — November 2026",
       });
       expect(within(handover).getByRole("alert")).toHaveTextContent(
-        "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfe sie zuerst.",
+        "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfen Sie sie zuerst.",
       );
 
       await user.click(

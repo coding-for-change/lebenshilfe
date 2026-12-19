@@ -7,6 +7,6 @@
 // hand-over dialog shows it.
 export function entriesAwaitingConfirmationMessage(count: number): string {
   return count === 1
-    ? "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfe sie zuerst."
-    : `Es gibt noch ${count} offene Korrekturen in diesem Monat. Bitte prüfe sie zuerst.`;
+    ? "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfen Sie sie zuerst."
+    : `Es gibt noch ${count} offene Korrekturen in diesem Monat. Bitte prüfen Sie sie zuerst.`;
 }

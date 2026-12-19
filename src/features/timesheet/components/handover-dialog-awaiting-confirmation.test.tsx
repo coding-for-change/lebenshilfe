@@ -14,7 +14,7 @@ vi.mock("../actions", () => ({
 }));
 
 const ONE_OPEN =
-  "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfe sie zuerst.";
+  "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfen Sie sie zuerst.";
 
 function renderDialog(awaitingConfirmationCount?: number) {
   const onOpenChange = vi.fn();
@@ -58,7 +58,7 @@ describe("the hand-over dialog with open corrections (#466)", () => {
     renderDialog(3);
 
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Es gibt noch 3 offene Korrekturen in diesem Monat. Bitte prüfe sie zuerst.",
+      "Es gibt noch 3 offene Korrekturen in diesem Monat. Bitte prüfen Sie sie zuerst.",
     );
   });
 
@@ -124,7 +124,7 @@ describe("the hand-over dialog with open corrections (#466)", () => {
       });
 
       expect(within(dialog).getByRole("alert")).toHaveTextContent(
-        "Es gibt noch 2 offene Korrekturen in diesem Monat. Bitte prüfe sie zuerst.",
+        "Es gibt noch 2 offene Korrekturen in diesem Monat. Bitte prüfen Sie sie zuerst.",
       );
       await user.click(
         within(dialog).getByRole("button", { name: "Korrekturen prüfen" }),

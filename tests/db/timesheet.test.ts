@@ -633,7 +633,7 @@ describeDb("timesheet entries", () => {
       expect(await submitMonthlyReportAction(november)).toEqual({
         ok: false,
         error:
-          "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfe sie zuerst.",
+          "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfen Sie sie zuerst.",
       });
 
       expect(await databaseSnapshot()).toEqual(before);
@@ -652,7 +652,7 @@ describeDb("timesheet entries", () => {
       expect(await submitMonthlyReportAction(november)).toEqual({
         ok: false,
         error:
-          "Es gibt noch 2 offene Korrekturen in diesem Monat. Bitte prüfe sie zuerst.",
+          "Es gibt noch 2 offene Korrekturen in diesem Monat. Bitte prüfen Sie sie zuerst.",
       });
       expect(await prisma.monthlyReport.count()).toBe(0);
     });

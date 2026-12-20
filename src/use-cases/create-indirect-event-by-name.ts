@@ -3,8 +3,10 @@
  *
  * Mirrors the Vertretung-style free-text UX: the SB types the child's name
  * and the server resolves it via exact match against the Child table.
- *  - Exakter Match → INDIRECT-Event wird direkt erstellt (createTimesheetEvent).
- *  - Kein Match → Antrag landet als PENDING in der Admin-Queue
+ *  - Genau ein Kind passt exakt → INDIRECT-Event wird direkt erstellt
+ *    (createTimesheetEvent).
+ *  - Kein Match, oder der Name passt auf mehrere Kinder → Antrag landet als
+ *    PENDING in der Admin-Queue
  *    (PendingVertretungRequest mit kind=INDIRECT). Admin ordnet das Kind
  *    nachträglich zu, das Event wird beim Resolve erzeugt.
  *

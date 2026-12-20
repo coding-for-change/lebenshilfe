@@ -163,7 +163,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-19
 - **Decision:** If the child is already reported sick for that day, a second report is refused politely ("Das Kind ist für diesen Tag bereits krankgemeldet."). The first report and its note stay unchanged.
 - **Why:** A second report used to overwrite the first report's note.
-- **Status:** Planned in [#416]. Whether the admin's calendar form follows the same rule: to confirm.
+- **Status:** Built in [#492] ([#416]), for the Schulbegleiter's report and for the admin's "Krankheitstag eintragen" in the child's calendar alike. The messages say "krank gemeldet", with a second sentence for each role.
 
 ### A restored entry comes back unsigned
 
@@ -749,3 +749,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#483]: https://github.com/coding-for-change/lebenshilfe/issues/483
 [#485]: https://github.com/coding-for-change/lebenshilfe/pull/485
 [#488]: https://github.com/coding-for-change/lebenshilfe/pull/488
+[#492]: https://github.com/coding-for-change/lebenshilfe/pull/492

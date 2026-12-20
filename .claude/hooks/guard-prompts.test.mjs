@@ -725,11 +725,11 @@ describe("the shell reader", () => {
   });
 
   it("places a path from the session's directory", () => {
-    const where = (text, cwd = "/work/repo/src", moved = false) => {
+    const where = (text, cwd = "/work/repo/src", line = {}) => {
       const found = dependency.placed(
         { text, dynamic: text.includes("$"), quoted: false },
         cwd,
-        { root: "/work/repo", moved, exists: () => false },
+        { root: "/work/repo", ...line, exists: () => false },
       );
       return Object.keys(found)
         .filter((key) => !["word", "checkout"].includes(key) && found[key])
@@ -745,23 +745,49 @@ describe("the shell reader", () => {
     expect(where("/work")).toBe("ancestor /work");
     expect(where("../..")).toBe("ancestor ../..");
     // Only an absolute path can be outside: one with .. in no checkout is
-    // read by its name.
-    expect(where("../../other/package.json")).toBe("../../other/package.json");
+    // read by its name, and asks rather than being refused.
+    expect(where("../../other/package.json")).toBe(
+      "unsure ../../other/package.json",
+    );
     // After a cd on the line, every path is read by its name; an absolute
     // one is still placed, but is never outside.
-    const moved = (text) => where(text, "/work/repo/src", true);
+    const moved = (text) => where(text, "/work/repo/src", { moved: true });
     expect(moved("../package.json")).toBe("unknown ../package.json");
     expect(moved("src/x")).toBe("unknown src/x");
-    expect(moved("/tmp/x.bak")).toBe("/tmp/x.bak");
+    expect(moved("/tmp/x.bak")).toBe("unsure /tmp/x.bak");
     expect(moved("/work/repo/AGENTS.md")).toBe("resolved AGENTS.md");
-    expect(dependency.movesFolder("cd src && cp a ../b", [])).toBe(true);
-    expect(dependency.movesFolder("(cp a ../b)", [])).toBe(true);
-    expect(dependency.movesFolder("git -C .. checkout -- x", [])).toBe(true);
-    expect(dependency.movesFolder("cp a ../b # echo cd", [])).toBe(true);
-    expect(dependency.movesFolder("cp a/cd ../b", [])).toBe(false);
-    expect(dependency.movesFolder("cp package.json /tmp/x.bak", [])).toBe(
-      false,
-    );
+    // A glob, or a link made on the line, may lead into a checkout.
+    expect(where("/work/*/package.json")).toBe("unknown /work/*/package.json");
+    expect(where("/tmp/rep?/x")).toBe("unknown /tmp/rep?/x");
+    expect(where("src/*.ts")).toBe("src/*.ts");
+    const linked = (text) => where(text, "/work/repo/src", { linked: true });
+    expect(linked("/tmp/l5/package.json")).toBe("unknown /tmp/l5/package.json");
+    expect(linked("/work/repo/AGENTS.md")).toBe("resolved AGENTS.md");
+    const effects = (source) =>
+      dependency.lineEffects(dependency.simpleCommands(source));
+    expect(effects("cd src && cp a ../b")).toEqual({
+      moved: true,
+      linked: false,
+    });
+    for (const source of [
+      "pushd src; cp a ../b",
+      "(cd src && cp a ../b)",
+      "sh -c 'cp a ../b'",
+      "env -C src cp a ../b",
+      "find . -execdir cp a ../b ';'",
+    ]) {
+      expect(effects(source).moved).toBe(true);
+    }
+    // Only command words count: not a "cd", "(" or backtick in quotes.
+    for (const source of [
+      'cp package.json ~/backups/ && echo "done (1)"',
+      'git commit -m "docs: cd into src first" && cp a /tmp/',
+      "echo '`cd x`' > /tmp/y",
+      "cp a/cd ../b",
+    ]) {
+      expect(effects(source).moved).toBe(false);
+    }
+    expect(effects("ln -s /x /tmp/l && cp a /tmp/l/b").linked).toBe(true);
     expect(where("/tmp/x.bak")).toBe("outside /tmp/x.bak");
     expect(where("/work/repo2/package.json")).toBe(
       "outside /work/repo2/package.json",
@@ -771,6 +797,7 @@ describe("the shell reader", () => {
       "/home/dev/.claude/settings.json",
     );
     expect(where("/tmp/x", null)).toBe("unknown /tmp/x");
+    expect(where("package.json", null)).toBe("package.json");
     expect(where("~other/x")).toBe("unknown ~other/x");
     const home = process.env.HOME;
     try {
@@ -994,10 +1021,14 @@ describe("the prompt the user sees", () => {
       "sort {-o,AGENTS.md} x",
       "May change the npm override and audit rules (section 7), the test-gate rules (section 7) and the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.",
     ],
-    // Every section of the file the line may touch.
+    // touch creates an empty file or only changes its time: no rules change.
     [
       "touch AGENTS.md",
-      "May change the npm override and audit rules (section 7), the test-gate rules (section 7) and the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.",
+      "May create an empty AGENTS.md where it is missing, or else only change its time stamp (touch).",
+    ],
+    [
+      "touch package.json",
+      "May create an empty package.json where it is missing, or else only change its time stamp (touch).",
     ],
     [
       'sed -e 1d {-i,""} AGENTS.md',
@@ -1149,7 +1180,12 @@ describe("files of other checkouts", () => {
       ).map((answer) => answer?.permissionDecision);
 
     // A cd, pushd, subshell or sh -c on the line: its paths are read by
-    // their names, never as outside (re-review of 781f30e).
+    // their names, never as outside (re-review of 781f30e). The guards are
+    // not sure which file that is, so they ask; they do not refuse with
+    // advice that may not fit (re-review of e352b4f).
+    // <main> and <top> stand for the main checkout and the folder above it.
+    const filled = (text) => (p) =>
+      text.replaceAll("<main>", p.main).replaceAll("<top>", p.top);
     it.each([
       "cd src && cp /tmp/x ../package.json",
       "cd src && echo x > ../package.json",
@@ -1165,15 +1201,40 @@ describe("files of other checkouts", () => {
       "pushd src && cp /tmp/x ../package.json",
       "(cd src && cp /tmp/x ../package.json)",
       "sh -c 'cd src && cp /tmp/x ../package.json'",
-      "cp /tmp/x ../../../package.json",
-    ])("asks about or refuses %s", (command) => {
-      for (const mode of ["default", "bypassPermissions"]) {
-        const found = decisions(() => command, mode).filter(Boolean);
-        expect(found).not.toEqual([]);
-        if (mode === "bypassPermissions") {
-          expect(found.every((d) => d === "deny")).toBe(true);
-        }
-      }
+      "env -C src cp /tmp/x ../package.json",
+      "find src -execdir cp /tmp/x ../package.json ';'",
+      "cd src && cp ../package.json /tmp/",
+      // A whole protected folder after a cd, named with .. (pre-existing).
+      "cd src && rm -rf ../.claude",
+      "cd src && rm -rf ../scripts",
+      "cd src && cp -R /tmp/e/ ..",
+      // A glob is expanded, a link made, only when the line runs.
+      "ln -s <main>/src <top>/l4 && cp /tmp/x <top>/l4/../package.json",
+      "ln -sf <main>/src <top>/l4; cp /tmp/x <top>/l4/../vitest.config.mts",
+      "ln -s <main> <top>/l5 && cp /tmp/x <top>/l5/package.json",
+      "cp /tmp/x <top>/*/vitest.config.mts",
+      "cp /tmp/x <top>/mai?/vitest.config.mts",
+      "cp /tmp/x ~/../m*/vitest.config.mts",
+      "cp /tmp/x <top>/*/package.json",
+      "cp /tmp/x <top>/ma[i]n/scripts/check-quality-gates.mjs",
+      "cp /tmp/x <top>/*/.claude/hooks/dependency-guard.mjs",
+    ])("asks about %s", (text) => {
+      const command = filled(text);
+      const found = decisions(command, "default").filter(Boolean);
+      expect(found).toContain("ask");
+      expect(found).not.toContain("deny");
+      const denied = decisions(command, "bypassPermissions").filter(Boolean);
+      expect(denied).not.toEqual([]);
+      expect(denied.every((d) => d === "deny")).toBe(true);
+    });
+
+    // From the worktree inside the main checkout, ../../../ is the main
+    // checkout itself: refused there, asked elsewhere.
+    it("asks about or refuses a .. path that may be a checkout's", () => {
+      const command = () => "cp /tmp/x ../../../package.json";
+      expect(decisions(command, "default").filter(Boolean)).not.toEqual([]);
+      const denied = decisions(command, "bypassPermissions").filter(Boolean);
+      expect(denied.every((d) => d === "deny")).toBe(true);
     });
 
     it.each([
@@ -1281,6 +1342,20 @@ describe("files of other checkouts", () => {
       ["the removal of the other worktree", (p) => `rm -rf ${p.other}`],
       ["the removal of another clone", (p) => `rm -rf ${p.clone}`],
       ["a backup after a cd", () => "cd src && cp ../package.json /tmp/x.bak"],
+      // A "cd" or "(" in quotes changes no folder.
+      [
+        "a backup next to a parenthesis in quotes",
+        () => 'cp package.json ~/backups/ && echo "done (1)"',
+      ],
+      [
+        "a backup after a commit message that says cd",
+        () =>
+          'git commit -m "docs: cd into src first" && cp package.json /tmp/',
+      ],
+      [
+        "a backup next to a commit message with parentheses",
+        () => 'cp package.json /tmp/x.bak && git commit -m "fix (hooks)"',
+      ],
     ])("lets %s through", (_, command) => {
       for (const mode of ["default", "bypassPermissions"]) {
         expect(decisions(command, mode)).toEqual([
@@ -1401,6 +1476,27 @@ describe("files of other checkouts", () => {
       );
     },
   );
+
+  // Not sure which file a name is: one prompt in default mode, a refusal
+  // without a person, never the advice to use the Edit tool.
+  it.each([
+    ["inside", "cd src && cp /tmp/x ../package.json"],
+    ["main", "cd src && cp ../package.json /tmp/"],
+    ["beside", "cp /tmp/x <top>/*/vitest.config.mts"],
+    ["main", "ln -s <main> <top>/l5 && cp /tmp/x <top>/l5/package.json"],
+  ])("asks once, as processes, from %s about %s", (from, text) => {
+    const command = text
+      .replaceAll("<main>", at.main)
+      .replaceAll("<top>", at.top);
+    const asked = outputs(command, "default", at[from]).filter(Boolean);
+    expect(asked.map((out) => out.permissionDecision)).toEqual(["ask"]);
+    const denied = outputs(command, "bypassPermissions", at[from]);
+    expect(denied.filter(Boolean).length).toBeGreaterThan(0);
+    for (const out of denied.filter(Boolean)) {
+      expect(out.permissionDecision).toBe("deny");
+      expect(out.permissionDecisionReason).not.toContain("Edit tool");
+    }
+  });
 
   it.each([
     ["main", (p) => `cp -R /tmp/e/ ${p.main}`, "beside"],

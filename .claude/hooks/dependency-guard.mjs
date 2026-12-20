@@ -983,6 +983,8 @@ export function simpleCommands(source) {
 
 function unwrap(words, context) {
   const assignments = [...context.assignments];
+  // env -C dir, sudo -D dir: the command runs in another folder.
+  let chdir = context.chdir === true;
   let i = 0;
   for (;;) {
     while (
@@ -1003,13 +1005,19 @@ function unwrap(words, context) {
     }
     while (i < words.length && words[i].text.startsWith("-")) {
       const option = words[i].text.split("=")[0];
+      if (
+        (name === "env" && /^(-C|--chdir)/.test(option)) ||
+        (name === "sudo" && /^(-D|--chdir)/.test(option))
+      ) {
+        chdir = true;
+      }
       i +=
         WRAPPERS[name].includes(option) && !words[i].text.includes("=") ? 2 : 1;
     }
   }
   const name = words[i]?.text;
   const args = words.slice(i + 1);
-  const self = { ...context, name, args, assignments };
+  const self = { ...context, name, args, assignments, ...(chdir && { chdir }) };
   if (name === undefined) {
     return context.redirects.length > 0 ||
       context.input.length > 0 ||
@@ -1684,7 +1692,7 @@ export function writesOf(command) {
     }
     case "touch":
       // It creates a missing file (an .npmrc), or only changes its time.
-      writes.push({ unknown: "touch" });
+      writes.push({ unknown: "touch", touch: true });
       break;
     case "rg":
       // --pre runs a program on every file it searches, --hostname-bin
@@ -2173,8 +2181,9 @@ export function pathMatcher(files, distinct) {
     ),
   );
   return (text, { tree = false } = {}) => {
+    // ./x and ../x by name: ../.claude may be the repository's after a cd.
     const path = normalise(text)
-      .replace(/^(\.\/)+/, "")
+      .replace(/^(?:\.\.?(?:\/+|$))+/, "")
       .replace(/\/\.(?=\/|$)/g, "")
       .replace(/\/+$/, "");
     if (/[*?[{]/.test(path)) {
@@ -2319,37 +2328,48 @@ export function realPlace(
   return resolve(path);
 }
 
-// What can make the paths of a line relative to another folder than the
-// session's: cd, pushd, popd, a subshell or command substitution, a shell's
-// -c script, -C or --chdir (git, env, make, tar), find's -execdir.
-const FOLDER_CHANGE =
-  /(?:^|[\s;&|])(?:cd|pushd|popd|chdir)(?=[\s;&|]|$)|(?:^|\s)(?:-C|--chdir)(?=[\s=]|$)|-execdir|[()`]/;
-
 /**
- * Whether the line `source` (simpleCommands() `commands`) may change folder
- * before a command: its relative paths are then not relative to the
- * session's folder, and no path on it counts as outside.
+ * What the line (simpleCommands() `commands`) does that changes where its
+ * paths point when it runs:
+ * - `moved`: a command may change folder first (cd, pushd, popd, a shell
+ *   such as sh -c, env -C, sudo -D, find -execdir): its relative paths are
+ *   not relative to the session's folder;
+ * - `linked`: it makes links (ln, link), which may not exist yet when the
+ *   guard looks.
+ * Only command words count, not a "cd" or "(" inside quotes.
  */
-export function movesFolder(source, commands) {
-  return (
-    FOLDER_CHANGE.test(source) ||
-    commands.some(
-      (command) =>
-        command.name !== undefined &&
-        (/^(cd|pushd|popd)$/.test(command.name) ||
-          SHELLS.test(basename(command.name))),
-    )
+export function lineEffects(commands) {
+  const names = commands.map((command) =>
+    command.name === undefined ? "" : basename(command.name),
   );
+  return {
+    moved: commands.some(
+      (command, k) =>
+        /^(cd|pushd|popd|chdir)$/.test(names[k]) ||
+        SHELLS.test(names[k]) ||
+        command.chdir === true ||
+        (names[k] === "find" &&
+          command.args.some((arg) => /^-(execdir|okdir)$/.test(arg.text))),
+    ),
+    linked: names.some((name) => name === "ln" || name === "link"),
+  };
 }
 
+const SETTINGS_ANYWHERE = /(^|\/)\.claude\/settings(\.local)?\.json$/;
+
 /**
- * Where a path word points, seen from the session's folder `cwd`:
- * - { word }: read by its name, as written: a relative path that stays in
- *   the repository, a relative path with .. in no checkout, or an absolute
- *   path in no checkout on a line that `moved` folder;
- * - { word, unknown }: a variable, or a path the guard cannot place (no
- *   cwd, a relative path on a line that `moved` folder, ~user); also read
- *   by its name;
+ * Where a path word points, seen from the session's folder `cwd`, on a line
+ * with the lineEffects() `moved` and `linked`:
+ * - { word }: read by its name, for certain: a relative path in the
+ *   repository as written, or a hook settings file outside any checkout
+ *   (~/.claude/settings.json switches hooks off too);
+ * - { word, unsure }: read by its name, but it may be another file: a path
+ *   with .. in no checkout, or an absolute path in no checkout on a line
+ *   that moved folder;
+ * - { word, unknown }: read by its name, and the guard cannot say where it
+ *   is when the line runs: a variable, ~user, a relative path on a line that
+ *   moved folder, a glob or a path in no checkout on a line that makes
+ *   links (both only with .. or absolute), any such path without a cwd;
  * - { word, resolved, root, checkout }: in the repository by another name
  *   (an absolute path, ..), or in another git checkout (the main checkout,
  *   another worktree, also one inside the repository, another clone: its
@@ -2357,31 +2377,38 @@ export function movesFolder(source, commands) {
  *   checkout ("." for its root folder, `root`), `checkout` its folder;
  * - { word, ancestor }: a folder above the repository, in no checkout,
  *   which holds it;
- * - { word, outside }: an absolute path in no checkout, on a line that did
- *   not move folder, so none of a repository's files (but a .claude/settings
- *   file outside still counts: ~/.claude/settings.json switches hooks off
- *   too).
+ * - { word, outside }: anything else: an absolute path in no checkout, with
+ *   no glob, on a line that neither moves folder nor makes links.
  * Links are followed (realPlace()). `root` is the repository's folder
  * (default: from cwd), `exists` and `real` the file system's.
  */
 export function placed(
   target,
   cwd,
-  { root, moved = false, exists = existsSync, real = realpathSync.native } = {},
+  {
+    root,
+    moved = false,
+    linked = false,
+    exists = existsSync,
+    real = realpathSync.native,
+  } = {},
 ) {
   const text = normalise(target.text);
-  if (target.dynamic || text.includes("$"))
-    return { word: target, unknown: true };
-  if (typeof cwd !== "string") return { word: target, unknown: true };
+  const unknown = { word: target, unknown: true };
+  if (target.dynamic || text.includes("$")) return unknown;
   const home = process.env.HOME;
   const path = /^~(\/|$)/.test(text)
     ? home && `${home}${text.slice(1)}`
     : /^~/.test(text)
       ? undefined
       : text;
-  if (!path) return { word: target, unknown: true };
+  if (!path) return unknown;
   const absolute = path.startsWith("/");
-  if (moved && !absolute) return { word: target, unknown: true };
+  const plain = !absolute && !/(^|\/)\.\.(\/|$)/.test(path);
+  if (!absolute && moved) return unknown;
+  if (typeof cwd !== "string") return plain ? { word: target } : unknown;
+  // The shell expands a glob when the line runs: no folder of it exists.
+  if (!plain && /[*?[]/.test(path)) return unknown;
   const where = realPlace(absolute ? path : `${cwd}/${path}`, exists, real);
   const repository = realPlace(
     root ?? repositoryRoot(cwd, exists),
@@ -2389,7 +2416,6 @@ export function placed(
     real,
   );
   const checkout = checkoutOf(where, exists, repository);
-  const plain = !absolute && !/(^|\/)\.\.(\/|$)/.test(path);
   if (checkout !== null && !(plain && checkout === repository)) {
     const inside = relative(checkout, where);
     return {
@@ -2403,27 +2429,30 @@ export function placed(
   const above = relative(where, repository);
   if (!above.startsWith("..") && !isAbsolute(above))
     return { word: target, ancestor: true };
-  if (!absolute || moved) return { word: target };
-  return /(^|\/)\.claude\/settings(\.local)?\.json$/.test(text)
-    ? { word: target }
+  // A link made on the line may lead into a checkout.
+  if (linked) return unknown;
+  if (!absolute) return { word: target, unsure: true };
+  if (SETTINGS_ANYWHERE.test(text)) return { word: target };
+  return moved
+    ? { word: target, unsure: true }
     : { word: target, outside: true };
 }
 
 /**
  * What a write with a target (writesOf()) means for a guard whose files
- * `isGuarded(word, { tree })` matches, seen from `cwd` on a line that may
- * have `moved` folder (movesFolder()): null (none of them), { refuse } (it
- * writes one for certain: the word), { ask, file, git, checkout } (it may:
- * the file to show, the checkout's folder for a whole folder of one), or
- * { dynamic } (a target the guard cannot read).
+ * `isGuarded(word, { tree })` matches, seen from `cwd` on a line with the
+ * lineEffects() `line`: null (none of them), { refuse } (it writes one for
+ * certain: the word), { ask, file, git, checkout } (it may: the file to
+ * show, the checkout's folder for a whole folder of one), or { dynamic } (a
+ * target the guard cannot read). It refuses only what it is sure of.
  */
-export function judgeWrite(write, cwd, isGuarded, moved = false) {
-  const target = placed(write.target, cwd, { moved });
+export function judgeWrite(write, cwd, isGuarded, line = {}) {
+  const target = placed(write.target, cwd, line);
   if (target.outside) return null;
   // Deleting a whole checkout (a worktree that is done) weakens no rule.
   if (write.remove && target.resolved && target.root) return null;
   if (write.ifDirectory) {
-    const folder = placed(write.ifDirectory, cwd, { moved });
+    const folder = placed(write.ifDirectory, cwd, line);
     if (folder.outside) return null;
     // cp x dir: dir/x is a guarded file only in the repository itself or a
     // guarded folder; a folder the guard cannot place may be one.
@@ -2445,6 +2474,10 @@ export function judgeWrite(write, cwd, isGuarded, moved = false) {
     return write.target.dynamic ? { dynamic: true } : null;
   }
   if (write.git) return { ask: true, git: true, file: write.target.text };
+  // Read by its name only: it may be another file.
+  if (target.unknown || target.unsure) {
+    return { ask: true, file: write.target.text };
+  }
   // A whole folder written into the repository by another name (/abs/repo,
   // ../repo) asks; ".claude" or "." as written is refused below.
   if (target.resolved && write.tree) {
@@ -2452,6 +2485,19 @@ export function judgeWrite(write, cwd, isGuarded, moved = false) {
   }
   return { refuse: write.target.text };
 }
+
+/**
+ * The finding that asks about `touch` on a guarded file `text` (a word): it
+ * creates an empty file where none is, else only changes the file's time.
+ */
+export const touchAsk = (why, text) =>
+  ask(
+    why,
+    {
+      text: `May create an empty ${namedFile(text, GUARDED_FILES, distinct) ?? text} where it is missing, or else only change its time stamp (touch).`,
+    },
+    "",
+  );
 
 /**
  * The finding that asks about a write over a whole folder of a checkout
@@ -2765,7 +2811,7 @@ export function commandChange(command, cwd) {
     .map((c) => packageManagerChange(c, exported))
     .filter(Boolean);
   if (commands.some((c) => runsHiddenCode(c, exported))) asks.push(HIDDEN_CODE);
-  const moved = movesFolder(command, commands);
+  const line = lineEffects(commands);
   for (const c of commands) {
     for (const write of writesOf(c)) {
       if (write.code !== undefined) {
@@ -2775,9 +2821,15 @@ export function commandChange(command, cwd) {
           asks.push(shellAsk(shell(found.file), found.file, VIA_SHELL));
       } else if (write.unknown !== undefined) {
         const file = guardedMention(commands);
-        if (file) asks.push(shellAsk(shell(file), file, via(write)));
+        if (file) {
+          asks.push(
+            write.touch
+              ? touchAsk(shell(file), file)
+              : shellAsk(shell(file), file, via(write)),
+          );
+        }
       } else {
-        const judged = judgeWrite(write, cwd, isGuardedWord, moved);
+        const judged = judgeWrite(write, cwd, isGuardedWord, line);
         if (judged?.refuse) return refuse(judged.refuse);
         if (judged?.checkout) {
           asks.push(checkoutAsk(shell(write.target.text), judged.checkout));

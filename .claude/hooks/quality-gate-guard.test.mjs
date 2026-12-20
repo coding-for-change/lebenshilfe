@@ -1056,7 +1056,6 @@ describe("Bash", () => {
     // Code review of #392: a second config that Vitest loads first.
     ["cp vitest.config.mts vitest.config.ts", "vitest.config.ts"],
     ["echo 'export default {}' > vitest.workspace.ts", "vitest.workspace.ts"],
-    ["cd sub && sed -i '' s/a/b/ vitest.config.mts", "vitest.config.mts"],
     ["rm -rf scripts", "scripts"],
     [
       "cat > vitest.config.ts <<'EOF'\nexport default {};\nEOF",
@@ -1069,6 +1068,14 @@ describe("Bash", () => {
     ["perl -pi -e s/a/b/ AGENTS.md", "AGENTS.md"],
   ])("refuses `%s`", (command, file) => {
     expectShellRefused(bash(command), file);
+  });
+
+  // After a cd the name may be another file: it asks, it does not refuse.
+  it("asks about a write after a cd on the line", () => {
+    expectAsked(
+      bash("cd sub && sed -i '' s/a/b/ vitest.config.mts"),
+      "may change vitest.config.mts from the shell",
+    );
   });
 
   // git changes files on the way; that still asks.

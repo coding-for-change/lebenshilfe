@@ -595,8 +595,8 @@ export function commandChange(command, cwd) {
   const mention = () =>
     guard.mentionedFile(commands, isGuardedWord, GUARDED_NAMES);
   const asks = [];
-  // After a cd on the line, its relative paths are read by their names.
-  const moved = guard.movesFolder(command, commands);
+  // A cd or a link on the line: some paths are read by their names only.
+  const line = guard.lineEffects(commands);
   for (const c of commands) {
     for (const write of guard.writesOf(c)) {
       if (write.code !== undefined) {
@@ -617,17 +617,19 @@ export function commandChange(command, cwd) {
         const file = mention();
         if (file) {
           asks.push(
-            shellAsk(
-              shell(file),
-              file,
-              write.git ? guard.VIA_GIT : guard.VIA_SHELL,
-            ),
+            write.touch
+              ? guard.touchAsk(shell(file), file)
+              : shellAsk(
+                  shell(file),
+                  file,
+                  write.git ? guard.VIA_GIT : guard.VIA_SHELL,
+                ),
           );
         }
       } else {
         // Where the target is and whether it is guarded, as the dependency
         // guard judges it (the folder seen from cwd included).
-        const judged = guard.judgeWrite(write, cwd, isGuardedWord, moved);
+        const judged = guard.judgeWrite(write, cwd, isGuardedWord, line);
         if (judged?.refuse) return guard.refuse(judged.refuse);
         if (judged?.checkout) {
           asks.push(

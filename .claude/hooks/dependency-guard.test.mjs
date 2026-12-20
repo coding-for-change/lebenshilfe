@@ -1177,7 +1177,6 @@ describe("Bash", () => {
     it.each([
       ["sed -i '' s/a/b/ \"package.json\"", "package.json"],
       ["sed -Ei.bak -e s/a/b/ .npmrc", ".npmrc"],
-      ["cd .github/workflows && sed -i '' 's/high/low/' ci.yml", "ci.yml"],
       ["sed -i s/high/low/ .github/workflows/*.yml", ".github/workflows/*.yml"],
       ["sed -i s/a/b/ *.json", "*.json"],
       [
@@ -1226,17 +1225,12 @@ describe("Bash", () => {
       ["> .npmrc", ".npmrc"],
       ["echo package.json | xargs sed -i s/a/b/", "package.json"],
       ["find . -name package.json -exec sed -i s/a/b/ {} \;", "package.json"],
-      ['bash -c "sed -i s/a/b/ package.json"', "package.json"],
-      ["sudo -u root sh -lc 'rm .npmrc'", ".npmrc"],
       ["env FOO=1 timeout 10 sed -i s/a/b/ AGENTS.md", "AGENTS.md"],
       ["eval 'rm .npmrc'", ".npmrc"],
       ['echo "$(rm package.json)"', "package.json"],
       ["cat <<EOF\n$(rm .npmrc)\nEOF", ".npmrc"],
       ["diff <(sed -i s/a/b/ AGENTS.md) /dev/null", "AGENTS.md"],
-      ["bash <<'EOF'\nsed -i s/a/b/ package.json\nEOF", "package.json"],
       ["if true; then rm .npmrc; fi", ".npmrc"],
-      ["(cd /tmp && true) && rm .npmrc", ".npmrc"],
-      ['sed -i s/a/b/ "$HOME/repo/package.json"', "$HOME/repo/package.json"],
       // Backticks inside double quotes run, also in a PR body.
       ['gh pr edit 1 --body "Stops `rm .npmrc`."', ".npmrc"],
       // The tricky cases of the plain prompts (#418 follow-up).
@@ -1250,6 +1244,19 @@ describe("Bash", () => {
       ["git checkout -- AGENTS.md && sed -i s/a/b/ AGENTS.md", "AGENTS.md"],
     ])("refuses `%s`", (command, file) => {
       expectRefused(bash(command), file);
+    });
+
+    // A folder change on the line (cd, a shell) or a variable may make the
+    // name another file: the guard asks, and refuses only what it is sure of.
+    it.each([
+      ["cd .github/workflows && sed -i '' 's/high/low/' ci.yml", "ci.yml"],
+      ['bash -c "sed -i s/a/b/ package.json"', "package.json"],
+      ["sudo -u root sh -lc 'rm .npmrc'", ".npmrc"],
+      ["bash <<'EOF'\nsed -i s/a/b/ package.json\nEOF", "package.json"],
+      ["(cd /tmp && true) && rm .npmrc", ".npmrc"],
+      ['sed -i s/a/b/ "$HOME/repo/package.json"', "$HOME/repo/package.json"],
+    ])("asks about `%s`", (command, file) => {
+      expectAsked(bash(command), `may change ${file} from the shell`);
     });
 
     it.each([

@@ -556,8 +556,9 @@ function globSource(glob) {
  * the file's path. A glob counts when it could name one.
  */
 export function isGuarded(text, { tree = false } = {}) {
+  // ./x and ../x by name: ../.claude may be the repository's after a cd.
   const path = normalise(text)
-    .replace(/^(\.\/)+/, "")
+    .replace(/^(?:\.\.?(?:\/+|$))+/, "")
     .replace(/\/\.(?=\/|$)/g, "")
     .replace(/\/+$/, "");
   const absolute = /^[/~]/.test(path);
@@ -1009,8 +1010,8 @@ export function commandChange(command, cwd) {
   if (guard.isReadOnly(command)) return null;
   // What the commands write themselves, as the dependency guard reads it.
   const guarded = (w, options) => isGuarded(w.text, options);
-  // After a cd on the line, its relative paths are read by their names.
-  const moved = guard.movesFolder(command, commands);
+  // A cd or a link on the line: some paths are read by their names only.
+  const line = guard.lineEffects(commands);
   const maybe = [];
   // Commands asked about as a write over a whole folder of a checkout: the
   // named-file rule below would only ask again, in other words.
@@ -1022,7 +1023,7 @@ export function commandChange(command, cwd) {
         const found = guard.inlineWrite(write.code, GUARDED_NAMES);
         if (found?.sure) return guard.refuse(found.file, "with inline code");
       } else if (write.target !== undefined && !write.git) {
-        const judged = guard.judgeWrite(write, cwd, guarded, moved);
+        const judged = guard.judgeWrite(write, cwd, guarded, line);
         if (judged?.refuse) return guard.refuse(judged.refuse);
         if (judged?.checkout) {
           overCheckout.add(c);
@@ -1045,6 +1046,10 @@ export function commandChange(command, cwd) {
   const mentioned = mentions(commands);
   for (const c of commands) {
     const found = overCheckout.has(c) ? null : writes(c, mentioned);
+    // touch creates an empty file, or only changes the time stamp.
+    if (typeof found === "string" && c.name === "touch") {
+      return guard.touchAsk(shell(found), found);
+    }
     if (found !== null) {
       const { target, git, unsure } =
         typeof found === "string" ? { target: found } : found;

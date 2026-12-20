@@ -851,7 +851,6 @@ describe("Bash", () => {
       ["echo '{}' > scripts/action-guards.json", "scripts/action-guards.json"],
       ["printf x >> AGENTS.md", "AGENTS.md"],
       ["cat > .claude/settings.json <<'EOF'\n{}\nEOF", ".claude/settings.json"],
-      ["cd .claude && echo '{}' > settings.json", "settings.json"],
       [
         "sed -i '' 's/requireAdmin/requireAuth/' scripts/action-guards.json",
         "scripts/action-guards.json",
@@ -859,10 +858,6 @@ describe("Bash", () => {
       [
         "sed -i.bak s/a/b/ scripts/action-guards.json",
         "scripts/action-guards.json",
-      ],
-      [
-        "cd scripts && perl -pi -e 's/a/b/' action-guards.json",
-        "action-guards.json",
       ],
       [
         "jq '.x = 1' scripts/action-guards.json | sponge scripts/action-guards.json",
@@ -887,10 +882,6 @@ describe("Bash", () => {
         "dd if=/tmp/t.json of=scripts/action-guards.json",
         "scripts/action-guards.json",
       ],
-      [
-        "bash -c 'echo x > scripts/action-guards.json'",
-        "scripts/action-guards.json",
-      ],
       ["eval 'echo x > AGENTS.md'", "AGENTS.md"],
       ["sudo -u root tee AGENTS.md < /tmp/a", "AGENTS.md"],
       [
@@ -911,6 +902,22 @@ describe("Bash", () => {
       ["git show HEAD:AGENTS.md > AGENTS.md", "AGENTS.md"],
     ])("refuses %j", (command, target) => {
       expectRefused(bash(command), target);
+    });
+
+    // After a folder change on the line (cd, a shell) the name may be another
+    // file: the guard asks, and refuses only what it is sure of.
+    it.each([
+      ["cd .claude && echo '{}' > settings.json", "settings.json"],
+      [
+        "cd scripts && perl -pi -e 's/a/b/' action-guards.json",
+        "action-guards.json",
+      ],
+      [
+        "bash -c 'echo x > scripts/action-guards.json'",
+        "scripts/action-guards.json",
+      ],
+    ])("asks about %j", (command, target) => {
+      expectAsked(bash(command), `may change ${target} from the shell`);
     });
 
     it.each([
@@ -1004,7 +1011,7 @@ describe("Bash", () => {
       ],
       [
         "touch .claude/settings.json",
-        "May change the hook settings in .claude/settings.json, through the shell, which shows no diff. A change there can switch the guard hooks off.",
+        "May create an empty .claude/settings.json where it is missing, or else only change its time stamp (touch).",
       ],
       [
         "git rm scripts/check-action-guards.mjs",

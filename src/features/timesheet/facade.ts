@@ -11,9 +11,13 @@ import {
   type CreatePoolWorkEventInput,
   type SubmitMonthlyReportInput,
 } from "./schemas";
-import { logBusinessEvent } from "@/lib/logger";
+import { logBusinessEvent, logger } from "@/lib/logger";
+import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
 import type { AuditActor } from "@/lib/audit";
 import {
+  countEntriesAwaitingConfirmation,
+  countEntriesAwaitingConfirmationInMonth,
+  deleteSignature,
   findEventById,
   findMonthlyReport,
   getAssignedChildren,
@@ -28,25 +32,38 @@ import {
   insertPoolWorkEvent,
   insertSickEvent,
   insertWorkEvents,
+  findOverlappingEntries,
   listAllEntriesForDataExport,
   listMonthlyReportsForDataExport,
   listRemovedSignaturesForDataExport,
   listMonthlyReportsForUser,
+  runInChildTransaction,
   signWorkEvents,
+  type Db,
   softDeleteEventById,
   uploadSignature,
 } from "./services";
 import { isMonthOverInBerlin, parseIsoDate } from "@/lib/dates";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
+import { assertMonthNotLocked } from "@/lib/month-lock";
+import { isOpenCorrection } from "./open-correction";
+import { entriesAwaitingConfirmationMessage } from "./entries-awaiting-confirmation";
+import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
 
-function assertMonthNotLocked(
-  report: Awaited<ReturnType<typeof findMonthlyReport>>,
-) {
-  if (report) {
-    throw new UserError(
-      "Der Monat wurde bereits an die Lehrkraft übergeben und ist gesperrt.",
-    );
+/**
+ * Refuses a new entry when the Schulbegleiter already has an entry for one
+ * of the children at an overlapping time (#412), naming its time. Checked
+ * once before the signature is stored, so a refused entry stores nothing,
+ * and again in the transaction that writes, after the children's lock, so
+ * two saves at the same moment can't both pass.
+ */
+async function assertNoOverlappingEntry(slots: EntrySlot[], db?: Db) {
+  for (const slot of slots) {
+    const [existing] = await findOverlappingEntries(slot, db);
+    if (existing) {
+      throw new UserError(overlapRefusal(existing, "schulbegleiter"));
+    }
   }
 }
 
@@ -143,41 +160,68 @@ export const TimesheetFacade = {
     );
     assertMonthNotLocked(report);
 
+    // Work and indirect entries: one slot per child, refused if one of them
+    // is taken (#412).
+    const slots = parsed.childIds.map((childId) => ({
+      userId,
+      childId,
+      date,
+      startTime: parsed.startTime!,
+      endTime: parsed.endTime!,
+    }));
+
     if (parsed.type === "WORK") {
+      await assertNoOverlappingEntry(slots);
       const batchId = randomUUID();
       const signatureKey = `signatures/events/${userId}/${batchId}.png`;
       await uploadSignature(signatureKey, parsed.signaturePngBase64);
-      const events = await insertWorkEvents(
-        {
-          userId,
-          childIds: parsed.childIds,
-          date,
-          startTime: parsed.startTime!,
-          endTime: parsed.endTime!,
-          note: parsed.note ?? null,
-          signatureKey,
-        },
-        actor,
+      const events = await writeSignedOrDeleteSignature(
+        signatureKey,
+        userId,
+        () =>
+          runInChildTransaction(parsed.childIds, async (tx) => {
+            await assertNoOverlappingEntry(slots, tx);
+            return insertWorkEvents(
+              {
+                userId,
+                childIds: parsed.childIds,
+                date,
+                startTime: parsed.startTime!,
+                endTime: parsed.endTime!,
+                note: parsed.note ?? null,
+                signatureKey,
+              },
+              actor,
+              tx,
+            );
+          }),
       );
       return { createdCount: events.length, signatureKey };
     }
 
     if (parsed.type === "INDIRECT") {
       const childId = parsed.childIds[0];
+      await assertNoOverlappingEntry(slots);
       const eventId = randomUUID();
       const signatureKey = `signatures/events/${userId}/${eventId}.png`;
       await uploadSignature(signatureKey, parsed.signaturePngBase64);
-      await insertIndirectEvent(
-        {
-          userId,
-          childId,
-          date,
-          startTime: parsed.startTime!,
-          endTime: parsed.endTime!,
-          note: parsed.note!,
-          signatureKey,
-        },
-        actor,
+      await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+        runInChildTransaction([childId], async (tx) => {
+          await assertNoOverlappingEntry(slots, tx);
+          await insertIndirectEvent(
+            {
+              userId,
+              childId,
+              date,
+              startTime: parsed.startTime!,
+              endTime: parsed.endTime!,
+              note: parsed.note!,
+              signatureKey,
+            },
+            actor,
+            tx,
+          );
+        }),
       );
       return { createdCount: 1, signatureKey };
     }
@@ -243,11 +287,20 @@ export const TimesheetFacade = {
   // replaced (deleted: true): that row is the trail of the correction.
   // Withdrawing is a soft delete: the entry leaves the Schulbegleiter's views
   // and the export, but stays on record for the audit log (issue #81).
+  // An admin's correction they have not confirmed yet is not theirs to
+  // delete: the original it replaced would stay deleted, and the work would
+  // drop out of the bill. They confirm it, or reject it ("Ablehnen", #414),
+  // which brings their signed original back.
   async deleteEvent(actor: AuditActor, eventId: string) {
     const { userId } = actor;
     const event = await findEventById(eventId);
     if (!event || event.userId !== userId || event.deleted) {
       throw new UserError("Eintrag nicht gefunden.");
+    }
+    if (isOpenCorrection(event)) {
+      throw new UserError(
+        "Eine Korrektur der Verwaltung können Sie nicht löschen. Bitte bestätigen oder ablehnen.",
+      );
     }
     const report = await findMonthlyReport(
       userId,
@@ -255,7 +308,10 @@ export const TimesheetFacade = {
       event.date.getUTCMonth() + 1,
     );
     assertMonthNotLocked(report);
-    await softDeleteEventById(eventId, actor);
+    // Claimed with the signature as read. A confirmed correction an admin
+    // deleted and restored in between comes back unsigned, open again, and
+    // is then left alone.
+    await softDeleteEventById(eventId, actor, event.signatureKey);
   },
 
   async submitMonthlyReport(
@@ -270,6 +326,21 @@ export const TimesheetFacade = {
     const existing = await findMonthlyReport(userId, parsed.year, parsed.month);
     if (existing) {
       throw new UserError("Monat bereits freigegeben.");
+    }
+    // The teacher signs the month's total. An admin's correction, or an entry
+    // an admin added or restored, is billed only once the Schulbegleiter
+    // confirms it, so the hand-over waits for every such entry of the month
+    // (#466), and refuses before the signature is uploaded.
+    const awaitingConfirmationCount =
+      await countEntriesAwaitingConfirmationInMonth(
+        userId,
+        parsed.year,
+        parsed.month,
+      );
+    if (awaitingConfirmationCount > 0) {
+      throw new UserError(
+        entriesAwaitingConfirmationMessage(awaitingConfirmationCount),
+      );
     }
     const key = `signatures/monthly/${userId}/${parsed.year}-${String(
       parsed.month,
@@ -294,9 +365,18 @@ export const TimesheetFacade = {
 
   // The Schulbegleiter confirms admin-created/edited entries with a fresh
   // signature. One signature is stored and attached to every confirmed entry.
+  // A signature is personal data, so no image is kept that signs nothing
+  // (#414): none is uploaded when no listed entry awaits the caller's
+  // confirmation, and it is deleted again when the entries were confirmed or
+  // withdrawn while it uploaded.
   async confirmWorkEvents(actor: AuditActor, input: ConfirmWorkEventsInput) {
     const { userId } = actor;
     const parsed = ConfirmWorkEventsSchema.parse(input);
+    if (
+      (await countEntriesAwaitingConfirmation(userId, parsed.eventIds)) === 0
+    ) {
+      return { confirmedCount: 0 };
+    }
     const signatureKey = `signatures/events/${userId}/confirm-${randomUUID()}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
     const { count } = await signWorkEvents(
@@ -305,6 +385,15 @@ export const TimesheetFacade = {
       signatureKey,
       actor,
     );
+    if (count === 0) {
+      const { failed, firstError } = await deleteSignature(signatureKey);
+      if (failed.length > 0) {
+        logger.error(
+          { err: firstError, userId },
+          "[timesheet] could not delete a confirmation signature that signs nothing",
+        );
+      }
+    }
     return { confirmedCount: count };
   },
 };

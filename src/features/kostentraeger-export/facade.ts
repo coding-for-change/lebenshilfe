@@ -26,15 +26,17 @@ import type { AuditActor } from "@/lib/audit";
 import {
   dateLabelShort,
   daysInMonth,
-  durationHours,
-  hhmmToMinutes,
   monthLabel,
-  roundHours,
-  shiftTime,
   weekdayShort,
 } from "./format";
 import { UserError } from "@/lib/action-result";
-import { isWeekend } from "@/lib/dates";
+import {
+  isWeekend,
+  minutesToTime,
+  shiftTime,
+  spanMinutes,
+  timeToMinutes,
+} from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 
 function utcDate(year: number, month: number, day: number): Date {
@@ -60,71 +62,121 @@ function monthsInRange(
   return result;
 }
 
-function eventDuration(event: ExportEvent): number {
-  if (!event.startTime || !event.endTime) return 0;
-  return durationHours(event.startTime, event.endTime);
+/** An entry's time on its day, as the export lists and bills it. */
+type Block = { start: string; end: string; event: ExportEvent };
+
+/** The blocks of the entries that have times, in their order. */
+function blocksOf(events: ExportEvent[]): Block[] {
+  const blocks: Block[] = [];
+  for (const event of events) {
+    if (event.startTime && event.endTime) {
+      blocks.push({ start: event.startTime, end: event.endTime, event });
+    }
+  }
+  return blocks;
 }
 
-/** Total hours of events of a given type that fall in a given calendar month. */
-function sumHoursInMonth(
+/**
+ * One day's blocks, with the overlapping blocks of one Schulbegleiter merged
+ * into one (#412): a form sent twice, or the same morning entered again, is
+ * billed once. Such entries are refused when they are made; this is for the
+ * ones already stored. Blocks of two Schulbegleiter are never merged (how
+ * such a day is billed is open, #453), and neither are blocks that only
+ * touch (10:00–12:00 after 08:00–10:00). A merged block stands where its
+ * first block was listed; a block that is not a real span (#399) stays as it
+ * is.
+ */
+function mergeOwnOverlaps(blocks: Block[]): Block[] {
+  const merged: (Block | null)[] = [];
+  for (const block of blocks) {
+    if (spanMinutes(block.start, block.end) === 0) {
+      merged.push(block);
+      continue;
+    }
+    let into: Block | null = null;
+    let start = timeToMinutes(block.start);
+    let end = timeToMinutes(block.end);
+    for (let index = 0; index < merged.length; index += 1) {
+      const other = merged[index];
+      if (
+        !other ||
+        other.event.userId !== block.event.userId ||
+        spanMinutes(other.start, other.end) === 0 ||
+        timeToMinutes(other.start) >= end ||
+        timeToMinutes(other.end) <= start
+      ) {
+        continue;
+      }
+      start = Math.min(start, timeToMinutes(other.start));
+      end = Math.max(end, timeToMinutes(other.end));
+      // A block that overlaps two earlier ones joins them into the first.
+      if (into) merged[index] = null;
+      else into = other;
+    }
+    if (into) {
+      into.start = minutesToTime(start);
+      into.end = minutesToTime(end);
+    } else {
+      merged.push({ ...block });
+    }
+  }
+  return merged.filter((block): block is Block => block !== null);
+}
+
+/**
+ * Total minutes of events of a given type that fall in a given calendar
+ * month, each Schulbegleiter's overlapping entries of a day counted once
+ * (#412). The export adds up minutes and turns them into hours once, at the
+ * end (#411): rounding each block or day made one hour bill 0,99 h.
+ */
+function sumMinutesInMonth(
   events: ExportEvent[],
   year: number,
   month: number,
   type: "WORK" | "INDIRECT",
 ): number {
-  let total = 0;
+  const byDay = new Map<number, ExportEvent[]>();
   for (const event of events) {
     if (
       event.type === type &&
       event.date.getUTCFullYear() === year &&
       event.date.getUTCMonth() + 1 === month
     ) {
-      total += eventDuration(event);
+      const day = event.date.getUTCDate();
+      byDay.set(day, [...(byDay.get(day) ?? []), event]);
+    }
+  }
+  let total = 0;
+  for (const dayEvents of byDay.values()) {
+    for (const block of mergeOwnOverlaps(blocksOf(dayEvents))) {
+      total += spanMinutes(block.start, block.end);
     }
   }
   return total;
 }
 
 /**
- * Distributes `total` across slots in proportion to `weights`, with each
- * share rounded to a multiple of 0.5. Uses the largest-remainder method so
- * the rounded shares still sum to `total` (when `total` lies on the 0.5
- * grid; otherwise the sum lands on the nearest 0.5).
+ * Splits `total` across slots in proportion to `weights`, exactly: no share
+ * is rounded, so the shares add up to `total` (#410). The weights add up to
+ * more than 0 (monthlyFillTargets weighs an equal split as 1 each).
  */
-function distributeToHalfPreserveSum(
-  total: number,
-  weights: number[],
-): number[] {
-  if (weights.length === 0) return [];
-
+function shareExactly(total: number, weights: number[]): number[] {
   const sumWeights = weights.reduce((sum, w) => sum + w, 0);
-  const raw =
-    sumWeights > 0
-      ? weights.map((w) => total * (w / sumWeights))
-      : weights.map(() => total / weights.length);
-
-  const floors = raw.map((share) => Math.floor(share * 2) / 2);
-  const sumFloors = floors.reduce((sum, value) => sum + value, 0);
-  const gridded = Math.round(total * 2) / 2;
-  const extras = Math.max(0, Math.round((gridded - sumFloors) * 2));
-  if (extras === 0) return floors;
-
-  const order = raw
-    .map((share, index) => ({ index, remainder: share - floors[index] }))
-    .sort((a, b) => b.remainder - a.remainder);
-
-  const result = [...floors];
-  for (let k = 0; k < extras && k < order.length; k += 1) {
-    result[order[k].index] += 0.5;
-  }
-  return result;
+  return weights.map((w) => (total * w) / sumWeights);
 }
 
 /**
  * Per-month, per-Schulbegleiter share of the auffüllen budget. Weighted by
- * each assistant's logged INDIRECT hours; falls back to logged WORK hours;
- * finally an equal split. Rounded to 0.5 via largest-remainder so the shares
- * still sum to the approved indirect target.
+ * each assistant's logged INDIRECT minutes; falls back to logged WORK
+ * minutes; finally an equal split. The shares are exact (#410), so the sheets
+ * bill exactly what the combined export bills:
+ * - With logged indirect time, each share is the approved hours times the
+ *   assistant's part of it. When the approved hours are more than was
+ *   logged, every share is above what its assistant logged, and the shares
+ *   add up to the approved hours. When less, every share is below, so each
+ *   sheet bills what was logged (buildMonth never bills less), as the
+ *   combined export does.
+ * - Without, nobody logged any, and the shares add up to the approved hours.
  */
 function monthlyFillTargets(
   fillTarget: number | null,
@@ -137,22 +189,22 @@ function monthlyFillTargets(
   }
 
   const indirect = assistants.map((a) =>
-    sumHoursInMonth(a.events, year, month, "INDIRECT"),
+    sumMinutesInMonth(a.events, year, month, "INDIRECT"),
   );
-  const totalIndirect = indirect.reduce((sum, hours) => sum + hours, 0);
+  const totalIndirect = indirect.reduce((sum, minutes) => sum + minutes, 0);
 
   let weights: number[];
   if (totalIndirect > 0) {
     weights = indirect;
   } else {
     const direct = assistants.map((a) =>
-      sumHoursInMonth(a.events, year, month, "WORK"),
+      sumMinutesInMonth(a.events, year, month, "WORK"),
     );
-    const totalDirect = direct.reduce((sum, hours) => sum + hours, 0);
+    const totalDirect = direct.reduce((sum, minutes) => sum + minutes, 0);
     weights = totalDirect > 0 ? direct : assistants.map(() => 1);
   }
 
-  return distributeToHalfPreserveSum(fillTarget, weights);
+  return shareExactly(fillTarget, weights);
 }
 
 /**
@@ -169,23 +221,26 @@ function buildMonth(
   events: ExportEvent[],
   fillTarget: number | null,
   quarterHour: { before: boolean; after: boolean },
+  sheetUserId?: string,
 ): ExportMonth {
   const days: ExportDay[] = [];
-  let directHours = 0;
-  let loggedIndirectHours = 0;
+  let directMinutes = 0;
+  // The sheet of one Schulbegleiter ("Pro Schulbegleiter") lists only their
+  // entries, but is built from the entries of every Schulbegleiter: the
+  // quarter hours go to the child's first start and last end of the day,
+  // whoever worked then, so the sheets bill what the combined export bills
+  // (#395, decided 2026-12-19: once per child and day).
+  const onSheet = (event: ExportEvent) =>
+    sheetUserId === undefined || event.userId === sheetUserId;
 
-  // Sum INDIRECT hours across the whole month up front; they don't appear in
-  // day rows, only in the "Indirekte Leistung" summary line.
-  for (const event of events) {
-    if (
-      event.type === "INDIRECT" &&
-      event.date.getUTCFullYear() === year &&
-      event.date.getUTCMonth() + 1 === month
-    ) {
-      loggedIndirectHours += eventDuration(event);
-    }
-  }
-  loggedIndirectHours = roundHours(loggedIndirectHours);
+  // INDIRECT minutes across the whole month; they don't appear in day rows,
+  // only in the "Indirekte Leistung" summary line.
+  const loggedIndirectMinutes = sumMinutesInMonth(
+    events.filter(onSheet),
+    year,
+    month,
+    "INDIRECT",
+  );
 
   for (let day = 1; day <= daysInMonth(year, month); day += 1) {
     const date = utcDate(year, month, day);
@@ -197,38 +252,34 @@ function buildMonth(
         event.date.getUTCDate() === day,
     );
 
-    const assistantNames = new Set<string>();
-    const notes: string[] = [];
-    const blocks: { start: string; end: string }[] = [];
-
-    for (const event of dayEvents) {
-      if (event.startTime && event.endTime) {
-        blocks.push({ start: event.startTime, end: event.endTime });
-      }
-      if (event.user?.name) assistantNames.add(event.user.name);
-      const note = event.note?.trim();
-      if (note) notes.push(note);
-    }
+    const blocks = mergeOwnOverlaps(blocksOf(dayEvents));
 
     // Vor-/Nachviertelstunde: widen the day's direct-service span by a quarter
-    // hour on each enabled side. Applied once per day — to the earliest start
-    // and the latest end, never per block — so a multi-block day still gains at
-    // most 15 min per side. This is a billing-only convention: the underlying
-    // Einträge/Historie stay untouched; the widening lives solely in the export.
-    if (blocks.length > 0) {
-      let earliestIndex = 0;
-      let latestIndex = 0;
-      blocks.forEach((block, index) => {
+    // hour on each enabled side. Applied once per child and day — to the
+    // earliest start and the latest end of all its blocks, never per block
+    // or per Schulbegleiter — so a multi-block day still gains at most 15 min
+    // per side. On a tie, the first block listed gets it, in every scope.
+    // This is a billing-only convention: the underlying Einträge/Historie
+    // stay untouched; the widening lives solely in the export.
+    // A block that is not a real span (an impossible time, or an end that is
+    // not after its start, #399) bills 0 hours and gets no quarter hour.
+    const billable = blocks
+      .map((block, index) => ({ block, index }))
+      .filter(({ block }) => spanMinutes(block.start, block.end) > 0);
+    if (billable.length > 0) {
+      let earliestIndex = billable[0].index;
+      let latestIndex = billable[0].index;
+      for (const { block, index } of billable) {
         if (
-          hhmmToMinutes(block.start) <
-          hhmmToMinutes(blocks[earliestIndex].start)
+          timeToMinutes(block.start) <
+          timeToMinutes(blocks[earliestIndex].start)
         ) {
           earliestIndex = index;
         }
-        if (hhmmToMinutes(block.end) > hhmmToMinutes(blocks[latestIndex].end)) {
+        if (timeToMinutes(block.end) > timeToMinutes(blocks[latestIndex].end)) {
           latestIndex = index;
         }
-      });
+      }
       if (quarterHour.before) {
         blocks[earliestIndex].start = shiftTime(
           blocks[earliestIndex].start,
@@ -240,14 +291,22 @@ function buildMonth(
       }
     }
 
-    const ranges = blocks.map((block) => `${block.start} - ${block.end}`);
-    const hours = roundHours(
-      blocks.reduce(
-        (sum, block) => sum + durationHours(block.start, block.end),
-        0,
-      ),
+    const sheetEvents = dayEvents.filter(onSheet);
+    const sheetBlocks = blocks.filter((block) => onSheet(block.event));
+    const assistantNames = new Set<string>();
+    const notes: string[] = [];
+    for (const event of sheetEvents) {
+      if (event.user?.name) assistantNames.add(event.user.name);
+      const note = event.note?.trim();
+      if (note) notes.push(note);
+    }
+
+    const ranges = sheetBlocks.map((block) => `${block.start} - ${block.end}`);
+    const minutes = sheetBlocks.reduce(
+      (sum, block) => sum + spanMinutes(block.start, block.end),
+      0,
     );
-    directHours += hours;
+    directMinutes += minutes;
 
     days.push({
       iso: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
@@ -255,26 +314,31 @@ function buildMonth(
       weekday: weekdayShort(date),
       isWeekend: isWeekend(date),
       uhrzeit: ranges.join(", "),
-      hours,
+      // The exact sum of the day's blocks (#411); the files show it with two
+      // decimals, the Excel cell holds it as it is.
+      hours: minutes / 60,
       schulbegleiter: [...assistantNames].join(", "),
       bemerkungen: notes.join(" | "),
-      signatureKey: dayEvents[0]?.signatureKey ?? null,
+      signatureKey: sheetEvents[0]?.signatureKey ?? null,
     });
   }
 
-  directHours = roundHours(directHours);
-  const indirectHours = roundHours(
-    Math.max(loggedIndirectHours, fillTarget ?? 0),
+  const indirectMinutes = Math.max(
+    loggedIndirectMinutes,
+    (fillTarget ?? 0) * 60,
   );
 
+  // Exact totals (#411): the month's minutes, turned into hours once. The
+  // day rows add up to directHours, up to floating-point noise far below a
+  // hundredth.
   return {
     year,
     month,
     label: monthLabel(year, month),
     days,
-    directHours,
-    indirectHours,
-    totalHours: roundHours(directHours + indirectHours),
+    directHours: directMinutes / 60,
+    indirectHours: indirectMinutes / 60,
+    totalHours: (directMinutes + indirectMinutes) / 60,
   };
 }
 
@@ -431,10 +495,11 @@ export const CostBearerExportFacade = {
     // per-assistant: group entries by the Schulbegleiter who logged them.
     const byAssistant = new Map<
       string,
-      { name: string; events: ExportEvent[] }
+      { userId: string; name: string; events: ExportEvent[] }
     >();
     for (const event of events) {
       const entry = byAssistant.get(event.userId) ?? {
+        userId: event.userId,
         name: event.user?.name ?? "Unbekannt",
         events: [],
       };
@@ -453,7 +518,7 @@ export const CostBearerExportFacade = {
     );
 
     // Distribute the auffüllen budget across all assistants per month once,
-    // so the rounded per-sheet shares still sum to the approved target.
+    // so the per-sheet shares add up to the approved target.
     const targetsByMonth = months.map((marker) =>
       monthlyFillTargets(
         fillTarget,
@@ -471,9 +536,10 @@ export const CostBearerExportFacade = {
           buildMonth(
             marker.year,
             marker.month,
-            assistant.events,
+            events,
             targetsByMonth[monthIndex][assistantIndex],
             quarterHour,
+            assistant.userId,
           ),
         ),
       })),

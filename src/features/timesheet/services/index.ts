@@ -1,10 +1,15 @@
 import "server-only";
 
-import { prisma } from "@/lib/prisma";
-import { uploadSignaturePng } from "@/lib/storage";
+import { prisma, withTransaction, type Db } from "@/lib/prisma";
+import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
 import { EventType, type Prisma } from "@/generated/prisma";
 import { entryAudit, recordAudit, type AuditActor } from "@/lib/audit";
 import { UserError } from "@/lib/action-result";
+import {
+  findOverlappingEntries as findEntriesOverlapping,
+  runInChildrenTransaction,
+  type EntrySlot,
+} from "@/lib/entry-overlap";
 import {
   WEEKDAYS,
   emptyAssignmentsByWeekday,
@@ -103,6 +108,28 @@ export async function getEntriesAwaitingConfirmation(userId: string) {
   });
 }
 
+/**
+ * How many of the Schulbegleiter's entries in a month wait for their
+ * confirmation, with the same condition as the list above. The hand-over of
+ * the month waits for them (#466).
+ */
+export async function countEntriesAwaitingConfirmationInMonth(
+  userId: string,
+  year: number,
+  month: number,
+) {
+  return prisma.event.count({
+    where: {
+      userId,
+      ...AWAITING_CONFIRMATION,
+      date: {
+        gte: new Date(Date.UTC(year, month - 1, 1)),
+        lt: new Date(Date.UTC(year, month, 1)),
+      },
+    },
+  });
+}
+
 export async function getEventsForUserInMonth(
   userId: string,
   year: number,
@@ -111,6 +138,29 @@ export async function getEventsForUserInMonth(
   const start = new Date(Date.UTC(year, month - 1, 1));
   const end = new Date(Date.UTC(year, month, 1));
   return getEventsForUserInRange(userId, start, end);
+}
+
+/** The transaction client the facade hands back to these services. */
+export type { Db };
+
+/**
+ * Runs `fn` in one transaction whose first statements lock the children, as
+ * every write of a child's entries that checks the others does (#412,
+ * runInChildrenTransaction).
+ */
+export async function runInChildTransaction<T>(
+  childIds: string[],
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInChildrenTransaction(prisma, childIds, fn);
+}
+
+/**
+ * The person's live work and indirect entries for the child on the day that
+ * overlap the slot's time, earliest first (src/lib/entry-overlap.ts).
+ */
+export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
+  return findEntriesOverlapping(db, slot);
 }
 
 // One row per child, created one by one (not createMany) so every entry's id
@@ -126,8 +176,9 @@ export async function insertWorkEvents(
     signatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
-  return prisma.$transaction(async (tx) => {
+  return withTransaction(db, async (tx) => {
     const events = [];
     for (const childId of args.childIds) {
       events.push(
@@ -174,8 +225,12 @@ type NewEvent = {
 };
 
 // Creates one entry and its audit record in one transaction.
-async function insertEventWithAudit(data: NewEvent, actor: AuditActor) {
-  return prisma.$transaction(async (tx) => {
+async function insertEventWithAudit(
+  data: NewEvent,
+  actor: AuditActor,
+  db?: Db,
+) {
+  return withTransaction(db, async (tx) => {
     const event = await tx.event.create({ data });
     await recordAudit(tx, entryAudit("ENTRY_CREATED", actor, event));
     return event;
@@ -245,6 +300,7 @@ export async function insertIndirectEvent(
     signatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
   return insertEventWithAudit(
     {
@@ -258,6 +314,7 @@ export async function insertIndirectEvent(
       signatureKey: args.signatureKey,
     },
     actor,
+    db,
   );
 }
 
@@ -277,6 +334,16 @@ export async function getEventsForChildInRange(
 
 export async function findEventById(id: string) {
   return prisma.event.findUnique({ where: { id } });
+}
+
+/** How many of `eventIds` are the user's entries awaiting confirmation. */
+export async function countEntriesAwaitingConfirmation(
+  userId: string,
+  eventIds: string[],
+) {
+  return prisma.event.count({
+    where: { id: { in: eventIds }, userId, ...AWAITING_CONFIRMATION },
+  });
 }
 
 export async function signWorkEvents(
@@ -305,11 +372,17 @@ export async function signWorkEvents(
 
 // A withdrawn entry is kept as a soft delete (hidden everywhere but the
 // admin's history), so the audit log keeps pointing at it. Only deleting the
-// Schulbegleiter removes their entries; the audit records stay.
-export async function softDeleteEventById(id: string, actor: AuditActor) {
+// Schulbegleiter removes their entries; the audit records stay. The row is
+// claimed on the state the caller checked: live, and signed with
+// `signatureKey` (or unsigned, for null) as it was read.
+export async function softDeleteEventById(
+  id: string,
+  actor: AuditActor,
+  signatureKey: string | null,
+) {
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.event.updateMany({
-      where: { id, deleted: false },
+      where: { id, deleted: false, signatureKey },
       data: { deleted: true },
     });
     if (count === 0) throw new UserError("Eintrag nicht gefunden.");
@@ -364,6 +437,11 @@ export async function insertMonthlyReport(
 
 export async function uploadSignature(key: string, pngBase64: string) {
   return uploadSignaturePng(key, pngBase64);
+}
+
+/** Deletes a signature image from storage. Never throws, see deleteObjects. */
+export async function deleteSignature(key: string) {
+  return deleteObjects([key]);
 }
 
 /**

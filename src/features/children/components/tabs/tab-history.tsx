@@ -45,11 +45,13 @@ import {
   createWorkEventAsAdminAction,
   updateWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
+  previewRestoreWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
   takeBackCorrectionAsAdminAction,
 } from "../../actions";
+import { restoreQuestion } from "../../restore-question";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
-import { currentMonthInBerlin, todayIsoBerlin } from "@/lib/dates";
+import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
 import { isBilledEntryType } from "../../billed-entries";
 
@@ -73,11 +75,11 @@ function groupByMonth(events: WorkEvent[]) {
   return [...groups.entries()].map(([key, val]) => ({ key, ...val }));
 }
 
+// An entry that is not a real span (it ends before it starts, or at an
+// impossible time like 25:00) counts 0 minutes, as in the export (#399).
 function minutesOf(e: WorkEvent) {
   if (!e.startTime || !e.endTime) return 0;
-  const [h1, m1] = e.startTime.split(":").map(Number);
-  const [h2, m2] = e.endTime.split(":").map(Number);
-  return h2 * 60 + m2 - (h1 * 60 + m1);
+  return spanMinutes(e.startTime, e.endTime);
 }
 
 function formatHours(mins: number) {
@@ -403,18 +405,18 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   // A restored work or indirect entry comes back without a signature. It is
   // billed only once the Schulbegleiter confirms it again in the app, like an
   // admin's correction. A sick day is never billed and keeps its signature.
+  // A restore also withdraws every other live version of the entry, even a
+  // confirmed correction (#396): the server says which first, the question
+  // names them, and the restore refuses if that changed in between.
   const handleRestore = (e: WorkEvent) => {
-    if (
-      losesSignatureOnRestore(e) &&
-      !confirm(
-        `Eintrag wiederherstellen?\n\nDie Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn ${e.userName} ihn in der App neu bestätigt hat.`,
-      )
-    ) {
-      return;
-    }
     startTransition(async () => {
       try {
-        await runAction(restoreWorkEventAsAdminAction(e.id));
+        const { withdrawals } = await runAction(
+          previewRestoreWorkEventAsAdminAction(e.id),
+        );
+        const question = restoreQuestion(e, withdrawals);
+        if (question && !confirm(question)) return;
+        await runAction(restoreWorkEventAsAdminAction(e.id, withdrawals));
         toast.success(
           isBilledEntryType(e.type)
             ? "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat."

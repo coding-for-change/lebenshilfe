@@ -1,9 +1,15 @@
 import { z } from "zod";
 import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";
+import {
+  END_NOT_AFTER_START_ERROR,
+  endTimeSchema,
+  endsAfterStart,
+  startTimeSchema,
+} from "@/lib/time-schema";
 
-const timeString = z
-  .string()
-  .regex(/^\d{2}:\d{2}$/, "Ungültige Uhrzeit (HH:MM).");
+const INVALID_TIME_ERROR = "Ungültige Uhrzeit (HH:MM).";
+const startTime = startTimeSchema(INVALID_TIME_ERROR);
+const endTime = endTimeSchema(INVALID_TIME_ERROR);
 
 const optionalText = (max: number) =>
   z
@@ -121,8 +127,8 @@ export const AssignmentSchema = z.object({
   childId: z.string().min(1),
   profileId: z.string().min(1),
   weekday: z.number().int().min(0).max(6),
-  startTime: timeString,
-  endTime: timeString,
+  startTime,
+  endTime,
   tandem: z.boolean().default(false),
 });
 export type AssignmentInput = z.infer<typeof AssignmentSchema>;
@@ -130,8 +136,8 @@ export type AssignmentInput = z.infer<typeof AssignmentSchema>;
 export const ScheduleSchema = z.object({
   childId: z.string().min(1),
   weekday: z.number().int().min(0).max(6),
-  startTime: timeString,
-  endTime: timeString,
+  startTime,
+  endTime,
 });
 export type ScheduleInput = z.infer<typeof ScheduleSchema>;
 
@@ -211,24 +217,47 @@ export function parseHoursInput(raw: string): number | null {
   return Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-export const WorkEventSchema = z.object({
-  childId: z.string().min(1),
-  userId: z.string().min(1),
-  date: isoDateSchema,
-  startTime: timeString,
-  endTime: timeString,
-  note: optionalText(2000),
-});
+export const WorkEventSchema = z
+  .object({
+    childId: z.string().min(1),
+    userId: z.string().min(1),
+    date: isoDateSchema,
+    startTime,
+    endTime,
+    note: optionalText(2000),
+  })
+  .refine((v) => endsAfterStart(v.startTime, v.endTime), {
+    message: END_NOT_AFTER_START_ERROR,
+    path: ["endTime"],
+  });
 export type WorkEventInput = z.infer<typeof WorkEventSchema>;
 
+/**
+ * An admin's change of an entry: only the fields sent change. Whether the end
+ * still lies after the start is checked against the stored entry
+ * (ChildrenFacade.updateWorkEventAsAdmin), since a change may send only one of
+ * the two times.
+ */
 export const UpdateWorkEventSchema = z.object({
   userId: z.string().min(1).optional(),
   date: isoDateSchema.optional(),
-  startTime: timeString.optional(),
-  endTime: timeString.optional(),
+  startTime: startTime.optional(),
+  endTime: endTime.optional(),
   note: optionalText(2000),
 });
 export type UpdateWorkEventInput = z.infer<typeof UpdateWorkEventSchema>;
+
+/**
+ * The other versions the admin was told a restore withdraws, and whether each
+ * was confirmed (#396). The restore checks it again and refuses when it is no
+ * longer true.
+ */
+export const ExpectedRestoreWithdrawalsSchema = z
+  .array(z.object({ id: z.string().min(1).max(64), confirmed: z.boolean() }))
+  .max(100);
+export type ExpectedRestoreWithdrawals = z.infer<
+  typeof ExpectedRestoreWithdrawalsSchema
+>;
 
 /**
  * Scopes the per-child Historie to a single month, or a whole year when

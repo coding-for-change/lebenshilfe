@@ -4,18 +4,22 @@ import { describe, expect, it, vi } from "vitest";
 import { NO_TEST_DATABASE } from "../test-database";
 import {
   CI_WORKFLOW,
+  CREATE_GRACE,
   END_SIGNALS,
   LABEL,
+  REMOVE_TIMEOUT,
   ciMysqlImage,
   isRunning,
   OWNER_LABEL,
   migrate,
   removeLeftovers,
+  removeOwnContainersNow,
   removeWhenTheProcessEnds,
   runArguments,
   startTestDatabase,
   waitUntilHealthy,
   type Run,
+  type RunNow,
 } from "../test-database-container";
 
 // The throwaway MySQL of the database tests, with Docker and Prisma replaced:
@@ -47,11 +51,35 @@ function fakeHost() {
   return { host, kills, listening };
 }
 
+// Docker as the exit and signal handlers call it, on a fake clock: each call
+// takes `takes` ms (all of its time limit when `takes` is "hang"), and
+// pause() moves the clock on. `ps` answers the `docker ps` calls in order.
+function fakeDockerNow(ps: string[] = [], takes: number | "hang" = 10) {
+  let time = 0;
+  const calls: { args: string[]; timeout: number }[] = [];
+  const runNow: RunNow = (command, args, timeout) => {
+    calls.push({ args, timeout });
+    time += takes === "hang" ? timeout : takes;
+    return { status: 0, stdout: args[0] === "ps" ? (ps.shift() ?? "") : "" };
+  };
+  const pause = (ms: number) => {
+    time += ms;
+  };
+  return { runNow, pause, now: () => time, calls };
+}
+
+const OWN = [
+  "--filter",
+  `label=${LABEL}`,
+  "--filter",
+  `label=${OWNER_LABEL}=4242`,
+];
+
 const IMAGE = "mysql:8.0@sha256:" + "ab".repeat(32);
 const quick = {
   image: () => IMAGE,
   host: fakeHost().host,
-  removeNow: () => undefined,
+  ...fakeDockerNow(),
   wait: async () => undefined,
   log: () => undefined,
   pid: 4242,
@@ -72,16 +100,39 @@ describe("ciMysqlImage", () => {
     expect(workflow).toContain(`        image: ${image}\n`);
   });
 
-  it("refuses a workflow without exactly one MySQL image", () => {
+  it("refuses a test job without exactly one MySQL image", () => {
     expect(() => ciMysqlImage("jobs:\n  test:\n")).toThrow(
-      "Expected one MySQL image in .github/workflows/ci.yml",
+      'Expected one MySQL image in the "test" job',
     );
     expect(() =>
-      ciMysqlImage("    image: mysql:8.0\n    image: mysql:8.4\n"),
+      ciMysqlImage(
+        "jobs:\n  test:\n    image: mysql:8.0\n    image: mysql:8.4\n",
+      ),
     ).toThrow("found 2");
     expect(
-      ciMysqlImage('        image: "mysql:8.0@sha256:ab" # pinned\n'),
+      ciMysqlImage(
+        'jobs:\n  test: # tests\n        image: "mysql:8.0@sha256:ab" # pinned\n',
+      ),
     ).toBe("mysql:8.0@sha256:ab");
+  });
+
+  it("reads only the test job, not another job's MySQL", () => {
+    const workflow = [
+      "jobs:",
+      "  e2e:",
+      "    services:",
+      "      mysql:",
+      "        image: mysql:8.4",
+      "  test:",
+      "    services:",
+      "      mysql:",
+      "        image: mysql:8.0@sha256:cd",
+      "  lint:",
+      "    container:",
+      "      image: mysql:5.7",
+      "",
+    ].join("\n");
+    expect(ciMysqlImage(workflow)).toBe("mysql:8.0@sha256:cd");
   });
 });
 
@@ -286,17 +337,17 @@ describe("startTestDatabase", () => {
 
   it("starts a migrated MySQL and removes it with its volume on stop()", async () => {
     const { run, calls } = fake({
-      "docker ps": ["old 999\n"],
+      "docker ps": ["old 999\n", "own1\n"],
       "docker port": ["127.0.0.1:55012\n"],
       "docker inspect": ["starting", "healthy"],
     });
     const { host, listening } = fakeHost();
-    const removeNow = vi.fn();
+    const docker = fakeDockerNow();
     const database = await startTestDatabase({
       ...quick,
+      ...docker,
       run,
       host,
-      removeNow,
     });
     expect(database.name).toMatch(/^lebenshilfe-test-db-4242-[0-9a-f]{8}$/);
     expect(database.url).toBe(
@@ -306,7 +357,7 @@ describe("startTestDatabase", () => {
     await database.stop();
     expect(listening()).toEqual([0, 0, 0, 0]);
     host.emit("exit", 0);
-    expect(removeNow).not.toHaveBeenCalled();
+    expect(docker.calls).toEqual([]);
     expect(
       calls.map((call) => [call.command, ...call.args.slice(0, 2)].join(" ")),
     ).toEqual([
@@ -318,17 +369,41 @@ describe("startTestDatabase", () => {
       "docker inspect --format",
       "docker inspect --format",
       "npx --no --",
+      "docker ps --all",
       "docker rm --force",
     ]);
     expect(calls[2].args).toEqual(["rm", "--force", "--volumes", "old"]);
     expect(calls[3].args).toEqual(runArguments(database.name, 4242, IMAGE));
-    expect(calls.at(-1)?.args).toEqual([
-      "rm",
-      "--force",
-      "--volumes",
-      database.name,
-    ]);
-    expect(calls.at(-2)?.env).toEqual({ DATABASE_URL: database.url });
+    // stop() finds the container by the label with this run's process id.
+    expect(calls.at(-2)?.args).toEqual(["ps", "--all", "--quiet", ...OWN]);
+    expect(calls.at(-1)?.args).toEqual(["rm", "--force", "--volumes", "own1"]);
+    expect(calls.at(-3)?.env).toEqual({ DATABASE_URL: database.url });
+  });
+
+  // Delta review of #485: stop() took the handlers off before its
+  // `docker rm` ran, and a Ctrl-C in that gap left the container.
+  it("keeps the handlers until stop() has removed the container", async () => {
+    let finishRemoval = () => {};
+    const removal = new Promise<void>((resolve) => {
+      finishRemoval = resolve;
+    });
+    const { run } = fake({
+      "docker ps": ["", "own1\n"],
+      "docker port": ["127.0.0.1:55015"],
+      "docker inspect": ["healthy"],
+    });
+    const slowRm: Run = async (command, args, options) => {
+      if (args[0] === "rm") await removal;
+      return run(command, args, options);
+    };
+    const { host, listening } = fakeHost();
+    const database = await startTestDatabase({ ...quick, run: slowRm, host });
+    const stopping = database.stop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(listening()).toEqual([1, 1, 1, 1]);
+    finishRemoval();
+    await stopping;
+    expect(listening()).toEqual([0, 0, 0, 0]);
   });
 
   it("starts nothing when the CI workflow names no MySQL image", async () => {
@@ -349,27 +424,98 @@ describe("startTestDatabase", () => {
       "docker inspect": ["healthy"],
     });
     const { host, kills } = fakeHost();
-    const removeNow = vi.fn();
-    const database = await startTestDatabase({
-      ...quick,
-      run,
-      host,
-      removeNow,
-    });
+    const docker = fakeDockerNow(["own1\n"]);
+    await startTestDatabase({ ...quick, ...docker, run, host });
     host.emit("SIGINT", "SIGINT");
-    expect(removeNow).toHaveBeenCalledWith(database.name);
+    // Found by the label with this run's process id, within the time limit.
+    expect(docker.calls.map((call) => call.args)).toEqual([
+      ["ps", "--all", "--quiet", ...OWN],
+      ["rm", "--force", "--volumes", "own1"],
+    ]);
+    for (const call of docker.calls) {
+      expect(call.timeout).toBeGreaterThan(0);
+      expect(call.timeout).toBeLessThanOrEqual(REMOVE_TIMEOUT);
+    }
     expect(kills).toEqual([[4242, "SIGINT"]]);
+  });
+
+  // Delta review of #485: a signal while `docker run` was still creating the
+  // container removed nothing, and the container came up afterwards.
+  it("on a signal while `docker run` creates the container, stops it and catches the container Docker still makes", async () => {
+    let failRun: (error: Error) => void = () => {};
+    const { run, calls } = fake({});
+    const pendingRun: Run = (command, args, options) => {
+      if (args[0] !== "run") return run(command, args, options);
+      calls.push({ command, args });
+      options?.onSpawn?.(777);
+      return new Promise<string>((_resolve, reject) => {
+        failRun = reject;
+      });
+    };
+    const { host, kills } = fakeHost();
+    // The container shows up on the third look.
+    const docker = fakeDockerNow(["", "", "late1\n"]);
+    const start = startTestDatabase({
+      ...quick,
+      ...docker,
+      run: pendingRun,
+      host,
+    });
+    while (!calls.some((call) => call.args[0] === "run")) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    host.emit("SIGTERM", "SIGTERM");
+    expect(kills).toEqual([
+      [777, "SIGKILL"],
+      [4242, "SIGTERM"],
+    ]);
+    expect(docker.calls.map((call) => call.args)).toEqual([
+      ["ps", "--all", "--quiet", ...OWN],
+      ["ps", "--all", "--quiet", ...OWN],
+      ["ps", "--all", "--quiet", ...OWN],
+      ["rm", "--force", "--volumes", "late1"],
+    ]);
+    failRun(new Error("killed"));
+    await expect(start).rejects.toThrow("killed");
   });
 
   it("removes the container again when a later step fails", async () => {
     const { run, calls } = fake({
+      "docker ps": ["", "own2\n"],
       "docker port": ["127.0.0.1:55013"],
       "docker inspect": ["unhealthy"],
     });
     await expect(startTestDatabase({ ...quick, run })).rejects.toThrow(
       /is unhealthy/,
     );
-    const name = calls.find((call) => call.args[0] === "run")?.args[4];
-    expect(calls.at(-1)?.args).toEqual(["rm", "--force", "--volumes", name]);
+    expect(calls.at(-1)?.args).toEqual(["rm", "--force", "--volumes", "own2"]);
+  });
+});
+
+describe("removeOwnContainersNow", () => {
+  it("looks once when no container was being created", () => {
+    const docker = fakeDockerNow([""]);
+    expect(
+      removeOwnContainersNow({ ...docker, pid: 4242 }, { creating: false }),
+    ).toEqual([]);
+    expect(docker.calls).toHaveLength(1);
+  });
+
+  it("keeps looking for CREATE_GRACE while a container was being created", () => {
+    const docker = fakeDockerNow([]);
+    expect(
+      removeOwnContainersNow({ ...docker, pid: 4242 }, { creating: true }),
+    ).toEqual([]);
+    expect(docker.calls.length).toBeGreaterThan(1);
+    expect(docker.now()).toBeGreaterThanOrEqual(CREATE_GRACE);
+    expect(docker.now()).toBeLessThan(CREATE_GRACE + 500);
+  });
+
+  // Delta review of #485: a hanging Docker kept the process from ending.
+  it("gives a hanging Docker at most REMOVE_TIMEOUT in all", () => {
+    const docker = fakeDockerNow(["own1\n"], "hang");
+    removeOwnContainersNow({ ...docker, pid: 4242 }, { creating: true });
+    expect(docker.now()).toBeLessThanOrEqual(REMOVE_TIMEOUT);
+    expect(docker.calls.map((call) => call.timeout)).toEqual([REMOVE_TIMEOUT]);
   });
 });

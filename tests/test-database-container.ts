@@ -13,19 +13,28 @@
 // - stop() removes the container with its volume (docker rm -f -v). When the
 //   run ends another way, handlers on the process do: on exit (an error,
 //   process.exit()) and on SIGINT (Ctrl-C), SIGTERM and SIGHUP, which end
-//   Node without an exit event. After a signal the handler raises it again,
-//   so the process still ends with the signal's usual code (130 for Ctrl-C).
-//   Only SIGKILL (kill -9) leaves the container behind.
+//   Node without an exit event. They find the container by the label with
+//   this process's id, so a signal while `docker run` is still creating it
+//   catches it too: they stop that `docker run` and keep looking for a
+//   moment, in case Docker finishes the container anyway. stop() keeps the
+//   handlers until its removal is done. Docker gets at most 15 s, so a
+//   hanging Docker cannot keep the process from ending. After a signal the
+//   handler raises it again, so the process still ends with the signal's
+//   usual code (130 for Ctrl-C).
+//   A crash, Ctrl-\ (SIGQUIT), kill -9, or a Docker that does not answer
+//   within that time can leave a container behind; the next run that starts
+//   a database removes it.
 // - At start it removes the leftovers of earlier runs: containers with the
-//   label whose run has ended (a process killed with SIGKILL, a crash).
-//   Containers of runs that are still going, and any container without the
-//   label, stay. The owner is a process id on this machine, so runs that
+//   label whose run has ended (see above). Containers of runs that are still
+//   going, and any container without the label, stay. The owner is a
+//   process id on this machine, so runs that
 //   share one Docker daemon from different machines or containers (a remote
 //   daemon, a devcontainer with the Docker socket) could remove each other's
 //   database; that setup is not supported.
 //
-// Every call to Docker or Prisma goes through `run`, so the unit tests
-// (tests/unit/test-database-container.test.ts) can replace it.
+// Every call to Docker or Prisma goes through `run` (`runNow` in the exit and
+// signal handlers), so the unit tests
+// (tests/unit/test-database-container.test.ts) can replace them.
 import { execFile, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -48,8 +57,31 @@ const REPOSITORY = fileURLToPath(new URL("..", import.meta.url));
 export type Run = (
   command: string,
   args: string[],
-  options?: { env?: Record<string, string | undefined>; timeout?: number },
+  options?: {
+    env?: Record<string, string | undefined>;
+    timeout?: number;
+    /** Called with the process id of the command once it runs. */
+    onSpawn?: (pid: number) => void;
+  },
 ) => Promise<string>;
+
+/**
+ * Runs a command and waits for it, for the exit and signal handlers, which
+ * cannot await. Gives up after `timeout` milliseconds.
+ */
+export type RunNow = (
+  command: string,
+  args: string[],
+  timeout: number,
+) => { status: number | null; stdout: string };
+
+/** How long the exit and signal handlers may spend on Docker in all. */
+export const REMOVE_TIMEOUT = 15_000;
+/**
+ * How long a handler keeps looking for the container after it stopped a
+ * `docker run` that was still creating it: Docker may finish it anyway.
+ */
+export const CREATE_GRACE = 2_000;
 
 export interface Dependencies {
   run: Run;
@@ -62,8 +94,12 @@ export interface Dependencies {
   log: (message: string) => void;
   /** The process whose end removes the container (process itself). */
   host: Host;
-  /** Removes a container at once, for the exit and signal handlers. */
-  removeNow: (name: string) => void;
+  /** Runs Docker from the exit and signal handlers (see RunNow). */
+  runNow: RunNow;
+  /** Waits without returning to the event loop, for the same handlers. */
+  pause: (ms: number) => void;
+  /** The time in milliseconds (Date.now). */
+  now: () => number;
   /** Milliseconds to wait for the health check, and between its looks. */
   healthTimeout: number;
   healthInterval: number;
@@ -80,7 +116,7 @@ export interface TestDatabase {
 
 const runCommand: Run = (command, args, options = {}) =>
   new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       command,
       args,
       {
@@ -105,7 +141,17 @@ const runCommand: Run = (command, args, options = {}) =>
         }
       },
     );
+    if (child.pid !== undefined) options.onSpawn?.(child.pid);
   });
+
+const runCommandNow: RunNow = (command, args, timeout) => {
+  const result = spawnSync(command, args, {
+    encoding: "utf8",
+    timeout,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return { status: result.status, stdout: result.stdout ?? "" };
+};
 
 /** Whether the process with this id runs; `kill` is for the unit tests. */
 export function isRunning(
@@ -165,21 +211,92 @@ export function removeWhenTheProcessEnds(
 }
 
 /**
- * The MySQL image in a workflow (the `image:` of the test job's MySQL
- * service in ci.yml), digest included. Throws unless there is exactly one.
+ * The MySQL image of the "test" job in a workflow (the `image:` of its
+ * MySQL service in ci.yml), digest included. Other jobs do not count.
+ * Throws unless the job has exactly one.
  */
 export function ciMysqlImage(workflow: string): string {
-  const images = new Set(
-    [...workflow.matchAll(/^\s+image:\s*["']?(mysql:[^\s"'#]+)/gm)].map(
-      (match) => match[1],
-    ),
+  const lines = workflow.split("\n");
+  const start = lines.findIndex((line) => /^ {2}test:\s*(?:#.*)?$/.test(line));
+  const next = lines.findIndex(
+    (line, index) => index > start && /^ {2}[\w-]+:/.test(line),
   );
-  if (images.size !== 1) {
+  const job =
+    start === -1 ? [] : lines.slice(start + 1, next === -1 ? undefined : next);
+  const images = job
+    .map((line) => /^\s+image:\s*["']?(mysql:[^\s"'#]+)/.exec(line)?.[1])
+    .filter((image) => image !== undefined);
+  if (images.length !== 1) {
     throw new Error(
-      `Expected one MySQL image in .github/workflows/ci.yml (the test job's service), found ${images.size}: the local test database runs the same image as CI.`,
+      `Expected one MySQL image in the "test" job of .github/workflows/ci.yml, found ${images.length}: the local test database runs the same image as CI.`,
     );
   }
-  return [...images][0];
+  return images[0];
+}
+
+/** `docker ps` filters for the containers of the run with this process id. */
+const ownerFilter = (pid: number) => [
+  "--filter",
+  `label=${LABEL}`,
+  "--filter",
+  `label=${OWNER_LABEL}=${pid}`,
+];
+
+/** Removes the containers of the run with this process id; returns their ids. */
+export async function removeOwnContainers(
+  deps: Pick<Dependencies, "run" | "pid">,
+): Promise<string[]> {
+  const ids = (
+    await deps.run("docker", [
+      "ps",
+      "--all",
+      "--quiet",
+      ...ownerFilter(deps.pid),
+    ])
+  )
+    .split(/\s+/)
+    .filter(Boolean);
+  if (ids.length > 0) {
+    await deps.run("docker", ["rm", "--force", "--volumes", ...ids]);
+  }
+  return ids;
+}
+
+/**
+ * Removes the containers of the run with this process id at once, for the
+ * exit and signal handlers. With `creating` (a `docker run` was still
+ * creating the container) it keeps looking for CREATE_GRACE, as Docker may
+ * finish the container after the handler first looked. All calls together
+ * take at most REMOVE_TIMEOUT.
+ */
+export function removeOwnContainersNow(
+  deps: Pick<Dependencies, "runNow" | "pause" | "now" | "pid">,
+  { creating }: { creating: boolean },
+): string[] {
+  const start = deps.now();
+  const deadline = start + REMOVE_TIMEOUT;
+  const lookUntil = start + (creating ? CREATE_GRACE : 0);
+  for (;;) {
+    const left = deadline - deps.now();
+    if (left <= 0) return [];
+    const ids = deps
+      .runNow(
+        "docker",
+        ["ps", "--all", "--quiet", ...ownerFilter(deps.pid)],
+        left,
+      )
+      .stdout.split(/\s+/)
+      .filter(Boolean);
+    if (ids.length > 0) {
+      const time = deadline - deps.now();
+      if (time > 0) {
+        deps.runNow("docker", ["rm", "--force", "--volumes", ...ids], time);
+      }
+      return ids;
+    }
+    if (deps.now() >= lookUntil) return [];
+    deps.pause(200);
+  }
 }
 
 const defaults: Dependencies = {
@@ -190,11 +307,11 @@ const defaults: Dependencies = {
   pid: process.pid,
   log: (message) => console.log(message),
   host: process,
-  removeNow: (name) => {
-    spawnSync("docker", ["rm", "--force", "--volumes", name], {
-      stdio: "ignore",
-    });
+  runNow: runCommandNow,
+  pause: (ms) => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   },
+  now: Date.now,
   healthTimeout: 180_000,
   healthInterval: 500,
   migrateTries: 30,
@@ -360,23 +477,46 @@ export async function startTestDatabase(
   }
 
   const name = `lebenshilfe-test-db-${deps.pid}-${randomBytes(4).toString("hex")}`;
-  const remove = () => deps.run("docker", ["rm", "--force", "--volumes", name]);
+  // While `docker run` creates the container: true, and the process id of
+  // that `docker run` once it is known.
+  let creating: { pid?: number } | undefined;
   // Ctrl-C, SIGTERM and errors end the process without the global teardown.
-  const detach = removeWhenTheProcessEnds(
-    () => deps.removeNow(name),
-    deps.host,
-  );
+  const detach = removeWhenTheProcessEnds(() => {
+    if (creating?.pid !== undefined) {
+      // Stop the `docker run` (also a download of the image), so it cannot
+      // create the container after the handler has looked.
+      try {
+        deps.host.kill(creating.pid, "SIGKILL");
+      } catch {
+        // It has ended already.
+      }
+    }
+    removeOwnContainersNow(deps, { creating: creating !== undefined });
+  }, deps.host);
+  // The handlers stay until the container is gone: a Ctrl-C while
+  // `docker rm` runs (it gets the Ctrl-C too) is still caught.
   const stop = async () => {
-    detach();
-    await remove();
+    try {
+      await removeOwnContainers(deps);
+    } finally {
+      detach();
+    }
   };
 
   deps.log(`Starting a throwaway MySQL (${image}) for the database tests...`);
   try {
     // The first run may pull the image.
-    await deps.run("docker", runArguments(name, deps.pid, image), {
-      timeout: 600_000,
-    });
+    creating = {};
+    try {
+      await deps.run("docker", runArguments(name, deps.pid, image), {
+        timeout: 600_000,
+        onSpawn: (pid) => {
+          if (creating) creating.pid = pid;
+        },
+      });
+    } finally {
+      creating = undefined;
+    }
     const published = await deps.run("docker", ["port", name, "3306/tcp"]);
     const port = /:(\d+)\s*$/m.exec(published)?.[1];
     if (!port) {

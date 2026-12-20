@@ -65,7 +65,7 @@ docs-internal/        # ARCHITECTURE.md, DECISIONS.md, architecture/dependency-g
 - **Services are dumb:** queries and API calls, with no session and no workflow. All database access goes service, then facade.
 - **`index.ts` is browser-safe.** It exports components, schemas and types, never the facade or other server code. Server code imports a facade from `@/features/<name>/facade` (#390). Facades, services and the server-side modules of `src/lib` start with `import "server-only"`.
 - **No logic in pages.** A page only assembles the screen: the sign-in check, redirects, one call and the JSX. Logic goes into tested facades and use cases (#420, planned; until then pages stay outside the coverage gate).
-- **Lint enforces the layers** (`eslint-plugin-boundaries`, #385). If an import breaks a rule, refactor the code; never disable the rule. Where this file claims an enforcement that doesn't exist, add the enforcement rather than delete the claim.
+- **Lint enforces the layers** (`eslint-plugin-boundaries`, #385). What lint enforces, and the exceptions still open, are listed in [`docs-internal/ARCHITECTURE.md`](docs-internal/ARCHITECTURE.md) ("What lint enforces"). If an import breaks a rule, refactor the code; never disable the rule. Where this file claims an enforcement that doesn't exist, add the enforcement rather than delete the claim.
 - **Building a feature:**
   1. Zod schemas and types in `schemas.ts`.
   2. The services.

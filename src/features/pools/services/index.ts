@@ -11,6 +11,7 @@ export {
 export {
   setPoolChildren,
   setPoolAssistants,
-  findUnknownChildIds,
-  findUnknownProfileIds,
+  runInMembersTransaction,
+  lockChildrenAndListUnknown,
+  lockProfilesAndListUnknown,
 } from "./members";

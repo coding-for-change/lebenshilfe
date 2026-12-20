@@ -185,6 +185,8 @@ model Child {
   school                     School?                    @relation(fields: [schoolId], references: [id], onDelete: SetNull)
   pool                       Pool?                      @relation(fields: [poolId], references: [id], onDelete: SetNull)
   assignments                ChildAssignment[]
+  assignmentPlans            AssignmentPlan[]
+  assignmentDays             AssignmentDay[]
   schedules                  Schedule[]
   schedulePlans              SchedulePlan[]
   scheduleDays               ScheduleDay[]
@@ -244,38 +246,94 @@ model HolidayPlanEntry {
   @@map("holiday_plan_entry")
 }
 
+/// One time window of a Zuweisung version (weekday, start, end).
+/// 00:00–23:59 means "the whole Stundenplan".
 model ChildAssignment {
-  id        String   @id @default(cuid())
+  id        String                 @id @default(cuid())
+  planId    String
   childId   String
   profileId String
-  weekday   Int      @default(0)
-  startTime String   @default("08:00")
-  endTime   String   @default("14:00")
-  tandem    Boolean  @default(false)
-  createdAt DateTime @default(now())
+  weekday   Int                    @default(0)
+  startTime String                 @default("08:00")
+  endTime   String                 @default("14:00")
+  tandem    Boolean                @default(false)
+  createdAt DateTime               @default(now())
+  plan      AssignmentPlan         @relation(fields: [planId], references: [id], onDelete: Cascade)
   child     Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
   profile   SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@index([profileId])
   @@index([childId, weekday])
+  @@index([planId])
   @@map("child_assignment")
 }
 
+/// A weekly Zuweisung version of one Schulbegleiter with one child, valid
+/// from a date until the next version. No blocks = no longer assigned.
+model AssignmentPlan {
+  id        String                 @id @default(cuid())
+  childId   String
+  profileId String
+  validFrom DateTime               @db.Date
+  createdAt DateTime               @default(now())
+  child     Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
+  profile   SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  blocks    ChildAssignment[]
+
+  @@unique([childId, profileId, validFrom])
+  @@index([profileId, validFrom])
+  @@map("assignment_plan")
+}
+
+/// A date whose Zuweisung of one Schulbegleiter with one child differs from
+/// the weekly version ("Nur dieser Tag"). No blocks = not there that day.
+model AssignmentDay {
+  id        String                 @id @default(cuid())
+  childId   String
+  profileId String
+  date      DateTime               @db.Date
+  createdAt DateTime               @default(now())
+  updatedAt DateTime               @updatedAt
+  child     Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
+  profile   SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  blocks    AssignmentDayBlock[]
+
+  @@unique([childId, profileId, date])
+  @@index([profileId, date])
+  @@map("assignment_day")
+}
+
+model AssignmentDayBlock {
+  id        String        @id @default(cuid())
+  dayId     String
+  startTime String
+  endTime   String
+  day       AssignmentDay @relation(fields: [dayId], references: [id], onDelete: Cascade)
+
+  @@index([dayId])
+  @@map("assignment_day_block")
+}
+
 model ChildVertretung {
-  id                  String                 @id @default(cuid())
+  id                  String                  @id @default(cuid())
   childId             String
   substituteProfileId String
-  date                DateTime               @db.Date
+  /// The Schulbegleiter this Vertretung replaces; null = everyone assigned
+  /// that day (older data).
+  replacedProfileId   String?
+  date                DateTime                @db.Date
   startTime           String
   endTime             String
-  createdAt           DateTime               @default(now())
-  child               Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
-  substituteProfile   SchoolAssistantProfile @relation(fields: [substituteProfileId], references: [id], onDelete: Cascade)
+  createdAt           DateTime                @default(now())
+  child               Child                   @relation(fields: [childId], references: [id], onDelete: Cascade)
+  substituteProfile   SchoolAssistantProfile  @relation("VertretungSubstitute", fields: [substituteProfileId], references: [id], onDelete: Cascade)
+  replacedProfile     SchoolAssistantProfile? @relation("VertretungReplaced", fields: [replacedProfileId], references: [id], onDelete: SetNull)
 
   /// Multiple rows per (childId, date) are intentional — one per time block,
   /// mirroring how ChildAssignment models multiple blocks per (childId, weekday).
   @@index([childId, date])
   @@index([substituteProfileId, date])
+  @@index([replacedProfileId])
   @@map("child_vertretung")
 }
 
@@ -456,25 +514,28 @@ model MonthlyReport {
 }
 
 model SchoolAssistantProfile {
-  id                String               @id @default(cuid())
-  userId            String?              @unique
-  email             String               @unique
-  name              String
-  status            SchulbegleiterStatus @default(INVITATION_PENDING)
-  leosOne           Boolean              @default(false)
-  outlook           Boolean              @default(false)
-  weeklyHours       Decimal?             @db.Decimal(5, 2)
-  zvNeuNachBescheid Boolean              @default(false)
-  zvNeuNote         String?              @db.Text
-  introductionDay   DateTime?            @db.Date
-  poolId            String?
-  createdAt         DateTime             @default(now())
-  updatedAt         DateTime             @updatedAt
-  user              User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  pool              Pool?                @relation(fields: [poolId], references: [id], onDelete: SetNull)
-  attendances       WorkshopAttendance[]
-  assignments       ChildAssignment[]
-  substituteVertretungen ChildVertretung[]
+  id                     String               @id @default(cuid())
+  userId                 String?              @unique
+  email                  String               @unique
+  name                   String
+  status                 SchulbegleiterStatus @default(INVITATION_PENDING)
+  leosOne                Boolean              @default(false)
+  outlook                Boolean              @default(false)
+  weeklyHours            Decimal?             @db.Decimal(5, 2)
+  zvNeuNachBescheid      Boolean              @default(false)
+  zvNeuNote              String?              @db.Text
+  introductionDay        DateTime?            @db.Date
+  poolId                 String?
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+  user                   User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pool                   Pool?                @relation(fields: [poolId], references: [id], onDelete: SetNull)
+  attendances            WorkshopAttendance[]
+  assignments            ChildAssignment[]
+  assignmentPlans        AssignmentPlan[]
+  assignmentDays         AssignmentDay[]
+  substituteVertretungen ChildVertretung[]    @relation("VertretungSubstitute")
+  replacedVertretungen   ChildVertretung[]    @relation("VertretungReplaced")
 
   @@index([status])
   @@index([poolId])

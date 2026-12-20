@@ -90,7 +90,11 @@ import { formatIsoDateUtc } from "@/lib/utils";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
 import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
-import { parseIsoDate, todayIsoBerlin } from "@/lib/dates";
+import {
+  parseIsoDate,
+  todayBerlinUtcMidnight,
+  todayIsoBerlin,
+} from "@/lib/dates";
 import { isBilledEntryType } from "./billed-entries";
 import {
   resolveDay,
@@ -437,11 +441,11 @@ export const ChildrenFacade = {
       childId: parsed.childId,
       profileId: parsed.profileId,
     });
-    return createAssignment(parsed);
+    return createAssignment(parsed, todayBerlinUtcMidnight());
   },
 
   async updateAssignment(id: string, input: Partial<AssignmentInput>) {
-    return updateAssignment(id, input);
+    return updateAssignment(id, input, todayBerlinUtcMidnight());
   },
 
   async deleteAssignment(id: string) {

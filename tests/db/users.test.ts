@@ -17,6 +17,7 @@ import { deleteObjects } from "@/lib/storage";
 import { actAs, type TestUser } from "../session";
 import {
   asText,
+  assign,
   auditRecords,
   createChild,
   createEntry,
@@ -221,9 +222,7 @@ describeDb("audit log: users", () => {
       const { user: sb, profile } = await createSchoolAssistant();
       const child = await createChild();
       for (const weekday of [0, 2]) {
-        await prisma.childAssignment.create({
-          data: { childId: child.id, profileId: profile.id, weekday },
-        });
+        await assign(child.id, profile.id, weekday);
       }
       await createEntry({
         userId: sb.id,

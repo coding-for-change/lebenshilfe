@@ -384,6 +384,78 @@ describeDb("children: plan", () => {
       });
     });
 
+    it("puts a new block into the Schulbegleiter's first Zuweisung version, creating it", async () => {
+      const { child, other } = await planFixture();
+      actAs(admin);
+
+      const { assignment } = ok(
+        await createAssignmentAction({
+          childId: child.id,
+          profileId: other.profile.id,
+          weekday: 2,
+          startTime: "10:00",
+          endTime: "12:00",
+        } as AssignmentInput),
+      );
+
+      const plan = await prisma.assignmentPlan.findUniqueOrThrow({
+        where: { id: assignment.planId },
+      });
+      expect(plan).toMatchObject({
+        childId: child.id,
+        profileId: other.profile.id,
+        validFrom: new Date("2000-01-01T00:00:00.000Z"),
+      });
+    });
+
+    it("puts a new block into the version in effect today, not a later one", async () => {
+      const { child, other } = await planFixture();
+      const versionOn = (validFrom: string) =>
+        prisma.assignmentPlan.create({
+          data: {
+            childId: child.id,
+            profileId: other.profile.id,
+            validFrom: new Date(`${validFrom}T00:00:00.000Z`),
+          },
+        });
+      const current = await versionOn("2020-01-01");
+      await versionOn("2099-01-01");
+      actAs(admin);
+
+      const { assignment } = ok(
+        await createAssignmentAction({
+          childId: child.id,
+          profileId: other.profile.id,
+          weekday: 2,
+          startTime: "10:00",
+          endTime: "12:00",
+        } as AssignmentInput),
+      );
+
+      expect(assignment.planId).toBe(current.id);
+    });
+
+    it("moves a block given to another Schulbegleiter into their version", async () => {
+      const { child, other, assignment } = await planFixture();
+      actAs(admin);
+
+      ok(
+        await updateAssignmentAction(assignment.id, {
+          profileId: other.profile.id,
+        }),
+      );
+
+      const moved = await prisma.childAssignment.findUniqueOrThrow({
+        where: { id: assignment.id },
+        include: { plan: true },
+      });
+      expect(moved.profileId).toBe(other.profile.id);
+      expect(moved.plan).toMatchObject({
+        childId: child.id,
+        profileId: other.profile.id,
+      });
+    });
+
     it.each<[string, Partial<AssignmentInput>]>([
       ["weekday 7", { weekday: 7 }],
       ["weekday -1", { weekday: -1 }],

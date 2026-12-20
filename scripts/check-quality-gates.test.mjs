@@ -357,6 +357,11 @@ describe("hasSkip", () => {
     ['it["skip"]("x", () => {});'],
     ["describeDb.skip('x', () => {});"],
     ["const dbTest = it; dbTest.only('x', () => {});"],
+    // The database tests' old skip (describeDb before it failed instead).
+    [
+      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
+    ],
+    ["const itDb = it.runIf(process.env.TEST_DATABASE_URL);"],
   ])("finds %s", (line) => {
     expect(code(line)).toBe(true);
   });
@@ -368,10 +373,6 @@ describe("hasSkip", () => {
     ["// it.only for debugging"],
     ["findMany({ skip: 10 });"],
     ["benefit(1); exit(0);"],
-    [
-      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
-    ],
-    ["const itDb = it.runIf(process.env.TEST_DATABASE_URL);"],
     // Properties of other objects (final review of #392): only what is read
     // from a test function counts.
     ["expect(page.skip).toBe(20);"],
@@ -865,6 +866,12 @@ describe("the test job", () => {
       definition,
       key("tests-job", "TEST_DATABASE_URL"),
     ]);
+    const missing = check({
+      head: { ci: replace(CI, DATABASE_URL, "      OTHER: x\n") },
+    }).violations.find((found) => found.target === "TEST_DATABASE_URL");
+    expect(missing?.message).toBe(
+      '.github/workflows/ci.yml: the "test" job must set TEST_DATABASE_URL in its env: in CI the database tests use the job\'s MySQL service, and without it the run fails.',
+    );
   });
 
   it("must run npm run test:coverage, unconditionally", () => {
@@ -2519,16 +2526,19 @@ describe("added lines", () => {
     );
   });
 
-  it("let the describeDb skip through, without an exception", () => {
+  it("refuse the database tests' old skip too", () => {
+    const line =
+      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);";
     const files = {
-      "tests/db/helpers.ts":
-        'import { describe } from "vitest";\nexport const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);\n',
+      "tests/db/helpers.ts": `import { describe } from "vitest";\n${line}\n`,
     };
-    expect(check({ files, changed: { "tests/db/helpers.ts": true } })).toEqual({
-      violations: [],
-      problems: [],
-      allowed: 0,
-    });
+    const result = check({ files, changed: { "tests/db/helpers.ts": true } });
+    expect(keys(result)).toEqual([
+      key("test-skip", "tests/db/helpers.ts", line),
+    ]);
+    expect(result.violations[0].message).toBe(
+      `tests/db/helpers.ts:2: this skips or focuses tests, so tests stop running: ${line} ${SKIP_RULE}`,
+    );
   });
 
   it("let normal tests and skip words in strings or outside test files through", () => {
@@ -2632,7 +2642,7 @@ describe("skipped tests", () => {
     ],
   });
 
-  it("fail while TEST_DATABASE_URL is set", () => {
+  it("fail, with or without TEST_DATABASE_URL", () => {
     const result = check({
       testReport: report(
         ["a works", "passed"],
@@ -2647,26 +2657,38 @@ describe("skipped tests", () => {
       key("skipped-test", "tests/db/a.test.ts", "a later"),
     ]);
     expect(result.violations[0].message).toBe(
-      'tests/db/a.test.ts: "a db" was skipped, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.',
+      'tests/db/a.test.ts: "a db" was skipped; every test must run, and no exception can allow a skipped one.',
     );
+    // The database tests never skip, so a skipped test fails also when the
+    // check cannot see a test database.
+    expect(
+      skippedTestViolations(report(["a db", "skipped"]), { repoRoot: "/repo" }),
+    ).toEqual([
+      expect.objectContaining({
+        rule: "skipped-test",
+        target: "tests/db/a.test.ts",
+      }),
+    ]);
   });
 
   // Code review of #392: an empty TEST_DATABASE_URL at the gate step made it
   // report "not checked" and pass, while the database tests were skipped.
-  it("cannot be checked without TEST_DATABASE_URL, which fails", () => {
+  // Now the skipped tests are reported either way.
+  it("fail without TEST_DATABASE_URL too, which fails on its own", () => {
     for (const databaseUrl of [undefined, ""]) {
       const result = check({
         testReport: report(["a db", "skipped"]),
         databaseUrl,
       });
-      expect(keys(result)).toEqual([key("test-database", "TEST_DATABASE_URL")]);
+      expect(keys(result)).toEqual([
+        key("test-database", "TEST_DATABASE_URL"),
+        key("skipped-test", "tests/db/a.test.ts", "a db"),
+      ]);
       expect(result.violations[0].message).toBe(
         "TEST_DATABASE_URL is not set where this check runs, so it cannot tell whether the database tests ran. In CI the test job's env sets it for every step.",
       );
     }
-    expect(
-      skippedTestViolations({}, { repoRoot: "/repo", databaseUrl: "x" }),
-    ).toEqual([]);
+    expect(skippedTestViolations({}, { repoRoot: "/repo" })).toEqual([]);
     // Without a report (a local run) nothing is checked at run time.
     expect(check({}).violations).toEqual([]);
   });
@@ -2730,25 +2752,23 @@ describe("tests marked fails, skipped, focused or to do at run time", () => {
     ]);
   });
 
-  it("fail for a test skipped, focused or to do, also without a test database outside tests/db/", () => {
-    for (const url of [databaseUrl, undefined]) {
-      const found = testModeViolations(
-        modes(["a"], ["b", "skip"], ["c", "todo"], ["d", "only"]),
-        report("a", "b", "c", "d"),
-        { repoRoot: "/repo", databaseUrl: url },
-      );
-      expect(found.map(exceptionKey)).toEqual([
-        key("test-mode", "src/lib/a.test.ts", "b"),
-        key("test-mode", "src/lib/a.test.ts", "c"),
-        key("test-mode", "src/lib/a.test.ts", "d"),
-      ]);
-      expect(found[0].message).toBe(
-        `src/lib/a.test.ts: "b" has the mode "skip", so it did not run. ${TEST_MODE_RULE}`,
-      );
-    }
+  it("fail for a test skipped, focused or to do", () => {
+    const found = testModeViolations(
+      modes(["a"], ["b", "skip"], ["c", "todo"], ["d", "only"]),
+      report("a", "b", "c", "d"),
+      { repoRoot: "/repo" },
+    );
+    expect(found.map(exceptionKey)).toEqual([
+      key("test-mode", "src/lib/a.test.ts", "b"),
+      key("test-mode", "src/lib/a.test.ts", "c"),
+      key("test-mode", "src/lib/a.test.ts", "d"),
+    ]);
+    expect(found[0].message).toBe(
+      `src/lib/a.test.ts: "b" has the mode "skip", so it did not run. ${TEST_MODE_RULE}`,
+    );
   });
 
-  it("let describeDb skip the database tests, only without a test database", () => {
+  it("fail for skipped database tests, also without a test database", () => {
     const db = "/repo/tests/db/a.test.ts";
     const dbModes = modes(
       ["a db", "skip", false, db],
@@ -2769,12 +2789,6 @@ describe("tests marked fails, skipped, focused or to do at run time", () => {
       testModeViolations(dbModes, dbReport, { repoRoot: "/repo" }).map(
         exceptionKey,
       ),
-    ).toEqual([key("test-mode", "tests/db/a.test.ts", "a later")]);
-    expect(
-      testModeViolations(dbModes, dbReport, {
-        repoRoot: "/repo",
-        databaseUrl,
-      }).map(exceptionKey),
     ).toEqual([
       key("test-mode", "tests/db/a.test.ts", "a db"),
       key("test-mode", "tests/db/a.test.ts", "a later"),
@@ -2870,6 +2884,7 @@ describe("test files that did not run", () => {
       "tests/**/*.test.ts",
       "scripts/**/*.test.{ts,mjs}",
       ".claude/hooks/**/*.test.{ts,mjs}",
+      "tests/db/**/*.test.ts",
       "src/**/*.test.tsx",
       "tests/**/*.test.tsx",
     ]);
@@ -3617,17 +3632,14 @@ describe("formatResult", () => {
       "Quality gates: nothing weakened against origin/main.",
     ]);
     expect(
-      formatResult(
-        { ...pass, allowed: 2 },
-        { base: "main", testReport: {}, databaseUrl: "x" },
-      ),
+      formatResult({ ...pass, allowed: 2 }, { base: "main", testReport: {} }),
     ).toEqual([
       "Quality gates: nothing weakened against main (2 by exceptions); no test was skipped.",
     ]);
     expect(
       formatResult({ ...pass, allowed: 1 }, { base: "main", testReport: {} }),
     ).toEqual([
-      "Quality gates: nothing weakened against main (1 by exception); skipped tests not checked (TEST_DATABASE_URL is not set).",
+      "Quality gates: nothing weakened against main (1 by exception); no test was skipped.",
     ]);
   });
 
@@ -3915,7 +3927,7 @@ describe("main", () => {
       ),
     ).toBe(1);
     expect(err).toContain(
-      '  - src/lib/a.test.ts: "a" was skipped, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.',
+      '  - src/lib/a.test.ts: "a" was skipped; every test must run, and no exception can allow a skipped one.',
     );
     err = [];
     expect(

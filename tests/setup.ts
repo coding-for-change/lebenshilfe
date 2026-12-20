@@ -13,8 +13,10 @@ import { testDatabaseUrl } from "./test-database";
 // see tests/test-database.ts). They empty every table, so they must never
 // reach a development or production database: DATABASE_URL is ignored here on
 // purpose. In CI a missing TEST_DATABASE_URL stops the run.
-// Without a test database the Prisma client is never connected; the database
-// tests are skipped (see tests/db/helpers.ts).
+// Only the database tests connect the Prisma client. When TEST_DATABASE_URL is
+// not set, their global setup starts a throwaway MySQL and sets it
+// (tests/db/global-setup.ts); without one they fail (describeDb in
+// tests/db/helpers.ts).
 process.env.DATABASE_URL =
   testDatabaseUrl(process.env) ?? "mysql://unused@127.0.0.1:1/unused_test";
 process.env.BETTER_AUTH_SECRET ??= "test-secret-test-secret-test-secret-0123";

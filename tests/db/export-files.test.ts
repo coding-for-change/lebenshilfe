@@ -290,6 +290,62 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     expect(hours[0] + hours[1]).toBeCloseTo(310 / 60, 9);
   });
 
+  // Two Schulbegleiter start at the same minute, and the Vorviertelstunde
+  // goes to the block listed first (#395). The entries are listed by date,
+  // start, then the order they were saved in (and their id), so every
+  // export of the same entries gives it to the same Schulbegleiter, in both
+  // layouts. The ids run the other way round, so an order by id alone, or
+  // the database's own order for a tie, can't pass by chance.
+  it("gives a tied first start's quarter hour to the entry saved first, in every export", async () => {
+    const anna = (await namedAssistant("Anna Zweite")).user;
+    await prisma.child.update({
+      where: { id: childId },
+      data: { vorviertelstunde: true },
+    });
+    await signedEntry({
+      id: "zz-saved-first",
+      userId: sb.id,
+      childId,
+      startTime: "08:00",
+      endTime: "10:00",
+      createdAt: new Date("2026-11-02T10:00:00.000Z"),
+    });
+    await signedEntry({
+      id: "aa-saved-second",
+      userId: anna.id,
+      childId,
+      startTime: "08:00",
+      endTime: "12:00",
+      createdAt: new Date("2026-11-02T10:05:00.000Z"),
+    });
+    actAs(admin);
+
+    const [combined] = ok(
+      await generateCostBearerExportAction(childExport(childId)),
+    ).files;
+    const sheets = ok(
+      await generateCostBearerExportAction(
+        childExport(childId, { scope: "per-assistant" }),
+      ),
+    ).files;
+
+    // Sam saved first: 07:45 → 10:00 = 2.25 h; Anna 08:00 → 12:00 = 4.00 h.
+    expect(csvMonth(combined).billedDays).toEqual([
+      [
+        "Mo",
+        "02.11.26",
+        "07:45 - 10:00, 08:00 - 12:00",
+        "6,25",
+        `${SB_NAME}, Anna Zweite`,
+        "",
+      ],
+    ]);
+    expect(sheets.map((sheet) => csvMonth(sheet).billedDays)).toEqual([
+      [["Mo", "02.11.26", "08:00 - 12:00", "4,00", "Anna Zweite", ""]],
+      [["Mo", "02.11.26", "07:45 - 10:00", "2,25", SB_NAME, ""]],
+    ]);
+  });
+
   it("renders a PDF over several months with one page per month", async () => {
     await signedEntry({
       userId: sb.id,

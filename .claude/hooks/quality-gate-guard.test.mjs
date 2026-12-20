@@ -767,6 +767,15 @@ describe("tests and code", () => {
       ),
       "skips or focuses tests in helpers.ts",
     );
+    // The database tests' old skip: they fail without a test database now.
+    expectAsked(
+      edit(
+        "tests/db/helpers.ts",
+        "export const x = 1;",
+        "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
+      ),
+      "skips or focuses tests in helpers.ts",
+    );
     expectAsked(
       write("src/lib/new.test.ts", 'describe.only("x", () => {});\n'),
       "skips or focuses tests in new.test.ts",
@@ -899,13 +908,6 @@ describe("tests and code", () => {
       ),
     );
     expectAllowed(skipped('it("works", () => {}); // .only while debugging'));
-    expectAllowed(
-      edit(
-        "tests/db/helpers.ts",
-        "export const x = 1;",
-        "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
-      ),
-    );
   });
 
   it("lets a skip be removed or moved", () => {

@@ -75,6 +75,20 @@ export type ExportEvent = Prisma.EventGetPayload<{
  * All signed WORK and INDIRECT events for a child within `[startInclusive,
  * endExclusive)`, excluding soft-deleted entries.
  */
+/**
+ * The order the billed entries are listed in: by date and start, and two
+ * entries with the same start in the order they were saved (then by id). The
+ * first block listed gets the Vorviertelstunde on a tie (#395), so without a
+ * full order the database could give it to another Schulbegleiter in the
+ * next export of the same entries.
+ */
+const BILLED_ORDER = [
+  { date: "asc" },
+  { startTime: "asc" },
+  { createdAt: "asc" },
+  { id: "asc" },
+] satisfies Prisma.EventOrderByWithRelationInput[];
+
 export async function listEventsForChildInRange(
   childId: string,
   startInclusive: Date,
@@ -101,7 +115,7 @@ export async function listEventsForChildInRange(
       userId: true,
       user: { select: { id: true, name: true } },
     },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    orderBy: BILLED_ORDER,
   });
 }
 
@@ -136,7 +150,7 @@ export async function listEventsForPoolInRange(
       userId: true,
       user: { select: { id: true, name: true } },
     },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    orderBy: BILLED_ORDER,
   });
 }
 

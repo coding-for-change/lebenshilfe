@@ -12,6 +12,7 @@ import {
 } from "vitest";
 import type { ActionData, ActionResult } from "@/lib/action-result";
 import type { SerializedChild } from "../../serialize";
+import type { RestoreWithdrawal } from "../../restore-question";
 import {
   NON_BERLIN_TIME_ZONES,
   runInTimeZone,
@@ -21,7 +22,18 @@ import {
 // the tests control. They return an ActionResult like the real ones.
 const listEvents = vi.hoisted(() => vi.fn());
 const restoreEntry = vi.hoisted(() =>
-  vi.fn<(id: string) => Promise<ActionResult<{ success: true }>>>(),
+  vi.fn<
+    (
+      id: string,
+      expected?: RestoreWithdrawal[],
+    ) => Promise<ActionResult<{ success: true }>>
+  >(),
+);
+// What a restore would withdraw (#396); nothing unless a test says so.
+const previewRestore = vi.hoisted(() =>
+  vi.fn<
+    (id: string) => Promise<ActionResult<{ withdrawals: RestoreWithdrawal[] }>>
+  >(),
 );
 const takeBackCorrection = vi.hoisted(() =>
   vi.fn<(id: string) => Promise<ActionResult<{ success: true }>>>(),
@@ -31,6 +43,7 @@ vi.mock("../../actions", () => ({
   createWorkEventAsAdminAction: vi.fn(),
   updateWorkEventAsAdminAction: vi.fn(),
   deleteWorkEventAsAdminAction: vi.fn(),
+  previewRestoreWorkEventAsAdminAction: previewRestore,
   restoreWorkEventAsAdminAction: restoreEntry,
   takeBackCorrectionAsAdminAction: takeBackCorrection,
 }));
@@ -135,6 +148,7 @@ describe("TabHistory: restoring a deleted entry", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     restoreEntry.mockResolvedValue({ ok: true, data: { success: true } });
+    previewRestore.mockResolvedValue({ ok: true, data: { withdrawals: [] } });
     confirmSpy = vi.spyOn(window, "confirm");
   });
   afterEach(() => {
@@ -157,7 +171,7 @@ describe("TabHistory: restoring a deleted entry", () => {
       "erst wieder abgerechnet, wenn Sam Muster ihn in der App neu bestätigt hat",
     );
     await waitFor(() =>
-      expect(restoreEntry).toHaveBeenCalledWith("signed-entry"),
+      expect(restoreEntry).toHaveBeenCalledWith("signed-entry", []),
     );
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
@@ -189,7 +203,7 @@ describe("TabHistory: restoring a deleted entry", () => {
 
     expect(confirmSpy).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(restoreEntry).toHaveBeenCalledWith("admin-entry"),
+      expect(restoreEntry).toHaveBeenCalledWith("admin-entry", []),
     );
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
@@ -214,7 +228,9 @@ describe("TabHistory: restoring a deleted entry", () => {
     );
 
     expect(confirmSpy).not.toHaveBeenCalled();
-    await waitFor(() => expect(restoreEntry).toHaveBeenCalledWith("sick-day"));
+    await waitFor(() =>
+      expect(restoreEntry).toHaveBeenCalledWith("sick-day", []),
+    );
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Eintrag wiederhergestellt."),
     );
@@ -240,6 +256,157 @@ describe("TabHistory: restoring a deleted entry", () => {
       ),
     );
     expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+/** Another live version of the entry, as the server reports it (#396). */
+function withdrawal(overrides: Partial<RestoreWithdrawal>): RestoreWithdrawal {
+  return {
+    id: "correction",
+    userName: "Sam Muster",
+    date: "2026-11-02",
+    startTime: "08:00",
+    endTime: "13:00",
+    confirmed: true,
+    isCorrection: true,
+    ...overrides,
+  };
+}
+
+// #396: a restore withdraws every other live version of the entry, even a
+// correction the Schulbegleiter already confirmed. The question names each
+// one, and what that means for the bill, before the admin confirms.
+describe("TabHistory: what a restore withdraws", () => {
+  let confirmSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    restoreEntry.mockResolvedValue({ ok: true, data: { success: true } });
+    confirmSpy = vi.spyOn(window, "confirm");
+  });
+  afterEach(() => {
+    confirmSpy.mockRestore();
+  });
+
+  async function restore(
+    entry: HistoryEvent,
+    withdrawals: RestoreWithdrawal[],
+    answer: boolean,
+  ) {
+    confirmSpy.mockReturnValue(answer);
+    previewRestore.mockResolvedValue({ ok: true, data: { withdrawals } });
+    showHistory([entry]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Wiederherstellen/ }),
+    );
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    expect(previewRestore).toHaveBeenCalledWith(entry.id);
+    return confirmSpy.mock.calls[0][0] as string;
+  }
+
+  it("names a confirmed correction it withdraws, and that the original must be confirmed again", async () => {
+    const confirmed = withdrawal({ confirmed: true });
+
+    const question = await restore(
+      deletedEntry({ id: "original", signed: true }),
+      [confirmed],
+      true,
+    );
+
+    expect(question).toBe(
+      "Eintrag wiederherstellen?\n\n" +
+        "Die von Sam Muster bereits bestätigte Korrektur (08:00–13:00) wird zurückgenommen.\n\n" +
+        "Die Unterschrift des wiederhergestellten Eintrags wird entfernt.\n\n" +
+        "Sam Muster muss den wiederhergestellten Eintrag erneut bestätigen; bis dahin wird er nicht abgerechnet.",
+    );
+    // The restore gets what the admin was told, to refuse if it changed.
+    await waitFor(() =>
+      expect(restoreEntry).toHaveBeenCalledWith("original", [confirmed]),
+    );
+  });
+
+  it("names a correction not confirmed yet, and asks also for an unsigned entry", async () => {
+    // The admin restores a deleted correction; a later one is still open.
+    const open = withdrawal({
+      id: "later",
+      endTime: "14:00",
+      confirmed: false,
+    });
+
+    const question = await restore(
+      deletedEntry({ id: "first-correction", signed: false }),
+      [open],
+      true,
+    );
+
+    expect(question).toBe(
+      "Eintrag wiederherstellen?\n\n" +
+        "Die von Sam Muster noch nicht bestätigte Korrektur (08:00–14:00) wird zurückgenommen.\n\n" +
+        "Sam Muster muss den wiederhergestellten Eintrag bestätigen; bis dahin wird er nicht abgerechnet.",
+    );
+    await waitFor(() =>
+      expect(restoreEntry).toHaveBeenCalledWith("first-correction", [open]),
+    );
+  });
+
+  it("lists several versions, with the day when it is another one", async () => {
+    const question = await restore(
+      deletedEntry({ id: "first-correction", signed: false }),
+      [
+        withdrawal({
+          id: "original",
+          isCorrection: false,
+          endTime: "12:00",
+        }),
+        withdrawal({
+          id: "moved",
+          date: "2026-11-03",
+          userName: "Alex Beispiel",
+          confirmed: false,
+        }),
+      ],
+      true,
+    );
+
+    expect(question).toBe(
+      "Eintrag wiederherstellen?\n\n" +
+        "Dabei werden zurückgenommen:\n" +
+        "– der von Sam Muster signierte Eintrag (08:00–12:00)\n" +
+        "– die von Alex Beispiel noch nicht bestätigte Korrektur (03.11.2026, 08:00–13:00)\n\n" +
+        "Sam Muster muss den wiederhergestellten Eintrag bestätigen; bis dahin wird er nicht abgerechnet.",
+    );
+  });
+
+  it("restores nothing when the admin cancels", async () => {
+    await restore(deletedEntry({ signed: true }), [withdrawal({})], false);
+
+    expect(restoreEntry).not.toHaveBeenCalled();
+  });
+
+  it("keeps the old question when nothing else is withdrawn", async () => {
+    const question = await restore(deletedEntry({ signed: true }), [], true);
+
+    expect(question).toBe(
+      "Eintrag wiederherstellen?\n\nDie Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn Sam Muster ihn in der App neu bestätigt hat.",
+    );
+  });
+
+  it("restores nothing and shows why when the server cannot say what it would withdraw", async () => {
+    previewRestore.mockResolvedValue({
+      ok: false,
+      error: "Etwas ist schiefgelaufen.",
+    });
+    showHistory([deletedEntry({ signed: true })]);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Wiederherstellen/ }),
+    );
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Etwas ist schiefgelaufen."),
+    );
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(restoreEntry).not.toHaveBeenCalled();
   });
 });
 

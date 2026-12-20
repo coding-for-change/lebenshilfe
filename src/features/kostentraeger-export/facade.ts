@@ -30,7 +30,13 @@ import {
   weekdayShort,
 } from "./format";
 import { UserError } from "@/lib/action-result";
-import { isWeekend, shiftTime, spanMinutes, timeToMinutes } from "@/lib/dates";
+import {
+  isWeekend,
+  minutesToTime,
+  shiftTime,
+  spanMinutes,
+  timeToMinutes,
+} from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 
 function utcDate(year: number, month: number, day: number): Date {
@@ -56,31 +62,94 @@ function monthsInRange(
   return result;
 }
 
-/**
- * An entry's minutes; 0 without times, or for a span that is not a real one
- * (#399). The export adds up minutes and turns them into hours once, at the
- * end (#411): rounding each block or day made one hour bill 0,99 h.
- */
-function eventMinutes(event: ExportEvent): number {
-  if (!event.startTime || !event.endTime) return 0;
-  return spanMinutes(event.startTime, event.endTime);
+/** An entry's time on its day, as the export lists and bills it. */
+type Block = { start: string; end: string; event: ExportEvent };
+
+/** The blocks of the entries that have times, in their order. */
+function blocksOf(events: ExportEvent[]): Block[] {
+  const blocks: Block[] = [];
+  for (const event of events) {
+    if (event.startTime && event.endTime) {
+      blocks.push({ start: event.startTime, end: event.endTime, event });
+    }
+  }
+  return blocks;
 }
 
-/** Total minutes of events of a given type that fall in a given calendar month. */
+/**
+ * One day's blocks, with the overlapping blocks of one Schulbegleiter merged
+ * into one (#412): a form sent twice, or the same morning entered again, is
+ * billed once. Such entries are refused when they are made; this is for the
+ * ones already stored. Blocks of two Schulbegleiter are never merged (how
+ * such a day is billed is open, #453), and neither are blocks that only
+ * touch (10:00–12:00 after 08:00–10:00). A merged block stands where its
+ * first block was listed; a block that is not a real span (#399) stays as it
+ * is.
+ */
+function mergeOwnOverlaps(blocks: Block[]): Block[] {
+  const merged: (Block | null)[] = [];
+  for (const block of blocks) {
+    if (spanMinutes(block.start, block.end) === 0) {
+      merged.push(block);
+      continue;
+    }
+    let into: Block | null = null;
+    let start = timeToMinutes(block.start);
+    let end = timeToMinutes(block.end);
+    for (let index = 0; index < merged.length; index += 1) {
+      const other = merged[index];
+      if (
+        !other ||
+        other.event.userId !== block.event.userId ||
+        spanMinutes(other.start, other.end) === 0 ||
+        timeToMinutes(other.start) >= end ||
+        timeToMinutes(other.end) <= start
+      ) {
+        continue;
+      }
+      start = Math.min(start, timeToMinutes(other.start));
+      end = Math.max(end, timeToMinutes(other.end));
+      // A block that overlaps two earlier ones joins them into the first.
+      if (into) merged[index] = null;
+      else into = other;
+    }
+    if (into) {
+      into.start = minutesToTime(start);
+      into.end = minutesToTime(end);
+    } else {
+      merged.push({ ...block });
+    }
+  }
+  return merged.filter((block): block is Block => block !== null);
+}
+
+/**
+ * Total minutes of events of a given type that fall in a given calendar
+ * month, each Schulbegleiter's overlapping entries of a day counted once
+ * (#412). The export adds up minutes and turns them into hours once, at the
+ * end (#411): rounding each block or day made one hour bill 0,99 h.
+ */
 function sumMinutesInMonth(
   events: ExportEvent[],
   year: number,
   month: number,
   type: "WORK" | "INDIRECT",
 ): number {
-  let total = 0;
+  const byDay = new Map<number, ExportEvent[]>();
   for (const event of events) {
     if (
       event.type === type &&
       event.date.getUTCFullYear() === year &&
       event.date.getUTCMonth() + 1 === month
     ) {
-      total += eventMinutes(event);
+      const day = event.date.getUTCDate();
+      byDay.set(day, [...(byDay.get(day) ?? []), event]);
+    }
+  }
+  let total = 0;
+  for (const dayEvents of byDay.values()) {
+    for (const block of mergeOwnOverlaps(blocksOf(dayEvents))) {
+      total += spanMinutes(block.start, block.end);
     }
   }
   return total;
@@ -183,12 +252,7 @@ function buildMonth(
         event.date.getUTCDate() === day,
     );
 
-    const blocks: { start: string; end: string; event: ExportEvent }[] = [];
-    for (const event of dayEvents) {
-      if (event.startTime && event.endTime) {
-        blocks.push({ start: event.startTime, end: event.endTime, event });
-      }
-    }
+    const blocks = mergeOwnOverlaps(blocksOf(dayEvents));
 
     // Vor-/Nachviertelstunde: widen the day's direct-service span by a quarter
     // hour on each enabled side. Applied once per child and day — to the

@@ -2,7 +2,7 @@ import "server-only";
 
 import {
   findAllAssignments,
-  findAllSchedulesWithHolidayPlan,
+  findScheduleSourcesInRange,
   findAssignmentsByUserIds,
   findChildAbsencesInRange,
   findChildrenMissingSchweigepflicht,
@@ -22,6 +22,42 @@ import type {
   SubstituteAlsoSickFlag,
 } from "./schemas";
 import { upcomingWindow } from "./window";
+import { resolveRange } from "@/lib/schedule";
+import { formatIsoDateUtc } from "@/lib/utils";
+
+/**
+ * Stundenplan blocks of every child on every date of the range (the date's
+ * own Stundenplan, else the weekly plan version in effect), with the child's
+ * name and school holidays. Resolution via the shared `@/lib/schedule`.
+ */
+async function datedSchedulesWithHolidays(from: Date, to: Date) {
+  const { children, plans, days } = await findScheduleSourcesInRange(from, to);
+  const blocks = resolveRange(
+    children.map((c) => ({
+      childId: c.id,
+      versions: plans
+        .filter((p) => p.childId === c.id)
+        .map((p) => ({
+          id: p.id,
+          validFrom: formatIsoDateUtc(p.validFrom),
+          blocks: p.blocks,
+        })),
+      days: days
+        .filter((d) => d.childId === c.id)
+        .map((d) => ({ date: formatIsoDateUtc(d.date), blocks: d.blocks })),
+    })),
+    formatIsoDateUtc(from),
+    formatIsoDateUtc(to),
+  );
+  return {
+    children: children.map((c) => ({
+      id: c.id,
+      name: `${c.firstName} ${c.lastName}`,
+      holidays: c.school?.holidayPlan?.holidays ?? [],
+    })),
+    blocks,
+  };
+}
 
 // Tolerance applied to BOOKED_HOURS_OVER_SCHEDULE: only flag when daily booked
 // minutes exceed scheduled minutes by more than this. Covers the routine
@@ -46,16 +82,6 @@ function isoWeekday(d: Date): number {
 function timeToMin(t: string): number {
   const [h, m] = t.split(":").map(Number);
   return h * 60 + m;
-}
-
-function enumerateDates(from: Date, to: Date): Date[] {
-  const out: Date[] = [];
-  const cur = new Date(from.getTime());
-  while (cur.getTime() <= to.getTime()) {
-    out.push(new Date(cur.getTime()));
-    cur.setUTCDate(cur.getUTCDate() + 1);
-  }
-  return out;
 }
 
 function isInHoliday(
@@ -239,16 +265,14 @@ export const HandlungsbedarfFacade = {
     const f = utcDateOnly(from);
     const t = utcDateOnly(to);
 
-    const [schedules, assignments, vertretungen, workEvents, missingSchweige] =
+    const [dated, assignments, vertretungen, workEvents, missingSchweige] =
       await Promise.all([
-        findAllSchedulesWithHolidayPlan(),
+        datedSchedulesWithHolidays(f, t),
         findAllAssignments(),
         findVertretungenInRange(f, t),
         findChildWorkEventsInRange(f, t),
         findChildrenMissingSchweigepflicht(),
       ]);
-
-    const dates = enumerateDates(f, t);
 
     // assignedKey = `${childId}|${weekday}` for any (child, weekday) that has
     // at least one regular assignment.
@@ -261,49 +285,36 @@ export const HandlungsbedarfFacade = {
       vertretungen.map((v) => `${v.childId}|${isoDate(v.date)}`),
     );
 
-    // Holiday ranges per child (collected from the school's HolidayPlan).
-    const holidayRangesByChild = new Map<
-      string,
-      { startDate: Date; endDate: Date }[]
-    >();
-    for (const s of schedules) {
-      if (holidayRangesByChild.has(s.childId)) continue;
-      const ranges = s.child.school?.holidayPlan?.holidays ?? [];
-      holidayRangesByChild.set(s.childId, ranges);
-    }
+    const childById = new Map(dated.children.map((c) => [c.id, c]));
 
-    // SCHEDULE_BLOCK_UNASSIGNED
+    // SCHEDULE_BLOCK_UNASSIGNED — per date, from the Stundenplan of that date
+    // (weekly plan version in effect, or the date's own Stundenplan).
     const scheduleUnassignedFlags: ScheduleBlockUnassignedFlag[] = [];
-    for (const s of schedules) {
-      const childName = `${s.child.firstName} ${s.child.lastName}`;
-      const ranges = holidayRangesByChild.get(s.childId) ?? [];
-      for (const d of dates) {
-        if (isoWeekday(d) !== s.weekday) continue;
-        if (isInHoliday(d, ranges)) continue;
-        if (assignedKey.has(`${s.childId}|${s.weekday}`)) continue;
-        if (vertretungKey.has(`${s.childId}|${isoDate(d)}`)) continue;
-        scheduleUnassignedFlags.push({
-          kind: "SCHEDULE_BLOCK_UNASSIGNED",
-          date: isoDate(d),
-          childId: s.childId,
-          childName,
-          startTime: s.startTime,
-          endTime: s.endTime,
-        });
-      }
-    }
-
-    // BOOKED_HOURS_OVER_SCHEDULE
-    // Sum scheduled minutes per (childId, weekday).
-    const scheduledMinutesByChildWeekday = new Map<string, number>();
+    // Scheduled minutes per (childId, date), for BOOKED_HOURS_OVER_SCHEDULE.
+    const scheduledMinutesByChildDate = new Map<string, number>();
     const childNameById = new Map<string, string>();
-    for (const s of schedules) {
-      const key = `${s.childId}|${s.weekday}`;
-      const min =
-        (scheduledMinutesByChildWeekday.get(key) ?? 0) +
-        (timeToMin(s.endTime) - timeToMin(s.startTime));
-      scheduledMinutesByChildWeekday.set(key, min);
-      childNameById.set(s.childId, `${s.child.firstName} ${s.child.lastName}`);
+    for (const b of dated.blocks) {
+      const child = childById.get(b.childId);
+      if (!child) continue;
+      childNameById.set(b.childId, child.name);
+      const key = `${b.childId}|${b.date}`;
+      scheduledMinutesByChildDate.set(
+        key,
+        (scheduledMinutesByChildDate.get(key) ?? 0) +
+          (timeToMin(b.endTime) - timeToMin(b.startTime)),
+      );
+      const day = new Date(`${b.date}T00:00:00Z`);
+      if (isInHoliday(day, child.holidays)) continue;
+      if (assignedKey.has(`${b.childId}|${b.weekday}`)) continue;
+      if (vertretungKey.has(key)) continue;
+      scheduleUnassignedFlags.push({
+        kind: "SCHEDULE_BLOCK_UNASSIGNED",
+        date: b.date,
+        childId: b.childId,
+        childName: child.name,
+        startTime: b.startTime,
+        endTime: b.endTime,
+      });
     }
 
     // Sum booked WORK minutes per (childId, date). Events without explicit
@@ -330,9 +341,7 @@ export const HandlungsbedarfFacade = {
     const overScheduleFlags: BookedHoursOverScheduleFlag[] = [];
     for (const [key, booked] of bookedMinutesByPair) {
       const [childId, dateIso] = key.split("|");
-      const weekday = isoWeekday(new Date(`${dateIso}T00:00:00Z`));
-      const scheduled =
-        scheduledMinutesByChildWeekday.get(`${childId}|${weekday}`) ?? 0;
+      const scheduled = scheduledMinutesByChildDate.get(key) ?? 0;
       if (booked - scheduled <= BOOKED_OVER_SCHEDULE_TOLERANCE_MIN) continue;
       overScheduleFlags.push({
         kind: "BOOKED_HOURS_OVER_SCHEDULE",

@@ -2278,9 +2278,17 @@ export const HOOKS_FOLDER = [
  * that holds a .git (a folder, or a file in a worktree); `cwd` without one.
  */
 export function repositoryRoot(cwd, exists = existsSync) {
-  for (let dir = cwd; ; dir = dirname(dir)) {
+  return checkoutOf(cwd, exists) ?? cwd;
+}
+
+/**
+ * The git checkout a path is in: the nearest folder from it up that holds a
+ * .git (a folder, or a file in a worktree), or null.
+ */
+export function checkoutOf(path, exists = existsSync) {
+  for (let dir = path; ; dir = dirname(dir)) {
     if (exists(join(dir, ".git"))) return dir;
-    if (dirname(dir) === dir) return cwd;
+    if (dirname(dir) === dir) return null;
   }
 }
 
@@ -2290,18 +2298,19 @@ export function repositoryRoot(cwd, exists = existsSync) {
  *   the guards read it;
  * - { word, unknown }: a variable, or a path the guard cannot resolve (no
  *   cwd, ~user);
- * - { word, resolved, root }: below the repository; `word` is then the path
- *   in it ("." for the repository itself, `root`);
- * - { word, ancestor }: a folder above the repository, which holds it;
+ * - { word, resolved, root }: below the repository, or below another git
+ *   checkout (the main checkout, another worktree, another clone: its
+ *   protected files are protected too); `word` is then the path in that
+ *   checkout ("." for its root folder, `root`);
+ * - { word, ancestor }: a folder above the repository, in no checkout,
+ *   which holds it;
  * - { word, outside }: anywhere else, so none of the repository's files
  *   (but a .claude/settings file outside still counts: ~/.claude/settings.json
  *   switches hooks off too).
+ * `root` is the repository's folder (default: from cwd), `exists` tells
+ * whether a path exists (for the .git of a checkout).
  */
-export function placed(
-  target,
-  cwd,
-  root = typeof cwd === "string" ? repositoryRoot(cwd) : undefined,
-) {
+export function placed(target, cwd, root, exists = existsSync) {
   const text = normalise(target.text);
   if (target.dynamic || text.includes("$"))
     return { word: target, unknown: true };
@@ -2314,15 +2323,23 @@ export function placed(
       : text;
   if (typeof cwd !== "string" || !path) return { word: target, unknown: true };
   const where = resolve(cwd, path);
-  const inside = relative(root, where);
-  if (!inside.startsWith("..") && !isAbsolute(inside)) {
+  const below = (folder) => {
+    const rest = relative(folder, where);
+    return !rest.startsWith("..") && !isAbsolute(rest) ? rest : null;
+  };
+  // The repository, else the checkout the path is in.
+  const repository = root ?? repositoryRoot(cwd, exists);
+  const checkout =
+    below(repository) !== null ? repository : checkoutOf(where, exists);
+  const inside = checkout === null ? null : below(checkout);
+  if (inside !== null) {
     return {
       word: { ...target, text: inside || "." },
       resolved: true,
       root: inside === "",
     };
   }
-  const above = relative(where, root);
+  const above = relative(where, repository);
   if (!above.startsWith("..") && !isAbsolute(above))
     return { word: target, ancestor: true };
   return /(^|\/)\.claude\/settings(\.local)?\.json$/.test(text)

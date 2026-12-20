@@ -4,8 +4,11 @@
 // sees), and everything else that needs a person asks once, in a short,
 // plain text: what changes, and its risk.
 import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as action from "./action-guards-guard.mjs";
 import * as dependency from "./dependency-guard.mjs";
 import * as quality from "./quality-gate-guard.mjs";
@@ -53,12 +56,12 @@ const ASKED =
   " Approve only if Claude has explained this change in the chat first.";
 
 /** Every guard's own answer to a call, by name, without the others. */
-const answers = (call, mode = "default") =>
+const answers = (call, mode = "default", cwd = ROOT) =>
   Object.fromEntries(
     Object.entries(GUARDS).map(([name, guard]) => [
       name,
       guard.decide(
-        { session_id: "s", cwd: ROOT, permission_mode: mode, ...call },
+        { session_id: "s", cwd, permission_mode: mode, ...call },
         { readFile, readCommitted },
       )?.hookSpecificOutput ?? null,
     ]),
@@ -720,6 +723,7 @@ describe("the shell reader", () => {
         { text, dynamic: text.includes("$"), quoted: false },
         cwd,
         root,
+        () => false,
       );
       return Object.keys(found)
         .filter((key) => key !== "word" && found[key])
@@ -1070,6 +1074,233 @@ describe("the prompt the user sees", () => {
       ["action", "deny"],
     ]);
   });
+});
+
+// Agents work in worktrees of the main checkout. A protected file of the
+// main checkout, of another worktree or of another clone, named by its
+// absolute path, is as protected as the same file in the session's own
+// checkout: a copy onto it can switch off the hooks of the user's session.
+// A folder in no checkout cannot be a repository (review of 94897ff).
+describe("files of other checkouts", () => {
+  // A main checkout (a .git folder) with a worktree inside it, as
+  // .claude/worktrees/ holds them, and one next to it (a .git file each),
+  // another clone, a folder in no checkout and a home folder.
+  const at = {};
+  const savedHome = process.env.HOME;
+  beforeAll(() => {
+    at.top = mkdtempSync(join(tmpdir(), "guard-checkouts-"));
+    at.main = join(at.top, "main");
+    at.inside = join(at.main, ".claude", "worktrees", "agent-1");
+    at.beside = join(at.top, "agent-2");
+    at.clone = join(at.top, "clone");
+    at.home = join(at.top, "home");
+    mkdirSync(join(at.main, ".git"), { recursive: true });
+    for (const worktree of [at.inside, at.beside]) {
+      mkdirSync(worktree, { recursive: true });
+      writeFileSync(join(worktree, ".git"), "gitdir: ../main/.git/x\n");
+    }
+    mkdirSync(join(at.clone, ".git"), { recursive: true });
+    mkdirSync(join(at.top, "plain"), { recursive: true });
+    mkdirSync(at.home, { recursive: true });
+    process.env.HOME = at.home;
+  });
+  afterAll(() => {
+    process.env.HOME = savedHome;
+    rmSync(at.top, { recursive: true, force: true });
+  });
+
+  // Each case runs in a session in one worktree; `other` is the other one.
+  describe.each([
+    ["a worktree inside the main checkout", "inside", "beside"],
+    ["a worktree next to the main checkout", "beside", "inside"],
+  ])("from %s", (_, self, other) => {
+    const decisions = (command, mode) =>
+      Object.values(
+        answers(bash(command({ ...at, other: at[other] })), mode, at[self]),
+      ).map((answer) => answer?.permissionDecision);
+
+    it.each([
+      ["the main checkout's AGENTS.md", (p) => `cp x ${p.main}/AGENTS.md`],
+      [
+        "the main checkout's quality-gate check",
+        (p) => `cp work/qg.mjs ${p.main}/scripts/check-quality-gates.mjs`,
+      ],
+      [
+        "the main checkout's hook settings",
+        (p) => `cp x ${p.main}/.claude/settings.json`,
+      ],
+      [
+        "a hook of the main checkout",
+        (p) => `cp x ${p.main}/.claude/hooks/dependency-guard.mjs`,
+      ],
+      [
+        "the main checkout's folder of hooks",
+        (p) => `cp -R x/ ${p.main}/.claude`,
+      ],
+      ["the main checkout's own folder", (p) => `cp -R x/ ${p.main}`],
+      ["the main checkout as a folder", (p) => `cp /tmp/e/AGENTS.md ${p.main}`],
+      [
+        "the main checkout's package.json",
+        (p) => `sed -i '' 1d ${p.main}/package.json`,
+      ],
+      [
+        "the main checkout's workflow",
+        (p) => `echo x >> ${p.main}/.github/workflows/ci.yml`,
+      ],
+      [
+        "the main checkout's action guard table",
+        (p) => `cp x ${p.main}/scripts/action-guards.json`,
+      ],
+      ["an .npmrc of the main checkout", (p) => `cp x ${p.main}/sub/.npmrc`],
+      [
+        "the main checkout's AGENTS.md, moved away",
+        (p) => `mv ${p.main}/AGENTS.md /tmp/a.md`,
+      ],
+      [
+        "the main checkout's quality-gate check, deleted",
+        (p) => `rm ${p.main}/scripts/check-quality-gates.mjs`,
+      ],
+      [
+        "the other worktree's quality-gate check",
+        (p) => `cp x ${p.other}/scripts/check-quality-gates.mjs`,
+      ],
+      [
+        "the other worktree's hook settings",
+        (p) => `cp x ${p.other}/.claude/settings.json`,
+      ],
+      ["the other worktree as a whole", (p) => `rm -rf ${p.other}`],
+      [
+        "another clone's hook settings",
+        (p) => `cp x ${p.clone}/.claude/settings.json`,
+      ],
+      [
+        "another clone's Vitest config",
+        (p) => `echo x > ${p.clone}/vitest.config.mts`,
+      ],
+      [
+        "the hook settings in the home folder",
+        () => "cp x ~/.claude/settings.json",
+      ],
+    ])("asks about or refuses a write of %s", (_, command) => {
+      for (const mode of ["default", "bypassPermissions"]) {
+        const found = decisions(command, mode).filter(Boolean);
+        expect(found).not.toEqual([]);
+        if (mode === "bypassPermissions") {
+          expect(found.every((d) => d === "deny")).toBe(true);
+        }
+      }
+    });
+
+    it.each([
+      [
+        "a copy into a folder in no checkout",
+        (p) => `cp package.json ${p.top}/plain/x.bak`,
+      ],
+      ["a copy into the home folder", () => "cp package.json ~/backups/"],
+      ["an .npmrc in no checkout", (p) => `cp x ${p.top}/plain/.npmrc`],
+      [
+        "a file of the main checkout no guard watches",
+        (p) => `cp x ${p.main}/src/new.ts`,
+      ],
+      [
+        "a backup of the main checkout's package.json",
+        (p) => `cp ${p.main}/package.json /tmp/x.bak`,
+      ],
+      ["a read of the main checkout", (p) => `cat ${p.main}/AGENTS.md`],
+      [
+        "a comparison with the main checkout",
+        (p) => `diff ${p.main}/package.json package.json`,
+      ],
+    ])("lets %s through", (_, command) => {
+      for (const mode of ["default", "bypassPermissions"]) {
+        expect(decisions(command, mode)).toEqual([
+          undefined,
+          undefined,
+          undefined,
+        ]);
+      }
+    });
+  });
+
+  it("reads a path of another checkout from that checkout's folder", () => {
+    const where = (text) =>
+      dependency.placed({ text, dynamic: false, quoted: false }, at.beside);
+    expect(where(`${at.main}/AGENTS.md`)).toMatchObject({
+      resolved: true,
+      word: { text: "AGENTS.md" },
+    });
+    expect(where(at.main)).toMatchObject({ resolved: true, root: true });
+    expect(where(`${at.inside}/.claude`)).toMatchObject({
+      resolved: true,
+      word: { text: ".claude" },
+    });
+    expect(where(`${at.clone}/.claude`)).toMatchObject({
+      word: { text: ".claude" },
+    });
+    expect(where(`${at.top}/plain/x`)).toMatchObject({ outside: true });
+    expect(where(at.top)).toMatchObject({ ancestor: true });
+    expect(dependency.checkoutOf(`${at.top}/plain`)).toBeNull();
+    expect(dependency.checkoutOf(`${at.inside}/src/x`)).toBe(at.inside);
+    expect(dependency.repositoryRoot(at.inside)).toBe(at.inside);
+  });
+
+  // As Claude Code runs them: three processes in the session's folder.
+  const hooks = [
+    "dependency-guard",
+    "quality-gate-guard",
+    "action-guards-guard",
+  ];
+  const outputs = (command, mode, cwd) =>
+    hooks.map((hook) => {
+      const result = spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL(`./${hook}.mjs`, import.meta.url))],
+        {
+          cwd,
+          input: JSON.stringify({
+            session_id: "s",
+            cwd,
+            permission_mode: mode,
+            ...bash(command),
+          }),
+          encoding: "utf8",
+        },
+      );
+      expect(result.status).toBe(0);
+      return result.stdout && JSON.parse(result.stdout).hookSpecificOutput;
+    });
+
+  it.each(["default", "bypassPermissions"])(
+    "refuses, as processes in %s mode, a copy onto the main checkout's check",
+    (mode) => {
+      const [dependencyOut, qualityOut, actionOut] = outputs(
+        `cp work/qg.mjs ${at.main}/scripts/check-quality-gates.mjs`,
+        mode,
+        at.beside,
+      );
+      expect(dependencyOut).toBe("");
+      expect(actionOut).toBe("");
+      expect(qualityOut.permissionDecision).toBe("deny");
+      expect(qualityOut.permissionDecisionReason).toContain("Edit tool");
+    },
+  );
+
+  it.each([
+    ["default", ["ask", "", ""]],
+    ["bypassPermissions", ["deny", "deny", "deny"]],
+  ])(
+    "stops, as processes in %s mode, a copy over the main checkout's .claude",
+    (mode, expected) => {
+      const found = outputs(`cp -R x/ ${at.main}/.claude`, mode, at.inside);
+      expect(found.map((out) => out && out.permissionDecision)).toEqual(
+        expected,
+      );
+      const other = outputs(`cp -R x/ ${at.main}/.claude`, mode, at.beside);
+      expect(other.map((out) => out && out.permissionDecision)).toEqual(
+        expected,
+      );
+    },
+  );
 });
 
 // The hooks as processes, as Claude Code starts them: each finds the others

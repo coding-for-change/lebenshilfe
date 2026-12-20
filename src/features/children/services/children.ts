@@ -50,31 +50,6 @@ export async function childExists(id: string) {
   return child !== null;
 }
 
-// Restricts the search to children currently assigned to this Schulbegleiter
-// — a user must never be able to look up the names of children outside their
-// own caseload. Note: assignments are hard-deleted, so an unassigned child
-// drops out of the results immediately (there is no "previously assigned").
-export async function searchAssignedChildrenByName(
-  userId: string,
-  query: string,
-  limit = 10,
-) {
-  const trimmed = query.trim();
-  if (trimmed.length < 1) return [];
-  return prisma.child.findMany({
-    where: {
-      assignments: { some: { profile: { userId } } },
-      OR: [
-        { firstName: { contains: trimmed } },
-        { lastName: { contains: trimmed } },
-      ],
-    },
-    select: { id: true, firstName: true, lastName: true },
-    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-    take: limit,
-  });
-}
-
 type ChildFields = {
   firstName?: string;
   lastName?: string;

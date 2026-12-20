@@ -1,0 +1,178 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import {
+  NON_BERLIN_TIME_ZONES,
+  runInTimeZone,
+} from "../../../../tests/time-zone";
+import {
+  CANVAS_PNG_DATA_URL,
+  drawSignature,
+} from "../../../../tests/setup-dom";
+import {
+  ConfirmChangesDialog,
+  type PendingConfirmEvent,
+} from "./confirm-changes-dialog";
+
+// Entries an admin created, corrected or restored for the Schulbegleiter are
+// billed only once the Schulbegleiter has confirmed them with a signature. The
+// real signature dialog is used.
+const confirmWorkEvents = vi.hoisted(() => vi.fn());
+vi.mock("../actions", () => ({
+  confirmWorkEventsAction: confirmWorkEvents,
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const CORRECTION: PendingConfirmEvent = {
+  id: "event-1",
+  date: new Date("2026-11-02T00:00:00.000Z"),
+  startTime: "08:00",
+  endTime: "13:00",
+  note: "Ende korrigiert",
+  type: "WORK",
+  child: { firstName: "Lina", lastName: "Beispielkind" },
+};
+// From another month and year than the correction.
+const INDIRECT: PendingConfirmEvent = {
+  id: "event-2",
+  date: new Date("2027-01-04T00:00:00.000Z"),
+  startTime: "14:00",
+  endTime: "15:30",
+  note: null,
+  type: "INDIRECT",
+  child: { firstName: "Lina", lastName: "Beispielkind" },
+};
+
+function renderDialog(events = [CORRECTION, INDIRECT]) {
+  const onLater = vi.fn();
+  const onConfirmed = vi.fn();
+  render(
+    <ConfirmChangesDialog
+      open
+      onLater={onLater}
+      onConfirmed={onConfirmed}
+      events={events}
+      signerLabel="Testperson Eins (Mitarbeiter)"
+    />,
+  );
+  return { onLater, onConfirmed };
+}
+
+const confirmDialog = () =>
+  screen.getByRole("dialog", { name: "Änderungen bestätigen" });
+const signatureDialog = () =>
+  screen.getByRole("dialog", { name: "Änderungen signieren" });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  confirmWorkEvents.mockResolvedValue({ ok: true, data: { confirmed: 2 } });
+});
+
+describe("ConfirmChangesDialog", () => {
+  it("lists each entry to confirm with its child, day, year and times", () => {
+    renderDialog();
+
+    expect(confirmDialog()).toHaveAccessibleDescription(
+      "2 Einträge wurden von der Verwaltung erstellt, geändert oder wiederhergestellt. Bitte prüfen und signieren Sie sie, um sie zu bestätigen.",
+    );
+    const [correction, indirect] =
+      within(confirmDialog()).getAllByRole("listitem");
+    expect(correction).toHaveTextContent(
+      "Lina Beispielkind08:00–13:00Montag, 2. November 20265hEnde korrigiert",
+    );
+    expect(indirect).toHaveTextContent(
+      "Lina Beispielkind · indirekte Leistung14:00–15:30Montag, 4. Januar 20271h 30m",
+    );
+  });
+
+  it("speaks of one entry in the singular", () => {
+    renderDialog([CORRECTION]);
+
+    expect(confirmDialog()).toHaveAccessibleDescription(
+      "Ein Eintrag wurde von der Verwaltung erstellt, geändert oder wiederhergestellt. Bitte prüfen und signieren Sie ihn, um ihn zu bestätigen.",
+    );
+  });
+
+  it("confirms every listed entry with one signature", async () => {
+    const user = userEvent.setup();
+    const { onConfirmed, onLater } = renderDialog();
+
+    await user.click(screen.getByRole("button", { name: "Signieren" }));
+    expect(signatureDialog()).toHaveAccessibleDescription(
+      "Mit Ihrer Unterschrift bestätigen Sie die aufgeführten Einträge.",
+    );
+    expect(
+      within(signatureDialog()).getByText("Testperson Eins (Mitarbeiter)"),
+    ).toBeVisible();
+    expect(confirmWorkEvents).not.toHaveBeenCalled();
+
+    await drawSignature();
+    await user.click(
+      within(signatureDialog()).getByRole("button", { name: "Bestätigen" }),
+    );
+
+    await waitFor(() => expect(onConfirmed).toHaveBeenCalledTimes(1));
+    expect(confirmWorkEvents).toHaveBeenCalledTimes(1);
+    expect(confirmWorkEvents).toHaveBeenCalledWith({
+      eventIds: ["event-1", "event-2"],
+      signaturePngBase64: CANVAS_PNG_DATA_URL,
+    });
+    expect(toast.success).toHaveBeenCalledWith("Änderungen bestätigt.");
+    expect(onLater).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("dialog", { name: "Änderungen signieren" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the entries unconfirmed with the server's message when confirming is refused", async () => {
+    confirmWorkEvents.mockResolvedValue({
+      ok: false,
+      error: "Eintrag nicht gefunden.",
+    });
+    const user = userEvent.setup();
+    const { onConfirmed } = renderDialog();
+    await user.click(screen.getByRole("button", { name: "Signieren" }));
+    await drawSignature();
+
+    await user.click(
+      within(signatureDialog()).getByRole("button", { name: "Bestätigen" }),
+    );
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Eintrag nicht gefunden."),
+    );
+    expect(onConfirmed).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(signatureDialog()).toBeVisible();
+  });
+
+  it("lets the Schulbegleiter put it off without signing", async () => {
+    const user = userEvent.setup();
+    const { onLater, onConfirmed } = renderDialog();
+
+    await user.click(screen.getByRole("button", { name: "Später" }));
+
+    expect(onLater).toHaveBeenCalledTimes(1);
+    expect(onConfirmed).not.toHaveBeenCalled();
+    expect(confirmWorkEvents).not.toHaveBeenCalled();
+  });
+});
+
+// The entry's day is a calendar date (UTC midnight); in Los Angeles it would
+// be the Sunday evening before if read in the device's time zone.
+describe.each(NON_BERLIN_TIME_ZONES)(
+  "ConfirmChangesDialog on a device in %s",
+  (timeZone) => {
+    runInTimeZone(timeZone);
+
+    it("shows the entry's own day and year", () => {
+      renderDialog();
+
+      const [correction, indirect] =
+        within(confirmDialog()).getAllByRole("listitem");
+      expect(correction).toHaveTextContent("Montag, 2. November 2026");
+      expect(indirect).toHaveTextContent("Montag, 4. Januar 2027");
+    });
+  },
+);

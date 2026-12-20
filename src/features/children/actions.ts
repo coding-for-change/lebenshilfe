@@ -18,6 +18,7 @@ import type {
   WorkEventInput,
   UpdateWorkEventInput,
   HistoryQuery,
+  ExpectedRestoreWithdrawals,
 } from "./schemas";
 import { HistoryQuerySchema } from "./schemas";
 import { resolveHistoryPeriod, historyRange, monthOf } from "./history-period";
@@ -27,16 +28,6 @@ import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
 
 const ROUTE = "/admin/children";
-
-// Search children assigned to the current Schulbegleiter. Lives in the
-// children feature because it queries child data; the timesheet entry form
-// calls it to pick a child for indirect work.
-export const searchAssignedChildrenAction = serverAction(
-  async (query: string) => {
-    const { id: userId } = await requireAuth();
-    return ChildrenFacade.searchAssignedChildren(userId, query);
-  },
-);
 
 export const createChildAction = serverAction(
   async (input: CreateChildInput) => {
@@ -229,10 +220,27 @@ export const deleteWorkEventAsAdminAction = serverAction(async (id: string) => {
   return { success: true as const };
 });
 
-export const restoreWorkEventAsAdminAction = serverAction(
+// A restore withdraws every other live version of the entry (#396). The
+// history asks first what it would withdraw (previewRestoreWorkEventAsAdmin-
+// Action) and names it in the question; the restore then gets that list and
+// refuses if it is no longer true.
+export const previewRestoreWorkEventAsAdminAction = serverAction(
   async (id: string) => {
+    await requireAdmin();
+    return {
+      withdrawals: await ChildrenFacade.previewRestoreWorkEventAsAdmin(id),
+    };
+  },
+);
+
+export const restoreWorkEventAsAdminAction = serverAction(
+  async (id: string, expectedWithdrawals?: ExpectedRestoreWithdrawals) => {
     const actor = auditActor(await requireAdmin());
-    await ChildrenFacade.restoreWorkEventAsAdmin(actor, id);
+    await ChildrenFacade.restoreWorkEventAsAdmin(
+      actor,
+      id,
+      expectedWithdrawals,
+    );
     revalidatePath(ROUTE);
     return { success: true as const };
   },

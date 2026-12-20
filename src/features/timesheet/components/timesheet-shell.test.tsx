@@ -16,20 +16,24 @@ import { emptyAssignmentsByWeekday } from "../weekday";
 import type { ChildAbsenceItem } from "./timesheet-shell";
 import { SchoolAssistantApp } from "./timesheet-shell";
 
-// The Server Actions the time recording calls; these tests never save, so they
-// only need to exist.
+// The Server Actions the time recording calls. Most tests never save, so they
+// only need to exist; the tests of "Ablehnen" (#414) check what is called.
+const entries = vi.hoisted(() => ({
+  delete: vi.fn(),
+  rejectCorrection: vi.fn(),
+}));
 vi.mock("../actions", () => ({
   confirmWorkEventsAction: vi.fn(),
   createEventAction: vi.fn(),
   createIndirectEventByNameAction: vi.fn(),
   createPoolWorkEventAction: vi.fn(),
-  deleteEventAction: vi.fn(),
+  deleteEventAction: entries.delete,
+  rejectCorrectionAction: entries.rejectCorrection,
   submitMonthlyReportAction: vi.fn(),
 }));
 vi.mock("@/features/children/actions", () => ({
   cancelChildSickAction: vi.fn(),
   reportChildSickAction: vi.fn(),
-  searchAssignedChildrenAction: vi.fn(),
 }));
 vi.mock("@/features/vertretung-requests/actions", () => ({
   createVertretungRequestAction: vi.fn(),
@@ -553,6 +557,214 @@ describe("SchoolAssistantApp: entries to confirm", () => {
 
     expect(
       screen.queryByRole("dialog", { name: "Änderungen bestätigen" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("leads from the hand-over of a month with an open correction back to the confirmation (#466)", async () => {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date("2026-12-15T12:00:00.000Z"),
+    });
+    try {
+      const user = userEvent.setup();
+      renderApp({
+        events: [],
+        awaitingConfirmation: [unsignedEntry("open", "2026-11-03")],
+      });
+      await user.click(button("Später"));
+      expect(
+        screen.queryByRole("dialog", { name: "Änderungen bestätigen" }),
+      ).not.toBeInTheDocument();
+
+      await openTab(user, "Lehrer Ansicht");
+      await user.click(button("Vorheriger Monat"));
+      await user.click(button("An Lehrkraft übergeben"));
+      const handover = screen.getByRole("dialog", {
+        name: "Freigabe — November 2026",
+      });
+      expect(within(handover).getByRole("alert")).toHaveTextContent(
+        "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfen Sie sie zuerst.",
+      );
+
+      await user.click(
+        within(handover).getByRole("button", { name: "Korrekturen prüfen" }),
+      );
+
+      expect(
+        screen.getByRole("dialog", { name: "Änderungen bestätigen" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("dialog", { name: "Freigabe — November 2026" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+/** An admin's correction of a signed entry, waiting for confirmation. */
+function openCorrection(id: string, isoDate: string): EntryWithChild {
+  return {
+    ...unsignedEntry(id, isoDate),
+    endTime: "13:00",
+    replacesEventId: `${id}-original`,
+  };
+}
+
+/** A work entry the Schulbegleiter signed. */
+function signedEntry(id: string, isoDate: string): EntryWithChild {
+  return {
+    ...unsignedEntry(id, isoDate),
+    signatureKey: `signatures/events/${USER_ID}/${id}.png`,
+  };
+}
+
+// #414: the Schulbegleiter rejects an admin's correction ("Ablehnen")
+// instead of deleting it, so their signed entry counts again.
+describe("SchoolAssistantApp: rejecting an admin's correction", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    entries.rejectCorrection.mockReset();
+    entries.delete.mockReset();
+  });
+
+  const today = () => todayIsoBerlin();
+
+  it("offers Ablehnen for a correction in the dialog, and rejects it after asking", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    entries.rejectCorrection.mockResolvedValue({
+      ok: true,
+      data: undefined,
+    });
+    renderApp({
+      events: [],
+      awaitingConfirmation: [
+        openCorrection("corrected", today()),
+        unsignedEntry("created", today()),
+      ],
+    });
+
+    const dialog = screen.getByRole("dialog", {
+      name: "Änderungen bestätigen",
+    });
+    // One button: the entry an admin created replaced nothing.
+    const reject = within(dialog).getAllByRole("button", { name: "Ablehnen" });
+    expect(reject).toHaveLength(1);
+    expect(
+      within(dialog).getByText(/lehnen Sie sie ab: Dann gilt Ihr/),
+    ).toBeInTheDocument();
+    expect(
+      within(reject[0].closest("li")!).getByText("08:00–13:00"),
+    ).toBeInTheDocument();
+
+    await user.click(reject[0]);
+
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("Korrektur ablehnen?"),
+    );
+    expect(entries.rejectCorrection).toHaveBeenCalledExactlyOnceWith(
+      "corrected",
+    );
+  });
+
+  it("shows the server's reason when the rejection is refused", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const reason =
+      "Die Korrektur kann nicht abgelehnt werden: Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.";
+    entries.rejectCorrection.mockResolvedValue({ ok: false, error: reason });
+    renderApp({
+      events: [],
+      awaitingConfirmation: [openCorrection("corrected", today())],
+    });
+
+    await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+  });
+
+  it("rejects nothing when the Schulbegleiter does not confirm the question", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderApp({
+      events: [],
+      awaitingConfirmation: [openCorrection("corrected", today())],
+    });
+
+    await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+
+    expect(entries.rejectCorrection).not.toHaveBeenCalled();
+  });
+
+  it("shows no Ablehnen in the dialog when no entry is a correction", () => {
+    renderApp({
+      events: [],
+      awaitingConfirmation: [unsignedEntry("created", today())],
+    });
+
+    const dialog = screen.getByRole("dialog", {
+      name: "Änderungen bestätigen",
+    });
+    expect(
+      within(dialog).queryByRole("button", { name: "Ablehnen" }),
+    ).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/lehnen Sie sie ab/)).toBeNull();
+  });
+
+  it.each([
+    { what: "an open month", locked: false },
+    { what: "a month already handed over", locked: true },
+  ])(
+    "offers Ablehnen instead of Löschen for a correction in the day view, in $what",
+    async ({ locked }) => {
+      const user = userEvent.setup();
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      entries.rejectCorrection.mockResolvedValue({
+        ok: true,
+        data: undefined,
+      });
+      const [year, month] = today().split("-").map(Number);
+      render(
+        <SchoolAssistantApp
+          today={today()}
+          currentUser={{
+            id: USER_ID,
+            name: "Testperson Eins",
+            email: "sb@example.test",
+          }}
+          assignedChildren={[CHILD]}
+          events={[openCorrection("corrected", today())]}
+          awaitingConfirmation={[]}
+          schedules={[]}
+          lockedMonthKeys={locked ? [`${year}-${month}`] : []}
+          childAbsences={[]}
+          assignmentsByWeekday={emptyAssignmentsByWeekday()}
+          childSchoolHolidays={[]}
+        />,
+      );
+
+      expect(
+        screen.queryByRole("button", { name: "Löschen" }),
+      ).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+
+      expect(entries.rejectCorrection).toHaveBeenCalledExactlyOnceWith(
+        "corrected",
+      );
+      expect(entries.delete).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps Löschen for the Schulbegleiter's own signed entry", () => {
+    renderApp({
+      events: [signedEntry("own", today())],
+      awaitingConfirmation: [],
+    });
+
+    expect(screen.getByRole("button", { name: "Löschen" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Ablehnen" }),
     ).not.toBeInTheDocument();
   });
 });

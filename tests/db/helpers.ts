@@ -10,26 +10,26 @@ import {
 } from "@/generated/prisma";
 import type { ActionResult } from "@/lib/action-result";
 import type { TestUser } from "../session";
-import { isTestDatabaseName } from "../test-database";
+import { isTestDatabaseName, requireTestDatabaseUrl } from "../test-database";
 
 // One database per test run
 // -------------------------
 // resetDatabase() empties every table before each test. Two runs against the
 // same database (two agents, two terminals, a watch run next to a coverage
 // run) delete each other's rows halfway through a test, so every run that
-// can overlap with another needs its own database. Start a throwaway MySQL 8
-// with a unique name on a free port (never a shared development database):
+// can overlap with another needs its own database.
 //
-//   docker run -d --rm --name lebenshilfe-test-<you> -e MYSQL_ROOT_PASSWORD=test \
-//     -e MYSQL_DATABASE=lebenshilfe_test -p 127.0.0.1:<port>:3306 mysql:8
-//   export TEST_DATABASE_URL=mysql://root:test@127.0.0.1:<port>/lebenshilfe_test
-//   # MySQL restarts once while it sets itself up, so retry until it answers.
-//   for try in $(seq 30); do
-//     DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy && break
-//     sleep 2
-//   done
-//   npm test                      # or: npm run test:coverage
-//   docker rm -f -v lebenshilfe-test-<you>   # -v: also its data volume
+// Without TEST_DATABASE_URL, a run that includes these tests starts its own:
+// the "db" project in vitest.config.mts has a global setup
+// (tests/db/global-setup.ts) that starts a throwaway MySQL 8 in Docker on a
+// free port, applies the migrations, runs the tests against it and removes
+// the container with its volume at the end. Without Docker the run fails and
+// says so; the database tests never skip. A run without files below tests/db/
+// starts nothing.
+//
+// With TEST_DATABASE_URL set (as in CI), nothing starts: the tests use that
+// database, which must already have the migrations
+// (DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy).
 //
 // The database name must end in "_test" or start with "test_"
 // (tests/test-database.ts; tests/setup.ts and resetDatabase() refuse any
@@ -66,8 +66,17 @@ import { isTestDatabaseName } from "../test-database";
 // log tests (#380). The other factories and dateOnly are new here; assign()
 // now sets 08:00-12:00 instead of the schema's 08:00-14:00.
 
-/** Runs only with a test database (TEST_DATABASE_URL, see tests/setup.ts). */
-export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);
+/**
+ * describe() for tests against the test database (TEST_DATABASE_URL, see
+ * tests/setup.ts). When TEST_DATABASE_URL is not set, the "db" project in
+ * vitest.config.mts starts a throwaway MySQL before these tests run
+ * (tests/db/global-setup.ts). Without a test database the file fails, with a
+ * message that says how to get one: the database tests never skip.
+ */
+export function describeDb(name: string, tests: () => void): void {
+  requireTestDatabaseUrl(process.env);
+  describe(name, tests);
+}
 
 /**
  * Empties every table except Prisma's migration history. It asks the database

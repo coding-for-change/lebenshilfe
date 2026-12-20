@@ -19,6 +19,8 @@ import {
   type VertretungInput,
   type WorkEventInput,
   type UpdateWorkEventInput,
+  ExpectedRestoreWithdrawalsSchema,
+  type ExpectedRestoreWithdrawals,
 } from "./schemas";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
@@ -38,7 +40,6 @@ import {
   findAbsenceById,
   findAbsenceByIdAndCreator,
   findChildById,
-  searchAssignedChildrenByName,
   getAssignmentCoverage,
   getVertretungCoverage,
   listAbsencesForChild,
@@ -70,12 +71,21 @@ import {
   listEntryVersions,
   findOverlappingEntries,
   listOpenCorrectionsOf,
+  listOtherLiveVersions,
+  runInChildTransaction,
   runInEntryTransaction,
   takeBackCorrectionRows,
+  type CorrectionWithdrawal,
   type Db,
 } from "./services";
 import { UserError } from "@/lib/action-result";
 import { parseValidIsoDate } from "@/lib/iso-date";
+import { formatIsoDateUtc } from "@/lib/utils";
+import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
+import type { RestoreWithdrawal } from "./restore-question";
+import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+import { parseIsoDate } from "@/lib/dates";
+import { isBilledEntryType } from "./billed-entries";
 
 function childFieldsFromCreate(input: CreateChildInput) {
   return {
@@ -170,15 +180,27 @@ async function deleteReplacedSignatureImage(
   }
 }
 
-// ----- Taking back a correction ("Korrektur zurücknehmen") -----------------
+/**
+ * Refuses an admin's entry, correction or restore that would give the
+ * Schulbegleiter a second live entry for the child at an overlapping time
+ * (#412). Call it in the transaction that writes, after the child's lock.
+ */
+async function assertNoOverlappingEntry(tx: Db, slot: EntrySlot) {
+  const [existing] = await findOverlappingEntries(slot, tx);
+  if (existing) throw new UserError(overlapRefusal(existing, "admin"));
+}
+
+// ----- Withdrawing a correction ("Korrektur zurücknehmen", "Ablehnen") ------
 
 const CANNOT_TAKE_BACK = "Die Korrektur kann nicht zurückgenommen werden:";
+const CANNOT_REJECT = "Die Korrektur kann nicht abgelehnt werden:";
 
 /**
- * Whether an admin's correction can be taken back, and the signed entry it
- * replaced. Taking it back makes that signed entry count again with no new
- * signature, so it is allowed only while the Schulbegleiter has not
- * confirmed the correction and nothing else counts for that time:
+ * Whether an admin's correction can be withdrawn (taken back by an admin or
+ * rejected by the Schulbegleiter), and the signed entry it replaced.
+ * Withdrawing it makes that signed entry count again with no new signature,
+ * so it is allowed only while the Schulbegleiter has not confirmed the
+ * correction and nothing else counts for that time:
  * - the correction is live and unsigned, and it replaced an entry that is
  *   deleted and still signed;
  * - no other version of that entry (rows linked through `replacesEventId`,
@@ -191,14 +213,15 @@ const CANNOT_TAKE_BACK = "Die Korrektur kann nicht zurückgenommen werden:";
  *   back next to it would bill the same hours twice (review of #380, T1).
  * Only entries of a child can be taken back: the history that offers it is a
  * child's, and the rule above is about a child. Otherwise `refusal` says why
- * not.
+ * not, after `cannot` (the take-back's or the rejection's wording).
  */
 async function checkCorrectionTakeBack(
   correction: Event | null,
   db?: Db,
+  cannot: string = CANNOT_TAKE_BACK,
 ): Promise<{ predecessor: Event } | { refusal: string }> {
   if (!correction) return { refusal: "Eintrag nicht gefunden." };
-  const refuse = (why: string) => ({ refusal: `${CANNOT_TAKE_BACK} ${why}` });
+  const refuse = (why: string) => ({ refusal: `${cannot} ${why}` });
   if (correction.deleted) return refuse("Sie ist gelöscht.");
   if (correction.signatureKey) {
     return refuse("Die Schulbegleitung hat sie schon bestätigt.");
@@ -238,6 +261,56 @@ async function checkCorrectionTakeBack(
   return { predecessor };
 }
 
+/**
+ * Withdraws a correction and brings back the signed entry it replaced, with
+ * its signature (checkCorrectionTakeBack, takeBackCorrectionRows), in one
+ * transaction that locks the child first (runInEntryTransaction): the checks
+ * then see every entry of the child, also one being saved at that moment, and
+ * an admin's restore or edit of the same entry waits instead of deadlocking.
+ * With `schulbegleiterId` (a rejection) only that person's correction of
+ * their own entry is withdrawn: the entry that comes back carries their
+ * signature. Anyone else's entry counts as not found.
+ */
+async function withdrawCorrection(
+  actor: AuditActor,
+  id: string,
+  how: {
+    reason: CorrectionWithdrawal;
+    cannot: string;
+    schulbegleiterId?: string;
+  },
+) {
+  const { reason, cannot, schulbegleiterId } = how;
+  return runInEntryTransaction(id, async (tx) => {
+    const correction = await findEventById(id, tx);
+    if (
+      schulbegleiterId !== undefined &&
+      correction?.userId !== schulbegleiterId
+    ) {
+      throw new UserError("Eintrag nicht gefunden.");
+    }
+    const check = await checkCorrectionTakeBack(correction, tx, cannot);
+    if ("refusal" in check) throw new UserError(check.refusal);
+    if (
+      schulbegleiterId !== undefined &&
+      check.predecessor.userId !== schulbegleiterId
+    ) {
+      throw new UserError(
+        `${cannot} Sie hat einen Eintrag einer anderen Person geändert. Bitte wenden Sie sich an die Verwaltung.`,
+      );
+    }
+    const done = await takeBackCorrectionRows(
+      { correctionId: id, predecessor: check.predecessor, reason },
+      actor,
+      tx,
+    );
+    if (!done) {
+      throw new UserError(`${cannot} Der Eintrag wurde inzwischen geändert.`);
+    }
+    return done.restored;
+  });
+}
+
 export const ChildrenFacade = {
   async list() {
     return listChildren();
@@ -251,12 +324,6 @@ export const ChildrenFacade = {
     if (!(await childExists(childId))) {
       throw new UserError("Kind nicht gefunden.");
     }
-  },
-
-  // Search children currently assigned to a given Schulbegleiter (used by the
-  // timesheet entry form to pick a child for indirect work).
-  async searchAssignedChildren(userId: string, query: string) {
-    return searchAssignedChildrenByName(userId, query);
   },
 
   async create(input: CreateChildInput) {
@@ -480,18 +547,61 @@ export const ChildrenFacade = {
 
   async createWorkEventAsAdmin(actor: AuditActor, input: WorkEventInput) {
     const parsed = WorkEventSchema.parse(input);
-    return createWorkEventAsAdmin(parsed, actor);
+    return runInChildTransaction(parsed.childId, async (tx) => {
+      await assertNoOverlappingEntry(tx, {
+        userId: parsed.userId,
+        childId: parsed.childId,
+        date: parseIsoDate(parsed.date),
+        startTime: parsed.startTime,
+        endTime: parsed.endTime,
+      });
+      return createWorkEventAsAdmin(parsed, actor, tx);
+    });
   },
 
+  /**
+   * An admin's change of an entry (updateWorkEventAsAdmin). A change may send
+   * only one of the two times, so whether the end still lies after the start
+   * is checked against the stored entry (#399), in the transaction that
+   * writes it. So is whether the changed entry would overlap another of the
+   * Schulbegleiter's entries for the child (#412); the entry itself doesn't
+   * count, since the change replaces it. The transaction locks the child
+   * first (runInEntryTransaction).
+   */
   async updateWorkEventAsAdmin(
     actor: AuditActor,
     id: string,
     input: UpdateWorkEventInput,
   ) {
     const parsed = UpdateWorkEventSchema.parse(input);
+    const updated = await runInEntryTransaction(id, async (tx) => {
+      const existing = await findEventById(id, tx);
+      if (!existing) throw new UserError("Eintrag nicht gefunden.");
+      const startTime = parsed.startTime ?? existing.startTime;
+      const endTime = parsed.endTime ?? existing.endTime;
+      if (startTime && endTime && !endsAfterStart(startTime, endTime)) {
+        throw new UserError(END_NOT_AFTER_START_ERROR);
+      }
+      // A withdrawn entry is never edited (updateWorkEventAsAdmin refuses it).
+      if (
+        !existing.deleted &&
+        existing.childId &&
+        isBilledEntryType(existing.type)
+      ) {
+        await assertNoOverlappingEntry(tx, {
+          userId: parsed.userId ?? existing.userId,
+          childId: existing.childId,
+          date: parsed.date ? parseIsoDate(parsed.date) : existing.date,
+          // Billed entries always have times; one without counts as the day.
+          startTime: startTime ?? "00:00",
+          endTime: endTime ?? "24:00",
+          excludeIds: [existing.id],
+        });
+      }
+      return updateWorkEventAsAdmin(existing, parsed, actor, tx);
+    });
     // The dialog was opened on an older state of the entry: the
     // Schulbegleiter withdrew or confirmed it since (updateWorkEventAsAdmin).
-    const updated = await updateWorkEventAsAdmin(id, parsed, actor);
     if (!updated) {
       throw new UserError(
         "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.",
@@ -509,15 +619,73 @@ export const ChildrenFacade = {
   // is kept, and a sick day keeps its signature (see restoreWorkEventAsAdmin).
   // The image of an older signature the row no longer remembers is deleted
   // once nothing points at it (deleteReplacedSignatureImage).
-  async restoreWorkEventAsAdmin(actor: AuditActor, id: string) {
-    const { restored, replacedSignatureKey } = await restoreWorkEventAsAdmin(
+  //
+  // Every other live version of the entry is withdrawn (#396).
+  // `expectedWithdrawals` is what previewRestoreWorkEventAsAdmin told the
+  // admin; when given and no longer true, nothing is restored.
+  // A restore that would give the Schulbegleiter a second live entry for the
+  // child at an overlapping time is refused (#412). The entry's own other
+  // versions (rows linked through `replacesEventId`, both ways, a confirmed
+  // correction included) don't count: a restore withdraws them (decided for
+  // #396, option A), so they never stand next to it.
+  async restoreWorkEventAsAdmin(
+    actor: AuditActor,
+    id: string,
+    expectedWithdrawals?: ExpectedRestoreWithdrawals,
+  ) {
+    const expected =
+      expectedWithdrawals === undefined
+        ? undefined
+        : ExpectedRestoreWithdrawalsSchema.parse(expectedWithdrawals).map(
+            (w) => ({ id: w.id, signed: w.confirmed }),
+          );
+    const { restored, replacedSignatureKey } = await runInEntryTransaction(
       id,
-      actor,
+      async (tx) => {
+        const target = await findEventById(id, tx);
+        if (
+          target?.deleted &&
+          target.childId &&
+          isBilledEntryType(target.type)
+        ) {
+          const versions = await listEntryVersions(target, tx);
+          await assertNoOverlappingEntry(tx, {
+            userId: target.userId,
+            childId: target.childId,
+            date: target.date,
+            startTime: target.startTime ?? "00:00",
+            endTime: target.endTime ?? "24:00",
+            excludeIds: versions.map((version) => version.id),
+          });
+        }
+        return restoreWorkEventAsAdmin(id, actor, tx, expected);
+      },
     );
     if (replacedSignatureKey) {
       await deleteReplacedSignatureImage(actor, restored, replacedSignatureKey);
     }
     return restored;
+  },
+
+  /**
+   * What a restore of `id` would withdraw (#396): the other live versions of
+   * the entry, with who they belong to, their day and times, whether they are
+   * signed (confirmed) and whether they are a correction. The admin's restore
+   * question names them; an empty list leaves it as it is.
+   */
+  async previewRestoreWorkEventAsAdmin(id: string) {
+    const versions = await listOtherLiveVersions(id);
+    return versions.map(
+      (v): RestoreWithdrawal => ({
+        id: v.id,
+        userName: v.user.name,
+        date: formatIsoDateUtc(v.date),
+        startTime: v.startTime,
+        endTime: v.endTime,
+        confirmed: v.signatureKey !== null,
+        isCorrection: v.replacesEventId !== null,
+      }),
+    );
   },
 
   /**
@@ -528,29 +696,32 @@ export const ChildrenFacade = {
    * the export bills it as signed. One call takes back one correction, the
    * latest: if the predecessor was itself a correction the Schulbegleiter
    * confirmed, that one counts again. The transaction locks the child first
-   * (runInEntryTransaction): the checks then see every entry of the child,
-   * also one the Schulbegleiter was saving at that moment, and a restore of
-   * the same entry waits instead of deadlocking. Allowed also in a month the
-   * Schulbegleiter handed over: the month lock is for their own changes.
+   * (withdrawCorrection). Allowed also in a month the Schulbegleiter handed
+   * over: the month lock is for their own changes.
    */
   async takeBackCorrectionAsAdmin(actor: AuditActor, id: string) {
-    return runInEntryTransaction(id, async (tx) => {
-      const check = await checkCorrectionTakeBack(
-        await findEventById(id, tx),
-        tx,
-      );
-      if ("refusal" in check) throw new UserError(check.refusal);
-      const done = await takeBackCorrectionRows(
-        { correctionId: id, predecessor: check.predecessor },
-        actor,
-        tx,
-      );
-      if (!done) {
-        throw new UserError(
-          `${CANNOT_TAKE_BACK} Der Eintrag wurde inzwischen geändert.`,
-        );
-      }
-      return done.restored;
+    return withdrawCorrection(actor, id, {
+      reason: "correction-taken-back",
+      cannot: CANNOT_TAKE_BACK,
+    });
+  },
+
+  /**
+   * "Ablehnen" (#414): the Schulbegleiter rejects an admin's correction of
+   * their own signed entry that they have not confirmed yet. Like the admin's
+   * take-back, the correction is withdrawn and their entry comes back with
+   * its signature, so the work stays on the bill, under the same rules and
+   * the same lock (withdrawCorrection). Only the Schulbegleiter whose entry
+   * it is may reject it. Allowed also in a month they handed over, as
+   * confirming is: otherwise a correction made after the hand-over could
+   * never be undone by them. Recorded with `reason: "correction-rejected"`,
+   * so the admin can find it.
+   */
+  async rejectCorrection(actor: AuditActor, id: string) {
+    return withdrawCorrection(actor, id, {
+      reason: "correction-rejected",
+      cannot: CANNOT_REJECT,
+      schulbegleiterId: actor.userId,
     });
   },
 

@@ -482,14 +482,14 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-19
 - **Decision:** The global coverage floor rises in steps. First to 55/50/45/55 (statements, branches, functions, lines). Next, local test runs start a throwaway MySQL in Docker by themselves and fail without Docker, instead of silently skipping the database tests. Then the floor rises to the full run's coverage, rounded down (73/70/67/73 when it was set). Changed lines stay held to 80%.
 - **Why:** A floor far below the real coverage lets coverage drop unnoticed, and only a run with the database tests measures the real coverage (to confirm).
-- **Status:** The first step is built in [#462]; the local database and the higher floor are planned in [#485].
+- **Status:** The first step is built in [#462], the local database and the floor of 73/70/67/73 in [#485]. [#488] raised the floor to 77/74/72/78, about one point below the coverage measured then.
 
 ### Local test runs include the database tests
 
 - **Date:** 2026-12-19
 - **Decision:** Local test runs always include the database tests; there's no silent skip any more. Without Docker and without a test database of your own, the run fails.
 - **Why:** A local run that quietly skipped the database tests looked green while it tested less than CI (to confirm).
-- **Status:** Planned in [#485].
+- **Status:** Built in [#485]: without `TEST_DATABASE_URL`, a run with database tests starts a throwaway MySQL in Docker, with the same image as CI.
 
 ### The changed-lines gate is strict
 
@@ -517,7 +517,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-19 (first built 2026-12-18)
 - **Decision:** The dependency audit job, the test job, the browser-test (`e2e`) job and the "All required CI passed" job must match canonical copies kept in their check scripts. A change that only makes a job stricter goes in one pull request, together with the same change to the canonical copy, and becomes the floor that later pull requests can't lower. The change to the canonical copy still needs a "yes" in the agent hook. "All required CI passed" is a required check on main.
 - **Why:** The gates only work if nobody can lower them quietly.
-- **Status:** Built in [#383] and [#392]; the `e2e` job in [#418], not merged yet. See [AGENTS.md], section 7.
+- **Status:** Built in [#383] and [#392]; the `e2e` job in [#418]. See [AGENTS.md], section 7.
 
 ### Neutral changes to a frozen job need a recorded approval
 
@@ -529,9 +529,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 ### `skipIf` and `runIf` stay refused
 
 - **Date:** 2026-12-19
-- **Decision:** Tests may not be skipped or focused, also not with `skipIf` or `runIf`, and also not in `tests/db/`. Only `describeDb` may skip the database tests when no test database is set; once local runs start their own database (see "Local test runs include the database tests"), database tests never skip.
+- **Decision:** Tests may not be skipped or focused, also not with `skipIf` or `runIf`, and also not in `tests/db/`. Database tests never skip: locally they start their own MySQL (see "Local test runs include the database tests").
 - **Why:** A skipped test can't catch the bug it was written for.
-- **Status:** Built in [#392], with no exception route.
+- **Status:** Built in [#392], with no exception route; since [#485], `describeDb` fails instead of skipping when there is no test database.
 
 ### Fix the cause; npm overrides need an approval
 
@@ -594,14 +594,14 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-19 (first decided 2026-12-18)
 - **Decision:** A pull request that adds or changes a core user flow adds or updates a Playwright test: recording and signing work, the hand-over, corrections, exports, user management and sign-in. Fast component tests cover everything else.
 - **Why:** End-to-end tests catch broken interplay (sign-in, server, database, storage) but are slow and costly to maintain; fast component tests cover the detailed screen behaviour.
-- **Status:** Planned; the first Playwright smoke tests are in [#418], not merged yet.
+- **Status:** The first Playwright smoke tests are built in [#418].
 
 ### Browser tests are a required check, and a flaky one fails
 
 - **Date:** 2026-12-19
-- **Decision:** The browser tests are a required check. Their `e2e` CI job is frozen like the test job: it may only get stricter. New browser tests can be added freely, with no change to the job. A test that passes only on a retry is flaky, and a flaky test fails the job: fix the cause, never raise the retries or the timeouts. The retries (at most two) stay, only to tell a flaky test from a broken one. The check holds the limits too: at most 2 retries in CI, time limits in `playwright.config.ts` that only go down, a `test:e2e` script that is exactly `playwright test`, and no `retries:`, `timeout:`, `.setTimeout(`, `.slow(`, `.fixme(` or `.fail(` in code below `e2e/`.
+- **Decision:** The browser tests are a required check. Their `e2e` CI job is frozen like the test job: it may only get stricter. New browser tests can be added freely, with no change to the job. A test that passes only on a retry is flaky, and a flaky test fails the job: fix the cause, never raise the retries or the timeouts. The retries (at most two) stay, only to tell a flaky test from a broken one. The check holds the limits too: at most 2 retries in CI, time limits in `playwright.config.ts` that only go down, a `test:e2e` script that is exactly `playwright test`, and in code below `e2e/` no `retries`, `.setTimeout(`, `.skip(`, `.slow(`, `.fixme(` or `.fail(`, and a `timeout: N` only up to the config's expect limit. Every browser test runs: no `testIgnore`, `grep`, `grepInvert`, `shard` or other `testMatch`, and a skipped test or a spec file without a test fails the job.
 - **Why:** A browser test that sometimes fails is soon ignored, and then it catches nothing (to confirm).
-- **Status:** Planned in [#418], not merged yet.
+- **Status:** Built in [#418].
 
 ### Merge order and deploy for the hardening stack
 
@@ -732,3 +732,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#466]: https://github.com/coding-for-change/lebenshilfe/issues/466
 [#471]: https://github.com/coding-for-change/lebenshilfe/issues/471
 [#485]: https://github.com/coding-for-change/lebenshilfe/pull/485
+[#488]: https://github.com/coding-for-change/lebenshilfe/pull/488

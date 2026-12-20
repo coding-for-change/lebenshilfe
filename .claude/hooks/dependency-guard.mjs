@@ -9,15 +9,31 @@
 // ci.yml, create or write an .npmrc or an npm-shrinkwrap.json (the
 // repository must not have either), change npm's audit settings, run
 // `npm audit fix --force`, or change this guard, the policy check or the
-// policy section of AGENTS.md, it asks the user and shows them the risks. In a permission mode where no one would be
+// policy section of AGENTS.md, it asks the user in a short, plain prompt:
+// what changes, and its risk. In a permission mode where no one would be
 // asked (acceptEdits, bypassPermissions, dontAsk) it blocks the call and
 // tells Claude to explain the change to the user instead.
 //
-// For Bash it reads the command the way the shell does, and looks at what
-// each command writes: the target of a redirect, `sed -i`, `cp`, `mv`, `rm`,
-// `tee` and the like, `git checkout -- <path>`, inline scripts of node,
-// python and perl. A guarded file that is only read, or only named in a
-// commit message, a PR body or a heredoc, does not count.
+// For Bash it reads the command the way the shell does:
+// - a plain command line made only of a short list of reading commands (git
+//   status, cat, grep, ..., and the repository's checks and tests in their
+//   exact forms: isReadOnly()) passes, whatever files it names;
+// - a command that writes a guarded file itself (a redirect, `sed -i`, a
+//   sed `w`, `sort -o`, `cp`, `mv`, `rm`, `tee`, `patch`, `git diff
+//   --output`, a linter's or test runner's output file, inline node,
+//   python or perl code and the like) is refused in every mode: such a file
+//   is changed with Edit, whose diff the user sees;
+// - git commands that change a guarded file on the way (`git checkout --
+//   <path>`, `git stash pop`, `git apply`, ...), the npm commands above, and
+//   writes the guard cannot follow (to "$F", by a command it does not know)
+//   ask, as above.
+// A guarded file that is only read, or only named in a commit message, a PR
+// body or a heredoc, does not count.
+//
+// The three guards (this one, quality-gate-guard.mjs and
+// action-guards-guard.mjs) run side by side on every call. When more than
+// one would ask, the first of them (GUARD_ORDER) asks once, with one text for
+// all, and the others stay silent (speak()).
 //
 // This is a speed bump for agents, not the gate: a determined shell command
 // can get past it. The gate is scripts/check-dependency-policy.mjs in CI.
@@ -29,9 +45,17 @@
 // still runs, and asks about every change to the audit job.
 //
 // decide() is the whole decision as a function of the hook input (tested in
-// dependency-guard.test.mjs); main() reads stdin and writes the answer.
+// dependency-guard.test.mjs); main() reads stdin, agrees with the other
+// guards who asks, and writes the answer.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
@@ -63,6 +87,139 @@ export const ASK_MODES = new Set(["default", "auto", "plan"]);
 const POLICY_HEADING = "### DEPENDENCY OVERRIDES AND THE AUDIT GATE";
 const RISKS =
   "An npm override forces a package version that its parent package was never released or tested with: it can break that package at runtime, it can silence an audit finding while the vulnerable code stays reachable, and it hides that a dependency is unmaintained. A weakened audit job lets new findings merge unnoticed.";
+const CONTEXT =
+  "If you have not explained it in the chat yet, do it now: what changes, which advisory it addresses, why no real fix is possible, and the risks (AGENTS.md, section 7).";
+
+// --- What the user reads ------------------------------------------------------
+
+// A finding is what a call would change that a person has to see:
+// - decision: "ask", or "deny" for a call refused in every mode
+// - why: what the call does, for Claude (and the tests): "this call <why>"
+// - say: for the user, { verb, part, file, how } ("<verb> <part> in
+//   <file><how>.") or { text } (a whole sentence)
+// - risk: one sentence, matched to the file
+// - context (ask): what Claude has to do once the user was asked
+// - refusal (deny): what Claude should do instead
+
+/** The last sentence of every prompt. */
+export const EXPLAINED =
+  "Approve only if Claude has explained this change in the chat first.";
+/** Why a shell command that writes a guarded file itself is refused. */
+export const USE_EDIT =
+  "Change this file with the Edit tool, so the developer sees a short, readable diff.";
+// How a shell command changes a file, at the end of "May change <part> in
+// <file>". The same in every guard, so that their sentences merge.
+export const VIA_GIT = ", through git, which shows no diff";
+export const VIA_SHELL = ", through the shell, which shows no diff";
+export const VIA_UNREADABLE = ", through a command the guard cannot read";
+// Risks that more than one guard names in the same words, so that a combined
+// prompt says them once.
+export const RULES_RISK =
+  "Weaker rules there let agents skip these checks without asking.";
+export const SETTINGS_RISK = "A change there can switch the guard hooks off.";
+export const GUARD_RISK = "A weaker guard stops asking before such changes.";
+
+const OVERRIDE_RISK =
+  "An override forces a package version that its parent package was never tested with, and it can hide a known vulnerability.";
+const AUDIT_RISK =
+  "A weaker audit lets packages with known vulnerabilities merge unnoticed.";
+const APPROVALS_RISK = "An approval there lets an npm override pass CI.";
+const CHECK_RISK =
+  "A weaker check lets unapproved overrides or a weaker audit pass CI.";
+const NPMRC_RISK =
+  "Settings in an .npmrc can make the audit pass with vulnerable packages, so the repository must not have one.";
+const SHRINKWRAP_RISK =
+  "npm would then audit other versions than the ones the Docker image installs, so the repository must not have one.";
+const NPM_SETTINGS_RISK =
+  "npm settings such as offline, omit or registry can make the audit pass with vulnerable packages.";
+const FORCE_RISK =
+  "It installs breaking upgrades or downgrades without review (for exceljs it proposed going back to 1.7.0).";
+
+/** "a", "a and b", "a, b and c". */
+export const joinAnd = (items) =>
+  items.length < 2
+    ? (items[0] ?? "")
+    : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+
+/** The sentence of one `say` (see the findings above). */
+const sentence = (say) =>
+  say.text ?? `${say.verb} ${say.part} in ${say.file}${say.how ?? ""}.`;
+
+/**
+ * The text of the permission prompt for findings of one call, from one guard
+ * or several: what changes, one sentence per file (parts of the same file
+ * joined), then each risk once, then EXPLAINED.
+ */
+export function promptText(findings) {
+  const sentences = new Map();
+  for (const { say } of findings) {
+    const key = say.text ?? `${say.verb}\n${say.file}\n${say.how ?? ""}`;
+    const parts = sentences.get(key)?.parts ?? [];
+    if (say.part !== undefined && !parts.includes(say.part)) {
+      parts.push(say.part);
+    }
+    sentences.set(key, { ...say, parts });
+  }
+  const risks = [
+    ...new Set(findings.map((finding) => finding.risk).filter(Boolean)),
+  ];
+  return [
+    ...[...sentences.values()].map((say) =>
+      sentence({ ...say, part: joinAnd(say.parts) }),
+    ),
+    ...risks,
+    EXPLAINED,
+  ].join(" ");
+}
+
+/** The guards in the order .claude/settings.json runs them. */
+export const GUARD_ORDER = ["dependency", "quality", "action"];
+
+/**
+ * The answer that asks once for the findings of several guards (each an ask).
+ */
+export function askAnswer(findings) {
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+      permissionDecisionReason: promptText(findings),
+      additionalContext: [
+        ...new Set(findings.map((finding) => finding.context)),
+      ].join("\n"),
+    },
+  };
+}
+
+/**
+ * What the guard `self` writes when its own finding asks a person:
+ * `findings` holds every guard's finding for the call by name (GUARD_ORDER):
+ * null when it lets the call through, undefined when this process could not
+ * work it out. When an earlier guard asks too, nothing: that guard asks for
+ * both. Otherwise one prompt for every guard that asks. While an earlier
+ * guard's finding is unknown, its own answer (`own`): a second prompt is
+ * better than none.
+ */
+export function speak(self, findings, own) {
+  const earlier = GUARD_ORDER.slice(0, GUARD_ORDER.indexOf(self));
+  if (earlier.some((name) => findings[name] === undefined)) return own;
+  if (earlier.some((name) => findings[name]?.decision === "ask")) return null;
+  const asking = GUARD_ORDER.map((name) => findings[name]).filter(
+    (finding) => finding?.decision === "ask",
+  );
+  return asking.length > 1 ? askAnswer(asking) : own;
+}
+
+/** A finding that asks; `say` and `risk` for the user, `why` for Claude. */
+const ask = (why, say, risk) => ({
+  decision: "ask",
+  why,
+  say,
+  risk,
+  context: `The guard asked because this call ${why}. ${CONTEXT}`,
+});
+/** "Changes <part> in <file>." */
+const changes = (part, file) => ({ verb: "Changes", part, file });
 
 // --- What a call would change ---------------------------------------------
 
@@ -265,27 +422,59 @@ export function auditJobKept(before, after) {
   );
 }
 
-/** Why a file change needs approval, or null. */
-export function fileChange(path, before, after) {
+/**
+ * What a file change needs approval for (a finding, see above), or null.
+ * `shown`: the path as the user reads it (relative to the session's
+ * directory).
+ */
+export function fileChange(path, before, after, shown = path) {
   const name = basename(path);
   if (path.includes("/node_modules/")) return null;
   // Any write, even one that leaves the text as it is: an empty Write
   // creates the file.
-  if (isNpmrcName(name)) return NPMRC_CHANGE;
-  if (isShrinkwrapName(name)) return SHRINKWRAP_CHANGE;
+  if (isNpmrcName(name)) {
+    return ask(
+      NPMRC_CHANGE,
+      { text: `Creates or changes ${shown}, an npm settings file.` },
+      NPMRC_RISK,
+    );
+  }
+  if (isShrinkwrapName(name)) {
+    return ask(
+      SHRINKWRAP_CHANGE,
+      { text: `Creates or changes ${shown}, a second npm lockfile.` },
+      SHRINKWRAP_RISK,
+    );
+  }
   if (before === after) return null;
 
   if (path.endsWith("/.github/dependency-overrides.json")) {
-    return "changes the approvals of npm overrides (.github/dependency-overrides.json)";
+    return ask(
+      "changes the approvals of npm overrides (.github/dependency-overrides.json)",
+      changes("the approvals of npm overrides", shown),
+      APPROVALS_RISK,
+    );
   }
-  if (
-    path.endsWith("/scripts/check-dependency-policy.mjs") ||
-    path.endsWith("/.claude/hooks/dependency-guard.mjs")
-  ) {
-    return `changes the dependency policy enforcement (${name})`;
+  if (path.endsWith("/scripts/check-dependency-policy.mjs")) {
+    return ask(
+      `changes the dependency policy enforcement (${name})`,
+      changes("the dependency policy check", shown),
+      CHECK_RISK,
+    );
+  }
+  if (path.endsWith("/.claude/hooks/dependency-guard.mjs")) {
+    return ask(
+      `changes the dependency policy enforcement (${name})`,
+      changes("the dependency guard", shown),
+      GUARD_RISK,
+    );
   }
   if (/\/\.claude\/settings(\.local)?\.json$/.test(path)) {
-    return `changes .claude/${name}, which can turn the dependency guard off`;
+    return ask(
+      `changes .claude/${name}, which can turn the dependency guard off`,
+      changes("the hook settings", shown),
+      SETTINGS_RISK,
+    );
   }
   if (path.endsWith("/.github/workflows/ci.yml")) {
     // The trigger, the workflow-level env and defaults (they reach every
@@ -296,14 +485,29 @@ export function fileChange(path, before, after) {
       otherTopLevel(text),
     ];
     const job = (text) => yamlBlock(text, "dependency-audit", 2);
-    return isDeepStrictEqual(parts(before), parts(after)) &&
-      auditJobKept(job(before), job(after))
+    const changed = [
+      ...(isDeepStrictEqual(parts(before), parts(after))
+        ? []
+        : ["the workflow's trigger or top-level settings"]),
+      ...(auditJobKept(job(before), job(after))
+        ? []
+        : ["the dependency-audit job"]),
+    ];
+    return changed.length === 0
       ? null
-      : "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml";
+      : ask(
+          "changes the CI trigger, the workflow-level env, defaults or another top-level key, or the dependency-audit job in .github/workflows/ci.yml",
+          changes(joinAnd(changed), shown),
+          AUDIT_RISK,
+        );
   }
   if (name === "AGENTS.md") {
     return policySection(before) !== policySection(after)
-      ? "changes the dependency policy section of AGENTS.md"
+      ? ask(
+          "changes the dependency policy section of AGENTS.md",
+          changes(ABOUT["AGENTS.md"][0], shown),
+          RULES_RISK,
+        )
       : null;
   }
   if (name === "package.json") {
@@ -313,13 +517,23 @@ export function fileChange(path, before, after) {
       old = overridesOf(before || "{}");
       next = overridesOf(after);
     } catch {
-      return "edits package.json into something that is not valid JSON, so the guard cannot tell whether overrides change";
+      return ask(
+        "edits package.json into something that is not valid JSON, so the guard cannot tell whether overrides change",
+        {
+          text: `Makes ${shown} invalid JSON, so the guard cannot check its npm overrides.`,
+        },
+        OVERRIDE_RISK,
+      );
     }
     const changed = Object.keys(next).filter(
       (key) => !isDeepStrictEqual(old[key], next[key]),
     );
     return changed.length > 0
-      ? `adds or changes ${changed.length === 1 ? "an override" : "overrides"} in package.json (${changed.join(", ")})`
+      ? ask(
+          `adds or changes ${changed.length === 1 ? "an override" : "overrides"} in package.json (${changed.join(", ")})`,
+          changes(`the npm overrides (${changed.join(", ")})`, shown),
+          OVERRIDE_RISK,
+        )
       : null;
   }
   return null;
@@ -330,7 +544,18 @@ export function fileChange(path, before, after) {
 /** A command line the shell could not run either (an unterminated quote, ...). */
 export class ShellSyntaxError extends Error {}
 
-const OUTPUT_REDIRECTS = new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
+// zsh, which runs the Bash tool here, also writes with >! and >>!.
+const OUTPUT_REDIRECTS = new Set([
+  ">",
+  ">>",
+  ">|",
+  ">!",
+  ">>!",
+  "&>",
+  "&>>",
+  "<>",
+  ">&",
+]);
 const REDIRECTS = [
   "&>>",
   "&>",
@@ -340,8 +565,10 @@ const REDIRECTS = [
   "<>",
   "<&",
   "<",
+  ">>!",
   ">>",
   ">|",
+  ">!",
   ">&",
   ">",
 ];
@@ -370,14 +597,28 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
     command = { words: [], redirects: [], input: [], pipeline };
   };
   newCommand();
-  const append = (text, { dynamic = false, quoted = false } = {}) => {
+  // The word's unquoted text, with each quoted or substituted part as "Q":
+  // where the shell would expand braces ({a,b}, {1..3}).
+  let shape = "";
+  const append = (
+    text,
+    { dynamic = false, quoted = false, literal = quoted } = {},
+  ) => {
     word ??= { text: "", dynamic: false, quoted: false };
     word.text += text;
     word.dynamic ||= dynamic;
     word.quoted ||= quoted;
+    shape += literal ? "Q" : text;
   };
   const endWord = () => {
     if (word === null) return;
+    // The shell turns {-o,x} into two words: what the guards read is not
+    // what runs.
+    if (/\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(shape)) {
+      word.dynamic = true;
+      word.braces = true;
+    }
+    shape = "";
     if (redirect === "<<" || redirect === "<<-") {
       pending.push({ command, delimiter: word.text, quoted: word.quoted });
       command.heredoc = true;
@@ -414,6 +655,7 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
     commands.push(...inner.commands);
     append(source.slice(i - (close === ")" ? 2 : 1), inner.end + 1), {
       dynamic: true,
+      literal: true,
     });
     return inner.end + 1;
   };
@@ -451,7 +693,9 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
       return { commands, end: i };
     }
     if (char === "\\") {
-      if (source[i + 1] !== "\n") append(source[i + 1] ?? "");
+      if (source[i + 1] !== "\n") {
+        append(source[i + 1] ?? "", { literal: true });
+      }
       i += 2;
     } else if (char === "'") {
       const end = source.indexOf("'", i + 1);
@@ -459,11 +703,18 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
       append(source.slice(i + 1, end), { quoted: true });
       i = end + 1;
     } else if (source.startsWith("$'", i)) {
+      // ANSI-C quoting: $'\x2do' is "-o", $'\101GENTS.md' is "AGENTS.md".
       let j = i + 2;
       let text = "";
       while (j < source.length && source[j] !== "'") {
-        text += source[j] === "\\" ? source[++j] : source[j];
-        j++;
+        if (source[j] === "\\" && j + 1 < source.length) {
+          const [decoded, length] = ansiEscape(source, j + 1);
+          text += decoded;
+          j += 1 + length;
+        } else {
+          text += source[j];
+          j++;
+        }
       }
       if (j >= source.length)
         throw new ShellSyntaxError("unterminated $' quote");
@@ -474,14 +725,16 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
       let j = i + 1;
       while (j < source.length && source[j] !== '"') {
         if (source[j] === "\\" && '"\\$`\n'.includes(source[j + 1])) {
-          if (source[j + 1] !== "\n") append(source[j + 1]);
+          if (source[j + 1] !== "\n") {
+            append(source[j + 1], { literal: true });
+          }
           j += 2;
         } else if (source.startsWith("$(", j)) {
           j = substitution(j + 2, ")");
         } else if (source[j] === "`") {
           j = substitution(j + 1, "`");
         } else {
-          append(source[j], { dynamic: source[j] === "$" });
+          append(source[j], { dynamic: source[j] === "$", literal: true });
           j++;
         }
       }
@@ -536,6 +789,7 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
         // A file descriptor number right before it belongs to the operator.
         if (word !== null && /^\d+$/.test(word.text) && !word.quoted) {
           word = null;
+          shape = "";
         } else {
           endWord();
         }
@@ -554,6 +808,45 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
   endCommand();
   if (pending.length > 0) throw new ShellSyntaxError("heredoc is not closed");
   return { commands, end: source.length };
+}
+
+const ANSI_ESCAPES = {
+  a: "\x07",
+  b: "\b",
+  e: "\x1b",
+  E: "\x1b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+  "\\": "\\",
+  "'": "'",
+  '"': '"',
+  "?": "?",
+};
+
+/**
+ * The escape of $'...' that starts at `at` (after the backslash), as bash
+ * and zsh read it: [its text, how many characters it takes].
+ */
+export function ansiEscape(source, at) {
+  const char = source[at];
+  if (char in ANSI_ESCAPES) return [ANSI_ESCAPES[char], 1];
+  const code = (pattern, base, skip) => {
+    const digits = pattern.exec(source.slice(at + skip))?.[0] ?? "";
+    return digits === ""
+      ? null
+      : [String.fromCodePoint(parseInt(digits, base)), skip + digits.length];
+  };
+  if (/[0-7]/.test(char)) return code(/^[0-7]{1,3}/, 8, 0);
+  if (char === "x") return code(/^[0-9a-fA-F]{1,2}/, 16, 1) ?? ["\\x", 1];
+  if (char === "u") return code(/^[0-9a-fA-F]{1,4}/, 16, 1) ?? ["\\u", 1];
+  if (char === "U") return code(/^[0-9a-fA-F]{1,8}/, 16, 1) ?? ["\\U", 1];
+  if (char === "c" && at + 1 < source.length) {
+    return [String.fromCharCode(source.charCodeAt(at + 1) & 0x1f), 2];
+  }
+  return [`\\${char}`, 1];
 }
 
 /** The commands in the $(...) and `...` of a text that the shell expands (an unquoted heredoc). */
@@ -690,6 +983,8 @@ export function simpleCommands(source) {
 
 function unwrap(words, context) {
   const assignments = [...context.assignments];
+  // env -C dir, sudo -D dir: the command runs in another folder.
+  let chdir = context.chdir === true;
   let i = 0;
   for (;;) {
     while (
@@ -710,13 +1005,19 @@ function unwrap(words, context) {
     }
     while (i < words.length && words[i].text.startsWith("-")) {
       const option = words[i].text.split("=")[0];
+      if (
+        (name === "env" && /^(-C|--chdir)/.test(option)) ||
+        (name === "sudo" && /^(-D|--chdir)/.test(option))
+      ) {
+        chdir = true;
+      }
       i +=
         WRAPPERS[name].includes(option) && !words[i].text.includes("=") ? 2 : 1;
     }
   }
   const name = words[i]?.text;
   const args = words.slice(i + 1);
-  const self = { ...context, name, args, assignments };
+  const self = { ...context, name, args, assignments, ...(chdir && { chdir }) };
   if (name === undefined) {
     return context.redirects.length > 0 ||
       context.input.length > 0 ||
@@ -814,9 +1115,10 @@ const joinedWord = (directory, source) => ({
  * Writes of cp, mv, ln, install and rsync: the destination; into a directory,
  * each source's name there (with `ifDirectory` when the destination may be
  * a file instead); a source ending in `/` or `/.` (its contents), the
- * destination's whole tree; for mv, the sources too.
+ * destination's whole tree (for ditto every source: it copies contents);
+ * for mv, the sources too.
  */
-function copyWrites(args, values, { move = false } = {}) {
+function copyWrites(args, values, { move = false, contents = false } = {}) {
   const opts = getopt(args, ["-t", "--target-directory", ...values]);
   const directory = opts.values("-t", "--target-directory").at(-1);
   let sources = opts.operands;
@@ -836,11 +1138,12 @@ function copyWrites(args, values, { move = false } = {}) {
   const writes = [{ target: destination, data: [] }];
   for (const source of sources) {
     if (move) writes.push({ target: source, tree: true, data: [] });
-    if (/(^|\/)\.?$/.test(source.text)) {
-      writes.push({ target: destination, tree, data: [] });
+    if (contents || /(^|\/)\.?$/.test(source.text)) {
+      writes.push({ target: destination, tree: tree || contents, data: [] });
     } else {
       writes.push({
         target: joinedWord(destination, source),
+        source,
         tree,
         data: [],
         ...(intoDirectory ? {} : { ifDirectory: destination }),
@@ -855,8 +1158,10 @@ function copyWrites(args, values, { move = false } = {}) {
 const PERL_VALUES = ["-e", "-E", "-I", "-M", "-m"];
 // The options of the copy commands that take a value.
 const COPY_VALUES = {
-  cp: ["-S", "--suffix"],
-  install: ["-m", "--mode", "-o", "--owner", "-g", "--group", "-S", "--suffix"],
+  // -S is a flag in macOS cp (GNU's suffix is --suffix there too).
+  cp: ["--suffix"],
+  // -S is "safe copy", a flag, in macOS install (see writesOf()).
+  install: ["-m", "--mode", "-o", "--owner", "-g", "--group", "--suffix"],
   ln: ["-S", "--suffix"],
   rsync: [
     "-e",
@@ -884,7 +1189,60 @@ const OPERAND_VALUES = {
   truncate: ["-s", "--size", "-r", "--reference"],
 };
 
-/** In-place edits of sed, perl, ruby and awk: the files, and the script as data. */
+/**
+ * The files a sed script writes with its w and W commands and the w flag of
+ * s, as named in it (each runs to the end of its line).
+ */
+export function sedWriteFiles(script) {
+  const files = [];
+  let i = 0;
+  // Skips a regular expression or replacement up to its delimiter `d`.
+  const skipTo = (d) => {
+    while (i < script.length && script[i] !== d && script[i] !== "\n") {
+      if (script[i] === "\\") i++;
+      i++;
+    }
+    i++;
+  };
+  const restOfLine = () => {
+    const end = script.indexOf("\n", i);
+    const file = script.slice(i, end === -1 ? script.length : end).trim();
+    i = end === -1 ? script.length : end;
+    if (file !== "") files.push(file);
+  };
+  while (i < script.length) {
+    const char = script[i];
+    i++;
+    if (char === "/") {
+      skipTo("/");
+    } else if (char === "\\") {
+      skipTo(script[i++]);
+    } else if (char === "s" || char === "y") {
+      const d = script[i++];
+      skipTo(d);
+      skipTo(d);
+      if (char === "s") {
+        while (/[gpiImMe0-9]/.test(script[i] ?? "")) i++;
+        if (script[i] === "w") {
+          i++;
+          restOfLine();
+        }
+      }
+    } else if (char === "w" || char === "W") {
+      restOfLine();
+    } else if (/[aicrR:btT]/.test(char)) {
+      // Text, a file to read or a label: up to the end of the line.
+      const end = script.indexOf("\n", i);
+      i = end === -1 ? script.length : end;
+    }
+  }
+  return files;
+}
+
+/**
+ * In-place edits of sed, perl, ruby and awk: the files, and the script as
+ * data; and the files a sed script writes itself (`w file`).
+ */
 function inPlaceWrites(name, args) {
   if (name === "sed" || name === "gsed") {
     const opts = getopt(args, [
@@ -895,7 +1253,16 @@ function inPlaceWrites(name, args) {
       "--file",
       "--line-length",
     ]);
-    if (!opts.has("-i", "--in-place")) return [];
+    if (!opts.has("-i", "--in-place")) {
+      if (opts.has("-f", "--file")) return [];
+      // sed joins its -e scripts with a newline: s/a/b\ and /w x is one.
+      const scripts = opts.values("-e", "--expression");
+      return sedWriteFiles(
+        scripts.length > 0
+          ? scripts.join("\n")
+          : (opts.operands[0]?.text ?? ""),
+      ).map((file) => ({ target: word(file), data: [] }));
+    }
     const operands = opts.operands.filter((arg) => arg.text !== "");
     const scripts = opts.values("-e", "--expression", "-f", "--file");
     const files = scripts.length > 0 ? operands : operands.slice(1);
@@ -1007,6 +1374,273 @@ function gitCommand(args) {
 }
 
 /**
+ * The options and operands of a command whose options the guard knows
+ * exactly (`spec`): `short` maps a letter to its kind, `long` a name to
+ * its kind; a kind is "flag", "value" (takes a value) or a name the caller
+ * looks for (also with a value). A long option may be any unique start of
+ * its name, as GNU and macOS accept; its value is the rest after `=` or the
+ * next word (also `--`). Returns { found: [{ kind, value }], operands,
+ * unknown }: `unknown` when an option is not in the spec, so the caller
+ * cannot trust what it read.
+ */
+export function readOptions(args, spec) {
+  const found = [];
+  const operands = [];
+  let unknown = false;
+  for (let i = 0; i < args.length; i++) {
+    const text = args[i].text;
+    const value = (rest) =>
+      rest !== undefined && rest !== ""
+        ? { ...args[i], text: rest }
+        : args[++i];
+    // A variable or a brace expansion may hide an option (O=-oFILE; sort $O).
+    if (args[i].dynamic) {
+      unknown = true;
+      operands.push(args[i]);
+      continue;
+    }
+    if (text === "--") {
+      operands.push(...args.slice(i + 1));
+      if (args.slice(i + 1).some((arg) => arg.dynamic)) unknown = true;
+      break;
+    }
+    if (text.startsWith("--")) {
+      const [name, rest] = text.split(/=(.*)/s, 2);
+      const names = Object.keys(spec.long);
+      const match = names.includes(name)
+        ? [name]
+        : names.filter((option) => option.startsWith(name));
+      if (match.length !== 1) {
+        unknown = true;
+        continue;
+      }
+      const kind = spec.long[match[0]];
+      found.push({ kind, value: kind === "flag" ? undefined : value(rest) });
+    } else if (/^-./.test(text)) {
+      for (let j = 1; j < text.length; j++) {
+        const kind = spec.short[text[j]];
+        if (kind === undefined) {
+          unknown = true;
+          break;
+        }
+        if (kind !== "flag") {
+          // The rest of the word, or the next one.
+          found.push({ kind, value: value(text.slice(j + 1)) });
+          break;
+        }
+      }
+    } else {
+      operands.push(args[i]);
+    }
+  }
+  return { found, operands, unknown };
+}
+
+const SORT_OPTIONS = {
+  short: Object.fromEntries([
+    ..."bcCdfghiMmnRrsuVz".split("").map((letter) => [letter, "flag"]),
+    ["k", "value"],
+    ["t", "value"],
+    ["T", "value"],
+    ["S", "value"],
+    ["o", "output"],
+  ]),
+  long: {
+    "--output": "output",
+    "--compress-program": "program",
+    ...Object.fromEntries(
+      [
+        "--temporary-directory",
+        "--random-source",
+        "--buffer-size",
+        "--batch-size",
+        "--field-separator",
+        "--key",
+        "--parallel",
+        "--files0-from",
+        "--sort",
+      ].map((name) => [name, "value"]),
+    ),
+    ...Object.fromEntries(
+      [
+        "--reverse",
+        "--numeric-sort",
+        "--unique",
+        "--check",
+        "--stable",
+        "--merge",
+        "--ignore-case",
+        "--dictionary-order",
+        "--general-numeric-sort",
+        "--human-numeric-sort",
+        "--month-sort",
+        "--random-sort",
+        "--version-sort",
+        "--ignore-leading-blanks",
+        "--ignore-nonprinting",
+        "--zero-terminated",
+        "--debug",
+        "--help",
+        "--version",
+      ].map((name) => [name, "flag"]),
+    ),
+  },
+};
+const UNIQ_OPTIONS = {
+  short: {
+    ...Object.fromEntries("cdDuiz".split("").map((letter) => [letter, "flag"])),
+    f: "value",
+    s: "value",
+    w: "value",
+  },
+  long: {
+    "--skip-fields": "value",
+    "--skip-chars": "value",
+    "--check-chars": "value",
+    ...Object.fromEntries(
+      [
+        // Their argument is optional, and only given with =.
+        "--all-repeated",
+        "--group",
+        "--count",
+        "--repeated",
+        "--unique",
+        "--ignore-case",
+        "--zero-terminated",
+        "--help",
+        "--version",
+      ].map((name) => [name, "flag"]),
+    ),
+  },
+};
+// cp's options on macOS and in GNU coreutils; -S is a flag on macOS and
+// takes a suffix in GNU, so it counts as one the guard cannot read.
+const CP_OPTIONS = {
+  short: {
+    ...Object.fromEntries(
+      "aRrfipnvHLPcXxlsNuxdT".split("").map((letter) => [letter, "flag"]),
+    ),
+    t: "value",
+  },
+  long: {
+    "--target-directory": "value",
+    "--suffix": "value",
+    ...Object.fromEntries(
+      [
+        "--recursive",
+        "--archive",
+        "--force",
+        "--interactive",
+        "--no-clobber",
+        "--verbose",
+        "--dereference",
+        "--no-dereference",
+        "--link",
+        "--symbolic-link",
+        "--one-file-system",
+        "--parents",
+        "--remove-destination",
+        "--strip-trailing-slashes",
+        "--attributes-only",
+        "--copy-contents",
+        "--no-target-directory",
+      ].map((name) => [name, "flag"]),
+    ),
+  },
+};
+
+/**
+ * What sort writes: the file of -o (also in a cluster, -ro x) or of any
+ * unique start of --output (--out, --outp=x); a --compress-program runs a
+ * program, and an option the guard does not know may hide either.
+ */
+function sortWrites(args, data) {
+  const { found, unknown } = readOptions(args, SORT_OPTIONS);
+  return [
+    ...found
+      .filter(({ kind, value }) => kind === "output" && value !== undefined)
+      .map(({ value }) => ({ target: value, data })),
+    ...(found.some(({ kind }) => kind === "program")
+      ? [{ unknown: "sort --compress-program" }]
+      : []),
+    ...(unknown
+      ? [{ unknown: "sort with an option the guard cannot read" }]
+      : []),
+  ];
+}
+
+// Test runners, linters, formatters and the package managers that run
+// them, and their options that write a file or a folder.
+const TOOLS = new Set([
+  "npx",
+  "npm",
+  "pnpm",
+  "yarn",
+  "vitest",
+  "eslint",
+  "prettier",
+  "tsc",
+]);
+const TOOL_OUTPUT =
+  /^--(output-?file|outputFile(?:\.\w+)?|cache-location|cache-file|coverage\.reports-?[dD]irectory|outDir|outFile|tsBuildInfoFile|declarationDir)(?:=(.*))?$/s;
+
+// The npm scripts whose tool the guard knows: what follows `--` goes to
+// vitest (test, test:coverage), eslint (lint) or prettier (format:check).
+const NPM_TOOL_SCRIPTS = new Set([
+  "test",
+  "test:coverage",
+  "lint",
+  "format:check",
+]);
+
+/**
+ * What a test runner, linter or formatter writes through its options, also
+ * when npm runs it as a script; the arguments of any other npm script are
+ * unknown.
+ */
+function toolWrites(base, args) {
+  const writes = [];
+  const texts = args.map((arg) => arg.text);
+  const script =
+    base !== "npm"
+      ? undefined
+      : /^(test|t)$/.test(texts[0] ?? "")
+        ? "test"
+        : /^(run|run-script)$/.test(texts[0] ?? "")
+          ? texts[1]
+          : undefined;
+  if (
+    script !== undefined &&
+    !NPM_TOOL_SCRIPTS.has(script) &&
+    texts.indexOf("--") !== -1 &&
+    texts.indexOf("--") < texts.length - 1
+  ) {
+    writes.push({ unknown: `npm run ${script} with arguments for its tool` });
+  }
+  const eslint =
+    base === "eslint" ||
+    script === "lint" ||
+    args.some((arg) => arg.text === "eslint");
+  args.forEach((arg, k) => {
+    const output = TOOL_OUTPUT.exec(arg.text);
+    const target =
+      output?.[2] !== undefined
+        ? { ...arg, text: output[2] }
+        : output || (eslint && arg.text === "-o")
+          ? args[k + 1]
+          : undefined;
+    if (target) {
+      writes.push({
+        target,
+        tree: /Dir|irectory/.test(output?.[1] ?? ""),
+        data: [],
+      });
+    }
+  });
+  return writes;
+}
+
+/**
  * What one simple command writes. Returns a list of:
  * - { target, data, tree }: it writes the file (or, with `tree`, anything
  *   below the directory) named by the word `target`; `data` is text that may
@@ -1014,6 +1648,7 @@ function gitCommand(args) {
  * - { unknown }: it changes files the command line does not name (git apply,
  *   patch, ...)
  * - { code }: it runs inline code, which may write files
+ * `git` marks what git writes on the way (checkout, restore, stash, ...).
  */
 export function writesOf(command) {
   const { name, redirects, input, from } = command;
@@ -1035,8 +1670,38 @@ export function writesOf(command) {
   writes.push(...inlineCode({ ...command, args }).map((code) => ({ code })));
   const base = basename(name);
   const operands = (values = []) => getopt(args, values).operands;
+  // {-o,x} becomes words the guards do not see.
+  if (args.some((arg) => arg.braces)) {
+    writes.push({ unknown: "brace expansion" });
+  }
+  if (TOOLS.has(base)) writes.push(...toolWrites(base, args));
 
   switch (base) {
+    case "sort":
+      writes.push(...sortWrites(args, pipedData));
+      break;
+    case "uniq": {
+      // The second operand is the file it writes.
+      const read = readOptions(args, UNIQ_OPTIONS);
+      if (read.operands[1]) {
+        writes.push({ target: read.operands[1], data: pipedData });
+      }
+      if (read.unknown) {
+        writes.push({ unknown: "uniq with an option the guard cannot read" });
+      }
+      break;
+    }
+    case "touch":
+      // It creates a missing file (an .npmrc), or only changes its time.
+      writes.push({ unknown: "touch", touch: true });
+      break;
+    case "rg":
+      // --pre runs a program on every file it searches, --hostname-bin
+      // another one.
+      if (args.some((arg) => /^--(pre|hostname-bin)(=|$)/.test(arg.text))) {
+        writes.push({ unknown: "rg --pre" });
+      }
+      break;
     case "tee":
     case "sponge":
       writes.push(...operands().map((target) => ({ target, data: pipedData })));
@@ -1048,8 +1713,20 @@ export function writesOf(command) {
     case "ditto":
     case "mv":
       writes.push(
-        ...copyWrites(args, COPY_VALUES[base], { move: base === "mv" }),
+        ...copyWrites(args, COPY_VALUES[base], {
+          move: base === "mv",
+          contents: base === "ditto",
+        }),
       );
+      if (
+        (base === "cp" && readOptions(args, CP_OPTIONS).unknown) ||
+        // -S: "safe copy" on macOS, a suffix with a value in GNU.
+        (base === "install" && args.some((arg) => /^-[^-]*S/.test(arg.text)))
+      ) {
+        writes.push({
+          unknown: `${base} with an option the guard cannot read`,
+        });
+      }
       break;
     case "rm":
     case "unlink":
@@ -1062,6 +1739,7 @@ export function writesOf(command) {
         ...opts.operands.map((target) => ({
           target,
           tree: base === "rm" && recursive(opts),
+          remove: base === "rm" || base === "unlink",
           data: input,
         })),
       );
@@ -1127,6 +1805,15 @@ export function writesOf(command) {
     }
     case "git": {
       const { sub, rest } = gitCommand(args);
+      // git diff, log and show write their output there.
+      rest.forEach((arg, k) => {
+        const output = /^--output(?:=(.*))?$/s.exec(arg.text);
+        const target =
+          output?.[1] !== undefined
+            ? { ...arg, text: output[1] }
+            : output && rest[k + 1];
+        if (target) writes.push({ target, data: [] });
+      });
       if (sub === "checkout" || sub === "restore") {
         const opts = getopt(rest, [
           "-b",
@@ -1152,7 +1839,12 @@ export function writesOf(command) {
         }
         if (sub === "restore") fromCommit = opts.has("-s", "--source");
         writes.push(
-          ...paths.map((target) => ({ target, tree: fromCommit, data: [] })),
+          ...paths.map((target) => ({
+            target,
+            tree: fromCommit,
+            data: [],
+            git: true,
+          })),
         );
       } else if (sub === "rm") {
         const opts = getopt(rest, ["--pathspec-from-file"]);
@@ -1161,15 +1853,21 @@ export function writesOf(command) {
             target,
             tree: opts.has("-r"),
             data: [],
+            git: true,
           })),
         );
       } else if (sub === "mv") {
-        writes.push(...copyWrites(rest, [], { move: true }));
+        writes.push(
+          ...copyWrites(rest, [], { move: true }).map((write) => ({
+            ...write,
+            git: true,
+          })),
+        );
       } else if (
         ["apply", "am", "cherry-pick"].includes(sub) ||
         (sub === "stash" && ["pop", "apply"].includes(rest[0]?.text))
       ) {
-        writes.push({ unknown: `git ${sub}` });
+        writes.push({ unknown: `git ${sub}`, git: true });
       }
       break;
     }
@@ -1177,6 +1875,234 @@ export function writesOf(command) {
       writes.push(...inPlaceWrites(base, args));
   }
   return writes;
+}
+
+// --- Command lines that only read ---------------------------------------------
+
+// A deliberately small and boring list of commands that only read the files
+// they name and write nothing but their output, and the checks and tests of
+// this repository in their exact forms. A command line passes only when it
+// is plain (PLAIN) and made of these alone; anything else is judged by what
+// it writes, as before.
+
+// What makes a line too involved to call read-only: a newline, braces
+// ({a,b} expansion), parentheses ($(...), <(...), subshells, zsh glob
+// qualifiers), backticks, $'...' escapes, any > (also >|, >! and >&), |&,
+// and a lone & (a job in the background).
+const NOT_PLAIN = /[\n{}()`>]|\$'|\|&|(?<!&)&(?!&)/;
+
+/** Whether no word is a variable or a glob, which could hide an option. */
+const literalWords = (args) =>
+  args.every((arg) => !arg.dynamic && !/[*?[\]]/.test(arg.text));
+
+/** Arguments of npm test or vitest run: paths, test names and -t <name>. */
+const testArguments = (texts) => {
+  for (let i = 0; i < texts.length; i++) {
+    if (
+      texts[i] === "-t" &&
+      i + 1 < texts.length &&
+      !texts[i + 1].startsWith("-")
+    ) {
+      i++;
+    } else if (texts[i] !== "--" && texts[i].startsWith("-")) {
+      return false;
+    }
+  }
+  return true;
+};
+
+// git subcommands that only read the files.
+const GIT_READ_ONLY = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "rev-parse",
+  "merge-base",
+  "ls-files",
+  "ls-tree",
+  "blame",
+  "shortlog",
+  "describe",
+  "rev-list",
+]);
+const GIT_LISTS_BRANCHES = new Set([
+  "-a",
+  "--all",
+  "-r",
+  "--remotes",
+  "-v",
+  "-vv",
+  "--verbose",
+  "-l",
+  "--list",
+  "--show-current",
+]);
+
+// --output and --ext-diff, also shortened (--outp, --ext), with or without =.
+const GIT_WRITES = /^--(o(u(t(p(u(t)?)?)?)?)?|ex(t(-(d(i(f(f)?)?)?)?)?)?)(=|$)/;
+
+/**
+ * git with -C, --no-pager or --no-optional-locks only, and a subcommand that
+ * only reads; no --output or --ext-diff (GIT_WRITES).
+ */
+function gitReadsOnly(args) {
+  if (!literalWords(args)) return false;
+  let i = 0;
+  while (args[i]?.text.startsWith("-")) {
+    if (args[i].text === "-C") {
+      i += 2;
+    } else if (/^(--no-pager|-P|--no-optional-locks)$/.test(args[i].text)) {
+      i++;
+    } else {
+      // -c, --exec-path, --git-dir, --work-tree and the like.
+      return false;
+    }
+  }
+  const sub = args[i]?.text;
+  const rest = args.slice(i + 1).map((arg) => arg.text);
+  if (rest.some((text) => GIT_WRITES.test(text))) return false;
+  if (sub === "stash") return rest[0] === "list" || rest[0] === "show";
+  if (sub === "branch") {
+    return (
+      rest.every((text) => GIT_LISTS_BRANCHES.has(text)) ||
+      (rest.some((text) => text === "-l" || text === "--list") &&
+        rest.every(
+          (text) => GIT_LISTS_BRANCHES.has(text) || !text.startsWith("-"),
+        ))
+    );
+  }
+  return GIT_READ_ONLY.has(sub);
+}
+
+/**
+ * node scripts/check-*.mjs, with only --base <ref>, --min <n> and
+ * --test-report <a file below coverage/>.
+ */
+function checkReadsOnly(args) {
+  const texts = args.map((arg) => arg.text);
+  if (
+    !literalWords(args) ||
+    !/^scripts\/check-[a-z-]+\.mjs$/.test(texts[0] ?? "")
+  ) {
+    return false;
+  }
+  for (let i = 1; i < texts.length; i += 2) {
+    const [option, value = ""] = [texts[i], texts[i + 1]];
+    const ok =
+      (option === "--base" &&
+        /^[\w.~^@/-]+$/.test(value) &&
+        !value.startsWith("-")) ||
+      (option === "--min" && /^\d+$/.test(value)) ||
+      (option === "--test-report" &&
+        /^coverage\/[\w.-]+(\/[\w.-]+)*$/.test(value) &&
+        !value.includes(".."));
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/**
+ * npm test (paths, test names, -t <name>), and npm run test:coverage, lint
+ * and format:check without arguments.
+ */
+function npmReadsOnly(args) {
+  const texts = args.map((arg) => arg.text);
+  if (!literalWords(args)) return false;
+  if (texts[0] === "test") return testArguments(texts.slice(1));
+  return (
+    texts[0] === "run" &&
+    ["test:coverage", "lint", "format:check"].includes(texts[1]) &&
+    texts.length === 2
+  );
+}
+
+/**
+ * npx vitest run (paths, test names, -t <name>), npx tsc --noEmit, npx
+ * eslint with paths only, npx prettier --check with paths only.
+ */
+function npxReadsOnly(args) {
+  const [tool, ...rest] = args.map((arg) => arg.text);
+  if (!literalWords(args)) return false;
+  const paths = (texts) => texts.every((text) => !text.startsWith("-"));
+  switch (tool) {
+    case "vitest":
+      return rest[0] === "run" && testArguments(rest.slice(1));
+    case "tsc":
+      return rest.length === 1 && rest[0] === "--noEmit";
+    case "eslint":
+      return paths(rest);
+    case "prettier":
+      return rest[0] === "--check" && paths(rest.slice(1));
+    default:
+      return false;
+  }
+}
+
+const anything = () => true;
+const READ_ONLY = {
+  cat: anything,
+  head: anything,
+  tail: anything,
+  wc: anything,
+  ls: anything,
+  grep: anything,
+  egrep: anything,
+  fgrep: anything,
+  cut: anything,
+  nl: anything,
+  tr: anything,
+  diff: anything,
+  cmp: anything,
+  echo: anything,
+  cd: anything,
+  pwd: anything,
+  test: anything,
+  "[": anything,
+  true: anything,
+  false: anything,
+  basename: anything,
+  dirname: anything,
+  realpath: anything,
+  // --pre runs a command on every file, --hostname-bin another one.
+  rg: (args) =>
+    literalWords(args) &&
+    !args.some((arg) => /^--(pre|hostname-bin)/.test(arg.text)),
+  jq: (args) =>
+    literalWords(args) &&
+    !args.some((arg) => /^--(raw|slurp)file/.test(arg.text)),
+  git: gitReadsOnly,
+  node: checkReadsOnly,
+  npm: npmReadsOnly,
+  npx: npxReadsOnly,
+};
+
+/**
+ * Whether a command line only reads: it is plain (no NOT_PLAIN), and every
+ * command on it is one of READ_ONLY, named as it is, with arguments that
+ * keep it so, without a variable set before it. Such a line changes no
+ * file, so no guard asks about it. Commands that run others (eval, exec,
+ * xargs, env, command, builtin, source, ., sh, bash, zsh) are not on the
+ * list, so a pipe into one of them is not read-only either.
+ */
+export function isReadOnly(source) {
+  if (NOT_PLAIN.test(source)) return false;
+  let commands;
+  try {
+    ({ commands } = parseShell(source));
+  } catch {
+    return false;
+  }
+  return commands.every((command) => {
+    const [name, ...args] = command.words;
+    // NOT_PLAIN already left out every redirect that writes (any >).
+    return (
+      name !== undefined &&
+      !name.dynamic &&
+      Object.hasOwn(READ_ONLY, name.text) &&
+      READ_ONLY[name.text](args)
+    );
+  });
 }
 
 // --- Which files the dependency guard watches -------------------------------
@@ -1256,19 +2182,34 @@ export function pathMatcher(files, distinct) {
     ),
   );
   return (text, { tree = false } = {}) => {
+    // ./x and ../x by name: ../.claude may be the repository's after a cd.
     const path = normalise(text)
-      .replace(/^(\.\/)+/, "")
+      .replace(/^(?:\.\.?(?:\/+|$))+/, "")
       .replace(/\/\.(?=\/|$)/g, "")
       .replace(/\/+$/, "");
     if (/[*?[{]/.test(path)) {
       const pattern = new RegExp(`(?:^|/)${globSource(path)}$`);
-      return (
-        files.some((file) =>
-          file
+      // An absolute glob (/x/.claude/hooks/*.mjs) names a file when its end
+      // is a whole guarded path, as an absolute path does.
+      const ends = /^[/~]/.test(path)
+        ? path
             .split("/")
-            .some((_, i, parts) => pattern.test(parts.slice(i).join("/"))),
+            .map((_, i, parts) => parts.slice(i).join("/"))
+            .filter((end) => end !== "")
+            .map((end) => new RegExp(`^${globSource(end)}$`))
+        : [];
+      return (
+        files.some(
+          (file) =>
+            file
+              .split("/")
+              .some((_, i, parts) => pattern.test(parts.slice(i).join("/"))) ||
+            ends.some((end) => end.test(file)),
         ) ||
-        (tree && [...ancestors].some((dir) => pattern.test(dir)))
+        (tree &&
+          [...ancestors].some(
+            (dir) => pattern.test(dir) || ends.some((end) => end.test(dir)),
+          ))
       );
     }
     if (
@@ -1295,10 +2236,8 @@ export function pathMatcher(files, distinct) {
   };
 }
 
-const isGuardedPath = pathMatcher(
-  GUARDED_FILES,
-  (name) => !name.startsWith("settings"),
-);
+const distinct = (name) => !name.startsWith("settings");
+const isGuardedPath = pathMatcher(GUARDED_FILES, distinct);
 const isBareSettings = (text) =>
   /^(?:\.\/)?settings(\.local)?\.json$/.test(normalise(text));
 const isGuardedWord = (target, options) =>
@@ -1306,6 +2245,369 @@ const isGuardedWord = (target, options) =>
   isBareSettings(target.text) ||
   isNpmrcName(basename(normalise(target.text))) ||
   isShrinkwrapName(basename(normalise(target.text)));
+
+// What each guarded file holds for this guard, and the risk of changing it,
+// as the user reads them.
+const ABOUT = {
+  "package.json": ["the npm overrides", OVERRIDE_RISK],
+  ".npmrc": ["npm's settings", NPMRC_RISK],
+  "npm-shrinkwrap.json": ["a second npm lockfile", SHRINKWRAP_RISK],
+  ".github/dependency-overrides.json": [
+    "the approvals of npm overrides",
+    APPROVALS_RISK,
+  ],
+  ".github/workflows/ci.yml": ["the dependency-audit job", AUDIT_RISK],
+  ".github/workflows/ci.yaml": ["the dependency-audit job", AUDIT_RISK],
+  "scripts/check-dependency-policy.mjs": [
+    "the dependency policy check",
+    CHECK_RISK,
+  ],
+  ".claude/hooks/dependency-guard.mjs": ["the dependency guard", GUARD_RISK],
+  ".claude/settings.json": ["the hook settings", SETTINGS_RISK],
+  ".claude/settings.local.json": ["the hook settings", SETTINGS_RISK],
+  "AGENTS.md": ["the npm override and audit rules (section 7)", RULES_RISK],
+};
+
+/**
+ * Which guarded file a shell word names, for the user: the one file of
+ * `files` it names, or (a folder, a glob, a name of several) null.
+ */
+export function namedFile(text, files, distinctName) {
+  const named = files.filter((file) => pathMatcher([file], distinctName)(text));
+  return named.length === 1 ? named[0] : null;
+}
+
+/** Whether a word names the .claude folder, which holds the hook settings. */
+export const isHooksFolder = (text) =>
+  /(^|\/)\.claude$/.test(normalise(text).replace(/\/+$/, ""));
+/** What the .claude folder holds, and the risk of changing it. */
+export const HOOKS_FOLDER = [
+  "the hook settings and the guard hooks",
+  SETTINGS_RISK,
+];
+
+/**
+ * The repository the session works in: the nearest folder from `cwd` up
+ * that holds a .git (a folder, or a file in a worktree); `cwd` without one.
+ */
+export function repositoryRoot(cwd, exists = existsSync) {
+  return checkoutOf(cwd, exists) ?? cwd;
+}
+
+/**
+ * The git checkout a path is in: the nearest folder from it up that holds a
+ * .git (a folder, or a file in a worktree), or null.
+ */
+export function checkoutOf(path, exists = existsSync, repository = null) {
+  for (let dir = path; ; dir = dirname(dir)) {
+    if (dir === repository || exists(join(dir, ".git"))) return dir;
+    if (dirname(dir) === dir) return null;
+  }
+}
+
+/**
+ * Where the absolute path `path` really is: the longest part of it that
+ * exists with its links followed (realpath(3), which follows a link before
+ * a .. after it, as the shell does), then the rest.
+ */
+export function realPlace(
+  path,
+  exists = existsSync,
+  real = realpathSync.native,
+) {
+  const parts = path.split("/");
+  for (let n = parts.length; n > 0; n--) {
+    const head = parts.slice(0, n).join("/") || "/";
+    if (exists(head)) {
+      try {
+        return resolve(real(head), ...parts.slice(n));
+      } catch {
+        break;
+      }
+    }
+  }
+  return resolve(path);
+}
+
+/**
+ * What the line (simpleCommands() `commands`) does around one of its
+ * commands that changes where that command's paths point when it runs, as
+ * a function of the command: { moved, alone }.
+ * - `moved`: a command may change folder first (cd, pushd, popd, a shell
+ *   such as sh -c, env -C, sudo -D, find -execdir): relative paths are not
+ *   relative to the session's folder. Only command words count, not a "cd"
+ *   or "(" inside quotes.
+ * - `alone`: every other command on the line is a plain read of
+ *   isReadOnly(). Any other command (git worktree add, git clone, cp -R,
+ *   ln, mkdir, a second write, one the guards do not know) may make a path
+ *   appear before the write: a whitelist, not a list of such commands.
+ */
+export function lineEffects(commands) {
+  const names = commands.map((command) =>
+    command.name === undefined ? "" : basename(command.name),
+  );
+  const moved = commands.some(
+    (command, k) =>
+      /^(cd|pushd|popd|chdir)$/.test(names[k]) ||
+      SHELLS.test(names[k]) ||
+      command.chdir === true ||
+      (names[k] === "find" &&
+        command.args.some((arg) => /^-(execdir|okdir)$/.test(arg.text))),
+  );
+  return (command) => ({
+    moved,
+    alone: commands.every((other) => other === command || plainRead(other)),
+  });
+}
+
+const SETTINGS_ANYWHERE = /(^|\/)\.claude\/settings(\.local)?\.json$/;
+
+/**
+ * Where a path word points, seen from the session's folder `cwd`, for a
+ * command with the lineEffects() `moved` and `alone`:
+ * - { word }: read by its name, for certain: a relative path in the
+ *   repository as written, or a hook settings file outside any checkout
+ *   (~/.claude/settings.json switches hooks off too);
+ * - { word, unsure }: read by its name, but it may be another file: a path
+ *   with .. in no checkout, or an absolute path in no checkout on a line
+ *   that moved folder;
+ * - { word, unknown }: read by its name, and the guard cannot say where it
+ *   is when the line runs: a variable, ~user, a relative path on a line that
+ *   moved folder, a glob or a path in no checkout next to a command that is
+ *   not a plain read (both only with .. or absolute), any such path without
+ *   a cwd;
+ * - { word, resolved, root, checkout }: in the repository by another name
+ *   (an absolute path, ..), or in another git checkout (the main checkout,
+ *   another worktree, also one inside the repository, another clone: its
+ *   protected files are protected too); `word` is then the path in that
+ *   checkout ("." for its root folder, `root`), `checkout` its folder;
+ * - { word, ancestor }: a folder above the repository, in no checkout,
+ *   which holds it;
+ * - { word, outside }: anything else: an absolute path in no checkout, with
+ *   no glob, on a line that does not move folder and where every other
+ *   command only reads.
+ * Links are followed (realPlace()). `root` is the repository's folder
+ * (default: from cwd), `exists` and `real` the file system's.
+ */
+export function placed(
+  target,
+  cwd,
+  {
+    root,
+    moved = false,
+    alone = true,
+    exists = existsSync,
+    real = realpathSync.native,
+  } = {},
+) {
+  const text = normalise(target.text);
+  const unknown = { word: target, unknown: true };
+  if (target.dynamic || text.includes("$")) return unknown;
+  const home = process.env.HOME;
+  const path = /^~(\/|$)/.test(text)
+    ? home && `${home}${text.slice(1)}`
+    : /^~/.test(text)
+      ? undefined
+      : text;
+  if (!path) return unknown;
+  const absolute = path.startsWith("/");
+  const plain = !absolute && !/(^|\/)\.\.(\/|$)/.test(path);
+  if (!absolute && moved) return unknown;
+  if (typeof cwd !== "string") return plain ? { word: target } : unknown;
+  // The shell expands a glob when the line runs: no folder of it exists.
+  if (!plain && /[*?[]/.test(path)) return unknown;
+  const where = realPlace(absolute ? path : `${cwd}/${path}`, exists, real);
+  const repository = realPlace(
+    root ?? repositoryRoot(cwd, exists),
+    exists,
+    real,
+  );
+  const checkout = checkoutOf(where, exists, repository);
+  if (checkout !== null && !(plain && checkout === repository)) {
+    const inside = relative(checkout, where);
+    return {
+      word: { ...target, text: inside || "." },
+      resolved: true,
+      root: inside === "",
+      checkout,
+    };
+  }
+  if (plain) return { word: target };
+  const above = relative(where, repository);
+  if (!above.startsWith("..") && !isAbsolute(above))
+    return { word: target, ancestor: true };
+  // Another command on the line may make the path appear first: a link, a
+  // worktree, a clone, a copy of a checkout.
+  if (!alone) return unknown;
+  if (!absolute) return { word: target, unsure: true };
+  if (SETTINGS_ANYWHERE.test(text)) return { word: target };
+  return moved
+    ? { word: target, unsure: true }
+    : { word: target, outside: true };
+}
+
+/**
+ * What a write with a target (writesOf()) means for a guard whose files
+ * `isGuarded(word, { tree })` matches, seen from `cwd` on a line with the
+ * lineEffects() `line`: null (none of them), { refuse } (it writes one for
+ * certain: the word), { ask, file, git, checkout, backup } (it may: the
+ * file to show, the checkout's folder for a whole folder of one, the source
+ * and target of a backup), or { dynamic } (a target the guard cannot read).
+ * It refuses only what it is sure of.
+ */
+export function judgeWrite(write, cwd, isGuarded, line = { alone: false }) {
+  const target = placed(write.target, cwd, line);
+  if (target.outside) return null;
+  // Deleting a whole checkout (a worktree that is done) weakens no rule.
+  if (write.remove && target.resolved && target.root) return null;
+  // A copy of a relative file to an absolute place: a backup, whose name
+  // only may be a protected file's.
+  const backup =
+    write.source !== undefined &&
+    !/^[/~]/.test(write.source.text) &&
+    /^[/~]/.test(write.target.text)
+      ? { source: write.source.text, target: write.target.text }
+      : undefined;
+  if (write.ifDirectory) {
+    const folder = placed(write.ifDirectory, cwd, line);
+    if (folder.outside) return null;
+    // cp x dir: dir/x is a guarded file only in the repository itself or a
+    // guarded folder; a folder the guard cannot place may be one.
+    if (!folder.root && !isGuarded(folder.word, { tree: true })) {
+      return (folder.unknown || folder.ancestor) &&
+        isGuarded(target.word, { tree: write.tree })
+        ? {
+            ask: true,
+            file: basename(normalise(target.word.text).replace(/\/+$/, "")),
+            backup,
+          }
+        : null;
+    }
+  }
+  // A folder above the repository holds it.
+  if (target.ancestor) {
+    return write.tree ? { ask: true, file: write.target.text } : null;
+  }
+  if (!isGuarded(target.word, { tree: write.tree })) {
+    return write.target.dynamic ? { dynamic: true } : null;
+  }
+  if (write.git) return { ask: true, git: true, file: write.target.text };
+  // Read by its name only: it may be another file.
+  if (target.unknown || target.unsure) {
+    return { ask: true, file: write.target.text, backup };
+  }
+  // A whole folder written into the repository by another name (/abs/repo,
+  // ../repo) asks; ".claude" or "." as written is refused below.
+  if (target.resolved && write.tree) {
+    return { ask: true, file: target.word.text, checkout: target.checkout };
+  }
+  return { refuse: write.target.text };
+}
+
+/**
+ * The finding that asks about `touch` on a guarded file `text` (a word): it
+ * creates an empty file where none is, else only changes the file's time.
+ */
+export const touchAsk = (why, text) =>
+  ask(
+    why,
+    {
+      text: `May create an empty ${namedFile(text, GUARDED_FILES, distinct) ?? text} where it is missing, or else only change its time stamp (touch).`,
+    },
+    "",
+  );
+
+/**
+ * The finding that asks about a backup (judgeWrite()'s `backup`): a copy of
+ * a file to a place the guards cannot be sure is outside the repository. It
+ * does not say that the file copied changes.
+ */
+export const backupAsk = (why, { source, target }) =>
+  ask(
+    why,
+    {
+      text: `Copies ${source} to ${target}, a place the guards cannot be sure is outside the repository.`,
+    },
+    "",
+  );
+
+/**
+ * The finding that asks about a write over a whole folder of a checkout
+ * named by another name (judgeWrite()'s `checkout`): one sentence that names
+ * the checkout's folder.
+ */
+export const checkoutAsk = (why, checkout) =>
+  ask(
+    why,
+    {
+      text: `May overwrite or delete files of the checkout in ${checkout}, its guard hooks and rules too.`,
+    },
+    "",
+  );
+
+/** Whether one simple command (simpleCommands()) is a plain read of isReadOnly(). */
+const plainRead = (command) =>
+  command.name !== undefined &&
+  command.assignments.length === 0 &&
+  command.redirects.every(
+    ({ op, target }) =>
+      !OUTPUT_REDIRECTS.has(op) || /^(\d+|-|\/dev\/null)$/.test(target.text),
+  ) &&
+  Object.hasOwn(READ_ONLY, command.name) &&
+  READ_ONLY[command.name](command.args);
+
+/**
+ * The first word of a for loop's list that `matches` (a guarded file) when
+ * the line also runs anything but plain reads: the loop's variable may then
+ * stand for that file in a write (for f in AGENTS.md; do … -o $f). Null
+ * otherwise.
+ */
+export function loopOver(commands, matches) {
+  if (commands.every((c) => c.name === "for" || plainRead(c))) return null;
+  for (const head of commands.filter((c) => c.name === "for")) {
+    const hit = head.args.slice(2).find(matches);
+    if (hit) return hit.text;
+  }
+  return null;
+}
+
+/** "this folder" for ".", else the word as written. */
+export const shownWord = (text) =>
+  /^(\.\/?)?$/.test(text) ? "this folder" : text;
+
+/**
+ * A finding that asks about a shell command that may change the guarded file
+ * named by the word `text` (`how`: VIA_GIT, VIA_SHELL or VIA_UNREADABLE).
+ */
+function shellAsk(why, text, how) {
+  const name = basename(normalise(text).replace(/\/+$/, ""));
+  const file = isNpmrcName(name)
+    ? ".npmrc"
+    : isShrinkwrapName(name)
+      ? "npm-shrinkwrap.json"
+      : isBareSettings(text)
+        ? ".claude/settings.json"
+        : namedFile(text, GUARDED_FILES, distinct);
+  const [part, risk] =
+    ABOUT[file] ??
+    (isHooksFolder(text)
+      ? HOOKS_FOLDER
+      : ["the dependency policy files", AUDIT_RISK]);
+  // /tmp/e/AGENTS.md on a line that may put it into the repository stands
+  // for AGENTS.md.
+  const shown = ABOUT[file] && /^[/~]/.test(text) ? file : shownWord(text);
+  return ask(why, { verb: "May change", part, file: shown, how }, risk);
+}
+
+/**
+ * A finding that refuses a shell command that writes the guarded file `what`
+ * itself (`how`: "from the shell" or "with inline code").
+ */
+export const refuse = (what, how = "from the shell") => ({
+  decision: "deny",
+  why: `writes ${what} ${how}`,
+  refusal: USE_EDIT,
+});
 
 // Code that writes or removes files: node's fs, python's open() and os,
 // perl's and awk's open and print >.
@@ -1315,9 +2617,20 @@ const CODE_WRITES =
 /** Whether inline code (node -e, python -c, ...) writes or removes files. */
 export const writesFiles = (code) => CODE_WRITES.test(code);
 
-/** The guarded file a code string writes, as named in it, or null. */
-function codeTarget(code) {
-  return writesFiles(code) ? (code.match(GUARDED_NAMES)?.[0] ?? null) : null;
+// Printing: process.stdout.write(), sys.stderr.write() and the like.
+const PRINTS = /\b(?:stdout|stderr)\.write\(/g;
+
+/**
+ * The guarded file inline code may write, as named in it (`names`), or null:
+ * { file, sure }, `sure` unless all it does that looks like a write is
+ * printing (`process.stdout.write(readFileSync("AGENTS.md"))`), which the
+ * guard cannot tell from a write.
+ */
+export function inlineWrite(code, names) {
+  const file = writesFiles(code) ? code.match(names)?.[0] : undefined;
+  return file === undefined
+    ? null
+    : { file, sure: writesFiles(code.replace(PRINTS, "")) };
 }
 
 /**
@@ -1331,10 +2644,19 @@ export function mentionedFile(commands, matches, names) {
       ...(command.name === undefined ? [] : [word(command.name)]),
       ...command.args,
       ...command.redirects.map((redirect) => redirect.target),
-      ...command.assignments.map((text) => word(text.replace(ASSIGNMENT, ""))),
+      // The value of a variable may sit in a longer word (O=-opackage.json).
+      ...command.assignments.map((text) => ({
+        ...word(text.replace(ASSIGNMENT, "")),
+        dynamic: true,
+      })),
     ];
     for (const candidate of words) {
-      if (matches(candidate)) return candidate.text;
+      if (matches(candidate)) {
+        // {x,AGENTS.md} stands for AGENTS.md among others.
+        return candidate.braces
+          ? (candidate.text.match(names)?.[0] ?? candidate.text)
+          : candidate.text;
+      }
       if (candidate.dynamic && names.test(candidate.text)) {
         return candidate.text.match(names)[0];
       }
@@ -1371,8 +2693,41 @@ const NPM_VALUES = [
 ];
 const OVERRIDE_KEY = /\b(overrides|resolutions)\b/;
 
-/** Why an npm, yarn or pnpm command needs approval, or null. */
+/** What an npm, yarn or pnpm command needs approval for (a finding), or null. */
 function packageManagerChange(command, exported) {
+  const why = whyPackageManager(command, exported);
+  if (why === null) return null;
+  const [text, risk] = [
+    ["sets yarn", "Sets yarn resolutions or pnpm overrides.", OVERRIDE_RISK],
+    [
+      "sets npm",
+      "Changes the npm overrides in package.json, through npm.",
+      OVERRIDE_RISK,
+    ],
+    [
+      "changes npm's",
+      "Changes npm's audit settings, through npm config.",
+      NPM_SETTINGS_RISK,
+    ],
+    [
+      "creates or writes an .npmrc",
+      "Writes an .npmrc in the repository, through npm config.",
+      NPMRC_RISK,
+    ],
+    [
+      "creates or writes an npm-shrinkwrap",
+      "Creates npm-shrinkwrap.json, a second npm lockfile, through npm shrinkwrap.",
+      SHRINKWRAP_RISK,
+    ],
+    ["runs", "Runs npm audit fix --force.", FORCE_RISK],
+  ]
+    .find(([start]) => why.startsWith(start))
+    .slice(1);
+  return ask(why, { text }, risk);
+}
+
+/** Why an npm, yarn or pnpm command needs approval, or null. */
+function whyPackageManager(command, exported) {
   const base = command.name === undefined ? "" : basename(command.name);
   const texts = command.args.map((arg) => arg.text);
   if (base === "yarn" || base === "pnpm") {
@@ -1454,8 +2809,13 @@ function packageManagerChange(command, exported) {
 const shell = (what) =>
   `may change ${what} from the shell, where the guard cannot see what changes`;
 
-/** Why a shell command needs approval, or null. */
-export function commandChange(command) {
+/**
+ * What a shell command needs approval for (a finding), or null: a command
+ * line that only reads passes; one that writes a guarded file itself is
+ * refused (a deny finding); one that may change a guarded file in a way the
+ * guard cannot show asks.
+ */
+export function commandChange(command, cwd) {
   let commands;
   try {
     commands = simpleCommands(command);
@@ -1463,9 +2823,14 @@ export function commandChange(command) {
     if (!(error instanceof ShellSyntaxError)) throw error;
     const file = command.match(GUARDED_NAMES)?.[0];
     return file
-      ? `${shell(file)}, and the guard could not read the command (${error.message})`
+      ? shellAsk(
+          `${shell(file)}, and the guard could not read the command (${error.message})`,
+          file,
+          VIA_UNREADABLE,
+        )
       : null;
   }
+  if (isReadOnly(command)) return null;
   // Variables set anywhere on the line (export NPM_CONFIG_FORCE=true; ...).
   const exported = commands.flatMap((c) => [
     ...c.assignments,
@@ -1474,99 +2839,229 @@ export function commandChange(command) {
       : []),
   ]);
 
-  for (const c of commands) {
-    const what = packageManagerChange(c, exported);
-    if (what) return what;
-  }
-
+  const asks = commands
+    .map((c) => packageManagerChange(c, exported))
+    .filter(Boolean);
+  if (commands.some((c) => runsHiddenCode(c, exported))) asks.push(HIDDEN_CODE);
+  const line = lineEffects(commands);
   for (const c of commands) {
     for (const write of writesOf(c)) {
       if (write.code !== undefined) {
-        const file = codeTarget(write.code);
-        if (file) return shell(file);
+        const found = inlineWrite(write.code, GUARDED_NAMES);
+        if (found?.sure) return refuse(found.file, "with inline code");
+        if (found)
+          asks.push(shellAsk(shell(found.file), found.file, VIA_SHELL));
       } else if (write.unknown !== undefined) {
         const file = guardedMention(commands);
-        if (file) return shell(file);
-      } else if (
-        write.ifDirectory &&
-        !isGuardedWord(write.ifDirectory, { tree: true })
-      ) {
-        // cp x dir/: only a guarded directory makes dir/x a guarded file.
-        continue;
-      } else if (isGuardedWord(write.target, { tree: write.tree })) {
-        return shell(write.target.text);
-      } else if (write.target.dynamic) {
-        const file = guardedMention(commands);
-        if (file) return shell(file);
+        if (file) {
+          asks.push(
+            write.touch
+              ? touchAsk(shell(file), file)
+              : shellAsk(shell(file), file, via(write)),
+          );
+        }
+      } else {
+        const judged = judgeWrite(write, cwd, isGuardedWord, line(c));
+        if (judged?.refuse) return refuse(judged.refuse);
+        if (judged?.checkout) {
+          asks.push(checkoutAsk(shell(write.target.text), judged.checkout));
+        } else if (judged?.backup) {
+          asks.push(backupAsk(shell(write.target.text), judged.backup));
+        } else if (judged?.ask) {
+          asks.push(
+            shellAsk(
+              shell(write.target.text),
+              judged.file,
+              judged.git ? VIA_GIT : VIA_SHELL,
+            ),
+          );
+        } else if (judged?.dynamic) {
+          const file = guardedMention(commands);
+          if (file) asks.push(shellAsk(shell(file), file, VIA_SHELL));
+        }
       }
     }
   }
-  return null;
+  // for f in AGENTS.md; do … $f …: the variable may stand for the file.
+  const looped = loopOver(commands, isGuardedWord);
+  if (looped) asks.push(shellAsk(shell(looped), looped, VIA_SHELL));
+  return asks[0] ?? null;
 }
+
+// Commands that start Node, and what hands them code the guard cannot read:
+// npm's --node-options (in any spelling, also as NODE_OPTIONS) and a data:
+// URL for --import or --loader.
+const NODE_RUNNERS = /^(node|nodejs|npm|npx|pnpm|yarn|tsx|bun)$/;
+// npm's --node-options in any unique start (--node-o, --node_opt=...).
+const NODE_OPTIONS_FLAG = /^--node[-_]o[\w-]*(?:=(.*))?$/is;
+const NODE_OPTIONS_VARIABLE =
+  /^(?:NODE_OPTIONS|npm_config_node_options)=(.*)$/is;
+// What makes Node load code: --import, --require (-r), --loader,
+// --experimental-loader, --eval (-e), --print (-p), a data: URL.
+// --max-old-space-size and the like load nothing.
+const LOADS_CODE =
+  /(?:^|[\s=])(?:--(?:import|require|loader|experimental-loader|eval|print)\b|-[rep](?:\s|$|=)|data:)/i;
+
+/** Whether a command starts Node with code the guard cannot read. */
+function runsHiddenCode(command, exported) {
+  if (
+    command.name === undefined ||
+    !NODE_RUNNERS.test(basename(command.name))
+  ) {
+    return false;
+  }
+  const values = [
+    ...command.args.flatMap((arg, k) => {
+      const flag = NODE_OPTIONS_FLAG.exec(arg.text);
+      if (flag === null)
+        return /(?:^|[\s=])data:/i.test(arg.text) ? [arg.text] : [];
+      return [flag[1] ?? command.args[k + 1]?.text ?? ""];
+    }),
+    ...[...command.assignments, ...exported].flatMap(
+      (text) => NODE_OPTIONS_VARIABLE.exec(text)?.[1] ?? [],
+    ),
+  ];
+  return values.some((value) => LOADS_CODE.test(value));
+}
+
+/** The finding that asks about such code, whatever files the line names. */
+const HIDDEN_CODE = ask(
+  "runs JavaScript from --node-options or a data: import, which the guard cannot read",
+  {
+    text: "Runs JavaScript given on the command line (--node-options or a data: import), which the guards cannot read.",
+  },
+  "That code can change any file, a protected one too.",
+);
+
+/** How a write changes its file: through git, or the shell. */
+const via = (write) => (write.git ? VIA_GIT : VIA_SHELL);
 
 // --- Decision -------------------------------------------------------------
 
-/** The hook's answer: ask in the modes where someone is asked, deny otherwise. */
-export function respond(mode, what) {
-  const output =
-    mode === undefined || ASK_MODES.has(mode)
-      ? {
-          permissionDecision: "ask",
-          permissionDecisionReason: `Dependency policy: this call ${what}. ${RISKS} Approve only if Claude has explained in the chat what changes, which advisory it addresses and why no real fix (upgrade, replace or remove the package) is possible. See AGENTS.md, section 7.`,
-          additionalContext:
-            "This call touched the dependency policy and needed the user's approval. If you have not explained it in the chat yet, do it now: what changes, which advisory it addresses, why no real fix is possible, and the risks (AGENTS.md, section 7).",
-        }
-      : {
-          permissionDecision: "deny",
-          permissionDecisionReason: `Blocked by the dependency policy guard (.claude/hooks/dependency-guard.mjs): this call ${what}. In the "${mode}" permission mode no one would be asked to approve it. Do not try another way (another tool or a shell edit). Stop and tell the user in the chat what exactly you want to change, which advisory or problem it addresses, why no real fix (upgrade, replace or remove the package) is possible, and the risks: ${RISKS} The user can make the change themselves, or switch to the default permission mode so they are asked.`,
-        };
-  return { hookSpecificOutput: { hookEventName: "PreToolUse", ...output } };
+/**
+ * The hook's answer to a finding: refuse what is refused in every mode; ask
+ * in the modes where someone is asked, with the plain text; deny otherwise,
+ * telling Claude why.
+ */
+export function respond(mode, finding) {
+  const deny = (reason) => ({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: reason,
+    },
+  });
+  if (finding.decision === "deny") {
+    return deny(
+      `Refused by the dependency policy guard (.claude/hooks/dependency-guard.mjs): this call ${finding.why}. ${finding.refusal}`,
+    );
+  }
+  if (mode === undefined || ASK_MODES.has(mode)) return askAnswer([finding]);
+  return deny(
+    `Blocked by the dependency policy guard (.claude/hooks/dependency-guard.mjs): this call ${finding.why}. In the "${mode}" permission mode no one would be asked to approve it. Do not try another way (another tool or a shell edit). Stop and tell the user in the chat what exactly you want to change, which advisory or problem it addresses, why no real fix (upgrade, replace or remove the package) is possible, and the risks: ${RISKS} The user can make the change themselves, or switch to the default permission mode so they are asked.`,
+  );
 }
 
+/** A path as the user reads it: relative to the session's directory. */
+export const shownPath = (path, cwd) => {
+  const base =
+    typeof cwd === "string" ? normalise(cwd).replace(/\/+$/, "") : "";
+  return base && path.startsWith(`${base}/`)
+    ? path.slice(base.length + 1)
+    : path;
+};
+
 /**
- * The hook's answer to a parsed PreToolUse input ({ tool_name, tool_input,
- * permission_mode, cwd, ... }), or null to let the call through. `readFile`
- * gives a file's current content ("" when it does not exist), for the diff of
- * Edit and MultiEdit. An input that is not an object throws; any other error
- * asks or denies when the call names a guarded file.
+ * The guard's finding for a parsed PreToolUse input ({ tool_name,
+ * tool_input, permission_mode, cwd, ... }), or null to let the call through.
+ * `readFile` gives a file's current content ("" when it does not exist), for
+ * the diff of Edit and MultiEdit. An input that is not an object throws; any
+ * other error asks when the call names a guarded file.
  */
-export function decide(input, { readFile = readCurrent } = {}) {
+export function findingOf(input, { readFile = readCurrent } = {}) {
   const tool = input.tool_name;
   const args = input.tool_input ?? {};
-  const mode = input.permission_mode;
   try {
-    let what = null;
     if (tool === "Bash") {
-      what = commandChange(String(args.command ?? ""));
-    } else if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
+      return commandChange(String(args.command ?? ""), input.cwd);
+    }
+    if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
       const path = normalise(String(args.file_path ?? ""));
       const before = lf(readFile(path));
-      what = fileChange(path, before, contentAfter(tool, args, before));
+      return fileChange(
+        path,
+        before,
+        contentAfter(tool, args, before),
+        shownPath(path, input.cwd),
+      );
     }
-    return what ? respond(mode, what) : null;
+    return null;
   } catch (error) {
     // Never let a bug wave a guarded change through.
-    const target = String(args.file_path ?? args.command ?? "");
-    return GUARDED_NAMES.test(normalise(target))
-      ? respond(
-          mode,
+    const target = normalise(String(args.file_path ?? args.command ?? ""));
+    const file = target.match(GUARDED_NAMES)?.[0];
+    return file
+      ? ask(
           `touches a guarded file, and the guard could not check it (${error.message})`,
+          {
+            text: `May change ${file}, and the dependency guard could not check how (${error.message}).`,
+          },
+          AUDIT_RISK,
         )
       : null;
   }
 }
 
+/** The hook's answer to a parsed PreToolUse input, or null (findingOf()). */
+export function decide(input, options) {
+  const finding = findingOf(input, options);
+  return finding ? respond(input.permission_mode, finding) : null;
+}
+
 // --- CLI ------------------------------------------------------------------
+
+/** Whether someone is asked in a permission mode. */
+export const asksPerson = (mode) => mode === undefined || ASK_MODES.has(mode);
+
+/**
+ * The findings of the other guards for the same input, by name (see
+ * speak()): `others` gives each guard's module (a URL, whose findingOf() is
+ * called) or a function that returns its finding. Undefined for a guard that
+ * fails.
+ */
+export async function findingsOf(others, input, options) {
+  const found = {};
+  for (const [name, source] of Object.entries(others)) {
+    try {
+      found[name] =
+        typeof source === "function"
+          ? await source(input, options)
+          : (await import(source.href)).findingOf(input, options);
+    } catch {
+      found[name] = undefined;
+    }
+  }
+  return found;
+}
+
+/** The other two guards, which run next to this one. */
+export const OTHERS = {
+  quality: new URL("./quality-gate-guard.mjs", import.meta.url),
+  action: new URL("./action-guards-guard.mjs", import.meta.url),
+};
 
 /**
  * Reads the hook input from stdin and writes the answer to stdout. Input that
  * is not JSON is let through without an answer; an input that is not an
- * object throws, so the hook exits with an error and the call is blocked.
+ * object throws (rejects), so the hook exits with an error and the call is
+ * blocked. When it asks, it first works out with the other guards (`others`)
+ * which of them asks (speak()).
  */
-export function main({
+export async function main({
   readStdin = () => readFileSync(0, "utf8"),
   write = (text) => process.stdout.write(text),
   readFile = readCurrent,
+  others = OTHERS,
 } = {}) {
   let input;
   try {
@@ -1574,7 +3069,13 @@ export function main({
   } catch {
     return;
   }
-  const answer = decide(input, { readFile });
+  const finding = findingOf(input, { readFile });
+  if (finding === null) return;
+  let answer = respond(input.permission_mode, finding);
+  if (finding.decision === "ask" && asksPerson(input.permission_mode)) {
+    const findings = await findingsOf(others, input, { readFile });
+    answer = speak("dependency", { ...findings, dependency: finding }, answer);
+  }
   if (answer) write(JSON.stringify(answer));
 }
 
@@ -1587,4 +3088,12 @@ function isEntryPoint() {
   }
 }
 
-if (isEntryPoint()) main();
+/** Runs main(); a failure (a null input) exits with an error, which blocks the call. */
+export function run(start = main) {
+  return start().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+if (isEntryPoint()) run();

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { Role } from "@/generated/prisma";
+import { EventType, Role } from "@/generated/prisma";
 import type { ActionResult } from "@/lib/action-result";
 import {
   createPoolAction,
@@ -10,12 +10,18 @@ import {
   updatePoolAction,
 } from "@/features/pools/actions";
 import { PoolsFacade } from "@/features/pools/facade";
-import type { CreatePoolInput } from "@/features/pools/schemas";
+import {
+  POOL_DELETION_CONFIRMATION_MISMATCH,
+  POOL_DELETION_CONFIRMATION_PHRASE,
+  type CreatePoolInput,
+} from "@/features/pools/schemas";
+import { DELETION_CONFIRMATION_PHRASE } from "@/features/school-assistants/schemas";
 import { serializePool } from "@/features/pools/serialize";
 import { actAs, type TestUser } from "../session";
 import {
   createChild,
   createCostBearer,
+  createEntry,
   createPool,
   createSchool,
   createSchoolAssistant,
@@ -233,6 +239,7 @@ describeDb("pools", () => {
     const pools = await PoolsFacade.list();
 
     expect(pools.map((p) => p.name)).toEqual(["Pool A", "Pool B"]);
+    // signedMinutes: see "counts the signed hours of each pool" below.
     expect(serializePool(pools[1])).toEqual({
       id: pools[1].id,
       name: "Pool B",
@@ -250,6 +257,7 @@ describeDb("pools", () => {
       ],
       childCount: 3,
       assistantCount: 1,
+      signedMinutes: 0,
     });
     expect((await PoolsFacade.getById(pools[1].id))?.name).toBe("Pool B");
     expect(await PoolsFacade.getById("no-such-pool")).toBe(null);
@@ -368,7 +376,153 @@ describeDb("pools", () => {
 
   // M1, decided 2026-12-18 (#397): a pool with signed hours is deleted only
   // after the admin has seen how many hours become unbillable and typed a
-  // confirmation sentence. The tests for it come with #397.
+  // confirmation sentence. The hours stay in the database, without a pool, so
+  // no export bills them any more. The dialog: pools-table.test.tsx.
+  describe("deleting a pool with signed hours (M1, #397)", () => {
+    /** A pool with 4 h of signed pool work on Monday, 2 November 2026. */
+    async function poolWithSignedHours() {
+      const f = await poolFixture();
+      const entry = await signedEntry({
+        userId: f.assistant.id,
+        poolId: f.pool.id,
+        startTime: "08:00",
+        endTime: "12:00",
+      });
+      return { ...f, entry };
+    }
+
+    it("counts the signed hours of each pool, as the pool export bills them", async () => {
+      const { pool, assistant, child } = await poolFixture();
+      const other = await createPool({ name: "Pool Süd" });
+      const userId = assistant.id;
+      // Billed: signed, live pool work. 4 h + 1.5 h + 0.25 h.
+      await signedEntry({ userId, poolId: pool.id });
+      await signedEntry({
+        userId,
+        poolId: pool.id,
+        date: "2026-11-03",
+        startTime: "13:00",
+        endTime: "14:30",
+      });
+      await signedEntry({
+        userId: (await createSchoolAssistant()).user.id,
+        poolId: pool.id,
+        startTime: "12:00",
+        endTime: "12:15",
+      });
+      // Not billed: unsigned, deleted, or a child's work.
+      await createEntry({ userId, poolId: pool.id, date: "2026-11-04" });
+      await signedEntry({
+        userId,
+        poolId: pool.id,
+        date: "2026-11-05",
+        deleted: true,
+      });
+      await signedEntry({ userId, childId: child.id, date: "2026-11-06" });
+      // Another pool's hours are its own.
+      await signedEntry({ userId, poolId: other.id, date: "2026-11-09" });
+
+      const pools = await PoolsFacade.list();
+
+      expect(
+        pools.map((p) => [p.name, serializePool(p).signedMinutes]),
+      ).toEqual([
+        ["Pool Nord", 240 + 90 + 15],
+        ["Pool Süd", 240],
+      ]);
+    });
+
+    it.each([
+      ["no sentence", undefined],
+      ["a part of the sentence", "Ich bestätige, dass diese Stunden"],
+      [
+        "the sentence for deleting a Schulbegleiter",
+        DELETION_CONFIRMATION_PHRASE,
+      ],
+    ])(
+      "refuses the delete with %s and changes nothing",
+      async (_what, confirmation) => {
+        const { pool } = await poolWithSignedHours();
+        actAs(admin);
+        const before = await databaseSnapshot();
+
+        expect(await deletePoolAction(pool.id, { confirmation })).toEqual({
+          ok: false,
+          error: POOL_DELETION_CONFIRMATION_MISMATCH,
+        });
+
+        expect(await databaseSnapshot()).toEqual(before);
+      },
+    );
+
+    it.each([
+      ["as shown", POOL_DELETION_CONFIRMATION_PHRASE],
+      [
+        "without umlauts, commas and capitals",
+        "ich bestaetige dass diese stunden danach nicht mehr abgerechnet werden koennen",
+      ],
+    ])(
+      "deletes it with the sentence typed %s, and keeps its hours signed but without a pool",
+      async (_how, confirmation) => {
+        const { pool, entry } = await poolWithSignedHours();
+        actAs(admin);
+
+        ok(await deletePoolAction(pool.id, { confirmation }));
+
+        expect(await prisma.pool.count({ where: { id: pool.id } })).toBe(0);
+        // The entry is still there and signed, but belongs to no pool and no
+        // child, so no export reaches it any more.
+        expect(
+          await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+        ).toEqual({
+          ...entry,
+          poolId: null,
+          updatedAt: expect.any(Date),
+        });
+        expect(entry).toMatchObject({
+          type: EventType.WORK,
+          childId: null,
+          deleted: false,
+          signatureKey: expect.any(String),
+        });
+      },
+    );
+
+    it("deletes a pool with only unsigned or deleted entries without the sentence, as before", async () => {
+      const { pool, assistant } = await poolFixture();
+      const unsigned = await createEntry({
+        userId: assistant.id,
+        poolId: pool.id,
+      });
+      const withdrawn = await signedEntry({
+        userId: assistant.id,
+        poolId: pool.id,
+        date: "2026-11-03",
+        deleted: true,
+      });
+      actAs(admin);
+
+      ok(await deletePoolAction(pool.id));
+
+      expect(await prisma.pool.count({ where: { id: pool.id } })).toBe(0);
+      expect(
+        await prisma.event.findMany({
+          where: { id: { in: [unsigned.id, withdrawn.id] } },
+          select: { poolId: true },
+        }),
+      ).toEqual([{ poolId: null }, { poolId: null }]);
+    });
+
+    it("refuses to delete a pool that does not exist", async () => {
+      actAs(admin);
+
+      expect(
+        await deletePoolAction("no-such-pool", {
+          confirmation: POOL_DELETION_CONFIRMATION_PHRASE,
+        }),
+      ).toEqual({ ok: false, error: "Pool nicht gefunden." });
+    });
+  });
 
   // M5, decided 2026-12-18: warn (#425). One pool per member, so joining a
   // pool takes the child out of its old pool, and the server keeps doing so.

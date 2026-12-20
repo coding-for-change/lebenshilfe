@@ -128,6 +128,7 @@ export function PoolsTable({
                   <PoolRowActions
                     poolId={p.id}
                     poolName={p.name}
+                    signedMinutes={p.signedMinutes}
                     onOpenDetails={() => setOpenPoolId(p.id)}
                   />
                 }
@@ -170,6 +171,7 @@ export function PoolsTable({
                         <PoolRowActions
                           poolId={p.id}
                           poolName={p.name}
+                          signedMinutes={p.signedMinutes}
                           onOpenDetails={() => setOpenPoolId(p.id)}
                         />
                       </TableCell>

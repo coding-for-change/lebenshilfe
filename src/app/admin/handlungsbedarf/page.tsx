@@ -37,6 +37,7 @@ export default async function HandlungsbedarfPage() {
     startTime: r.startTime,
     endTime: r.endTime,
     substituteUser: r.substituteUser,
+    matchingChildCount: r.matchingChildCount,
   }));
 
   const indirectRequests = rawIndirectRequests.map((r) => ({
@@ -47,12 +48,17 @@ export default async function HandlungsbedarfPage() {
     endTime: r.endTime,
     note: r.note,
     substituteUser: r.substituteUser,
+    matchingChildCount: r.matchingChildCount,
   }));
 
+  // The picker tells children with the same name apart by their school and
+  // their regular Schulbegleiter.
   const childOptions = children.map((c) => ({
     id: c.id,
     firstName: c.firstName,
     lastName: c.lastName,
+    schoolName: c.school?.name ?? null,
+    assistantNames: c.assignments.map((a) => a.profile.name),
   }));
 
   // Vertretung is keyed by SchoolAssistantProfile, so the substitute picker

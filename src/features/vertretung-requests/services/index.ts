@@ -281,6 +281,8 @@ export async function findExistingVertretungForSubstitute(args: {
   childId: string;
   date: Date;
   substituteUserId: string;
+  // When given, only a block that overlaps this time counts.
+  overlapping?: { startTime: string; endTime: string };
 }) {
   // ChildVertretung is keyed by SchoolAssistantProfile; the caller passes the
   // logged-in Schulbegleiter's User id, which we reach via the profile relation.
@@ -289,6 +291,10 @@ export async function findExistingVertretungForSubstitute(args: {
       childId: args.childId,
       date: args.date,
       substituteProfile: { userId: args.substituteUserId },
+      ...(args.overlapping && {
+        startTime: { lt: args.overlapping.endTime },
+        endTime: { gt: args.overlapping.startTime },
+      }),
     },
     select: { id: true },
   });

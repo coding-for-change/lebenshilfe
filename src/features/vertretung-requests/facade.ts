@@ -3,7 +3,11 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { uploadSignaturePng } from "@/lib/storage";
 import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
-import { exactMatchChild } from "@/lib/child-matching";
+import {
+  countExactMatches,
+  exactMatchChildren,
+  type ChildMatchResult,
+} from "@/lib/child-matching";
 import {
   CreateIndirectPendingRequestSchema,
   CreateVertretungRequestSchema,
@@ -82,6 +86,47 @@ async function assertNoOverlappingEntry(
   if (existing) throw new UserError(overlapRefusal(existing, to));
 }
 
+/**
+ * The child a Vertretung's typed name stands for: the one child the name
+ * matches exactly. When it matches several, the one of them the
+ * Schulbegleiter has a Vertretung planned for on that day, at a time that
+ * overlaps the entered one when there is one, if there is exactly one such
+ * child: the entry form offers a planned Vertretung by the child's name.
+ * Otherwise null, and the request goes to the admin's queue (#400).
+ */
+async function matchVertretungChild(
+  nameText: string,
+  substituteUserId: string,
+  date: Date,
+  times?: { startTime: string; endTime: string },
+): Promise<ChildMatchResult | null> {
+  const matches = await exactMatchChildren(nameText);
+  if (matches.length < 2) return matches[0] ?? null;
+  const planned = await Promise.all(
+    matches.map((m) =>
+      findExistingVertretungForSubstitute({
+        childId: m.childId,
+        date,
+        substituteUserId,
+        overlapping: times,
+      }),
+    ),
+  );
+  const plannedMatches = matches.filter((_, i) => planned[i]);
+  return plannedMatches.length === 1 ? plannedMatches[0] : null;
+}
+
+/**
+ * Adds to each open request how many children its typed name matches
+ * exactly. The admin's queue shows a hint when that is two or more (#400).
+ */
+async function withMatchingChildCount<T extends { childNameText: string }>(
+  requests: T[],
+) {
+  const counts = await countExactMatches(requests.map((r) => r.childNameText));
+  return requests.map((r, i) => ({ ...r, matchingChildCount: counts[i] }));
+}
+
 // Every write records who did it (the actor, passed down from the action) in
 // the audit log, in the same transaction as the change.
 export const VertretungRequestsFacade = {
@@ -95,7 +140,12 @@ export const VertretungRequestsFacade = {
     // Vertretung becomes the Schulbegleiter's own signed entry.
     await assertSubmissionMonthOpen(substituteUserId, date);
 
-    const match = await exactMatchChild(parsed.childNameText);
+    const match = await matchVertretungChild(
+      parsed.childNameText,
+      substituteUserId,
+      date,
+      { startTime: parsed.startTime, endTime: parsed.endTime },
+    );
     // A matched child gets the entry right away, so the Schulbegleiter must
     // not have that time for the child already (#412). Checked before the
     // signature is stored, so a refused Vertretung stores nothing, and again
@@ -209,7 +259,7 @@ export const VertretungRequestsFacade = {
       );
     }
 
-    // No exact match — goes to admin queue.
+    // No child, or more than one, matches the name — goes to admin queue.
     return createPendingVertretungRequest(
       {
         substituteUserId,
@@ -229,16 +279,17 @@ export const VertretungRequestsFacade = {
   // Reuses the same exact-match rule that auto-assigns on submit, so prefill and
   // submission never diverge. `matched: false` leaks nothing about the roster.
   async lookupPrefill(
+    substituteUserId: string,
     input: VertretungPrefillLookupInput,
   ): Promise<VertretungPrefillResult> {
     const parsed = VertretungPrefillLookupSchema.parse(input);
     const name = parsed.name.trim();
     if (name.length < 2) return { matched: false };
 
-    const match = await exactMatchChild(name);
+    const date = parseIsoDate(parsed.date);
+    const match = await matchVertretungChild(name, substituteUserId, date);
     if (!match) return { matched: false };
 
-    const date = parseIsoDate(parsed.date);
     const weekday = (date.getUTCDay() + 6) % 7;
     const blocks = await getScheduleTimeBlocks(match.childId, weekday);
 
@@ -267,7 +318,7 @@ export const VertretungRequestsFacade = {
   },
 
   async listPending() {
-    return listPendingRequests();
+    return withMatchingChildCount(await listPendingRequests());
   },
 
   async countPending() {
@@ -485,7 +536,9 @@ export const VertretungRequestsFacade = {
   },
 
   async listPendingIndirect() {
-    return listPendingRequests(PendingRequestKind.INDIRECT);
+    return withMatchingChildCount(
+      await listPendingRequests(PendingRequestKind.INDIRECT),
+    );
   },
 
   async countPendingIndirect() {

@@ -53,8 +53,12 @@ export async function createEntry(data: { planId: string } & EntryData) {
   return prisma.holidayPlanEntry.create({ data });
 }
 
-export async function updateEntryById(id: string, data: EntryData) {
-  return prisma.holidayPlanEntry.update({ where: { id }, data });
+export async function findEntryById(id: string) {
+  return prisma.holidayPlanEntry.findUnique({ where: { id } });
+}
+
+export async function updateEntryById(id: string, patch: Partial<EntryData>) {
+  return prisma.holidayPlanEntry.update({ where: { id }, data: patch });
 }
 
 export async function deleteEntryById(id: string) {

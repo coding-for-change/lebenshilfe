@@ -67,6 +67,7 @@
     "createSchoolAssistantAction": "requireAdmin",
     "deleteSchoolAssistantAction": "requireAdmin",
     "getSchoolAssistantDeletionSummaryAction": "requireAdmin",
+    "getSchoolAssistantWeekAction": "requireAdmin",
     "listWorkEventsForUserAction": "requireAdmin",
     "resendSchoolAssistantInvitationAction": "requireAdmin",
     "updateSchoolAssistantAction": "requireAdmin"

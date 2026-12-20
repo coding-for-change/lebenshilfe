@@ -14,6 +14,10 @@ import type {
 import { createSchoolAssistantUseCase } from "@/use-cases/create-school-assistant";
 import { resendSchoolAssistantInvitationUseCase } from "@/use-cases/resend-school-assistant-invitation";
 import { deleteSchoolAssistantUseCase } from "@/use-cases/delete-school-assistant";
+import { getSchoolAssistantWeek } from "@/use-cases/get-school-assistant-week";
+import { parseValidIsoDate } from "@/lib/iso-date";
+import { formatIsoDateUtc } from "@/lib/utils";
+import type { SerializedSchoolAssistantWeek } from "./serialize";
 
 const ROUTE = "/admin/school-assistants";
 
@@ -87,5 +91,63 @@ export const listWorkEventsForUserAction = serverAction(
       childId: e.childId,
       deleted: e.deleted,
     }));
+  },
+);
+
+// Read-only calendar of one Schulbegleiter for admins (Kalender tab in the
+// Schulbegleiter detail). Planned time comes from the children (their
+// Stundenplan, Zuweisungen and Vertretungen), entries from the
+// Schulbegleiter's timesheet: a use case across both features.
+export const getSchoolAssistantWeekAction = serverAction(
+  async (
+    profileId: string,
+    weekStart: string,
+  ): Promise<SerializedSchoolAssistantWeek> => {
+    await requireAdmin();
+    const from = parseValidIsoDate(weekStart);
+    const { profile, children, schedule, events } =
+      await getSchoolAssistantWeek(profileId, from);
+    return {
+      weekStart,
+      children: children.map((c) => ({
+        id: c.id,
+        name: `${c.firstName} ${c.lastName}`,
+        schoolName: c.school?.name ?? null,
+        holidays: (c.school?.holidayPlan?.holidays ?? []).map((h) => ({
+          name: h.name,
+          startDate: formatIsoDateUtc(h.startDate),
+          endDate: formatIsoDateUtc(h.endDate),
+        })),
+        scheduleDays: schedule
+          .filter((d) => d.childId === c.id)
+          .map((d) => ({ date: d.date, blocks: d.blocks })),
+        assignments: c.assignments,
+        vertretungen: c.vertretungen.map((v) => ({
+          date: formatIsoDateUtc(v.date),
+          startTime: v.startTime,
+          endTime: v.endTime,
+          bySelf: v.substituteProfileId === profile.id,
+        })),
+        absenceDates: c.absences.map((a) => formatIsoDateUtc(a.date)),
+      })),
+      entries: events.flatMap((e) =>
+        e.type === "WORK" && e.childId && e.startTime && e.endTime
+          ? [
+              {
+                id: e.id,
+                childId: e.childId,
+                date: formatIsoDateUtc(e.date),
+                startTime: e.startTime,
+                endTime: e.endTime,
+                signed: e.signatureKey !== null,
+                note: e.note,
+              },
+            ]
+          : [],
+      ),
+      sickDates: events
+        .filter((e) => e.type === "SICK")
+        .map((e) => formatIsoDateUtc(e.date)),
+    };
   },
 );

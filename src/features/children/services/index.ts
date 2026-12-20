@@ -7,3 +7,4 @@ export * from "./absences";
 export * from "./events";
 export * from "./vertretung";
 export * from "./data-export";
+export * from "./school-assistant-plan";

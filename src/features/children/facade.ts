@@ -60,6 +60,7 @@ import {
   findChildDayStatus,
   listWorkEventsForChildInRange,
   listChildCovererAccounts,
+  listChildrenPlanForProfile,
   updateAssignment,
   updateChild,
   upsertAbsence,
@@ -91,7 +92,12 @@ import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
 import { parseIsoDate, todayIsoBerlin } from "@/lib/dates";
 import { isBilledEntryType } from "./billed-entries";
-import { resolveDay, resolveRange, type DayOverride } from "@/lib/schedule";
+import {
+  resolveDay,
+  resolveRange,
+  resolveRangeDays,
+  type DayOverride,
+} from "@/lib/schedule";
 
 const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
@@ -896,6 +902,25 @@ export const ChildrenFacade = {
   /** Every entry recorded for the child, soft-deleted ones included. */
   async listEntriesForDataExport(childId: string) {
     return listEntriesForChildDataExport(childId);
+  },
+
+  /**
+   * The children a Schulbegleiter works with in a range (inclusive), plus the
+   * children's Stundenplan per date — only dates that have one; a date with
+   * no blocks means no school that day.
+   */
+  async getSchoolAssistantPlan(profileId: string, from: Date, to: Date) {
+    const children = await listChildrenPlanForProfile(profileId, from, to);
+    const sources = await loadScheduleSources(
+      children.map((c) => c.id),
+      { from, to },
+    );
+    const schedule = resolveRangeDays(
+      sources,
+      formatIsoDateUtc(from),
+      formatIsoDateUtc(to),
+    );
+    return { children, schedule };
   },
 
   /**

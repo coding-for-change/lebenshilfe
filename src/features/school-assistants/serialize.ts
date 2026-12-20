@@ -46,3 +46,44 @@ export function serializeProfile(p: ProfileWithAttendances): SerializedProfile {
     })),
   };
 }
+
+/** Payload of the admin's read-only Stundenplan of one Schulbegleiter. */
+export type SerializedSchoolAssistantWeek = {
+  weekStart: string; // YYYY-MM-DD, a Monday
+  children: {
+    id: string;
+    name: string;
+    schoolName: string | null;
+    holidays: { name: string | null; startDate: string; endDate: string }[];
+    /**
+     * The child's Stundenplan per date of the week (weekly plan or the day's
+     * own) — only dates that have one. No blocks = no school that day.
+     */
+    scheduleDays: {
+      date: string;
+      blocks: { startTime: string; endTime: string }[];
+    }[];
+    /** This Schulbegleiter's Zuweisungen of the child. */
+    assignments: { weekday: number; startTime: string; endTime: string }[];
+    vertretungen: {
+      date: string;
+      startTime: string;
+      endTime: string;
+      /** true = this Schulbegleiter covers; false = someone else does. */
+      bySelf: boolean;
+    }[];
+    absenceDates: string[];
+  }[];
+  /** WORK entries of the Schulbegleiter with a child and times. */
+  entries: {
+    id: string;
+    childId: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    signed: boolean;
+    note: string | null;
+  }[];
+  /** Dates the Schulbegleiter reported sick. */
+  sickDates: string[];
+};

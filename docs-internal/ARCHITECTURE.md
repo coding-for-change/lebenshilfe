@@ -131,3 +131,6 @@ Open exceptions, allowed for now:
   now has no blocks keeps its Vertretung rows untouched).
 - Resolution is business logic: it runs in **facades** (or pure models) via
   `src/lib/schedule.ts`. Services only load raw `SchedulePlan` / `ScheduleDay` rows.
+- A date "has a Stundenplan" (`hasStundenplan`) when it has its own day or a version is in
+  effect. Readers that fall back to Zuweisung/Vertretung times (the admin's SB calendar)
+  do so only for dates without any Stundenplan, never for a date with 0 blocks.

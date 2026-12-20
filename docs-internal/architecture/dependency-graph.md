@@ -28,6 +28,7 @@ flowchart LR
     uc_get_assigned_children["get-assigned-children"]
     uc_get_child_week_entries["get-child-week-entries"]
     uc_get_onboarding_state["get-onboarding-state"]
+    uc_get_school_assistant_week["get-school-assistant-week"]
     uc_invite_admin_user["invite-admin-user"]
     uc_resend_school_assistant_invitation["resend-school-assistant-invitation"]
   end
@@ -74,6 +75,9 @@ flowchart LR
   uc_get_onboarding_state --> f_invitations
   uc_get_onboarding_state --> f_school_assistants
   uc_get_onboarding_state --> f_users
+  uc_get_school_assistant_week --> f_children
+  uc_get_school_assistant_week --> f_school_assistants
+  uc_get_school_assistant_week --> f_timesheet
   uc_invite_admin_user --> f_invitations
   uc_invite_admin_user --> f_school_assistants
   uc_invite_admin_user --> f_users
@@ -95,6 +99,7 @@ flowchart LR
 | `get-assigned-children`              | `children`, `timesheet`                                                                                           | —                             | —                           | —                        |
 | `get-child-week-entries`             | `children`, `timesheet`                                                                                           | —                             | —                           | —                        |
 | `get-onboarding-state`               | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                           | —                        |
+| `get-school-assistant-week`          | `children`, `school-assistants`, `timesheet`                                                                      | —                             | —                           | —                        |
 | `invite-admin-user`                  | `invitations`, `school-assistants`, `users`                                                                       | `users/schemas`               | —                           | —                        |
 | `resend-school-assistant-invitation` | `invitations`, `school-assistants`                                                                                | —                             | —                           | —                        |
 

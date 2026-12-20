@@ -11,8 +11,10 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
 import { FlagRow } from "@/components/flag-row";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { DataSubjectExportButton } from "@/features/data-subject-export";
+import { SchoolAssistantCalendar } from "./calendar/school-assistant-calendar";
 import type { SerializedProfile } from "../serialize";
 import { StatusBadge } from "./status-badge";
 import {
@@ -23,6 +25,8 @@ import { WorkshopAttendanceList } from "./workshop-attendance-list";
 import type { WorkshopOption } from "./wizard-types";
 
 const FORM_ID = "school-assistant-detail-form";
+
+type DetailTab = "general" | "calendar";
 
 type Props = {
   profile: SerializedProfile | null;
@@ -42,6 +46,14 @@ export function SchoolAssistantDetailSheet({
 }: Props) {
   const editor = useSchoolAssistantEditor(profile, workshops);
   const [askSave, setAskSave] = useState(false);
+  // The tab belongs to the open profile; another profile starts on
+  // "Allgemeines".
+  const [tabState, setTabState] = useState<{
+    profileId: string | null;
+    tab: DetailTab;
+  }>({ profileId: null, tab: "general" });
+  const activeTab: DetailTab =
+    profile && tabState.profileId === profile.id ? tabState.tab : "general";
 
   // Closing with unsaved edits asks first; otherwise it just closes.
   function requestClose() {
@@ -80,8 +92,11 @@ export function SchoolAssistantDetailSheet({
             </span>
           ) : null
         }
+        // Inner Tabs owns its own scroll container so the TabsList stays pinned.
+        bodyClassName="overflow-hidden p-4"
+        // Only the "Allgemeines" tab has editable fields to save.
         footer={
-          profile ? (
+          profile && activeTab === "general" ? (
             <>
               {canExportData ? (
                 <DataSubjectExportButton
@@ -101,14 +116,39 @@ export function SchoolAssistantDetailSheet({
           ) : null
         }
       >
-        {profile && editor.form ? (
-          <SchoolAssistantFields
-            key={profile.id}
-            form={editor.form}
-            update={editor.update}
-            onSubmit={editor.save}
-            workshops={workshops}
-          />
+        {profile ? (
+          <Tabs
+            value={activeTab}
+            onValueChange={(v) =>
+              setTabState({ profileId: profile.id, tab: v as DetailTab })
+            }
+            className="flex flex-1 flex-col gap-3 overflow-hidden"
+          >
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="general">Allgemeines</TabsTrigger>
+              <TabsTrigger value="calendar">Kalender</TabsTrigger>
+            </TabsList>
+
+            <div className="flex-1 overflow-y-auto pr-1">
+              <TabsContent value="general">
+                {editor.form ? (
+                  <SchoolAssistantFields
+                    key={profile.id}
+                    form={editor.form}
+                    update={editor.update}
+                    onSubmit={editor.save}
+                    workshops={workshops}
+                  />
+                ) : null}
+              </TabsContent>
+              <TabsContent value="calendar">
+                <SchoolAssistantCalendar
+                  key={profile.id}
+                  profileId={profile.id}
+                />
+              </TabsContent>
+            </div>
+          </Tabs>
         ) : null}
       </DetailSheet>
 

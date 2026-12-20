@@ -1,5 +1,6 @@
 import "server-only";
 
+import { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
 
 export async function listAbsencesForChild(childId: string) {
@@ -37,22 +38,28 @@ export async function findAbsenceByIdAndCreator(
   });
 }
 
-export async function upsertAbsence(data: {
+/**
+ * Stores a sick day, or returns null and changes nothing when the child
+ * already has one on that date. The unique index on (childId, date) decides,
+ * so two reports at the same moment can't both be stored.
+ */
+export async function createAbsenceIfNone(data: {
   childId: string;
   date: Date;
   note: string | null;
-  createdByUserId?: string | null;
+  createdByUserId: string | null;
 }) {
-  return prisma.childAbsence.upsert({
-    where: { childId_date: { childId: data.childId, date: data.date } },
-    create: {
-      childId: data.childId,
-      date: data.date,
-      note: data.note,
-      createdByUserId: data.createdByUserId ?? null,
-    },
-    update: { note: data.note },
-  });
+  try {
+    return await prisma.childAbsence.create({ data });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 export async function deleteAbsenceById(id: string) {

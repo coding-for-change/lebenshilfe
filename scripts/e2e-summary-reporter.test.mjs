@@ -1,8 +1,17 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import E2eSummaryReporter, {
+  specFiles,
+  specsWithoutTests,
   summarize,
   testName,
 } from "./e2e-summary-reporter.mjs";
@@ -192,5 +201,123 @@ describe("E2eSummaryReporter", () => {
       "0 passed, 0 flaky, 0 failed, 0 skipped.",
     );
     expect(reporter.printsToStdio()).toBe(false);
+  });
+});
+
+describe("every browser test must run", () => {
+  const REPO = fileURLToPath(new URL("..", import.meta.url));
+  let root;
+
+  afterEach(() => {
+    if (root) rmSync(root, { recursive: true, force: true });
+    root = undefined;
+  });
+
+  /** A folder with these files (paths below it), as rootDir. */
+  function folder(...paths) {
+    root = mkdtempSync(join(tmpdir(), "e2e-specs-"));
+    for (const path of paths) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), "");
+    }
+    return root;
+  }
+
+  /** A test of the spec file `spec` (below rootDir) with this outcome. */
+  const testIn = (spec, outcome = "expected", title = "works") => ({
+    ...testCase(title, outcome, [
+      { status: outcome === "skipped" ? "skipped" : "passed" },
+    ]),
+    location: { file: join(root, spec) },
+  });
+
+  /** onEnd() of a run with `tests` in `rootDir`, and what it wrote. */
+  function end(rootDir, tests, status = "passed") {
+    const summary = join(rootDir, "summary.md");
+    const logged = [];
+    const reporter = new E2eSummaryReporter({
+      env: { GITHUB_STEP_SUMMARY: summary },
+      log: (line) => logged.push(line),
+    });
+    reporter.onBegin({ rootDir }, { allTests: () => tests });
+    const returned = reporter.onEnd({ status });
+    return { returned, logged, summary: readFileSync(summary, "utf8") };
+  }
+
+  const ADMIN = "e2e/admin/export.spec.ts";
+  const PHONE = "e2e/schulbegleiter/record-work.spec.ts";
+
+  it("finds the spec files below e2e/, and only those", () => {
+    folder(
+      ADMIN,
+      PHONE,
+      "e2e/fixtures.ts",
+      "e2e/admin/notes.md",
+      "src/a.spec.ts",
+    );
+    expect(specFiles(root)).toEqual([ADMIN, PHONE]);
+    expect(specFiles(join(root, "src"))).toEqual([]);
+    // The repository's own browser tests.
+    expect(specFiles(REPO)).toEqual(
+      expect.arrayContaining([
+        "e2e/admin/export.spec.ts",
+        "e2e/schulbegleiter/record-work.spec.ts",
+      ]),
+    );
+  });
+
+  it("names the spec files that produced no test", () => {
+    folder(ADMIN, PHONE);
+    expect(specsWithoutTests([ADMIN, PHONE], [testIn(PHONE)], root)).toEqual([
+      ADMIN,
+    ]);
+    expect(
+      specsWithoutTests([ADMIN, PHONE], [testIn(ADMIN), testIn(PHONE)], root),
+    ).toEqual([]);
+  });
+
+  it("leaves a run in which every spec file ran and nothing was skipped as it is", () => {
+    folder(ADMIN, PHONE);
+    const { returned, logged } = end(root, [testIn(ADMIN), testIn(PHONE)]);
+    expect(returned).toBeUndefined();
+    expect(logged).toEqual([]);
+  });
+
+  it("fails a passed run with a skipped test (test.skip, test.fixme)", () => {
+    folder(ADMIN, PHONE);
+    const { returned, logged, summary } = end(root, [
+      testIn(ADMIN),
+      testIn(PHONE, "skipped", "records the day's work"),
+    ]);
+    expect(returned).toEqual({ status: "failed" });
+    expect(summary).toContain("### End-to-end tests: failed");
+    expect(summary).toContain("#### Skipped tests");
+    expect(logged).toEqual([
+      "::error title=Skipped E2E test::[phone-schulbegleiter] record-work.spec.ts › records the day's work was skipped. A skipped test fails the job: every browser test must run.",
+    ]);
+  });
+
+  it("fails a passed run in which a spec file produced no test (testIgnore, testMatch, grep, shard)", () => {
+    folder(ADMIN, PHONE);
+    const { returned, logged, summary } = end(root, [testIn(PHONE)]);
+    expect(returned).toEqual({ status: "failed" });
+    expect(summary).toContain("#### Spec files without a test");
+    expect(summary).toContain(`- \`${ADMIN}\``);
+    expect(logged).toEqual([
+      `::error title=E2E spec file without a test::${ADMIN} produced no test in this run. Every spec file below e2e/ must run; a spec file left out fails the job.`,
+    ]);
+    // No test at all, as with a testIgnore for everything.
+    expect(end(root, []).returned).toEqual({ status: "failed" });
+  });
+
+  it("never turns a failed run into a passed one", () => {
+    folder(ADMIN, PHONE);
+    const all = [testIn(ADMIN), testIn(PHONE)];
+    for (const status of ["failed", "timedout", "interrupted"]) {
+      expect(end(root, all, status).returned).toBeUndefined();
+      expect(
+        end(root, [testIn(PHONE, "skipped")], status).returned,
+      ).toBeUndefined();
+    }
   });
 });

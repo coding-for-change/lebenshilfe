@@ -271,8 +271,9 @@ In CI the job builds the app the same way, with MySQL and S3 as service containe
 failed test runs again, at most twice, only for diagnosis. A test that passes only on a
 retry is **flaky**, and a flaky test **fails the job** like a failed one: the job summary
 lists it with the error of each failed attempt, and it gets an error annotation. Find and
-fix the cause; never raise the retries or the timeouts to hide it. The
-`playwright-report` artifact of the run holds the report with the trace of every attempt
+fix the cause; never raise the retries or the timeouts to hide it. Every browser test
+must run: a skipped test, or a spec file below `e2e/` that produced no test, fails the
+job too. The `playwright-report` artifact of the run holds the report with the trace of every attempt
 of a test that failed at least once (the passing retry too), and a screenshot and a
 video of every failed attempt.
 

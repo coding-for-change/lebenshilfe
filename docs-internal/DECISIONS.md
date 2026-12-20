@@ -35,28 +35,28 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-18
 - **Decision:** "Auffüllen" tops up a child's indirect hours to the approved hours. In the export dialog it starts switched off; the admin can switch it on.
 - **Why:** Topping up bills hours nobody recorded, so it should be the admin's conscious choice.
-- **Status:** Planned in [#410].
+- **Status:** Built in [#476].
 
 ### "Auffüllen" splits shares exactly
 
 - **Date:** 2026-12-18
 - **Decision:** In the "Pro Schulbegleiter" export, the top-up is split between the Schulbegleiter exactly, with no rounding to half hours. The sheets add up to what the combined export bills.
 - **Why:** Rounding each share to half hours made the sheets bill more than the combined export, and more than the approved hours.
-- **Status:** Planned in [#410].
+- **Status:** Built in [#476].
 
 ### "Auffüllen" also fills months without service
 
 - **Date:** 2026-12-19
 - **Decision:** When the admin switches "auffüllen" on, it also tops up months in which nothing was recorded.
 - **Why:** Switching it on is the admin's conscious choice.
-- **Status:** Kept as is. [#410] still lists this as a bug (B3) and doesn't record the decision yet.
+- **Status:** Kept as is: [#476], which closed [#410], left it unchanged, with its tests.
 
 ### Totals are exact, counted in minutes
 
 - **Date:** 2026-12-19 (first decided 2026-12-18)
 - **Decision:** The export adds up minutes and converts them to hours once, so three 20-minute blocks bill 1,00 h. A day row is the exact sum of its blocks, and the month total is the exact sum of all minutes. The PDF shows day rows with two decimals and the exact total, with no extra note. The Excel cells hold the exact values, shown with two decimals, so Excel's sum matches the total.
 - **Why:** Rounding each block and each day made one hour bill 0,99 h and let a month drift by several minutes.
-- **Status:** Planned in [#411].
+- **Status:** Built in [#475].
 
 ### The quarter hours exist only in the export
 
@@ -77,28 +77,28 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-19
 - **Decision:** When several Schulbegleiter work with a child on one day, only the one who started first gets the Vorviertelstunde, and only the one who finished last gets the Nachviertelstunde. This holds in the "Pro Schulbegleiter" export too (option A).
 - **Why:** The per-Schulbegleiter files must bill exactly as much as the combined file.
-- **Status:** Planned in [#395].
+- **Status:** Built in [#477].
 
 ### Overlapping entries of one Schulbegleiter for one child are refused
 
 - **Date:** 2026-12-19 (first decided 2026-12-18)
 - **Decision:** A second entry of the same Schulbegleiter for the same child at an overlapping time is refused, on every way an entry is made or brought back, with the times of the entry already there ("Für diese Zeit hast du bei diesem Kind bereits einen Eintrag (08:00–12:00)."). Overlapping entries already stored are billed once.
 - **Why:** A form sent twice was stored twice and billed twice.
-- **Status:** Planned in [#412]. "Korrektur zurücknehmen" already checks it (built in [#380]).
+- **Status:** Built in [#478], part of [#412]. "Korrektur zurücknehmen" already checked it (built in [#380]).
 
 ### One Schulbegleiter with two children at the same time
 
 - **Date:** 2026-12-18
 - **Decision:** The time counts once for the Schulbegleiter, and once for each child.
 - **Why:** The Schulbegleiter works that time once, but each child receives the service.
-- **Status:** Planned in [#412].
+- **Status:** "Once for each child" holds: [#478] allows both entries and bills them per child. "Once for the Schulbegleiter" is tracked in [#483].
 
 ### Two Schulbegleiter with one child at the same time are allowed
 
 - **Date:** 2026-12-19
 - **Decision:** Overlapping entries of two different Schulbegleiter for the same child stay allowed. They show in Handlungsbedarf until an admin signs them off ([#423]), also once the "Tandem" checkbox is gone ([#453]).
 - **Why:** Depending on the organisation, two people may supervise one child together.
-- **Status:** Planned in [#412] and [#423]. How such days are billed is an open question for the partner organisation ([#453]).
+- **Status:** Kept: [#478] still allows them. The Handlungsbedarf part is planned in [#423]. How such days are billed is an open question for the partner organisation ([#453]).
 
 ### No direct work on a public or school holiday
 
@@ -172,6 +172,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** Otherwise an entry the Schulbegleiter withdrew and entered again was billed twice.
 - **Status:** Built in [#380].
 
+### A restore leaves one version of an entry live
+
+- **Date:** 2026-12-19
+- **Decision:** When an admin restores a version of an entry ("Wiederherstellen"), it becomes the only live version: every other version is withdrawn, also a confirmed correction (option A of [#396]). Before the admin confirms, the restore question names each version it withdraws.
+- **Why:** A restore could leave two versions live, and the export billed both once both were signed.
+- **Status:** Built in [#473].
+
 ### Single entries are soft-deleted
 
 - **Date:** 2026-12-19
@@ -191,7 +198,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-19 (changed the same day: was "the Schulbegleiter may delete it")
 - **Decision:** A Schulbegleiter no longer deletes an admin's unconfirmed correction. Next to "Bestätigen" they get "Ablehnen": the correction is withdrawn, and the original comes back live with their own signature. The admin who made the correction gets an email ([#374]) and a Handlungsbedarf item ([#423]). It also works in a handed-over month, and it uses the same overlap check as "Korrektur zurücknehmen". If they disagree with the original too, they handle their own entry under the normal rules.
 - **Why:** Deleting the correction left the original deleted as well, so the work dropped out of the bill.
-- **Status:** Planned in [#414] (E8), after the hardening stack.
+- **Status:** Built in [#472]; the email ([#374]) and the Handlungsbedarf item ([#423]) are still planned.
 
 ### Old signature images after a restore
 
@@ -244,14 +251,14 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-19
 - **Decision:** Once a month is handed over, every Vertretung and every submission of indirect hours for a day in that month is refused: one recorded at once, and one whose name goes to the admins' queue to be matched.
 - **Why:** It is the same rule as for the Schulbegleiter's own entries: a handed-over month stays as it was handed over (to confirm).
-- **Status:** Planned; no issue yet.
+- **Status:** Built in [#480].
 
 ### No hand-over while corrections are unconfirmed
 
 - **Date:** 2026-12-19
 - **Decision:** A Schulbegleiter can't hand over a month while it has corrections they haven't confirmed yet. The server refuses it, and the hand-over dialog says so.
 - **Why:** An unconfirmed correction is not signed, and only signed entries are billed, so the month would be handed over incomplete (to confirm).
-- **Status:** Planned in [#466].
+- **Status:** Built in [#481].
 
 ### A Vertretung can be planned for someone who hasn't accepted their invitation
 
@@ -608,7 +615,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-18
 - **Decision:** The hardening stack was merged in an agreed order: each pull request only with green CI and an independent review with no red or orange (blocking) findings left, and with CI on main green before the next merge. This covered only that stack. Deploys were paused during the merge, with one deploy at the end, so that [#380] and [#387] reach production together.
 - **Why:** Each merge would otherwise have been a production deploy with migrations and visible changes.
-- **Status:** The stack was merged on 2026-12-19. The final deploy is planned: deploys stay paused until the remaining test pull requests are merged.
+- **Status:** The stack was merged on 2026-12-19. Deploys are still paused; the final deploy happens together with the developer.
 
 ### Reviews and merging
 
@@ -657,7 +664,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-19
 - **Decision:** Remove the unused child search: `child-search-combobox.tsx` and `searchAssignedChildrenAction`.
 - **Why:** Nothing uses it, and unused code still has to be kept tested and guarded (to confirm).
-- **Status:** Planned; no issue yet.
+- **Status:** Built in [#482].
 
 [AGENTS.md]: ../AGENTS.md
 [ARCHITECTURE.md]: ARCHITECTURE.md
@@ -691,12 +698,11 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#391]: https://github.com/coding-for-change/lebenshilfe/issues/391
 [#392]: https://github.com/coding-for-change/lebenshilfe/pull/392
 [#393]: https://github.com/coding-for-change/lebenshilfe/pull/393
-[#395]: https://github.com/coding-for-change/lebenshilfe/issues/395
+[#396]: https://github.com/coding-for-change/lebenshilfe/issues/396
 [#397]: https://github.com/coding-for-change/lebenshilfe/issues/397
 [#408]: https://github.com/coding-for-change/lebenshilfe/pull/408
 [#409]: https://github.com/coding-for-change/lebenshilfe/pull/409
 [#410]: https://github.com/coding-for-change/lebenshilfe/issues/410
-[#411]: https://github.com/coding-for-change/lebenshilfe/issues/411
 [#412]: https://github.com/coding-for-change/lebenshilfe/issues/412
 [#414]: https://github.com/coding-for-change/lebenshilfe/issues/414
 [#416]: https://github.com/coding-for-change/lebenshilfe/issues/416
@@ -715,7 +721,16 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#459]: https://github.com/coding-for-change/lebenshilfe/issues/459
 [#460]: https://github.com/coding-for-change/lebenshilfe/issues/460
 [#462]: https://github.com/coding-for-change/lebenshilfe/pull/462
-[#466]: https://github.com/coding-for-change/lebenshilfe/issues/466
 [#471]: https://github.com/coding-for-change/lebenshilfe/issues/471
+[#472]: https://github.com/coding-for-change/lebenshilfe/pull/472
+[#473]: https://github.com/coding-for-change/lebenshilfe/pull/473
+[#475]: https://github.com/coding-for-change/lebenshilfe/pull/475
+[#476]: https://github.com/coding-for-change/lebenshilfe/pull/476
+[#477]: https://github.com/coding-for-change/lebenshilfe/pull/477
+[#478]: https://github.com/coding-for-change/lebenshilfe/pull/478
+[#480]: https://github.com/coding-for-change/lebenshilfe/pull/480
+[#481]: https://github.com/coding-for-change/lebenshilfe/pull/481
+[#482]: https://github.com/coding-for-change/lebenshilfe/pull/482
+[#483]: https://github.com/coding-for-change/lebenshilfe/issues/483
 [#485]: https://github.com/coding-for-change/lebenshilfe/pull/485
 [#488]: https://github.com/coding-for-change/lebenshilfe/pull/488

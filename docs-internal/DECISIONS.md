@@ -316,7 +316,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-19
 - **Decision:** Changing a holiday in a holiday plan updates only the fields that are sent; the others keep their value, as for workshops.
 - **Why:** The same rule as for workshops, so a change can't clear a field it didn't send (to confirm).
-- **Status:** Planned in [#456].
+- **Status:** Built in [#494] ([#456]).
 
 ### Public holidays go into the holiday plans
 
@@ -750,3 +750,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#485]: https://github.com/coding-for-change/lebenshilfe/pull/485
 [#488]: https://github.com/coding-for-change/lebenshilfe/pull/488
 [#492]: https://github.com/coding-for-change/lebenshilfe/pull/492
+[#494]: https://github.com/coding-for-change/lebenshilfe/pull/494

@@ -9,6 +9,7 @@ import {
   setPoolChildrenAction,
   updatePoolAction,
 } from "@/features/pools/actions";
+import { CostBearerExportFacade } from "@/features/kostentraeger-export/facade";
 import { PoolsFacade } from "@/features/pools/facade";
 import {
   POOL_DELETION_CONFIRMATION_MISMATCH,
@@ -430,6 +431,45 @@ describeDb("pools", () => {
         ["Pool Nord", 240 + 90 + 15],
         ["Pool Süd", 240],
       ]);
+    });
+
+    it("counts one Schulbegleiter's overlapping entries of a day once, as the pool export bills them, over all months", async () => {
+      const { pool, assistant } = await poolFixture();
+      const second = (await createSchoolAssistant()).user;
+      const work = (
+        userId: string,
+        date: string,
+        startTime: string,
+        endTime: string,
+      ) => signedEntry({ userId, poolId: pool.id, date, startTime, endTime });
+      // 5 October: blocks that only touch are not merged. 4 h.
+      await work(assistant.id, "2026-10-05", "08:00", "10:00");
+      await work(assistant.id, "2026-10-05", "10:00", "12:00");
+      // 2 November: the same form sent twice. Billed once: 4 h.
+      await work(assistant.id, "2026-11-02", "08:00", "12:00");
+      await work(assistant.id, "2026-11-02", "08:00", "12:00");
+      // 3 November: two overlapping entries, billed as 08:00–13:00 (5 h), and
+      // another Schulbegleiter at the same time, billed on their own (1 h).
+      await work(assistant.id, "2026-11-03", "08:00", "12:00");
+      await work(assistant.id, "2026-11-03", "10:00", "13:00");
+      await work(second.id, "2026-11-03", "09:00", "10:00");
+
+      const [listed] = await PoolsFacade.list();
+      const { documents } = await CostBearerExportFacade.buildForPool({
+        poolId: pool.id,
+        format: "csv",
+        scope: "combined",
+        from: { year: 2026, month: 10 },
+        to: { year: 2026, month: 11 },
+        embedSignatures: false,
+        exportWithoutUnsigned: false,
+      });
+      const exportedMinutes = documents
+        .flatMap((document) => document.months)
+        .reduce((sum, month) => sum + month.directHours * 60, 0);
+
+      expect(listed.signedMinutes).toBe((4 + 4 + 5 + 1) * 60);
+      expect(exportedMinutes).toBeCloseTo(listed.signedMinutes, 6);
     });
 
     it.each([

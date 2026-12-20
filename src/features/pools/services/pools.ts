@@ -52,9 +52,9 @@ export async function deletePoolById(id: string, db: Db = prisma) {
 }
 
 /**
- * The start and end of the pool work the pool export bills
- * (listEventsForPoolInRange in the Kostenträger export): signed, not deleted
- * WORK entries, of one pool or of every pool.
+ * The pool work the pool export bills (listEventsForPoolInRange in the
+ * Kostenträger export): signed, not deleted WORK entries, of one pool or of
+ * every pool, with what billing reads of them.
  */
 export async function listSignedPoolWork(poolId?: string, db: Db = prisma) {
   return db.event.findMany({
@@ -64,7 +64,13 @@ export async function listSignedPoolWork(poolId?: string, db: Db = prisma) {
       deleted: false,
       signatureKey: { not: null },
     },
-    select: { poolId: true, startTime: true, endTime: true },
+    select: {
+      poolId: true,
+      userId: true,
+      date: true,
+      startTime: true,
+      endTime: true,
+    },
   });
 }
 

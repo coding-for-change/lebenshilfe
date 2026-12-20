@@ -23,21 +23,26 @@ import {
   updatePool,
 } from "./services";
 import { UserError } from "@/lib/action-result";
-import { spanMinutes } from "@/lib/dates";
+import { billedMinutes } from "@/lib/billed-minutes";
 
-/** Minutes of signed pool work, per pool id. */
+/**
+ * Minutes of signed pool work per pool id, as the pool export bills them
+ * over all months: each Schulbegleiter's overlapping entries of a day count
+ * once (#412).
+ */
 function signedMinutesByPool(
   work: Awaited<ReturnType<typeof listSignedPoolWork>>,
 ): Map<string, number> {
-  const minutes = new Map<string, number>();
-  for (const { poolId, startTime, endTime } of work) {
-    if (!poolId) continue;
-    minutes.set(
-      poolId,
-      (minutes.get(poolId) ?? 0) + spanMinutes(startTime ?? "", endTime ?? ""),
-    );
+  const byPool = new Map<string, typeof work>();
+  for (const entry of work) {
+    if (!entry.poolId) continue;
+    const entries = byPool.get(entry.poolId);
+    if (entries) entries.push(entry);
+    else byPool.set(entry.poolId, [entry]);
   }
-  return minutes;
+  return new Map(
+    [...byPool].map(([poolId, entries]) => [poolId, billedMinutes(entries)]),
+  );
 }
 
 export const PoolsFacade = {

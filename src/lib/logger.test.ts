@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import pino from "pino";
-import { logger } from "@/lib/logger";
+import { errorFields, logger } from "@/lib/logger";
 
 // The real server logger: its output is caught where it is written, after
 // redaction. tests/setup.ts sets the level to "silent", so the tests raise it.
@@ -61,5 +61,57 @@ describe("logger redaction", () => {
     logger.info({ profileId: "profile-1", failedFiles: 2 }, "counts only");
 
     expect(logged()).toMatchObject({ profileId: "profile-1", failedFiles: 2 });
+  });
+});
+
+describe("errorFields", () => {
+  it("gives the error's name and code, never its message", () => {
+    const error = Object.assign(
+      new Error("connect ECONNREFUSED, user sam@example.test"),
+      { code: "ECONNREFUSED", meta: { email: "sam@example.test" } },
+    );
+
+    expect(errorFields(error)).toEqual({
+      errorName: "Error",
+      errorCode: "ECONNREFUSED",
+    });
+  });
+
+  it("takes a Prisma initialization error's errorCode, and a numeric code as text", () => {
+    expect(
+      errorFields({
+        name: "PrismaClientInitializationError",
+        errorCode: "P1001",
+      }),
+    ).toEqual({
+      errorName: "PrismaClientInitializationError",
+      errorCode: "P1001",
+    });
+    expect(errorFields({ name: "SqlError", code: 1205 })).toEqual({
+      errorName: "SqlError",
+      errorCode: "1205",
+    });
+  });
+
+  it("gives only the type of a thrown value that is not an object", () => {
+    expect(errorFields("sam@example.test not found")).toEqual({
+      errorName: "string",
+      errorCode: null,
+    });
+    expect(errorFields(null)).toEqual({ errorName: "object", errorCode: null });
+    expect(errorFields(undefined)).toEqual({
+      errorName: "undefined",
+      errorCode: null,
+    });
+  });
+
+  it("does not trust a name or code that is not short text", () => {
+    expect(errorFields({ name: { email: "sam@example.test" } })).toEqual({
+      errorName: "unknown",
+      errorCode: null,
+    });
+    expect(
+      errorFields({ name: "N".repeat(100), code: "C".repeat(100) }),
+    ).toEqual({ errorName: "N".repeat(64), errorCode: "C".repeat(64) });
   });
 });

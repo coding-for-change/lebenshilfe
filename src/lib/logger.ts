@@ -75,6 +75,35 @@ export const logger = pino({
       }),
 });
 
+const MAX_ERROR_FIELD = 64;
+
+/**
+ * What a log line says about an error: its name and code, e.g.
+ * PrismaClientKnownRequestError and P2025, never the error itself. Its message
+ * can hold personal data: a PrismaClientValidationError prints the arguments
+ * of the call, and other libraries quote the data they failed on. The code is
+ * Prisma's `code` (P2…), the `errorCode` of a Prisma initialization error
+ * (P1001: database not reachable), or a Node code such as ECONNREFUSED.
+ */
+export function errorFields(error: unknown): {
+  errorName: string;
+  errorCode: string | null;
+} {
+  if (typeof error !== "object" || error === null) {
+    return { errorName: typeof error, errorCode: null };
+  }
+  const { name, code, errorCode } = error as Record<string, unknown>;
+  const found = [code, errorCode].find(
+    (value) => typeof value === "string" || typeof value === "number",
+  );
+  return {
+    errorName:
+      typeof name === "string" ? name.slice(0, MAX_ERROR_FIELD) : "unknown",
+    errorCode:
+      found === undefined ? null : String(found).slice(0, MAX_ERROR_FIELD),
+  };
+}
+
 export type BusinessEvent =
   | "TIMESHEET_CREATED"
   | "MONTHLY_REPORT_SUBMITTED"

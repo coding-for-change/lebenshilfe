@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { inspect } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hashPassword } from "better-auth/crypto";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
-import { Role } from "@/generated/prisma";
+import { Prisma, Role } from "@/generated/prisma";
 import { INVITE_TOKEN_HEADER } from "@/lib/invite-token";
 import {
-  asText,
   auditRecords,
   createInvitation,
   createInvitedSchoolAssistant,
@@ -228,8 +228,14 @@ describeDb("sign-up with an invitation", () => {
     });
     expect(user.role).toBe(Role.SCHOOL_ASSISTANT);
     expect(await prisma.schoolAssistantProfile.count()).toBe(0);
+    // The error's name and code only, never the error: its message can hold
+    // the call's arguments.
     expect(logged).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: user.id }),
+      {
+        errorName: "PrismaClientKnownRequestError",
+        errorCode: "P2025",
+        userId: user.id,
+      },
       "[auth] could not link Schulbegleiter profile",
     );
   });
@@ -274,9 +280,16 @@ describeDb("sign-up with an invitation", () => {
     const invitationsBefore = await prisma.invitation.findMany({
       orderBy: { id: "asc" },
     });
+    // A PrismaClientValidationError prints the call's arguments, here the
+    // email: the log must not get its message.
     const transaction = vi
       .spyOn(prisma, "$transaction")
-      .mockRejectedValueOnce(new Error("database unavailable"));
+      .mockRejectedValueOnce(
+        new Prisma.PrismaClientValidationError(
+          'Invalid `tx.invitation.updateMany()` invocation: { where: { email: "sam@example.test" } }',
+          { clientVersion: "6" },
+        ),
+      );
 
     const response = await signUp(
       "sam@example.test",
@@ -306,10 +319,17 @@ describeDb("sign-up with an invitation", () => {
     );
     expect(await auditRecords()).toEqual([]);
     expect(logged).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: user.id }),
+      {
+        errorName: "PrismaClientValidationError",
+        errorCode: null,
+        userId: user.id,
+      },
       "[auth] could not consume the invitation after sign-up",
     );
-    expect(asText(logged.mock.calls)).not.toContain("sam@example.test");
+    // inspect, unlike JSON, shows an error's message.
+    expect(inspect(logged.mock.calls, { depth: 10 })).not.toContain(
+      "sam@example.test",
+    );
   });
 
   it("offers a signed-in person no /update-user and no /verify-password", async () => {

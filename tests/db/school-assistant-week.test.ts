@@ -168,9 +168,10 @@ describeDb("school assistants: calendar week", () => {
             endDate: "2026-11-20",
           },
         ],
-        assignments: [
-          { weekday: 0, startTime: "00:00", endTime: "23:59" },
-          { weekday: 1, startTime: "08:00", endTime: "12:00" },
+        // The Zuweisung windows per date: Mondays and Tuesdays.
+        slots: [
+          { date: MONDAY, startTime: "00:00", endTime: "23:59" },
+          { date: "2026-11-17", startTime: "08:00", endTime: "12:00" },
         ],
         // Someone else covers Lena on Thursday.
         vertretungen: [
@@ -191,7 +192,7 @@ describeDb("school assistants: calendar week", () => {
         blocks: [{ startTime: "08:00", endTime: "12:00" }],
       });
       expect(byName["Tom Berg"]).toMatchObject({
-        assignments: [],
+        slots: [],
         vertretungen: [
           {
             date: "2026-11-18",
@@ -215,6 +216,66 @@ describeDb("school assistants: calendar week", () => {
       ]);
       expect(week.sickDates).toEqual(["2026-11-17"]);
     });
+  });
+
+  it("follows the Zuweisung of each date: a new version mid-week, a one-day change, and a child no longer assigned", async () => {
+    const sb = await createSchoolAssistant();
+    const lena = await createChild({ firstName: "Lena", lastName: "Fischer" });
+    const ida = await createChild({ firstName: "Ida", lastName: "Kern" });
+    // Lena: every weekday 08–12, from Wednesday only 10–12; on Tuesday
+    // 09–10 for that day only.
+    for (const weekday of [0, 1, 2, 3, 4]) {
+      await assign(lena.id, sb.profile.id, weekday);
+    }
+    await prisma.assignmentPlan.create({
+      data: {
+        childId: lena.id,
+        profileId: sb.profile.id,
+        validFrom: new Date("2026-11-18T00:00:00.000Z"),
+        blocks: {
+          create: [0, 1, 2, 3, 4].map((weekday) => ({
+            childId: lena.id,
+            profileId: sb.profile.id,
+            weekday,
+            startTime: "10:00",
+            endTime: "12:00",
+          })),
+        },
+      },
+    });
+    await prisma.assignmentDay.create({
+      data: {
+        childId: lena.id,
+        profileId: sb.profile.id,
+        date: new Date("2026-11-17T00:00:00.000Z"),
+        blocks: { create: { startTime: "09:00", endTime: "10:00" } },
+      },
+    });
+    // Ida: assigned until the week before only.
+    await assign(ida.id, sb.profile.id, 0);
+    await prisma.assignmentPlan.create({
+      data: {
+        childId: ida.id,
+        profileId: sb.profile.id,
+        validFrom: new Date("2026-11-09T00:00:00.000Z"),
+      },
+    });
+    actAs(admin);
+
+    const week = ok(await getSchoolAssistantWeekAction(sb.profile.id, MONDAY));
+
+    expect(week.children.map((c) => c.name)).toEqual(["Lena Fischer"]);
+    expect(
+      week.children[0].slots.map(
+        (s) => `${s.date} ${s.startTime}-${s.endTime}`,
+      ),
+    ).toEqual([
+      "2026-11-16 08:00-12:00",
+      "2026-11-17 09:00-10:00",
+      "2026-11-18 10:00-12:00",
+      "2026-11-19 10:00-12:00",
+      "2026-11-20 10:00-12:00",
+    ]);
   });
 
   it("sends no sensitive data of the children (Bescheid, Bemerkung)", async () => {

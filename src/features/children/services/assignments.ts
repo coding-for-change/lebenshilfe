@@ -2,6 +2,8 @@ import "server-only";
 
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma";
+import { formatIsoDateUtc } from "@/lib/utils";
+import type { AssignmentSource } from "@/lib/assignments";
 
 export type AssignmentWithProfile = Prisma.ChildAssignmentGetPayload<{
   include: { profile: true };
@@ -108,19 +110,95 @@ export async function deleteAssignmentById(id: string) {
   await prisma.childAssignment.delete({ where: { id } });
 }
 
+/** Zuweisungen of one Schulbegleiter with one child, with their account. */
+export type AssignmentSourceWithProfile = AssignmentSource & {
+  userId: string | null;
+  userName: string;
+};
+
 /**
- * Returns the set of childIds that userId has a recurring assignment for
- * on the given weekday (Mon=0..Sun=6). Used for cross-feature access checks.
+ * Zuweisung versions and one-day changes per (child, Schulbegleiter), in the
+ * shape of `@/lib/assignments`, filtered by child, profile or account. With
+ * a range, only versions that can be in effect in it (validFrom <= to) and
+ * changed dates in it are loaded.
  */
-export async function getAssignmentCoverage(
-  userId: string,
-  childIds: string[],
-  weekday: number,
-): Promise<Set<string>> {
-  if (childIds.length === 0) return new Set();
-  const rows = await prisma.childAssignment.findMany({
-    where: { profile: { userId }, childId: { in: childIds }, weekday },
-    select: { childId: true },
-  });
-  return new Set(rows.map((r) => r.childId));
+export async function loadAssignmentSources(
+  where: { childIds?: string[]; profileId?: string; userId?: string },
+  range?: { from: Date; to: Date },
+): Promise<AssignmentSourceWithProfile[]> {
+  if (where.childIds?.length === 0) return [];
+  const scope = {
+    ...(where.childIds ? { childId: { in: where.childIds } } : {}),
+    ...(where.profileId ? { profileId: where.profileId } : {}),
+    ...(where.userId ? { profile: { userId: where.userId } } : {}),
+  };
+  const [plans, days] = await Promise.all([
+    prisma.assignmentPlan.findMany({
+      where: {
+        ...scope,
+        ...(range ? { validFrom: { lte: range.to } } : {}),
+      },
+      include: {
+        blocks: { orderBy: [{ weekday: "asc" }, { startTime: "asc" }] },
+        profile: { select: { userId: true, name: true } },
+      },
+      orderBy: { validFrom: "asc" },
+    }),
+    prisma.assignmentDay.findMany({
+      where: {
+        ...scope,
+        ...(range ? { date: { gte: range.from, lte: range.to } } : {}),
+      },
+      include: {
+        blocks: { orderBy: { startTime: "asc" } },
+        profile: { select: { userId: true, name: true } },
+      },
+      orderBy: { date: "asc" },
+    }),
+  ]);
+
+  const sources = new Map<string, AssignmentSourceWithProfile>();
+  const sourceOf = (row: {
+    childId: string;
+    profileId: string;
+    profile: { userId: string | null; name: string };
+  }) => {
+    const key = `${row.childId}|${row.profileId}`;
+    let source = sources.get(key);
+    if (!source) {
+      source = {
+        childId: row.childId,
+        profileId: row.profileId,
+        userId: row.profile.userId,
+        userName: row.profile.name,
+        versions: [],
+        days: [],
+      };
+      sources.set(key, source);
+    }
+    return source;
+  };
+  for (const p of plans) {
+    sourceOf(p).versions.push({
+      id: p.id,
+      validFrom: formatIsoDateUtc(p.validFrom),
+      blocks: p.blocks.map((b) => ({
+        id: b.id,
+        weekday: b.weekday,
+        startTime: b.startTime,
+        endTime: b.endTime,
+      })),
+    });
+  }
+  for (const d of days) {
+    sourceOf(d).days.push({
+      date: formatIsoDateUtc(d.date),
+      blocks: d.blocks.map((b) => ({
+        id: b.id,
+        startTime: b.startTime,
+        endTime: b.endTime,
+      })),
+    });
+  }
+  return [...sources.values()];
 }

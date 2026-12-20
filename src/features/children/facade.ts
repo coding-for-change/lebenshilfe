@@ -40,7 +40,7 @@ import {
   findAbsenceById,
   findAbsenceByIdAndCreator,
   findChildById,
-  getAssignmentCoverage,
+  loadAssignmentSources,
   getVertretungCoverage,
   listAbsencesForChild,
   listAbsencesForChildrenInRange,
@@ -102,6 +102,10 @@ import {
   resolveRangeDays,
   type DayOverride,
 } from "@/lib/schedule";
+import {
+  resolveAssignmentRange,
+  resolveAssignmentsOn,
+} from "@/lib/assignments";
 
 const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
@@ -631,7 +635,8 @@ export const ChildrenFacade = {
 
   /**
    * Cross-feature access guard: verifies that every childId in the list is
-   * either regularly assigned to userId on that weekday OR covered by a
+   * either assigned to userId on that date (a Zuweisung window of the
+   * version in effect, or of the date's own change) OR covered by a
    * Vertretung for that specific date. Throws if any child is uncovered.
    *
    * Called from the create-timesheet-event use case so that this validation
@@ -644,21 +649,23 @@ export const ChildrenFacade = {
   ) {
     if (childIds.length === 0) return;
 
-    // Mon=0..Sun=6, matching Schedule.weekday convention.
-    const weekday = (date.getUTCDay() + 6) % 7;
-    const coveredByAssignment = await getAssignmentCoverage(
-      userId,
-      childIds,
-      weekday,
+    // Normalise to UTC midnight to match @db.Date semantics.
+    const dateOnly = new Date(
+      Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+    );
+    const sources = await loadAssignmentSources(
+      { userId, childIds },
+      { from: dateOnly, to: dateOnly },
+    );
+    const coveredByAssignment = new Set(
+      resolveAssignmentsOn(sources, formatIsoDateUtc(dateOnly)).map(
+        (s) => s.childId,
+      ),
     );
 
     const uncovered = childIds.filter((id) => !coveredByAssignment.has(id));
     if (uncovered.length === 0) return;
 
-    // Normalise to UTC midnight to match @db.Date semantics.
-    const dateOnly = new Date(
-      Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
-    );
     const coveredByVertretung = await getVertretungCoverage(
       userId,
       uncovered,
@@ -909,32 +916,63 @@ export const ChildrenFacade = {
   },
 
   /**
-   * The children a Schulbegleiter works with in a range (inclusive), plus the
-   * children's Stundenplan per date — only dates that have one; a date with
-   * no blocks means no school that day.
+   * The plans of the children a Schulbegleiter works with in a range
+   * (inclusive): the children (assigned on a date of it, or covered by a
+   * Vertretung in it), their Stundenplan per date — only dates that have
+   * one; a date with no blocks means no school that day — and this
+   * Schulbegleiter's Zuweisung windows per date (`slots`). For the admin's
+   * Schulbegleiter calendar (use case get-school-assistant-week).
    */
-  async getSchoolAssistantPlan(profileId: string, from: Date, to: Date) {
-    const children = await listChildrenPlanForProfile(profileId, from, to);
+  async getChildrenPlanForSchoolAssistant(
+    profileId: string,
+    from: Date,
+    to: Date,
+  ) {
+    const fromIso = formatIsoDateUtc(from);
+    const toIso = formatIsoDateUtc(to);
+    const [candidates, assignmentSources] = await Promise.all([
+      listChildrenPlanForProfile(profileId, from, to),
+      loadAssignmentSources({ profileId }, { from, to }),
+    ]);
+    // This Schulbegleiter's Zuweisung windows per date of the range.
+    const slots = resolveAssignmentRange(assignmentSources, fromIso, toIso);
+    const assigned = new Set(slots.map((s) => s.childId));
+    // A child is in the week when assigned on one of its dates or covered
+    // by a Vertretung in it.
+    const children = candidates.filter(
+      (c) =>
+        assigned.has(c.id) ||
+        c.vertretungen.some((v) => v.substituteProfileId === profileId),
+    );
     const sources = await loadScheduleSources(
       children.map((c) => c.id),
       { from, to },
     );
-    const schedule = resolveRangeDays(
-      sources,
-      formatIsoDateUtc(from),
-      formatIsoDateUtc(to),
-    );
-    return { children, schedule };
+    const schedule = resolveRangeDays(sources, fromIso, toIso);
+    return { children, schedule, slots };
   },
 
   /**
    * The accounts of everyone who covers the child in a range (inclusive):
-   * its Schulbegleiter by Zuweisung and the substitutes of its Vertretungen
-   * then. Profiles without an account yet are left out.
+   * its Schulbegleiter assigned on a date of it and the substitutes of its
+   * Vertretungen then. Profiles without an account yet are left out.
    */
   async listCovererUserIds(childId: string, from: Date, to: Date) {
-    const { assignedUserIds, substituteUserIds } =
-      await listChildCovererAccounts(childId, from, to);
+    const [assignmentSources, { substituteUserIds }] = await Promise.all([
+      loadAssignmentSources({ childIds: [childId] }, { from, to }),
+      listChildCovererAccounts(childId, from, to),
+    ]);
+    // Only who is assigned on a date of the range.
+    const assignedProfiles = new Set(
+      resolveAssignmentRange(
+        assignmentSources,
+        formatIsoDateUtc(from),
+        formatIsoDateUtc(to),
+      ).map((s) => s.profileId),
+    );
+    const assignedUserIds = assignmentSources
+      .filter((s) => assignedProfiles.has(s.profileId))
+      .map((s) => s.userId);
     return [
       ...new Set(
         [...assignedUserIds, ...substituteUserIds].filter(

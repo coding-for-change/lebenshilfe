@@ -352,6 +352,44 @@ describeDb("children: plan", () => {
       expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(false);
     });
 
+    it("lets a Schulbegleiter book by the Zuweisung of the date: versions and one-day changes", async () => {
+      const { child, profile, schoolAssistant } = await planFixture();
+      // From Monday 9 November no longer assigned; on Wednesday 4 November
+      // (no Zuweisung that weekday) there for that day only; on Monday
+      // 2 November not there.
+      await prisma.assignmentPlan.create({
+        data: {
+          childId: child.id,
+          profileId: profile.id,
+          validFrom: dateOnly(NEXT_MONDAY),
+        },
+      });
+      await prisma.assignmentDay.create({
+        data: {
+          childId: child.id,
+          profileId: profile.id,
+          date: dateOnly(WEDNESDAY),
+          blocks: { create: { startTime: "08:00", endTime: "10:00" } },
+        },
+      });
+      await prisma.assignmentDay.create({
+        data: {
+          childId: child.id,
+          profileId: profile.id,
+          date: dateOnly(MONDAY),
+        },
+      });
+
+      expect(await mayBook(schoolAssistant.id, child.id, "2026-10-26")).toBe(
+        true,
+      );
+      expect(await mayBook(schoolAssistant.id, child.id, MONDAY)).toBe(false);
+      expect(await mayBook(schoolAssistant.id, child.id, WEDNESDAY)).toBe(true);
+      expect(await mayBook(schoolAssistant.id, child.id, NEXT_MONDAY)).toBe(
+        false,
+      );
+    });
+
     it("changes the times of one block only", async () => {
       const { child, profile, assignment } = await planFixture();
       const wednesday = await assign(child.id, profile.id, 2);

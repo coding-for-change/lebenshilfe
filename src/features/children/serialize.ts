@@ -1,6 +1,7 @@
 import type { IsoDate } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 import type { DayOverride, PlanVersion } from "@/lib/schedule";
+import type { AssignmentSource } from "@/lib/assignments";
 import type { ChildWithRelations } from "./services";
 
 export type SerializedAssignment = {
@@ -13,6 +14,15 @@ export type SerializedAssignment = {
   startTime: string;
   endTime: string;
   tandem: boolean;
+};
+
+/**
+ * Zuweisungen of one Schulbegleiter with the child: weekly versions and
+ * dates changed for them only (see `@/lib/assignments`).
+ */
+export type SerializedAssignmentSource = AssignmentSource & {
+  userId: string | null;
+  userName: string;
 };
 
 export type SerializedSchedule = {
@@ -101,7 +111,8 @@ export type SerializedChild = {
   school: SerializedChildSchool | null;
   costBearer: SerializedCostBearer | null;
   pool: { id: string; name: string } | null;
-  assignments: SerializedAssignment[];
+  /** Zuweisungen per Schulbegleiter; `assignmentsOn` resolves a date. */
+  assignmentSources: SerializedAssignmentSource[];
   /** Weekly Stundenplan versions ("gültig ab"), oldest first. */
   schedulePlans: PlanVersion[];
   /** Dates with their own Stundenplan (replacing the weekly plan). */
@@ -152,16 +163,7 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
         }
       : null,
     pool: c.pool ? { id: c.pool.id, name: c.pool.name } : null,
-    assignments: c.assignments.map((a) => ({
-      id: a.id,
-      profileId: a.profileId,
-      userId: a.profile.userId,
-      userName: a.profile.name,
-      weekday: a.weekday,
-      startTime: a.startTime,
-      endTime: a.endTime,
-      tandem: a.tandem,
-    })),
+    assignmentSources: serializeAssignmentSources(c),
     schedulePlans: c.schedulePlans.map((p) => ({
       id: p.id,
       validFrom: formatIsoDateUtc(p.validFrom),
@@ -195,4 +197,53 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
       endTime: v.endTime,
     })),
   };
+}
+
+/** One source per Schulbegleiter with versions or changed dates. */
+function serializeAssignmentSources(
+  c: ChildWithRelations,
+): SerializedAssignmentSource[] {
+  const sources = new Map<string, SerializedAssignmentSource>();
+  const sourceOf = (profile: {
+    id: string;
+    userId: string | null;
+    name: string;
+  }) => {
+    let source = sources.get(profile.id);
+    if (!source) {
+      source = {
+        childId: c.id,
+        profileId: profile.id,
+        userId: profile.userId,
+        userName: profile.name,
+        versions: [],
+        days: [],
+      };
+      sources.set(profile.id, source);
+    }
+    return source;
+  };
+  for (const p of c.assignmentPlans) {
+    sourceOf(p.profile).versions.push({
+      id: p.id,
+      validFrom: formatIsoDateUtc(p.validFrom),
+      blocks: p.blocks.map((b) => ({
+        id: b.id,
+        weekday: b.weekday,
+        startTime: b.startTime,
+        endTime: b.endTime,
+      })),
+    });
+  }
+  for (const d of c.assignmentDays) {
+    sourceOf(d.profile).days.push({
+      date: formatIsoDateUtc(d.date),
+      blocks: d.blocks.map((b) => ({
+        id: b.id,
+        startTime: b.startTime,
+        endTime: b.endTime,
+      })),
+    });
+  }
+  return [...sources.values()];
 }

@@ -12,6 +12,7 @@ export {
   setPoolChildren,
   setPoolAssistants,
   runInMembersTransaction,
+  lockPool,
   lockChildrenAndListUnknown,
   lockProfilesAndListUnknown,
 } from "./members";

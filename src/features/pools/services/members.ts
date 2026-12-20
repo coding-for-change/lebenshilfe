@@ -36,11 +36,23 @@ export async function setPoolAssistants(
 }
 
 /**
- * Runs `fn` in one database transaction: the members' lock and check, then
- * the write (see `PoolsFacade.setChildren`).
+ * Runs `fn` in one database transaction: the locks and checks of the pool and
+ * its members, then the write (see `PoolsFacade.setChildren`).
  */
 export async function runInMembersTransaction<T>(fn: (tx: Db) => Promise<T>) {
   return prisma.$transaction(fn);
+}
+
+/**
+ * Locks the pool's row until the transaction ends (SELECT … FOR UPDATE). False
+ * when there is no such pool. The member changes take it first, before the
+ * members: deleting a pool locks the pool row before its members too, so the
+ * two run one after the other instead of waiting for each other in a circle.
+ */
+export async function lockPool(poolId: string, tx: Db) {
+  const pools = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM pool WHERE id = ${poolId} FOR UPDATE`;
+  return pools.length > 0;
 }
 
 /**

@@ -22,8 +22,12 @@ import {
 // would still have seen the member, and the save would then have left them
 // out without a word.
 
-/** How long the save may take to start waiting for the member's row. */
-const WAIT_MS = 10_000;
+/**
+ * How long the save may take to start waiting for the member's row. Below
+ * Vitest's 5 s test timeout, so a run that never waits still releases the
+ * held row (in `finally`) before the test is given up.
+ */
+const WAIT_MS = 4_000;
 
 /**
  * Resolves once a transaction waits for a row lock, fails after WAIT_MS.
@@ -74,7 +78,8 @@ describeDb("pool members: the lock", () => {
       const id = await create();
       actAs(await createUser(Role.ADMIN));
 
-      // Another admin's deletion holds the member's row until `commit()`.
+      // Another admin's deletion holds the member's row until `commit()`,
+      // which `finally` always calls.
       let commit!: () => void;
       const committed = new Promise<void>((resolve) => (commit = resolve));
       let held!: () => void;
@@ -85,12 +90,13 @@ describeDb("pool members: the lock", () => {
           held();
           await committed;
         },
-        { timeout: 30_000 },
+        { timeout: WAIT_MS + 1_000 },
       );
-      await rowHeld;
-
-      const saving = save(pool.id, id);
+      let saving: ReturnType<typeof save> | undefined;
       try {
+        // A failed deletion ends the wait too, instead of hanging.
+        await Promise.race([rowHeld, deletion]);
+        saving = save(pool.id, id);
         await untilATransactionWaitsForALock();
       } finally {
         commit();

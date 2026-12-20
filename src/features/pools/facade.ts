@@ -11,6 +11,7 @@ import {
   deletePoolById,
   findPoolById,
   lockChildrenAndListUnknown,
+  lockPool,
   lockProfilesAndListUnknown,
   runInMembersTransaction,
   listPools,
@@ -50,13 +51,14 @@ export const PoolsFacade = {
    * another pool leaves that pool; the forms name them before saving (#425).
    * An id that belongs to no child is refused, and nothing changes.
    *
-   * One transaction, with the listed children locked first, so a child
-   * deleted meanwhile is refused too instead of being left out.
+   * One transaction that locks the pool and then the listed children, so a
+   * pool or child deleted meanwhile is refused too instead of being left out.
    */
   async setChildren(poolId: string, childIds: string[]) {
-    const existing = await findPoolById(poolId);
-    if (!existing) throw new UserError("Pool nicht gefunden.");
     await runInMembersTransaction(async (tx) => {
+      if (!(await lockPool(poolId, tx))) {
+        throw new UserError("Pool nicht gefunden.");
+      }
       if ((await lockChildrenAndListUnknown(childIds, tx)).length > 0) {
         throw new UserError(
           "Ein ausgewähltes Kind wurde nicht gefunden. Bitte die Ansicht neu laden.",
@@ -68,9 +70,10 @@ export const PoolsFacade = {
 
   /** Like `setChildren`, for the pool's Schulbegleiter (profile ids). */
   async setAssistants(poolId: string, profileIds: string[]) {
-    const existing = await findPoolById(poolId);
-    if (!existing) throw new UserError("Pool nicht gefunden.");
     await runInMembersTransaction(async (tx) => {
+      if (!(await lockPool(poolId, tx))) {
+        throw new UserError("Pool nicht gefunden.");
+      }
       if ((await lockProfilesAndListUnknown(profileIds, tx)).length > 0) {
         throw new UserError(
           "Ein ausgewählter Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden.",

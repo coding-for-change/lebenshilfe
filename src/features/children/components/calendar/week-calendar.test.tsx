@@ -1187,6 +1187,66 @@ describeInEachTimeZone(
       expect(mobile.getAllByText("außerhalb")).toHaveLength(1);
     });
 
+    it("marks an Einsatz lying entirely in the break once, listed once", async () => {
+      const { desktop, mobile } = await openMonday([
+        einsatz(MONDAY, "10:15", "10:45"),
+      ]);
+
+      const column = within(desktopColumn(desktop, 0));
+      expect(column.getAllByText("Testperson Eins")).toHaveLength(1);
+      expect(column.getByText("10:15–10:45")).toHaveClass("text-red-700");
+      expect(mobile.getAllByText("Testperson Eins")).toHaveLength(1);
+      expect(mobile.getAllByText("außerhalb")).toHaveLength(1);
+    });
+
+    it("lists an Einsatz under the block it overlaps most", async () => {
+      const { desktop } = renderCalendar(WEEK_OF_26_OCT, {
+        schedules: [
+          { ...schedule(0, "07:15", "08:00"), id: "schedule-0-a" },
+          { ...schedule(0, "08:15", "13:00"), id: "schedule-0-b" },
+        ],
+        workEvents: [einsatz(MONDAY, "07:15", "13:00")],
+      });
+      await desktop.findByText("Testperson Eins");
+
+      expect(
+        within(desktopBlock(desktop, "08:15–13:00")).getByText(
+          "Testperson Eins",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(desktopBlock(desktop, "07:15–08:00")).queryByText(
+          "Testperson Eins",
+        ),
+      ).toBeNull();
+      expect(
+        within(desktopColumn(desktop, 0)).getAllByText("Testperson Eins"),
+      ).toHaveLength(1);
+    });
+
+    it("does not mark an Einsatz across two touching blocks", async () => {
+      const { desktop, mobile, user } = renderCalendar(WEEK_OF_26_OCT, {
+        schedules: [
+          { ...schedule(0, "08:00", "10:00"), id: "schedule-0-a" },
+          { ...schedule(0, "10:00", "12:00"), id: "schedule-0-b" },
+        ],
+        workEvents: [einsatz(MONDAY, "09:00", "11:00")],
+      });
+      await desktop.findByText("Testperson Eins");
+      await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+
+      expect(desktopBlock(desktop, "08:00–10:00")).not.toHaveClass(
+        "bg-red-500/15",
+      );
+      expect(desktopBlock(desktop, "10:00–12:00")).not.toHaveClass(
+        "bg-red-500/15",
+      );
+      expect(
+        within(desktopColumn(desktop, 0)).getAllByText("Testperson Eins"),
+      ).toHaveLength(1);
+      expect(mobile.queryByText("außerhalb")).toBeNull();
+    });
+
     it("keeps an Einsatz in the second block off the first block's marking", async () => {
       const { desktop, mobile } = await openMonday([
         einsatz(MONDAY, "08:00", "10:00", "Testperson Zwei"),

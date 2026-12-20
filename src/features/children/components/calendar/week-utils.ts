@@ -188,31 +188,38 @@ export function einsatzOutsideBlocks(
 }
 
 /**
- * Index of the block an Einsatz is listed under: the first block (by start)
- * it overlaps, else the first block of the day so it stays visible. Each
+ * Index of the block an Einsatz is listed under: the block it overlaps most
+ * (ties: the earlier start, then the earlier end). An Einsatz overlapping no
+ * block goes under the earliest block of the day so it stays visible. Each
  * Einsatz is listed under exactly one block. -1 without blocks.
  */
 export function einsatzHomeBlock(
   einsatz: { startTime: string | null; endTime: string | null },
   blocks: HourSpan[],
 ): number {
-  if (blocks.length === 0) return -1;
-  let first = 0;
-  blocks.forEach((b, i) => {
-    if (b.startHour < blocks[first].startHour) first = i;
-  });
-  if (!einsatz.startTime || !einsatz.endTime) return first;
-  const times = { startTime: einsatz.startTime, endTime: einsatz.endTime };
+  const times =
+    einsatz.startTime && einsatz.endTime
+      ? { startTime: einsatz.startTime, endTime: einsatz.endTime }
+      : null;
   let home = -1;
+  let homeOverlap = -1;
   blocks.forEach((b, i) => {
+    const overlap = times ? overlapMinutes(times, b) : 0;
+    const h = home === -1 ? null : blocks[home];
+    const earlier =
+      h !== null &&
+      (b.startHour < h.startHour ||
+        (b.startHour === h.startHour && b.endHour < h.endHour));
     if (
-      overlapMinutes(times, b) > 0 &&
-      (home === -1 || b.startHour < blocks[home].startHour)
+      h === null ||
+      overlap > homeOverlap ||
+      (overlap === homeOverlap && earlier)
     ) {
       home = i;
+      homeOverlap = overlap;
     }
   });
-  return home === -1 ? first : home;
+  return home;
 }
 
 // Column-pack overlapping events per weekday, like Google/Outlook calendars.

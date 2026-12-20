@@ -204,7 +204,13 @@ describe("einsatzHomeBlock: the one block an Einsatz is listed under", () => {
   it.each([
     ["inside the first block (by time)", "08:00", "10:00", 1],
     ["inside the second block", "11:00", "13:00", 0],
-    ["through the break: the first block it overlaps", "08:00", "13:00", 1],
+    [
+      "through the break, equal overlap: the earlier block",
+      "08:00",
+      "13:00",
+      1,
+    ],
+    ["more overlap in the later block", "09:30", "13:00", 0],
     [
       "only in the second block, starting early in the break",
       "10:30",
@@ -216,6 +222,24 @@ describe("einsatzHomeBlock: the one block an Einsatz is listed under", () => {
     expect(einsatzHomeBlock({ startTime: start, endTime: end }, split)).toBe(
       home,
     );
+  });
+
+  it("picks the block with most overlap, not the first one touched", () => {
+    const blocks = [
+      { startHour: 7.25, endHour: 8 },
+      { startHour: 8.25, endHour: 13 },
+    ];
+    expect(
+      einsatzHomeBlock({ startTime: "07:15", endTime: "13:00" }, blocks),
+    ).toBe(1);
+  });
+
+  it("resolves blocks with the same start by their end, whatever the order", () => {
+    const einsatz = { startTime: "07:00", endTime: "07:30" };
+    const a = { startHour: 8, endHour: 9 };
+    const b = { startHour: 8, endHour: 10 };
+    expect(einsatzHomeBlock(einsatz, [a, b])).toBe(0);
+    expect(einsatzHomeBlock(einsatz, [b, a])).toBe(1);
   });
 
   it("is the first block without times and -1 without blocks", () => {

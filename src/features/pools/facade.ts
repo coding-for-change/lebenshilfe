@@ -10,6 +10,8 @@ import {
   createPool,
   deletePoolById,
   findPoolById,
+  findUnknownChildIds,
+  findUnknownProfileIds,
   listPools,
   setPoolAssistants,
   setPoolChildren,
@@ -42,15 +44,31 @@ export const PoolsFacade = {
     await deletePoolById(id);
   },
 
+  /**
+   * Makes `childIds` the pool's children. One pool per child, so a child of
+   * another pool leaves that pool; the forms name them before saving (#425).
+   * An id that belongs to no child is refused, and nothing changes.
+   */
   async setChildren(poolId: string, childIds: string[]) {
     const existing = await findPoolById(poolId);
     if (!existing) throw new UserError("Pool nicht gefunden.");
+    if ((await findUnknownChildIds(childIds)).length > 0) {
+      throw new UserError(
+        "Ein ausgewähltes Kind wurde nicht gefunden. Bitte die Ansicht neu laden.",
+      );
+    }
     await setPoolChildren(poolId, childIds);
   },
 
+  /** Like `setChildren`, for the pool's Schulbegleiter (profile ids). */
   async setAssistants(poolId: string, profileIds: string[]) {
     const existing = await findPoolById(poolId);
     if (!existing) throw new UserError("Pool nicht gefunden.");
+    if ((await findUnknownProfileIds(profileIds)).length > 0) {
+      throw new UserError(
+        "Ein ausgewählter Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden.",
+      );
+    }
     await setPoolAssistants(poolId, profileIds);
   },
 };

@@ -8,4 +8,9 @@ export {
   deletePoolById,
   type PoolWithRelations,
 } from "./pools";
-export { setPoolChildren, setPoolAssistants } from "./members";
+export {
+  setPoolChildren,
+  setPoolAssistants,
+  findUnknownChildIds,
+  findUnknownProfileIds,
+} from "./members";

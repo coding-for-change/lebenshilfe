@@ -29,3 +29,23 @@ export async function setPoolAssistants(poolId: string, profileIds: string[]) {
     }),
   ]);
 }
+
+/** The ids in `childIds` that belong to no child. */
+export async function findUnknownChildIds(childIds: string[]) {
+  const found = await prisma.child.findMany({
+    where: { id: { in: childIds } },
+    select: { id: true },
+  });
+  const known = new Set(found.map((c) => c.id));
+  return childIds.filter((id) => !known.has(id));
+}
+
+/** The ids in `profileIds` that belong to no Schulbegleiter profile. */
+export async function findUnknownProfileIds(profileIds: string[]) {
+  const found = await prisma.schoolAssistantProfile.findMany({
+    where: { id: { in: profileIds } },
+    select: { id: true },
+  });
+  const known = new Set(found.map((p) => p.id));
+  return profileIds.filter((id) => !known.has(id));
+}

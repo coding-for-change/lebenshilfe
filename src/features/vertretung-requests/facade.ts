@@ -30,7 +30,7 @@ import {
   findOverlappingEntries,
   findRequestById,
   findVertretungEntryVersions,
-  getScheduleTimeBlocks,
+  findScheduleSourceForDate,
   insertChildVertretungBlocks,
   insertIndirectWorkEvent,
   insertVertretungWorkEvent,
@@ -54,6 +54,29 @@ import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+import { resolveDay } from "@/lib/schedule";
+import { formatIsoDateUtc } from "@/lib/utils";
+
+/**
+ * The child's Stundenplan blocks on a date: its own Stundenplan for that day,
+ * else the weekly plan version in effect (shared `@/lib/schedule`).
+ */
+async function scheduleBlocksOn(childId: string, date: Date) {
+  const { plan, day } = await findScheduleSourceForDate(childId, date);
+  return resolveDay(
+    plan
+      ? [
+          {
+            id: plan.id,
+            validFrom: formatIsoDateUtc(plan.validFrom),
+            blocks: plan.blocks,
+          },
+        ]
+      : [],
+    day ? [{ date: formatIsoDateUtc(day.date), blocks: day.blocks }] : [],
+    formatIsoDateUtc(date),
+  ).blocks.map((b) => ({ startTime: b.startTime, endTime: b.endTime }));
+}
 
 /**
  * Refuses a submission for a day in a month the Schulbegleiter has handed
@@ -149,8 +172,7 @@ export const VertretungRequestsFacade = {
       // Exact name match, no prior assignment — create ChildVertretung + Event
       // and store the request as RESOLVED so the SB can later undo from the
       // dashboard if it was a mistake.
-      const weekday = (date.getUTCDay() + 6) % 7;
-      const schedules = await getScheduleTimeBlocks(match.childId, weekday);
+      const schedules = await scheduleBlocksOn(match.childId, date);
 
       const timeBlocks =
         schedules.length > 0
@@ -239,8 +261,7 @@ export const VertretungRequestsFacade = {
     if (!match) return { matched: false };
 
     const date = parseIsoDate(parsed.date);
-    const weekday = (date.getUTCDay() + 6) % 7;
-    const blocks = await getScheduleTimeBlocks(match.childId, weekday);
+    const blocks = await scheduleBlocksOn(match.childId, date);
 
     let startTime: string | null = null;
     let endTime: string | null = null;
@@ -288,8 +309,7 @@ export const VertretungRequestsFacade = {
     }
 
     const date = request.date;
-    const weekday = (date.getUTCDay() + 6) % 7;
-    const schedules = await getScheduleTimeBlocks(parsed.childId, weekday);
+    const schedules = await scheduleBlocksOn(parsed.childId, date);
 
     const timeBlocks =
       schedules.length > 0

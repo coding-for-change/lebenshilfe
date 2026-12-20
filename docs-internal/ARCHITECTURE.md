@@ -114,3 +114,20 @@ Open exceptions, allowed for now:
 ## Dependency graph
 
 [`architecture/dependency-graph.md`](architecture/dependency-graph.md) shows which use cases call which feature facades, which other feature files (such as `schemas.ts`) and database modules in `src/lib` they import, and which use cases call each other. It is generated from the imports in `src/use-cases/`: after changing a use case's imports or adding a feature, run `npm run docs:graph` and commit the result. CI runs `node scripts/generate-dependency-graph.mjs --check` and fails when the file is out of date.
+
+## Domain note: Stundenplan (weekly plan versions + single days)
+
+- `SchedulePlan` is a version of a child's weekly Stundenplan, valid from `validFrom`
+  until the next version starts; its blocks are `Schedule` rows (weekday + times).
+  Saving a weekly plan "gültig ab X" replaces the versions starting on or after X, so
+  past weeks keep their plan.
+- `ScheduleDay` (+ `ScheduleDayBlock`) is the Stundenplan of one date, set in the child
+  calendar. It replaces the whole day; no blocks = no school that day.
+- **Every reader resolves a date through `src/lib/schedule.ts`** (`resolveDay`,
+  `resolveRange`): the date's own Stundenplan, else the version in effect. This covers
+  the admin calendar, the Schulbegleiter app (`ChildrenFacade.getDatedSchedule`),
+  Handlungsbedarf, and Vertretungen, which copy the blocks of their date and are re-synced
+  when the plan or the day changes (`syncVertretungen` in `ChildrenFacade`; a date that
+  now has no blocks keeps its Vertretung rows untouched).
+- Resolution is business logic: it runs in **facades** (or pure models) via
+  `src/lib/schedule.ts`. Services only load raw `SchedulePlan` / `ScheduleDay` rows.

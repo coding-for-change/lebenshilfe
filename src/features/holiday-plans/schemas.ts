@@ -81,3 +81,14 @@ export const UpdateHolidayEntrySchema = z
     }
   });
 export type UpdateHolidayEntryInput = z.infer<typeof UpdateHolidayEntrySchema>;
+
+/**
+ * Why a plan that schools still use is not deleted (#424): its holidays
+ * decide on which days the children of those schools can have direct work,
+ * and without a plan nothing is refused.
+ */
+export function holidayPlanInUseError(schoolCount: number): string {
+  return `Der Ferienplan wird noch von ${schoolCount} ${
+    schoolCount === 1 ? "Schule" : "Schulen"
+  } verwendet und kann nicht gelöscht werden. Bitte zuerst unter „Schulen“ einen anderen Ferienplan zuweisen.`;
+}

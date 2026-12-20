@@ -459,6 +459,7 @@ export function SchoolAssistantApp({
           substituteOn={substituteOn}
           events={events}
           inPool={inPool}
+          childSchoolHolidays={childSchoolHolidays}
         />
 
         <SettingsDialog

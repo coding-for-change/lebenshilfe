@@ -4,6 +4,7 @@ import { serverAction } from "@/lib/server-action";
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth-guards";
+import { auditActor } from "@/lib/audit";
 import { HolidayPlansFacade } from "./facade";
 import type {
   CreateHolidayPlanInput,
@@ -24,8 +25,8 @@ function revalidateAll() {
 
 export const createHolidayPlanAction = serverAction(
   async (input: CreateHolidayPlanInput) => {
-    await requireAdmin();
-    const created = await HolidayPlansFacade.create(input);
+    const actor = auditActor(await requireAdmin());
+    const created = await HolidayPlansFacade.create(actor, input);
     revalidateAll();
     return {
       success: true as const,
@@ -36,24 +37,24 @@ export const createHolidayPlanAction = serverAction(
 
 export const updateHolidayPlanAction = serverAction(
   async (id: string, input: UpdateHolidayPlanInput) => {
-    await requireAdmin();
-    await HolidayPlansFacade.update(id, input);
+    const actor = auditActor(await requireAdmin());
+    await HolidayPlansFacade.update(actor, id, input);
     revalidateAll();
     return { success: true as const };
   },
 );
 
 export const deleteHolidayPlanAction = serverAction(async (id: string) => {
-  await requireAdmin();
-  await HolidayPlansFacade.delete(id);
+  const actor = auditActor(await requireAdmin());
+  await HolidayPlansFacade.delete(actor, id);
   revalidateAll();
   return { success: true as const };
 });
 
 export const addHolidayEntryAction = serverAction(
   async (input: HolidayEntryInput) => {
-    await requireAdmin();
-    await HolidayPlansFacade.addEntry(input);
+    const actor = auditActor(await requireAdmin());
+    await HolidayPlansFacade.addEntry(actor, input);
     revalidateAll();
     return { success: true as const };
   },
@@ -61,16 +62,16 @@ export const addHolidayEntryAction = serverAction(
 
 export const updateHolidayEntryAction = serverAction(
   async (id: string, input: UpdateHolidayEntryInput) => {
-    await requireAdmin();
-    await HolidayPlansFacade.updateEntry(id, input);
+    const actor = auditActor(await requireAdmin());
+    await HolidayPlansFacade.updateEntry(actor, id, input);
     revalidateAll();
     return { success: true as const };
   },
 );
 
 export const deleteHolidayEntryAction = serverAction(async (id: string) => {
-  await requireAdmin();
-  await HolidayPlansFacade.deleteEntry(id);
+  const actor = auditActor(await requireAdmin());
+  await HolidayPlansFacade.deleteEntry(actor, id);
   revalidateAll();
   return { success: true as const };
 });

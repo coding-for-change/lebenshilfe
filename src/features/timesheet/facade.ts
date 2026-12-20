@@ -32,6 +32,7 @@ import {
   insertPoolWorkEvent,
   insertSickEvent,
   insertWorkEvents,
+  findHolidayOfChild,
   findOverlappingEntries,
   listAllEntriesForDataExport,
   listMonthlyReportsForDataExport,
@@ -50,6 +51,7 @@ import { assertMonthNotLocked } from "@/lib/month-lock";
 import { isOpenCorrection } from "./open-correction";
 import { entriesAwaitingConfirmationMessage } from "./entries-awaiting-confirmation";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+import { entryHolidayRefusal } from "@/lib/entry-holiday";
 
 /**
  * Refuses a new entry when the Schulbegleiter already has an entry for one
@@ -64,6 +66,19 @@ async function assertNoOverlappingEntry(slots: EntrySlot[], db?: Db) {
     if (existing) {
       throw new UserError(overlapRefusal(existing, "schulbegleiter"));
     }
+  }
+}
+
+/**
+ * Refuses direct work for a child on a day the child's school is off, a
+ * public or school holiday of its holiday plan (#424), naming the day.
+ * Checked with the month lock, before the signature is stored, so a refused
+ * entry stores nothing. Indirect service and sick days stay allowed.
+ */
+async function assertNoSchoolHoliday(childIds: string[], date: Date) {
+  for (const childId of childIds) {
+    const holiday = await findHolidayOfChild(childId, date);
+    if (holiday) throw new UserError(entryHolidayRefusal(date, holiday));
   }
 }
 
@@ -171,6 +186,7 @@ export const TimesheetFacade = {
     }));
 
     if (parsed.type === "WORK") {
+      await assertNoSchoolHoliday(parsed.childIds, date);
       await assertNoOverlappingEntry(slots);
       const batchId = randomUUID();
       const signatureKey = `signatures/events/${userId}/${batchId}.png`;

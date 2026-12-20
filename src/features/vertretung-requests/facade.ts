@@ -31,6 +31,7 @@ import {
   deletePendingVertretungRequestById,
   findExistingVertretungForSubstitute,
   findHandedOverMonths,
+  findHolidayOfChild,
   findOverlappingEntries,
   findRequestById,
   findVertretungEntryVersions,
@@ -58,6 +59,7 @@ import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+import { entryHolidayRefusal } from "@/lib/entry-holiday";
 
 /**
  * Refuses a submission for a day in a month the Schulbegleiter has handed
@@ -84,6 +86,17 @@ async function assertNoOverlappingEntry(
 ) {
   const [existing] = await findOverlappingEntries(slot, db);
   if (existing) throw new UserError(overlapRefusal(existing, to));
+}
+
+/**
+ * Refuses a Vertretung's work entry on a day the child's school is off, a
+ * public or school holiday of its holiday plan (#424), naming the day: to the
+ * Schulbegleiter when the typed name matched the child, to the admin who
+ * assigns a request to it.
+ */
+async function assertNoSchoolHoliday(childId: string, date: Date, db?: Db) {
+  const holiday = await findHolidayOfChild(childId, date, db);
+  if (holiday) throw new UserError(entryHolidayRefusal(date, holiday));
 }
 
 /**
@@ -146,10 +159,13 @@ export const VertretungRequestsFacade = {
       date,
       { startTime: parsed.startTime, endTime: parsed.endTime },
     );
-    // A matched child gets the entry right away, so the Schulbegleiter must
-    // not have that time for the child already (#412). Checked before the
-    // signature is stored, so a refused Vertretung stores nothing, and again
-    // under the child's lock when the entry is written.
+    // A matched child gets the entry right away: not on a day the child's
+    // school is off (#424), and not at a time the Schulbegleiter has for the
+    // child already (#412). Checked before the signature is stored, so a
+    // refused Vertretung stores nothing; the overlap again under the child's
+    // lock when the entry is written. A name that goes to the admin's queue
+    // names no child yet; the admin's decision checks the day (resolve).
+    if (match) await assertNoSchoolHoliday(match.childId, date);
     const slot = match && {
       userId: substituteUserId,
       childId: match.childId,
@@ -308,12 +324,15 @@ export const VertretungRequestsFacade = {
       );
     }
 
+    // The form shows the day as off before anything is signed (#424).
+    const holiday = await findHolidayOfChild(match.childId, date);
     return {
       matched: true,
       startTime,
       endTime,
       vorviertelstunde: match.vorviertelstunde,
       nachviertelstunde: match.nachviertelstunde,
+      ...(holiday && { schoolOff: entryHolidayRefusal(date, holiday) }),
     };
   },
 
@@ -351,8 +370,10 @@ export const VertretungRequestsFacade = {
       // Resolving first claims the request (only a PENDING one), so a second,
       // concurrent decision rolls back before it writes anything.
       const resolved = await resolveRequest(id, parsed.childId, actor, tx);
-      // The entry must not give the Schulbegleiter a second one for the
-      // child at that time (#412); refusing rolls the claim back.
+      // The entry is direct work: not on a day the child's school is off
+      // (#424). Nor may it give the Schulbegleiter a second one for the
+      // child at that time (#412). Refusing rolls the claim back.
+      await assertNoSchoolHoliday(parsed.childId, date, tx);
       await assertNoOverlappingEntry(
         {
           userId: request.substituteUserId,

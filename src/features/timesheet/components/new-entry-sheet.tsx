@@ -53,13 +53,21 @@ import type { ChildOption } from "./children-filter";
 import { childIdsForDate, type AssignmentsByWeekday } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
 import { cn, formatIsoDateUtc } from "@/lib/utils";
-import type { VertretungDay } from "./timesheet-shell";
+import {
+  holidayOn,
+  holidayRefusal,
+  schoolOffLabel,
+} from "@/lib/school-holiday";
+import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
 
 type EventLike = Pick<
   Event,
   "id" | "type" | "date" | "childId" | "startTime" | "endTime"
 >;
 type WorkVariant = "OWN" | "VERTRETUNG" | "INDIRECT";
+
+// One empty list for every render, so the memos that depend on it stay put.
+const NO_HOLIDAYS: ChildSchoolHolidayItem[] = [];
 
 /**
  * The hint for a date that was today when the form opened, now that `todayIso`
@@ -90,6 +98,11 @@ type Props = {
   events?: EventLike[];
   /** Pool SB: only Direkt work + own sick, no child selection. */
   inPool?: boolean;
+  /**
+   * The holidays of the assigned children's schools. On such a day a child
+   * gets no direct work (#424): the form shows the child as off.
+   */
+  childSchoolHolidays?: ChildSchoolHolidayItem[];
 };
 
 export function NewEntrySheet({
@@ -104,6 +117,7 @@ export function NewEntrySheet({
   substituteOn = [],
   events = [],
   inPool = false,
+  childSchoolHolidays = NO_HOLIDAYS,
 }: Props) {
   const [type, setType] = useState<EventType>(EventType.WORK);
   const [workVariant, setWorkVariant] = useState<WorkVariant>("OWN");
@@ -119,6 +133,11 @@ export function NewEntrySheet({
     before: boolean;
     after: boolean;
   } | null>(null);
+  // The refusal for a Vertretung whose typed name matched a child whose school
+  // is off on the date (#424), from the name lookup.
+  const [vertretungSchoolOff, setVertretungSchoolOff] = useState<string | null>(
+    null,
+  );
   // Guards the debounce lookup from overwriting a quick-pick's exact block times.
   const pickedTimesRef = useRef(false);
   // Last value we auto-filled into the indirect name field, so a re-fill never
@@ -149,6 +168,27 @@ export function NewEntrySheet({
     if (regularIds.size === 0) return [] as ChildOption[];
     return assignedChildren.filter((c) => regularIds.has(c.id));
   }, [date, assignmentsByWeekday, assignedChildren]);
+
+  // The day's children whose school is off on the date (a public or school
+  // holiday of its plan), with the holiday's name. They get no direct work
+  // that day (#424), so the form shows them as off and lets nobody pick
+  // them; the server refuses such an entry too.
+  const schoolOffByChild = useMemo(() => {
+    const out = new Map<string, string | null>();
+    for (const c of dayAssignedChildren) {
+      const holiday = holidayOn(
+        childSchoolHolidays.filter((h) => h.childId === c.id),
+        date,
+      );
+      if (holiday) out.set(c.id, holiday.name);
+    }
+    return out;
+  }, [dayAssignedChildren, childSchoolHolidays, date]);
+
+  const workableChildren = useMemo(
+    () => dayAssignedChildren.filter((c) => !schoolOffByChild.has(c.id)),
+    [dayAssignedChildren, schoolOffByChild],
+  );
 
   // Vertretungen for the day, grouped by child, excluding ones already used
   const availableVertretungen = useMemo(() => {
@@ -186,7 +226,9 @@ export function NewEntrySheet({
   }, [substituteOn, date, usedChildIdsForDate]);
 
   const [childIds, setChildIds] = useState<string[]>(
-    dayAssignedChildren.length === 1 ? [dayAssignedChildren[0].id] : [],
+    dayAssignedChildren.length === 1 && workableChildren.length === 1
+      ? [workableChildren[0].id]
+      : [],
   );
   const [sigOpen, setSigOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -202,6 +244,7 @@ export function NewEntrySheet({
       setVertretungChildName("");
       setIndirectChildName("");
       setVertretungQuarter(null);
+      setVertretungSchoolOff(null);
       pickedTimesRef.current = false;
       indirectAutoFilledRef.current = "";
       vertretungFilledKeyRef.current = null;
@@ -227,16 +270,22 @@ export function NewEntrySheet({
   // Whenever the day's assigned children change (open, date change, or
   // the underlying data updates), preselect the only one if applicable
   // and otherwise clear any selections that are no longer valid for the day.
+  // A child whose school is off that day is never selected.
   useEffect(() => {
     setChildIds((prev) => {
-      const allowed = new Set(dayAssignedChildren.map((c) => c.id));
+      const allowed = new Set(workableChildren.map((c) => c.id));
       const filtered = prev.filter((id) => allowed.has(id));
-      if (filtered.length === 0 && dayAssignedChildren.length === 1) {
-        return [dayAssignedChildren[0].id];
+      if (
+        filtered.length === 0 &&
+        dayAssignedChildren.length === 1 &&
+        workableChildren.length === 1
+      ) {
+        return [workableChildren[0].id];
       }
-      return filtered;
+      // The same selection keeps its state, so this effect settles.
+      return filtered.length === prev.length ? prev : filtered;
     });
-  }, [dayAssignedChildren]);
+  }, [dayAssignedChildren, workableChildren]);
 
   // For an indirect service, pre-fill the free-text name with the day's
   // assigned child so the SB usually only has to confirm it. Only a value we
@@ -310,12 +359,18 @@ export function NewEntrySheet({
       return sickTarget === "self";
     }
     if (workVariant === "VERTRETUNG") {
-      return vertretungChildName.trim().length >= 2 && Boolean(duration);
+      return (
+        vertretungChildName.trim().length >= 2 &&
+        !vertretungSchoolOff &&
+        Boolean(duration)
+      );
     }
     if (workVariant === "OWN") {
       if (dateIsWeekend) return false;
       if (inPool) return Boolean(duration);
-      return childIds.length >= 1 && Boolean(duration);
+      return (
+        childIds.some((id) => !schoolOffByChild.has(id)) && Boolean(duration)
+      );
     }
     // INDIRECT
     return (
@@ -328,8 +383,10 @@ export function NewEntrySheet({
     sickTarget,
     workVariant,
     vertretungChildName,
+    vertretungSchoolOff,
     dateIsWeekend,
-    childIds.length,
+    childIds,
+    schoolOffByChild,
     duration,
     indirectChildName,
     note,
@@ -448,6 +505,7 @@ export function NewEntrySheet({
     const name = vertretungChildName.trim();
     if (name.length < 2) {
       setVertretungQuarter(null);
+      setVertretungSchoolOff(null);
       return;
     }
     let cancelled = false;
@@ -459,12 +517,14 @@ export function NewEntrySheet({
         if (cancelled) return;
         if (!res.matched) {
           setVertretungQuarter(null);
+          setVertretungSchoolOff(null);
           return;
         }
         setVertretungQuarter({
           before: res.vorviertelstunde,
           after: res.nachviertelstunde,
         });
+        setVertretungSchoolOff(res.schoolOff ?? null);
         if (res.startTime && res.endTime && !pickedTimesRef.current) {
           setStartTime(res.startTime);
           setEndTime(res.endTime);
@@ -522,7 +582,7 @@ export function NewEntrySheet({
           createEventAction({
             type: EventType.WORK,
             date,
-            childIds,
+            childIds: childIds.filter((id) => !schoolOffByChild.has(id)),
             startTime,
             endTime,
             note: note.trim() || undefined,
@@ -861,33 +921,60 @@ export function NewEntrySheet({
                       An diesem Tag ist dir kein Kind zugewiesen.
                     </p>
                   ) : dayAssignedChildren.length === 1 ? (
-                    <div className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm flex items-center gap-2">
-                      <span className="text-muted-foreground">Kind: </span>
-                      <span>
-                        {dayAssignedChildren[0].firstName}{" "}
-                        {dayAssignedChildren[0].lastName}
-                      </span>
+                    <div className="space-y-1.5">
+                      <div className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm flex items-center gap-2">
+                        <span className="text-muted-foreground">Kind: </span>
+                        <span>
+                          {dayAssignedChildren[0].firstName}{" "}
+                          {dayAssignedChildren[0].lastName}
+                        </span>
+                      </div>
+                      {schoolOffByChild.has(dayAssignedChildren[0].id) && (
+                        <SchoolOffHint
+                          text={holidayRefusal(
+                            date,
+                            schoolOffByChild.get(dayAssignedChildren[0].id) ??
+                              null,
+                          )}
+                        />
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-1.5">
                       <Label>Kinder</Label>
                       <div className="space-y-1 rounded-lg border border-border p-2">
-                        {dayAssignedChildren.map((c) => (
-                          <label
-                            key={c.id}
-                            htmlFor={`child-${c.id}`}
-                            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent"
-                          >
-                            <Checkbox
-                              id={`child-${c.id}`}
-                              checked={childIds.includes(c.id)}
-                              onCheckedChange={() => toggleChild(c.id)}
-                            />
-                            <span className="flex-1">
-                              {c.firstName} {c.lastName}
-                            </span>
-                          </label>
-                        ))}
+                        {dayAssignedChildren.map((c) => {
+                          const off = schoolOffByChild.has(c.id);
+                          return (
+                            <label
+                              key={c.id}
+                              htmlFor={`child-${c.id}`}
+                              className={cn(
+                                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm",
+                                off
+                                  ? "cursor-not-allowed text-muted-foreground"
+                                  : "cursor-pointer hover:bg-accent",
+                              )}
+                            >
+                              <Checkbox
+                                id={`child-${c.id}`}
+                                checked={!off && childIds.includes(c.id)}
+                                disabled={off}
+                                onCheckedChange={() => toggleChild(c.id)}
+                              />
+                              <span className="flex-1">
+                                {c.firstName} {c.lastName}
+                              </span>
+                              {off && (
+                                <span className="text-xs">
+                                  {schoolOffLabel(
+                                    schoolOffByChild.get(c.id) ?? null,
+                                  )}
+                                </span>
+                              )}
+                            </label>
+                          );
+                        })}
                       </div>
                       <p className="text-xs text-muted-foreground">
                         Der Eintrag wird für jedes ausgewählte Kind separat
@@ -906,6 +993,9 @@ export function NewEntrySheet({
                       placeholder="Vor- und Nachname"
                       autoComplete="off"
                     />
+                    {vertretungSchoolOff && (
+                      <SchoolOffHint text={vertretungSchoolOff} />
+                    )}
                   </div>
                 )}
 
@@ -1127,5 +1217,21 @@ export function NewEntrySheet({
         submitting={submitting}
       />
     </>
+  );
+}
+
+/**
+ * The hint that the child's school is off on the chosen day, so the form
+ * takes no direct work for the child (#424).
+ */
+function SchoolOffHint({ text }: { text: string }) {
+  return (
+    <p className="flex items-start gap-1.5 rounded-lg border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+      <TriangleAlert
+        aria-hidden
+        className="mt-0.5 size-4 shrink-0"
+      />
+      <span>{text}</span>
+    </p>
   );
 }

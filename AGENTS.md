@@ -87,7 +87,7 @@ docs-internal/        # ARCHITECTURE.md, DECISIONS.md, architecture/dependency-g
 - **If you find the same logic twice, merge the copies.** If that's outside your task, list them in the PR description and as a follow-up issue.
 - **Why:** copies drift apart. A bug fixed in one copy stays in the other.
 - **Examples:**
-  - `shiftTime` exists twice: in `src/lib/dates.ts` for the entry form's quarter-hour hint, and in `src/features/kostentraeger-export/format.ts` for the export. They already read a malformed time differently, and a fix needs both.
+  - `optionalString` exists three times, in the schemas of `src/features/cost-bearers/`, `holiday-plans/` and `schools/`. The copies already differ: for a text that is too long, the cost-bearers copy gives Zod's English default message instead of "Eingabe ist zu lang." (#458).
   - Two date checks, `isValidIsoDate` and `isIsoDate`, did the same job. They are now one, `isValidIsoDate` in `src/lib/dates.ts`.
   - Two time-zone helpers for tests, whose file names differed by one letter, are now one: `tests/time-zone.ts`.
 
@@ -149,7 +149,7 @@ Setup and the dev server are in the [README](README.md#local-setup): `npm ci`, `
   - Docker must be running. Without Docker and without `TEST_DATABASE_URL`, the run fails: database tests never skip.
   - A run without `tests/db/` files starts nothing.
   - Don't start your own test MySQL. Set `TEST_DATABASE_URL` (a database name ending in `_test`, with the migrations applied) only to reuse a database of your own.
-- **No skip or focus markers:** `.skip`, `.only`, `skipIf`/`runIf`, `xit`/`xdescribe`, `fit` and `ctx.skip()` are refused, with no exception, also in `tests/db/`. No `.fails` or `.todo` either, and no coverage ignore hints. Tests describe only behaviour to keep. A known bug gets an issue (a security bug doesn't, section 10), and its test ships with the fix.
+- **No skip or focus markers:** `.skip`, `.only`, `skipIf`/`runIf`, `xit`/`xdescribe`, `fit` and `ctx.skip()` are refused, with no exception, also in `tests/db/`. No `.fails` or `.todo` either. Ask before you add a coverage ignore hint: it needs the developer's yes, and CI then also needs an entry in `.github/quality-gate-exceptions.json` (section 7). Tests describe only behaviour to keep. A known bug gets an issue (a security bug doesn't, section 10), and its test ships with the fix.
 - **Time-dependent code is tested in several time zones:** `describeInEachTimeZone` (Berlin, UTC, New York, Tokyo), or `runInTimeZone` with `NON_BERLIN_TIME_ZONES`, from `tests/time-zone.ts`.
 - **Test data is made up** (section 10).
 

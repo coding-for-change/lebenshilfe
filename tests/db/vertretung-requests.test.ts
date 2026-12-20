@@ -493,6 +493,131 @@ describeDb("Vertretung and indirect-service requests", () => {
       ]);
     });
 
+    // The entry form offers a Vertretung the admin planned by the child's
+    // name. Planned for this Schulbegleiter and exactly one of the children,
+    // the name stands for that child, as a name only one child has does.
+    describe("with a Vertretung planned for one of them", () => {
+      beforeEach(async () => {
+        // The twin was created second, so it is not the first match. Its
+        // Stundenplan that day runs to 14:00.
+        await prisma.schedule.create({
+          data: {
+            childId: twin.id,
+            weekday: 0,
+            startTime: "12:30",
+            endTime: "14:00",
+          },
+        });
+        await createVertretung(twin.id, sbProfileId, {
+          startTime: "10:00",
+          endTime: "12:00",
+        });
+      });
+
+      it("books the Vertretung on the planned child, keeps the plan, and queues nothing", async () => {
+        actAs(sb);
+
+        ok(await createVertretungRequestAction(vertretung(childName, "10:00")));
+
+        expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+        expect(
+          await prisma.childVertretung.findMany({
+            select: { childId: true, startTime: true, endTime: true },
+          }),
+        ).toEqual([{ childId: twin.id, startTime: "10:00", endTime: "12:00" }]);
+        expect(
+          await prisma.event.findMany({
+            select: {
+              type: true,
+              childId: true,
+              startTime: true,
+              endTime: true,
+            },
+          }),
+        ).toEqual([
+          {
+            type: "WORK",
+            childId: twin.id,
+            startTime: "10:00",
+            endTime: "12:00",
+          },
+        ]);
+      });
+
+      it("prefills the planned child's Stundenplan and quarter hours", async () => {
+        actAs(sb);
+
+        expect(
+          await lookupVertretungPrefillAction({
+            name: childName,
+            date: MONDAY,
+          }),
+        ).toEqual({
+          ok: true,
+          data: {
+            matched: true,
+            startTime: "08:00",
+            endTime: "14:00",
+            vorviertelstunde: true,
+            nachviertelstunde: false,
+          },
+        });
+      });
+
+      it("still queues indirect service by the name", async () => {
+        actAs(sb);
+
+        expect(
+          ok(await createIndirectEventByNameAction(indirect(childName))),
+        ).toEqual({ status: "QUEUED", requestId: expect.any(String) });
+        expect(await prisma.event.count()).toBe(0);
+      });
+
+      it.each([
+        {
+          what: "planned for both children",
+          plan: () => createVertretung(child.id, sbProfileId),
+        },
+        {
+          what: "planned for the twin by another Schulbegleiter only",
+          plan: async () => {
+            await prisma.childVertretung.deleteMany();
+            const profile =
+              await prisma.schoolAssistantProfile.findUniqueOrThrow({
+                where: { userId: other.id },
+              });
+            await createVertretung(twin.id, profile.id);
+          },
+        },
+      ])(
+        "queues the Vertretung and prefills nothing when it is $what",
+        async ({ plan }) => {
+          await plan();
+          actAs(sb);
+
+          expect(
+            await lookupVertretungPrefillAction({
+              name: childName,
+              date: MONDAY,
+            }),
+          ).toEqual({ ok: true, data: { matched: false } });
+          ok(
+            await createVertretungRequestAction(vertretung(childName, "10:00")),
+          );
+
+          expect(await prisma.event.count()).toBe(0);
+          expect(await storedRequests()).toEqual([
+            {
+              kind: VERTRETUNG,
+              childNameText: childName,
+              status: PENDING,
+              matchedChildId: null,
+            },
+          ]);
+        },
+      );
+    });
+
     it("tells the admin's queues how many children each typed name matches", async () => {
       // Added after the requests were sent, so its name went to the queue.
       await createChild({ firstName: "Ben", lastName: "Einzelkind" });

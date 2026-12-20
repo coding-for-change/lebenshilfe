@@ -29,6 +29,8 @@ import {
   e2eScriptViolations,
   E2E_SETTINGS,
   E2E_SETTINGS_RULE,
+  E2E_REPORTER,
+  e2eCodeTimeout,
   PLAYWRIGHT_CONFIG,
   playwrightConfigViolations,
   aggregatorViolations,
@@ -355,6 +357,11 @@ describe("hasSkip", () => {
     ['it["skip"]("x", () => {});'],
     ["describeDb.skip('x', () => {});"],
     ["const dbTest = it; dbTest.only('x', () => {});"],
+    // The database tests' old skip (describeDb before it failed instead).
+    [
+      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
+    ],
+    ["const itDb = it.runIf(process.env.TEST_DATABASE_URL);"],
   ])("finds %s", (line) => {
     expect(code(line)).toBe(true);
   });
@@ -366,10 +373,6 @@ describe("hasSkip", () => {
     ["// it.only for debugging"],
     ["findMany({ skip: 10 });"],
     ["benefit(1); exit(0);"],
-    [
-      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
-    ],
-    ["const itDb = it.runIf(process.env.TEST_DATABASE_URL);"],
     // Properties of other objects (final review of #392): only what is read
     // from a test function counts.
     ["expect(page.skip).toBe(20);"],
@@ -863,6 +866,12 @@ describe("the test job", () => {
       definition,
       key("tests-job", "TEST_DATABASE_URL"),
     ]);
+    const missing = check({
+      head: { ci: replace(CI, DATABASE_URL, "      OTHER: x\n") },
+    }).violations.find((found) => found.target === "TEST_DATABASE_URL");
+    expect(missing?.message).toBe(
+      '.github/workflows/ci.yml: the "test" job must set TEST_DATABASE_URL in its env: in CI the database tests use the job\'s MySQL service, and without it the run fails.',
+    );
   });
 
   it("must run npm run test:coverage, unconditionally", () => {
@@ -1821,7 +1830,7 @@ describe("the browser tests' settings", () => {
   const RETRIES = "retries: isCI ? <0 to 2> : 0,";
 
   it("pass as the repository has them", () => {
-    expect(E2E_SETTINGS).toHaveLength(9);
+    expect(E2E_SETTINGS).toHaveLength(11);
     expect(targets(PLAYWRIGHT)).toEqual([]);
     const packageJson = readFileSync(join(REPO, "package.json"), "utf8");
     expect(e2eScriptViolations(packageJson, packageJson)).toEqual([]);
@@ -1962,6 +1971,77 @@ describe("the browser tests' settings", () => {
     ]);
   });
 
+  // Every browser test runs: no line leaves tests out, and the summary
+  // reporter, which fails a run with a skipped test or a spec file that
+  // produced no test, stays in the reporter list once.
+  it.each([
+    ["testIgnore", '  testIgnore: "**/record-work.spec.ts",\n', true, []],
+    ["grep", "  grep: /access/,\n", true, []],
+    ["grepInvert", "  grepInvert: /export/,\n", true, []],
+    ["shard", "  shard: { total: 2, current: 1 },\n", true, []],
+    ["a shorthand testIgnore", "  testIgnore,\n", true, []],
+    [
+      "a second reporter list",
+      '  reporter: [\n    ["list"],\n  ],\n',
+      false,
+      ["reporter: ["],
+    ],
+  ])("fail: %s in the config", (_, line, refusedLine, missing) => {
+    const text = changed(
+      "  forbidOnly: true,\n",
+      `  forbidOnly: true,\n${line}`,
+    );
+    expect(targets(text)).toEqual([
+      ...(refusedLine ? [lineOf(text, line.trimEnd())] : []),
+      ...missing,
+    ]);
+  });
+
+  it("fail: a project that runs other specs", () => {
+    const text = changed(
+      "testMatch: E2E_TEST_MATCH,",
+      'testMatch: "**/access.spec.ts",',
+    );
+    expect(targets(text)).toEqual([lineOf(text, "testMatch: ")]);
+  });
+
+  it("fail: the summary reporter gone, or there twice", () => {
+    const line = `${E2E_REPORTER}\n`;
+    expect(targets(changed(line, ""))).toEqual(["summary reporter"]);
+    expect(targets(changed(line, `${line}${line}`))).toEqual([
+      "summary reporter",
+    ]);
+    expect(
+      e2eConfigViolations(changed(line, "")).map((found) => found.message),
+    ).toEqual([
+      `playwright.config.ts: the summary reporter line \`${E2E_REPORTER.trim()}\` is there 0 times; it must be in the reporter list once, as it fails a run with a skipped test or a spec file that produced no test.`,
+    ]);
+  });
+
+  it("let code below e2e/ set a shorter time limit than the config's expect limit", () => {
+    expect(e2eCodeTimeout(PLAYWRIGHT)).toBe(10_000);
+    expect(e2eCodeTimeout(null)).toBe(10_000);
+    const tighter = changed(
+      "expect: { timeout: 10_000 }",
+      "expect: { timeout: 5_000 }",
+    );
+    expect(e2eCodeTimeout(tighter)).toBe(5_000);
+    const path = "e2e/admin/flow.spec.ts";
+    const text = 'await page.goto("/", { timeout: 8_000 });\n';
+    expect(e2eCodeViolations([path], () => text)).toEqual([]);
+    expect(
+      e2eCodeViolations([path], () => text, { maxTimeout: 5_000 }).map(
+        (found) => found.target,
+      ),
+    ).toEqual([`${path}:1`]);
+    // Through checkQualityGates(), with the config's expect limit.
+    const result = check({
+      head: { playwrightConfig: tighter },
+      files: { [path]: text },
+    });
+    expect(keys(result)).toEqual([key("e2e-settings", `${path}:1`)]);
+  });
+
   it("fail when playwright.config.ts goes", () => {
     expect(
       playwrightConfigViolations(PLAYWRIGHT, null).map((found) => found.target),
@@ -1992,6 +2072,13 @@ describe("the browser tests' settings", () => {
         (found) => found.target,
       ),
     ).toEqual(["test:e2e"]);
+    // A package.json that is gone or can't be read has no script.
+    expect(
+      e2eScriptViolations(packageJson("playwright test"), null).map(
+        (found) => found.target,
+      ),
+    ).toEqual(["test:e2e"]);
+    expect(e2eScriptViolations("{", "{")).toEqual([]);
   });
 
   it.each([
@@ -2005,6 +2092,20 @@ describe("the browser tests' settings", () => {
     'test["fixme"]();',
     'await expect(page.getByRole("button")).toBeVisible({ timeout: 30_000 });',
     "test.use({ actionTimeout: 0 });",
+    "test.skip();",
+    'test["skip"]();',
+    "testInfo.skip(true);",
+    "const retries = 3; test.describe.configure({ retries });",
+    "test.describe.configure({ timeout });",
+    'await expect(page.getByRole("button")).toBeVisible({ timeout: 20_000 });',
+    'await page.goto("/", { timeout: 0 });',
+    'await page.goto("/", { timeout: LONG });',
+    "export const options = { testIgnore: /export/ };",
+    "export const options = { testIgnore };",
+    "export const options = { testMatch: /access/ };",
+    "export const options = { grep: /access/ };",
+    "export const options = { grepInvert: /export/ };",
+    "export const options = { shard: { total: 2, current: 1 } };",
   ])("refuse in code below e2e/: %s", (line) => {
     const path = "e2e/admin/flow.spec.ts";
     const text = `import { expect, test } from "@playwright/test";\n\n${line}\n`;
@@ -2015,10 +2116,18 @@ describe("the browser tests' settings", () => {
     expect(found.map((entry) => entry.target)).toEqual([`${path}:3`]);
   });
 
-  it("let the rest of e2e/ through: a global setTimeout, comments and strings", () => {
-    const text =
-      'await new Promise((resolve) => setTimeout(resolve, 500));\n// test.slow() would hide it\nconst flag = "timeout: 5";\n';
+  it("let the rest of e2e/ through: a global setTimeout, comments, strings and shorter time limits", () => {
+    const text = [
+      "await new Promise((resolve) => setTimeout(resolve, 500));",
+      "// test.slow() would hide it",
+      'const flag = "timeout: 5";',
+      'await expect(page.getByRole("button")).toBeVisible({ timeout: 2_000 });',
+      'await page.goto("/", { timeout: 10_000 });',
+      "",
+    ].join("\n");
     expect(e2eCodeViolations(["e2e/global-setup.ts"], () => text)).toEqual([]);
+    // A file that is gone has nothing to check.
+    expect(e2eCodeViolations(["e2e/gone.spec.ts"], () => null)).toEqual([]);
   });
 
   it("have no exception, through checkQualityGates()", () => {
@@ -2417,16 +2526,19 @@ describe("added lines", () => {
     );
   });
 
-  it("let the describeDb skip through, without an exception", () => {
+  it("refuse the database tests' old skip too", () => {
+    const line =
+      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);";
     const files = {
-      "tests/db/helpers.ts":
-        'import { describe } from "vitest";\nexport const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);\n',
+      "tests/db/helpers.ts": `import { describe } from "vitest";\n${line}\n`,
     };
-    expect(check({ files, changed: { "tests/db/helpers.ts": true } })).toEqual({
-      violations: [],
-      problems: [],
-      allowed: 0,
-    });
+    const result = check({ files, changed: { "tests/db/helpers.ts": true } });
+    expect(keys(result)).toEqual([
+      key("test-skip", "tests/db/helpers.ts", line),
+    ]);
+    expect(result.violations[0].message).toBe(
+      `tests/db/helpers.ts:2: this skips or focuses tests, so tests stop running: ${line} ${SKIP_RULE}`,
+    );
   });
 
   it("let normal tests and skip words in strings or outside test files through", () => {
@@ -2530,7 +2642,7 @@ describe("skipped tests", () => {
     ],
   });
 
-  it("fail while TEST_DATABASE_URL is set", () => {
+  it("fail, with or without TEST_DATABASE_URL", () => {
     const result = check({
       testReport: report(
         ["a works", "passed"],
@@ -2545,26 +2657,38 @@ describe("skipped tests", () => {
       key("skipped-test", "tests/db/a.test.ts", "a later"),
     ]);
     expect(result.violations[0].message).toBe(
-      'tests/db/a.test.ts: "a db" was skipped, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.',
+      'tests/db/a.test.ts: "a db" was skipped; every test must run, and no exception can allow a skipped one.',
     );
+    // The database tests never skip, so a skipped test fails also when the
+    // check cannot see a test database.
+    expect(
+      skippedTestViolations(report(["a db", "skipped"]), { repoRoot: "/repo" }),
+    ).toEqual([
+      expect.objectContaining({
+        rule: "skipped-test",
+        target: "tests/db/a.test.ts",
+      }),
+    ]);
   });
 
   // Code review of #392: an empty TEST_DATABASE_URL at the gate step made it
   // report "not checked" and pass, while the database tests were skipped.
-  it("cannot be checked without TEST_DATABASE_URL, which fails", () => {
+  // Now the skipped tests are reported either way.
+  it("fail without TEST_DATABASE_URL too, which fails on its own", () => {
     for (const databaseUrl of [undefined, ""]) {
       const result = check({
         testReport: report(["a db", "skipped"]),
         databaseUrl,
       });
-      expect(keys(result)).toEqual([key("test-database", "TEST_DATABASE_URL")]);
+      expect(keys(result)).toEqual([
+        key("test-database", "TEST_DATABASE_URL"),
+        key("skipped-test", "tests/db/a.test.ts", "a db"),
+      ]);
       expect(result.violations[0].message).toBe(
         "TEST_DATABASE_URL is not set where this check runs, so it cannot tell whether the database tests ran. In CI the test job's env sets it for every step.",
       );
     }
-    expect(
-      skippedTestViolations({}, { repoRoot: "/repo", databaseUrl: "x" }),
-    ).toEqual([]);
+    expect(skippedTestViolations({}, { repoRoot: "/repo" })).toEqual([]);
     // Without a report (a local run) nothing is checked at run time.
     expect(check({}).violations).toEqual([]);
   });
@@ -2628,25 +2752,23 @@ describe("tests marked fails, skipped, focused or to do at run time", () => {
     ]);
   });
 
-  it("fail for a test skipped, focused or to do, also without a test database outside tests/db/", () => {
-    for (const url of [databaseUrl, undefined]) {
-      const found = testModeViolations(
-        modes(["a"], ["b", "skip"], ["c", "todo"], ["d", "only"]),
-        report("a", "b", "c", "d"),
-        { repoRoot: "/repo", databaseUrl: url },
-      );
-      expect(found.map(exceptionKey)).toEqual([
-        key("test-mode", "src/lib/a.test.ts", "b"),
-        key("test-mode", "src/lib/a.test.ts", "c"),
-        key("test-mode", "src/lib/a.test.ts", "d"),
-      ]);
-      expect(found[0].message).toBe(
-        `src/lib/a.test.ts: "b" has the mode "skip", so it did not run. ${TEST_MODE_RULE}`,
-      );
-    }
+  it("fail for a test skipped, focused or to do", () => {
+    const found = testModeViolations(
+      modes(["a"], ["b", "skip"], ["c", "todo"], ["d", "only"]),
+      report("a", "b", "c", "d"),
+      { repoRoot: "/repo" },
+    );
+    expect(found.map(exceptionKey)).toEqual([
+      key("test-mode", "src/lib/a.test.ts", "b"),
+      key("test-mode", "src/lib/a.test.ts", "c"),
+      key("test-mode", "src/lib/a.test.ts", "d"),
+    ]);
+    expect(found[0].message).toBe(
+      `src/lib/a.test.ts: "b" has the mode "skip", so it did not run. ${TEST_MODE_RULE}`,
+    );
   });
 
-  it("let describeDb skip the database tests, only without a test database", () => {
+  it("fail for skipped database tests, also without a test database", () => {
     const db = "/repo/tests/db/a.test.ts";
     const dbModes = modes(
       ["a db", "skip", false, db],
@@ -2667,12 +2789,6 @@ describe("tests marked fails, skipped, focused or to do at run time", () => {
       testModeViolations(dbModes, dbReport, { repoRoot: "/repo" }).map(
         exceptionKey,
       ),
-    ).toEqual([key("test-mode", "tests/db/a.test.ts", "a later")]);
-    expect(
-      testModeViolations(dbModes, dbReport, {
-        repoRoot: "/repo",
-        databaseUrl,
-      }).map(exceptionKey),
     ).toEqual([
       key("test-mode", "tests/db/a.test.ts", "a db"),
       key("test-mode", "tests/db/a.test.ts", "a later"),
@@ -2768,6 +2884,7 @@ describe("test files that did not run", () => {
       "tests/**/*.test.ts",
       "scripts/**/*.test.{ts,mjs}",
       ".claude/hooks/**/*.test.{ts,mjs}",
+      "tests/db/**/*.test.ts",
       "src/**/*.test.tsx",
       "tests/**/*.test.tsx",
     ]);
@@ -3515,17 +3632,14 @@ describe("formatResult", () => {
       "Quality gates: nothing weakened against origin/main.",
     ]);
     expect(
-      formatResult(
-        { ...pass, allowed: 2 },
-        { base: "main", testReport: {}, databaseUrl: "x" },
-      ),
+      formatResult({ ...pass, allowed: 2 }, { base: "main", testReport: {} }),
     ).toEqual([
       "Quality gates: nothing weakened against main (2 by exceptions); no test was skipped.",
     ]);
     expect(
       formatResult({ ...pass, allowed: 1 }, { base: "main", testReport: {} }),
     ).toEqual([
-      "Quality gates: nothing weakened against main (1 by exception); skipped tests not checked (TEST_DATABASE_URL is not set).",
+      "Quality gates: nothing weakened against main (1 by exception); no test was skipped.",
     ]);
   });
 
@@ -3727,6 +3841,21 @@ describe("main", () => {
     ]);
   });
 
+  it("fails a branch that leaves a browser test out", async () => {
+    write(
+      "playwright.config.ts",
+      replace(
+        PLAYWRIGHT,
+        "  forbidOnly: true,\n",
+        '  forbidOnly: true,\n  testIgnore: "**/record-work.spec.ts",\n',
+      ),
+    );
+    expect(await run(["--base", "main"])).toBe(1);
+    expect(err.join("\n")).toContain(
+      "leaves browser tests out of the run (testIgnore, grep, grepInvert, shard)",
+    );
+  });
+
   it("fails a branch that gives the browser tests more retries", async () => {
     write(
       "playwright.config.ts",
@@ -3798,7 +3927,7 @@ describe("main", () => {
       ),
     ).toBe(1);
     expect(err).toContain(
-      '  - src/lib/a.test.ts: "a" was skipped, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.',
+      '  - src/lib/a.test.ts: "a" was skipped; every test must run, and no exception can allow a skipped one.',
     );
     err = [];
     expect(

@@ -26,7 +26,7 @@ import {
 } from "@/lib/dates";
 import { formatDate } from "@/lib/utils";
 import { WeekStrip } from "./week-strip";
-import { deleteEventAction } from "../actions";
+import { deleteEventAction, rejectCorrectionAction } from "../actions";
 import { cancelChildSickAction } from "@/features/children/actions";
 import {
   deleteOwnVertretungAction,
@@ -44,6 +44,11 @@ import type {
 import { childIdsForDate } from "../weekday";
 import type { AssignmentsByWeekday } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
+import {
+  REJECTED,
+  REJECT_QUESTION,
+  isOpenCorrection,
+} from "../open-correction";
 
 type EventWithChild = Event & {
   child: { firstName: string; lastName: string } | null;
@@ -319,6 +324,22 @@ export function TabDay({
       toast.success("Eintrag gelöscht.");
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Löschen fehlgeschlagen.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // "Ablehnen" (#414): an admin's correction is not deleted but rejected, so
+  // the Schulbegleiter's signed entry counts again. Also in a handed-over
+  // month, like confirming.
+  const handleReject = async (id: string) => {
+    if (!confirm(REJECT_QUESTION)) return;
+    setBusyId(id);
+    try {
+      await runAction(rejectCorrectionAction(id));
+      toast.success(REJECTED);
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Ablehnen fehlgeschlagen.");
     } finally {
       setBusyId(null);
     }
@@ -753,16 +774,28 @@ export function TabDay({
                           <Badge variant="outline">Mehrere Kinder</Badge>
                         )}
                     </div>
-                    {!locked && (
+                    {isOpenCorrection(ev) ? (
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => handleDelete(ev.id)}
+                        onClick={() => handleReject(ev.id)}
                         disabled={busyId === ev.id}
                         className="shrink-0"
                       >
-                        Löschen
+                        Ablehnen
                       </Button>
+                    ) : (
+                      !locked && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleDelete(ev.id)}
+                          disabled={busyId === ev.id}
+                          className="shrink-0"
+                        >
+                          Löschen
+                        </Button>
+                      )
                     )}
                   </div>
                   {hint && (

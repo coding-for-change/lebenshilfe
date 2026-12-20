@@ -231,6 +231,121 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     expect(total(sheets[1])).toBe(4);
   });
 
+  // #411, decided 2026-12-19: the export adds up minutes and turns them into
+  // hours once. The files show day rows with two decimals and the exact
+  // total; the Excel cells hold the exact values, so Excel's sum matches.
+  it("bills exact totals: three 20-minute blocks are 1,00 h, and Excel's sum matches the total", async () => {
+    const entry = { userId: sb.id, childId };
+    for (const [startTime, endTime] of [
+      ["08:00", "08:20"],
+      ["09:00", "09:20"],
+      ["10:00", "10:20"],
+    ]) {
+      await signedEntry({ ...entry, startTime, endTime });
+    }
+    await signedEntry({
+      ...entry,
+      date: "2026-11-03",
+      startTime: "08:00",
+      endTime: "12:10",
+    });
+    actAs(admin);
+
+    const [csv] = ok(
+      await generateCostBearerExportAction(childExport(childId)),
+    ).files;
+    const [xlsx] = ok(
+      await generateCostBearerExportAction(
+        childExport(childId, { format: "xlsx" }),
+      ),
+    ).files;
+
+    // Mon: 3 × 20 min = 60 min = 1,00 h (rounded per block: 3 × 0,33 =
+    // 0,99). Tue: 250 min = 4,1666… h, shown as 4,17. Month: 310 min =
+    // 5,1666… h, shown as 5,17 (rounded per day: 0,99 + 4,17 = 5,16).
+    expect(csvMonth(csv)).toEqual({
+      billedDays: [
+        [
+          "Mo",
+          "02.11.26",
+          "08:00 - 08:20, 09:00 - 09:20, 10:00 - 10:20",
+          "1,00",
+          SB_NAME,
+          "",
+        ],
+        ["Di", "03.11.26", "08:00 - 12:10", "4,17", SB_NAME, ""],
+      ],
+      indirect: "",
+      total: "5,17",
+    });
+    const [sheet] = readXlsx(Buffer.from(xlsx.base64, "base64")).sheets;
+    const rows = [...sheetRows(sheet).values()];
+    const hours = rows
+      .filter((row) => typeof row[3] === "number" && row[2] !== "Gesamt:")
+      .map((row) => row[3] as number);
+    const total = rows.find((row) => row[2] === "Gesamt:")?.[3];
+    expect(hours).toEqual([1, 250 / 60]);
+    expect(total).toBe(310 / 60);
+    // What Excel shows after recalculating its SUM is the cached total.
+    expect(hours[0] + hours[1]).toBeCloseTo(310 / 60, 9);
+  });
+
+  // Two Schulbegleiter start at the same minute, and the Vorviertelstunde
+  // goes to the block listed first (#395). The entries are listed by date,
+  // start, then the order they were saved in (and their id), so every
+  // export of the same entries gives it to the same Schulbegleiter, in both
+  // layouts. The ids run the other way round, so an order by id alone, or
+  // the database's own order for a tie, can't pass by chance.
+  it("gives a tied first start's quarter hour to the entry saved first, in every export", async () => {
+    const anna = (await namedAssistant("Anna Zweite")).user;
+    await prisma.child.update({
+      where: { id: childId },
+      data: { vorviertelstunde: true },
+    });
+    await signedEntry({
+      id: "zz-saved-first",
+      userId: sb.id,
+      childId,
+      startTime: "08:00",
+      endTime: "10:00",
+      createdAt: new Date("2026-11-02T10:00:00.000Z"),
+    });
+    await signedEntry({
+      id: "aa-saved-second",
+      userId: anna.id,
+      childId,
+      startTime: "08:00",
+      endTime: "12:00",
+      createdAt: new Date("2026-11-02T10:05:00.000Z"),
+    });
+    actAs(admin);
+
+    const [combined] = ok(
+      await generateCostBearerExportAction(childExport(childId)),
+    ).files;
+    const sheets = ok(
+      await generateCostBearerExportAction(
+        childExport(childId, { scope: "per-assistant" }),
+      ),
+    ).files;
+
+    // Sam saved first: 07:45 → 10:00 = 2.25 h; Anna 08:00 → 12:00 = 4.00 h.
+    expect(csvMonth(combined).billedDays).toEqual([
+      [
+        "Mo",
+        "02.11.26",
+        "07:45 - 10:00, 08:00 - 12:00",
+        "6,25",
+        `${SB_NAME}, Anna Zweite`,
+        "",
+      ],
+    ]);
+    expect(sheets.map((sheet) => csvMonth(sheet).billedDays)).toEqual([
+      [["Mo", "02.11.26", "08:00 - 12:00", "4,00", "Anna Zweite", ""]],
+      [["Mo", "02.11.26", "07:45 - 10:00", "2,25", SB_NAME, ""]],
+    ]);
+  });
+
   it("renders a PDF over several months with one page per month", async () => {
     await signedEntry({
       userId: sb.id,

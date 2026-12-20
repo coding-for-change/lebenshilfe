@@ -141,14 +141,30 @@ remove the old entry from your authenticator app afterwards.
 ## Running the tests
 
 ```bash
-npm test               # all tests once (Vitest); without a test database, the database tests are skipped
+npm test               # all tests once (Vitest), the database tests included
 npm run test:coverage  # the same, plus the coverage report in coverage/
+npx vitest run src/lib/dates.test.ts   # single files; no database starts without tests/db files
 ```
 
 **Database tests** (`tests/db`) run against a real MySQL and empty every table before each
-test, so they need a database of their own: its name must end in `_test` or start with
-`test_`, and any other name is refused. With the `db` container running
-(`docker compose up -d --wait db`):
+test, so they need a database of their own. Locally you need nothing but a running
+**Docker**: when a run includes files below `tests/db/` and `TEST_DATABASE_URL` is not set,
+the test run starts a throwaway MySQL container itself, with the same image as CI (read
+from `.github/workflows/ci.yml`: `mysql:8.0` with a pinned digest), the label
+`lebenshilfe-test-db=1` and a free port on 127.0.0.1. It waits for the health check,
+applies the migrations, runs the tests against it and removes the container with its
+volume when the run ends: after a pass or a failure, and on Ctrl-C, `SIGTERM` or `SIGHUP`,
+also while the container is still being created. The start adds about 10–15 seconds to a
+run (the very first one also downloads the image). A crash, Ctrl-\ (`SIGQUIT`), `kill -9`,
+or a Docker that does not answer within 15 seconds can leave a container behind; the next
+run that starts a database removes it. Other containers are never touched. Several runs
+can go in parallel: each gets its own container.
+
+Without Docker and without `TEST_DATABASE_URL` the run **fails** and says so: the database
+tests never skip. To use a database of your own instead (as CI does), set
+`TEST_DATABASE_URL`; then nothing starts. Its name must end in `_test` or start with
+`test_` (any other name is refused), and it needs the migrations. With the `db` container
+running (`docker compose up -d --wait db`):
 
 ```bash
 export TEST_DATABASE_URL=mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test
@@ -156,8 +172,9 @@ DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy  # creates the databas
 npm run test:coverage
 ```
 
-Locally the database tests are skipped without `TEST_DATABASE_URL`; in CI a missing one
-fails the run.
+Don't share one database between two runs at the same time: each empties the tables under
+the other. In CI the test job sets `TEST_DATABASE_URL` to its MySQL service; a missing one
+fails the run there, without starting a container.
 
 **Coverage.** `npm run test:coverage` fails when the coverage of the whole codebase drops
 below the floor in `vitest.config.mts`. CI then checks the lines your pull request
@@ -271,8 +288,9 @@ In CI the job builds the app the same way, with MySQL and S3 as service containe
 failed test runs again, at most twice, only for diagnosis. A test that passes only on a
 retry is **flaky**, and a flaky test **fails the job** like a failed one: the job summary
 lists it with the error of each failed attempt, and it gets an error annotation. Find and
-fix the cause; never raise the retries or the timeouts to hide it. The
-`playwright-report` artifact of the run holds the report with the trace of every attempt
+fix the cause; never raise the retries or the timeouts to hide it. Every browser test
+must run: a skipped test, or a spec file below `e2e/` that produced no test, fails the
+job too. The `playwright-report` artifact of the run holds the report with the trace of every attempt
 of a test that failed at least once (the passing retry too), and a screenshot and a
 video of every failed attempt.
 

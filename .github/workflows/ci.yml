@@ -180,6 +180,8 @@ jobs:
   # for diagnosis; one that passes only on a retry is flaky, and a flaky test
   # fails the job (failOnFlakyTests in playwright.config.ts). The job summary
   # lists it with an error annotation (scripts/e2e-summary-reporter.mjs).
+  # The same reporter fails the job when a test was skipped or a spec file
+  # below e2e/ produced no test, so no browser test can quietly drop out.
   # Frozen like the test job: scripts/check-quality-gates.mjs keeps its
   # canonical copy, and only comments, blank lines, the versions of actions
   # and steps added after the last one that only run a command may differ

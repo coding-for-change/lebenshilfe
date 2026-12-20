@@ -41,16 +41,16 @@
 //    no exception: `.fails` and `.todo` (a bug's test comes in the pull
 //    request that fixes it, as an ordinary test that passes), and `.skip`,
 //    `.only`, `skipIf`/`runIf`, `xit`/`fit` and `skip()`, which nothing
-//    needs. Only describeDb's describe.skipIf(!process.env.TEST_DATABASE_URL)
-//    (tests/db/helpers.ts) may skip, and in CI rule 7 makes sure it did not.
+//    needs. The database tests do not skip either: without a test database
+//    they fail (describeDb in tests/db/helpers.ts).
 // 6. No Vitest config other than vitest.config.mts may exist: Vitest loads
 //    vitest.config.ts before it, and a workspace file replaces its projects.
 // 7. With --test-report (Vitest's JSON report, see vitest.config.mts), as in
 //    CI: TEST_DATABASE_URL must be set, no test may have been skipped (no
 //    exception), no test may be marked `fails`, skipped, focused or to do in
-//    the report of scripts/test-modes-reporter.mjs next to it (no exception;
-//    it sees every spelling, such as { fails: true } or a helper; only the
-//    database tests may be skipped without a test database), and every
+//    the report of scripts/test-modes-reporter.mjs next to it (no exception,
+//    also not for the database tests; it sees every spelling, such as
+//    { fails: true } or a helper), and every
 //    tracked test file must be in the report: those
 //    the include patterns of vitest.config.mts select, on the base and now,
 //    and every file below src/ and tests/ that Vitest names a test file
@@ -60,14 +60,22 @@
 //    a fast first look; this is the check.
 // 8. A tracked test file that git sees renamed to a path that is not a test
 //    file's (x.test.ts to x.ts) fails: its tests would leave the run unseen.
-// 9. The browser tests keep their retries and time limits, and a flaky test
-//    keeps failing the job: every line of playwright.config.ts that sets
-//    one of them has a form of E2E_SETTINGS, once each, with a value in
-//    range (lower is stricter and passes; more retries, a longer limit or
-//    none fail), the test:e2e script is exactly `playwright test` (a flag
-//    would override the config), and no code below e2e/ sets retries or a
-//    time limit (`retries:`, `timeout:`, `.setTimeout(`) or marks a test
-//    slow, fixme or expected to fail. No exception can allow it.
+// 9. The browser tests keep their retries and time limits, a flaky test
+//    keeps failing the job, and every browser test runs: every line of
+//    playwright.config.ts that sets a retry, a time limit, the flaky rule,
+//    the reporters or which specs run has a form of E2E_SETTINGS, once each
+//    (testMatch once per project), with a value in range (lower is stricter
+//    and passes; more retries, a longer limit or none fail); the summary
+//    reporter (E2E_REPORTER), which fails a run with a skipped test or a
+//    spec file that produced no test, is in the reporter list once; no line
+//    leaves tests out (testIgnore, grep, grepInvert, shard); the test:e2e
+//    script is exactly `playwright test` (a flag would override the
+//    config); and no code below e2e/ sets retries, leaves tests out
+//    (`testIgnore`, `testMatch`, `grep`, `grepInvert`, `shard`), sets a
+//    time limit other than a plain `timeout: N` no longer than the config's
+//    expect limit (`.setTimeout(` never), or marks a test skipped, slow,
+//    fixme or expected to fail, also as a shorthand property ({ retries }).
+//    No exception can allow it.
 //
 // In CI (with --test-report) this copy also runs the base branch's copies of
 // this check and of the changed-lines gate, and fails when either fails. The
@@ -470,16 +478,10 @@ const SKIP = new RegExp(
     String.raw`\b[xf](?:it|test|describe)\s*\(`,
   ].join("|"),
 );
-// Database tests skip without a test database (describeDb in
-// tests/db/helpers.ts); in CI the skipped-test check makes sure they ran.
-const DATABASE_CONDITION =
-  /\.\s*(?:skipIf|runIf)\s*\(\s*!?\s*process\.env\.TEST_DATABASE_URL\s*\)/g;
-
 /** Whether a line (blankLiterals() with comments) holds a coverage ignore hint. */
 export const hasIgnoreHint = (line) => HINT.test(line);
 /** Whether a line of code (blankLiterals() with keepKeys) skips, focuses or postpones a test. */
-export const hasSkip = (line) =>
-  SKIP.test(line.replace(DATABASE_CONDITION, ""));
+export const hasSkip = (line) => SKIP.test(line);
 /** Whether a line of code (blankLiterals() with keepKeys) marks a test `.fails` or `.todo`. */
 export const hasFailsOrTodo = (line) => FAILS_OR_TODO.test(line);
 
@@ -488,13 +490,13 @@ export const FAILS_OR_TODO_RULE =
   "`.fails` and `.todo` (it.fails, test.todo, describe.todo, ...) are never allowed, and no exception can allow them: a bug's test comes in the same pull request as its fix, as an ordinary test that passes.";
 /** Why skipping and focusing tests is refused, for messages. */
 export const SKIP_RULE =
-  "Skipping or focusing tests (.skip, .only, skipIf/runIf, xit/xdescribe, fit, skip()) is not allowed, and no exception can allow it; only describeDb's describe.skipIf(!process.env.TEST_DATABASE_URL) in tests/db/helpers.ts may skip.";
+  "Skipping or focusing tests (.skip, .only, skipIf/runIf, xit/xdescribe, fit, skip()) is not allowed, and no exception can allow it, also not for the database tests: without a test database they fail.";
 /** Why the frozen jobs get no exception, for messages. */
 export const FROZEN_JOB_RULE =
   'The "test", "all-required" and "e2e" jobs are frozen, and no exception can allow a change to them: an entry could not say what may differ, and it would also cover what later pull requests change in the job. Only comments, blank lines, the versions of actions and the stricter changes may differ (a higher --min, steps added after the last one that only run a command, a job added to the needs), with the same change to the canonical copy. A neutral change, such as a new digest of the MySQL image or another Node version, has no route yet: it needs a deliberate change to how this check compares, approved by the code owner.';
 /** Why tests that are marked to fail, skipped, focused or to do at run time are refused, for messages. */
 export const TEST_MODE_RULE =
-  'At run time no test may be marked `fails` (in any spelling: it.fails, { fails: true }, it["fails"], a helper), skipped, focused or to do, and no exception can allow one; only describeDb\'s database tests (tests/db/) may be skipped, and only without a test database.';
+  'At run time no test may be marked `fails` (in any spelling: it.fails, { fails: true }, it["fails"], a helper), skipped, focused or to do, and no exception can allow one, also not for the database tests (tests/db/).';
 /** Test files: *.test.*, *.spec.* and code under tests/, test/ or __tests__/. */
 export const isTestFile = (path) =>
   /(?:^|\/)(?:tests?|__tests__)\/.+\.[cm]?[jt]sx?$|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(
@@ -939,7 +941,7 @@ export function testsJobViolations(
     add(
       "tests-job",
       "TEST_DATABASE_URL",
-      `the "${TESTS_JOB}" job must set TEST_DATABASE_URL in its env, or the database tests are skipped.`,
+      `the "${TESTS_JOB}" job must set TEST_DATABASE_URL in its env: in CI the database tests use the job's MySQL service, and without it the run fails.`,
     );
   }
   const steps = jobSteps(job);
@@ -1114,7 +1116,7 @@ export const PLAYWRIGHT_CONFIG = "playwright.config.ts";
 export const E2E_SCRIPT = "test:e2e";
 export const E2E_SCRIPT_COMMAND = "playwright test";
 export const E2E_SETTINGS_RULE =
-  "The browser tests' retries and time limits may only get stricter, and a flaky test fails the job; no exception can allow more retries, a longer time limit or none, or a test marked slow, fixme or expected to fail. Fix the cause of a slow or flaky test. Raising a limit needs a deliberate change to this check, approved by the code owner.";
+  "The browser tests' retries and time limits may only get stricter, a flaky test fails the job, and every browser test runs; no exception can allow more retries, a longer time limit or none, a test left out (testIgnore, grep, grepInvert, shard, another testMatch, a missing summary reporter) or a test marked skipped, slow, fixme or expected to fail. Fix the cause of a slow or flaky test. Raising a limit needs a deliberate change to this check, approved by the code owner.";
 
 // A number such as 60_000, or a product of numbers (9 * 60_000).
 const AMOUNT = String.raw`(\d[\d_]*(?:\s*\*\s*\d[\d_]*)*)`;
@@ -1184,16 +1186,61 @@ export const E2E_SETTINGS = [
     form: "    timeout: <the web server's start>,",
     pattern: new RegExp(String.raw`^    timeout: ${AMOUNT},$`),
   },
+  // The reporters, once; E2E_REPORTER must be among them.
+  { form: "  reporter: [", pattern: /^  reporter: \[$/ },
+  // Each project runs every spec in its folder (playwright.projects.ts);
+  // once per project (`repeat`).
+  {
+    form: "      testMatch: E2E_TEST_MATCH,",
+    pattern: /^      testMatch: E2E_TEST_MATCH,$/,
+    repeat: true,
+  },
 ];
 // A line that sets one of them, in any form.
 const E2E_SETTING_WORD =
-  /(?<![\w$])(?:retries|failOnFlakyTests|timeout|globalTimeout|actionTimeout|navigationTimeout)(?![\w$])|(?<![\w$])isCI\s*=(?!=)/;
-// Code below e2e/ that gives a test more retries or time, or marks it slow,
-// fixme or expected to fail.
+  /(?<![\w$])(?:retries|failOnFlakyTests|timeout|globalTimeout|actionTimeout|navigationTimeout|reporter|testMatch)(?![\w$])|(?<![\w$])isCI\s*=(?!=)/;
+// Settings that leave tests out of a run: never allowed in the config.
+const E2E_LEAVES_OUT =
+  /(?<![\w$])(?:testIgnore|grep|grepInvert|shard)(?![\w$])/;
+/**
+ * The line of the reporter list that adds the summary reporter, which fails a
+ * run with a skipped test or a spec file that produced no test. Required
+ * once (strings count here).
+ */
+export const E2E_REPORTER =
+  '    ...(isCI ? [["./scripts/e2e-summary-reporter.mjs"] as const] : []),';
+/**
+ * The longest time limit code below e2e/ may set (`timeout: N`, shorter is
+ * stricter and fine), unless the config's expect limit is shorter.
+ */
+export const E2E_CODE_TIMEOUT = 10_000;
+// Code below e2e/ that gives a test more retries, leaves tests out, or marks
+// a test skipped, slow, fixme or expected to fail; also as a shorthand
+// property ({ retries }).
 const E2E_LOOSENING = new RegExp(
-  String.raw`(?<![\w$])(?:retries|timeout|actionTimeout|navigationTimeout)\s*:|\.\s*(?:setTimeout|slow|fixme|fail)\s*\(|\[\s*["'\`](?:setTimeout|slow|fixme|fail)["'\`]\s*\]`,
+  String.raw`(?<![\w$])(?:retries|actionTimeout|navigationTimeout|testIgnore|testMatch|grep|grepInvert|shard)\s*[:,}]|\.\s*(?:setTimeout|slow|fixme|fail|skip)\s*\(|\[\s*["'\`](?:setTimeout|slow|fixme|fail|skip)["'\`]\s*\]`,
 );
-export const hasE2eLoosening = (line) => E2E_LOOSENING.test(line);
+// A `timeout` property, also as a shorthand; only `timeout: <number>` from 1
+// to the limit passes.
+const E2E_TIMEOUT = /(?<![\w$])timeout\s*[:,}]/g;
+const E2E_PLAIN_TIMEOUT = new RegExp(
+  String.raw`^timeout\s*:\s*${AMOUNT}\s*(?:[,}]|$)`,
+);
+
+/**
+ * Whether a line of code below e2e/ (without comments and strings) loosens
+ * the browser tests; `maxTimeout` is the longest `timeout: N` that passes.
+ */
+export function e2eLooseningIn(line, maxTimeout = E2E_CODE_TIMEOUT) {
+  if (E2E_LOOSENING.test(line)) return true;
+  for (const match of line.matchAll(E2E_TIMEOUT)) {
+    const plain = E2E_PLAIN_TIMEOUT.exec(line.slice(match.index));
+    const value = plain ? amountOf(plain[1]) : NaN;
+    if (!(value >= 1 && value <= maxTimeout)) return true;
+  }
+  return false;
+}
+export const hasE2eLoosening = (line) => e2eLooseningIn(line);
 export const isE2eCode = (path) => path.startsWith("e2e/") && isCodeFile(path);
 
 /** 9. The lines of playwright.config.ts (`config`) that break E2E_SETTINGS. */
@@ -1214,13 +1261,20 @@ export function e2eConfigViolations(config) {
     .split("\n")
     .forEach((text, index) => {
       const line = text.trimEnd();
-      if (!E2E_SETTING_WORD.test(line)) return;
       const at = `line ${index + 1}`;
+      if (E2E_LEAVES_OUT.test(line)) {
+        add(
+          at,
+          `\`${line.trim()}\` (${at}) leaves browser tests out of the run (testIgnore, grep, grepInvert, shard). Every browser test must run; fix a failing or flaky test instead of leaving it out.`,
+        );
+        return;
+      }
+      if (!E2E_SETTING_WORD.test(line)) return;
       const which = E2E_SETTINGS.findIndex(({ pattern }) => pattern.test(line));
       if (which === -1) {
         add(
           at,
-          `\`${line.trim()}\` (${at}) sets a retry, a time limit or the flaky rule of the browser tests in a form this check cannot read. Write each as one of ${forms}, once.`,
+          `\`${line.trim()}\` (${at}) sets a retry, a time limit, the flaky rule, the reporters or which specs run in a form this check cannot read. Write each as one of ${forms}, once (testMatch once per project).`,
         );
         return;
       }
@@ -1235,8 +1289,8 @@ export function e2eConfigViolations(config) {
         );
       }
     });
-  E2E_SETTINGS.forEach(({ form }, index) => {
-    if (seen[index] === 1) return;
+  E2E_SETTINGS.forEach(({ form, repeat }, index) => {
+    if (seen[index] === 1 || (repeat && seen[index] > 1)) return;
     add(
       form.trim(),
       seen[index] === 0
@@ -1244,7 +1298,42 @@ export function e2eConfigViolations(config) {
         : `\`${form.trim()}\` is there ${seen[index]} times; the last one would win unseen. Keep one.`,
     );
   });
+  // With strings, which the lines above leave out.
+  const reporters = blankLiterals(config, { keepKeys: true, keepStrings: true })
+    .split("\n")
+    .filter((line) => line.trimEnd() === E2E_REPORTER).length;
+  if (reporters !== 1) {
+    add(
+      "summary reporter",
+      `the summary reporter line \`${E2E_REPORTER.trim()}\` is there ${reporters} times; it must be in the reporter list once, as it fails a run with a skipped test or a spec file that produced no test.`,
+    );
+  }
   return found;
+}
+
+/**
+ * The values of the settings with limits (E2E_SETTINGS with `max`) in
+ * playwright.config.ts (`config`), by form, where a line has one.
+ */
+export function e2eConfigValues(config) {
+  const values = {};
+  for (const text of blankLiterals(config, { keepKeys: true }).split("\n")) {
+    const line = text.trimEnd();
+    for (const { form, pattern, max } of E2E_SETTINGS) {
+      const match = max === undefined ? null : pattern.exec(line);
+      if (match) values[form] = amountOf(match[1]);
+    }
+  }
+  return values;
+}
+
+/** The longest `timeout: N` code below e2e/ may set, with `config`'s expect limit. */
+export function e2eCodeTimeout(config) {
+  const expectLimit =
+    config == null
+      ? undefined
+      : e2eConfigValues(config)["  expect: { timeout: <1 to 10_000> },"];
+  return Math.min(E2E_CODE_TIMEOUT, expectLimit ?? E2E_CODE_TIMEOUT);
 }
 
 /**
@@ -1292,10 +1381,16 @@ export function e2eScriptViolations(basePackageJson, headPackageJson) {
 
 /**
  * 9. Lines of code below e2e/ (`paths`, read with `readFile`) that give a
- * browser test more retries or time, or mark it slow, fixme or expected to
- * fail. Comments and strings don't count.
+ * browser test more retries or time, leave tests out, or mark a test
+ * skipped, slow, fixme or expected to fail. Comments and strings don't
+ * count. `maxTimeout`: the longest plain `timeout: N` that passes
+ * (e2eCodeTimeout()).
  */
-export function e2eCodeViolations(paths, readFile) {
+export function e2eCodeViolations(
+  paths,
+  readFile,
+  { maxTimeout = E2E_CODE_TIMEOUT } = {},
+) {
   const found = [];
   for (const path of [...paths].filter(isE2eCode).sort()) {
     const text = readFile(path);
@@ -1304,13 +1399,13 @@ export function e2eCodeViolations(paths, readFile) {
     blankLiterals(text, { keepKeys: true })
       .split("\n")
       .forEach((line, index) => {
-        if (!hasE2eLoosening(line)) return;
+        if (!e2eLooseningIn(line, maxTimeout)) return;
         found.push(
           violation(
             "e2e-settings",
             `${path}:${index + 1}`,
             undefined,
-            `${path}:${index + 1}: \`${lines[index].trim()}\` gives a browser test more retries or time, or marks it slow, fixme or expected to fail. The retries and time limits live in ${PLAYWRIGHT_CONFIG} only, and may only get stricter there. Fix the cause of a slow or flaky test instead.`,
+            `${path}:${index + 1}: \`${lines[index].trim()}\` gives a browser test more retries or time (only a plain \`timeout: N\` up to ${maxTimeout} passes), leaves tests out, or marks a test skipped, slow, fixme or expected to fail. The retries and time limits live in ${PLAYWRIGHT_CONFIG}, and every browser test must run. Fix the cause of a slow or flaky test instead.`,
           ),
         );
       });
@@ -1665,12 +1760,10 @@ export function parseRenames(nameStatus) {
 }
 
 /**
- * 7. Tests the Vitest JSON report shows as not run, while the test database
- * was there; no exception can allow one. `repoRoot` makes the paths
- * relative.
+ * 7. Tests the Vitest JSON report shows as not run; no exception can allow
+ * one, also not for the database tests. `repoRoot` makes the paths relative.
  */
-export function skippedTestViolations(report, { repoRoot, databaseUrl }) {
-  if (!databaseUrl) return [];
+export function skippedTestViolations(report, { repoRoot }) {
   const found = [];
   for (const file of report.testResults ?? []) {
     const path = relative(realPath(repoRoot), realPath(file.name))
@@ -1683,7 +1776,7 @@ export function skippedTestViolations(report, { repoRoot, databaseUrl }) {
           "skipped-test",
           path,
           test.fullName,
-          `${path}: "${test.fullName}" was ${test.status}, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.`,
+          `${path}: "${test.fullName}" was ${test.status}; every test must run, and no exception can allow a skipped one.`,
         ),
       );
     }
@@ -1701,11 +1794,11 @@ const REFUSED_MODES = new Set(["skip", "only", "todo"]);
 /**
  * 7. Tests that the test-modes report (scripts/test-modes-reporter.mjs; null
  * when it is missing) shows as marked `fails`, in any spelling, or as
- * skipped, focused or to do; no exception can allow one. Without a test
- * database the tests below tests/db/ may be skipped (describeDb). The
- * report must list as many tests as the Vitest JSON report `report`.
+ * skipped, focused or to do; no exception can allow one, also not for the
+ * tests below tests/db/. The report must list as many tests as the Vitest
+ * JSON report `report`.
  */
-export function testModeViolations(modes, report, { repoRoot, databaseUrl }) {
+export function testModeViolations(modes, report, { repoRoot }) {
   if (modes === null || !Array.isArray(modes?.tests)) {
     return [
       violation(
@@ -1735,11 +1828,9 @@ export function testModeViolations(modes, report, { repoRoot, databaseUrl }) {
     const path = relative(realPath(repoRoot), realPath(String(test.file)))
       .split(sep)
       .join("/");
-    const skippedForDatabase =
-      test.mode === "skip" && !databaseUrl && path.startsWith("tests/db/");
     const what = test.fails
       ? "is marked `fails`, so it passes while it fails"
-      : REFUSED_MODES.has(test.mode) && !skippedForDatabase
+      : REFUSED_MODES.has(test.mode)
         ? `has the mode "${test.mode}", so it did not run`
         : null;
     if (what) {
@@ -2039,11 +2130,11 @@ export function checkQualityGates({
     );
   } else if (testReport !== undefined) {
     report.push(
-      ...skippedTestViolations(testReport, { repoRoot, databaseUrl }),
+      ...skippedTestViolations(testReport, { repoRoot }),
       ...notRunViolations(testReport, { repoRoot, testFiles }),
       ...(testModes === undefined
         ? []
-        : testModeViolations(testModes, testReport, { repoRoot, databaseUrl })),
+        : testModeViolations(testModes, testReport, { repoRoot })),
     );
   }
   const violations = [
@@ -2060,7 +2151,13 @@ export function checkQualityGates({
     ...e2eJobViolations(head.ci, { exact, canonical: canonical[E2E_JOB] }),
     ...playwrightConfigViolations(base.playwrightConfig, head.playwrightConfig),
     ...e2eScriptViolations(base.packageJson, head.packageJson),
-    ...e2eCodeViolations(new Set([...files, ...changes.keys()]), head.readFile),
+    ...e2eCodeViolations(
+      new Set([...files, ...changes.keys()]),
+      head.readFile,
+      {
+        maxTimeout: e2eCodeTimeout(head.playwrightConfig),
+      },
+    ),
     ...canonicalViolations(baseCanonical, baseName, canonical),
     ...lineViolations(new Set([...files, ...changes.keys()]), changes, {
       readFile: head.readFile,
@@ -2088,17 +2185,12 @@ export function checkQualityGates({
 }
 
 /** The report: lines for stdout (passed) or stderr (failed). */
-export function formatResult(result, { base, testReport, databaseUrl }) {
+export function formatResult(result, { base, testReport }) {
   if (result.violations.length === 0 && result.problems.length === 0) {
     const allowed = result.allowed
       ? ` (${result.allowed} by exception${result.allowed === 1 ? "" : "s"})`
       : "";
-    const tests =
-      testReport === undefined
-        ? ""
-        : databaseUrl
-          ? "; no test was skipped"
-          : "; skipped tests not checked (TEST_DATABASE_URL is not set)";
+    const tests = testReport === undefined ? "" : "; no test was skipped";
     return [
       `Quality gates: nothing weakened against ${base}${allowed}${tests}.`,
     ];
@@ -2352,11 +2444,7 @@ export async function main(
     baseCanonical,
     baseName: options.base,
   });
-  const lines = formatResult(result, {
-    base: options.base,
-    testReport,
-    databaseUrl: env.TEST_DATABASE_URL,
-  });
+  const lines = formatResult(result, { base: options.base, testReport });
   let failed = result.violations.length > 0 || result.problems.length > 0;
   for (const line of lines) (failed ? error : log)(line);
 

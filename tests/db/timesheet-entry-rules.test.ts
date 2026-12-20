@@ -1,14 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { unstable_rethrow } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { uploadSignaturePng } from "@/lib/storage";
+import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
 import { Role } from "@/generated/prisma";
+import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
 import {
   confirmWorkEventsAction,
   createEventAction,
   createIndirectEventByNameAction,
   createPoolWorkEventAction,
   deleteEventAction,
+  rejectCorrectionAction,
 } from "@/features/timesheet/actions";
 import type { CreateEventInput } from "@/features/timesheet/schemas";
 import { actAs, type TestUser } from "../session";
@@ -24,12 +26,14 @@ import {
   createSchoolAssistant,
   createUser,
   createVertretung,
+  databaseSnapshot,
   dateOnly,
   describeDb,
   ok,
   resetDatabase,
   signedEntry,
 } from "./helpers";
+import { csvRows } from "../files";
 
 // What a Schulbegleiter may book: work only for their own children (by
 // assignment on that weekday, or by a Vertretung on that day), indirect
@@ -50,6 +54,9 @@ const NOTE = "Elterngespräch vorbereitet";
 const NOT_ASSIGNED = "Ein Kind ist diesem Konto nicht zugewiesen.";
 const LOCKED =
   "Der Monat wurde bereits an die Lehrkraft übergeben und ist gesperrt.";
+const NO_DELETE =
+  "Eine Korrektur der Verwaltung können Sie nicht löschen. Bitte bestätigen oder ablehnen.";
+const CANNOT_REJECT = "Die Korrektur kann nicht abgelehnt werden:";
 
 /** redirect(), notFound() and the like: errors Next.js uses to stop a request. */
 function isNextInterrupt(error: unknown) {
@@ -350,6 +357,24 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
           overrides: { startTime: "8:00" },
           error: "Ungültige Zeit.",
         },
+        // #399: a time must be a real clock time, 00:00 to 23:59.
+        {
+          what: "ending at 25:00",
+          overrides: { endTime: "25:00" },
+          error: "Ungültige Zeit.",
+        },
+        {
+          what: "starting at 07:75",
+          overrides: { startTime: "07:75" },
+          error: "Ungültige Zeit.",
+        },
+        // #399: "24:00", the end of the day, ends an entry; nothing starts
+        // there.
+        {
+          what: "starting at 24:00",
+          overrides: { startTime: "24:00", endTime: "24:00" },
+          error: "Ungültige Zeit.",
+        },
         {
           what: "without a real signature",
           overrides: { signaturePngBase64: "abc" },
@@ -371,6 +396,23 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
           await expectNothingStored();
         },
       );
+
+      // #399, decided 2026-12-19: "24:00" stays allowed as an end time.
+      it("saves work ending at 24:00, the end of the day (#399)", async () => {
+        actAs(sb);
+
+        ok(
+          await createEventAction(
+            work({ startTime: "20:00", endTime: "24:00" }),
+          ),
+        );
+
+        expect(
+          await prisma.event.findMany({
+            select: { startTime: true, endTime: true },
+          }),
+        ).toEqual([{ startTime: "20:00", endTime: "24:00" }]);
+      });
 
       // The two tests below expect the exact message of the date check, so a
       // refusal for any other reason (an assignment check that reads the
@@ -691,7 +733,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
     });
   });
 
-  describe("confirming an admin's correction", () => {
+  describe("confirming or rejecting an admin's correction", () => {
     /**
      * Two confirmations that can sign nothing: the Schulbegleiter's, for
      * someone else's correction, an entry already signed and one that does
@@ -759,6 +801,310 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
         [sbsCorrection.id]: null,
       });
       expect(await auditRecords()).toEqual([]);
+    });
+
+    // #414, point 3: no signature image is stored unless at least one entry
+    // is signed with it. This checks only what stays in storage, so both
+    // fixes #414 proposes pass: upload nothing, or delete the image again.
+    it("leaves no signature image in storage when nothing is signed", async () => {
+      await confirmNothingSignable();
+
+      const uploaded = vi
+        .mocked(uploadSignaturePng)
+        .mock.calls.map(([key]) => key);
+      const removed = vi
+        .mocked(deleteObjects)
+        .mock.calls.flatMap(([keys]) => keys);
+      expect(uploaded.filter((key) => !removed.includes(key))).toEqual([]);
+    });
+
+    // Stricter than the test above: the image is not even uploaded for a
+    // moment when the request can sign nothing.
+    it("uploads no image when no listed entry awaits the caller's confirmation", async () => {
+      await confirmNothingSignable();
+
+      expect(uploadSignaturePng).not.toHaveBeenCalled();
+    });
+
+    it("deletes the image again when the entry was withdrawn while it uploaded", async () => {
+      const correction = await createEntry({ userId: sb.id, childId: ben });
+      // An admin deletes the entry while the image uploads, so the signing
+      // finds nothing left to sign.
+      vi.mocked(uploadSignaturePng).mockImplementationOnce(async (key) => {
+        await prisma.event.update({
+          where: { id: correction.id },
+          data: { deleted: true },
+        });
+        return key;
+      });
+      actAs(sb);
+
+      expect(
+        ok(
+          await confirmWorkEventsAction({
+            eventIds: [correction.id],
+            signaturePngBase64: SIGNATURE,
+          }),
+        ),
+      ).toEqual({ confirmedCount: 0 });
+
+      const [[key]] = vi.mocked(uploadSignaturePng).mock.calls;
+      expect(vi.mocked(deleteObjects).mock.calls).toEqual([[[key]]]);
+      expect(
+        await prisma.event.count({ where: { signatureKey: { not: null } } }),
+      ).toBe(0);
+    });
+
+    // #414, point 1 (E8, decided 2026-12-19): the Schulbegleiter does not
+    // delete an admin's unconfirmed correction but rejects it ("Ablehnen").
+    // The correction is withdrawn and the original comes back live with its
+    // signature, so the work stays on the bill. The admin is notified (#374,
+    // #423).
+    describe("rejecting", () => {
+      /** What an admin's correction of a signed entry leaves behind. */
+      async function correctedEntry() {
+        const original = await signedEntry({
+          userId: sb.id,
+          childId: ben,
+          deleted: true,
+        });
+        const correction = await createEntry({
+          userId: sb.id,
+          childId: ben,
+          endTime: "13:00",
+          replacesEventId: original.id,
+        });
+        return { original, correction };
+      }
+
+      it("brings the original back with its signature, and the export bills its hours", async () => {
+        const { original, correction } = await correctedEntry();
+        actAs(sb);
+
+        ok(await rejectCorrectionAction(correction.id));
+
+        expect(
+          await prisma.event.findMany({ where: { deleted: false } }),
+        ).toEqual([
+          expect.objectContaining({
+            id: original.id,
+            startTime: "08:00",
+            endTime: "12:00",
+            signatureKey: original.signatureKey,
+          }),
+        ]);
+
+        actAs(await createUser(Role.ADMIN));
+        const { files, unsigned } = ok(
+          await generateCostBearerExportAction({
+            childId: ben,
+            format: "csv",
+            scope: "combined",
+            from: { year: 2026, month: 11 },
+            to: { year: 2026, month: 11 },
+            fillWithIndirect: false,
+            embedSignatures: false,
+            exportWithoutUnsigned: false,
+          }),
+        );
+        expect(unsigned).toEqual([]);
+        expect(files).toHaveLength(1);
+        const rows = csvRows(files[0]);
+        // Tag, Datum, Uhrzeit, Std.
+        expect(rows.find((row) => row[1] === "02.11.26")?.slice(2, 4)).toEqual([
+          "08:00 - 12:00",
+          "4,00",
+        ]);
+        expect(rows.find((row) => row[2] === "Gesamt:")?.[3]).toBe("4,00");
+      });
+
+      it("keeps one version live when the Schulbegleiter tries to delete the correction", async () => {
+        const { original, correction } = await correctedEntry();
+        actAs(sb);
+
+        await answerOf(deleteEventAction(correction.id));
+
+        // Refused (the correction still waits for confirmation), or taken as
+        // a rejection (the original is back with its signature). Never
+        // neither: the work must not drop out of the bill.
+        const live = await prisma.event.findMany({ where: { deleted: false } });
+        expect(live.map((r) => [r.id, r.signatureKey])).toBeOneOf([
+          [[correction.id, null]],
+          [[original.id, original.signatureKey]],
+        ]);
+      });
+
+      it("refuses deleting the correction with a message, and changes nothing", async () => {
+        const { correction } = await correctedEntry();
+        const before = await databaseSnapshot();
+        actAs(sb);
+
+        expect(await deleteEventAction(correction.id)).toEqual({
+          ok: false,
+          error: NO_DELETE,
+        });
+        expect(await databaseSnapshot()).toEqual(before);
+      });
+
+      it("still lets the Schulbegleiter withdraw a correction they confirmed, like any own entry", async () => {
+        const { correction } = await correctedEntry();
+        await prisma.event.update({
+          where: { id: correction.id },
+          data: { signatureKey: `signatures/events/${sb.id}/confirm-1.png` },
+        });
+        actAs(sb);
+
+        ok(await deleteEventAction(correction.id));
+
+        expect(await prisma.event.count({ where: { deleted: false } })).toBe(0);
+      });
+
+      it("records who rejected it, as a withdrawn correction and a restored original", async () => {
+        const { original, correction } = await correctedEntry();
+        actAs(sb);
+
+        ok(await rejectCorrectionAction(correction.id));
+
+        expect(
+          (await auditRecords()).map((r) => [
+            r.action,
+            r.objectId,
+            r.actorUserId,
+            r.details,
+          ]),
+        ).toEqual([
+          [
+            "ENTRY_DELETED",
+            correction.id,
+            sb.id,
+            expect.objectContaining({
+              mode: "soft",
+              reason: "correction-rejected",
+              originalEventId: original.id,
+            }),
+          ],
+          [
+            "ENTRY_RESTORED",
+            original.id,
+            sb.id,
+            expect.objectContaining({
+              signatureRemoved: false,
+              reason: "correction-rejected",
+              correctionEventId: correction.id,
+            }),
+          ],
+        ]);
+        // Nothing to sign, so no signature image.
+        expect(uploadSignaturePng).not.toHaveBeenCalled();
+      });
+
+      // Like confirming (E7): otherwise a correction made after the hand-over
+      // could never be undone by the Schulbegleiter.
+      it("works in a month the Schulbegleiter already handed over", async () => {
+        const { original, correction } = await correctedEntry();
+        await createMonthlyReport(sb.id);
+        actAs(sb);
+
+        ok(await rejectCorrectionAction(correction.id));
+
+        expect(
+          await prisma.event.findMany({
+            where: { deleted: false },
+            select: { id: true, signatureKey: true },
+          }),
+        ).toEqual([{ id: original.id, signatureKey: original.signatureKey }]);
+      });
+
+      it("refuses another Schulbegleiter, an admin and anonymous callers, and changes nothing", async () => {
+        const { correction } = await correctedEntry();
+        const admin = await createUser(Role.ADMIN);
+        const before = await databaseSnapshot();
+
+        actAs(other);
+        expect(await rejectCorrectionAction(correction.id)).toEqual({
+          ok: false,
+          error: "Eintrag nicht gefunden.",
+        });
+        actAs(admin);
+        expect(await rejectCorrectionAction(correction.id)).toEqual({
+          ok: false,
+          error: "Eintrag nicht gefunden.",
+        });
+        actAs(null);
+        await expect(rejectCorrectionAction(correction.id)).rejects.toThrow(
+          "not signed in",
+        );
+
+        expect(await databaseSnapshot()).toEqual(before);
+      });
+
+      it.each([
+        {
+          // Signed is checked first: nothing signed is ever withdrawn.
+          what: "an own signed entry",
+          entry: () => signedEntry({ userId: sb.id, childId: ben }),
+          error: `${CANNOT_REJECT} Die Schulbegleitung hat sie schon bestätigt.`,
+        },
+        {
+          what: "an entry an admin created",
+          entry: () => createEntry({ userId: sb.id, childId: ben }),
+          error: `${CANNOT_REJECT} Dieser Eintrag ist keine Korrektur.`,
+        },
+        {
+          what: "a correction already confirmed",
+          entry: async () => {
+            const { correction } = await correctedEntry();
+            return prisma.event.update({
+              where: { id: correction.id },
+              data: {
+                signatureKey: `signatures/events/${sb.id}/confirm-1.png`,
+              },
+            });
+          },
+          error: `${CANNOT_REJECT} Die Schulbegleitung hat sie schon bestätigt.`,
+        },
+        {
+          what: "a correction already rejected",
+          entry: async () => {
+            const { correction } = await correctedEntry();
+            actAs(sb);
+            ok(await rejectCorrectionAction(correction.id));
+            return correction;
+          },
+          error: `${CANNOT_REJECT} Sie ist gelöscht.`,
+        },
+      ])("refuses $what, and changes nothing", async ({ entry, error }) => {
+        const { id } = await entry();
+        const before = await databaseSnapshot();
+        actAs(sb);
+
+        expect(await rejectCorrectionAction(id)).toEqual({ ok: false, error });
+        expect(await databaseSnapshot()).toEqual(before);
+      });
+
+      // The entry that comes back carries the signature of the one who
+      // signed it. A correction that gave the entry to another
+      // Schulbegleiter is for an admin to take back, not for them.
+      it("refuses a correction that gave another Schulbegleiter's entry to the caller", async () => {
+        const original = await signedEntry({
+          userId: other.id,
+          childId: ben,
+          deleted: true,
+        });
+        const correction = await createEntry({
+          userId: sb.id,
+          childId: ben,
+          replacesEventId: original.id,
+        });
+        const before = await databaseSnapshot();
+        actAs(sb);
+
+        expect(await rejectCorrectionAction(correction.id)).toEqual({
+          ok: false,
+          error: `${CANNOT_REJECT} Sie hat einen Eintrag einer anderen Person geändert. Bitte wenden Sie sich an die Verwaltung.`,
+        });
+        expect(await databaseSnapshot()).toEqual(before);
+      });
     });
   });
 });

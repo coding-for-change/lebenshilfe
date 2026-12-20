@@ -9,9 +9,47 @@
 // each failed attempt. Find and fix the cause, never raise the retries or the
 // timeouts; the trace of each attempt is in the job's playwright-report
 // artifact.
+//
+// It also fails a run that Playwright would let pass with fewer browser tests
+// than the repository has: a skipped test (test.skip, test.fixme, a skipped
+// describe), and a spec file below e2e/ that produced no test (a testIgnore,
+// grep, testMatch or shard that left it out). Playwright counts those as
+// fine, so the required job would stay green while a flow goes untested.
+// onEnd() then returns { status: "failed" }. It only ever turns a passed run
+// into a failed one, never the other way round. scripts/check-quality-gates.mjs
+// (rule 9) requires this reporter in playwright.config.ts.
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+
+/** The folder of the browser tests, below the config's folder (rootDir). */
+export const E2E_DIR = "e2e";
+/** A spec file's name, as Playwright's default testMatch has it. */
+const SPEC_FILE = /\.(?:spec|test)\.[cm]?[jt]sx?$/;
+
+/** Every spec file below e2e/ in `rootDir`, as paths like "e2e/admin/x.spec.ts". */
+export function specFiles(rootDir) {
+  const dir = join(rootDir, E2E_DIR);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { recursive: true })
+    .map((path) => `${E2E_DIR}/${String(path).split(sep).join("/")}`)
+    .filter((path) => SPEC_FILE.test(path))
+    .sort();
+}
+
+/**
+ * The spec files (`specs`, from specFiles()) that produced no test in this
+ * run, given its `tests` and the `rootDir` their locations are relative to.
+ */
+export function specsWithoutTests(specs, tests, rootDir) {
+  const ran = new Set(
+    tests.map((test) =>
+      relative(rootDir, test.location.file).split(sep).join("/"),
+    ),
+  );
+  return specs.filter((spec) => !ran.has(spec));
+}
 
 /** What the summary calls each of Playwright's test outcomes. */
 const OUTCOMES = {
@@ -51,13 +89,15 @@ function attempts(test) {
 
 /**
  * The job summary of a run, as Markdown, and one error annotation for each
- * flaky test. `tests` are Playwright's TestCases, `status` the run's status
- * from onEnd.
+ * flaky or skipped test and each spec file in `missing` (spec files that
+ * produced no test). `tests` are Playwright's TestCases, `status` the run's
+ * status from onEnd.
  */
-export function summarize(tests, status) {
+export function summarize(tests, status, { missing = [] } = {}) {
   const counts = { passed: 0, flaky: 0, failed: 0, skipped: 0 };
   for (const test of tests) counts[OUTCOMES[test.outcome()]] += 1;
   const flaky = tests.filter((test) => test.outcome() === "flaky");
+  const skipped = tests.filter((test) => test.outcome() === "skipped");
 
   const lines = [
     `### End-to-end tests: ${status}`,
@@ -95,6 +135,38 @@ export function summarize(tests, status) {
     }
     lines.push("");
   }
+  if (skipped.length > 0) {
+    lines.push(
+      "#### Skipped tests",
+      "",
+      "A skipped test fails the job: every browser test must run. Remove the skip and fix what made it necessary.",
+      "",
+      ...skipped.map((test) => `- **${cell(testName(test))}**`),
+      "",
+    );
+    for (const test of skipped) {
+      errors.push({
+        title: "Skipped E2E test",
+        message: `${testName(test)} was skipped. A skipped test fails the job: every browser test must run.`,
+      });
+    }
+  }
+  if (missing.length > 0) {
+    lines.push(
+      "#### Spec files without a test",
+      "",
+      "These spec files produced no test in this run, so their flows went untested. A spec file left out (testIgnore, testMatch, grep, shard) fails the job.",
+      "",
+      ...missing.map((spec) => `- \`${cell(spec)}\``),
+      "",
+    );
+    for (const spec of missing) {
+      errors.push({
+        title: "E2E spec file without a test",
+        message: `${spec} produced no test in this run. Every spec file below ${E2E_DIR}/ must run; a spec file left out fails the job.`,
+      });
+    }
+  }
   lines.push("| Test | Outcome | Attempts |", "| --- | --- | --- |");
   for (const test of tests) {
     lines.push(
@@ -123,15 +195,29 @@ export default class E2eSummaryReporter {
     this.env = env;
     this.log = log;
     this.suite = null;
+    this.rootDir = null;
   }
 
-  onBegin(_config, suite) {
+  onBegin(config, suite) {
     this.suite = suite;
+    this.rootDir = config.rootDir;
   }
 
+  /**
+   * Writes the summary. Returns { status: "failed" } when Playwright says
+   * "passed" but a test was skipped or a spec file below e2e/ produced no
+   * test; otherwise nothing, so it never turns a failed run into a passed one.
+   */
   onEnd(result) {
     const tests = this.suite?.allTests() ?? [];
-    const { markdown, errors } = summarize(tests, result.status);
+    const missing = this.rootDir
+      ? specsWithoutTests(specFiles(this.rootDir), tests, this.rootDir)
+      : [];
+    const skipped = tests.some((test) => test.outcome() === "skipped");
+    const failed =
+      result.status === "passed" && (skipped || missing.length > 0);
+    const status = failed ? "failed" : result.status;
+    const { markdown, errors } = summarize(tests, status, { missing });
     for (const { title, message } of errors) {
       this.log(
         `::error title=${escapeProperty(title)}::${escapeData(message)}`,
@@ -140,6 +226,7 @@ export default class E2eSummaryReporter {
     if (this.env.GITHUB_STEP_SUMMARY) {
       appendFileSync(this.env.GITHUB_STEP_SUMMARY, markdown);
     }
+    return failed ? { status: "failed" } : undefined;
   }
 
   // The list or github reporter writes the run to the terminal.

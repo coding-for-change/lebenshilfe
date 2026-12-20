@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { SignaturePadDialog } from "./signature-pad-dialog";
 import { submitMonthlyReportAction } from "../actions";
+import { entriesAwaitingConfirmationMessage } from "../entries-awaiting-confirmation";
 import {
   MONTHS_LONG,
   WEEKDAYS_SHORT,
@@ -41,6 +42,13 @@ type Props = {
   >;
   /** Days this user steps in as substitute — used to flag Vertretung entries. */
   substituteOn?: VertretungDay[];
+  /**
+   * The month's entries that wait for the Schulbegleiter's confirmation. The
+   * hand-over waits for them (#466); the server refuses it too.
+   */
+  awaitingConfirmationCount?: number;
+  /** Leads to the confirmation of the open corrections. */
+  onReviewCorrections?: () => void;
 };
 
 type Stage = "intro" | "sign" | "done";
@@ -52,6 +60,8 @@ export function HandoverDialog({
   month,
   events,
   substituteOn = [],
+  awaitingConfirmationCount = 0,
+  onReviewCorrections,
 }: Props) {
   const [stage, setStage] = useState<Stage>("intro");
   const [supervisorName, setSupervisorName] = useState("");
@@ -167,6 +177,31 @@ export function HandoverDialog({
 
           {stage === "intro" && (
             <div className="space-y-4">
+              {awaitingConfirmationCount > 0 && (
+                <div
+                  role="alert"
+                  className="space-y-3 rounded-xl border border-amber-200 bg-amber-500/10 p-4 text-sm text-amber-900"
+                >
+                  <p>
+                    {entriesAwaitingConfirmationMessage(
+                      awaitingConfirmationCount,
+                    )}
+                  </p>
+                  {onReviewCorrections && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        handleOpenChange(false);
+                        onReviewCorrections();
+                      }}
+                    >
+                      Korrekturen prüfen
+                    </Button>
+                  )}
+                </div>
+              )}
+
               <div className="rounded-xl border border-border bg-muted/40 p-4">
                 <p className="text-sm">
                   Bitte geben Sie Ihr Telefon nun an Ihre Lehrkraft, damit diese
@@ -279,7 +314,9 @@ export function HandoverDialog({
                   Abbrechen
                 </Button>
                 <Button
-                  disabled={!supervisorName.trim()}
+                  disabled={
+                    !supervisorName.trim() || awaitingConfirmationCount > 0
+                  }
                   onClick={() => setSigOpen(true)}
                 >
                   Weiter zur Unterschrift

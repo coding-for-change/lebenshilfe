@@ -453,6 +453,9 @@ const eslintConfig = defineConfig([
     // Lint fixtures: tests/lint/*.test.ts lints them as if they were in src/
     // (deliberately broken imports, device-local time).
     "tests/lint/fixtures/**",
+    // Playwright output (npm run test:e2e).
+    "test-results/**",
+    "playwright-report/**",
   ]),
   eslintConfigPrettier,
   {

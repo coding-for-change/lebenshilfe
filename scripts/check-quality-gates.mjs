@@ -18,17 +18,22 @@
 //    "all-required" job, which must otherwise be its canonical copy below
 //    (`if: always()` and a script that counts only "success"). In both jobs
 //    every step that runs a command has `shell: bash`, so no `defaults:` can
-//    swap in a shell that skips it. So any change to either job needs the
-//    same change here, also one that only makes it stricter.
+//    swap in a shell that skips it. The "e2e" job, which runs the browser
+//    tests (`npm run test:e2e`), must be its canonical copy too, with the
+//    same rules for the shell. It runs every spec of the Playwright projects,
+//    so a new spec file needs no change to it. So any change to one of these
+//    jobs needs the same change here, also one that only makes it stricter.
 // 4. The canonical copies may differ from the base branch's only by being
 //    stricter (STRICTER): a higher --min, and steps added after the last one
 //    that only run a command. So a stricter job changes its canonical copy
 //    in the same pull request, and that becomes the floor: a later pull
 //    request that lowers --min again or removes the step fails, also when it
 //    changes the canonical copy back. No exception can allow any other change
-//    to the two jobs: an entry could not say what may differ, and it would
+//    to the frozen jobs: an entry could not say what may differ, and it would
 //    also cover later changes. A neutral change (a MySQL digest, a Node
-//    version) has no route yet; it needs a change to this comparison.
+//    version) has no route yet; it needs a change to this comparison. A base
+//    branch whose copy of this check predates the freeze of a job
+//    (FROZEN_LATER) has no canonical copy of it, so that one is not compared.
 // 5. Coverage ignore hints (for v8, c8, istanbul or node:coverage) in code in
 //    the coverage scope need an exception entry each: every such line in the
 //    file counts, also one that an earlier pull request added. Lines that
@@ -55,6 +60,22 @@
 //    a fast first look; this is the check.
 // 8. A tracked test file that git sees renamed to a path that is not a test
 //    file's (x.test.ts to x.ts) fails: its tests would leave the run unseen.
+// 9. The browser tests keep their retries and time limits, a flaky test
+//    keeps failing the job, and every browser test runs: every line of
+//    playwright.config.ts that sets a retry, a time limit, the flaky rule,
+//    the reporters or which specs run has a form of E2E_SETTINGS, once each
+//    (testMatch once per project), with a value in range (lower is stricter
+//    and passes; more retries, a longer limit or none fail); the summary
+//    reporter (E2E_REPORTER), which fails a run with a skipped test or a
+//    spec file that produced no test, is in the reporter list once; no line
+//    leaves tests out (testIgnore, grep, grepInvert, shard); the test:e2e
+//    script is exactly `playwright test` (a flag would override the
+//    config); and no code below e2e/ sets retries, leaves tests out
+//    (`testIgnore`, `testMatch`, `grep`, `grepInvert`, `shard`), sets a
+//    time limit other than a plain `timeout: N` no longer than the config's
+//    expect limit (`.setTimeout(` never), or marks a test skipped, slow,
+//    fixme or expected to fail, also as a shorthand property ({ retries }).
+//    No exception can allow it.
 //
 // In CI (with --test-report) this copy also runs the base branch's copies of
 // this check and of the changed-lines gate, and fails when either fails. The
@@ -114,6 +135,8 @@ export const PACKAGE_JSON = "package.json";
 export const EXCEPTIONS = ".github/quality-gate-exceptions.json";
 export const TESTS_JOB = "test";
 export const AGGREGATOR_JOB = "all-required";
+export const E2E_JOB = "e2e";
+export const E2E_COMMAND = "npm run test:e2e";
 export const TEST_COMMAND = "npm run test:coverage";
 export const TEST_SCRIPT = "test:coverage";
 export const PR_ONLY =
@@ -249,6 +272,75 @@ export const AGGREGATOR_CANONICAL = `  all-required:
             exit 1
           fi
           echo "Every required job succeeded."`;
+// The canonical copy of the browser-test job: as for the test job, ci.yml
+// must match it line for line, and only comments, blank lines and the version
+// after `@` in `uses:` may differ, besides steps added after its last one
+// (see STRICTER). Every step that runs a command names its shell. The job
+// runs every spec of the Playwright projects (playwright.projects.ts), so a
+// new spec file needs no change here. Later copies of this check read it
+// through the name E2E_JOB_CANONICAL (baseCanonicalCopies()): keep it.
+export const E2E_JOB_CANONICAL = `  ${E2E_JOB}:
+    name: E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: e2e-root-password
+          MYSQL_DATABASE: lebenshilfe_e2e
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --protocol=tcp --user=root --password=e2e-root-password --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      s3:
+        image: rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+        env:
+          RUSTFS_ACCESS_KEY: lebenshilfe-e2e
+          RUSTFS_SECRET_KEY: lebenshilfe-e2e-secret
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd="curl -f http://127.0.0.1:9000/health"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      E2E_DATABASE_URL: mysql://root:e2e-root-password@127.0.0.1:3306/lebenshilfe_e2e
+      E2E_S3_ENDPOINT: http://127.0.0.1:9000
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install dependencies
+        run: npm ci
+        shell: bash
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        shell: bash
+      - name: Install Chromium and its system dependencies
+        run: npx playwright install --with-deps --only-shell chromium
+        shell: bash
+      - name: Build the app and run the E2E tests
+        timeout-minutes: 10
+        run: ${E2E_COMMAND}
+        shell: bash
+      - name: Upload the Playwright report and traces
+        if: \${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14`;
 
 /**
  * The --min of the changed-lines gate, which may only go up, to at most 100
@@ -275,13 +367,22 @@ export const STRICTER_MIN = {
 export const STRICTER = {
   [TESTS_JOB]: { stricter: [STRICTER_MIN], steps: true },
   [AGGREGATOR_JOB]: { stricter: [], steps: true },
+  [E2E_JOB]: { stricter: [], steps: true },
 };
 
 /** The canonical copies of the frozen jobs, by job id. */
 export const CANONICAL_JOBS = {
   [TESTS_JOB]: TESTS_JOB_CANONICAL,
   [AGGREGATOR_JOB]: AGGREGATOR_CANONICAL,
+  [E2E_JOB]: E2E_JOB_CANONICAL,
 };
+
+/**
+ * The jobs frozen after the first copy of this check: a base branch whose
+ * copy predates their freeze has no canonical copy of them to compare this
+ * one with (canonicalViolations()). Once the base has one, it is the floor.
+ */
+export const FROZEN_LATER = new Set([E2E_JOB]);
 
 const violation = (rule, target, value, message) => ({
   rule,
@@ -392,7 +493,7 @@ export const SKIP_RULE =
   "Skipping or focusing tests (.skip, .only, skipIf/runIf, xit/xdescribe, fit, skip()) is not allowed, and no exception can allow it, also not for the database tests: without a test database they fail.";
 /** Why the frozen jobs get no exception, for messages. */
 export const FROZEN_JOB_RULE =
-  'The "test" and "all-required" jobs are frozen, and no exception can allow a change to them: an entry could not say what may differ, and it would also cover what later pull requests change in the job. Only comments, blank lines, the versions of actions and the stricter changes may differ (a higher --min, steps added after the last one that only run a command, a job added to the needs), with the same change to the canonical copy. A neutral change, such as a new digest of the MySQL image or another Node version, has no route yet: it needs a deliberate change to how this check compares, approved by the code owner.';
+  'The "test", "all-required" and "e2e" jobs are frozen, and no exception can allow a change to them: an entry could not say what may differ, and it would also cover what later pull requests change in the job. Only comments, blank lines, the versions of actions and the stricter changes may differ (a higher --min, steps added after the last one that only run a command, a job added to the needs), with the same change to the canonical copy. A neutral change, such as a new digest of the MySQL image or another Node version, has no route yet: it needs a deliberate change to how this check compares, approved by the code owner.';
 /** Why tests that are marked to fail, skipped, focused or to do at run time are refused, for messages. */
 export const TEST_MODE_RULE =
   'At run time no test may be marked `fails` (in any spelling: it.fails, { fails: true }, it["fails"], a helper), skipped, focused or to do, and no exception can allow one, also not for the database tests (tests/db/).';
@@ -945,6 +1046,374 @@ export function minViolations(baseCi, headCi) {
 }
 
 /**
+ * 3. The "e2e" job, which runs the browser tests: like the test job, it must
+ * be its canonical copy (`canonical`, E2E_JOB_CANONICAL unless a test gives
+ * another), and without `exact` (the base branch's copy) it may also be only
+ * stricter (STRICTER). The rules below stay, so that a weakened canonical
+ * copy still fails. A new spec file needs no change to the job.
+ */
+export function e2eJobViolations(
+  ci,
+  { exact = true, canonical = E2E_JOB_CANONICAL } = {},
+) {
+  const job = workflowJobs(ci).get(E2E_JOB);
+  const found = [];
+  const add = (target, message) =>
+    found.push(
+      violation("e2e-job", target, undefined, `${WORKFLOW}: ${message}`),
+    );
+  if (!job) {
+    add(
+      "missing",
+      `the "${E2E_JOB}" job is missing, so the browser tests do not run.`,
+    );
+    return found;
+  }
+  if (jobCount(ci, E2E_JOB) > 1) {
+    add(
+      "duplicate",
+      `the "${E2E_JOB}" job is defined more than once; this check reads only the last one.`,
+    );
+  }
+  const difference = jobDifference(job, canonical, STRICTER[E2E_JOB]);
+  if (difference !== null) {
+    add(
+      "definition",
+      `the "${E2E_JOB}" job differs from its canonical copy in ${SELF}: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Any other key or value (such as \`if:\`, \`continue-on-error:\`, a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the browser tests off or let them fail unseen; only comments, blank lines and the versions of actions may differ. A new spec file needs no change here. Steps added after the last one that only run a command make the job stricter and need the same change to the canonical copy. Anything else has no route, not even with a person's yes: no exception can allow it, and it needs a deliberate change to how this check compares, approved by the code owner.`,
+    );
+  } else if (exact) {
+    const stricter = notInCanonicalCopy(E2E_JOB, job, canonical);
+    if (stricter) found.push(stricter);
+  }
+  const always = "it must always run and fail the build";
+  for (const key of ["if", "continue-on-error"]) {
+    if (valueOf(job, 4, key) !== undefined) {
+      add(key, `the "${E2E_JOB}" job has \`${key}:\`; ${always}.`);
+    }
+  }
+  const step = jobSteps(job).find(
+    (candidate) => candidate.get("run") === E2E_COMMAND,
+  );
+  if (!step) {
+    add(
+      E2E_COMMAND,
+      `the "${E2E_JOB}" job has no step that runs \`${E2E_COMMAND}\`, so the browser tests do not run.`,
+    );
+    return found;
+  }
+  for (const key of ["if", "continue-on-error"]) {
+    if (step.get(key) !== undefined) {
+      add(
+        `${E2E_COMMAND} ${key}`,
+        `the step that runs \`${E2E_COMMAND}\` has \`${key}:\`; ${always}.`,
+      );
+    }
+  }
+  return found;
+}
+
+export const PLAYWRIGHT_CONFIG = "playwright.config.ts";
+export const E2E_SCRIPT = "test:e2e";
+export const E2E_SCRIPT_COMMAND = "playwright test";
+export const E2E_SETTINGS_RULE =
+  "The browser tests' retries and time limits may only get stricter, a flaky test fails the job, and every browser test runs; no exception can allow more retries, a longer time limit or none, a test left out (testIgnore, grep, grepInvert, shard, another testMatch, a missing summary reporter) or a test marked skipped, slow, fixme or expected to fail. Fix the cause of a slow or flaky test. Raising a limit needs a deliberate change to this check, approved by the code owner.";
+
+// A number such as 60_000, or a product of numbers (9 * 60_000).
+const AMOUNT = String.raw`(\d[\d_]*(?:\s*\*\s*\d[\d_]*)*)`;
+const amountOf = (text) =>
+  text
+    .split("*")
+    .reduce(
+      (product, factor) => product * Number(factor.trim().replaceAll("_", "")),
+      1,
+    );
+
+/**
+ * 9. The forms that the lines of playwright.config.ts setting a retry, a
+ * time limit or the flaky rule may have (as code, without comments and
+ * strings), each exactly once. `min` and `max` bound the value in CI: a
+ * lower one is stricter and passes; a time limit of 0 means none. In CI the
+ * base branch's copy of this check runs too, with its own limits, so
+ * raising a limit here and in the config together fails there.
+ */
+export const E2E_SETTINGS = [
+  {
+    form: "const isCI = !!process.env.CI;",
+    pattern: /^const isCI = !!process\.env\.CI;$/,
+  },
+  {
+    form: "  retries: isCI ? <0 to 2> : 0,",
+    pattern: new RegExp(String.raw`^  retries: isCI \? ${AMOUNT} : 0,$`),
+    min: 0,
+    max: 2,
+  },
+  {
+    form: "  failOnFlakyTests: isCI,",
+    pattern: /^  failOnFlakyTests: (?:isCI|true),$/,
+  },
+  {
+    form: "  timeout: <1 to 60_000>,",
+    pattern: new RegExp(String.raw`^  timeout: ${AMOUNT},$`),
+    min: 1,
+    max: 60_000,
+  },
+  {
+    form: "  expect: { timeout: <1 to 10_000> },",
+    pattern: new RegExp(String.raw`^  expect: \{ timeout: ${AMOUNT} \},$`),
+    min: 1,
+    max: 10_000,
+  },
+  {
+    form: "  globalTimeout: isCI ? <1 to 9 * 60_000> : 0,",
+    pattern: new RegExp(String.raw`^  globalTimeout: isCI \? ${AMOUNT} : 0,$`),
+    min: 1,
+    max: 9 * 60_000,
+  },
+  {
+    form: "    actionTimeout: <1 to 15_000>,",
+    pattern: new RegExp(String.raw`^    actionTimeout: ${AMOUNT},$`),
+    min: 1,
+    max: 15_000,
+  },
+  {
+    form: "    navigationTimeout: <1 to 30_000>,",
+    pattern: new RegExp(String.raw`^    navigationTimeout: ${AMOUNT},$`),
+    min: 1,
+    max: 30_000,
+  },
+  // The web server's start (the build), not a test's: any value.
+  {
+    form: "    timeout: <the web server's start>,",
+    pattern: new RegExp(String.raw`^    timeout: ${AMOUNT},$`),
+  },
+  // The reporters, once; E2E_REPORTER must be among them.
+  { form: "  reporter: [", pattern: /^  reporter: \[$/ },
+  // Each project runs every spec in its folder (playwright.projects.ts);
+  // once per project (`repeat`).
+  {
+    form: "      testMatch: E2E_TEST_MATCH,",
+    pattern: /^      testMatch: E2E_TEST_MATCH,$/,
+    repeat: true,
+  },
+];
+// A line that sets one of them, in any form.
+const E2E_SETTING_WORD =
+  /(?<![\w$])(?:retries|failOnFlakyTests|timeout|globalTimeout|actionTimeout|navigationTimeout|reporter|testMatch)(?![\w$])|(?<![\w$])isCI\s*=(?!=)/;
+// Settings that leave tests out of a run: never allowed in the config.
+const E2E_LEAVES_OUT =
+  /(?<![\w$])(?:testIgnore|grep|grepInvert|shard)(?![\w$])/;
+/**
+ * The line of the reporter list that adds the summary reporter, which fails a
+ * run with a skipped test or a spec file that produced no test. Required
+ * once (strings count here).
+ */
+export const E2E_REPORTER =
+  '    ...(isCI ? [["./scripts/e2e-summary-reporter.mjs"] as const] : []),';
+/**
+ * The longest time limit code below e2e/ may set (`timeout: N`, shorter is
+ * stricter and fine), unless the config's expect limit is shorter.
+ */
+export const E2E_CODE_TIMEOUT = 10_000;
+// Code below e2e/ that gives a test more retries, leaves tests out, or marks
+// a test skipped, slow, fixme or expected to fail; also as a shorthand
+// property ({ retries }).
+const E2E_LOOSENING = new RegExp(
+  String.raw`(?<![\w$])(?:retries|actionTimeout|navigationTimeout|testIgnore|testMatch|grep|grepInvert|shard)\s*[:,}]|\.\s*(?:setTimeout|slow|fixme|fail|skip)\s*\(|\[\s*["'\`](?:setTimeout|slow|fixme|fail|skip)["'\`]\s*\]`,
+);
+// A `timeout` property, also as a shorthand; only `timeout: <number>` from 1
+// to the limit passes.
+const E2E_TIMEOUT = /(?<![\w$])timeout\s*[:,}]/g;
+const E2E_PLAIN_TIMEOUT = new RegExp(
+  String.raw`^timeout\s*:\s*${AMOUNT}\s*(?:[,}]|$)`,
+);
+
+/**
+ * Whether a line of code below e2e/ (without comments and strings) loosens
+ * the browser tests; `maxTimeout` is the longest `timeout: N` that passes.
+ */
+export function e2eLooseningIn(line, maxTimeout = E2E_CODE_TIMEOUT) {
+  if (E2E_LOOSENING.test(line)) return true;
+  for (const match of line.matchAll(E2E_TIMEOUT)) {
+    const plain = E2E_PLAIN_TIMEOUT.exec(line.slice(match.index));
+    const value = plain ? amountOf(plain[1]) : NaN;
+    if (!(value >= 1 && value <= maxTimeout)) return true;
+  }
+  return false;
+}
+export const hasE2eLoosening = (line) => e2eLooseningIn(line);
+export const isE2eCode = (path) => path.startsWith("e2e/") && isCodeFile(path);
+
+/** 9. The lines of playwright.config.ts (`config`) that break E2E_SETTINGS. */
+export function e2eConfigViolations(config) {
+  const found = [];
+  const add = (target, message) =>
+    found.push(
+      violation(
+        "e2e-settings",
+        target,
+        undefined,
+        `${PLAYWRIGHT_CONFIG}: ${message}`,
+      ),
+    );
+  const seen = E2E_SETTINGS.map(() => 0);
+  const forms = E2E_SETTINGS.map(({ form }) => `\`${form.trim()}\``).join(", ");
+  blankLiterals(config, { keepKeys: true })
+    .split("\n")
+    .forEach((text, index) => {
+      const line = text.trimEnd();
+      const at = `line ${index + 1}`;
+      if (E2E_LEAVES_OUT.test(line)) {
+        add(
+          at,
+          `\`${line.trim()}\` (${at}) leaves browser tests out of the run (testIgnore, grep, grepInvert, shard). Every browser test must run; fix a failing or flaky test instead of leaving it out.`,
+        );
+        return;
+      }
+      if (!E2E_SETTING_WORD.test(line)) return;
+      const which = E2E_SETTINGS.findIndex(({ pattern }) => pattern.test(line));
+      if (which === -1) {
+        add(
+          at,
+          `\`${line.trim()}\` (${at}) sets a retry, a time limit, the flaky rule, the reporters or which specs run in a form this check cannot read. Write each as one of ${forms}, once (testMatch once per project).`,
+        );
+        return;
+      }
+      seen[which] += 1;
+      const { pattern, min, max } = E2E_SETTINGS[which];
+      if (max === undefined) return;
+      const value = amountOf(pattern.exec(line)[1]);
+      if (!(value >= min && value <= max)) {
+        add(
+          at,
+          `\`${line.trim()}\` (${at}) is outside ${min} to ${max}: more retries, a longer time limit or none (0) would let a slow or flaky test pass. Fix the cause instead.`,
+        );
+      }
+    });
+  E2E_SETTINGS.forEach(({ form, repeat }, index) => {
+    if (seen[index] === 1 || (repeat && seen[index] > 1)) return;
+    add(
+      form.trim(),
+      seen[index] === 0
+        ? `\`${form.trim()}\` is missing; without it the browser tests would run with Playwright's defaults or a setting this check cannot read.`
+        : `\`${form.trim()}\` is there ${seen[index]} times; the last one would win unseen. Keep one.`,
+    );
+  });
+  // With strings, which the lines above leave out.
+  const reporters = blankLiterals(config, { keepKeys: true, keepStrings: true })
+    .split("\n")
+    .filter((line) => line.trimEnd() === E2E_REPORTER).length;
+  if (reporters !== 1) {
+    add(
+      "summary reporter",
+      `the summary reporter line \`${E2E_REPORTER.trim()}\` is there ${reporters} times; it must be in the reporter list once, as it fails a run with a skipped test or a spec file that produced no test.`,
+    );
+  }
+  return found;
+}
+
+/**
+ * The values of the settings with limits (E2E_SETTINGS with `max`) in
+ * playwright.config.ts (`config`), by form, where a line has one.
+ */
+export function e2eConfigValues(config) {
+  const values = {};
+  for (const text of blankLiterals(config, { keepKeys: true }).split("\n")) {
+    const line = text.trimEnd();
+    for (const { form, pattern, max } of E2E_SETTINGS) {
+      const match = max === undefined ? null : pattern.exec(line);
+      if (match) values[form] = amountOf(match[1]);
+    }
+  }
+  return values;
+}
+
+/** The longest `timeout: N` code below e2e/ may set, with `config`'s expect limit. */
+export function e2eCodeTimeout(config) {
+  const expectLimit =
+    config == null
+      ? undefined
+      : e2eConfigValues(config)["  expect: { timeout: <1 to 10_000> },"];
+  return Math.min(E2E_CODE_TIMEOUT, expectLimit ?? E2E_CODE_TIMEOUT);
+}
+
+/**
+ * 9. playwright.config.ts on the base (`baseConfig`) and now (`headConfig`,
+ * null when it is gone): it must keep its settings (e2eConfigViolations()).
+ */
+export function playwrightConfigViolations(baseConfig, headConfig) {
+  if (headConfig != null) return e2eConfigViolations(headConfig);
+  if (baseConfig == null) return [];
+  return [
+    violation(
+      "e2e-settings",
+      PLAYWRIGHT_CONFIG,
+      undefined,
+      `${PLAYWRIGHT_CONFIG} is gone, so the browser tests would run without their retries and time limits.`,
+    ),
+  ];
+}
+
+/** The test:e2e script of a package.json text, or null. */
+export function e2eScriptOf(packageJson) {
+  try {
+    return JSON.parse(packageJson)?.scripts?.[E2E_SCRIPT] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 9. The test:e2e script is exactly E2E_SCRIPT_COMMAND (once there). */
+export function e2eScriptViolations(basePackageJson, headPackageJson) {
+  const before = basePackageJson == null ? null : e2eScriptOf(basePackageJson);
+  const after = headPackageJson == null ? null : e2eScriptOf(headPackageJson);
+  if ((before === null && after === null) || after === E2E_SCRIPT_COMMAND) {
+    return [];
+  }
+  return [
+    violation(
+      "e2e-settings",
+      E2E_SCRIPT,
+      undefined,
+      `${PACKAGE_JSON}: the "${E2E_SCRIPT}" script is ${after === null ? "gone" : `\`${after}\``}; it must be exactly \`${E2E_SCRIPT_COMMAND}\`, so the browser tests run with the retries and time limits of ${PLAYWRIGHT_CONFIG} (a flag such as --retries would override them).`,
+    ),
+  ];
+}
+
+/**
+ * 9. Lines of code below e2e/ (`paths`, read with `readFile`) that give a
+ * browser test more retries or time, leave tests out, or mark a test
+ * skipped, slow, fixme or expected to fail. Comments and strings don't
+ * count. `maxTimeout`: the longest plain `timeout: N` that passes
+ * (e2eCodeTimeout()).
+ */
+export function e2eCodeViolations(
+  paths,
+  readFile,
+  { maxTimeout = E2E_CODE_TIMEOUT } = {},
+) {
+  const found = [];
+  for (const path of [...paths].filter(isE2eCode).sort()) {
+    const text = readFile(path);
+    if (text === null) continue;
+    const lines = text.split("\n");
+    blankLiterals(text, { keepKeys: true })
+      .split("\n")
+      .forEach((line, index) => {
+        if (!e2eLooseningIn(line, maxTimeout)) return;
+        found.push(
+          violation(
+            "e2e-settings",
+            `${path}:${index + 1}`,
+            undefined,
+            `${path}:${index + 1}: \`${lines[index].trim()}\` gives a browser test more retries or time (only a plain \`timeout: N\` up to ${maxTimeout} passes), leaves tests out, or marks a test skipped, slow, fixme or expected to fail. The retries and time limits live in ${PLAYWRIGHT_CONFIG}, and every browser test must run. Fix the cause of a slow or flaky test instead.`,
+          ),
+        );
+      });
+  }
+  return found;
+}
+
+/**
  * 3. Every job is in the needs of the "all-required" job, which always runs.
  * `exact` and `canonical` (AGGREGATOR_CANONICAL): as for testsJobViolations().
  */
@@ -1081,12 +1550,18 @@ export const aggregatorDifference = (
  * 4. The canonical copies (`own`, CANONICAL_JOBS) against the base branch's
  * (`base`, by job id, as baseCanonicalCopies() reads them; `where` names the
  * base): each may only be the same or stricter (STRICTER). Undefined `base`:
- * not compared (the base branch's copy of this check, or a base without one).
+ * not compared (the base branch's copy of this check, or a base without one);
+ * a job of FROZEN_LATER that `base` has no copy of is not compared either.
  */
 export function canonicalViolations(base, where, own = CANONICAL_JOBS) {
   if (base === undefined) return [];
-  return [TESTS_JOB, AGGREGATOR_JOB].flatMap((id) => {
+  const ids = [TESTS_JOB, AGGREGATOR_JOB, E2E_JOB].filter(
+    (id) => own[id] !== undefined,
+  );
+  return ids.flatMap((id) => {
     const was = base?.[id];
+    // A base whose copy of this check predates the freeze of this job.
+    if (was === undefined && FROZEN_LATER.has(id)) return [];
     if (typeof was !== "string") {
       return [
         violation(
@@ -1125,12 +1600,13 @@ export function baseCanonicalCopies(root, ref) {
     ref,
     entry: "check-quality-gates.mjs",
     files: ["check-dependency-policy.mjs"],
-    names: ["TESTS_JOB_CANONICAL", "AGGREGATOR_CANONICAL"],
+    names: ["TESTS_JOB_CANONICAL", "AGGREGATOR_CANONICAL", "E2E_JOB_CANONICAL"],
   });
   if (copy === null) return null;
   return {
     [TESTS_JOB]: copy.TESTS_JOB_CANONICAL,
     [AGGREGATOR_JOB]: copy.AGGREGATOR_CANONICAL,
+    [E2E_JOB]: copy.E2E_JOB_CANONICAL,
   };
 }
 
@@ -1421,6 +1897,8 @@ export const RULES = {
   },
   "quality-gates-step": { refused: FROZEN_JOB_RULE },
   "required-jobs": { refused: FROZEN_JOB_RULE },
+  "e2e-job": { refused: FROZEN_JOB_RULE },
+  "e2e-settings": { refused: E2E_SETTINGS_RULE },
   "coverage-hint": { value: true },
   "test-skip": { value: true, refused: SKIP_RULE },
   "test-fails-todo": { value: true, refused: FAILS_OR_TODO_RULE },
@@ -1670,6 +2148,16 @@ export function checkQualityGates({
       exact,
       canonical: canonical[AGGREGATOR_JOB],
     }),
+    ...e2eJobViolations(head.ci, { exact, canonical: canonical[E2E_JOB] }),
+    ...playwrightConfigViolations(base.playwrightConfig, head.playwrightConfig),
+    ...e2eScriptViolations(base.packageJson, head.packageJson),
+    ...e2eCodeViolations(
+      new Set([...files, ...changes.keys()]),
+      head.readFile,
+      {
+        maxTimeout: e2eCodeTimeout(head.playwrightConfig),
+      },
+    ),
     ...canonicalViolations(baseCanonical, baseName, canonical),
     ...lineViolations(new Set([...files, ...changes.keys()]), changes, {
       readFile: head.readFile,
@@ -1927,12 +2415,14 @@ export async function main(
       vitestConfig: atBase(VITEST_CONFIG),
       ci: atBase(WORKFLOW),
       packageJson: atBase(PACKAGE_JSON),
+      playwrightConfig: atBase(PLAYWRIGHT_CONFIG),
       scope: await loadScope(atBase(COVERAGE_SCOPE)),
     },
     head: {
       vitestConfig: readFile(VITEST_CONFIG),
       ci: readFile(WORKFLOW),
       packageJson: readFile(PACKAGE_JSON),
+      playwrightConfig: readFile(PLAYWRIGHT_CONFIG),
       scope: headScope,
       readFile,
     },

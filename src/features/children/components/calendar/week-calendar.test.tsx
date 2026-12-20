@@ -1106,3 +1106,117 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     expect(onChanged).toHaveBeenCalledTimes(2);
   });
 });
+
+describeInEachTimeZone(
+  "KinderWeekCalendar, an Einsatz against a split Stundenplan",
+  () => {
+    const WEEK_OF_26_OCT = "2026-10-28T08:00:00Z";
+    // Monday 26 Oct: 08:00–10:00 and 11:00–13:00.
+    const MONDAY = "2026-10-26";
+    const split = [
+      { ...schedule(0, "08:00", "10:00"), id: "schedule-0-a" },
+      { ...schedule(0, "11:00", "13:00"), id: "schedule-0-b" },
+    ];
+
+    async function openMonday(workEvents: SerializedWorkEvent[]) {
+      const rendered = renderCalendar(WEEK_OF_26_OCT, {
+        schedules: split,
+        workEvents,
+      });
+      await rendered.desktop.findByText("Testperson Eins");
+      await rendered.user.click(
+        rendered.mobile.getByRole("button", { name: /^Mo\d/ }),
+      );
+      return rendered;
+    }
+
+    it.each([
+      ["the first block", "08:00", "10:00"],
+      ["the second block", "11:00", "13:00"],
+    ])(
+      "does not mark an Einsatz that is exactly %s, on the desktop and on the phone",
+      async (_, start, end) => {
+        const { desktop, mobile } = await openMonday([
+          einsatz(MONDAY, start, end),
+        ]);
+
+        const column = within(desktopColumn(desktop, 0));
+        for (const shown of column.getAllByText(`${start}–${end}`)) {
+          expect(shown).not.toHaveClass("text-red-700");
+        }
+        expect(desktopBlock(desktop, "08:00–10:00")).not.toHaveClass(
+          "bg-red-500/15",
+        );
+        expect(desktopBlock(desktop, "11:00–13:00")).not.toHaveClass(
+          "bg-red-500/15",
+        );
+        expect(mobile.queryByText("außerhalb")).toBeNull();
+      },
+    );
+
+    it("marks an Einsatz through the break once, listed once, on the desktop and on the phone", async () => {
+      const { desktop, mobile } = await openMonday([
+        einsatz(MONDAY, "08:00", "13:00"),
+      ]);
+
+      const column = within(desktopColumn(desktop, 0));
+      expect(column.getAllByText("Testperson Eins")).toHaveLength(1);
+      expect(column.getByText("08:00–13:00")).toHaveClass("text-red-700");
+      // Listed under the first block it overlaps; the second block shows none.
+      expect(
+        within(desktopBlock(desktop, "08:00–10:00")).getByText("08:00–13:00"),
+      ).toBeInTheDocument();
+      expect(
+        within(desktopBlock(desktop, "11:00–13:00")).queryByText(
+          "Testperson Eins",
+        ),
+      ).toBeNull();
+      expect(mobile.getAllByText("Testperson Eins")).toHaveLength(1);
+      expect(mobile.getAllByText("außerhalb")).toHaveLength(1);
+    });
+
+    it("marks an Einsatz that starts before the first block once, on the desktop and on the phone", async () => {
+      const { desktop, mobile } = await openMonday([
+        einsatz(MONDAY, "07:30", "10:00"),
+      ]);
+
+      const column = within(desktopColumn(desktop, 0));
+      expect(column.getAllByText("Testperson Eins")).toHaveLength(1);
+      expect(column.getByText("07:30–10:00")).toHaveClass("text-red-700");
+      expect(mobile.getAllByText("Testperson Eins")).toHaveLength(1);
+      expect(mobile.getAllByText("außerhalb")).toHaveLength(1);
+    });
+
+    it("keeps an Einsatz in the second block off the first block's marking", async () => {
+      const { desktop, mobile } = await openMonday([
+        einsatz(MONDAY, "08:00", "10:00", "Testperson Zwei"),
+        einsatz(MONDAY, "11:00", "13:00"),
+      ]);
+
+      expect(desktopBlock(desktop, "08:00–10:00")).not.toHaveClass(
+        "bg-red-500/15",
+      );
+      expect(desktopBlock(desktop, "11:00–13:00")).not.toHaveClass(
+        "bg-red-500/15",
+      );
+      expect(mobile.queryByText("außerhalb")).toBeNull();
+    });
+
+    it("still marks an Einsatz outside the only block of a day", async () => {
+      const { desktop, mobile, user } = renderCalendar(WEEK_OF_26_OCT, {
+        schedules: [schedule(1, "08:00", "12:00")],
+        workEvents: [
+          einsatz("2026-10-27", "09:00", "12:00", "Testperson Zwei"),
+          einsatz("2026-10-27", "08:00", "12:15"),
+        ],
+      });
+      await desktop.findByText("Testperson Zwei");
+      await user.click(mobile.getByRole("button", { name: /^Di\d/ }));
+
+      const column = within(desktopColumn(desktop, 1));
+      expect(column.getByText("09:00–12:00")).not.toHaveClass("text-red-700");
+      expect(column.getByText("08:00–12:15")).toHaveClass("text-red-700");
+      expect(mobile.getAllByText("außerhalb")).toHaveLength(1);
+    });
+  },
+);

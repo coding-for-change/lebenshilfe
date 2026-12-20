@@ -9,7 +9,11 @@ import {
   deleteAssignmentAction,
   deleteScheduleAction,
   deleteVertretungAction,
+  listPlanVersionsFromAction,
+  resetDayScheduleAction,
   saveAbsenceAction,
+  saveWeeklyPlanAction,
+  setDayScheduleAction,
   updateAssignmentAction,
   updateScheduleAction,
   updateVertretungAction,
@@ -19,13 +23,16 @@ import type {
   AssignmentInput,
   ScheduleInput,
   VertretungInput,
+  WeeklyPlanInput,
 } from "@/features/children/schemas";
 import { actAs, type TestUser } from "../session";
 import {
   assign,
   createAbsence,
   createChild,
+  createHolidayPlan,
   createSchedule,
+  createSchool,
   createSchoolAssistant,
   createUser,
   createVertretung,
@@ -41,7 +48,9 @@ import { runInTimeZone } from "../time-zone";
 // A child's plan (L7), kept by admins and the Hauptadmin:
 // - Zuweisungen (assignments): who accompanies the child on which weekday
 //   (Mon = 0 … Sun = 6). They decide who may book work for the child.
-// - the Stundenplan (Schedule): when the child is at school on each weekday;
+// - the Stundenplan: when the child is at school. A weekly plan applies from
+//   a date on ("Gültig ab", SchedulePlan with its Schedule blocks); a single
+//   date can have its own Stundenplan instead (ScheduleDay);
 // - sick days entered by an admin;
 // - Vertretungen: a substitute covers the child on one date. A Vertretung
 //   copies the Stundenplan blocks of its date, and a Stundenplan change is
@@ -60,6 +69,9 @@ import { runInTimeZone } from "../time-zone";
 const MONDAY = "2026-11-02";
 const TUESDAY = "2026-11-03";
 const WEDNESDAY = "2026-11-04";
+const THURSDAY = "2026-11-05";
+/** A "Gültig ab" that stays in the future, whenever the tests run. */
+const FUTURE_MONDAY = "2030-01-07";
 const NEXT_MONDAY = "2026-11-09";
 
 const NOT_ASSIGNED = "Ein Kind ist diesem Konto nicht zugewiesen.";
@@ -100,6 +112,14 @@ async function planFixture() {
   const child = await createChild();
   const assignment = await assign(child.id, profile.id, 0);
   const schedule = await createSchedule(child.id);
+  // Thursday 5 November has a Stundenplan of its own.
+  await prisma.scheduleDay.create({
+    data: {
+      childId: child.id,
+      date: dateOnly(THURSDAY),
+      blocks: { create: [{ startTime: "09:00", endTime: "11:00" }] },
+    },
+  });
   const absence = await createAbsence(child.id, { date: TUESDAY });
   await createVertretung(child.id, substitute.profile.id, {
     date: NEXT_MONDAY,
@@ -219,6 +239,65 @@ describeDb("children: plan", () => {
       outcome: async (f) => {
         expect(
           await prisma.schedule.count({ where: { childId: f.child.id } }),
+        ).toBe(0);
+      },
+    },
+    {
+      name: "saveWeeklyPlanAction",
+      call: (f) =>
+        saveWeeklyPlanAction({
+          childId: f.child.id,
+          validFrom: FUTURE_MONDAY,
+          blocks: [{ weekday: 2, startTime: "08:00", endTime: "13:00" }],
+        }),
+      outcome: async (f) => {
+        expect(
+          await prisma.schedulePlan.findMany({
+            where: { childId: f.child.id, validFrom: dateOnly(FUTURE_MONDAY) },
+            select: {
+              blocks: {
+                select: { weekday: true, startTime: true, endTime: true },
+              },
+            },
+          }),
+        ).toEqual([
+          { blocks: [{ weekday: 2, startTime: "08:00", endTime: "13:00" }] },
+        ]);
+      },
+    },
+    {
+      name: "listPlanVersionsFromAction",
+      readOnly: true,
+      call: (f) => listPlanVersionsFromAction(f.child.id, "2000-01-01"),
+      outcome: async (_f, data) => {
+        expect(data).toEqual(["2000-01-01"]);
+      },
+    },
+    {
+      name: "setDayScheduleAction",
+      call: (f) =>
+        setDayScheduleAction({
+          childId: f.child.id,
+          date: WEDNESDAY,
+          blocks: [{ startTime: "08:30", endTime: "12:30" }],
+        }),
+      outcome: async (f) => {
+        expect(
+          await prisma.scheduleDay.findUniqueOrThrow({
+            where: {
+              childId_date: { childId: f.child.id, date: dateOnly(WEDNESDAY) },
+            },
+            select: { blocks: { select: { startTime: true, endTime: true } } },
+          }),
+        ).toEqual({ blocks: [{ startTime: "08:30", endTime: "12:30" }] });
+      },
+    },
+    {
+      name: "resetDayScheduleAction",
+      call: (f) => resetDayScheduleAction(f.child.id, THURSDAY),
+      outcome: async (f) => {
+        expect(
+          await prisma.scheduleDay.count({ where: { childId: f.child.id } }),
         ).toBe(0);
       },
     },
@@ -381,7 +460,8 @@ describeDb("children: plan", () => {
     );
   });
 
-  describe("Stundenplan", () => {
+  // Transitional: the calendar still edits the Stundenplan block by block.
+  describe("Stundenplan blocks, edited one by one", () => {
     it("adds and removes a block of one weekday, and leaves the other blocks alone", async () => {
       const { child, schedule } = await planFixture();
       const other = await createChild();
@@ -590,6 +670,450 @@ describeDb("children: plan", () => {
               startTime: "08:00",
               endTime: "12:00",
             }),
+          );
+
+          expect(await vertretungen()).toEqual(before);
+        });
+      },
+    );
+  });
+
+  describe("Stundenplan", () => {
+    // "Today" is Wednesday 18 November 2026. A weekly plan may start today or
+    // later; earlier weeks keep the plan they had.
+    const TODAY = "2026-11-18";
+    const MONDAY_16 = "2026-11-16";
+    const MONDAY_23 = "2026-11-23";
+    const MONDAY_30 = "2026-11-30";
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-18T11:00:00.000Z"));
+    });
+
+    /** The child's Stundenplan on a date, as [start, end]. */
+    async function planOn(childId: string, date: string) {
+      const blocks = await ChildrenFacade.getDatedSchedule(
+        [childId],
+        dateOnly(date),
+        dateOnly(date),
+      );
+      return blocks.map((b) => [b.startTime, b.endTime]);
+    }
+
+    function weeklyPlan(
+      childId: string,
+      validFrom: string,
+      blocks: [number, string, string][],
+    ): WeeklyPlanInput {
+      return {
+        childId,
+        validFrom,
+        blocks: blocks.map(([weekday, startTime, endTime]) => ({
+          weekday,
+          startTime,
+          endTime,
+        })),
+      };
+    }
+
+    it("applies a weekly plan from its date on, and leaves earlier weeks and other children alone", async () => {
+      const { child } = await planFixture();
+      const other = await createChild();
+      await createSchedule(other.id);
+      actAs(admin);
+
+      ok(
+        await saveWeeklyPlanAction(
+          weeklyPlan(child.id, MONDAY_23, [
+            [0, "09:00", "13:00"],
+            [4, "08:00", "11:30"],
+          ]),
+        ),
+      );
+
+      expect(await planOn(child.id, MONDAY_16)).toEqual([["08:00", "12:00"]]);
+      expect(await planOn(child.id, MONDAY_23)).toEqual([["09:00", "13:00"]]);
+      expect(await planOn(child.id, MONDAY_30)).toEqual([["09:00", "13:00"]]);
+      expect(await planOn(child.id, "2026-11-27")).toEqual([
+        ["08:00", "11:30"],
+      ]);
+      expect(await planOn(other.id, MONDAY_23)).toEqual([["08:00", "12:00"]]);
+    });
+
+    it("replaces the versions that start on or after its date, and lists them first", async () => {
+      const { child } = await planFixture();
+      actAs(admin);
+      ok(
+        await saveWeeklyPlanAction(
+          weeklyPlan(child.id, MONDAY_30, [[0, "10:00", "12:00"]]),
+        ),
+      );
+
+      expect(ok(await listPlanVersionsFromAction(child.id, MONDAY_23))).toEqual(
+        [MONDAY_30],
+      );
+      expect(ok(await listPlanVersionsFromAction(child.id, MONDAY_30))).toEqual(
+        [MONDAY_30],
+      );
+
+      ok(
+        await saveWeeklyPlanAction(
+          weeklyPlan(child.id, MONDAY_23, [[0, "09:00", "11:00"]]),
+        ),
+      );
+
+      expect(await planOn(child.id, MONDAY_30)).toEqual([["09:00", "11:00"]]);
+      expect(
+        (
+          await prisma.schedulePlan.findMany({
+            where: { childId: child.id },
+            orderBy: { validFrom: "asc" },
+          })
+        ).map((p) => p.validFrom.toISOString().slice(0, 10)),
+      ).toEqual(["2000-01-01", MONDAY_23]);
+    });
+
+    it.each<[string, Partial<WeeklyPlanInput>]>([
+      ["a date in the past", { validFrom: "2026-11-17" }],
+      [
+        "weekday 7",
+        { blocks: [{ weekday: 7, startTime: "08:00", endTime: "12:00" }] },
+      ],
+      [
+        "a start time that is not HH:MM",
+        { blocks: [{ weekday: 0, startTime: "800", endTime: "12:00" }] },
+      ],
+      [
+        "an end before its start",
+        { blocks: [{ weekday: 0, startTime: "12:00", endTime: "08:00" }] },
+      ],
+      [
+        "two blocks of a day that overlap",
+        {
+          blocks: [
+            { weekday: 0, startTime: "08:00", endTime: "10:00" },
+            { weekday: 0, startTime: "09:30", endTime: "12:00" },
+          ],
+        },
+      ],
+      ["no child", { childId: "" }],
+    ])(
+      "refuses a weekly plan with %s, and stores nothing",
+      async (_why, change) => {
+        const { child } = await planFixture();
+        actAs(admin);
+        const before = await databaseSnapshot();
+
+        const result = await saveWeeklyPlanAction({
+          ...weeklyPlan(child.id, TODAY, [[0, "08:00", "12:00"]]),
+          ...change,
+        });
+
+        expect(result.ok).toBe(false);
+        expect(await databaseSnapshot()).toEqual(before);
+      },
+    );
+
+    it("changes the Stundenplan of one date only, and goes back to the weekly plan on reset", async () => {
+      const { child } = await planFixture();
+      actAs(admin);
+
+      ok(
+        await setDayScheduleAction({
+          childId: child.id,
+          date: MONDAY_23,
+          blocks: [
+            { startTime: "08:00", endTime: "10:00" },
+            { startTime: "11:00", endTime: "13:00" },
+          ],
+        }),
+      );
+      expect(await planOn(child.id, MONDAY_23)).toEqual([
+        ["08:00", "10:00"],
+        ["11:00", "13:00"],
+      ]);
+      expect(await planOn(child.id, MONDAY_16)).toEqual([["08:00", "12:00"]]);
+      expect(await planOn(child.id, MONDAY_30)).toEqual([["08:00", "12:00"]]);
+
+      // No blocks: no school that day.
+      ok(
+        await setDayScheduleAction({
+          childId: child.id,
+          date: MONDAY_30,
+          blocks: [],
+        }),
+      );
+      expect(await planOn(child.id, MONDAY_30)).toEqual([]);
+
+      ok(await resetDayScheduleAction(child.id, MONDAY_23));
+      expect(await planOn(child.id, MONDAY_23)).toEqual([["08:00", "12:00"]]);
+    });
+
+    it("keeps a date of its own when the weekly plan changes", async () => {
+      const { child } = await planFixture();
+      actAs(admin);
+      ok(
+        await setDayScheduleAction({
+          childId: child.id,
+          date: MONDAY_30,
+          blocks: [{ startTime: "10:00", endTime: "11:00" }],
+        }),
+      );
+
+      ok(
+        await saveWeeklyPlanAction(
+          weeklyPlan(child.id, TODAY, [[0, "09:00", "13:00"]]),
+        ),
+      );
+
+      expect(await planOn(child.id, MONDAY_23)).toEqual([["09:00", "13:00"]]);
+      expect(await planOn(child.id, MONDAY_30)).toEqual([["10:00", "11:00"]]);
+    });
+
+    it.each([
+      [
+        "the child is sick",
+        "Kind krank – der Stundenplan ist an diesem Tag nicht änderbar.",
+      ],
+      [
+        "it is a school holiday",
+        "Ferien – der Stundenplan ist an diesem Tag nicht änderbar.",
+      ],
+    ])(
+      "refuses to change the Stundenplan of a day %s, and stores nothing",
+      async (why, message) => {
+        const { child } = await planFixture();
+        if (why === "the child is sick") {
+          await createAbsence(child.id, { date: MONDAY_23 });
+        } else {
+          const plan = await createHolidayPlan({
+            holidays: [
+              {
+                name: "Herbstferien",
+                startDate: MONDAY_23,
+                endDate: MONDAY_30,
+              },
+            ],
+          });
+          const school = await createSchool({ holidayPlanId: plan.id });
+          await prisma.child.update({
+            where: { id: child.id },
+            data: { schoolId: school.id },
+          });
+        }
+        actAs(admin);
+        const before = await databaseSnapshot();
+
+        const result = await setDayScheduleAction({
+          childId: child.id,
+          date: MONDAY_23,
+          blocks: [{ startTime: "09:00", endTime: "11:00" }],
+        });
+
+        expect(result).toEqual({ ok: false, error: message });
+        expect(await databaseSnapshot()).toEqual(before);
+      },
+    );
+
+    it("refuses a day's Stundenplan with overlapping blocks, and stores nothing", async () => {
+      const { child } = await planFixture();
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      const result = await setDayScheduleAction({
+        childId: child.id,
+        date: MONDAY_23,
+        blocks: [
+          { startTime: "08:00", endTime: "10:00" },
+          { startTime: "09:00", endTime: "11:00" },
+        ],
+      });
+
+      expect(result.ok).toBe(false);
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+
+    // A Stundenplan change is copied into the Vertretungen of the dates it
+    // changes, so a substitute works the child's new hours. The Vertretungen
+    // are on the Mondays after "today".
+    describe.each(TIME_ZONES)(
+      "copied into the Vertretungen, with the process set to %s",
+      (timeZone) => {
+        runInTimeZone(timeZone);
+
+        const TUESDAY_24 = "2026-11-24";
+        const MONDAY_DEC_7 = "2026-12-07";
+
+        /**
+         * The plan fixture with Vertretungen on two Mondays and a Tuesday (and
+         * one last Monday), and a neighbouring child with Monday Vertretungen
+         * of its own.
+         */
+        async function upcomingFixture() {
+          const f = await planFixture();
+          const sub = f.substitute.profile.id;
+          await createVertretung(f.child.id, sub, { date: MONDAY_16 });
+          await createVertretung(f.child.id, sub, { date: MONDAY_23 });
+          await createVertretung(f.child.id, sub, { date: MONDAY_30 });
+          await createSchedule(f.child.id, {
+            weekday: 1,
+            startTime: "08:00",
+            endTime: "13:00",
+          });
+          await createVertretung(f.child.id, sub, {
+            date: TUESDAY_24,
+            startTime: "08:00",
+            endTime: "13:00",
+          });
+          // Another child on the same Monday, same substitute, and on a Monday
+          // the child has no Vertretung, with another substitute.
+          const neighbour = await createChild();
+          await createSchedule(neighbour.id);
+          await createVertretung(neighbour.id, sub, { date: MONDAY_23 });
+          await createVertretung(neighbour.id, f.other.profile.id, {
+            date: MONDAY_DEC_7,
+          });
+          return { ...f, sub, neighbour };
+        }
+
+        it("adds a new Monday block to every Monday Vertretung from the plan's date on, and nothing else", async () => {
+          const { child, sub, neighbour, other } = await upcomingFixture();
+          actAs(admin);
+
+          ok(
+            await saveWeeklyPlanAction(
+              weeklyPlan(child.id, TODAY, [
+                [0, "08:00", "12:00"],
+                [0, "13:00", "15:00"],
+                [1, "08:00", "13:00"],
+              ]),
+            ),
+          );
+
+          for (const date of [MONDAY_23, MONDAY_30]) {
+            expect(await vertretungBlocks(child.id, date)).toEqual([
+              [sub, "08:00", "12:00"],
+              [sub, "13:00", "15:00"],
+            ]);
+          }
+          // Last Monday keeps the plan it had.
+          expect(await vertretungBlocks(child.id, MONDAY_16)).toEqual([
+            [sub, "08:00", "12:00"],
+          ]);
+          expect(await vertretungBlocks(child.id, TUESDAY_24)).toEqual([
+            [sub, "08:00", "13:00"],
+          ]);
+          expect(await vertretungBlocks(neighbour.id, MONDAY_23)).toEqual([
+            [sub, "08:00", "12:00"],
+          ]);
+          // The neighbour's Vertretungen are not copied into the child's plan.
+          expect(await vertretungBlocks(child.id, MONDAY_DEC_7)).toEqual([]);
+          expect(await vertretungBlocks(neighbour.id, MONDAY_DEC_7)).toEqual([
+            [other.profile.id, "08:00", "12:00"],
+          ]);
+        });
+
+        it("moves the times of the Monday Vertretungen with the Monday block", async () => {
+          const { child, sub } = await upcomingFixture();
+          actAs(admin);
+
+          ok(
+            await saveWeeklyPlanAction(
+              weeklyPlan(child.id, TODAY, [
+                [0, "09:00", "13:30"],
+                [1, "08:00", "13:00"],
+              ]),
+            ),
+          );
+
+          for (const date of [MONDAY_23, MONDAY_30]) {
+            expect(await vertretungBlocks(child.id, date)).toEqual([
+              [sub, "09:00", "13:30"],
+            ]);
+          }
+          expect(await vertretungBlocks(child.id, TUESDAY_24)).toEqual([
+            [sub, "08:00", "13:00"],
+          ]);
+        });
+
+        it("takes a removed block out of a Vertretung that keeps another block", async () => {
+          const { child, sub } = await upcomingFixture();
+          actAs(admin);
+
+          ok(
+            await saveWeeklyPlanAction(
+              weeklyPlan(child.id, TODAY, [
+                [0, "13:00", "15:00"],
+                [1, "08:00", "13:00"],
+              ]),
+            ),
+          );
+
+          for (const date of [MONDAY_23, MONDAY_30]) {
+            expect(await vertretungBlocks(child.id, date)).toEqual([
+              [sub, "13:00", "15:00"],
+            ]);
+          }
+        });
+
+        it("rewrites only the Vertretung of a date changed on its own", async () => {
+          const { child, sub } = await upcomingFixture();
+          actAs(admin);
+
+          ok(
+            await setDayScheduleAction({
+              childId: child.id,
+              date: MONDAY_23,
+              blocks: [{ startTime: "10:00", endTime: "12:00" }],
+            }),
+          );
+
+          expect(await vertretungBlocks(child.id, MONDAY_23)).toEqual([
+            [sub, "10:00", "12:00"],
+          ]);
+          expect(await vertretungBlocks(child.id, MONDAY_30)).toEqual([
+            [sub, "08:00", "12:00"],
+          ]);
+
+          ok(await resetDayScheduleAction(child.id, MONDAY_23));
+          expect(await vertretungBlocks(child.id, MONDAY_23)).toEqual([
+            [sub, "08:00", "12:00"],
+          ]);
+        });
+
+        it("keeps the Vertretung of a date that now has no school", async () => {
+          const { child, sub } = await upcomingFixture();
+          actAs(admin);
+
+          ok(
+            await setDayScheduleAction({
+              childId: child.id,
+              date: MONDAY_23,
+              blocks: [],
+            }),
+          );
+
+          expect(await vertretungBlocks(child.id, MONDAY_23)).toEqual([
+            [sub, "08:00", "12:00"],
+          ]);
+        });
+
+        it("leaves the Vertretungen alone when a weekday without one changes", async () => {
+          const { child } = await upcomingFixture();
+          actAs(admin);
+          const vertretungen = () =>
+            prisma.childVertretung.findMany({ orderBy: { id: "asc" } });
+          const before = await vertretungen();
+
+          ok(
+            await saveWeeklyPlanAction(
+              weeklyPlan(child.id, TODAY, [
+                [0, "08:00", "12:00"],
+                [1, "08:00", "13:00"],
+                [3, "08:00", "12:00"],
+              ]),
+            ),
           );
 
           expect(await vertretungen()).toEqual(before);

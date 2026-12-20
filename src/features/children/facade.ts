@@ -5,6 +5,8 @@ import {
   AssignmentSchema,
   CreateChildSchema,
   ScheduleSchema,
+  WeeklyPlanSchema,
+  DayScheduleSchema,
   UpdateChildSchema,
   UpdateVertretungSchema,
   VertretungSchema,
@@ -12,6 +14,8 @@ import {
   type AssignmentInput,
   type CreateChildInput,
   type ScheduleInput,
+  type WeeklyPlanInput,
+  type DayScheduleInput,
   type UpdateChildInput,
   WorkEventSchema,
   UpdateWorkEventSchema,
@@ -28,14 +32,10 @@ import type { Event } from "@/generated/prisma";
 import {
   createAssignment,
   createChild,
-  createSchedule,
-  createFirstPlanVersion,
   createVertretungBlocks,
   deleteAbsenceById,
   deleteAssignmentById,
   deleteChildById,
-  deleteScheduleById,
-  findPlanVersionOn,
   deleteVertretungByChildAndDate,
   updateVertretungSubstituteForDate,
   childExists,
@@ -49,18 +49,27 @@ import {
   listAssignmentsForChild,
   listAssignmentsForUser,
   listChildren,
-  listSchedulesForChild,
-  listSchedulesForChildren,
   listVertretungenForUserAsSubstitute,
   listWorkEventsForChild,
   getEventDateBoundsForChild,
   listVertretungRowsForSync,
   replaceVertretungBlocks,
   loadScheduleSources,
+  savePlanVersion,
+  listPlanVersionsFrom,
+  setScheduleDay,
+  deleteScheduleDay,
+  findChildDayStatus,
+  listSchedulesForChild,
+  listSchedulesForChildren,
+  findPlanVersionOn,
+  createFirstPlanVersion,
+  createSchedule,
+  updateSchedule,
+  deleteScheduleById,
   listWorkEventsForChildInRange,
   updateAssignment,
   updateChild,
-  updateSchedule,
   upsertAbsence,
   createWorkEventAsAdmin,
   updateWorkEventAsAdmin,
@@ -90,7 +99,7 @@ import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
 import { parseIsoDate, todayIsoBerlin } from "@/lib/dates";
 import { isBilledEntryType } from "./billed-entries";
-import { resolveDay, type DayOverride } from "@/lib/schedule";
+import { resolveDay, resolveRange, type DayOverride } from "@/lib/schedule";
 
 const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
@@ -441,6 +450,86 @@ export const ChildrenFacade = {
     await deleteAssignmentById(id);
   },
 
+  // ---------------------------------------------------------------------
+  // Stundenplan: weekly plan versions ("gültig ab") + per-date overrides.
+  // Every reader resolves a date through `@/lib/schedule`.
+
+  /** Plan versions and day overrides (in range, if given) per child. */
+  async getScheduleSources(
+    childIds: string[],
+    range?: { from: Date; to: Date },
+  ) {
+    return loadScheduleSources(childIds, range);
+  },
+
+  /** Concrete Stundenplan blocks per child and date (inclusive range). */
+  async getDatedSchedule(childIds: string[], from: Date, to: Date) {
+    const sources = await loadScheduleSources(childIds, { from, to });
+    return resolveRange(sources, formatIsoDateUtc(from), formatIsoDateUtc(to));
+  },
+
+  /** Start dates of versions a save from `validFrom` would replace. */
+  async listPlanVersionsFrom(childId: string, validFrom: string) {
+    const rows = await listPlanVersionsFrom(childId, validFrom);
+    return rows.map((r) => formatIsoDateUtc(r.validFrom));
+  },
+
+  /**
+   * Saves the weekly Stundenplan valid from `validFrom` (replacing versions
+   * that start on or after it). Past weeks keep their plan; dates changed
+   * individually keep their own Stundenplan. `validFrom` must not lie in the
+   * past — that would rewrite weeks already worked and billed.
+   */
+  async saveWeeklyPlan(input: WeeklyPlanInput) {
+    const parsed = WeeklyPlanSchema.parse(input);
+    if (parsed.validFrom < todayIsoBerlin()) {
+      throw new UserError(
+        "„Gültig ab“ darf nicht in der Vergangenheit liegen – einzelne vergangene Tage ändern Sie direkt im Kalender.",
+      );
+    }
+    const plan = await savePlanVersion(parsed);
+    await syncVertretungen(parsed.childId, { from: parsed.validFrom });
+    return plan;
+  },
+
+  /**
+   * Replaces the Stundenplan of one date; other dates stay unchanged. Refused
+   * on a day the child is sick or in its school's holidays.
+   */
+  async setDaySchedule(input: DayScheduleInput) {
+    const parsed = DayScheduleSchema.parse(input);
+    // Nothing is planned on a day the child is sick or in the school
+    // holidays: the calendar hides the Stundenplan there, so it is not
+    // changed either. Deleting the sick day unlocks it again.
+    const status = await findChildDayStatus(parsed.childId, parsed.date);
+    if (status.absent) {
+      throw new UserError(
+        "Kind krank – der Stundenplan ist an diesem Tag nicht änderbar.",
+      );
+    }
+    if (status.holidays.length > 0) {
+      throw new UserError(
+        "Ferien – der Stundenplan ist an diesem Tag nicht änderbar.",
+      );
+    }
+    await setScheduleDay(parsed);
+    await syncVertretungen(parsed.childId, { dates: [parsed.date] });
+  },
+
+  /** Drops a date's own Stundenplan: the weekly plan applies again. */
+  async resetDaySchedule(childId: string, date: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new UserError("Ungültiges Datum.");
+    }
+    await deleteScheduleDay(childId, date);
+    await syncVertretungen(childId, { dates: [date] });
+  },
+  // -------------------------------------------------------------------
+  // Transitional: the calendar still edits the Stundenplan block by block.
+  // A block belongs to the weekly plan version in effect today; the
+  // Vertretungen from today on follow the change. Removed once the calendar
+  // saves whole days.
+
   async listSchedules(childId: string) {
     return listSchedulesForChild(childId);
   },
@@ -449,15 +538,14 @@ export const ChildrenFacade = {
     return listSchedulesForChildren(childIds);
   },
 
-  // Transitional: the calendar still edits the Stundenplan block by block.
-  // A new block belongs to the weekly plan version in effect today.
   async createSchedule(input: ScheduleInput) {
     const parsed = ScheduleSchema.parse(input);
+    const today = todayIsoBerlin();
     const plan =
-      (await findPlanVersionOn(parsed.childId, todayIsoBerlin())) ??
+      (await findPlanVersionOn(parsed.childId, today)) ??
       (await createFirstPlanVersion(parsed.childId));
     const created = await createSchedule({ ...parsed, planId: plan.id });
-    await syncVertretungen(created.childId, { from: todayIsoBerlin() });
+    await syncVertretungen(created.childId, { from: today });
     return created;
   },
 

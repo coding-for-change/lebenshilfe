@@ -65,6 +65,106 @@ export async function loadScheduleSources(
   }));
 }
 
+/**
+ * Saves a weekly plan version valid from `validFrom`. Versions starting on or
+ * after that date are replaced (the new plan applies from then on); earlier
+ * versions — and so past weeks — stay untouched.
+ */
+export async function savePlanVersion(data: {
+  childId: string;
+  validFrom: string;
+  blocks: { weekday: number; startTime: string; endTime: string }[];
+}) {
+  const validFrom = isoToDate(data.validFrom);
+  return prisma.$transaction(async (tx) => {
+    await tx.schedulePlan.deleteMany({
+      where: { childId: data.childId, validFrom: { gte: validFrom } },
+    });
+    return tx.schedulePlan.create({
+      data: {
+        childId: data.childId,
+        validFrom,
+        blocks: {
+          create: data.blocks.map((b) => ({ ...b, childId: data.childId })),
+        },
+      },
+    });
+  });
+}
+
+/** Versions starting on or after a date (replaced when saving from it). */
+export async function listPlanVersionsFrom(childId: string, dateIso: string) {
+  return prisma.schedulePlan.findMany({
+    where: { childId, validFrom: { gte: isoToDate(dateIso) } },
+    select: { validFrom: true },
+  });
+}
+
+/** Replaces the Stundenplan of one date (no blocks = no school that day). */
+export async function setScheduleDay(data: {
+  childId: string;
+  date: string;
+  blocks: { startTime: string; endTime: string }[];
+}) {
+  const date = isoToDate(data.date);
+  return prisma.$transaction(async (tx) => {
+    const day = await tx.scheduleDay.upsert({
+      where: { childId_date: { childId: data.childId, date } },
+      create: { childId: data.childId, date },
+      update: {},
+    });
+    await tx.scheduleDayBlock.deleteMany({ where: { dayId: day.id } });
+    if (data.blocks.length > 0) {
+      await tx.scheduleDayBlock.createMany({
+        data: data.blocks.map((b) => ({ ...b, dayId: day.id })),
+      });
+    }
+    return day;
+  });
+}
+
+/** Removes a date's override: the weekly plan applies again. */
+export async function deleteScheduleDay(childId: string, dateIso: string) {
+  await prisma.scheduleDay.deleteMany({
+    where: { childId, date: isoToDate(dateIso) },
+  });
+}
+
+/**
+ * Whether a child is sick on a date (ChildAbsence) and the school holidays of
+ * its school that include the date.
+ */
+export async function findChildDayStatus(childId: string, dateIso: string) {
+  const date = isoToDate(dateIso);
+  const [absence, child] = await Promise.all([
+    prisma.childAbsence.findUnique({
+      where: { childId_date: { childId, date } },
+      select: { id: true },
+    }),
+    prisma.child.findUnique({
+      where: { id: childId },
+      select: {
+        school: {
+          select: {
+            holidayPlan: {
+              select: {
+                holidays: {
+                  where: { startDate: { lte: date }, endDate: { gte: date } },
+                  select: { name: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    }),
+  ]);
+  return {
+    absent: absence !== null,
+    holidays: child?.school?.holidayPlan?.holidays ?? [],
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Transitional: the block-by-block editing of the calendar until it saves
 // whole days (setScheduleDay). Removed with that change.

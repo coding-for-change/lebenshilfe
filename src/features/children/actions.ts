@@ -11,10 +11,12 @@ import type {
   AbsenceInput,
   AssignmentInput,
   CreateChildInput,
+  DayScheduleInput,
   ScheduleInput,
   UpdateChildInput,
   UpdateVertretungInput,
   VertretungInput,
+  WeeklyPlanInput,
   WorkEventInput,
   UpdateWorkEventInput,
   HistoryQuery,
@@ -83,6 +85,51 @@ export const deleteAssignmentAction = serverAction(async (id: string) => {
   return { success: true as const };
 });
 
+// Stundenplan. The weekly plan is edited as a whole ("gültig ab"); the
+// calendar only changes single dates. The SB app ("/") shows the Stundenplan
+// too, so both routes are revalidated.
+function revalidateSchedule() {
+  revalidatePath(ROUTE);
+  revalidatePath("/");
+}
+
+export const saveWeeklyPlanAction = serverAction(
+  async (input: WeeklyPlanInput) => {
+    await requireAdmin();
+    await ChildrenFacade.saveWeeklyPlan(input);
+    revalidateSchedule();
+    return { success: true as const };
+  },
+);
+
+/** Start dates of plan versions (on or after `validFrom`) a save replaces. */
+export const listPlanVersionsFromAction = serverAction(
+  async (childId: string, validFrom: string) => {
+    await requireAdmin();
+    return ChildrenFacade.listPlanVersionsFrom(childId, validFrom);
+  },
+);
+
+export const setDayScheduleAction = serverAction(
+  async (input: DayScheduleInput) => {
+    await requireAdmin();
+    await ChildrenFacade.setDaySchedule(input);
+    revalidateSchedule();
+    return { success: true as const };
+  },
+);
+
+export const resetDayScheduleAction = serverAction(
+  async (childId: string, date: string) => {
+    await requireAdmin();
+    await ChildrenFacade.resetDaySchedule(childId, date);
+    revalidateSchedule();
+    return { success: true as const };
+  },
+);
+
+// Transitional: the calendar's block-by-block editing, until it saves whole
+// days with setDayScheduleAction.
 export const createScheduleAction = serverAction(
   async (input: ScheduleInput) => {
     await requireAdmin();

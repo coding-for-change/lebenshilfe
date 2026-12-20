@@ -966,16 +966,16 @@ function shellAsk(why, target, mentioned, how, unsure = false) {
   const standsFor = unsure || /^git |[$`]/.test(target);
   const named =
     fileNamed(target) !== undefined ? target : standsFor ? mentioned : null;
+  const file = named && fileNamed(named);
   const [part, risk] =
-    (named && ABOUT[fileNamed(named)]) ??
+    (file && ABOUT[file]) ??
     (guard.isHooksFolder(target)
       ? guard.HOOKS_FOLDER
       : ["the Server Action guard files", FILES_RISK]);
-  return ask(
-    why,
-    { verb: "May change", part, file: guard.shownWord(named ?? target), how },
-    risk,
-  );
+  // An absolute path stands for the guarded file it names (/tmp/e/AGENTS.md).
+  const shown =
+    file && /^[/~]/.test(named) ? file : guard.shownWord(named ?? target);
+  return ask(why, { verb: "May change", part, file: shown, how }, risk);
 }
 
 /**
@@ -984,7 +984,7 @@ function shellAsk(why, target, mentioned, how, unsure = false) {
  * refused; one that may change a guarded file in a way the guard cannot
  * show asks.
  */
-export function commandChange(command) {
+export function commandChange(command, cwd) {
   let commands;
   try {
     commands = guard.simpleCommands(command);
@@ -1002,22 +1002,27 @@ export function commandChange(command) {
   }
   if (guard.isReadOnly(command)) return null;
   // What the commands write themselves, as the dependency guard reads it.
+  const guarded = (w, options) => isGuarded(w.text, options);
+  const maybe = [];
   for (const c of commands) {
     for (const write of guard.writesOf(c)) {
       if (write.code !== undefined) {
         // Code that may only print is asked about below.
         const found = guard.inlineWrite(write.code, GUARDED_NAMES);
         if (found?.sure) return guard.refuse(found.file, "with inline code");
-      } else if (
-        write.target !== undefined &&
-        !write.git &&
-        !(
-          write.ifDirectory &&
-          !isGuarded(write.ifDirectory.text, { tree: true })
-        ) &&
-        isGuarded(write.target.text, { tree: write.tree })
-      ) {
-        return guard.refuse(write.target.text);
+      } else if (write.target !== undefined && !write.git) {
+        const judged = guard.judgeWrite(write, cwd, guarded);
+        if (judged?.refuse) return guard.refuse(judged.refuse);
+        if (judged?.ask) {
+          maybe.push(
+            shellAsk(
+              shell(write.target.text),
+              judged.file,
+              null,
+              guard.VIA_SHELL,
+            ),
+          );
+        }
       }
     }
   }
@@ -1036,7 +1041,11 @@ export function commandChange(command) {
       );
     }
   }
-  return null;
+  // for f in AGENTS.md; do … $f …: the variable may stand for the file.
+  const looped = guard.loopOver(commands, (w) => namesGuarded(w));
+  if (looped)
+    maybe.push(shellAsk(shell(looped), looped, null, guard.VIA_SHELL));
+  return maybe[0] ?? null;
 }
 
 /**
@@ -1117,7 +1126,7 @@ export function findingOf(
     if (tool === "Bash") {
       return loadError
         ? withoutReader(loadError)
-        : commandChange(String(args.command ?? ""));
+        : commandChange(String(args.command ?? ""), input.cwd);
     }
     if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
       const path = normalise(String(args.file_path ?? ""));

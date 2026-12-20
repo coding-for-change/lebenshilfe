@@ -5,7 +5,8 @@
 // settings in vitest.config.mts (raising a threshold is fine) or which test
 // files it runs (include, exclude, projects), create or change another Vitest
 // config, change the coverage scope, the changed-lines or quality-gate check,
-// the test-modes reporter,
+// the test-modes reporter, the e2e summary reporter (which decides whether
+// the browser tests count as passed),
 // their exceptions, the "test", "all-required" or "e2e" job in ci.yml (what
 // only makes them stricter is fine: a higher --min, steps added after the last
 // one that only run a command, a job added to the needs), the test:coverage
@@ -453,6 +454,12 @@ const CHECKS = [
     "the report of skipped and focused tests",
     CHECK_RISK,
   ],
+  // It decides whether the browser tests count as passed.
+  [
+    "scripts/e2e-summary-reporter.mjs",
+    "the report that decides whether the browser tests passed",
+    CHECK_RISK,
+  ],
   // Its comparison of a frozen job decides what the test gates accept as
   // stricter; the dependency guard asks about it too.
   [
@@ -492,7 +499,7 @@ const ABOUT = {
 };
 const GUARDED_FILES = Object.keys(ABOUT);
 const GUARDED_NAMES =
-  /vitest\.(?:config|workspace|projects)\.\w+|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|test-modes-reporter\.mjs|check-dependency-policy\.mjs|quality-gate-exceptions\.json|quality-gate-guard\.mjs|playwright\.config\.ts|AGENTS\.md|package\.json|workflows\/ci\.ya?ml/;
+  /vitest\.(?:config|workspace|projects)\.\w+|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|test-modes-reporter\.mjs|e2e-summary-reporter\.mjs|check-dependency-policy\.mjs|quality-gate-exceptions\.json|quality-gate-guard\.mjs|playwright\.config\.ts|AGENTS\.md|package\.json|workflows\/ci\.ya?ml/;
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
 const SKIP_COMMAND =
   /\b(?:it|test|describe|suite|bench)\s*(?:\.\s*|\[\s*["'`])(?:skip|only|todo|fails|skipIf|runIf)\b|\b[xf](?:it|test|describe)\s*\(/;
@@ -539,18 +546,18 @@ const skipsFromShell = (why, how) =>
  */
 function shellAsk(why, text, how) {
   const path = normalise(text);
+  const file = guard.namedFile(text, GUARDED_FILES, () => true);
   const [part, risk] =
     VITEST_CONFIGS.test(path) && basename(path) !== VITEST_CONFIG
       ? ["a second Vitest config", CONFIG_RISK]
-      : (ABOUT[guard.namedFile(text, GUARDED_FILES, () => true)] ??
+      : (ABOUT[file] ??
         (guard.isHooksFolder(text)
           ? guard.HOOKS_FOLDER
           : ["the test-gate files", GATES_RISK]));
-  return ask(
-    why,
-    { verb: "May change", part, file: guard.shownWord(text), how },
-    risk,
-  );
+  // An absolute path stands for the guarded file it names (/tmp/e/AGENTS.md).
+  const shown =
+    ABOUT[file] && /^[/~]/.test(path) ? file : guard.shownWord(text);
+  return ask(why, { verb: "May change", part, file: shown, how }, risk);
 }
 
 /**
@@ -559,7 +566,7 @@ function shellAsk(why, text, how) {
  * test file with `.fails` or `.todo`, is refused; one that may change a
  * guarded file in a way the guard cannot show, or skip tests, asks.
  */
-export function commandChange(command) {
+export function commandChange(command, cwd) {
   let commands;
   try {
     commands = guard.simpleCommands(command);
@@ -609,45 +616,39 @@ export function commandChange(command) {
             ),
           );
         }
-      } else if (
-        write.ifDirectory &&
-        !isGuardedWord(write.ifDirectory, { tree: true })
-      ) {
-        // A folder the guard cannot place may be the repository itself.
-        if (
-          guard.unplaced(write.ifDirectory.text) &&
-          isGuardedWord(write.target, { tree: write.tree })
-        ) {
+      } else {
+        // Where the target is and whether it is guarded, as the dependency
+        // guard judges it (the folder seen from cwd included).
+        const judged = guard.judgeWrite(write, cwd, isGuardedWord);
+        if (judged?.refuse) return guard.refuse(judged.refuse);
+        if (judged?.ask) {
           asks.push(
             shellAsk(
               shell(write.target.text),
-              write.target.text,
-              guard.VIA_SHELL,
+              judged.file,
+              judged.git ? guard.VIA_GIT : guard.VIA_SHELL,
             ),
           );
+        } else if (
+          CODE_FILE.test(write.target.text) &&
+          write.data.some((data) => FAILS_OR_TODO_COMMAND.test(data))
+        ) {
+          return FAILS_OR_TODO_FROM_SHELL;
+        } else if (
+          CODE_FILE.test(write.target.text) &&
+          write.data.some(skipsOrHides)
+        ) {
+          asks.push(skipsFromShell(SKIPS_FROM_SHELL, guard.VIA_SHELL));
+        } else if (judged?.dynamic) {
+          const file = mention();
+          if (file) asks.push(shellAsk(shell(file), file, guard.VIA_SHELL));
         }
-        continue;
-      } else if (isGuardedWord(write.target, { tree: write.tree })) {
-        if (!write.git) return guard.refuse(write.target.text);
-        asks.push(
-          shellAsk(shell(write.target.text), write.target.text, guard.VIA_GIT),
-        );
-      } else if (
-        CODE_FILE.test(write.target.text) &&
-        write.data.some((data) => FAILS_OR_TODO_COMMAND.test(data))
-      ) {
-        return FAILS_OR_TODO_FROM_SHELL;
-      } else if (
-        CODE_FILE.test(write.target.text) &&
-        write.data.some(skipsOrHides)
-      ) {
-        asks.push(skipsFromShell(SKIPS_FROM_SHELL, guard.VIA_SHELL));
-      } else if (write.target.dynamic) {
-        const file = mention();
-        if (file) asks.push(shellAsk(shell(file), file, guard.VIA_SHELL));
       }
     }
   }
+  // for f in vitest.config.mts; do … $f …: the variable may stand for it.
+  const looped = guard.loopOver(commands, isGuardedWord);
+  if (looped) asks.push(shellAsk(shell(looped), looped, guard.VIA_SHELL));
   return asks[0] ?? null;
 }
 
@@ -704,7 +705,9 @@ export function findingOf(input, { readFile = readCurrent } = {}) {
   const tool = input.tool_name;
   const args = input.tool_input ?? {};
   try {
-    if (tool === "Bash") return commandChange(String(args.command ?? ""));
+    if (tool === "Bash") {
+      return commandChange(String(args.command ?? ""), input.cwd);
+    }
     if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
       const path = normalise(String(args.file_path ?? ""));
       const before = readFile(path);
@@ -746,7 +749,7 @@ export function decide(input, options) {
 // dependency guard watch, and words that skip tests or hide code from the
 // coverage. Coarse on purpose: it only has to hold until the files are fixed.
 const FALLBACK_FILES =
-  /vitest\.(?:config|workspace|projects)\.|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|test-modes-reporter\.mjs|check-dependency-policy\.mjs|quality-gate-exceptions\.json|dependency-overrides\.json|quality-gate-guard\.mjs|dependency-guard\.mjs|workflows\/ci\.ya?ml|package\.json|\.npmrc|AGENTS\.md|\.claude\/settings/;
+  /vitest\.(?:config|workspace|projects)\.|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|test-modes-reporter\.mjs|e2e-summary-reporter\.mjs|check-dependency-policy\.mjs|quality-gate-exceptions\.json|dependency-overrides\.json|quality-gate-guard\.mjs|dependency-guard\.mjs|workflows\/ci\.ya?ml|package\.json|\.npmrc|AGENTS\.md|\.claude\/settings/;
 const FALLBACK_SKIPS =
   /\b(?:it|test|describe|suite|bench)\s*\.\s*(?:skip|only|todo|fails|skipIf|runIf)\b|\b[xf](?:it|test|describe)\s*\(|\bskip\s*\(|\b(?:v8|c8|istanbul)\s+ignore\b|\bnode:coverage\s+(?:ignore|disable)\b/i;
 

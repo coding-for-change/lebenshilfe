@@ -230,6 +230,39 @@ describe("command lines that only read", () => {
     expect(await prompt(bash(command))).toMatch(/^May change /);
   });
 
+  // Normal work that asked in 9eb8e42 and has no reason to (its re-review):
+  // a copy to a folder outside the repository, which cannot be it, and Node
+  // options that load no code.
+  it.each([
+    ["cp package.json /tmp/package.json.bak"],
+    ["cp vitest.config.mts /tmp/vitest.config.bak"],
+    ["cp package.json ~/backups/"],
+    ["cp package.json ~/backups/package.json"],
+    ["cp -R src /tmp/src-copy"],
+    ["NODE_OPTIONS=--max-old-space-size=8192 npm run build"],
+    ["NODE_OPTIONS='--max-old-space-size=4096' npx vitest run"],
+    ["npm test --node-options=--max-old-space-size=4096"],
+    ["npm test --node-opt --max-old-space-size=4096"],
+    ['for f in AGENTS.md package.json; do wc -l "$f"; done'],
+  ])("lets `%s` through", (command) => {
+    for (const mode of ["default", "bypassPermissions"]) {
+      expect(answers(bash(command), mode)).toEqual({
+        dependency: null,
+        quality: null,
+        action: null,
+      });
+    }
+  });
+
+  it("asks once, in one sentence, about a copy of a Server Action guard file", async () => {
+    expect(await prompt(bash("cp AGENTS.md /tmp/agents.md"))).toBe(
+      `May change the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.${ASKED}`,
+    );
+    expect(await prompt(bash("cp /tmp/e/AGENTS.md $D"))).toBe(
+      `May change the npm override and audit rules (section 7), the test-gate rules (section 7) and the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.${ASKED}`,
+    );
+  });
+
   it.each([
     // Anything of these makes a line not read-only.
     ["cat AGENTS.md\ncat package.json"],
@@ -417,8 +450,10 @@ describe("writes that hide from a quick look (review of #486)", () => {
     ["cp /tmp/e/AGENTS.md /work/app"],
     ["cp /tmp/e/AGENTS.md ../app"],
     ["cp /tmp/e/AGENTS.md ~/src/app"],
-    ["cp /tmp/e/package.json /work/app"],
-    ["cp /tmp/e/vitest.config.mts ../app"],
+    // The session's directory (cwd) is /repo: these are the repository.
+    ["cp /tmp/e/package.json /repo"],
+    ["cp /tmp/e/vitest.config.mts ../repo"],
+    ["cp /tmp/e/package.json $D"],
     // sort: a long option that takes a value swallows --, then -o writes.
     ["sort --temporary-directory -- -o AGENTS.md x"],
     ["sort --temp -- -o AGENTS.md x"],
@@ -452,6 +487,45 @@ describe("writes that hide from a quick look (review of #486)", () => {
     // Only the time changes, but it creates a missing file.
     ["touch AGENTS.md"],
     ["touch .npmrc"],
+    // The re-review of 9eb8e42. The tools npm scripts run, with their
+    // options after --.
+    ["npm run lint -- -o AGENTS.md"],
+    ["npm run lint -- --output-file AGENTS.md"],
+    ["npm run lint -- --cache --cache-location AGENTS.md"],
+    ["npm run format:check -- --cache-location=.npmrc"],
+    ["npm test -- --outputFile=AGENTS.md"],
+    ["npm run test:coverage -- --outputFile.json=package.json"],
+    ["npm run build -- --out AGENTS.md"],
+    // A loop whose variable may stand for a guarded file in a write.
+    ["for f in AGENTS.md; do npm run lint -- -o $f; done"],
+    ["for f in AGENTS.md; do sed -n p $f; done"],
+    ["for f in package.json; do cp /tmp/x $f; done"],
+    ["for f in vitest.config.mts; do npx prettier --write $f; done"],
+    // Node options that load code, in npm's short spellings too.
+    ["npm test --node-opt='--import data:text/javascript;base64,eA=='"],
+    ["npm test --node-o '--require ./x.js'"],
+    ["NODE_OPTIONS='-r ./x.js' npm test"],
+    ["export NODE_OPTIONS='--loader ./x.mjs'; npm test"],
+    ["env NODE_OPTIONS=--eval=1 npx vitest run"],
+    ["node --import ' data:text/javascript,1' -e 0"],
+    // A whole folder copied into the repository, named in another way.
+    ["cp -R /tmp/e/ /repo"],
+    ["cp -R /tmp/e/ ../repo"],
+    ["rsync -a /tmp/e/ /repo"],
+    ["ditto /tmp/e /repo"],
+    ["ditto /tmp/e ../repo"],
+    ["ditto /tmp/e ."],
+    ["cp -R /tmp/e/ /repo/.claude"],
+    ["rsync -a /tmp/e/ .."],
+    // Options and variables the reader cannot read for certain.
+    ["uniq --all-repeated x package.json"],
+    ["uniq --a x package.json"],
+    ["uniq --all-repeated=prepend x vitest.config.mts"],
+    ["install -S /tmp/e/package.json ."],
+    ["O=-opackage.json; sort $O x"],
+    ["sort $O vitest.config.mts"],
+    // The settings in the home folder switch hooks off too.
+    ["cp /tmp/x ~/.claude/settings.json"],
   ])("asks about or refuses `%s`", (command) => {
     expect(dependency.isReadOnly(command)).toBe(false);
     for (const mode of ["default", "bypassPermissions"]) {
@@ -640,14 +714,60 @@ describe("the shell reader", () => {
     expect(read("- c")).toEqual([[], ["-", "c"], false]);
   });
 
-  it("knows which folders it cannot place", () => {
-    expect(dependency.unplaced("/work/app")).toBe(true);
-    expect(dependency.unplaced("~/app")).toBe(true);
-    expect(dependency.unplaced("../app")).toBe(true);
-    expect(dependency.unplaced("a/../b")).toBe(true);
-    expect(dependency.unplaced("$D")).toBe(true);
-    expect(dependency.unplaced("other/dir")).toBe(false);
-    expect(dependency.unplaced("x..y")).toBe(false);
+  it("places a path from the session's directory", () => {
+    const where = (text, cwd = "/work/repo/src", root = "/work/repo") => {
+      const found = dependency.placed(
+        { text, dynamic: text.includes("$"), quoted: false },
+        cwd,
+        root,
+      );
+      return Object.keys(found)
+        .filter((key) => key !== "word" && found[key])
+        .concat(found.word.text)
+        .join(" ");
+    };
+    expect(where("other/dir")).toBe("other/dir");
+    expect(where("x..y")).toBe("x..y");
+    expect(where("$D/x")).toBe("unknown $D/x");
+    expect(where("..")).toBe("resolved root .");
+    expect(where("../AGENTS.md")).toBe("resolved AGENTS.md");
+    expect(where("/work/repo/.claude")).toBe("resolved .claude");
+    expect(where("/work")).toBe("ancestor /work");
+    expect(where("../..")).toBe("ancestor ../..");
+    expect(where("/tmp/x.bak")).toBe("outside /tmp/x.bak");
+    expect(where("/work/repo2/package.json")).toBe(
+      "outside /work/repo2/package.json",
+    );
+    // Hook settings outside the repository switch hooks off too.
+    expect(where("/home/dev/.claude/settings.json")).toBe(
+      "/home/dev/.claude/settings.json",
+    );
+    expect(where("/tmp/x", null)).toBe("unknown /tmp/x");
+    expect(where("~other/x")).toBe("unknown ~other/x");
+    const home = process.env.HOME;
+    try {
+      process.env.HOME = "/work";
+      expect(where("~/repo/AGENTS.md")).toBe("resolved AGENTS.md");
+      expect(where("~/backups/")).toBe("outside ~/backups/");
+      delete process.env.HOME;
+      expect(where("~/x")).toBe("unknown ~/x");
+    } finally {
+      process.env.HOME = home;
+    }
+  });
+
+  it("finds the repository from the session's directory", () => {
+    const dirs = new Set(["/work/repo/.git"]);
+    const exists = (path) => dirs.has(path);
+    expect(dependency.repositoryRoot("/work/repo/src/lib", exists)).toBe(
+      "/work/repo",
+    );
+    expect(dependency.repositoryRoot("/elsewhere/x", exists)).toBe(
+      "/elsewhere/x",
+    );
+  });
+
+  it("knows the .claude folder", () => {
     expect(dependency.isHooksFolder(".claude/")).toBe(true);
     expect(dependency.isHooksFolder("/x/.claude")).toBe(true);
     expect(dependency.isHooksFolder(".claude/hooks")).toBe(false);

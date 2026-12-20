@@ -1147,13 +1147,38 @@ describe("Bash", () => {
     expectAllowed(bash(command));
   });
 
-  // /tmp/x.bak may be a folder, and a folder the guard cannot place may be
-  // the repository itself (/work/app, ../app): cp of a guarded file there
-  // asks (review of 158a4e6).
-  it("asks about a copy of a guarded file into a folder it cannot place", () => {
+  // The guard places a folder from the session's directory: one outside the
+  // repository cannot be it, one that resolves to it is it, and one it cannot
+  // resolve (a variable) may be it (reviews of 158a4e6 and 9eb8e42).
+  it("places the folder a guarded file is copied into", () => {
+    expectAllowed(bash("cp vitest.config.mts /tmp/vitest.config.mts.bak"));
+    expectAllowed(bash("cp vitest.config.mts ~/backups/"));
+    expectShellRefused(
+      bash("cp /tmp/e/vitest.config.mts ../repo"),
+      "../repo/vitest.config.mts",
+    );
     expectAsked(
-      bash("cp vitest.config.mts /tmp/vitest.config.mts.bak"),
-      "may change /tmp/vitest.config.mts.bak/vitest.config.mts from the shell",
+      bash('cp /tmp/e/vitest.config.mts "$D"'),
+      "may change /tmp/e/vitest.config.mts from the shell",
+    );
+  });
+
+  it("asks before the e2e summary reporter changes, which decides whether the browser tests passed", () => {
+    expect(
+      expectAsked(
+        edit("scripts/e2e-summary-reporter.mjs", "", "// x\n"),
+        "changes the enforcement of the test gates (e2e-summary-reporter.mjs)",
+      ),
+    ).toBe(
+      "Changes the report that decides whether the browser tests passed in scripts/e2e-summary-reporter.mjs. A weaker check lets untested code pass CI. Approve only if Claude has explained this change in the chat first.",
+    );
+    expectShellRefused(
+      bash("echo x > scripts/e2e-summary-reporter.mjs"),
+      "scripts/e2e-summary-reporter.mjs",
+    );
+    expectAsked(
+      bash("git checkout -- scripts/e2e-summary-reporter.mjs"),
+      "may change scripts/e2e-summary-reporter.mjs from the shell",
     );
   });
 

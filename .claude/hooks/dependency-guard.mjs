@@ -48,7 +48,14 @@
 // dependency-guard.test.mjs); main() reads stdin, agrees with the other
 // guards who asks, and writes the answer.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
@@ -1098,9 +1105,10 @@ const joinedWord = (directory, source) => ({
  * Writes of cp, mv, ln, install and rsync: the destination; into a directory,
  * each source's name there (with `ifDirectory` when the destination may be
  * a file instead); a source ending in `/` or `/.` (its contents), the
- * destination's whole tree; for mv, the sources too.
+ * destination's whole tree (for ditto every source: it copies contents);
+ * for mv, the sources too.
  */
-function copyWrites(args, values, { move = false } = {}) {
+function copyWrites(args, values, { move = false, contents = false } = {}) {
   const opts = getopt(args, ["-t", "--target-directory", ...values]);
   const directory = opts.values("-t", "--target-directory").at(-1);
   let sources = opts.operands;
@@ -1120,8 +1128,8 @@ function copyWrites(args, values, { move = false } = {}) {
   const writes = [{ target: destination, data: [] }];
   for (const source of sources) {
     if (move) writes.push({ target: source, tree: true, data: [] });
-    if (/(^|\/)\.?$/.test(source.text)) {
-      writes.push({ target: destination, tree, data: [] });
+    if (contents || /(^|\/)\.?$/.test(source.text)) {
+      writes.push({ target: destination, tree: tree || contents, data: [] });
     } else {
       writes.push({
         target: joinedWord(destination, source),
@@ -1141,7 +1149,8 @@ const PERL_VALUES = ["-e", "-E", "-I", "-M", "-m"];
 const COPY_VALUES = {
   // -S is a flag in macOS cp (GNU's suffix is --suffix there too).
   cp: ["--suffix"],
-  install: ["-m", "--mode", "-o", "--owner", "-g", "--group", "-S", "--suffix"],
+  // -S is "safe copy", a flag, in macOS install (see writesOf()).
+  install: ["-m", "--mode", "-o", "--owner", "-g", "--group", "--suffix"],
   ln: ["-S", "--suffix"],
   rsync: [
     "-e",
@@ -1373,8 +1382,15 @@ export function readOptions(args, spec) {
       rest !== undefined && rest !== ""
         ? { ...args[i], text: rest }
         : args[++i];
+    // A variable or a brace expansion may hide an option (O=-oFILE; sort $O).
+    if (args[i].dynamic) {
+      unknown = true;
+      operands.push(args[i]);
+      continue;
+    }
     if (text === "--") {
       operands.push(...args.slice(i + 1));
+      if (args.slice(i + 1).some((arg) => arg.dynamic)) unknown = true;
       break;
     }
     if (text.startsWith("--")) {
@@ -1470,10 +1486,11 @@ const UNIQ_OPTIONS = {
     "--skip-fields": "value",
     "--skip-chars": "value",
     "--check-chars": "value",
-    "--all-repeated": "value",
-    "--group": "value",
     ...Object.fromEntries(
       [
+        // Their argument is optional, and only given with =.
+        "--all-repeated",
+        "--group",
         "--count",
         "--repeated",
         "--unique",
@@ -1556,10 +1573,43 @@ const TOOLS = new Set([
 const TOOL_OUTPUT =
   /^--(output-?file|outputFile(?:\.\w+)?|cache-location|cache-file|coverage\.reports-?[dD]irectory|outDir|outFile|tsBuildInfoFile|declarationDir)(?:=(.*))?$/s;
 
-/** What a test runner, linter or formatter writes through its options. */
+// The npm scripts whose tool the guard knows: what follows `--` goes to
+// vitest (test, test:coverage), eslint (lint) or prettier (format:check).
+const NPM_TOOL_SCRIPTS = new Set([
+  "test",
+  "test:coverage",
+  "lint",
+  "format:check",
+]);
+
+/**
+ * What a test runner, linter or formatter writes through its options, also
+ * when npm runs it as a script; the arguments of any other npm script are
+ * unknown.
+ */
 function toolWrites(base, args) {
   const writes = [];
-  const eslint = base === "eslint" || args.some((arg) => arg.text === "eslint");
+  const texts = args.map((arg) => arg.text);
+  const script =
+    base !== "npm"
+      ? undefined
+      : /^(test|t)$/.test(texts[0] ?? "")
+        ? "test"
+        : /^(run|run-script)$/.test(texts[0] ?? "")
+          ? texts[1]
+          : undefined;
+  if (
+    script !== undefined &&
+    !NPM_TOOL_SCRIPTS.has(script) &&
+    texts.indexOf("--") !== -1 &&
+    texts.indexOf("--") < texts.length - 1
+  ) {
+    writes.push({ unknown: `npm run ${script} with arguments for its tool` });
+  }
+  const eslint =
+    base === "eslint" ||
+    script === "lint" ||
+    args.some((arg) => arg.text === "eslint");
   args.forEach((arg, k) => {
     const output = TOOL_OUTPUT.exec(arg.text);
     const target =
@@ -1652,10 +1702,19 @@ export function writesOf(command) {
     case "ditto":
     case "mv":
       writes.push(
-        ...copyWrites(args, COPY_VALUES[base], { move: base === "mv" }),
+        ...copyWrites(args, COPY_VALUES[base], {
+          move: base === "mv",
+          contents: base === "ditto",
+        }),
       );
-      if (base === "cp" && readOptions(args, CP_OPTIONS).unknown) {
-        writes.push({ unknown: "cp with an option the guard cannot read" });
+      if (
+        (base === "cp" && readOptions(args, CP_OPTIONS).unknown) ||
+        // -S: "safe copy" on macOS, a suffix with a value in GNU.
+        (base === "install" && args.some((arg) => /^-[^-]*S/.test(arg.text)))
+      ) {
+        writes.push({
+          unknown: `${base} with an option the guard cannot read`,
+        });
       }
       break;
     case "rm":
@@ -2215,14 +2274,127 @@ export const HOOKS_FOLDER = [
 ];
 
 /**
- * Whether a folder word may be any folder, the repository or a guarded one
- * by another name: an absolute path, ~/..., one with .., or a variable. A
- * relative path without .. is a folder below the current one.
+ * The repository the session works in: the nearest folder from `cwd` up
+ * that holds a .git (a folder, or a file in a worktree); `cwd` without one.
  */
-export const unplaced = (text) => {
-  const path = normalise(text);
-  return /^[/~$]/.test(path) || /(^|\/)\.\.(\/|$)|\$/.test(path);
-};
+export function repositoryRoot(cwd, exists = existsSync) {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (exists(join(dir, ".git"))) return dir;
+    if (dirname(dir) === dir) return cwd;
+  }
+}
+
+/**
+ * Where a path word points, seen from the session's directory `cwd`:
+ * - { word }: a relative path without .. (below the current folder), as
+ *   the guards read it;
+ * - { word, unknown }: a variable, or a path the guard cannot resolve (no
+ *   cwd, ~user);
+ * - { word, resolved, root }: below the repository; `word` is then the path
+ *   in it ("." for the repository itself, `root`);
+ * - { word, ancestor }: a folder above the repository, which holds it;
+ * - { word, outside }: anywhere else, so none of the repository's files
+ *   (but a .claude/settings file outside still counts: ~/.claude/settings.json
+ *   switches hooks off too).
+ */
+export function placed(
+  target,
+  cwd,
+  root = typeof cwd === "string" ? repositoryRoot(cwd) : undefined,
+) {
+  const text = normalise(target.text);
+  if (target.dynamic || text.includes("$"))
+    return { word: target, unknown: true };
+  if (!/^[/~]|(^|\/)\.\.(\/|$)/.test(text)) return { word: target };
+  const home = process.env.HOME;
+  const path = /^~(\/|$)/.test(text)
+    ? home && `${home}${text.slice(1)}`
+    : /^~/.test(text)
+      ? undefined
+      : text;
+  if (typeof cwd !== "string" || !path) return { word: target, unknown: true };
+  const where = resolve(cwd, path);
+  const inside = relative(root, where);
+  if (!inside.startsWith("..") && !isAbsolute(inside)) {
+    return {
+      word: { ...target, text: inside || "." },
+      resolved: true,
+      root: inside === "",
+    };
+  }
+  const above = relative(where, root);
+  if (!above.startsWith("..") && !isAbsolute(above))
+    return { word: target, ancestor: true };
+  return /(^|\/)\.claude\/settings(\.local)?\.json$/.test(text)
+    ? { word: target }
+    : { word: target, outside: true };
+}
+
+/**
+ * What a write with a target (writesOf()) means for a guard whose files
+ * `isGuarded(word, { tree })` matches, seen from `cwd`: null (none of them),
+ * { refuse } (it writes one for certain: the word), { ask, file, git } (it
+ * may: the file to show), or { dynamic } (a target the guard cannot read).
+ */
+export function judgeWrite(write, cwd, isGuarded) {
+  const target = placed(write.target, cwd);
+  if (target.outside) return null;
+  if (write.ifDirectory) {
+    const folder = placed(write.ifDirectory, cwd);
+    if (folder.outside) return null;
+    // cp x dir: dir/x is a guarded file only in the repository itself or a
+    // guarded folder; a folder the guard cannot place may be one.
+    if (!folder.root && !isGuarded(folder.word, { tree: true })) {
+      return (folder.unknown || folder.ancestor) &&
+        isGuarded(target.word, { tree: write.tree })
+        ? {
+            ask: true,
+            file: basename(normalise(target.word.text).replace(/\/+$/, "")),
+          }
+        : null;
+    }
+  }
+  // A folder above the repository holds it.
+  if (target.ancestor) {
+    return write.tree ? { ask: true, file: write.target.text } : null;
+  }
+  if (!isGuarded(target.word, { tree: write.tree })) {
+    return write.target.dynamic ? { dynamic: true } : null;
+  }
+  if (write.git) return { ask: true, git: true, file: write.target.text };
+  // A whole folder written into the repository by another name (/abs/repo,
+  // ../repo) asks; ".claude" or "." as written is refused below.
+  if (target.resolved && write.tree) {
+    return { ask: true, file: target.word.text };
+  }
+  return { refuse: write.target.text };
+}
+
+/** Whether one simple command (simpleCommands()) is a plain read of isReadOnly(). */
+const plainRead = (command) =>
+  command.name !== undefined &&
+  command.assignments.length === 0 &&
+  command.redirects.every(
+    ({ op, target }) =>
+      !OUTPUT_REDIRECTS.has(op) || /^(\d+|-|\/dev\/null)$/.test(target.text),
+  ) &&
+  Object.hasOwn(READ_ONLY, command.name) &&
+  READ_ONLY[command.name](command.args);
+
+/**
+ * The first word of a for loop's list that `matches` (a guarded file) when
+ * the line also runs anything but plain reads: the loop's variable may then
+ * stand for that file in a write (for f in AGENTS.md; do … -o $f). Null
+ * otherwise.
+ */
+export function loopOver(commands, matches) {
+  if (commands.every((c) => c.name === "for" || plainRead(c))) return null;
+  for (const head of commands.filter((c) => c.name === "for")) {
+    const hit = head.args.slice(2).find(matches);
+    if (hit) return hit.text;
+  }
+  return null;
+}
 
 /** "this folder" for ".", else the word as written. */
 export const shownWord = (text) =>
@@ -2246,11 +2418,10 @@ function shellAsk(why, text, how) {
     (isHooksFolder(text)
       ? HOOKS_FOLDER
       : ["the dependency policy files", AUDIT_RISK]);
-  return ask(
-    why,
-    { verb: "May change", part, file: shownWord(text), how },
-    risk,
-  );
+  // /tmp/e/AGENTS.md on a line that may put it into the repository stands
+  // for AGENTS.md.
+  const shown = ABOUT[file] && /^[/~]/.test(text) ? file : shownWord(text);
+  return ask(why, { verb: "May change", part, file: shown, how }, risk);
 }
 
 /**
@@ -2298,7 +2469,11 @@ export function mentionedFile(commands, matches, names) {
       ...(command.name === undefined ? [] : [word(command.name)]),
       ...command.args,
       ...command.redirects.map((redirect) => redirect.target),
-      ...command.assignments.map((text) => word(text.replace(ASSIGNMENT, ""))),
+      // The value of a variable may sit in a longer word (O=-opackage.json).
+      ...command.assignments.map((text) => ({
+        ...word(text.replace(ASSIGNMENT, "")),
+        dynamic: true,
+      })),
     ];
     for (const candidate of words) {
       if (matches(candidate)) {
@@ -2465,7 +2640,7 @@ const shell = (what) =>
  * refused (a deny finding); one that may change a guarded file in a way the
  * guard cannot show asks.
  */
-export function commandChange(command) {
+export function commandChange(command, cwd) {
   let commands;
   try {
     commands = simpleCommands(command);
@@ -2503,32 +2678,27 @@ export function commandChange(command) {
       } else if (write.unknown !== undefined) {
         const file = guardedMention(commands);
         if (file) asks.push(shellAsk(shell(file), file, via(write)));
-      } else if (
-        write.ifDirectory &&
-        !isGuardedWord(write.ifDirectory, { tree: true })
-      ) {
-        // cp x dir: only a guarded folder makes dir/x a guarded file, unless
-        // the guard cannot tell which folder dir is (/abs/repo, ../repo).
-        if (
-          unplaced(write.ifDirectory.text) &&
-          isGuardedWord(write.target, { tree: write.tree })
-        ) {
+      } else {
+        const judged = judgeWrite(write, cwd, isGuardedWord);
+        if (judged?.refuse) return refuse(judged.refuse);
+        if (judged?.ask) {
           asks.push(
-            shellAsk(shell(write.target.text), write.target.text, VIA_SHELL),
+            shellAsk(
+              shell(write.target.text),
+              judged.file,
+              judged.git ? VIA_GIT : VIA_SHELL,
+            ),
           );
+        } else if (judged?.dynamic) {
+          const file = guardedMention(commands);
+          if (file) asks.push(shellAsk(shell(file), file, VIA_SHELL));
         }
-        continue;
-      } else if (isGuardedWord(write.target, { tree: write.tree })) {
-        if (!write.git) return refuse(write.target.text);
-        asks.push(
-          shellAsk(shell(write.target.text), write.target.text, VIA_GIT),
-        );
-      } else if (write.target.dynamic) {
-        const file = guardedMention(commands);
-        if (file) asks.push(shellAsk(shell(file), file, VIA_SHELL));
       }
     }
   }
+  // for f in AGENTS.md; do … $f …: the variable may stand for the file.
+  const looped = loopOver(commands, isGuardedWord);
+  if (looped) asks.push(shellAsk(shell(looped), looped, VIA_SHELL));
   return asks[0] ?? null;
 }
 
@@ -2536,19 +2706,36 @@ export function commandChange(command) {
 // npm's --node-options (in any spelling, also as NODE_OPTIONS) and a data:
 // URL for --import or --loader.
 const NODE_RUNNERS = /^(node|nodejs|npm|npx|pnpm|yarn|tsx|bun)$/;
-const HIDDEN_CODE_WORD = /node[-_]options|(?:^|=)data:/i;
+// npm's --node-options in any unique start (--node-o, --node_opt=...).
+const NODE_OPTIONS_FLAG = /^--node[-_]o[\w-]*(?:=(.*))?$/is;
+const NODE_OPTIONS_VARIABLE =
+  /^(?:NODE_OPTIONS|npm_config_node_options)=(.*)$/is;
+// What makes Node load code: --import, --require (-r), --loader,
+// --experimental-loader, --eval (-e), --print (-p), a data: URL.
+// --max-old-space-size and the like load nothing.
+const LOADS_CODE =
+  /(?:^|[\s=])(?:--(?:import|require|loader|experimental-loader|eval|print)\b|-[rep](?:\s|$|=)|data:)/i;
 
 /** Whether a command starts Node with code the guard cannot read. */
 function runsHiddenCode(command, exported) {
-  return (
-    command.name !== undefined &&
-    NODE_RUNNERS.test(basename(command.name)) &&
-    [
-      ...command.args.map((arg) => arg.text),
-      ...command.assignments,
-      ...exported,
-    ].some((text) => HIDDEN_CODE_WORD.test(text))
-  );
+  if (
+    command.name === undefined ||
+    !NODE_RUNNERS.test(basename(command.name))
+  ) {
+    return false;
+  }
+  const values = [
+    ...command.args.flatMap((arg, k) => {
+      const flag = NODE_OPTIONS_FLAG.exec(arg.text);
+      if (flag === null)
+        return /(?:^|[\s=])data:/i.test(arg.text) ? [arg.text] : [];
+      return [flag[1] ?? command.args[k + 1]?.text ?? ""];
+    }),
+    ...[...command.assignments, ...exported].flatMap(
+      (text) => NODE_OPTIONS_VARIABLE.exec(text)?.[1] ?? [],
+    ),
+  ];
+  return values.some((value) => LOADS_CODE.test(value));
 }
 
 /** The finding that asks about such code, whatever files the line names. */
@@ -2609,7 +2796,9 @@ export function findingOf(input, { readFile = readCurrent } = {}) {
   const tool = input.tool_name;
   const args = input.tool_input ?? {};
   try {
-    if (tool === "Bash") return commandChange(String(args.command ?? ""));
+    if (tool === "Bash") {
+      return commandChange(String(args.command ?? ""), input.cwd);
+    }
     if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
       const path = normalise(String(args.file_path ?? ""));
       const before = lf(readFile(path));

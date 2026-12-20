@@ -105,13 +105,52 @@ describe("errorFields", () => {
     });
   });
 
-  it("does not trust a name or code that is not short text", () => {
+  it("does not trust a name or code that is not text", () => {
     expect(errorFields({ name: { email: "sam@example.test" } })).toEqual({
       errorName: "unknown",
       errorCode: null,
     });
+  });
+
+  it("logs a name or code that does not look like an identifier as unexpected", () => {
     expect(
-      errorFields({ name: "N".repeat(100), code: "C".repeat(100) }),
-    ).toEqual({ errorName: "N".repeat(64), errorCode: "C".repeat(64) });
+      errorFields({
+        name: "sam@example.test failed",
+        code: "user sam@example.test",
+      }),
+    ).toEqual({ errorName: "unexpected", errorCode: "unexpected" });
+    expect(errorFields({ name: "N".repeat(65), code: "C".repeat(65) })).toEqual(
+      { errorName: "unexpected", errorCode: "unexpected" },
+    );
+    expect(
+      errorFields({ name: "N".repeat(64), code: "ER_LOCK_WAIT_TIMEOUT" }),
+    ).toEqual({ errorName: "N".repeat(64), errorCode: "ER_LOCK_WAIT_TIMEOUT" });
+  });
+
+  // It runs in catch blocks that must go on, e.g. a sign-in whose audit
+  // record could not be written.
+  it("never throws, also for an error whose fields throw when read", () => {
+    const throwingGetter = {
+      get name(): string {
+        throw new Error("getter");
+      },
+    };
+    const throwingProxy = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error("proxy");
+        },
+      },
+    );
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+
+    for (const error of [throwingGetter, throwingProxy, revoked.proxy]) {
+      expect(errorFields(error)).toEqual({
+        errorName: "unreadable",
+        errorCode: null,
+      });
+    }
   });
 });

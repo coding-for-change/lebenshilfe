@@ -217,4 +217,29 @@ describe("sign-in events", () => {
       FALLBACK,
     );
   });
+
+  it("still goes through, and logs the record, when the error cannot be read", async () => {
+    db.createMany.mockRejectedValue(
+      new Proxy(new Error("database down"), {
+        get() {
+          throw new Error("unreadable error");
+        },
+      }),
+    );
+
+    await expect(
+      recordSignOut(client, { id: "session-1", userId: "user-1" }, ORIGIN),
+    ).resolves.toBeUndefined();
+
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "SIGN_OUT",
+        actorUserId: "user-1",
+        ipAddress: "203.0.113.20",
+        errorName: "unreadable",
+        errorCode: null,
+      }),
+      FALLBACK,
+    );
+  });
 });

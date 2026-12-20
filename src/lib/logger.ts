@@ -75,7 +75,8 @@ export const logger = pino({
       }),
 });
 
-const MAX_ERROR_FIELD = 64;
+// A class name or an error code, nothing that could be data.
+const IDENTIFIER = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 /**
  * What a log line says about an error: its name and code, e.g.
@@ -84,6 +85,11 @@ const MAX_ERROR_FIELD = 64;
  * of the call, and other libraries quote the data they failed on. The code is
  * Prisma's `code` (P2…), the `errorCode` of a Prisma initialization error
  * (P1001: database not reachable), or a Node code such as ECONNREFUSED.
+ *
+ * A name or code that does not look like an identifier is logged as
+ * "unexpected", so no library can put data into these fields. It never
+ * throws: it runs in catch blocks whose callers must go on (a sign-in whose
+ * record failed), so an error whose fields cannot be read gives "unreadable".
  */
 export function errorFields(error: unknown): {
   errorName: string;
@@ -92,16 +98,23 @@ export function errorFields(error: unknown): {
   if (typeof error !== "object" || error === null) {
     return { errorName: typeof error, errorCode: null };
   }
-  const { name, code, errorCode } = error as Record<string, unknown>;
-  const found = [code, errorCode].find(
-    (value) => typeof value === "string" || typeof value === "number",
-  );
-  return {
-    errorName:
-      typeof name === "string" ? name.slice(0, MAX_ERROR_FIELD) : "unknown",
-    errorCode:
-      found === undefined ? null : String(found).slice(0, MAX_ERROR_FIELD),
-  };
+  try {
+    const { name, code, errorCode } = error as Record<string, unknown>;
+    const found = [code, errorCode].find(
+      (value) => typeof value === "string" || typeof value === "number",
+    );
+    return {
+      errorName: typeof name === "string" ? identifier(name) : "unknown",
+      errorCode: found === undefined ? null : identifier(String(found)),
+    };
+  } catch {
+    // A getter or Proxy that throws on read.
+    return { errorName: "unreadable", errorCode: null };
+  }
+}
+
+function identifier(value: string): string {
+  return IDENTIFIER.test(value) ? value : "unexpected";
 }
 
 export type BusinessEvent =

@@ -10,9 +10,11 @@ import TestModesReporter from "./scripts/test-modes-reporter.mjs";
 // - src/**/*.test.tsx: React component tests, run in jsdom; tests/**/*.test.tsx
 //   for the DOM test setup itself.
 // - tests/unit: unit tests that span features.
-// - tests/db: tests against a real MySQL, only when TEST_DATABASE_URL points
-//   at a test database (see tests/test-database.ts); skipped otherwise, but in
-//   CI the run fails without it.
+// - tests/db: tests against a real MySQL, in the project "db". In CI the test
+//   job sets TEST_DATABASE_URL (see tests/test-database.ts). Locally, without
+//   it, the project's global setup (tests/db/global-setup.ts) starts a
+//   throwaway MySQL in Docker for the run, and only when the run has files
+//   below tests/db/; without Docker the run fails. They never skip.
 // A file named like a test that no project below runs fails the run
 // (tests/unit/test-files.test.ts).
 //
@@ -39,8 +41,8 @@ export default defineConfig({
     // Vitest's default reporters, plus a JSON report of every test and the
     // mode of every test (coverage/test-modes.json). In CI,
     // scripts/check-quality-gates.mjs reads both to fail the build when a test
-    // was skipped although the test database was there, or is marked `fails`,
-    // skipped, focused or to do in any spelling.
+    // was skipped, or is marked `fails`, skipped, focused or to do in any
+    // spelling.
     reporters: [...configDefaults.reporters, "json", new TestModesReporter()],
     outputFile: { json: "./coverage/test-report.json" },
     // The database tests share one database and empty it before each test,
@@ -58,6 +60,20 @@ export default defineConfig({
             "scripts/**/*.test.{ts,mjs}",
             ".claude/hooks/**/*.test.{ts,mjs}",
           ],
+          // The database tests run in the project "db" below.
+          exclude: [...configDefaults.exclude, "tests/db/**"],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "db",
+          environment: "node",
+          include: ["tests/db/**/*.test.ts"],
+          // Starts a throwaway MySQL when TEST_DATABASE_URL is not set. Vitest
+          // runs a project's global setup only when the run has files of that
+          // project, so a run of other test files starts nothing.
+          globalSetup: ["./tests/db/global-setup.ts"],
         },
       },
       {
@@ -78,18 +94,19 @@ export default defineConfig({
       exclude: coverageExclude,
       reporter: ["text-summary", "json", "json-summary", "lcov"],
       reportsDirectory: "./coverage",
-      // A floor for the whole codebase: the coverage measured when it was set,
-      // rounded down to whole percent. These may only be raised, never
+      // A floor for the whole codebase. These may only be raised, never
       // lowered. Raise them when coverage grows. New code is held to 80% of
       // its changed lines by scripts/check-changed-coverage.mjs, which keeps
-      // the totals going up.
-      // Last measured on test/infrastructure (#384), with the test database:
-      // statements 9.06%, branches 8.86%, functions 7.02%, lines 8.76%.
+      // the totals going up. Every run includes the database tests, locally
+      // too (the project "db" starts its own MySQL). The floor sits about one
+      // point below a full run, and only goes up. Last measured on main at
+      // a17a5ce (2026-12-20): statements 78.69%, branches 75.38%,
+      // functions 73.21%, lines 79.16%.
       thresholds: {
-        statements: 7,
-        branches: 6,
-        functions: 5,
-        lines: 7,
+        statements: 77,
+        branches: 74,
+        functions: 72,
+        lines: 78,
       },
     },
   },

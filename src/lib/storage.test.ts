@@ -273,3 +273,142 @@ describe("listObjectKeys", () => {
     expect(s3.send).not.toHaveBeenCalled();
   });
 });
+
+// The first bytes of a PNG file: its 8-byte signature and the start of the
+// IHDR chunk.
+const PNG = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+]);
+const SIGNATURE_KEY = "signatures/events/user-1/batch-1.png";
+
+describe("uploadSignaturePng", () => {
+  it("stores the image of a data URL without its prefix, as a private, unchanging PNG", async () => {
+    const { uploadSignaturePng } = await loadStorage();
+
+    await expect(
+      uploadSignaturePng(
+        SIGNATURE_KEY,
+        `data:image/png;base64,${PNG.toString("base64")}`,
+      ),
+    ).resolves.toBe(SIGNATURE_KEY);
+
+    expect(s3.send).toHaveBeenCalledTimes(1);
+    const [command] = s3.send.mock.calls[0];
+    expect(command.kind).toBe("PutObject");
+    expect(command.input).toEqual({
+      Bucket: "signatures-test",
+      Key: SIGNATURE_KEY,
+      Body: PNG,
+      ContentType: "image/png",
+      CacheControl: "private, max-age=31536000, immutable",
+    });
+  });
+
+  it("stores plain base64 as is", async () => {
+    const { uploadSignaturePng } = await loadStorage();
+
+    await uploadSignaturePng(SIGNATURE_KEY, PNG.toString("base64"));
+
+    const [command] = s3.send.mock.calls[0];
+    expect(command.input).toMatchObject({ Key: SIGNATURE_KEY, Body: PNG });
+  });
+
+  it("passes a failed upload on to the caller", async () => {
+    const { uploadSignaturePng } = await loadStorage();
+    s3.send.mockRejectedValueOnce(new Error("SlowDown"));
+
+    await expect(
+      uploadSignaturePng(SIGNATURE_KEY, PNG.toString("base64")),
+    ).rejects.toThrow("SlowDown");
+  });
+
+  it("throws and sends nothing when storage is not configured", async () => {
+    const { uploadSignaturePng } = await loadStorage({
+      ...CONFIGURED,
+      S3_SECRET_ACCESS_KEY: "",
+    });
+
+    await expect(
+      uploadSignaturePng(SIGNATURE_KEY, PNG.toString("base64")),
+    ).rejects.toThrow("not configured");
+    expect(s3.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("downloadObject", () => {
+  it("returns the stored bytes of the object in the configured bucket", async () => {
+    const { downloadObject } = await loadStorage();
+    s3.send.mockResolvedValueOnce({
+      Body: { transformToByteArray: async () => new Uint8Array(PNG) },
+    });
+
+    const bytes = await downloadObject(SIGNATURE_KEY);
+
+    expect(Buffer.isBuffer(bytes)).toBe(true);
+    expect(bytes).toEqual(PNG);
+    expect(
+      s3.send.mock.calls.map(([command]) => [command.kind, command.input]),
+    ).toEqual([
+      ["GetObject", { Bucket: "signatures-test", Key: SIGNATURE_KEY }],
+    ]);
+  });
+
+  it("throws, naming the key, when the response has no body", async () => {
+    const { downloadObject } = await loadStorage();
+    s3.send.mockResolvedValueOnce({});
+
+    await expect(downloadObject(SIGNATURE_KEY)).rejects.toThrow(
+      `S3-Objekt nicht gefunden: ${SIGNATURE_KEY}`,
+    );
+  });
+
+  it("passes a failed request on to the caller", async () => {
+    const { downloadObject } = await loadStorage();
+    s3.send.mockRejectedValueOnce(new Error("NoSuchKey"));
+
+    await expect(downloadObject(SIGNATURE_KEY)).rejects.toThrow("NoSuchKey");
+  });
+});
+
+describe("the S3 client", () => {
+  it("is created once, path-style for S3-compatible stores, and reused for every later request", async () => {
+    const { downloadObject, uploadSignaturePng } = await loadStorage();
+    s3.send.mockResolvedValue({
+      Body: { transformToByteArray: async () => new Uint8Array(PNG) },
+    });
+
+    await uploadSignaturePng(SIGNATURE_KEY, PNG.toString("base64"));
+    await downloadObject(SIGNATURE_KEY);
+    await downloadObject(SIGNATURE_KEY);
+
+    expect(s3.send).toHaveBeenCalledTimes(3);
+    expect(s3.clients).toEqual([
+      {
+        endpoint: "https://s3.example.test",
+        credentials: {
+          accessKeyId: "test-key",
+          secretAccessKey: "test-secret",
+        },
+        forcePathStyle: true,
+        region: "auto",
+      },
+    ]);
+  });
+});
+
+describe("getBucketName", () => {
+  it("names the configured bucket", async () => {
+    const { getBucketName } = await loadStorage();
+
+    expect(getBucketName()).toBe("signatures-test");
+  });
+
+  it("throws when S3_BUCKET is not set", async () => {
+    const { getBucketName } = await loadStorage({
+      ...CONFIGURED,
+      S3_BUCKET: "",
+    });
+
+    expect(() => getBucketName()).toThrow("S3_BUCKET is not set.");
+  });
+});

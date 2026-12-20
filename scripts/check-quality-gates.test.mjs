@@ -22,6 +22,17 @@ import {
   baseCanonicalCopies,
   CANONICAL_JOBS,
   canonicalViolations,
+  E2E_JOB_CANONICAL,
+  e2eCodeViolations,
+  e2eConfigViolations,
+  e2eJobViolations,
+  e2eScriptViolations,
+  E2E_SETTINGS,
+  E2E_SETTINGS_RULE,
+  E2E_REPORTER,
+  e2eCodeTimeout,
+  PLAYWRIGHT_CONFIG,
+  playwrightConfigViolations,
   aggregatorViolations,
   allows,
   applyExceptions,
@@ -129,6 +140,13 @@ const TEST_JOB = TESTS_JOB_CANONICAL.replace(
     "      # The lines a pull request changes.   \n      - name: Check coverage of changed lines\n",
   );
 
+// The e2e job as ci.yml has it: its canonical copy, with comments and blank
+// lines, which do not count.
+const E2E_TEST_JOB = E2E_JOB_CANONICAL.replace(
+  "    steps:\n",
+  "\n    # Builds the app and runs the browser tests.\n    steps:\n",
+).replaceAll("\n      - name: ", "\n\n      - name: ");
+
 const CI = `name: CI
 
 on:
@@ -142,11 +160,13 @@ jobs:
 
 ${TEST_JOB}
 
+${E2E_TEST_JOB}
+
   # Required by branch protection.
   all-required:
     name: All required CI passed
     if: always()
-    needs: [lint, test]
+    needs: [lint, test, e2e]
     runs-on: ubuntu-latest
 
     steps:
@@ -162,6 +182,24 @@ ${TEST_JOB}
             exit 1
           fi
           echo "Every required job succeeded."
+`;
+
+// A new browser test: a spec file below e2e/ that the Playwright projects run.
+// The repository's own Playwright config: its settings pass rule 9.
+const PLAYWRIGHT = readFileSync(join(REPO, "playwright.config.ts"), "utf8");
+/** "line N" of the first line of `text` that holds `needle`. */
+const lineOf = (text, needle) => {
+  expect(text).toContain(needle);
+  return `line ${text.slice(0, text.indexOf(needle)).split("\n").length}`;
+};
+
+const SPEC_PATH = "e2e/admin/new-flow.spec.ts";
+const SPEC = `import { expect, test } from "@playwright/test";
+
+test("shows the sign-in page", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.getByRole("button", { name: "Anmelden" })).toBeVisible();
+});
 `;
 
 const PACKAGE_JSON = JSON.stringify({
@@ -319,6 +357,11 @@ describe("hasSkip", () => {
     ['it["skip"]("x", () => {});'],
     ["describeDb.skip('x', () => {});"],
     ["const dbTest = it; dbTest.only('x', () => {});"],
+    // The database tests' old skip (describeDb before it failed instead).
+    [
+      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
+    ],
+    ["const itDb = it.runIf(process.env.TEST_DATABASE_URL);"],
   ])("finds %s", (line) => {
     expect(code(line)).toBe(true);
   });
@@ -330,10 +373,6 @@ describe("hasSkip", () => {
     ["// it.only for debugging"],
     ["findMany({ skip: 10 });"],
     ["benefit(1); exit(0);"],
-    [
-      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
-    ],
-    ["const itDb = it.runIf(process.env.TEST_DATABASE_URL);"],
     // Properties of other objects (final review of #392): only what is read
     // from a test function counts.
     ["expect(page.skip).toBe(20);"],
@@ -503,7 +542,7 @@ describe("workflow helpers", () => {
   const jobs = workflowJobs(CI);
 
   it("lists the jobs and their steps", () => {
-    expect([...jobs.keys()]).toEqual(["lint", "test", "all-required"]);
+    expect([...jobs.keys()]).toEqual(["lint", "test", "e2e", "all-required"]);
     const steps = jobSteps(jobs.get("test"));
     expect(steps.map((step) => step.get("name"))).toEqual([
       "Checkout repository",
@@ -532,7 +571,7 @@ describe("workflow helpers", () => {
   });
 
   it("reads needs as an inline list, one id or a block list", () => {
-    expect(jobNeeds(jobs.get("all-required"))).toEqual(["lint", "test"]);
+    expect(jobNeeds(jobs.get("all-required"))).toEqual(["lint", "test", "e2e"]);
     expect(jobNeeds(["    needs: lint"])).toEqual(["lint"]);
     expect(
       jobNeeds(["    needs:", "      - lint", "      - test", "    steps:"]),
@@ -562,9 +601,11 @@ describe("the fixtures", () => {
 
   it("include the repository's own workflow", () => {
     const ci = readFileSync(join(REPO, ".github/workflows/ci.yml"), "utf8");
-    expect([...testsJobViolations(ci), ...aggregatorViolations(ci)]).toEqual(
-      [],
-    );
+    expect([
+      ...testsJobViolations(ci),
+      ...aggregatorViolations(ci),
+      ...e2eJobViolations(ci),
+    ]).toEqual([]);
   });
 });
 
@@ -825,6 +866,12 @@ describe("the test job", () => {
       definition,
       key("tests-job", "TEST_DATABASE_URL"),
     ]);
+    const missing = check({
+      head: { ci: replace(CI, DATABASE_URL, "      OTHER: x\n") },
+    }).violations.find((found) => found.target === "TEST_DATABASE_URL");
+    expect(missing?.message).toBe(
+      '.github/workflows/ci.yml: the "test" job must set TEST_DATABASE_URL in its env: in CI the database tests use the job\'s MySQL service, and without it the run fails.',
+    );
   });
 
   it("must run npm run test:coverage, unconditionally", () => {
@@ -1188,10 +1235,16 @@ describe("the shell of the steps that run the checks", () => {
         "    name: All required CI passed\n",
         `    name: All required CI passed\n    defaults:\n      run:\n        ${NO_OP}\n`,
       ),
+    'the "e2e" job': (text) =>
+      replace(
+        text,
+        "    name: E2E\n",
+        `    name: E2E\n    defaults:\n      run:\n        ${NO_OP}\n`,
+      ),
   };
   /** The steps of the frozen jobs that run a command, as [job, step]. */
   const runSteps = (text) =>
-    ["test", "all-required"].flatMap((job) =>
+    ["test", "e2e", "all-required"].flatMap((job) =>
       jobSteps(workflowJobs(text).get(job))
         .filter((step) => step.get("run") !== undefined)
         .map((step) => [job, step]),
@@ -1213,20 +1266,29 @@ describe("the shell of the steps that run the checks", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("is bash, named on every step of the test and all-required jobs that runs a command", () => {
+  it("is bash, named on every step of the test, e2e and all-required jobs that runs a command", () => {
     const steps = runSteps(ci);
     expect(steps.map(([, step]) => step.get("name"))).toEqual([
       "Install dependencies",
       "Generate Prisma Client",
       "Apply migrations to the test database",
       "Run tests with coverage",
-      ...CHECKS,
+      ...CHECKS.slice(0, 2),
+      "Install dependencies",
+      "Generate Prisma Client",
+      "Install Chromium and its system dependencies",
+      "Build the app and run the E2E tests",
+      CHECKS[2],
     ]);
     for (const [job, step] of steps) {
       expect(step.get("shell")).toBe("bash");
       expect(githubShell(ci, job, step)).toBe(GITHUB_BASH);
     }
-    for (const canonical of [TESTS_JOB_CANONICAL, AGGREGATOR_CANONICAL]) {
+    for (const canonical of [
+      TESTS_JOB_CANONICAL,
+      AGGREGATOR_CANONICAL,
+      E2E_JOB_CANONICAL,
+    ]) {
       const steps = jobSteps(canonical.split("\n").slice(1)).filter(
         (step) => step.get("run") !== undefined,
       );
@@ -1382,6 +1444,7 @@ describe("the changed-lines gate", () => {
     expect(STRICTER).toEqual({
       test: { stricter: [STRICTER_MIN], steps: true },
       "all-required": { stricter: [], steps: true },
+      e2e: { stricter: [], steps: true },
     });
   });
 
@@ -1472,11 +1535,14 @@ describe("the all-required job", () => {
     expect(result.violations[0].message).toBe(
       '.github/workflows/ci.yml: the "docs" job is missing from the needs of "all-required", so it can fail without blocking the merge.',
     );
-    expect(ci("needs: [lint, test]", "needs: [test]")).toEqual([
+    expect(ci("needs: [lint, test, e2e]", "needs: [test, e2e]")).toEqual([
       key("required-jobs", "lint"),
     ]);
     expect(
-      ci("needs: [lint, test]", "needs:\n      - lint\n      - test"),
+      ci(
+        "needs: [lint, test, e2e]",
+        "needs:\n      - lint\n      - test\n      - e2e",
+      ),
     ).toEqual([]);
   });
 
@@ -1561,8 +1627,8 @@ describe("the all-required job", () => {
   it("may list its needs in any form, and have comments", () => {
     expect(
       ci(
-        "    needs: [lint, test]\n",
-        "    # Every job.\n    needs: [test, lint]   \n",
+        "    needs: [lint, test, e2e]\n",
+        "    # Every job.\n    needs: [e2e, test, lint]   \n",
       ),
     ).toEqual([]);
   });
@@ -1575,7 +1641,7 @@ describe("the all-required job", () => {
     expect(aggregatorViolations(commented)).toEqual([]);
     expect(
       aggregatorViolations(
-        replace(commented, "needs: [lint, test]", "needs: [test]"),
+        replace(commented, "needs: [lint, test, e2e]", "needs: [test, e2e]"),
       ),
     ).toEqual([
       expect.objectContaining({ rule: "required-jobs", target: "lint" }),
@@ -1636,6 +1702,463 @@ describe("the all-required job", () => {
 // passed before, and a later pull request could undo them unnoticed. A job
 // added to the needs needs no change to the canonical copy, which stands for
 // every job there.
+describe("the e2e job", () => {
+  const ci = (from, to) => keys(check({ head: { ci: replace(CI, from, to) } }));
+  const definition = key("e2e-job", "definition");
+  const E2E_STEP = "        run: npm run test:e2e\n        shell: bash\n";
+  const LAST = "          retention-days: 14\n";
+  const STEP =
+    "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n";
+
+  it("passes as its canonical copy, with comments and blank lines", () => {
+    expect(e2eJobViolations(CI)).toEqual([]);
+  });
+
+  it("must be there, once", () => {
+    const targets = (text) =>
+      e2eJobViolations(text).map((found) => found.target);
+    expect(targets(replace(CI, "  e2e:\n", "  browser:\n"))).toEqual([
+      "missing",
+    ]);
+    expect(targets(`${CI}\n${E2E_TEST_JOB}\n`)).toEqual(["duplicate"]);
+  });
+
+  // Each line is the first that is refused, and no exception can allow it.
+  it.each([
+    [
+      "continue-on-error on the job",
+      "    name: E2E\n",
+      "    name: E2E\n    continue-on-error: true\n",
+      ["continue-on-error"],
+    ],
+    [
+      "an if: on the job",
+      "    name: E2E\n",
+      "    name: E2E\n    if: github.event_name == 'push'\n",
+      ["if"],
+    ],
+    [
+      "continue-on-error on the test step",
+      E2E_STEP,
+      `${E2E_STEP}        continue-on-error: true\n`,
+      ["npm run test:e2e continue-on-error"],
+    ],
+    [
+      "an if: on the test step",
+      E2E_STEP,
+      `${E2E_STEP}        if: false\n`,
+      ["npm run test:e2e if"],
+    ],
+    [
+      "more retries on the command line",
+      "        run: npm run test:e2e\n",
+      "        run: npm run test:e2e -- --retries=5\n",
+      ["npm run test:e2e"],
+    ],
+    [
+      "no shell on the test step",
+      E2E_STEP,
+      "        run: npm run test:e2e\n",
+      [],
+    ],
+    [
+      "a longer time limit",
+      "    timeout-minutes: 15\n",
+      "    timeout-minutes: 60\n",
+      [],
+    ],
+    [
+      "another database",
+      "E2E_DATABASE_URL: mysql://",
+      "E2E_DATABASE_URL: mysqlx://",
+      [],
+    ],
+  ])("fails: %s", (_, from, to, targets) => {
+    expect(ci(from, to)).toEqual([
+      definition,
+      ...targets.map((target) => key("e2e-job", target)),
+    ]);
+    const entry = { rule: "e2e-job", target: "definition" };
+    const result = check({
+      head: { ci: replace(CI, from, to) },
+      exceptions: file(exception(entry)),
+    });
+    expect(result.allowed).toBe(0);
+    expect(result.problems).toEqual([
+      `${EXCEPTIONS}: exception 1 ${exceptionKey(entry)}: no exception is possible for this rule. ${FROZEN_JOB_RULE}`,
+    ]);
+  });
+
+  it("fails without the step that runs the browser tests", () => {
+    expect(
+      ci(
+        "      - name: Build the app and run the E2E tests\n        timeout-minutes: 10\n        run: npm run test:e2e\n        shell: bash\n",
+        "",
+      ),
+    ).toEqual([definition, key("e2e-job", "npm run test:e2e")]);
+  });
+
+  it("passes a check step added after the last one, with the canonical copy", () => {
+    const text = replace(CI, LAST, `${LAST}${STEP}`);
+    expect(ci(LAST, `${LAST}${STEP}`)).toEqual([key("canonical-copy", "e2e")]);
+    const canonical = {
+      ...CANONICAL_JOBS,
+      e2e: `${E2E_JOB_CANONICAL}\n${STEP.replace(/\n$/, "")}`,
+    };
+    expect(
+      check({ head: { ci: text }, canonical, baseCanonical: CANONICAL_JOBS }),
+    ).toEqual({ violations: [], problems: [], allowed: 0 });
+    // The base branch's copy compares with its older canonical copy.
+    expect(keys(check({ head: { ci: text }, exact: false }))).toEqual([]);
+  });
+
+  it("needs no change for a new spec file, which passes every rule", () => {
+    expect(
+      check({
+        files: { [SPEC_PATH]: SPEC },
+        changed: { [SPEC_PATH]: true },
+        baseCanonical: CANONICAL_JOBS,
+      }),
+    ).toEqual({ violations: [], problems: [], allowed: 0 });
+  });
+});
+
+describe("the browser tests' settings", () => {
+  const targets = (config) =>
+    e2eConfigViolations(config).map((found) => found.target);
+  const changed = (from, to) => replace(PLAYWRIGHT, from, to);
+  const RETRIES = "retries: isCI ? <0 to 2> : 0,";
+
+  it("pass as the repository has them", () => {
+    expect(E2E_SETTINGS).toHaveLength(11);
+    expect(targets(PLAYWRIGHT)).toEqual([]);
+    const packageJson = readFileSync(join(REPO, "package.json"), "utf8");
+    expect(e2eScriptViolations(packageJson, packageJson)).toEqual([]);
+    const files = execFileSync("git", ["ls-files", "e2e"], {
+      cwd: REPO,
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter(Boolean);
+    expect(files.length).toBeGreaterThan(0);
+    expect(
+      e2eCodeViolations(files, (path) =>
+        readFileSync(join(REPO, path), "utf8"),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["fewer retries", "retries: isCI ? 2 : 0", "retries: isCI ? 1 : 0"],
+    [
+      "the flaky rule also locally",
+      "failOnFlakyTests: isCI,",
+      "failOnFlakyTests: true,",
+    ],
+    ["a shorter test limit", "  timeout: 60_000,", "  timeout: 30_000,"],
+    [
+      "a shorter expect limit",
+      "expect: { timeout: 10_000 }",
+      "expect: { timeout: 5_000 }",
+    ],
+    ["a shorter run limit", "isCI ? 9 * 60_000 : 0", "isCI ? 5 * 60_000 : 0"],
+    [
+      "a shorter action limit",
+      "actionTimeout: 15_000",
+      "actionTimeout: 10_000",
+    ],
+    [
+      "a comment that names a setting",
+      "  // One database for the whole run",
+      "  // retries: isCI ? 5 : 0, one database for the whole run",
+    ],
+  ])("pass: %s", (_, from, to) => {
+    expect(targets(changed(from, to))).toEqual([]);
+  });
+
+  // `needle`: the line that is refused (null for none); `missing`: the
+  // forms that are then missing or twice there.
+  it.each([
+    [
+      "more retries",
+      "retries: isCI ? 2 : 0",
+      "retries: isCI ? 3 : 0",
+      "retries: isCI ? 3",
+      [],
+    ],
+    [
+      "retries from a variable",
+      "retries: isCI ? 2 : 0",
+      "retries: RETRIES",
+      "retries: RETRIES",
+      [RETRIES],
+    ],
+    [
+      "retries in a project",
+      '      use: { ...devices["Pixel 7"] },\n',
+      '      use: { ...devices["Pixel 7"] },\n      retries: 5,\n',
+      "      retries: 5,",
+      [],
+    ],
+    [
+      "the flaky rule off",
+      "failOnFlakyTests: isCI,",
+      "failOnFlakyTests: false,",
+      "failOnFlakyTests: false",
+      ["failOnFlakyTests: isCI,"],
+    ],
+    [
+      "the flaky rule gone",
+      "  failOnFlakyTests: isCI,\n",
+      "",
+      null,
+      ["failOnFlakyTests: isCI,"],
+    ],
+    [
+      "isCI that is never true",
+      "const isCI = !!process.env.CI;",
+      "const isCI = false;",
+      "const isCI = false;",
+      ["const isCI = !!process.env.CI;"],
+    ],
+    [
+      "a longer test limit",
+      "  timeout: 60_000,",
+      "  timeout: 120_000,",
+      "  timeout: 120_000,",
+      [],
+    ],
+    [
+      "no test limit",
+      "  timeout: 60_000,",
+      "  timeout: 0,",
+      "  timeout: 0,",
+      [],
+    ],
+    [
+      "a longer expect limit",
+      "expect: { timeout: 10_000 }",
+      "expect: { timeout: 20_000 }",
+      "expect: { timeout: 20_000 }",
+      [],
+    ],
+    [
+      "a second, longer expect limit",
+      "  expect: { timeout: 10_000 },\n",
+      "  expect: { timeout: 10_000 },\n  expect: { timeout: 60_000 },\n",
+      "expect: { timeout: 60_000 }",
+      ["expect: { timeout: <1 to 10_000> },"],
+    ],
+    [
+      "a longer run limit",
+      "isCI ? 9 * 60_000 : 0",
+      "isCI ? 20 * 60_000 : 0",
+      "isCI ? 20 * 60_000",
+      [],
+    ],
+    [
+      "no navigation limit",
+      "navigationTimeout: 30_000",
+      "navigationTimeout: 0",
+      "navigationTimeout: 0",
+      [],
+    ],
+  ])("fail: %s", (_, from, to, needle, missing) => {
+    const text = changed(from, to);
+    expect(targets(text)).toEqual([
+      ...(needle === null ? [] : [lineOf(text, needle)]),
+      ...missing,
+    ]);
+  });
+
+  // Every browser test runs: no line leaves tests out, and the summary
+  // reporter, which fails a run with a skipped test or a spec file that
+  // produced no test, stays in the reporter list once.
+  it.each([
+    ["testIgnore", '  testIgnore: "**/record-work.spec.ts",\n', true, []],
+    ["grep", "  grep: /access/,\n", true, []],
+    ["grepInvert", "  grepInvert: /export/,\n", true, []],
+    ["shard", "  shard: { total: 2, current: 1 },\n", true, []],
+    ["a shorthand testIgnore", "  testIgnore,\n", true, []],
+    [
+      "a second reporter list",
+      '  reporter: [\n    ["list"],\n  ],\n',
+      false,
+      ["reporter: ["],
+    ],
+  ])("fail: %s in the config", (_, line, refusedLine, missing) => {
+    const text = changed(
+      "  forbidOnly: true,\n",
+      `  forbidOnly: true,\n${line}`,
+    );
+    expect(targets(text)).toEqual([
+      ...(refusedLine ? [lineOf(text, line.trimEnd())] : []),
+      ...missing,
+    ]);
+  });
+
+  it("fail: a project that runs other specs", () => {
+    const text = changed(
+      "testMatch: E2E_TEST_MATCH,",
+      'testMatch: "**/access.spec.ts",',
+    );
+    expect(targets(text)).toEqual([lineOf(text, "testMatch: ")]);
+  });
+
+  it("fail: the summary reporter gone, or there twice", () => {
+    const line = `${E2E_REPORTER}\n`;
+    expect(targets(changed(line, ""))).toEqual(["summary reporter"]);
+    expect(targets(changed(line, `${line}${line}`))).toEqual([
+      "summary reporter",
+    ]);
+    expect(
+      e2eConfigViolations(changed(line, "")).map((found) => found.message),
+    ).toEqual([
+      `playwright.config.ts: the summary reporter line \`${E2E_REPORTER.trim()}\` is there 0 times; it must be in the reporter list once, as it fails a run with a skipped test or a spec file that produced no test.`,
+    ]);
+  });
+
+  it("let code below e2e/ set a shorter time limit than the config's expect limit", () => {
+    expect(e2eCodeTimeout(PLAYWRIGHT)).toBe(10_000);
+    expect(e2eCodeTimeout(null)).toBe(10_000);
+    const tighter = changed(
+      "expect: { timeout: 10_000 }",
+      "expect: { timeout: 5_000 }",
+    );
+    expect(e2eCodeTimeout(tighter)).toBe(5_000);
+    const path = "e2e/admin/flow.spec.ts";
+    const text = 'await page.goto("/", { timeout: 8_000 });\n';
+    expect(e2eCodeViolations([path], () => text)).toEqual([]);
+    expect(
+      e2eCodeViolations([path], () => text, { maxTimeout: 5_000 }).map(
+        (found) => found.target,
+      ),
+    ).toEqual([`${path}:1`]);
+    // Through checkQualityGates(), with the config's expect limit.
+    const result = check({
+      head: { playwrightConfig: tighter },
+      files: { [path]: text },
+    });
+    expect(keys(result)).toEqual([key("e2e-settings", `${path}:1`)]);
+  });
+
+  it("fail when playwright.config.ts goes", () => {
+    expect(
+      playwrightConfigViolations(PLAYWRIGHT, null).map((found) => found.target),
+    ).toEqual([PLAYWRIGHT_CONFIG]);
+    expect(playwrightConfigViolations(null, null)).toEqual([]);
+    expect(playwrightConfigViolations(null, PLAYWRIGHT)).toEqual([]);
+  });
+
+  it("hold the test:e2e script to `playwright test`", () => {
+    const packageJson = (script) =>
+      JSON.stringify({
+        scripts: script === undefined ? {} : { "test:e2e": script },
+      });
+    expect(e2eScriptViolations(packageJson(), packageJson())).toEqual([]);
+    expect(
+      e2eScriptViolations(packageJson(), packageJson("playwright test")),
+    ).toEqual([]);
+    expect(
+      e2eScriptViolations(
+        packageJson("playwright test"),
+        packageJson("playwright test --retries=3"),
+      ).map((found) => found.message),
+    ).toEqual([
+      'package.json: the "test:e2e" script is `playwright test --retries=3`; it must be exactly `playwright test`, so the browser tests run with the retries and time limits of playwright.config.ts (a flag such as --retries would override them).',
+    ]);
+    expect(
+      e2eScriptViolations(packageJson("playwright test"), packageJson()).map(
+        (found) => found.target,
+      ),
+    ).toEqual(["test:e2e"]);
+    // A package.json that is gone or can't be read has no script.
+    expect(
+      e2eScriptViolations(packageJson("playwright test"), null).map(
+        (found) => found.target,
+      ),
+    ).toEqual(["test:e2e"]);
+    expect(e2eScriptViolations("{", "{")).toEqual([]);
+  });
+
+  it.each([
+    "test.describe.configure({ retries: 3 });",
+    "test.describe.configure({ timeout: 120_000 });",
+    "test.setTimeout(120_000);",
+    "testInfo.setTimeout(0);",
+    "test.slow();",
+    "test.fixme();",
+    "test.fail();",
+    'test["fixme"]();',
+    'await expect(page.getByRole("button")).toBeVisible({ timeout: 30_000 });',
+    "test.use({ actionTimeout: 0 });",
+    "test.skip();",
+    'test["skip"]();',
+    "testInfo.skip(true);",
+    "const retries = 3; test.describe.configure({ retries });",
+    "test.describe.configure({ timeout });",
+    'await expect(page.getByRole("button")).toBeVisible({ timeout: 20_000 });',
+    'await page.goto("/", { timeout: 0 });',
+    'await page.goto("/", { timeout: LONG });',
+    "export const options = { testIgnore: /export/ };",
+    "export const options = { testIgnore };",
+    "export const options = { testMatch: /access/ };",
+    "export const options = { grep: /access/ };",
+    "export const options = { grepInvert: /export/ };",
+    "export const options = { shard: { total: 2, current: 1 } };",
+  ])("refuse in code below e2e/: %s", (line) => {
+    const path = "e2e/admin/flow.spec.ts";
+    const text = `import { expect, test } from "@playwright/test";\n\n${line}\n`;
+    // The same line outside e2e/ is not a browser test.
+    const found = e2eCodeViolations([path, "src/lib/a.ts"], (file) =>
+      file === path ? text : `${line}\n`,
+    );
+    expect(found.map((entry) => entry.target)).toEqual([`${path}:3`]);
+  });
+
+  it("let the rest of e2e/ through: a global setTimeout, comments, strings and shorter time limits", () => {
+    const text = [
+      "await new Promise((resolve) => setTimeout(resolve, 500));",
+      "// test.slow() would hide it",
+      'const flag = "timeout: 5";',
+      'await expect(page.getByRole("button")).toBeVisible({ timeout: 2_000 });',
+      'await page.goto("/", { timeout: 10_000 });',
+      "",
+    ].join("\n");
+    expect(e2eCodeViolations(["e2e/global-setup.ts"], () => text)).toEqual([]);
+    // A file that is gone has nothing to check.
+    expect(e2eCodeViolations(["e2e/gone.spec.ts"], () => null)).toEqual([]);
+  });
+
+  it("have no exception, through checkQualityGates()", () => {
+    const path = "e2e/admin/flow.spec.ts";
+    const config = changed("retries: isCI ? 2 : 0", "retries: isCI ? 3 : 0");
+    const entry = { rule: "e2e-settings", target: `${path}:1` };
+    const result = check({
+      head: {
+        playwrightConfig: config,
+        packageJson: JSON.stringify({
+          scripts: {
+            ...JSON.parse(PACKAGE_JSON).scripts,
+            "test:e2e": "playwright test --retries=3",
+          },
+        }),
+      },
+      files: { [path]: "test.slow();\n" },
+      exceptions: file(exception(entry)),
+    });
+    expect(keys(result)).toEqual([
+      key("e2e-settings", lineOf(config, "retries: isCI ? 3")),
+      key("e2e-settings", "test:e2e"),
+      key("e2e-settings", `${path}:1`),
+    ]);
+    expect(result.allowed).toBe(0);
+    expect(result.problems).toEqual([
+      `${EXCEPTIONS}: exception 1 ${exceptionKey(entry)}: no exception is possible for this rule. ${E2E_SETTINGS_RULE}`,
+    ]);
+  });
+});
+
 describe("stricter changes to the frozen jobs", () => {
   const ci = (text) => keys(check({ head: { ci: text } }));
   const definition = key("tests-job", "definition");
@@ -1699,7 +2222,7 @@ describe("stricter changes to the frozen jobs", () => {
 
   it("pass: a job added to the needs, with the job, and no change to the canonical copy", () => {
     const text = replace(
-      replace(CI, "needs: [lint, test]", "needs: [lint, test, docs]"),
+      replace(CI, "needs: [lint, test, e2e]", "needs: [lint, test, e2e, docs]"),
       "  test:\n",
       "  docs:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run docs\n\n  test:\n",
     );
@@ -1707,9 +2230,9 @@ describe("stricter changes to the frozen jobs", () => {
   });
 
   it("fail: a job taken out of the needs", () => {
-    expect(ci(replace(CI, "needs: [lint, test]", "needs: [lint]"))).toEqual([
-      key("required-jobs", "test"),
-    ]);
+    expect(
+      ci(replace(CI, "needs: [lint, test, e2e]", "needs: [lint, e2e]")),
+    ).toEqual([key("required-jobs", "test")]);
   });
 
   // Each line is the first that is refused.
@@ -1819,6 +2342,22 @@ describe("the canonical copies against the base branch's", () => {
     expect(canonicalViolations(CANONICAL_JOBS, "main")).toEqual([]);
     expect(messages(CANONICAL_JOBS, STRICTER_BASE)).toEqual([]);
     expect(canonicalViolations(undefined, "main", {})).toEqual([]);
+  });
+
+  it("leave out the e2e job while the base's copy predates its freeze, and hold it once the base has one", () => {
+    const before = {
+      test: TESTS_JOB_CANONICAL,
+      "all-required": AGGREGATOR_CANONICAL,
+    };
+    expect(canonicalViolations(before, "main")).toEqual([]);
+    const stricter = {
+      ...CANONICAL_JOBS,
+      e2e: `${E2E_JOB_CANONICAL}\n${STEP}`,
+    };
+    expect(messages(stricter, stricter)).toEqual([]);
+    expect(messages(stricter, CANONICAL_JOBS)).toEqual([
+      floor("e2e", "- name: Check licenses", null),
+    ]);
   });
 
   it("fail when a later pull request removes a step an earlier one added, also from the canonical copy", () => {
@@ -1987,16 +2526,19 @@ describe("added lines", () => {
     );
   });
 
-  it("let the describeDb skip through, without an exception", () => {
+  it("refuse the database tests' old skip too", () => {
+    const line =
+      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);";
     const files = {
-      "tests/db/helpers.ts":
-        'import { describe } from "vitest";\nexport const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);\n',
+      "tests/db/helpers.ts": `import { describe } from "vitest";\n${line}\n`,
     };
-    expect(check({ files, changed: { "tests/db/helpers.ts": true } })).toEqual({
-      violations: [],
-      problems: [],
-      allowed: 0,
-    });
+    const result = check({ files, changed: { "tests/db/helpers.ts": true } });
+    expect(keys(result)).toEqual([
+      key("test-skip", "tests/db/helpers.ts", line),
+    ]);
+    expect(result.violations[0].message).toBe(
+      `tests/db/helpers.ts:2: this skips or focuses tests, so tests stop running: ${line} ${SKIP_RULE}`,
+    );
   });
 
   it("let normal tests and skip words in strings or outside test files through", () => {
@@ -2100,7 +2642,7 @@ describe("skipped tests", () => {
     ],
   });
 
-  it("fail while TEST_DATABASE_URL is set", () => {
+  it("fail, with or without TEST_DATABASE_URL", () => {
     const result = check({
       testReport: report(
         ["a works", "passed"],
@@ -2115,26 +2657,38 @@ describe("skipped tests", () => {
       key("skipped-test", "tests/db/a.test.ts", "a later"),
     ]);
     expect(result.violations[0].message).toBe(
-      'tests/db/a.test.ts: "a db" was skipped, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.',
+      'tests/db/a.test.ts: "a db" was skipped; every test must run, and no exception can allow a skipped one.',
     );
+    // The database tests never skip, so a skipped test fails also when the
+    // check cannot see a test database.
+    expect(
+      skippedTestViolations(report(["a db", "skipped"]), { repoRoot: "/repo" }),
+    ).toEqual([
+      expect.objectContaining({
+        rule: "skipped-test",
+        target: "tests/db/a.test.ts",
+      }),
+    ]);
   });
 
   // Code review of #392: an empty TEST_DATABASE_URL at the gate step made it
   // report "not checked" and pass, while the database tests were skipped.
-  it("cannot be checked without TEST_DATABASE_URL, which fails", () => {
+  // Now the skipped tests are reported either way.
+  it("fail without TEST_DATABASE_URL too, which fails on its own", () => {
     for (const databaseUrl of [undefined, ""]) {
       const result = check({
         testReport: report(["a db", "skipped"]),
         databaseUrl,
       });
-      expect(keys(result)).toEqual([key("test-database", "TEST_DATABASE_URL")]);
+      expect(keys(result)).toEqual([
+        key("test-database", "TEST_DATABASE_URL"),
+        key("skipped-test", "tests/db/a.test.ts", "a db"),
+      ]);
       expect(result.violations[0].message).toBe(
         "TEST_DATABASE_URL is not set where this check runs, so it cannot tell whether the database tests ran. In CI the test job's env sets it for every step.",
       );
     }
-    expect(
-      skippedTestViolations({}, { repoRoot: "/repo", databaseUrl: "x" }),
-    ).toEqual([]);
+    expect(skippedTestViolations({}, { repoRoot: "/repo" })).toEqual([]);
     // Without a report (a local run) nothing is checked at run time.
     expect(check({}).violations).toEqual([]);
   });
@@ -2198,25 +2752,23 @@ describe("tests marked fails, skipped, focused or to do at run time", () => {
     ]);
   });
 
-  it("fail for a test skipped, focused or to do, also without a test database outside tests/db/", () => {
-    for (const url of [databaseUrl, undefined]) {
-      const found = testModeViolations(
-        modes(["a"], ["b", "skip"], ["c", "todo"], ["d", "only"]),
-        report("a", "b", "c", "d"),
-        { repoRoot: "/repo", databaseUrl: url },
-      );
-      expect(found.map(exceptionKey)).toEqual([
-        key("test-mode", "src/lib/a.test.ts", "b"),
-        key("test-mode", "src/lib/a.test.ts", "c"),
-        key("test-mode", "src/lib/a.test.ts", "d"),
-      ]);
-      expect(found[0].message).toBe(
-        `src/lib/a.test.ts: "b" has the mode "skip", so it did not run. ${TEST_MODE_RULE}`,
-      );
-    }
+  it("fail for a test skipped, focused or to do", () => {
+    const found = testModeViolations(
+      modes(["a"], ["b", "skip"], ["c", "todo"], ["d", "only"]),
+      report("a", "b", "c", "d"),
+      { repoRoot: "/repo" },
+    );
+    expect(found.map(exceptionKey)).toEqual([
+      key("test-mode", "src/lib/a.test.ts", "b"),
+      key("test-mode", "src/lib/a.test.ts", "c"),
+      key("test-mode", "src/lib/a.test.ts", "d"),
+    ]);
+    expect(found[0].message).toBe(
+      `src/lib/a.test.ts: "b" has the mode "skip", so it did not run. ${TEST_MODE_RULE}`,
+    );
   });
 
-  it("let describeDb skip the database tests, only without a test database", () => {
+  it("fail for skipped database tests, also without a test database", () => {
     const db = "/repo/tests/db/a.test.ts";
     const dbModes = modes(
       ["a db", "skip", false, db],
@@ -2237,12 +2789,6 @@ describe("tests marked fails, skipped, focused or to do at run time", () => {
       testModeViolations(dbModes, dbReport, { repoRoot: "/repo" }).map(
         exceptionKey,
       ),
-    ).toEqual([key("test-mode", "tests/db/a.test.ts", "a later")]);
-    expect(
-      testModeViolations(dbModes, dbReport, {
-        repoRoot: "/repo",
-        databaseUrl,
-      }).map(exceptionKey),
     ).toEqual([
       key("test-mode", "tests/db/a.test.ts", "a db"),
       key("test-mode", "tests/db/a.test.ts", "a later"),
@@ -2338,6 +2884,7 @@ describe("test files that did not run", () => {
       "tests/**/*.test.ts",
       "scripts/**/*.test.{ts,mjs}",
       ".claude/hooks/**/*.test.{ts,mjs}",
+      "tests/db/**/*.test.ts",
       "src/**/*.test.tsx",
       "tests/**/*.test.tsx",
     ]);
@@ -2937,7 +3484,7 @@ describe("exceptions", () => {
       const ifLine =
         "        if: ${{ !cancelled() && github.event_name == 'pull_request' }}\n";
       const head = replace(
-        replace(CI, "needs: [lint, test]", "needs: [test]"),
+        replace(CI, "needs: [lint, test, e2e]", "needs: [test, e2e]"),
         `${ifLine}        env:\n          BASE_REF: \${{ github.base_ref }}\n        run: node scripts/check-quality-gates.mjs`,
         `        env:\n          BASE_REF: \${{ github.base_ref }}\n        run: node scripts/check-quality-gates.mjs`,
       );
@@ -3085,17 +3632,14 @@ describe("formatResult", () => {
       "Quality gates: nothing weakened against origin/main.",
     ]);
     expect(
-      formatResult(
-        { ...pass, allowed: 2 },
-        { base: "main", testReport: {}, databaseUrl: "x" },
-      ),
+      formatResult({ ...pass, allowed: 2 }, { base: "main", testReport: {} }),
     ).toEqual([
       "Quality gates: nothing weakened against main (2 by exceptions); no test was skipped.",
     ]);
     expect(
       formatResult({ ...pass, allowed: 1 }, { base: "main", testReport: {} }),
     ).toEqual([
-      "Quality gates: nothing weakened against main (1 by exception); skipped tests not checked (TEST_DATABASE_URL is not set).",
+      "Quality gates: nothing weakened against main (1 by exception); no test was skipped.",
     ]);
   });
 
@@ -3297,6 +3841,43 @@ describe("main", () => {
     ]);
   });
 
+  it("fails a branch that leaves a browser test out", async () => {
+    write(
+      "playwright.config.ts",
+      replace(
+        PLAYWRIGHT,
+        "  forbidOnly: true,\n",
+        '  forbidOnly: true,\n  testIgnore: "**/record-work.spec.ts",\n',
+      ),
+    );
+    expect(await run(["--base", "main"])).toBe(1);
+    expect(err.join("\n")).toContain(
+      "leaves browser tests out of the run (testIgnore, grep, grepInvert, shard)",
+    );
+  });
+
+  it("fails a branch that gives the browser tests more retries", async () => {
+    write(
+      "playwright.config.ts",
+      replace(PLAYWRIGHT, "retries: isCI ? 2 : 0", "retries: isCI ? 3 : 0"),
+    );
+    expect(await run(["--base", "main"])).toBe(1);
+    expect(err.join("\n")).toContain(
+      "playwright.config.ts: `retries: isCI ? 3 : 0,`",
+    );
+  });
+
+  it("passes a branch that only adds a browser-test spec file", async () => {
+    write(SPEC_PATH, SPEC);
+    git("add", ".");
+    git("commit", "-q", "-m", "a new browser test");
+    expect(await run(["--base", "main"])).toBe(0);
+    expect(out).toEqual([
+      NOT_COMPARED,
+      "Quality gates: nothing weakened against main.",
+    ]);
+  });
+
   it("sees new, untracked files", async () => {
     write("src/lib/b.test.ts", 'it.only("x", () => {});\n');
     expect(await run(["--base", "main"])).toBe(1);
@@ -3346,7 +3927,7 @@ describe("main", () => {
       ),
     ).toBe(1);
     expect(err).toContain(
-      '  - src/lib/a.test.ts: "a" was skipped, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.',
+      '  - src/lib/a.test.ts: "a" was skipped; every test must run, and no exception can allow a skipped one.',
     );
     err = [];
     expect(

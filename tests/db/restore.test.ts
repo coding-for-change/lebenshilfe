@@ -120,9 +120,12 @@ describeDb("restoring a deleted entry", () => {
     return (await startPage()).awaitingConfirmation;
   }
 
+  // The afternoon does not overlap the restored morning: a restore over a
+  // time the Schulbegleiter entered again is refused (#412,
+  // tests/db/entry-overlap.test.ts).
   it("bills an entry the Schulbegleiter withdrew only once they confirm it again", async () => {
     // 1. The Schulbegleiter records 08:00–12:00, withdraws it and records
-    //    08:00–11:00 instead.
+    //    the afternoon, 13:00–15:00, instead.
     actAs(sb);
     const entry = (times: { startTime: string; endTime: string }) =>
       createEventAction({
@@ -137,7 +140,7 @@ describeDb("restoring a deleted entry", () => {
       where: { userId: sb.id },
     });
     ok(await deleteEventAction(withdrawn.id));
-    ok(await entry({ startTime: "08:00", endTime: "11:00" }));
+    ok(await entry({ startTime: "13:00", endTime: "15:00" }));
 
     // 2. An admin finds the withdrawn entry in the child's history and
     //    restores it.
@@ -157,10 +160,10 @@ describeDb("restoring a deleted entry", () => {
     });
     ok(await restoreWorkEventAsAdminAction(withdrawn.id));
 
-    // 3. It is back without a signature: the export bills only the 3 hours
+    // 3. It is back without a signature: the export bills only the 2 hours
     //    that are signed, and stops at it like at an admin's correction.
     const before = await exportNovember(true);
-    expect(billedOnMonday(before.files[0])).toBe("3,00");
+    expect(billedOnMonday(before.files[0])).toBe("2,00");
     const gate = await exportNovember();
     expect(gate.files).toEqual([]);
     expect(gate.unsigned).toEqual([
@@ -188,11 +191,11 @@ describeDb("restoring a deleted entry", () => {
     expect(await awaitingConfirmation()).toEqual([]);
 
     // 5. Now both entries are signed, so both are billed: the Schulbegleiter
-    //    confirmed two pieces of work on that day.
+    //    confirmed two pieces of work on that day, 4 h and 2 h.
     actAs(admin);
     const after = await exportNovember();
     expect(after.unsigned).toEqual([]);
-    expect(billedOnMonday(after.files[0])).toBe("7,00");
+    expect(billedOnMonday(after.files[0])).toBe("6,00");
   });
 
   it("brings an entry an admin deleted back unsigned, to be confirmed by the Schulbegleiter", async () => {
@@ -652,13 +655,17 @@ describeDb("restoring a deleted entry", () => {
   });
 
   it("never brings back an entry of any type that the export bills without a new confirmation", async () => {
-    // One signed, deleted entry of every type, on the child's Monday.
+    // One signed, deleted entry of every type, on the child's Monday, each
+    // at its own time: one Schulbegleiter's entries for a child may not
+    // overlap (#412).
     const types = Object.values(EventType);
-    for (const type of types) {
+    for (const [index, type] of types.entries()) {
       const entry = await createEntry({
         userId: sb.id,
         childId,
         type,
+        startTime: `${String(8 + 2 * index).padStart(2, "0")}:00`,
+        endTime: `${String(10 + 2 * index).padStart(2, "0")}:00`,
         note: "Notiz",
         signatureKey: `signatures/events/sb/${type}.png`,
         deleted: true,

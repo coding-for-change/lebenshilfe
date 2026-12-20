@@ -20,10 +20,10 @@
     "deleteWorkEventAsAdminAction": "requireAdmin",
     "listWorkEventsForChildAction": "requireAdmin",
     "listWorkEventsForChildInRangeAction": "requireAdmin",
+    "previewRestoreWorkEventAsAdminAction": "requireAdmin",
     "reportChildSickAction": "requireAuth",
     "restoreWorkEventAsAdminAction": "requireAdmin",
     "saveAbsenceAction": "requireAdmin",
-    "searchAssignedChildrenAction": "requireAuth",
     "takeBackCorrectionAsAdminAction": "requireAdmin",
     "updateAssignmentAction": "requireAdmin",
     "updateChildAction": "requireAdmin",
@@ -82,6 +82,7 @@
     "createIndirectEventByNameAction": "requireAuth",
     "createPoolWorkEventAction": "requireAuth",
     "deleteEventAction": "requireAuth",
+    "rejectCorrectionAction": "requireAuth",
     "submitMonthlyReportAction": "requireAuth"
   },
   "src/features/users/actions.ts": {

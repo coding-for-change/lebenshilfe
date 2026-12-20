@@ -107,3 +107,45 @@ describe.each(dialogs)("%s", (_, openDialog) => {
     expect(screen.getByLabelText("Monat")).toHaveTextContent("November");
   });
 });
+
+// #410, decided 2026-12-18: "auffüllen" bills hours nobody recorded, so the
+// admin switches it on on purpose. The child's export dialog starts with it
+// off.
+describe("a child's export dialog: auffüllen", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  it("starts switched off, and tops up only once the admin switches it on", async () => {
+    const { CostBearerExportDialog } = await loadDialogsAt(DEC_1_0030_BERLIN);
+    render(
+      <CostBearerExportDialog
+        open
+        onOpenChange={() => {}}
+        childId="child-1"
+        childName="Ben Beispiel"
+      />,
+    );
+    const user = userEvent.setup();
+    const fill = screen.getByRole("checkbox", {
+      name: /Stunden mit indirekter Leistung auffüllen/,
+    });
+    const exportButton = screen.getByRole("button", { name: /Exportieren/ });
+
+    expect(fill).not.toBeChecked();
+    await user.click(exportButton);
+    await waitFor(() => expect(exportChild).toHaveBeenCalledTimes(1));
+    expect(exportChild).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fillWithIndirect: false }),
+    );
+
+    await user.click(fill);
+    expect(fill).toBeChecked();
+    await user.click(exportButton);
+    await waitFor(() => expect(exportChild).toHaveBeenCalledTimes(2));
+    expect(exportChild).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fillWithIndirect: true }),
+    );
+  });
+});

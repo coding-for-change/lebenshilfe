@@ -10,13 +10,16 @@ import {
   createVertretungRequestAction,
   deleteOwnVertretungAction,
   deleteOwnVertretungRequestAction,
+  rejectIndirectRequestAction,
   rejectVertretungRequestAction,
   resolveIndirectRequestAction,
   resolveVertretungRequestAction,
 } from "@/features/vertretung-requests/actions";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { resolveRequest } from "@/features/vertretung-requests/services";
 import {
   confirmWorkEventsAction,
+  createIndirectEventByNameAction,
   deleteEventAction,
 } from "@/features/timesheet/actions";
 import {
@@ -32,8 +35,11 @@ import {
   auditRecords,
   createChild,
   createEntry,
+  createMonthlyReport,
   createSchoolAssistant,
   createUser,
+  createVertretung,
+  databaseSnapshot,
   describeDb,
   ok,
   resetDatabase,
@@ -65,6 +71,7 @@ async function storedRequest(
     status: PendingVertretungStatus;
     note: string | null;
     matchedChildId: string | null;
+    date: Date;
   }> = {},
 ) {
   return prisma.pendingVertretungRequest.create({
@@ -249,6 +256,62 @@ describeDb("Vertretung and indirect-service requests", () => {
       expect(asText(record)).not.toContain("Lina");
     });
 
+    // #399: the Schulbegleiter's form blocks such times, and now the server
+    // does too, for a matched name and for one that goes to the admin's
+    // queue alike. "24:00", the end of the day, stays allowed as an end.
+    it.each([
+      {
+        startTime: "12:00",
+        endTime: "09:30",
+        error: "Ende muss nach Start liegen.",
+      },
+      {
+        startTime: "08:00",
+        endTime: "08:00",
+        error: "Ende muss nach Start liegen.",
+      },
+      { startTime: "08:00", endTime: "25:00", error: "Ungültige Endzeit." },
+      { startTime: "07:75", endTime: "12:00", error: "Ungültige Startzeit." },
+      { startTime: "24:00", endTime: "24:00", error: "Ungültige Startzeit." },
+    ])(
+      "refuses a Vertretung from $startTime to $endTime, and writes nothing (#399)",
+      async ({ startTime, endTime, error }) => {
+        actAs(sb);
+
+        for (const name of [childName, "Lina B."]) {
+          expect(
+            await createVertretungRequestAction({
+              ...vertretung(name),
+              startTime,
+              endTime,
+            }),
+          ).toEqual({ ok: false, error });
+        }
+
+        expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+        expect(await prisma.childVertretung.count()).toBe(0);
+        expect(await prisma.event.count()).toBe(0);
+        expect(uploadSignaturePng).not.toHaveBeenCalled();
+      },
+    );
+
+    it("saves a Vertretung ending at 24:00, the end of the day (#399)", async () => {
+      actAs(sb);
+
+      ok(
+        await createVertretungRequestAction({
+          ...vertretung(childName, "20:00"),
+          endTime: "24:00",
+        }),
+      );
+
+      expect(
+        await prisma.event.findMany({
+          select: { startTime: true, endTime: true },
+        }),
+      ).toEqual([{ startTime: "20:00", endTime: "24:00" }]);
+    });
+
     it("refuses an anonymous request and writes nothing", async () => {
       actAs(null);
 
@@ -260,6 +323,94 @@ describeDb("Vertretung and indirect-service requests", () => {
       expect(await prisma.event.count()).toBe(0);
       expect(await auditRecords()).toEqual([]);
       expect(uploadSignaturePng).not.toHaveBeenCalled();
+    });
+  });
+
+  // The month lock (#380) covers every Vertretung and indirect-service
+  // submission, as it covers the Schulbegleiter's own entries: each becomes
+  // their own signed entry, at once or once an admin assigns the child. The
+  // month is checked before the signature is uploaded.
+  describe("submitting into a month handed over to the teacher", () => {
+    const LOCKED = {
+      ok: false,
+      error:
+        "Der Monat wurde bereits an die Lehrkraft übergeben und ist gesperrt.",
+    };
+
+    function indirect(childNameText: string) {
+      return {
+        childNameText,
+        date: MONDAY,
+        startTime: "13:00",
+        endTime: "14:00",
+        note: NOTE,
+        signaturePngBase64: SIGNATURE,
+      };
+    }
+
+    it.each([
+      {
+        what: "a Vertretung for a known child",
+        setup: async () => {},
+        submit: () => createVertretungRequestAction(vertretung(childName)),
+      },
+      {
+        what: "a Vertretung an admin already planned",
+        setup: async () => {
+          await createVertretung(child.id, sbProfileId);
+        },
+        submit: () => createVertretungRequestAction(vertretung(childName)),
+      },
+      {
+        what: "a Vertretung by a name for the admin's queue",
+        setup: async () => {},
+        submit: () => createVertretungRequestAction(vertretung("Lina B.")),
+      },
+      {
+        what: "indirect service by a name for the admin's queue",
+        setup: async () => {},
+        submit: () => createIndirectEventByNameAction(indirect("Lina B.")),
+      },
+      {
+        what: "indirect service for a known child",
+        setup: async () => {},
+        submit: () => createIndirectEventByNameAction(indirect(childName)),
+      },
+    ])(
+      "refuses $what, and stores and uploads nothing",
+      async ({ setup, submit }) => {
+        await setup();
+        // November 2026, the month of MONDAY.
+        await createMonthlyReport(sb.id);
+        actAs(sb);
+        const before = await databaseSnapshot();
+
+        expect(await submit()).toEqual(LOCKED);
+
+        expect(await databaseSnapshot()).toEqual(before);
+        expect(uploadSignaturePng).not.toHaveBeenCalled();
+      },
+    );
+
+    it("takes every submission when only another month, or another Schulbegleiter's November, is handed over", async () => {
+      await createMonthlyReport(sb.id, { month: 10 });
+      await createMonthlyReport(sb.id, { year: 2025 });
+      await createMonthlyReport(other.id);
+      actAs(sb);
+
+      ok(await createVertretungRequestAction(vertretung(childName)));
+      ok(await createVertretungRequestAction(vertretung("Lina B.")));
+      expect(
+        ok(await createIndirectEventByNameAction(indirect("Lina B."))),
+      ).toMatchObject({ status: "QUEUED" });
+
+      const requests = await prisma.pendingVertretungRequest.findMany();
+      expect(requests.map((r) => `${r.kind} ${r.status}`).sort()).toEqual([
+        "INDIRECT PENDING",
+        "VERTRETUNG PENDING",
+        "VERTRETUNG RESOLVED",
+      ]);
+      expect(uploadSignaturePng).toHaveBeenCalledTimes(3);
     });
   });
 
@@ -888,9 +1039,12 @@ describeDb("Vertretung and indirect-service requests", () => {
 
     it("leaves another Schulbegleiter's entries alone, even a correction of the Vertretung entry moved to them", async () => {
       const { request, entry } = await submittedVertretung();
+      // In the afternoon: the moved entry may not overlap it (#412).
       const othersEntry = await createEntry({
         userId: other.id,
         childId: child.id,
+        startTime: "13:00",
+        endTime: "15:00",
         signatureKey: "signatures/events/other.png",
       });
       // An admin moves the Vertretung entry to the other Schulbegleiter, who
@@ -1239,6 +1393,188 @@ describeDb("Vertretung and indirect-service requests", () => {
         }),
       ).toMatchObject({ status: "PENDING" });
       expect(await auditRecords()).toEqual([]);
+    });
+  });
+
+  describe("the request lists of the pages", () => {
+    // The admin's Handlungsbedarf page lists every open request, the
+    // Schulbegleiter's home page their own requests in the shown range.
+    const FROM = new Date("2026-11-02T00:00:00.000Z");
+    const TO = new Date("2026-11-09T00:00:00.000Z");
+    const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+    let ids: Record<string, string>;
+
+    beforeEach(async () => {
+      const { VERTRETUNG, INDIRECT } = PendingRequestKind;
+      const { PENDING, RESOLVED, REJECTED } = PendingVertretungStatus;
+      // Stored in no particular date order, so the lists sort by date.
+      const rows: [string, string, PendingRequestKind, string, string][] = [
+        ["open, Friday", sb.id, VERTRETUNG, PENDING, "2026-11-06"],
+        ["assigned", sb.id, VERTRETUNG, RESOLVED, "2026-11-03"],
+        ["rejected", sb.id, VERTRETUNG, REJECTED, "2026-11-04"],
+        ["open, first day", sb.id, VERTRETUNG, PENDING, "2026-11-02"],
+        ["open, day before", sb.id, VERTRETUNG, PENDING, "2026-11-01"],
+        ["open, day after", sb.id, VERTRETUNG, PENDING, "2026-11-09"],
+        ["indirect open", sb.id, INDIRECT, PENDING, "2026-11-05"],
+        ["indirect assigned", sb.id, INDIRECT, RESOLVED, "2026-11-05"],
+        ["indirect rejected", sb.id, INDIRECT, REJECTED, "2026-11-04"],
+        ["indirect day after", sb.id, INDIRECT, PENDING, "2026-11-09"],
+        ["other's open", other.id, VERTRETUNG, PENDING, "2026-11-03"],
+        ["other's indirect", other.id, INDIRECT, PENDING, "2026-11-03"],
+      ];
+      ids = {};
+      for (const [label, userId, kind, status, date] of rows) {
+        const request = await storedRequest(userId, {
+          kind,
+          status: status as PendingVertretungStatus,
+          note: kind === INDIRECT ? NOTE : null,
+          date: day(date),
+        });
+        ids[label] = request.id;
+      }
+    });
+
+    const labelsOf = (requests: { id: string }[]) =>
+      requests.map(
+        (r) => Object.entries(ids).find(([, id]) => id === r.id)?.[0],
+      );
+
+    it("gives the admin every open Vertretung request, by date, with who sent it", async () => {
+      const requests = await VertretungRequestsFacade.listPending();
+
+      expect(labelsOf(requests)).toEqual([
+        "open, day before",
+        "open, first day",
+        "other's open",
+        "open, Friday",
+        "open, day after",
+      ]);
+      expect(requests[0].substituteUser).toEqual({
+        id: sb.id,
+        name: sb.name,
+        email: sb.email,
+      });
+    });
+
+    it("gives the admin every open indirect-service request, by date", async () => {
+      expect(
+        labelsOf(await VertretungRequestsFacade.listPendingIndirect()),
+      ).toEqual(["other's indirect", "indirect open", "indirect day after"]);
+    });
+
+    it("gives a Schulbegleiter their own open and assigned Vertretung requests from the first day up to the day after", async () => {
+      expect(
+        labelsOf(await VertretungRequestsFacade.listForUser(sb.id, FROM, TO)),
+      ).toEqual(["open, first day", "assigned", "open, Friday"]);
+    });
+
+    it("gives a Schulbegleiter only their own open indirect-service requests in the range", async () => {
+      expect(
+        labelsOf(
+          await VertretungRequestsFacade.listIndirectForUser(sb.id, FROM, TO),
+        ),
+      ).toEqual(["indirect open"]);
+    });
+  });
+
+  describe("who may decide a request", () => {
+    const decisions = [
+      {
+        what: "assigning a Vertretung request",
+        kind: PendingRequestKind.VERTRETUNG,
+        decide: (id: string, childId: string) =>
+          resolveVertretungRequestAction(id, { childId }),
+        status: PendingVertretungStatus.RESOLVED,
+        action: "VERTRETUNG_REQUEST_RESOLVED",
+      },
+      {
+        what: "rejecting a Vertretung request",
+        kind: PendingRequestKind.VERTRETUNG,
+        decide: (id: string) => rejectVertretungRequestAction(id),
+        status: PendingVertretungStatus.REJECTED,
+        action: "VERTRETUNG_REQUEST_REJECTED",
+      },
+      {
+        what: "rejecting an indirect-service request",
+        kind: PendingRequestKind.INDIRECT,
+        decide: (id: string) => rejectIndirectRequestAction(id),
+        status: PendingVertretungStatus.REJECTED,
+        action: "INDIRECT_REQUEST_REJECTED",
+      },
+    ];
+
+    describe.each(decisions)("$what", ({ kind, decide, status, action }) => {
+      const open = () =>
+        storedRequest(sb.id, {
+          kind,
+          note: kind === PendingRequestKind.INDIRECT ? NOTE : null,
+        });
+
+      it.each([Role.ADMIN, Role.OWNER])(
+        "is done by an %s, and recorded",
+        async (role) => {
+          const caller = await createUser(role);
+          const request = await open();
+          actAs(caller);
+
+          ok(await decide(request.id, child.id));
+
+          const decided =
+            await prisma.pendingVertretungRequest.findUniqueOrThrow({
+              where: { id: request.id },
+            });
+          expect(decided).toMatchObject({
+            status,
+            resolvedByUserId: caller.id,
+          });
+          expect(decided.resolvedAt).toBeInstanceOf(Date);
+          expect(await auditRecords({ objectId: request.id })).toEqual([
+            expect.objectContaining({
+              action,
+              actorUserId: caller.id,
+              actorRole: role,
+              subjectUserId: sb.id,
+            }),
+          ]);
+        },
+      );
+
+      it.each([
+        ["an anonymous caller", () => null, "not signed in"],
+        ["a Schulbegleiter", () => sb, "not an admin"],
+      ])(
+        "is refused for %s, and nothing changes",
+        async (_, caller, message) => {
+          const request = await open();
+          actAs(caller());
+          const before = await databaseSnapshot();
+
+          await expect(decide(request.id, child.id)).rejects.toThrow(message);
+
+          expect(await databaseSnapshot()).toEqual(before);
+        },
+      );
+
+      it("is refused for a decided or missing request, and nothing changes", async () => {
+        const decided = await storedRequest(sb.id, {
+          kind,
+          status: PendingVertretungStatus.REJECTED,
+          note: kind === PendingRequestKind.INDIRECT ? NOTE : null,
+        });
+        actAs(admin);
+        const before = await databaseSnapshot();
+
+        expect(await decide(decided.id, child.id)).toEqual({
+          ok: false,
+          error: "Dieser Antrag wurde bereits bearbeitet.",
+        });
+        expect(await decide("no-such-request", child.id)).toEqual({
+          ok: false,
+          error: "Antrag nicht gefunden.",
+        });
+
+        expect(await databaseSnapshot()).toEqual(before);
+      });
     });
   });
 });

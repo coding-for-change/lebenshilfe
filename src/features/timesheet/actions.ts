@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { requireAuth } from "@/lib/auth-guards";
 import { auditActor } from "@/lib/audit";
 import { TimesheetFacade } from "./facade";
+import { ChildrenFacade } from "@/features/children/facade";
 import { createTimesheetEvent } from "@/use-cases/create-timesheet-event";
 import { createIndirectEventByName } from "@/use-cases/create-indirect-event-by-name";
 import type {
@@ -46,6 +47,15 @@ export const createIndirectEventByNameAction = serverAction(
 export const deleteEventAction = serverAction(async (eventId: string) => {
   const actor = auditActor(await requireAuth());
   await TimesheetFacade.deleteEvent(actor, eventId);
+  revalidatePath("/");
+});
+
+// "Ablehnen" (#414): the Schulbegleiter rejects an admin's correction of
+// their own signed entry instead of deleting it; the entry comes back with
+// their signature. The correction must be theirs (ChildrenFacade checks it).
+export const rejectCorrectionAction = serverAction(async (eventId: string) => {
+  const actor = auditActor(await requireAuth());
+  await ChildrenFacade.rejectCorrection(actor, eventId);
   revalidatePath("/");
 });
 

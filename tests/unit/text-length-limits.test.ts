@@ -35,6 +35,7 @@ import {
   UpdateHolidayPlanSchema,
 } from "@/features/holiday-plans/schemas";
 import { InviteAdminUserSchema } from "@/features/users/schemas";
+import { CreateInvitationSchema } from "@/features/invitations/schemas";
 
 // Every name, e-mail address, school address and Place ID, and every note on
 // a time entry, holds at most 191 characters (#401): what Prisma's `String`
@@ -350,6 +351,14 @@ const FIELDS: Field[] = [
     what: "an invited admin's e-mail address",
     schema: InviteAdminUserSchema,
     input: (address) => ({ name: "Alex", email: address, role: "ADMIN" }),
+    path: ["email"],
+    message: EMAIL,
+    value: email,
+  },
+  {
+    what: "the e-mail address of an invitation the facade sends",
+    schema: CreateInvitationSchema,
+    input: (address) => ({ email: address, role: "ADMIN" }),
     path: ["email"],
     message: EMAIL,
     value: email,

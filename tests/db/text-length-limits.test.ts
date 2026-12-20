@@ -14,6 +14,7 @@ import { actAs, type TestUser } from "../session";
 import {
   SIGNATURE,
   createChild,
+  createEntry,
   createSchoolAssistant,
   createUser,
   databaseSnapshot,
@@ -255,4 +256,49 @@ describeDb("text longer than its database column (#401)", () => {
       expect(await liveEntry()).toMatchObject({ note: shortened });
     });
   });
+
+  // A Schulbegleiter writes the note in a textarea, so it may hold line
+  // breaks, as \n or \r\n. The admin's dialog sends it back as it was (a
+  // textarea, see tab-history.test.tsx), and the note must stay byte for
+  // byte: a note that came back different would count as changed, and as too
+  // long. Signed entries get a correction, unsigned ones change in place.
+  describe.each([
+    { what: "a signed entry", signed: true },
+    { what: "an unsigned entry", signed: false },
+  ])(
+    "an admin's change of the time of $what with a long note with line breaks",
+    ({ signed }) => {
+      const NOTE = `Elterngespräch mit der Lehrkraft.\r\nAbsprache zum Förderplan.\n${text(400)}\r\n\r\nTermin folgt.\n`;
+
+      it("saves, and keeps the note byte for byte", async () => {
+        expect(NOTE.length).toBeGreaterThan(191);
+        const child = await createChild();
+        const entry = await (signed ? signedEntry : createEntry)({
+          userId: sb.id,
+          childId: child.id,
+          date: MONDAY,
+          note: NOTE,
+        });
+        expect(entry.note).toBe(NOTE);
+        actAs(admin);
+
+        ok(
+          await updateWorkEventAsAdminAction(entry.id, {
+            version: await shownVersion(entry.id),
+            endTime: "13:00",
+            note: NOTE,
+          }),
+        );
+
+        const live = await prisma.event.findFirstOrThrow({
+          where: { deleted: false },
+        });
+        expect(live).toMatchObject({
+          endTime: "13:00",
+          replacesEventId: signed ? entry.id : null,
+        });
+        expect(Buffer.from(live.note ?? "")).toEqual(Buffer.from(NOTE));
+      });
+    },
+  );
 });

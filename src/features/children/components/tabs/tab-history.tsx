@@ -30,6 +30,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -852,11 +853,14 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                 </div>
               </div>
               <div className="flex flex-col gap-2">
-                <Label>Hinweis (optional)</Label>
-                {/* A longer note stored before the limit shows in full and
-                    can be saved unchanged (#401). */}
-                <Input
-                  type="text"
+                <Label htmlFor="entry-note">Hinweis (optional)</Label>
+                {/* A textarea, as in the Schulbegleiter's form: a text input
+                    would drop the note's line breaks. A longer note stored
+                    before the limit shows in full and can be saved unchanged
+                    (#401). */}
+                <Textarea
+                  id="entry-note"
+                  rows={3}
                   maxLength={SHORT_TEXT_MAX_LENGTH}
                   value={formData.note}
                   onChange={(e) =>

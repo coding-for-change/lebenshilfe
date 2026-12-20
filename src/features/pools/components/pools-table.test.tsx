@@ -295,7 +295,7 @@ describe("PoolsTable: deleting a pool", () => {
     });
 
     expect(dialog).toHaveTextContent(
-      "7,5 unterschriebene Stunden dieses Pools können danach nicht mehr abgerechnet werden.",
+      "Dieser Pool hat 7,5 unterschriebene Stunden (alle Monate). Nach dem Löschen kann für diese Stunden kein Einsatznachweis mehr erstellt werden. Bereits erstellte Einsatznachweise bleiben gültig, und die Einträge bleiben gespeichert.",
     );
     expect(dialog).not.toHaveTextContent("bleiben erhalten");
     const input = within(dialog).getByLabelText(CONFIRM_LABEL);
@@ -353,7 +353,7 @@ describe("PoolsTable: deleting a pool", () => {
     const dialog = await openDeleteDialog(user, "Pool Eins");
 
     expect(dialog).toHaveTextContent(
-      "1 unterschriebene Stunde dieses Pools kann",
+      "Dieser Pool hat 1 unterschriebene Stunde (alle Monate).",
     );
   });
 

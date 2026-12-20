@@ -69,18 +69,19 @@ const hoursFormat = new Intl.NumberFormat("de-DE", {
   maximumFractionDigits: 2,
 });
 
-/** "7,5 unterschriebene Stunden dieses Pools können danach …" */
+/** "Dieser Pool hat 7,5 unterschriebene Stunden (alle Monate). …" */
 function SignedHoursWarning({ minutes }: { minutes: number }) {
   const hours = minutes / 60;
-  const one = hours === 1;
   return (
     <p className="text-sm">
+      Dieser Pool hat{" "}
       <strong>
-        {hoursFormat.format(hours)} unterschriebene {one ? "Stunde" : "Stunden"}
+        {hoursFormat.format(hours)} unterschriebene{" "}
+        {hours === 1 ? "Stunde" : "Stunden"}
       </strong>{" "}
-      dieses Pools {one ? "kann" : "können"} danach nicht mehr abgerechnet
-      werden. Die Einträge bleiben gespeichert, gehören aber zu keinem Pool
-      mehr, und kein Einsatznachweis enthält sie.
+      (alle Monate). Nach dem Löschen kann für diese Stunden kein
+      Einsatznachweis mehr erstellt werden. Bereits erstellte Einsatznachweise
+      bleiben gültig, und die Einträge bleiben gespeichert.
     </p>
   );
 }

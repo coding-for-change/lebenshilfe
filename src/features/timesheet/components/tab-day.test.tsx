@@ -2,7 +2,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
-import type { Event, Schedule } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma";
+import type { DatedBlock } from "@/lib/schedule";
 import {
   NON_BERLIN_TIME_ZONES,
   runInTimeZone,
@@ -109,7 +110,7 @@ function renderDay({
   substituteOn = [] as VertretungDay[],
   pendingVertretungRequests = [] as PendingVertretungRequestItem[],
   pendingIndirectRequests = [] as PendingIndirectRequestItem[],
-  schedules = [] as Schedule[],
+  schedules = [] as DatedBlock[],
   childSchoolHolidays = [] as ChildSchoolHolidayItem[],
   assignmentsByWeekday = emptyAssignmentsByWeekday(),
 } = {}) {
@@ -657,26 +658,28 @@ describe.each(NON_BERLIN_TIME_ZONES)(
   (timeZone) => {
     runInTimeZone(timeZone);
 
+    // The Stundenplan resolved per date, as the page hands it to the view.
+    const TUESDAY = "2026-11-03";
     const block = (
       id: string,
       childId: string,
-      weekday: number,
+      date: string,
       startTime: string,
       endTime: string,
-    ): Schedule => ({
+    ): DatedBlock => ({
       id,
-      planId: "plan-1",
       childId,
-      weekday,
+      date,
+      weekday: date === MONDAY ? 0 : 1,
       startTime,
       endTime,
-      createdAt: new Date("2026-08-01T00:00:00.000Z"),
+      source: "plan",
     });
     const SCHEDULES = [
-      block("lina-afternoon", LINA.id, 0, "12:00", "14:00"),
-      block("lina-morning", LINA.id, 0, "08:00", "11:00"),
-      block("lina-tuesday", LINA.id, 1, "07:00", "09:00"),
-      block("tom-monday", TOM.id, 0, "09:00", "12:00"),
+      block("lina-afternoon", LINA.id, MONDAY, "12:00", "14:00"),
+      block("lina-morning", LINA.id, MONDAY, "08:00", "11:00"),
+      block("lina-tuesday", LINA.id, TUESDAY, "07:00", "09:00"),
+      block("tom-monday", TOM.id, MONDAY, "09:00", "12:00"),
     ];
     // Lina is the Schulbegleiter's on Mondays, Tom only on Tuesdays.
     const ASSIGNMENTS = {

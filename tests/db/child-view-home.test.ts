@@ -404,7 +404,7 @@ describeDb("the Schulbegleiter's home page", () => {
       expect(ids(children)).toEqual([anna.id, child.id]);
     });
 
-    it("returns the Stundenplan of the given children only, by weekday and start time", async () => {
+    it("returns the Stundenplan of the given children only, per date and by start time", async () => {
       const tuesday = await createSchedule(child.id, {
         weekday: 1,
         startTime: "13:00",
@@ -420,10 +420,22 @@ describeDb("the Schulbegleiter's home page", () => {
       });
       await createSchedule(otherChild.id);
 
+      // Monday 2 and Tuesday 3 Nov 2026.
+      const monday = new Date("2026-11-02T00:00:00.000Z");
+      const tuesdayDate = new Date("2026-11-03T00:00:00.000Z");
+      const dated = await ChildrenFacade.getDatedSchedule(
+        [child.id],
+        monday,
+        tuesdayDate,
+      );
+      expect(dated.map((b) => [b.id, b.date])).toEqual([
+        [mondayEarly.id, "2026-11-02"],
+        [mondayLate.id, "2026-11-02"],
+        [tuesday.id, "2026-11-03"],
+      ]);
       expect(
-        ids(await TimesheetFacade.getSchedulesForChildren([child.id])),
-      ).toEqual([mondayEarly.id, mondayLate.id, tuesday.id]);
-      expect(await TimesheetFacade.getSchedulesForChildren([])).toEqual([]);
+        await ChildrenFacade.getDatedSchedule([], monday, tuesdayDate),
+      ).toEqual([]);
     });
   });
 
@@ -553,7 +565,10 @@ describeDb("the Schulbegleiter's home page", () => {
           endDate: "2026-11-04",
         },
       ]);
-      expect(ids(view.schedules)).toEqual([ownPlan.id]);
+      // The Stundenplan comes per date: the own child's Monday block on
+      // every Monday of the range, nothing of the child covered as substitute.
+      expect([...new Set(ids(view.schedules))]).toEqual([ownPlan.id]);
+      expect(view.schedules.every((b) => b.weekday === 0)).toBe(true);
 
       const text = asText(view);
       for (const hidden of [

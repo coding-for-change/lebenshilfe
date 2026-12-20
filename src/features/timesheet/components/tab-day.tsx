@@ -32,7 +32,8 @@ import {
   deleteOwnVertretungAction,
   deleteOwnVertretungRequestAction,
 } from "@/features/vertretung-requests/actions";
-import type { Event, Schedule } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma";
+import type { DatedBlock } from "@/lib/schedule";
 import type { ChildOption } from "./children-filter";
 import type {
   ChildAbsenceItem,
@@ -64,7 +65,7 @@ type Props = {
   lockedMonths: Set<string>;
   assignedChildren: ChildOption[];
   childAbsences: ChildAbsenceItem[];
-  schedules: Schedule[];
+  schedules: DatedBlock[];
   childSchoolHolidays: ChildSchoolHolidayItem[];
   assignmentsByWeekday: AssignmentsByWeekday;
   substituteOn?: VertretungDay[];
@@ -168,7 +169,6 @@ export function TabDay({
   );
 
   const daySchedules = useMemo(() => {
-    const weekday = (selectedDate.getUTCDay() + 6) % 7;
     const assignedToday = new Set(
       childIdsForDate(assignmentsByWeekday, selectedDate),
     );
@@ -180,7 +180,8 @@ export function TabDay({
     return (
       schedules
         .filter((s) => {
-          if (s.weekday !== weekday) return false;
+          // The Stundenplan of this exact date (weekly plan or changed day).
+          if (s.date !== selectedDateIso) return false;
           // Only show a child's Stundenplan on days this user actually covers
           // them — through a regular weekday assignment or by stepping in as
           // today's substitute. Without this gate every assigned child would
@@ -191,7 +192,7 @@ export function TabDay({
           );
         })
         .map((s) => ({ ...s, child: childById.get(s.childId) }))
-        .filter((s): s is Schedule & { child: ChildOption } => !!s.child)
+        .filter((s): s is DatedBlock & { child: ChildOption } => !!s.child)
         // A school holiday replaces that child's normal schedule for the day.
         .filter((s) => !holidayChildIds.has(s.child.id))
         .sort((a, b) => a.startTime.localeCompare(b.startTime))

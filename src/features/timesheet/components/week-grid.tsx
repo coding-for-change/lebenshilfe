@@ -7,9 +7,9 @@ import {
   isSameUtcDay,
   startOfWeekUtc,
   timeToMinutes,
-  weekdayIndex,
 } from "@/lib/dates";
-import type { Event, Schedule } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma";
+import type { DatedBlock } from "@/lib/schedule";
 import type { ChildOption } from "./children-filter";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
 import { childIdsForDate } from "../weekday";
@@ -23,7 +23,7 @@ type Props = {
   events: Array<
     Pick<Event, "id" | "date" | "type" | "startTime" | "endTime" | "childId">
   >;
-  schedules: Schedule[];
+  schedules: DatedBlock[];
   assignmentsByWeekday: AssignmentsByWeekday;
   onSelectDay: (date: Date) => void;
   childSchoolHolidays?: ChildSchoolHolidayItem[];
@@ -199,7 +199,6 @@ export function WeekGrid({
           ))}
         </div>
         {days.map((d, i) => {
-          const wd = weekdayIndex(d);
           const iso = formatIsoDateUtc(d);
           const daySick = events.find(
             (e) => e.type === "SICK" && isSameUtcDay(e.date, d),
@@ -224,7 +223,7 @@ export function WeekGrid({
           );
           const daySchedules = schedules.filter(
             (s) =>
-              s.weekday === wd &&
+              s.date === iso &&
               selectedChildIds.includes(s.childId) &&
               assignedToday.has(s.childId),
           );

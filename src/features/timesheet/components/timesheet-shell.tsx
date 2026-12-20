@@ -47,7 +47,8 @@ import {
 } from "@/lib/dates";
 import { useBerlinToday } from "@/hooks/use-berlin-today";
 import type { ChildOption } from "./children-filter";
-import type { ChildAbsence, Event, Schedule } from "@/generated/prisma";
+import type { ChildAbsence, Event } from "@/generated/prisma";
+import type { DatedBlock } from "@/lib/schedule";
 import type { AssignmentsByWeekday } from "../weekday";
 
 type EventWithChild = Event & {
@@ -116,7 +117,7 @@ type Props = {
    * only of the range `events` covers.
    */
   awaitingConfirmation: EventWithChild[];
-  schedules: Schedule[];
+  schedules: DatedBlock[];
   lockedMonthKeys: string[];
   childAbsences: ChildAbsenceItem[];
   assignmentsByWeekday: AssignmentsByWeekday;

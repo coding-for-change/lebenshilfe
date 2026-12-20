@@ -61,7 +61,13 @@ export default async function LandingPage() {
     // Not cut to the range above: an admin can restore or correct an entry of
     // any month, and it is billed only once the Schulbegleiter confirms it.
     TimesheetFacade.listEntriesAwaitingConfirmation(user.id),
-    TimesheetFacade.getSchedulesForChildren(regularChildIds),
+    // The Stundenplan of every date in the range (weekly plan version in
+    // effect, or a day changed by the Verwaltung). rangeEnd is exclusive.
+    ChildrenFacade.getDatedSchedule(
+      regularChildIds,
+      rangeStart,
+      new Date(rangeEnd.getTime() - 24 * 60 * 60 * 1000),
+    ),
     TimesheetFacade.listLockedMonthKeys(user.id),
     SchoolAssistantsFacade.getByEmail(user.email),
     ChildrenFacade.listAbsencesForChildrenInRange(

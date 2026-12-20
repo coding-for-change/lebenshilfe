@@ -16,6 +16,7 @@ import {
   it,
   vi,
 } from "vitest";
+import type { DatedBlock } from "@/lib/schedule";
 import type { ComponentProps } from "react";
 import { toast } from "sonner";
 import { todayIsoBerlin } from "@/lib/dates";
@@ -1463,24 +1464,27 @@ describe.each(NON_BERLIN_TIME_ZONES)(
       vorviertelstunde: true,
       nachviertelstunde: true,
     };
+    // The Stundenplan resolved per date (weekly plan in effect, or the
+    // date's own), as the page hands it to the sheet.
     const block = (
       id: string,
+      date: string,
       weekday: number,
       start: string,
       end: string,
-    ) => ({
+    ): DatedBlock => ({
       id,
-      planId: "plan-1",
       childId: CHILD.id,
+      date,
       weekday,
       startTime: start,
       endTime: end,
-      createdAt: new Date("2026-08-01T00:00:00.000Z"),
+      source: "plan",
     });
     const SCHEDULES = [
-      block("tue-afternoon", 1, "13:00", "15:30"),
-      block("tue-morning", 1, "08:00", "11:00"),
-      block("mon", 0, "07:00", "09:00"),
+      block("tue-afternoon", TUESDAY, 1, "13:00", "15:30"),
+      block("tue-morning", TUESDAY, 1, "08:00", "11:00"),
+      block("mon", "2026-11-30", 0, "07:00", "09:00"),
     ];
 
     beforeEach(() => {

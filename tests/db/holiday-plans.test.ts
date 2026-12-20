@@ -484,9 +484,103 @@ describeDb("holiday plans", () => {
       ]);
     });
 
-    // Not here: a change that leaves out the name. Today it clears the name;
-    // it is decided that a change touches only the fields it sends, as for
-    // workshops. Its test comes with that fix.
+    // A change touches only the fields it sends, as for workshops (#456).
+    it.each([
+      [
+        "only a start",
+        { startDate: "2026-10-12" },
+        ["Herbstferien", "2026-10-12", "2026-10-30"],
+      ],
+      [
+        "only an end",
+        { endDate: "2026-11-06" },
+        ["Herbstferien", "2026-10-19", "2026-11-06"],
+      ],
+      [
+        "only a start on the stored end, for a single day",
+        { startDate: "2026-10-30" },
+        ["Herbstferien", "2026-10-30", "2026-10-30"],
+      ],
+      [
+        "only a name",
+        { name: " Herbstpause " },
+        ["Herbstpause", "2026-10-19", "2026-10-30"],
+      ],
+      [
+        "a start and an end but no name",
+        { startDate: "2026-10-12", endDate: "2026-10-23" },
+        ["Herbstferien", "2026-10-12", "2026-10-23"],
+      ],
+    ])(
+      "changes %s and keeps the other fields",
+      async (_what, change, changed) => {
+        const f = await plansFixture();
+        actAs(admin);
+
+        ok(await updateHolidayEntryAction(f.autumn.id, change));
+
+        expect(await holidaysOf(f.nord.id)).toEqual([
+          changed,
+          ["Weihnachtsferien", "2026-12-21", "2027-01-02"],
+        ]);
+      },
+    );
+
+    it.each([
+      ["an empty name", ""],
+      ["a blank name", "   "],
+      ["no name (null)", null],
+    ])("clears the name for %s and keeps the days", async (_what, name) => {
+      const f = await plansFixture();
+      actAs(admin);
+
+      ok(await updateHolidayEntryAction(f.autumn.id, { name }));
+
+      expect(await holidaysOf(f.nord.id)).toEqual([
+        [null, "2026-10-19", "2026-10-30"],
+        ["Weihnachtsferien", "2026-12-21", "2027-01-02"],
+      ]);
+    });
+
+    it.each([
+      ["a start after the stored end", { startDate: "2026-10-31" }],
+      ["an end before the stored start", { endDate: "2026-10-18" }],
+    ])("refuses %s and keeps the holiday as it was", async (_what, change) => {
+      const f = await plansFixture();
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      expect(await updateHolidayEntryAction(f.autumn.id, change)).toEqual({
+        ok: false,
+        error: END_BEFORE_START,
+      });
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+
+    it("writes nothing for an empty change", async () => {
+      const f = await plansFixture();
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      ok(await updateHolidayEntryAction(f.autumn.id, {}));
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+
+    it("says so when the holiday no longer exists", async () => {
+      const f = await plansFixture();
+      // Deleted in another tab.
+      await prisma.holidayPlanEntry.delete({ where: { id: f.autumn.id } });
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      expect(
+        await updateHolidayEntryAction(f.autumn.id, { name: "Herbstpause" }),
+      ).toEqual({ ok: false, error: "Ferien nicht gefunden." });
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
 
     it("refuses an end before the start and keeps the holiday as it was", async () => {
       const f = await plansFixture();

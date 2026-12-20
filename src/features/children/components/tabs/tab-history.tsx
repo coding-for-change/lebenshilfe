@@ -55,6 +55,7 @@ import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
 import { isBilledEntryType } from "../../billed-entries";
 import { holidayOn, holidayRefusal } from "@/lib/school-holiday";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
   child: SerializedChild;
@@ -852,8 +853,11 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
               </div>
               <div className="flex flex-col gap-2">
                 <Label>Hinweis (optional)</Label>
+                {/* A longer note stored before the limit shows in full and
+                    can be saved unchanged (#401). */}
                 <Input
                   type="text"
+                  maxLength={SHORT_TEXT_MAX_LENGTH}
                   value={formData.note}
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, note: e.target.value }))

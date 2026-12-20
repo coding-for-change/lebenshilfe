@@ -4,6 +4,7 @@ import {
   AbsenceSchema,
   AssignmentSchema,
   CreateChildSchema,
+  ENTRY_NOTE_TOO_LONG,
   ScheduleSchema,
   UpdateChildSchema,
   UpdateVertretungSchema,
@@ -83,6 +84,7 @@ import { UserError } from "@/lib/action-result";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
@@ -589,7 +591,9 @@ export const ChildrenFacade = {
    * such a day (stored before the rule) can still be corrected there. The
    * transaction locks the child first (runInEntryTransaction). The change is
    * saved only if the entry is still the version the edit dialog showed
-   * (`input.version`).
+   * (`input.version`). A new or changed note may be at most
+   * SHORT_TEXT_MAX_LENGTH characters (#401); a longer note stored before that
+   * limit stays as long as the change sends it back as it was.
    */
   async updateWorkEventAsAdmin(
     actor: AuditActor,
@@ -600,6 +604,13 @@ export const ChildrenFacade = {
     const updated = await runInEntryTransaction(id, async (tx) => {
       const existing = await findEventById(id, tx);
       if (!existing) throw new UserError("Eintrag nicht gefunden.");
+      if (
+        parsed.note &&
+        parsed.note !== existing.note &&
+        parsed.note.length > SHORT_TEXT_MAX_LENGTH
+      ) {
+        throw new UserError(ENTRY_NOTE_TOO_LONG);
+      }
       const startTime = parsed.startTime ?? existing.startTime;
       const endTime = parsed.endTime ?? existing.endTime;
       if (startTime && endTime && !endsAfterStart(startTime, endTime)) {

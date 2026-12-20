@@ -9,6 +9,11 @@ import {
   endsAfterStart,
   startTimeSchema,
 } from "@/lib/time-schema";
+import {
+  NOTE_TOO_LONG,
+  SHORT_TEXT_MAX_LENGTH,
+  tooLong,
+} from "@/lib/text-limits";
 
 const INVALID_TIME_ERROR = "Ungültige Zeit.";
 
@@ -20,6 +25,12 @@ const signatureSchema = z
     "Ungültige Signatur.",
   );
 
+/** The child's name as the Schulbegleiter types it. */
+const childNameTextSchema = z
+  .string()
+  .min(2, "Name muss mindestens 2 Zeichen haben.")
+  .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name des Kindes"));
+
 export const CreateEventSchema = z
   .object({
     type: z.nativeEnum(EventType),
@@ -27,10 +38,23 @@ export const CreateEventSchema = z
     childIds: z.array(z.string().min(1)).default([]),
     startTime: startTimeSchema(INVALID_TIME_ERROR).optional(),
     endTime: endTimeSchema(INVALID_TIME_ERROR).optional(),
+    // A sick day's note keeps its own limit; the note on a work or indirect
+    // entry is checked below.
     note: z.string().max(2000).optional(),
     signaturePngBase64: signatureSchema,
   })
   .superRefine((val, ctx) => {
+    if (
+      val.type !== "SICK" &&
+      val.note !== undefined &&
+      val.note.length > SHORT_TEXT_MAX_LENGTH
+    )
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["note"],
+        message: NOTE_TOO_LONG,
+      });
+
     const requireTimes = () => {
       if (!val.startTime)
         ctx.addIssue({
@@ -109,7 +133,11 @@ export type CreateEventInput = z.infer<typeof CreateEventSchema>;
 export const SubmitMonthlyReportSchema = z.object({
   year: yearSchema,
   month: z.number().int().min(1).max(12),
-  supervisorName: z.string().trim().min(1, "Name fehlt.").max(200),
+  supervisorName: z
+    .string()
+    .trim()
+    .min(1, "Name fehlt.")
+    .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name")),
   signaturePngBase64: signatureSchema,
 });
 
@@ -135,7 +163,7 @@ export type ConfirmWorkEventsInput = z.infer<typeof ConfirmWorkEventsSchema>;
 // exact match and rejects if no child is found.
 export const CreateIndirectByNameSchema = z
   .object({
-    childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
+    childNameText: childNameTextSchema,
     date: isoDateSchema,
     startTime: startTimeSchema(INVALID_TIME_ERROR),
     endTime: endTimeSchema(INVALID_TIME_ERROR),
@@ -143,7 +171,7 @@ export const CreateIndirectByNameSchema = z
       .string()
       .trim()
       .min(1, "Notiz ist Pflicht (mind. 1 Zeichen).")
-      .max(2000),
+      .max(SHORT_TEXT_MAX_LENGTH, NOTE_TOO_LONG),
     signaturePngBase64: signatureSchema,
   })
   .refine((v) => endsAfterStart(v.startTime, v.endTime), {
@@ -162,7 +190,7 @@ export const CreatePoolWorkEventSchema = z
     date: isoDateSchema,
     startTime: startTimeSchema(INVALID_TIME_ERROR),
     endTime: endTimeSchema(INVALID_TIME_ERROR),
-    note: z.string().max(2000).optional(),
+    note: z.string().max(SHORT_TEXT_MAX_LENGTH, NOTE_TOO_LONG).optional(),
     signaturePngBase64: signatureSchema,
   })
   .superRefine((val, ctx) => {

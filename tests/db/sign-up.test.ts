@@ -185,6 +185,34 @@ describeDb("sign-up with an invitation", () => {
     },
   );
 
+  // An admin types their own name at sign-up, and its column holds 191
+  // characters (#401). Before, a longer name failed in the database, and
+  // Better Auth answered 422 "Failed to create user".
+  it("refuses a name of 192 characters with a message, and creates nothing", async () => {
+    const invite = await createInvitation({ email: EMAIL, role: Role.ADMIN });
+    const before = await databaseSnapshot();
+
+    const response = await signUp(EMAIL, invite.token, "N".repeat(192));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      message: "Der Name ist zu lang (höchstens 191 Zeichen).",
+    });
+    expect(await databaseSnapshot()).toEqual(before);
+  });
+
+  it("takes a name of 191 characters", async () => {
+    const invite = await createInvitation({ email: EMAIL, role: Role.ADMIN });
+    const name = "N".repeat(191);
+
+    const response = await signUp(EMAIL, invite.token, name);
+
+    expect(response.status).toBe(200);
+    expect(
+      await prisma.user.findUniqueOrThrow({ where: { email: EMAIL } }),
+    ).toMatchObject({ name, role: Role.ADMIN });
+  });
+
   it("links the new Schulbegleiter to their profile and marks it accepted", async () => {
     const { invitation: invite, profile } = await createInvitedSchoolAssistant({
       email: "sam@example.test",

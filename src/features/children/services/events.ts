@@ -3,6 +3,7 @@ import "server-only";
 import { prisma, withTransaction, type Db } from "@/lib/prisma";
 import { EventType, type Event, type Prisma } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
+import { updatedAtOf } from "@/lib/entry-version";
 import { deleteObjects } from "@/lib/storage";
 import {
   findOverlappingEntries as findEntriesOverlapping,
@@ -139,13 +140,15 @@ export async function runInEntryTransaction<T>(
  * An admin's edit of the entry `existing`, read in the transaction `tx`
  * (runInEntryTransaction, taken by the facade, which checks the edit first).
  * A signed entry is replaced by an unsigned correction, an unsigned one is
- * changed in place. Each write claims the row on the state read: live, and
- * signed or not as it was. If it changed in between (the Schulbegleiter
- * withdrew or confirmed it while the admin's dialog was open, or at that very
- * moment), nothing changes and null comes back. A deleted entry is never
- * edited: a "correction" of an entry the Schulbegleiter withdrew could be
- * taken back, and the withdrawn hours would count again with the old
- * signature (review of #380, D1).
+ * changed in place. Each write claims the row on the version the admin's
+ * dialog showed (`input.version`, entryVersion): live, and unchanged since.
+ * If it changed (the Schulbegleiter withdrew or confirmed it, or someone else
+ * edited it, while the dialog was open or at that very moment), nothing
+ * changes and null comes back. The claim also keeps the signature as read, so
+ * a signed entry is never changed in place, not even by a confirmation in the
+ * same millisecond. A deleted entry is never edited: a "correction" of an
+ * entry the Schulbegleiter withdrew could be taken back, and the withdrawn
+ * hours would count again with the old signature (review of #380, D1).
  */
 export async function updateWorkEventAsAdmin(
   existing: Event,
@@ -154,7 +157,12 @@ export async function updateWorkEventAsAdmin(
   tx: Db,
 ) {
   const { id } = existing;
-  const claim = { id, deleted: false, signatureKey: existing.signatureKey };
+  const claim = {
+    id,
+    deleted: false,
+    signatureKey: existing.signatureKey,
+    updatedAt: updatedAtOf(input.version),
+  };
   // we care about what the original event looks like, not what admins moved around.
   if (existing.signatureKey) {
     const { count } = await tx.event.updateMany({

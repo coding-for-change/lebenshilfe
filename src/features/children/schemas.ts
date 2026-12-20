@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { entryVersionSchema } from "@/lib/entry-version";
 import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";
 import {
   END_NOT_AFTER_START_ERROR,
@@ -236,9 +237,12 @@ export type WorkEventInput = z.infer<typeof WorkEventSchema>;
  * An admin's change of an entry: only the fields sent change. Whether the end
  * still lies after the start is checked against the stored entry
  * (ChildrenFacade.updateWorkEventAsAdmin), since a change may send only one of
- * the two times.
+ * the two times. `version` is the entry's version the edit dialog showed
+ * (entryVersion): the change is saved only if the entry is still that
+ * version.
  */
 export const UpdateWorkEventSchema = z.object({
+  version: entryVersionSchema,
   userId: z.string().min(1).optional(),
   date: isoDateSchema.optional(),
   startTime: startTime.optional(),

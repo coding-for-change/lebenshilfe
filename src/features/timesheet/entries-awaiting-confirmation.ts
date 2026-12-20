@@ -10,3 +10,10 @@ export function entriesAwaitingConfirmationMessage(count: number): string {
     ? "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfen Sie sie zuerst."
     : `Es gibt noch ${count} offene Korrekturen in diesem Monat. Bitte prüfen Sie sie zuerst.`;
 }
+
+// "Änderungen bestätigen" signs only the entries as the dialog showed them
+// (#491). When one of them changed since (an admin edited it again, deleted
+// or took it back, or it was confirmed elsewhere), the server confirms
+// nothing and answers with this; the dialog then loads the entries again.
+export const CONFIRMATION_OUTDATED =
+  "Die Änderung wurde inzwischen noch einmal angepasst. Bitte prüfe sie erneut.";

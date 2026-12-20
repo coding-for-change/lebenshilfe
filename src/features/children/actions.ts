@@ -26,6 +26,7 @@ import { UserError } from "@/lib/action-result";
 import { isoDateInBerlin, todayIsoBerlin } from "@/lib/dates";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
+import { entryVersion } from "@/lib/entry-version";
 
 const ROUTE = "/admin/children";
 
@@ -181,6 +182,9 @@ export const listWorkEventsForChildAction = serverAction(
         : null,
       events: events.map((e) => ({
         id: e.id,
+        // What the edit dialog sends back, so a save after a change in
+        // between is refused (updateWorkEventAsAdmin).
+        version: entryVersion(e),
         date: formatIsoDateUtc(e.date),
         startTime: e.startTime,
         endTime: e.endTime,

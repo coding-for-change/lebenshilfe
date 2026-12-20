@@ -587,7 +587,9 @@ export const ChildrenFacade = {
    * count, since the change replaces it. Direct work moved to a day the
    * child's school is off is refused (#424); an entry that already lies on
    * such a day (stored before the rule) can still be corrected there. The
-   * transaction locks the child first (runInEntryTransaction).
+   * transaction locks the child first (runInEntryTransaction). The change is
+   * saved only if the entry is still the version the edit dialog showed
+   * (`input.version`).
    */
   async updateWorkEventAsAdmin(
     actor: AuditActor,
@@ -631,8 +633,9 @@ export const ChildrenFacade = {
       }
       return updateWorkEventAsAdmin(existing, parsed, actor, tx);
     });
-    // The dialog was opened on an older state of the entry: the
-    // Schulbegleiter withdrew or confirmed it since (updateWorkEventAsAdmin).
+    // The dialog showed an older version of the entry: the Schulbegleiter
+    // withdrew or confirmed it since, or someone else changed it
+    // (updateWorkEventAsAdmin).
     if (!updated) {
       throw new UserError(
         "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.",

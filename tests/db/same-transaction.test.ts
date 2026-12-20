@@ -58,6 +58,8 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  shownVersion,
+  shownEntries,
 } from "./helpers";
 
 // The audit record is written in the transaction of the change: the change
@@ -190,7 +192,9 @@ const changes: Change[] = [
         signatureKey: "sig.png",
       });
       await signedInAdmin();
-      return () => updateWorkEventAsAdminAction(entry.id, { endTime: "13:00" });
+      const version = await shownVersion(entry.id);
+      return () =>
+        updateWorkEventAsAdminAction(entry.id, { version, endTime: "13:00" });
     },
   },
   {
@@ -202,7 +206,9 @@ const changes: Change[] = [
         childId: (await createChild()).id,
       });
       await signedInAdmin();
-      return () => updateWorkEventAsAdminAction(entry.id, { endTime: "13:00" });
+      const version = await shownVersion(entry.id);
+      return () =>
+        updateWorkEventAsAdminAction(entry.id, { version, endTime: "13:00" });
     },
   },
   {
@@ -227,7 +233,12 @@ const changes: Change[] = [
         signatureKey: "sig.png",
       });
       await signedInAdmin();
-      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(original.id, {
+          version: await shownVersion(original.id),
+          endTime: "13:00",
+        }),
+      );
       return () => restoreWorkEventAsAdminAction(original.id);
     },
   },
@@ -241,7 +252,12 @@ const changes: Change[] = [
         signatureKey: "sig.png",
       });
       await signedInAdmin();
-      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(original.id, {
+          version: await shownVersion(original.id),
+          endTime: "13:00",
+        }),
+      );
       const correction = await prisma.event.findFirstOrThrow({
         where: { replacesEventId: original.id },
       });
@@ -347,11 +363,9 @@ const changes: Change[] = [
           ).id,
         );
       }
+      const entries = await shownEntries(ids);
       return () =>
-        confirmWorkEventsAction({
-          eventIds: ids,
-          signaturePngBase64: SIGNATURE,
-        });
+        confirmWorkEventsAction({ entries, signaturePngBase64: SIGNATURE });
     },
   },
   {

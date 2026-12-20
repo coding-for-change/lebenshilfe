@@ -1,0 +1,181 @@
+import { describe, expect, it } from "vitest";
+import { buildChildDay } from "./child-day";
+import type {
+  SerializedAssignment,
+  SerializedVertretung,
+  SerializedWorkEvent,
+} from "./serialize";
+
+// The day model of the child calendar: each Stundenplan block filled by
+// Zuweisung and entries, recorded time outside the Stundenplan as boxes of
+// its own, and why a day has nothing planned.
+
+const PAST = 24 * 60;
+const DATE = "2026-11-16"; // a Monday
+
+const anna: SerializedAssignment = {
+  id: "a-anna",
+  profileId: "p-anna",
+  userId: "u-anna",
+  userName: "Anna",
+  weekday: 0,
+  startTime: "00:00",
+  endTime: "23:59",
+  tandem: false,
+};
+
+const benVertretung: SerializedVertretung = {
+  id: "v-ben",
+  substituteProfileId: "p-ben",
+  substituteUserId: "u-ben",
+  substituteUserName: "Ben",
+  date: DATE,
+  startTime: "08:00",
+  endTime: "12:00",
+};
+
+function entry(
+  startTime: string | null,
+  endTime: string | null,
+  overrides: Partial<SerializedWorkEvent> = {},
+): SerializedWorkEvent {
+  return {
+    id: `e-${startTime}`,
+    date: DATE,
+    startTime,
+    endTime,
+    userName: "Anna",
+    signed: true,
+    note: null,
+    ...overrides,
+  };
+}
+
+function day(overrides: Partial<Parameters<typeof buildChildDay>[0]> = {}) {
+  return buildChildDay({
+    weekday: 0,
+    blocks: [{ id: "b1", startTime: "08:00", endTime: "12:00" }],
+    assignments: [anna],
+    vertretungen: [],
+    entries: [],
+    sickUserIds: new Set(),
+    absent: false,
+    holiday: false,
+    pastUntil: PAST,
+    ...overrides,
+  });
+}
+
+const fills = (d: ReturnType<typeof day>) =>
+  d.planBoxes.flatMap((p) =>
+    p.fills.map((f) => `${f.kind} ${f.start}-${f.end}`),
+  );
+
+describe("buildChildDay", () => {
+  it("fills a block with its Zuweisung and entries", () => {
+    const d = day({ entries: [entry("08:00", "10:00")] });
+
+    expect(d.planBoxes).toHaveLength(1);
+    expect(d.planBoxes[0].coverers).toEqual([
+      { name: "Anna", tandem: false, vertretung: false },
+    ]);
+    expect(fills(d)).toEqual([
+      "planEntry 08:00-10:00",
+      "planMissing 10:00-12:00",
+    ]);
+    expect(d.tint).toBeNull();
+  });
+
+  it("leaves a block without Zuweisung on another weekday's assignment", () => {
+    const d = day({ weekday: 1 });
+    expect(d.planBoxes[0].coverers).toEqual([]);
+    expect(fills(d)).toEqual(["planUnassigned 08:00-12:00"]);
+  });
+
+  it("puts the substitute in place of the Zuweisung on a Vertretung day", () => {
+    const d = day({ vertretungen: [benVertretung] });
+    expect(d.planBoxes[0].coverers).toEqual([
+      { name: "Ben", tandem: false, vertretung: true },
+    ]);
+    expect(d.tint).toBe("vertretung");
+  });
+
+  it("drops a sick Schulbegleiter, and names them in the day head", () => {
+    const d = day({ sickUserIds: new Set(["u-anna"]) });
+    expect(d.planBoxes[0].coverers).toEqual([]);
+    expect(fills(d)).toEqual(["planUnassigned 08:00-12:00"]);
+    expect(d.sickCoverers).toEqual(["Anna"]);
+  });
+
+  it("drops a sick substitute too", () => {
+    const d = day({
+      vertretungen: [benVertretung],
+      sickUserIds: new Set(["u-ben"]),
+    });
+    expect(d.planBoxes[0].coverers).toEqual([]);
+    expect(d.sickCoverers).toEqual(["Ben"]);
+  });
+
+  it("joins recorded time that runs on from a block into its box", () => {
+    const d = day({ entries: [entry("08:00", "13:00")] });
+    expect(d.planBoxes[0]).toMatchObject({ start: "08:00", end: "13:00" });
+    expect(d.planBoxes[0].block).toMatchObject({
+      startTime: "08:00",
+      endTime: "12:00",
+    });
+    expect(fills(d)).toEqual([
+      "planEntry 08:00-12:00",
+      "entryOnly 12:00-13:00",
+    ]);
+    expect(d.extraBoxes).toEqual([]);
+  });
+
+  it("also joins recorded time that runs up to a block from before", () => {
+    const d = day({ entries: [entry("07:00", "09:00")] });
+    expect(d.planBoxes[0]).toMatchObject({ start: "07:00", end: "12:00" });
+  });
+
+  it("shows recorded time apart from any block as a box of its own", () => {
+    const d = day({
+      entries: [entry("14:00", "15:00", { note: "Elterngespräch" })],
+    });
+    expect(d.extraBoxes).toEqual([
+      {
+        key: "extra:14:00",
+        start: "14:00",
+        end: "15:00",
+        entries: [
+          {
+            id: "e-14:00",
+            start: "14:00",
+            end: "15:00",
+            userName: "Anna",
+            signed: true,
+            note: "Elterngespräch",
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("ignores entries without times", () => {
+    const d = day({ entries: [entry(null, null)] });
+    expect(fills(d)).toEqual(["planMissing 08:00-12:00"]);
+    expect(d.extraBoxes).toEqual([]);
+  });
+
+  it.each([
+    ["the child is sick", { absent: true }, "sick"],
+    ["it is a school holiday", { holiday: true }, "holiday"],
+  ] as const)(
+    "plans nothing when %s: the column is tinted, only entries show",
+    (_, flags, tint) => {
+      const d = day({ ...flags, entries: [entry("09:00", "10:00")] });
+      expect(d.planBoxes).toEqual([]);
+      expect(d.tint).toBe(tint);
+      expect(d.extraBoxes.map((x) => [x.start, x.end])).toEqual([
+        ["09:00", "10:00"],
+      ]);
+    },
+  );
+});

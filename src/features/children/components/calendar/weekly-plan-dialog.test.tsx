@@ -1,0 +1,248 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ActionResult } from "@/lib/action-result";
+import type { PlanVersion } from "@/lib/schedule";
+
+// The "Wochenstundenplan" window of the child calendar: the blocks per
+// weekday that apply to every week from "Gültig ab" on.
+
+type Ok = ActionResult<{ success: true }>;
+const actions = vi.hoisted(() => ({
+  saveWeeklyPlanAction:
+    vi.fn<
+      (input: {
+        childId: string;
+        validFrom: string;
+        blocks: { weekday: number; startTime: string; endTime: string }[];
+      }) => Promise<Ok>
+    >(),
+  listPlanVersionsFromAction:
+    vi.fn<
+      (childId: string, validFrom: string) => Promise<ActionResult<string[]>>
+    >(),
+}));
+vi.mock("../../actions", () => actions);
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+import { WeeklyPlanDialog } from "./weekly-plan-dialog";
+
+const block = (id: string, weekday: number, start: string, end: string) => ({
+  id,
+  weekday,
+  startTime: start,
+  endTime: end,
+});
+
+// Since 1 Sep 2026: Monday 08–12, Tuesday 08–13. From 1 Feb 2027: Monday
+// 09–11 and Saturday 09–10.
+const SEPTEMBER: PlanVersion = {
+  id: "sep",
+  validFrom: "2026-09-01",
+  blocks: [block("a", 0, "08:00", "12:00"), block("b", 1, "08:00", "13:00")],
+};
+const FEBRUARY: PlanVersion = {
+  id: "feb",
+  validFrom: "2027-02-01",
+  blocks: [block("c", 0, "09:00", "11:00"), block("d", 5, "09:00", "10:00")],
+};
+
+function renderDialog(versions: PlanVersion[] = [SEPTEMBER, FEBRUARY]) {
+  const onSaved = vi.fn();
+  const onOpenChange = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <WeeklyPlanDialog
+      open
+      onOpenChange={onOpenChange}
+      childId="child-1"
+      childLabel="Lena Fischer"
+      versions={versions}
+      onSaved={onSaved}
+    />,
+  );
+  return { user, onSaved, onOpenChange };
+}
+
+const times = (day: string) =>
+  screen
+    .queryAllByLabelText(new RegExp(`^${day} (Beginn|Ende)$`))
+    .map((input) => (input as HTMLInputElement).value);
+
+/** The "+ Block" button of a weekday (Monday = 0). */
+const addButton = (weekday: number) =>
+  screen.getAllByRole("button", { name: "Block" })[weekday];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  // Tuesday 1 December 2026, 10:00 in Berlin.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T09:00:00Z") });
+  actions.saveWeeklyPlanAction.mockResolvedValue({
+    ok: true,
+    data: { success: true },
+  });
+  actions.listPlanVersionsFromAction.mockResolvedValue({ ok: true, data: [] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("WeeklyPlanDialog", () => {
+  it("opens on today with the plan in effect today, and can't start in the past", () => {
+    renderDialog();
+
+    const validFrom = screen.getByLabelText("Gültig ab");
+    expect(validFrom).toHaveValue("2026-12-01");
+    expect(validFrom).toHaveAttribute("min", "2026-12-01");
+    expect(
+      screen.getByText(/Aktueller Plan gilt seit 01\.09\.2026/),
+    ).toBeInTheDocument();
+    expect(times("Montag")).toEqual(["08:00", "12:00"]);
+    expect(times("Dienstag")).toEqual(["08:00", "13:00"]);
+    expect(times("Mittwoch")).toEqual([]);
+    // No weekend blocks today: Saturday and Sunday stay folded away.
+    expect(times("Samstag")).toEqual([]);
+    expect(
+      screen.getByRole("button", { name: "Samstag und Sonntag anzeigen" }),
+    ).toBeInTheDocument();
+  });
+
+  it("saves every block with its weekday from the chosen date on", async () => {
+    const { user, onSaved, onOpenChange } = renderDialog();
+
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(actions.saveWeeklyPlanAction).toHaveBeenCalledWith({
+      childId: "child-1",
+      validFrom: "2026-12-01",
+      blocks: [
+        { weekday: 0, startTime: "08:00", endTime: "12:00" },
+        { weekday: 1, startTime: "08:00", endTime: "13:00" },
+      ],
+    });
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(toast.success).toHaveBeenCalledWith(
+      "Wochenstundenplan gespeichert.",
+      { description: "Gilt ab 01.12.2026 für alle Wochen." },
+    );
+  });
+
+  it("adds a block after the day's last one, 45 minutes long, and a first block 08:00–13:00", async () => {
+    const { user } = renderDialog();
+
+    await user.click(addButton(0));
+    expect(times("Montag")).toEqual(["08:00", "12:00", "12:00", "12:45"]);
+
+    await user.click(addButton(2));
+    expect(times("Mittwoch")).toEqual(["08:00", "13:00"]);
+  });
+
+  it("removes a block and changes times before saving", async () => {
+    const { user } = renderDialog();
+
+    const [, tuesdayEnd] = screen.getAllByLabelText(/^Dienstag (Beginn|Ende)$/);
+    fireEvent.change(tuesdayEnd, { target: { value: "11:30" } });
+    const [removeMonday] = screen.getAllByRole("button", {
+      name: "Block entfernen",
+    });
+    await user.click(removeMonday);
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(actions.saveWeeklyPlanAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        blocks: [{ weekday: 1, startTime: "08:00", endTime: "11:30" }],
+      }),
+    );
+  });
+
+  it("shows the plan in effect on a new date until a block is changed", async () => {
+    const { user } = renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Gültig ab"), {
+      target: { value: "2027-02-01" },
+    });
+    expect(times("Montag")).toEqual(["09:00", "11:00"]);
+    expect(times("Dienstag")).toEqual([]);
+    // The February plan has a Saturday block, so the weekend unfolds.
+    expect(times("Samstag")).toEqual(["09:00", "10:00"]);
+
+    // Once a block is changed, another date keeps the changes.
+    await user.click(addButton(2));
+    fireEvent.change(screen.getByLabelText("Gültig ab"), {
+      target: { value: "2026-12-07" },
+    });
+    expect(times("Montag")).toEqual(["09:00", "11:00"]);
+    expect(times("Mittwoch")).toEqual(["08:00", "13:00"]);
+  });
+
+  it("says which later plans a save replaces", async () => {
+    actions.listPlanVersionsFromAction.mockResolvedValue({
+      ok: true,
+      data: ["2027-02-01"],
+    });
+    renderDialog();
+
+    expect(
+      await screen.findByText(
+        /Ersetzt den bereits geplanten Stundenplan ab 01\.02\.2027/,
+      ),
+    ).toBeInTheDocument();
+    expect(actions.listPlanVersionsFromAction).toHaveBeenCalledWith(
+      "child-1",
+      "2026-12-01",
+    );
+  });
+
+  it("starts empty without any plan, and unfolds the weekend on request", async () => {
+    const { user } = renderDialog([]);
+
+    expect(screen.queryByText(/Aktueller Plan gilt seit/)).toBeNull();
+    expect(screen.getAllByText("Kein Unterricht.")).toHaveLength(5);
+    await user.click(
+      screen.getByRole("button", { name: "Samstag und Sonntag anzeigen" }),
+    );
+    expect(screen.getAllByText("Kein Unterricht.")).toHaveLength(7);
+  });
+
+  it("keeps the window open with the server's refusal", async () => {
+    actions.saveWeeklyPlanAction.mockResolvedValue({
+      ok: false,
+      error: "Blöcke überschneiden sich (08:00–12:00 und 11:00–13:00).",
+    });
+    const { user, onSaved, onOpenChange } = renderDialog();
+
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(
+      await screen.findByText(
+        "Blöcke überschneiden sich (08:00–12:00 und 11:00–13:00).",
+      ),
+    ).toBeInTheDocument();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("asks for a date when 'Gültig ab' is emptied", async () => {
+    const { user } = renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Gültig ab"), {
+      target: { value: "" },
+    });
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(screen.getByText("Bitte „Gültig ab“ wählen.")).toBeInTheDocument();
+    expect(actions.saveWeeklyPlanAction).not.toHaveBeenCalled();
+  });
+
+  it("closes without saving on Abbrechen", async () => {
+    const { user, onOpenChange } = renderDialog();
+
+    await user.click(screen.getByRole("button", { name: "Abbrechen" }));
+
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(actions.saveWeeklyPlanAction).not.toHaveBeenCalled();
+  });
+});

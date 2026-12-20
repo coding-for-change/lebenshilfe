@@ -82,6 +82,12 @@ No Shortcuts:
 - A "use case" that touches only one feature is not a use case — collapse it into the Action.
 - Auth checks live in `lib/auth-guards.ts`, called from Actions and (cross-feature) Use Cases. Never inside a Facade.
 
+End-to-end tests (a required check):
+- The `e2e` CI job runs the Playwright smoke tests in `e2e/` against a production build, and `all-required` needs it. Run them before you push a change to a flow they cover (sign-in and 2FA, the Schulbegleiter's day view, entry form and signature, the admin's child dialog and export): `npx playwright install chromium` once, then `npm run test:e2e` with Docker running. It builds the app, starts a throwaway MySQL and S3 server and removes them afterwards. See "End-to-end tests" in the README.
+- Write them like the existing specs: `getByRole`/`getByLabel`, web-first assertions, no fixed waits (`waitForTimeout`); wait for a real signal instead (a heading, a URL, `data-ready` on the signature canvas). Every test seeds its own data (`e2e/seed.ts`) and must pass in any order and on any day of the week.
+- In CI a test that passes only on a retry is flaky, and a flaky test fails the job (`failOnFlakyTests`). Find and fix the cause; never add retries or longer timeouts to hide it.
+- The `e2e` job is frozen like the `test` job: `scripts/check-quality-gates.mjs` keeps its canonical copy, and only a check step added at its end passes. The same check holds the retries and time limits in `playwright.config.ts`, the `test:e2e` script (exactly `playwright test`) and the code below `e2e/` (no `retries`, `.setTimeout(`, `.skip(`, `.slow(`, `.fixme(` or `.fail(`, and a `timeout: N` only up to the config's expect limit) to what they are or stricter, with no exception. Every browser test runs: no `testIgnore`, `grep`, `grepInvert`, `shard` or other `testMatch`, and the summary reporter fails the job when a test was skipped or a spec file below `e2e/` produced no test. New spec files in `e2e/admin/` or `e2e/schulbegleiter/` need no change to the job.
+
 ## 7. QUALITY GATES: DEPENDENCY OVERRIDES, THE AUDIT AND TEST COVERAGE
 
 ### DEPENDENCY OVERRIDES AND THE AUDIT GATE

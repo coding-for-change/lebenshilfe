@@ -763,3 +763,29 @@ describe.each(NON_BERLIN_TIME_ZONES)(
     });
   },
 );
+
+// The end-to-end tests find the day's work entries by these roles (from the
+// branch of the Playwright smoke tests).
+describe("TabDay: the list of work entries the browser tests find", () => {
+  it("lists the day's work and indirect entries as the list Arbeitseinträge, one item each", () => {
+    renderDay({
+      events: [
+        entry("work"),
+        entry("indirect", { type: "INDIRECT", times: ["13:00", "14:00"] }),
+        entry("sick", { type: "SICK", times: null }),
+      ],
+    });
+
+    const list = screen.getByRole("list", { name: "Arbeitseinträge" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    // The sick day has a card of its own, outside the list.
+    expect(screen.getByText("Krank · ganztägig")).toBeInTheDocument();
+    expect(within(list).queryByText("Krank · ganztägig")).toBeNull();
+  });
+
+  it("shows no list of work entries on a day without any", () => {
+    renderDay();
+
+    expect(screen.queryByRole("list", { name: "Arbeitseinträge" })).toBeNull();
+  });
+});

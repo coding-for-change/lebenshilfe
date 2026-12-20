@@ -6,12 +6,15 @@
 // files it runs (include, exclude, projects), create or change another Vitest
 // config, change the coverage scope, the changed-lines or quality-gate check,
 // the test-modes reporter,
-// their exceptions, the "test" or "all-required" job in ci.yml (what only
-// makes them stricter is fine: a higher --min, steps added after the last one
-// that only run a command, a job added to the needs), the test:coverage
+// their exceptions, the "test", "all-required" or "e2e" job in ci.yml (what
+// only makes them stricter is fine: a higher --min, steps added after the last
+// one that only run a command, a job added to the needs), the test:coverage
 // script, the test-gate rules in AGENTS.md or this guard, or that would add
-// coverage ignore hints to code or skip or focus tests, it asks the user and
-// shows them the risks.
+// coverage ignore hints to code or skip or focus tests, or give the browser
+// tests more retries or time (playwright.config.ts beyond its limits, a
+// test:e2e script other than `playwright test`, `retries:`, `timeout:`,
+// `.setTimeout(`, `.slow(`, `.fixme(` or `.fail(` in code below e2e/), it
+// asks the user and shows them the risks.
 // In a permission mode where no one would be asked (acceptEdits,
 // bypassPermissions, dontAsk) it blocks the call and tells Claude to explain
 // the change to the user instead.
@@ -135,9 +138,10 @@ export function selectionChange(name, before, after) {
 
 /**
  * Why a change to ci.yml needs approval, or null. A change that only makes
- * the test or the all-required job stricter than it is (gates.STRICTER, and
- * a job added to the needs of all-required) needs none; any other change to
- * them does, a comment or a blank line too.
+ * the test, the e2e or the all-required job stricter than it is
+ * (gates.STRICTER, and a job added to the needs of all-required) needs none;
+ * any other change to them does, a comment or a blank line too. A new
+ * browser-test spec file is no change to ci.yml at all.
  */
 export function workflowChange(before, after) {
   const old = gates.workflowJobs(before);
@@ -150,6 +154,10 @@ export function workflowChange(before, after) {
     );
   if (!kept(gates.TESTS_JOB)) {
     return `changes the "${gates.TESTS_JOB}" job in .github/workflows/ci.yml`;
+  }
+  // Undefined while the shared code predates the freeze of the e2e job.
+  if (gates.E2E_JOB !== undefined && !kept(gates.E2E_JOB)) {
+    return `changes the "${gates.E2E_JOB}" job in .github/workflows/ci.yml`;
   }
   // Adding a job to the needs of the aggregator is what CI asks for.
   const withoutNeeds = (jobs) =>
@@ -207,6 +215,14 @@ export function contentChange(path, before, after) {
   ) {
     return `adds a coverage ignore hint to ${name}, which hides code from the coverage instead of testing it`;
   }
+  // Undefined while the shared code predates the browser-test settings rule.
+  if (
+    gates.isE2eCode?.(path) &&
+    linesMatching(after, gates.hasE2eLoosening, false) >
+      linesMatching(before, gates.hasE2eLoosening, false)
+  ) {
+    return `gives a browser test in ${name} more retries or time, or marks it slow, fixme or expected to fail; a flaky or slow test must be fixed, not hidden`;
+  }
   return null;
 }
 
@@ -252,9 +268,25 @@ export function fileChange(path, before, after, relativePath = path) {
     return workflowChange(before, after);
   }
   if (name === "package.json") {
-    return gates.testScriptOf(before || "{}") !== gates.testScriptOf(after)
-      ? "changes the test:coverage script in package.json, which CI runs for the tests and the coverage"
+    if (gates.testScriptOf(before || "{}") !== gates.testScriptOf(after)) {
+      return "changes the test:coverage script in package.json, which CI runs for the tests and the coverage";
+    }
+    // Setting it to `playwright test` is fine; anything else asks.
+    const e2eScript = gates.e2eScriptOf?.(after);
+    return gates.e2eScriptOf !== undefined &&
+      e2eScript !== gates.e2eScriptOf(before || "{}") &&
+      e2eScript !== gates.E2E_SCRIPT_COMMAND
+      ? "changes the test:e2e script in package.json, which CI runs for the browser tests; a flag such as --retries would override their limits"
       : null;
+  }
+  // A new file asks for any break of the settings, an edit for a new one.
+  if (
+    isFile(path, "playwright.config.ts") &&
+    gates.e2eConfigViolations !== undefined &&
+    gates.e2eConfigViolations(after).length >
+      (before === "" ? 0 : gates.e2eConfigViolations(before).length)
+  ) {
+    return "gives the browser tests more retries or time, or drops the flaky rule, in playwright.config.ts (see E2E_SETTINGS in scripts/check-quality-gates.mjs)";
   }
   if (name === "AGENTS.md") {
     return guard.markdownSection(before, SECTION_HEADING) !==
@@ -276,9 +308,10 @@ const GUARDED_FILES = [
   "scripts/check-dependency-policy.mjs",
   ".github/quality-gate-exceptions.json",
   ".claude/hooks/quality-gate-guard.mjs",
+  "playwright.config.ts",
 ];
 const GUARDED_NAMES =
-  /vitest\.(?:config|workspace|projects)\.\w+|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|test-modes-reporter\.mjs|check-dependency-policy\.mjs|quality-gate-exceptions\.json|quality-gate-guard\.mjs/;
+  /vitest\.(?:config|workspace|projects)\.\w+|coverage-scope\.mjs|check-changed-coverage\.mjs|check-quality-gates\.mjs|test-modes-reporter\.mjs|check-dependency-policy\.mjs|quality-gate-exceptions\.json|quality-gate-guard\.mjs|playwright\.config\.ts/;
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
 const SKIP_COMMAND =
   /\b(?:it|test|describe|suite|bench)\s*(?:\.\s*|\[\s*["'`])(?:skip|only|todo|fails|skipIf|runIf)\b|\b[xf](?:it|test|describe)\s*\(/;

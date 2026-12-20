@@ -443,6 +443,8 @@ describe("guarded files", () => {
     const TEST_STEP =
       "        run: npm run test:coverage\n        shell: bash\n";
     const AGGREGATOR_STEP = "        shell: bash\n        run: |\n";
+    const E2E_JOB = 'changes the "e2e" job in .github/workflows/ci.yml';
+    const E2E_STEP = "        run: npm run test:e2e\n        shell: bash\n";
 
     it.each([
       [
@@ -481,6 +483,24 @@ describe("guarded files", () => {
         `    name: All required CI passed\n    defaults:\n      run:\n        ${NO_OP}\n`,
         AGGREGATOR,
       ],
+      [
+        "removes `shell: bash` from the browser-test step",
+        E2E_STEP,
+        "        run: npm run test:e2e\n",
+        E2E_JOB,
+      ],
+      [
+        "lets the browser-test step fail without failing the job",
+        E2E_STEP,
+        `${E2E_STEP}        continue-on-error: true\n`,
+        E2E_JOB,
+      ],
+      [
+        "adds a job-level defaults: to the e2e job",
+        "    name: E2E\n",
+        `    name: E2E\n    defaults:\n      run:\n        ${NO_OP}\n`,
+        E2E_JOB,
+      ],
     ])("asks before an edit that %s", (_, from, to, what) => {
       expect(CI_YML.split(from)).toHaveLength(2);
       expectAsked(edit(".github/workflows/ci.yml", from, to), what, read);
@@ -498,6 +518,16 @@ describe("guarded files", () => {
         ".github/workflows/ci.yml",
         `${CI_YML.replace("--min 80", "--min 85").replace(upload, `${upload}${step}`)}${step}`,
       );
+      expect(hook(call, "default", read)).toBeNull();
+      expect(hook(call, "bypassPermissions", read)).toBeNull();
+    });
+
+    it("lets a check step at the end of the e2e job through", () => {
+      const end = "          retention-days: 14\n";
+      const step =
+        "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n";
+      expect(CI_YML.split(end)).toHaveLength(2);
+      const call = edit(".github/workflows/ci.yml", end, `${end}${step}`);
       expect(hook(call, "default", read)).toBeNull();
       expect(hook(call, "bypassPermissions", read)).toBeNull();
     });
@@ -1319,11 +1349,93 @@ describe("helpers", () => {
     );
   });
 
+  it("lets a new browser-test spec file through: it is no change to the e2e job", () => {
+    expect(
+      fileChange(
+        `${ROOT}/e2e/admin/new-flow.spec.ts`,
+        "",
+        'import { expect, test } from "@playwright/test";\n\ntest("opens", async ({ page }) => {\n  await page.goto("/");\n  await expect(page).toHaveURL(/login/);\n});\n',
+        "e2e/admin/new-flow.spec.ts",
+      ),
+    ).toBeNull();
+  });
+
   it("workflowChange compares only the test and all-required jobs", () => {
     expect(workflowChange(CI, CI.replace("pull_request", "push"))).toBeNull();
     expect(workflowChange("", "")).toBeNull();
     expect(workflowChange("", CI)).toBe(
       'changes the "test" job in .github/workflows/ci.yml',
+    );
+  });
+});
+
+describe("the browser tests' settings", () => {
+  const PLAYWRIGHT = readFileSync(
+    new URL("../../playwright.config.ts", import.meta.url),
+    "utf8",
+  );
+  const withE2eScript = (script) => {
+    const json = JSON.parse(PACKAGE_JSON);
+    json.scripts["test:e2e"] = script;
+    return `${JSON.stringify(json, null, 2)}\n`;
+  };
+  const SPEC = 'import { test } from "@playwright/test";\n\n';
+
+  it("asks before playwright.config.ts gives more retries or time, and lets it through as it is", () => {
+    expectAsked(
+      write(
+        "playwright.config.ts",
+        PLAYWRIGHT.replace("retries: isCI ? 2 : 0", "retries: isCI ? 3 : 0"),
+      ),
+      "gives the browser tests more retries or time, or drops the flaky rule, in playwright.config.ts",
+    );
+    expectAsked(
+      write(
+        "playwright.config.ts",
+        PLAYWRIGHT.replace(
+          "failOnFlakyTests: isCI,",
+          "failOnFlakyTests: false,",
+        ),
+      ),
+      "gives the browser tests more retries or time, or drops the flaky rule, in playwright.config.ts",
+    );
+    expectAllowed(write("playwright.config.ts", PLAYWRIGHT));
+    expectAllowed(
+      write(
+        "playwright.config.ts",
+        PLAYWRIGHT.replace("retries: isCI ? 2 : 0", "retries: isCI ? 1 : 0"),
+      ),
+    );
+  });
+
+  it("asks before the test:e2e script changes, and lets `playwright test` through", () => {
+    expectAsked(
+      write("package.json", withE2eScript("playwright test --retries=3")),
+      "changes the test:e2e script in package.json, which CI runs for the browser tests",
+    );
+    expectAllowed(write("package.json", withE2eScript("playwright test")));
+  });
+
+  it("asks before a browser test gets more retries or time, or is marked slow", () => {
+    for (const line of [
+      "test.slow();",
+      "test.describe.configure({ retries: 3 });",
+      "test.setTimeout(120_000);",
+    ]) {
+      expectAsked(
+        write("e2e/admin/flow.spec.ts", `${SPEC}${line}\n`),
+        "gives a browser test in flow.spec.ts more retries or time, or marks it slow, fixme or expected to fail",
+      );
+    }
+    expectAllowed(
+      write(
+        "e2e/admin/flow.spec.ts",
+        `${SPEC}test("works", async ({ page }) => {\n  await page.goto("/");\n});\n`,
+      ),
+    );
+    // The same lines outside e2e/ are not browser tests.
+    expectAllowed(
+      write("src/lib/b.ts", "export const slow = (x) => x.slow();\n"),
     );
   });
 });

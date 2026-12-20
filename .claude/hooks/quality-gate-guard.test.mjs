@@ -14,6 +14,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   ASK_MODES as DEPENDENCY_ASK_MODES,
   decide as dependencyDecide,
+  EXPLAINED,
+  promptText,
 } from "./dependency-guard.mjs";
 import {
   ASK_MODES,
@@ -23,6 +25,7 @@ import {
   decide,
   fallback,
   fileChange,
+  findingOf,
   load,
   main,
   readCurrent,
@@ -159,10 +162,28 @@ function expectAsked(call, what, read = readFile) {
     hookEventName: "PreToolUse",
     permissionDecision: "ask",
   });
-  expect(answer.permissionDecisionReason).toContain(`this call ${what}`);
+  expect(answer.additionalContext).toContain(`this call ${what}`);
+  expect(answer.permissionDecisionReason).toMatch(
+    /^[A-Z].*\. Approve only if Claude has explained this change in the chat first\.$/,
+  );
   const denied = hook(call, "dontAsk", read)?.hookSpecificOutput;
   expect(denied.permissionDecision).toBe("deny");
   expect(denied.permissionDecisionReason).toContain(`this call ${what}`);
+  return answer.permissionDecisionReason;
+}
+
+/**
+ * Asserts a shell command is refused in every mode, as one that writes
+ * `target` itself, and told to use the Edit tool.
+ */
+function expectShellRefused(call, target, how = "from the shell") {
+  for (const mode of ["default", "auto", "bypassPermissions"]) {
+    expect(hook(call, mode)?.hookSpecificOutput).toEqual({
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: `Refused by the quality gate guard (.claude/hooks/quality-gate-guard.mjs): this call writes ${target} ${how}. Change this file with the Edit tool, so the developer sees a short, readable diff.`,
+    });
+  }
 }
 
 const expectAllowed = (call) => {
@@ -176,17 +197,15 @@ describe("permission modes", () => {
   const call = edit("vitest.config.mts", "branches: 3,", "branches: 2,");
 
   it.each([["default"], ["plan"], ["auto"], [undefined]])(
-    "asks in %s mode, with the risks",
+    "asks in %s mode, in plain words with the risk",
     (mode) => {
       expect(hook(call, mode).hookSpecificOutput).toEqual({
         hookEventName: "PreToolUse",
         permissionDecision: "ask",
-        permissionDecisionReason: expect.stringMatching(
-          /^Quality gates: this call lowers coverage thresholds in vitest\.config\.mts \(branches 3 to 2\)\. The coverage floor.*why adding or fixing tests is not possible\. See AGENTS\.md, section 7\.$/,
-        ),
-        additionalContext: expect.stringContaining(
-          ".github/quality-gate-exceptions.json",
-        ),
+        permissionDecisionReason:
+          "Lowers the coverage thresholds (branches 3 to 2) in vitest.config.mts. Less of the code then needs tests, so bugs can reach production unnoticed. Approve only if Claude has explained this change in the chat first.",
+        additionalContext:
+          "The guard asked because this call lowers coverage thresholds in vitest.config.mts (branches 3 to 2). If you have not explained it in the chat yet, do it now: what changes, why, why tests cannot do instead, and the risks (AGENTS.md, section 7). A weakened gate also needs an entry in .github/quality-gate-exceptions.json, or CI fails.",
       });
     },
   );
@@ -206,10 +225,44 @@ describe("permission modes", () => {
     },
   );
 
-  it("respond() puts what the call does into the answer", () => {
+  it("respond() asks in plain words, and tells Claude what the call does", () => {
+    const finding = {
+      decision: "ask",
+      why: "does x",
+      say: { verb: "Changes", part: "x", file: "y.ts" },
+      risk: "X is risky.",
+      context: "Explain x.",
+    };
+    expect(respond("plan", finding).hookSpecificOutput).toEqual({
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+      permissionDecisionReason:
+        "Changes x in y.ts. X is risky. Approve only if Claude has explained this change in the chat first.",
+      additionalContext: "Explain x.",
+    });
     expect(
-      respond("plan", "does x").hookSpecificOutput.permissionDecisionReason,
+      respond("dontAsk", finding).hookSpecificOutput.permissionDecisionReason,
     ).toContain("this call does x.");
+  });
+
+  it("says one finding as the dependency guard's promptText() does", () => {
+    for (const finding of [
+      fileChange(
+        `${ROOT}/vitest.config.mts`,
+        CONFIG,
+        CONFIG.replace("lines: 3", "lines: 1"),
+        "vitest.config.mts",
+      ),
+      commandChange("git checkout -- vitest.config.mts"),
+      commandChange("git stash pop && cat AGENTS.md"),
+    ]) {
+      expect(
+        respond("default", finding).hookSpecificOutput.permissionDecisionReason,
+      ).toBe(promptText([finding]));
+    }
+    expect(EXPLAINED).toBe(
+      "Approve only if Claude has explained this change in the chat first.",
+    );
   });
 });
 
@@ -375,10 +428,10 @@ describe("guarded files", () => {
     );
   });
 
-  it("asks before the test-modes reporter changes from the shell", () => {
-    expectAsked(
+  it("refuses a change of the test-modes reporter from the shell", () => {
+    expectShellRefused(
       bash("echo > scripts/test-modes-reporter.mjs"),
-      "may change scripts/test-modes-reporter.mjs from the shell, where the guard cannot see what changes",
+      "scripts/test-modes-reporter.mjs",
     );
   });
 
@@ -547,7 +600,7 @@ describe("guarded files", () => {
         { readFile: read },
       )?.hookSpecificOutput;
       expect(answer).toMatchObject({ permissionDecision: "ask" });
-      expect(answer.permissionDecisionReason).toContain(
+      expect(answer.additionalContext).toContain(
         "this call changes the CI trigger, the workflow-level env, defaults or another top-level key",
       );
     });
@@ -982,6 +1035,8 @@ describe("tests and code", () => {
 });
 
 describe("Bash", () => {
+  // A shell command that writes a guarded file itself is refused: the change
+  // belongs in an Edit, whose diff the user sees.
   it.each([
     [
       "sed -i '' 's/branches: 3/branches: 2/' vitest.config.mts",
@@ -991,10 +1046,6 @@ describe("Bash", () => {
     [
       "rm scripts/check-changed-coverage.mjs",
       "scripts/check-changed-coverage.mjs",
-    ],
-    [
-      "git checkout main -- scripts/check-quality-gates.mjs",
-      "scripts/check-quality-gates.mjs",
     ],
     [
       "cp /tmp/x .github/quality-gate-exceptions.json",
@@ -1007,16 +1058,63 @@ describe("Bash", () => {
     // Code review of #392: a second config that Vitest loads first.
     ["cp vitest.config.mts vitest.config.ts", "vitest.config.ts"],
     ["echo 'export default {}' > vitest.workspace.ts", "vitest.workspace.ts"],
-    ["cd sub && sed -i '' s/a/b/ vitest.config.mts", "vitest.config.mts"],
     ["rm -rf scripts", "scripts"],
     [
       "cat > vitest.config.ts <<'EOF'\nexport default {};\nEOF",
       "vitest.config.ts",
     ],
-  ])("asks before `%s`", (command, file) => {
+    ["sed -i s/retries/x/ playwright.config.ts", "playwright.config.ts"],
+    // The files that hold test gates next to others.
+    ["sed -i s/80/0/ .github/workflows/ci.yml", ".github/workflows/ci.yml"],
+    ["cat /tmp/x > package.json", "package.json"],
+    ["perl -pi -e s/a/b/ AGENTS.md", "AGENTS.md"],
+  ])("refuses `%s`", (command, file) => {
+    expectShellRefused(bash(command), file);
+  });
+
+  // After a cd the name may be another file: it asks, it does not refuse.
+  it("asks about a write after a cd on the line", () => {
     expectAsked(
-      bash(command),
-      `may change ${file} from the shell, where the guard cannot see what changes`,
+      bash("cd sub && sed -i '' s/a/b/ vitest.config.mts"),
+      "may change vitest.config.mts from the shell",
+    );
+  });
+
+  // git changes files on the way; that still asks.
+  it.each([
+    [
+      "git checkout main -- scripts/check-quality-gates.mjs",
+      "scripts/check-quality-gates.mjs",
+      "May change the test-gate check in scripts/check-quality-gates.mjs, through git, which shows no diff. A weaker check lets untested code pass CI.",
+    ],
+    [
+      "git checkout -- vitest.config.mts",
+      "vitest.config.mts",
+      "May change the coverage thresholds and the test selection in vitest.config.mts, through git, which shows no diff. Less of the code then needs tests, so bugs can reach production unnoticed.",
+    ],
+    [
+      "git restore vitest.workspace.ts",
+      "vitest.workspace.ts",
+      "May change a second Vitest config in vitest.workspace.ts, through git, which shows no diff. Vitest may load it instead of vitest.config.mts, without its coverage floor or test selection.",
+    ],
+    [
+      "git checkout -- AGENTS.md",
+      "AGENTS.md",
+      "May change the test-gate rules (section 7) in AGENTS.md, through git, which shows no diff. Weaker rules there let agents skip these checks without asking.",
+    ],
+    [
+      "git checkout HEAD~2 -- .",
+      ".",
+      "May change the test-gate files in this folder, through git, which shows no diff. Weaker test gates let untested code reach production unnoticed.",
+    ],
+  ])("asks before `%s`", (command, file, text) => {
+    expect(
+      expectAsked(
+        bash(command),
+        `may change ${file} from the shell, where the guard cannot see what changes`,
+      ),
+    ).toBe(
+      `${text} Approve only if Claude has explained this change in the chat first.`,
     );
   });
 
@@ -1051,11 +1149,46 @@ describe("Bash", () => {
       `git commit -m "$(cat <<'EOF'\ntest: stop using it.skip; cp the fixture\nEOF\n)"`,
     ],
     ["gh pr create --body 'Removes every it.only( and /* v8 ignore next */.'"],
-    ["cp vitest.config.mts /tmp/vitest.config.mts.bak"],
+    ["cp vitest.config.mts backup/vitest.config.mts.bak"],
     ["echo 'it.skip(' > /tmp/notes.txt"],
     ["grep -rn 'v8 ignore' src > /tmp/hints.txt"],
   ])("lets `%s` through", (command) => {
     expectAllowed(bash(command));
+  });
+
+  // The guard places a folder from the session's directory: one outside the
+  // repository cannot be it, one that resolves to it is it, and one it cannot
+  // resolve (a variable) may be it (reviews of 158a4e6 and 9eb8e42).
+  it("places the folder a guarded file is copied into", () => {
+    expectAllowed(bash("cp vitest.config.mts /tmp/vitest.config.mts.bak"));
+    expectAllowed(bash("cp vitest.config.mts ~/backups/"));
+    expectShellRefused(
+      bash("cp /tmp/e/vitest.config.mts ../repo"),
+      "../repo/vitest.config.mts",
+    );
+    expectAsked(
+      bash('cp /tmp/e/vitest.config.mts "$D"'),
+      "may change /tmp/e/vitest.config.mts from the shell",
+    );
+  });
+
+  it("asks before the e2e summary reporter changes, which decides whether the browser tests passed", () => {
+    expect(
+      expectAsked(
+        edit("scripts/e2e-summary-reporter.mjs", "", "// x\n"),
+        "changes the enforcement of the test gates (e2e-summary-reporter.mjs)",
+      ),
+    ).toBe(
+      "Changes the report that decides whether the browser tests passed in scripts/e2e-summary-reporter.mjs. A weaker check lets untested code pass CI. Approve only if Claude has explained this change in the chat first.",
+    );
+    expectShellRefused(
+      bash("echo x > scripts/e2e-summary-reporter.mjs"),
+      "scripts/e2e-summary-reporter.mjs",
+    );
+    expectAsked(
+      bash("git checkout -- scripts/e2e-summary-reporter.mjs"),
+      "may change scripts/e2e-summary-reporter.mjs from the shell",
+    );
   });
 
   it.each([
@@ -1087,9 +1220,10 @@ describe("Bash", () => {
       "may change scripts/coverage-scope.mjs from the shell",
     );
     expectAllowed(bash("git apply x.patch"));
-    expectAsked(
+    expectShellRefused(
       bash("node -e \"fs.writeFileSync('vitest.config.ts', x)\""),
-      "may change vitest.config.ts from the shell",
+      "vitest.config.ts",
+      "with inline code",
     );
     expectAllowed(bash("node -e \"fs.writeFileSync('a.test.ts', ok)\""));
     expectAllowed(bash("node -e \"console.log('it.skip in a.test.ts')\""));
@@ -1118,8 +1252,11 @@ describe("failing safe", () => {
       "package.json",
     ]) {
       const answer = decide(edit(path, "a", "b"), { readFile: broken });
-      expect(answer.hookSpecificOutput.permissionDecisionReason).toContain(
+      expect(answer.hookSpecificOutput.additionalContext).toContain(
         "this call touches a file the quality gate guard checks, and the guard could not check it (disk on fire)",
+      );
+      expect(answer.hookSpecificOutput.permissionDecisionReason).toBe(
+        `May change ${path.split("/").at(-1)}, and the test-gate guard could not check how (disk on fire). Weaker test gates let untested code reach production unnoticed. Approve only if Claude has explained this change in the chat first.`,
       );
     }
     expectAsked(
@@ -1165,12 +1302,17 @@ describe("without the shared code", () => {
     gates: pathToFileURL(join(dir, "broken.mjs")),
     guard: SHARED.guard,
   });
-  const run = (call, mode = "default") => {
+  const run = async (call, mode = "default") => {
     const written = [];
-    main({
+    await main({
       readStdin: () => JSON.stringify({ ...call, permission_mode: mode }),
       write: (text) => written.push(JSON.parse(text)),
       readFile,
+      others: {
+        dependency: () => {
+          throw new Error("asks alone without its shared code");
+        },
+      },
     });
     return written;
   };
@@ -1231,15 +1373,18 @@ describe("without the shared code", () => {
     "still asks or denies for a call that touches the gates: %j",
     async (call, what) => {
       await load(brokenGates());
-      const [asked] = run(call);
+      const [asked] = await run(call);
       expect(asked.hookSpecificOutput.permissionDecision).toBe("ask");
-      expect(asked.hookSpecificOutput.permissionDecisionReason).toContain(
+      expect(asked.hookSpecificOutput.additionalContext).toContain(
         `this call ${what}`,
       );
-      expect(asked.hookSpecificOutput.permissionDecisionReason).toContain(
+      expect(asked.hookSpecificOutput.additionalContext).toContain(
         "the quality gate guard could not load its shared code",
       );
-      const [denied] = run(call, "acceptEdits");
+      expect(asked.hookSpecificOutput.permissionDecisionReason).toMatch(
+        /^(Changes .*, a file the guards watch|May touch the test gates)\. The test-gate guard could not load its shared code \(.*\), so it cannot check this call\. Weaker test gates let untested code reach production unnoticed\. Approve only if Claude has explained this change in the chat first\.$/,
+      );
+      const [denied] = await run(call, "acceptEdits");
       expect(denied.hookSpecificOutput.permissionDecision).toBe("deny");
     },
   );
@@ -1247,7 +1392,7 @@ describe("without the shared code", () => {
   it("still refuses an edit that writes .fails or .todo, in every mode", async () => {
     await load(brokenGates());
     for (const mode of ["default", "auto", "bypassPermissions"]) {
-      const [answer] = run(
+      const [answer] = await run(
         edit("src/lib/a.test.ts", 'it("works"', 'it.fails("works"'),
         mode,
       );
@@ -1264,7 +1409,7 @@ describe("without the shared code", () => {
       );
     }
     // Text that only names them, outside code, is asked about as before.
-    const [asked] = run(
+    const [asked] = await run(
       write("docs/testing.md", "Never use `it.fails` or `it.todo`.\n"),
     );
     expect(asked.hookSpecificOutput.permissionDecision).toBe("ask");
@@ -1277,7 +1422,7 @@ describe("without the shared code", () => {
     [write("README.md", "# Hi\n")],
   ])("lets an unrelated call through, with a warning: %j", async (call) => {
     await load(brokenGates());
-    expect(run(call, "bypassPermissions")).toEqual([
+    expect(await run(call, "bypassPermissions")).toEqual([
       {
         systemMessage: expect.stringMatching(
           /^Warning: the quality gate guard could not load its shared code \(.*\)\. Until it is fixed, it only asks about calls that name a guarded file or skip tests\./,
@@ -1288,8 +1433,17 @@ describe("without the shared code", () => {
 
   it("ignores other tools, and fails on null like the guard", async () => {
     await load(brokenGates());
-    expect(run({ tool_name: "Read", tool_input: {} })).toEqual([]);
+    expect(await run({ tool_name: "Read", tool_input: {} })).toEqual([]);
     expect(() => fallback(null, new Error("x"))).toThrow(TypeError);
+  });
+
+  it("gives its finding to the other guards from the fallback", async () => {
+    await load(brokenGates());
+    expect(findingOf(edit("vitest.config.mts", "a", "b"))).toMatchObject({
+      decision: "ask",
+      why: expect.stringContaining("could not load its shared code"),
+    });
+    expect(findingOf(bash("git status"))).toBeNull();
   });
 
   it("as a process: conflict markers in check-quality-gates.mjs block only guarded calls", () => {
@@ -1443,32 +1597,76 @@ describe("the browser tests' settings", () => {
 // --- The command line ------------------------------------------------------
 
 describe("main", () => {
-  const run = (stdin) => {
+  const run = async (stdin, others = {}) => {
     const written = [];
-    main({
+    await main({
       readStdin: () => stdin,
       write: (text) => written.push(text),
       readFile,
+      others,
     });
     return written;
   };
 
-  it("writes the answer as one JSON object", () => {
-    const [text, ...rest] = run(
+  it("writes the answer as one JSON object", async () => {
+    const [text, ...rest] = await run(
       JSON.stringify(edit("vitest.config.mts", "lines: 3", "lines: 0")),
     );
     expect(rest).toEqual([]);
     expect(JSON.parse(text).hookSpecificOutput.permissionDecision).toBe("ask");
   });
 
-  it("writes nothing for calls it lets through or input that is not JSON", () => {
-    expect(run(JSON.stringify(bash("npm ci")))).toEqual([]);
-    expect(run("not json")).toEqual([]);
-    expect(run("")).toEqual([]);
+  it("writes nothing for calls it lets through or input that is not JSON", async () => {
+    expect(await run(JSON.stringify(bash("npm ci")))).toEqual([]);
+    expect(await run("not json")).toEqual([]);
+    expect(await run("")).toEqual([]);
   });
 
-  it("throws on null, so the hook fails and the call is blocked", () => {
-    expect(() => run("null")).toThrow(TypeError);
+  it("rejects on null, so the hook fails and the call is blocked", async () => {
+    await expect(run("null")).rejects.toThrow(TypeError);
+  });
+
+  // One prompt for the guards that ask about the same call (speak()).
+  it("stays silent when the dependency guard asks for both, and speaks for the action guard", async () => {
+    const call = JSON.stringify({
+      ...bash("git checkout -- AGENTS.md"),
+      permission_mode: "default",
+    });
+    const dependencyAsks = { decision: "ask", say: { text: "x" } };
+    expect(
+      await run(call, { dependency: () => dependencyAsks, action: () => null }),
+    ).toEqual([]);
+    const actionAsks = {
+      decision: "ask",
+      why: "may change AGENTS.md",
+      say: {
+        verb: "May change",
+        part: "the Server Action guard rules (section 8)",
+        file: "AGENTS.md",
+        how: ", through git, which shows no diff",
+      },
+      risk: "Weaker rules there let agents skip these checks without asking.",
+      context: "Explain the action guards.",
+    };
+    const [text] = await run(call, {
+      dependency: () => null,
+      action: () => actionAsks,
+    });
+    expect(JSON.parse(text).hookSpecificOutput.permissionDecisionReason).toBe(
+      "May change the test-gate rules (section 7) and the Server Action guard rules (section 8) in AGENTS.md, through git, which shows no diff. Weaker rules there let agents skip these checks without asking. Approve only if Claude has explained this change in the chat first.",
+    );
+  });
+
+  it("asks alone when it cannot tell whether the dependency guard asks", async () => {
+    const [text] = await run(
+      JSON.stringify(bash("git checkout -- AGENTS.md")),
+      {
+        dependency: () => {
+          throw new Error("broken");
+        },
+      },
+    );
+    expect(JSON.parse(text).hookSpecificOutput.permissionDecision).toBe("ask");
   });
 });
 

@@ -114,8 +114,6 @@ export type CalendarEvent = {
   // Display fields
   label: string;
   sublabel?: string;
-  // Assignment-only
-  tandem?: boolean;
   // Event-only: distinguishes regular work from indirect
   // (Lehrergespräch/Workshop) entries so EventBlock can color them.
   eventKind?: EventKind;

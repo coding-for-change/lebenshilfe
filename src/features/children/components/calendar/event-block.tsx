@@ -59,9 +59,6 @@ export function EventBlock({ ev, col, cols, onDelete, onMove }: Props) {
   } else if (ev.layer === "assignment") {
     layerClasses =
       "z-10 bg-primary/15 border border-primary/40 text-foreground";
-    if (ev.tandem) {
-      layerClasses += " ring-1 ring-primary";
-    }
   } else if (ev.layer === "event") {
     layerClasses = match(ev.eventKind)
       .with(
@@ -149,14 +146,7 @@ export function EventBlock({ ev, col, cols, onDelete, onMove }: Props) {
           style={style}
           onPointerDown={handlePointerDown}
         >
-          <span className="font-medium">
-            {ev.label}
-            {ev.tandem ? (
-              <span className="ml-1 rounded bg-primary px-1 py-px text-[9px] font-semibold text-primary-foreground">
-                Tandem
-              </span>
-            ) : null}
-          </span>
+          <span className="font-medium">{ev.label}</span>
           {ev.sublabel ? (
             <span className="truncate text-[10px] opacity-80">
               {ev.sublabel}

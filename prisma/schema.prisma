@@ -249,7 +249,10 @@ model ChildAssignment {
   weekday   Int      @default(0)
   startTime String   @default("08:00")
   endTime   String   @default("14:00")
-  tandem    Boolean  @default(false)
+  // The database still has the column `tandem` (unused since #453, NOT NULL
+  // DEFAULT false). The migration drop_child_assignment_tandem on branch
+  // chore/453-drop-tandem-column drops it after the next deploy. Until then
+  // `prisma migrate dev` proposes dropping it: don't create that migration.
   createdAt DateTime @default(now())
   child     Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
   profile   SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)

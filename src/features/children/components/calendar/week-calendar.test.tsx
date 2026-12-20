@@ -91,7 +91,6 @@ const actions = vi.hoisted(() => ({
         weekday: number;
         startTime: string;
         endTime: string;
-        tandem: boolean;
       }) => Promise<Ok>
     >(),
   deleteAssignmentAction: vi.fn<(id: string) => Promise<Ok>>(),
@@ -1082,7 +1081,6 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
           weekday: 0,
           startTime: "00:00",
           endTime: "23:59",
-          tandem: false,
         },
       ],
     });

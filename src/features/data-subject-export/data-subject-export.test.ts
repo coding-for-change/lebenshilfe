@@ -164,7 +164,6 @@ function personSource(): PersonExportSource {
           weekday: 0,
           startTime: "08:00",
           endTime: "12:00",
-          tandem: false,
           createdAt: t("2026-01-10T10:00:00.000Z"),
           child: { firstName: "Mia", lastName: "Muster" },
         },
@@ -372,7 +371,6 @@ function childSource(): ChildExportSource {
           weekday: 0,
           startTime: "08:00",
           endTime: "12:00",
-          tandem: false,
           createdAt: t("2026-01-10T10:00:00.000Z"),
           profile: { name: "Sam Beispiel" },
         },
@@ -728,7 +726,6 @@ describe("person export: data.json", () => {
         wochentag: "Montag",
         beginn: "08:00",
         ende: "12:00",
-        tandem: false,
         angelegtAm: "2026-01-10T10:00:00.000Z",
       },
     ]);
@@ -929,7 +926,15 @@ describe("child export: data.json", () => {
       erbrachtVon: "Sam Beispiel",
       unterschrieben: true,
     });
-    expect(data.zuweisungen[0].schulbegleiter).toBe("Sam Beispiel");
+    expect(data.zuweisungen).toEqual([
+      {
+        schulbegleiter: "Sam Beispiel",
+        wochentag: "Montag",
+        beginn: "08:00",
+        ende: "12:00",
+        angelegtAm: "2026-01-10T10:00:00.000Z",
+      },
+    ]);
     expect(data.vertretungen[0].schulbegleiter).toBe("Kim Vertretung");
     expect(data.antraege[0].eingereichtVon).toBe("Kim Vertretung");
     expect(JSON.stringify(data)).not.toContain(".png");

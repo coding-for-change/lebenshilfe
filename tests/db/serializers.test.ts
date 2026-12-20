@@ -38,17 +38,6 @@ function asSentToTheBrowser<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-/**
- * An assignment of the children page without its Tandem label. #453 removes
- * the Tandem checkbox and this label. Until then the payload still has it,
- * so the tests leave out only that field and compare every other one exactly.
- */
-function withoutTandemLabel(assignment: object): Record<string, unknown> {
-  const rest: Record<string, unknown> = { ...assignment };
-  delete rest.tandem;
-  return rest;
-}
-
 /** A child with every relation the children page shows. */
 async function childWithEverything() {
   const plan = await createHolidayPlan({
@@ -146,7 +135,6 @@ describeDb("serializers of the admin pages", () => {
 
       expect({
         ...rest,
-        assignments: rest.assignments.map(withoutTandemLabel),
         // Vertretungen are loaded without an order.
         vertretungen: [...rest.vertretungen].sort((a, b) =>
           a.date.localeCompare(b.date),

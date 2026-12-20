@@ -110,6 +110,25 @@ describe.each(RANGE_SCHEMAS)("$what", ({ parse, range, path }) => {
   });
 });
 
+// A change sends only the fields it changes (#456); the facade keeps the
+// others as stored.
+describe("a holiday changed in part", () => {
+  it.each([
+    ["nothing", {}],
+    ["only a start", { startDate: "2026-10-19" }],
+    ["only an end", { endDate: "2026-10-30" }],
+    ["only a name", { name: "Herbstferien" }],
+  ])("takes %s and leaves the other fields out", (_what, change) => {
+    expect(UpdateHolidayEntrySchema.parse(change)).toStrictEqual(change);
+  });
+
+  it("reads an empty name as clearing the name", () => {
+    expect(UpdateHolidayEntrySchema.parse({ name: " " })).toStrictEqual({
+      name: null,
+    });
+  });
+});
+
 describe("the plan itself", () => {
   it("trims a new plan's name, and takes a plan without holidays", () => {
     expect(CreateHolidayPlanSchema.parse({ name: "  Ferien Nord " })).toEqual({

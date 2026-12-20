@@ -10,6 +10,9 @@ const optionalString = (max: number) =>
     .nullable()
     .optional();
 
+export const END_BEFORE_START_ERROR =
+  "Enddatum darf nicht vor dem Startdatum liegen.";
+
 const entryRange = z
   .object({
     name: optionalString(200),
@@ -21,7 +24,7 @@ const entryRange = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["endDate"],
-        message: "Enddatum darf nicht vor dem Startdatum liegen.",
+        message: END_BEFORE_START_ERROR,
       });
     }
   });
@@ -52,11 +55,29 @@ export const HolidayEntrySchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["endDate"],
-        message: "Enddatum darf nicht vor dem Startdatum liegen.",
+        message: END_BEFORE_START_ERROR,
       });
     }
   });
 export type HolidayEntryInput = z.infer<typeof HolidayEntrySchema>;
 
-export const UpdateHolidayEntrySchema = entryRange;
+// A change sends only the fields it changes, like a workshop's: a field left
+// out keeps its stored value, and `name: null` or an empty name clears the
+// name. A start or end sent alone is checked against the stored other end in
+// the facade.
+export const UpdateHolidayEntrySchema = z
+  .object({
+    name: optionalString(200),
+    startDate: isoDateSchema.optional(),
+    endDate: isoDateSchema.optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.startDate && val.endDate && val.endDate < val.startDate) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["endDate"],
+        message: END_BEFORE_START_ERROR,
+      });
+    }
+  });
 export type UpdateHolidayEntryInput = z.infer<typeof UpdateHolidayEntrySchema>;

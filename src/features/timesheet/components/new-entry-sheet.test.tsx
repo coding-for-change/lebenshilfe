@@ -1470,6 +1470,7 @@ describe.each(NON_BERLIN_TIME_ZONES)(
       end: string,
     ) => ({
       id,
+      planId: "plan-1",
       childId: CHILD.id,
       weekday,
       startTime: start,

@@ -29,11 +29,13 @@ import {
   createAssignment,
   createChild,
   createSchedule,
+  createFirstPlanVersion,
   createVertretungBlocks,
   deleteAbsenceById,
   deleteAssignmentById,
   deleteChildById,
   deleteScheduleById,
+  findPlanVersionOn,
   deleteVertretungByChildAndDate,
   updateVertretungSubstituteForDate,
   childExists,
@@ -84,7 +86,7 @@ import { formatIsoDateUtc } from "@/lib/utils";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
 import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
-import { parseIsoDate } from "@/lib/dates";
+import { parseIsoDate, todayIsoBerlin } from "@/lib/dates";
 import { isBilledEntryType } from "./billed-entries";
 
 function childFieldsFromCreate(input: CreateChildInput) {
@@ -381,9 +383,14 @@ export const ChildrenFacade = {
     return listSchedulesForChildren(childIds);
   },
 
+  // Transitional: the calendar still edits the Stundenplan block by block.
+  // A new block belongs to the weekly plan version in effect today.
   async createSchedule(input: ScheduleInput) {
     const parsed = ScheduleSchema.parse(input);
-    const created = await createSchedule(parsed);
+    const plan =
+      (await findPlanVersionOn(parsed.childId, todayIsoBerlin())) ??
+      (await createFirstPlanVersion(parsed.childId));
+    const created = await createSchedule({ ...parsed, planId: plan.id });
     await syncVertretungBlocksForChildWeekday(created.childId, created.weekday);
     return created;
   },

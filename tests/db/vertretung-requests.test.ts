@@ -36,6 +36,7 @@ import {
   createChild,
   createEntry,
   createMonthlyReport,
+  createSchedule,
   createSchoolAssistant,
   createUser,
   createVertretung,
@@ -114,9 +115,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         ["08:00", "10:00"],
         ["10:30", "13:00"],
       ]) {
-        await prisma.schedule.create({
-          data: { childId: child.id, weekday: 0, startTime, endTime },
-        });
+        await createSchedule(child.id, { weekday: 0, startTime, endTime });
       }
       actAs(sb);
 
@@ -416,13 +415,10 @@ describeDb("Vertretung and indirect-service requests", () => {
 
   describe("an admin deciding a Vertretung", () => {
     it("replaces the substitute's blocks that day with the child's Stundenplan", async () => {
-      await prisma.schedule.create({
-        data: {
-          childId: child.id,
-          weekday: 0,
-          startTime: "08:30",
-          endTime: "12:30",
-        },
+      await createSchedule(child.id, {
+        weekday: 0,
+        startTime: "08:30",
+        endTime: "12:30",
       });
       await prisma.childVertretung.create({
         data: {

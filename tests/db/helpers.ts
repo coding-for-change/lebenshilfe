@@ -416,13 +416,33 @@ export async function createWorkshop(
 }
 
 /**
- * One block of a child's Stundenplan (Schedule). Defaults: Monday
- * (weekday 0, Mon = 0 … Sun = 6), 08:00-12:00.
+ * One block of a child's weekly Stundenplan (Schedule). Defaults: Monday
+ * (weekday 0, Mon = 0 … Sun = 6), 08:00-12:00, in the child's plan version
+ * valid from 2000-01-01 (created on first use, like the migration does for
+ * existing data), so it applies to every test date. Pass `planId` to put it
+ * into another version.
  */
 export async function createSchedule(
   childId: string,
   overrides: Omit<Partial<Prisma.ScheduleUncheckedCreateInput>, "childId"> = {},
 ) {
+  const planId =
+    overrides.planId ??
+    (
+      await prisma.schedulePlan.upsert({
+        where: {
+          childId_validFrom: {
+            childId,
+            validFrom: new Date("2000-01-01T00:00:00.000Z"),
+          },
+        },
+        create: {
+          childId,
+          validFrom: new Date("2000-01-01T00:00:00.000Z"),
+        },
+        update: {},
+      })
+    ).id;
   return prisma.schedule.create({
     data: {
       childId,
@@ -430,6 +450,7 @@ export async function createSchedule(
       startTime: "08:00",
       endTime: "12:00",
       ...overrides,
+      planId,
     },
   });
 }

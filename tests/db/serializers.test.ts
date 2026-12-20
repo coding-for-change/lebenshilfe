@@ -213,6 +213,22 @@ describeDb("serializers of the admin pages", () => {
             endTime: "13:00",
           },
         ],
+        // The weekly Stundenplan version the test helper puts every block in.
+        schedulePlans: [
+          {
+            id: f.schedule.planId,
+            validFrom: "2000-01-01",
+            blocks: [
+              {
+                id: f.schedule.id,
+                weekday: 0,
+                startTime: "07:45",
+                endTime: "13:00",
+              },
+            ],
+          },
+        ],
+        scheduleDays: [],
         vertretungen: [
           {
             id: f.vertretung.id,
@@ -275,6 +291,8 @@ describeDb("serializers of the admin pages", () => {
         pool: null,
         assignments: [],
         schedules: [],
+        schedulePlans: [],
+        scheduleDays: [],
         absences: [],
         vertretungen: [],
       });

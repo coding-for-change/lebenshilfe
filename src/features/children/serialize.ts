@@ -1,4 +1,5 @@
 import type { IsoDate } from "@/lib/dates";
+import type { DayOverride, PlanVersion } from "@/lib/schedule";
 import { formatIsoDateUtc } from "@/lib/utils";
 import type { ChildWithRelations } from "./services";
 
@@ -89,7 +90,12 @@ export type SerializedChild = {
   costBearer: SerializedCostBearer | null;
   pool: { id: string; name: string } | null;
   assignments: SerializedAssignment[];
+  /** Transitional: every Stundenplan block, for block-by-block editing. */
   schedules: SerializedSchedule[];
+  /** Weekly Stundenplan versions ("gültig ab"), oldest first. */
+  schedulePlans: PlanVersion[];
+  /** Dates with their own Stundenplan (replacing the weekly plan). */
+  scheduleDays: DayOverride[];
   absences: SerializedAbsence[];
   vertretungen: SerializedVertretung[];
 };
@@ -150,6 +156,24 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
       weekday: s.weekday,
       startTime: s.startTime,
       endTime: s.endTime,
+    })),
+    schedulePlans: c.schedulePlans.map((p) => ({
+      id: p.id,
+      validFrom: formatIsoDateUtc(p.validFrom),
+      blocks: p.blocks.map((b) => ({
+        id: b.id,
+        weekday: b.weekday,
+        startTime: b.startTime,
+        endTime: b.endTime,
+      })),
+    })),
+    scheduleDays: c.scheduleDays.map((d) => ({
+      date: formatIsoDateUtc(d.date),
+      blocks: d.blocks.map((b) => ({
+        id: b.id,
+        startTime: b.startTime,
+        endTime: b.endTime,
+      })),
     })),
     absences: c.absences.map((a) => ({
       id: a.id,

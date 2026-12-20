@@ -10,6 +10,7 @@ import {
 import {
   assign,
   createChild,
+  createSchedule,
   createSchoolAssistant,
   databaseSnapshot,
   describeDb,
@@ -94,14 +95,7 @@ describeDb("query for saves the calendar shifted (#398)", () => {
   async function child(name: string, planWeekdays: number[]) {
     const created = await createChild({ firstName: name });
     for (const weekday of planWeekdays) {
-      await prisma.schedule.create({
-        data: {
-          childId: created.id,
-          weekday,
-          startTime: "08:00",
-          endTime: "12:00",
-        },
-      });
+      await createSchedule(created.id, { weekday });
     }
     names.set(created.id, name);
     return created.id;

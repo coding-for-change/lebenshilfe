@@ -10,6 +10,8 @@ export type ChildWithRelations = Prisma.ChildGetPayload<{
     pool: true;
     assignments: { include: { profile: true } };
     schedules: true;
+    schedulePlans: { include: { blocks: true } };
+    scheduleDays: { include: { blocks: true } };
     absences: true;
     vertretungen: { include: { substituteProfile: true } };
   };
@@ -24,7 +26,19 @@ const childInclude = {
   },
   pool: true,
   assignments: { include: { profile: true } },
+  // Transitional: the blocks for the calendar's block-by-block editing.
   schedules: true,
+  // Stundenplan: weekly plan versions + days changed individually.
+  schedulePlans: {
+    include: {
+      blocks: { orderBy: [{ weekday: "asc" }, { startTime: "asc" }] },
+    },
+    orderBy: { validFrom: "asc" },
+  },
+  scheduleDays: {
+    include: { blocks: { orderBy: { startTime: "asc" } } },
+    orderBy: { date: "asc" },
+  },
   absences: true,
   vertretungen: { include: { substituteProfile: true } },
 } satisfies Prisma.ChildInclude;

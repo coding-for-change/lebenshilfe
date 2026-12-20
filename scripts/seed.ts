@@ -342,7 +342,10 @@ async function wipeSeedData() {
   await prisma.childVertretung.deleteMany({
     where: { childId: { in: childIds } },
   });
-  await prisma.schedule.deleteMany({ where: { childId: { in: childIds } } });
+  await prisma.scheduleDay.deleteMany({ where: { childId: { in: childIds } } });
+  await prisma.schedulePlan.deleteMany({
+    where: { childId: { in: childIds } },
+  });
   await prisma.child.deleteMany({ where: { id: { in: childIds } } });
   await prisma.school.deleteMany({ where: { id: { in: schoolIds } } });
   // HolidayPlanEntry rows cascade when their plan is removed.
@@ -459,16 +462,21 @@ async function seedChildrenAndSchedules() {
   console.log("Seeding children & weekly schedules…");
   for (const c of CHILDREN) {
     await prisma.child.create({ data: c });
-    for (const block of CHILD_SCHEDULES[c.id] ?? []) {
-      await prisma.schedule.create({
-        data: {
-          childId: c.id,
-          weekday: block.weekday,
-          startTime: block.startTime,
-          endTime: block.endTime,
+    // One weekly plan version valid since the start of the school year.
+    await prisma.schedulePlan.create({
+      data: {
+        childId: c.id,
+        validFrom: new Date("2026-09-01T00:00:00.000Z"),
+        blocks: {
+          create: (CHILD_SCHEDULES[c.id] ?? []).map((block) => ({
+            childId: c.id,
+            weekday: block.weekday,
+            startTime: block.startTime,
+            endTime: block.endTime,
+          })),
         },
-      });
-    }
+      },
+    });
   }
 }
 

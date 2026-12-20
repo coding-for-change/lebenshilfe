@@ -13,7 +13,9 @@ import type {
 // the file, even if a caller passes it in.
 
 export const EXPORT_FORMAT = "datenauskunft";
-export const EXPORT_FORMAT_VERSION = 1;
+// 2: Stundenplan and Zuweisungen as versions ("gültig ab") with their times,
+// dates changed on their own, and whom a Vertretung replaced.
+export const EXPORT_FORMAT_VERSION = 2;
 export const LEGAL_BASIS = "Art. 15 und Art. 20 DSGVO";
 
 /** The folder in the ZIP with the signature images. */
@@ -79,6 +81,43 @@ function fullName(name: { firstName: string; lastName: string }): string {
 
 function weekday(index: number): string {
   return WEEKDAYS[index] ?? String(index);
+}
+
+/** The times per weekday of a Stundenplan or Zuweisung version. */
+function versionTimes(
+  blocks: {
+    weekday: number;
+    startTime: string;
+    endTime: string;
+    tandem?: boolean;
+    createdAt: Date;
+  }[],
+) {
+  return blocks.map((block) => ({
+    wochentag: weekday(block.weekday),
+    beginn: block.startTime,
+    ende: block.endTime,
+    ...(block.tandem === undefined ? {} : { tandem: block.tandem }),
+    angelegtAm: instant(block.createdAt),
+  }));
+}
+
+/** A date with times of its own (no times = none that day). */
+function dayChange(change: {
+  date: Date;
+  createdAt: Date;
+  updatedAt: Date;
+  blocks: { startTime: string; endTime: string }[];
+}) {
+  return {
+    datum: day(change.date),
+    zeiten: change.blocks.map((block) => ({
+      beginn: block.startTime,
+      ende: block.endTime,
+    })),
+    angelegtAm: instant(change.createdAt),
+    geaendertAm: instant(change.updatedAt),
+  };
 }
 
 // ----- Signatures ----------------------------------------------------------
@@ -521,7 +560,9 @@ export type PersonExportCounts = {
   monatsberichte: number;
   antraege: number;
   zuweisungen: number;
+  zuweisungTageweise: number;
   vertretungen: number;
+  vertretenWorden: number;
   workshopTeilnahmen: number;
   entfernteUnterschriftenUebertragenerEintraege: number;
   protokoll: number;
@@ -681,13 +722,16 @@ export function assemblePersonExport(
     bearbeitetAm: instant(request.resolvedAt),
   }));
 
-  const zuweisungen = (profile?.assignments ?? []).map((assignment) => ({
-    kind: fullName(assignment.child),
-    wochentag: weekday(assignment.weekday),
-    beginn: assignment.startTime,
-    ende: assignment.endTime,
-    tandem: assignment.tandem,
-    angelegtAm: instant(assignment.createdAt),
+  const zuweisungen = (profile?.assignmentPlans ?? []).map((plan) => ({
+    kind: fullName(plan.child),
+    gueltigAb: day(plan.validFrom),
+    zeiten: versionTimes(plan.blocks),
+    angelegtAm: instant(plan.createdAt),
+  }));
+
+  const zuweisungTageweise = (profile?.assignmentDays ?? []).map((change) => ({
+    kind: fullName(change.child),
+    ...dayChange(change),
   }));
 
   const vertretungen = (profile?.substituteVertretungen ?? []).map(
@@ -696,6 +740,18 @@ export function assemblePersonExport(
       datum: day(vertretung.date),
       beginn: vertretung.startTime,
       ende: vertretung.endTime,
+      vertritt: vertretung.replacedProfile?.name ?? null,
+      angelegtAm: instant(vertretung.createdAt),
+    }),
+  );
+
+  const vertretenWorden = (profile?.replacedVertretungen ?? []).map(
+    (vertretung) => ({
+      kind: fullName(vertretung.child),
+      datum: day(vertretung.date),
+      beginn: vertretung.startTime,
+      ende: vertretung.endTime,
+      vertretenDurch: vertretung.substituteProfile.name,
       angelegtAm: instant(vertretung.createdAt),
     }),
   );
@@ -731,7 +787,9 @@ export function assemblePersonExport(
     monatsberichte: monatsberichte.length,
     antraege: antraege.length,
     zuweisungen: zuweisungen.length,
+    zuweisungTageweise: zuweisungTageweise.length,
     vertretungen: vertretungen.length,
+    vertretenWorden: vertretenWorden.length,
     workshopTeilnahmen: workshopTeilnahmen.length,
     entfernteUnterschriftenUebertragenerEintraege:
       entfernteUnterschriftenUebertragenerEintraege.length,
@@ -760,7 +818,9 @@ export function assemblePersonExport(
     monatsberichte,
     antraege,
     zuweisungen,
+    zuweisungTageweise,
     vertretungen,
+    vertretenWorden,
     workshopTeilnahmen,
     entfernteUnterschriftenUebertragenerEintraege,
     protokoll,
@@ -771,8 +831,10 @@ export function assemblePersonExport(
 
 export type ChildExportCounts = {
   stundenplan: number;
+  stundenplanTageweise: number;
   abwesenheiten: number;
   zuweisungen: number;
+  zuweisungTageweise: number;
   vertretungen: number;
   eintraege: number;
   davonGeloeschteEintraege: number;
@@ -808,12 +870,13 @@ export function assembleChildExport(
     geaendertAm: instant(child.updatedAt),
   };
 
-  const stundenplan = child.schedules.map((schedule) => ({
-    wochentag: weekday(schedule.weekday),
-    beginn: schedule.startTime,
-    ende: schedule.endTime,
-    angelegtAm: instant(schedule.createdAt),
+  const stundenplan = child.schedulePlans.map((plan) => ({
+    gueltigAb: day(plan.validFrom),
+    zeiten: versionTimes(plan.blocks),
+    angelegtAm: instant(plan.createdAt),
   }));
+
+  const stundenplanTageweise = child.scheduleDays.map(dayChange);
 
   const abwesenheiten = child.absences.map((absence) => ({
     datum: day(absence.date),
@@ -822,17 +885,21 @@ export function assembleChildExport(
     angelegtAm: instant(absence.createdAt),
   }));
 
-  const zuweisungen = child.assignments.map((assignment) => ({
-    schulbegleiter: assignment.profile.name,
-    wochentag: weekday(assignment.weekday),
-    beginn: assignment.startTime,
-    ende: assignment.endTime,
-    tandem: assignment.tandem,
-    angelegtAm: instant(assignment.createdAt),
+  const zuweisungen = child.assignmentPlans.map((plan) => ({
+    schulbegleiter: plan.profile.name,
+    gueltigAb: day(plan.validFrom),
+    zeiten: versionTimes(plan.blocks),
+    angelegtAm: instant(plan.createdAt),
+  }));
+
+  const zuweisungTageweise = child.assignmentDays.map((change) => ({
+    schulbegleiter: change.profile.name,
+    ...dayChange(change),
   }));
 
   const vertretungen = child.vertretungen.map((vertretung) => ({
     schulbegleiter: vertretung.substituteProfile.name,
+    vertritt: vertretung.replacedProfile?.name ?? null,
     datum: day(vertretung.date),
     beginn: vertretung.startTime,
     ende: vertretung.endTime,
@@ -876,8 +943,10 @@ export function assembleChildExport(
 
   const uebersicht: ChildExportCounts = {
     stundenplan: stundenplan.length,
+    stundenplanTageweise: stundenplanTageweise.length,
     abwesenheiten: abwesenheiten.length,
     zuweisungen: zuweisungen.length,
+    zuweisungTageweise: zuweisungTageweise.length,
     vertretungen: vertretungen.length,
     eintraege: eintraege.length,
     davonGeloeschteEintraege: eintraege.filter((e) => e.geloescht).length,
@@ -897,8 +966,10 @@ export function assembleChildExport(
     uebersicht,
     kind,
     stundenplan,
+    stundenplanTageweise,
     abwesenheiten,
     zuweisungen,
+    zuweisungTageweise,
     vertretungen,
     eintraege,
     antraege,

@@ -7,7 +7,8 @@ import { prisma } from "@/lib/prisma";
 
 /**
  * The child record with every field, its school, cost bearer and pool by
- * name, and its Stundenplan, absences, assignments and Vertretungen.
+ * name, and its Stundenplan (versions and changed dates), absences,
+ * Zuweisungen (versions and changed dates) and Vertretungen.
  */
 export async function findChildForDataExport(childId: string) {
   const child = await prisma.child.findUnique({
@@ -31,14 +32,33 @@ export async function findChildForDataExport(childId: string) {
       school: { select: { name: true } },
       kostentraeger: { select: { name: true } },
       pool: { select: { name: true } },
-      schedules: {
+      schedulePlans: {
         select: {
-          weekday: true,
-          startTime: true,
-          endTime: true,
+          validFrom: true,
           createdAt: true,
+          blocks: {
+            select: {
+              weekday: true,
+              startTime: true,
+              endTime: true,
+              createdAt: true,
+            },
+            orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+          },
         },
-        orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+        orderBy: { validFrom: "asc" },
+      },
+      scheduleDays: {
+        select: {
+          date: true,
+          createdAt: true,
+          updatedAt: true,
+          blocks: {
+            select: { startTime: true, endTime: true },
+            orderBy: { startTime: "asc" },
+          },
+        },
+        orderBy: { date: "asc" },
       },
       absences: {
         select: {
@@ -49,16 +69,36 @@ export async function findChildForDataExport(childId: string) {
         },
         orderBy: { date: "asc" },
       },
-      assignments: {
+      assignmentPlans: {
         select: {
-          weekday: true,
-          startTime: true,
-          endTime: true,
-          tandem: true,
+          validFrom: true,
           createdAt: true,
           profile: { select: { name: true } },
+          blocks: {
+            select: {
+              weekday: true,
+              startTime: true,
+              endTime: true,
+              tandem: true,
+              createdAt: true,
+            },
+            orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+          },
         },
-        orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+        orderBy: [{ validFrom: "asc" }, { createdAt: "asc" }],
+      },
+      assignmentDays: {
+        select: {
+          date: true,
+          createdAt: true,
+          updatedAt: true,
+          profile: { select: { name: true } },
+          blocks: {
+            select: { startTime: true, endTime: true },
+            orderBy: { startTime: "asc" },
+          },
+        },
+        orderBy: [{ date: "asc" }, { createdAt: "asc" }],
       },
       vertretungen: {
         select: {
@@ -67,6 +107,7 @@ export async function findChildForDataExport(childId: string) {
           endTime: true,
           createdAt: true,
           substituteProfile: { select: { name: true } },
+          replacedProfile: { select: { name: true } },
         },
         orderBy: [{ date: "asc" }, { startTime: "asc" }],
       },

@@ -661,8 +661,8 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 
 ### AGENTS.md gets rewritten, section by section
 
-- **Date:** 2026-12-19 (first decided 2026-12-18)
-- **Decision:** AGENTS.md is rewritten section by section, each outline approved by the developer first. Skills go into `skills/`, with a table in AGENTS.md. The first section is "Working with the developer": the agent is a critical sparring partner, issues are often AI-generated and not the source of truth, and decisions are recorded in the pull request. Sections 7 and 8 (the quality gates and the Server Action guards) are kept word for word. Changed 2026-12-19: condensing them was planned.
+- **Date:** 2026-12-20 (first decided 2026-12-18)
+- **Decision:** AGENTS.md is rewritten section by section, each outline approved by the developer first. Skills go into `skills/`, with a table in AGENTS.md. The first section is "Working with the developer": the agent is a critical sparring partner, issues are often AI-generated and not the source of truth, and decisions are recorded in the pull request. Section 7 (the quality gates) is condensed to its rules and pointers to the check scripts, in the text the developer approved on 2026-12-20. Section 8 (the Server Action guards) stays word for word.
 - **Why:** To make development hard to get wrong. Sections 7 and 8 describe what the guard scripts and hooks enforce, so a rewording could drift from them.
 - **Status:** Partly built in [#455]: AGENTS.md has its new sections, section 7 is condensed to its rules and pointers to the check scripts, and the first skill, `review-pr`, is in `skills/`. Planned: the skills `fix-bug-with-test`, `update-branch` and `write-tests-for-area`.
 

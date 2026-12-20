@@ -2,6 +2,8 @@ import "server-only";
 
 import { prisma } from "@/lib/prisma";
 
+const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+
 export async function listVertretungenForChild(childId: string) {
   return prisma.childVertretung.findMany({
     where: { childId },
@@ -68,56 +70,47 @@ export async function deleteVertretungByChildAndDate(
   await prisma.childVertretung.deleteMany({ where: { childId, date } });
 }
 
-export async function syncVertretungBlocksForChildWeekday(
+/** Vertretung rows (date + substitute) of a child for a Stundenplan re-sync. */
+export async function listVertretungRowsForSync(
   childId: string,
-  weekday: number,
+  scope: { dates: string[] } | { from: string },
 ) {
-  const schedules = await prisma.schedule.findMany({
-    where: { childId, weekday },
-    select: { startTime: true, endTime: true },
-    orderBy: { startTime: "asc" },
+  return prisma.childVertretung.findMany({
+    where: {
+      childId,
+      ...("dates" in scope
+        ? { date: { in: scope.dates.map(isoToDate) } }
+        : { date: { gte: isoToDate(scope.from) } }),
+    },
+    select: {
+      date: true,
+      substituteProfileId: true,
+      startTime: true,
+      endTime: true,
+    },
+    orderBy: [{ date: "asc" }, { startTime: "asc" }],
   });
+}
 
-  if (schedules.length === 0) return;
-
-  const allRows = await prisma.childVertretung.findMany({
-    where: { childId },
-    select: { date: true, substituteProfileId: true },
-  });
-
-  const byDate = new Map<string, { date: Date; substituteProfileId: string }>();
-  for (const row of allRows) {
-    const wd = (row.date.getUTCDay() + 6) % 7;
-    if (wd !== weekday) continue;
-    const key = row.date.toISOString();
-    if (!byDate.has(key)) {
-      byDate.set(key, {
-        date: row.date,
-        substituteProfileId: row.substituteProfileId,
-      });
-    }
-  }
-
-  if (byDate.size === 0) return;
-
-  const entries = Array.from(byDate.values());
-  const dates = entries.map((e) => e.date);
-
-  await prisma.childVertretung.deleteMany({
-    where: { childId, date: { in: dates } },
-  });
-
-  await prisma.childVertretung.createMany({
-    data: entries.flatMap((entry) =>
-      schedules.map((s) => ({
-        childId,
-        substituteProfileId: entry.substituteProfileId,
-        date: entry.date,
-        startTime: s.startTime,
-        endTime: s.endTime,
-      })),
-    ),
-  });
+/** Replaces a child's Vertretung rows of the given dates in one transaction. */
+export async function replaceVertretungBlocks(
+  childId: string,
+  dates: Date[],
+  rows: {
+    substituteProfileId: string;
+    date: Date;
+    startTime: string;
+    endTime: string;
+  }[],
+) {
+  await prisma.$transaction([
+    prisma.childVertretung.deleteMany({
+      where: { childId, date: { in: dates } },
+    }),
+    prisma.childVertretung.createMany({
+      data: rows.map((r) => ({ childId, ...r })),
+    }),
+  ]);
 }
 
 export async function getVertretungCoverage(

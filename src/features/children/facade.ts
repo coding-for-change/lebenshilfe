@@ -54,7 +54,9 @@ import {
   listVertretungenForUserAsSubstitute,
   listWorkEventsForChild,
   getEventDateBoundsForChild,
-  syncVertretungBlocksForChildWeekday,
+  listVertretungRowsForSync,
+  replaceVertretungBlocks,
+  loadScheduleSources,
   listWorkEventsForChildInRange,
   updateAssignment,
   updateChild,
@@ -88,6 +90,70 @@ import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
 import { parseIsoDate, todayIsoBerlin } from "@/lib/dates";
 import { isBilledEntryType } from "./billed-entries";
+import { resolveDay, type DayOverride } from "@/lib/schedule";
+
+const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+
+/**
+ * Re-copies the Stundenplan blocks into a child's Vertretungen after the
+ * Stundenplan changed — for the given dates, or for every date from `from`.
+ * A Vertretung covers the child's Stundenplan of its date, so its rows mirror
+ * the blocks (one row per block, same substitute). Only dates whose times
+ * change are rewritten. Dates that now have no blocks are left untouched: the
+ * Vertretung stays recorded, and readers take the times from the Stundenplan
+ * of the date anyway.
+ */
+async function syncVertretungen(
+  childId: string,
+  scope: { dates: string[] } | { from: string },
+) {
+  const rows = await listVertretungRowsForSync(childId, scope);
+  if (rows.length === 0) return;
+
+  const byDate = new Map<
+    string,
+    { substituteProfileId: string; times: string[] }
+  >();
+  for (const r of rows) {
+    const iso = formatIsoDateUtc(r.date);
+    const entry = byDate.get(iso) ?? {
+      substituteProfileId: r.substituteProfileId,
+      times: [],
+    };
+    entry.times.push(`${r.startTime}-${r.endTime}`);
+    byDate.set(iso, entry);
+  }
+
+  const [source] = await loadScheduleSources([childId]);
+  const dayMap = new Map<string, DayOverride>(
+    source.days.map((d) => [d.date, d]),
+  );
+  const resync = [...byDate.entries()].flatMap(([iso, current]) => {
+    const blocks = resolveDay(source.versions, dayMap, iso).blocks;
+    if (blocks.length === 0) return [];
+    const wanted = blocks.map((b) => `${b.startTime}-${b.endTime}`);
+    const unchanged =
+      wanted.length === current.times.length &&
+      wanted.every((t, i) => t === current.times[i]);
+    return unchanged
+      ? []
+      : [{ iso, substituteProfileId: current.substituteProfileId, blocks }];
+  });
+  if (resync.length === 0) return;
+
+  await replaceVertretungBlocks(
+    childId,
+    resync.map((d) => isoToDate(d.iso)),
+    resync.flatMap((d) =>
+      d.blocks.map((b) => ({
+        substituteProfileId: d.substituteProfileId,
+        date: isoToDate(d.iso),
+        startTime: b.startTime,
+        endTime: b.endTime,
+      })),
+    ),
+  );
+}
 
 function childFieldsFromCreate(input: CreateChildInput) {
   return {
@@ -391,7 +457,7 @@ export const ChildrenFacade = {
       (await findPlanVersionOn(parsed.childId, todayIsoBerlin())) ??
       (await createFirstPlanVersion(parsed.childId));
     const created = await createSchedule({ ...parsed, planId: plan.id });
-    await syncVertretungBlocksForChildWeekday(created.childId, created.weekday);
+    await syncVertretungen(created.childId, { from: todayIsoBerlin() });
     return created;
   },
 
@@ -400,13 +466,13 @@ export const ChildrenFacade = {
     input: Partial<Omit<ScheduleInput, "childId">>,
   ) {
     const updated = await updateSchedule(id, input);
-    await syncVertretungBlocksForChildWeekday(updated.childId, updated.weekday);
+    await syncVertretungen(updated.childId, { from: todayIsoBerlin() });
     return updated;
   },
 
   async deleteSchedule(id: string) {
     const deleted = await deleteScheduleById(id);
-    await syncVertretungBlocksForChildWeekday(deleted.childId, deleted.weekday);
+    await syncVertretungen(deleted.childId, { from: todayIsoBerlin() });
   },
 
   async listAbsences(childId: string) {
@@ -458,16 +524,19 @@ export const ChildrenFacade = {
   async createVertretung(input: VertretungInput) {
     const parsed = VertretungSchema.parse(input);
     const date = new Date(`${parsed.date}T00:00:00.000Z`);
-    // Mon=0..Sun=6, matching Schedule.weekday convention.
-    const weekday = (date.getUTCDay() + 6) % 7;
 
-    // Copy each Stundenplan block for this child+weekday exactly as-is.
-    // The Schedule (Stundenplan) is the source of truth for WHEN the
-    // Schulbegleiter works — the Zuweisung only records WHO.
-    const allSchedules = await listSchedulesForChild(parsed.childId);
-    const dayBlocks = allSchedules
-      .filter((s) => s.weekday === weekday)
-      .map((s) => ({ startTime: s.startTime, endTime: s.endTime }));
+    // Copy the Stundenplan blocks of this date exactly as-is (a changed day
+    // or the weekly plan in effect). The Stundenplan is the source of truth
+    // for WHEN the Schulbegleiter works — the Zuweisung only records WHO.
+    const [source] = await loadScheduleSources([parsed.childId], {
+      from: date,
+      to: date,
+    });
+    const dayBlocks = resolveDay(
+      source.versions,
+      source.days,
+      parsed.date,
+    ).blocks.map((b) => ({ startTime: b.startTime, endTime: b.endTime }));
 
     // Fallback: if no schedule rows exist, create a single whole-day block.
     const timeBlocks =

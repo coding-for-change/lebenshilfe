@@ -44,8 +44,8 @@ import { runInTimeZone } from "../time-zone";
 // - the Stundenplan (Schedule): when the child is at school on each weekday;
 // - sick days entered by an admin;
 // - Vertretungen: a substitute covers the child on one date. A Vertretung
-//   copies the Stundenplan blocks of that weekday, and a Stundenplan change
-//   is copied into the Vertretungen of that weekday.
+//   copies the Stundenplan blocks of its date, and a Stundenplan change is
+//   copied into the Vertretungen of the dates it changes.
 //
 // Not here:
 // - the Schulbegleiter's own sick reports (L5);
@@ -702,6 +702,56 @@ describeDb("children: plan", () => {
         expect(await mayBook(other.user.id, child.id, "2026-11-17")).toBe(
           false,
         );
+      });
+
+      it("copies the Stundenplan of its date: a date's own Stundenplan, or the version in effect then", async () => {
+        const { child, other } = await planFixture();
+        // From Monday 23 November a new weekly plan: Monday 09:00–13:00.
+        await prisma.schedulePlan.create({
+          data: {
+            childId: child.id,
+            validFrom: dateOnly("2026-11-23"),
+            blocks: {
+              create: [
+                {
+                  childId: child.id,
+                  weekday: 0,
+                  startTime: "09:00",
+                  endTime: "13:00",
+                },
+              ],
+            },
+          },
+        });
+        // Monday 30 November has a Stundenplan of its own.
+        await prisma.scheduleDay.create({
+          data: {
+            childId: child.id,
+            date: dateOnly("2026-11-30"),
+            blocks: { create: [{ startTime: "10:00", endTime: "11:00" }] },
+          },
+        });
+        actAs(admin);
+
+        for (const date of ["2026-11-16", "2026-11-23", "2026-11-30"]) {
+          ok(
+            await createVertretungAction({
+              childId: child.id,
+              substituteProfileId: other.profile.id,
+              date,
+            }),
+          );
+        }
+
+        expect(await vertretungBlocks(child.id, "2026-11-16")).toEqual([
+          [other.profile.id, "08:00", "12:00"],
+        ]);
+        expect(await vertretungBlocks(child.id, "2026-11-23")).toEqual([
+          [other.profile.id, "09:00", "13:00"],
+        ]);
+        expect(await vertretungBlocks(child.id, "2026-11-30")).toEqual([
+          [other.profile.id, "10:00", "11:00"],
+        ]);
       });
 
       it("reads the weekday of the date itself, Sunday included", async () => {

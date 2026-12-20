@@ -104,10 +104,10 @@ export default defineConfig({
       // at 36b585a: statements 73.58%, branches 70.09%, functions 67.3%,
       // lines 73.99%.
       thresholds: {
-        statements: 73,
-        branches: 70,
-        functions: 67,
-        lines: 73,
+        statements: 77,
+        branches: 74,
+        functions: 72,
+        lines: 78,
       },
     },
   },

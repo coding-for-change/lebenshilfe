@@ -86,7 +86,13 @@ const ask = (why, say, risk) => ({
 const changes = (part, file) => ({ verb: "Changes", part, file });
 /** The prompt for one finding (promptText() of dependency-guard.mjs for one). */
 const plainText = ({ say, risk }) =>
-  `${say.text ?? `${say.verb} ${say.part} in ${say.file}${say.how ?? ""}.`} ${risk} ${EXPLAINED}`;
+  [
+    say.text ?? `${say.verb} ${say.part} in ${say.file}${say.how ?? ""}.`,
+    risk,
+    EXPLAINED,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
 // --- What a call would change ---------------------------------------------
 
@@ -1003,7 +1009,12 @@ export function commandChange(command, cwd) {
   if (guard.isReadOnly(command)) return null;
   // What the commands write themselves, as the dependency guard reads it.
   const guarded = (w, options) => isGuarded(w.text, options);
+  // After a cd on the line, its relative paths are read by their names.
+  const moved = guard.movesFolder(command, commands);
   const maybe = [];
+  // Commands asked about as a write over a whole folder of a checkout: the
+  // named-file rule below would only ask again, in other words.
+  const overCheckout = new Set();
   for (const c of commands) {
     for (const write of guard.writesOf(c)) {
       if (write.code !== undefined) {
@@ -1011,9 +1022,14 @@ export function commandChange(command, cwd) {
         const found = guard.inlineWrite(write.code, GUARDED_NAMES);
         if (found?.sure) return guard.refuse(found.file, "with inline code");
       } else if (write.target !== undefined && !write.git) {
-        const judged = guard.judgeWrite(write, cwd, guarded);
+        const judged = guard.judgeWrite(write, cwd, guarded, moved);
         if (judged?.refuse) return guard.refuse(judged.refuse);
-        if (judged?.ask) {
+        if (judged?.checkout) {
+          overCheckout.add(c);
+          maybe.push(
+            guard.checkoutAsk(shell(write.target.text), judged.checkout),
+          );
+        } else if (judged?.ask) {
           maybe.push(
             shellAsk(
               shell(write.target.text),
@@ -1028,7 +1044,7 @@ export function commandChange(command, cwd) {
   }
   const mentioned = mentions(commands);
   for (const c of commands) {
-    const found = writes(c, mentioned);
+    const found = overCheckout.has(c) ? null : writes(c, mentioned);
     if (found !== null) {
       const { target, git, unsure } =
         typeof found === "string" ? { target: found } : found;

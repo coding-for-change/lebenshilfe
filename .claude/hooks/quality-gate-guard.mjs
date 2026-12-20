@@ -98,7 +98,13 @@ const ask = (why, say, risk) => ({
 const changes = (part, file) => ({ verb: "Changes", part, file });
 /** The prompt for one finding (promptText() of dependency-guard.mjs for one). */
 const plainText = ({ say, risk }) =>
-  `${say.text ?? `${say.verb} ${say.part} in ${say.file}${say.how ?? ""}.`} ${risk} ${EXPLAINED}`;
+  [
+    say.text ?? `${say.verb} ${say.part} in ${say.file}${say.how ?? ""}.`,
+    risk,
+    EXPLAINED,
+  ]
+    .filter(Boolean)
+    .join(" ");
 // Why `.fails` and `.todo` are refused; the same rule as FAILS_OR_TODO_RULE
 // in scripts/check-quality-gates.mjs, here too so the guard can say it
 // without its shared code.
@@ -589,6 +595,8 @@ export function commandChange(command, cwd) {
   const mention = () =>
     guard.mentionedFile(commands, isGuardedWord, GUARDED_NAMES);
   const asks = [];
+  // After a cd on the line, its relative paths are read by their names.
+  const moved = guard.movesFolder(command, commands);
   for (const c of commands) {
     for (const write of guard.writesOf(c)) {
       if (write.code !== undefined) {
@@ -619,9 +627,13 @@ export function commandChange(command, cwd) {
       } else {
         // Where the target is and whether it is guarded, as the dependency
         // guard judges it (the folder seen from cwd included).
-        const judged = guard.judgeWrite(write, cwd, isGuardedWord);
+        const judged = guard.judgeWrite(write, cwd, isGuardedWord, moved);
         if (judged?.refuse) return guard.refuse(judged.refuse);
-        if (judged?.ask) {
+        if (judged?.checkout) {
+          asks.push(
+            guard.checkoutAsk(shell(write.target.text), judged.checkout),
+          );
+        } else if (judged?.ask) {
           asks.push(
             shellAsk(
               shell(write.target.text),

@@ -160,7 +160,9 @@ export function promptText(findings) {
     }
     sentences.set(key, { ...say, parts });
   }
-  const risks = [...new Set(findings.map((finding) => finding.risk))];
+  const risks = [
+    ...new Set(findings.map((finding) => finding.risk).filter(Boolean)),
+  ];
   return [
     ...[...sentences.values()].map((say) =>
       sentence({ ...say, part: joinAnd(say.parts) }),
@@ -1728,6 +1730,7 @@ export function writesOf(command) {
         ...opts.operands.map((target) => ({
           target,
           tree: base === "rm" && recursive(opts),
+          remove: base === "rm" || base === "unlink",
           data: input,
         })),
       );
@@ -2285,63 +2288,122 @@ export function repositoryRoot(cwd, exists = existsSync) {
  * The git checkout a path is in: the nearest folder from it up that holds a
  * .git (a folder, or a file in a worktree), or null.
  */
-export function checkoutOf(path, exists = existsSync) {
+export function checkoutOf(path, exists = existsSync, repository = null) {
   for (let dir = path; ; dir = dirname(dir)) {
-    if (exists(join(dir, ".git"))) return dir;
+    if (dir === repository || exists(join(dir, ".git"))) return dir;
     if (dirname(dir) === dir) return null;
   }
 }
 
 /**
- * Where a path word points, seen from the session's directory `cwd`:
- * - { word }: a relative path without .. (below the current folder), as
- *   the guards read it;
- * - { word, unknown }: a variable, or a path the guard cannot resolve (no
- *   cwd, ~user);
- * - { word, resolved, root }: below the repository, or below another git
- *   checkout (the main checkout, another worktree, another clone: its
+ * Where the absolute path `path` really is: the longest part of it that
+ * exists with its links followed (realpath(3), which follows a link before
+ * a .. after it, as the shell does), then the rest.
+ */
+export function realPlace(
+  path,
+  exists = existsSync,
+  real = realpathSync.native,
+) {
+  const parts = path.split("/");
+  for (let n = parts.length; n > 0; n--) {
+    const head = parts.slice(0, n).join("/") || "/";
+    if (exists(head)) {
+      try {
+        return resolve(real(head), ...parts.slice(n));
+      } catch {
+        break;
+      }
+    }
+  }
+  return resolve(path);
+}
+
+// What can make the paths of a line relative to another folder than the
+// session's: cd, pushd, popd, a subshell or command substitution, a shell's
+// -c script, -C or --chdir (git, env, make, tar), find's -execdir.
+const FOLDER_CHANGE =
+  /(?:^|[\s;&|])(?:cd|pushd|popd|chdir)(?=[\s;&|]|$)|(?:^|\s)(?:-C|--chdir)(?=[\s=]|$)|-execdir|[()`]/;
+
+/**
+ * Whether the line `source` (simpleCommands() `commands`) may change folder
+ * before a command: its relative paths are then not relative to the
+ * session's folder, and no path on it counts as outside.
+ */
+export function movesFolder(source, commands) {
+  return (
+    FOLDER_CHANGE.test(source) ||
+    commands.some(
+      (command) =>
+        command.name !== undefined &&
+        (/^(cd|pushd|popd)$/.test(command.name) ||
+          SHELLS.test(basename(command.name))),
+    )
+  );
+}
+
+/**
+ * Where a path word points, seen from the session's folder `cwd`:
+ * - { word }: read by its name, as written: a relative path that stays in
+ *   the repository, a relative path with .. in no checkout, or an absolute
+ *   path in no checkout on a line that `moved` folder;
+ * - { word, unknown }: a variable, or a path the guard cannot place (no
+ *   cwd, a relative path on a line that `moved` folder, ~user); also read
+ *   by its name;
+ * - { word, resolved, root, checkout }: in the repository by another name
+ *   (an absolute path, ..), or in another git checkout (the main checkout,
+ *   another worktree, also one inside the repository, another clone: its
  *   protected files are protected too); `word` is then the path in that
- *   checkout ("." for its root folder, `root`);
+ *   checkout ("." for its root folder, `root`), `checkout` its folder;
  * - { word, ancestor }: a folder above the repository, in no checkout,
  *   which holds it;
- * - { word, outside }: anywhere else, so none of the repository's files
- *   (but a .claude/settings file outside still counts: ~/.claude/settings.json
- *   switches hooks off too).
- * `root` is the repository's folder (default: from cwd), `exists` tells
- * whether a path exists (for the .git of a checkout).
+ * - { word, outside }: an absolute path in no checkout, on a line that did
+ *   not move folder, so none of a repository's files (but a .claude/settings
+ *   file outside still counts: ~/.claude/settings.json switches hooks off
+ *   too).
+ * Links are followed (realPlace()). `root` is the repository's folder
+ * (default: from cwd), `exists` and `real` the file system's.
  */
-export function placed(target, cwd, root, exists = existsSync) {
+export function placed(
+  target,
+  cwd,
+  { root, moved = false, exists = existsSync, real = realpathSync.native } = {},
+) {
   const text = normalise(target.text);
   if (target.dynamic || text.includes("$"))
     return { word: target, unknown: true };
-  if (!/^[/~]|(^|\/)\.\.(\/|$)/.test(text)) return { word: target };
+  if (typeof cwd !== "string") return { word: target, unknown: true };
   const home = process.env.HOME;
   const path = /^~(\/|$)/.test(text)
     ? home && `${home}${text.slice(1)}`
     : /^~/.test(text)
       ? undefined
       : text;
-  if (typeof cwd !== "string" || !path) return { word: target, unknown: true };
-  const where = resolve(cwd, path);
-  const below = (folder) => {
-    const rest = relative(folder, where);
-    return !rest.startsWith("..") && !isAbsolute(rest) ? rest : null;
-  };
-  // The repository, else the checkout the path is in.
-  const repository = root ?? repositoryRoot(cwd, exists);
-  const checkout =
-    below(repository) !== null ? repository : checkoutOf(where, exists);
-  const inside = checkout === null ? null : below(checkout);
-  if (inside !== null) {
+  if (!path) return { word: target, unknown: true };
+  const absolute = path.startsWith("/");
+  if (moved && !absolute) return { word: target, unknown: true };
+  const where = realPlace(absolute ? path : `${cwd}/${path}`, exists, real);
+  const repository = realPlace(
+    root ?? repositoryRoot(cwd, exists),
+    exists,
+    real,
+  );
+  const checkout = checkoutOf(where, exists, repository);
+  const plain = !absolute && !/(^|\/)\.\.(\/|$)/.test(path);
+  if (checkout !== null && !(plain && checkout === repository)) {
+    const inside = relative(checkout, where);
     return {
       word: { ...target, text: inside || "." },
       resolved: true,
       root: inside === "",
+      checkout,
     };
   }
+  if (plain) return { word: target };
   const above = relative(where, repository);
   if (!above.startsWith("..") && !isAbsolute(above))
     return { word: target, ancestor: true };
+  if (!absolute || moved) return { word: target };
   return /(^|\/)\.claude\/settings(\.local)?\.json$/.test(text)
     ? { word: target }
     : { word: target, outside: true };
@@ -2349,15 +2411,19 @@ export function placed(target, cwd, root, exists = existsSync) {
 
 /**
  * What a write with a target (writesOf()) means for a guard whose files
- * `isGuarded(word, { tree })` matches, seen from `cwd`: null (none of them),
- * { refuse } (it writes one for certain: the word), { ask, file, git } (it
- * may: the file to show), or { dynamic } (a target the guard cannot read).
+ * `isGuarded(word, { tree })` matches, seen from `cwd` on a line that may
+ * have `moved` folder (movesFolder()): null (none of them), { refuse } (it
+ * writes one for certain: the word), { ask, file, git, checkout } (it may:
+ * the file to show, the checkout's folder for a whole folder of one), or
+ * { dynamic } (a target the guard cannot read).
  */
-export function judgeWrite(write, cwd, isGuarded) {
-  const target = placed(write.target, cwd);
+export function judgeWrite(write, cwd, isGuarded, moved = false) {
+  const target = placed(write.target, cwd, { moved });
   if (target.outside) return null;
+  // Deleting a whole checkout (a worktree that is done) weakens no rule.
+  if (write.remove && target.resolved && target.root) return null;
   if (write.ifDirectory) {
-    const folder = placed(write.ifDirectory, cwd);
+    const folder = placed(write.ifDirectory, cwd, { moved });
     if (folder.outside) return null;
     // cp x dir: dir/x is a guarded file only in the repository itself or a
     // guarded folder; a folder the guard cannot place may be one.
@@ -2382,10 +2448,24 @@ export function judgeWrite(write, cwd, isGuarded) {
   // A whole folder written into the repository by another name (/abs/repo,
   // ../repo) asks; ".claude" or "." as written is refused below.
   if (target.resolved && write.tree) {
-    return { ask: true, file: target.word.text };
+    return { ask: true, file: target.word.text, checkout: target.checkout };
   }
   return { refuse: write.target.text };
 }
+
+/**
+ * The finding that asks about a write over a whole folder of a checkout
+ * named by another name (judgeWrite()'s `checkout`): one sentence that names
+ * the checkout's folder.
+ */
+export const checkoutAsk = (why, checkout) =>
+  ask(
+    why,
+    {
+      text: `May overwrite or delete files of the checkout in ${checkout}, its guard hooks and rules too.`,
+    },
+    "",
+  );
 
 /** Whether one simple command (simpleCommands()) is a plain read of isReadOnly(). */
 const plainRead = (command) =>
@@ -2685,6 +2765,7 @@ export function commandChange(command, cwd) {
     .map((c) => packageManagerChange(c, exported))
     .filter(Boolean);
   if (commands.some((c) => runsHiddenCode(c, exported))) asks.push(HIDDEN_CODE);
+  const moved = movesFolder(command, commands);
   for (const c of commands) {
     for (const write of writesOf(c)) {
       if (write.code !== undefined) {
@@ -2696,9 +2777,11 @@ export function commandChange(command, cwd) {
         const file = guardedMention(commands);
         if (file) asks.push(shellAsk(shell(file), file, via(write)));
       } else {
-        const judged = judgeWrite(write, cwd, isGuardedWord);
+        const judged = judgeWrite(write, cwd, isGuardedWord, moved);
         if (judged?.refuse) return refuse(judged.refuse);
-        if (judged?.ask) {
+        if (judged?.checkout) {
+          asks.push(checkoutAsk(shell(write.target.text), judged.checkout));
+        } else if (judged?.ask) {
           asks.push(
             shellAsk(
               shell(write.target.text),

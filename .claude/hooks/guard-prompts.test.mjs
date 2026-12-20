@@ -4,7 +4,14 @@
 // sees), and everything else that needs a person asks once, in a short,
 // plain text: what changes, and its risk.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -718,15 +725,14 @@ describe("the shell reader", () => {
   });
 
   it("places a path from the session's directory", () => {
-    const where = (text, cwd = "/work/repo/src", root = "/work/repo") => {
+    const where = (text, cwd = "/work/repo/src", moved = false) => {
       const found = dependency.placed(
         { text, dynamic: text.includes("$"), quoted: false },
         cwd,
-        root,
-        () => false,
+        { root: "/work/repo", moved, exists: () => false },
       );
       return Object.keys(found)
-        .filter((key) => key !== "word" && found[key])
+        .filter((key) => !["word", "checkout"].includes(key) && found[key])
         .concat(found.word.text)
         .join(" ");
     };
@@ -738,6 +744,24 @@ describe("the shell reader", () => {
     expect(where("/work/repo/.claude")).toBe("resolved .claude");
     expect(where("/work")).toBe("ancestor /work");
     expect(where("../..")).toBe("ancestor ../..");
+    // Only an absolute path can be outside: one with .. in no checkout is
+    // read by its name.
+    expect(where("../../other/package.json")).toBe("../../other/package.json");
+    // After a cd on the line, every path is read by its name; an absolute
+    // one is still placed, but is never outside.
+    const moved = (text) => where(text, "/work/repo/src", true);
+    expect(moved("../package.json")).toBe("unknown ../package.json");
+    expect(moved("src/x")).toBe("unknown src/x");
+    expect(moved("/tmp/x.bak")).toBe("/tmp/x.bak");
+    expect(moved("/work/repo/AGENTS.md")).toBe("resolved AGENTS.md");
+    expect(dependency.movesFolder("cd src && cp a ../b", [])).toBe(true);
+    expect(dependency.movesFolder("(cp a ../b)", [])).toBe(true);
+    expect(dependency.movesFolder("git -C .. checkout -- x", [])).toBe(true);
+    expect(dependency.movesFolder("cp a ../b # echo cd", [])).toBe(true);
+    expect(dependency.movesFolder("cp a/cd ../b", [])).toBe(false);
+    expect(dependency.movesFolder("cp package.json /tmp/x.bak", [])).toBe(
+      false,
+    );
     expect(where("/tmp/x.bak")).toBe("outside /tmp/x.bak");
     expect(where("/work/repo2/package.json")).toBe(
       "outside /work/repo2/package.json",
@@ -1085,22 +1109,26 @@ describe("files of other checkouts", () => {
   // A main checkout (a .git folder) with a worktree inside it, as
   // .claude/worktrees/ holds them, and one next to it (a .git file each),
   // another clone, a folder in no checkout and a home folder.
+  // `plain/link` is a link to the main checkout's scripts folder, so
+  // plain/link/../package.json is the main checkout's package.json.
   const at = {};
   const savedHome = process.env.HOME;
   beforeAll(() => {
-    at.top = mkdtempSync(join(tmpdir(), "guard-checkouts-"));
+    at.top = realpathSync(mkdtempSync(join(tmpdir(), "guard-checkouts-")));
     at.main = join(at.top, "main");
     at.inside = join(at.main, ".claude", "worktrees", "agent-1");
     at.beside = join(at.top, "agent-2");
     at.clone = join(at.top, "clone");
     at.home = join(at.top, "home");
     mkdirSync(join(at.main, ".git"), { recursive: true });
+    mkdirSync(join(at.main, "scripts"), { recursive: true });
     for (const worktree of [at.inside, at.beside]) {
       mkdirSync(worktree, { recursive: true });
       writeFileSync(join(worktree, ".git"), "gitdir: ../main/.git/x\n");
     }
     mkdirSync(join(at.clone, ".git"), { recursive: true });
     mkdirSync(join(at.top, "plain"), { recursive: true });
+    symlinkSync(join(at.main, "scripts"), join(at.top, "plain", "link"));
     mkdirSync(at.home, { recursive: true });
     process.env.HOME = at.home;
   });
@@ -1109,15 +1137,44 @@ describe("files of other checkouts", () => {
     rmSync(at.top, { recursive: true, force: true });
   });
 
-  // Each case runs in a session in one worktree; `other` is the other one.
+  // Each case runs in a session in one checkout; `other` is a worktree.
   describe.each([
     ["a worktree inside the main checkout", "inside", "beside"],
     ["a worktree next to the main checkout", "beside", "inside"],
+    ["the main checkout", "main", "inside"],
   ])("from %s", (_, self, other) => {
     const decisions = (command, mode) =>
       Object.values(
         answers(bash(command({ ...at, other: at[other] })), mode, at[self]),
       ).map((answer) => answer?.permissionDecision);
+
+    // A cd, pushd, subshell or sh -c on the line: its paths are read by
+    // their names, never as outside (re-review of 781f30e).
+    it.each([
+      "cd src && cp /tmp/x ../package.json",
+      "cd src && echo x > ../package.json",
+      "cd src && sed -i '' 1d ../package.json",
+      "cd src && rm ../package.json",
+      "cd src && cp /tmp/e/package.json ..",
+      "cd scripts && cp /tmp/x ../vitest.config.mts",
+      "cd src && cp /tmp/x ../.npmrc",
+      "cd .github/workflows && cp /tmp/x ../dependency-overrides.json",
+      "cd src && cp /tmp/x ../scripts/check-dependency-policy.mjs",
+      "cd src && cp /tmp/x ../.claude/hooks/dependency-guard.mjs",
+      "cd src && cp /tmp/x ../.claude/hooks/quality-gate-guard.mjs",
+      "pushd src && cp /tmp/x ../package.json",
+      "(cd src && cp /tmp/x ../package.json)",
+      "sh -c 'cd src && cp /tmp/x ../package.json'",
+      "cp /tmp/x ../../../package.json",
+    ])("asks about or refuses %s", (command) => {
+      for (const mode of ["default", "bypassPermissions"]) {
+        const found = decisions(() => command, mode).filter(Boolean);
+        expect(found).not.toEqual([]);
+        if (mode === "bypassPermissions") {
+          expect(found.every((d) => d === "deny")).toBe(true);
+        }
+      }
+    });
 
     it.each([
       ["the main checkout's AGENTS.md", (p) => `cp x ${p.main}/AGENTS.md`],
@@ -1168,7 +1225,15 @@ describe("files of other checkouts", () => {
         "the other worktree's hook settings",
         (p) => `cp x ${p.other}/.claude/settings.json`,
       ],
-      ["the other worktree as a whole", (p) => `rm -rf ${p.other}`],
+      [
+        "the other worktree's .claude folder",
+        (p) => `rm -rf ${p.other}/.claude`,
+      ],
+      ["the other worktree as a whole", (p) => `cp -R /tmp/e/ ${p.other}`],
+      [
+        "the main checkout's package.json, through a link",
+        (p) => `cp /tmp/x ${p.top}/plain/link/../package.json`,
+      ],
       [
         "another clone's hook settings",
         (p) => `cp x ${p.clone}/.claude/settings.json`,
@@ -1211,9 +1276,39 @@ describe("files of other checkouts", () => {
         "a comparison with the main checkout",
         (p) => `diff ${p.main}/package.json package.json`,
       ],
+      // Deleting a whole checkout weakens no rule (worktrees are removed
+      // after each run).
+      ["the removal of the other worktree", (p) => `rm -rf ${p.other}`],
+      ["the removal of another clone", (p) => `rm -rf ${p.clone}`],
+      ["a backup after a cd", () => "cd src && cp ../package.json /tmp/x.bak"],
     ])("lets %s through", (_, command) => {
       for (const mode of ["default", "bypassPermissions"]) {
         expect(decisions(command, mode)).toEqual([
+          undefined,
+          undefined,
+          undefined,
+        ]);
+      }
+    });
+  });
+
+  // From the main checkout, a worktree inside it is a checkout of its own.
+  describe("from the main checkout, a worktree inside it", () => {
+    const decisions = (command, mode) =>
+      Object.values(answers(bash(command), mode, at.main)).map(
+        (answer) => answer?.permissionDecision,
+      );
+    it.each([
+      "cp -R /tmp/e/ .claude/worktrees/agent-1",
+      "rsync -a /tmp/e/ .claude/worktrees/agent-1/",
+      "rm -rf .claude/worktrees/agent-1/.claude",
+    ])("asks about %s", (command) => {
+      expect(decisions(command, "default")).toContain("ask");
+      expect(decisions(command, "bypassPermissions")).toContain("deny");
+    });
+    it("lets its removal through", () => {
+      for (const mode of ["default", "bypassPermissions"]) {
+        expect(decisions("rm -rf .claude/worktrees/agent-1", mode)).toEqual([
           undefined,
           undefined,
           undefined,
@@ -1238,6 +1333,11 @@ describe("files of other checkouts", () => {
       word: { text: ".claude" },
     });
     expect(where(`${at.top}/plain/x`)).toMatchObject({ outside: true });
+    // The link is followed before the .. after it, as the shell does.
+    expect(where(`${at.top}/plain/link/../package.json`)).toMatchObject({
+      resolved: true,
+      word: { text: "package.json" },
+    });
     expect(where(at.top)).toMatchObject({ ancestor: true });
     expect(dependency.checkoutOf(`${at.top}/plain`)).toBeNull();
     expect(dependency.checkoutOf(`${at.inside}/src/x`)).toBe(at.inside);
@@ -1298,6 +1398,22 @@ describe("files of other checkouts", () => {
       const other = outputs(`cp -R x/ ${at.main}/.claude`, mode, at.beside);
       expect(other.map((out) => out && out.permissionDecision)).toEqual(
         expected,
+      );
+    },
+  );
+
+  it.each([
+    ["main", (p) => `cp -R /tmp/e/ ${p.main}`, "beside"],
+    ["main", (p) => `cp -R x/ ${p.main}/.claude`, "beside"],
+    ["inside", () => "rsync -a /tmp/e/ .claude/worktrees/agent-1/", "main"],
+    ["inside", (p) => `rm -rf ${p.inside}/.claude`, "main"],
+  ])(
+    "names the checkout %s in one sentence for a whole folder of it",
+    (checkout, command, from) => {
+      const [first, ...rest] = outputs(command(at), "default", at[from]);
+      expect(rest).toEqual(["", ""]);
+      expect(first.permissionDecisionReason).toBe(
+        `May overwrite or delete files of the checkout in ${at[checkout]}, its guard hooks and rules too. Approve only if Claude has explained this change in the chat first.`,
       );
     },
   );

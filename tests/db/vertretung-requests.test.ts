@@ -10,6 +10,7 @@ import {
   createVertretungRequestAction,
   deleteOwnVertretungAction,
   deleteOwnVertretungRequestAction,
+  lookupVertretungPrefillAction,
   rejectIndirectRequestAction,
   rejectVertretungRequestAction,
   resolveIndirectRequestAction,
@@ -63,10 +64,22 @@ function vertretung(childNameText: string, startTime = "08:00") {
   };
 }
 
+function indirect(childNameText: string) {
+  return {
+    childNameText,
+    date: MONDAY,
+    startTime: "13:00",
+    endTime: "14:00",
+    note: NOTE,
+    signaturePngBase64: SIGNATURE,
+  };
+}
+
 /** A request in the database, as the forms leave it. */
 async function storedRequest(
   substituteUserId: string,
   data: Partial<{
+    childNameText: string;
     kind: PendingRequestKind;
     status: PendingVertretungStatus;
     note: string | null;
@@ -326,6 +339,196 @@ describeDb("Vertretung and indirect-service requests", () => {
     });
   });
 
+  // #400: a name that two or more children share does not say which child is
+  // meant. It is handled like a name without a match: nothing is booked on
+  // any child, the request goes to the admin's queue, and the Schulbegleiter
+  // gets the same answer.
+  describe("a name that two children share", () => {
+    let twin: Awaited<ReturnType<typeof createChild>>;
+    const { PENDING } = PendingVertretungStatus;
+    const { VERTRETUNG, INDIRECT } = PendingRequestKind;
+
+    beforeEach(async () => {
+      twin = await createChild({
+        firstName: child.firstName,
+        lastName: child.lastName,
+        vorviertelstunde: true,
+      });
+      // A Stundenplan on Monday for both, which a match would use.
+      for (const { id } of [child, twin]) {
+        await prisma.schedule.create({
+          data: {
+            childId: id,
+            weekday: 0,
+            startTime: "08:00",
+            endTime: "12:00",
+          },
+        });
+      }
+    });
+
+    async function storedRequests() {
+      return prisma.pendingVertretungRequest.findMany({
+        select: {
+          kind: true,
+          childNameText: true,
+          status: true,
+          matchedChildId: true,
+        },
+        orderBy: { childNameText: "asc" },
+      });
+    }
+
+    it("books a Vertretung on neither child and queues it, answering as for a name without a match", async () => {
+      actAs(sb);
+
+      const shared = await createVertretungRequestAction(vertretung(childName));
+      const unknown = await createVertretungRequestAction(
+        vertretung("Lina B."),
+      );
+
+      expect(shared).toEqual(unknown);
+      expect(await prisma.event.count()).toBe(0);
+      expect(await prisma.childVertretung.count()).toBe(0);
+      expect(await storedRequests()).toEqual([
+        {
+          kind: VERTRETUNG,
+          childNameText: "Lina B.",
+          status: PENDING,
+          matchedChildId: null,
+        },
+        {
+          kind: VERTRETUNG,
+          childNameText: childName,
+          status: PENDING,
+          matchedChildId: null,
+        },
+      ]);
+    });
+
+    it("books indirect service on neither child and queues it, answering as for a name without a match", async () => {
+      actAs(sb);
+
+      // Also typed as "Nachname Vorname", which matches as well.
+      const shared = ok(
+        await createIndirectEventByNameAction(indirect("Beispielkind Lina")),
+      );
+      const unknown = ok(
+        await createIndirectEventByNameAction(indirect("Lina B.")),
+      );
+
+      const queued = { status: "QUEUED", requestId: expect.any(String) };
+      expect(shared).toEqual(queued);
+      expect(unknown).toEqual(queued);
+      expect(await prisma.event.count()).toBe(0);
+      expect(await storedRequests()).toEqual([
+        {
+          kind: INDIRECT,
+          childNameText: "Beispielkind Lina",
+          status: PENDING,
+          matchedChildId: null,
+        },
+        {
+          kind: INDIRECT,
+          childNameText: "Lina B.",
+          status: PENDING,
+          matchedChildId: null,
+        },
+      ]);
+    });
+
+    it("prefills the Vertretung form as for a name without a match", async () => {
+      actAs(sb);
+
+      const shared = await lookupVertretungPrefillAction({
+        name: childName,
+        date: MONDAY,
+      });
+      const unknown = await lookupVertretungPrefillAction({
+        name: "Lina B.",
+        date: MONDAY,
+      });
+
+      expect(shared).toEqual(unknown);
+      expect(unknown).toEqual({ ok: true, data: { matched: false } });
+    });
+
+    it("still books at once a name that only one child has", async () => {
+      await prisma.child.update({
+        where: { id: twin.id },
+        data: { lastName: "Beispielkind-Neu" },
+      });
+      actAs(sb);
+
+      expect(
+        await lookupVertretungPrefillAction({ name: childName, date: MONDAY }),
+      ).toEqual({
+        ok: true,
+        data: {
+          matched: true,
+          startTime: "08:00",
+          endTime: "12:00",
+          vorviertelstunde: false,
+          nachviertelstunde: false,
+        },
+      });
+      ok(await createVertretungRequestAction(vertretung(childName)));
+      expect(
+        ok(await createIndirectEventByNameAction(indirect(childName))),
+      ).toEqual({ status: "CREATED" });
+
+      const entries = await prisma.event.findMany({
+        select: { type: true, childId: true },
+        orderBy: { startTime: "asc" },
+      });
+      expect(entries).toEqual([
+        { type: "WORK", childId: child.id },
+        { type: "INDIRECT", childId: child.id },
+      ]);
+      expect(await storedRequests()).toEqual([
+        expect.objectContaining({
+          status: PendingVertretungStatus.RESOLVED,
+          matchedChildId: child.id,
+        }),
+      ]);
+    });
+
+    it("tells the admin's queues how many children each typed name matches", async () => {
+      // Added after the requests were sent, so its name went to the queue.
+      await createChild({ firstName: "Ben", lastName: "Einzelkind" });
+      for (const [childNameText, kind] of [
+        [childName, VERTRETUNG],
+        ["beispielkind  LINA", VERTRETUNG],
+        ["Ben Einzelkind", VERTRETUNG],
+        ["Lina B.", VERTRETUNG],
+        [childName, INDIRECT],
+        ["Lina B.", INDIRECT],
+      ] as const) {
+        await storedRequest(sb.id, {
+          childNameText,
+          kind,
+          note: kind === INDIRECT ? NOTE : null,
+        });
+      }
+      const counts = (
+        requests: { childNameText: string; matchingChildCount: number }[],
+      ) =>
+        Object.fromEntries(
+          requests.map((r) => [r.childNameText, r.matchingChildCount]),
+        );
+
+      expect(counts(await VertretungRequestsFacade.listPending())).toEqual({
+        [childName]: 2,
+        "beispielkind  LINA": 2,
+        "Ben Einzelkind": 1,
+        "Lina B.": 0,
+      });
+      expect(
+        counts(await VertretungRequestsFacade.listPendingIndirect()),
+      ).toEqual({ [childName]: 2, "Lina B.": 0 });
+    });
+  });
+
   // The month lock (#380) covers every Vertretung and indirect-service
   // submission, as it covers the Schulbegleiter's own entries: each becomes
   // their own signed entry, at once or once an admin assigns the child. The
@@ -336,17 +539,6 @@ describeDb("Vertretung and indirect-service requests", () => {
       error:
         "Der Monat wurde bereits an die Lehrkraft übergeben und ist gesperrt.",
     };
-
-    function indirect(childNameText: string) {
-      return {
-        childNameText,
-        date: MONDAY,
-        startTime: "13:00",
-        endTime: "14:00",
-        note: NOTE,
-        signaturePngBase64: SIGNATURE,
-      };
-    }
 
     it.each([
       {

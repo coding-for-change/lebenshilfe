@@ -3,7 +3,7 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { uploadSignaturePng } from "@/lib/storage";
 import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
-import { exactMatchChild } from "@/lib/child-matching";
+import { countExactMatches, exactMatchChild } from "@/lib/child-matching";
 import {
   CreateIndirectPendingRequestSchema,
   CreateVertretungRequestSchema,
@@ -80,6 +80,17 @@ async function assertNoOverlappingEntry(
 ) {
   const [existing] = await findOverlappingEntries(slot, db);
   if (existing) throw new UserError(overlapRefusal(existing, to));
+}
+
+/**
+ * Adds to each open request how many children its typed name matches
+ * exactly. The admin's queue shows a hint when that is two or more (#400).
+ */
+async function withMatchingChildCount<T extends { childNameText: string }>(
+  requests: T[],
+) {
+  const counts = await countExactMatches(requests.map((r) => r.childNameText));
+  return requests.map((r, i) => ({ ...r, matchingChildCount: counts[i] }));
 }
 
 // Every write records who did it (the actor, passed down from the action) in
@@ -209,7 +220,7 @@ export const VertretungRequestsFacade = {
       );
     }
 
-    // No exact match — goes to admin queue.
+    // No child, or more than one, matches the name — goes to admin queue.
     return createPendingVertretungRequest(
       {
         substituteUserId,
@@ -267,7 +278,7 @@ export const VertretungRequestsFacade = {
   },
 
   async listPending() {
-    return listPendingRequests();
+    return withMatchingChildCount(await listPendingRequests());
   },
 
   async countPending() {
@@ -485,7 +496,9 @@ export const VertretungRequestsFacade = {
   },
 
   async listPendingIndirect() {
-    return listPendingRequests(PendingRequestKind.INDIRECT);
+    return withMatchingChildCount(
+      await listPendingRequests(PendingRequestKind.INDIRECT),
+    );
   },
 
   async countPendingIndirect() {

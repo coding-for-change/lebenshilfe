@@ -4,7 +4,7 @@ import { runAction } from "@/lib/run-action";
 import { useState } from "react";
 import { toast } from "sonner";
 import { createScheduleAction } from "../../actions";
-import { hoursToTime } from "./week-utils";
+import { hoursToTime } from "@/components/calendar/week-utils";
 import { EventFormShell, TimeRangeFields } from "./event-form-shell";
 
 type Props = {

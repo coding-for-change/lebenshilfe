@@ -26,7 +26,7 @@ import type {
   SerializedVertretung,
   SerializedWorkEvent,
 } from "../../serialize";
-import { HOUR_HEIGHT } from "./week-utils";
+import { HOUR_HEIGHT } from "@/components/calendar/week-utils";
 import { describeInEachTimeZone } from "../../../../../tests/time-zone";
 
 // The admin week calendar of a child (#398). It must show Monday to Sunday of

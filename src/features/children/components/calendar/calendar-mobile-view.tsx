@@ -30,7 +30,7 @@ import {
   germanWeekRangeLabel,
   parseTime,
   weekIsoDates,
-} from "./week-utils";
+} from "@/components/calendar/week-utils";
 import {
   createScheduleAction,
   deleteScheduleAction,

@@ -16,7 +16,7 @@ import {
   snapHours,
   einsatzExceeds,
   type PositionedEvent,
-} from "./week-utils";
+} from "@/components/calendar/week-utils";
 import type { SerializedWorkEvent } from "../../serialize";
 
 type Props = {

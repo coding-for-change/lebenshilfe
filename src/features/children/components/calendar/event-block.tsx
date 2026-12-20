@@ -16,7 +16,7 @@ import {
   START_HOUR,
   snapHours,
   type CalendarEvent,
-} from "./week-utils";
+} from "@/components/calendar/week-utils";
 
 type Props = {
   ev: CalendarEvent;

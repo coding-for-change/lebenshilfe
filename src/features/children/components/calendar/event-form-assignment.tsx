@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
 import { createAssignmentAction } from "../../actions";
-import { hoursToTime } from "./week-utils";
+import { hoursToTime } from "@/components/calendar/week-utils";
 import { EventFormShell, TimeRangeFields } from "./event-form-shell";
 import {
   SchoolAssistantCombobox,

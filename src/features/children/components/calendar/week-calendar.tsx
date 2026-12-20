@@ -27,7 +27,7 @@ import {
   snapHours,
   weekIsoDates,
   type CalendarEvent,
-} from "./week-utils";
+} from "@/components/calendar/week-utils";
 import { addDays, todayIsoBerlin } from "@/lib/dates";
 import { formatDate } from "@/lib/utils";
 import { EventCreateForm } from "./event-create-dialog";

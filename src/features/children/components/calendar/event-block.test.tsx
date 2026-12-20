@@ -2,7 +2,10 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { EventBlock } from "./event-block";
-import { HOUR_HEIGHT, type CalendarEvent } from "./week-utils";
+import {
+  HOUR_HEIGHT,
+  type CalendarEvent,
+} from "@/components/calendar/week-utils";
 
 // A block in the hour grid of the admin week calendar. Stundenplan blocks are
 // moved and deleted through the calendar (week-calendar.test.tsx); these are

@@ -1,6 +1,6 @@
 "use client";
 
-import { DAY_LABELS_DE, hoursToTime } from "./week-utils";
+import { DAY_LABELS_DE, hoursToTime } from "@/components/calendar/week-utils";
 import type { EventKind } from "./week-calendar";
 import { EventFormAssignment } from "./event-form-assignment";
 import { EventFormSchedule } from "./event-form-schedule";

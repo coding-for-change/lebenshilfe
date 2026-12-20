@@ -1,4 +1,4 @@
-// Shared helpers for the Kinder week calendar.
+// Shared helpers for the admin week calendars.
 //
 // The calendar works with German calendar dates, never with the device's
 // clock or time zone. Like every calendar date in the app, a day is the UTC

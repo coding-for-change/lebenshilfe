@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { addDays, parseIsoDate } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
-import { describeInEachTimeZone } from "../../../../../tests/time-zone";
+import { describeInEachTimeZone } from "../../../tests/time-zone";
 import {
   currentWeekStart,
   dayMonthLabel,

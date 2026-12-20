@@ -41,6 +41,7 @@ import {
   findAbsenceByIdAndCreator,
   findChildById,
   loadAssignmentSources,
+  listChildrenForSchoolAssistantApp,
   getVertretungCoverage,
   listAbsencesForChild,
   listAbsencesForChildrenInRange,
@@ -623,6 +624,57 @@ export const ChildrenFacade = {
 
   async deleteVertretung(childId: string, date: string) {
     await deleteVertretungByChildAndDate(childId, parseValidIsoDate(date));
+  },
+
+  /**
+   * The children a Schulbegleiter works with in [from, to): those assigned
+   * on a date of it (a Zuweisung window of the version in effect, or of the
+   * date's own change), and those they only cover as substitute. For the
+   * latter, `substituteOnlyDays` holds the dates of their Vertretungen: the
+   * Schulbegleiter gets nothing beyond what the Vertretung itself needs (no
+   * Stundenplan; absences or holidays only on those dates).
+   * `assignedChildIdsByDate` lists the assigned children of each date.
+   */
+  async getAssignedChildrenForUser(userId: string, from: Date, to: Date) {
+    const lastDay = new Date(to.getTime() - 24 * 60 * 60 * 1000);
+    const [sources, vertretungen] = await Promise.all([
+      loadAssignmentSources({ userId }, { from, to: lastDay }),
+      listVertretungenForUserAsSubstitute(userId, from, to),
+    ]);
+
+    const assignedChildIdsByDate: Record<string, string[]> = {};
+    for (const slot of resolveAssignmentRange(
+      sources,
+      formatIsoDateUtc(from),
+      formatIsoDateUtc(lastDay),
+    )) {
+      const ids = (assignedChildIdsByDate[slot.date] ??= []);
+      if (!ids.includes(slot.childId)) ids.push(slot.childId);
+    }
+    const assignedIds = new Set(Object.values(assignedChildIdsByDate).flat());
+
+    const children = await listChildrenForSchoolAssistantApp([...assignedIds]);
+    const seen = new Set(assignedIds);
+    // childId → ISO dates of the Vertretungen, for children the user is not
+    // assigned to in the range.
+    const substituteOnlyDays = new Map<string, Set<string>>();
+    for (const v of vertretungen) {
+      if (assignedIds.has(v.childId)) continue;
+      if (!seen.has(v.childId)) {
+        seen.add(v.childId);
+        children.push(v.child);
+      }
+      const days = substituteOnlyDays.get(v.childId) ?? new Set<string>();
+      days.add(formatIsoDateUtc(v.date));
+      substituteOnlyDays.set(v.childId, days);
+    }
+
+    return {
+      children,
+      vertretungen,
+      substituteOnlyDays,
+      assignedChildIdsByDate,
+    };
   },
 
   async listVertretungenForUserAsSubstitute(

@@ -7,7 +7,7 @@ import * as schoolsFacade from "@/features/schools/facade";
 import * as invitationsFacade from "@/features/invitations/facade";
 import * as schoolActions from "@/features/schools/actions";
 import * as schoolSchemas from "@/features/schools/schemas";
-import * as assignedChildren from "@/use-cases/get-assigned-children";
+import * as childWeekEntries from "@/use-cases/get-child-week-entries";
 import * as authGuards from "@/lib/auth-guards";
 import { Role } from "@/generated/prisma";
 import * as button from "@/components/ui/button";
@@ -18,7 +18,7 @@ export {
   invitationsFacade,
   schoolActions,
   schoolSchemas,
-  assignedChildren,
+  childWeekEntries,
   authGuards,
   Role,
   button,

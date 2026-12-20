@@ -24,10 +24,8 @@ import {
   NON_BERLIN_TIME_ZONES,
   runInTimeZone,
 } from "../../../../tests/time-zone";
-import {
-  emptyAssignmentsByWeekday,
-  type AssignmentsByWeekday,
-} from "../weekday";
+import { assignedOnWeekdays } from "../../../../tests/assigned-dates";
+import { type AssignedChildIdsByDate } from "../weekday";
 import type { ChildOption } from "./children-filter";
 import { NewEntrySheet } from "./new-entry-sheet";
 
@@ -111,7 +109,7 @@ function openForm(now: string, defaultDate: string) {
       todayIso={todayIsoBerlin(new Date(now))}
       defaultDate={new Date(`${defaultDate}T00:00:00.000Z`)}
       assignedChildren={[]}
-      assignmentsByWeekday={emptyAssignmentsByWeekday()}
+      assignedChildIdsByDate={{}}
       currentUserName="Testperson Eins"
       schedules={[]}
     />,
@@ -229,7 +227,7 @@ describe("NewEntrySheet with a device clock behind the page's today", () => {
         todayIso={PAGE_TODAY}
         defaultDate={new Date(`${defaultDate}T00:00:00.000Z`)}
         assignedChildren={[]}
-        assignmentsByWeekday={emptyAssignmentsByWeekday()}
+        assignedChildIdsByDate={{}}
         currentUserName="Testperson Eins"
         schedules={[]}
       />,
@@ -287,14 +285,14 @@ const CHILD: ChildOption = {
   nachviertelstunde: false,
 };
 // The child is assigned from Monday to Friday.
-const SCHOOL_DAYS: AssignmentsByWeekday = {
-  ...emptyAssignmentsByWeekday(),
+const SCHOOL_WEEK = {
   mon: [CHILD.id],
   tue: [CHILD.id],
   wed: [CHILD.id],
   thu: [CHILD.id],
   fri: [CHILD.id],
 };
+const SCHOOL_DAYS: AssignedChildIdsByDate = assignedOnWeekdays(SCHOOL_WEEK);
 
 // The time recording keeps one Date per selected day.
 const days = new Map<string, Date>();
@@ -307,7 +305,7 @@ function day(iso: string) {
 type SheetData = Pick<
   ComponentProps<typeof NewEntrySheet>,
   | "assignedChildren"
-  | "assignmentsByWeekday"
+  | "assignedChildIdsByDate"
   | "schedules"
   | "substituteOn"
   | "events"
@@ -329,7 +327,7 @@ function mountSheet(now: string, data: Partial<SheetData> = {}) {
       todayIso={todayIsoBerlin(new Date(now))}
       defaultDate={day(defaultDate)}
       assignedChildren={[CHILD]}
-      assignmentsByWeekday={SCHOOL_DAYS}
+      assignedChildIdsByDate={SCHOOL_DAYS}
       currentUserName="Testperson Eins"
       schedules={[]}
       {...data}
@@ -661,7 +659,7 @@ function sheet(now: string, defaultDate: Date, open = true) {
       todayIso={todayIsoBerlin(new Date(now))}
       defaultDate={defaultDate}
       assignedChildren={[CHILD]}
-      assignmentsByWeekday={SCHOOL_DAYS}
+      assignedChildIdsByDate={SCHOOL_DAYS}
       currentUserName="Testperson Eins"
       schedules={[]}
     />
@@ -928,10 +926,9 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     const user = userEvent.setup();
     const sheet = mountSheet(TUESDAY_1000_BERLIN, {
       assignedChildren: [CHILD, TOM],
-      assignmentsByWeekday: {
-        ...emptyAssignmentsByWeekday(),
+      assignedChildIdsByDate: assignedOnWeekdays({
         tue: [CHILD.id, TOM.id],
-      },
+      }),
     });
     sheet.openOn(TUESDAY);
 
@@ -1391,11 +1388,11 @@ describe.each(NON_BERLIN_TIME_ZONES)(
 
     // Even with the child assigned on Saturdays, so that only the weekend
     // stops the entry.
-    const EVERY_DAY: AssignmentsByWeekday = {
-      ...SCHOOL_DAYS,
+    const EVERY_DAY: AssignedChildIdsByDate = assignedOnWeekdays({
+      ...SCHOOL_WEEK,
       sat: [CHILD.id],
       sun: [CHILD.id],
-    };
+    });
 
     it.each([
       { kind: "direct work", inPool: false },
@@ -1403,7 +1400,7 @@ describe.each(NON_BERLIN_TIME_ZONES)(
     ])("refuses $kind", async ({ inPool }) => {
       const user = userEvent.setup();
       const sheet = mountSheet("2026-11-30T09:00:00.000Z", {
-        assignmentsByWeekday: EVERY_DAY,
+        assignedChildIdsByDate: EVERY_DAY,
         inPool,
       });
       sheet.openOn("2026-11-28");
@@ -1426,7 +1423,7 @@ describe.each(NON_BERLIN_TIME_ZONES)(
     it("lets the Schulbegleiter record an indirect service instead", async () => {
       const user = userEvent.setup();
       const sheet = mountSheet("2026-11-30T09:00:00.000Z", {
-        assignmentsByWeekday: EVERY_DAY,
+        assignedChildIdsByDate: EVERY_DAY,
       });
       sheet.openOn("2026-11-28");
       expect(saveButton()).toBeDisabled();

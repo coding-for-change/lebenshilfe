@@ -202,3 +202,22 @@ export async function loadAssignmentSources(
   }
   return [...sources.values()];
 }
+
+/**
+ * Children by id with what the Schulbegleiter app shows of a child it is
+ * assigned to: the name and the ±15-minute flags. By first name.
+ */
+export async function listChildrenForSchoolAssistantApp(childIds: string[]) {
+  if (childIds.length === 0) return [];
+  return prisma.child.findMany({
+    where: { id: { in: childIds } },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      vorviertelstunde: true,
+      nachviertelstunde: true,
+    },
+    orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+  });
+}

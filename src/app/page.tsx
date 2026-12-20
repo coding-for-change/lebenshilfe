@@ -7,7 +7,6 @@ import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import { serializeChild } from "@/features/children";
 import { ChildrenFacade } from "@/features/children/facade";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
-import { getAssignedChildrenForUser } from "@/use-cases/get-assigned-children";
 import { todayBerlinUtcMidnight, type IsoDate } from "@/lib/dates";
 
 export default async function LandingPage() {
@@ -37,7 +36,12 @@ export default async function LandingPage() {
     children: assignedChildren,
     vertretungen: vertretungenAsSubstitute,
     substituteOnlyDays,
-  } = await getAssignedChildrenForUser(user.id, rangeStart, rangeEnd);
+    assignedChildIdsByDate,
+  } = await ChildrenFacade.getAssignedChildrenForUser(
+    user.id,
+    rangeStart,
+    rangeEnd,
+  );
   const childIds = assignedChildren.map((c) => c.id);
   // A child the user only covers as substitute gets no Stundenplan; the
   // Vertretung carries its own times.
@@ -52,7 +56,6 @@ export default async function LandingPage() {
     lockedMonthKeys,
     profile,
     childAbsences,
-    assignmentsByWeekday,
     allChildren,
     pendingVertretungRequests,
     pendingIndirectRequests,
@@ -75,7 +78,6 @@ export default async function LandingPage() {
       rangeStart,
       rangeEnd,
     ),
-    TimesheetFacade.getAssignmentsByWeekday(user.id),
     ChildrenFacade.list(),
     VertretungRequestsFacade.listForUser(user.id, rangeStart, rangeEnd),
     VertretungRequestsFacade.listIndirectForUser(user.id, rangeStart, rangeEnd),
@@ -136,7 +138,7 @@ export default async function LandingPage() {
         note: substituteOnlyDays.has(a.childId) ? null : a.note,
         createdByUserId: a.createdByUserId,
       }))}
-      assignmentsByWeekday={assignmentsByWeekday}
+      assignedChildIdsByDate={assignedChildIdsByDate}
       childSchoolHolidays={childSchoolHolidays}
       substituteOn={vertretungenAsSubstitute.map((v) => {
         const sbRequest = pendingVertretungRequests.find(

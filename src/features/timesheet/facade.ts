@@ -20,8 +20,6 @@ import {
   deleteSignature,
   findEventById,
   findMonthlyReport,
-  getAssignedChildren,
-  getAssignmentsByWeekday,
   getEntriesAwaitingConfirmation,
   getEventsForUserInMonth,
   getEventsForUserInRange,
@@ -76,14 +74,6 @@ function checkIsMonthFinished(year: number, month: number) {
 }
 
 export const TimesheetFacade = {
-  async listAssignedChildren(userId: string) {
-    return getAssignedChildren(userId);
-  },
-
-  async getAssignmentsByWeekday(userId: string) {
-    return getAssignmentsByWeekday(userId);
-  },
-
   async getEventsForWeek(userId: string, mondayUtc: Date) {
     const end = new Date(mondayUtc);
     end.setUTCDate(end.getUTCDate() + 7);

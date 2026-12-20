@@ -1,7 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { describeInEachTimeZone } from "../../../../tests/time-zone";
-import { emptyAssignmentsByWeekday } from "../weekday";
 import { TabWoche } from "./tab-woche";
 
 // The week view heads each week "KW <week> · <year>". The year is the one the
@@ -25,7 +24,7 @@ function renderWeek(anchor: string) {
       onSelectedChildIdsChange={vi.fn()}
       events={[]}
       schedules={[]}
-      assignmentsByWeekday={emptyAssignmentsByWeekday()}
+      assignedChildIdsByDate={{}}
     />,
   );
 }

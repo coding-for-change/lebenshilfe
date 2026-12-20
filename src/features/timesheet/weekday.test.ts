@@ -1,15 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { runInTimeZone } from "../../../tests/time-zone";
 import {
-  WEEKDAYS,
   childIdsForDate,
-  emptyAssignmentsByWeekday,
   weekStartsSundayToWeekStartsMondayDayKeyTranslation,
-  weekdayKeyFromDate,
 } from "./weekday";
 
-// Assignments are stored per weekday with Monday = 0 … Sunday = 6. Dates are
-// stored as UTC midnight, so the weekday is read in UTC.
+// The children feature sends the assigned children per date (YYYY-MM-DD).
+// Dates are stored as UTC midnight, so the date is read in UTC.
 
 /** A day of the week from Monday 2 November 2026, at UTC midnight. */
 function novemberDay(offset: number) {
@@ -21,66 +18,42 @@ function endOfNovemberDay(offset: number) {
   return new Date(novemberDay(offset).getTime() + 24 * 60 * 60 * 1000 - 1);
 }
 
-// CI runs in UTC, where the local weekday and the UTC weekday are the same,
-// so a helper that read the local weekday would pass there by chance. These
-// zones tell them apart from both sides:
+// CI runs in UTC, where the local date and the UTC date are the same, so a
+// helper that read the local date would pass there by chance. These zones
+// tell them apart from both sides:
 // - America/New_York (UTC-5 in November): UTC midnight is still the evening
-//   before, so the local weekday is one day early.
+//   before, so the local date is one day early.
 // - Pacific/Kiritimati (UTC+14): the end of the UTC day is already the next
-//   afternoon, so the local weekday is one day late.
+//   afternoon, so the local date is one day late.
 const TIME_ZONES = ["America/New_York", "Pacific/Kiritimati"] as const;
 
 describe("weekday helpers", () => {
-  it("names a whole week, Monday first, in the order the database counts it", () => {
-    expect(WEEKDAYS).toEqual(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
-  });
-
   describe.each(TIME_ZONES)("with the process set to %s", (timeZone) => {
     runInTimeZone(timeZone);
 
-    it("reads the weekday of a date in UTC, from midnight to the end of the day", () => {
-      const week = [0, 1, 2, 3, 4, 5, 6];
-      const monToSun = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-
-      expect(week.map((i) => weekdayKeyFromDate(novemberDay(i)))).toEqual(
-        monToSun,
-      );
-      expect(week.map((i) => weekdayKeyFromDate(endOfNovemberDay(i)))).toEqual(
-        monToSun,
-      );
-    });
-
-    it("returns the children of the date's weekday, Sunday included", () => {
-      const assignments = {
-        ...emptyAssignmentsByWeekday(),
-        mon: ["child-a", "child-b"],
-        sun: ["child-c"],
+    it("returns the children of the date, read in UTC, from midnight to the end of the day", () => {
+      const assigned = {
+        "2026-11-02": ["child-a", "child-b"],
+        "2026-11-08": ["child-c"],
       };
 
-      expect(childIdsForDate(assignments, novemberDay(0))).toEqual([
+      expect(childIdsForDate(assigned, novemberDay(0))).toEqual([
         "child-a",
         "child-b",
       ]);
-      expect(childIdsForDate(assignments, novemberDay(1))).toEqual([]);
-      expect(childIdsForDate(assignments, novemberDay(6))).toEqual(["child-c"]);
-      expect(childIdsForDate(assignments, endOfNovemberDay(6))).toEqual([
+      expect(childIdsForDate(assigned, endOfNovemberDay(0))).toEqual([
+        "child-a",
+        "child-b",
+      ]);
+      expect(childIdsForDate(assigned, novemberDay(1))).toEqual([]);
+      expect(childIdsForDate(assigned, novemberDay(6))).toEqual(["child-c"]);
+      expect(childIdsForDate(assigned, endOfNovemberDay(6))).toEqual([
         "child-c",
       ]);
     });
-  });
 
-  it("starts every week with new, empty lists", () => {
-    const first = emptyAssignmentsByWeekday();
-    first.mon.push("child-a");
-
-    expect(emptyAssignmentsByWeekday()).toEqual({
-      mon: [],
-      tue: [],
-      wed: [],
-      thu: [],
-      fri: [],
-      sat: [],
-      sun: [],
+    it("returns no children for a date still being typed", () => {
+      expect(childIdsForDate({}, new Date(Number.NaN))).toEqual([]);
     });
   });
 

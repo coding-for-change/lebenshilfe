@@ -50,7 +50,7 @@ import {
 import { FUTURE_DATE_ERROR } from "@/lib/future-date";
 import { INVALID_DATE_ERROR } from "@/lib/iso-date";
 import type { ChildOption } from "./children-filter";
-import { childIdsForDate, type AssignmentsByWeekday } from "../weekday";
+import { childIdsForDate, type AssignedChildIdsByDate } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
 import { cn, formatIsoDateUtc } from "@/lib/utils";
 import type { VertretungDay } from "./timesheet-shell";
@@ -81,7 +81,7 @@ type Props = {
   todayIso: string;
   defaultDate: Date;
   assignedChildren: ChildOption[];
-  assignmentsByWeekday: AssignmentsByWeekday;
+  assignedChildIdsByDate: AssignedChildIdsByDate;
   currentUserName: string;
   schedules: DatedBlock[];
   /** Vertretung days for the current user — listed in the Vertretung tab. */
@@ -98,7 +98,7 @@ export function NewEntrySheet({
   todayIso,
   defaultDate,
   assignedChildren,
-  assignmentsByWeekday,
+  assignedChildIdsByDate,
   currentUserName,
   schedules,
   substituteOn = [],
@@ -144,11 +144,11 @@ export function NewEntrySheet({
   // Regular weekday-based assignments (Vertretungen live on the Vertretung tab now)
   const dayAssignedChildren = useMemo(() => {
     const regularIds = new Set(
-      childIdsForDate(assignmentsByWeekday, parseIsoDate(date)),
+      childIdsForDate(assignedChildIdsByDate, parseIsoDate(date)),
     );
     if (regularIds.size === 0) return [] as ChildOption[];
     return assignedChildren.filter((c) => regularIds.has(c.id));
-  }, [date, assignmentsByWeekday, assignedChildren]);
+  }, [date, assignedChildIdsByDate, assignedChildren]);
 
   // Vertretungen for the day, grouped by child, excluding ones already used
   const availableVertretungen = useMemo(() => {

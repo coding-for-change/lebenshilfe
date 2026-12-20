@@ -14,7 +14,6 @@ import LandingPage from "@/app/page";
 import { ChildrenFacade } from "@/features/children/facade";
 import { TimesheetFacade } from "@/features/timesheet/facade";
 import type { SchoolAssistantApp } from "@/features/timesheet/components/timesheet-shell";
-import { getAssignedChildrenForUser } from "@/use-cases/get-assigned-children";
 import { actAs, type TestUser } from "../session";
 import {
   asText,
@@ -171,7 +170,7 @@ describeDb("the Schulbegleiter's home page", () => {
     actAs(null);
   });
 
-  describe("getAssignedChildrenForUser", () => {
+  describe("ChildrenFacade.getAssignedChildrenForUser", () => {
     it("adds substitute-only children with their dates, and only names and ±15 flags", async () => {
       // otherChild only through two Vertretungen, one with two blocks; the
       // caller's own child also has a Vertretung and stays a regular child.
@@ -190,7 +189,7 @@ describeDb("the Schulbegleiter's home page", () => {
       });
       await createVertretung(child.id, sbProfileId, { date: "2026-11-05" });
 
-      const result = await getAssignedChildrenForUser(
+      const result = await ChildrenFacade.getAssignedChildrenForUser(
         sb.id,
         dateOnly("2026-11-01"),
         dateOnly("2026-12-01"),
@@ -235,7 +234,7 @@ describeDb("the Schulbegleiter's home page", () => {
         date: "2026-11-03",
       });
 
-      const result = await getAssignedChildrenForUser(
+      const result = await ChildrenFacade.getAssignedChildrenForUser(
         sb.id,
         dateOnly("2026-11-02"),
         dateOnly("2026-11-09"),
@@ -375,22 +374,65 @@ describeDb("the Schulbegleiter's home page", () => {
       expect(events[3].child).toBeNull();
     });
 
-    it("maps assignments to weekday keys, Monday to mon and Sunday to sun, once per day", async () => {
+    it("lists the assigned children per date in [from, to), once per day", async () => {
       const sundayChild = await createChild({ firstName: "Sara" });
       await assign(child.id, sbProfileId, 0); // a second Monday block
       await assign(child.id, sbProfileId, 2);
       await assign(sundayChild.id, sbProfileId, 6);
       await assign(sundayChild.id, sbProfileId, 7); // no such weekday
 
-      expect(await TimesheetFacade.getAssignmentsByWeekday(sb.id)).toEqual({
-        mon: [child.id],
-        tue: [],
-        wed: [child.id],
-        thu: [],
-        fri: [],
-        sat: [],
-        sun: [sundayChild.id],
+      // Monday 2 to Monday 9 November 2026, the end left out.
+      const { assignedChildIdsByDate } =
+        await ChildrenFacade.getAssignedChildrenForUser(
+          sb.id,
+          dateOnly("2026-11-02"),
+          dateOnly("2026-11-09"),
+        );
+
+      expect(assignedChildIdsByDate).toEqual({
+        "2026-11-02": [child.id],
+        "2026-11-04": [child.id],
+        "2026-11-08": [sundayChild.id],
       });
+    });
+
+    it("follows the Zuweisung of each date: a version that ends, and a day changed on its own", async () => {
+      // Ben's Zuweisung (Mondays) ends on 9 November; on Tuesday 3 November
+      // the Schulbegleiter is there for that day only.
+      await prisma.assignmentPlan.create({
+        data: {
+          childId: child.id,
+          profileId: sbProfileId,
+          validFrom: dateOnly("2026-11-09"),
+        },
+      });
+      await prisma.assignmentDay.create({
+        data: {
+          childId: child.id,
+          profileId: sbProfileId,
+          date: dateOnly("2026-11-03"),
+          blocks: { create: { startTime: "08:00", endTime: "10:00" } },
+        },
+      });
+
+      const before = await ChildrenFacade.getAssignedChildrenForUser(
+        sb.id,
+        dateOnly("2026-11-02"),
+        dateOnly("2026-11-17"),
+      );
+      expect(before.assignedChildIdsByDate).toEqual({
+        "2026-11-02": [child.id],
+        "2026-11-03": [child.id],
+      });
+
+      // From 9 November on, Ben is no longer the Schulbegleiter's child.
+      const after = await ChildrenFacade.getAssignedChildrenForUser(
+        sb.id,
+        dateOnly("2026-11-09"),
+        dateOnly("2026-11-23"),
+      );
+      expect(after.children).toEqual([]);
+      expect(after.assignedChildIdsByDate).toEqual({});
     });
 
     it("lists each assigned child once, by first name, without other people's children", async () => {
@@ -399,7 +441,11 @@ describeDb("the Schulbegleiter's home page", () => {
       await assign(child.id, sbProfileId, 2);
       await assign(anna.id, sbProfileId, 3);
 
-      const children = await TimesheetFacade.listAssignedChildren(sb.id);
+      const { children } = await ChildrenFacade.getAssignedChildrenForUser(
+        sb.id,
+        dateOnly("2026-11-02"),
+        dateOnly("2026-11-09"),
+      );
 
       expect(ids(children)).toEqual([anna.id, child.id]);
     });

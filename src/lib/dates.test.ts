@@ -9,6 +9,7 @@ import {
   isValidIsoDate,
   isWeekend,
   isoDateInBerlin,
+  minutesInBerlin,
   parseIsoDate,
   startOfDayUtc,
   todayBerlinUtcMidnight,
@@ -461,5 +462,19 @@ describe("hourInBerlin", () => {
     ["03:00 when summer time begins", "2026-03-29T01:00:00.000Z", 3],
   ] as const)("%s", (_, now, hour) => {
     expect(hourInBerlin(new Date(now))).toBe(hour);
+  });
+});
+
+describe("minutesInBerlin", () => {
+  it.each([
+    // [what, now (UTC), minutes since midnight in Berlin]
+    ["midnight in winter (UTC+1)", "2026-11-30T23:00:00.000Z", 0],
+    ["10:45 in winter", "2026-12-01T09:45:00.000Z", 10 * 60 + 45],
+    ["23:59 in winter", "2026-11-30T22:59:59.000Z", 23 * 60 + 59],
+    ["10:45 in summer time (UTC+2)", "2026-07-01T08:45:00.000Z", 10 * 60 + 45],
+    // 29 March 2026: the clocks go from 02:00 straight to 03:00.
+    ["03:00 when summer time begins", "2026-03-29T01:00:00.000Z", 3 * 60],
+  ] as const)("%s", (_, now, minutes) => {
+    expect(minutesInBerlin(new Date(now))).toBe(minutes);
   });
 });

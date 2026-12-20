@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import {
+  deviations,
+  entryOnlyRanges,
+  fillPlanBlock,
+  formatMinutes,
+  minutesOf,
+  overlaps,
+  pastUntilFor,
+  spanMinutes,
+  toMin,
+  type Fill,
+} from "./calendar-fill";
+
+// The fill of the admin calendars: which part of a Stundenplan block is
+// recorded, still open, missed (Minusstunden) or without Zuweisung, and which
+// recorded time lies outside the Stundenplan (Überstunden).
+
+const span = (start: string, end: string) => ({ start, end });
+const fills = (list: Fill[]) => list.map((f) => [f.kind, f.start, f.end]);
+
+const PAST = 24 * 60;
+const FUTURE = 0;
+
+describe("toMin, overlaps and spanMinutes", () => {
+  it("reads HH:MM as minutes since midnight, 24:00 included", () => {
+    expect(toMin("00:00")).toBe(0);
+    expect(toMin("08:30")).toBe(510);
+    expect(toMin("24:00")).toBe(1440);
+  });
+
+  it.each([
+    ["overlapping", span("08:00", "10:00"), span("09:00", "11:00"), true],
+    ["inside", span("08:00", "12:00"), span("09:00", "10:00"), true],
+    ["touching", span("08:00", "10:00"), span("10:00", "11:00"), false],
+    ["apart", span("08:00", "09:00"), span("10:00", "11:00"), false],
+  ])("counts %s spans as overlapping: %s", (_, a, b, expected) => {
+    expect(overlaps(a, b)).toBe(expected);
+    expect(overlaps(b, a)).toBe(expected);
+  });
+
+  it("adds up the minutes of spans", () => {
+    expect(spanMinutes([span("08:00", "09:30"), span("10:00", "10:15")])).toBe(
+      105,
+    );
+    expect(spanMinutes([])).toBe(0);
+  });
+});
+
+describe("fillPlanBlock", () => {
+  const block = span("10:00", "12:00");
+
+  it("fills a block recorded in full solid", () => {
+    expect(
+      fills(fillPlanBlock(block, true, [span("10:00", "12:00")], PAST)),
+    ).toEqual([["planEntry", "10:00", "12:00"]]);
+  });
+
+  it("stripes the open rest blue while its time is still to come", () => {
+    expect(
+      fills(fillPlanBlock(block, true, [span("10:00", "11:00")], FUTURE)),
+    ).toEqual([
+      ["planEntry", "10:00", "11:00"],
+      ["planAssigned", "11:00", "12:00"],
+    ]);
+  });
+
+  it("marks the rest as missed once its time is over", () => {
+    expect(
+      fills(fillPlanBlock(block, true, [span("10:00", "11:00")], PAST)),
+    ).toEqual([
+      ["planEntry", "10:00", "11:00"],
+      ["planMissing", "11:00", "12:00"],
+    ]);
+  });
+
+  it("splits today's open time at the current time", () => {
+    // 11:30 now: 10:00–11:30 is missed, 11:30–12:00 is still open.
+    expect(fills(fillPlanBlock(block, true, [], 11 * 60 + 30))).toEqual([
+      ["planMissing", "10:00", "11:30"],
+      ["planAssigned", "11:30", "12:00"],
+    ]);
+  });
+
+  it("shows time without Zuweisung as unassigned, never as missed", () => {
+    expect(fills(fillPlanBlock(block, false, [], PAST))).toEqual([
+      ["planUnassigned", "10:00", "12:00"],
+    ]);
+  });
+
+  it("counts only the recorded time inside the block", () => {
+    expect(
+      fills(fillPlanBlock(block, true, [span("09:00", "10:30")], PAST)),
+    ).toEqual([
+      ["planEntry", "10:00", "10:30"],
+      ["planMissing", "10:30", "12:00"],
+    ]);
+  });
+});
+
+describe("entryOnlyRanges and deviations", () => {
+  const planned = [span("10:00", "12:00")];
+
+  it("finds recorded time outside the Stundenplan as connected ranges", () => {
+    expect(
+      entryOnlyRanges(planned, [
+        span("09:00", "10:30"),
+        span("11:30", "13:00"),
+        span("12:30", "14:00"),
+      ]),
+    ).toEqual([span("09:00", "10:00"), span("12:00", "14:00")]);
+  });
+
+  it("finds nothing when everything recorded was planned", () => {
+    expect(entryOnlyRanges(planned, [span("10:00", "12:00")])).toEqual([]);
+  });
+
+  it("splits a day into Minus- and Überstunden", () => {
+    // Planned 10–13, worked 11–14: 10–11 missing, 13–14 extra.
+    expect(
+      deviations([span("10:00", "13:00")], [span("11:00", "14:00")]),
+    ).toEqual({
+      minus: [span("10:00", "11:00")],
+      over: [span("13:00", "14:00")],
+    });
+  });
+
+  it("counts no Minusstunden without any entry (nothing recorded yet)", () => {
+    expect(deviations(planned, [])).toEqual({ minus: [], over: [] });
+  });
+});
+
+describe("minutesOf and formatMinutes", () => {
+  it("adds up the minutes of one kind of fill", () => {
+    const list = fillPlanBlock(span("10:00", "12:00"), true, [], 11 * 60);
+    expect(minutesOf(list, "planMissing")).toBe(60);
+    expect(minutesOf(list, "planAssigned")).toBe(60);
+    expect(minutesOf(list, "planEntry")).toBe(0);
+  });
+
+  it.each([
+    [0, "0:00"],
+    [45, "0:45"],
+    [90, "1:30"],
+    [605, "10:05"],
+  ])("writes %i minutes as %s", (minutes, text) => {
+    expect(formatMinutes(minutes)).toBe(text);
+  });
+});
+
+describe("pastUntilFor", () => {
+  it("treats a past date as over, a future date as open, today up to now", () => {
+    expect(pastUntilFor("2026-12-01", "2026-12-02", 600)).toBe(PAST);
+    expect(pastUntilFor("2026-12-03", "2026-12-02", 600)).toBe(FUTURE);
+    expect(pastUntilFor("2026-12-02", "2026-12-02", 600)).toBe(600);
+  });
+});

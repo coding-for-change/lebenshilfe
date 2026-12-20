@@ -249,6 +249,24 @@ export function hourInBerlin(now: Date = new Date()): number {
   return Number(hour?.value);
 }
 
+const berlinMinuteFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: BERLIN_TIME_ZONE,
+  hour: "numeric",
+  minute: "numeric",
+  hourCycle: "h23",
+});
+
+/**
+ * Minutes since midnight (0–1439) on the Berlin clock, whatever the device's
+ * time zone: "now" on today's date in the calendars.
+ */
+export function minutesInBerlin(now: Date = new Date()): number {
+  const parts = Object.fromEntries(
+    berlinMinuteFormat.formatToParts(now).map((p) => [p.type, p.value]),
+  );
+  return Number(parts.hour) * 60 + Number(parts.minute);
+}
+
 /**
  * The current month (1–12) and year by the Berlin clock. It starts at midnight
  * on the 1st in Europe/Berlin, not at midnight UTC (1:00, or 2:00 in summer,

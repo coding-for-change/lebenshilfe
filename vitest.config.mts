@@ -98,11 +98,10 @@ export default defineConfig({
       // lowered. Raise them when coverage grows. New code is held to 80% of
       // its changed lines by scripts/check-changed-coverage.mjs, which keeps
       // the totals going up. Every run includes the database tests, locally
-      // too (the project "db" starts its own MySQL), so the floor is the
-      // coverage of a full run, rounded down to whole percent.
-      // Last measured on test/local-test-db, from test/raise-coverage-floor
-      // at 36b585a: statements 73.58%, branches 70.09%, functions 67.3%,
-      // lines 73.99%.
+      // too (the project "db" starts its own MySQL). The floor sits about one
+      // point below a full run, and only goes up. Last measured on main at
+      // a17a5ce (2026-12-20): statements 78.69%, branches 75.38%,
+      // functions 73.21%, lines 79.16%.
       thresholds: {
         statements: 77,
         branches: 74,

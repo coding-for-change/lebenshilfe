@@ -206,7 +206,7 @@ export function buildSchoolAssistantWeek(
           childName: child.name,
           schoolName: child.schoolName,
           // The Schulbegleiter's own sick day: the block has no Zuweisung.
-          fills: fillPlanBlock(p, !selfSick, inBlock, pastUntil),
+          fills: fillPlanBlock(p, selfSick ? [] : [p], inBlock, pastUntil),
           entries: inBlock,
           vertretung: p.vertretung,
         });

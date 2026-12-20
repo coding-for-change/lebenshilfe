@@ -125,7 +125,7 @@ export function buildChildDay(input: Input): ChildDay {
       coverers,
       fills: fillPlanBlock(
         span,
-        coverers.length > 0,
+        coverers.length > 0 ? [span] : [],
         blockEntries,
         input.pastUntil,
       ),

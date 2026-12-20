@@ -33,8 +33,8 @@ export const createVertretungRequestAction = serverAction(
 
 export const lookupVertretungPrefillAction = serverAction(
   async (input: VertretungPrefillLookupInput) => {
-    await requireAuth();
-    return VertretungRequestsFacade.lookupPrefill(input);
+    const { id: userId } = await requireAuth();
+    return VertretungRequestsFacade.lookupPrefill(userId, input);
   },
 );
 

@@ -4,6 +4,7 @@ import { parseIsoDate } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 import {
   CreateHolidayPlanSchema,
+  END_BEFORE_START_ERROR,
   HolidayEntrySchema,
   UpdateHolidayEntrySchema,
   UpdateHolidayPlanSchema,
@@ -17,11 +18,13 @@ import {
   createHolidayPlan,
   deleteEntryById,
   deleteHolidayPlanById,
+  findEntryById,
   findHolidayPlanById,
   listEntriesForPlanIds,
   listHolidayPlans,
   updateEntryById,
   updateHolidayPlan,
+  type EntryData,
 } from "./services";
 import type { PlanHolidayRange } from "./serialize";
 import { UserError } from "@/lib/action-result";
@@ -67,13 +70,29 @@ export const HolidayPlansFacade = {
     });
   },
 
+  // Changes only the fields that are sent, like WorkshopsFacade.update.
   async updateEntry(id: string, input: UpdateHolidayEntryInput) {
     const parsed = UpdateHolidayEntrySchema.parse(input);
-    return updateEntryById(id, {
-      name: parsed.name ?? null,
-      startDate: parseIsoDate(parsed.startDate),
-      endDate: parseIsoDate(parsed.endDate),
-    });
+    const existing = await findEntryById(id);
+    if (!existing) throw new UserError("Ferien nicht gefunden.");
+
+    const patch: Partial<EntryData> = {};
+    if (parsed.name !== undefined) patch.name = parsed.name;
+    if (parsed.startDate !== undefined) {
+      patch.startDate = parseIsoDate(parsed.startDate);
+    }
+    if (parsed.endDate !== undefined) {
+      patch.endDate = parseIsoDate(parsed.endDate);
+    }
+    if (Object.keys(patch).length === 0) return existing;
+
+    // A start or end sent alone must still fit the stored other end.
+    const startDate = patch.startDate ?? existing.startDate;
+    const endDate = patch.endDate ?? existing.endDate;
+    if (endDate.getTime() < startDate.getTime()) {
+      throw new UserError(END_BEFORE_START_ERROR);
+    }
+    return updateEntryById(id, patch);
   },
 
   async deleteEntry(id: string) {

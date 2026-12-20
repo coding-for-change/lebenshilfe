@@ -281,6 +281,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** Work is recorded after it happened, but a Vertretung is planned ahead.
 - **Status:** Planned in [#361]; its details are still open there.
 
+### A Stundenplan change reaches only upcoming Vertretungen
+
+- **Date:** 2026-12-21
+- **Decision:** A change to a child's Stundenplan is copied into the child's Vertretungen on that weekday from today on (the Berlin date). Earlier Vertretungen keep their times. Every substitute of a date keeps their Vertretung, with the new blocks. When a weekday has no block left, its upcoming Vertretungen get the whole-day block (00:00–23:59) that a new Vertretung gets when the child has no Stundenplan that day. The Stundenplan change and the copy are saved together or not at all.
+- **Why:** A past Vertretung shows what was planned for a day that has passed, and a substitute must not lose a day they cover.
+- **Status:** Built for [#432]. Asking from which date a change applies (today by default) is planned in [#495].
+
 ## 5. Master data
 
 ### Deleting a pool with signed hours needs a typed sentence
@@ -727,6 +734,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#423]: https://github.com/coding-for-change/lebenshilfe/issues/423
 [#424]: https://github.com/coding-for-change/lebenshilfe/issues/424
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
+[#432]: https://github.com/coding-for-change/lebenshilfe/issues/432
 [#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
 [#452]: https://github.com/coding-for-change/lebenshilfe/issues/452
 [#453]: https://github.com/coding-for-change/lebenshilfe/issues/453
@@ -751,3 +759,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#488]: https://github.com/coding-for-change/lebenshilfe/pull/488
 [#492]: https://github.com/coding-for-change/lebenshilfe/pull/492
 [#494]: https://github.com/coding-for-change/lebenshilfe/pull/494
+[#495]: https://github.com/coding-for-change/lebenshilfe/issues/495

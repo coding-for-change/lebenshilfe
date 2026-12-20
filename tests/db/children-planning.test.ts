@@ -48,7 +48,9 @@ import { runInTimeZone } from "../time-zone";
 //   is copied into the Vertretungen of that weekday.
 //
 // Not here:
-// - the Schulbegleiter's own sick reports (L5);
+// - the Schulbegleiter's own sick reports (L5), and a second sick day for
+//   the same child and date, which is refused (#416): both in
+//   child-view-sick-reports.test.ts;
 // - undoing a Vertretung the Schulbegleiter entered themselves (#387);
 // - which Vertretungen a Stundenplan change should rewrite, duplicate
 //   Vertretungen, and the unchecked fields of an assignment or Stundenplan

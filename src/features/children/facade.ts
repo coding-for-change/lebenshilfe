@@ -57,7 +57,7 @@ import {
   updateAssignment,
   updateChild,
   updateSchedule,
-  upsertAbsence,
+  createAbsenceIfNone,
   createWorkEventAsAdmin,
   updateWorkEventAsAdmin,
   deleteWorkEventAsAdmin,
@@ -414,13 +414,18 @@ export const ChildrenFacade = {
     return listAbsencesForChildrenInRange(childIds, from, to);
   },
 
-  async saveAbsence(input: AbsenceInput, createdByUserId?: string | null) {
+  // A child has at most one sick day per date. A second report for that date
+  // is not stored, whoever made the first, an admin or a Schulbegleiter
+  // (#416): it never changes the stored note or who made the report, so the
+  // reporter can still withdraw it. Returns null then; the caller tells the
+  // user, in their own words.
+  async addAbsence(input: AbsenceInput, createdByUserId: string | null) {
     const parsed = AbsenceSchema.parse(input);
-    return upsertAbsence({
+    return createAbsenceIfNone({
       childId: parsed.childId,
       date: new Date(`${parsed.date}T00:00:00.000Z`),
       note: parsed.note ?? null,
-      createdByUserId: createdByUserId ?? null,
+      createdByUserId,
     });
   },
 

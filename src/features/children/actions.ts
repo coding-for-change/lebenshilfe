@@ -29,6 +29,13 @@ import { formatIsoDateUtc } from "@/lib/utils";
 
 const ROUTE = "/admin/children";
 
+// A second sick report for a child and date that already has one is refused,
+// and the stored one stays as it is (#416, ChildrenFacade.addAbsence).
+const ALREADY_SICK_TO_ADMIN =
+  "Das Kind ist für diesen Tag bereits krank gemeldet. Der vorhandene Krankheitstag bleibt unverändert.";
+const ALREADY_SICK_TO_SCHULBEGLEITER =
+  "Das Kind ist für diesen Tag bereits krank gemeldet. Du musst es nicht noch einmal melden.";
+
 export const createChildAction = serverAction(
   async (input: CreateChildInput) => {
     await requireAdmin();
@@ -110,7 +117,9 @@ export const deleteScheduleAction = serverAction(async (id: string) => {
 
 export const saveAbsenceAction = serverAction(async (input: AbsenceInput) => {
   await requireAdmin();
-  await ChildrenFacade.saveAbsence(input);
+  // Who entered an admin's sick day is not recorded yet (#81).
+  const stored = await ChildrenFacade.addAbsence(input, null);
+  if (!stored) throw new UserError(ALREADY_SICK_TO_ADMIN);
   revalidatePath(ROUTE);
   return { success: true as const };
 });
@@ -316,10 +325,13 @@ export const reportChildSickAction = serverAction(
       date,
     );
 
-    await ChildrenFacade.saveAbsence(
+    // Only after the access check, so the refusal never tells someone who
+    // doesn't accompany the child on that day that it is sick.
+    const stored = await ChildrenFacade.addAbsence(
       { childId: input.childId, date: input.date, note: input.note },
       userId,
     );
+    if (!stored) throw new UserError(ALREADY_SICK_TO_SCHULBEGLEITER);
 
     revalidatePath("/");
     return { success: true as const };

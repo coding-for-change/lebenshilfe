@@ -471,7 +471,7 @@ describeDb("children: master data", () => {
       expect(listed.school?.id).toBe(school.id);
       expect(listed.kostentraeger?.id).toBe(costBearer.id);
       expect(listed.assignments.map((a) => a.profile.id)).toEqual([profile.id]);
-      expect(listed.schedules).toHaveLength(1);
+      expect(listed.schedulePlans.flatMap((p) => p.blocks)).toHaveLength(1);
       expect(listed.absences.map((a) => a.id)).toEqual([absence.id]);
       expect(listed.vertretungen.map((v) => v.substituteProfile.id)).toEqual([
         substitute.id,
@@ -515,15 +515,21 @@ describeDb("children: master data", () => {
       expect(forUser).toHaveLength(3);
       expect(forUser.every((a) => a.child.id === child.id)).toBe(true);
 
+      // The weekly Stundenplan per child, its blocks by weekday.
+      const sources = await ChildrenFacade.getScheduleSources([
+        child.id,
+        other.id,
+      ]);
       expect(
-        (await ChildrenFacade.listSchedules(child.id)).map((s) => s.id),
-      ).toEqual([monday.id, friday.id]);
-      expect(
-        (
-          await ChildrenFacade.listSchedulesForChildren([child.id, other.id])
-        ).map((s) => s.id),
-      ).toEqual([monday.id, otherSchedule.id, friday.id]);
-      expect(await ChildrenFacade.listSchedulesForChildren([])).toEqual([]);
+        sources.map((src) => [
+          src.childId,
+          src.versions.flatMap((v) => v.blocks.map((b) => b.id)),
+        ]),
+      ).toEqual([
+        [child.id, [monday.id, friday.id]],
+        [other.id, [otherSchedule.id]],
+      ]);
+      expect(await ChildrenFacade.getScheduleSources([])).toEqual([]);
 
       expect(
         (await ChildrenFacade.listAbsences(child.id)).map((a) => a.id),

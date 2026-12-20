@@ -199,18 +199,11 @@ describeDb("serializers of the admin pages", () => {
           {
             id: f.assignment.id,
             profileId: f.regular.profile.id,
+            userId: f.regular.user.id,
             userName: f.regular.profile.name,
             weekday: 0,
             startTime: "08:00",
             endTime: "12:00",
-          },
-        ],
-        schedules: [
-          {
-            id: f.schedule.id,
-            weekday: 0,
-            startTime: "07:45",
-            endTime: "13:00",
           },
         ],
         // The weekly Stundenplan version the test helper puts every block in.
@@ -290,7 +283,6 @@ describeDb("serializers of the admin pages", () => {
         costBearer: null,
         pool: null,
         assignments: [],
-        schedules: [],
         schedulePlans: [],
         scheduleDays: [],
         absences: [],

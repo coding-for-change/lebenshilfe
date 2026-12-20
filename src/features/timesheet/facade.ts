@@ -25,6 +25,7 @@ import {
   getEntriesAwaitingConfirmation,
   getEventsForUserInMonth,
   getEventsForUserInRange,
+  listSickDaysForUsers,
   getUserPoolId,
   insertIndirectEvent,
   insertMonthlyReport,
@@ -91,6 +92,11 @@ export const TimesheetFacade = {
 
   async getEventsInRange(userId: string, start: Date, endExclusive: Date) {
     return getEventsForUserInRange(userId, start, endExclusive);
+  },
+
+  /** The days several Schulbegleiter reported sick in a range (inclusive). */
+  async listSickDays(userIds: string[], from: Date, to: Date) {
+    return listSickDaysForUsers(userIds, from, to);
   },
 
   // The entries the "Änderungen bestätigen" dialog asks the Schulbegleiter to

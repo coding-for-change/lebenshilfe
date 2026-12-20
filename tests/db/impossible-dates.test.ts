@@ -15,7 +15,7 @@ import {
   createVertretungAction,
   createWorkEventAsAdminAction,
   deleteVertretungAction,
-  listWorkEventsForChildInRangeAction,
+  listChildWeekEntriesAction,
   reportChildSickAction,
   saveAbsenceAction,
   updateVertretungAction,
@@ -442,7 +442,7 @@ describeDb("dates that are not on the calendar", () => {
       },
       {
         what: "listing a child's entries for a week",
-        send: (date) => listWorkEventsForChildInRangeAction(child.id, date),
+        send: (date) => listChildWeekEntriesAction(child.id, date),
       },
       {
         what: "opening the map for a day",
@@ -515,10 +515,8 @@ describeDb("dates that are not on the calendar", () => {
     it("still lists a week's entries and opens the map on a real day", async () => {
       actAs(admin);
 
-      const week = ok(
-        await listWorkEventsForChildInRangeAction(child.id, "2026-11-30"),
-      );
-      expect(week.map((e) => [e.id, e.date])).toEqual([
+      const week = ok(await listChildWeekEntriesAction(child.id, "2026-11-30"));
+      expect(week.entries.map((e) => [e.id, e.date])).toEqual([
         [entryId, "2026-11-30"],
       ]);
 

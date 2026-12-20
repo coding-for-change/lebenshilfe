@@ -4,7 +4,6 @@ import {
   AbsenceSchema,
   AssignmentSchema,
   CreateChildSchema,
-  ScheduleSchema,
   WeeklyPlanSchema,
   DayScheduleSchema,
   UpdateChildSchema,
@@ -13,7 +12,6 @@ import {
   type AbsenceInput,
   type AssignmentInput,
   type CreateChildInput,
-  type ScheduleInput,
   type WeeklyPlanInput,
   type DayScheduleInput,
   type UpdateChildInput,
@@ -60,14 +58,8 @@ import {
   setScheduleDay,
   deleteScheduleDay,
   findChildDayStatus,
-  listSchedulesForChild,
-  listSchedulesForChildren,
-  findPlanVersionOn,
-  createFirstPlanVersion,
-  createSchedule,
-  updateSchedule,
-  deleteScheduleById,
   listWorkEventsForChildInRange,
+  listChildCovererAccounts,
   updateAssignment,
   updateChild,
   upsertAbsence,
@@ -524,44 +516,6 @@ export const ChildrenFacade = {
     await deleteScheduleDay(childId, date);
     await syncVertretungen(childId, { dates: [date] });
   },
-  // -------------------------------------------------------------------
-  // Transitional: the calendar still edits the Stundenplan block by block.
-  // A block belongs to the weekly plan version in effect today; the
-  // Vertretungen from today on follow the change. Removed once the calendar
-  // saves whole days.
-
-  async listSchedules(childId: string) {
-    return listSchedulesForChild(childId);
-  },
-
-  async listSchedulesForChildren(childIds: string[]) {
-    return listSchedulesForChildren(childIds);
-  },
-
-  async createSchedule(input: ScheduleInput) {
-    const parsed = ScheduleSchema.parse(input);
-    const today = todayIsoBerlin();
-    const plan =
-      (await findPlanVersionOn(parsed.childId, today)) ??
-      (await createFirstPlanVersion(parsed.childId));
-    const created = await createSchedule({ ...parsed, planId: plan.id });
-    await syncVertretungen(created.childId, { from: today });
-    return created;
-  },
-
-  async updateSchedule(
-    id: string,
-    input: Partial<Omit<ScheduleInput, "childId">>,
-  ) {
-    const updated = await updateSchedule(id, input);
-    await syncVertretungen(updated.childId, { from: todayIsoBerlin() });
-    return updated;
-  },
-
-  async deleteSchedule(id: string) {
-    const deleted = await deleteScheduleById(id);
-    await syncVertretungen(deleted.childId, { from: todayIsoBerlin() });
-  },
 
   async listAbsences(childId: string) {
     return listAbsencesForChild(childId);
@@ -942,5 +896,22 @@ export const ChildrenFacade = {
   /** Every entry recorded for the child, soft-deleted ones included. */
   async listEntriesForDataExport(childId: string) {
     return listEntriesForChildDataExport(childId);
+  },
+
+  /**
+   * The accounts of everyone who covers the child in a range (inclusive):
+   * its Schulbegleiter by Zuweisung and the substitutes of its Vertretungen
+   * then. Profiles without an account yet are left out.
+   */
+  async listCovererUserIds(childId: string, from: Date, to: Date) {
+    const { assignedUserIds, substituteUserIds } =
+      await listChildCovererAccounts(childId, from, to);
+    return [
+      ...new Set(
+        [...assignedUserIds, ...substituteUserIds].filter(
+          (id): id is string => id !== null,
+        ),
+      ),
+    ];
   },
 };

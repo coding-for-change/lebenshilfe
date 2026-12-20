@@ -1,4 +1,4 @@
-// Shared helpers for the admin week calendars.
+// Shared helpers for the admin week calendars (child and Schulbegleiter).
 //
 // The calendar works with German calendar dates, never with the device's
 // clock or time zone. Like every calendar date in the app, a day is the UTC
@@ -132,23 +132,6 @@ export type PositionedEvent = CalendarEvent & { col: number; cols: number };
 export function parseTime(hhmm: string): number {
   const [h, m] = hhmm.split(":").map(Number);
   return h + m / 60;
-}
-
-/**
- * Whether a logged Einsatz falls outside a scheduled window — the calendar's
- * coverage cross-check. Shared by the desktop grid block and the mobile day
- * view so both flag over-runs identically.
- */
-export function einsatzExceeds(
-  einsatz: { startTime: string | null; endTime: string | null },
-  scheduleStartHour: number,
-  scheduleEndHour: number,
-): boolean {
-  if (!einsatz.startTime || !einsatz.endTime) return false;
-  return (
-    parseTime(einsatz.startTime) < scheduleStartHour ||
-    parseTime(einsatz.endTime) > scheduleEndHour
-  );
 }
 
 // Column-pack overlapping events per weekday, like Google/Outlook calendars.

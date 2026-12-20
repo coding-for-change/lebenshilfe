@@ -133,15 +133,6 @@ export const AssignmentSchema = z.object({
 });
 export type AssignmentInput = z.infer<typeof AssignmentSchema>;
 
-/** Transitional: one block of the weekly Stundenplan, edited on its own. */
-export const ScheduleSchema = z.object({
-  childId: z.string().min(1),
-  weekday: z.number().int().min(0).max(6),
-  startTime,
-  endTime,
-});
-export type ScheduleInput = z.infer<typeof ScheduleSchema>;
-
 const timeRange = z
   .object({ startTime, endTime })
   .refine((b) => endsAfterStart(b.startTime, b.endTime), {

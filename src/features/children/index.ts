@@ -3,7 +3,6 @@ export type {
   AssignmentInput,
   CreateChildInput,
   DayScheduleInput,
-  ScheduleInput,
   WeeklyPlanInput,
   UpdateChildInput,
 } from "./schemas";

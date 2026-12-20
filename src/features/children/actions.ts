@@ -12,11 +12,10 @@ import type {
   AssignmentInput,
   CreateChildInput,
   DayScheduleInput,
-  ScheduleInput,
+  WeeklyPlanInput,
   UpdateChildInput,
   UpdateVertretungInput,
   VertretungInput,
-  WeeklyPlanInput,
   WorkEventInput,
   UpdateWorkEventInput,
   HistoryQuery,
@@ -27,6 +26,8 @@ import { resolveHistoryPeriod, historyRange, monthOf } from "./history-period";
 import { UserError } from "@/lib/action-result";
 import { isoDateInBerlin, todayIsoBerlin } from "@/lib/dates";
 import { parseValidIsoDate } from "@/lib/iso-date";
+import type { SerializedChildWeekEntries } from "./serialize";
+import { getChildWeekEntries } from "@/use-cases/get-child-week-entries";
 import { formatIsoDateUtc } from "@/lib/utils";
 
 const ROUTE = "/admin/children";
@@ -127,33 +128,6 @@ export const resetDayScheduleAction = serverAction(
     return { success: true as const };
   },
 );
-
-// Transitional: the calendar's block-by-block editing, until it saves whole
-// days with setDayScheduleAction.
-export const createScheduleAction = serverAction(
-  async (input: ScheduleInput) => {
-    await requireAdmin();
-    const created = await ChildrenFacade.createSchedule(input);
-    revalidatePath(ROUTE);
-    return { success: true as const, schedule: created };
-  },
-);
-
-export const updateScheduleAction = serverAction(
-  async (id: string, input: Partial<Omit<ScheduleInput, "childId">>) => {
-    await requireAdmin();
-    await ChildrenFacade.updateSchedule(id, input);
-    revalidatePath(ROUTE);
-    return { success: true as const };
-  },
-);
-
-export const deleteScheduleAction = serverAction(async (id: string) => {
-  await requireAdmin();
-  await ChildrenFacade.deleteSchedule(id);
-  revalidatePath(ROUTE);
-  return { success: true as const };
-});
 
 export const saveAbsenceAction = serverAction(async (input: AbsenceInput) => {
   await requireAdmin();
@@ -305,23 +279,32 @@ export const takeBackCorrectionAsAdminAction = serverAction(
   },
 );
 
-export const listWorkEventsForChildInRangeAction = serverAction(
-  async (childId: string, weekStart: string) => {
+export const listChildWeekEntriesAction = serverAction(
+  async (
+    childId: string,
+    weekStart: string,
+  ): Promise<SerializedChildWeekEntries> => {
     await requireAdmin();
-    const from = parseValidIsoDate(weekStart);
-    const to = new Date(from.getTime() + 6 * 24 * 60 * 60 * 1000);
-    const events = await ChildrenFacade.listWorkEventsForChildInRange(
+    // Crosses children and timesheet (the Schulbegleiter's sick reports).
+    const { entries, sick } = await getChildWeekEntries(
       childId,
-      from,
-      to,
+      parseValidIsoDate(weekStart),
     );
-    return events.map((e) => ({
-      id: e.id,
-      date: e.date.toISOString().slice(0, 10),
-      startTime: e.startTime,
-      endTime: e.endTime,
-      userName: e.user.name,
-    }));
+    return {
+      entries: entries.map((e) => ({
+        id: e.id,
+        date: e.date.toISOString().slice(0, 10),
+        startTime: e.startTime,
+        endTime: e.endTime,
+        userName: e.user.name,
+        signed: e.signatureKey !== null,
+        note: e.note,
+      })),
+      sick: sick.map((x) => ({
+        userId: x.userId,
+        date: x.date.toISOString().slice(0, 10),
+      })),
+    };
   },
 );
 

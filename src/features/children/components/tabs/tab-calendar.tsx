@@ -16,7 +16,8 @@ export function TabCalendar({ child, schoolAssistantOptions }: Props) {
     <KinderWeekCalendar
       childId={child.id}
       childLabel={`${child.firstName} ${child.lastName}`}
-      schedules={child.schedules}
+      schedulePlans={child.schedulePlans}
+      scheduleDays={child.scheduleDays}
       assignments={child.assignments}
       absences={child.absences}
       holidays={child.school?.holidays ?? []}

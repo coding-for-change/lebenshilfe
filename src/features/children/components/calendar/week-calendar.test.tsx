@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -21,6 +22,7 @@ import { GENERIC_ACTION_ERROR } from "@/lib/run-action";
 import type {
   SerializedAbsence,
   SerializedAssignment,
+  SerializedChildWeekEntries,
   SerializedSchedule,
   SerializedSchoolHoliday,
   SerializedVertretung,
@@ -40,21 +42,21 @@ import { describeInEachTimeZone } from "../../../../../tests/time-zone";
 
 type Ok = ActionResult<{ success: true }>;
 const ok: Ok = { ok: true, data: { success: true } };
-type ScheduleInput = {
+/** The Stundenplan of one date, as the calendar saves it (#363). */
+type DayScheduleInput = {
   childId: string;
-  weekday: number;
-  startTime: string;
-  endTime: string;
+  date: string;
+  blocks: { startTime: string; endTime: string }[];
 };
 
 // The Server Actions the calendar calls (through runAction), replaced by mocks.
 const actions = vi.hoisted(() => ({
-  listWorkEventsForChildInRangeAction:
+  listChildWeekEntriesAction:
     vi.fn<
       (
         childId: string,
         weekStart: string,
-      ) => Promise<ActionResult<SerializedWorkEvent[]>>
+      ) => Promise<ActionResult<SerializedChildWeekEntries>>
     >(),
   createVertretungAction:
     vi.fn<
@@ -96,14 +98,15 @@ const actions = vi.hoisted(() => ({
     >(),
   deleteAssignmentAction: vi.fn<(id: string) => Promise<Ok>>(),
   updateAssignmentAction: vi.fn<() => Promise<Ok>>(),
-  createScheduleAction: vi.fn<(input: ScheduleInput) => Promise<Ok>>(),
-  deleteScheduleAction: vi.fn<(id: string) => Promise<Ok>>(),
-  updateScheduleAction:
-    vi.fn<(id: string, input: Omit<ScheduleInput, "childId">) => Promise<Ok>>(),
+  setDayScheduleAction: vi.fn<(input: DayScheduleInput) => Promise<Ok>>(),
+  resetDayScheduleAction:
+    vi.fn<(childId: string, date: string) => Promise<Ok>>(),
+  saveWeeklyPlanAction: vi.fn<() => Promise<Ok>>(),
+  listPlanVersionsFromAction: vi.fn<() => Promise<ActionResult<string[]>>>(),
 }));
 vi.mock("../../actions", () => actions);
 vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 
 import { KinderWeekCalendar } from "./week-calendar";
@@ -150,6 +153,8 @@ function einsatz(
     startTime,
     endTime,
     userName,
+    signed: true,
+    note: null,
   };
 }
 
@@ -169,9 +174,9 @@ function renderCalendar(
   } = {},
 ) {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
-  actions.listWorkEventsForChildInRangeAction.mockResolvedValue({
+  actions.listChildWeekEntriesAction.mockResolvedValue({
     ok: true,
-    data: data.workEvents ?? [],
+    data: { entries: data.workEvents ?? [], sick: [] },
   });
   const onChanged = vi.fn();
   const user = userEvent.setup();
@@ -179,7 +184,13 @@ function renderCalendar(
     <KinderWeekCalendar
       childId={CHILD_ID}
       childLabel="Kind Eins"
-      schedules={data.schedules ?? []}
+      // The weekly Stundenplan: one version that applies to every test date.
+      schedulePlans={
+        data.schedules?.length
+          ? [{ id: "plan-1", validFrom: "2000-01-01", blocks: data.schedules }]
+          : []
+      }
+      scheduleDays={[]}
       assignments={data.assignments ?? []}
       absences={data.absences ?? []}
       holidays={data.holidays ?? []}
@@ -262,9 +273,13 @@ function drag(element: HTMLElement, ys: number[]) {
   fireEvent.pointerUp(element, { ...MOUSE, clientY: ys[ys.length - 1] });
 }
 
-/** A press and release without moving: a click with the mouse. */
+/**
+ * A press and release without moving: a click with the mouse. The browser
+ * fires the click after the release; jsdom does not, so it is sent here.
+ */
 function press(element: HTMLElement) {
   drag(element, [200]);
+  fireEvent.click(element);
 }
 
 beforeAll(() => {
@@ -278,12 +293,16 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  actions.listWorkEventsForChildInRangeAction.mockResolvedValue({
+  actions.listChildWeekEntriesAction.mockResolvedValue({
     ok: true,
-    data: [],
+    data: { entries: [], sick: [] },
   });
+  actions.listPlanVersionsFromAction.mockResolvedValue({ ok: true, data: [] });
   for (const [name, action] of Object.entries(actions)) {
-    if (name !== "listWorkEventsForChildInRangeAction") {
+    if (
+      name !== "listChildWeekEntriesAction" &&
+      name !== "listPlanVersionsFromAction"
+    ) {
       (action as (typeof actions)["deleteAbsenceAction"]).mockResolvedValue(ok);
     }
   }
@@ -323,9 +342,10 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     ]);
     // The Einsätze of the shown week are loaded from its Monday.
     await waitFor(() =>
-      expect(
-        actions.listWorkEventsForChildInRangeAction,
-      ).toHaveBeenLastCalledWith(CHILD_ID, "2026-10-26"),
+      expect(actions.listChildWeekEntriesAction).toHaveBeenLastCalledWith(
+        CHILD_ID,
+        "2026-10-26",
+      ),
     );
 
     // The week stays right for the following weeks.
@@ -356,9 +376,10 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     ]);
     expect(mobileStrip(mobile)[0]).toBe("Mo22");
     await waitFor(() =>
-      expect(
-        actions.listWorkEventsForChildInRangeAction,
-      ).toHaveBeenLastCalledWith(CHILD_ID, "2027-03-22"),
+      expect(actions.listChildWeekEntriesAction).toHaveBeenLastCalledWith(
+        CHILD_ID,
+        "2027-03-22",
+      ),
     );
   });
 
@@ -491,7 +512,7 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     ).toHaveTextContent("Mo26");
     expect(mobile.getByText("Montag, 26.10.")).toBeInTheDocument();
     await waitFor(() =>
-      expect(actions.listWorkEventsForChildInRangeAction).toHaveBeenCalledWith(
+      expect(actions.listChildWeekEntriesAction).toHaveBeenCalledWith(
         CHILD_ID,
         "2026-10-26",
       ),
@@ -548,13 +569,26 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
 });
 
 // Editing the Stundenplan in the desktop grid: a block is moved by dragging it
-// up or down and deleted from the popover a click opens; a new block is
-// dragged out in an empty part of a day column. Moves snap to quarter hours
-// and stay inside the grid's 06:00–21:00. A day with Einsätze shows its
-// blocks as ScheduleEinsatzBlock, which moves and deletes the same way.
+// up or down and removed from the popover a click opens; a new block is
+// dragged out in an empty part of a day column. Every change is saved as the
+// Stundenplan of that one date (setDayScheduleAction); other dates keep the
+// weekly plan. Moves snap to quarter hours and stay inside the grid's
+// 06:00–21:00. A block with an entry moves and is removed the same way.
 //
 // Wednesday 21 Oct 2026, 10:00 in Berlin: the week of Monday 19 Oct.
 const WEEK_OF_19_OCT = "2026-10-21T08:00:00Z";
+
+/** What the calendar saves for Monday 19 Oct with these blocks. */
+function mondaySaved(...blocks: [string, string][]): DayScheduleInput {
+  return {
+    childId: CHILD_ID,
+    date: "2026-10-19",
+    blocks: blocks.map(([startTime, endTime]) => ({ startTime, endTime })),
+  };
+}
+
+const REMOVE_BLOCK = "Block an diesem Tag entfernen";
+const NEW_BLOCK = "Block nur für diesen Tag";
 
 describeInEachTimeZone(
   "KinderWeekCalendar, editing in the desktop grid",
@@ -572,15 +606,20 @@ describeInEachTimeZone(
           schedules: [schedule(0, "08:00", "12:00")],
           workEvents,
         });
-        if (workEvents.length > 0) {
-          await within(desktopColumn(view.desktop, 0)).findByText(
-            "Testperson Eins",
-          );
-        }
-        return { ...view, block: desktopBlock(view.desktop, "08:00–12:00") };
+        // The week's entries have loaded once the block shows their fill.
+        await waitFor(() =>
+          expect(actions.listChildWeekEntriesAction).toHaveBeenCalled(),
+        );
+        await act(async () => {});
+        return {
+          ...view,
+          block: await view.desktop.findByRole("button", {
+            name: /^Stundenplan\s*08:00–12:00/,
+          }),
+        };
       }
 
-      it("is moved to where it is dropped, snapped to the quarter hour, and saved on release", async () => {
+      it("is moved to where it is dropped, snapped to the quarter hour, and saved for that day on release", async () => {
         const { block, onChanged } = await renderMondayBlock();
 
         // 0.65 h down is 39 minutes; the block snaps to 45.
@@ -589,16 +628,18 @@ describeInEachTimeZone(
           ...MOUSE,
           clientY: 200 + 0.65 * HOUR_HEIGHT,
         });
-        expect(actions.updateScheduleAction).not.toHaveBeenCalled();
+        expect(actions.setDayScheduleAction).not.toHaveBeenCalled();
         fireEvent.pointerUp(block, MOUSE);
 
-        expect(actions.updateScheduleAction).toHaveBeenCalledTimes(1);
-        expect(actions.updateScheduleAction).toHaveBeenCalledWith(
-          "schedule-0",
-          { weekday: 0, startTime: "08:45", endTime: "12:45" },
+        expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(1);
+        expect(actions.setDayScheduleAction).toHaveBeenCalledWith(
+          mondaySaved(["08:45", "12:45"]),
         );
         await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-        expect(toast.success).toHaveBeenCalledWith("Verschoben.");
+        expect(toast.success).toHaveBeenCalledWith(
+          "Block für diesen Tag verschoben.",
+          expect.anything(),
+        );
         expect(toast.error).not.toHaveBeenCalled();
       });
 
@@ -608,9 +649,8 @@ describeInEachTimeZone(
         drag(block, [300, 300 - HOUR_HEIGHT, 300 - 1.1 * HOUR_HEIGHT]);
 
         // 66 minutes up snaps to 60.
-        expect(actions.updateScheduleAction).toHaveBeenCalledWith(
-          "schedule-0",
-          { weekday: 0, startTime: "07:00", endTime: "11:00" },
+        expect(actions.setDayScheduleAction).toHaveBeenCalledWith(
+          mondaySaved(["07:00", "11:00"]),
         );
       });
 
@@ -618,17 +658,15 @@ describeInEachTimeZone(
         const { block } = await renderMondayBlock();
 
         drag(block, [600, 600 - 10 * HOUR_HEIGHT]);
-        expect(actions.updateScheduleAction).toHaveBeenLastCalledWith(
-          "schedule-0",
-          { weekday: 0, startTime: "06:00", endTime: "10:00" },
+        expect(actions.setDayScheduleAction).toHaveBeenLastCalledWith(
+          mondaySaved(["06:00", "10:00"]),
         );
 
         drag(block, [100, 100 + 20 * HOUR_HEIGHT]);
-        expect(actions.updateScheduleAction).toHaveBeenLastCalledWith(
-          "schedule-0",
-          { weekday: 0, startTime: "17:00", endTime: "21:00" },
+        expect(actions.setDayScheduleAction).toHaveBeenLastCalledWith(
+          mondaySaved(["17:00", "21:00"]),
         );
-        expect(actions.updateScheduleAction).toHaveBeenCalledTimes(2);
+        expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(2);
       });
 
       it("saves nothing for a click, a twitch of a few pixels, or a drag back to where it started", async () => {
@@ -636,23 +674,22 @@ describeInEachTimeZone(
 
         press(block);
         expect(
-          await screen.findByRole("button", { name: "Löschen" }),
+          await screen.findByRole("button", { name: REMOVE_BLOCK }),
         ).toBeInTheDocument();
         await user.keyboard("{Escape}");
 
         drag(block, [200, 203]);
         drag(block, [200, 200 + HOUR_HEIGHT, 200]);
 
-        expect(actions.updateScheduleAction).not.toHaveBeenCalled();
-        expect(actions.deleteScheduleAction).not.toHaveBeenCalled();
+        expect(actions.setDayScheduleAction).not.toHaveBeenCalled();
         expect(onChanged).not.toHaveBeenCalled();
       });
 
       it("shows the server's refusal of a move and reports no change", async () => {
         const { block, onChanged } = await renderMondayBlock();
-        actions.updateScheduleAction.mockResolvedValueOnce({
+        actions.setDayScheduleAction.mockResolvedValueOnce({
           ok: false,
-          error: "Stundenplan nicht gefunden.",
+          error: "Blöcke überschneiden sich.",
         });
         const top = block.style.top;
 
@@ -660,7 +697,7 @@ describeInEachTimeZone(
 
         await waitFor(() =>
           expect(toast.error).toHaveBeenCalledWith(
-            "Stundenplan nicht gefunden.",
+            "Blöcke überschneiden sich.",
           ),
         );
         expect(toast.success).not.toHaveBeenCalled();
@@ -672,7 +709,7 @@ describeInEachTimeZone(
 
       it("shows a general error when the move fails on the way, and reports no change", async () => {
         const { block, onChanged } = await renderMondayBlock();
-        actions.updateScheduleAction.mockRejectedValueOnce(
+        actions.setDayScheduleAction.mockRejectedValueOnce(
           new TypeError("Failed to fetch"),
         );
 
@@ -684,44 +721,46 @@ describeInEachTimeZone(
         expect(onChanged).not.toHaveBeenCalled();
       });
 
-      it("is deleted from the popover a click opens", async () => {
+      it("is removed for that day from the popover a click opens", async () => {
         const { user, block, onChanged } = await renderMondayBlock();
 
         press(block);
         await user.click(
-          await screen.findByRole("button", { name: "Löschen" }),
+          await screen.findByRole("button", { name: REMOVE_BLOCK }),
         );
 
-        expect(actions.deleteScheduleAction).toHaveBeenCalledTimes(1);
-        expect(actions.deleteScheduleAction).toHaveBeenCalledWith("schedule-0");
+        expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(1);
+        expect(actions.setDayScheduleAction).toHaveBeenCalledWith(
+          mondaySaved(),
+        );
         await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-        expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht.");
-        expect(actions.updateScheduleAction).not.toHaveBeenCalled();
+        expect(toast.success).toHaveBeenCalledWith(
+          "Block für diesen Tag entfernt.",
+          expect.anything(),
+        );
       });
 
-      it("shows the server's refusal of a delete and reports no change", async () => {
+      it("shows the server's refusal of a removal and reports no change", async () => {
         const { user, block, onChanged } = await renderMondayBlock();
-        actions.deleteScheduleAction.mockResolvedValueOnce({
+        actions.setDayScheduleAction.mockResolvedValueOnce({
           ok: false,
-          error: "Stundenplan nicht gefunden.",
+          error: "Kind nicht gefunden.",
         });
 
         press(block);
         await user.click(
-          await screen.findByRole("button", { name: "Löschen" }),
+          await screen.findByRole("button", { name: REMOVE_BLOCK }),
         );
 
         await waitFor(() =>
-          expect(toast.error).toHaveBeenCalledWith(
-            "Stundenplan nicht gefunden.",
-          ),
+          expect(toast.error).toHaveBeenCalledWith("Kind nicht gefunden."),
         );
         expect(toast.success).not.toHaveBeenCalled();
         expect(onChanged).not.toHaveBeenCalled();
       });
     });
 
-    it("creates a Stundenplan block dragged out in the Mi column, with the times snapped to quarter hours", async () => {
+    it("creates a block dragged out in the Mi column for that Wednesday only, with the times snapped to quarter hours", async () => {
       const { user, desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT);
 
       // jsdom puts the column at the top of the page: y = 0 is 06:00.
@@ -731,29 +770,42 @@ describeInEachTimeZone(
         4.4 * HOUR_HEIGHT,
       ]);
 
-      expect(
-        await screen.findByText("Neuer Stundenplan-Eintrag"),
-      ).toBeInTheDocument();
+      expect(await screen.findByText(NEW_BLOCK)).toBeInTheDocument();
       expect(screen.getByText("Mittwoch · 08:00 – 10:30")).toBeInTheDocument();
       expect(screen.getByLabelText("Von")).toHaveValue("08:00");
       expect(screen.getByLabelText("Bis")).toHaveValue("10:30");
-      expect(actions.createScheduleAction).not.toHaveBeenCalled();
+      expect(actions.setDayScheduleAction).not.toHaveBeenCalled();
 
       fireEvent.change(screen.getByLabelText("Bis"), {
         target: { value: "11:15" },
       });
       await user.click(screen.getByRole("button", { name: "Anlegen" }));
 
-      expect(actions.createScheduleAction).toHaveBeenCalledTimes(1);
-      expect(actions.createScheduleAction).toHaveBeenCalledWith({
+      expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(1);
+      expect(actions.setDayScheduleAction).toHaveBeenCalledWith({
         childId: CHILD_ID,
-        weekday: 2,
-        startTime: "08:00",
-        endTime: "11:15",
+        date: "2026-10-21",
+        blocks: [{ startTime: "08:00", endTime: "11:15" }],
       });
       await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-      expect(toast.success).toHaveBeenCalledWith("Stundenplan gespeichert.");
-      expect(screen.queryByText("Neuer Stundenplan-Eintrag")).toBeNull();
+      expect(toast.success).toHaveBeenCalledWith(
+        "Block hinzugefügt.",
+        expect.anything(),
+      );
+      expect(screen.queryByText(NEW_BLOCK)).toBeNull();
+    });
+
+    it("keeps the day's other blocks when it adds one", async () => {
+      const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, {
+        schedules: [schedule(0, "08:00", "10:00")],
+      });
+
+      drag(desktopColumn(desktop, 0), [6 * HOUR_HEIGHT, 7 * HOUR_HEIGHT]);
+      await user.click(await screen.findByRole("button", { name: "Anlegen" }));
+
+      expect(actions.setDayScheduleAction).toHaveBeenCalledWith(
+        mondaySaved(["08:00", "10:00"], ["12:00", "13:00"]),
+      );
     });
 
     it("creates a block dragged upwards from its end to its start", async () => {
@@ -765,11 +817,10 @@ describeInEachTimeZone(
         await screen.findByText("Sonntag · 09:30 – 12:00"),
       ).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Anlegen" }));
-      expect(actions.createScheduleAction).toHaveBeenCalledWith({
+      expect(actions.setDayScheduleAction).toHaveBeenCalledWith({
         childId: CHILD_ID,
-        weekday: 6,
-        startTime: "09:30",
-        endTime: "12:00",
+        date: "2026-10-25",
+        blocks: [{ startTime: "09:30", endTime: "12:00" }],
       });
     });
 
@@ -780,26 +831,22 @@ describeInEachTimeZone(
       await user.click(
         await screen.findByRole("button", { name: "Abbrechen" }),
       );
-      expect(screen.queryByText("Neuer Stundenplan-Eintrag")).toBeNull();
+      expect(screen.queryByText(NEW_BLOCK)).toBeNull();
       // The dragged selection is gone too.
       expect(desktop.queryByText(/^08:00–/)).toBeNull();
 
       drag(desktopColumn(desktop, 1), [2 * HOUR_HEIGHT, 4 * HOUR_HEIGHT]);
-      expect(
-        await screen.findByText("Neuer Stundenplan-Eintrag"),
-      ).toBeInTheDocument();
+      expect(await screen.findByText(NEW_BLOCK)).toBeInTheDocument();
       await user.keyboard("{Escape}");
-      await waitFor(() =>
-        expect(screen.queryByText("Neuer Stundenplan-Eintrag")).toBeNull(),
-      );
+      await waitFor(() => expect(screen.queryByText(NEW_BLOCK)).toBeNull());
 
-      expect(actions.createScheduleAction).not.toHaveBeenCalled();
+      expect(actions.setDayScheduleAction).not.toHaveBeenCalled();
       expect(onChanged).not.toHaveBeenCalled();
     });
 
     it("keeps the new block's form open with the server's refusal, and reports no change", async () => {
       const { user, desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT);
-      actions.createScheduleAction.mockResolvedValueOnce({
+      actions.setDayScheduleAction.mockResolvedValueOnce({
         ok: false,
         error: "Ungültige Zeit.",
       });
@@ -808,7 +855,7 @@ describeInEachTimeZone(
       await user.click(await screen.findByRole("button", { name: "Anlegen" }));
 
       expect(await screen.findByText("Ungültige Zeit.")).toBeInTheDocument();
-      expect(screen.getByText("Neuer Stundenplan-Eintrag")).toBeInTheDocument();
+      expect(screen.getByText(NEW_BLOCK)).toBeInTheDocument();
       expect(toast.success).not.toHaveBeenCalled();
       expect(onChanged).not.toHaveBeenCalled();
     });
@@ -824,8 +871,21 @@ describeInEachTimeZone(
       });
       fireEvent.pointerDown(desktopColumn(desktop, 3), { ...MOUSE, button: 2 });
 
-      expect(screen.queryByRole("button", { name: "Löschen" })).toBeNull();
-      expect(screen.queryByText("Neuer Stundenplan-Eintrag")).toBeNull();
+      expect(screen.queryByRole("button", { name: REMOVE_BLOCK })).toBeNull();
+      expect(screen.queryByText(NEW_BLOCK)).toBeNull();
+    });
+
+    it("changes nothing on a day the child is sick, and says why", async () => {
+      const { desktop } = renderCalendar(WEEK_OF_19_OCT, {
+        absences: [{ id: "absence-1", date: "2026-10-20", note: null }],
+      });
+
+      drag(desktopColumn(desktop, 1), [2 * HOUR_HEIGHT, 4 * HOUR_HEIGHT]);
+
+      expect(toast.info).toHaveBeenCalledWith(
+        "Kind krank – der Stundenplan ist an diesem Tag nicht änderbar.",
+      );
+      expect(screen.queryByText(NEW_BLOCK)).toBeNull();
     });
   },
 );
@@ -846,21 +906,20 @@ describeInEachTimeZone(
       const columns = DAYS.map((_, weekday) =>
         within(desktopColumn(desktop, weekday)),
       );
-      await columns[0].findByText("Testperson Eins");
+      // Monday's Einsatz starts before the Stundenplan: the half hour before
+      // joins the block as Überstunden, so the box runs 07:30–12:00.
+      await columns[0].findByText("07:30–12:00");
       expect(
-        columns.map((column) => column.queryByText("Testperson Eins") !== null),
+        columns.map((column) => column.queryByText("07:30–12:00") !== null),
       ).toEqual([true, false, false, false, false, false, false]);
+      // Sunday has no Stundenplan: the Einsatz is a box of its own.
       expect(
-        columns.map((column) => column.queryByText("Testperson Zwei") !== null),
+        columns.map((column) => column.queryByText("09:00–11:00") !== null),
       ).toEqual([false, false, false, false, false, false, true]);
-      // Monday's Einsatz starts before the Stundenplan, so its time is red.
-      expect(columns[0].getByText("07:30–12:00")).toHaveClass("text-red-700");
-      expect(columns[6].getByText("09:00–11:00")).toBeInTheDocument();
 
       await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
       expect(mobile.getByText("Montag, 26.10.")).toBeInTheDocument();
       expect(mobile.getByText("Testperson Eins")).toBeInTheDocument();
-      expect(mobile.getByText("außerhalb")).toBeInTheDocument();
       expect(mobile.queryByText("Testperson Zwei")).toBeNull();
 
       await user.click(mobile.getByRole("button", { name: /^So\d/ }));
@@ -868,7 +927,7 @@ describeInEachTimeZone(
       expect(
         mobile.getByText("Kein Stundenplan für diesen Tag."),
       ).toBeInTheDocument();
-      expect(mobile.getByText("Einsätze ohne Stundenplan")).toBeInTheDocument();
+      expect(mobile.getByText("Einträge ohne Stundenplan")).toBeInTheDocument();
       expect(mobile.getByText("Testperson Zwei")).toBeInTheDocument();
       expect(mobile.queryByText("Testperson Eins")).toBeNull();
     });
@@ -897,19 +956,20 @@ describeInEachTimeZone(
           ),
         ).toEqual(DAYS.map((_, weekday) => weekday === today.weekday));
 
-        await user.click(mobile.getByRole("button", { name: "Hinzufügen" }));
+        await user.click(mobile.getByRole("button", { name: "Block" }));
         const sheet = await screen.findByRole("dialog", {
-          name: "Neuer Stundenplan",
+          name: "Block hinzufügen",
         });
-        expect(within(sheet).getByText(today.label)).toBeInTheDocument();
+        expect(
+          within(sheet).getByText(new RegExp(`^${today.label}, `)),
+        ).toBeInTheDocument();
         await user.click(
           within(sheet).getByRole("button", { name: "Anlegen" }),
         );
-        expect(actions.createScheduleAction).toHaveBeenCalledWith({
+        expect(actions.setDayScheduleAction).toHaveBeenCalledWith({
           childId: CHILD_ID,
-          weekday: today.weekday,
-          startTime: "08:00",
-          endTime: "13:00",
+          date: today.date,
+          blocks: [{ startTime: "08:00", endTime: "13:00" }],
         });
 
         await addFromMenu(
@@ -930,15 +990,15 @@ describeInEachTimeZone(
 // The phone shows one day at a time. Everything the desktop grid does by
 // dragging is done there by tapping, with the same Server Actions.
 describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
-  it("adds a Stundenplan block by touch on the picked day", async () => {
+  it("adds a Stundenplan block by touch for the picked day only", async () => {
     const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT);
 
     await user.click(mobile.getByRole("button", { name: /^Fr\d/ }));
-    await user.click(mobile.getByRole("button", { name: "Hinzufügen" }));
+    await user.click(mobile.getByRole("button", { name: "Block" }));
     const sheet = await screen.findByRole("dialog", {
-      name: "Neuer Stundenplan",
+      name: "Block hinzufügen",
     });
-    expect(within(sheet).getByText("Freitag")).toBeInTheDocument();
+    expect(within(sheet).getByText(/^Freitag, /)).toBeInTheDocument();
     expect(within(sheet).getByLabelText("Von")).toHaveValue("08:00");
     expect(within(sheet).getByLabelText("Bis")).toHaveValue("13:00");
     fireEvent.change(within(sheet).getByLabelText("Von"), {
@@ -946,15 +1006,17 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     });
     await user.click(within(sheet).getByRole("button", { name: "Anlegen" }));
 
-    expect(actions.createScheduleAction).toHaveBeenCalledTimes(1);
-    expect(actions.createScheduleAction).toHaveBeenCalledWith({
+    expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(1);
+    expect(actions.setDayScheduleAction).toHaveBeenCalledWith({
       childId: CHILD_ID,
-      weekday: 4,
-      startTime: "07:45",
-      endTime: "13:00",
+      date: "2026-10-23",
+      blocks: [{ startTime: "07:45", endTime: "13:00" }],
     });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-    expect(toast.success).toHaveBeenCalledWith("Stundenplan gespeichert.");
+    expect(toast.success).toHaveBeenCalledWith(
+      "Block hinzugefügt.",
+      expect.anything(),
+    );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
@@ -966,9 +1028,9 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
     await user.click(mobile.getByRole("button", { name: /08:00–12:00/ }));
     const sheet = await screen.findByRole("dialog", {
-      name: "Stundenplan bearbeiten",
+      name: "Block bearbeiten",
     });
-    expect(within(sheet).getByText("Montag")).toBeInTheDocument();
+    expect(within(sheet).getByText(/^Montag, /)).toBeInTheDocument();
     expect(within(sheet).getByLabelText("Von")).toHaveValue("08:00");
     expect(within(sheet).getByLabelText("Bis")).toHaveValue("12:00");
     fireEvent.change(within(sheet).getByLabelText("Bis"), {
@@ -976,19 +1038,19 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     });
     await user.click(within(sheet).getByRole("button", { name: "Speichern" }));
 
-    expect(actions.updateScheduleAction).toHaveBeenCalledTimes(1);
-    expect(actions.updateScheduleAction).toHaveBeenCalledWith("schedule-0", {
-      weekday: 0,
-      startTime: "08:00",
-      endTime: "11:30",
-    });
+    expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(1);
+    expect(actions.setDayScheduleAction).toHaveBeenCalledWith(
+      mondaySaved(["08:00", "11:30"]),
+    );
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-    expect(toast.success).toHaveBeenCalledWith("Stundenplan aktualisiert.");
-    expect(actions.createScheduleAction).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith(
+      "Block geändert.",
+      expect.anything(),
+    );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("deletes a Stundenplan block by touch", async () => {
+  it("removes a Stundenplan block by touch for that day", async () => {
     const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
       schedules: [schedule(0, "08:00", "12:00")],
     });
@@ -996,15 +1058,16 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
     await user.click(mobile.getByRole("button", { name: /08:00–12:00/ }));
     const sheet = await screen.findByRole("dialog", {
-      name: "Stundenplan bearbeiten",
+      name: "Block bearbeiten",
     });
     await user.click(within(sheet).getByRole("button", { name: "Löschen" }));
 
-    expect(actions.deleteScheduleAction).toHaveBeenCalledTimes(1);
-    expect(actions.deleteScheduleAction).toHaveBeenCalledWith("schedule-0");
+    expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(1);
+    expect(actions.setDayScheduleAction).toHaveBeenCalledWith(mondaySaved());
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-    expect(toast.success).toHaveBeenCalledWith("Stundenplan gelöscht.");
-    expect(actions.updateScheduleAction).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith(
+      "Block für diesen Tag entfernt.",
+    );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
@@ -1012,19 +1075,14 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
       schedules: [schedule(0, "08:00", "12:00")],
     });
-    actions.updateScheduleAction.mockResolvedValueOnce({
-      ok: false,
-      error: "Ungültige Zeit.",
-    });
-    actions.deleteScheduleAction.mockResolvedValueOnce({
-      ok: false,
-      error: "Stundenplan nicht gefunden.",
-    });
+    actions.setDayScheduleAction
+      .mockResolvedValueOnce({ ok: false, error: "Ungültige Zeit." })
+      .mockResolvedValueOnce({ ok: false, error: "Kind nicht gefunden." });
 
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
     await user.click(mobile.getByRole("button", { name: /08:00–12:00/ }));
     const sheet = await screen.findByRole("dialog", {
-      name: "Stundenplan bearbeiten",
+      name: "Block bearbeiten",
     });
     await user.click(within(sheet).getByRole("button", { name: "Speichern" }));
     expect(
@@ -1032,7 +1090,7 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     ).toBeInTheDocument();
     await user.click(within(sheet).getByRole("button", { name: "Löschen" }));
     expect(
-      await within(sheet).findByText("Stundenplan nicht gefunden."),
+      await within(sheet).findByText("Kind nicht gefunden."),
     ).toBeInTheDocument();
     expect(onChanged).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
@@ -1042,8 +1100,7 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     });
     await user.click(within(sheet).getByRole("button", { name: "Abbrechen" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(actions.updateScheduleAction).toHaveBeenCalledTimes(1);
-    expect(actions.deleteScheduleAction).toHaveBeenCalledTimes(1);
+    expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(2);
     expect(onChanged).not.toHaveBeenCalled();
   });
 
@@ -1078,6 +1135,7 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
         {
           id: "assignment-1",
           profileId: "profile-1",
+          userId: null,
           userName: "Testperson Eins",
           weekday: 0,
           startTime: "00:00",

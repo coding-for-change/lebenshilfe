@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   clampHours,
-  einsatzExceeds,
   END_HOUR,
   hoursToTime,
   packEvents,
@@ -128,29 +127,6 @@ describe("packEvents: overlapping blocks share the day column", () => {
       monday: { col: 0, cols: 1 },
       tuesday: { col: 0, cols: 1 },
     });
-  });
-});
-
-describe("einsatzExceeds: the red flag for an Einsatz outside the Stundenplan", () => {
-  // The Stundenplan block runs 08:00–12:00.
-  it.each([
-    ["inside", "08:30", "11:30", false],
-    ["exactly on it", "08:00", "12:00", false],
-    ["starting earlier", "07:45", "12:00", true],
-    ["ending later", "08:00", "12:15", true],
-    ["around it", "07:00", "13:00", true],
-  ])("is %s for an Einsatz %s, %s–%s", (_, start, end, exceeds) => {
-    expect(einsatzExceeds({ startTime: start, endTime: end }, 8, 12)).toBe(
-      exceeds,
-    );
-  });
-
-  it.each([
-    [{ startTime: null, endTime: "12:00" }],
-    [{ startTime: "08:00", endTime: null }],
-    [{ startTime: null, endTime: null }],
-  ])("is false without both times (%o)", (einsatz) => {
-    expect(einsatzExceeds(einsatz, 8, 12)).toBe(false);
   });
 });
 

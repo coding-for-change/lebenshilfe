@@ -440,6 +440,7 @@ describe("DayQuickAddSection", () => {
     const assignment: SerializedAssignment = {
       id: "assignment-1",
       profileId: "profile-1",
+      userId: null,
       userName: "Testperson Eins",
       weekday: WEEKDAY,
       startTime: "00:00",

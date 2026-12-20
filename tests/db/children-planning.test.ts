@@ -3,11 +3,9 @@ import { prisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma";
 import {
   createAssignmentAction,
-  createScheduleAction,
   createVertretungAction,
   deleteAbsenceAction,
   deleteAssignmentAction,
-  deleteScheduleAction,
   deleteVertretungAction,
   listPlanVersionsFromAction,
   resetDayScheduleAction,
@@ -15,13 +13,11 @@ import {
   saveWeeklyPlanAction,
   setDayScheduleAction,
   updateAssignmentAction,
-  updateScheduleAction,
   updateVertretungAction,
 } from "@/features/children/actions";
 import { ChildrenFacade } from "@/features/children/facade";
 import type {
   AssignmentInput,
-  ScheduleInput,
   VertretungInput,
   WeeklyPlanInput,
 } from "@/features/children/schemas";
@@ -196,49 +192,6 @@ describeDb("children: plan", () => {
           await prisma.childAssignment.count({
             where: { childId: f.child.id },
           }),
-        ).toBe(0);
-      },
-    },
-    {
-      name: "createScheduleAction",
-      call: (f) =>
-        createScheduleAction({
-          childId: f.child.id,
-          weekday: 2,
-          startTime: "08:00",
-          endTime: "13:00",
-        }),
-      outcome: async (f) => {
-        expect(
-          await prisma.schedule.findMany({
-            where: { childId: f.child.id, weekday: 2 },
-            select: { startTime: true, endTime: true },
-          }),
-        ).toEqual([{ startTime: "08:00", endTime: "13:00" }]);
-      },
-    },
-    {
-      name: "updateScheduleAction",
-      call: (f) =>
-        updateScheduleAction(f.schedule.id, {
-          weekday: 0,
-          startTime: "08:30",
-          endTime: "12:30",
-        }),
-      outcome: async (f) => {
-        expect(
-          await prisma.schedule.findUniqueOrThrow({
-            where: { id: f.schedule.id },
-          }),
-        ).toMatchObject({ weekday: 0, startTime: "08:30", endTime: "12:30" });
-      },
-    },
-    {
-      name: "deleteScheduleAction",
-      call: (f) => deleteScheduleAction(f.schedule.id),
-      outcome: async (f) => {
-        expect(
-          await prisma.schedule.count({ where: { childId: f.child.id } }),
         ).toBe(0);
       },
     },
@@ -456,224 +409,6 @@ describeDb("children: plan", () => {
 
         expect(result.ok).toBe(false);
         expect(await databaseSnapshot()).toEqual(before);
-      },
-    );
-  });
-
-  // Transitional: the calendar still edits the Stundenplan block by block.
-  describe("Stundenplan blocks, edited one by one", () => {
-    it("adds and removes a block of one weekday, and leaves the other blocks alone", async () => {
-      const { child, schedule } = await planFixture();
-      const other = await createChild();
-      const otherSchedule = await createSchedule(other.id);
-      actAs(admin);
-
-      const { schedule: friday } = ok(
-        await createScheduleAction({
-          childId: child.id,
-          weekday: 4,
-          startTime: "08:00",
-          endTime: "11:30",
-        }),
-      );
-      ok(
-        await updateScheduleAction(friday.id, {
-          startTime: "08:15",
-          endTime: "11:45",
-        }),
-      );
-
-      expect(
-        await prisma.schedule.findMany({
-          where: { childId: child.id },
-          orderBy: { weekday: "asc" },
-          select: { id: true, weekday: true, startTime: true, endTime: true },
-        }),
-      ).toEqual([
-        { id: schedule.id, weekday: 0, startTime: "08:00", endTime: "12:00" },
-        { id: friday.id, weekday: 4, startTime: "08:15", endTime: "11:45" },
-      ]);
-
-      ok(await deleteScheduleAction(friday.id));
-
-      expect(
-        (await prisma.schedule.findMany({ where: { childId: child.id } })).map(
-          (s) => s.id,
-        ),
-      ).toEqual([schedule.id]);
-      expect(
-        (await prisma.schedule.findMany({ where: { childId: other.id } })).map(
-          (s) => s.id,
-        ),
-      ).toEqual([otherSchedule.id]);
-    });
-
-    it.each<[string, Partial<ScheduleInput>]>([
-      ["weekday 7", { weekday: 7 }],
-      ["a start time that is not HH:MM", { startTime: "800" }],
-      ["no child", { childId: "" }],
-    ])(
-      "refuses to create a block with %s, and stores nothing",
-      async (_why, change) => {
-        const { child } = await planFixture();
-        actAs(admin);
-        const before = await databaseSnapshot();
-
-        const result = await createScheduleAction({
-          childId: child.id,
-          weekday: 2,
-          startTime: "08:00",
-          endTime: "12:00",
-          ...change,
-        });
-
-        expect(result.ok).toBe(false);
-        expect(await databaseSnapshot()).toEqual(before);
-      },
-    );
-
-    // A Stundenplan change is copied into the upcoming Vertretungen of that
-    // weekday, so a substitute works the child's new hours. Here "today" is
-    // Wednesday 18 November; the Vertretungen are on the Mondays after it.
-    // Today's code rewrites past Vertretungen too (#432); not tested here.
-    describe.each(TIME_ZONES)(
-      "copied into the upcoming Vertretungen, with the process set to %s",
-      (timeZone) => {
-        runInTimeZone(timeZone);
-
-        const MONDAY_23 = "2026-11-23";
-        const MONDAY_30 = "2026-11-30";
-        const TUESDAY_24 = "2026-11-24";
-        const MONDAY_DEC_7 = "2026-12-07";
-
-        /**
-         * The plan fixture with upcoming Vertretungen on two Mondays and a
-         * Tuesday, and a neighbouring child with Monday Vertretungen of its own.
-         */
-        async function upcomingFixture() {
-          vi.useFakeTimers({ toFake: ["Date"] });
-          vi.setSystemTime(new Date("2026-11-18T11:00:00.000Z"));
-          const f = await planFixture();
-          const sub = f.substitute.profile.id;
-          await createVertretung(f.child.id, sub, { date: MONDAY_23 });
-          await createVertretung(f.child.id, sub, { date: MONDAY_30 });
-          await createSchedule(f.child.id, {
-            weekday: 1,
-            startTime: "08:00",
-            endTime: "13:00",
-          });
-          await createVertretung(f.child.id, sub, {
-            date: TUESDAY_24,
-            startTime: "08:00",
-            endTime: "13:00",
-          });
-          // Another child on the same Monday, same substitute, and on a Monday
-          // the child has no Vertretung, with another substitute.
-          const neighbour = await createChild();
-          await createSchedule(neighbour.id);
-          await createVertretung(neighbour.id, sub, { date: MONDAY_23 });
-          await createVertretung(neighbour.id, f.other.profile.id, {
-            date: MONDAY_DEC_7,
-          });
-          return { ...f, sub, neighbour };
-        }
-
-        it("adds a new Monday block to every upcoming Monday Vertretung, and nothing else", async () => {
-          const { child, sub, neighbour, other } = await upcomingFixture();
-          actAs(admin);
-
-          ok(
-            await createScheduleAction({
-              childId: child.id,
-              weekday: 0,
-              startTime: "13:00",
-              endTime: "15:00",
-            }),
-          );
-
-          for (const date of [MONDAY_23, MONDAY_30]) {
-            expect(await vertretungBlocks(child.id, date)).toEqual([
-              [sub, "08:00", "12:00"],
-              [sub, "13:00", "15:00"],
-            ]);
-          }
-          expect(await vertretungBlocks(child.id, TUESDAY_24)).toEqual([
-            [sub, "08:00", "13:00"],
-          ]);
-          expect(await vertretungBlocks(neighbour.id, MONDAY_23)).toEqual([
-            [sub, "08:00", "12:00"],
-          ]);
-          // The neighbour's Vertretungen are not copied into the child's plan.
-          expect(await vertretungBlocks(child.id, MONDAY_DEC_7)).toEqual([]);
-          expect(await vertretungBlocks(neighbour.id, MONDAY_DEC_7)).toEqual([
-            [other.profile.id, "08:00", "12:00"],
-          ]);
-        });
-
-        it("moves the times of an upcoming Monday Vertretung with its Monday block", async () => {
-          const { child, schedule, sub } = await upcomingFixture();
-          actAs(admin);
-
-          ok(
-            await updateScheduleAction(schedule.id, {
-              weekday: 0,
-              startTime: "09:00",
-              endTime: "13:30",
-            }),
-          );
-
-          for (const date of [MONDAY_23, MONDAY_30]) {
-            expect(await vertretungBlocks(child.id, date)).toEqual([
-              [sub, "09:00", "13:30"],
-            ]);
-          }
-          expect(await vertretungBlocks(child.id, TUESDAY_24)).toEqual([
-            [sub, "08:00", "13:00"],
-          ]);
-        });
-
-        it("takes a deleted block out of an upcoming Vertretung that keeps another block", async () => {
-          const { child, schedule, sub } = await upcomingFixture();
-          await createSchedule(child.id, {
-            weekday: 0,
-            startTime: "13:00",
-            endTime: "15:00",
-          });
-          await createVertretung(child.id, sub, {
-            date: MONDAY_23,
-            startTime: "13:00",
-            endTime: "15:00",
-          });
-          actAs(admin);
-
-          ok(await deleteScheduleAction(schedule.id));
-
-          expect(await vertretungBlocks(child.id, MONDAY_23)).toEqual([
-            [sub, "13:00", "15:00"],
-          ]);
-          expect(await vertretungBlocks(child.id, MONDAY_30)).toEqual([
-            [sub, "13:00", "15:00"],
-          ]);
-        });
-
-        it("leaves the Vertretungen alone when a weekday without one changes", async () => {
-          const { child } = await upcomingFixture();
-          actAs(admin);
-          const vertretungen = () =>
-            prisma.childVertretung.findMany({ orderBy: { id: "asc" } });
-          const before = await vertretungen();
-
-          ok(
-            await createScheduleAction({
-              childId: child.id,
-              weekday: 3,
-              startTime: "08:00",
-              endTime: "12:00",
-            }),
-          );
-
-          expect(await vertretungen()).toEqual(before);
-        });
       },
     );
   });

@@ -3,16 +3,18 @@ import { Role, EventType } from "@/generated/prisma";
 import { downloadObject } from "@/lib/storage";
 import {
   listWorkEventsForChildAction,
-  listWorkEventsForChildInRangeAction,
+  listChildWeekEntriesAction,
 } from "@/features/children/actions";
 import type { ActionData } from "@/lib/action-result";
 import { actAs, type TestUser } from "../session";
 import {
+  assign,
   createChild,
   createEntry,
   createPool,
   createSchoolAssistant,
   createUser,
+  createVertretung,
   describeDb,
   ok,
   resetDatabase,
@@ -24,8 +26,8 @@ import { runInTimeZone } from "../time-zone";
 // A child's entry history (L7), read by admins and the Hauptadmin:
 // - the Historie tab (listWorkEventsForChildAction): one month, with deleted
 //   entries marked and each signature image;
-// - the week calendar (listWorkEventsForChildInRangeAction): the live work
-//   entries of one week.
+// - the week calendar (listChildWeekEntriesAction): the live work entries of
+//   one week, with whether each is signed.
 // Dates are stored at UTC midnight and read as UTC, so the results must not
 // depend on the server's time zone.
 //
@@ -119,14 +121,13 @@ describeDb("children: entry history", () => {
       },
     },
     {
-      name: "listWorkEventsForChildInRangeAction",
+      name: "listChildWeekEntriesAction",
       readOnly: true,
-      call: (f) =>
-        listWorkEventsForChildInRangeAction(f.child.id, "2026-11-02"),
+      call: (f) => listChildWeekEntriesAction(f.child.id, "2026-11-02"),
       outcome: async (f, data) => {
-        expect((data as { id: string }[]).map((e) => e.id)).toEqual([
-          f.work.id,
-        ]);
+        expect(
+          (data as { entries: { id: string }[] }).entries.map((e) => e.id),
+        ).toEqual([f.work.id]);
       },
     },
   ]);
@@ -280,17 +281,18 @@ describeDb("children: entry history", () => {
       });
       actAs(admin);
 
-      const week = ok(
-        await listWorkEventsForChildInRangeAction(child.id, "2026-11-02"),
-      );
+      const week = ok(await listChildWeekEntriesAction(child.id, "2026-11-02"));
 
-      expect(week).toEqual([
+      expect(week.entries).toEqual([
         {
           id: work.id,
           date: "2026-11-02",
           startTime: "08:00",
           endTime: "12:00",
           userName: sb.name,
+          signed: true,
+          // Shown as the Begründung in the calendar's popover.
+          note: "Ausflug",
         },
         {
           id: thursday.id,
@@ -298,6 +300,8 @@ describeDb("children: entry history", () => {
           startTime: "09:00",
           endTime: "11:00",
           userName: substitute.name,
+          signed: false,
+          note: null,
         },
         {
           id: sunday.id,
@@ -305,7 +309,45 @@ describeDb("children: entry history", () => {
           startTime: "08:00",
           endTime: "12:00",
           userName: sb.name,
+          signed: false,
+          note: null,
         },
+      ]);
+      // Nobody covering the child reported sick that week.
+      expect(week.sick).toEqual([]);
+    });
+
+    it("lists the sick days that week of the Schulbegleiter who cover the child, and of nobody else", async () => {
+      const { child } = await historyFixture();
+      // Assigned on Tuesdays; the substitute covers Wednesday 4 November.
+      const { user: assigned, profile } = await createSchoolAssistant();
+      await assign(child.id, profile.id, 1);
+      const { user: substitute, profile: substituteProfile } =
+        await createSchoolAssistant();
+      const { user: stranger } = await createSchoolAssistant();
+      await createVertretung(child.id, substituteProfile.id, {
+        date: "2026-11-04",
+      });
+      const sick = (userId: string, date: string) =>
+        createEntry({
+          userId,
+          date,
+          type: EventType.SICK,
+          startTime: null,
+          endTime: null,
+        });
+      await sick(assigned.id, "2026-11-03");
+      await sick(substitute.id, "2026-11-04");
+      await sick(stranger.id, "2026-11-04");
+      // Outside the week.
+      await sick(assigned.id, "2026-11-09");
+      actAs(admin);
+
+      const week = ok(await listChildWeekEntriesAction(child.id, "2026-11-02"));
+
+      expect(week.sick).toEqual([
+        { userId: assigned.id, date: "2026-11-03" },
+        { userId: substitute.id, date: "2026-11-04" },
       ]);
     });
   });
@@ -357,8 +399,8 @@ describeDb("children: entry history", () => {
       events: [],
     });
     expect(
-      ok(await listWorkEventsForChildInRangeAction(child.id, "2026-12-14")),
-    ).toEqual([]);
+      ok(await listChildWeekEntriesAction(child.id, "2026-12-14")),
+    ).toEqual({ entries: [], sick: [] });
   });
 
   // The page must still load when a signature image is missing or storage

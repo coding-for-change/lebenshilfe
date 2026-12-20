@@ -57,6 +57,25 @@ export async function getAssignmentsByWeekday(
   return result;
 }
 
+/** Sick days (live SICK entries) of several accounts in a range (inclusive). */
+export async function listSickDaysForUsers(
+  userIds: string[],
+  from: Date,
+  to: Date,
+) {
+  if (userIds.length === 0) return [];
+  return prisma.event.findMany({
+    where: {
+      userId: { in: userIds },
+      type: EventType.SICK,
+      date: { gte: from, lte: to },
+      deleted: false,
+    },
+    select: { userId: true, date: true },
+    orderBy: [{ date: "asc" }, { userId: "asc" }],
+  });
+}
+
 export async function getEventsForUserInRange(
   userId: string,
   start: Date,

@@ -1143,6 +1143,7 @@ function copyWrites(args, values, { move = false, contents = false } = {}) {
     } else {
       writes.push({
         target: joinedWord(destination, source),
+        source,
         tree,
         data: [],
         ...(intoDirectory ? {} : { ifDirectory: destination }),
@@ -2329,37 +2330,41 @@ export function realPlace(
 }
 
 /**
- * What the line (simpleCommands() `commands`) does that changes where its
- * paths point when it runs:
+ * What the line (simpleCommands() `commands`) does around one of its
+ * commands that changes where that command's paths point when it runs, as
+ * a function of the command: { moved, alone }.
  * - `moved`: a command may change folder first (cd, pushd, popd, a shell
- *   such as sh -c, env -C, sudo -D, find -execdir): its relative paths are
- *   not relative to the session's folder;
- * - `linked`: it makes links (ln, link), which may not exist yet when the
- *   guard looks.
- * Only command words count, not a "cd" or "(" inside quotes.
+ *   such as sh -c, env -C, sudo -D, find -execdir): relative paths are not
+ *   relative to the session's folder. Only command words count, not a "cd"
+ *   or "(" inside quotes.
+ * - `alone`: every other command on the line is a plain read of
+ *   isReadOnly(). Any other command (git worktree add, git clone, cp -R,
+ *   ln, mkdir, a second write, one the guards do not know) may make a path
+ *   appear before the write: a whitelist, not a list of such commands.
  */
 export function lineEffects(commands) {
   const names = commands.map((command) =>
     command.name === undefined ? "" : basename(command.name),
   );
-  return {
-    moved: commands.some(
-      (command, k) =>
-        /^(cd|pushd|popd|chdir)$/.test(names[k]) ||
-        SHELLS.test(names[k]) ||
-        command.chdir === true ||
-        (names[k] === "find" &&
-          command.args.some((arg) => /^-(execdir|okdir)$/.test(arg.text))),
-    ),
-    linked: names.some((name) => name === "ln" || name === "link"),
-  };
+  const moved = commands.some(
+    (command, k) =>
+      /^(cd|pushd|popd|chdir)$/.test(names[k]) ||
+      SHELLS.test(names[k]) ||
+      command.chdir === true ||
+      (names[k] === "find" &&
+        command.args.some((arg) => /^-(execdir|okdir)$/.test(arg.text))),
+  );
+  return (command) => ({
+    moved,
+    alone: commands.every((other) => other === command || plainRead(other)),
+  });
 }
 
 const SETTINGS_ANYWHERE = /(^|\/)\.claude\/settings(\.local)?\.json$/;
 
 /**
- * Where a path word points, seen from the session's folder `cwd`, on a line
- * with the lineEffects() `moved` and `linked`:
+ * Where a path word points, seen from the session's folder `cwd`, for a
+ * command with the lineEffects() `moved` and `alone`:
  * - { word }: read by its name, for certain: a relative path in the
  *   repository as written, or a hook settings file outside any checkout
  *   (~/.claude/settings.json switches hooks off too);
@@ -2368,8 +2373,9 @@ const SETTINGS_ANYWHERE = /(^|\/)\.claude\/settings(\.local)?\.json$/;
  *   that moved folder;
  * - { word, unknown }: read by its name, and the guard cannot say where it
  *   is when the line runs: a variable, ~user, a relative path on a line that
- *   moved folder, a glob or a path in no checkout on a line that makes
- *   links (both only with .. or absolute), any such path without a cwd;
+ *   moved folder, a glob or a path in no checkout next to a command that is
+ *   not a plain read (both only with .. or absolute), any such path without
+ *   a cwd;
  * - { word, resolved, root, checkout }: in the repository by another name
  *   (an absolute path, ..), or in another git checkout (the main checkout,
  *   another worktree, also one inside the repository, another clone: its
@@ -2378,7 +2384,8 @@ const SETTINGS_ANYWHERE = /(^|\/)\.claude\/settings(\.local)?\.json$/;
  * - { word, ancestor }: a folder above the repository, in no checkout,
  *   which holds it;
  * - { word, outside }: anything else: an absolute path in no checkout, with
- *   no glob, on a line that neither moves folder nor makes links.
+ *   no glob, on a line that does not move folder and where every other
+ *   command only reads.
  * Links are followed (realPlace()). `root` is the repository's folder
  * (default: from cwd), `exists` and `real` the file system's.
  */
@@ -2388,7 +2395,7 @@ export function placed(
   {
     root,
     moved = false,
-    linked = false,
+    alone = true,
     exists = existsSync,
     real = realpathSync.native,
   } = {},
@@ -2429,8 +2436,9 @@ export function placed(
   const above = relative(where, repository);
   if (!above.startsWith("..") && !isAbsolute(above))
     return { word: target, ancestor: true };
-  // A link made on the line may lead into a checkout.
-  if (linked) return unknown;
+  // Another command on the line may make the path appear first: a link, a
+  // worktree, a clone, a copy of a checkout.
+  if (!alone) return unknown;
   if (!absolute) return { word: target, unsure: true };
   if (SETTINGS_ANYWHERE.test(text)) return { word: target };
   return moved
@@ -2442,15 +2450,24 @@ export function placed(
  * What a write with a target (writesOf()) means for a guard whose files
  * `isGuarded(word, { tree })` matches, seen from `cwd` on a line with the
  * lineEffects() `line`: null (none of them), { refuse } (it writes one for
- * certain: the word), { ask, file, git, checkout } (it may: the file to
- * show, the checkout's folder for a whole folder of one), or { dynamic } (a
- * target the guard cannot read). It refuses only what it is sure of.
+ * certain: the word), { ask, file, git, checkout, backup } (it may: the
+ * file to show, the checkout's folder for a whole folder of one, the source
+ * and target of a backup), or { dynamic } (a target the guard cannot read).
+ * It refuses only what it is sure of.
  */
-export function judgeWrite(write, cwd, isGuarded, line = {}) {
+export function judgeWrite(write, cwd, isGuarded, line = { alone: false }) {
   const target = placed(write.target, cwd, line);
   if (target.outside) return null;
   // Deleting a whole checkout (a worktree that is done) weakens no rule.
   if (write.remove && target.resolved && target.root) return null;
+  // A copy of a relative file to an absolute place: a backup, whose name
+  // only may be a protected file's.
+  const backup =
+    write.source !== undefined &&
+    !/^[/~]/.test(write.source.text) &&
+    /^[/~]/.test(write.target.text)
+      ? { source: write.source.text, target: write.target.text }
+      : undefined;
   if (write.ifDirectory) {
     const folder = placed(write.ifDirectory, cwd, line);
     if (folder.outside) return null;
@@ -2462,6 +2479,7 @@ export function judgeWrite(write, cwd, isGuarded, line = {}) {
         ? {
             ask: true,
             file: basename(normalise(target.word.text).replace(/\/+$/, "")),
+            backup,
           }
         : null;
     }
@@ -2476,7 +2494,7 @@ export function judgeWrite(write, cwd, isGuarded, line = {}) {
   if (write.git) return { ask: true, git: true, file: write.target.text };
   // Read by its name only: it may be another file.
   if (target.unknown || target.unsure) {
-    return { ask: true, file: write.target.text };
+    return { ask: true, file: write.target.text, backup };
   }
   // A whole folder written into the repository by another name (/abs/repo,
   // ../repo) asks; ".claude" or "." as written is refused below.
@@ -2495,6 +2513,20 @@ export const touchAsk = (why, text) =>
     why,
     {
       text: `May create an empty ${namedFile(text, GUARDED_FILES, distinct) ?? text} where it is missing, or else only change its time stamp (touch).`,
+    },
+    "",
+  );
+
+/**
+ * The finding that asks about a backup (judgeWrite()'s `backup`): a copy of
+ * a file to a place the guards cannot be sure is outside the repository. It
+ * does not say that the file copied changes.
+ */
+export const backupAsk = (why, { source, target }) =>
+  ask(
+    why,
+    {
+      text: `Copies ${source} to ${target}, a place the guards cannot be sure is outside the repository.`,
     },
     "",
   );
@@ -2829,10 +2861,12 @@ export function commandChange(command, cwd) {
           );
         }
       } else {
-        const judged = judgeWrite(write, cwd, isGuardedWord, line);
+        const judged = judgeWrite(write, cwd, isGuardedWord, line(c));
         if (judged?.refuse) return refuse(judged.refuse);
         if (judged?.checkout) {
           asks.push(checkoutAsk(shell(write.target.text), judged.checkout));
+        } else if (judged?.backup) {
+          asks.push(backupAsk(shell(write.target.text), judged.backup));
         } else if (judged?.ask) {
           asks.push(
             shellAsk(

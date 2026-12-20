@@ -629,12 +629,14 @@ export function commandChange(command, cwd) {
       } else {
         // Where the target is and whether it is guarded, as the dependency
         // guard judges it (the folder seen from cwd included).
-        const judged = guard.judgeWrite(write, cwd, isGuardedWord, line);
+        const judged = guard.judgeWrite(write, cwd, isGuardedWord, line(c));
         if (judged?.refuse) return guard.refuse(judged.refuse);
         if (judged?.checkout) {
           asks.push(
             guard.checkoutAsk(shell(write.target.text), judged.checkout),
           );
+        } else if (judged?.backup) {
+          asks.push(guard.backupAsk(shell(write.target.text), judged.backup));
         } else if (judged?.ask) {
           asks.push(
             shellAsk(

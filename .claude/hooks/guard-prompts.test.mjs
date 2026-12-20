@@ -760,14 +760,20 @@ describe("the shell reader", () => {
     expect(where("/work/*/package.json")).toBe("unknown /work/*/package.json");
     expect(where("/tmp/rep?/x")).toBe("unknown /tmp/rep?/x");
     expect(where("src/*.ts")).toBe("src/*.ts");
-    const linked = (text) => where(text, "/work/repo/src", { linked: true });
-    expect(linked("/tmp/l5/package.json")).toBe("unknown /tmp/l5/package.json");
-    expect(linked("/work/repo/AGENTS.md")).toBe("resolved AGENTS.md");
-    const effects = (source) =>
-      dependency.lineEffects(dependency.simpleCommands(source));
+    // Next to a command that is not a plain read, nothing is outside.
+    const besides = (text) => where(text, "/work/repo/src", { alone: false });
+    expect(besides("/tmp/l5/package.json")).toBe(
+      "unknown /tmp/l5/package.json",
+    );
+    expect(besides("/work/repo/AGENTS.md")).toBe("resolved AGENTS.md");
+    // The effects for the line's last command, the write.
+    const effects = (source) => {
+      const commands = dependency.simpleCommands(source);
+      return dependency.lineEffects(commands)(commands.at(-1));
+    };
     expect(effects("cd src && cp a ../b")).toEqual({
       moved: true,
-      linked: false,
+      alone: true,
     });
     for (const source of [
       "pushd src; cp a ../b",
@@ -787,7 +793,26 @@ describe("the shell reader", () => {
     ]) {
       expect(effects(source).moved).toBe(false);
     }
-    expect(effects("ln -s /x /tmp/l && cp a /tmp/l/b").linked).toBe(true);
+    // Only plain reads may stand next to a write whose path is outside.
+    for (const source of [
+      "cp a /tmp/x.bak",
+      'echo "done (1)" && cp a /tmp/x.bak',
+      "git status && ls /tmp && cp a /tmp/x.bak",
+    ]) {
+      expect(effects(source).alone).toBe(true);
+    }
+    for (const source of [
+      "ln -s /x /tmp/l && cp a /tmp/l/b",
+      "install -l s /x /tmp/l && cp a /tmp/l/b",
+      "git worktree add /tmp/w && cp a /tmp/w/b",
+      "git clone /x /tmp/c && echo x > /tmp/c/b",
+      "cp -R /x /tmp/c && cp a /tmp/c/b",
+      "mkdir -p /tmp/d && cp a /tmp/d",
+      "cp a /tmp/y && cp a /tmp/z",
+      "unknown-tool && cp a /tmp/z",
+    ]) {
+      expect(effects(source).alone).toBe(false);
+    }
     expect(where("/tmp/x.bak")).toBe("outside /tmp/x.bak");
     expect(where("/work/repo2/package.json")).toBe(
       "outside /work/repo2/package.json",
@@ -1218,6 +1243,18 @@ describe("files of other checkouts", () => {
       "cp /tmp/x <top>/*/package.json",
       "cp /tmp/x <top>/ma[i]n/scripts/check-quality-gates.mjs",
       "cp /tmp/x <top>/*/.claude/hooks/dependency-guard.mjs",
+      // Another command on the line may make the path appear first: a new
+      // worktree, a clone, a copy of a checkout, a link (re-review of
+      // f6b1447). Only plain reads may stand next to an outside write.
+      "git worktree add <top>/w5 && cp /tmp/x <top>/w5/package.json",
+      "git worktree add -f <top>/w5 HEAD && cp package.json <top>/w5/",
+      "git worktree add <top>/w5 && cp package.json <top>/w5",
+      "git clone <main> <top>/c5 && echo x > <top>/c5/.npmrc",
+      "cp -R <main> <top>/copy5 && cp /tmp/x <top>/copy5/package.json",
+      "install -l s <main>/src <top>/l6 && cp /tmp/x <top>/l6/../package.json",
+      "mkdir -p <top>/m && cp package.json <top>/m",
+      'git commit -m "docs: cd into src first" && cp package.json /tmp/',
+      'cp package.json /tmp/x.bak && git commit -m "fix (hooks)"',
     ])("asks about %s", (text) => {
       const command = filled(text);
       const found = decisions(command, "default").filter(Boolean);
@@ -1342,19 +1379,14 @@ describe("files of other checkouts", () => {
       ["the removal of the other worktree", (p) => `rm -rf ${p.other}`],
       ["the removal of another clone", (p) => `rm -rf ${p.clone}`],
       ["a backup after a cd", () => "cd src && cp ../package.json /tmp/x.bak"],
-      // A "cd" or "(" in quotes changes no folder.
+      // A "cd" or "(" in quotes changes no folder; echo only reads.
       [
         "a backup next to a parenthesis in quotes",
         () => 'cp package.json ~/backups/ && echo "done (1)"',
       ],
       [
-        "a backup after a commit message that says cd",
-        () =>
-          'git commit -m "docs: cd into src first" && cp package.json /tmp/',
-      ],
-      [
-        "a backup next to a commit message with parentheses",
-        () => 'cp package.json /tmp/x.bak && git commit -m "fix (hooks)"',
+        "a backup next to plain reads",
+        () => "git status && cp package.json /tmp/x.bak && ls /tmp",
       ],
     ])("lets %s through", (_, command) => {
       for (const mode of ["default", "bypassPermissions"]) {
@@ -1484,6 +1516,8 @@ describe("files of other checkouts", () => {
     ["main", "cd src && cp ../package.json /tmp/"],
     ["beside", "cp /tmp/x <top>/*/vitest.config.mts"],
     ["main", "ln -s <main> <top>/l5 && cp /tmp/x <top>/l5/package.json"],
+    ["inside", "git worktree add <top>/w5 && cp /tmp/x <top>/w5/package.json"],
+    ["beside", "git clone <main> <top>/c5 && echo x > <top>/c5/.npmrc"],
   ])("asks once, as processes, from %s about %s", (from, text) => {
     const command = text
       .replaceAll("<main>", at.main)
@@ -1496,6 +1530,25 @@ describe("files of other checkouts", () => {
       expect(out.permissionDecision).toBe("deny");
       expect(out.permissionDecisionReason).not.toContain("Edit tool");
     }
+  });
+
+  // A backup only takes the protected file's name: the prompt says where
+  // the copy goes, not that the file changes.
+  it.each([
+    [
+      "cd src && cp ../package.json /tmp/",
+      "Copies ../package.json to /tmp/package.json",
+    ],
+    [
+      'git commit -m "x" && cp package.json /tmp/x.bak',
+      "Copies package.json to /tmp/x.bak/package.json",
+    ],
+  ])("says what a backup does: %s", (command, copies) => {
+    const [first, ...rest] = outputs(command, "default", at.main);
+    expect(rest).toEqual(["", ""]);
+    expect(first.permissionDecisionReason).toBe(
+      `${copies}, a place the guards cannot be sure is outside the repository. Approve only if Claude has explained this change in the chat first.`,
+    );
   });
 
   it.each([

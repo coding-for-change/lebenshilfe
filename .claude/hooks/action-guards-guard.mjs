@@ -1023,13 +1023,15 @@ export function commandChange(command, cwd) {
         const found = guard.inlineWrite(write.code, GUARDED_NAMES);
         if (found?.sure) return guard.refuse(found.file, "with inline code");
       } else if (write.target !== undefined && !write.git) {
-        const judged = guard.judgeWrite(write, cwd, guarded, line);
+        const judged = guard.judgeWrite(write, cwd, guarded, line(c));
         if (judged?.refuse) return guard.refuse(judged.refuse);
         if (judged?.checkout) {
           overCheckout.add(c);
           maybe.push(
             guard.checkoutAsk(shell(write.target.text), judged.checkout),
           );
+        } else if (judged?.backup) {
+          maybe.push(guard.backupAsk(shell(write.target.text), judged.backup));
         } else if (judged?.ask) {
           maybe.push(
             shellAsk(

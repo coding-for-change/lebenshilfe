@@ -89,14 +89,16 @@ async function assertNoOverlappingEntry(
 /**
  * The child a Vertretung's typed name stands for: the one child the name
  * matches exactly. When it matches several, the one of them the
- * Schulbegleiter has a Vertretung planned for on that day, if there is
- * exactly one: the entry form offers a planned Vertretung by the child's
- * name. Otherwise null, and the request goes to the admin's queue (#400).
+ * Schulbegleiter has a Vertretung planned for on that day, at a time that
+ * overlaps the entered one when there is one, if there is exactly one such
+ * child: the entry form offers a planned Vertretung by the child's name.
+ * Otherwise null, and the request goes to the admin's queue (#400).
  */
 async function matchVertretungChild(
   nameText: string,
   substituteUserId: string,
   date: Date,
+  times?: { startTime: string; endTime: string },
 ): Promise<ChildMatchResult | null> {
   const matches = await exactMatchChildren(nameText);
   if (matches.length < 2) return matches[0] ?? null;
@@ -106,6 +108,7 @@ async function matchVertretungChild(
         childId: m.childId,
         date,
         substituteUserId,
+        overlapping: times,
       }),
     ),
   );
@@ -141,6 +144,7 @@ export const VertretungRequestsFacade = {
       parsed.childNameText,
       substituteUserId,
       date,
+      { startTime: parsed.startTime, endTime: parsed.endTime },
     );
     // A matched child gets the entry right away, so the Schulbegleiter must
     // not have that time for the child already (#412). Checked before the

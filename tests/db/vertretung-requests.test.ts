@@ -544,6 +544,33 @@ describeDb("Vertretung and indirect-service requests", () => {
         ]);
       });
 
+      it("queues a Vertretung at a time outside the planned one", async () => {
+        actAs(sb);
+
+        // The planned Vertretung is 10:00-12:00; this covers the other child.
+        ok(
+          await createVertretungRequestAction({
+            ...vertretung(childName, "13:00"),
+            endTime: "14:00",
+          }),
+        );
+
+        expect(await prisma.event.count()).toBe(0);
+        expect(
+          await prisma.childVertretung.findMany({
+            select: { childId: true, startTime: true, endTime: true },
+          }),
+        ).toEqual([{ childId: twin.id, startTime: "10:00", endTime: "12:00" }]);
+        expect(await storedRequests()).toEqual([
+          {
+            kind: VERTRETUNG,
+            childNameText: childName,
+            status: PENDING,
+            matchedChildId: null,
+          },
+        ]);
+      });
+
       it("prefills the planned child's Stundenplan and quarter hours", async () => {
         actAs(sb);
 

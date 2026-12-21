@@ -309,6 +309,7 @@ export function CalendarMobileView({
           absence={dayAbsence}
           vertretungen={dayVertretungen}
           daySchedules={daySchedules}
+          sickUserIds={sickByDate.get(selectedIso)}
           schoolAssistantOptions={schoolAssistantOptions}
           onChanged={onChanged}
         />

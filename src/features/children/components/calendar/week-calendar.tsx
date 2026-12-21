@@ -566,6 +566,7 @@ export function KinderWeekCalendar({
                     absence={dayAbsence}
                     vertretungen={dayVertretungen}
                     daySchedules={daySchedules}
+                    sickUserIds={sickByDate.get(isoDate)}
                     schoolAssistantOptions={schoolAssistantOptions}
                     onChanged={onChanged}
                   />

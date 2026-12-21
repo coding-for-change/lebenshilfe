@@ -120,6 +120,18 @@ const SCHOOL_ASSISTANTS = [
   { id: "profile-2", name: "Testperson Zwei" },
 ];
 
+/** Testperson Eins, assigned on Mondays for the whole Stundenplan. */
+const MONDAY_ZUWEISUNG: SerializedAssignment = {
+  id: "assignment-monday",
+  profileId: "profile-1",
+  userId: null,
+  userName: "Testperson Eins",
+  weekday: 0,
+  startTime: "00:00",
+  endTime: "23:59",
+  source: "plan",
+};
+
 function vertretung(date: string): SerializedVertretung {
   return {
     id: `vertretung-${date}`,
@@ -417,7 +429,10 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
   });
 
   it("saves a Vertretung added in the Mo column on that Monday", async () => {
-    const { user, desktop, onChanged } = renderCalendar("2026-10-21T08:00:00Z");
+    const { user, desktop, onChanged } = renderCalendar(
+      "2026-10-21T08:00:00Z",
+      { assignments: [MONDAY_ZUWEISUNG] },
+    );
     await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
 
     await addFromMenu(
@@ -429,7 +444,8 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     expect(actions.createVertretungAction).toHaveBeenCalledTimes(1);
     expect(actions.createVertretungAction).toHaveBeenCalledWith({
       childId: CHILD_ID,
-      substituteProfileId: "profile-1",
+      substituteProfileId: "profile-2",
+      replacedProfileId: "profile-1",
       date: "2026-10-26",
     });
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
@@ -526,12 +542,14 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       CHILD_ID,
       "2026-10-26",
       { substituteProfileId: "profile-2" },
+      null,
     );
 
     await user.click(monday.getByRole("button", { name: "Entfernen" }));
     expect(actions.deleteVertretungAction).toHaveBeenCalledWith(
       CHILD_ID,
       "2026-10-26",
+      null,
     );
   });
 
@@ -583,7 +601,9 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
   });
 
   it("saves a Vertretung picked on Monday in the mobile view on that Monday", async () => {
-    const { user, mobile } = renderCalendar("2027-03-31T08:00:00Z");
+    const { user, mobile } = renderCalendar("2027-03-31T08:00:00Z", {
+      assignments: [MONDAY_ZUWEISUNG],
+    });
     await user.click(mobile.getByRole("button", { name: "Vorherige Woche" }));
 
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
@@ -595,7 +615,8 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
 
     expect(actions.createVertretungAction).toHaveBeenCalledWith({
       childId: CHILD_ID,
-      substituteProfileId: "profile-1",
+      substituteProfileId: "profile-2",
+      replacedProfileId: "profile-1",
       date: "2027-03-22",
     });
   });

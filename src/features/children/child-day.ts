@@ -72,6 +72,12 @@ export function buildChildDay(input: Input): ChildDay {
   const isSick = (userId: string | null) =>
     userId !== null && input.sickUserIds.has(userId);
   const noWorkPlanned = input.absent || input.holiday;
+  const replacesAll = input.vertretungen.some(
+    (v) => v.replacedProfileId === null,
+  );
+  const replaced = new Set(input.vertretungen.map((v) => v.replacedProfileId));
+  const isReplaced = (profileId: string) =>
+    replacesAll || replaced.has(profileId);
 
   const entries: EntryView[] = input.entries.flatMap((e) =>
     e.startTime && e.endTime
@@ -91,28 +97,29 @@ export function buildChildDay(input: Input): ChildDay {
   const blocks = noWorkPlanned ? [] : input.blocks;
   const planBoxes: PlanBox[] = blocks.map((block) => {
     const span = { start: block.startTime, end: block.endTime };
-    // A Vertretung replaces the Zuweisung that day. A sick Schulbegleiter
-    // without Vertretung leaves the block without Zuweisung. Only the time
+    // A Vertretung replaces the Schulbegleiter it names (an older one
+    // without a name replaces everyone); the substitute covers that time.
+    // A sick Schulbegleiter or substitute covers nothing. Only the time
     // someone is there for is covered: a window over part of the block
     // leaves the rest without Zuweisung.
-    const covering: (Span & Coverer)[] =
-      input.vertretungen.length > 0
-        ? input.vertretungen
-            .filter((v) => !isSick(v.substituteUserId))
-            .map((v) => ({
-              start: v.startTime,
-              end: v.endTime,
-              name: v.substituteUserName,
-              vertretung: true,
-            }))
-        : input.assignments
-            .filter((a) => !isSick(a.userId))
-            .map((a) => ({
-              start: a.startTime,
-              end: a.endTime,
-              name: a.userName,
-              vertretung: false,
-            }));
+    const covering: (Span & Coverer)[] = [
+      ...input.assignments
+        .filter((a) => !isReplaced(a.profileId) && !isSick(a.userId))
+        .map((a) => ({
+          start: a.startTime,
+          end: a.endTime,
+          name: a.userName,
+          vertretung: false,
+        })),
+      ...input.vertretungen
+        .filter((v) => !isSick(v.substituteUserId))
+        .map((v) => ({
+          start: v.startTime,
+          end: v.endTime,
+          name: v.substituteUserName,
+          vertretung: true,
+        })),
+    ];
     const inBlock = covering.filter((c) => overlaps(c, span));
     const coverers: Coverer[] = [
       ...new Map(

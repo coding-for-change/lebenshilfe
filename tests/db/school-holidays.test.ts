@@ -13,6 +13,7 @@ import {
   createPoolWorkEventAction,
 } from "@/features/timesheet/actions";
 import type { CreateEventInput } from "@/features/timesheet/schemas";
+import { TimesheetFacade } from "@/features/timesheet/facade";
 import {
   createVertretungRequestAction,
   lookupVertretungPrefillAction,
@@ -419,6 +420,34 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
       expect(await livePoolEntries(pooled.user.id)).toEqual([
         [HOLIDAY, "08:00", "11:00"],
       ]);
+    });
+
+    // What the entry form gets to show a pool's day off before anything is
+    // signed.
+    it("lists the holidays of the pool's school for the form, and none outside a pool or for a school without a plan", async () => {
+      const pooled = await pooledSchoolAssistant(schoolWithPlan);
+      const other = await pooledSchoolAssistant(schoolWithoutPlan);
+
+      expect(
+        await TimesheetFacade.listPoolSchoolHolidays(pooled.user.id),
+      ).toEqual([
+        {
+          name: "Herbstferien",
+          startDate: "2025-09-29",
+          endDate: "2025-10-10",
+        },
+        {
+          name: "Tag der Deutschen Einheit",
+          startDate: "2025-10-03",
+          endDate: "2025-10-03",
+        },
+        { name: "Herbstferien", startDate: HOLIDAY, endDate: LAST_HOLIDAY },
+        { name: null, startDate: UNNAMED_DAY_OFF, endDate: UNNAMED_DAY_OFF },
+      ]);
+      expect(
+        await TimesheetFacade.listPoolSchoolHolidays(other.user.id),
+      ).toEqual([]);
+      expect(await TimesheetFacade.listPoolSchoolHolidays(sb.id)).toEqual([]);
     });
 
     it("is restored by an admin on a holiday", async () => {

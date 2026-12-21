@@ -44,6 +44,11 @@ substitutes, and export signed hours for billing to the cost bearers (_Kostentr√
 End-user documentation (German) lives in [`docs/`](docs/) as a Mintlify site. Preview it
 with `npm run docs:dev`.
 
+Developer documentation: [`AGENTS.md`](AGENTS.md) (how to work on this repository),
+[`docs-internal/ARCHITECTURE.md`](docs-internal/ARCHITECTURE.md), the decision log
+[`docs-internal/DECISIONS.md`](docs-internal/DECISIONS.md) and the generated
+[dependency diagram](docs-internal/architecture/dependency-graph.md) of use cases and features.
+
 ## Local setup
 
 ### Prerequisites

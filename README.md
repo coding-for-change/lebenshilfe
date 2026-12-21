@@ -185,12 +185,18 @@ or a Docker that does not answer within 15 seconds can leave a container behind;
 run that starts a database removes it. Other containers are never touched. Several runs
 can go in parallel: each gets its own container.
 
+Test files run in parallel. Each Vitest worker gets a database of its own on the test
+MySQL, named after the test database with the worker's number (`lebenshilfe_w1_test`,
+`lebenshilfe_w2_test`, …), so no two files empty the same tables. The run creates them
+with the migrations before the first test and drops them at the end.
+
 Without Docker and without `TEST_DATABASE_URL` the run **fails** and says so: the database
 tests never skip. To use a database of your own instead (as CI does), set
 `TEST_DATABASE_URL`; then nothing starts. Its name must end in `_test` or start with
 `test_` (any other name is refused), it needs the migrations, and its user must be able to
-read `performance_schema` (the lock tests watch lock waits there). A database you keep
-running also saves the container start of every run. With the `db` container running
+read `performance_schema` (the lock tests watch lock waits there) and to create and drop
+the workers' databases next to it. A database you keep running also saves the container
+start of every run. With the `db` container running
 (`docker compose up -d --wait db`):
 
 ```bash
@@ -200,7 +206,7 @@ npm run test:coverage
 ```
 
 Don't share one database between two runs at the same time: each empties the tables under
-the other. In CI the test job sets `TEST_DATABASE_URL` to its MySQL service; a missing one
+the other (and makes the workers' databases anew). In CI the test job sets `TEST_DATABASE_URL` to its MySQL service; a missing one
 fails the run there, without starting a container. There the tests' global setup also
 switches off the service's flushes to disk (`SET GLOBAL`); your own server keeps its
 settings.

@@ -53,10 +53,7 @@ import { CalendarMobileView } from "./calendar-mobile-view";
 import { WeeklyPlanDialog } from "./weekly-plan-dialog";
 import { resolveDay, type DayOverride, type PlanVersion } from "@/lib/schedule";
 import {
-  deleteAbsenceAction,
-  deleteAssignmentAction,
   listChildWeekEntriesAction,
-  updateAssignmentAction,
   resetDayScheduleAction,
   setDayScheduleAction,
 } from "../../actions";
@@ -95,12 +92,12 @@ function dayTotals(view: ReturnType<typeof buildChildDay>) {
   };
 }
 
-/** "Anna" / "Anna, Ben (Tandem)" / "Vertretung: Ben" / null = keine. */
+/** "Anna" / "Anna, Ben" / "Vertretung: Ben" / null = keine. */
 function coverersLabel(plan: PlanBox): string | null {
   if (plan.coverers.length === 0) return null;
   const names = plan.coverers.map((c) => c.name).join(", ");
   if (plan.coverers.some((c) => c.vertretung)) return `Vertretung: ${names}`;
-  return plan.coverers.some((c) => c.tandem) ? `${names} (Tandem)` : names;
+  return names;
 }
 
 type SchoolAssistantOption = { id: string; name: string };
@@ -127,7 +124,7 @@ type DragState = {
   endHour: number;
 } | null;
 
-export type EventKind = "schedule" | "assignment" | "absence";
+export type EventKind = "schedule" | "absence";
 
 const HOURS = Array.from(
   { length: END_HOUR - START_HOUR + 1 },
@@ -403,66 +400,33 @@ export function KinderWeekCalendar({
     [],
   );
 
-  async function handleDelete(layer: CalendarEvent["layer"], id: string) {
-    if (layer === "event") return;
-    try {
-      if (layer === "assignment") await runAction(deleteAssignmentAction(id));
-      else if (layer === "schedule") {
-        const weekday = dayPlans.findIndex((d) =>
-          d.blocks.some((b) => b.id === id),
-        );
-        if (weekday < 0) return;
-        await saveDay(
-          weekday,
-          dayPlans[weekday].blocks.filter((b) => b.id !== id),
-          "Block für diesen Tag entfernt.",
-        );
-        return;
-      } else await runAction(deleteAbsenceAction(id));
-      toast.success("Eintrag gelöscht.");
-      onChanged();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
-      );
-    }
+  // The grid shows Stundenplan blocks only; changing one changes that date.
+  async function handleDeleteBlock(id: string) {
+    const weekday = dayPlans.findIndex((d) =>
+      d.blocks.some((b) => b.id === id),
+    );
+    if (weekday < 0) return;
+    await saveDay(
+      weekday,
+      dayPlans[weekday].blocks.filter((b) => b.id !== id),
+      "Block für diesen Tag entfernt.",
+    );
   }
 
-  async function handleMove(
+  async function handleMoveBlock(
     ev: CalendarEvent,
     newStartHour: number,
     newEndHour: number,
   ) {
-    try {
-      const startTime = hoursToTime(newStartHour);
-      const endTime = hoursToTime(newEndHour);
-      if (ev.layer === "assignment") {
-        await runAction(
-          updateAssignmentAction(ev.id, {
-            weekday: ev.weekday,
-            startTime,
-            endTime,
-          }),
-        );
-      } else if (ev.layer === "schedule") {
-        await saveDay(
-          ev.weekday,
-          dayPlans[ev.weekday].blocks.map((b) =>
-            b.id === ev.id ? { ...b, startTime, endTime } : b,
-          ),
-          "Block für diesen Tag verschoben.",
-        );
-        return;
-      } else {
-        return;
-      }
-      toast.success("Verschoben.");
-      onChanged();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Verschieben fehlgeschlagen.",
-      );
-    }
+    const startTime = hoursToTime(newStartHour);
+    const endTime = hoursToTime(newEndHour);
+    await saveDay(
+      ev.weekday,
+      dayPlans[ev.weekday].blocks.map((b) =>
+        b.id === ev.id ? { ...b, startTime, endTime } : b,
+      ),
+      "Block für diesen Tag verschoben.",
+    );
   }
 
   const dragSelection = useMemo(() => {
@@ -596,7 +560,6 @@ export function KinderWeekCalendar({
                     </div>
                   ))}
                   <DayQuickAddSection
-                    weekday={weekday}
                     isoDate={isoDate}
                     childId={childId}
                     assignments={dayAssignments}
@@ -671,8 +634,8 @@ export function KinderWeekCalendar({
                         coverersLabel={coverersLabel(plan)}
                         vertretung={plan.coverers.some((c) => c.vertretung)}
                         entries={plan.entries}
-                        onMove={(s, e) => handleMove(ev, s, e)}
-                        onDelete={() => handleDelete("schedule", ev.id)}
+                        onMove={(s, e) => handleMoveBlock(ev, s, e)}
+                        onDelete={() => handleDeleteBlock(ev.id)}
                       />
                     ) : extra ? (
                       <EntryOnlyBox
@@ -739,7 +702,6 @@ export function KinderWeekCalendar({
                           weekday={dragSelection.weekday}
                           startHour={dragSelection.startHour}
                           endHour={dragSelection.endHour}
-                          schoolAssistantOptions={schoolAssistantOptions}
                           onSaved={() => {
                             setCreateOpen(false);
                             setDrag(null);

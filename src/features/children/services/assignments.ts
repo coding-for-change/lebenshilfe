@@ -1,113 +1,105 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@/generated/prisma";
 import { formatIsoDateUtc } from "@/lib/utils";
 import type { AssignmentSource } from "@/lib/assignments";
 
-export type AssignmentWithProfile = Prisma.ChildAssignmentGetPayload<{
-  include: { profile: true };
-}>;
-
-export async function listAssignmentsForChild(childId: string) {
-  return prisma.childAssignment.findMany({
-    where: { childId },
-    include: { profile: true },
-    orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
-  });
-}
-
-export async function listAssignmentsForUser(userId: string) {
-  return prisma.childAssignment.findMany({
-    where: { profile: { userId } },
-    include: { child: true },
-    orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
-  });
-}
-
-/** Valid-from date of the version older data and new Schulbegleiter start in. */
-export const FIRST_ASSIGNMENT_VERSION = new Date("2000-01-01T00:00:00.000Z");
+const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
 /**
- * The id of the Zuweisung version of one Schulbegleiter with one child that
- * is in effect on a date (latest validFrom <= date); creates the first
- * version (valid from 2000-01-01) when there is none yet.
+ * Saves a Zuweisung version of one Schulbegleiter with one child, valid from
+ * `validFrom`. Their versions starting on or after that date are replaced,
+ * and so is their own change of that very date (the change is made from
+ * it); earlier versions, and so past weeks, stay untouched. No blocks = no
+ * longer assigned from then on.
  */
-async function assignmentPlanIdOn(
-  childId: string,
-  profileId: string,
-  on: Date,
-): Promise<string> {
-  const plan = await prisma.assignmentPlan.findFirst({
-    where: { childId, profileId, validFrom: { lte: on } },
-    orderBy: { validFrom: "desc" },
-    select: { id: true },
-  });
-  if (plan) return plan.id;
-  const first = await prisma.assignmentPlan.upsert({
-    where: {
-      childId_profileId_validFrom: {
+export async function saveAssignmentPlanVersion(data: {
+  childId: string;
+  profileId: string;
+  validFrom: string;
+  blocks: { weekday: number; startTime: string; endTime: string }[];
+}) {
+  const { childId, profileId } = data;
+  const validFrom = isoToDate(data.validFrom);
+  return prisma.$transaction(async (tx) => {
+    await tx.assignmentPlan.deleteMany({
+      where: { childId, profileId, validFrom: { gte: validFrom } },
+    });
+    await tx.assignmentDay.deleteMany({
+      where: { childId, profileId, date: validFrom },
+    });
+    return tx.assignmentPlan.create({
+      data: {
         childId,
         profileId,
-        validFrom: FIRST_ASSIGNMENT_VERSION,
+        validFrom,
+        blocks: {
+          // Tandem is no longer set (the column stays for older data).
+          create: data.blocks.map((b) => ({
+            ...b,
+            childId,
+            profileId,
+            tandem: false,
+          })),
+        },
       },
-    },
-    create: { childId, profileId, validFrom: FIRST_ASSIGNMENT_VERSION },
-    update: {},
-    select: { id: true },
+    });
   });
-  return first.id;
-}
-
-/** Adds a window to the Zuweisung version in effect on `on`. */
-export async function createAssignment(
-  data: {
-    childId: string;
-    profileId: string;
-    weekday: number;
-    startTime: string;
-    endTime: string;
-    tandem: boolean;
-  },
-  on: Date,
-) {
-  const planId = await assignmentPlanIdOn(data.childId, data.profileId, on);
-  return prisma.childAssignment.create({ data: { ...data, planId } });
 }
 
 /**
- * Changes a window. Given to another Schulbegleiter, it moves to their
- * version in effect on `on`.
+ * Start dates of one Schulbegleiter's Zuweisung versions with a child on or
+ * after a date (replaced when saving from it).
  */
-export async function updateAssignment(
-  id: string,
-  data: Partial<{
-    profileId: string;
-    weekday: number;
-    startTime: string;
-    endTime: string;
-    tandem: boolean;
-  }>,
-  on: Date,
+export async function listAssignmentPlanVersionsFrom(
+  childId: string,
+  profileId: string,
+  dateIso: string,
 ) {
-  if (data.profileId) {
-    const row = await prisma.childAssignment.findUniqueOrThrow({
-      where: { id },
-      select: { childId: true, profileId: true },
-    });
-    if (row.profileId !== data.profileId) {
-      const planId = await assignmentPlanIdOn(row.childId, data.profileId, on);
-      return prisma.childAssignment.update({
-        where: { id },
-        data: { ...data, planId },
-      });
-    }
-  }
-  return prisma.childAssignment.update({ where: { id }, data });
+  return prisma.assignmentPlan.findMany({
+    where: { childId, profileId, validFrom: { gte: isoToDate(dateIso) } },
+    select: { validFrom: true },
+    orderBy: { validFrom: "asc" },
+  });
 }
 
-export async function deleteAssignmentById(id: string) {
-  await prisma.childAssignment.delete({ where: { id } });
+/**
+ * Replaces one Schulbegleiter's Zuweisung with a child on one date (no
+ * blocks = not there that day).
+ */
+export async function setAssignmentDay(data: {
+  childId: string;
+  profileId: string;
+  date: string;
+  blocks: { startTime: string; endTime: string }[];
+}) {
+  const { childId, profileId } = data;
+  const date = isoToDate(data.date);
+  return prisma.$transaction(async (tx) => {
+    const day = await tx.assignmentDay.upsert({
+      where: { childId_profileId_date: { childId, profileId, date } },
+      create: { childId, profileId, date },
+      update: {},
+    });
+    await tx.assignmentDayBlock.deleteMany({ where: { dayId: day.id } });
+    if (data.blocks.length > 0) {
+      await tx.assignmentDayBlock.createMany({
+        data: data.blocks.map((b) => ({ ...b, dayId: day.id })),
+      });
+    }
+    return day;
+  });
+}
+
+/** Removes a date's own Zuweisung: the weekly version applies again. */
+export async function deleteAssignmentDay(
+  childId: string,
+  profileId: string,
+  dateIso: string,
+) {
+  await prisma.assignmentDay.deleteMany({
+    where: { childId, profileId, date: isoToDate(dateIso) },
+  });
 }
 
 /** Zuweisungen of one Schulbegleiter with one child, with their account. */

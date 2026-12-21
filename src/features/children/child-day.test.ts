@@ -22,7 +22,7 @@ const anna: SerializedAssignment = {
   weekday: 0,
   startTime: "00:00",
   endTime: "23:59",
-  tandem: false,
+  source: "plan",
 };
 
 const benVertretung: SerializedVertretung = {
@@ -77,13 +77,46 @@ describe("buildChildDay", () => {
 
     expect(d.planBoxes).toHaveLength(1);
     expect(d.planBoxes[0].coverers).toEqual([
-      { name: "Anna", tandem: false, vertretung: false },
+      { name: "Anna", vertretung: false },
     ]);
     expect(fills(d)).toEqual([
       "planEntry 08:00-10:00",
       "planMissing 10:00-12:00",
     ]);
     expect(d.tint).toBeNull();
+  });
+
+  it("covers only the part of a block inside the Zuweisung windows", () => {
+    const d = day({
+      blocks: [{ id: "b1", startTime: "08:00", endTime: "13:00" }],
+      assignments: [
+        { ...anna, id: "a1", startTime: "08:00", endTime: "09:00" },
+        { ...anna, id: "a2", startTime: "11:00", endTime: "12:00" },
+      ],
+      pastUntil: 0,
+    });
+
+    // Anna is named once, however many windows she has in the block.
+    expect(d.planBoxes[0].coverers).toEqual([
+      { name: "Anna", vertretung: false },
+    ]);
+    expect(fills(d)).toEqual([
+      "planAssigned 08:00-09:00",
+      "planUnassigned 09:00-11:00",
+      "planAssigned 11:00-12:00",
+      "planUnassigned 12:00-13:00",
+    ]);
+  });
+
+  it("counts only the assigned part as missing once the time is over", () => {
+    const d = day({
+      assignments: [{ ...anna, startTime: "10:00", endTime: "12:00" }],
+    });
+
+    expect(fills(d)).toEqual([
+      "planUnassigned 08:00-10:00",
+      "planMissing 10:00-12:00",
+    ]);
   });
 
   it("leaves a block without Zuweisung on a date without one", () => {
@@ -95,7 +128,7 @@ describe("buildChildDay", () => {
   it("puts the substitute in place of the Zuweisung on a Vertretung day", () => {
     const d = day({ vertretungen: [benVertretung] });
     expect(d.planBoxes[0].coverers).toEqual([
-      { name: "Ben", tandem: false, vertretung: true },
+      { name: "Ben", vertretung: true },
     ]);
     expect(d.tint).toBe("vertretung");
   });

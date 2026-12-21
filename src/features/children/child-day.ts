@@ -29,7 +29,7 @@ export type EntryView = Span & {
   note: string | null;
 };
 
-export type Coverer = { name: string; tandem: boolean; vertretung: boolean };
+export type Coverer = { name: string; vertretung: boolean };
 
 export type PlanBox = Span & {
   /** The Stundenplan block; the box (start–end) may be longer when
@@ -92,42 +92,42 @@ export function buildChildDay(input: Input): ChildDay {
   const planBoxes: PlanBox[] = blocks.map((block) => {
     const span = { start: block.startTime, end: block.endTime };
     // A Vertretung replaces the Zuweisung that day. A sick Schulbegleiter
-    // without Vertretung leaves the block without Zuweisung.
-    const coverers: Coverer[] =
+    // without Vertretung leaves the block without Zuweisung. Only the time
+    // someone is there for is covered: a window over part of the block
+    // leaves the rest without Zuweisung.
+    const covering: (Span & Coverer)[] =
       input.vertretungen.length > 0
         ? input.vertretungen
-            .filter(
-              (v) =>
-                overlaps({ start: v.startTime, end: v.endTime }, span) &&
-                !isSick(v.substituteUserId),
-            )
+            .filter((v) => !isSick(v.substituteUserId))
             .map((v) => ({
+              start: v.startTime,
+              end: v.endTime,
               name: v.substituteUserName,
-              tandem: false,
               vertretung: true,
             }))
         : input.assignments
-            .filter(
-              (a) =>
-                overlaps({ start: a.startTime, end: a.endTime }, span) &&
-                !isSick(a.userId),
-            )
+            .filter((a) => !isSick(a.userId))
             .map((a) => ({
+              start: a.startTime,
+              end: a.endTime,
               name: a.userName,
-              tandem: a.tandem,
               vertretung: false,
             }));
+    const inBlock = covering.filter((c) => overlaps(c, span));
+    const coverers: Coverer[] = [
+      ...new Map(
+        inBlock.map((c) => [
+          `${c.name}|${c.vertretung}`,
+          { name: c.name, vertretung: c.vertretung },
+        ]),
+      ).values(),
+    ];
     const blockEntries = entries.filter((e) => overlaps(e, span));
     return {
       ...span,
       block,
       coverers,
-      fills: fillPlanBlock(
-        span,
-        coverers.length > 0 ? [span] : [],
-        blockEntries,
-        input.pastUntil,
-      ),
+      fills: fillPlanBlock(span, inBlock, blockEntries, input.pastUntil),
       entries: blockEntries,
     };
   });

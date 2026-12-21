@@ -50,7 +50,6 @@ export const getMapDataForDate = serverAction(
         assistants: dayAssignments.map((a) => ({
           profileId: a.profileId,
           name: a.userName,
-          tandem: a.tandem,
           startTime: a.startTime,
           endTime: a.endTime,
         })),

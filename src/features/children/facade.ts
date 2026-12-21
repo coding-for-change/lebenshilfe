@@ -2,7 +2,8 @@ import "server-only";
 
 import {
   AbsenceSchema,
-  AssignmentSchema,
+  AssignmentChangeSchema,
+  AssignmentDateSchema,
   CreateChildSchema,
   WeeklyPlanSchema,
   DayScheduleSchema,
@@ -10,7 +11,7 @@ import {
   UpdateVertretungSchema,
   VertretungSchema,
   type AbsenceInput,
-  type AssignmentInput,
+  type AssignmentChangeInput,
   type CreateChildInput,
   type WeeklyPlanInput,
   type DayScheduleInput,
@@ -28,11 +29,9 @@ import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
 import type { Event } from "@/generated/prisma";
 import {
-  createAssignment,
   createChild,
   createVertretungBlocks,
   deleteAbsenceById,
-  deleteAssignmentById,
   deleteChildById,
   deleteVertretungByChildAndDate,
   updateVertretungSubstituteForDate,
@@ -45,8 +44,6 @@ import {
   getVertretungCoverage,
   listAbsencesForChild,
   listAbsencesForChildrenInRange,
-  listAssignmentsForChild,
-  listAssignmentsForUser,
   listChildren,
   listVertretungenForUserAsSubstitute,
   listWorkEventsForChild,
@@ -56,13 +53,16 @@ import {
   loadScheduleSources,
   savePlanVersion,
   listPlanVersionsFrom,
+  listAssignmentPlanVersionsFrom,
+  saveAssignmentPlanVersion,
+  setAssignmentDay,
+  deleteAssignmentDay,
   setScheduleDay,
   deleteScheduleDay,
   findChildDayStatus,
   listWorkEventsForChildInRange,
   listChildCovererAccounts,
   listChildrenPlanForProfile,
-  updateAssignment,
   updateChild,
   upsertAbsence,
   createWorkEventAsAdmin,
@@ -91,16 +91,14 @@ import { formatIsoDateUtc } from "@/lib/utils";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
 import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
-import {
-  parseIsoDate,
-  todayBerlinUtcMidnight,
-  todayIsoBerlin,
-} from "@/lib/dates";
+import { parseIsoDate, todayIsoBerlin } from "@/lib/dates";
 import { isBilledEntryType } from "./billed-entries";
 import {
+  planForDate,
   resolveDay,
   resolveRange,
   resolveRangeDays,
+  weekdayOfIso,
   type DayOverride,
 } from "@/lib/schedule";
 import {
@@ -432,29 +430,79 @@ export const ChildrenFacade = {
     await deleteChildById(id);
   },
 
-  async listAssignments(childId: string) {
-    return listAssignmentsForChild(childId);
-  },
-
-  async listAssignmentsForUser(userId: string) {
-    return listAssignmentsForUser(userId);
-  },
-
-  async createAssignment(input: AssignmentInput) {
-    const parsed = AssignmentSchema.parse(input);
+  /**
+   * Sets one Schulbegleiter's Zuweisung with a child on a date: all their
+   * windows of that date (none = not there).
+   * - "day": that date only; other dates and the weekly versions stay.
+   * - "from": that weekday in every week from the date on. The version in
+   *   effect then keeps its other weekdays; later versions are replaced
+   *   (`listAssignmentVersionsFrom` lists them first). Not in the past,
+   *   like the weekly Stundenplan: that would rewrite weeks already worked.
+   * Dates changed for one day keep their own Zuweisung, except the date
+   * itself.
+   */
+  async changeAssignment(input: AssignmentChangeInput) {
+    const parsed = AssignmentChangeSchema.parse(input);
+    const { childId, profileId, date } = parsed;
     logBusinessEvent("CHILD_ASSIGNED", {
-      childId: parsed.childId,
-      profileId: parsed.profileId,
+      childId,
+      profileId,
+      date,
+      scope: parsed.scope,
+      windows: parsed.blocks.length,
     });
-    return createAssignment(parsed, todayBerlinUtcMidnight());
+    const blocks = parsed.blocks.map(({ startTime, endTime }) => ({
+      startTime,
+      endTime,
+    }));
+    if (parsed.scope === "day") {
+      await setAssignmentDay({ childId, profileId, date, blocks });
+      return;
+    }
+    if (date < todayIsoBerlin()) {
+      throw new UserError(
+        "„Ab diesem Datum“ darf nicht in der Vergangenheit liegen – einen vergangenen Tag ändern Sie mit „Nur dieser Tag“.",
+      );
+    }
+    const [source] = await loadAssignmentSources({
+      childIds: [childId],
+      profileId,
+    });
+    const weekday = weekdayOfIso(date);
+    const otherDays = (planForDate(source?.versions ?? [], date)?.blocks ?? [])
+      .filter((b) => b.weekday !== weekday)
+      .map((b) => ({
+        weekday: b.weekday,
+        startTime: b.startTime,
+        endTime: b.endTime,
+      }));
+    await saveAssignmentPlanVersion({
+      childId,
+      profileId,
+      validFrom: date,
+      blocks: [...otherDays, ...blocks.map((b) => ({ ...b, weekday }))],
+    });
   },
 
-  async updateAssignment(id: string, input: Partial<AssignmentInput>) {
-    return updateAssignment(id, input, todayBerlinUtcMidnight());
+  /** Drops a date's own Zuweisung: the weekly version applies again. */
+  async resetAssignmentDay(childId: string, profileId: string, date: string) {
+    const parsed = AssignmentDateSchema.parse({ childId, profileId, date });
+    await deleteAssignmentDay(parsed.childId, parsed.profileId, parsed.date);
   },
 
-  async deleteAssignment(id: string) {
-    await deleteAssignmentById(id);
+  /** Start dates of the Zuweisung versions a change from `date` replaces. */
+  async listAssignmentVersionsFrom(
+    childId: string,
+    profileId: string,
+    date: string,
+  ) {
+    const parsed = AssignmentDateSchema.parse({ childId, profileId, date });
+    const rows = await listAssignmentPlanVersionsFrom(
+      parsed.childId,
+      parsed.profileId,
+      parsed.date,
+    );
+    return rows.map((r) => formatIsoDateUtc(r.validFrom));
   },
 
   // ---------------------------------------------------------------------

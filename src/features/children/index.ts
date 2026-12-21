@@ -1,6 +1,6 @@
 export type {
   AbsenceInput,
-  AssignmentInput,
+  AssignmentChangeInput,
   CreateChildInput,
   DayScheduleInput,
   WeeklyPlanInput,

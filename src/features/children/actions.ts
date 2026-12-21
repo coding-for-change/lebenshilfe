@@ -9,7 +9,7 @@ import { downloadObject } from "@/lib/storage";
 import { ChildrenFacade } from "./facade";
 import type {
   AbsenceInput,
-  AssignmentInput,
+  AssignmentChangeInput,
   CreateChildInput,
   DayScheduleInput,
   WeeklyPlanInput,
@@ -61,31 +61,6 @@ export const deleteChildAction = serverAction(async (id: string) => {
   return { success: true as const };
 });
 
-export const createAssignmentAction = serverAction(
-  async (input: AssignmentInput) => {
-    await requireAdmin();
-    const created = await ChildrenFacade.createAssignment(input);
-    revalidatePath(ROUTE);
-    return { success: true as const, assignment: created };
-  },
-);
-
-export const updateAssignmentAction = serverAction(
-  async (id: string, input: Partial<AssignmentInput>) => {
-    await requireAdmin();
-    await ChildrenFacade.updateAssignment(id, input);
-    revalidatePath(ROUTE);
-    return { success: true as const };
-  },
-);
-
-export const deleteAssignmentAction = serverAction(async (id: string) => {
-  await requireAdmin();
-  await ChildrenFacade.deleteAssignment(id);
-  revalidatePath(ROUTE);
-  return { success: true as const };
-});
-
 // Stundenplan. The weekly plan is edited as a whole ("gültig ab"); the
 // calendar only changes single dates. The SB app ("/") shows the Stundenplan
 // too, so both routes are revalidated.
@@ -93,6 +68,36 @@ function revalidateSchedule() {
   revalidatePath(ROUTE);
   revalidatePath("/");
 }
+
+/**
+ * Sets one Schulbegleiter's Zuweisung with a child on a date, for that date
+ * only or from it on. The SB app ("/") shows the children of each date.
+ */
+export const changeAssignmentAction = serverAction(
+  async (input: AssignmentChangeInput) => {
+    await requireAdmin();
+    await ChildrenFacade.changeAssignment(input);
+    revalidateSchedule();
+    return { success: true as const };
+  },
+);
+
+export const resetAssignmentDayAction = serverAction(
+  async (childId: string, profileId: string, date: string) => {
+    await requireAdmin();
+    await ChildrenFacade.resetAssignmentDay(childId, profileId, date);
+    revalidateSchedule();
+    return { success: true as const };
+  },
+);
+
+/** Start dates of Zuweisung versions (on or after `date`) a change replaces. */
+export const listAssignmentVersionsFromAction = serverAction(
+  async (childId: string, profileId: string, date: string) => {
+    await requireAdmin();
+    return ChildrenFacade.listAssignmentVersionsFrom(childId, profileId, date);
+  },
+);
 
 export const saveWeeklyPlanAction = serverAction(
   async (input: WeeklyPlanInput) => {

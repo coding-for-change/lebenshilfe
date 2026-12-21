@@ -7,7 +7,7 @@ import { FUTURE_DATE_ERROR, assertNotFutureDate } from "./future-date";
 // summer time.
 
 const MESSAGE =
-  "Für einen Tag in der Zukunft kannst du nur Krankmeldungen eintragen.";
+  "Für einen Tag in der Zukunft können Sie nur Krankmeldungen eintragen.";
 
 function at(now: string) {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });

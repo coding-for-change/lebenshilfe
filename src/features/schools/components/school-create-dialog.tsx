@@ -97,7 +97,7 @@ export function SchoolCreateDialog({
         <DialogHeader>
           <DialogTitle>Neue Schule anlegen</DialogTitle>
           <DialogDescription>
-            Suche per Google Maps oder Name manuell eintragen.
+            Suchen Sie per Google Maps oder tragen Sie den Namen manuell ein.
           </DialogDescription>
         </DialogHeader>
 

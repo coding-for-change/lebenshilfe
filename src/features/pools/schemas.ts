@@ -47,7 +47,7 @@ export const POOL_DELETION_CONFIRMATION_PHRASE =
   "Ich bestätige, dass diese Stunden danach nicht mehr abgerechnet werden können.";
 
 export const POOL_DELETION_CONFIRMATION_MISMATCH =
-  "Bitte gib den Bestätigungssatz ein, um den Pool mit seinen unterschriebenen Stunden zu löschen.";
+  "Bitte geben Sie den Bestätigungssatz ein, um den Pool mit seinen unterschriebenen Stunden zu löschen.";
 
 /** True when `typed` is the confirmation sentence, give or take case, umlauts and spaces. */
 export function matchesPoolDeletionConfirmation(

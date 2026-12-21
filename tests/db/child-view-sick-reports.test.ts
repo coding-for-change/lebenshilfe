@@ -42,11 +42,11 @@ const NEXT_MONDAY = "2026-11-09";
 const SICK_NOTE = "Fieber, Eltern haben angerufen";
 
 const NOT_ASSIGNED = "Ein Kind ist diesem Konto nicht zugewiesen.";
-const NOT_YOURS = "Krankmeldung nicht gefunden oder nicht von dir erstellt.";
+const NOT_YOURS = "Krankmeldung nicht gefunden oder nicht von Ihnen erstellt.";
 const TOO_LATE =
   "Rücknahme ist nur bis zum Tag der Abwesenheit oder am Tag der Meldung möglich.";
 const ALREADY_SICK_TO_SCHULBEGLEITER =
-  "Das Kind ist für diesen Tag bereits krank gemeldet. Du musst es nicht noch einmal melden.";
+  "Das Kind ist für diesen Tag bereits krank gemeldet. Sie müssen es nicht noch einmal melden.";
 const ALREADY_SICK_TO_ADMIN =
   "Das Kind ist für diesen Tag bereits krank gemeldet. Der vorhandene Krankheitstag bleibt unverändert.";
 

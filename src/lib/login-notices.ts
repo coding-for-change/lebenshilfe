@@ -7,7 +7,7 @@ export const LOGIN_NOTICE = {
 
 const TEXTS: Record<string, string> = {
   [LOGIN_NOTICE.INVITATION_ACCEPTED]:
-    "Du hast deine Einladung bereits angenommen. Melde dich mit deiner E-Mail-Adresse und deinem Passwort an.",
+    "Sie haben Ihre Einladung bereits angenommen. Melden Sie sich mit Ihrer E-Mail-Adresse und Ihrem Passwort an.",
 };
 
 export function loginNoticeText(key: unknown): string | undefined {

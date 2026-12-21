@@ -192,7 +192,7 @@ describe("ConfirmChangesDialog", () => {
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        "Die Änderung wurde inzwischen noch einmal angepasst. Bitte prüfe sie erneut.",
+        "Die Einträge haben sich inzwischen geändert. Bitte prüfen Sie sie erneut.",
       ),
     );
     expect(refresh).toHaveBeenCalledTimes(1);

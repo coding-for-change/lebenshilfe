@@ -43,6 +43,7 @@ import {
   createVertretung,
   databaseSnapshot,
   describeDb,
+  legacyMoveToAnotherPerson,
   ok,
   resetDatabase,
   shownVersion,
@@ -1413,20 +1414,15 @@ describeDb("Vertretung and indirect-service requests", () => {
         endTime: "15:00",
         signatureKey: "signatures/events/other.png",
       });
-      // An admin moves the Vertretung entry to the other Schulbegleiter, who
-      // confirms it. The correction is still linked to the request, so only
-      // the filter on the Schulbegleiter keeps it out.
-      actAs(admin);
-      ok(
-        await updateWorkEventAsAdminAction(entry.id, {
-          version: await shownVersion(entry.id),
-          userId: other.id,
-        }),
-      );
-      const moved = await prisma.event.findFirstOrThrow({
-        where: { replacesEventId: entry.id },
+      // An admin moved the Vertretung entry to the other Schulbegleiter
+      // (refused since 2026-12-21; old data still has it), who confirms it.
+      // The correction is still linked to the request, so only the filter on
+      // the Schulbegleiter keeps it out.
+      const moved = await legacyMoveToAnotherPerson(entry.id, other.id, admin);
+      expect(moved).toMatchObject({
+        replacesEventId: entry.id,
+        requestId: request.id,
       });
-      expect(moved.requestId).toBe(request.id);
       actAs(other);
       ok(
         await confirmWorkEventsAction({

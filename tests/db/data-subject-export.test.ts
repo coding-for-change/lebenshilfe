@@ -30,6 +30,7 @@ import {
   createSchoolAssistant,
   createUser,
   describeDb,
+  legacyMoveToAnotherPerson,
   ok,
   resetDatabase,
   SIGNATURE,
@@ -475,12 +476,8 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     const entry = await prisma.event.findFirstOrThrow({
       where: { userId: sb.user.id, date: new Date("2026-11-09") },
     });
-    ok(
-      await updateWorkEventAsAdminAction(entry.id, {
-        version: await shownVersion(entry.id),
-        userId: other.user.id,
-      }),
-    );
+    // Refused since 2026-12-21; old data still has such entries.
+    await legacyMoveToAnotherPerson(entry.id, other.user.id, admin);
 
     actAs(owner);
     const { data, text } = unzip(
@@ -592,16 +589,13 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       expect(text).not.toContain(restored.key);
     });
 
-    /** An admin moves an (unsigned) entry to another Schulbegleiter. */
+    /**
+     * An admin moved an (unsigned) entry to another Schulbegleiter: refused
+     * since 2026-12-21, but old data still has such entries.
+     */
     async function moveTo(entryId: string) {
       const other = await createSchoolAssistant();
-      actAs(admin);
-      ok(
-        await updateWorkEventAsAdminAction(entryId, {
-          version: await shownVersion(entryId),
-          userId: other.user.id,
-        }),
-      );
+      await legacyMoveToAnotherPerson(entryId, other.user.id, admin);
       return other;
     }
 

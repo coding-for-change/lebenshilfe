@@ -152,10 +152,12 @@ export async function runInEntryTransaction<T>(
  * same millisecond. A deleted entry is never edited: a "correction" of an
  * entry the Schulbegleiter withdrew could be taken back, and the withdrawn
  * hours would count again with the old signature (review of #380, D1).
+ * The entry keeps its Schulbegleiter: `input.userId` is never written (the
+ * facade refuses a different one).
  */
 export async function updateWorkEventAsAdmin(
   existing: Event,
-  input: UpdateWorkEventInput,
+  input: Omit<UpdateWorkEventInput, "userId">,
   actor: AuditActor,
   tx: Db,
 ) {
@@ -177,7 +179,7 @@ export async function updateWorkEventAsAdmin(
     const replacement = await tx.event.create({
       data: {
         childId: existing.childId,
-        userId: input.userId ?? existing.userId,
+        userId: existing.userId,
         type: existing.type,
         date: input.date
           ? new Date(`${input.date}T00:00:00.000Z`)
@@ -210,7 +212,6 @@ export async function updateWorkEventAsAdmin(
   const { count } = await tx.event.updateMany({
     where: claim,
     data: {
-      userId: input.userId ?? undefined,
       date: input.date ? new Date(`${input.date}T00:00:00.000Z`) : undefined,
       startTime: input.startTime !== undefined ? input.startTime : undefined,
       endTime: input.endTime !== undefined ? input.endTime : undefined,

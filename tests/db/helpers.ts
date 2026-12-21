@@ -9,6 +9,7 @@ import {
   type PrismaClient,
 } from "@/generated/prisma";
 import type { ActionResult } from "@/lib/action-result";
+import { auditActor, entryAudit, entryChanges, recordAudit } from "@/lib/audit";
 import { entryVersion } from "@/lib/entry-version";
 import type { TestUser } from "../session";
 import { isTestDatabaseName, requireTestDatabaseUrl } from "../test-database";
@@ -59,6 +60,9 @@ import { isTestDatabaseName, requireTestDatabaseUrl } from "../test-database";
 // - createInvitation with role SCHOOL_ASSISTANT: an invitation without the
 //   pending profile the app always creates first (use
 //   createInvitedSchoolAssistant for the real thing).
+// - legacyMoveToAnotherPerson: an entry an admin's edit gave to another
+//   Schulbegleiter, which the app refuses since 2026-12-21 but old data
+//   still has.
 //
 // Origin: describeDb and resetDatabase from tests/db/helpers.ts on
 // feat/data-subject-export (#381). createUser, createSchoolAssistant,
@@ -293,6 +297,69 @@ export async function signedEntry(data: EntryData) {
   return createEntry({
     signatureKey: `signatures/events/${data.userId}/${randomUUID()}.png`,
     ...data,
+  });
+}
+
+/**
+ * What an admin's edit stored when it gave the entry `entryId` to the user
+ * `toUserId`, with its audit records, before such an edit was refused
+ * (2026-12-21, ChildrenFacade.updateWorkEventAsAdmin): old data still has
+ * it. A signed entry was soft-deleted and replaced by an unsigned correction
+ * of the other person, linked to the same request; an unsigned one changed
+ * hands in place. Returns the entry that is the other person's now.
+ *
+ * Unlike the app: the app no longer makes such entries.
+ */
+export async function legacyMoveToAnotherPerson(
+  entryId: string,
+  toUserId: string,
+  admin: TestUser,
+) {
+  const actor = auditActor(admin);
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.event.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    if (existing.signatureKey) {
+      await tx.event.update({
+        where: { id: entryId },
+        data: { deleted: true },
+      });
+      const replacement = await tx.event.create({
+        data: {
+          childId: existing.childId,
+          userId: toUserId,
+          type: existing.type,
+          date: existing.date,
+          startTime: existing.startTime,
+          endTime: existing.endTime,
+          note: existing.note,
+          replacesEventId: existing.id,
+          requestId: existing.requestId,
+        },
+      });
+      await recordAudit(tx, [
+        entryAudit("ENTRY_UPDATED", actor, existing, {
+          mode: "replaced",
+          replacementEventId: replacement.id,
+          ...entryChanges(existing, replacement),
+        }),
+        entryAudit("ENTRY_CREATED", actor, replacement),
+      ]);
+      return replacement;
+    }
+    const moved = await tx.event.update({
+      where: { id: entryId },
+      data: { userId: toUserId },
+    });
+    await recordAudit(
+      tx,
+      entryAudit("ENTRY_UPDATED", actor, existing, {
+        mode: "in-place",
+        ...entryChanges(existing, moved),
+      }),
+    );
+    return moved;
   });
 }
 

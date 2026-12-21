@@ -85,7 +85,9 @@ export function describeDb(name: string, tests: () => void): void {
 
 /**
  * Empties every table except Prisma's migration history. It asks the database
- * for the tables, so tables added by later migrations are emptied too.
+ * for the tables, so tables added by later migrations are emptied too. Only
+ * tables with a row get a DELETE: one query looks into all of them at once,
+ * and most tests write to a few tables only.
  * It refuses to run on a database without a test name (tests/test-database.ts),
  * whoever calls it. `client` is for the tests of this function.
  */
@@ -104,13 +106,26 @@ export async function resetDatabase(client: PrismaClient = prisma) {
     const tables = await tx.$queryRawUnsafe<{ name: string }[]>(
       "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> '_prisma_migrations' ORDER BY table_name",
     );
+    if (tables.length === 0) return;
+    const withRows = (
+      await tx.$queryRawUnsafe<{ name: string }[]>(
+        tables
+          .map(
+            ({ name }) => `(SELECT '${name}' AS name FROM \`${name}\` LIMIT 1)`,
+          )
+          .join(" UNION ALL "),
+      )
+    )
+      .map(({ name }) => name)
+      .sort();
+    if (withRows.length === 0) return;
     await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 0");
     // A failed DELETE rolls the transaction back, but not this session
     // setting: without the finally the pooled connection would keep foreign
     // key checks off for the tests that use it next.
     try {
-      for (const { name } of tables) {
-        await tx.$executeRawUnsafe(`DELETE FROM \`${name}\``);
+      for (const table of withRows) {
+        await tx.$executeRawUnsafe(`DELETE FROM \`${table}\``);
       }
     } finally {
       await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 1");

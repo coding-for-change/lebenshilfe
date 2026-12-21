@@ -20,8 +20,10 @@ import { CONFIRMATION_OUTDATED } from "../entries-awaiting-confirmation";
 // billed only once the Schulbegleiter has confirmed them with a signature. The
 // real signature dialog is used.
 const confirmWorkEvents = vi.hoisted(() => vi.fn());
+const rejectCorrection = vi.hoisted(() => vi.fn());
 vi.mock("../actions", () => ({
   confirmWorkEventsAction: confirmWorkEvents,
+  rejectCorrectionAction: rejectCorrection,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 // The page's entries are loaded again with router.refresh().
@@ -202,6 +204,24 @@ describe("ConfirmChangesDialog", () => {
     expect(confirmDialog()).toBeVisible();
     expect(onConfirmed).not.toHaveBeenCalled();
     expect(onLater).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  // After any refused "Ablehnen" the list is loaded again, so a correction
+  // that can no longer be rejected is gone or shows its current state.
+  it("loads the entries again after a refused rejection and shows the reason", async () => {
+    const reason =
+      "Die Korrektur kann nicht abgelehnt werden: Die Korrektur wurde bereits zurückgenommen.";
+    rejectCorrection.mockResolvedValue({ ok: false, error: reason });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const user = userEvent.setup();
+    renderDialog([{ ...CORRECTION, isCorrection: true }]);
+
+    await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason));
+    expect(rejectCorrection).toHaveBeenCalledWith("event-1");
+    expect(refresh).toHaveBeenCalledTimes(1);
     expect(toast.success).not.toHaveBeenCalled();
   });
 

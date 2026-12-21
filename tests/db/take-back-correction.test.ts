@@ -1262,7 +1262,7 @@ describeDb("taking back a correction", () => {
     expect(results.find((r) => !r.ok)).toMatchObject({
       ok: false,
       error: expect.stringMatching(
-        /^(Die Korrektur kann nicht abgelehnt werden: Die Verwaltung hat die Korrektur inzwischen zurückgenommen\.|Die Korrektur kann nicht zurückgenommen werden: Sie ist gelöscht\.)$/,
+        /^(Die Korrektur kann nicht abgelehnt werden: Die Korrektur wurde bereits zurückgenommen\.|Die Korrektur kann nicht zurückgenommen werden: Sie ist gelöscht\.)$/,
       ),
     });
     expect(

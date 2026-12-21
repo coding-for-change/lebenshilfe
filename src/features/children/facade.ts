@@ -278,11 +278,17 @@ async function checkCorrectionTakeBack(
         : why,
     ),
   });
+  // For the Schulbegleiter first what the entry is: a signed or deleted entry
+  // that is no correction is not "a correction already confirmed".
+  if (forSchulbegleiter && !correction.replacesEventId) {
+    return refuse("Dieser Eintrag ist keine Korrektur.");
+  }
   if (correction.deleted) {
     return {
       refusal: toAdmin(
+        // Whoever deleted it: the admin's take-back or their own rejection.
         forSchulbegleiter
-          ? "Die Verwaltung hat die Korrektur inzwischen zurückgenommen."
+          ? "Die Korrektur wurde bereits zurückgenommen."
           : "Sie ist gelöscht.",
       ),
     };
@@ -310,7 +316,11 @@ async function checkCorrectionTakeBack(
   if (versions.some((v) => v.id !== correction.id && !v.deleted)) {
     return refuse("Von diesem Eintrag gilt noch eine andere Version.");
   }
-  if (!correction.childId) return refuse("Sie gehört zu keinem Kind.");
+  if (!correction.childId) {
+    return forSchulbegleiter
+      ? refuse("Die Korrektur gehört zu keinem Kind.")
+      : refuse("Sie gehört zu keinem Kind.");
+  }
   const overlapping = await findOverlappingEntries(
     {
       userId: predecessor.userId,

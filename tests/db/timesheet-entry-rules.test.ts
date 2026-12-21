@@ -1042,9 +1042,10 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       it.each([
         {
           // Signed is checked first: nothing signed is ever withdrawn.
+          // Not a correction: never "the correction is already confirmed".
           what: "an own signed entry",
           entry: () => signedEntry({ userId: sb.id, childId: ben }),
-          error: `${CANNOT_REJECT} Sie haben die Korrektur bereits bestätigt.`,
+          error: `${CANNOT_REJECT} Dieser Eintrag ist keine Korrektur. Bitte wenden Sie sich an die Verwaltung.`,
         },
         {
           what: "an entry an admin created",
@@ -1072,7 +1073,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
             ok(await rejectCorrectionAction(correction.id));
             return correction;
           },
-          error: `${CANNOT_REJECT} Die Verwaltung hat die Korrektur inzwischen zurückgenommen.`,
+          error: `${CANNOT_REJECT} Die Korrektur wurde bereits zurückgenommen.`,
         },
       ])("refuses $what, and changes nothing", async ({ entry, error }) => {
         const { id } = await entry();
@@ -1152,7 +1153,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
 
         expect(await rejectCorrectionAction(correction.id)).toEqual({
           ok: false,
-          error: `${CANNOT_REJECT} Sie gehört zu keinem Kind. Bitte wenden Sie sich an die Verwaltung.`,
+          error: `${CANNOT_REJECT} Die Korrektur gehört zu keinem Kind. Bitte wenden Sie sich an die Verwaltung.`,
         });
       });
 

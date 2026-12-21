@@ -50,6 +50,7 @@ export async function listChildrenPlanForProfile(
           startTime: true,
           endTime: true,
           substituteProfileId: true,
+          replacedProfileId: true,
         },
       },
       absences: { where: { date: inRange }, select: { date: true } },

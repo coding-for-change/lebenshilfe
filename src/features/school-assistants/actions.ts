@@ -129,6 +129,10 @@ export const getSchoolAssistantWeekAction = serverAction(
           startTime: v.startTime,
           endTime: v.endTime,
           bySelf: v.substituteProfileId === profile.id,
+          replacesSelf:
+            v.substituteProfileId !== profile.id &&
+            (v.replacedProfileId === null ||
+              v.replacedProfileId === profile.id),
         })),
         absenceDates: c.absences.map((a) => formatIsoDateUtc(a.date)),
       })),

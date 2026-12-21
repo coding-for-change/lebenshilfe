@@ -1,6 +1,7 @@
 import {
   entryOnlyRanges,
   fillPlanBlock,
+  intersectSpans,
   overlaps,
   toMin,
   type Fill,
@@ -13,12 +14,13 @@ import type { SerializedSchoolAssistantWeek } from "./serialize";
 /**
  * Week model of the admin's read-only Stundenplan of one Schulbegleiter,
  * with the same look as the child calendar (`@/lib/calendar-fill`):
- * - planned: the child's Stundenplan of the date where the Schulbegleiter has
- *   a Zuweisung (clipped to its window), or all of it when they cover a
- *   Vertretung. A date with a Stundenplan but no blocks has no school, so
- *   nothing is planned. Only when the child has no Stundenplan at all do the
- *   Zuweisung window / Vertretung times count (never the whole-day
- *   placeholder 00:00–23:59);
+ * - planned: the child's Stundenplan of the date within the Schulbegleiter's
+ *   Zuweisung windows, unless a Vertretung replaces them that day; plus the
+ *   time of the Vertretungen they cover (its times within the Stundenplan).
+ *   A date with a Stundenplan but no blocks has no school, so nothing is
+ *   planned. Only when the child has no Stundenplan at all do the Zuweisung
+ *   window / Vertretung times count (never the whole-day placeholder
+ *   00:00–23:59);
  * - entries outside the planned time are separate red boxes.
  * Nothing is planned for a child on its holidays or sick days, or when
  * someone else covers it; those show as notes in the day header. When the
@@ -122,8 +124,10 @@ export function buildSchoolAssistantWeek(
         (h) => date >= h.startDate && date <= h.endDate,
       );
       const absent = child.absenceDates.includes(date);
-      const replaced =
-        regular.length > 0 && own.length === 0 && dayV.some((v) => !v.bySelf);
+      // Someone else's Vertretung for this Schulbegleiter (or, older data,
+      // for everyone assigned) takes over their Zuweisung that day.
+      const selfReplaced = dayV.some((v) => !v.bySelf && v.replacesSelf);
+      const replaced = regular.length > 0 && own.length === 0 && selfReplaced;
       // Not involved today (no Zuweisung that date, no own Vertretung):
       // only entries may show, as entries without Stundenplan.
       const involved = regular.length > 0 || own.length > 0;
@@ -153,23 +157,13 @@ export function buildSchoolAssistantWeek(
       // date says WHEN; Zuweisung and Vertretung only say WHO. A date with a
       // Stundenplan but no blocks has no school: nothing is planned.
       const planned: (Span & { vertretung: boolean })[] = [];
-      if (involved && !absent && !holiday && !replaced) {
+      if (involved && !absent && !holiday) {
         const schedule = child.scheduleDays.find((d) => d.date === date);
         const blocks = (schedule?.blocks ?? []).map((b) => ({
           start: b.startTime,
           end: b.endTime,
         }));
-        if (own.length > 0) {
-          // Covering a Vertretung: the whole Stundenplan of the date. Without
-          // any Stundenplan, the Vertretung's own times (not the whole-day
-          // placeholder).
-          const spans = schedule
-            ? blocks
-            : own
-                .map((v) => ({ start: v.startTime, end: v.endTime }))
-                .filter((v) => !isWholeDay(v));
-          for (const p of spans) planned.push({ ...p, vertretung: true });
-        } else {
+        if (!selfReplaced) {
           for (const a of regular) {
             const window = { start: a.startTime, end: a.endTime };
             if (schedule) {
@@ -183,6 +177,17 @@ export function buildSchoolAssistantWeek(
             }
           }
         }
+        // Covering a Vertretung: its times within the Stundenplan of the
+        // date. Without any Stundenplan, its own times (not the whole-day
+        // placeholder).
+        const ownTimes = own.map((v) => ({
+          start: v.startTime,
+          end: v.endTime,
+        }));
+        const spans = schedule
+          ? intersectSpans(ownTimes, blocks)
+          : ownTimes.filter((v) => !isWholeDay(v));
+        for (const p of spans) planned.push({ ...p, vertretung: true });
       }
 
       const entries: SbEntry[] = data.entries

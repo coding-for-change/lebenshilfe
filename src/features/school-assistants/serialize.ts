@@ -74,6 +74,11 @@ export type SerializedSchoolAssistantWeek = {
       endTime: string;
       /** true = this Schulbegleiter covers; false = someone else does. */
       bySelf: boolean;
+      /**
+       * Someone else's Vertretung that replaces this Schulbegleiter (or,
+       * older data, everyone assigned that day).
+       */
+      replacesSelf: boolean;
     }[];
     absenceDates: string[];
   }[];

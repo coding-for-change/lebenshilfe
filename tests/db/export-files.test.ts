@@ -6,6 +6,7 @@ import {
   generateCostBearerExportAction,
   generatePoolExportAction,
 } from "@/features/kostentraeger-export/actions";
+import type { ExportRequest } from "@/features/kostentraeger-export/schemas";
 import { actAs, type TestUser } from "../session";
 import { csvRows } from "../files";
 import { imagesInFile, pageText, readPdf, type PdfImage } from "../pdf";
@@ -761,6 +762,86 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
       indirect: "3,00",
       total: "9,50",
     });
+  });
+
+  // Decided 2026-12-21: per Schulbegleiter, the top-up is split in whole
+  // hundredths of an hour by the largest remainder, so the shares the sheets
+  // print add up to what the combined export prints, and each Excel cell
+  // holds the number it shows. Exact shares printed 3,33 three times, 9,99.
+  it("prints shares of the approved hours that add up to the combined export's: 10 h between three is 3,34 + 3,33 + 3,33", async () => {
+    await prisma.child.update({
+      where: { id: childId },
+      data: { approvedIndirectHours: 10 },
+    });
+    const alex = (await namedAssistant("Alex Muster")).user;
+    const lina = (await namedAssistant("Lina Probe")).user;
+    // One hour of indirect service each, so the three weigh the same. Sam
+    // works first, so the order of the entries does not decide the tie.
+    for (const [userId, date] of [
+      [sb.id, "2026-11-02"],
+      [lina.id, "2026-11-03"],
+      [alex.id, "2026-11-04"],
+    ]) {
+      await signedEntry({
+        userId,
+        childId,
+        type: EventType.INDIRECT,
+        date,
+        startTime: "13:00",
+        endTime: "14:00",
+      });
+    }
+    actAs(admin);
+    const exported = async (overrides: Partial<ExportRequest>) =>
+      ok(
+        await generateCostBearerExportAction(
+          childExport(childId, { fillWithIndirect: true, ...overrides }),
+        ),
+      ).files;
+
+    const [combinedCsv] = await exported({});
+    const sheetsCsv = await exported({ scope: "per-assistant" });
+    const sheetsXlsx = await exported({
+      scope: "per-assistant",
+      format: "xlsx",
+    });
+
+    // Logged 3 h, approved 10 h: the combined export prints 10,00. Per
+    // Schulbegleiter, 1000 hundredths in three are 333 each and one left
+    // over; the remainders are equal, so it goes to the first sheet, Alex's
+    // (by name): 3,34 + 3,33 + 3,33 = 10,00.
+    expect(csvMonth(combinedCsv)).toMatchObject({
+      indirect: "10,00",
+      total: "10,00",
+    });
+    expect(sheetsCsv.map((file) => file.filename)).toEqual([
+      "Einsatznachweis_Mia_Testkind_Alex_Muster_2026-11.csv",
+      "Einsatznachweis_Mia_Testkind_Lina_Probe_2026-11.csv",
+      "Einsatznachweis_Mia_Testkind_Sam_Beispiel_2026-11.csv",
+    ]);
+    const printed = sheetsCsv.map((file) => csvMonth(file));
+    expect(printed.map((month) => [month.indirect, month.total])).toEqual([
+      ["3,34", "3,34"],
+      ["3,33", "3,33"],
+      ["3,33", "3,33"],
+    ]);
+    const inHundredths = (value: string) => Number(value.replace(",", ""));
+    expect(
+      printed.reduce((sum, month) => sum + inHundredths(month.indirect), 0),
+    ).toBe(inHundredths(csvMonth(combinedCsv).indirect));
+    // The Excel cells hold the very numbers the sheets print.
+    const cells = sheetsXlsx.map((file) => {
+      const [sheet] = readXlsx(Buffer.from(file.base64, "base64")).sheets;
+      const rows = [...sheetRows(sheet).values()];
+      return ["Indirekte Leistung", "Gesamt:"].map(
+        (label) => rows.find((row) => row[2] === label)?.[3],
+      );
+    });
+    expect(cells).toEqual([
+      [3.34, 3.34],
+      [3.33, 3.33],
+      [3.33, 3.33],
+    ]);
   });
 });
 

@@ -658,12 +658,13 @@ describeDb("admin corrections: what the export bills", () => {
             isCorrection: true,
           },
         ],
+        handedOverMonth: null,
       },
     );
     // Nothing for an entry with no other version.
     expect(
       ok(await previewRestoreWorkEventAsAdminAction(unrelated.id)),
-    ).toEqual({ withdrawals: [] });
+    ).toEqual({ withdrawals: [], handedOverMonth: null });
     // Asking changes nothing.
     expect(await databaseSnapshot()).toEqual(before);
 
@@ -685,6 +686,7 @@ describeDb("admin corrections: what the export bills", () => {
             isCorrection: true,
           }),
         ],
+        handedOverMonth: null,
       },
     );
   });

@@ -40,6 +40,7 @@ import {
 } from "@/lib/billed-minutes";
 import { isWeekend, spanMinutes } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
+import { splitInHundredths } from "./shares";
 
 function utcDate(year: number, month: number, day: number): Date {
   return new Date(Date.UTC(year, month - 1, day));
@@ -87,27 +88,48 @@ function sumMinutesInMonth(
 }
 
 /**
- * Splits `total` across slots in proportion to `weights`, exactly: no share
- * is rounded, so the shares add up to `total` (#410). The weights add up to
- * more than 0 (monthlyFillTargets weighs an equal split as 1 each).
+ * Whole hundredths of an hour in `hours`. The approved hours are stored with
+ * two decimals (Decimal(6, 2)), so this is exact: 3.34 h is 334.
  */
-function shareExactly(total: number, weights: number[]): number[] {
-  const sumWeights = weights.reduce((sum, w) => sum + w, 0);
-  return weights.map((w) => (total * w) / sumWeights);
+function toHundredths(hours: number): number {
+  return Math.round(hours * 100);
 }
 
 /**
- * Per-month, per-Schulbegleiter share of the auffüllen budget. Weighted by
- * each assistant's logged INDIRECT minutes; falls back to logged WORK
- * minutes; finally an equal split. The shares are exact (#410), so the sheets
- * bill exactly what the combined export bills:
- * - With logged indirect time, each share is the approved hours times the
- *   assistant's part of it. When the approved hours are more than was
- *   logged, every share is above what its assistant logged, and the shares
- *   add up to the approved hours. When less, every share is below, so each
- *   sheet bills what was logged (buildMonth never bills less), as the
- *   combined export does.
- * - Without, nobody logged any, and the shares add up to the approved hours.
+ * Whether `hundredths` of an hour are more than `minutes`, counted in whole
+ * numbers: k hundredths are k × 60 / 100 minutes.
+ */
+function isMoreThan(hundredths: number, minutes: number): boolean {
+  return hundredths * 60 > minutes * 100;
+}
+
+/**
+ * Per-month, per-Schulbegleiter share of the auffüllen target, in whole
+ * hundredths of an hour, as `fillTarget` is. Weighted by each assistant's
+ * logged INDIRECT minutes; falls back to logged WORK minutes; finally an
+ * equal split. `assistants` come in sheet order (bySheetOrder).
+ *
+ * The shares are whole hundredths, split by the largest remainder with ties
+ * in sheet order (decided 2026-12-21; exact before, #410), so what the sheets
+ * print adds up to what the combined export prints (but for the rare case
+ * below): 10 h between three is 3,34 + 3,33 + 3,33 = 10,00, not 3,33 three
+ * times. What the sheets bill
+ * (buildMonth bills the share, or what was logged when that is more):
+ * - Approved hours no more than was logged in the month: nothing is topped
+ *   up, every share is 0 and each sheet bills what its Schulbegleiter
+ *   logged, together exactly what the combined export bills. (A share
+ *   rounded up could otherwise bill up to a hundredth more than was logged.)
+ * - Approved hours more than was logged (always so when nobody logged
+ *   indirect time): each sheet bills its share, and the shares add up to
+ *   the approved hours, which the combined export bills. A rare
+ *   consequence of this simple rule (the hundredths left over go by
+ *   remainder only, not to whoever would fall below what they logged): a
+ *   share can round down below what its Schulbegleiter logged, only when
+ *   their part of the top-up is under a hundredth of an hour. That sheet
+ *   then prints and bills what was logged, less than a hundredth more than
+ *   its share, so the sheets bill up to 0,01 h per such Schulbegleiter more
+ *   than the combined export. With four or more sheets their printed values
+ *   can then also add up to 0,01 more (22,58 against 22,57).
  */
 function monthlyFillTargets(
   fillTarget: number | null,
@@ -124,6 +146,10 @@ function monthlyFillTargets(
   );
   const totalIndirect = indirect.reduce((sum, minutes) => sum + minutes, 0);
 
+  if (!isMoreThan(fillTarget, totalIndirect)) {
+    return assistants.map(() => 0);
+  }
+
   let weights: number[];
   if (totalIndirect > 0) {
     weights = indirect;
@@ -135,7 +161,7 @@ function monthlyFillTargets(
     weights = totalDirect > 0 ? direct : assistants.map(() => 1);
   }
 
-  return shareExactly(fillTarget, weights);
+  return splitInHundredths(fillTarget, weights);
 }
 
 /**
@@ -144,7 +170,8 @@ function monthlyFillTargets(
  * The "Indirekte Leistung" row combines real logged INDIRECT hours with the
  * optional "auffüllen" safety net: it never reports less than what was logged,
  * and (when `fillTarget` is set) tops up to the approved indirect-service
- * hours from the Bescheid.
+ * hours from the Bescheid, or to this sheet's share of them. `fillTarget` is
+ * in whole hundredths of an hour.
  */
 function buildMonth(
   year: number,
@@ -230,12 +257,15 @@ function buildMonth(
     });
   }
 
-  const indirectMinutes = Math.max(
-    loggedIndirectMinutes,
-    (fillTarget ?? 0) * 60,
-  );
+  // A topped-up line bills the very hundredths it prints: 3.34 h, not
+  // 200.4 minutes turned back into 3.3399… h. Otherwise it bills the logged
+  // minutes, never less.
+  const fill = fillTarget ?? 0;
+  const topUp = isMoreThan(fill, loggedIndirectMinutes);
 
-  // Exact totals (#411): the month's minutes, turned into hours once. The
+  // Exact totals (#411): the month's minutes (and the hundredths of a top-up)
+  // turned into hours once. A minute is 5 and a hundredth of an hour 3 of the
+  // unit 1/300 h, so the sum is a whole number until that one division. The
   // day rows add up to directHours, up to floating-point noise far below a
   // hundredth.
   return {
@@ -244,8 +274,10 @@ function buildMonth(
     label: monthLabel(year, month),
     days,
     directHours: directMinutes / 60,
-    indirectHours: indirectMinutes / 60,
-    totalHours: (directMinutes + indirectMinutes) / 60,
+    indirectHours: topUp ? fill / 100 : loggedIndirectMinutes / 60,
+    totalHours: topUp
+      ? (directMinutes * 5 + fill * 3) / 300
+      : (directMinutes + loggedIndirectMinutes) / 60,
   };
 }
 
@@ -369,9 +401,10 @@ export const CostBearerExportFacade = {
     const childName = `${child.firstName} ${child.lastName}`.trim();
 
     // When "auffüllen" is on, ensure the "Indirekte Leistung" row reaches the
-    // child's approved indirect-service hours from the Bescheid.
+    // child's approved indirect-service hours from the Bescheid, in whole
+    // hundredths of an hour.
     const fillTarget = request.fillWithIndirect
-      ? (child.approvedIndirectHours ?? 0)
+      ? toHundredths(child.approvedIndirectHours ?? 0)
       : null;
 
     // Per-child billing convention, applied to every month sheet below.
@@ -439,7 +472,7 @@ export const CostBearerExportFacade = {
     const sortedAssistants = [...byAssistant.values()].sort(bySheetOrder);
 
     // Distribute the auffüllen budget across all assistants per month once,
-    // so the per-sheet shares add up to the approved target.
+    // in sheet order, so the per-sheet shares add up to the approved target.
     const targetsByMonth = months.map((marker) =>
       monthlyFillTargets(
         fillTarget,

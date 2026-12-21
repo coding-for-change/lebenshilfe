@@ -11,6 +11,7 @@ import {
   localMysql,
   localS3,
 } from "./env";
+import { startMailCatcher } from "./mail";
 import { createS3Client } from "./s3";
 
 // Runs once per `npm run test:e2e`, after Playwright has started the app
@@ -24,6 +25,8 @@ import { createS3Client } from "./s3";
 //    the services' health checks before the job's steps run).
 // 2. Applies the migrations, so the database has the app's schema.
 // 3. Creates the bucket for the signature images.
+// 4. Starts the mail catcher (e2e/mail.ts) here in the runner, locally and in
+//    CI alike; the returned teardown stops it.
 //
 // Steps 2 and 3 run once: the servers are ready, so a failure there is a real
 // one and shows at once with its own message.
@@ -146,6 +149,7 @@ function removeContainers(names: string[]) {
 }
 
 export default async function globalSetup() {
+  const stopMailCatcher = await startMailCatcher();
   const started: string[] = [];
   try {
     if (localMysql) {
@@ -198,8 +202,12 @@ export default async function globalSetup() {
     }
   } catch (error) {
     removeContainers(started);
+    await stopMailCatcher();
     throw error;
   }
 
-  return () => removeContainers(started);
+  return async () => {
+    removeContainers(started);
+    await stopMailCatcher();
+  };
 }

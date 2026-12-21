@@ -16,10 +16,34 @@ export const HAUPTADMIN = {
   backupCodes: ["E2E01-TEST1", "E2E02-TEST2"],
 } as const;
 
+/**
+ * A password the "Passwort vergessen" tests set. Made up and long, so Have I
+ * Been Pwned, which the app asks on every reset, does not know it.
+ */
+export const NEW_PASSWORD = "E2E-neues-Passwort-nach-Reset-7Qx!";
+
 /** A Schulbegleiter with an account, assigned to CHILD on every weekday. */
 export const SCHULBEGLEITER = {
   name: "Sam Beispiel",
   email: "schulbegleiter@example.test",
+} as const;
+
+/**
+ * A second Schulbegleiter, with an account but no assignment: a test adds
+ * their entries for CHILD itself (seed.ts, addSchulbegleiter).
+ */
+export const SECOND_SCHULBEGLEITER = {
+  name: "Robin Muster",
+  email: "zweite-schulbegleitung@example.test",
+} as const;
+
+/**
+ * An admin (role ADMIN) who has not set up two-factor authentication yet
+ * (seed.ts, addAdminWithoutTwoFactor).
+ */
+export const NEW_ADMIN = {
+  name: "Kim Neuadmin",
+  email: "neuer-admin@example.test",
 } as const;
 
 export const SCHOOL = "Grundschule am Testweg";

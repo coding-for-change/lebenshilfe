@@ -1,37 +1,65 @@
 import "server-only";
 
 import {
+  addDays,
+  parseIsoDate,
+  startOfDayUtc,
+  todayBerlinUtcMidnight,
+  weekdayIndex,
+  type IsoDate,
+} from "@/lib/dates";
+import { formatIsoDateUtc } from "@/lib/utils";
+import {
   findAllAssignments,
   findAllSchedulesWithHolidayPlan,
   findAssignmentsByUserIds,
   findChildAbsencesInRange,
   findChildrenMissingSchweigepflicht,
+  findChildrenWithWorkInRange,
   findChildWorkEventsInRange,
+  findDataDateBounds,
   findSickEventsInRange,
+  findUserNames,
   findVertretungenInRange,
   findWorkEventsForChildrenOnDates,
 } from "./services";
 import type {
-  BookedHoursOverScheduleFlag,
   ChildAbsentInfoFlag,
+  TimeSpan,
   ChildAbsentWorkBookedFlag,
   MissingSchweigepflichtFlag,
   ProblemFlag,
   SbSickNoSubstituteFlag,
   ScheduleBlockUnassignedFlag,
   SubstituteAlsoSickFlag,
+  TwoSchulbegleiterAtOnceFlag,
+  WorkOutsideScheduleFlag,
 } from "./schemas";
-import { upcomingWindow } from "./window";
+import {
+  presetPeriod,
+  scheduleHorizon,
+  type Period,
+  type PeriodChoice,
+} from "./period";
+import {
+  findTwoAtOnce,
+  findWorkOutsideSchedule,
+  type DirectWork,
+} from "./work-checks";
 
-// Tolerance applied to BOOKED_HOURS_OVER_SCHEDULE: only flag when daily booked
-// minutes exceed scheduled minutes by more than this. Covers the routine
-// vor-/nachviertelstunde without spamming the queue.
-const BOOKED_OVER_SCHEDULE_TOLERANCE_MIN = 30;
+/**
+ * A day of the period: a `YYYY-MM-DD` date, or a Date whose UTC day counts
+ * (its time of day is ignored).
+ */
+type Day = Date | IsoDate;
 
-function utcDateOnly(d: Date): Date {
-  return new Date(
-    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
-  );
+function toDay(day: Day): Date {
+  return typeof day === "string" ? parseIsoDate(day) : startOfDayUtc(day);
+}
+
+/** Today's Berlin date at `now`. */
+function berlinToday(now: Date): IsoDate {
+  return formatIsoDateUtc(todayBerlinUtcMidnight(now));
 }
 
 function isoDate(d: Date): string {
@@ -39,24 +67,7 @@ function isoDate(d: Date): string {
 }
 
 // ChildAssignment.weekday: Monday=0..Sunday=6.
-function isoWeekday(d: Date): number {
-  return (d.getUTCDay() + 6) % 7;
-}
-
-function timeToMin(t: string): number {
-  const [h, m] = t.split(":").map(Number);
-  return h * 60 + m;
-}
-
-function enumerateDates(from: Date, to: Date): Date[] {
-  const out: Date[] = [];
-  const cur = new Date(from.getTime());
-  while (cur.getTime() <= to.getTime()) {
-    out.push(new Date(cur.getTime()));
-    cur.setUTCDate(cur.getUTCDate() + 1);
-  }
-  return out;
-}
+const isoWeekday = weekdayIndex;
 
 function isInHoliday(
   date: Date,
@@ -73,6 +84,24 @@ function isInHoliday(
   return false;
 }
 
+/** The later of two days. */
+function later(a: Date, b: Date): Date {
+  return a.getTime() >= b.getTime() ? a : b;
+}
+
+/** The earlier of two days. */
+function earlier(a: Date, b: Date): Date {
+  return a.getTime() <= b.getTime() ? a : b;
+}
+
+/**
+ * Text in code point order: for `YYYY-MM-DD` dates, "HH:MM" times and ids,
+ * where it is the right order and much faster than localeCompare.
+ */
+function byText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 const sortByDateName = <T extends { date: string; childName: string }>(
   arr: T[],
 ): T[] =>
@@ -83,25 +112,58 @@ const sortByDateName = <T extends { date: string; childName: string }>(
 
 export const HandlungsbedarfFacade = {
   /**
-   * The days /admin/handlungsbedarf shows: WINDOW_DAYS days from today's
-   * Berlin date, today included (see window.ts). Pass the result to the list
-   * methods below.
+   * The days /admin/handlungsbedarf shows for what its URL asks for
+   * (parsePeriodParams in period.ts), and today's Berlin date. A preset is
+   * counted from today. "Gesamter Zeitraum" runs from the first to the last
+   * day in the data (findDataDateBounds), up to the Stundenplan horizon when
+   * there are blocks, and at least over the default period, so it never shows
+   * less than the page does without a choice or than "Nächste 365 Tage".
+   * Pass the result to the list methods below.
    */
-  upcomingWindow,
+  async resolvePeriod(
+    choice: PeriodChoice,
+    now: Date = new Date(),
+  ): Promise<Period & { today: IsoDate }> {
+    const today = berlinToday(now);
+    if (choice.preset === null) {
+      return { preset: null, from: choice.from, to: choice.to, today };
+    }
+    if (choice.preset !== "all") {
+      return {
+        preset: choice.preset,
+        ...presetPeriod(choice.preset, today),
+        today,
+      };
+    }
+    const around = presetPeriod("around-7", today);
+    const { days, scheduleBlocks } = await findDataDateBounds();
+    // YYYY-MM-DD dates sort as text. A Stundenplan block is checked up to
+    // the horizon, so with blocks the period reaches that far, as far as
+    // "Nächste 365 Tage" does.
+    const all = [
+      around.from,
+      around.to,
+      ...days.map(formatIsoDateUtc),
+      ...(scheduleBlocks > 0 ? [scheduleHorizon(today)] : []),
+    ].sort();
+    return { preset: "all", from: all[0], to: all[all.length - 1], today };
+  },
 
   /**
    * Krankheits-Flags im [from, to]-Fenster (inklusive Endpunkt). Decken die
-   * Top-Section auf /admin/handlungsbedarf ab.
+   * Top-Section auf /admin/handlungsbedarf ab. Every query is bounded by the
+   * period, and each flag comes from a stored row, so a long period costs as
+   * much as the rows it holds.
    */
   async listKrankheitFlags({
     from,
     to,
   }: {
-    from: Date;
-    to: Date;
+    from: Day;
+    to: Day;
   }): Promise<ProblemFlag[]> {
-    const f = utcDateOnly(from);
-    const t = utcDateOnly(to);
+    const f = toDay(from);
+    const t = toDay(to);
 
     const [sickEvents, absences, vertretungen] = await Promise.all([
       findSickEventsInRange(f, t),
@@ -227,30 +289,49 @@ export const HandlungsbedarfFacade = {
   },
 
   /**
-   * Restliche problematische Fälle im Fenster (Stundenplan ohne SB, gebuchte
-   * Stunden > Stundenplan) + statische Flags wie fehlende Schweigepflicht
-   * (date-unabhängig, deshalb ohne Window-Bezug).
+   * Restliche problematische Fälle im Fenster (Stundenplan ohne SB, Einsatz
+   * außerhalb des Stundenplans, zwei Schulbegleiter gleichzeitig beim Kind) +
+   * statische Flags wie fehlende Schweigepflicht (date-unabhängig, deshalb
+   * ohne Window-Bezug).
+   *
+   * A Stundenplan block repeats every week, so its missing Schulbegleiter is
+   * one item per block, checked from today (`now`, Berlin) to
+   * SCHEDULE_HORIZON_DAYS after it, never on past days, and only on its own
+   * weekday: a period of any length costs at most one step per week and
+   * block. The checks of the direct work (work-checks.ts) read each live
+   * entry of the period once, and today's Stundenplan, whose past versions
+   * are not kept.
    */
-  async listOtherFlags({
-    from,
-    to,
-  }: {
-    from: Date;
-    to: Date;
-  }): Promise<ProblemFlag[]> {
-    const f = utcDateOnly(from);
-    const t = utcDateOnly(to);
+  async listOtherFlags(
+    {
+      from,
+      to,
+    }: {
+      from: Day;
+      to: Day;
+    },
+    now: Date = new Date(),
+  ): Promise<ProblemFlag[]> {
+    const f = toDay(from);
+    const t = toDay(to);
+    const today = parseIsoDate(berlinToday(now));
+    const horizon = parseIsoDate(scheduleHorizon(berlinToday(now)));
 
-    const [schedules, assignments, vertretungen, workEvents, missingSchweige] =
-      await Promise.all([
-        findAllSchedulesWithHolidayPlan(),
-        findAllAssignments(),
-        findVertretungenInRange(f, t),
-        findChildWorkEventsInRange(f, t),
-        findChildrenMissingSchweigepflicht(),
-      ]);
-
-    const dates = enumerateDates(f, t);
+    const [
+      schedules,
+      assignments,
+      vertretungen,
+      workEvents,
+      workChildren,
+      missingSchweige,
+    ] = await Promise.all([
+      findAllSchedulesWithHolidayPlan(),
+      findAllAssignments(),
+      findVertretungenInRange(f, t),
+      findChildWorkEventsInRange(f, t),
+      findChildrenWithWorkInRange(f, t),
+      findChildrenMissingSchweigepflicht(),
+    ]);
 
     // assignedKey = `${childId}|${weekday}` for any (child, weekday) that has
     // at least one regular assignment.
@@ -274,77 +355,154 @@ export const HandlungsbedarfFacade = {
       holidayRangesByChild.set(s.childId, ranges);
     }
 
-    // SCHEDULE_BLOCK_UNASSIGNED
+    // SCHEDULE_BLOCK_UNASSIGNED: one item per block, with its open dates.
+    // Only today and later (today's Zuweisungen say nothing about a past
+    // day), up to the horizon, on the block's weekday: one step per week.
+    const first = later(f, today);
+    const last = earlier(t, horizon);
     const scheduleUnassignedFlags: ScheduleBlockUnassignedFlag[] = [];
     for (const s of schedules) {
-      const childName = `${s.child.firstName} ${s.child.lastName}`;
+      // An assignment on the weekday covers the block on every date.
+      if (assignedKey.has(`${s.childId}|${s.weekday}`)) continue;
       const ranges = holidayRangesByChild.get(s.childId) ?? [];
-      for (const d of dates) {
-        if (isoWeekday(d) !== s.weekday) continue;
+      const dates: string[] = [];
+      // The block's first weekday on or after `first`, then every 7 days.
+      const offset = (s.weekday - isoWeekday(first) + 7) % 7;
+      for (
+        let d = addDays(first, offset);
+        d.getTime() <= last.getTime();
+        d = addDays(d, 7)
+      ) {
         if (isInHoliday(d, ranges)) continue;
-        if (assignedKey.has(`${s.childId}|${s.weekday}`)) continue;
         if (vertretungKey.has(`${s.childId}|${isoDate(d)}`)) continue;
-        scheduleUnassignedFlags.push({
-          kind: "SCHEDULE_BLOCK_UNASSIGNED",
-          date: isoDate(d),
-          childId: s.childId,
-          childName,
-          startTime: s.startTime,
-          endTime: s.endTime,
-        });
+        dates.push(isoDate(d));
       }
-    }
-
-    // BOOKED_HOURS_OVER_SCHEDULE
-    // Sum scheduled minutes per (childId, weekday).
-    const scheduledMinutesByChildWeekday = new Map<string, number>();
-    const childNameById = new Map<string, string>();
-    for (const s of schedules) {
-      const key = `${s.childId}|${s.weekday}`;
-      const min =
-        (scheduledMinutesByChildWeekday.get(key) ?? 0) +
-        (timeToMin(s.endTime) - timeToMin(s.startTime));
-      scheduledMinutesByChildWeekday.set(key, min);
-      childNameById.set(s.childId, `${s.child.firstName} ${s.child.lastName}`);
-    }
-
-    // Sum booked WORK minutes per (childId, date). Events without explicit
-    // times can't contribute to a duration comparison, so they're skipped.
-    // Also backfill child names from WORK events: a child can have booked hours
-    // without any Schedule row (scheduled = 0), and would otherwise fall back to
-    // the raw childId when flagged below.
-    const bookedMinutesByPair = new Map<string, number>();
-    for (const w of workEvents) {
-      if (!w.childId || !w.startTime || !w.endTime) continue;
-      if (w.child && !childNameById.has(w.childId)) {
-        childNameById.set(
-          w.childId,
-          `${w.child.firstName} ${w.child.lastName}`,
-        );
-      }
-      const key = `${w.childId}|${isoDate(w.date)}`;
-      const min =
-        (bookedMinutesByPair.get(key) ?? 0) +
-        (timeToMin(w.endTime) - timeToMin(w.startTime));
-      bookedMinutesByPair.set(key, min);
-    }
-
-    const overScheduleFlags: BookedHoursOverScheduleFlag[] = [];
-    for (const [key, booked] of bookedMinutesByPair) {
-      const [childId, dateIso] = key.split("|");
-      const weekday = isoWeekday(new Date(`${dateIso}T00:00:00Z`));
-      const scheduled =
-        scheduledMinutesByChildWeekday.get(`${childId}|${weekday}`) ?? 0;
-      if (booked - scheduled <= BOOKED_OVER_SCHEDULE_TOLERANCE_MIN) continue;
-      overScheduleFlags.push({
-        kind: "BOOKED_HOURS_OVER_SCHEDULE",
-        date: dateIso,
-        childId,
-        childName: childNameById.get(childId) ?? childId,
-        bookedMinutes: booked,
-        scheduledMinutes: scheduled,
+      if (dates.length === 0) continue;
+      scheduleUnassignedFlags.push({
+        kind: "SCHEDULE_BLOCK_UNASSIGNED",
+        date: dates[0],
+        dates,
+        weekday: s.weekday,
+        childId: s.childId,
+        childName: `${s.child.firstName} ${s.child.lastName}`,
+        startTime: s.startTime,
+        endTime: s.endTime,
       });
     }
+
+    // WORK_OUTSIDE_SCHEDULE and TWO_SCHULBEGLEITER_AT_ONCE (work-checks.ts):
+    // the live direct work of the period, against today's Stundenplan.
+    const work: DirectWork[] = workEvents.flatMap((w) =>
+      w.childId
+        ? [
+            {
+              id: w.id,
+              childId: w.childId,
+              userId: w.userId,
+              date: isoDate(w.date),
+              startTime: w.startTime,
+              endTime: w.endTime,
+            },
+          ]
+        : [],
+    );
+    const blocksByChildWeekday = new Map<string, TimeSpan[]>();
+    for (const s of schedules) {
+      const key = `${s.childId}|${s.weekday}`;
+      const blocks = blocksByChildWeekday.get(key) ?? [];
+      blocks.push({ startTime: s.startTime, endTime: s.endTime });
+      blocksByChildWeekday.set(key, blocks);
+    }
+    const childById = new Map(
+      workChildren.map((c) => [
+        c.id,
+        {
+          name: `${c.firstName} ${c.lastName}`,
+          holidays: (c.school?.holidayPlan?.holidays ?? []).map((h) => ({
+            name: h.name,
+            startDate: isoDate(h.startDate),
+            endDate: isoDate(h.endDate),
+          })),
+        },
+      ]),
+    );
+    // A period has far fewer days than entries: each day's weekday once.
+    const weekdayByDate = new Map<string, number>();
+    const weekdayOf = (date: string) => {
+      let weekday = weekdayByDate.get(date);
+      if (weekday === undefined) {
+        weekday = isoWeekday(parseIsoDate(date));
+        weekdayByDate.set(date, weekday);
+      }
+      return weekday;
+    };
+    const outside = findWorkOutsideSchedule(
+      work,
+      (childId, date) =>
+        blocksByChildWeekday.get(`${childId}|${weekdayOf(date)}`) ?? [],
+      (childId) => childById.get(childId)?.holidays ?? [],
+    );
+    const atOnce = findTwoAtOnce(work);
+
+    const userIds = new Set([
+      ...outside.map((o) => o.entry.userId),
+      ...atOnce.flatMap((a) => a.userIds),
+    ]);
+    const userNameById = new Map(
+      (await findUserNames([...userIds])).map((u) => [u.id, u.name]),
+    );
+    const userName = (id: string) => userNameById.get(id) ?? id;
+    const childName = (id: string) => childById.get(id)?.name ?? id;
+
+    const outsideFlags: WorkOutsideScheduleFlag[] = outside
+      .map(({ entry, plan, minutesOutside }) => ({
+        kind: "WORK_OUTSIDE_SCHEDULE" as const,
+        date: entry.date,
+        childId: entry.childId,
+        childName: childName(entry.childId),
+        workEventId: entry.id,
+        sbUserId: entry.userId,
+        sbName: userName(entry.userId),
+        startTime: entry.startTime,
+        endTime: entry.endTime,
+        minutesOutside,
+        plan,
+      }))
+      .sort(
+        (a, b) =>
+          byText(a.date, b.date) ||
+          a.childName.localeCompare(b.childName) ||
+          byText(a.startTime, b.startTime) ||
+          byText(a.endTime, b.endTime) ||
+          a.sbName.localeCompare(b.sbName) ||
+          byText(a.workEventId, b.workEventId),
+      );
+
+    const atOnceFlags: TwoSchulbegleiterAtOnceFlag[] = atOnce
+      .map(({ childId, date, userIds: pair, sharedTime }) => {
+        const [first, second] = pair
+          .map((userId) => ({ userId, name: userName(userId) }))
+          .sort(
+            (a, b) =>
+              a.name.localeCompare(b.name) || byText(a.userId, b.userId),
+          );
+        return {
+          kind: "TWO_SCHULBEGLEITER_AT_ONCE" as const,
+          date,
+          childId,
+          childName: childName(childId),
+          schulbegleiter: [first, second] as [typeof first, typeof second],
+          sharedTime,
+        };
+      })
+      .sort(
+        (a, b) =>
+          byText(a.date, b.date) ||
+          a.childName.localeCompare(b.childName) ||
+          byText(a.sharedTime[0].startTime, b.sharedTime[0].startTime) ||
+          a.schulbegleiter[0].name.localeCompare(b.schulbegleiter[0].name) ||
+          a.schulbegleiter[1].name.localeCompare(b.schulbegleiter[1].name),
+      );
 
     // MISSING_SCHWEIGEPFLICHT (static, no date)
     const missingSchweigeFlags: MissingSchweigepflichtFlag[] = missingSchweige
@@ -357,7 +515,8 @@ export const HandlungsbedarfFacade = {
 
     return [
       ...sortByDateName(scheduleUnassignedFlags),
-      ...sortByDateName(overScheduleFlags),
+      ...outsideFlags,
+      ...atOnceFlags,
       ...missingSchweigeFlags,
     ];
   },

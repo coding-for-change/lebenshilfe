@@ -55,6 +55,30 @@ describe("TwoFactorSetup", () => {
     ).toBeInTheDocument();
   });
 
+  it("offers a Passwort vergessen link on the password step, and only there", async () => {
+    render(<TwoFactorSetup />);
+
+    expect(
+      screen.getByRole("link", { name: "Passwort vergessen?" }),
+    ).toHaveAttribute("href", "/forgot-password");
+
+    enable.mockResolvedValue({
+      data: {
+        method: "totp",
+        totpURI: "otpauth://totp/x?secret=ABC123",
+        backupCodes: ["code-1"],
+      },
+    });
+    fireEvent.change(screen.getByLabelText("Passwort"), {
+      target: { value: "geheim" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
+    await screen.findByLabelText("Code aus der App");
+    expect(
+      screen.queryByRole("link", { name: "Passwort vergessen?" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("explains the QR code in the Sie form", async () => {
     await toVerifyStep();
 

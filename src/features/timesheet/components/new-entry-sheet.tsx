@@ -120,7 +120,11 @@ type Props = {
   schedules: Schedule[];
   /** Vertretung days for the current user — listed in the Vertretung tab. */
   substituteOn?: VertretungDay[];
-  /** Existing events — used to hide Vertretungen that already have an Eintrag. */
+  /**
+   * The user's own live entries. A planned Vertretung's block is offered only
+   * while none of them for its child takes it (entryTakesBlock), so the list
+   * must hold no one else's entries.
+   */
   events?: EventLike[];
   /** Pool SB: only Direkt work + own sick, no child selection. */
   inPool?: boolean;
@@ -178,6 +182,14 @@ export function NewEntrySheet({
   // The day/child context we last auto-filled the Vertretung fields for, so the
   // fill happens once per context and never fights the SB's own edits.
   const vertretungFilledKeyRef = useRef<string | null>(null);
+  // The times on "Vertretung" when the SB switched to another kind of work,
+  // with the date and the name: coming back brings them back (chooseWorkVariant).
+  const vertretungTimesRef = useRef<{
+    date: string;
+    name: string;
+    startTime: string;
+    endTime: string;
+  } | null>(null);
 
   // The SB's live work and indirect entries on this date, by child: the
   // entries that take a planned Vertretung's blocks (entryTakesBlock). The
@@ -425,6 +437,37 @@ export function NewEntrySheet({
     poolSchoolOff,
   ]);
 
+  // Start and End are shared by every kind of work, and "Direkt" fills in its
+  // own times. Leaving "Vertretung" keeps its times; coming back on the same
+  // day, with a name entered, brings them back (a filled-in or picked block,
+  // or typed times). Otherwise the child's name came back with Direkt's times
+  // (08:00–17:00 without a Stundenplan): the fill-in runs only once per day
+  // and child. `pickedTimesRef` keeps the name lookup, which runs again on
+  // the way back, from moving them.
+  const chooseWorkVariant = (next: WorkVariant) => {
+    if (workVariant === "VERTRETUNG") {
+      vertretungTimesRef.current = {
+        date,
+        name: vertretungChildName,
+        startTime,
+        endTime,
+      };
+    } else if (next === "VERTRETUNG") {
+      const kept = vertretungTimesRef.current;
+      if (
+        kept &&
+        kept.date === date &&
+        kept.name === vertretungChildName &&
+        kept.name.trim().length >= 2
+      ) {
+        pickedTimesRef.current = true;
+        setStartTime(kept.startTime);
+        setEndTime(kept.endTime);
+      }
+    }
+    setWorkVariant(next);
+  };
+
   const toggleChild = (id: string) => {
     setChildIds((cur) =>
       cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id],
@@ -594,6 +637,7 @@ export function NewEntrySheet({
       pickedTimesRef.current = false;
       indirectAutoFilledRef.current = "";
       vertretungFilledKeyRef.current = null;
+      vertretungTimesRef.current = null;
     }
     // Start/End are owned by the Stundenplan effect above, not reset here.
   }, [open, defaultDate]);
@@ -939,7 +983,7 @@ export function NewEntrySheet({
                     <Button
                       type="button"
                       variant={workVariant === "OWN" ? "default" : "outline"}
-                      onClick={() => setWorkVariant("OWN")}
+                      onClick={() => chooseWorkVariant("OWN")}
                       className="h-10 text-xs sm:text-sm"
                     >
                       <Briefcase className="size-3.5" /> Direkt
@@ -949,7 +993,7 @@ export function NewEntrySheet({
                       variant={
                         workVariant === "VERTRETUNG" ? "default" : "outline"
                       }
-                      onClick={() => setWorkVariant("VERTRETUNG")}
+                      onClick={() => chooseWorkVariant("VERTRETUNG")}
                       className={cn(
                         "h-10 text-xs sm:text-sm",
                         workVariant === "VERTRETUNG" &&
@@ -963,7 +1007,7 @@ export function NewEntrySheet({
                       variant={
                         workVariant === "INDIRECT" ? "default" : "outline"
                       }
-                      onClick={() => setWorkVariant("INDIRECT")}
+                      onClick={() => chooseWorkVariant("INDIRECT")}
                       className="h-10 text-xs sm:text-sm"
                     >
                       <FileText className="size-3.5" /> Indirekt

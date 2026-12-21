@@ -28,6 +28,7 @@ import type { Event } from "@/generated/prisma";
 import type { VertretungDay } from "./timesheet-shell";
 import { hasTimesToCheck, ownTotals } from "./own-totals";
 import { TimesToCheckBadge } from "./times-to-check-badge";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
   open: boolean;
@@ -224,6 +225,7 @@ export function HandoverDialog({
                 <Label htmlFor="supervisor">Name Lehrkraft</Label>
                 <Input
                   id="supervisor"
+                  maxLength={SHORT_TEXT_MAX_LENGTH}
                   value={supervisorName}
                   onChange={(e) => setSupervisorName(e.target.value)}
                   placeholder="z.B. Frau Meier"

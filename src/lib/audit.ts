@@ -89,6 +89,15 @@ export const AUDIT_ACTIONS = [
   "USER_REMOVED",
   "SCHOOL_ASSISTANT_DELETED",
   "SIGNATURE_FILES_DELETED",
+  // Holiday plans and their holidays: they decide on which days direct work
+  // can be recorded and billed (#424). Dates with their values; the names
+  // only as present or changed (free text, see the rules above).
+  "HOLIDAY_PLAN_CREATED",
+  "HOLIDAY_PLAN_UPDATED",
+  "HOLIDAY_PLAN_DELETED",
+  "HOLIDAY_CREATED",
+  "HOLIDAY_UPDATED",
+  "HOLIDAY_DELETED",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -102,7 +111,9 @@ export type AuditObjectType =
   | "SchoolAssistantProfile"
   | "Session"
   | "Child"
-  | "Pool";
+  | "Pool"
+  | "HolidayPlan"
+  | "HolidayPlanEntry";
 
 export type AuditDetails = Prisma.InputJsonObject;
 
@@ -133,6 +144,27 @@ function clip(value: string | null | undefined, max: number): string | null {
 }
 
 /**
+ * The row an entry becomes in the audit log, with IP address and browser
+ * clipped to their columns. Sign-in events log it when it cannot be written
+ * (src/lib/auth-audit.ts).
+ */
+export function auditLogRow(entry: AuditEntry, createdAt: Date) {
+  return {
+    createdAt,
+    actorUserId: entry.actor?.userId ?? null,
+    actorRole: entry.actor?.role ?? null,
+    action: entry.action,
+    objectType: entry.objectType ?? null,
+    objectId: entry.objectId ?? null,
+    childId: entry.childId ?? null,
+    subjectUserId: entry.subjectUserId ?? null,
+    ipAddress: clip(entry.ipAddress, MAX_IP),
+    userAgent: clip(entry.userAgent, MAX_USER_AGENT),
+    details: entry.details,
+  };
+}
+
+/**
  * Writes audit records with the caller's transaction client, so they commit
  * together with the change they describe. Records of one call keep their order.
  */
@@ -145,19 +177,7 @@ export async function recordAudit(
   // Server time in UTC (Prisma stores DateTime as UTC).
   const createdAt = new Date();
   await db.auditLog.createMany({
-    data: list.map((entry) => ({
-      createdAt,
-      actorUserId: entry.actor?.userId ?? null,
-      actorRole: entry.actor?.role ?? null,
-      action: entry.action,
-      objectType: entry.objectType ?? null,
-      objectId: entry.objectId ?? null,
-      childId: entry.childId ?? null,
-      subjectUserId: entry.subjectUserId ?? null,
-      ipAddress: clip(entry.ipAddress, MAX_IP),
-      userAgent: clip(entry.userAgent, MAX_USER_AGENT),
-      details: entry.details,
-    })),
+    data: list.map((entry) => auditLogRow(entry, createdAt)),
   });
 }
 

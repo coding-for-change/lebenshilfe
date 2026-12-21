@@ -29,7 +29,6 @@ export async function createAssignment(data: {
   weekday: number;
   startTime: string;
   endTime: string;
-  tandem: boolean;
 }) {
   return prisma.childAssignment.create({ data });
 }
@@ -41,7 +40,6 @@ export async function updateAssignment(
     weekday: number;
     startTime: string;
     endTime: string;
-    tandem: boolean;
   }>,
 ) {
   return prisma.childAssignment.update({ where: { id }, data });

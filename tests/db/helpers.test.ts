@@ -320,19 +320,16 @@ describeDb("test factories", () => {
         weekday: 0,
         startTime: "08:00",
         endTime: "12:00",
-        tandem: false,
       });
       expect(
         await assign(child.id, profile.id, 3, {
           startTime: "07:45",
           endTime: "13:15",
-          tandem: true,
         }),
       ).toMatchObject({
         weekday: 3,
         startTime: "07:45",
         endTime: "13:15",
-        tandem: true,
       });
     });
   });

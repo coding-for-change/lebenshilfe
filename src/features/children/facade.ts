@@ -4,6 +4,7 @@ import {
   AbsenceSchema,
   AssignmentSchema,
   CreateChildSchema,
+  ENTRY_NOTE_TOO_LONG,
   ScheduleSchema,
   UpdateChildSchema,
   UpdateVertretungSchema,
@@ -24,12 +25,13 @@ import {
 } from "./schemas";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
-import type { Event } from "@/generated/prisma";
+import { EventType, type Event } from "@/generated/prisma";
 import {
   createAssignment,
   createChild,
   createSchedule,
   createVertretungBlocks,
+  replaceVertretungBlocksOnWeekday,
   deleteAbsenceById,
   deleteAssignmentById,
   deleteChildById,
@@ -47,13 +49,15 @@ import {
   listAssignmentsForChild,
   listAssignmentsForUser,
   listChildren,
+  findScheduleById,
+  listScheduleBlocksForChildWeekday,
   listSchedulesForChild,
   listSchedulesForChildren,
   listVertretungenForUserAsSubstitute,
   listWorkEventsForChild,
   getEventDateBoundsForChild,
-  syncVertretungBlocksForChildWeekday,
   listWorkEventsForChildInRange,
+  runInScheduleTransaction,
   updateAssignment,
   updateChild,
   updateSchedule,
@@ -69,6 +73,7 @@ import {
   recordReplacedSignatureDeleted,
   findEventById,
   listEntryVersions,
+  findHolidayOfChild,
   findOverlappingEntries,
   listOpenCorrectionsOf,
   listOtherLiveVersions,
@@ -82,9 +87,11 @@ import { UserError } from "@/lib/action-result";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
-import { parseIsoDate } from "@/lib/dates";
+import { entryHolidayRefusal } from "@/lib/entry-holiday";
+import { parseIsoDate, todayBerlinUtcMidnight } from "@/lib/dates";
 import { isBilledEntryType } from "./billed-entries";
 
 function childFieldsFromCreate(input: CreateChildInput) {
@@ -188,6 +195,16 @@ async function deleteReplacedSignatureImage(
 async function assertNoOverlappingEntry(tx: Db, slot: EntrySlot) {
   const [existing] = await findOverlappingEntries(slot, tx);
   if (existing) throw new UserError(overlapRefusal(existing, "admin"));
+}
+
+/**
+ * Refuses an admin's direct work for the child on a day the child's school is
+ * off, a public or school holiday of its holiday plan (#424), naming the day.
+ * Call it in the transaction that writes.
+ */
+async function assertNoSchoolHoliday(tx: Db, childId: string, date: Date) {
+  const holiday = await findHolidayOfChild(childId, date, tx);
+  if (holiday) throw new UserError(entryHolidayRefusal(date, holiday));
 }
 
 // ----- Withdrawing a correction ("Korrektur zurücknehmen", "Ablehnen") ------
@@ -311,6 +328,52 @@ async function withdrawCorrection(
   });
 }
 
+// ----- Stundenplan and Vertretungen -----------------------------------------
+
+type TimeBlock = { startTime: string; endTime: string };
+
+/**
+ * The time blocks of a Vertretung: the child's Stundenplan blocks of its
+ * weekday as they are, or, when the child has none that day, one block for
+ * the whole day, so the substitute can still book work for the child.
+ */
+function vertretungTimeBlocks(dayBlocks: TimeBlock[]): TimeBlock[] {
+  return dayBlocks.length > 0
+    ? dayBlocks
+    : [{ startTime: "00:00", endTime: "23:59" }];
+}
+
+const SCHEDULE_NOT_FOUND =
+  "Stundenplan-Eintrag nicht gefunden. Bitte die Ansicht neu laden.";
+
+/**
+ * Copies the child's Stundenplan of each of `weekdays` into its Vertretungen
+ * on that weekday dated `from` or later (today in Berlin by default), for
+ * every substitute of each date (#432). A weekday without a block left gives
+ * them the whole-day block (vertretungTimeBlocks). Vertretungen before `from`
+ * keep their times: they are what was planned for a day that has passed.
+ * Runs in the transaction of the Stundenplan change, after the child's lock,
+ * so the change and the copy commit together or not at all.
+ */
+async function copyStundenplanIntoVertretungen(
+  tx: Db,
+  childId: string,
+  weekdays: number[],
+  from: Date = todayBerlinUtcMidnight(),
+) {
+  for (const weekday of new Set(weekdays)) {
+    const dayBlocks = await listScheduleBlocksForChildWeekday(
+      childId,
+      weekday,
+      tx,
+    );
+    await replaceVertretungBlocksOnWeekday(
+      { childId, weekday, from, timeBlocks: vertretungTimeBlocks(dayBlocks) },
+      tx,
+    );
+  }
+}
+
 export const ChildrenFacade = {
   async list() {
     return listChildren();
@@ -381,25 +444,47 @@ export const ChildrenFacade = {
     return listSchedulesForChildren(childIds);
   },
 
+  // Each Stundenplan change is copied into the child's upcoming Vertretungen
+  // on the weekdays it touches, in the same transaction
+  // (copyStundenplanIntoVertretungen).
   async createSchedule(input: ScheduleInput) {
     const parsed = ScheduleSchema.parse(input);
-    const created = await createSchedule(parsed);
-    await syncVertretungBlocksForChildWeekday(created.childId, created.weekday);
-    return created;
+    return runInChildTransaction(parsed.childId, async (tx) => {
+      const created = await createSchedule(parsed, tx);
+      await copyStundenplanIntoVertretungen(tx, created.childId, [
+        created.weekday,
+      ]);
+      return created;
+    });
   },
 
   async updateSchedule(
     id: string,
     input: Partial<Omit<ScheduleInput, "childId">>,
   ) {
-    const updated = await updateSchedule(id, input);
-    await syncVertretungBlocksForChildWeekday(updated.childId, updated.weekday);
-    return updated;
+    return runInScheduleTransaction(id, async (tx) => {
+      const before = await findScheduleById(id, tx);
+      if (!before) throw new UserError(SCHEDULE_NOT_FOUND);
+      const updated = await updateSchedule(id, input, tx);
+      // A block moved to another weekday leaves its old weekday, too.
+      await copyStundenplanIntoVertretungen(tx, updated.childId, [
+        before.weekday,
+        updated.weekday,
+      ]);
+      return updated;
+    });
   },
 
   async deleteSchedule(id: string) {
-    const deleted = await deleteScheduleById(id);
-    await syncVertretungBlocksForChildWeekday(deleted.childId, deleted.weekday);
+    await runInScheduleTransaction(id, async (tx) => {
+      if (!(await findScheduleById(id, tx))) {
+        throw new UserError(SCHEDULE_NOT_FOUND);
+      }
+      const deleted = await deleteScheduleById(id, tx);
+      await copyStundenplanIntoVertretungen(tx, deleted.childId, [
+        deleted.weekday,
+      ]);
+    });
   },
 
   async listAbsences(childId: string) {
@@ -462,22 +547,16 @@ export const ChildrenFacade = {
     // Copy each Stundenplan block for this child+weekday exactly as-is.
     // The Schedule (Stundenplan) is the source of truth for WHEN the
     // Schulbegleiter works — the Zuweisung only records WHO.
-    const allSchedules = await listSchedulesForChild(parsed.childId);
-    const dayBlocks = allSchedules
-      .filter((s) => s.weekday === weekday)
-      .map((s) => ({ startTime: s.startTime, endTime: s.endTime }));
-
-    // Fallback: if no schedule rows exist, create a single whole-day block.
-    const timeBlocks =
-      dayBlocks.length > 0
-        ? dayBlocks
-        : [{ startTime: "00:00", endTime: "23:59" }];
+    const dayBlocks = await listScheduleBlocksForChildWeekday(
+      parsed.childId,
+      weekday,
+    );
 
     await createVertretungBlocks({
       childId: parsed.childId,
       substituteProfileId: parsed.substituteProfileId,
       date,
-      timeBlocks,
+      timeBlocks: vertretungTimeBlocks(dayBlocks),
     });
   },
 
@@ -552,11 +631,13 @@ export const ChildrenFacade = {
 
   async createWorkEventAsAdmin(actor: AuditActor, input: WorkEventInput) {
     const parsed = WorkEventSchema.parse(input);
+    const date = parseIsoDate(parsed.date);
     return runInChildTransaction(parsed.childId, async (tx) => {
+      await assertNoSchoolHoliday(tx, parsed.childId, date);
       await assertNoOverlappingEntry(tx, {
         userId: parsed.userId,
         childId: parsed.childId,
-        date: parseIsoDate(parsed.date),
+        date,
         startTime: parsed.startTime,
         endTime: parsed.endTime,
       });
@@ -570,8 +651,14 @@ export const ChildrenFacade = {
    * is checked against the stored entry (#399), in the transaction that
    * writes it. So is whether the changed entry would overlap another of the
    * Schulbegleiter's entries for the child (#412); the entry itself doesn't
-   * count, since the change replaces it. The transaction locks the child
-   * first (runInEntryTransaction).
+   * count, since the change replaces it. Direct work moved to a day the
+   * child's school is off is refused (#424); an entry that already lies on
+   * such a day (stored before the rule) can still be corrected there. The
+   * transaction locks the child first (runInEntryTransaction). The change is
+   * saved only if the entry is still the version the edit dialog showed
+   * (`input.version`). A new or changed note may be at most
+   * SHORT_TEXT_MAX_LENGTH characters (#401); a longer note stored before that
+   * limit stays as long as the change sends it back as it was.
    */
   async updateWorkEventAsAdmin(
     actor: AuditActor,
@@ -582,10 +669,27 @@ export const ChildrenFacade = {
     const updated = await runInEntryTransaction(id, async (tx) => {
       const existing = await findEventById(id, tx);
       if (!existing) throw new UserError("Eintrag nicht gefunden.");
+      if (
+        parsed.note &&
+        parsed.note !== existing.note &&
+        parsed.note.length > SHORT_TEXT_MAX_LENGTH
+      ) {
+        throw new UserError(ENTRY_NOTE_TOO_LONG);
+      }
       const startTime = parsed.startTime ?? existing.startTime;
       const endTime = parsed.endTime ?? existing.endTime;
       if (startTime && endTime && !endsAfterStart(startTime, endTime)) {
         throw new UserError(END_NOT_AFTER_START_ERROR);
+      }
+      const movedTo = parsed.date ? parseIsoDate(parsed.date) : null;
+      if (
+        movedTo &&
+        movedTo.getTime() !== existing.date.getTime() &&
+        !existing.deleted &&
+        existing.childId &&
+        existing.type === EventType.WORK
+      ) {
+        await assertNoSchoolHoliday(tx, existing.childId, movedTo);
       }
       // A withdrawn entry is never edited (updateWorkEventAsAdmin refuses it).
       if (
@@ -596,7 +700,7 @@ export const ChildrenFacade = {
         await assertNoOverlappingEntry(tx, {
           userId: parsed.userId ?? existing.userId,
           childId: existing.childId,
-          date: parsed.date ? parseIsoDate(parsed.date) : existing.date,
+          date: movedTo ?? existing.date,
           // Billed entries always have times; one without counts as the day.
           startTime: startTime ?? "00:00",
           endTime: endTime ?? "24:00",
@@ -605,8 +709,9 @@ export const ChildrenFacade = {
       }
       return updateWorkEventAsAdmin(existing, parsed, actor, tx);
     });
-    // The dialog was opened on an older state of the entry: the
-    // Schulbegleiter withdrew or confirmed it since (updateWorkEventAsAdmin).
+    // The dialog showed an older version of the entry: the Schulbegleiter
+    // withdrew or confirmed it since, or someone else changed it
+    // (updateWorkEventAsAdmin).
     if (!updated) {
       throw new UserError(
         "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.",

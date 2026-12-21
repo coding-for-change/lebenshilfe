@@ -93,7 +93,6 @@ export type ProfileSource = {
     weekday: number;
     startTime: string;
     endTime: string;
-    tandem: boolean;
     createdAt: Date;
     child: Name;
   }[];
@@ -220,7 +219,6 @@ export type ChildSource = Name & {
     weekday: number;
     startTime: string;
     endTime: string;
-    tandem: boolean;
     createdAt: Date;
     profile: { name: string };
   }[];

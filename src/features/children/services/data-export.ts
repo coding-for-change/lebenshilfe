@@ -54,7 +54,6 @@ export async function findChildForDataExport(childId: string) {
           weekday: true,
           startTime: true,
           endTime: true,
-          tandem: true,
           createdAt: true,
           profile: { select: { name: true } },
         },

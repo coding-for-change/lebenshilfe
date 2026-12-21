@@ -6,6 +6,11 @@ import {
   endsAfterStart,
   startTimeSchema,
 } from "@/lib/time-schema";
+import {
+  NOTE_TOO_LONG,
+  SHORT_TEXT_MAX_LENGTH,
+  tooLong,
+} from "@/lib/text-limits";
 
 const startTime = startTimeSchema("Ungültige Startzeit.");
 const endTime = endTimeSchema("Ungültige Endzeit.");
@@ -18,9 +23,15 @@ const endAfterStartError = {
   path: ["endTime"],
 };
 
+/** The child's name as the Schulbegleiter types it, for the admin to match. */
+const childNameText = z
+  .string()
+  .min(2, "Name muss mindestens 2 Zeichen haben.")
+  .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name des Kindes"));
+
 export const CreateVertretungRequestSchema = z
   .object({
-    childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
+    childNameText,
     date: isoDateSchema,
     startTime,
     endTime,
@@ -42,7 +53,7 @@ export type ResolveVertretungRequestInput = z.infer<
 
 export const CreateIndirectPendingRequestSchema = z
   .object({
-    childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
+    childNameText,
     date: isoDateSchema,
     startTime,
     endTime,
@@ -50,7 +61,7 @@ export const CreateIndirectPendingRequestSchema = z
       .string()
       .trim()
       .min(1, "Notiz ist Pflicht (mind. 1 Zeichen).")
-      .max(2000),
+      .max(SHORT_TEXT_MAX_LENGTH, NOTE_TOO_LONG),
     signaturePngBase64: z.string().min(1, "Unterschrift fehlt."),
   })
   .refine(endAfterStart, endAfterStartError);
@@ -84,4 +95,9 @@ export type VertretungPrefillResult =
       endTime: string | null;
       vorviertelstunde: boolean;
       nachviertelstunde: boolean;
+      /**
+       * Only when the child's school is off that day (#424): the refusal
+       * that saving the Vertretung would give, for the form to show first.
+       */
+      schoolOff?: string;
     };

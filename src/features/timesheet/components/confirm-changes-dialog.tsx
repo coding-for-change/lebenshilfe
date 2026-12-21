@@ -2,6 +2,7 @@
 import { runAction } from "@/lib/run-action";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -20,9 +21,15 @@ import { confirmWorkEventsAction, rejectCorrectionAction } from "../actions";
 import { REJECTED, REJECT_QUESTION } from "../open-correction";
 import { hasTimesToCheck } from "./own-totals";
 import { TimesToCheckBadge } from "./times-to-check-badge";
+import { CONFIRMATION_OUTDATED } from "../entries-awaiting-confirmation";
 
 export type PendingConfirmEvent = {
   id: string;
+  /**
+   * The entry's version as shown here (entryVersion). The confirmation sends
+   * it back, so the signature covers only what the Schulbegleiter saw (#491).
+   */
+  version: string;
   date: Date;
   startTime: string | null;
   endTime: string | null;
@@ -53,6 +60,7 @@ export function ConfirmChangesDialog({
   events,
   signerLabel,
 }: Props) {
+  const router = useRouter();
   const [signOpen, setSignOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
@@ -78,7 +86,7 @@ export function ConfirmChangesDialog({
     try {
       await runAction(
         confirmWorkEventsAction({
-          eventIds: events.map((e) => e.id),
+          entries: events.map((e) => ({ id: e.id, version: e.version })),
           signaturePngBase64: pngBase64,
         }),
       );
@@ -86,9 +94,15 @@ export function ConfirmChangesDialog({
       setSignOpen(false);
       onConfirmed();
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Bestätigung fehlgeschlagen.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Bestätigung fehlgeschlagen.";
+      toast.error(message);
+      if (message === CONFIRMATION_OUTDATED) {
+        // An entry changed after this list was loaded, and nothing was
+        // confirmed. Back to the list, loaded again, to check it once more.
+        setSignOpen(false);
+        router.refresh();
+      }
     } finally {
       setSubmitting(false);
     }

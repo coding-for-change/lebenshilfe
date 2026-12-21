@@ -112,21 +112,28 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-19 (first decided 2026-12-18)
 - **Decision:** Direct work on a public holiday or a school holiday of the child's school is refused, for Schulbegleiter and admins, also when a correction moves an entry onto such a day. The message names the holiday. Public and school holidays are the same thing in the data: entries of the school's holiday plan.
 - **Why:** The child has no school that day.
-- **Status:** Planned in [#424]. Entries already stored on such days show in Handlungsbedarf ([#423]).
+- **Status:** Built in the fix of [#424]: the Schulbegleiter's work entry, a Vertretung with a matched name and the admin's assignment of a Vertretung request, the admin's new entry and a correction that moves a work entry to another day. The entry forms show the day as off before anything is signed. Entries already stored on such days are not touched; they are to show in Handlungsbedarf ([#423]).
 
 ### Indirect hours on a holiday, and direct work on a child's sick day, are allowed but flagged
 
 - **Date:** 2026-12-19
 - **Decision:** Indirect hours on a public or school holiday, and direct work recorded on a day the child is reported sick, are accepted. They show in Handlungsbedarf for an admin to check. Indirect hours on a child's sick day are not flagged. Changed 2026-12-19: was any work on a sick day.
 - **Why:** Flag rather than block where blocking adds friction (as with indirect hours for any child, section 6): plans and sick reports can be wrong or late, and the admin decides.
-- **Status:** Planned in [#424] and [#423].
+- **Status:** Accepting them is built (the fix of [#424] refuses only direct work); the flags are planned in [#423].
 
 ### No built-in list of public holidays
 
 - **Date:** 2026-12-19
 - **Decision:** The app ships no list of public holidays; admins enter them in the holiday plans. A school without a holiday plan gets a warning, on the school and in Handlungsbedarf.
 - **Why:** The holiday plans are the one source of work-free days (see "Public holidays go into the holiday plans").
-- **Status:** Planned in [#424].
+- **Status:** The warning on the school (schools list and school details) is built in the fix of [#424]; the one in Handlungsbedarf is planned in [#423].
+
+### What the holiday check leaves alone
+
+- **Date:** 2026-12-21
+- **Decision:** The holiday check covers only the ways new direct work for a child is made or moved to another day. It leaves pool work (it has no child), a restore, taking back or rejecting a correction, and a correction that keeps the entry's day, so an entry stored before the rule can still be corrected. A Vertretung whose name matches no child is checked when the admin assigns it. Plan and holiday names are free text and go into the audit log only as present or changed.
+- **Why:** The decisions of [#424] name new entries and corrections moved onto such a day; the issue comments don't decide pool work.
+- **Status:** Proposed in the fix of [#424].
 
 ### A signature that can't be loaded gives a warning
 
@@ -206,6 +213,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Decision:** A Schulbegleiter no longer deletes an admin's unconfirmed correction. Next to "Bestätigen" they get "Ablehnen": the correction is withdrawn, and the original comes back live with their own signature. The admin who made the correction gets an email ([#374]) and a Handlungsbedarf item ([#423]). It also works in a handed-over month, and it uses the same overlap check as "Korrektur zurücknehmen". If they disagree with the original too, they handle their own entry under the normal rules.
 - **Why:** Deleting the correction left the original deleted as well, so the work dropped out of the bill.
 - **Status:** Built in [#472]; the email ([#374]) and the Handlungsbedarf item ([#423]) are still planned.
+
+### A confirmation and an admin's edit apply only to the entry as it was shown
+
+- **Date:** 2026-12-21 (decided by the developer)
+- **Decision:** "Änderungen bestätigen" sends each entry with the version it showed (its `updatedAt`), and so does an admin's edit dialog. A confirmation is all or nothing: if one of its entries changed since it was shown, nothing is signed, no signature image is kept, and the dialog loads the entries again. An admin's edit is refused when the entry changed since the dialog opened: the Schulbegleiter withdrew or confirmed it, or someone else edited it ("Bitte die Ansicht neu laden").
+- **Why:** A signature must only cover times the Schulbegleiter saw ([#491]), and the admin help already promised that an edit after a withdrawal or confirmation is not saved (finding F1 of the review of [#380]).
+- **Status:** Built in [#503].
 
 ### Old signature images after a restore
 
@@ -288,6 +302,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** Work is recorded after it happened, but a Vertretung is planned ahead.
 - **Status:** Planned in [#361]; its details are still open there.
 
+### A Stundenplan change reaches only upcoming Vertretungen
+
+- **Date:** 2026-12-21
+- **Decision:** A change to a child's Stundenplan is copied into the child's Vertretungen on that weekday from today on (the Berlin date). Earlier Vertretungen keep their times. Every substitute of a date keeps their Vertretung, with the new blocks. When a weekday has no block left, its upcoming Vertretungen get the whole-day block (00:00–23:59) that a new Vertretung gets when the child has no Stundenplan that day. The Stundenplan change and the copy are saved together or not at all.
+- **Why:** A past Vertretung shows what was planned for a day that has passed, and a substitute must not lose a day they cover.
+- **Status:** Built for [#432]. Asking from which date a change applies (today by default) is planned in [#495].
+
 ## 5. Master data
 
 ### Deleting a pool with signed hours needs a typed sentence
@@ -316,7 +337,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-19
 - **Decision:** Deleting a holiday plan that schools still use is refused, with the number of schools. Creating, renaming and deleting a plan, and creating, changing and deleting a holiday, are written to the audit log.
 - **Why:** Holiday plans decide which days can be recorded and billed.
-- **Status:** Planned in [#424].
+- **Status:** Built in the fix of [#424].
 
 ### Changing a holiday updates only the fields that are sent
 
@@ -735,6 +756,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#423]: https://github.com/coding-for-change/lebenshilfe/issues/423
 [#424]: https://github.com/coding-for-change/lebenshilfe/issues/424
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
+[#432]: https://github.com/coding-for-change/lebenshilfe/issues/432
 [#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
 [#452]: https://github.com/coding-for-change/lebenshilfe/issues/452
 [#453]: https://github.com/coding-for-change/lebenshilfe/issues/453
@@ -757,5 +779,8 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#483]: https://github.com/coding-for-change/lebenshilfe/issues/483
 [#485]: https://github.com/coding-for-change/lebenshilfe/pull/485
 [#488]: https://github.com/coding-for-change/lebenshilfe/pull/488
+[#491]: https://github.com/coding-for-change/lebenshilfe/issues/491
 [#492]: https://github.com/coding-for-change/lebenshilfe/pull/492
 [#494]: https://github.com/coding-for-change/lebenshilfe/pull/494
+[#495]: https://github.com/coding-for-change/lebenshilfe/issues/495
+[#503]: https://github.com/coding-for-change/lebenshilfe/pull/503

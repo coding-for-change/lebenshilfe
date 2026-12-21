@@ -14,6 +14,10 @@ import {
   createPool,
   deletePoolById,
   findPoolById,
+  lockChildrenAndListUnknown,
+  lockPool,
+  lockProfilesAndListUnknown,
+  runInMembersTransaction,
   listPools,
   listSignedPoolWork,
   lockPoolForDeletion,
@@ -104,15 +108,40 @@ export const PoolsFacade = {
     });
   },
 
+  /**
+   * Makes `childIds` the pool's children. One pool per child, so a child of
+   * another pool leaves that pool; the forms name them before saving (#425).
+   * An id that belongs to no child is refused, and nothing changes.
+   *
+   * One transaction that locks the pool and then the listed children, so a
+   * pool or child deleted meanwhile is refused too instead of being left out.
+   */
   async setChildren(poolId: string, childIds: string[]) {
-    const existing = await findPoolById(poolId);
-    if (!existing) throw new UserError("Pool nicht gefunden.");
-    await setPoolChildren(poolId, childIds);
+    await runInMembersTransaction(async (tx) => {
+      if (!(await lockPool(poolId, tx))) {
+        throw new UserError("Pool nicht gefunden.");
+      }
+      if ((await lockChildrenAndListUnknown(childIds, tx)).length > 0) {
+        throw new UserError(
+          "Ein ausgewähltes Kind wurde nicht gefunden. Bitte die Ansicht neu laden.",
+        );
+      }
+      await setPoolChildren(poolId, childIds, tx);
+    });
   },
 
+  /** Like `setChildren`, for the pool's Schulbegleiter (profile ids). */
   async setAssistants(poolId: string, profileIds: string[]) {
-    const existing = await findPoolById(poolId);
-    if (!existing) throw new UserError("Pool nicht gefunden.");
-    await setPoolAssistants(poolId, profileIds);
+    await runInMembersTransaction(async (tx) => {
+      if (!(await lockPool(poolId, tx))) {
+        throw new UserError("Pool nicht gefunden.");
+      }
+      if ((await lockProfilesAndListUnknown(profileIds, tx)).length > 0) {
+        throw new UserError(
+          "Ein ausgewählter Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden.",
+        );
+      }
+      await setPoolAssistants(poolId, profileIds, tx);
+    });
   },
 };

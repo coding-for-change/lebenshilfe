@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Role, EventType } from "@/generated/prisma";
 import { downloadObject } from "@/lib/storage";
+import { entryVersion } from "@/lib/entry-version";
 import {
   listWorkEventsForChildAction,
   listWorkEventsForChildInRangeAction,
@@ -160,6 +161,8 @@ describeDb("children: entry history", () => {
         events: [
           {
             id: deleted.id,
+            // The edit dialog sends it back with a change.
+            version: entryVersion(deleted),
             date: "2026-11-04",
             startTime: "08:00",
             endTime: "12:00",
@@ -176,6 +179,8 @@ describeDb("children: entry history", () => {
           },
           {
             id: indirect.id,
+            // The edit dialog sends it back with a change.
+            version: entryVersion(indirect),
             date: "2026-11-03",
             startTime: "13:00",
             endTime: "14:00",
@@ -192,6 +197,8 @@ describeDb("children: entry history", () => {
           },
           {
             id: work.id,
+            // The edit dialog sends it back with a change.
+            version: entryVersion(work),
             date: "2026-11-02",
             startTime: "08:00",
             endTime: "12:00",

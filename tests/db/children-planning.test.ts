@@ -52,9 +52,10 @@ import { runInTimeZone } from "../time-zone";
 //   the same child and date, which is refused (#416): both in
 //   child-view-sick-reports.test.ts;
 // - undoing a Vertretung the Schulbegleiter entered themselves (#387);
-// - which Vertretungen a Stundenplan change should rewrite, duplicate
-//   Vertretungen, and the unchecked fields of an assignment or Stundenplan
-//   update: known bugs, their tests ship with the fixes;
+// - which Vertretungen a Stundenplan change rewrites, and that it commits
+//   with the change (#432): children-stundenplan-vertretungen.test.ts;
+// - duplicate Vertretungen, and the unchecked fields of an assignment or
+//   Stundenplan update: known bugs, their tests ship with the fixes;
 // - audit records: none of these actions writes one yet (AU1, #81);
 // - who entered an admin's sick day: whether the admin is recorded is open
 //   (#81), so the tests leave `createdByUserId` alone.
@@ -457,7 +458,8 @@ describeDb("children: plan", () => {
     // A Stundenplan change is copied into the upcoming Vertretungen of that
     // weekday, so a substitute works the child's new hours. Here "today" is
     // Wednesday 18 November; the Vertretungen are on the Mondays after it.
-    // Today's code rewrites past Vertretungen too (#432); not tested here.
+    // Past Vertretungen, two substitutes on one date and a weekday without a
+    // block left: children-stundenplan-vertretungen.test.ts (#432).
     describe.each(TIME_ZONES)(
       "copied into the upcoming Vertretungen, with the process set to %s",
       (timeZone) => {

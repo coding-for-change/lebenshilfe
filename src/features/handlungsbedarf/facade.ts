@@ -136,8 +136,10 @@ export const HandlungsbedarfFacade = {
           .get(ev.userId)
           ?.filter((a) => a.weekday === weekday) ?? [];
 
-      // Tandem produces two assignment rows for the same (user, weekday, child);
-      // collapse to one flag per child.
+      // One flag per child and sick Schulbegleiter: their several blocks with
+      // the child that weekday (e.g. morning and afternoon) are one item.
+      // Another Schulbegleiter of the child that day is no cover (only a
+      // Vertretung is), and their own sick day is an item of its own.
       const seen = new Set<string>();
       for (const a of dayAssignments) {
         if (seen.has(a.child.id)) continue;

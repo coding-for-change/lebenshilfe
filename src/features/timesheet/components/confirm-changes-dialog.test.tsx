@@ -14,6 +14,7 @@ import {
   ConfirmChangesDialog,
   type PendingConfirmEvent,
 } from "./confirm-changes-dialog";
+import { CONFIRMATION_OUTDATED } from "../entries-awaiting-confirmation";
 
 // Entries an admin created, corrected or restored for the Schulbegleiter are
 // billed only once the Schulbegleiter has confirmed them with a signature. The
@@ -23,9 +24,16 @@ vi.mock("../actions", () => ({
   confirmWorkEventsAction: confirmWorkEvents,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+// The page's entries are loaded again with router.refresh().
+const refresh = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), refresh, replace: vi.fn() }),
+}));
 
 const CORRECTION: PendingConfirmEvent = {
   id: "event-1",
+  version: "2026-12-18T09:15:00.123Z",
   date: new Date("2026-11-02T00:00:00.000Z"),
   startTime: "08:00",
   endTime: "13:00",
@@ -36,6 +44,7 @@ const CORRECTION: PendingConfirmEvent = {
 // From another month and year than the correction.
 const INDIRECT: PendingConfirmEvent = {
   id: "event-2",
+  version: "2026-12-17T14:02:30.456Z",
   date: new Date("2027-01-04T00:00:00.000Z"),
   startTime: "14:00",
   endTime: "15:30",
@@ -126,8 +135,13 @@ describe("ConfirmChangesDialog", () => {
 
     await waitFor(() => expect(onConfirmed).toHaveBeenCalledTimes(1));
     expect(confirmWorkEvents).toHaveBeenCalledTimes(1);
+    // Each entry with the version shown, so the signature covers only that
+    // (#491).
     expect(confirmWorkEvents).toHaveBeenCalledWith({
-      eventIds: ["event-1", "event-2"],
+      entries: [
+        { id: "event-1", version: "2026-12-18T09:15:00.123Z" },
+        { id: "event-2", version: "2026-12-17T14:02:30.456Z" },
+      ],
       signaturePngBase64: CANVAS_PNG_DATA_URL,
     });
     expect(toast.success).toHaveBeenCalledWith("Änderungen bestätigt.");
@@ -157,6 +171,38 @@ describe("ConfirmChangesDialog", () => {
     expect(onConfirmed).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
     expect(signatureDialog()).toBeVisible();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  // #491: an admin changed an entry again while the dialog was open. Nothing
+  // is confirmed; the list is loaded again for the Schulbegleiter to check.
+  it("loads the entries again when one changed since they were shown", async () => {
+    confirmWorkEvents.mockResolvedValue({
+      ok: false,
+      error: CONFIRMATION_OUTDATED,
+    });
+    const user = userEvent.setup();
+    const { onConfirmed, onLater } = renderDialog();
+    await user.click(screen.getByRole("button", { name: "Signieren" }));
+    await drawSignature();
+
+    await user.click(
+      within(signatureDialog()).getByRole("button", { name: "Bestätigen" }),
+    );
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Die Änderung wurde inzwischen noch einmal angepasst. Bitte prüfe sie erneut.",
+      ),
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole("dialog", { name: "Änderungen signieren" }),
+    ).not.toBeInTheDocument();
+    expect(confirmDialog()).toBeVisible();
+    expect(onConfirmed).not.toHaveBeenCalled();
+    expect(onLater).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("lets the Schulbegleiter put it off without signing", async () => {

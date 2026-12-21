@@ -1,8 +1,13 @@
 import { z } from "zod";
 import { matchesTypedConfirmation } from "@/lib/typed-confirmation";
+import { SHORT_TEXT_MAX_LENGTH, tooLong } from "@/lib/text-limits";
 
 export const PoolFieldsSchema = z.object({
-  name: z.string().trim().min(1, "Name fehlt.").max(200),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Name fehlt.")
+    .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name")),
   schoolId: z.string().min(1, "Schule fehlt."),
   kostentraegerId: z.string().min(1, "Kostenträger fehlt."),
 });

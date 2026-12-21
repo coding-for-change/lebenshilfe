@@ -6,9 +6,24 @@ description: "Ferienpläne mit ihren Zeiträumen anlegen und Schulen zuordnen"
 import { VideoPlaceholder } from "/snippets/loom.mdx";
 
 Ein **Ferienplan** bündelt mehrere **Ferienzeiträume** (z. B. Oster-, Sommer- und
-Weihnachtsferien). Schulen verweisen auf einen Ferienplan – an Ferientagen fallen die
-Einsätze automatisch aus. Den Bereich finden Sie unter
+Weihnachtsferien). Auch **Feiertage** tragen Sie hier ein, als Zeitraum von einem Tag (z. B.
+„Tag der Deutschen Einheit"). Schulen verweisen auf einen Ferienplan – an diesen Tagen hat
+ein Kind der Schule keine Schule. Den Bereich finden Sie unter
 [**Ferien**](https://lebenshilfe.codingforchange.com/admin/holiday-plans).
+
+<Warning>
+  An einem Ferien- oder Feiertag der Schule eines Kindes lässt sich für das Kind **keine
+  direkte Arbeit** erfassen: weder von der Schulbegleitung noch als Vertretung, noch von
+  Ihnen in der Historie des Kindes. Auch eine Korrektur, die einen Eintrag auf einen solchen
+  Tag verschiebt, wird nicht gespeichert. Die Meldung nennt den Tag, zum Beispiel „Am 3.
+  Oktober ist schulfrei (Tag der Deutschen Einheit)." **Indirekte** Leistungen bleiben an
+  solchen Tagen möglich. Einträge, die schon vorher an einem solchen Tag gespeichert wurden,
+  bleiben bestehen.
+</Warning>
+
+Die App kennt keine Feiertage von sich aus: Hat eine Schule keinen Ferienplan, wird an
+keinem Tag etwas abgelehnt. In der [Schulen](/admin/schulen)-Übersicht steht bei einer
+solchen Schule „Kein Ferienplan".
 
 <Frame caption="Die Ferienpläne-Übersicht">
   <img src="/images/admin/ferienplaene.png" alt="Ferienpläne-Übersicht" />
@@ -41,9 +56,18 @@ Die Tabelle zeigt pro Plan die Spalten **Name**, **Zeiträume** (Anzahl) und **S
 **Löschen** entfernen Sie ihn.
 
 <Warning>
-  Beim Löschen eines Plans wird die Zuweisung bei den betroffenen Schulen entfernt. Prüfen
-  Sie vorher, welche Schulen den Plan nutzen.
+  Einen Plan, den noch Schulen nutzen, können Sie nicht löschen. Es erscheint zum Beispiel
+  „Der Ferienplan wird noch von 2 Schulen verwendet und kann nicht gelöscht werden. Bitte
+  zuerst unter „Schulen" einen anderen Ferienplan zuweisen." Weisen Sie diesen Schulen im
+  Bereich [Schulen](/admin/schulen) zuerst einen anderen Plan zu. Ein Plan ohne Schulen wird
+  mit seinen Zeiträumen gelöscht.
 </Warning>
+
+<Note>
+  Jede Änderung an Ferienplänen und Zeiträumen (Anlegen, Umbenennen, Ändern, Löschen) wird
+  mit Datum und Person im Änderungsprotokoll festgehalten, denn sie entscheidet, an welchen
+  Tagen Arbeit erfasst und abgerechnet werden kann.
+</Note>
 
 <Tip>
   Die Zuordnung eines Plans **zu einer Schule** nehmen Sie im Bereich

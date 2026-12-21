@@ -58,14 +58,19 @@ export function runInChildrenTransaction<T>(
 
 /**
  * Locks the pool's row until the transaction ends (SELECT … FOR UPDATE), as
- * lockChildren does for a child: every write of pool work that checks the
- * others for an overlap takes it first, before reading any entry. The
- * pool's other writers take the pool's row first too (a deletion, a change
- * of its members), so none of them waits for another in a circle. A pool
- * that no longer exists locks nothing.
+ * lockChildren does for a child, and says whether the pool exists. Every
+ * write of pool work that checks the others for an overlap takes it first,
+ * before reading any entry, and so does a change of the pool's members
+ * (PoolsFacade.setChildren, setAssistants, which lock the children or
+ * profiles after it); deleting a pool takes the same row first too
+ * (lockPoolForDeletion). Nothing locks a child and then a pool, so none of
+ * them waits for another in a circle. A pool that no longer exists locks
+ * nothing.
  */
-export async function lockPool(tx: Db, poolId: string) {
-  await tx.$queryRaw`SELECT id FROM pool WHERE id = ${poolId} FOR UPDATE`;
+export async function lockPool(tx: Db, poolId: string): Promise<boolean> {
+  const pools = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM pool WHERE id = ${poolId} FOR UPDATE`;
+  return pools.length > 0;
 }
 
 /**
@@ -148,7 +153,7 @@ export async function findOverlappingEntries(tx: Db, slot: EntrySlot) {
 export function overlapRefusal(
   existing: { startTime: string | null; endTime: string | null },
   to: "schulbegleiter" | "admin",
-  place: SlotPlace = "child",
+  place: SlotPlace,
 ): string {
   const span =
     existing.startTime && existing.endTime

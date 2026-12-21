@@ -329,7 +329,8 @@ async function checkCorrectionTakeBack(
 /**
  * Withdraws a correction and brings back the signed entry it replaced, with
  * its signature (checkCorrectionTakeBack, takeBackCorrectionRows), in one
- * transaction that locks the child first (runInEntryTransaction): the checks
+ * transaction that locks the entry's child first (runInEntryTransaction; for
+ * pool work, which checkCorrectionTakeBack refuses, its pool): the checks
  * then see every entry of the child, also one being saved at that moment, and
  * an admin's restore or edit of the same entry waits instead of deadlocking.
  * With `schulbegleiterId` (a rejection) only that person's correction of

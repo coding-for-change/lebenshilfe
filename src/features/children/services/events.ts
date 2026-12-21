@@ -381,9 +381,10 @@ export async function restoreWorkEventAsAdmin(
   // one the Schulbegleiter already confirmed; restoring a correction
   // re-applies it and withdraws the original and any later correction.
   // Otherwise two versions would be billed once both are signed. They are
-  // soft-deleted, so they stay on record. The child's lock, taken first,
-  // makes two restores of the same entry run one after the other, so the
-  // second sees what the first brought back.
+  // soft-deleted, so they stay on record. The lock taken first, the child's
+  // or for pool work the pool's (runInEntryTransaction), makes two restores
+  // of the same entry run one after the other, so the second sees what the
+  // first brought back.
   // `expected` is what the admin was told before confirming
   // (listOtherLiveVersions): if another version became live, or one was
   // confirmed or withdrawn since, nothing is restored.

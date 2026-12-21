@@ -42,7 +42,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-21 (first decided 2026-12-18)
 - **Decision:** In the "Pro Schulbegleiter" export, the top-up is split between the Schulbegleiter in whole hundredths of an hour, by the largest remainder method: each gets the whole hundredths of their exact share, and the hundredths left over go one each to the largest remainders. Equal remainders go by the sheet order (name, then account id). So the shares the sheets print add up exactly to what the combined export prints: 10 h between three is 3,34 + 3,33 + 3,33, and 2 : 3 : 4 is 2,22 + 3,33 + 4,45. The weights stay as they were (logged indirect hours, else direct hours, else equal shares). When the approved hours are no more than what was logged, nothing is topped up and each sheet bills what its Schulbegleiter logged. Nobody bills less than they logged: if a share rounds down below it (only when a person's part of the top-up is under a hundredth of an hour), that sheet bills what was logged. Changed 2026-12-21: was exact shares with no rounding, which printed 3,33 + 3,33 + 3,33 = 9,99 against 10,00.
 - **Why:** The sheets print two decimals, so exact shares did not add up to the combined export on paper. Half hours (before 2026-12-18) made the sheets bill more than the approved hours.
-- **Status:** Exact shares built in [#476]; the hundredths in the pull request of 2026-12-21 (link to follow).
+- **Status:** Exact shares built in [#476]; the hundredths in [#513].
 
 ### "Auffüllen" also fills months without service
 
@@ -835,3 +835,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#507]: https://github.com/coding-for-change/lebenshilfe/pull/507
 [#509]: https://github.com/coding-for-change/lebenshilfe/pull/509
 [#511]: https://github.com/coding-for-change/lebenshilfe/pull/511
+[#513]: https://github.com/coding-for-change/lebenshilfe/pull/513

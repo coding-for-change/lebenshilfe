@@ -457,8 +457,22 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       "Herbstferien · bis 01.11.2026",
     );
 
-    // A sick day is deleted by its id.
-    await user.click(days[1].getByRole("button", { name: "Entfernen" }));
+    // A sick day is deleted by its id, after a question. Its buttons name
+    // the day of their column.
+    expect(
+      days[1].getByRole("button", {
+        name: "Krank – Notiz bearbeiten (Dienstag, 27.10.)",
+      }),
+    ).toBeInTheDocument();
+    await user.click(
+      days[1].getByRole("button", {
+        name: "Krankheitstag löschen (Dienstag, 27.10.)",
+      }),
+    );
+    const question = await screen.findByRole("dialog", {
+      name: "Krankheitstag löschen?",
+    });
+    await user.click(within(question).getByRole("button", { name: "Löschen" }));
     expect(actions.deleteAbsenceAction).toHaveBeenCalledWith("absence-1");
   });
 
@@ -1104,7 +1118,17 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
       within(mobile.getByText(label).parentElement!).getByRole("button", {
         name: "Entfernen",
       });
-    await user.click(chip("Krank"));
+    // A sick day asks first.
+    await user.click(
+      mobile.getByRole("button", {
+        name: "Krankheitstag löschen (Montag, 19.10.)",
+      }),
+    );
+    await user.click(
+      within(
+        await screen.findByRole("dialog", { name: "Krankheitstag löschen?" }),
+      ).getByRole("button", { name: "Löschen" }),
+    );
     expect(actions.deleteAbsenceAction).toHaveBeenCalledWith("absence-1");
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Krankheitstag entfernt."),

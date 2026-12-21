@@ -178,6 +178,7 @@ describeDb("an admin edits the note of a child's sick day", () => {
 
   it.each<[string, string | null]>([
     ["an empty text", ""],
+    ["only spaces", "   "],
     ["no text", null],
   ])("clears the note when the admin saves %s", async (_, note) => {
     const absence = await reportedSickDay();
@@ -227,6 +228,44 @@ describeDb("an admin edits the note of a child's sick day", () => {
       }),
     ).toEqual(before);
     expect(await auditRecords()).toEqual([]);
+  });
+
+  it("trims the note on the server: spaces around an unedited note change nothing", async () => {
+    // Stored with spaces around it; the dialog sends it back trimmed.
+    const absence = await reportedSickDay(`  ${FIRST_NOTE}  `);
+    const { version } = await shownSickDay(absence.id);
+    const before = await prisma.childAbsence.findUniqueOrThrow({
+      where: { id: absence.id },
+    });
+    actAs(admin);
+
+    for (const note of [FIRST_NOTE, ` ${FIRST_NOTE}\n`]) {
+      ok(await updateAbsenceNoteAction(absence.id, { version, note }));
+    }
+    expect(
+      await prisma.childAbsence.findUniqueOrThrow({
+        where: { id: absence.id },
+      }),
+    ).toEqual(before);
+    expect(await auditRecords()).toEqual([]);
+
+    // A changed note is stored trimmed, also when sent with spaces around it.
+    ok(
+      await updateAbsenceNoteAction(absence.id, {
+        version,
+        note: `  ${NEW_NOTE}  `,
+      }),
+    );
+    expect(
+      (
+        await prisma.childAbsence.findUniqueOrThrow({
+          where: { id: absence.id },
+        })
+      ).note,
+    ).toBe(NEW_NOTE);
+    expect(await records()).toEqual([
+      noteRecord(absence.id, admin, { hadNote: true, hasNote: true }),
+    ]);
   });
 
   it("refuses a dialog that showed an older version, and keeps the newer note", async () => {

@@ -21,6 +21,8 @@ type Props = {
   absence: SerializedAbsence;
   onClose: () => void;
   onSaved: () => void;
+  /** Loads the calendar again after the server refused the save. */
+  onRefused: () => void;
 };
 
 /**
@@ -28,10 +30,19 @@ type Props = {
  * a bottom sheet on phones, a centred dialog on larger screens. Shows the
  * stored note and saves the changed one, trimmed; an empty note clears it. It
  * sends the version of the sick day it showed, so a save after someone else
- * changed the note is refused; the refusal stays in the dialog. Rendered only
- * while open, so every opening starts from the stored note.
+ * changed the note is refused. The refusal stays in the dialog, and the
+ * calendar loads the sick day again (`onRefused`). The dialog keeps the
+ * version it opened with, so its text is never saved over a note it didn't
+ * show; opened again, it shows the current note. Rendered only while open,
+ * so every opening starts from the stored note.
  */
-export function AbsenceNoteDialog({ absence, onClose, onSaved }: Props) {
+export function AbsenceNoteDialog({
+  absence,
+  onClose,
+  onSaved,
+  onRefused,
+}: Props) {
+  const [shownVersion] = useState(absence.version);
   const [note, setNote] = useState(absence.note ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,7 +53,7 @@ export function AbsenceNoteDialog({ absence, onClose, onSaved }: Props) {
     try {
       await runAction(
         updateAbsenceNoteAction(absence.id, {
-          version: absence.version,
+          version: shownVersion,
           note: note.trim() || null,
         }),
       );
@@ -53,6 +64,7 @@ export function AbsenceNoteDialog({ absence, onClose, onSaved }: Props) {
       setError(
         err instanceof Error ? err.message : "Speichern fehlgeschlagen.",
       );
+      onRefused();
     } finally {
       setBusy(false);
     }

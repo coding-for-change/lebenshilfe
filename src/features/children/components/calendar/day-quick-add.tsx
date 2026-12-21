@@ -3,7 +3,7 @@ import { runAction } from "@/lib/run-action";
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Pencil, Plus, Stethoscope, User, UserCheck, X } from "lucide-react";
+import { Plus, Stethoscope, User, UserCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,7 +17,6 @@ import { cn } from "@/lib/utils";
 import {
   createAssignmentAction,
   createVertretungAction,
-  deleteAbsenceAction,
   deleteAssignmentAction,
   deleteVertretungAction,
   saveAbsenceAction,
@@ -33,7 +32,8 @@ import {
   SchoolAssistantCombobox,
   type SchoolAssistantOption,
 } from "./school-assistant-combobox";
-import { AbsenceNoteDialog } from "./absence-note-dialog";
+import { SickDayChip } from "./sick-day-chip";
+import { DAY_LABELS_DE, dayMonthLabel } from "./week-utils";
 
 type Props = {
   weekday: number;
@@ -68,7 +68,6 @@ export function DayQuickAddSection({
 }: Props) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [step, setStep] = useState<Step>("choose");
-  const [editingAbsenceNote, setEditingAbsenceNote] = useState(false);
 
   function reset() {
     setStep("choose");
@@ -78,18 +77,6 @@ export function DayQuickAddSection({
     try {
       await runAction(deleteAssignmentAction(id));
       toast.success("Zuweisung entfernt.");
-      onChanged();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
-      );
-    }
-  }
-
-  async function handleDeleteAbsence(id: string) {
-    try {
-      await runAction(deleteAbsenceAction(id));
-      toast.success("Krankheitstag entfernt.");
       onChanged();
     } catch (err) {
       toast.error(
@@ -115,27 +102,16 @@ export function DayQuickAddSection({
   return (
     <div className="flex w-full min-w-0 flex-col items-stretch gap-1">
       {absence ? (
-        <DayChip
-          variant="absence"
-          label="Krank"
-          title={absence.note ?? undefined}
-          onEdit={() => setEditingAbsenceNote(true)}
-          editLabel="Notiz bearbeiten"
-          onDelete={() => handleDeleteAbsence(absence.id)}
-        />
-      ) : null}
-      {absence && editingAbsenceNote ? (
-        <AbsenceNoteDialog
+        <SickDayChip
           absence={absence}
-          onClose={() => setEditingAbsenceNote(false)}
-          onSaved={onChanged}
+          dayLabel={`${DAY_LABELS_DE[weekday]}, ${dayMonthLabel(isoDate)}`}
+          onChanged={onChanged}
         />
       ) : null}
 
       {assignments.map((a) => (
-        <DayChip
+        <AssignmentChip
           key={a.id}
-          variant="assignment"
           label={a.userName}
           strikethrough={hasVertretung}
           onDelete={() => handleDeleteAssignment(a.id)}
@@ -254,33 +230,23 @@ export function DayQuickAddSection({
   );
 }
 
-function DayChip({
-  variant,
+// The day's sick day has a chip of its own (SickDayChip).
+function AssignmentChip({
   label,
-  title,
   strikethrough,
-  onEdit,
-  editLabel,
   onDelete,
 }: {
-  variant: "assignment" | "absence";
   label: string;
-  title?: string;
   strikethrough?: boolean;
-  /** Shows an edit button, named `editLabel`, before the remove button. */
-  onEdit?: () => void;
-  editLabel?: string;
   onDelete: () => void;
 }) {
   const styles = strikethrough
     ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
-    : variant === "assignment"
-      ? "bg-primary/15 text-foreground border-primary/30"
-      : "bg-red-500/15 text-red-900 dark:text-red-200 border-red-500/30";
+    : "bg-primary/15 text-foreground border-primary/30";
 
   return (
     <div
-      title={title ?? label}
+      title={label}
       className={cn(
         "group/chip flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] leading-tight",
         styles,
@@ -294,25 +260,11 @@ function DayChip({
       >
         {label}
       </span>
-      {onEdit ? (
-        <button
-          type="button"
-          aria-label={editLabel}
-          title={editLabel}
-          onClick={onEdit}
-          className="ml-auto shrink-0 opacity-100 transition-opacity focus-visible:opacity-100 md:opacity-0 md:group-hover/chip:opacity-100"
-        >
-          <Pencil className="size-3" />
-        </button>
-      ) : null}
       <button
         type="button"
         aria-label="Entfernen"
         onClick={onDelete}
-        className={cn(
-          "shrink-0 opacity-100 transition-opacity focus-visible:opacity-100 md:opacity-0 md:group-hover/chip:opacity-100",
-          !onEdit && "ml-auto",
-        )}
+        className="ml-auto shrink-0 opacity-100 transition-opacity md:opacity-0 md:group-hover/chip:opacity-100"
       >
         <X className="size-3" />
       </button>

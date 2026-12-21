@@ -718,11 +718,12 @@ export const ChildrenFacade = {
   /**
    * An admin's change of a sick day's note ("Notiz bearbeiten", decided
    * 2026-12-21), for any sick day, whoever reported it; it keeps its reporter,
-   * who can still withdraw it. An empty note clears it. The note is saved
-   * only if the sick day is still the version the dialog showed
-   * (`input.version`), so a dialog opened before another change can't
+   * who can still withdraw it. The note is trimmed; an empty one clears it.
+   * The note is saved only if the sick day is still the version the dialog
+   * showed (`input.version`), so a dialog opened before another change can't
    * overwrite it. A note that stays as it is writes nothing and no audit
-   * record. The change and its record are written together
+   * record, also one stored with spaces around it and sent back trimmed.
+   * The change and its record are written together
    * (updateAbsenceNote).
    */
   async updateAbsenceNote(
@@ -734,7 +735,7 @@ export const ChildrenFacade = {
     return runInAbsenceTransaction(async (tx) => {
       const existing = await findAbsenceById(id, tx);
       if (!existing) throw new UserError(ABSENCE_NOT_FOUND);
-      if (existing.note === parsed.note) return existing;
+      if ((existing.note?.trim() || null) === parsed.note) return existing;
       const updated = await updateAbsenceNote(
         existing,
         parsed.note,

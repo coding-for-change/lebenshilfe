@@ -915,6 +915,12 @@ describe("tests and code", () => {
         `cat > src/lib/b.test.ts <<'EOF'\nit("b", { fails: true }, () => {});\nEOF`,
       ],
       [`cat > src/lib/b.test.ts <<'EOF'\nit["fails"]("b", () => {});\nEOF`],
+      [
+        "python3 - <<'EOF'\np = 'src/a.test.ts'\nopen(p, 'w').write('it.fails(1)')\nEOF",
+      ],
+      [
+        `node -e "const p = 'x.test.ts'; require('fs').writeFileSync(p, 'it.todo(1)')"`,
+      ],
     ])("the shell command `%s`", (command) => {
       expectRefused(
         bash(command),
@@ -1168,7 +1174,7 @@ describe("Bash", () => {
     );
     expectAsked(
       bash('cp /tmp/e/vitest.config.mts "$D"'),
-      "may change /tmp/e/vitest.config.mts from the shell",
+      "may change $D/vitest.config.mts from the shell",
     );
   });
 
@@ -1227,9 +1233,20 @@ describe("Bash", () => {
     );
     expectAllowed(bash("node -e \"fs.writeFileSync('a.test.ts', ok)\""));
     expectAllowed(bash("node -e \"console.log('it.skip in a.test.ts')\""));
-    expectAsked(
+    // A variable the line sets to plain text is that text.
+    expectShellRefused(
       bash('f=vitest.config.mts; sed -i s/3/2/ "$f"'),
+      "vitest.config.mts",
+    );
+    expectAsked(
+      bash('for f in vitest.config.mts; do sed -i s/3/2/ "$f"; done'),
       "may change vitest.config.mts from the shell",
+    );
+    // Code that writes a PR body, which names test markers and test files.
+    expectAllowed(
+      bash(
+        "python3 - <<'EOF'\nopen('/tmp/body.md', 'w').write('No it.fails or test.todo in a.test.ts')\nEOF",
+      ),
     );
   });
 

@@ -87,10 +87,19 @@ mit „Gesamt" übereinstimmt.
     erfasst hat. Schalten Sie sie bewusst ein. Sie füllt jeden Monat des Zeitraums auf,
     auch einen Monat ohne Einträge.
 
-    Bei **Pro Schulbegleiter** wird die genehmigte Leistung genau aufgeteilt, ohne Runden:
-    nach den geloggten indirekten Stunden, sonst nach den direkten Stunden, sonst zu
-    gleichen Teilen. Die Dateien rechnen zusammen genau so viel ab wie der
-    zusammengefasste Export. Niemand bekommt weniger als selbst erfasst.
+    Bei **Pro Schulbegleiter** wird die genehmigte Leistung aufgeteilt: nach den geloggten
+    indirekten Stunden, sonst nach den direkten Stunden, sonst zu gleichen Teilen. Jeder
+    Anteil steht in vollen Hundertstelstunden in seiner Datei, und die Anteile ergeben
+    zusammen genau die Stunden des zusammengefassten Exports: 10 Stunden für drei
+    Schulbegleitungen werden zu 3,34 + 3,33 + 3,33. Eine übrige Hundertstelstunde bekommt,
+    wessen Anteil beim Abrunden am meisten verloren hat; bei Gleichstand die Datei, die
+    zuerst kommt (nach Namen). Niemand bekommt weniger als selbst erfasst.
+
+    Liegt die genehmigte Leistung nur knapp über dem Erfassten, kann ein Anteil in seltenen
+    Fällen unter das fallen, was die Person selbst erfasst hat. Dann rechnet ihre Datei das
+    Erfasste ab, und die Dateien rechnen zusammen bis zu 0,01 Stunden je solcher Person mehr
+    ab als der zusammengefasste Export. Bei vier oder mehr Dateien kann auch ihre Summe auf
+    dem Papier um 0,01 höher liegen (etwa 22,58 statt 22,57).
   </Accordion>
   <Accordion title="Unterschriften einbetten (nur PDF)">
     Fügt je Tag die gespeicherte Unterschrift als kleine Spalte in das PDF ein. Haben an

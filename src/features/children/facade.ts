@@ -29,6 +29,13 @@ import {
   type ChildDeletionMonth,
   type ChildDeletionSummary,
   type DeleteChildInput,
+  ChangeScopeSchema,
+  CreateBlockSchema,
+  SetDayCoverSchema,
+  UpdateBlockSchema,
+  type CreateBlockInput,
+  type SetDayCoverInput,
+  type UpdateBlockInput,
 } from "./schemas";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
@@ -93,10 +100,34 @@ import {
   takeBackCorrectionRows,
   type CorrectionWithdrawal,
   type Db,
+  findBlockChildId,
+  findPlanBlock,
+  findProfileNames,
+  listHandedOverUntil,
+  listPlanBlocksForChild,
+  recordPlanAudit,
+  savePlanBlock,
 } from "./services";
+import {
+  addIsoDays,
+  blockOn,
+  earliestChangeDate,
+  existsFrom,
+  involvedProfiles,
+  isoWeekday,
+  normalizeExceptions,
+  planOn,
+  removeFrom,
+  setCoversFrom,
+  setException,
+  setTimesFrom,
+  type ChangeScope,
+  type PlanBlock,
+} from "@/lib/block-plan";
+
 import { UserError } from "@/lib/action-result";
 import { parseValidIsoDate } from "@/lib/iso-date";
-import { formatIsoDateUtc } from "@/lib/utils";
+import { formatDate, formatIsoDateUtc, formatMonthYearLong } from "@/lib/utils";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import type { RestoreWithdrawal } from "./restore-question";
@@ -477,7 +508,342 @@ async function copyStundenplanIntoVertretungen(
   }
 }
 
+// ----- Stundenplan blocks with validity periods (#516, draft) ---------------
+//
+// Every change asks from when it applies (ChangeScope): "Ab [Datum]", "Für
+// alle Wochen" or "Nur an diesem Tag". The history rules are in
+// src/lib/block-plan.ts; the rules about who may be changed when are here.
+// Each change runs in one transaction that locks the child first, like the
+// old Stundenplan changes, and writes its audit record in it.
+
+const BLOCK_NOT_FOUND = "Block nicht gefunden. Bitte die Ansicht neu laden.";
+const BLOCK_NOT_ON_DAY = "An diesem Tag ist der Block nicht geplant.";
+const BLOCK_ENDED = "Der Block gilt ab diesem Datum nicht mehr.";
+const NO_BLOCK_ON_DAY =
+  "Für diesen Tag ist im Stundenplan kein Block geplant. Bitte zuerst einen Block anlegen.";
+const UNKNOWN_PERSON =
+  "Eine der Schulbegleitungen gibt es nicht mehr. Bitte die Ansicht neu laden.";
+
+/**
+ * Refuses people that do not exist (a stale dialog), before the database's
+ * foreign key would fail with a general error.
+ */
+async function assertProfilesExist(tx: Db, profileIds: string[]) {
+  const names = await findProfileNames(profileIds, tx);
+  if (profileIds.some((id) => !names.has(id))) {
+    throw new UserError(UNKNOWN_PERSON);
+  }
+}
+
+/**
+ * The first date a change may reach (proposed default, to decide with the
+ * team): never a month that one of the people it touches has already handed
+ * over. "Für alle Wochen" stops at that month (returns the day after it, or
+ * null for the whole history); a date given by the admin ("Ab", "Nur an
+ * diesem Tag") in or before it is refused, naming the earliest date.
+ */
+async function changeStart(
+  tx: Db,
+  scope: ChangeScope,
+  involved: string[],
+): Promise<IsoDate | null> {
+  const earliest = earliestChangeDate(
+    involved,
+    await listHandedOverUntil(involved, tx),
+  );
+  if (scope.kind === "always") return earliest?.date ?? null;
+  if (earliest && scope.date < earliest.date) {
+    const names = await findProfileNames([earliest.profileId], tx);
+    const lastDay = addIsoDays(earliest.date, -1);
+    throw new UserError(
+      `${names.get(earliest.profileId) ?? "Eine Schulbegleitung"} hat ${formatMonthYearLong(lastDay)} bereits an die Lehrkraft übergeben. Bitte ein Datum ab dem ${formatDate(earliest.date)} wählen.`,
+    );
+  }
+  return scope.date;
+}
+
+/** The audit details of a scope: its kind, and the date it applies from. */
+function scopeDetails(scope: ChangeScope, from: IsoDate | null) {
+  return scope.kind === "day"
+    ? { scope: "day", date: scope.date }
+    : { scope: scope.kind, from };
+}
+
+/**
+ * The block's times and people on the first date a change reaches (for the
+ * audit record's "before"): that date, or the block's first day.
+ */
+function blockAt(block: PlanBlock, scope: ChangeScope, from: IsoDate | null) {
+  const date =
+    scope.kind === "day"
+      ? scope.date
+      : (from ??
+        block.versions.find((v) => v.validFrom !== null)?.validFrom ??
+        null);
+  const version =
+    date === null
+      ? block.versions[0]
+      : (block.versions.find(
+          (v) =>
+            (v.validFrom === null || v.validFrom <= date) &&
+            (v.validUntil === null || date <= v.validUntil),
+        ) ?? block.versions[0]);
+  const day = scope.kind === "day" ? blockOn(block, scope.date) : null;
+  const people = day
+    ? day.profileIds
+    : [
+        ...new Set(
+          block.covers
+            .filter(
+              (c) =>
+                date === null ||
+                ((c.validFrom === null || c.validFrom <= date) &&
+                  (c.validUntil === null || date <= c.validUntil)),
+            )
+            .map((c) => c.profileId),
+        ),
+      ].sort();
+  return {
+    startTime: day?.startTime ?? version?.startTime ?? null,
+    endTime: day?.endTime ?? version?.endTime ?? null,
+    profileIds: people,
+  };
+}
+
+/**
+ * Applies a change of times and/or people to one block, saves it and records
+ * it. A "Nur an diesem Tag" change of people is a Vertretung: one person per
+ * block and date, unless the regular plan has more that day (#433).
+ */
+async function changeBlock(
+  tx: Db,
+  actor: AuditActor,
+  before: PlanBlock,
+  change: {
+    times?: { startTime: string; endTime: string };
+    profileIds?: string[];
+  },
+  scope: ChangeScope,
+) {
+  const involved = involvedProfiles(before, scope, change.profileIds ?? []);
+  let after: PlanBlock;
+  let from: IsoDate | null = null;
+  if (scope.kind === "day") {
+    const day = blockOn(before, scope.date);
+    if (!day) throw new UserError(BLOCK_NOT_ON_DAY);
+    await changeStart(tx, scope, involved);
+    if (
+      change.profileIds &&
+      change.profileIds.length > Math.max(1, day.regularProfileIds.length)
+    ) {
+      throw new UserError(
+        "Eine Vertretung ist eine Person pro Block. Für eine zweite Person bitte den Block teilen oder den Plan ab einem Datum ändern.",
+      );
+    }
+    after = setException(before, scope.date, {
+      cancelled: false,
+      ...(change.times && change.times),
+      ...(change.profileIds && {
+        coverOverride: true,
+        profileIds: change.profileIds,
+      }),
+    });
+  } else {
+    from = await changeStart(tx, scope, involved);
+    if (!existsFrom(before, from)) throw new UserError(BLOCK_ENDED);
+    after = before;
+    if (change.times) {
+      after = {
+        ...after,
+        versions: setTimesFrom(after.versions, from, change.times),
+      };
+    }
+    if (change.profileIds) {
+      after = {
+        ...after,
+        covers: setCoversFrom(after.covers, from, change.profileIds),
+      };
+    }
+    after = normalizeExceptions(after);
+  }
+  await savePlanBlock(tx, before, after);
+  const was = blockAt(before, scope, from);
+  const where = scopeDetails(scope, from);
+  if (change.times) {
+    await recordPlanAudit(tx, actor, "SCHEDULE_BLOCK_TIMES_CHANGED", before, {
+      ...where,
+      changes: {
+        startTime: { from: was.startTime, to: change.times.startTime },
+        endTime: { from: was.endTime, to: change.times.endTime },
+      },
+    });
+  }
+  if (change.profileIds) {
+    await recordPlanAudit(tx, actor, "SCHEDULE_BLOCK_COVER_CHANGED", before, {
+      ...where,
+      changes: {
+        profileIds: { from: was.profileIds, to: [...change.profileIds].sort() },
+      },
+    });
+  }
+}
+
 export const ChildrenFacade = {
+  // ----- Stundenplan blocks (#516) ------------------------------------------
+
+  /** Every block of the child with its whole history (for the calendar). */
+  async listPlanBlocks(childId: string) {
+    return listPlanBlocksForChild(childId);
+  },
+
+  /**
+   * The last day of each Schulbegleiter's latest handed-over month, by
+   * profile, so the change dialog can say from when "Für alle Wochen"
+   * applies before it is saved.
+   */
+  async listHandedOverUntil() {
+    return listHandedOverUntil();
+  },
+
+  /**
+   * A new block on a weekday, with its people (none: "nicht besetzt").
+   * "Ab [Datum]": from that date on; "Für alle Wochen": since the beginning
+   * (or from the first day after a handed-over month); "Nur an diesem Tag":
+   * a block of that date only, which must lie on the weekday.
+   */
+  async createBlock(actor: AuditActor, input: CreateBlockInput) {
+    const p = CreateBlockSchema.parse(input);
+    if (p.scope.kind === "day" && isoWeekday(p.scope.date) !== p.weekday) {
+      throw new UserError(
+        "Das Datum liegt nicht auf dem Wochentag des Blocks.",
+      );
+    }
+    if (!(await childExists(p.childId))) throw new UserError(CHILD_NOT_FOUND);
+    return runInChildTransaction(p.childId, async (tx) => {
+      await assertProfilesExist(tx, p.profileIds);
+      const from = await changeStart(tx, p.scope, p.profileIds);
+      const validity =
+        p.scope.kind === "day"
+          ? { validFrom: p.scope.date, validUntil: p.scope.date }
+          : { validFrom: from, validUntil: null };
+      const block: PlanBlock = {
+        id: "",
+        childId: p.childId,
+        weekday: p.weekday,
+        versions: [{ ...validity, startTime: p.startTime, endTime: p.endTime }],
+        covers: p.profileIds.map((profileId) => ({ profileId, ...validity })),
+        exceptions: [],
+      };
+      const id = (await savePlanBlock(tx, null, block))!;
+      await recordPlanAudit(
+        tx,
+        actor,
+        "SCHEDULE_BLOCK_CREATED",
+        { id, childId: p.childId },
+        {
+          ...scopeDetails(p.scope, from),
+          weekday: p.weekday,
+          startTime: p.startTime,
+          endTime: p.endTime,
+          profileIds: [...p.profileIds].sort(),
+        },
+      );
+      return { id };
+    });
+  },
+
+  /**
+   * Changes a block's times, its people, or both, with the scope the admin
+   * chose. People "Nur an diesem Tag" is a Vertretung.
+   */
+  async updateBlock(
+    actor: AuditActor,
+    blockId: string,
+    input: UpdateBlockInput,
+  ) {
+    const p = UpdateBlockSchema.parse(input);
+    const childId = await findBlockChildId(blockId);
+    if (!childId) throw new UserError(BLOCK_NOT_FOUND);
+    await runInChildTransaction(childId, async (tx) => {
+      const before = await findPlanBlock(blockId, tx);
+      if (!before) throw new UserError(BLOCK_NOT_FOUND);
+      if (p.profileIds) await assertProfilesExist(tx, p.profileIds);
+      await changeBlock(
+        tx,
+        actor,
+        before,
+        { times: p.times, profileIds: p.profileIds },
+        p.scope,
+      );
+    });
+  },
+
+  /**
+   * Removes a block: from a date on (it ends the day before; its exceptions
+   * from then on go), for all weeks (the whole block, or from the first day
+   * after a handed-over month), or only on one day (cancelled that day).
+   */
+  async removeBlock(actor: AuditActor, blockId: string, scope: ChangeScope) {
+    const parsedScope = ChangeScopeSchema.parse(scope);
+    const childId = await findBlockChildId(blockId);
+    if (!childId) throw new UserError(BLOCK_NOT_FOUND);
+    await runInChildTransaction(childId, async (tx) => {
+      const before = await findPlanBlock(blockId, tx);
+      if (!before) throw new UserError(BLOCK_NOT_FOUND);
+      const involved = involvedProfiles(before, parsedScope);
+      let after: PlanBlock | null;
+      let from: IsoDate | null = null;
+      if (parsedScope.kind === "day") {
+        if (!blockOn(before, parsedScope.date)) {
+          throw new UserError(BLOCK_NOT_ON_DAY);
+        }
+        await changeStart(tx, parsedScope, involved);
+        after = setException(before, parsedScope.date, { cancelled: true });
+      } else {
+        from = await changeStart(tx, parsedScope, involved);
+        if (!existsFrom(before, from)) throw new UserError(BLOCK_ENDED);
+        after = removeFrom(before, from);
+        if (after.versions.length === 0) after = null;
+      }
+      await savePlanBlock(tx, before, after);
+      await recordPlanAudit(tx, actor, "SCHEDULE_BLOCK_REMOVED", before, {
+        ...scopeDetails(parsedScope, from),
+        exceptionsRemoved:
+          parsedScope.kind === "day"
+            ? 0
+            : before.exceptions.length - (after?.exceptions.length ?? 0),
+      });
+    });
+  },
+
+  /**
+   * One set of people for every block of the child on `date` (the quick
+   * week: "Sam, den ganzen Tag"), with the scope the admin chose. "Nur an
+   * diesem Tag" makes it a Vertretung for that day.
+   */
+  async setDayCover(actor: AuditActor, input: SetDayCoverInput) {
+    const p = SetDayCoverSchema.parse(input);
+    if (!(await childExists(p.childId))) throw new UserError(CHILD_NOT_FOUND);
+    await runInChildTransaction(p.childId, async (tx) => {
+      await assertProfilesExist(tx, p.profileIds);
+      const blocks = await listPlanBlocksForChild(p.childId, tx);
+      const day = planOn(blocks, p.date);
+      if (day.length === 0) throw new UserError(NO_BLOCK_ON_DAY);
+      for (const { blockId } of day) {
+        const before = blocks.find((b) => b.id === blockId)!;
+        await changeBlock(
+          tx,
+          actor,
+          before,
+          { profileIds: p.profileIds },
+          p.scope,
+        );
+      }
+    });
+  },
+
+  // ----- Children -----------------------------------------------------------
+
   async list() {
     return listChildren();
   },

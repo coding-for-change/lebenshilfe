@@ -13,6 +13,7 @@ import { auditActor, entryAudit, entryChanges, recordAudit } from "@/lib/audit";
 import { entryVersion } from "@/lib/entry-version";
 import type { TestUser } from "../session";
 import { isTestDatabaseName, requireTestDatabaseUrl } from "../test-database";
+import { runPlanBackfill } from "../../scripts/plan-backfill";
 
 // One database per test run
 // -------------------------
@@ -216,6 +217,23 @@ export async function createChild(
 }
 
 /**
+ * Rebuilds the child's Stundenplan blocks (#516) from its old rows
+ * (schedule, child_assignment, child_vertretung), exactly as the migration
+ * does: it deletes the child's blocks and runs the migration's backfill
+ * statements again (scripts/plan-backfill.ts). assign, createSchedule and
+ * createVertretung call it, so a test that builds a week from the old rows
+ * gets the blocks the app reads, whatever order it adds them in. A block a
+ * test created for the child through the app goes too: build a child's week
+ * either from old rows or through the app, not both.
+ */
+export async function syncPlanFromOldRows(childId: string) {
+  await prisma.$transaction(async (tx) => {
+    await tx.scheduleBlock.deleteMany({ where: { childId } });
+    await runPlanBackfill(tx);
+  });
+}
+
+/**
  * Assigns a Schulbegleiter to a child on a weekday (Mon = 0). Defaults:
  * 08:00-12:00. The app always sets the times; 08:00-12:00 matches the other
  * factories, so a Vertretung made with defaults covers the assignment as the
@@ -231,7 +249,7 @@ export async function assign(
     "childId" | "profileId" | "weekday"
   > = {},
 ) {
-  return prisma.childAssignment.create({
+  const row = await prisma.childAssignment.create({
     data: {
       childId,
       profileId,
@@ -241,6 +259,8 @@ export async function assign(
       ...overrides,
     },
   });
+  await syncPlanFromOldRows(childId);
+  return row;
 }
 
 /** What createEntry and signedEntry take: any Event column, and the user. */
@@ -500,7 +520,7 @@ export async function createSchedule(
   childId: string,
   overrides: Omit<Partial<Prisma.ScheduleUncheckedCreateInput>, "childId"> = {},
 ) {
-  return prisma.schedule.create({
+  const row = await prisma.schedule.create({
     data: {
       childId,
       weekday: 0,
@@ -509,6 +529,8 @@ export async function createSchedule(
       ...overrides,
     },
   });
+  await syncPlanFromOldRows(childId);
+  return row;
 }
 
 /**
@@ -547,7 +569,7 @@ export async function createVertretung(
     "childId" | "substituteProfileId" | "date"
   > & { date?: DateInput } = {},
 ) {
-  return prisma.childVertretung.create({
+  const row = await prisma.childVertretung.create({
     data: {
       childId,
       substituteProfileId,
@@ -557,6 +579,8 @@ export async function createVertretung(
       date: dateOnly(date ?? DEFAULT_DAY),
     },
   });
+  await syncPlanFromOldRows(childId);
+  return row;
 }
 
 /**

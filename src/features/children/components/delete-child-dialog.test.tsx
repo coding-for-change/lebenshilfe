@@ -386,6 +386,7 @@ describe("ChildrenTable: opening the delete dialog", () => {
     schedules: [],
     absences: [],
     vertretungen: [],
+    plan: { blocks: [], people: {} },
   };
 
   function renderTable(deletion: ChildDeletion | null = null) {

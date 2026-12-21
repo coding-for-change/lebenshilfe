@@ -166,6 +166,68 @@ export const UpdateVertretungSchema = z.object({
 });
 export type UpdateVertretungInput = z.infer<typeof UpdateVertretungSchema>;
 
+// ----- Stundenplan blocks with validity periods (#516, draft) ---------------
+
+/**
+ * From when a change of the plan applies ("Ab wann gilt die Änderung?"):
+ * from a date on, for all weeks, or only on one day.
+ */
+const planDate = isoDateSchema.transform((s) => s as IsoDate);
+
+export const ChangeScopeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("from"), date: planDate }),
+  z.object({ kind: z.literal("always") }),
+  z.object({ kind: z.literal("day"), date: planDate }),
+]);
+
+const profileIdsSchema = z
+  .array(z.string().min(1))
+  .max(10, "Zu viele Schulbegleitungen für einen Block.")
+  .transform((ids) => [...new Set(ids)]);
+
+const blockTimesSchema = z
+  .object({ startTime, endTime })
+  .refine((t) => endsAfterStart(t.startTime, t.endTime), {
+    message: END_NOT_AFTER_START_ERROR,
+    path: ["endTime"],
+  });
+
+export const CreateBlockSchema = z
+  .object({
+    childId: z.string().min(1),
+    weekday: z.number().int().min(0).max(6),
+    startTime,
+    endTime,
+    profileIds: profileIdsSchema.default([]),
+    scope: ChangeScopeSchema,
+  })
+  .refine((t) => endsAfterStart(t.startTime, t.endTime), {
+    message: END_NOT_AFTER_START_ERROR,
+    path: ["endTime"],
+  });
+export type CreateBlockInput = z.input<typeof CreateBlockSchema>;
+
+/** A change of a block: its times, its people, or both; then the scope. */
+export const UpdateBlockSchema = z
+  .object({
+    times: blockTimesSchema.optional(),
+    profileIds: profileIdsSchema.optional(),
+    scope: ChangeScopeSchema,
+  })
+  .refine((c) => c.times !== undefined || c.profileIds !== undefined, {
+    message: "Keine Änderung angegeben.",
+  });
+export type UpdateBlockInput = z.input<typeof UpdateBlockSchema>;
+
+/** One person (or none) for every block of a day: the quick week. */
+export const SetDayCoverSchema = z.object({
+  childId: z.string().min(1),
+  date: planDate,
+  profileIds: profileIdsSchema,
+  scope: ChangeScopeSchema,
+});
+export type SetDayCoverInput = z.input<typeof SetDayCoverSchema>;
+
 // Kinder-Wizard UI state types — kept here per AGENTS.md ("Zod schemas and TS types").
 
 export type ChildWizardFormState = {

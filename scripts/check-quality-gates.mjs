@@ -1589,6 +1589,11 @@ export const aggregatorDifference = (
 // - a line inside a block (`run: |`, `options: >-`), a line that is not
 //   `key: value` (a list item such as `- 3306:3306`), a key or an
 //   indentation;
+// - a value that YAML could read as more than one value on its line: none
+//   (the key of the lines below it), or one that starts with a YAML
+//   indicator, such as an alias (`*name`, which takes the value of another
+//   job), an anchor, a tag, `{`, `[`, or a quote that does not close on its
+//   line (it would run on into the lines below, and could swallow steps);
 // - a line added, removed or moved: a removed step is weaker, and an added
 //   line could be `if:` or `continue-on-error:`.
 // Those still need a deliberate change to how this check compares, approved
@@ -1631,13 +1636,22 @@ const GITHUB_LOGIN = /^@[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 // A `key: value` line of a job (or `key:` alone), also as the first line of
 // a step (`- key: value`).
 const KEY_LINE = /^( *)(- )?([\w-]+):(?: (.*))?$/;
-// A value that opens a block (`run: |`, `options: >-`).
-const OPENS_BLOCK = /^[|>][-+]?$/;
+// A value that opens a block (`run: |`, `options: >-`), also with an
+// indentation indicator or a comment (`|2`, `>- # why`).
+const OPENS_BLOCK = /^[|>](?:[1-9][-+]?|[-+][1-9]?)?(?:[ \t]+#.*)?$/;
+// A value that starts with a YAML indicator, so that YAML does not read it as
+// one plain value: an alias (`*`), an anchor (`&`), a tag (`!`), a flow
+// collection, a quote, a block, a comment, a directive, a reserved character,
+// or `- `, `? `, `: `.
+const STARTS_WITH_INDICATOR = /^(?:[-?:](?:[ \t]|$)|[,[\]{}#&*!|>'"%@`])/;
+// One quoted value that closes on its line.
+const QUOTED_VALUE = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')$/;
 
 /**
  * What each line of a job (significantLines()) is: { indent, item, key,
- * value } for a `key: value` line, { block: true } for a line inside a
- * block (below `run: |`), {} for anything else.
+ * value } for a `key: value` line (`value` without the spaces YAML skips
+ * after `key:`), { block: true } for a line inside a block (below
+ * `run: |`), {} for anything else.
  */
 function lineKinds(lines) {
   let block = null;
@@ -1647,11 +1661,17 @@ function lineKinds(lines) {
     block = null;
     const match = KEY_LINE.exec(line);
     if (match === null) return {};
-    const [, spaces, item = "", key, value = ""] = match;
+    const [, spaces, item = "", key, text = ""] = match;
+    const value = text.replace(/^[ \t]+/, "");
     if (OPENS_BLOCK.test(value)) block = spaces.length + item.length;
     return { indent: spaces.length, item: item !== "", key, value };
   });
 }
+
+/** Whether YAML reads a value (lineKinds()) as one value, on its line. */
+const isOneValue = (value) =>
+  value !== "" &&
+  (QUOTED_VALUE.test(value) || !STARTS_WITH_INDICATOR.test(value));
 
 /** Why no approval can change a line of the frozen job `id`, or null when one can. */
 const jobRoute = (id) =>
@@ -1670,6 +1690,8 @@ export const NO_ROUTE = {
   frozenKey: (key) =>
     `\`${key}:\` decides whether or how a step runs, and no approval can change ${FROZEN_KEYS.map((frozen) => `\`${frozen}:\``).join(", ")}`,
   opensBlock: "the line opens a block",
+  notOneValue:
+    "its value is empty (the key of the lines below it) or starts with a YAML indicator (such as `*`, `&`, `!`, `{`, `[`, or a quote that does not close on its line), so YAML could read it as more than this line's value",
 };
 
 /**
@@ -1693,6 +1715,9 @@ function lineRoute(expected, found, was, now) {
   if (FROZEN_KEYS.includes(was.key)) return NO_ROUTE.frozenKey(was.key);
   if (OPENS_BLOCK.test(was.value) || OPENS_BLOCK.test(now.value)) {
     return NO_ROUTE.opensBlock;
+  }
+  if (!isOneValue(was.value) || !isOneValue(now.value)) {
+    return NO_ROUTE.notOneValue;
   }
   return null;
 }

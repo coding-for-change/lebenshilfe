@@ -2827,7 +2827,8 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
     "if: ${{ !cancelled() && github.event_name == 'pull_request' }}";
   // An approval cannot cover a weakening, nor any change but another value
   // of one line: [what, job, change of ci.yml and the canonical copy, the
-  // entry's change, why the entry has no route, why the line has none].
+  // entry's change, why the entry has no route (null when the entry alone
+  // cannot tell), why the line has none].
   it.each([
     [
       "a lower --min",
@@ -2900,6 +2901,105 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
       NO_ROUTE.opensBlock,
       NO_ROUTE.opensBlock,
     ],
+    [
+      "a value turned into a block, with a comment",
+      "test",
+      (text) =>
+        replace(
+          text,
+          "path: coverage/",
+          "path: | # the report\n            coverage/",
+        ),
+      { from: "path: coverage/", to: "path: | # the report" },
+      NO_ROUTE.opensBlock,
+      NO_ROUTE.opensBlock,
+    ],
+    [
+      "a value turned into a block, with an indentation indicator",
+      "test",
+      (text) =>
+        replace(text, "path: coverage/", "path: |2\n            coverage/"),
+      { from: "path: coverage/", to: "path: |2" },
+      NO_ROUTE.opensBlock,
+      NO_ROUTE.opensBlock,
+    ],
+    [
+      "an alias, whose value another job holds",
+      "test",
+      (text) =>
+        replace(
+          text,
+          "name: Tests\n    runs-on: ubuntu-latest",
+          "name: Tests\n    runs-on: *runner",
+        ),
+      { from: "runs-on: ubuntu-latest", to: "runs-on: *runner" },
+      NO_ROUTE.notOneValue,
+      NO_ROUTE.notOneValue,
+    ],
+    [
+      "a value for a key with lines below it",
+      "test",
+      (text) =>
+        replace(
+          text,
+          "with:\n          fetch-depth: 0",
+          "with: {}\n          fetch-depth: 0",
+        ),
+      { from: "with:", to: "with: {}" },
+      NO_ROUTE.notOneValue,
+      NO_ROUTE.notOneValue,
+    ],
+    [
+      "a plain value for a key with lines below it",
+      "test",
+      (text) =>
+        replace(
+          text,
+          "with:\n          fetch-depth: 0",
+          "with: defaults\n          fetch-depth: 0",
+        ),
+      { from: "with:", to: "with: defaults" },
+      NO_ROUTE.notOneValue,
+      NO_ROUTE.notOneValue,
+    ],
+    [
+      "a value taken away",
+      "e2e",
+      (text) =>
+        replace(text, "    timeout-minutes: 15\n", "    timeout-minutes:\n"),
+      { from: "timeout-minutes: 15", to: "timeout-minutes:" },
+      NO_ROUTE.notOneValue,
+      NO_ROUTE.notOneValue,
+    ],
+    [
+      "a step's line at another indentation",
+      "e2e",
+      (text) =>
+        replace(
+          text,
+          "        timeout-minutes: 10\n",
+          "    timeout-minutes: 20\n",
+        ),
+      { from: "timeout-minutes: 10", to: "timeout-minutes: 20" },
+      null,
+      NO_ROUTE.keyOrPlace,
+    ],
+    [
+      "a step's first line without its `- `",
+      "test",
+      (text) =>
+        replace(
+          text,
+          "      - name: Run tests with coverage",
+          "      name: Run the tests with coverage",
+        ),
+      {
+        from: "- name: Run tests with coverage",
+        to: "name: Run the tests with coverage",
+      },
+      NO_ROUTE.keyOrPlace,
+      NO_ROUTE.keyOrPlace,
+    ],
   ])(
     "fail: an approval for %s, which has no route",
     (_, id, change, entryChange, entryWhy, lineWhy) => {
@@ -2912,7 +3012,11 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
           .message,
       ).toContain(` This change has no route: ${lineWhy}.`);
       expect(mine.problems).toEqual([
-        `${label(entry)}: no approval can allow this change: ${entryWhy}.`,
+        ...(entryWhy === null
+          ? []
+          : [
+              `${label(entry)}: no approval can allow this change: ${entryWhy}.`,
+            ]),
         unused(entry),
       ]);
       const theirs = baseCopy(change, { jobChanges });
@@ -2925,6 +3029,129 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
         ),
       );
       expect(theirs.approvedChanges).toBeUndefined();
+    },
+  );
+
+  it("fail: two step names that share a quote, which could merge the steps between them", () => {
+    // Parsers of the libyaml family close the quote opened in the first name
+    // at the end of the second, so the step that runs the browser tests
+    // would become part of one long name.
+    const BUILD = "- name: Build the app and run the E2E tests";
+    const UPLOAD = "- name: Upload the Playwright report and traces";
+    const OPENED = BUILD.replace("name: ", 'name: "');
+    const CLOSED = `${UPLOAD}"`;
+    const quoted = (text) =>
+      replace(replace(text, BUILD, OPENED), UPLOAD, CLOSED);
+    const entries = [
+      approval("e2e", BUILD, OPENED),
+      approval("e2e", UPLOAD, CLOSED),
+    ];
+    const jobChanges = approvals(...entries);
+    const why = ` This change has no route: ${NO_ROUTE.notOneValue}.`;
+    const mine = own(quoted, withJob("e2e", quoted), { jobChanges });
+    expect(keys(mine)).toEqual([key("canonical-copy", "e2e")]);
+    expect(mine.violations[0].message).toContain(
+      `expected \`${BUILD}\`, found \`${OPENED}\`. `,
+    );
+    expect(mine.violations[0].message.endsWith(why)).toBe(true);
+    expect(mine.problems).toEqual([
+      `${label(entries[0])}: no approval can allow this change: ${NO_ROUTE.notOneValue}.`,
+      unused(entries[0]),
+      unused(entries[1], 2),
+    ]);
+    const theirs = baseCopy(quoted, { jobChanges });
+    expect(keys(theirs)).toEqual([key("e2e-job", "definition")]);
+    expect(theirs.violations[0].message.endsWith(why)).toBe(true);
+    expect(theirs.approvedChanges).toBeUndefined();
+  });
+
+  // `runs-on:` of the test job with another value, and its entry.
+  const RUNS_ON = "name: Tests\n    runs-on: ubuntu-latest";
+  const runsOn = (value) => (text) =>
+    replace(text, RUNS_ON, `name: Tests\n    runs-on: ${value}`);
+  const runsOnApproval = (value) =>
+    approval("test", "runs-on: ubuntu-latest", `runs-on: ${value}`);
+
+  it.each([
+    ["an alias", "*runner"],
+    ["an alias after more spaces", " *runner"],
+    ["an anchor", "&runner ubuntu-24.04"],
+    ["a tag", "!!str ubuntu-24.04"],
+    ["a flow mapping", "{ group: linux }"],
+    ["a flow sequence", "[self-hosted, linux]"],
+    ["a double quote that does not close", '"ubuntu-24.04'],
+    ["a single quote that does not close", "'ubuntu-24.04"],
+    ["a double quote that closes before the end", '"ubuntu"-24.04'],
+    ["an escaped double quote at the end", '"ubuntu-24.04\\"'],
+    ["a single quote that closes before the end", "'ubuntu'-24.04"],
+    ["a comment only", "# ubuntu-24.04"],
+    ["a list item", "- ubuntu-24.04"],
+    ["a key", "? ubuntu-24.04"],
+    ["a reserved character", "@ubuntu-24.04"],
+    ["a directive", "%ubuntu-24.04"],
+    ["a flow separator", ",ubuntu-24.04"],
+  ])(
+    "fail: an approved value that YAML could read as more than one value: %s",
+    (_, value) => {
+      const entry = runsOnApproval(value);
+      const jobChanges = approvals(entry);
+      const change = runsOn(value);
+      const why = ` This change has no route: ${NO_ROUTE.notOneValue}.`;
+      const mine = own(change, withJob("test", change), { jobChanges });
+      expect(keys(mine)).toEqual([key("canonical-copy", "test")]);
+      expect(mine.violations[0].message.endsWith(why)).toBe(true);
+      expect(mine.problems).toEqual([
+        `${label(entry)}: no approval can allow this change: ${NO_ROUTE.notOneValue}.`,
+        unused(entry),
+      ]);
+      const theirs = baseCopy(change, { jobChanges });
+      expect(keys(theirs)).toEqual([key("tests-job", "definition")]);
+      expect(theirs.violations[0].message.endsWith(why)).toBe(true);
+    },
+  );
+
+  it.each([
+    "ubuntu-24.04",
+    '"ubuntu-24.04"',
+    "'ubuntu-24.04'",
+    '"ubuntu \\"24.04\\""',
+    "'ubuntu ''24.04'''",
+    "${{ vars.RUNNER }}",
+  ])("pass: an approved value that YAML reads as one value: %s", (value) => {
+    const jobChanges = approvals(runsOnApproval(value));
+    const change = runsOn(value);
+    const approved = { ...PASS, approvedChanges: 1 };
+    expect(own(change, withJob("test", change), { jobChanges })).toEqual(
+      approved,
+    );
+    expect(baseCopy(change, { jobChanges })).toEqual(approved);
+  });
+
+  it.each(["| # a comment", "|2", ">-2", " |"])(
+    "fail: a line inside a block opened with `%s`",
+    (opener) => {
+      const canonical = [
+        "  test:",
+        "    steps:",
+        "      - name: Say hello",
+        "        uses: actions/github-script@v8",
+        "        with:",
+        `          script: ${opener}`,
+        "            name: hello",
+      ].join("\n");
+      const lines = [
+        ...canonical.split("\n").slice(1, -1),
+        "            name: goodbye",
+      ];
+      const named = jobChangeApprovals(
+        approvals(approval("test", "name: hello", "name: goodbye")),
+      );
+      expect(approvedDifference("test", lines, canonical, named)).toEqual({
+        expected: "name: hello",
+        found: "name: goodbye",
+        route: { why: NO_ROUTE.block },
+      });
+      expect(named.used.size).toBe(0);
     },
   );
 

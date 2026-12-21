@@ -10,7 +10,6 @@ import { ChildrenFacade } from "./facade";
 import type {
   AbsenceInput,
   AssignmentChangeInput,
-  AssignmentInput,
   CreateChildInput,
   DayScheduleInput,
   WeeklyPlanInput,
@@ -58,31 +57,6 @@ export const updateChildAction = serverAction(
 export const deleteChildAction = serverAction(async (id: string) => {
   await requireAdmin();
   await ChildrenFacade.delete(id);
-  revalidatePath(ROUTE);
-  return { success: true as const };
-});
-
-export const createAssignmentAction = serverAction(
-  async (input: AssignmentInput) => {
-    await requireAdmin();
-    const created = await ChildrenFacade.createAssignment(input);
-    revalidatePath(ROUTE);
-    return { success: true as const, assignment: created };
-  },
-);
-
-export const updateAssignmentAction = serverAction(
-  async (id: string, input: Partial<AssignmentInput>) => {
-    await requireAdmin();
-    await ChildrenFacade.updateAssignment(id, input);
-    revalidatePath(ROUTE);
-    return { success: true as const };
-  },
-);
-
-export const deleteAssignmentAction = serverAction(async (id: string) => {
-  await requireAdmin();
-  await ChildrenFacade.deleteAssignment(id);
   revalidatePath(ROUTE);
   return { success: true as const };
 });

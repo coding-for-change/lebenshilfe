@@ -81,6 +81,7 @@ describe("assignmentsOn", () => {
         weekday: 0,
         startTime: "08:00",
         endTime: "12:00",
+        source: "plan",
       },
       {
         id: "b1",
@@ -90,6 +91,7 @@ describe("assignmentsOn", () => {
         weekday: 0,
         startTime: "11:00",
         endTime: "13:00",
+        source: "plan",
       },
     ]);
   });

@@ -4,7 +4,6 @@ import {
   AbsenceSchema,
   AssignmentChangeSchema,
   AssignmentDateSchema,
-  AssignmentSchema,
   CreateChildSchema,
   WeeklyPlanSchema,
   DayScheduleSchema,
@@ -13,7 +12,6 @@ import {
   VertretungSchema,
   type AbsenceInput,
   type AssignmentChangeInput,
-  type AssignmentInput,
   type CreateChildInput,
   type WeeklyPlanInput,
   type DayScheduleInput,
@@ -31,11 +29,9 @@ import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
 import type { Event } from "@/generated/prisma";
 import {
-  createAssignment,
   createChild,
   createVertretungBlocks,
   deleteAbsenceById,
-  deleteAssignmentById,
   deleteChildById,
   deleteVertretungByChildAndDate,
   updateVertretungSubstituteForDate,
@@ -48,8 +44,6 @@ import {
   getVertretungCoverage,
   listAbsencesForChild,
   listAbsencesForChildrenInRange,
-  listAssignmentsForChild,
-  listAssignmentsForUser,
   listChildren,
   listVertretungenForUserAsSubstitute,
   listWorkEventsForChild,
@@ -69,7 +63,6 @@ import {
   listWorkEventsForChildInRange,
   listChildCovererAccounts,
   listChildrenPlanForProfile,
-  updateAssignment,
   updateChild,
   upsertAbsence,
   createWorkEventAsAdmin,
@@ -98,11 +91,7 @@ import { formatIsoDateUtc } from "@/lib/utils";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
 import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
-import {
-  parseIsoDate,
-  todayBerlinUtcMidnight,
-  todayIsoBerlin,
-} from "@/lib/dates";
+import { parseIsoDate, todayIsoBerlin } from "@/lib/dates";
 import { isBilledEntryType } from "./billed-entries";
 import {
   planForDate,
@@ -441,31 +430,6 @@ export const ChildrenFacade = {
     await deleteChildById(id);
   },
 
-  async listAssignments(childId: string) {
-    return listAssignmentsForChild(childId);
-  },
-
-  async listAssignmentsForUser(userId: string) {
-    return listAssignmentsForUser(userId);
-  },
-
-  async createAssignment(input: AssignmentInput) {
-    const parsed = AssignmentSchema.parse(input);
-    logBusinessEvent("CHILD_ASSIGNED", {
-      childId: parsed.childId,
-      profileId: parsed.profileId,
-    });
-    return createAssignment(parsed, todayBerlinUtcMidnight());
-  },
-
-  async updateAssignment(id: string, input: Partial<AssignmentInput>) {
-    return updateAssignment(id, input, todayBerlinUtcMidnight());
-  },
-
-  async deleteAssignment(id: string) {
-    await deleteAssignmentById(id);
-  },
-
   /**
    * Sets one Schulbegleiter's Zuweisung with a child on a date: all their
    * windows of that date (none = not there).
@@ -480,6 +444,13 @@ export const ChildrenFacade = {
   async changeAssignment(input: AssignmentChangeInput) {
     const parsed = AssignmentChangeSchema.parse(input);
     const { childId, profileId, date } = parsed;
+    logBusinessEvent("CHILD_ASSIGNED", {
+      childId,
+      profileId,
+      date,
+      scope: parsed.scope,
+      windows: parsed.blocks.length,
+    });
     const blocks = parsed.blocks.map(({ startTime, endTime }) => ({
       startTime,
       endTime,

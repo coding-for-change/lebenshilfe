@@ -303,7 +303,6 @@ export function CalendarMobileView({
           Ganztägig
         </h4>
         <DayQuickAddSection
-          weekday={selectedWeekday}
           isoDate={selectedIso}
           childId={childId}
           assignments={dayAssignments}

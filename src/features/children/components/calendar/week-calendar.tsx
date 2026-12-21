@@ -560,7 +560,6 @@ export function KinderWeekCalendar({
                     </div>
                   ))}
                   <DayQuickAddSection
-                    weekday={weekday}
                     isoDate={isoDate}
                     childId={childId}
                     assignments={dayAssignments}

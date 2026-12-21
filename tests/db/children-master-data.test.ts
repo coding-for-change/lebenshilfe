@@ -480,40 +480,14 @@ describeDb("children: master data", () => {
       expect(await ChildrenFacade.getById("no-such-child")).toBe(null);
     });
 
-    it("lists a child's assignments, Stundenplan and sick days in calendar order", async () => {
-      const { child, profile, schoolAssistant } = await childFixture();
-      const tuesdayLate = await assign(child.id, profile.id, 1, {
-        startTime: "13:00",
-        endTime: "15:00",
-      });
-      const tuesdayEarly = await assign(child.id, profile.id, 1, {
-        startTime: "08:00",
-        endTime: "10:00",
-      });
+    it("lists a child's Stundenplan and sick days in calendar order", async () => {
+      const { child } = await childFixture();
       const friday = await createSchedule(child.id, { weekday: 4 });
       const monday = await createSchedule(child.id, { weekday: 0 });
       const older = await createAbsence(child.id, { date: "2026-11-02" });
       const newer = await createAbsence(child.id, { date: "2026-11-20" });
       const other = await createChild();
       const otherSchedule = await createSchedule(other.id, { weekday: 2 });
-
-      const assignments = await ChildrenFacade.listAssignments(child.id);
-      expect(assignments.map((a) => [a.weekday, a.startTime])).toEqual([
-        [0, "08:00"],
-        [1, "08:00"],
-        [1, "13:00"],
-      ]);
-      expect(assignments.slice(1).map((a) => a.id)).toEqual([
-        tuesdayEarly.id,
-        tuesdayLate.id,
-      ]);
-      expect(assignments[0].profile.id).toBe(profile.id);
-
-      const forUser = await ChildrenFacade.listAssignmentsForUser(
-        schoolAssistant.id,
-      );
-      expect(forUser).toHaveLength(3);
-      expect(forUser.every((a) => a.child.id === child.id)).toBe(true);
 
       // The weekly Stundenplan per child, its blocks by weekday.
       const sources = await ChildrenFacade.getScheduleSources([

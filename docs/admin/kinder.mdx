@@ -45,8 +45,8 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
   <Tab title="Allgemeines">
     Stammdaten sowie die **Einsätze** (Zuweisungen von Schulbegleitungen) und der
     **Stundenplan** des Kindes. Hier legen Sie fest, welche Schulbegleitung an welchem
-    Wochentag und in welchem Zeitfenster eingesetzt ist. Wird ein Kind von zwei
-    Schulbegleitungen begleitet, spricht man von einem **Tandem**.
+    Wochentag und in welchem Zeitfenster eingesetzt ist. Ein Kind kann von mehreren
+    Schulbegleitungen begleitet werden, jede mit ihrem eigenen Zeitfenster.
   </Tab>
   <Tab title="Historie">
     Der **Einsatznachweis** – alle erfassten Arbeitseinträge des Kindes. Hier können Sie
@@ -84,9 +84,26 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
 
 <AccordionGroup>
   <Accordion title="Einsätze (Zuweisungen)">
-    Ein Einsatz verbindet ein Kind mit einer Schulbegleitung – pro Wochentag, mit
-    Zeitfenster und optional als **Tandem**. Einsätze legen Sie an, bearbeiten oder löschen
-    Sie in der Detailansicht des Kindes.
+    Ein Einsatz verbindet ein Kind mit einer Schulbegleitung – pro Wochentag, mit einem
+    oder mehreren Zeitfenstern. **Ganzer Tag** heißt: die Schulbegleitung begleitet das Kind
+    über den ganzen Stundenplan des Tages.
+
+    **Anlegen:** Im Reiter **Kalender** öffnet das **+** unter einem Tag die Auswahl;
+    wählen Sie **Zuweisung**, die Schulbegleitung und – ohne **Ganzer Tag** – die Zeiten.
+    **Ändern oder entfernen:** Klicken Sie im Tageskopf auf den Namen der Schulbegleitung.
+
+    In beiden Fällen wählen Sie, wofür die Änderung gilt:
+    - **Nur dieser Tag:** nur an diesem Datum, auch an einem vergangenen Tag. Ein so
+      geänderter Tag ist gestrichelt umrandet; **Zurücksetzen** stellt wieder die
+      wöchentliche Zuweisung her.
+    - **Ab diesem Datum:** an diesem Wochentag in allen folgenden Wochen (heute oder
+      später). Frühere Wochen und die anderen Wochentage bleiben, wie sie sind. Ist ab einem
+      späteren Datum bereits eine andere Zuweisung geplant, weist das Fenster darauf hin – sie
+      wird ersetzt.
+
+    Die Zuweisungen anderer Schulbegleitungen des Kindes bleiben dabei unverändert. Eine
+    Schulbegleitung kann für ein Kind nur an den Tagen Einträge erfassen, an denen sie ihm
+    zugewiesen ist (oder es vertritt).
   </Accordion>
   <Accordion title="Stundenplan">
     Der offizielle Schulstundenplan des Kindes. Er dient den Schulbegleitungen als

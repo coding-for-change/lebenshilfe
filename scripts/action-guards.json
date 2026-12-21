@@ -8,12 +8,10 @@
   "src/features/children/actions.ts": {
     "cancelChildSickAction": "requireAuth",
     "changeAssignmentAction": "requireAdmin",
-    "createAssignmentAction": "requireAdmin",
     "createChildAction": "requireAdmin",
     "createVertretungAction": "requireAdmin",
     "createWorkEventAsAdminAction": "requireAdmin",
     "deleteAbsenceAction": "requireAdmin",
-    "deleteAssignmentAction": "requireAdmin",
     "deleteChildAction": "requireAdmin",
     "deleteVertretungAction": "requireAdmin",
     "deleteWorkEventAsAdminAction": "requireAdmin",
@@ -30,7 +28,6 @@
     "saveWeeklyPlanAction": "requireAdmin",
     "setDayScheduleAction": "requireAdmin",
     "takeBackCorrectionAsAdminAction": "requireAdmin",
-    "updateAssignmentAction": "requireAdmin",
     "updateChildAction": "requireAdmin",
     "updateVertretungAction": "requireAdmin",
     "updateWorkEventAsAdminAction": "requireAdmin"

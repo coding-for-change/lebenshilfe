@@ -13,6 +13,8 @@ export type SerializedAssignment = {
   weekday: number;
   startTime: string;
   endTime: string;
+  /** "day" = changed for this date only, "plan" = the weekly Zuweisung. */
+  source: "day" | "plan";
 };
 
 /**

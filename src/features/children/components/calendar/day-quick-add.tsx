@@ -15,10 +15,8 @@ import {
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import {
-  createAssignmentAction,
   createVertretungAction,
   deleteAbsenceAction,
-  deleteAssignmentAction,
   deleteVertretungAction,
   saveAbsenceAction,
   updateVertretungAction,
@@ -33,9 +31,9 @@ import {
   SchoolAssistantCombobox,
   type SchoolAssistantOption,
 } from "./school-assistant-combobox";
+import { AssignmentForm, assignmentTimeLabel } from "./assignment-form";
 
 type Props = {
-  weekday: number;
   /**
    * The day's calendar date, YYYY-MM-DD, as the calendar column shows it.
    * Every Vertretung and sick day saved from here is saved on exactly this
@@ -46,7 +44,7 @@ type Props = {
   assignments: SerializedAssignment[];
   absence: SerializedAbsence | null;
   vertretungen: SerializedVertretung[];
-  /** Schedules filtered to this weekday — used to preview Vertretung times. */
+  /** The day's Stundenplan blocks — used to preview Vertretung times. */
   daySchedules: SerializedSchedule[];
   schoolAssistantOptions: SchoolAssistantOption[];
   onChanged: () => void;
@@ -55,7 +53,6 @@ type Props = {
 type Step = "choose" | "assignment" | "absence" | "vertretung";
 
 export function DayQuickAddSection({
-  weekday,
   isoDate,
   childId,
   assignments,
@@ -70,18 +67,6 @@ export function DayQuickAddSection({
 
   function reset() {
     setStep("choose");
-  }
-
-  async function handleDeleteAssignment(id: string) {
-    try {
-      await runAction(deleteAssignmentAction(id));
-      toast.success("Zuweisung entfernt.");
-      onChanged();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
-      );
-    }
   }
 
   async function handleDeleteAbsence(id: string) {
@@ -113,21 +98,22 @@ export function DayQuickAddSection({
   return (
     <div className="flex w-full min-w-0 flex-col items-stretch gap-1">
       {absence ? (
-        <DayChip
-          variant="absence"
-          label="Krank"
+        <AbsenceChip
           title={absence.note ?? undefined}
           onDelete={() => handleDeleteAbsence(absence.id)}
         />
       ) : null}
 
       {assignments.map((a) => (
-        <DayChip
+        <AssignmentChip
           key={a.id}
-          variant="assignment"
-          label={a.userName}
+          assignment={a}
+          childId={childId}
+          isoDate={isoDate}
+          dayAssignments={assignments}
+          schoolAssistantOptions={schoolAssistantOptions}
           strikethrough={hasVertretung}
-          onDelete={() => handleDeleteAssignment(a.id)}
+          onChanged={onChanged}
         />
       ))}
 
@@ -201,16 +187,17 @@ export function DayQuickAddSection({
               </button>
             </div>
           ) : step === "assignment" ? (
-            <DayAssignmentForm
+            <AssignmentForm
               childId={childId}
-              weekday={weekday}
+              isoDate={isoDate}
+              dayAssignments={assignments}
               schoolAssistantOptions={schoolAssistantOptions}
               onSaved={() => {
                 setPopoverOpen(false);
                 reset();
                 onChanged();
               }}
-              onBack={() => setStep("choose")}
+              onCancel={() => setStep("choose")}
             />
           ) : step === "vertretung" ? (
             <DayVertretungForm
@@ -243,41 +230,100 @@ export function DayQuickAddSection({
   );
 }
 
-function DayChip({
-  variant,
-  label,
-  title,
+/** One Zuweisung window; opens the form to change or remove it. */
+function AssignmentChip({
+  assignment,
+  childId,
+  isoDate,
+  dayAssignments,
+  schoolAssistantOptions,
   strikethrough,
-  onDelete,
+  onChanged,
 }: {
-  variant: "assignment" | "absence";
-  label: string;
-  title?: string;
-  strikethrough?: boolean;
-  onDelete: () => void;
+  assignment: SerializedAssignment;
+  childId: string;
+  isoDate: string;
+  dayAssignments: SerializedAssignment[];
+  schoolAssistantOptions: SchoolAssistantOption[];
+  strikethrough: boolean;
+  onChanged: () => void;
 }) {
-  const styles = strikethrough
-    ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
-    : variant === "assignment"
-      ? "bg-primary/15 text-foreground border-primary/30"
-      : "bg-red-500/15 text-red-900 dark:text-red-200 border-red-500/30";
+  const [open, setOpen] = useState(false);
+  const times = assignmentTimeLabel(assignment);
+  const label =
+    times === "Ganzer Tag"
+      ? assignment.userName
+      : `${assignment.userName} ${times}`;
+  const title =
+    assignment.source === "day"
+      ? `${assignment.userName}, ${times} – nur an diesem Tag`
+      : `${assignment.userName}, ${times}`;
 
   return (
-    <div
-      title={title ?? label}
-      className={cn(
-        "group/chip flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] leading-tight",
-        styles,
-      )}
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
     >
-      <span
-        className={cn(
-          "min-w-0 flex-1 truncate",
-          strikethrough && "line-through",
-        )}
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          title={title}
+          className={cn(
+            "flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-left text-[10px] leading-tight",
+            strikethrough
+              ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
+              : "bg-primary/15 text-foreground border-primary/30",
+            assignment.source === "day" && "border-dashed",
+          )}
+        >
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate",
+              strikethrough && "line-through",
+            )}
+          >
+            {label}
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="center"
+        className="w-64 p-2"
+        onPointerDown={(e) => e.stopPropagation()}
       >
-        {label}
-      </span>
+        {open ? (
+          <AssignmentForm
+            childId={childId}
+            isoDate={isoDate}
+            dayAssignments={dayAssignments}
+            schoolAssistantOptions={schoolAssistantOptions}
+            editing={assignment}
+            onSaved={() => {
+              setOpen(false);
+              onChanged();
+            }}
+            onCancel={() => setOpen(false)}
+          />
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** The day's sick day, with a button to remove it. */
+function AbsenceChip({
+  title,
+  onDelete,
+}: {
+  title?: string;
+  onDelete: () => void;
+}) {
+  return (
+    <div
+      title={title ?? "Krank"}
+      className="group/chip flex w-full min-w-0 items-center gap-1 rounded-md border border-red-500/30 bg-red-500/15 px-1.5 py-0.5 text-[10px] leading-tight text-red-900 dark:text-red-200"
+    >
+      <span className="min-w-0 flex-1 truncate">Krank</span>
       <button
         type="button"
         aria-label="Entfernen"
@@ -426,88 +472,6 @@ function VertretungChip({
         </div>
       </PopoverContent>
     </Popover>
-  );
-}
-
-function DayAssignmentForm({
-  childId,
-  weekday,
-  schoolAssistantOptions,
-  onSaved,
-  onBack,
-}: {
-  childId: string;
-  weekday: number;
-  schoolAssistantOptions: SchoolAssistantOption[];
-  onSaved: () => void;
-  onBack: () => void;
-}) {
-  const [profileId, setProfileId] = useState(
-    schoolAssistantOptions[0]?.id ?? "",
-  );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function handleSave() {
-    if (!profileId) {
-      setError("Bitte Schulbegleiter wählen.");
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      // Whole-day assignment — the server still requires start/end so we
-      // pin them to the visible day boundaries.
-      await runAction(
-        createAssignmentAction({
-          childId,
-          profileId,
-          weekday,
-          startTime: "00:00",
-          endTime: "23:59",
-        }),
-      );
-      toast.success("Zuweisung gespeichert.");
-      onSaved();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Speichern fehlgeschlagen.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-2 text-sm">
-      <div className="text-xs font-medium">Neue Zuweisung</div>
-      <SchoolAssistantCombobox
-        options={schoolAssistantOptions}
-        value={profileId || null}
-        onChange={(id) => setProfileId(id ?? "")}
-        placeholder="Schulbegleiter…"
-      />
-      {error ? <div className="text-xs text-destructive">{error}</div> : null}
-      <div className="flex justify-end gap-2 pt-1">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={onBack}
-          disabled={busy}
-        >
-          Zurück
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          onClick={handleSave}
-          disabled={busy}
-        >
-          {busy ? "Speichert…" : "Anlegen"}
-        </Button>
-      </div>
-    </div>
   );
 }
 

@@ -22,6 +22,7 @@ const anna: SerializedAssignment = {
   weekday: 0,
   startTime: "00:00",
   endTime: "23:59",
+  source: "plan",
 };
 
 const benVertretung: SerializedVertretung = {

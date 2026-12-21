@@ -123,15 +123,6 @@ export const UpdateChildSchema = stammdatenSchema
   .merge(kindFieldsSchema.partial());
 export type UpdateChildInput = z.infer<typeof UpdateChildSchema>;
 
-export const AssignmentSchema = z.object({
-  childId: z.string().min(1),
-  profileId: z.string().min(1),
-  weekday: z.number().int().min(0).max(6),
-  startTime,
-  endTime,
-});
-export type AssignmentInput = z.infer<typeof AssignmentSchema>;
-
 const timeRange = z
   .object({ startTime, endTime })
   .refine((b) => endsAfterStart(b.startTime, b.endTime), {

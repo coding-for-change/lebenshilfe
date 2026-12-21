@@ -3,10 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma";
 import {
   changeAssignmentAction,
-  createAssignmentAction,
   createVertretungAction,
   deleteAbsenceAction,
-  deleteAssignmentAction,
   deleteVertretungAction,
   listAssignmentVersionsFromAction,
   listPlanVersionsFromAction,
@@ -15,13 +13,11 @@ import {
   saveAbsenceAction,
   saveWeeklyPlanAction,
   setDayScheduleAction,
-  updateAssignmentAction,
   updateVertretungAction,
 } from "@/features/children/actions";
 import { ChildrenFacade } from "@/features/children/facade";
 import type {
   AssignmentChangeInput,
-  AssignmentInput,
   VertretungInput,
   WeeklyPlanInput,
 } from "@/features/children/schemas";
@@ -186,52 +182,6 @@ describeDb("children: plan", () => {
 
   describeAdminOnly<PlanFixture>(planFixture, (f) => f.schoolAssistant, [
     {
-      name: "createAssignmentAction",
-      call: (f) =>
-        createAssignmentAction({
-          childId: f.child.id,
-          profileId: f.other.profile.id,
-          weekday: 2,
-          startTime: "08:00",
-          endTime: "12:00",
-        } as AssignmentInput),
-      outcome: async (f) => {
-        expect(
-          await prisma.childAssignment.findMany({
-            where: { profileId: f.other.profile.id },
-            select: { childId: true, weekday: true },
-          }),
-        ).toEqual([{ childId: f.child.id, weekday: 2 }]);
-      },
-    },
-    {
-      name: "updateAssignmentAction",
-      call: (f) =>
-        updateAssignmentAction(f.assignment.id, {
-          weekday: 0,
-          startTime: "09:00",
-          endTime: "13:00",
-        }),
-      outcome: async (f) => {
-        expect(
-          await prisma.childAssignment.findUniqueOrThrow({
-            where: { id: f.assignment.id },
-          }),
-        ).toMatchObject({ weekday: 0, startTime: "09:00", endTime: "13:00" });
-      },
-    },
-    {
-      name: "deleteAssignmentAction",
-      call: (f) => deleteAssignmentAction(f.assignment.id),
-      outcome: async (f) => {
-        expect(
-          await prisma.childAssignment.count({
-            where: { childId: f.child.id },
-          }),
-        ).toBe(0);
-      },
-    },
-    {
       name: "changeAssignmentAction",
       call: (f) =>
         changeAssignmentAction({
@@ -391,37 +341,27 @@ describeDb("children: plan", () => {
   ]);
 
   describe("assignments", () => {
-    it("lets a Schulbegleiter book for the child on the assigned weekday, and no longer once the block is deleted", async () => {
+    it("lets a Schulbegleiter book for the child on a date they are assigned, and no longer once it is removed", async () => {
       const { child, other } = await planFixture();
       actAs(admin);
       expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(false);
-
-      const { assignment } = ok(
-        await createAssignmentAction({
+      const setWednesday = (blocks: { startTime: string; endTime: string }[]) =>
+        changeAssignmentAction({
           childId: child.id,
           profileId: other.profile.id,
-          weekday: 2,
-          startTime: "10:00",
-          endTime: "12:00",
-        } as AssignmentInput),
-      );
+          date: WEDNESDAY,
+          scope: "day",
+          blocks,
+        });
 
-      expect(
-        await prisma.childAssignment.findUniqueOrThrow({
-          where: { id: assignment.id },
-        }),
-      ).toMatchObject({
-        childId: child.id,
-        profileId: other.profile.id,
-        weekday: 2,
-        startTime: "10:00",
-        endTime: "12:00",
-      });
+      ok(await setWednesday([{ startTime: "10:00", endTime: "12:00" }]));
+
       expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(true);
-      // Only on that weekday.
+      // Only on that date.
       expect(await mayBook(other.user.id, child.id, TUESDAY)).toBe(false);
+      expect(await mayBook(other.user.id, child.id, "2026-11-11")).toBe(false);
 
-      ok(await deleteAssignmentAction(assignment.id));
+      ok(await setWednesday([]));
 
       expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(false);
     });
@@ -463,138 +403,6 @@ describeDb("children: plan", () => {
         false,
       );
     });
-
-    it("changes the times of one block only", async () => {
-      const { child, profile, assignment } = await planFixture();
-      const wednesday = await assign(child.id, profile.id, 2);
-      actAs(admin);
-
-      ok(
-        await updateAssignmentAction(assignment.id, {
-          startTime: "07:45",
-          endTime: "11:15",
-        }),
-      );
-
-      expect(
-        await prisma.childAssignment.findUniqueOrThrow({
-          where: { id: assignment.id },
-        }),
-      ).toMatchObject({
-        weekday: 0,
-        startTime: "07:45",
-        endTime: "11:15",
-      });
-      expect(
-        await prisma.childAssignment.findUniqueOrThrow({
-          where: { id: wednesday.id },
-        }),
-      ).toMatchObject({
-        weekday: 2,
-        startTime: "08:00",
-        endTime: "12:00",
-      });
-    });
-
-    it("puts a new block into the Schulbegleiter's first Zuweisung version, creating it", async () => {
-      const { child, other } = await planFixture();
-      actAs(admin);
-
-      const { assignment } = ok(
-        await createAssignmentAction({
-          childId: child.id,
-          profileId: other.profile.id,
-          weekday: 2,
-          startTime: "10:00",
-          endTime: "12:00",
-        } as AssignmentInput),
-      );
-
-      const plan = await prisma.assignmentPlan.findUniqueOrThrow({
-        where: { id: assignment.planId },
-      });
-      expect(plan).toMatchObject({
-        childId: child.id,
-        profileId: other.profile.id,
-        validFrom: new Date("2000-01-01T00:00:00.000Z"),
-      });
-    });
-
-    it("puts a new block into the version in effect today, not a later one", async () => {
-      const { child, other } = await planFixture();
-      const versionOn = (validFrom: string) =>
-        prisma.assignmentPlan.create({
-          data: {
-            childId: child.id,
-            profileId: other.profile.id,
-            validFrom: new Date(`${validFrom}T00:00:00.000Z`),
-          },
-        });
-      const current = await versionOn("2020-01-01");
-      await versionOn("2099-01-01");
-      actAs(admin);
-
-      const { assignment } = ok(
-        await createAssignmentAction({
-          childId: child.id,
-          profileId: other.profile.id,
-          weekday: 2,
-          startTime: "10:00",
-          endTime: "12:00",
-        } as AssignmentInput),
-      );
-
-      expect(assignment.planId).toBe(current.id);
-    });
-
-    it("moves a block given to another Schulbegleiter into their version", async () => {
-      const { child, other, assignment } = await planFixture();
-      actAs(admin);
-
-      ok(
-        await updateAssignmentAction(assignment.id, {
-          profileId: other.profile.id,
-        }),
-      );
-
-      const moved = await prisma.childAssignment.findUniqueOrThrow({
-        where: { id: assignment.id },
-        include: { plan: true },
-      });
-      expect(moved.profileId).toBe(other.profile.id);
-      expect(moved.plan).toMatchObject({
-        childId: child.id,
-        profileId: other.profile.id,
-      });
-    });
-
-    it.each<[string, Partial<AssignmentInput>]>([
-      ["weekday 7", { weekday: 7 }],
-      ["weekday -1", { weekday: -1 }],
-      ["a weekday that is not whole", { weekday: 1.5 }],
-      ["a start time without two-digit hours", { startTime: "8:00" }],
-      ["an end time that is not a time", { endTime: "12 Uhr" }],
-      ["no Schulbegleiter", { profileId: "" }],
-    ])(
-      "refuses to create a block with %s, and stores nothing",
-      async (_why, change) => {
-        const { child, other } = await planFixture();
-        actAs(admin);
-        const before = await databaseSnapshot();
-
-        const result = await createAssignmentAction({
-          childId: child.id,
-          profileId: other.profile.id,
-          weekday: 2,
-          startTime: "08:00",
-          endTime: "12:00",
-          ...change,
-        } as AssignmentInput);
-
-        expect(result.ok).toBe(false);
-        expect(await databaseSnapshot()).toEqual(before);
-      },
-    );
   });
 
   describe("changing a Zuweisung", () => {
@@ -727,6 +535,28 @@ describeDb("children: plan", () => {
       expect(await on(MONDAY_23)).toEqual([["09:00", "10:00"]]);
       expect(await on(MONDAY_30)).toEqual([["07:00", "08:00"]]);
       expect(await on("2026-12-07")).toEqual([["09:00", "10:00"]]);
+    });
+
+    it("assigns a Schulbegleiter without any Zuweisung yet from the date on", async () => {
+      const { child, other } = await fixture();
+
+      ok(
+        await changeAssignmentAction({
+          childId: child.id,
+          profileId: other.profile.id,
+          date: MONDAY_23,
+          scope: "from",
+          blocks: [{ startTime: "00:00", endTime: "23:59" }],
+        }),
+      );
+
+      const on = (date: string) =>
+        zuweisungOn(child.id, other.profile.id, date);
+      expect(await on(MONDAY_16)).toEqual([]);
+      expect(await on(MONDAY_23)).toEqual([["00:00", "23:59"]]);
+      expect(await on(MONDAY_30)).toEqual([["00:00", "23:59"]]);
+      expect(await on(WEDNESDAY_25)).toEqual([]);
+      expect(await mayBook(other.user.id, child.id, MONDAY_30)).toBe(true);
     });
 
     it("leaves the other Schulbegleiter of the child alone", async () => {

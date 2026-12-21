@@ -86,19 +86,19 @@ const actions = vi.hoisted(() => ({
       }) => Promise<Ok>
     >(),
   deleteAbsenceAction: vi.fn<(id: string) => Promise<Ok>>(),
-  createAssignmentAction:
+  changeAssignmentAction:
     vi.fn<
       (input: {
         childId: string;
         profileId: string;
-        weekday: number;
-        startTime: string;
-        endTime: string;
-        tandem: boolean;
+        date: string;
+        scope: "day" | "from";
+        blocks: { startTime: string; endTime: string }[];
       }) => Promise<Ok>
     >(),
-  deleteAssignmentAction: vi.fn<(id: string) => Promise<Ok>>(),
-  updateAssignmentAction: vi.fn<() => Promise<Ok>>(),
+  resetAssignmentDayAction: vi.fn<() => Promise<Ok>>(),
+  listAssignmentVersionsFromAction:
+    vi.fn<() => Promise<ActionResult<string[]>>>(),
   setDayScheduleAction: vi.fn<(input: DayScheduleInput) => Promise<Ok>>(),
   resetDayScheduleAction:
     vi.fn<(childId: string, date: string) => Promise<Ok>>(),
@@ -1135,7 +1135,7 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     expect(onChanged).not.toHaveBeenCalled();
   });
 
-  it("adds a whole-day Zuweisung by touch on the picked weekday", async () => {
+  it("adds a whole-day Zuweisung by touch on the picked date only", async () => {
     const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT);
 
     await user.click(mobile.getByRole("button", { name: /^Do\d/ }));
@@ -1145,18 +1145,18 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
       "Zuweisung",
     );
 
-    expect(actions.createAssignmentAction).toHaveBeenCalledTimes(1);
-    expect(actions.createAssignmentAction).toHaveBeenCalledWith(
-      expect.objectContaining({
-        childId: CHILD_ID,
-        profileId: "profile-1",
-        weekday: 3,
-        startTime: "00:00",
-        endTime: "23:59",
-      }),
-    );
+    expect(actions.changeAssignmentAction).toHaveBeenCalledTimes(1);
+    expect(actions.changeAssignmentAction).toHaveBeenCalledWith({
+      childId: CHILD_ID,
+      profileId: "profile-1",
+      date: "2026-10-22",
+      scope: "day",
+      blocks: [{ startTime: "00:00", endTime: "23:59" }],
+    });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-    expect(toast.success).toHaveBeenCalledWith("Zuweisung gespeichert.");
+    expect(toast.success).toHaveBeenCalledWith("Zuweisung gespeichert.", {
+      description: "Nur am 22.10.2026 – andere Tage bleiben unverändert.",
+    });
   });
 
   it("removes a sick day and a Zuweisung of the picked day by touch", async () => {
@@ -1171,6 +1171,7 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
           weekday: 0,
           startTime: "00:00",
           endTime: "23:59",
+          source: "plan",
         },
       ],
     });
@@ -1186,10 +1187,22 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
       expect(toast.success).toHaveBeenCalledWith("Krankheitstag entfernt."),
     );
 
-    await user.click(chip("Testperson Eins"));
-    expect(actions.deleteAssignmentAction).toHaveBeenCalledWith("assignment-1");
+    await user.click(mobile.getByRole("button", { name: "Testperson Eins" }));
+    const form = within(
+      (await screen.findByText("Zuweisung Testperson Eins")).parentElement!,
+    );
+    await user.click(form.getByRole("button", { name: "Entfernen" }));
+    expect(actions.changeAssignmentAction).toHaveBeenCalledWith({
+      childId: CHILD_ID,
+      profileId: "profile-1",
+      date: "2026-10-19",
+      scope: "day",
+      blocks: [],
+    });
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith("Zuweisung entfernt."),
+      expect(toast.success).toHaveBeenCalledWith("Zuweisung entfernt.", {
+        description: "Nur am 19.10.2026 – andere Tage bleiben unverändert.",
+      }),
     );
     expect(onChanged).toHaveBeenCalledTimes(2);
   });

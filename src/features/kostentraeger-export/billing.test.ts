@@ -808,6 +808,22 @@ describe("indirect hours and auffüllen", () => {
     expect(november.totalHours).toBe(7.34);
   });
 
+  it("tops up to approved hours that are not exact in binary, like 2.3 h, without losing a hundredth", async () => {
+    withApprovedIndirect(2.3);
+    events = [
+      work(SAM, "2026-11-02", "08:00", "12:00"),
+      indirect(SAM, "2026-11-03", "13:00", "14:00"),
+    ];
+
+    const [november] = await combined({ fillWithIndirect: true });
+
+    // Logged 1.00 h, approved 2.3 h: max(1, 2.3) = 2.30 h, not 2.29 h
+    // (2.3 × 100 is 229.99999999999997 in floating point).
+    // Total: 4.00 + 2.30 = 6.30 h.
+    expect(november.indirectHours).toBe(2.3);
+    expect(november.totalHours).toBe(6.3);
+  });
+
   it("bills only the logged indirect hours when the child has no approved hours", async () => {
     withApprovedIndirect(null);
     events = [
@@ -1046,6 +1062,27 @@ describe("indirect hours and auffüllen", () => {
     expect(documents.map((d) => d.months[0].indirectHours)).toEqual([
       40 / 60,
       40 / 60,
+    ]);
+  });
+
+  it("per Schulbegleiter, bills what was logged when the approved hours are exactly what was logged", async () => {
+    withApprovedIndirect(2);
+    events = [
+      indirect(ALEX, "2026-11-02", "13:00", "13:50"),
+      indirect(SAM, "2026-11-03", "13:00", "14:10"),
+    ];
+
+    const [november] = await combined({ fillWithIndirect: true });
+    const documents = await perAssistant({ fillWithIndirect: true });
+
+    // Logged 50 + 70 = 120 min = 2.00 h; approved 2.00 h, not more, so
+    // nothing is topped up. Each sheet bills its minutes, together 2.00 h,
+    // as the combined export. Shared 50 : 70, the 200 hundredths would have
+    // given Sam 1.17 h, more than the 1.166… h Sam logged.
+    expect(november.indirectHours).toBe(2);
+    expect(documents.map((d) => d.months[0].indirectHours)).toEqual([
+      50 / 60,
+      70 / 60,
     ]);
   });
 

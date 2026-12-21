@@ -139,7 +139,6 @@ describe("ciMysqlImage", () => {
 describe("runArguments", () => {
   it("starts the image with --rm, the labels and a free port on 127.0.0.1", () => {
     const args = runArguments("lebenshilfe-test-db-1-ab", 1, IMAGE);
-    expect(args.at(-1)).toBe(IMAGE);
     expect(args.slice(0, 5)).toEqual([
       "run",
       "--detach",
@@ -153,6 +152,18 @@ describe("runArguments", () => {
     expect(args.join(" ")).toContain("--publish 127.0.0.1::3306");
     expect(args.join(" ")).toContain("MYSQL_DATABASE=lebenshilfe_test");
     expect(args.join(" ")).toContain("mysqladmin ping --host=127.0.0.1");
+  });
+
+  it("passes the options that skip flushes to MySQL, after the image", () => {
+    const args = runArguments("lebenshilfe-test-db-1-ab", 1, IMAGE);
+    expect(args.slice(args.indexOf(IMAGE))).toEqual([
+      IMAGE,
+      "--innodb-flush-log-at-trx-commit=0",
+      "--innodb-doublewrite=0",
+      "--skip-log-bin",
+      "--sync-binlog=0",
+    ]);
+    expect(args.filter((arg) => arg === IMAGE)).toHaveLength(1);
   });
 });
 

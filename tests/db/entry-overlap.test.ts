@@ -25,13 +25,13 @@ import {
 } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
-  LOCK_WAIT_MS,
   SIGNATURE,
   assign,
   createChild,
   createSchoolAssistant,
   createUser,
   describeDb,
+  holdLocks,
   ok,
   resetDatabase,
   signedEntry,
@@ -153,6 +153,28 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
         expect(uploadSignaturePng).not.toHaveBeenCalled();
       },
     );
+
+    // The form always sends times now; an entry without times (older data)
+    // counts as the whole day.
+    it("refuses an entry on a day that already has the Schulbegleiter's entry without times for the child", async () => {
+      await signedEntry({
+        userId: sb.id,
+        childId: mia,
+        date: MONDAY,
+        startTime: null,
+        endTime: null,
+      });
+      actAs(sb);
+
+      expect(await createEventAction(work())).toEqual({
+        ok: false,
+        error:
+          "Für diese Zeit haben Sie bei diesem Kind bereits einen Eintrag (ganztägig).",
+      });
+
+      expect(await liveEntries()).toEqual([["sb", "mia", "WORK", "null–null"]]);
+      expect(uploadSignaturePng).not.toHaveBeenCalled();
+    });
 
     it("saves a time that only touches it, the same time for another child, and another Schulbegleiter at the same time", async () => {
       actAs(sb);
@@ -690,38 +712,33 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       const [first, second] = [mia, lea].sort();
       actAs(sb);
 
-      let release!: () => void;
-      const released = new Promise<void>((resolve) => (release = resolve));
-      let held!: () => void;
-      const holding = new Promise<void>((resolve) => (held = resolve));
-      const holder = prisma.$transaction(
-        async (tx) => {
-          await tx.$queryRaw`SELECT id FROM child WHERE id = ${first} FOR UPDATE`;
-          held();
-          await released;
-        },
-        { timeout: 30_000 },
+      const held = await holdLocks(
+        (tx) =>
+          tx.$queryRaw`SELECT id FROM child WHERE id = ${first} FOR UPDATE`,
       );
-      await holding;
-
-      const one = createEventAction(
-        work({
-          childIds: [first, second],
-          startTime: "08:00",
-          endTime: "09:00",
-        }),
-      );
-      await new Promise((resolve) => setTimeout(resolve, LOCK_WAIT_MS / 2));
-      const other = createEventAction(
-        work({
-          childIds: [second, first],
-          startTime: "10:00",
-          endTime: "11:00",
-        }),
-      );
-      await new Promise((resolve) => setTimeout(resolve, LOCK_WAIT_MS / 2));
-      release();
-      await holder;
+      let one, other;
+      try {
+        one = createEventAction(
+          work({
+            childIds: [first, second],
+            startTime: "08:00",
+            endTime: "09:00",
+          }),
+        );
+        await held.waitedForBy(1);
+        other = createEventAction(
+          work({
+            childIds: [second, first],
+            startTime: "10:00",
+            endTime: "11:00",
+          }),
+        );
+        // Both wait for the first child now; in the other order the second
+        // save would hold the second child while it waits.
+        await held.waitedForBy(2);
+      } finally {
+        await held.release();
+      }
 
       expect(await Promise.all([one, other])).toEqual([
         { ok: true, data: expect.anything() },

@@ -85,7 +85,9 @@ export function describeDb(name: string, tests: () => void): void {
 
 /**
  * Empties every table except Prisma's migration history. It asks the database
- * for the tables, so tables added by later migrations are emptied too.
+ * for the tables, so tables added by later migrations are emptied too. Only
+ * tables with a row get a DELETE: one query looks into all of them at once,
+ * and most tests write to a few tables only.
  * It refuses to run on a database without a test name (tests/test-database.ts),
  * whoever calls it. `client` is for the tests of this function.
  */
@@ -104,13 +106,26 @@ export async function resetDatabase(client: PrismaClient = prisma) {
     const tables = await tx.$queryRawUnsafe<{ name: string }[]>(
       "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> '_prisma_migrations' ORDER BY table_name",
     );
+    if (tables.length === 0) return;
+    const withRows = (
+      await tx.$queryRawUnsafe<{ name: string }[]>(
+        tables
+          .map(
+            ({ name }) => `(SELECT '${name}' AS name FROM \`${name}\` LIMIT 1)`,
+          )
+          .join(" UNION ALL "),
+      )
+    )
+      .map(({ name }) => name)
+      .sort();
+    if (withRows.length === 0) return;
     await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 0");
     // A failed DELETE rolls the transaction back, but not this session
     // setting: without the finally the pooled connection would keep foreign
     // key checks off for the tests that use it next.
     try {
-      for (const { name } of tables) {
-        await tx.$executeRawUnsafe(`DELETE FROM \`${name}\``);
+      for (const table of withRows) {
+        await tx.$executeRawUnsafe(`DELETE FROM \`${table}\``);
       }
     } finally {
       await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 1");
@@ -655,45 +670,152 @@ export async function databaseSnapshot() {
   return snapshot;
 }
 
-/** How long a call may take before it counts as waiting for a lock. */
-export const LOCK_WAIT_MS = 1000;
+/**
+ * How long holdLocks() and whileHeld() wait at most for a lock request to
+ * wait for the held locks (or for the call to finish). Below Vitest's 5 s
+ * test timeout, so a test that waits in vain fails with a message that says
+ * so, and the held locks are released first.
+ */
+export const LOCK_WAIT_LIMIT_MS = 4_000;
+
+/** How often holdLocks() asks MySQL whether a lock request waits. */
+const LOCK_POLL_MS = 20;
+
+/** Locks held open in a transaction by holdLocks(). */
+export interface HeldLocks {
+  /**
+   * Resolves once `count` lock requests in this test's database wait, at
+   * least one of them for the held locks (the others may wait for those
+   * waiting ones, as a second call waits for a lock the first took before
+   * it got stuck); `stop` (asked before every look) ends the wait early with
+   * false. Throws after LOCK_WAIT_LIMIT_MS.
+   */
+  waitedForBy(
+    count: number,
+    stop?: { done: () => boolean; settled: Promise<unknown> },
+  ): Promise<boolean>;
+  /** Commits the transaction, which releases the locks. */
+  release(): Promise<void>;
+}
 
 /**
- * Runs `hold` in a transaction and keeps it open, with its locks, while
- * `act` runs on another connection. Tells whether `act` waited for it, then
- * commits and returns what `act` returned.
+ * Runs `hold` in a transaction on a connection of its own and keeps the
+ * transaction open, with its locks, until release().
+ *
+ * waitedForBy() tells when other connections wait for those locks. It asks
+ * MySQL every LOCK_POLL_MS: performance_schema.data_lock_waits lists every
+ * lock request that waits, with the thread that holds the lock it waits
+ * for. Only requests on tables of this test's database count, and only once
+ * one of them waits for this transaction's thread, so a wait in another
+ * database on the same server (another test run, another worker) never does.
+ * While the locks are held, nothing that waits can stop waiting, so the
+ * count only grows. (INNODB_TRX would not do: InnoDB refreshes it at most
+ * every 0.1 s, so it can still show a wait that has ended.)
  */
-export async function whileHeld<T>(
+export async function holdLocks(
   hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
-  act: () => Promise<T>,
-) {
+): Promise<HeldLocks> {
   let release!: () => void;
   const released = new Promise<void>((resolve) => (release = resolve));
-  let held!: () => void;
-  const holding = new Promise<void>((resolve) => (held = resolve));
+  let held!: (thread: bigint) => void;
+  const holding = new Promise<bigint>((resolve) => (held = resolve));
   const holder = prisma.$transaction(
     async (tx) => {
       await hold(tx);
-      held();
+      const [{ thread }] = await tx.$queryRaw<{ thread: bigint }[]>`
+        SELECT PS_CURRENT_THREAD_ID() AS thread`;
+      held(thread);
       await released;
     },
     { timeout: 30_000 },
   );
-  await holding;
+  // A failed `hold` ends the wait too, instead of hanging.
+  const thread = await Promise.race([holding, holder.then(() => holding)]);
 
+  const waiting = async () => {
+    const [{ requests, onHeld }] = await prisma.$queryRaw<
+      { requests: bigint; onHeld: bigint }[]
+    >`
+      SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_LOCK_ID) AS requests,
+        COUNT(DISTINCT CASE WHEN w.BLOCKING_THREAD_ID = ${thread}
+          THEN w.REQUESTING_ENGINE_LOCK_ID END) AS onHeld
+      FROM performance_schema.data_lock_waits w
+      JOIN performance_schema.data_locks requested
+        ON requested.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+      WHERE requested.OBJECT_SCHEMA = DATABASE()`;
+    return onHeld > 0 ? Number(requests) : 0;
+  };
+
+  return {
+    async waitedForBy(count, stop) {
+      const deadline = Date.now() + LOCK_WAIT_LIMIT_MS;
+      for (;;) {
+        if (stop?.done()) return false;
+        if ((await waiting()) >= count) return true;
+        if (Date.now() >= deadline) {
+          throw new Error(
+            `Expected ${count} lock request(s) to wait, one for the held locks, within ${LOCK_WAIT_LIMIT_MS} ms, but saw ${await waiting()}.`,
+          );
+        }
+        const pause = new Promise((resolve) =>
+          setTimeout(resolve, LOCK_POLL_MS),
+        );
+        await (stop ? Promise.race([pause, stop.settled]) : pause);
+      }
+    },
+    async release() {
+      release();
+      await holder;
+    },
+  };
+}
+
+/**
+ * Runs `hold` in a transaction and keeps it open, with its locks, while
+ * `act` runs on another connection (holdLocks()). Tells whether `act` waited
+ * for those locks: "waiting" once MySQL shows one of its lock requests
+ * waiting for them, "done" when it finished first. Then commits and returns
+ * what `act` returned. Fails when `act` neither finishes nor waits within
+ * LOCK_WAIT_LIMIT_MS.
+ *
+ * `whileWaiting` runs once `act` is seen waiting, before the locks are
+ * released: the place to check that nothing has changed yet.
+ *
+ * `waiters`: for an `act` of several calls at once, how many of them must be
+ * stuck before the locks are released (HeldLocks.waitedForBy()): each
+ * waiting for the held locks, or for a lock another one took. So the race
+ * the test is about plays out the same way every time, not by timing.
+ */
+export async function whileHeld<T>(
+  hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
+  act: () => Promise<T>,
+  {
+    whileWaiting,
+    waiters = 1,
+  }: { whileWaiting?: () => Promise<void>; waiters?: number } = {},
+) {
+  const held = await holdLocks(hold);
   const acting = act();
+  let finished = false;
+  const settled = acting.then(
+    () => (finished = true),
+    () => (finished = true),
+  );
+
   let outcome: "done" | "waiting";
   try {
-    outcome = await Promise.race([
-      acting.then(() => "done" as const),
-      new Promise<"waiting">((resolve) =>
-        setTimeout(() => resolve("waiting"), LOCK_WAIT_MS),
-      ),
-    ]);
-  } finally {
-    release();
-    await holder;
+    const waited = await held.waitedForBy(waiters, {
+      done: () => finished,
+      settled,
+    });
+    outcome = waited ? "waiting" : "done";
+    if (waited) await whileWaiting?.();
+  } catch (error) {
+    await held.release();
+    await settled;
+    throw error;
   }
+  await held.release();
   return { outcome, result: await acting };
 }
 

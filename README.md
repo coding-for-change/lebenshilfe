@@ -175,7 +175,8 @@ test, so they need a database of their own. Locally you need nothing but a runni
 the test run starts a throwaway MySQL container itself, with the same image as CI (read
 from `.github/workflows/ci.yml`: `mysql:8.0` with a pinned digest; moving it to 8.4
 is still to do, see #542), the label
-`lebenshilfe-test-db=1` and a free port on 127.0.0.1. It waits for the health check,
+`lebenshilfe-test-db=1`, a free port on 127.0.0.1 and server options that skip the flushes
+to disk that only matter after a crash. It waits for the health check,
 applies the migrations, runs the tests against it and removes the container with its
 volume when the run ends: after a pass or a failure, and on Ctrl-C, `SIGTERM` or `SIGHUP`,
 also while the container is still being created. The start adds about 10–15 seconds to a
@@ -187,8 +188,10 @@ can go in parallel: each gets its own container.
 Without Docker and without `TEST_DATABASE_URL` the run **fails** and says so: the database
 tests never skip. To use a database of your own instead (as CI does), set
 `TEST_DATABASE_URL`; then nothing starts. Its name must end in `_test` or start with
-`test_` (any other name is refused), and it needs the migrations. With the `db` container
-running (`docker compose up -d --wait db`):
+`test_` (any other name is refused), it needs the migrations, and its user must be able to
+read `performance_schema` (the lock tests watch lock waits there). A database you keep
+running also saves the container start of every run. With the `db` container running
+(`docker compose up -d --wait db`):
 
 ```bash
 export TEST_DATABASE_URL=mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test
@@ -198,7 +201,9 @@ npm run test:coverage
 
 Don't share one database between two runs at the same time: each empties the tables under
 the other. In CI the test job sets `TEST_DATABASE_URL` to its MySQL service; a missing one
-fails the run there, without starting a container.
+fails the run there, without starting a container. There the tests' global setup also
+switches off the service's flushes to disk (`SET GLOBAL`); your own server keeps its
+settings.
 
 **Coverage.** `npm run test:coverage` fails when the coverage of the whole codebase drops
 below the floor in `vitest.config.mts`. CI then checks the lines your pull request

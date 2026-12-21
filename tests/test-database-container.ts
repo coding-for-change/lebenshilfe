@@ -6,7 +6,9 @@
 //   local runs and CI use the same MySQL and cannot drift apart. It runs
 //   with --rm, a unique name, a port that Docker picks among the free ones
 //   (bound to 127.0.0.1 only) and the label lebenshilfe-test-db=1. A second
-//   label holds the process id of the test run that owns it.
+//   label holds the process id of the test run that owns it. Its server
+//   options skip the flushes to disk that only matter after a crash
+//   (SPEED_FLAGS).
 // - The setup waits for the container's health check (mysqladmin ping over
 //   TCP, which MySQL only answers once its first-start setup is done), then
 //   applies the migrations, retrying while MySQL warms up.
@@ -354,8 +356,24 @@ export function runArguments(
     "--health-start-period",
     "180s",
     image,
+    ...SPEED_FLAGS,
   ];
 }
+
+/**
+ * Server options for a throwaway test MySQL: it skips the flushes to disk
+ * that make data survive a crash (on every commit, the doublewrite buffer,
+ * the binary log). A crash loses nothing the tests need: the container is
+ * removed at the end of the run anyway. The CI test job's MySQL cannot take
+ * options, so the global setup sets what can be set at run time there
+ * (tests/db/global-setup.ts).
+ */
+export const SPEED_FLAGS = [
+  "--innodb-flush-log-at-trx-commit=0",
+  "--innodb-doublewrite=0",
+  "--skip-log-bin",
+  "--sync-binlog=0",
+];
 
 /**
  * Removes containers with LABEL whose test run has ended; returns their ids.

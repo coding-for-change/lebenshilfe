@@ -24,6 +24,7 @@ import {
 } from "../actions";
 import { CreatePoolSchema } from "../schemas";
 import { MemberTable } from "./member-table";
+import { PoolMoveWarning, poolMoves } from "./pool-move-warning";
 import { SchoolMismatchWarning } from "./school-mismatch-warning";
 import type { PoolAssistantOption, PoolChildOption } from "./types";
 
@@ -106,6 +107,23 @@ export function PoolWizard({
       )
       .map((c) => `${c.firstName} ${c.lastName}`);
   }, [childOptions, form.childIds, form.schoolId]);
+
+  // The members who leave another pool when the new pool is created. The
+  // summary names them all before "Anlegen" (#425).
+  const childMoves = useMemo(
+    () =>
+      poolMoves(
+        childOptions,
+        form.childIds,
+        null,
+        (c) => `${c.firstName} ${c.lastName}`,
+      ),
+    [childOptions, form.childIds],
+  );
+  const assistantMoves = useMemo(
+    () => poolMoves(assistantOptions, form.assistantIds, null, (a) => a.name),
+    [assistantOptions, form.assistantIds],
+  );
 
   function validateStammdaten(): boolean {
     const next: Errors = {};
@@ -252,6 +270,7 @@ export function PoolWizard({
             Kinder zuweisen (optional – kann übersprungen werden).
           </p>
           <SchoolMismatchWarning names={mismatchedNames} />
+          <PoolMoveWarning moves={childMoves} />
           <MemberTable
             title="Kinder"
             options={childMembers}
@@ -270,6 +289,7 @@ export function PoolWizard({
           <p className="text-sm text-muted-foreground">
             Schulbegleiter zuweisen (optional – kann übersprungen werden).
           </p>
+          <PoolMoveWarning moves={assistantMoves} />
           <MemberTable
             title="Schulbegleiter"
             options={assistantMembers}
@@ -307,8 +327,9 @@ export function PoolWizard({
             {form.childIds.length} / {form.assistantIds.length}
           </dd>
         </div>
-        <div className="sm:col-span-2">
+        <div className="flex flex-col gap-3 sm:col-span-2">
           <SchoolMismatchWarning names={mismatchedNames} />
+          <PoolMoveWarning moves={[...childMoves, ...assistantMoves]} />
         </div>
       </dl>
     );

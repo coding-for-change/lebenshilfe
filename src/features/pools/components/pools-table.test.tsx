@@ -3,7 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/lib/action-result";
 import type { SerializedPool } from "../serialize";
-import type { PoolChildOption } from "./types";
+import type {
+  CurrentPool,
+  PoolAssistantOption,
+  PoolChildOption,
+} from "./types";
 
 // The pools page with its two forms: the detail sheet that edits a pool, and
 // the wizard that creates one. Both warn about members; the server takes
@@ -30,6 +34,9 @@ const createPool = vi.hoisted(() =>
     }) => Promise<ActionResult<{ success: true; pool: { id: string } }>>
   >(),
 );
+const setPoolAssistants = vi.hoisted(() =>
+  vi.fn<(input: { poolId: string; profileIds: string[] }) => Promise<Done>>(),
+);
 const setPoolChildren = vi.hoisted(() =>
   vi.fn<(input: { poolId: string; childIds: string[] }) => Promise<Done>>(),
 );
@@ -41,7 +48,7 @@ vi.mock("../actions", () => ({
   updatePoolAction: vi.fn(),
   deletePoolAction: deletePool,
   setPoolChildrenAction: setPoolChildren,
-  setPoolAssistantsAction: vi.fn(),
+  setPoolAssistantsAction: setPoolAssistants,
 }));
 vi.mock("@/features/kostentraeger-export", () => ({
   PoolExportDialog: () => null,
@@ -66,17 +73,35 @@ function child(
   firstName: string,
   lastName: string,
   schoolId: string | null,
+  pool: CurrentPool = null,
 ): PoolChildOption {
-  return { id, firstName, lastName, schoolId };
+  return { id, firstName, lastName, schoolId, pool };
 }
+
+const IN_NORD = { id: "pool-nord", name: "Pool Nord" };
+const IN_SUED = { id: "pool-sued", name: "Pool Süd" };
 
 // Ben and Mia go to the pools' school, Tom and Ida to another one, Lena's
 // school is not known. Ben is in Pool Süd, Mia in Pool Nord.
-const ben = child("child-ben", "Ben", "Adler", PARK.id);
-const mia = child("child-mia", "Mia", "Kahn", PARK.id);
+const ben = child("child-ben", "Ben", "Adler", PARK.id, IN_SUED);
+const mia = child("child-mia", "Mia", "Kahn", PARK.id, IN_NORD);
 const tom = child("child-tom", "Tom", "Weber", SEE.id);
 const ida = child("child-ida", "Ida", "Wolf", SEE.id);
 const lena = child("child-lena", "Lena", "Berg", null);
+
+// Anna works in Pool Nord, Jan in no pool.
+const anna: PoolAssistantOption = {
+  id: "sb-anna",
+  name: "Anna Schulz",
+  email: "anna@example.org",
+  pool: IN_NORD,
+};
+const jan: PoolAssistantOption = {
+  id: "sb-jan",
+  name: "Jan Vogel",
+  email: "jan@example.org",
+  pool: null,
+};
 
 function pool(
   id: string,
@@ -113,7 +138,7 @@ function renderPoolsPage({
       schoolOptions={[PARK, SEE]}
       costBearerOptions={[COST_BEARER]}
       childOptions={[ben, mia, tom, ida, lena]}
-      assistantOptions={[]}
+      assistantOptions={[anna, jan]}
     />,
   );
   // Renders the page again with new data, as router.refresh() does.
@@ -180,6 +205,156 @@ beforeEach(() => {
   createPool.mockResolvedValue({
     ok: true,
     data: { success: true, pool: { id: "pool-neu" } },
+  });
+  setPoolAssistants.mockResolvedValue({ ok: true, data: { success: true } });
+});
+
+// M5, decided 2026-12-18: warn when a child or Schulbegleiter joining the pool
+// is in another pool, which they leave on saving (#425). The detail sheet asks
+// before it saves; the wizard names them in its summary, before "Anlegen".
+describe("PoolsTable: a member of another pool", () => {
+  const MIA_MOVES =
+    "Mia Kahn ist bereits im Pool „Pool Nord“ und wird dort entfernt.";
+  const ANNA_MOVES =
+    "Anna Schulz ist bereits im Pool „Pool Nord“ und wird dort entfernt.";
+  const MOVES = /ist bereits im Pool/;
+
+  /** Picks a Schulbegleiter in the form's "Schulbegleiter" list. */
+  async function addAssistant(
+    user: ReturnType<typeof userEvent.setup>,
+    form: HTMLElement,
+    name: string,
+  ) {
+    await user.click(
+      within(form).getByRole("button", { name: "Schulbegleiter" }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: new RegExp(name) }),
+    );
+  }
+
+  it("names a child of another pool in the details, and saves only after the admin confirms", async () => {
+    const { user } = renderPoolsPage({ open: SUED });
+    const sheet = screen.getByRole("dialog");
+    expect(within(sheet).queryByText(MOVES)).not.toBeInTheDocument();
+
+    await addChild(user, sheet, "Mia Kahn");
+    expect(within(sheet).getByText(MIA_MOVES)).toBeInTheDocument();
+    // Tom comes from another school but from no pool: the school warning
+    // names him, the pool warning does not. Ben is in this pool already.
+    await addChild(user, sheet, "Tom Weber");
+    expect(
+      within(sheet).getByText(
+        "Tom Weber gehört zu einer anderen Schule als der Pool.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(sheet).getAllByText(MOVES)).toHaveLength(1);
+
+    // Saving asks first; "Abbrechen" saves nothing.
+    await user.click(within(sheet).getByRole("button", { name: "Speichern" }));
+    let confirm = screen.getByRole("dialog", {
+      name: "Pool-Wechsel bestätigen",
+    });
+    expect(within(confirm).getByText(MIA_MOVES)).toBeInTheDocument();
+    await user.click(
+      within(confirm).getByRole("button", { name: "Abbrechen" }),
+    );
+    expect(
+      screen.queryByRole("dialog", { name: "Pool-Wechsel bestätigen" }),
+    ).not.toBeInTheDocument();
+    expect(setPoolChildren).not.toHaveBeenCalled();
+
+    await user.click(within(sheet).getByRole("button", { name: "Speichern" }));
+    confirm = screen.getByRole("dialog", { name: "Pool-Wechsel bestätigen" });
+    await user.click(
+      within(confirm).getByRole("button", { name: "Speichern" }),
+    );
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Gespeichert."),
+    );
+    expect(setPoolChildren).toHaveBeenCalledTimes(1);
+    expect(setPoolChildren).toHaveBeenCalledWith({
+      poolId: SUED.id,
+      childIds: [ben.id, mia.id, tom.id],
+    });
+  });
+
+  it("names a Schulbegleiter of another pool in the details, and saves only after the admin confirms", async () => {
+    const { user } = renderPoolsPage({ open: SUED });
+    const sheet = screen.getByRole("dialog");
+
+    await addAssistant(user, sheet, "Anna Schulz");
+    await addAssistant(user, sheet, "Jan Vogel");
+    expect(within(sheet).getByText(ANNA_MOVES)).toBeInTheDocument();
+    expect(within(sheet).getAllByText(MOVES)).toHaveLength(1);
+
+    await user.click(within(sheet).getByRole("button", { name: "Speichern" }));
+    expect(setPoolAssistants).not.toHaveBeenCalled();
+    const confirm = screen.getByRole("dialog", {
+      name: "Pool-Wechsel bestätigen",
+    });
+    expect(within(confirm).getByText(ANNA_MOVES)).toBeInTheDocument();
+    await user.click(
+      within(confirm).getByRole("button", { name: "Speichern" }),
+    );
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Gespeichert."),
+    );
+    expect(setPoolAssistants).toHaveBeenCalledWith({
+      poolId: SUED.id,
+      profileIds: [anna.id, jan.id],
+    });
+    expect(setPoolChildren).not.toHaveBeenCalled();
+  });
+
+  it("saves without asking when no one leaves another pool", async () => {
+    const { user } = renderPoolsPage({ open: SUED });
+    const sheet = screen.getByRole("dialog");
+
+    await addAssistant(user, sheet, "Jan Vogel");
+    await user.click(within(sheet).getByRole("button", { name: "Speichern" }));
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Gespeichert."),
+    );
+    expect(
+      screen.queryByRole("dialog", { name: "Pool-Wechsel bestätigen" }),
+    ).not.toBeInTheDocument();
+    expect(setPoolAssistants).toHaveBeenCalledWith({
+      poolId: SUED.id,
+      profileIds: [jan.id],
+    });
+  });
+
+  it("names them in the new-pool wizard, on their steps and in the summary before the pool is created", async () => {
+    const { user } = renderPoolsPage();
+    const wizard = await startNewPool(user);
+
+    await addChild(user, wizard, "Mia Kahn");
+    expect(within(wizard).getByText(MIA_MOVES)).toBeInTheDocument();
+    await user.click(within(wizard).getByRole("button", { name: "Weiter" }));
+    await addAssistant(user, wizard, "Anna Schulz");
+    expect(within(wizard).getByText(ANNA_MOVES)).toBeInTheDocument();
+    await user.click(within(wizard).getByRole("button", { name: "Weiter" }));
+
+    expect(within(wizard).getByText(MIA_MOVES)).toBeInTheDocument();
+    expect(within(wizard).getByText(ANNA_MOVES)).toBeInTheDocument();
+    expect(createPool).not.toHaveBeenCalled();
+    await user.click(within(wizard).getByRole("button", { name: "Anlegen" }));
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('Pool „Pool West" angelegt.'),
+    );
+    expect(setPoolChildren).toHaveBeenCalledWith({
+      poolId: "pool-neu",
+      childIds: [mia.id],
+    });
+    expect(setPoolAssistants).toHaveBeenCalledWith({
+      poolId: "pool-neu",
+      profileIds: [anna.id],
+    });
   });
 });
 

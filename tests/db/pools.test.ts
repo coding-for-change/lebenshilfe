@@ -566,7 +566,9 @@ describeDb("pools", () => {
 
   // M5, decided 2026-12-18: warn (#425). One pool per member, so joining a
   // pool takes the child out of its old pool, and the server keeps doing so.
-  // The form is to warn about it before saving; today it does not (#425).
+  // The forms name them, and the pool they leave, before saving: the detail
+  // sheet asks first, the wizard names them in its summary
+  // (pools-table.test.tsx). The same goes for Schulbegleiter.
   it("replaces a pool's children and moves a child out of its other pool (#425)", async () => {
     const [stays, leaves, joins, moves] = await Promise.all(
       [1, 2, 3, 4].map(() => createChild()),
@@ -591,6 +593,88 @@ describeDb("pools", () => {
     expect(await prisma.child.count({ where: { poolId: otherPool.id } })).toBe(
       0,
     );
+  });
+
+  it("moves a Schulbegleiter out of their other pool, which keeps its other Schulbegleiter (#425)", async () => {
+    const [stays, moves, staysThere] = await Promise.all(
+      [1, 2, 3].map(async () => (await createSchoolAssistant()).profile),
+    );
+    const pool = await createPool({ profileIds: [stays.id] });
+    const otherPool = await createPool({
+      profileIds: [moves.id, staysThere.id],
+    });
+    actAs(admin);
+
+    ok(
+      await setPoolAssistantsAction({
+        poolId: pool.id,
+        profileIds: [stays.id, moves.id],
+      }),
+    );
+
+    const membersOf = async (poolId: string) =>
+      (
+        await prisma.schoolAssistantProfile.findMany({
+          where: { poolId },
+          select: { id: true },
+        })
+      )
+        .map((p) => p.id)
+        .sort();
+    expect(await membersOf(pool.id)).toEqual([stays.id, moves.id].sort());
+    expect(await membersOf(otherPool.id)).toEqual([staysThere.id]);
+  });
+
+  it("refuses an unknown child or Schulbegleiter, also the id of the other kind, and changes nothing (#425)", async () => {
+    const child = await createChild();
+    const { profile } = await createSchoolAssistant();
+    const pool = await createPool({
+      childIds: [child.id],
+      profileIds: [profile.id],
+    });
+    const newChild = await createChild();
+    const { profile: newProfile } = await createSchoolAssistant();
+    actAs(admin);
+    const before = await databaseSnapshot();
+    const unknownChild = {
+      ok: false,
+      error:
+        "Ein ausgewähltes Kind wurde nicht gefunden. Bitte die Ansicht neu laden.",
+    };
+    const unknownAssistant = {
+      ok: false,
+      error:
+        "Ein ausgewählter Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden.",
+    };
+
+    // One unknown id among known ones is enough.
+    expect(
+      await setPoolChildrenAction({
+        poolId: pool.id,
+        childIds: [newChild.id, "no-such-child"],
+      }),
+    ).toEqual(unknownChild);
+    expect(
+      await setPoolAssistantsAction({
+        poolId: pool.id,
+        profileIds: [newProfile.id, "no-such-profile"],
+      }),
+    ).toEqual(unknownAssistant);
+    // A Schulbegleiter is no child, and a child no Schulbegleiter.
+    expect(
+      await setPoolChildrenAction({
+        poolId: pool.id,
+        childIds: [newProfile.id],
+      }),
+    ).toEqual(unknownChild);
+    expect(
+      await setPoolAssistantsAction({
+        poolId: pool.id,
+        profileIds: [newChild.id],
+      }),
+    ).toEqual(unknownAssistant);
+
+    expect(await databaseSnapshot()).toEqual(before);
   });
 
   it("replaces a pool's Schulbegleiter, and an empty list removes them all", async () => {

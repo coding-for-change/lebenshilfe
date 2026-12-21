@@ -35,10 +35,13 @@ export async function createSchoolAssistantUseCase(
   }
 
   await SchoolAssistantsFacade.create(input);
+  // No name on the invitation: sign-up reads it from the profile, so a
+  // correction the admin makes before then counts.
   const invitation = await InvitationFacade.generateAndSendInvite(
     auditActor(actor),
     email,
     Role.SCHOOL_ASSISTANT,
+    null,
   );
   // Who invited whom, by reference only (no email/PII).
   logBusinessEvent("USER_INVITED", {

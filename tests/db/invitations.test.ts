@@ -25,11 +25,16 @@ import {
 const NOW = new Date("2026-12-01T09:00:00.000Z");
 const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
 
-async function openInvitation(email: string, role: Role) {
+async function openInvitation(
+  email: string,
+  role: Role,
+  name: string | null = null,
+) {
   return prisma.invitation.create({
     data: {
       email,
       role,
+      name,
       token: `token-${email}-${role}`,
       expiresAt: new Date(NOW.getTime() + 3 * 24 * 60 * 60 * 1000),
     },
@@ -98,6 +103,37 @@ describeDb("invitations", () => {
         }),
       ]);
       expect(asText(records)).not.toMatch(/neu\.admin|token-/);
+    });
+
+    // Sign-up takes the name the admin entered from the invitation, so the
+    // new one carries it on. Before, a resend dropped it.
+    it.each([
+      ["the name the admin entered", "Alex Admin"],
+      ["no name, for an invitation sent before the name was stored", null],
+    ])("keeps %s", async (_, name) => {
+      const old = await openInvitation(
+        "neu.admin@example.test",
+        Role.ADMIN,
+        name,
+      );
+      actAs(admin);
+
+      ok(await resendAdminInvitationAction(old.id));
+
+      const fresh = await prisma.invitation.findFirstOrThrow({
+        where: { id: { not: old.id } },
+      });
+      expect(fresh).toMatchObject({
+        email: "neu.admin@example.test",
+        role: Role.ADMIN,
+        name,
+      });
+      // The closed link keeps no copy of the name (data minimisation).
+      expect(
+        await prisma.invitation.findUniqueOrThrow({ where: { id: old.id } }),
+      ).toMatchObject({ expiresAt: new Date(0), name: null });
+      // The audit record names the invitation, never the person.
+      expect(asText(await auditRecords())).not.toContain("Alex");
     });
 
     it("lets only a Hauptadmin resend a Hauptadmin invitation", async () => {
@@ -189,6 +225,24 @@ describeDb("invitations", () => {
         }),
       ]);
       expect(asText(records)).not.toContain("neu.admin");
+    });
+
+    // A withdrawn link needs no name (data minimisation).
+    it("keeps no name on the withdrawn invitation", async () => {
+      const invitation = await openInvitation(
+        "neu.admin@example.test",
+        Role.ADMIN,
+        "Alex Admin",
+      );
+      actAs(admin);
+
+      ok(await cancelAdminInvitationAction(invitation.id));
+
+      expect(
+        await prisma.invitation.findUniqueOrThrow({
+          where: { id: invitation.id },
+        }),
+      ).toMatchObject({ expiresAt: new Date(0), name: null });
     });
 
     it("refuses an invitation that was already accepted", async () => {
@@ -287,9 +341,11 @@ describeDb("invitations", () => {
       const fresh = await prisma.invitation.findFirstOrThrow({
         where: { id: { not: invitation.id } },
       });
+      // No name: sign-up reads it from the profile.
       expect(fresh).toMatchObject({
         email: "neu.sb@example.test",
         role: Role.SCHOOL_ASSISTANT,
+        name: null,
       });
       expect(
         (

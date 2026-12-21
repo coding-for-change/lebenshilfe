@@ -6,6 +6,7 @@ import { LOGIN_NOTICE } from "@/lib/login-notices";
 import { getOnboardingStateUseCase } from "@/use-cases/get-onboarding-state";
 import { InvitationFacade } from "@/features/invitations/facade";
 import { InvalidInvitationCard } from "@/features/invitations/components/invalid-invitation-card";
+import { OnboardForm } from "@/features/invitations/components/onboard-form";
 import OnboardPage from "@/app/onboard/page";
 import { actAs } from "../session";
 import {
@@ -35,7 +36,22 @@ describeDb("onboarding state of an invitation link", () => {
     await resetDatabase();
   });
 
-  it("tells a valid admin link by its email and role, without a name", async () => {
+  it("names an admin as the admin entered on the invitation", async () => {
+    const invite = await createInvitation({
+      email: "neu.admin@example.test",
+      role: Role.ADMIN,
+      name: "Alex Admin",
+    });
+    expect(await getOnboardingStateUseCase(invite.token)).toEqual({
+      valid: true,
+      email: "neu.admin@example.test",
+      role: Role.ADMIN,
+      name: "Alex Admin",
+    });
+  });
+
+  // An admin invitation sent before the name was stored: the person types it.
+  it("tells a valid admin link without a stored name by its email and role, without a name", async () => {
     const invite = await createInvitation({
       email: "neu.admin@example.test",
       role: Role.ADMIN,
@@ -219,14 +235,76 @@ describeDb("the onboarding page", () => {
     return OnboardPage({ searchParams: Promise.resolve({ token }) });
   }
 
+  /** The props of every element of this component in a rendered tree. */
+  function propsOf(component: unknown, node: ReactNode): unknown[] {
+    if (Array.isArray(node)) return node.flatMap((n) => propsOf(component, n));
+    if (!isValidElement<{ children?: ReactNode }>(node)) return [];
+    return node.type === component
+      ? [node.props]
+      : propsOf(component, node.props.children);
+  }
+
   /** The props of every InvalidInvitationCard in a rendered element tree. */
   function invalidCards(node: ReactNode): unknown[] {
-    if (Array.isArray(node)) return node.flatMap(invalidCards);
-    if (!isValidElement<{ children?: ReactNode }>(node)) return [];
-    return node.type === InvalidInvitationCard
-      ? [node.props]
-      : invalidCards(node.props.children);
+    return propsOf(InvalidInvitationCard, node);
   }
+
+  // The form locks the name field whenever it gets a name (decision A2), so
+  // the page must hand it the name the admin entered, for both roles.
+  it.each<[string, () => Promise<string>, string | null]>([
+    [
+      "an Admin, from the invitation",
+      async () =>
+        (
+          await createInvitation({
+            email: "neu@example.test",
+            role: Role.ADMIN,
+            name: "Alex Admin",
+          })
+        ).token,
+      "Alex Admin",
+    ],
+    [
+      "a Hauptadmin, from the invitation",
+      async () =>
+        (
+          await createInvitation({
+            email: "neu@example.test",
+            role: Role.OWNER,
+            name: "Olga Owner",
+          })
+        ).token,
+      "Olga Owner",
+    ],
+    [
+      "a Schulbegleiter, from the profile",
+      async () =>
+        (
+          await createInvitedSchoolAssistant({
+            email: "neu@example.test",
+            name: "Sam Beispiel",
+          })
+        ).invitation.token,
+      "Sam Beispiel",
+    ],
+    [
+      "nobody, for an admin invitation sent before the name was stored",
+      async () =>
+        (
+          await createInvitation({
+            email: "neu@example.test",
+            role: Role.ADMIN,
+          })
+        ).token,
+      null,
+    ],
+  ])("hands the form the name of %s", async (_, setup, name) => {
+    const token = await setup();
+
+    expect(propsOf(OnboardForm, await open(token))).toEqual([
+      { token, email: "neu@example.test", name },
+    ]);
+  });
 
   // Intended: people reopen their old invitation link to get back in, and
   // were confused by an error page.

@@ -49,5 +49,12 @@ export async function getOnboardingStateUseCase(
     };
   }
 
-  return { valid: true, email: invite.email, role: invite.role, name: null };
+  // The name the admin entered for an Admin or Hauptadmin. Null on an
+  // invitation sent before the name was stored: the person types it.
+  return {
+    valid: true,
+    email: invite.email,
+    role: invite.role,
+    name: invite.name,
+  };
 }

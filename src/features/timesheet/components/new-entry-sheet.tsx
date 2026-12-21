@@ -27,7 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
-import { EventType, type Event, type Schedule } from "@/generated/prisma";
+import { EventType, type Event } from "@/generated/prisma";
 import { SignaturePadDialog } from "./signature-pad-dialog";
 import {
   createEventAction,
@@ -45,12 +45,15 @@ import {
   isWeekend,
   parseIsoDate,
   timeToMinutes,
-  weekdayIndex,
 } from "@/lib/dates";
 import { FUTURE_DATE_ERROR } from "@/lib/future-date";
 import { INVALID_DATE_ERROR } from "@/lib/iso-date";
 import type { ChildOption } from "./children-filter";
-import { childIdsForDate, type AssignmentsByWeekday } from "../weekday";
+import {
+  childIdsForDate,
+  type AssignmentsByDate,
+  type PlannedBlock,
+} from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
 import { cn, formatIsoDateUtc } from "@/lib/utils";
 import {
@@ -95,9 +98,9 @@ type Props = {
   todayIso: string;
   defaultDate: Date;
   assignedChildren: ChildOption[];
-  assignmentsByWeekday: AssignmentsByWeekday;
+  assignmentsByDate: AssignmentsByDate;
   currentUserName: string;
-  schedules: Schedule[];
+  schedules: PlannedBlock[];
   /** Vertretung days for the current user — listed in the Vertretung tab. */
   substituteOn?: VertretungDay[];
   /** Existing events — used to hide Vertretungen that already have an Eintrag. */
@@ -122,7 +125,7 @@ export function NewEntrySheet({
   todayIso,
   defaultDate,
   assignedChildren,
-  assignmentsByWeekday,
+  assignmentsByDate,
   currentUserName,
   schedules,
   substituteOn = [],
@@ -175,11 +178,11 @@ export function NewEntrySheet({
   // Regular weekday-based assignments (Vertretungen live on the Vertretung tab now)
   const dayAssignedChildren = useMemo(() => {
     const regularIds = new Set(
-      childIdsForDate(assignmentsByWeekday, parseIsoDate(date)),
+      childIdsForDate(assignmentsByDate, parseIsoDate(date)),
     );
     if (regularIds.size === 0) return [] as ChildOption[];
     return assignedChildren.filter((c) => regularIds.has(c.id));
-  }, [date, assignmentsByWeekday, assignedChildren]);
+  }, [date, assignmentsByDate, assignedChildren]);
 
   // The day's children whose school is off on the date (a public or school
   // holiday of its plan), with the holiday's name. They get no direct work
@@ -442,11 +445,12 @@ export function NewEntrySheet({
     before: boolean;
     after: boolean;
   } | null>(() => {
-    const wd = weekdayIndex(parseIsoDate(date));
     const relevantChildIds =
       childIds.length > 0 ? childIds : dayAssignedChildren.map((c) => c.id);
+    // The Schulbegleiter's own blocks of that date (#516): a block another
+    // person covers is not prefilled.
     const daySchedules = schedules
-      .filter((s) => s.weekday === wd && relevantChildIds.includes(s.childId))
+      .filter((s) => s.date === date && relevantChildIds.includes(s.childId))
       .sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
     if (daySchedules.length === 0) return null;
 
@@ -458,7 +462,7 @@ export function NewEntrySheet({
         e.endTime &&
         formatIsoDateUtc(e.date) === date,
     );
-    const isCovered = (s: Schedule) =>
+    const isCovered = (s: PlannedBlock) =>
       dayWorkEvents.some(
         (e) =>
           e.childId === s.childId &&

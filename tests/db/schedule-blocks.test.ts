@@ -541,4 +541,45 @@ describeDb("Stundenplan blocks with validity periods (#516)", () => {
       expect(await prisma.scheduleBlock.count()).toBe(1);
     });
   });
+
+  describe("who may book for the child", () => {
+    async function mayBook(user: TestUser, date: string) {
+      return ChildrenFacade.assertChildrenAccessForUser(
+        user.id,
+        [ben],
+        new Date(`${date}T00:00:00.000Z`),
+      ).then(
+        () => true,
+        () => false,
+      );
+    }
+
+    it("follows the plan of the date: the regular people on the block's days, a substitute on the Vertretung's date only", async () => {
+      ok(
+        await updateBlockAction(blockId, {
+          profileIds: [anna.profileId],
+          scope: { kind: "from", date: "2024-12-01" },
+        }),
+      );
+      ok(
+        await updateBlockAction(blockId, {
+          profileIds: [alex.profileId],
+          scope: { kind: "day", date: "2024-12-09" },
+        }),
+      );
+
+      expect(await mayBook(sam.user, "2024-11-25")).toBe(true);
+      expect(await mayBook(sam.user, "2024-11-26")).toBe(false);
+      expect(await mayBook(sam.user, "2024-12-02")).toBe(false);
+      expect(await mayBook(anna.user, "2024-11-25")).toBe(false);
+      expect(await mayBook(anna.user, "2024-12-02")).toBe(true);
+      expect(await mayBook(alex.user, "2024-12-09")).toBe(true);
+      expect(await mayBook(alex.user, "2024-12-16")).toBe(false);
+      // Replaced by the Vertretung that day, Anna may still book (as with a
+      // Zuweisung before #516).
+      expect(await mayBook(anna.user, "2024-12-09")).toBe(true);
+      // Someone without a profile never.
+      expect(await mayBook(admin, "2024-11-25")).toBe(false);
+    });
+  });
 });

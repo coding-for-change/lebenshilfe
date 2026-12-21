@@ -11,29 +11,6 @@ export async function listVertretungenForChild(childId: string) {
   });
 }
 
-export async function listVertretungenForUserAsSubstitute(
-  userId: string,
-  from: Date,
-  to: Date,
-) {
-  return prisma.childVertretung.findMany({
-    where: { substituteProfile: { userId }, date: { gte: from, lt: to } },
-    // The substitute only sees the child's name and the Vertretung itself.
-    include: {
-      child: {
-        select: {
-          id: true,
-          firstName: true,
-          lastName: true,
-          vorviertelstunde: true,
-          nachviertelstunde: true,
-        },
-      },
-    },
-    orderBy: { date: "asc" },
-  });
-}
-
 export async function createVertretungBlocks(data: {
   childId: string;
   substituteProfileId: string;
@@ -122,17 +99,4 @@ export async function replaceVertretungBlocksOnWeekday(
       ),
     });
   });
-}
-
-export async function getVertretungCoverage(
-  userId: string,
-  childIds: string[],
-  date: Date,
-): Promise<Set<string>> {
-  if (childIds.length === 0) return new Set();
-  const rows = await prisma.childVertretung.findMany({
-    where: { substituteProfile: { userId }, childId: { in: childIds }, date },
-    select: { childId: true },
-  });
-  return new Set(rows.map((r) => r.childId));
 }

@@ -8,7 +8,7 @@ import { serializeChild } from "@/features/children";
 import { ChildrenFacade } from "@/features/children/facade";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { getAssignedChildrenForUser } from "@/use-cases/get-assigned-children";
-import { todayBerlinUtcMidnight, type IsoDate } from "@/lib/dates";
+import { addDays, todayBerlinUtcMidnight, type IsoDate } from "@/lib/dates";
 
 export default async function LandingPage() {
   const session = await getSession();
@@ -39,20 +39,16 @@ export default async function LandingPage() {
     substituteOnlyDays,
   } = await getAssignedChildrenForUser(user.id, rangeStart, rangeEnd);
   const childIds = assignedChildren.map((c) => c.id);
-  // A child the user only covers as substitute gets no Stundenplan; the
-  // Vertretung carries its own times.
-  const regularChildIds = childIds.filter((id) => !substituteOnlyDays.has(id));
   const isVertretungDay = (childId: string, isoDate: string) =>
     substituteOnlyDays.get(childId)?.has(isoDate) ?? true;
 
   const [
     events,
     awaitingConfirmation,
-    schedules,
+    { schedules, assignmentsByDate },
     lockedMonthKeys,
     profile,
     childAbsences,
-    assignmentsByWeekday,
     allChildren,
     pendingVertretungRequests,
     pendingIndirectRequests,
@@ -62,7 +58,11 @@ export default async function LandingPage() {
     // Not cut to the range above: an admin can restore or correct an entry of
     // any month, and it is billed only once the Schulbegleiter confirms it.
     TimesheetFacade.listEntriesAwaitingConfirmation(user.id),
-    TimesheetFacade.getSchedulesForChildren(regularChildIds),
+    // The Schulbegleiter's own blocks of each date and the children they
+    // cover, read from the Stundenplan valid on that date (#516). A child
+    // they only cover as substitute gets no Stundenplan; its Vertretung
+    // carries that day's times.
+    TimesheetFacade.getPlanForUser(user.id, rangeStart, addDays(rangeEnd, -1)),
     TimesheetFacade.listLockedMonthKeys(user.id),
     SchoolAssistantsFacade.getByEmail(user.email),
     ChildrenFacade.listAbsencesForChildrenInRange(
@@ -70,7 +70,6 @@ export default async function LandingPage() {
       rangeStart,
       rangeEnd,
     ),
-    TimesheetFacade.getAssignmentsByWeekday(user.id),
     ChildrenFacade.list(),
     VertretungRequestsFacade.listForUser(user.id, rangeStart, rangeEnd),
     VertretungRequestsFacade.listIndirectForUser(user.id, rangeStart, rangeEnd),
@@ -133,7 +132,7 @@ export default async function LandingPage() {
         note: substituteOnlyDays.has(a.childId) ? null : a.note,
         createdByUserId: a.createdByUserId,
       }))}
-      assignmentsByWeekday={assignmentsByWeekday}
+      assignmentsByDate={assignmentsByDate}
       childSchoolHolidays={childSchoolHolidays}
       substituteOn={vertretungenAsSubstitute.map((v) => {
         const sbRequest = pendingVertretungRequests.find(

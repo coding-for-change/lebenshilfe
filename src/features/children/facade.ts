@@ -59,8 +59,6 @@ import {
   findAbsenceById,
   findAbsenceByIdAndCreator,
   findChildById,
-  getAssignmentCoverage,
-  getVertretungCoverage,
   listAbsencesForChild,
   listAbsencesForChildrenInRange,
   listAssignmentsForChild,
@@ -70,7 +68,6 @@ import {
   listScheduleBlocksForChildWeekday,
   listSchedulesForChild,
   listSchedulesForChildren,
-  listVertretungenForUserAsSubstitute,
   listWorkEventsForChild,
   getEventDateBoundsForChild,
   listWorkEventsForChildInRange,
@@ -102,6 +99,10 @@ import {
   type Db,
   findBlockChildId,
   findPlanBlock,
+  findProfileIdOfUser,
+  listChildrenForSubstitute,
+  listPlanBlocksOfChildren,
+  listPlanBlocksOfProfile,
   findProfileNames,
   listHandedOverUntil,
   listPlanBlocksForChild,
@@ -122,6 +123,7 @@ import {
   setException,
   setTimesFrom,
   type ChangeScope,
+  type DayBlock,
   type PlanBlock,
 } from "@/lib/block-plan";
 
@@ -134,6 +136,7 @@ import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
 import {
+  addDays,
   parseIsoDate,
   todayBerlinUtcMidnight,
   type IsoDate,
@@ -1077,18 +1080,63 @@ export const ChildrenFacade = {
     await deleteVertretungByChildAndDate(childId, parseValidIsoDate(date));
   },
 
+  /**
+   * The Schulbegleiter's Vertretungen from `from` (included) to `to`
+   * (excluded), read from the Stundenplan blocks (#516): every block and
+   * date an exception gives them while the regular plan names someone else.
+   * One item per block and date, with that day's times; the substitute sees
+   * only the child's name and quarter hours.
+   */
   async listVertretungenForUserAsSubstitute(
     userId: string,
     from: Date,
     to: Date,
   ) {
-    return listVertretungenForUserAsSubstitute(userId, from, to);
+    const profileId = await findProfileIdOfUser(userId);
+    if (!profileId) return [];
+    const last = addDays(to, -1);
+    const blocks = await listPlanBlocksOfProfile(profileId, from, last);
+    const days = blocks.flatMap((block) =>
+      block.exceptions
+        .map((e) => blockOn(block, e.date))
+        .filter(
+          (day): day is DayBlock =>
+            !!day &&
+            !day.cancelled &&
+            day.profileIds.includes(profileId) &&
+            !day.regularProfileIds.includes(profileId),
+        ),
+    );
+    const children = new Map(
+      (
+        await listChildrenForSubstitute([
+          ...new Set(days.map((d) => d.childId)),
+        ])
+      ).map((c) => [c.id, c]),
+    );
+    return days
+      .sort(
+        (a, b) =>
+          a.date.localeCompare(b.date) ||
+          a.startTime.localeCompare(b.startTime),
+      )
+      .map((day) => ({
+        id: `${day.exceptionId ?? day.blockId}`,
+        blockId: day.blockId,
+        childId: day.childId,
+        date: parseIsoDate(day.date),
+        startTime: day.startTime,
+        endTime: day.endTime,
+        child: children.get(day.childId)!,
+      }));
   },
 
   /**
-   * Cross-feature access guard: verifies that every childId in the list is
-   * either regularly assigned to userId on that weekday OR covered by a
-   * Vertretung for that specific date. Throws if any child is uncovered.
+   * Cross-feature access guard: verifies that the Schulbegleiter covers every
+   * child in the list on `date`, in the Stundenplan valid that day (#516):
+   * a block of the child in the regular plan, or a Vertretung that day. A
+   * Schulbegleiter a Vertretung replaces that day still may (as with a
+   * Zuweisung before). Throws if any child is uncovered.
    *
    * Called from the create-timesheet-event use case so that this validation
    * stays within the children domain and off the timesheet service layer.
@@ -1099,32 +1147,26 @@ export const ChildrenFacade = {
     date: Date,
   ) {
     if (childIds.length === 0) return;
-
-    // Mon=0..Sun=6, matching Schedule.weekday convention.
-    const weekday = (date.getUTCDay() + 6) % 7;
-    const coveredByAssignment = await getAssignmentCoverage(
-      userId,
-      childIds,
-      weekday,
-    );
-
-    const uncovered = childIds.filter((id) => !coveredByAssignment.has(id));
-    if (uncovered.length === 0) return;
-
     // Normalise to UTC midnight to match @db.Date semantics.
-    const dateOnly = new Date(
+    const day = new Date(
       Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
     );
-    const coveredByVertretung = await getVertretungCoverage(
-      userId,
-      uncovered,
-      dateOnly,
-    );
-
-    const stillUncovered = uncovered.filter(
-      (id) => !coveredByVertretung.has(id),
-    );
-    if (stillUncovered.length > 0) {
+    const profileId = await findProfileIdOfUser(userId);
+    const covered = new Set<string>();
+    if (profileId) {
+      const blocks = await listPlanBlocksOfChildren(childIds, day, day);
+      for (const block of planOn(blocks, formatIsoDateUtc(day), {
+        includeCancelled: true,
+      })) {
+        if (
+          block.regularProfileIds.includes(profileId) ||
+          block.profileIds.includes(profileId)
+        ) {
+          covered.add(block.childId);
+        }
+      }
+    }
+    if (childIds.some((id) => !covered.has(id))) {
       throw new UserError("Ein Kind ist diesem Konto nicht zugewiesen.");
     }
   },

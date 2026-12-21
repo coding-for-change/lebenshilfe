@@ -33,7 +33,7 @@ import {
   deleteOwnVertretungAction,
   deleteOwnVertretungRequestAction,
 } from "@/features/vertretung-requests/actions";
-import type { Event, Schedule } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma";
 import type { ChildOption } from "./children-filter";
 import type {
   ChildAbsenceItem,
@@ -43,7 +43,7 @@ import type {
   VertretungDay,
 } from "./timesheet-shell";
 import { childIdsForDate } from "../weekday";
-import type { AssignmentsByWeekday } from "../weekday";
+import type { AssignmentsByDate, PlannedBlock } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
 import {
   REJECTED,
@@ -67,9 +67,9 @@ type Props = {
   lockedMonths: Set<string>;
   assignedChildren: ChildOption[];
   childAbsences: ChildAbsenceItem[];
-  schedules: Schedule[];
+  schedules: PlannedBlock[];
   childSchoolHolidays: ChildSchoolHolidayItem[];
-  assignmentsByWeekday: AssignmentsByWeekday;
+  assignmentsByDate: AssignmentsByDate;
   substituteOn?: VertretungDay[];
   pendingVertretungRequests?: PendingVertretungRequestItem[];
   pendingIndirectRequests?: PendingIndirectRequestItem[];
@@ -105,7 +105,7 @@ export function TabDay({
   childAbsences,
   schedules,
   childSchoolHolidays,
-  assignmentsByWeekday,
+  assignmentsByDate,
   substituteOn = [],
   pendingVertretungRequests = [],
   pendingIndirectRequests = [],
@@ -171,9 +171,8 @@ export function TabDay({
   );
 
   const daySchedules = useMemo(() => {
-    const weekday = (selectedDate.getUTCDay() + 6) % 7;
     const assignedToday = new Set(
-      childIdsForDate(assignmentsByWeekday, selectedDate),
+      childIdsForDate(assignmentsByDate, selectedDate),
     );
     const todaySubstituteChildIds = new Set(
       substituteOn
@@ -183,7 +182,7 @@ export function TabDay({
     return (
       schedules
         .filter((s) => {
-          if (s.weekday !== weekday) return false;
+          if (s.date !== selectedDateIso) return false;
           // Only show a child's Stundenplan on days this user actually covers
           // them — through a regular weekday assignment or by stepping in as
           // today's substitute. Without this gate every assigned child would
@@ -194,7 +193,7 @@ export function TabDay({
           );
         })
         .map((s) => ({ ...s, child: childById.get(s.childId) }))
-        .filter((s): s is Schedule & { child: ChildOption } => !!s.child)
+        .filter((s): s is PlannedBlock & { child: ChildOption } => !!s.child)
         // A school holiday replaces that child's normal schedule for the day.
         .filter((s) => !holidayChildIds.has(s.child.id))
         .sort((a, b) => a.startTime.localeCompare(b.startTime))
@@ -205,7 +204,7 @@ export function TabDay({
     selectedDateIso,
     childById,
     holidayChildIds,
-    assignmentsByWeekday,
+    assignmentsByDate,
     substituteOn,
   ]);
 

@@ -2,6 +2,7 @@ import "server-only";
 
 import { prisma } from "@/lib/prisma";
 import { EventType } from "@/generated/prisma";
+import { planBlockInclude, toPlanBlock } from "@/lib/block-plan-db";
 
 export async function findSickEventsInRange(from: Date, to: Date) {
   return prisma.event.findMany({
@@ -17,42 +18,6 @@ export async function findSickEventsInRange(from: Date, to: Date) {
       user: { select: { id: true, name: true } },
     },
   });
-}
-
-export async function findAssignmentsByUserIds(userIds: string[]) {
-  if (userIds.length === 0) return [];
-  const rows = await prisma.childAssignment.findMany({
-    where: { profile: { userId: { in: userIds } } },
-    select: {
-      weekday: true,
-      child: { select: { id: true, firstName: true, lastName: true } },
-      profile: { select: { userId: true } },
-    },
-  });
-  return rows.map(({ profile, ...rest }) => ({
-    ...rest,
-    userId: profile.userId as string,
-  }));
-}
-
-export async function findVertretungenInRange(from: Date, to: Date) {
-  const rows = await prisma.childVertretung.findMany({
-    where: { date: { gte: from, lte: to } },
-    select: {
-      childId: true,
-      date: true,
-      child: { select: { firstName: true, lastName: true } },
-      substituteProfile: { select: { userId: true, name: true } },
-    },
-  });
-  // Reach the substitute's account through the profile relation. A pending
-  // profile has no linked User (userId null); it can never be "also sick" (no
-  // User → no sick Event), so the empty id simply never matches a sick key.
-  return rows.map(({ substituteProfile, ...rest }) => ({
-    ...rest,
-    substituteUserId: substituteProfile.userId ?? "",
-    substituteUser: { name: substituteProfile.name },
-  }));
 }
 
 export async function findChildAbsencesInRange(from: Date, to: Date) {
@@ -90,17 +55,26 @@ export async function findWorkEventsForChildrenOnDates(
 }
 
 /**
- * Schedule blocks across all children with the child's school holiday plan
- * attached. Used to detect uncovered weekday slots (after subtracting holiday
- * dates and existing assignments / Vertretungen).
+ * The Stundenplan (#516) of the days from `from` to `to` (both included):
+ * every block that exists on one of them, with its history and the
+ * exceptions of those days; the names and school holidays of the children,
+ * and the people the blocks name, with their account (null while their
+ * invitation is open) and name.
  */
-export async function findAllSchedulesWithHolidayPlan() {
-  return prisma.schedule.findMany({
-    select: {
-      childId: true,
-      weekday: true,
-      startTime: true,
-      endTime: true,
+export async function findPlanInRange(from: Date, to: Date) {
+  const rows = await prisma.scheduleBlock.findMany({
+    where: {
+      versions: {
+        some: {
+          AND: [
+            { OR: [{ validFrom: null }, { validFrom: { lte: to } }] },
+            { OR: [{ validUntil: null }, { validUntil: { gte: from } }] },
+          ],
+        },
+      },
+    },
+    include: {
+      ...planBlockInclude({ from, to }),
       child: {
         select: {
           firstName: true,
@@ -118,13 +92,35 @@ export async function findAllSchedulesWithHolidayPlan() {
       },
     },
   });
-}
-
-/** All child assignments (weekday-based). Used for unassigned-block detection. */
-export async function findAllAssignments() {
-  return prisma.childAssignment.findMany({
-    select: { childId: true, weekday: true },
+  const children = new Map<
+    string,
+    {
+      firstName: string;
+      lastName: string;
+      holidays: { startDate: Date; endDate: Date }[];
+    }
+  >();
+  const profileIds = new Set<string>();
+  for (const row of rows) {
+    children.set(row.childId, {
+      firstName: row.child.firstName,
+      lastName: row.child.lastName,
+      holidays: row.child.school?.holidayPlan?.holidays ?? [],
+    });
+    for (const c of row.covers) profileIds.add(c.profileId);
+    for (const e of row.exceptions) {
+      for (const c of e.covers) profileIds.add(c.profileId);
+    }
+  }
+  const people = await prisma.schoolAssistantProfile.findMany({
+    where: { id: { in: [...profileIds] } },
+    select: { id: true, userId: true, name: true },
   });
+  return {
+    blocks: rows.map(toPlanBlock),
+    children,
+    people: new Map(people.map((p) => [p.id, p])),
+  };
 }
 
 /**

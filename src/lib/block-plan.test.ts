@@ -10,6 +10,8 @@ import {
   planInRange,
   planOn,
   removeFrom,
+  reportVertretung,
+  withdrawVertretung,
   setCoversFrom,
   setException,
   setTimesFrom,
@@ -316,5 +318,99 @@ describe("handed-over months", () => {
       profileId: "sam",
     });
     expect(earliestChangeDate(["kim"], handed)).toBeNull();
+  });
+});
+
+describe("a Vertretung a Schulbegleiter reports", () => {
+  const afternoon = ben({
+    id: "b2",
+    versions: [
+      {
+        validFrom: null,
+        validUntil: null,
+        startTime: "13:00",
+        endTime: "15:00",
+      },
+    ],
+  });
+  const report = {
+    childId: "ben",
+    date: "2024-11-25" as const,
+    profileId: "anna",
+    startTime: "08:00",
+    endTime: "12:00",
+  };
+
+  it("covers the day's blocks the reported times overlap, and leaves someone else's Vertretung", () => {
+    const planned = setException(afternoon, "2024-11-25", {
+      coverOverride: true,
+      profileIds: ["alex"],
+    });
+    const { changed, created } = reportVertretung([ben(), planned], {
+      ...report,
+      endTime: "14:00",
+    });
+    expect(created).toBeNull();
+    expect(changed.map((c) => c.after.id)).toEqual(["b1"]);
+    expect(blockOn(changed[0].after, "2024-11-25")).toMatchObject({
+      profileIds: ["anna"],
+      isVertretung: true,
+    });
+    // Already planned for them: nothing to change.
+    expect(reportVertretung([changed[0].after], report).changed).toEqual([]);
+  });
+
+  it("gives a day without such a block a block of that date only, and takes it away again on the undo", () => {
+    const { changed, created } = reportVertretung([afternoon], report);
+    expect(changed).toEqual([]);
+    expect(created).toMatchObject({
+      childId: "ben",
+      weekday: 0,
+      versions: [
+        {
+          validFrom: "2024-11-25",
+          validUntil: "2024-11-25",
+          startTime: "08:00",
+          endTime: "12:00",
+        },
+      ],
+      covers: [],
+    });
+    const oneDay = { ...created!, id: "b3" };
+    expect(
+      withdrawVertretung([afternoon, oneDay], "2024-11-25", "anna"),
+    ).toEqual({
+      changed: [],
+      removed: [oneDay],
+    });
+  });
+
+  it("brings back the regular plan, or the other people of the exception, on the undo", () => {
+    const one = setException(ben(), "2024-11-25", {
+      coverOverride: true,
+      profileIds: ["anna"],
+    });
+    const back = withdrawVertretung([one], "2024-11-25", "anna");
+    expect(back.removed).toEqual([]);
+    expect(back.changed[0].after.exceptions).toEqual([]);
+
+    const two = setException(
+      ben({
+        covers: [
+          ...ben().covers,
+          { profileId: "kim", validFrom: null, validUntil: null },
+        ],
+      }),
+      "2024-11-25",
+      { coverOverride: true, profileIds: ["anna", "alex"] },
+    );
+    const rest = withdrawVertretung([two], "2024-11-25", "anna");
+    expect(blockOn(rest.changed[0].after, "2024-11-25")?.profileIds).toEqual([
+      "alex",
+    ]);
+    expect(withdrawVertretung([two], "2024-11-25", "nobody")).toEqual({
+      changed: [],
+      removed: [],
+    });
   });
 });

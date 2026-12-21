@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { loadPlanBlocks } from "@/lib/block-plan-query";
+import { loadPlanBlocks } from "@/lib/block-plan-db";
 import { planOn, type DayBlock } from "@/lib/block-plan";
 import type { IsoDate } from "@/lib/dates";
 import {

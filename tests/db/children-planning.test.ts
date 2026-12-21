@@ -288,7 +288,7 @@ describeDb("children: plan", () => {
   ]);
 
   describe("assignments", () => {
-    it("lets a Schulbegleiter book for the child on the assigned weekday, and no longer once the block is deleted", async () => {
+    it("stores and deletes a Zuweisung in the old table, which no longer decides who may book (#516)", async () => {
       const { child, other } = await planFixture();
       actAs(admin);
       expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(false);
@@ -314,13 +314,17 @@ describeDb("children: plan", () => {
         startTime: "10:00",
         endTime: "12:00",
       });
-      expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(true);
-      // Only on that weekday.
-      expect(await mayBook(other.user.id, child.id, TUESDAY)).toBe(false);
+      // #516: the old action writes only the old table. Who may book
+      // follows the Stundenplan blocks (tests/db/schedule-blocks.test.ts).
+      expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(false);
 
       ok(await deleteAssignmentAction(assignment.id));
 
-      expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(false);
+      expect(
+        await prisma.childAssignment.findUnique({
+          where: { id: assignment.id },
+        }),
+      ).toBeNull();
     });
 
     it("changes the times of one block only", async () => {
@@ -673,7 +677,7 @@ describeDb("children: plan", () => {
     describe.each(TIME_ZONES)("with the process set to %s", (timeZone) => {
       runInTimeZone(timeZone);
 
-      it("copies every Stundenplan block of the date's weekday, and lets the substitute book on that date only", async () => {
+      it("copies every Stundenplan block of the date's weekday into the old table", async () => {
         const { child, other } = await planFixture();
         await createSchedule(child.id, {
           weekday: 0,
@@ -699,11 +703,9 @@ describeDb("children: plan", () => {
           [other.profile.id, "08:00", "12:00"],
           [other.profile.id, "13:00", "15:00"],
         ]);
-        expect(await mayBook(other.user.id, child.id, "2026-11-16")).toBe(true);
-        expect(await mayBook(other.user.id, child.id, "2026-11-23")).toBe(
-          false,
-        );
-        expect(await mayBook(other.user.id, child.id, "2026-11-17")).toBe(
+        // #516: the old action writes only the old table. Who may book
+        // follows the Stundenplan blocks (tests/db/schedule-blocks.test.ts).
+        expect(await mayBook(other.user.id, child.id, "2026-11-16")).toBe(
           false,
         );
       });
@@ -758,7 +760,7 @@ describeDb("children: plan", () => {
       ]);
     });
 
-    it("hands every block of one date to the new substitute, and leaves other dates and children alone", async () => {
+    it("hands every block of one date to the new substitute in the old table, and leaves other dates and children alone", async () => {
       const { child, substitute, other } = await planFixture();
       const sub = substitute.profile.id;
       await createVertretung(child.id, sub, {
@@ -787,13 +789,15 @@ describeDb("children: plan", () => {
       expect(await vertretungBlocks(neighbour.id, NEXT_MONDAY)).toEqual([
         [sub, "08:00", "12:00"],
       ]);
-      expect(await mayBook(other.user.id, child.id, NEXT_MONDAY)).toBe(true);
+      // #516: the old action writes only the old table. Who may book
+      // follows the Stundenplan blocks (tests/db/schedule-blocks.test.ts).
+      expect(await mayBook(other.user.id, child.id, NEXT_MONDAY)).toBe(false);
       expect(await mayBook(substitute.user.id, child.id, NEXT_MONDAY)).toBe(
-        false,
+        true,
       );
     });
 
-    it("deletes every block of one date, and leaves other dates and children alone", async () => {
+    it("deletes every block of one date from the old table, and leaves other dates and children alone", async () => {
       const { child, substitute } = await planFixture();
       const sub = substitute.profile.id;
       await createVertretung(child.id, sub, {
@@ -815,8 +819,10 @@ describeDb("children: plan", () => {
       expect(await vertretungBlocks(neighbour.id, NEXT_MONDAY)).toEqual([
         [sub, "08:00", "12:00"],
       ]);
+      // #516: the old action writes only the old table. Who may book
+      // follows the Stundenplan blocks (tests/db/schedule-blocks.test.ts).
       expect(await mayBook(substitute.user.id, child.id, NEXT_MONDAY)).toBe(
-        false,
+        true,
       );
     });
 

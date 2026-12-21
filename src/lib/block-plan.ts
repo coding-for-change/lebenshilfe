@@ -438,3 +438,123 @@ export function earliestChangeDate(
     latest && { date: addIsoDays(latest.date, 1), profileId: latest.profileId }
   );
 }
+
+// ----- Vertretungen a Schulbegleiter reports ----------------------------------
+
+const overlaps = (
+  a: { startTime: string; endTime: string },
+  b: { startTime: string; endTime: string },
+) => a.startTime < b.endTime && b.startTime < a.endTime;
+
+/** A block of one date only, as the migration and a reported Vertretung make. */
+function isOneDayBlock(block: PlanBlock, date: IsoDate) {
+  return block.versions.every(
+    (v) => v.validFrom === date && v.validUntil === date,
+  );
+}
+
+/**
+ * A Vertretung a Schulbegleiter reports for a child and date with the times
+ * they worked (or an admin assigns from the queue): they cover that day's
+ * blocks whose times overlap the reported ones, unless someone else's
+ * Vertretung is planned there (it stays). A day without such a block gets a
+ * block of that date only, with the reported times and nobody in the
+ * regular plan. Returns the blocks to save.
+ */
+export function reportVertretung(
+  blocks: PlanBlock[],
+  report: {
+    childId: string;
+    date: IsoDate;
+    profileId: string;
+    startTime: string;
+    endTime: string;
+  },
+): {
+  changed: { before: PlanBlock; after: PlanBlock }[];
+  created: PlanBlock | null;
+} {
+  const { date, profileId } = report;
+  const day = planOn(blocks, date).filter((b) => overlaps(b, report));
+  if (day.length === 0) {
+    return {
+      changed: [],
+      created: {
+        id: "",
+        childId: report.childId,
+        weekday: isoWeekday(date),
+        versions: [
+          {
+            validFrom: date,
+            validUntil: date,
+            startTime: report.startTime,
+            endTime: report.endTime,
+          },
+        ],
+        covers: [],
+        exceptions: [
+          {
+            date,
+            startTime: null,
+            endTime: null,
+            cancelled: false,
+            coverOverride: true,
+            profileIds: [profileId],
+          },
+        ],
+      },
+    };
+  }
+  const changed: { before: PlanBlock; after: PlanBlock }[] = [];
+  for (const b of day) {
+    if (b.profileIds.includes(profileId) || b.isVertretung) continue;
+    const before = blocks.find((x) => x.id === b.blockId)!;
+    changed.push({
+      before,
+      after: setException(before, date, {
+        coverOverride: true,
+        profileIds: [profileId],
+      }),
+    });
+  }
+  return { changed, created: null };
+}
+
+/**
+ * Takes the Schulbegleiter out of the Vertretungen of a date (the undo of a
+ * reported Vertretung): the regular plan applies again, or the other people
+ * of the exception. A block of that date only that is left with nobody goes.
+ */
+export function withdrawVertretung(
+  blocks: PlanBlock[],
+  date: IsoDate,
+  profileId: string,
+): {
+  changed: { before: PlanBlock; after: PlanBlock }[];
+  removed: PlanBlock[];
+} {
+  const changed: { before: PlanBlock; after: PlanBlock }[] = [];
+  const removed: PlanBlock[] = [];
+  for (const before of blocks) {
+    const e = before.exceptions.find((x) => x.date === date);
+    if (!e?.coverOverride || !e.profileIds.includes(profileId)) continue;
+    const rest = e.profileIds.filter((id) => id !== profileId);
+    const after = setException(
+      before,
+      date,
+      rest.length > 0
+        ? { profileIds: rest }
+        : { coverOverride: false, profileIds: [] },
+    );
+    if (
+      isOneDayBlock(after, date) &&
+      after.covers.length === 0 &&
+      after.exceptions.length === 0
+    ) {
+      removed.push(before);
+    } else {
+      changed.push({ before, after });
+    }
+  }
+  return { changed, removed };
+}

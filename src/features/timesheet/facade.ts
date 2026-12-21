@@ -21,11 +21,11 @@ import {
   findEventById,
   findMonthlyReport,
   getAssignedChildren,
-  getAssignmentsByWeekday,
+  findProfileIdOfUser,
+  getPlanBlocksOfProfile,
   getEntriesAwaitingConfirmation,
   getEventsForUserInMonth,
   getEventsForUserInRange,
-  getSchedulesForChildren,
   getUserPoolId,
   insertIndirectEvent,
   insertMonthlyReport,
@@ -59,6 +59,8 @@ import {
 } from "./entries-awaiting-confirmation";
 import { openRequestsMessage } from "./open-requests";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+import { addIsoDays, planOn } from "@/lib/block-plan";
+import type { AssignmentsByDate, PlannedBlock } from "./weekday";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
 
 /**
@@ -139,16 +141,60 @@ function checkIsMonthFinished(year: number, month: number) {
 }
 
 export const TimesheetFacade = {
-  async listAssignedChildren(userId: string) {
-    return getAssignedChildren(userId);
+  /**
+   * The children the Schulbegleiter covers in the regular Stundenplan
+   * (#516) at some point from `from` to `to` (both included).
+   */
+  async listAssignedChildren(userId: string, from: Date, to: Date) {
+    return getAssignedChildren(userId, from, to);
   },
 
-  async getAssignmentsByWeekday(userId: string) {
-    return getAssignmentsByWeekday(userId);
-  },
-
-  async getSchedulesForChildren(childIds: string[]) {
-    return getSchedulesForChildren(childIds);
+  /**
+   * The Schulbegleiter's planned days from `from` to `to` (both included),
+   * read from the Stundenplan blocks valid on each date (#516):
+   * - `schedules`: their own blocks of each date in the regular plan, with
+   *   that day's times; not on a day a Vertretung replaces them or the
+   *   block is cancelled;
+   * - `assignmentsByDate`: the children they cover in the regular plan on
+   *   each date, also on a day a Vertretung replaces them (they may still
+   *   book for the child, as with a Zuweisung before).
+   * Their Vertretungen come from ChildrenFacade.listVertretungenForUserAsSubstitute.
+   */
+  async getPlanForUser(
+    userId: string,
+    from: Date,
+    to: Date,
+  ): Promise<{
+    schedules: PlannedBlock[];
+    assignmentsByDate: AssignmentsByDate;
+  }> {
+    const profileId = await findProfileIdOfUser(userId);
+    if (!profileId) return { schedules: [], assignmentsByDate: {} };
+    const blocks = await getPlanBlocksOfProfile(profileId, from, to);
+    const schedules: PlannedBlock[] = [];
+    const assignmentsByDate: AssignmentsByDate = {};
+    const last = formatIsoDateUtc(to);
+    for (
+      let date = formatIsoDateUtc(from);
+      date <= last;
+      date = addIsoDays(date, 1)
+    ) {
+      for (const day of planOn(blocks, date, { includeCancelled: true })) {
+        if (!day.regularProfileIds.includes(profileId)) continue;
+        const children = (assignmentsByDate[date] ??= []);
+        if (!children.includes(day.childId)) children.push(day.childId);
+        if (day.cancelled || !day.profileIds.includes(profileId)) continue;
+        schedules.push({
+          id: `${day.blockId}@${date}`,
+          blockId: day.blockId,
+          childId: day.childId,
+          date,
+          startTime: day.startTime,
+          endTime: day.endTime,
+        });
+      }
+    }
+    return { schedules, assignmentsByDate };
   },
 
   /**

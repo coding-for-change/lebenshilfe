@@ -20,59 +20,61 @@ import {
   countOpenRequestsInMonth as countOpenRequests,
   runInHandOverTransaction as runInHandOverLock,
 } from "@/lib/month-handover";
-import {
-  WEEKDAYS,
-  emptyAssignmentsByWeekday,
-  type AssignmentsByWeekday,
-} from "../weekday";
+import { blocksOfProfileWhere, loadPlanBlocks } from "@/lib/block-plan-db";
 
-export async function getAssignedChildren(userId: string) {
-  // A Schulbegleiter can have multiple ChildAssignment rows for the same
-  // child (one per weekday), so we dedupe by child id before returning.
-  const rows = await prisma.childAssignment.findMany({
-    where: { profile: { userId } },
-    include: { child: true },
-    orderBy: { child: { firstName: "asc" } },
-  });
-  const seen = new Set<string>();
-  const unique: (typeof rows)[number]["child"][] = [];
-  for (const r of rows) {
-    if (seen.has(r.child.id)) continue;
-    seen.add(r.child.id);
-    unique.push(r.child);
-  }
-  return unique;
-}
-
-// Returns the per-weekday list of children this Schulbegleiter is assigned
-// to. The DB stores `weekday` as Mon=0..Sun=6; we map each row into the
-// corresponding key on AssignmentsByWeekday and dedupe ids per day.
-export async function getAssignmentsByWeekday(
+/**
+ * The children the Schulbegleiter covers in the regular Stundenplan (#516)
+ * at some point between `from` and `to` (both included), by first name.
+ */
+export async function getAssignedChildren(
   userId: string,
-): Promise<AssignmentsByWeekday> {
-  const rows = await prisma.childAssignment.findMany({
-    where: { profile: { userId } },
-    select: { childId: true, weekday: true },
+  from: Date,
+  to: Date,
+) {
+  return prisma.child.findMany({
+    where: {
+      scheduleBlocks: {
+        some: {
+          covers: {
+            some: {
+              profile: { userId },
+              AND: [
+                { OR: [{ validFrom: null }, { validFrom: { lte: to } }] },
+                { OR: [{ validUntil: null }, { validUntil: { gte: from } }] },
+              ],
+            },
+          },
+        },
+      },
+    },
+    orderBy: { firstName: "asc" },
   });
-  const result = emptyAssignmentsByWeekday();
-  const seen: Record<string, Set<string>> = {};
-  for (const r of rows) {
-    const key = WEEKDAYS[r.weekday];
-    if (!key) continue;
-    const set = (seen[key] ??= new Set());
-    if (set.has(r.childId)) continue;
-    set.add(r.childId);
-    result[key].push(r.childId);
-  }
-  return result;
 }
 
-export async function getSchedulesForChildren(childIds: string[]) {
-  if (childIds.length === 0) return [];
-  return prisma.schedule.findMany({
-    where: { childId: { in: childIds } },
-    orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+/** The Schulbegleiter's profile id, null without one. */
+export async function findProfileIdOfUser(userId: string) {
+  const profile = await prisma.schoolAssistantProfile.findUnique({
+    where: { userId },
+    select: { id: true },
   });
+  return profile?.id ?? null;
+}
+
+/**
+ * The Stundenplan blocks (#516) a person is part of between `from` and `to`
+ * (both included), in the regular plan or in an exception, with their
+ * history and the exceptions in that range.
+ */
+export async function getPlanBlocksOfProfile(
+  profileId: string,
+  from: Date,
+  to: Date,
+) {
+  return loadPlanBlocks(
+    prisma,
+    blocksOfProfileWhere({ id: profileId }, from, to),
+    { from, to },
+  );
 }
 
 export async function getEventsForUserInRange(

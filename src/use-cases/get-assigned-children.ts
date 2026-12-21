@@ -2,8 +2,8 @@
  * Use case: Get the full list of children assigned to a Schulbegleiter.
  *
  * Coordinates two feature facades:
- *  1. TimesheetFacade.listAssignedChildren — children via recurring weekday
- *     assignments (pure timesheet domain).
+ *  1. TimesheetFacade.listAssignedChildren — children the user covers in the
+ *     regular Stundenplan within the date window (#516).
  *  2. ChildrenFacade.listVertretungenForUserAsSubstitute — children the user
  *     covers as substitute within the given date window.
  *
@@ -22,6 +22,7 @@
 
 import { ChildrenFacade } from "@/features/children/facade";
 import { TimesheetFacade } from "@/features/timesheet/facade";
+import { addDays } from "@/lib/dates";
 
 type AssignedChild = {
   id: string;
@@ -37,7 +38,11 @@ export async function getAssignedChildrenForUser(
   substituteTo: Date,
 ) {
   const [regular, vertretungen] = await Promise.all([
-    TimesheetFacade.listAssignedChildren(userId),
+    TimesheetFacade.listAssignedChildren(
+      userId,
+      substituteFrom,
+      addDays(substituteTo, -1),
+    ),
     ChildrenFacade.listVertretungenForUserAsSubstitute(
       userId,
       substituteFrom,

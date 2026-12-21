@@ -8,7 +8,9 @@ export type {
 } from "./schemas";
 export { DELETE_CHILD_PARAM, linkedDeleteChildId } from "./schemas";
 export {
+  regularPeopleOn,
   serializeChild,
+  type SerializedPlan,
   type SerializedAbsence,
   type SerializedAssignment,
   type SerializedChild,

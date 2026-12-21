@@ -2,9 +2,12 @@ import "server-only";
 
 import { prisma, type Db } from "@/lib/prisma";
 import { recordAudit, type AuditActor, type AuditDetails } from "@/lib/audit";
-import { loadPlanBlocks } from "@/lib/block-plan-query";
-import type { PlanBlock } from "@/lib/block-plan";
-import { parseIsoDate, type IsoDate } from "@/lib/dates";
+import {
+  blocksOfProfileWhere,
+  loadPlanBlocks,
+  savePlanBlock,
+} from "@/lib/block-plan-db";
+import type { IsoDate } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 
 // Stundenplan blocks with validity periods (#516, draft): reads and writes.
@@ -90,100 +93,7 @@ export async function listHandedOverUntil(
   return out;
 }
 
-const date = (d: IsoDate | null) => (d === null ? null : parseIsoDate(d));
-
-/**
- * Saves a block as `after`: creates it when it has no row yet (`created`),
- * deletes it when `after` is null, and otherwise replaces its versions and
- * covers and brings its exceptions in line (unchanged ones keep their row).
- * Returns the block's id. Runs in the caller's transaction.
- */
-export async function savePlanBlock(
-  tx: Db,
-  before: PlanBlock | null,
-  after: PlanBlock | null,
-): Promise<string | null> {
-  if (after === null) {
-    if (before) await tx.scheduleBlock.delete({ where: { id: before.id } });
-    return null;
-  }
-  let id = after.id;
-  if (before === null) {
-    const created = await tx.scheduleBlock.create({
-      data: { childId: after.childId, weekday: after.weekday },
-    });
-    id = created.id;
-  } else {
-    await tx.scheduleBlockVersion.deleteMany({ where: { blockId: id } });
-    await tx.scheduleBlockCover.deleteMany({ where: { blockId: id } });
-  }
-  if (after.versions.length > 0) {
-    await tx.scheduleBlockVersion.createMany({
-      data: after.versions.map((v) => ({
-        blockId: id,
-        validFrom: date(v.validFrom),
-        validUntil: date(v.validUntil),
-        startTime: v.startTime,
-        endTime: v.endTime,
-      })),
-    });
-  }
-  if (after.covers.length > 0) {
-    await tx.scheduleBlockCover.createMany({
-      data: after.covers.map((c) => ({
-        blockId: id,
-        profileId: c.profileId,
-        validFrom: date(c.validFrom),
-        validUntil: date(c.validUntil),
-      })),
-    });
-  }
-
-  const old = new Map((before?.exceptions ?? []).map((e) => [e.date, e]));
-  const kept = new Set<IsoDate>();
-  for (const e of after.exceptions) {
-    kept.add(e.date);
-    const previous = old.get(e.date);
-    const same =
-      previous &&
-      previous.startTime === e.startTime &&
-      previous.endTime === e.endTime &&
-      previous.cancelled === e.cancelled &&
-      previous.coverOverride === e.coverOverride &&
-      [...previous.profileIds].sort().join() ===
-        [...e.profileIds].sort().join();
-    if (same) continue;
-    const fields = {
-      startTime: e.startTime,
-      endTime: e.endTime,
-      cancelled: e.cancelled,
-      coverOverride: e.coverOverride,
-    };
-    const exception = await tx.scheduleBlockException.upsert({
-      where: { blockId_date: { blockId: id, date: parseIsoDate(e.date) } },
-      create: { blockId: id, date: parseIsoDate(e.date), ...fields },
-      update: fields,
-    });
-    await tx.scheduleBlockExceptionCover.deleteMany({
-      where: { exceptionId: exception.id },
-    });
-    if (e.profileIds.length > 0) {
-      await tx.scheduleBlockExceptionCover.createMany({
-        data: e.profileIds.map((profileId) => ({
-          exceptionId: exception.id,
-          profileId,
-        })),
-      });
-    }
-  }
-  const gone = [...old.keys()].filter((d) => !kept.has(d));
-  if (gone.length > 0) {
-    await tx.scheduleBlockException.deleteMany({
-      where: { blockId: id, date: { in: gone.map(parseIsoDate) } },
-    });
-  }
-  return id;
-}
+export { savePlanBlock };
 
 /** One audit record of a plan change, in the change's transaction. */
 export async function recordPlanAudit(
@@ -200,5 +110,59 @@ export async function recordPlanAudit(
     objectId: block.id,
     childId: block.childId,
     details,
+  });
+}
+
+/** The Schulbegleiter's profile id, null without one. */
+export async function findProfileIdOfUser(userId: string, db: Db = prisma) {
+  const profile = await db.schoolAssistantProfile.findUnique({
+    where: { userId },
+    select: { id: true },
+  });
+  return profile?.id ?? null;
+}
+
+/**
+ * The blocks of the children, with their history and their exceptions from
+ * `from` to `to` (both included).
+ */
+export async function listPlanBlocksOfChildren(
+  childIds: string[],
+  from: Date,
+  to: Date,
+  db: Db = prisma,
+) {
+  if (childIds.length === 0) return [];
+  return loadPlanBlocks(db, { childId: { in: childIds } }, { from, to });
+}
+
+/**
+ * The blocks a person is part of from `from` to `to` (both included), in
+ * the regular plan or in an exception, with the exceptions in that range.
+ */
+export async function listPlanBlocksOfProfile(
+  profileId: string,
+  from: Date,
+  to: Date,
+  db: Db = prisma,
+) {
+  return loadPlanBlocks(db, blocksOfProfileWhere({ id: profileId }, from, to), {
+    from,
+    to,
+  });
+}
+
+/** What a substitute sees of a child: its name and the quarter hours. */
+export async function listChildrenForSubstitute(childIds: string[]) {
+  if (childIds.length === 0) return [];
+  return prisma.child.findMany({
+    where: { id: { in: childIds } },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      vorviertelstunde: true,
+      nachviertelstunde: true,
+    },
   });
 }

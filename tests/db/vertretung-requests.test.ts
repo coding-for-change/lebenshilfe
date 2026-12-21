@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { loadPlanBlocks } from "@/lib/block-plan-db";
+import { blockOn } from "@/lib/block-plan";
 import { uploadSignaturePng } from "@/lib/storage";
 import {
   PendingRequestKind,
@@ -39,6 +41,7 @@ import {
   createEntry,
   createMonthlyReport,
   createSchoolAssistant,
+  createSchedule,
   createUser,
   createVertretung,
   databaseSnapshot,
@@ -53,6 +56,36 @@ import {
 // Vertretung and indirect-service requests (issue #7) with their audit
 // records (issue #81). The typed child name and the note are free text: they
 // stay out of the audit log, which keeps the structured fields.
+
+/**
+ * The planned Vertretungen (#516: exceptions of Stundenplan blocks with
+ * another person), one row per block, date and substitute, with that day's
+ * times, by date and time.
+ */
+async function plannedVertretungen() {
+  const blocks = await loadPlanBlocks(prisma, {});
+  return blocks
+    .flatMap((block) =>
+      block.exceptions.flatMap((e) => {
+        const day = blockOn(block, e.date);
+        if (!day?.isVertretung) return [];
+        return day.profileIds
+          .filter((id) => !day.regularProfileIds.includes(id))
+          .map((substituteProfileId) => ({
+            childId: block.childId,
+            substituteProfileId,
+            date: new Date(`${e.date}T00:00:00.000Z`),
+            startTime: day.startTime,
+            endTime: day.endTime,
+          }));
+      }),
+    )
+    .sort(
+      (a, b) =>
+        a.date.getTime() - b.date.getTime() ||
+        a.startTime.localeCompare(b.startTime),
+    );
+}
 
 const MONDAY = "2026-11-02";
 const MONDAY_DATE = new Date(`${MONDAY}T00:00:00.000Z`);
@@ -131,9 +164,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         ["08:00", "10:00"],
         ["10:30", "13:00"],
       ]) {
-        await prisma.schedule.create({
-          data: { childId: child.id, weekday: 0, startTime, endTime },
-        });
+        await createSchedule(child.id, { weekday: 0, startTime, endTime });
       }
       actAs(sb);
 
@@ -152,9 +183,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         request.signatureKey,
         SIGNATURE,
       );
-      const blocks = await prisma.childVertretung.findMany({
-        orderBy: { startTime: "asc" },
-      });
+      const blocks = await plannedVertretungen();
       expect(
         blocks.map((b) => [b.substituteProfileId, b.startTime, b.endTime]),
       ).toEqual([
@@ -215,28 +244,24 @@ describeDb("Vertretung and indirect-service requests", () => {
 
       ok(await createVertretungRequestAction(vertretung(childName, "09:15")));
 
-      const blocks = await prisma.childVertretung.findMany();
+      const blocks = await plannedVertretungen();
       expect(blocks.map((b) => [b.startTime, b.endTime])).toEqual([
         ["09:15", "12:00"],
       ]);
     });
 
     it("leaves an admin's planned Vertretung alone and only adds the entry", async () => {
-      await prisma.childVertretung.create({
-        data: {
-          childId: child.id,
-          substituteProfileId: sbProfileId,
-          date: MONDAY_DATE,
-          startTime: "07:45",
-          endTime: "13:00",
-        },
+      await createVertretung(child.id, sbProfileId, {
+        date: MONDAY,
+        startTime: "07:45",
+        endTime: "13:00",
       });
       actAs(sb);
 
       ok(await createVertretungRequestAction(vertretung(childName)));
 
       expect(await prisma.pendingVertretungRequest.count()).toBe(0);
-      expect(await prisma.childVertretung.findMany()).toEqual([
+      expect(await plannedVertretungen()).toEqual([
         expect.objectContaining({ startTime: "07:45", endTime: "13:00" }),
       ]);
       const entry = await prisma.event.findFirstOrThrow();
@@ -306,7 +331,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         }
 
         expect(await prisma.pendingVertretungRequest.count()).toBe(0);
-        expect(await prisma.childVertretung.count()).toBe(0);
+        expect((await plannedVertretungen()).length).toBe(0);
         expect(await prisma.event.count()).toBe(0);
         expect(uploadSignaturePng).not.toHaveBeenCalled();
       },
@@ -360,13 +385,10 @@ describeDb("Vertretung and indirect-service requests", () => {
       });
       // A Stundenplan on Monday for both, which a match would use.
       for (const { id } of [child, twin]) {
-        await prisma.schedule.create({
-          data: {
-            childId: id,
-            weekday: 0,
-            startTime: "08:00",
-            endTime: "12:00",
-          },
+        await createSchedule(id, {
+          weekday: 0,
+          startTime: "08:00",
+          endTime: "12:00",
         });
       }
     });
@@ -393,7 +415,7 @@ describeDb("Vertretung and indirect-service requests", () => {
 
       expect(shared).toEqual(unknown);
       expect(await prisma.event.count()).toBe(0);
-      expect(await prisma.childVertretung.count()).toBe(0);
+      expect((await plannedVertretungen()).length).toBe(0);
       expect(await storedRequests()).toEqual([
         {
           kind: VERTRETUNG,
@@ -504,13 +526,10 @@ describeDb("Vertretung and indirect-service requests", () => {
       beforeEach(async () => {
         // The twin was created second, so it is not the first match. Its
         // Stundenplan that day runs to 14:00.
-        await prisma.schedule.create({
-          data: {
-            childId: twin.id,
-            weekday: 0,
-            startTime: "12:30",
-            endTime: "14:00",
-          },
+        await createSchedule(twin.id, {
+          weekday: 0,
+          startTime: "12:30",
+          endTime: "14:00",
         });
         await createVertretung(twin.id, sbProfileId, {
           startTime: "10:00",
@@ -524,11 +543,17 @@ describeDb("Vertretung and indirect-service requests", () => {
         ok(await createVertretungRequestAction(vertretung(childName, "10:00")));
 
         expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+        // Since #516 the planned Vertretung covers the whole block it
+        // overlaps (the migration maps it onto the 08:00-12:00 block).
         expect(
-          await prisma.childVertretung.findMany({
-            select: { childId: true, startTime: true, endTime: true },
-          }),
-        ).toEqual([{ childId: twin.id, startTime: "10:00", endTime: "12:00" }]);
+          (await plannedVertretungen()).map(
+            ({ childId, startTime, endTime }) => ({
+              childId,
+              startTime,
+              endTime,
+            }),
+          ),
+        ).toEqual([{ childId: twin.id, startTime: "08:00", endTime: "12:00" }]);
         expect(
           await prisma.event.findMany({
             select: {
@@ -561,10 +586,14 @@ describeDb("Vertretung and indirect-service requests", () => {
 
         expect(await prisma.event.count()).toBe(0);
         expect(
-          await prisma.childVertretung.findMany({
-            select: { childId: true, startTime: true, endTime: true },
-          }),
-        ).toEqual([{ childId: twin.id, startTime: "10:00", endTime: "12:00" }]);
+          (await plannedVertretungen()).map(
+            ({ childId, startTime, endTime }) => ({
+              childId,
+              startTime,
+              endTime,
+            }),
+          ),
+        ).toEqual([{ childId: twin.id, startTime: "08:00", endTime: "12:00" }]);
         expect(await storedRequests()).toEqual([
           {
             kind: VERTRETUNG,
@@ -764,22 +793,15 @@ describeDb("Vertretung and indirect-service requests", () => {
 
   describe("an admin deciding a Vertretung", () => {
     it("replaces the substitute's blocks that day with the child's Stundenplan", async () => {
-      await prisma.schedule.create({
-        data: {
-          childId: child.id,
-          weekday: 0,
-          startTime: "08:30",
-          endTime: "12:30",
-        },
+      await createSchedule(child.id, {
+        weekday: 0,
+        startTime: "08:30",
+        endTime: "12:30",
       });
-      await prisma.childVertretung.create({
-        data: {
-          childId: child.id,
-          substituteProfileId: sbProfileId,
-          date: MONDAY_DATE,
-          startTime: "08:00",
-          endTime: "09:00",
-        },
+      await createVertretung(child.id, sbProfileId, {
+        date: MONDAY,
+        startTime: "08:00",
+        endTime: "09:00",
       });
       const request = await storedRequest(sb.id);
       actAs(admin);
@@ -788,7 +810,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         await resolveVertretungRequestAction(request.id, { childId: child.id }),
       );
 
-      expect(await prisma.childVertretung.findMany()).toEqual([
+      expect(await plannedVertretungen()).toEqual([
         expect.objectContaining({ startTime: "08:30", endTime: "12:30" }),
       ]);
       expect(
@@ -852,7 +874,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         error: "Dieser Antrag wurde bereits bearbeitet.",
       });
       expect(await prisma.event.count()).toBe(1);
-      expect(await prisma.childVertretung.count()).toBe(1);
+      expect((await plannedVertretungen()).length).toBe(1);
       expect((await auditRecords()).map((r) => r.action)).toEqual([
         "VERTRETUNG_REQUEST_RESOLVED",
         "ENTRY_CREATED",
@@ -1004,7 +1026,7 @@ describeDb("Vertretung and indirect-service requests", () => {
       expect(
         await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
       ).toMatchObject({ deleted: true });
-      expect(await prisma.childVertretung.count()).toBe(0);
+      expect((await plannedVertretungen()).length).toBe(0);
       expect(await prisma.pendingVertretungRequest.count()).toBe(0);
       const records = await auditRecords({ id: { gt: lastRecordId } });
       expect(records).toEqual([
@@ -1183,7 +1205,7 @@ describeDb("Vertretung and indirect-service requests", () => {
       expect(
         await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
       ).toMatchObject({ deleted: true });
-      expect(await prisma.childVertretung.count()).toBe(0);
+      expect((await plannedVertretungen()).length).toBe(0);
       expect(await prisma.pendingVertretungRequest.count()).toBe(0);
       expect(await auditRecords({ id: { gt: lastRecordId } })).toEqual([
         expect.objectContaining({
@@ -1366,7 +1388,7 @@ describeDb("Vertretung and indirect-service requests", () => {
           await prisma.event.findUniqueOrThrow({ where: { id } }),
         ).toMatchObject({ deleted: true });
       }
-      expect(await prisma.childVertretung.count()).toBe(0);
+      expect((await plannedVertretungen()).length).toBe(0);
       expect(await prisma.pendingVertretungRequest.count()).toBe(0);
       expect(await billed()).toEqual({ day: "", month: "2,00" });
     });
@@ -1474,7 +1496,7 @@ describeDb("Vertretung and indirect-service requests", () => {
       expect(
         (await auditRecords({ id: { gt: lastRecordId } })).map((r) => r.action),
       ).toEqual(["VERTRETUNG_REQUEST_WITHDRAWN"]);
-      expect(await prisma.childVertretung.count()).toBe(0);
+      expect((await plannedVertretungen()).length).toBe(0);
     });
 
     it("only deletes the request when no child was matched", async () => {
@@ -1512,7 +1534,7 @@ describeDb("Vertretung and indirect-service requests", () => {
       expect(
         await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
       ).toMatchObject({ deleted: false });
-      expect(await prisma.childVertretung.count()).toBe(1);
+      expect((await plannedVertretungen()).length).toBe(1);
       expect(await prisma.pendingVertretungRequest.count()).toBe(1);
       expect(await auditRecords({ id: { gt: lastRecordId } })).toEqual([]);
     });
@@ -1560,7 +1582,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         expect(
           await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
         ).toMatchObject({ deleted: false });
-        expect(await prisma.childVertretung.count()).toBe(1);
+        expect((await plannedVertretungen()).length).toBe(1);
         expect(await prisma.pendingVertretungRequest.count()).toBe(1);
         expect(await auditRecords({ id: { gt: lastRecordId } })).toEqual([]);
       });
@@ -1603,7 +1625,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         expect(
           await prisma.event.findUniqueOrThrow({ where: { id: moved.id } }),
         ).toMatchObject({ deleted: false });
-        expect(await prisma.childVertretung.count()).toBe(1);
+        expect((await plannedVertretungen()).length).toBe(1);
         expect(await prisma.pendingVertretungRequest.count()).toBe(1);
         expect(await auditRecords({ id: { gt: lastRecordId } })).toEqual([]);
       });
@@ -1619,7 +1641,7 @@ describeDb("Vertretung and indirect-service requests", () => {
           error: NOVEMBER_LOCKED,
         });
 
-        expect(await prisma.childVertretung.count()).toBe(1);
+        expect((await plannedVertretungen()).length).toBe(1);
         expect(await prisma.pendingVertretungRequest.count()).toBe(1);
         expect(await auditRecords({ id: { gt: lastRecordId } })).toEqual([]);
       });

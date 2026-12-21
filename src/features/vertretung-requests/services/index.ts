@@ -22,6 +22,9 @@ import {
 } from "@/lib/entry-overlap";
 import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
 import { runInHandOverTransaction as runInHandOverLock } from "@/lib/month-handover";
+import { loadPlanBlocks, savePlanBlock } from "@/lib/block-plan-db";
+import { planOn, reportVertretung, withdrawVertretung } from "@/lib/block-plan";
+import { formatIsoDateUtc } from "@/lib/utils";
 
 /** The transaction client the facade hands back to these services. */
 export type { Db };
@@ -303,6 +306,28 @@ export async function deletePendingVertretungRequestById(
   });
 }
 
+// Planned Vertretungen live in the Stundenplan blocks since #516: a
+// Vertretung is an exception of a block on one date with another person
+// (src/lib/block-plan.ts). These read and write them for a reported
+// Vertretung.
+
+async function profileIdOf(userId: string, db: Db = prisma) {
+  const profile = await db.schoolAssistantProfile.findUnique({
+    where: { userId },
+    select: { id: true },
+  });
+  return profile?.id ?? null;
+}
+
+async function childPlanOn(childId: string, date: Date, db: Db = prisma) {
+  return loadPlanBlocks(db, { childId }, { from: date, to: date });
+}
+
+/**
+ * Whether a Vertretung of the Schulbegleiter (by their account) is planned
+ * for the child on that date. With `overlapping`, only a block whose times
+ * that day overlap those times counts.
+ */
 export async function findExistingVertretungForSubstitute(args: {
   childId: string;
   date: Date;
@@ -310,76 +335,81 @@ export async function findExistingVertretungForSubstitute(args: {
   // When given, only a block that overlaps this time counts.
   overlapping?: { startTime: string; endTime: string };
 }) {
-  // ChildVertretung is keyed by SchoolAssistantProfile; the caller passes the
-  // logged-in Schulbegleiter's User id, which we reach via the profile relation.
-  return prisma.childVertretung.findFirst({
-    where: {
-      childId: args.childId,
-      date: args.date,
-      substituteProfile: { userId: args.substituteUserId },
-      ...(args.overlapping && {
-        startTime: { lt: args.overlapping.endTime },
-        endTime: { gt: args.overlapping.startTime },
-      }),
-    },
-    select: { id: true },
-  });
+  const profileId = await profileIdOf(args.substituteUserId);
+  if (!profileId) return null;
+  const day = planOn(
+    await childPlanOn(args.childId, args.date),
+    formatIsoDateUtc(args.date),
+  ).find(
+    (b) =>
+      b.isVertretung &&
+      b.profileIds.includes(profileId) &&
+      (!args.overlapping ||
+        (b.startTime < args.overlapping.endTime &&
+          args.overlapping.startTime < b.endTime)),
+  );
+  return day ? { id: day.exceptionId! } : null;
 }
 
-export async function getScheduleTimeBlocks(childId: string, weekday: number) {
-  return prisma.schedule.findMany({
-    where: { childId, weekday },
-    select: { startTime: true, endTime: true },
-  });
+/** The times of the child's blocks on that date, earliest first. */
+export async function getDayBlockTimes(childId: string, date: Date) {
+  return planOn(await childPlanOn(childId, date), formatIsoDateUtc(date)).map(
+    (b) => ({ startTime: b.startTime, endTime: b.endTime }),
+  );
 }
 
-export async function insertChildVertretungBlocks(
+/**
+ * Plans the Vertretung a Schulbegleiter reported (or an admin assigned from
+ * the queue) for the child on that date with the times worked
+ * (reportVertretung), in the caller's transaction.
+ */
+export async function planReportedVertretung(
   args: {
     childId: string;
     substituteUserId: string;
     date: Date;
-    blocks: { startTime: string; endTime: string }[];
+    startTime: string;
+    endTime: string;
   },
-  db?: Db,
+  db: Db,
 ) {
-  // ChildVertretung is keyed by SchoolAssistantProfile. The submitter is a
-  // logged-in Schulbegleiter (a real User), so connect to their profile via the
-  // unique userId. createMany cannot use a relation connect, so create the
-  // blocks individually within one transaction.
-  return withTransaction(db, async (tx) => {
-    const created = [];
-    for (const b of args.blocks) {
-      created.push(
-        await tx.childVertretung.create({
-          data: {
-            child: { connect: { id: args.childId } },
-            substituteProfile: { connect: { userId: args.substituteUserId } },
-            date: args.date,
-            startTime: b.startTime,
-            endTime: b.endTime,
-          },
-        }),
-      );
-    }
-    return created;
-  });
+  const profileId = await profileIdOf(args.substituteUserId, db);
+  if (!profileId) return;
+  const { changed, created } = reportVertretung(
+    await childPlanOn(args.childId, args.date, db),
+    {
+      childId: args.childId,
+      date: formatIsoDateUtc(args.date),
+      profileId,
+      startTime: args.startTime,
+      endTime: args.endTime,
+    },
+  );
+  for (const { before, after } of changed) {
+    await savePlanBlock(db, before, after);
+  }
+  if (created) await savePlanBlock(db, null, created);
 }
 
-export async function deleteChildVertretungForSubstitute(
-  args: {
-    childId: string;
-    substituteUserId: string;
-    date: Date;
-  },
+/**
+ * Takes the Schulbegleiter out of the child's Vertretungen on that date
+ * (withdrawVertretung), in the caller's transaction.
+ */
+export async function withdrawReportedVertretung(
+  args: { childId: string; substituteUserId: string; date: Date },
   db: Db = prisma,
 ) {
-  return db.childVertretung.deleteMany({
-    where: {
-      childId: args.childId,
-      substituteProfile: { userId: args.substituteUserId },
-      date: args.date,
-    },
-  });
+  const profileId = await profileIdOf(args.substituteUserId, db);
+  if (!profileId) return;
+  const { changed, removed } = withdrawVertretung(
+    await childPlanOn(args.childId, args.date, db),
+    formatIsoDateUtc(args.date),
+    profileId,
+  );
+  for (const { before, after } of changed) {
+    await savePlanBlock(db, before, after);
+  }
+  for (const block of removed) await savePlanBlock(db, block, null);
 }
 
 export async function insertVertretungWorkEvent(

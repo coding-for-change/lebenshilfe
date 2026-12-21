@@ -313,10 +313,16 @@ describeDb("the Schulbegleiter's home page", () => {
           dateOnly("2026-12-01"),
         );
 
-      expect(ids(vertretungen)).toEqual([
-        onFrom.id,
-        middle.id,
-        lastBeforeTo.id,
+      // Since #516 each is an exception of a block on its date: on the 1st
+      // and 10th the child has no block that day, so the migration gave the
+      // Vertretung one of its own (with its id); Monday the 30th falls on
+      // the block of the child's Monday Zuweisung.
+      expect(
+        vertretungen.map((v) => [v.date.toISOString().slice(0, 10), v.blockId]),
+      ).toEqual([
+        ["2026-11-01", onFrom.id],
+        ["2026-11-10", middle.id],
+        ["2026-11-30", expect.not.stringMatching(lastBeforeTo.id)],
       ]);
       expect(vertretungen[0].child).toEqual({
         id: otherChild.id,
@@ -375,55 +381,120 @@ describeDb("the Schulbegleiter's home page", () => {
       expect(events[3].child).toBeNull();
     });
 
-    it("maps assignments to weekday keys, Monday to mon and Sunday to sun, once per day", async () => {
+    // #516: the plan of each date, read from the Stundenplan blocks valid
+    // then (Mondays in November 2026: the 2nd, 9th, 16th, 23rd, 30th).
+    const NOV = { from: dateOnly("2026-11-01"), to: dateOnly("2026-11-30") };
+
+    it("gives the children the Schulbegleiter covers on each date, once per child and day", async () => {
       const sundayChild = await createChild({ firstName: "Sara" });
-      await assign(child.id, sbProfileId, 0); // a second Monday block
+      await createSchedule(child.id, { startTime: "08:00", endTime: "10:00" });
+      await createSchedule(child.id, { startTime: "11:00", endTime: "12:00" });
+      await assign(child.id, sbProfileId, 0, {
+        startTime: "08:00",
+        endTime: "12:00",
+      });
       await assign(child.id, sbProfileId, 2);
       await assign(sundayChild.id, sbProfileId, 6);
-      await assign(sundayChild.id, sbProfileId, 7); // no such weekday
 
-      expect(await TimesheetFacade.getAssignmentsByWeekday(sb.id)).toEqual({
-        mon: [child.id],
-        tue: [],
-        wed: [child.id],
-        thu: [],
-        fri: [],
-        sat: [],
-        sun: [sundayChild.id],
-      });
+      const { assignmentsByDate, schedules } =
+        await TimesheetFacade.getPlanForUser(sb.id, NOV.from, NOV.to);
+
+      expect(assignmentsByDate["2026-11-02"]).toEqual([child.id]);
+      expect(assignmentsByDate["2026-11-03"]).toBeUndefined();
+      expect(assignmentsByDate["2026-11-04"]).toEqual([child.id]);
+      expect(assignmentsByDate["2026-11-08"]).toEqual([sundayChild.id]);
+      expect(assignmentsByDate["2026-11-30"]).toEqual([child.id]);
+      expect(
+        schedules
+          .filter((s) => s.date === "2026-11-02")
+          .map(
+            (s) =>
+              `${s.childId === child.id ? "Ben" : "?"} ${s.startTime}–${s.endTime}`,
+          ),
+      ).toEqual(["Ben 08:00–10:00", "Ben 11:00–12:00"]);
     });
 
-    it("lists each assigned child once, by first name, without other people's children", async () => {
+    it("reads the version of each date, and leaves out a day a Vertretung covers", async () => {
+      await createSchedule(child.id, { startTime: "08:00", endTime: "12:00" });
+      await assign(child.id, sbProfileId, 0);
+      const [block] = await ChildrenFacade.listPlanBlocks(child.id);
+      const admin = { userId: "admin", role: "ADMIN" };
+      await ChildrenFacade.updateBlock(admin, block.id, {
+        times: { startTime: "09:00", endTime: "13:00" },
+        scope: { kind: "from", date: "2026-11-16" },
+      });
+      const substitute = await createSchoolAssistant();
+      await ChildrenFacade.updateBlock(admin, block.id, {
+        profileIds: [substitute.profile.id],
+        scope: { kind: "day", date: "2026-11-23" },
+      });
+
+      const { assignmentsByDate, schedules } =
+        await TimesheetFacade.getPlanForUser(sb.id, NOV.from, NOV.to);
+
+      expect(schedules.map((s) => `${s.date} ${s.startTime}`)).toEqual([
+        "2026-11-02 08:00",
+        "2026-11-09 08:00",
+        "2026-11-16 09:00",
+        "2026-11-30 09:00",
+      ]);
+      // Replaced on the 23rd, they may still book for the child.
+      expect(assignmentsByDate["2026-11-23"]).toEqual([child.id]);
+      // The substitute gets the 23rd as a Vertretung, with that day's times.
+      const vertretungen =
+        await ChildrenFacade.listVertretungenForUserAsSubstitute(
+          substitute.user.id,
+          NOV.from,
+          dateOnly("2026-12-01"),
+        );
+      expect(
+        vertretungen.map((v) => [
+          v.date.toISOString().slice(0, 10),
+          v.startTime,
+          v.endTime,
+        ]),
+      ).toEqual([["2026-11-23", "09:00", "13:00"]]);
+      expect(
+        await TimesheetFacade.getPlanForUser(
+          substitute.user.id,
+          NOV.from,
+          NOV.to,
+        ),
+      ).toEqual({ schedules: [], assignmentsByDate: {} });
+    });
+
+    it("lists each child covered in the range once, by first name, without other people's children", async () => {
       const anna = await createChild({ firstName: "Anna" });
       await assign(child.id, sbProfileId, 1);
       await assign(child.id, sbProfileId, 2);
       await assign(anna.id, sbProfileId, 3);
+      await assign(
+        otherChild.id,
+        (await createSchoolAssistant()).profile.id,
+        3,
+      );
 
-      const children = await TimesheetFacade.listAssignedChildren(sb.id);
+      const children = await TimesheetFacade.listAssignedChildren(
+        sb.id,
+        NOV.from,
+        NOV.to,
+      );
 
       expect(ids(children)).toEqual([anna.id, child.id]);
     });
 
-    it("returns the Stundenplan of the given children only, by weekday and start time", async () => {
-      const tuesday = await createSchedule(child.id, {
-        weekday: 1,
-        startTime: "13:00",
-        endTime: "15:00",
-      });
-      const mondayLate = await createSchedule(child.id, {
-        startTime: "10:00",
-        endTime: "12:00",
-      });
-      const mondayEarly = await createSchedule(child.id, {
-        startTime: "08:00",
-        endTime: "09:30",
-      });
-      await createSchedule(otherChild.id);
-
+    it("gives nothing to someone without a profile", async () => {
+      const admin = await createUser(Role.ADMIN);
       expect(
-        ids(await TimesheetFacade.getSchedulesForChildren([child.id])),
-      ).toEqual([mondayEarly.id, mondayLate.id, tuesday.id]);
-      expect(await TimesheetFacade.getSchedulesForChildren([])).toEqual([]);
+        await TimesheetFacade.getPlanForUser(admin.id, NOV.from, NOV.to),
+      ).toEqual({ schedules: [], assignmentsByDate: {} });
+      expect(
+        await ChildrenFacade.listVertretungenForUserAsSubstitute(
+          admin.id,
+          NOV.from,
+          NOV.to,
+        ),
+      ).toEqual([]);
     });
   });
 
@@ -553,7 +624,14 @@ describeDb("the Schulbegleiter's home page", () => {
           endDate: "2026-11-04",
         },
       ]);
-      expect(ids(view.schedules)).toEqual([ownPlan.id]);
+      // The own Monday block on every Monday of the range (#516: by date).
+      expect(new Set(view.schedules.map((s) => s.blockId))).toEqual(
+        new Set([ownPlan.id]),
+      );
+      expect(view.schedules.map((s) => s.date)).toContain("2026-11-02");
+      expect(
+        view.schedules.every((s) => new Date(s.date).getUTCDay() === 1),
+      ).toBe(true);
 
       const text = asText(view);
       for (const hidden of [

@@ -7,13 +7,12 @@ import {
   isSameUtcDay,
   startOfWeekUtc,
   timeToMinutes,
-  weekdayIndex,
 } from "@/lib/dates";
-import type { Event, Schedule } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma";
 import type { ChildOption } from "./children-filter";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
 import { childIdsForDate } from "../weekday";
-import type { AssignmentsByWeekday } from "../weekday";
+import type { AssignmentsByDate, PlannedBlock } from "../weekday";
 
 type Props = {
   anchorDate: Date;
@@ -23,8 +22,8 @@ type Props = {
   events: Array<
     Pick<Event, "id" | "date" | "type" | "startTime" | "endTime" | "childId">
   >;
-  schedules: Schedule[];
-  assignmentsByWeekday: AssignmentsByWeekday;
+  schedules: PlannedBlock[];
+  assignmentsByDate: AssignmentsByDate;
   onSelectDay: (date: Date) => void;
   childSchoolHolidays?: ChildSchoolHolidayItem[];
   substituteOn?: VertretungDay[];
@@ -91,7 +90,7 @@ export function WeekGrid({
   selectedChildIds,
   events,
   schedules,
-  assignmentsByWeekday,
+  assignmentsByDate,
   onSelectDay,
   childSchoolHolidays = [],
   substituteOn = [],
@@ -199,7 +198,6 @@ export function WeekGrid({
           ))}
         </div>
         {days.map((d, i) => {
-          const wd = weekdayIndex(d);
           const iso = formatIsoDateUtc(d);
           const daySick = events.find(
             (e) => e.type === "SICK" && isSameUtcDay(e.date, d),
@@ -219,12 +217,10 @@ export function WeekGrid({
           // Stundenplan block. Substitute coverage is rendered separately as
           // its own amber Vertretung block, so pure-substitute children are
           // naturally excluded here (they aren't in the regular assignment).
-          const assignedToday = new Set(
-            childIdsForDate(assignmentsByWeekday, d),
-          );
+          const assignedToday = new Set(childIdsForDate(assignmentsByDate, d));
           const daySchedules = schedules.filter(
             (s) =>
-              s.weekday === wd &&
+              s.date === iso &&
               selectedChildIds.includes(s.childId) &&
               assignedToday.has(s.childId),
           );

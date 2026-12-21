@@ -4,6 +4,8 @@ import { serverAction } from "@/lib/server-action";
 
 import { requireAdmin } from "@/lib/auth-guards";
 import { weekdayIndex } from "@/lib/dates";
+import { formatIsoDateUtc } from "@/lib/utils";
+import { planOn } from "@/lib/block-plan";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { serializeChild } from "@/features/children";
 import { ChildrenFacade } from "@/features/children/facade";
@@ -15,6 +17,7 @@ export const getMapDataForDate = serverAction(
 
     const parsed = parseValidIsoDate(date);
     const weekday = weekdayIndex(parsed);
+    const day = formatIsoDateUtc(parsed);
 
     const childrenRaw = await ChildrenFacade.list();
     const childIds = childrenRaw.map((c) => c.id);
@@ -35,8 +38,15 @@ export const getMapDataForDate = serverAction(
       if (!school || school.lat == null || school.lng == null) continue;
       if (absentIds.has(child.id)) continue;
 
-      const dayAssignments = child.assignments.filter(
-        (a) => a.weekday === weekday,
+      // Who is with the child that day: the people of its Stundenplan
+      // blocks valid on the date, Vertretungen included (#516).
+      const dayAssignments = planOn(child.plan.blocks, day).flatMap((block) =>
+        block.profileIds.map((profileId) => ({
+          profileId,
+          userName: child.plan.people[profileId]?.name ?? "",
+          startTime: block.startTime,
+          endTime: block.endTime,
+        })),
       );
       if (dayAssignments.length === 0) continue;
 

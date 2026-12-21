@@ -121,9 +121,23 @@ antraege
   eingereicht wurden: der eingegebene Name ("kindEingabe"), das Kind, dem
   der Antrag zugeordnet wurde, Status und Unterschrift.
 zuweisungen
-  Zuweisungen zu Kindern mit Wochentag und Uhrzeit.
+  Zuweisungen zu Kindern, je Fassung: ab wann sie gilt ("gueltigAb") und
+  die Zeiten je Wochentag ("zeiten"). Eine Fassung gilt bis zur nächsten
+  Fassung für dasselbe Kind. Eine Fassung ohne Zeiten bedeutet: ab diesem
+  Datum nicht mehr zugewiesen. 00:00–23:59 bedeutet: der ganze
+  Stundenplan des Kindes.
+zuweisungTageweise
+  Tage, an denen die Zuweisung für ein Kind nur an diesem Tag anders war,
+  mit den Zeiten dieses Tages. Ohne Zeiten: an diesem Tag nicht
+  eingeplant.
 vertretungen
-  Vertretungseinsätze für Kinder mit Datum und Uhrzeit.
+  Vertretungseinsätze für Kinder mit Datum und Uhrzeit, und wen die
+  Person vertreten hat ("vertritt"; null: alle an diesem Tag
+  zugewiesenen Schulbegleitungen).
+vertretenWorden
+  Tage, an denen eine andere Schulbegleitung die Person bei einem Kind
+  vertreten hat, mit Uhrzeit und Name der vertretenden Person
+  ("vertretenDurch").
 workshopTeilnahmen
   Besuchte Workshops mit Datum.
 entfernteUnterschriftenUebertragenerEintraege
@@ -159,6 +173,9 @@ Daten anderer Personen (Art. 15 Abs. 4 DSGVO)
   Einträgen und Anträgen der Person und die Namen, die sie bei Anträgen
   eingegeben hat ("kindEingabe"). Sie können Angaben über Kinder
   enthalten.
+- Vertretungen: Von anderen Schulbegleitungen ist nur der Name enthalten:
+  wen die Person vertreten hat ("vertritt") und wer sie vertreten hat
+  ("vertretenDurch").
 - Notizen: Nicht jede Notiz stammt von der Person selbst. Die Verwaltung
   kann Notizen zu Einträgen eintragen oder ändern. Hat die Verwaltung der
   Person einen Eintrag einer anderen Schulbegleitung übertragen, steht
@@ -215,15 +232,28 @@ kind
   Stunden pro Monat, Vor- und Nachviertelstunde, Ausflug/Schullandheim,
   Schweigepflichtsentbindung, Bemerkung, angelegt und geändert am.
 stundenplan
-  Stundenplan je Wochentag.
+  Stundenplan je Fassung: ab wann sie gilt ("gueltigAb") und die Zeiten
+  je Wochentag ("zeiten"). Eine Fassung gilt bis zur nächsten.
+stundenplanTageweise
+  Tage mit einem eigenen Stundenplan, mit den Zeiten dieses Tages. Ohne
+  Zeiten: an diesem Tag kein Unterricht.
 abwesenheiten
   Abwesenheits- und Krankmeldungen des Kindes mit Datum, Notiz und dem
   Namen der Person, die sie erfasst hat ("gemeldetVon").
 zuweisungen
-  Zugewiesene Schulbegleiterinnen und Schulbegleiter mit Wochentag und
-  Uhrzeit.
+  Zugewiesene Schulbegleiterinnen und Schulbegleiter je Fassung: ab wann
+  sie gilt ("gueltigAb") und die Zeiten je Wochentag ("zeiten"). Eine
+  Fassung gilt bis zur nächsten Fassung derselben Person; ohne Zeiten ist
+  die Person ab diesem Datum nicht mehr zugewiesen. 00:00–23:59 bedeutet:
+  der ganze Stundenplan.
+zuweisungTageweise
+  Tage, an denen die Zuweisung einer Schulbegleitung nur an diesem Tag
+  anders war, mit den Zeiten dieses Tages. Ohne Zeiten: an diesem Tag
+  nicht eingeplant.
 vertretungen
-  Vertretungen mit Datum, Uhrzeit und Name der vertretenden Person.
+  Vertretungen mit Datum, Uhrzeit, Name der vertretenden Person und wen
+  sie vertreten hat ("vertritt"; null: alle an diesem Tag zugewiesenen
+  Schulbegleitungen).
 eintraege
   Alle für das Kind erfassten Einträge: Datum, Uhrzeiten, Art (Arbeitszeit
   WORK oder Indirekte Leistung INDIRECT), Notiz und der Name der Person,

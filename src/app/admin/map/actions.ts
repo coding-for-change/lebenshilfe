@@ -5,7 +5,8 @@ import { serverAction } from "@/lib/server-action";
 import { requireAdmin } from "@/lib/auth-guards";
 import { weekdayIndex } from "@/lib/dates";
 import { parseValidIsoDate } from "@/lib/iso-date";
-import { serializeChild } from "@/features/children";
+import { formatIsoDateUtc } from "@/lib/utils";
+import { assignmentsOn, serializeChild } from "@/features/children";
 import { ChildrenFacade } from "@/features/children/facade";
 import type { MapChild, MapPayload, MapSchool } from "./types";
 
@@ -15,6 +16,7 @@ export const getMapDataForDate = serverAction(
 
     const parsed = parseValidIsoDate(date);
     const weekday = weekdayIndex(parsed);
+    const isoDate = formatIsoDateUtc(parsed);
 
     const childrenRaw = await ChildrenFacade.list();
     const childIds = childrenRaw.map((c) => c.id);
@@ -35,9 +37,9 @@ export const getMapDataForDate = serverAction(
       if (!school || school.lat == null || school.lng == null) continue;
       if (absentIds.has(child.id)) continue;
 
-      const dayAssignments = child.assignments.filter(
-        (a) => a.weekday === weekday,
-      );
+      // The Zuweisung windows of that date (version in effect, or the
+      // date's own change).
+      const dayAssignments = assignmentsOn(child.assignmentSources, isoDate);
       if (dayAssignments.length === 0) continue;
 
       const key = `school:${school.id}`;

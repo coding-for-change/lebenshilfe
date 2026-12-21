@@ -63,8 +63,11 @@ export type SerializedSchoolAssistantWeek = {
       date: string;
       blocks: { startTime: string; endTime: string }[];
     }[];
-    /** This Schulbegleiter's Zuweisungen of the child. */
-    assignments: { weekday: number; startTime: string; endTime: string }[];
+    /**
+     * This Schulbegleiter's Zuweisung windows with the child per date of
+     * the week (00:00–23:59 = the whole Stundenplan).
+     */
+    slots: { date: string; startTime: string; endTime: string }[];
     vertretungen: {
       date: string;
       startTime: string;

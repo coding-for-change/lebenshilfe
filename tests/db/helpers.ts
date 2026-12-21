@@ -109,6 +109,8 @@ export const SIGNATURE = "A".repeat(120);
 
 /** The default day of every factory: a Monday in a finished month. */
 const DEFAULT_DAY = "2026-11-02";
+/** Valid-from of the first Stundenplan and Zuweisung versions. */
+const FIRST_VERSION = new Date("2000-01-01T00:00:00.000Z");
 
 /** A date column's value: "YYYY-MM-DD" or a Date at UTC midnight. */
 export type DateInput = string | Date;
@@ -202,7 +204,8 @@ export async function createChild(
 }
 
 /**
- * Assigns a Schulbegleiter to a child on a weekday (Mon = 0). Defaults:
+ * Assigns a Schulbegleiter to a child on a weekday (Mon = 0), in their first
+ * Zuweisung version (valid from 2000-01-01, created if needed). Defaults:
  * 08:00-12:00, not tandem. The app always sets the times; 08:00-12:00 matches
  * the other factories, so a Vertretung made with defaults covers the
  * assignment as the app's would (it copies the assignment's times). The
@@ -217,8 +220,20 @@ export async function assign(
     "childId" | "profileId" | "weekday"
   > = {},
 ) {
+  const plan = await prisma.assignmentPlan.upsert({
+    where: {
+      childId_profileId_validFrom: {
+        childId,
+        profileId,
+        validFrom: FIRST_VERSION,
+      },
+    },
+    create: { childId, profileId, validFrom: FIRST_VERSION },
+    update: {},
+  });
   return prisma.childAssignment.create({
     data: {
+      planId: plan.id,
       childId,
       profileId,
       weekday,
@@ -433,12 +448,12 @@ export async function createSchedule(
         where: {
           childId_validFrom: {
             childId,
-            validFrom: new Date("2000-01-01T00:00:00.000Z"),
+            validFrom: FIRST_VERSION,
           },
         },
         create: {
           childId,
-          validFrom: new Date("2000-01-01T00:00:00.000Z"),
+          validFrom: FIRST_VERSION,
         },
         update: {},
       })

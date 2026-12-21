@@ -13,7 +13,7 @@ import type { DatedBlock } from "@/lib/schedule";
 import type { ChildOption } from "./children-filter";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
 import { childIdsForDate } from "../weekday";
-import type { AssignmentsByWeekday } from "../weekday";
+import type { AssignedChildIdsByDate } from "../weekday";
 
 type Props = {
   anchorDate: Date;
@@ -24,7 +24,7 @@ type Props = {
     Pick<Event, "id" | "date" | "type" | "startTime" | "endTime" | "childId">
   >;
   schedules: DatedBlock[];
-  assignmentsByWeekday: AssignmentsByWeekday;
+  assignedChildIdsByDate: AssignedChildIdsByDate;
   onSelectDay: (date: Date) => void;
   childSchoolHolidays?: ChildSchoolHolidayItem[];
   substituteOn?: VertretungDay[];
@@ -91,7 +91,7 @@ export function WeekGrid({
   selectedChildIds,
   events,
   schedules,
-  assignmentsByWeekday,
+  assignedChildIdsByDate,
   onSelectDay,
   childSchoolHolidays = [],
   substituteOn = [],
@@ -219,7 +219,7 @@ export function WeekGrid({
           // its own amber Vertretung block, so pure-substitute children are
           // naturally excluded here (they aren't in the regular assignment).
           const assignedToday = new Set(
-            childIdsForDate(assignmentsByWeekday, d),
+            childIdsForDate(assignedChildIdsByDate, d),
           );
           const daySchedules = schedules.filter(
             (s) =>

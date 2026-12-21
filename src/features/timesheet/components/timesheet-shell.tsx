@@ -49,7 +49,7 @@ import { useBerlinToday } from "@/hooks/use-berlin-today";
 import type { ChildOption } from "./children-filter";
 import type { ChildAbsence, Event } from "@/generated/prisma";
 import type { DatedBlock } from "@/lib/schedule";
-import type { AssignmentsByWeekday } from "../weekday";
+import type { AssignedChildIdsByDate } from "../weekday";
 
 type EventWithChild = Event & {
   child: { firstName: string; lastName: string } | null;
@@ -120,7 +120,7 @@ type Props = {
   schedules: DatedBlock[];
   lockedMonthKeys: string[];
   childAbsences: ChildAbsenceItem[];
-  assignmentsByWeekday: AssignmentsByWeekday;
+  assignedChildIdsByDate: AssignedChildIdsByDate;
   childSchoolHolidays: ChildSchoolHolidayItem[];
   /** Days this user steps in as substitute Schulbegleiter. */
   substituteOn?: VertretungDay[];
@@ -167,7 +167,7 @@ export function SchoolAssistantApp({
   schedules,
   lockedMonthKeys,
   childAbsences,
-  assignmentsByWeekday,
+  assignedChildIdsByDate,
   childSchoolHolidays,
   substituteOn = [],
   pendingVertretungRequests = [],
@@ -256,7 +256,7 @@ export function SchoolAssistantApp({
             childAbsences={childAbsences}
             schedules={schedules}
             childSchoolHolidays={childSchoolHolidays}
-            assignmentsByWeekday={assignmentsByWeekday}
+            assignedChildIdsByDate={assignedChildIdsByDate}
             substituteOn={substituteOn}
             pendingVertretungRequests={pendingVertretungRequests}
             pendingIndirectRequests={pendingIndirectRequests}
@@ -276,7 +276,7 @@ export function SchoolAssistantApp({
             events={events}
             schedules={schedules}
             childSchoolHolidays={childSchoolHolidays}
-            assignmentsByWeekday={assignmentsByWeekday}
+            assignedChildIdsByDate={assignedChildIdsByDate}
             substituteOn={substituteOn}
           />
         );
@@ -454,7 +454,7 @@ export function SchoolAssistantApp({
           todayIso={todayIso}
           defaultDate={newEntryDate}
           assignedChildren={assignedChildren}
-          assignmentsByWeekday={assignmentsByWeekday}
+          assignedChildIdsByDate={assignedChildIdsByDate}
           currentUserName={currentUser.name}
           schedules={schedules}
           substituteOn={substituteOn}

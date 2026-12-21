@@ -177,7 +177,9 @@ export const DataSubjectExportFacade = {
           monthlyReports: counts.monatsberichte,
           requests: counts.antraege,
           assignments: counts.zuweisungen,
+          assignmentDays: counts.zuweisungTageweise,
           vertretungen: counts.vertretungen,
+          replacedInVertretungen: counts.vertretenWorden,
           workshopAttendances: counts.workshopTeilnahmen,
           removedSignaturesOfMovedEntries:
             counts.entfernteUnterschriftenUebertragenerEintraege,
@@ -227,8 +229,10 @@ export const DataSubjectExportFacade = {
         formatVersion: EXPORT_FORMAT_VERSION,
         counts: {
           schedules: counts.stundenplan,
+          scheduleDays: counts.stundenplanTageweise,
           absences: counts.abwesenheiten,
           assignments: counts.zuweisungen,
+          assignmentDays: counts.zuweisungTageweise,
           vertretungen: counts.vertretungen,
           entries: counts.eintraege,
           deletedEntries: counts.davonGeloeschteEintraege,

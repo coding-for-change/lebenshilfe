@@ -14,7 +14,7 @@ export async function getSchoolAssistantWeek(profileId: string, from: Date) {
   if (!profile) throw new UserError("Schulbegleiter nicht gefunden.");
   const to = new Date(from.getTime() + 6 * 24 * 60 * 60 * 1000);
   const [plan, events] = await Promise.all([
-    ChildrenFacade.getSchoolAssistantPlan(profileId, from, to),
+    ChildrenFacade.getChildrenPlanForSchoolAssistant(profileId, from, to),
     // No account yet (invitation pending) → nothing recorded.
     profile.userId
       ? TimesheetFacade.getEventsInRange(

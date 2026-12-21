@@ -64,10 +64,10 @@ function weekOf(weekStart: string): SerializedSchoolAssistantWeek {
           plan("2026-11-17", "08:00", "12:00"),
           plan("2026-11-20", "08:00", "12:00"),
         ],
-        assignments: [
-          { weekday: 0, startTime: "00:00", endTime: "23:59" },
-          { weekday: 1, startTime: "00:00", endTime: "23:59" },
-          { weekday: 4, startTime: "00:00", endTime: "23:59" },
+        slots: [
+          { date: "2026-11-16", startTime: "00:00", endTime: "23:59" },
+          { date: "2026-11-17", startTime: "00:00", endTime: "23:59" },
+          { date: "2026-11-20", startTime: "00:00", endTime: "23:59" },
         ],
         vertretungen: [],
         absenceDates: ["2026-11-17"],
@@ -81,7 +81,7 @@ function weekOf(weekStart: string): SerializedSchoolAssistantWeek {
           plan("2026-11-18", "09:00", "13:00"),
           { date: "2026-11-19", blocks: [] },
         ],
-        assignments: [],
+        slots: [],
         vertretungen: [
           {
             date: "2026-11-18",

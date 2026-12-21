@@ -38,17 +38,6 @@ function asSentToTheBrowser<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-/**
- * An assignment of the children page without its Tandem label. #453 removes
- * the Tandem checkbox and this label. Until then the payload still has it,
- * so the tests leave out only that field and compare every other one exactly.
- */
-function withoutTandemLabel(assignment: object): Record<string, unknown> {
-  const rest: Record<string, unknown> = { ...assignment };
-  delete rest.tandem;
-  return rest;
-}
-
 /** A child with every relation the children page shows. */
 async function childWithEverything() {
   const plan = await createHolidayPlan({
@@ -146,7 +135,6 @@ describeDb("serializers of the admin pages", () => {
 
       expect({
         ...rest,
-        assignments: rest.assignments.map(withoutTandemLabel),
         // Vertretungen are loaded without an order.
         vertretungen: [...rest.vertretungen].sort((a, b) =>
           a.date.localeCompare(b.date),
@@ -195,15 +183,28 @@ describeDb("serializers of the admin pages", () => {
           address: "Amtsweg 2, 12345 Musterstadt",
         },
         pool: { id: f.pool.id, name: "Pool Nord" },
-        assignments: [
+        // The first Zuweisung version the test helper puts every window in.
+        assignmentSources: [
           {
-            id: f.assignment.id,
+            childId: f.child.id,
             profileId: f.regular.profile.id,
             userId: f.regular.user.id,
             userName: f.regular.profile.name,
-            weekday: 0,
-            startTime: "08:00",
-            endTime: "12:00",
+            versions: [
+              {
+                id: f.assignment.planId,
+                validFrom: "2000-01-01",
+                blocks: [
+                  {
+                    id: f.assignment.id,
+                    weekday: 0,
+                    startTime: "08:00",
+                    endTime: "12:00",
+                  },
+                ],
+              },
+            ],
+            days: [],
           },
         ],
         // The weekly Stundenplan version the test helper puts every block in.
@@ -282,7 +283,7 @@ describeDb("serializers of the admin pages", () => {
         school: null,
         costBearer: null,
         pool: null,
-        assignments: [],
+        assignmentSources: [],
         schedulePlans: [],
         scheduleDays: [],
         absences: [],

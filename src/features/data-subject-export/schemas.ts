@@ -89,21 +89,49 @@ export type ProfileSource = {
   updatedAt: Date;
   pool: { name: string } | null;
   attendances: { attendedOn: Date; workshop: { name: string } }[];
-  assignments: {
-    weekday: number;
-    startTime: string;
-    endTime: string;
-    tandem: boolean;
-    createdAt: Date;
-    child: Name;
-  }[];
+  /** Zuweisung versions ("gültig ab") with their windows. */
+  assignmentPlans: (AssignmentPlanSource & { child: Name })[];
+  /** Dates whose Zuweisung differs from the version ("Nur dieser Tag"). */
+  assignmentDays: (DayChangeSource & { child: Name })[];
+  /** Vertretungen the person covered, and whom they replaced. */
   substituteVertretungen: {
     date: Date;
     startTime: string;
     endTime: string;
     createdAt: Date;
     child: Name;
+    replacedProfile: { name: string } | null;
   }[];
+  /** Vertretungen in which someone else replaced the person. */
+  replacedVertretungen: {
+    date: Date;
+    startTime: string;
+    endTime: string;
+    createdAt: Date;
+    child: Name;
+    substituteProfile: { name: string };
+  }[];
+};
+
+/** A weekly version (Stundenplan or Zuweisung) and its blocks. */
+export type AssignmentPlanSource = {
+  validFrom: Date;
+  createdAt: Date;
+  blocks: {
+    weekday: number;
+    startTime: string;
+    endTime: string;
+    tandem: boolean;
+    createdAt: Date;
+  }[];
+};
+
+/** A date with times of its own (no blocks = none that day). */
+export type DayChangeSource = {
+  date: Date;
+  createdAt: Date;
+  updatedAt: Date;
+  blocks: { startTime: string; endTime: string }[];
 };
 
 export type ConsentEventSource = {
@@ -204,32 +232,34 @@ export type ChildSource = Name & {
   school: { name: string } | null;
   kostentraeger: { name: string } | null;
   pool: { name: string } | null;
-  schedules: {
-    weekday: number;
-    startTime: string;
-    endTime: string;
+  /** Stundenplan versions ("gültig ab") with their blocks. */
+  schedulePlans: {
+    validFrom: Date;
     createdAt: Date;
+    blocks: {
+      weekday: number;
+      startTime: string;
+      endTime: string;
+      createdAt: Date;
+    }[];
   }[];
+  /** Dates with a Stundenplan of their own. */
+  scheduleDays: DayChangeSource[];
   absences: {
     date: Date;
     note: string | null;
     createdAt: Date;
     createdByUser: { name: string } | null;
   }[];
-  assignments: {
-    weekday: number;
-    startTime: string;
-    endTime: string;
-    tandem: boolean;
-    createdAt: Date;
-    profile: { name: string };
-  }[];
+  assignmentPlans: (AssignmentPlanSource & { profile: { name: string } })[];
+  assignmentDays: (DayChangeSource & { profile: { name: string } })[];
   vertretungen: {
     date: Date;
     startTime: string;
     endTime: string;
     createdAt: Date;
     substituteProfile: { name: string };
+    replacedProfile: { name: string } | null;
   }[];
 };
 

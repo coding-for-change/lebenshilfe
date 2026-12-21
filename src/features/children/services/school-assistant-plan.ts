@@ -3,10 +3,11 @@ import "server-only";
 import { prisma } from "@/lib/prisma";
 
 /**
- * The children one Schulbegleiter works with in a range — by Zuweisung, or as
- * Vertretung in the range — with what their read-only Stundenplan needs:
- * name, school + holidays, this profile's Zuweisungen, all Vertretungen and
- * absences in the range. No Art. 9 data (Bescheid, Bemerkung, …).
+ * The children one Schulbegleiter may work with in a range — with a
+ * Zuweisung version (whether it is in effect in the range is resolved by the
+ * caller), or as Vertretung in the range — with what their read-only
+ * Stundenplan needs: name, school + holidays, all Vertretungen and absences
+ * in the range. No Art. 9 data (Bescheid, Bemerkung, …).
  */
 export async function listChildrenPlanForProfile(
   profileId: string,
@@ -17,7 +18,7 @@ export async function listChildrenPlanForProfile(
   return prisma.child.findMany({
     where: {
       OR: [
-        { assignments: { some: { profileId } } },
+        { assignmentPlans: { some: { profileId } } },
         {
           vertretungen: {
             some: { substituteProfileId: profileId, date: inRange },
@@ -41,10 +42,6 @@ export async function listChildrenPlanForProfile(
             },
           },
         },
-      },
-      assignments: {
-        where: { profileId },
-        select: { weekday: true, startTime: true, endTime: true },
       },
       vertretungen: {
         where: { date: inRange },

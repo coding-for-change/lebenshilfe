@@ -29,6 +29,7 @@ import {
 } from "@/lib/schedule";
 import { DayQuickAddSection } from "./day-quick-add";
 import { buildChildDay } from "../../child-day";
+import { assignmentsOn } from "../../assignments-on";
 import { minutesOf, pastUntilFor } from "@/lib/calendar-fill";
 import {
   DayNumber,
@@ -54,6 +55,7 @@ import { resetDayScheduleAction, setDayScheduleAction } from "../../actions";
 import type {
   SerializedAbsence,
   SerializedAssignment,
+  SerializedAssignmentSource,
   SerializedSchoolHoliday,
   SerializedVertretung,
   SerializedWorkEvent,
@@ -73,7 +75,8 @@ type Props = {
   scheduleDays: DayOverride[];
   /** Opens the "Wochenstundenplan" window. */
   onOpenWeeklyPlan: () => void;
-  assignments: SerializedAssignment[];
+  /** Zuweisungen per Schulbegleiter (versions + changed dates). */
+  assignmentSources: SerializedAssignmentSource[];
   absences: SerializedAbsence[];
   vertretungen: SerializedVertretung[];
   workEventsByDate: Map<string, SerializedWorkEvent[]>;
@@ -105,7 +108,7 @@ export function CalendarMobileView({
   schedulePlans,
   scheduleDays,
   onOpenWeeklyPlan,
-  assignments,
+  assignmentSources,
   absences,
   vertretungen,
   workEventsByDate,
@@ -133,14 +136,14 @@ export function CalendarMobileView({
     });
   }, [schedulePlans, scheduleDays, weekDates]);
 
+  // The Zuweisung windows of each date of the visible week.
   const assignmentsByWeekday = useMemo(() => {
     const map = new Map<number, SerializedAssignment[]>();
-    for (const a of assignments) {
-      if (!map.has(a.weekday)) map.set(a.weekday, []);
-      map.get(a.weekday)!.push(a);
-    }
+    weekDates.forEach((date, wd) =>
+      map.set(wd, assignmentsOn(assignmentSources, date)),
+    );
     return map;
-  }, [assignments]);
+  }, [assignmentSources, weekDates]);
 
   const absencesByWeekday = useMemo(() => {
     const map = new Map<number, SerializedAbsence>();
@@ -207,9 +210,8 @@ export function CalendarMobileView({
       (h) => selectedIso >= h.startDate && selectedIso <= h.endDate,
     ) ?? null;
   const childDay = buildChildDay({
-    weekday: selectedWeekday,
     blocks: dayPlan.blocks,
-    assignments,
+    assignments: dayAssignments,
     vertretungen: dayVertretungen,
     entries: workEventsByDate.get(selectedIso) ?? [],
     sickUserIds: sickByDate.get(selectedIso) ?? new Set(),

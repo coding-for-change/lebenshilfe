@@ -8,7 +8,7 @@ import {
   NON_BERLIN_TIME_ZONES,
   runInTimeZone,
 } from "../../../../tests/time-zone";
-import { emptyAssignmentsByWeekday } from "../weekday";
+import { assignedOnWeekdays } from "../../../../tests/assigned-dates";
 import type { ChildOption } from "./children-filter";
 import type {
   ChildAbsenceItem,
@@ -112,7 +112,7 @@ function renderDay({
   pendingIndirectRequests = [] as PendingIndirectRequestItem[],
   schedules = [] as DatedBlock[],
   childSchoolHolidays = [] as ChildSchoolHolidayItem[],
-  assignmentsByWeekday = emptyAssignmentsByWeekday(),
+  assignedChildIdsByDate = {},
 } = {}) {
   const onRequestNewEntry = vi.fn();
   const day = new Date(`${date}T00:00:00.000Z`);
@@ -129,7 +129,7 @@ function renderDay({
       childAbsences={childAbsences}
       schedules={schedules}
       childSchoolHolidays={childSchoolHolidays}
-      assignmentsByWeekday={assignmentsByWeekday}
+      assignedChildIdsByDate={assignedChildIdsByDate}
       substituteOn={substituteOn}
       pendingVertretungRequests={pendingVertretungRequests}
       pendingIndirectRequests={pendingIndirectRequests}
@@ -682,16 +682,13 @@ describe.each(NON_BERLIN_TIME_ZONES)(
       block("tom-monday", TOM.id, MONDAY, "09:00", "12:00"),
     ];
     // Lina is the Schulbegleiter's on Mondays, Tom only on Tuesdays.
-    const ASSIGNMENTS = {
-      ...emptyAssignmentsByWeekday(),
-      mon: [LINA.id],
-      tue: [LINA.id, TOM.id],
-    };
+    const WEEK = { mon: [LINA.id], tue: [LINA.id, TOM.id] };
+    const ASSIGNMENTS = assignedOnWeekdays(WEEK);
     const stundenplan = () =>
       card("Stundenplan der Kinder").querySelectorAll("li");
 
     it("lists the Monday blocks of the children assigned on Mondays, with the quarter hours once per day", () => {
-      renderDay({ schedules: SCHEDULES, assignmentsByWeekday: ASSIGNMENTS });
+      renderDay({ schedules: SCHEDULES, assignedChildIdsByDate: ASSIGNMENTS });
 
       const rows = Array.from(stundenplan()).map((li) => li.textContent);
       expect(rows).toEqual([
@@ -703,7 +700,10 @@ describe.each(NON_BERLIN_TIME_ZONES)(
     it("shows a school holiday instead of the child's Stundenplan", () => {
       renderDay({
         schedules: SCHEDULES,
-        assignmentsByWeekday: { ...ASSIGNMENTS, mon: [LINA.id, TOM.id] },
+        assignedChildIdsByDate: assignedOnWeekdays({
+          ...WEEK,
+          mon: [LINA.id, TOM.id],
+        }),
         childSchoolHolidays: [
           {
             childId: LINA.id,
@@ -737,7 +737,7 @@ describe.each(NON_BERLIN_TIME_ZONES)(
     it("lists every child on holiday", () => {
       renderDay({
         schedules: SCHEDULES,
-        assignmentsByWeekday: ASSIGNMENTS,
+        assignedChildIdsByDate: ASSIGNMENTS,
         childSchoolHolidays: [
           {
             childId: TOM.id,

@@ -115,7 +115,7 @@ export function buildSchoolAssistantWeek(
     const reasons: ("holiday" | "sick" | "replaced" | "planned")[] = [];
 
     for (const child of data.children) {
-      const regular = child.assignments.filter((a) => a.weekday === weekday);
+      const regular = child.slots.filter((s) => s.date === date);
       const dayV = child.vertretungen.filter((v) => v.date === date);
       const own = dayV.filter((v) => v.bySelf);
       const holiday = child.holidays.find(
@@ -124,7 +124,7 @@ export function buildSchoolAssistantWeek(
       const absent = child.absenceDates.includes(date);
       const replaced =
         regular.length > 0 && own.length === 0 && dayV.some((v) => !v.bySelf);
-      // Not involved today (no Zuweisung that weekday, no own Vertretung):
+      // Not involved today (no Zuweisung that date, no own Vertretung):
       // only entries may show, as entries without Stundenplan.
       const involved = regular.length > 0 || own.length > 0;
 
@@ -206,7 +206,7 @@ export function buildSchoolAssistantWeek(
           childName: child.name,
           schoolName: child.schoolName,
           // The Schulbegleiter's own sick day: the block has no Zuweisung.
-          fills: fillPlanBlock(p, !selfSick, inBlock, pastUntil),
+          fills: fillPlanBlock(p, selfSick ? [] : [p], inBlock, pastUntil),
           entries: inBlock,
           vertretung: p.vertretung,
         });

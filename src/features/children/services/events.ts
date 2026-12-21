@@ -609,27 +609,20 @@ export async function listWorkEventsForChildInRange(
 }
 
 /**
- * The accounts of a child's Zuweisungen (any weekday) and of its Vertretungen
- * in a range (inclusive), as stored. Profiles without an account (invitation
- * pending) come back with a null userId.
+ * The accounts of the substitutes of a child's Vertretungen in a range
+ * (inclusive). Profiles without an account (invitation pending) come back
+ * with a null userId.
  */
 export async function listChildCovererAccounts(
   childId: string,
   from: Date,
   to: Date,
 ) {
-  const [assignments, vertretungen] = await Promise.all([
-    prisma.childAssignment.findMany({
-      where: { childId },
-      select: { profile: { select: { userId: true } } },
-    }),
-    prisma.childVertretung.findMany({
-      where: { childId, date: { gte: from, lte: to } },
-      select: { substituteProfile: { select: { userId: true } } },
-    }),
-  ]);
+  const vertretungen = await prisma.childVertretung.findMany({
+    where: { childId, date: { gte: from, lte: to } },
+    select: { substituteProfile: { select: { userId: true } } },
+  });
   return {
-    assignedUserIds: assignments.map((a) => a.profile.userId),
     substituteUserIds: vertretungen.map((v) => v.substituteProfile.userId),
   };
 }

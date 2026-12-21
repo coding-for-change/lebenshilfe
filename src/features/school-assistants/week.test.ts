@@ -15,9 +15,14 @@ const MONDAY = "2026-12-14";
 const TUESDAY = "2026-12-15";
 const NOW = { todayIso: "2026-12-19", nowMin: 10 * 60 };
 
-const ZUWEISUNG_MO_08_14 = { weekday: 0, startTime: "08:00", endTime: "14:00" };
+// Zuweisung windows on Monday (resolved per date by the children feature).
+const ZUWEISUNG_MO_08_14 = {
+  date: MONDAY,
+  startTime: "08:00",
+  endTime: "14:00",
+};
 const ZUWEISUNG_MO_WHOLE_DAY = {
-  weekday: 0,
+  date: MONDAY,
   startTime: "00:00",
   endTime: "23:59",
 };
@@ -29,7 +34,7 @@ function child(overrides: Partial<Child> = {}): Child {
     schoolName: "Grundschule Nord",
     holidays: [],
     scheduleDays: [],
-    assignments: [],
+    slots: [],
     vertretungen: [],
     absenceDates: [],
     ...overrides,
@@ -96,7 +101,7 @@ describe("buildSchoolAssistantWeek", () => {
     it("is the child's Stundenplan of the date within the Zuweisung's window", () => {
       const days = week([
         child({
-          assignments: [{ weekday: 0, startTime: "09:00", endTime: "12:00" }],
+          slots: [{ date: MONDAY, startTime: "09:00", endTime: "12:00" }],
           scheduleDays: [
             {
               date: MONDAY,
@@ -118,7 +123,7 @@ describe("buildSchoolAssistantWeek", () => {
     it("is the whole Stundenplan for a whole-day Zuweisung", () => {
       const days = week([
         child({
-          assignments: [ZUWEISUNG_MO_WHOLE_DAY],
+          slots: [ZUWEISUNG_MO_WHOLE_DAY],
           scheduleDays: [
             {
               date: MONDAY,
@@ -133,7 +138,7 @@ describe("buildSchoolAssistantWeek", () => {
     it("is nothing on a day without school, even with a Zuweisung", () => {
       const days = week([
         child({
-          assignments: [ZUWEISUNG_MO_08_14],
+          slots: [ZUWEISUNG_MO_08_14],
           scheduleDays: [{ date: MONDAY, blocks: [] }],
         }),
       ]);
@@ -142,17 +147,17 @@ describe("buildSchoolAssistantWeek", () => {
     });
 
     it("falls back to the Zuweisung's window only without any Stundenplan", () => {
-      expect(
-        planned(week([child({ assignments: [ZUWEISUNG_MO_08_14] })])),
-      ).toEqual(["08:00-14:00"]);
+      expect(planned(week([child({ slots: [ZUWEISUNG_MO_08_14] })]))).toEqual([
+        "08:00-14:00",
+      ]);
       // The whole-day placeholder is no time at all.
       expect(
-        planned(week([child({ assignments: [ZUWEISUNG_MO_WHOLE_DAY] })])),
+        planned(week([child({ slots: [ZUWEISUNG_MO_WHOLE_DAY] })])),
       ).toEqual([]);
     });
 
-    it("is only on the Zuweisung's weekday", () => {
-      const days = week([child({ assignments: [ZUWEISUNG_MO_08_14] })]);
+    it("is only on the Zuweisung's dates", () => {
+      const days = week([child({ slots: [ZUWEISUNG_MO_08_14] })]);
       expect(planned(days, 1)).toEqual([]);
     });
   });
@@ -204,7 +209,7 @@ describe("buildSchoolAssistantWeek", () => {
     it("notes a holiday of the child and tints the day when it applies to every child", () => {
       const days = week([
         child({
-          assignments: [ZUWEISUNG_MO_08_14],
+          slots: [ZUWEISUNG_MO_08_14],
           holidays: [
             { name: "Weihnachtsferien", startDate: MONDAY, endDate: TUESDAY },
           ],
@@ -219,11 +224,11 @@ describe("buildSchoolAssistantWeek", () => {
 
     it("notes a sick child, and tints only when every child of the day is sick", () => {
       const days = week([
-        child({ assignments: [ZUWEISUNG_MO_08_14], absenceDates: [MONDAY] }),
+        child({ slots: [ZUWEISUNG_MO_08_14], absenceDates: [MONDAY] }),
         child({
           id: "tom",
           name: "Tom Berg",
-          assignments: [ZUWEISUNG_MO_08_14],
+          slots: [ZUWEISUNG_MO_08_14],
         }),
       ]);
       expect(days[0].notes).toEqual([
@@ -233,7 +238,7 @@ describe("buildSchoolAssistantWeek", () => {
       expect(planned(days)).toEqual(["08:00-14:00"]);
 
       const allSick = week([
-        child({ assignments: [ZUWEISUNG_MO_08_14], absenceDates: [MONDAY] }),
+        child({ slots: [ZUWEISUNG_MO_08_14], absenceDates: [MONDAY] }),
       ]);
       expect(allSick[0].tint).toBe("sick");
     });
@@ -241,7 +246,7 @@ describe("buildSchoolAssistantWeek", () => {
     it("notes when someone else covers the child that day", () => {
       const days = week([
         child({
-          assignments: [ZUWEISUNG_MO_08_14],
+          slots: [ZUWEISUNG_MO_08_14],
           vertretungen: [
             {
               date: MONDAY,
@@ -259,11 +264,7 @@ describe("buildSchoolAssistantWeek", () => {
     });
 
     it("keeps the blocks of a sick Schulbegleiter, without Zuweisung", () => {
-      const days = week(
-        [child({ assignments: [ZUWEISUNG_MO_08_14] })],
-        [],
-        [MONDAY],
-      );
+      const days = week([child({ slots: [ZUWEISUNG_MO_08_14] })], [], [MONDAY]);
       expect(days[0].notes).toEqual([{ kind: "self-sick", text: "Krank" }]);
       expect(fills(days)).toEqual(["planUnassigned 08:00-14:00"]);
     });
@@ -271,7 +272,7 @@ describe("buildSchoolAssistantWeek", () => {
 
   describe("entries", () => {
     const lenaMonday = child({
-      assignments: [ZUWEISUNG_MO_08_14],
+      slots: [ZUWEISUNG_MO_08_14],
       scheduleDays: [
         { date: MONDAY, blocks: [{ startTime: "10:00", endTime: "12:00" }] },
       ],

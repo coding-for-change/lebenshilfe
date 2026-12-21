@@ -93,36 +93,46 @@ export const overlaps = (a: Span, b: Span) =>
   toMin(a.start) < toMin(b.end) && toMin(b.start) < toMin(a.end);
 
 /**
- * Fill of one Stundenplan block: recorded parts solid; the rest striped blue
- * while still open, striped red once its time is over (Minusstunden), or
- * transparent when nobody is assigned. `pastUntil` (minutes since midnight)
+ * Fill of one Stundenplan block: recorded parts solid; where someone is
+ * assigned (`assigned`, the covered spans) the rest is striped blue while
+ * still open and striped red once its time is over (Minusstunden); where
+ * nobody is assigned it is transparent. `pastUntil` (minutes since midnight)
  * is "now" on this date: 24*60 for past days, 0 for future days.
  */
 export function fillPlanBlock(
   block: Span,
-  assigned: boolean,
+  assigned: Span[],
   entries: Span[],
   pastUntil = 0,
 ): Fill[] {
   const b = [iv(block)];
   const recorded = intersect(b, entries.map(iv));
   const rest = subtract(b, recorded);
-  const over = intersect(rest, [[0, pastUntil]]);
-  const open = subtract(rest, [[0, pastUntil]]);
-  const fills: Fill[] = [
+  const covered = intersect(rest, assigned.map(iv));
+  const uncovered = subtract(rest, covered);
+  const over = intersect(covered, [[0, pastUntil]]);
+  const open = subtract(covered, [[0, pastUntil]]);
+  return [
     ...spans(recorded).map((s) => ({ ...s, kind: "planEntry" as const })),
-  ];
-  if (assigned) {
-    fills.push(
-      ...spans(over).map((s) => ({ ...s, kind: "planMissing" as const })),
-      ...spans(open).map((s) => ({ ...s, kind: "planAssigned" as const })),
-    );
-  } else {
-    fills.push(
-      ...spans(rest).map((s) => ({ ...s, kind: "planUnassigned" as const })),
-    );
-  }
-  return fills.sort((x, y) => x.start.localeCompare(y.start));
+    ...spans(over).map((s) => ({ ...s, kind: "planMissing" as const })),
+    ...spans(open).map((s) => ({ ...s, kind: "planAssigned" as const })),
+    ...spans(uncovered).map((s) => ({ ...s, kind: "planUnassigned" as const })),
+  ].sort((x, y) => x.start.localeCompare(y.start));
+}
+
+/** Intersection of two span lists, as connected spans. */
+export function intersectSpans(a: Span[], b: Span[]): Span[] {
+  return spans(intersect(a.map(iv), b.map(iv)));
+}
+
+/** Union of spans, as connected spans (touching spans join). */
+export function unionSpans(list: Span[]): Span[] {
+  return spans(union(list.map(iv)));
+}
+
+/** `a` without `b`, as connected spans. */
+export function subtractSpans(a: Span[], b: Span[]): Span[] {
+  return spans(subtract(a.map(iv), b.map(iv)));
 }
 
 /** Minutes per fill kind (for the "−1:00" / "+0:30" chips and totals). */

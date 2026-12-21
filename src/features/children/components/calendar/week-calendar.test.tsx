@@ -22,6 +22,7 @@ import { GENERIC_ACTION_ERROR } from "@/lib/run-action";
 import type {
   SerializedAbsence,
   SerializedAssignment,
+  SerializedAssignmentSource,
   SerializedChildWeekEntries,
   SerializedSchedule,
   SerializedSchoolHoliday,
@@ -159,6 +160,36 @@ function einsatz(
 }
 
 /**
+ * Zuweisung windows as the page sends them: one version per Schulbegleiter
+ * that applies to every test date.
+ */
+function asSources(
+  assignments: SerializedAssignment[],
+): SerializedAssignmentSource[] {
+  const byProfile = new Map<string, SerializedAssignmentSource>();
+  for (const a of assignments) {
+    const source = byProfile.get(a.profileId) ?? {
+      childId: CHILD_ID,
+      profileId: a.profileId,
+      userId: a.userId,
+      userName: a.userName,
+      versions: [
+        { id: `plan-${a.profileId}`, validFrom: "2000-01-01", blocks: [] },
+      ],
+      days: [],
+    };
+    source.versions[0].blocks.push({
+      id: a.id,
+      weekday: a.weekday,
+      startTime: a.startTime,
+      endTime: a.endTime,
+    });
+    byProfile.set(a.profileId, source);
+  }
+  return [...byProfile.values()];
+}
+
+/**
  * Renders the calendar at the instant `now` (it opens on today's week). The
  * calendar loads `workEvents` as the Einsätze of whichever week it shows.
  */
@@ -191,7 +222,7 @@ function renderCalendar(
           : []
       }
       scheduleDays={[]}
-      assignments={data.assignments ?? []}
+      assignmentSources={asSources(data.assignments ?? [])}
       absences={data.absences ?? []}
       holidays={data.holidays ?? []}
       vertretungen={data.vertretungen ?? []}

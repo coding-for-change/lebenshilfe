@@ -54,9 +54,9 @@ export type ChildDay = {
 };
 
 type Input = {
-  weekday: number; // Mon=0..Sun=6
   /** The Stundenplan of this date (weekly plan or the day's own). */
   blocks: DayBlock[];
+  /** The Zuweisung windows of this date (see `assignmentsOn`). */
   assignments: SerializedAssignment[];
   vertretungen: SerializedVertretung[]; // of this date
   entries: SerializedWorkEvent[]; // of this date
@@ -109,7 +109,6 @@ export function buildChildDay(input: Input): ChildDay {
         : input.assignments
             .filter(
               (a) =>
-                a.weekday === input.weekday &&
                 overlaps({ start: a.startTime, end: a.endTime }, span) &&
                 !isSick(a.userId),
             )
@@ -125,7 +124,7 @@ export function buildChildDay(input: Input): ChildDay {
       coverers,
       fills: fillPlanBlock(
         span,
-        coverers.length > 0,
+        coverers.length > 0 ? [span] : [],
         blockEntries,
         input.pastUntil,
       ),
@@ -167,7 +166,7 @@ export function buildChildDay(input: Input): ChildDay {
   const sickCoverers = [
     ...new Set([
       ...input.assignments
-        .filter((a) => a.weekday === input.weekday && isSick(a.userId))
+        .filter((a) => isSick(a.userId))
         .map((a) => a.userName),
       ...input.vertretungen
         .filter((v) => isSick(v.substituteUserId))

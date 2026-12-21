@@ -46,6 +46,7 @@ import {
 } from "@/components/calendar/plan-boxes";
 import { PlanBlockBox } from "./plan-block-box";
 import { buildChildDay, type ExtraBox, type PlanBox } from "../../child-day";
+import { assignmentsOn } from "../../assignments-on";
 import { minutesOf, pastUntilFor, toMin } from "@/lib/calendar-fill";
 import { DayQuickAddSection } from "./day-quick-add";
 import { CalendarMobileView } from "./calendar-mobile-view";
@@ -62,6 +63,7 @@ import {
 import type {
   SerializedAbsence,
   SerializedAssignment,
+  SerializedAssignmentSource,
   SerializedSchoolHoliday,
   SerializedVertretung,
   SerializedChildWeekEntries,
@@ -110,7 +112,8 @@ type Props = {
   schedulePlans: PlanVersion[];
   /** Dates with their own Stundenplan (changed in the calendar). */
   scheduleDays: DayOverride[];
-  assignments: SerializedAssignment[];
+  /** Zuweisungen per Schulbegleiter (versions + changed dates). */
+  assignmentSources: SerializedAssignmentSource[];
   absences: SerializedAbsence[];
   holidays: SerializedSchoolHoliday[];
   vertretungen: SerializedVertretung[];
@@ -136,7 +139,7 @@ export function KinderWeekCalendar({
   childLabel,
   schedulePlans,
   scheduleDays,
-  assignments,
+  assignmentSources,
   absences,
   holidays,
   vertretungen,
@@ -253,14 +256,14 @@ export function KinderWeekCalendar({
     return map;
   }, [absences, weekDates]);
 
+  // The Zuweisung windows of each date of the visible week.
   const assignmentsByWeekday = useMemo(() => {
     const map = new Map<number, SerializedAssignment[]>();
-    for (const a of assignments) {
-      if (!map.has(a.weekday)) map.set(a.weekday, []);
-      map.get(a.weekday)!.push(a);
-    }
+    weekDates.forEach((date, wd) =>
+      map.set(wd, assignmentsOn(assignmentSources, date)),
+    );
     return map;
-  }, [assignments]);
+  }, [assignmentSources, weekDates]);
 
   // Map ISO date string → vertretungen for that date (restricted to visible week).
   const vertretungenByDate = useMemo(() => {
@@ -300,9 +303,8 @@ export function KinderWeekCalendar({
     () =>
       dayPlans.map((plan, weekday) => {
         const view = buildChildDay({
-          weekday,
           blocks: plan.blocks,
-          assignments,
+          assignments: assignmentsByWeekday.get(weekday) ?? [],
           vertretungen: vertretungenByDate.get(plan.date) ?? [],
           entries: workEventsByDate.get(plan.date) ?? [],
           sickUserIds: sickByDate.get(plan.date) ?? new Set(),
@@ -343,7 +345,7 @@ export function KinderWeekCalendar({
       }),
     [
       dayPlans,
-      assignments,
+      assignmentsByWeekday,
       vertretungenByDate,
       workEventsByDate,
       sickByDate,
@@ -776,7 +778,7 @@ export function KinderWeekCalendar({
           schedulePlans={schedulePlans}
           scheduleDays={scheduleDays}
           onOpenWeeklyPlan={() => setWeeklyPlanOpen(true)}
-          assignments={assignments}
+          assignmentSources={assignmentSources}
           absences={absences}
           vertretungen={vertretungen}
           workEventsByDate={workEventsByDate}

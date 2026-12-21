@@ -43,7 +43,7 @@ import type {
   VertretungDay,
 } from "./timesheet-shell";
 import { childIdsForDate } from "../weekday";
-import type { AssignmentsByWeekday } from "../weekday";
+import type { AssignedChildIdsByDate } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
 import {
   REJECTED,
@@ -67,7 +67,7 @@ type Props = {
   childAbsences: ChildAbsenceItem[];
   schedules: DatedBlock[];
   childSchoolHolidays: ChildSchoolHolidayItem[];
-  assignmentsByWeekday: AssignmentsByWeekday;
+  assignedChildIdsByDate: AssignedChildIdsByDate;
   substituteOn?: VertretungDay[];
   pendingVertretungRequests?: PendingVertretungRequestItem[];
   pendingIndirectRequests?: PendingIndirectRequestItem[];
@@ -103,7 +103,7 @@ export function TabDay({
   childAbsences,
   schedules,
   childSchoolHolidays,
-  assignmentsByWeekday,
+  assignedChildIdsByDate,
   substituteOn = [],
   pendingVertretungRequests = [],
   pendingIndirectRequests = [],
@@ -170,7 +170,7 @@ export function TabDay({
 
   const daySchedules = useMemo(() => {
     const assignedToday = new Set(
-      childIdsForDate(assignmentsByWeekday, selectedDate),
+      childIdsForDate(assignedChildIdsByDate, selectedDate),
     );
     const todaySubstituteChildIds = new Set(
       substituteOn
@@ -203,7 +203,7 @@ export function TabDay({
     selectedDateIso,
     childById,
     holidayChildIds,
-    assignmentsByWeekday,
+    assignedChildIdsByDate,
     substituteOn,
   ]);
 

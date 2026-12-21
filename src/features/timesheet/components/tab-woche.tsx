@@ -14,7 +14,7 @@ import { ChildrenFilter, type ChildOption } from "./children-filter";
 import type { Event } from "@/generated/prisma";
 import type { DatedBlock } from "@/lib/schedule";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
-import type { AssignmentsByWeekday } from "../weekday";
+import type { AssignedChildIdsByDate } from "../weekday";
 
 type Props = {
   anchorDate: Date;
@@ -30,7 +30,7 @@ type Props = {
   >;
   schedules: DatedBlock[];
   childSchoolHolidays?: ChildSchoolHolidayItem[];
-  assignmentsByWeekday: AssignmentsByWeekday;
+  assignedChildIdsByDate: AssignedChildIdsByDate;
   substituteOn?: VertretungDay[];
 };
 
@@ -46,7 +46,7 @@ export function TabWoche({
   events,
   schedules,
   childSchoolHolidays = [],
-  assignmentsByWeekday,
+  assignedChildIdsByDate,
   substituteOn = [],
 }: Props) {
   const monday = startOfWeekUtc(anchorDate);
@@ -113,7 +113,7 @@ export function TabWoche({
         selectedChildIds={selectedChildIds}
         events={events}
         schedules={schedules}
-        assignmentsByWeekday={assignmentsByWeekday}
+        assignedChildIdsByDate={assignedChildIdsByDate}
         onSelectDay={onSelectDay}
         childSchoolHolidays={childSchoolHolidays}
         substituteOn={substituteOn}

@@ -84,8 +84,15 @@ describeDb("Schulbegleiter deletion: the lock", () => {
     const child = await createChild();
 
     const { outcome } = await writeWhileLocked(profile.id, () =>
-      prisma.childAssignment.create({
-        data: { childId: child.id, profileId: profile.id, weekday: 0 },
+      prisma.assignmentPlan.create({
+        data: {
+          childId: child.id,
+          profileId: profile.id,
+          validFrom: new Date("2000-01-01T00:00:00.000Z"),
+          blocks: {
+            create: { childId: child.id, profileId: profile.id, weekday: 0 },
+          },
+        },
       }),
     );
 

@@ -333,7 +333,11 @@ async function wipeSeedData() {
   await prisma.monthlyReport.deleteMany({
     where: { user: { email: { in: seedEmails } } },
   });
-  await prisma.childAssignment.deleteMany({
+  // Zuweisung versions (with their windows) and one-day changes.
+  await prisma.assignmentPlan.deleteMany({
+    where: { profile: { email: { in: seedEmails } } },
+  });
+  await prisma.assignmentDay.deleteMany({
     where: { profile: { email: { in: seedEmails } } },
   });
   await prisma.childAbsence.deleteMany({
@@ -696,8 +700,25 @@ async function assignChildren() {
     },
   ];
 
+  // Each (child, Schulbegleiter) gets one Zuweisung version, valid from
+  // 2000-01-01.
   for (const a of assignments) {
-    await prisma.childAssignment.create({ data: a });
+    const plan = await prisma.assignmentPlan.upsert({
+      where: {
+        childId_profileId_validFrom: {
+          childId: a.childId,
+          profileId: a.profileId,
+          validFrom: new Date("2000-01-01T00:00:00.000Z"),
+        },
+      },
+      create: {
+        childId: a.childId,
+        profileId: a.profileId,
+        validFrom: new Date("2000-01-01T00:00:00.000Z"),
+      },
+      update: {},
+    });
+    await prisma.childAssignment.create({ data: { ...a, planId: plan.id } });
   }
 }
 
@@ -725,18 +746,22 @@ async function seedVertretungen() {
   const vertretungen: Array<{
     childId: string;
     substituteProfileId: string;
+    /** The Schulbegleiter replaced (the child's regular one). */
+    replacedProfileId: string;
     date: Date;
   }> = [
     // Anna steps in for Paul (normally Clara's) — populates Anna's homepage.
     {
       childId: "seed-paul-koch",
       substituteProfileId: annaId,
+      replacedProfileId: claraId,
       date: nthWeekdayBefore(4),
     },
     // Clara steps in for Max (normally Anna's).
     {
       childId: "seed-max-huber",
       substituteProfileId: claraId,
+      replacedProfileId: annaId,
       date: nthWeekdayBefore(6),
     },
   ];
@@ -754,6 +779,7 @@ async function seedVertretungen() {
       data: timeBlocks.map((b) => ({
         childId: v.childId,
         substituteProfileId: v.substituteProfileId,
+        replacedProfileId: v.replacedProfileId,
         date: v.date,
         startTime: b.startTime,
         endTime: b.endTime,

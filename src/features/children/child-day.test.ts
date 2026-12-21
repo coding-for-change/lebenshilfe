@@ -13,6 +13,7 @@ import type {
 const PAST = 24 * 60;
 const DATE = "2026-11-16"; // a Monday
 
+// Anna's Zuweisung window of the date (see assignmentsOn).
 const anna: SerializedAssignment = {
   id: "a-anna",
   profileId: "p-anna",
@@ -53,7 +54,6 @@ function entry(
 
 function day(overrides: Partial<Parameters<typeof buildChildDay>[0]> = {}) {
   return buildChildDay({
-    weekday: 0,
     blocks: [{ id: "b1", startTime: "08:00", endTime: "12:00" }],
     assignments: [anna],
     vertretungen: [],
@@ -86,8 +86,8 @@ describe("buildChildDay", () => {
     expect(d.tint).toBeNull();
   });
 
-  it("leaves a block without Zuweisung on another weekday's assignment", () => {
-    const d = day({ weekday: 1 });
+  it("leaves a block without Zuweisung on a date without one", () => {
+    const d = day({ assignments: [] });
     expect(d.planBoxes[0].coverers).toEqual([]);
     expect(fills(d)).toEqual(["planUnassigned 08:00-12:00"]);
   });

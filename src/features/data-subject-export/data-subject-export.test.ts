@@ -159,14 +159,36 @@ function personSource(): PersonExportSource {
       attendances: [
         { attendedOn: d("2026-02-01"), workshop: { name: "Erste Hilfe" } },
       ],
-      assignments: [
+      assignmentPlans: [
         {
-          weekday: 0,
-          startTime: "08:00",
-          endTime: "12:00",
-          tandem: false,
+          validFrom: d("2000-01-01"),
           createdAt: t("2026-01-10T10:00:00.000Z"),
           child: { firstName: "Mia", lastName: "Muster" },
+          blocks: [
+            {
+              weekday: 0,
+              startTime: "08:00",
+              endTime: "12:00",
+              tandem: false,
+              createdAt: t("2026-01-10T10:00:00.000Z"),
+            },
+          ],
+        },
+        // From 1 February no longer with Mia.
+        {
+          validFrom: d("2027-02-01"),
+          createdAt: t("2026-12-01T10:00:00.000Z"),
+          child: { firstName: "Mia", lastName: "Muster" },
+          blocks: [],
+        },
+      ],
+      assignmentDays: [
+        {
+          date: d("2026-11-09"),
+          createdAt: t("2026-11-06T10:00:00.000Z"),
+          updatedAt: t("2026-11-06T11:00:00.000Z"),
+          child: { firstName: "Mia", lastName: "Muster" },
+          blocks: [{ startTime: "10:00", endTime: "12:00" }],
         },
       ],
       substituteVertretungen: [
@@ -176,6 +198,17 @@ function personSource(): PersonExportSource {
           endTime: "11:00",
           createdAt: t("2026-11-02T10:00:00.000Z"),
           child: { firstName: "Leo", lastName: "Lustig" },
+          replacedProfile: { name: "Kim Vertretung" },
+        },
+      ],
+      replacedVertretungen: [
+        {
+          date: d("2026-11-16"),
+          startTime: "08:00",
+          endTime: "12:00",
+          createdAt: t("2026-11-16T06:30:00.000Z"),
+          child: { firstName: "Mia", lastName: "Muster" },
+          substituteProfile: { name: "Kim Vertretung" },
         },
       ],
     },
@@ -351,12 +384,26 @@ function childSource(): ChildExportSource {
       school: { name: "Grundschule Am Park" },
       kostentraeger: { name: "Jugendamt" },
       pool: null,
-      schedules: [
+      schedulePlans: [
         {
-          weekday: 0,
-          startTime: "08:00",
-          endTime: "12:00",
+          validFrom: d("2000-01-01"),
           createdAt: t("2026-01-01T10:00:00.000Z"),
+          blocks: [
+            {
+              weekday: 0,
+              startTime: "08:00",
+              endTime: "12:00",
+              createdAt: t("2026-01-01T10:00:00.000Z"),
+            },
+          ],
+        },
+      ],
+      scheduleDays: [
+        {
+          date: d("2026-11-11"),
+          createdAt: t("2026-11-10T10:00:00.000Z"),
+          updatedAt: t("2026-11-10T10:00:00.000Z"),
+          blocks: [],
         },
       ],
       absences: [
@@ -367,14 +414,29 @@ function childSource(): ChildExportSource {
           createdByUser: { name: "Sam Beispiel" },
         },
       ],
-      assignments: [
+      assignmentPlans: [
         {
-          weekday: 0,
-          startTime: "08:00",
-          endTime: "12:00",
-          tandem: false,
+          validFrom: d("2000-01-01"),
           createdAt: t("2026-01-10T10:00:00.000Z"),
           profile: { name: "Sam Beispiel" },
+          blocks: [
+            {
+              weekday: 0,
+              startTime: "08:00",
+              endTime: "12:00",
+              tandem: false,
+              createdAt: t("2026-01-10T10:00:00.000Z"),
+            },
+          ],
+        },
+      ],
+      assignmentDays: [
+        {
+          date: d("2026-11-09"),
+          createdAt: t("2026-11-06T10:00:00.000Z"),
+          updatedAt: t("2026-11-06T11:00:00.000Z"),
+          profile: { name: "Sam Beispiel" },
+          blocks: [],
         },
       ],
       vertretungen: [
@@ -384,6 +446,7 @@ function childSource(): ChildExportSource {
           endTime: "11:00",
           createdAt: t("2026-11-02T10:00:00.000Z"),
           substituteProfile: { name: "Kim Vertretung" },
+          replacedProfile: { name: "Sam Beispiel" },
         },
       ],
     },
@@ -725,17 +788,50 @@ describe("person export: data.json", () => {
     expect(data.zuweisungen).toEqual([
       {
         kind: "Mia Muster",
-        wochentag: "Montag",
-        beginn: "08:00",
-        ende: "12:00",
-        tandem: false,
+        gueltigAb: "2000-01-01",
+        zeiten: [
+          {
+            wochentag: "Montag",
+            beginn: "08:00",
+            ende: "12:00",
+            tandem: false,
+            angelegtAm: "2026-01-10T10:00:00.000Z",
+          },
+        ],
         angelegtAm: "2026-01-10T10:00:00.000Z",
+      },
+      // No times: no longer assigned from that date.
+      {
+        kind: "Mia Muster",
+        gueltigAb: "2027-02-01",
+        zeiten: [],
+        angelegtAm: "2026-12-01T10:00:00.000Z",
+      },
+    ]);
+    expect(data.zuweisungTageweise).toEqual([
+      {
+        kind: "Mia Muster",
+        datum: "2026-11-09",
+        zeiten: [{ beginn: "10:00", ende: "12:00" }],
+        angelegtAm: "2026-11-06T10:00:00.000Z",
+        geaendertAm: "2026-11-06T11:00:00.000Z",
       },
     ]);
     expect(data.vertretungen[0]).toMatchObject({
       kind: "Leo Lustig",
       datum: "2026-11-03",
+      vertritt: "Kim Vertretung",
     });
+    expect(data.vertretenWorden).toEqual([
+      {
+        kind: "Mia Muster",
+        datum: "2026-11-16",
+        beginn: "08:00",
+        ende: "12:00",
+        vertretenDurch: "Kim Vertretung",
+        angelegtAm: "2026-11-16T06:30:00.000Z",
+      },
+    ]);
     expect(data.workshopTeilnahmen).toEqual([
       { workshop: "Erste Hilfe", teilgenommenAm: "2026-02-01" },
     ]);
@@ -908,7 +1004,29 @@ describe("child export: data.json", () => {
       schweigepflichtsentbindung: true,
       bemerkung: "Braucht Pausen",
     });
-    expect(data.stundenplan[0]).toMatchObject({ wochentag: "Montag" });
+    expect(data.stundenplan).toEqual([
+      {
+        gueltigAb: "2000-01-01",
+        zeiten: [
+          {
+            wochentag: "Montag",
+            beginn: "08:00",
+            ende: "12:00",
+            angelegtAm: "2026-01-01T10:00:00.000Z",
+          },
+        ],
+        angelegtAm: "2026-01-01T10:00:00.000Z",
+      },
+    ]);
+    // No times: no school that day.
+    expect(data.stundenplanTageweise).toEqual([
+      {
+        datum: "2026-11-11",
+        zeiten: [],
+        angelegtAm: "2026-11-10T10:00:00.000Z",
+        geaendertAm: "2026-11-10T10:00:00.000Z",
+      },
+    ]);
     expect(data.abwesenheiten[0]).toMatchObject({
       datum: "2026-11-05",
       notiz: "Fieber",
@@ -929,8 +1047,21 @@ describe("child export: data.json", () => {
       erbrachtVon: "Sam Beispiel",
       unterschrieben: true,
     });
-    expect(data.zuweisungen[0].schulbegleiter).toBe("Sam Beispiel");
-    expect(data.vertretungen[0].schulbegleiter).toBe("Kim Vertretung");
+    expect(data.zuweisungen[0]).toMatchObject({
+      schulbegleiter: "Sam Beispiel",
+      gueltigAb: "2000-01-01",
+    });
+    expect(data.zuweisungTageweise).toEqual([
+      expect.objectContaining({
+        schulbegleiter: "Sam Beispiel",
+        datum: "2026-11-09",
+        zeiten: [],
+      }),
+    ]);
+    expect(data.vertretungen[0]).toMatchObject({
+      schulbegleiter: "Kim Vertretung",
+      vertritt: "Sam Beispiel",
+    });
     expect(data.antraege[0].eingereichtVon).toBe("Kim Vertretung");
     expect(JSON.stringify(data)).not.toContain(".png");
   });
@@ -1032,7 +1163,7 @@ describe("DataSubjectExportFacade: ZIP", () => {
     const data = JSON.parse(strFromU8(zip["data.json"]));
     expect(data.datenauskunft).toMatchObject({
       format: "datenauskunft",
-      version: 1,
+      version: 2,
       art: "person",
     });
     const readme = strFromU8(zip["LIESMICH.txt"]);
@@ -1070,7 +1201,7 @@ describe("DataSubjectExportFacade: ZIP", () => {
       details: {
         subject: "person",
         profileId: PROFILE_ID,
-        formatVersion: 1,
+        formatVersion: 2,
         counts: {
           activeSessions: 1,
           expiredSessions: 1,
@@ -1080,8 +1211,10 @@ describe("DataSubjectExportFacade: ZIP", () => {
           deletedEntries: 1,
           monthlyReports: 1,
           requests: 1,
-          assignments: 1,
+          assignments: 2,
+          assignmentDays: 1,
           vertretungen: 1,
+          replacedInVertretungen: 1,
           workshopAttendances: 1,
           removedSignaturesOfMovedEntries: 0,
           auditRecords: 3,

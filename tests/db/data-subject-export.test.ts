@@ -313,7 +313,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       details: {
         subject: "person",
         profileId: sb.profile.id,
-        formatVersion: 1,
+        formatVersion: 2,
         counts: {
           activeSessions: 1,
           expiredSessions: 1,
@@ -801,6 +801,126 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       objectType: "SchoolAssistantProfile",
       objectId: invited.id,
       subjectUserId: null,
+    });
+  });
+
+  describe("Stundenplan and Zuweisungen with versions and changed dates", () => {
+    const date = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+    let colleague: Awaited<ReturnType<typeof createSchoolAssistant>>;
+
+    beforeEach(async () => {
+      colleague = await createSchoolAssistant();
+      // Stundenplan: Monday 08–12 since 2000; no school on 11 November.
+      await prisma.schedulePlan.create({
+        data: {
+          childId: child.id,
+          validFrom: date("2000-01-01"),
+          blocks: {
+            create: {
+              childId: child.id,
+              weekday: 0,
+              startTime: "08:00",
+              endTime: "12:00",
+            },
+          },
+        },
+      });
+      await prisma.scheduleDay.create({
+        data: { childId: child.id, date: date("2026-11-11") },
+      });
+      // The person's Zuweisung ends on 1 February; on 9 November only 10–12.
+      await prisma.assignmentPlan.create({
+        data: {
+          childId: child.id,
+          profileId: sb.profile.id,
+          validFrom: date("2027-02-01"),
+        },
+      });
+      await prisma.assignmentDay.create({
+        data: {
+          childId: child.id,
+          profileId: sb.profile.id,
+          date: date("2026-11-09"),
+          blocks: { create: { startTime: "10:00", endTime: "12:00" } },
+        },
+      });
+      // The colleague replaces the person on 16 November.
+      await prisma.childVertretung.create({
+        data: {
+          childId: child.id,
+          substituteProfileId: colleague.profile.id,
+          replacedProfileId: sb.profile.id,
+          date: date("2026-11-16"),
+          startTime: "08:00",
+          endTime: "12:00",
+        },
+      });
+    });
+
+    it("are in the person's export, with whom they replaced and who replaced them", async () => {
+      actAs(owner);
+      const { data } = unzip(
+        ok(await exportPersonDataAction({ profileId: sb.profile.id })),
+      );
+
+      expect(
+        data.zuweisungen.map((z: { gueltigAb: string; zeiten: unknown[] }) => [
+          z.gueltigAb,
+          z.zeiten.length,
+        ]),
+      ).toEqual([
+        ["2000-01-01", 1],
+        ["2027-02-01", 0],
+      ]);
+      expect(data.zuweisungTageweise).toEqual([
+        expect.objectContaining({
+          kind: `Mia ${child.lastName}`,
+          datum: "2026-11-09",
+          zeiten: [{ beginn: "10:00", ende: "12:00" }],
+        }),
+      ]);
+      expect(data.vertretenWorden).toEqual([
+        expect.objectContaining({
+          datum: "2026-11-16",
+          vertretenDurch: colleague.profile.name,
+        }),
+      ]);
+      expect(data.uebersicht).toMatchObject({
+        zuweisungen: 2,
+        zuweisungTageweise: 1,
+        vertretenWorden: 1,
+      });
+    });
+
+    it("are in the child's export", async () => {
+      actAs(owner);
+      const { data } = unzip(
+        ok(await exportChildDataAction({ childId: child.id })),
+      );
+
+      expect(data.stundenplan).toEqual([
+        expect.objectContaining({
+          gueltigAb: "2000-01-01",
+          zeiten: [expect.objectContaining({ wochentag: "Montag" })],
+        }),
+      ]);
+      expect(data.stundenplanTageweise).toEqual([
+        expect.objectContaining({ datum: "2026-11-11", zeiten: [] }),
+      ]);
+      expect(data.zuweisungTageweise).toEqual([
+        expect.objectContaining({
+          schulbegleiter: sb.profile.name,
+          datum: "2026-11-09",
+        }),
+      ]);
+      expect(
+        data.vertretungen.find(
+          (v: { datum: string }) => v.datum === "2026-11-16",
+        ),
+      ).toMatchObject({
+        schulbegleiter: colleague.profile.name,
+        vertritt: sb.profile.name,
+      });
     });
   });
 

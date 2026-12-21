@@ -1,4 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
+import { prisma } from "@/lib/prisma";
 import { Role, type Prisma } from "@/generated/prisma";
 import { getMapDataForDate } from "@/app/admin/map/actions";
 import { actAs, type TestUser } from "../session";
@@ -175,6 +176,44 @@ describeDb("admin map: getMapDataForDate", () => {
         name: second.profile.name,
         startTime: "09:00",
         endTime: "13:00",
+      },
+    ]);
+  });
+
+  it("shows the Zuweisung of the date: the version in effect and one-day changes", async () => {
+    const park = await school("Schule am Park");
+    const first = await createSchoolAssistant();
+    const second = await createSchoolAssistant();
+    const mia = await child("Mia", "Beispiel", { schoolId: park.id });
+    await assign(mia.id, first.profile.id, 0);
+    await assign(mia.id, second.profile.id, 0);
+    // The first one's Zuweisung ends before that Monday; the second one is
+    // there only 10–11 on it.
+    await prisma.assignmentPlan.create({
+      data: {
+        childId: mia.id,
+        profileId: first.profile.id,
+        validFrom: new Date(`${MON}T00:00:00.000Z`),
+      },
+    });
+    await prisma.assignmentDay.create({
+      data: {
+        childId: mia.id,
+        profileId: second.profile.id,
+        date: new Date(`${MON}T00:00:00.000Z`),
+        blocks: { create: { startTime: "10:00", endTime: "11:00" } },
+      },
+    });
+    actAs(admin);
+
+    const [{ children }] = ok(await getMapDataForDate(MON)).schools;
+
+    expect(children[0].assistants.map(withoutTandemLabel)).toEqual([
+      {
+        profileId: second.profile.id,
+        name: second.profile.name,
+        startTime: "10:00",
+        endTime: "11:00",
       },
     ]);
   });

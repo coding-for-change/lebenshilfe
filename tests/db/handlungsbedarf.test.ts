@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { prisma } from "@/lib/prisma";
 import { EventType, type Prisma } from "@/generated/prisma";
 import { HandlungsbedarfFacade } from "@/features/handlungsbedarf/facade";
 import type { ProblemFlag } from "@/features/handlungsbedarf/schemas";
@@ -28,13 +29,15 @@ import {
 //
 // Krankheitsfälle (listKrankheitFlags):
 // - SB_SICK_NO_SUBSTITUTE: a Schulbegleiter is sick and a child they are
-//   assigned to that weekday has no Vertretung that day;
+//   assigned to that date (Zuweisung version in effect, or the date's own
+//   change) has no Vertretung that day, unless the child's Stundenplan of
+//   the date lies outside the Zuweisung;
 // - SUBSTITUTE_ALSO_SICK: the Vertretung's substitute is sick that day;
 // - CHILD_ABSENT_BUT_WORK_BOOKED: a child is absent, but work is booked;
 // - CHILD_ABSENT_INFO: a child is absent, nothing booked.
 // Weitere Fälle (listOtherFlags):
 // - SCHEDULE_BLOCK_UNASSIGNED: a Stundenplan block with nobody assigned that
-//   weekday and no Vertretung that day, school holidays excluded;
+//   date and no Vertretung that day, school holidays excluded;
 // - BOOKED_HOURS_OVER_SCHEDULE: work booked for a child that day exceeds the
 //   Stundenplan by more than 30 minutes;
 // - MISSING_SCHWEIGEPFLICHT: a child without Schweigepflichtsentbindung, not
@@ -97,6 +100,30 @@ function work(
   data: { deleted?: boolean; type?: EventType } = {},
 ) {
   return signedEntry({ userId, childId, date, startTime, endTime, ...data });
+}
+
+/** A Zuweisung version without windows: no longer assigned from `date`. */
+function endAssignment(childId: string, profileId: string, date: string) {
+  return prisma.assignmentPlan.create({
+    data: { childId, profileId, validFrom: dateOnly(date) },
+  });
+}
+
+/** One date's own Zuweisung of a Schulbegleiter (no times = not there). */
+function assignmentDay(
+  childId: string,
+  profileId: string,
+  date: string,
+  blocks: { startTime: string; endTime: string }[] = [],
+) {
+  return prisma.assignmentDay.create({
+    data: {
+      childId,
+      profileId,
+      date: dateOnly(date),
+      blocks: { create: blocks },
+    },
+  });
 }
 
 /** Kind, date and child of each flag, in the order the facade returns them. */
@@ -217,6 +244,47 @@ describeDb("Handlungsbedarf", () => {
           [second.user.id, mia.id],
         ].sort(),
       );
+    });
+
+    it("follows the Zuweisung of the date: a version that ends, and a day changed on its own", async () => {
+      const { user, profile } = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      await assign(mia.id, profile.id, 0); // Mondays
+      // Not there on Monday 2 November; there on Wednesday 4 November for
+      // that day only; no longer assigned from Monday 9 November.
+      await assignmentDay(mia.id, profile.id, MON);
+      await assignmentDay(mia.id, profile.id, WED, [
+        { startTime: "08:00", endTime: "12:00" },
+      ]);
+      await endAssignment(mia.id, profile.id, NEXT_MON);
+      for (const date of [MON, WED, NEXT_MON]) await sickDay(user.id, date);
+
+      expect(
+        summary(await HandlungsbedarfFacade.listKrankheitFlags(TWO_WEEKS)),
+      ).toEqual([["SB_SICK_NO_SUBSTITUTE", WED, "Mia Beispiel"]]);
+    });
+
+    it("leaves out a child whose Stundenplan that date lies outside the Zuweisung, but not one without any Stundenplan", async () => {
+      const { user, profile } = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      const ben = await child("Ben", "Muster");
+      const lea = await child("Lea", "Probe");
+      // Mia: school 08–12, the Zuweisung only in the afternoon.
+      await createSchedule(mia.id, { startTime: "08:00", endTime: "12:00" });
+      await assign(mia.id, profile.id, 0, {
+        startTime: "13:00",
+        endTime: "15:00",
+      });
+      // Ben: no school on Mondays (a Stundenplan without a Monday block).
+      await createSchedule(ben.id, { weekday: 1 });
+      await assign(ben.id, profile.id, 0);
+      // Lea: no Stundenplan at all; the Zuweisung counts.
+      await assign(lea.id, profile.id, 0);
+      await sickDay(user.id, MON);
+
+      expect(
+        summary(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)),
+      ).toEqual([["SB_SICK_NO_SUBSTITUTE", MON, "Lea Probe"]]);
     });
 
     it("counts a Vertretung by an invited Schulbegleiter without an account as cover", async () => {
@@ -576,6 +644,22 @@ describeDb("Handlungsbedarf", () => {
       expect(summary(await HandlungsbedarfFacade.listOtherFlags(WEEK))).toEqual(
         [["SCHEDULE_BLOCK_UNASSIGNED", MON, "Ben Muster"]],
       );
+    });
+
+    it("follows the Zuweisung of the date: flagged once it ends or on a day the Schulbegleiter is not there", async () => {
+      const { profile } = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      await createSchedule(mia.id); // Mondays
+      await assign(mia.id, profile.id, 0);
+      await assignmentDay(mia.id, profile.id, MON);
+      await endAssignment(mia.id, profile.id, NEXT_MON);
+
+      expect(
+        summary(await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS)),
+      ).toEqual([
+        ["SCHEDULE_BLOCK_UNASSIGNED", MON, "Mia Beispiel"],
+        ["SCHEDULE_BLOCK_UNASSIGNED", NEXT_MON, "Mia Beispiel"],
+      ]);
     });
 
     it("is cleared by a Vertretung on that date only, on the first and the last day of the window too", async () => {

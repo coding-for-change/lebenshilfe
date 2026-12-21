@@ -10,52 +10,6 @@ import {
   runInChildrenTransaction,
   type EntrySlot,
 } from "@/lib/entry-overlap";
-import {
-  WEEKDAYS,
-  emptyAssignmentsByWeekday,
-  type AssignmentsByWeekday,
-} from "../weekday";
-
-export async function getAssignedChildren(userId: string) {
-  // A Schulbegleiter can have multiple ChildAssignment rows for the same
-  // child (one per weekday), so we dedupe by child id before returning.
-  const rows = await prisma.childAssignment.findMany({
-    where: { profile: { userId } },
-    include: { child: true },
-    orderBy: { child: { firstName: "asc" } },
-  });
-  const seen = new Set<string>();
-  const unique: (typeof rows)[number]["child"][] = [];
-  for (const r of rows) {
-    if (seen.has(r.child.id)) continue;
-    seen.add(r.child.id);
-    unique.push(r.child);
-  }
-  return unique;
-}
-
-// Returns the per-weekday list of children this Schulbegleiter is assigned
-// to. The DB stores `weekday` as Mon=0..Sun=6; we map each row into the
-// corresponding key on AssignmentsByWeekday and dedupe ids per day.
-export async function getAssignmentsByWeekday(
-  userId: string,
-): Promise<AssignmentsByWeekday> {
-  const rows = await prisma.childAssignment.findMany({
-    where: { profile: { userId } },
-    select: { childId: true, weekday: true },
-  });
-  const result = emptyAssignmentsByWeekday();
-  const seen: Record<string, Set<string>> = {};
-  for (const r of rows) {
-    const key = WEEKDAYS[r.weekday];
-    if (!key) continue;
-    const set = (seen[key] ??= new Set());
-    if (set.has(r.childId)) continue;
-    set.add(r.childId);
-    result[key].push(r.childId);
-  }
-  return result;
-}
 
 /** Sick days (live SICK entries) of several accounts in a range (inclusive). */
 export async function listSickDaysForUsers(

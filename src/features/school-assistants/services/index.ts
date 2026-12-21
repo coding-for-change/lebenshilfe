@@ -486,8 +486,9 @@ export async function linkUserToProfileByEmail(userId: string, email: string) {
 
 /**
  * A Schulbegleiter profile for a data-subject export: its fields, pool,
- * workshop attendances, assignments and Vertretungen, with only the name of
- * each child.
+ * workshop attendances, Zuweisung versions and one-day changes, the
+ * Vertretungen they covered and those in which they were replaced, with only
+ * the name of each child and of the other Schulbegleiter.
  */
 export async function findProfileForDataExport(
   where: { id: string } | { userId: string },
@@ -513,16 +514,36 @@ export async function findProfileForDataExport(
         select: { attendedOn: true, workshop: { select: { name: true } } },
         orderBy: { attendedOn: "asc" },
       },
-      assignments: {
+      assignmentPlans: {
         select: {
-          weekday: true,
-          startTime: true,
-          endTime: true,
-          tandem: true,
+          validFrom: true,
           createdAt: true,
           child: { select: { firstName: true, lastName: true } },
+          blocks: {
+            select: {
+              weekday: true,
+              startTime: true,
+              endTime: true,
+              tandem: true,
+              createdAt: true,
+            },
+            orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+          },
         },
-        orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+        orderBy: [{ validFrom: "asc" }, { createdAt: "asc" }],
+      },
+      assignmentDays: {
+        select: {
+          date: true,
+          createdAt: true,
+          updatedAt: true,
+          child: { select: { firstName: true, lastName: true } },
+          blocks: {
+            select: { startTime: true, endTime: true },
+            orderBy: { startTime: "asc" },
+          },
+        },
+        orderBy: [{ date: "asc" }, { createdAt: "asc" }],
       },
       substituteVertretungen: {
         select: {
@@ -531,6 +552,18 @@ export async function findProfileForDataExport(
           endTime: true,
           createdAt: true,
           child: { select: { firstName: true, lastName: true } },
+          replacedProfile: { select: { name: true } },
+        },
+        orderBy: [{ date: "asc" }, { startTime: "asc" }],
+      },
+      replacedVertretungen: {
+        select: {
+          date: true,
+          startTime: true,
+          endTime: true,
+          createdAt: true,
+          child: { select: { firstName: true, lastName: true } },
+          substituteProfile: { select: { name: true } },
         },
         orderBy: [{ date: "asc" }, { startTime: "asc" }],
       },

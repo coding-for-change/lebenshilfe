@@ -19,20 +19,70 @@ export async function findSickEventsInRange(from: Date, to: Date) {
   });
 }
 
-export async function findAssignmentsByUserIds(userIds: string[]) {
-  if (userIds.length === 0) return [];
-  const rows = await prisma.childAssignment.findMany({
-    where: { profile: { userId: { in: userIds } } },
-    select: {
-      weekday: true,
-      child: { select: { id: true, firstName: true, lastName: true } },
-      profile: { select: { userId: true } },
-    },
+/**
+ * Raw Zuweisung data for a range (read-only on the children's tables): the
+ * versions that can apply in the range (the one in effect at `from` per
+ * child and Schulbegleiter, plus versions starting within the range) and
+ * the dates changed for one Schulbegleiter in the range, each with the
+ * Schulbegleiter's account and the child's name. Optionally only of some
+ * accounts. Resolution happens in the facade.
+ */
+export async function findAssignmentSourcesInRange(
+  from: Date,
+  to: Date,
+  userIds?: string[],
+) {
+  if (userIds?.length === 0) return { plans: [], days: [] };
+  const ofUsers = userIds ? { profile: { userId: { in: userIds } } } : {};
+  const inEffectAtFrom = await prisma.assignmentPlan.groupBy({
+    by: ["childId", "profileId"],
+    where: { ...ofUsers, validFrom: { lte: from } },
+    _max: { validFrom: true },
   });
-  return rows.map(({ profile, ...rest }) => ({
-    ...rest,
-    userId: profile.userId as string,
-  }));
+  const select = {
+    childId: true,
+    profileId: true,
+    child: { select: { firstName: true, lastName: true } },
+    profile: { select: { userId: true } },
+  } as const;
+  const [plans, days] = await Promise.all([
+    prisma.assignmentPlan.findMany({
+      where: {
+        ...ofUsers,
+        OR: [
+          { validFrom: { gt: from, lte: to } },
+          ...inEffectAtFrom.flatMap((g) =>
+            g._max.validFrom
+              ? [
+                  {
+                    childId: g.childId,
+                    profileId: g.profileId,
+                    validFrom: g._max.validFrom,
+                  },
+                ]
+              : [],
+          ),
+        ],
+      },
+      select: {
+        ...select,
+        id: true,
+        validFrom: true,
+        blocks: {
+          select: { id: true, weekday: true, startTime: true, endTime: true },
+        },
+      },
+    }),
+    prisma.assignmentDay.findMany({
+      where: { ...ofUsers, date: { gte: from, lte: to } },
+      select: {
+        ...select,
+        date: true,
+        blocks: { select: { id: true, startTime: true, endTime: true } },
+      },
+    }),
+  ]);
+  return { plans, days };
 }
 
 export async function findVertretungenInRange(from: Date, to: Date) {
@@ -144,13 +194,6 @@ export async function findScheduleSourcesInRange(from: Date, to: Date) {
     }),
   ]);
   return { children, plans, days };
-}
-
-/** All child assignments (weekday-based). Used for unassigned-block detection. */
-export async function findAllAssignments() {
-  return prisma.childAssignment.findMany({
-    select: { childId: true, weekday: true },
-  });
 }
 
 /**

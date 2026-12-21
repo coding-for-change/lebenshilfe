@@ -50,8 +50,13 @@ async function run() {
       where: { childId: child.id, profileId: profile.id },
     });
     if (!existingAssignment) {
-      await prisma.childAssignment.create({
-        data: { childId: child.id, profileId: profile.id },
+      await prisma.assignmentPlan.create({
+        data: {
+          childId: child.id,
+          profileId: profile.id,
+          validFrom: new Date("2000-01-01T00:00:00.000Z"),
+          blocks: { create: { childId: child.id, profileId: profile.id } },
+        },
       });
     }
     console.log(

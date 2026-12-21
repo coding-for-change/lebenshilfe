@@ -59,14 +59,11 @@ export type Open = (url: string) => {
 /**
  * The parts of a database's schema that the copy of createWorkerDatabases()
  * must match, as information_schema describes them, with the migration
- * history. Column EXTRA leaves out DEFAULT_GENERATED: MySQL keeps that flag
- * on a column whose default expression a later migration dropped
- * (child.updatedAt), but SHOW CREATE TABLE cannot say so; without a
- * default it changes nothing.
+ * history.
  */
 const SCHEMA = [
   "SELECT TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_COLLATION, CREATE_OPTIONS FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1",
-  "SELECT TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, COLUMN_DEFAULT, IS_NULLABLE, COLUMN_TYPE, CHARACTER_SET_NAME, COLLATION_NAME, TRIM(REPLACE(EXTRA, 'DEFAULT_GENERATED', '')) AS EXTRA, GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1, 3",
+  "SELECT TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, COLUMN_DEFAULT, IS_NULLABLE, COLUMN_TYPE, CHARACTER_SET_NAME, COLLATION_NAME, EXTRA, GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1, 3",
   "SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, SUB_PART, INDEX_TYPE, IS_VISIBLE, EXPRESSION FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1, 2, 4",
   "SELECT r.TABLE_NAME, r.CONSTRAINT_NAME, r.REFERENCED_TABLE_NAME, r.UPDATE_RULE, r.DELETE_RULE, k.COLUMN_NAME, k.REFERENCED_COLUMN_NAME, k.REFERENCED_TABLE_SCHEMA = DATABASE() AS INSIDE FROM information_schema.REFERENTIAL_CONSTRAINTS r JOIN information_schema.KEY_COLUMN_USAGE k ON k.CONSTRAINT_SCHEMA = r.CONSTRAINT_SCHEMA AND k.CONSTRAINT_NAME = r.CONSTRAINT_NAME AND k.TABLE_NAME = r.TABLE_NAME WHERE r.CONSTRAINT_SCHEMA = DATABASE() ORDER BY 1, 2, k.ORDINAL_POSITION",
   "SELECT t.TABLE_NAME, c.CONSTRAINT_NAME, c.CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS c JOIN information_schema.TABLE_CONSTRAINTS t ON t.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND t.CONSTRAINT_NAME = c.CONSTRAINT_NAME WHERE c.CONSTRAINT_SCHEMA = DATABASE() ORDER BY 1, 2",
@@ -77,12 +74,41 @@ const SCHEMA = [
 const NOT_COPIED =
   "SELECT (SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = DATABASE()) + (SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()) + (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE()) + (SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE()) AS objects";
 
+/**
+ * The one difference the copy is allowed: child.updatedAt has no default,
+ * but MySQL still marks it DEFAULT_GENERATED in the migrated database,
+ * because a migration dropped its default expression
+ * (20260521202642_add_child_approved_hours and three later ones), and
+ * SHOW CREATE TABLE cannot express that mark. In strict SQL mode, which the
+ * app and Prisma use, it changes nothing: both databases refuse an insert
+ * without updatedAt. Without strict mode they differ: the migrated database
+ * fills in the current time, the copy a zero date. The mark on any other
+ * column, or on this one with a default, fails the comparison.
+ */
+export function withoutLeftoverDefaultMark(
+  column: Record<string, unknown>,
+): Record<string, unknown> {
+  if (
+    column.TABLE_NAME !== "child" ||
+    column.COLUMN_NAME !== "updatedAt" ||
+    column.COLUMN_DEFAULT !== null
+  ) {
+    return column;
+  }
+  const extra = String(column.EXTRA).replace("DEFAULT_GENERATED", "").trim();
+  return { ...column, EXTRA: extra };
+}
+
 /** The schema of the connected database as one text, to compare (SCHEMA). */
 async function schemaOf(connection: Connection): Promise<string[]> {
   const parts: string[] = [];
   for (const sql of SCHEMA) {
+    let rows = await connection.query(sql);
+    if (sql.includes("information_schema.COLUMNS")) {
+      rows = rows.map(withoutLeftoverDefaultMark);
+    }
     parts.push(
-      JSON.stringify(await connection.query(sql), (_key, value) =>
+      JSON.stringify(rows, (_key, value) =>
         typeof value === "bigint" ? value.toString() : value,
       ),
     );
@@ -101,9 +127,9 @@ async function schemaOf(connection: Connection): Promise<string[]> {
  * foreign keys point into the new database), then copies the rows of
  * _prisma_migrations. That takes a fraction of a second, where `prisma
  * migrate deploy` for each worker took 2 to 13 seconds. Then it compares
- * each copy with the test database (SCHEMA) and fails on any difference, and
- * it refuses a test database with views, triggers, routines or events,
- * which SHOW CREATE TABLE leaves out.
+ * each copy with the test database (SCHEMA) and fails on any difference but
+ * one (withoutLeftoverDefaultMark()), and it refuses a test database with
+ * views, triggers, routines or events, which SHOW CREATE TABLE leaves out.
  */
 export async function createWorkerDatabases(
   url: string,

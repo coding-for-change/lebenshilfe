@@ -14,16 +14,19 @@ const TEST_DATABASE = `${SERVER}/lebenshilfe_test`;
 /**
  * A MySQL server in memory, for createWorkerDatabases(): every statement
  * goes into `log` as "<database>: <sql>". Schema queries answer the same for
- * every database unless `schema` says otherwise.
+ * every database unless `schema` (or `columns`, for the columns) says
+ * otherwise.
  */
 function fakeServer({
   tables = ["_prisma_migrations", "child"],
   objects = 0,
   schema = () => "the schema",
+  columns,
 }: {
   tables?: string[];
   objects?: number;
   schema?: (database: string) => string;
+  columns?: (database: string) => Record<string, unknown>[];
 } = {}) {
   const log: string[] = [];
   const open: Open = (url) => {
@@ -41,6 +44,9 @@ function fakeServer({
         const show = /^SHOW CREATE TABLE `(\w+)`$/.exec(sql);
         if (show) {
           return [{ f0: show[1], f1: `CREATE TABLE \`${show[1]}\` (…)` }];
+        }
+        if (columns && sql.includes("information_schema.COLUMNS")) {
+          return columns(database);
         }
         return [{ schema: schema(database), sql }];
       },
@@ -101,6 +107,75 @@ describe("createWorkerDatabases", () => {
     );
     expect(log).toContain("lebenshilfe_w2_test: (closed)");
     expect(log.at(-1)).toBe("lebenshilfe_test: (closed)");
+  });
+
+  // The migrated database marks child.updatedAt DEFAULT_GENERATED although it
+  // has no default; the copy cannot (withoutLeftoverDefaultMark()).
+  const column = (table: string, name: string, extra: string) => ({
+    TABLE_NAME: table,
+    COLUMN_NAME: name,
+    COLUMN_DEFAULT: null,
+    COLUMN_TYPE: "datetime(3)",
+    EXTRA: extra,
+  });
+  const markedOnlyInTheTestDatabase =
+    (table: string, name: string) => (database: string) => [
+      column(
+        table,
+        name,
+        database === "lebenshilfe_test" ? "DEFAULT_GENERATED" : "",
+      ),
+    ];
+
+  it("accepts a copy without the leftover DEFAULT_GENERATED mark of child.updatedAt", async () => {
+    const { open } = fakeServer({
+      columns: markedOnlyInTheTestDatabase("child", "updatedAt"),
+    });
+
+    await expect(
+      createWorkerDatabases(TEST_DATABASE, 2, open),
+    ).resolves.toEqual([
+      `${SERVER}/lebenshilfe_w1_test`,
+      `${SERVER}/lebenshilfe_w2_test`,
+    ]);
+  });
+
+  it.each([
+    ["event", "updatedAt"],
+    ["child", "createdAt"],
+    ["session", "updatedAt"],
+  ])(
+    "fails when the copy lacks the DEFAULT_GENERATED mark of %s.%s",
+    async (table, name) => {
+      const { open } = fakeServer({
+        columns: markedOnlyInTheTestDatabase(table, name),
+      });
+
+      await expect(
+        createWorkerDatabases(TEST_DATABASE, 1, open),
+      ).rejects.toThrow(
+        "The copy lebenshilfe_w1_test of the test database lebenshilfe_test differs from it (information_schema.COLUMNS).",
+      );
+    },
+  );
+
+  it("fails when the copy lacks the mark of child.updatedAt while it has a default", async () => {
+    const { open } = fakeServer({
+      columns: (database) => [
+        {
+          ...column(
+            "child",
+            "updatedAt",
+            database === "lebenshilfe_test" ? "DEFAULT_GENERATED" : "",
+          ),
+          COLUMN_DEFAULT: "CURRENT_TIMESTAMP(3)",
+        },
+      ],
+    });
+
+    await expect(createWorkerDatabases(TEST_DATABASE, 1, open)).rejects.toThrow(
+      "differs from it (information_schema.COLUMNS).",
+    );
   });
 
   it("refuses a test database without migrations", async () => {

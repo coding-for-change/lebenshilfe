@@ -342,7 +342,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-21
 - **Decision:** A Vertretung whose day has several blocks (08:00–10:00 and 11:00–13:00) is recorded as one entry per block. "Neuer Eintrag" offers each block until the Schulbegleiter has an entry for the child that day whose time overlaps it, and no longer offers the Vertretung once every block has one. An entry that covers only part of a block (08:00–09:30) takes the whole block, as does an entry whose times differ a little from the plan (08:10–09:50): the overlap check refuses the block at that time anyway ([#478]). Time that is really missing can still be typed in with the child's name. Withdrawn entries don't count.
 - **Why:** The form hid the whole Vertretung after the first entry, so the second block had to be typed in by hand.
-- **Status:** Built in the entry form as a follow-up of [#469] (split days in the child's calendar, fixed in [#500]).
+- **Status:** Built in the entry form in [#515], a follow-up of [#469] (split days in the child's calendar, fixed in [#500]).
 
 ## 5. Master data
 
@@ -844,3 +844,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#507]: https://github.com/coding-for-change/lebenshilfe/pull/507
 [#509]: https://github.com/coding-for-change/lebenshilfe/pull/509
 [#511]: https://github.com/coding-for-change/lebenshilfe/pull/511
+[#515]: https://github.com/coding-for-change/lebenshilfe/pull/515

@@ -34,9 +34,18 @@ export type AdminUserRow = {
 export type AdminInvitationRow = {
   id: string;
   email: string;
+  // The name the admin entered: the invited person signs up with it, so the
+  // list shows it for checking. Null on an invitation sent before the name
+  // was stored.
+  name: string | null;
   role: Role;
   createdAt: string; // ISO
 };
+
+// What an open invitation is titled: the name it was sent with.
+function invitationTitle(invitation: AdminInvitationRow): string {
+  return invitation.name ?? "Ausstehende Einladung";
+}
 
 type CombinedRow =
   | { kind: "user"; key: string; data: AdminUserRow }
@@ -124,6 +133,7 @@ export function UserManagementTable({
                 );
               }
               return (
+                (row.data.name ?? "").toLowerCase().includes(q) ||
                 row.data.email.toLowerCase().includes(q) ||
                 row.data.role.toLowerCase().includes(q) ||
                 "eingeladen".includes(q)
@@ -145,7 +155,7 @@ export function UserManagementTable({
                       ? isSelf
                         ? `${row.data.name} (Sie)`
                         : row.data.name
-                      : "Ausstehende Einladung"
+                      : invitationTitle(row.data)
                   }
                   subtitle={row.data.email}
                   badges={
@@ -214,7 +224,7 @@ export function UserManagementTable({
                             />
                           ) : (
                             <NameCell
-                              name="Ausstehende Einladung"
+                              name={invitationTitle(row.data)}
                               email={row.data.email}
                             />
                           )}

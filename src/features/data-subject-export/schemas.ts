@@ -67,6 +67,8 @@ export type AccountSource = {
 
 export type InvitationSource = {
   email: string;
+  /** The name the admin entered (Admin and Hauptadmin invitations). */
+  name: string | null;
   role: string;
   createdAt: Date;
   expiresAt: Date;

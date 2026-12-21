@@ -1,7 +1,8 @@
 services:
   db:
-    # Pinned by digest for supply-chain integrity (F-18); Dependabot bumps it weekly.
-    image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+    # Percona Server 8.4 LTS, the same server as production. Pinned by digest for
+    # supply-chain integrity (F-18); Dependabot bumps it weekly.
+    image: percona/percona-server:8.4@sha256:b07e51c6f1875e52db619aca6cf2da877cadbc22185186396085ef51b3c657df
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: lebenshilfe
@@ -13,13 +14,16 @@ services:
     volumes:
       - mysql:/var/lib/mysql
     healthcheck:
+      # Over TCP: during its first start the image runs a temporary server that
+      # only listens on its socket, and a ping over the socket would report
+      # "healthy" before the root password is set.
       test:
         [
           "CMD",
           "mysqladmin",
           "ping",
           "-h",
-          "localhost",
+          "127.0.0.1",
           "-uroot",
           "-plebenshilfe",
         ]

@@ -153,7 +153,9 @@ export default async function globalSetup() {
         localMysql.name,
         localMysql.port,
         3306,
-        "/var/lib/mysql",
+        // Percona runs as the user mysql (uid 1001), not as root: it cannot
+        // write to a tmpfs that belongs to root.
+        "/var/lib/mysql:uid=1001,gid=1001",
         {
           MYSQL_ROOT_PASSWORD: localMysql.rootPassword,
           MYSQL_DATABASE: localMysql.database,

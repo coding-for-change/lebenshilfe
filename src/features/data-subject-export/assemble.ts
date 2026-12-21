@@ -643,6 +643,7 @@ export function assemblePersonExport(
 
   const einladungen = source.invitations.map((invitation) => ({
     email: invitation.email,
+    name: invitation.name,
     rolle: invitation.role,
     rolleBezeichnung: label(ROLES, invitation.role),
     angelegtAm: instant(invitation.createdAt),

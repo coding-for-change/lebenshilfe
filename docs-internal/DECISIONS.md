@@ -505,10 +505,10 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 
 ### Sign-up uses the name the admin entered
 
-- **Date:** 2026-12-18
-- **Decision:** When an invited person signs up, the app uses the name the admin entered for them (A2).
+- **Date:** 2026-12-21 (first decided 2026-12-18)
+- **Decision:** When an invited person signs up, the account gets the name the admin entered for them (A2): for an Admin or Hauptadmin the name from the invite dialog, stored with the invitation and kept when it is resent; for a Schulbegleiter the name in their profile, read at sign-up, so a correction made before then counts. The sign-up form shows the name locked, and the server ignores any other name a request sends. An admin invitation sent before the name was stored has none: that person types their name, as before. Once an invitation is used, replaced by a newer one or withdrawn, it keeps no copy of the name.
 - **Why:** Not recorded.
-- **Status:** Planned, as a fix after the hardening stack.
+- **Status:** Built in [#533].
 
 ## 8. Data protection
 
@@ -884,4 +884,5 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#517]: https://github.com/coding-for-change/lebenshilfe/pull/517
 [#519]: https://github.com/coding-for-change/lebenshilfe/pull/519
 [#520]: https://github.com/coding-for-change/lebenshilfe/pull/520
+[#533]: https://github.com/coding-for-change/lebenshilfe/pull/533
 [#535]: https://github.com/coding-for-change/lebenshilfe/pull/535

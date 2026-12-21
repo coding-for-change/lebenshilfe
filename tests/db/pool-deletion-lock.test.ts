@@ -7,7 +7,7 @@ import {
   createSchoolAssistant,
   describeDb,
   resetDatabase,
-  writeWhileLocked,
+  whileHeld,
 } from "./helpers";
 
 // Deleting a pool locks the pool row and its entries first
@@ -27,7 +27,7 @@ describeDb("pool deletion: the lock", () => {
     const unsigned = await createEntry({ userId: user.id, poolId: pool.id });
     const signatureKey = `signatures/events/${user.id}/confirm-1.png`;
 
-    const { outcome } = await writeWhileLocked(
+    const { outcome } = await whileHeld(
       (tx) => lockPoolForDeletion(pool.id, tx),
       () =>
         prisma.event.update({
@@ -47,7 +47,7 @@ describeDb("pool deletion: the lock", () => {
     const pool = await createPool();
     const { user } = await createSchoolAssistant();
 
-    const { outcome } = await writeWhileLocked(
+    const { outcome } = await whileHeld(
       (tx) => lockPoolForDeletion(pool.id, tx),
       () =>
         prisma.event.create({

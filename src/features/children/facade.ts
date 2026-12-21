@@ -37,6 +37,7 @@ import {
   createChild,
   createSchedule,
   createVertretungBlocks,
+  replaceVertretungBlocksOnWeekday,
   deleteAbsenceById,
   deleteAssignmentById,
   deleteChildById,
@@ -57,13 +58,15 @@ import {
   listAssignmentsForChild,
   listAssignmentsForUser,
   listChildren,
+  findScheduleById,
+  listScheduleBlocksForChildWeekday,
   listSchedulesForChild,
   listSchedulesForChildren,
   listVertretungenForUserAsSubstitute,
   listWorkEventsForChild,
   getEventDateBoundsForChild,
-  syncVertretungBlocksForChildWeekday,
   listWorkEventsForChildInRange,
+  runInScheduleTransaction,
   updateAssignment,
   updateChild,
   updateSchedule,
@@ -97,7 +100,11 @@ import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
-import { parseIsoDate, type IsoDate } from "@/lib/dates";
+import {
+  parseIsoDate,
+  todayBerlinUtcMidnight,
+  type IsoDate,
+} from "@/lib/dates";
 import { billedMinutes, type BilledEntry } from "@/lib/billed-minutes";
 import { isBilledEntryType } from "./billed-entries";
 
@@ -410,6 +417,52 @@ function toChildDeletionSummary(
   };
 }
 
+// ----- Stundenplan and Vertretungen -----------------------------------------
+
+type TimeBlock = { startTime: string; endTime: string };
+
+/**
+ * The time blocks of a Vertretung: the child's Stundenplan blocks of its
+ * weekday as they are, or, when the child has none that day, one block for
+ * the whole day, so the substitute can still book work for the child.
+ */
+function vertretungTimeBlocks(dayBlocks: TimeBlock[]): TimeBlock[] {
+  return dayBlocks.length > 0
+    ? dayBlocks
+    : [{ startTime: "00:00", endTime: "23:59" }];
+}
+
+const SCHEDULE_NOT_FOUND =
+  "Stundenplan-Eintrag nicht gefunden. Bitte die Ansicht neu laden.";
+
+/**
+ * Copies the child's Stundenplan of each of `weekdays` into its Vertretungen
+ * on that weekday dated `from` or later (today in Berlin by default), for
+ * every substitute of each date (#432). A weekday without a block left gives
+ * them the whole-day block (vertretungTimeBlocks). Vertretungen before `from`
+ * keep their times: they are what was planned for a day that has passed.
+ * Runs in the transaction of the Stundenplan change, after the child's lock,
+ * so the change and the copy commit together or not at all.
+ */
+async function copyStundenplanIntoVertretungen(
+  tx: Db,
+  childId: string,
+  weekdays: number[],
+  from: Date = todayBerlinUtcMidnight(),
+) {
+  for (const weekday of new Set(weekdays)) {
+    const dayBlocks = await listScheduleBlocksForChildWeekday(
+      childId,
+      weekday,
+      tx,
+    );
+    await replaceVertretungBlocksOnWeekday(
+      { childId, weekday, from, timeBlocks: vertretungTimeBlocks(dayBlocks) },
+      tx,
+    );
+  }
+}
+
 export const ChildrenFacade = {
   async list() {
     return listChildren();
@@ -511,25 +564,47 @@ export const ChildrenFacade = {
     return listSchedulesForChildren(childIds);
   },
 
+  // Each Stundenplan change is copied into the child's upcoming Vertretungen
+  // on the weekdays it touches, in the same transaction
+  // (copyStundenplanIntoVertretungen).
   async createSchedule(input: ScheduleInput) {
     const parsed = ScheduleSchema.parse(input);
-    const created = await createSchedule(parsed);
-    await syncVertretungBlocksForChildWeekday(created.childId, created.weekday);
-    return created;
+    return runInChildTransaction(parsed.childId, async (tx) => {
+      const created = await createSchedule(parsed, tx);
+      await copyStundenplanIntoVertretungen(tx, created.childId, [
+        created.weekday,
+      ]);
+      return created;
+    });
   },
 
   async updateSchedule(
     id: string,
     input: Partial<Omit<ScheduleInput, "childId">>,
   ) {
-    const updated = await updateSchedule(id, input);
-    await syncVertretungBlocksForChildWeekday(updated.childId, updated.weekday);
-    return updated;
+    return runInScheduleTransaction(id, async (tx) => {
+      const before = await findScheduleById(id, tx);
+      if (!before) throw new UserError(SCHEDULE_NOT_FOUND);
+      const updated = await updateSchedule(id, input, tx);
+      // A block moved to another weekday leaves its old weekday, too.
+      await copyStundenplanIntoVertretungen(tx, updated.childId, [
+        before.weekday,
+        updated.weekday,
+      ]);
+      return updated;
+    });
   },
 
   async deleteSchedule(id: string) {
-    const deleted = await deleteScheduleById(id);
-    await syncVertretungBlocksForChildWeekday(deleted.childId, deleted.weekday);
+    await runInScheduleTransaction(id, async (tx) => {
+      if (!(await findScheduleById(id, tx))) {
+        throw new UserError(SCHEDULE_NOT_FOUND);
+      }
+      const deleted = await deleteScheduleById(id, tx);
+      await copyStundenplanIntoVertretungen(tx, deleted.childId, [
+        deleted.weekday,
+      ]);
+    });
   },
 
   async listAbsences(childId: string) {
@@ -592,22 +667,16 @@ export const ChildrenFacade = {
     // Copy each Stundenplan block for this child+weekday exactly as-is.
     // The Schedule (Stundenplan) is the source of truth for WHEN the
     // Schulbegleiter works — the Zuweisung only records WHO.
-    const allSchedules = await listSchedulesForChild(parsed.childId);
-    const dayBlocks = allSchedules
-      .filter((s) => s.weekday === weekday)
-      .map((s) => ({ startTime: s.startTime, endTime: s.endTime }));
-
-    // Fallback: if no schedule rows exist, create a single whole-day block.
-    const timeBlocks =
-      dayBlocks.length > 0
-        ? dayBlocks
-        : [{ startTime: "00:00", endTime: "23:59" }];
+    const dayBlocks = await listScheduleBlocksForChildWeekday(
+      parsed.childId,
+      weekday,
+    );
 
     await createVertretungBlocks({
       childId: parsed.childId,
       substituteProfileId: parsed.substituteProfileId,
       date,
-      timeBlocks,
+      timeBlocks: vertretungTimeBlocks(dayBlocks),
     });
   },
 

@@ -27,7 +27,7 @@ import {
   ok,
   resetDatabase,
   signedEntry,
-  writeWhileLocked,
+  whileHeld,
 } from "./helpers";
 
 // #422: deleting a child must not make its signed hours unbillable. Whatever
@@ -499,7 +499,7 @@ describeDb("child deletion: the lock (#422)", () => {
     const unsigned = await createEntry({ userId: user.id, childId: child.id });
     const signatureKey = `signatures/events/${user.id}/confirm-1.png`;
 
-    const { outcome } = await writeWhileLocked(
+    const { outcome } = await whileHeld(
       (tx) => lockChildForDeletion(child.id, tx),
       () =>
         prisma.event.update({
@@ -517,7 +517,7 @@ describeDb("child deletion: the lock (#422)", () => {
   it("makes a new sick day for the child wait (child row)", async () => {
     const child = await createChild();
 
-    const { outcome } = await writeWhileLocked(
+    const { outcome } = await whileHeld(
       (tx) => lockChildForDeletion(child.id, tx),
       () => createAbsence(child.id),
     );
@@ -532,7 +532,7 @@ describeDb("child deletion: the lock (#422)", () => {
     const child = await createChild();
     const other = await createChild();
 
-    const { outcome } = await writeWhileLocked(
+    const { outcome } = await whileHeld(
       (tx) => lockChildForDeletion(child.id, tx),
       () => createAbsence(other.id),
     );

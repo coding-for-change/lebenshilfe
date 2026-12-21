@@ -6,7 +6,7 @@ import {
   createSchoolAssistant,
   describeDb,
   resetDatabase,
-  writeWhileLocked,
+  whileHeld,
 } from "./helpers";
 
 // Deleting a Schulbegleiter locks their profile and account rows first
@@ -24,7 +24,7 @@ describeDb("Schulbegleiter deletion: the lock", () => {
     const { user, profile } = await createSchoolAssistant();
     const child = await createChild();
 
-    const { outcome } = await writeWhileLocked(
+    const { outcome } = await whileHeld(
       (tx) => lockProfileForDeletion(profile.id, tx),
       () =>
         prisma.event.create({
@@ -48,7 +48,7 @@ describeDb("Schulbegleiter deletion: the lock", () => {
     const { profile } = await createSchoolAssistant();
     const child = await createChild();
 
-    const { outcome } = await writeWhileLocked(
+    const { outcome } = await whileHeld(
       (tx) => lockProfileForDeletion(profile.id, tx),
       () =>
         prisma.childAssignment.create({
@@ -67,7 +67,7 @@ describeDb("Schulbegleiter deletion: the lock", () => {
     const other = await createSchoolAssistant();
     const child = await createChild();
 
-    const { outcome } = await writeWhileLocked(
+    const { outcome } = await whileHeld(
       (tx) => lockProfileForDeletion(profile.id, tx),
       () =>
         prisma.event.create({

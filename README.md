@@ -95,6 +95,24 @@ Scripts in `scripts/` run with `npx tsx --tsconfig tsconfig.scripts.json`: serve
 starts with `import "server-only"`, which throws outside Next.js, and that tsconfig maps
 it to an empty stub for the scripts only.
 
+> [!NOTE]
+> **Upgrading from MySQL 8.0.** The local database runs Percona Server 8.4 LTS, the same
+> server as production (it was MySQL 8.0 before). A database volume that MySQL 8.0
+> created can't be reused: the new image runs as another user and stops at its first
+> start with a "Permission denied" error (and Compose keeps restarting it). Reset only
+> the database volume once, then load the test data again:
+>
+> ```bash
+> docker compose rm -sf db
+> docker volume ls --filter name=_mysql   # e.g. lebenshilfe_mysql
+> docker volume rm lebenshilfe_mysql      # the name the line above shows
+> npm run db:seed
+> ```
+>
+> `docker compose down -v` would also work, but it deletes the file storage volume
+> (uploaded signatures) too. Pull the new image first (`docker compose pull db`) if
+> Docker does not.
+
 > [!WARNING]
 > **Known issue: MinIO images are no longer available.** MinIO removed the
 > `minio/minio` and `minio/mc` images from Docker Hub, so `docker compose up` and
@@ -139,7 +157,7 @@ remove the old entry from your authenticator app afterwards.
 | Service      | URL / port                                       | Purpose                                         |
 | ------------ | ------------------------------------------------ | ----------------------------------------------- |
 | App          | [localhost:3000](http://localhost:3000)          | Next.js dev server                              |
-| MySQL 8      | `localhost:3306` (user `root`, pw `lebenshilfe`) | Database `lebenshilfe_dev`                      |
+| MySQL 8.4    | `localhost:3306` (user `root`, pw `lebenshilfe`) | Database `lebenshilfe_dev`                      |
 | Mailpit      | [localhost:8025](http://localhost:8025)          | Catches all outgoing mail (invitations, resets) |
 | MinIO        | [localhost:9001](http://localhost:9001)          | S3-compatible storage for signatures            |
 
@@ -155,7 +173,8 @@ npx vitest run src/lib/dates.test.ts   # single files; no database starts withou
 test, so they need a database of their own. Locally you need nothing but a running
 **Docker**: when a run includes files below `tests/db/` and `TEST_DATABASE_URL` is not set,
 the test run starts a throwaway MySQL container itself, with the same image as CI (read
-from `.github/workflows/ci.yml`: `mysql:8.0` with a pinned digest), the label
+from `.github/workflows/ci.yml`: `mysql:8.0` with a pinned digest; moving it to 8.4
+is still to do, see #542), the label
 `lebenshilfe-test-db=1` and a free port on 127.0.0.1. It waits for the health check,
 applies the migrations, runs the tests against it and removes the container with its
 volume when the run ends: after a pass or a failure, and on Ctrl-C, `SIGTERM` or `SIGHUP`,
@@ -314,7 +333,7 @@ video of every failed attempt.
 | -------------- | ----------------------------------------------------------------------------------------------- |
 | Framework      | [Next.js](https://nextjs.org/) 16 (App Router, Server Actions), React 19 with the React Compiler |
 | Language       | TypeScript                                                                                      |
-| Database       | MySQL 8 (Docker Compose locally)                                                                |
+| Database       | MySQL 8.4 (Percona Server, Docker Compose locally)                                              |
 | ORM            | [Prisma](https://www.prisma.io/) 6 with migrations in `prisma/migrations`                       |
 | Authentication | [Better Auth](https://www.better-auth.com/): invitation-based sign-up, TOTP two-factor           |
 | Validation     | [Zod](https://zod.dev/)                                                                         |

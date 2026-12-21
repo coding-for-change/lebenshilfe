@@ -378,6 +378,13 @@ const FIELDS: Field[] = [
     message: EMAIL,
     value: email,
   },
+  {
+    what: "the name on an invitation the facade sends",
+    schema: CreateInvitationSchema,
+    input: (name) => ({ email: "admin@example.test", role: "ADMIN", name }),
+    path: ["name"],
+    message: NAME,
+  },
 ];
 
 describe.each(FIELDS)(

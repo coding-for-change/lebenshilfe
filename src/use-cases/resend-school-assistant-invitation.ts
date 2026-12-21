@@ -9,6 +9,12 @@ export async function resendSchoolAssistantInvitationUseCase(
 ) {
   const actor = auditActor(await requireAdmin());
   const email = await SchoolAssistantsFacade.getEmailForResend(profileId);
-  await InvitationFacade.regenerateAndSend(actor, email, Role.SCHOOL_ASSISTANT);
+  // No name: sign-up reads the Schulbegleiter's name from their profile.
+  await InvitationFacade.regenerateAndSend(
+    actor,
+    email,
+    Role.SCHOOL_ASSISTANT,
+    null,
+  );
   return { success: true };
 }

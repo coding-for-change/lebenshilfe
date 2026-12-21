@@ -469,7 +469,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-21 (decided by the developer)
 - **Decision:** Every text addresses users with "Sie", Schulbegleiter and admins alike: messages, dialogs, hints, emails and help. Impersonal admin messages ("Bitte die Ansicht neu laden.") stay impersonal.
 - **Why:** One form throughout. The help, the emails and the legal texts already used "Sie"; about 20 app messages still used "du".
-- **Status:** Built in this change (PR number to follow).
+- **Status:** Built in [#509].
 
 ## 8. Data protection
 
@@ -824,3 +824,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#503]: https://github.com/coding-for-change/lebenshilfe/pull/503
 [#506]: https://github.com/coding-for-change/lebenshilfe/pull/506
 [#507]: https://github.com/coding-for-change/lebenshilfe/pull/507
+[#509]: https://github.com/coding-for-change/lebenshilfe/pull/509

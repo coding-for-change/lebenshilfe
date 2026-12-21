@@ -31,6 +31,11 @@ type Props = {
   entriesAwaitingConfirmation?: Array<Pick<Event, "date">>;
   /** Opens the confirmation of those entries. */
   onReviewCorrections?: () => void;
+  /**
+   * The Schulbegleiter's requests the admins have still to decide, with their
+   * day (YYYY-MM-DD).
+   */
+  openRequests?: Array<{ date: string }>;
 };
 
 export function TabMonat({
@@ -45,6 +50,7 @@ export function TabMonat({
   substituteOn = [],
   entriesAwaitingConfirmation = [],
   onReviewCorrections,
+  openRequests = [],
 }: Props) {
   const year = viewDate.getUTCFullYear();
   const month = viewDate.getUTCMonth() + 1;
@@ -70,6 +76,12 @@ export function TabMonat({
       ).length,
     [entriesAwaitingConfirmation, year, month],
   );
+
+  // The hand-over also waits until the admins have decided these (F11).
+  const openRequestCount = useMemo(() => {
+    const prefix = `${year}-${String(month).padStart(2, "0")}-`;
+    return openRequests.filter((r) => r.date.startsWith(prefix)).length;
+  }, [openRequests, year, month]);
 
   // Filter Vertretung days to the current month for the calendar.
   const monthSubstituteOn = useMemo(
@@ -169,6 +181,7 @@ export function TabMonat({
         substituteOn={monthSubstituteOn}
         awaitingConfirmationCount={awaitingConfirmationCount}
         onReviewCorrections={onReviewCorrections}
+        openRequestCount={openRequestCount}
       />
     </div>
   );

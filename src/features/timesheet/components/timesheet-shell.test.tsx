@@ -508,7 +508,10 @@ function unsignedEntry(id: string, isoDate: string): EntryWithChild {
 function renderApp(
   props: Pick<
     ComponentProps<typeof SchoolAssistantApp>,
-    "events" | "awaitingConfirmation"
+    | "events"
+    | "awaitingConfirmation"
+    | "pendingVertretungRequests"
+    | "pendingIndirectRequests"
   >,
 ) {
   render(
@@ -630,6 +633,53 @@ describe("SchoolAssistantApp: entries to confirm", () => {
       expect(
         screen.queryByRole("dialog", { name: "Freigabe — November 2026" }),
       ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// F11: the hand-over also waits until the admins have decided the month's
+// requests, of both kinds. A Vertretung matched at once is listed as decided
+// (RESOLVED) and doesn't count.
+describe("SchoolAssistantApp: the hand-over of a month with open requests", () => {
+  it("names the open requests of the month in the hand-over", async () => {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date("2026-12-15T12:00:00.000Z"),
+    });
+    try {
+      const user = userEvent.setup();
+      const request = (id: string, date: string) => ({
+        id,
+        date,
+        childNameText: "Lina B.",
+        startTime: "08:00",
+        endTime: "12:00",
+      });
+      renderApp({
+        events: [],
+        awaitingConfirmation: [],
+        pendingVertretungRequests: [
+          { ...request("open", "2026-11-03"), status: "PENDING" },
+          { ...request("matched", "2026-11-04"), status: "RESOLVED" },
+          { ...request("december", "2026-12-01"), status: "PENDING" },
+        ],
+        pendingIndirectRequests: [
+          { ...request("indirect", "2026-11-05"), note: "Elterngespräch" },
+        ],
+      });
+
+      await openTab(user, "Lehrer Ansicht");
+      await user.click(button("Vorheriger Monat"));
+      await user.click(button("An Lehrkraft übergeben"));
+      const handover = screen.getByRole("dialog", {
+        name: "Freigabe — November 2026",
+      });
+
+      expect(within(handover).getByRole("alert")).toHaveTextContent(
+        "Für diesen Monat sind noch 2 Anträge offen, die die Verwaltung zuordnen muss. Bitte warten Sie, bis sie zugeordnet sind.",
+      );
     } finally {
       vi.useRealTimers();
     }

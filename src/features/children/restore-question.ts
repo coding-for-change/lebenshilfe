@@ -1,4 +1,5 @@
 import type { IsoDate } from "@/lib/dates";
+import { MONTHS_LONG } from "@/lib/dates";
 import { formatDate } from "@/lib/utils";
 import { isBilledEntryType } from "./billed-entries";
 
@@ -49,6 +50,9 @@ function describe(version: RestoreWithdrawal, restored: RestoredEntry) {
   return `${what} (${when})`;
 }
 
+/** A month its Schulbegleiter has handed over to the teacher. */
+export type HandedOverMonth = { year: number; month: number };
+
 const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /**
@@ -58,17 +62,29 @@ const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
  * restored work or indirect entry comes back unsigned, so its Schulbegleiter
  * must confirm it before it is billed. Without other versions it is the old
  * question: only a signed entry that loses its signature asks.
+ * When the entry's month is already handed over to the teacher, the question
+ * says the restored entry is not in the signed month sum (even when it would
+ * not have asked otherwise). A warning only.
  */
 export function restoreQuestion(
   restored: RestoredEntry,
   withdrawals: RestoreWithdrawal[],
+  handedOver: HandedOverMonth | null = null,
 ): string | null {
   const billed = isBilledEntryType(restored.type);
   const losesSignature = restored.signed && billed;
+  const handedOverNote = handedOver
+    ? `Der ${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year} ist bereits an die Lehrkraft übergeben. Der wiederhergestellte Eintrag ist in der unterschriebenen Monatssumme nicht enthalten.`
+    : null;
   if (withdrawals.length === 0) {
-    return losesSignature
-      ? `Eintrag wiederherstellen?\n\nDie Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn ${restored.userName} ihn in der App neu bestätigt hat.`
-      : null;
+    const parts = ["Eintrag wiederherstellen?"];
+    if (losesSignature) {
+      parts.push(
+        `Die Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn ${restored.userName} ihn in der App neu bestätigt hat.`,
+      );
+    }
+    if (handedOverNote) parts.push(handedOverNote);
+    return parts.length > 1 ? parts.join("\n\n") : null;
   }
   const parts = ["Eintrag wiederherstellen?"];
   parts.push(
@@ -90,5 +106,6 @@ export function restoreQuestion(
       }bestätigen; bis dahin wird er nicht abgerechnet.`,
     );
   }
+  if (handedOverNote) parts.push(handedOverNote);
   return parts.join("\n\n");
 }

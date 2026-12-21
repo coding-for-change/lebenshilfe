@@ -30,6 +30,7 @@ import {
   auditRecords,
   createChild,
   createEntry,
+  createMonthlyReport,
   createSchoolAssistant,
   createUser,
   databaseSnapshot,
@@ -1001,6 +1002,34 @@ describeDb("taking back a correction", () => {
     expect([original.id, first.id]).toContain(live[0].id);
   });
 
+  // The restore question warns when the entry's month is already handed over
+  // (decided 2026-12-21): the restored entry is not in the signed month sum.
+  it("tells the admin which month is handed over when the restored entry's month is", async () => {
+    const original = await signedEntry();
+    actAs(admin);
+    ok(await deleteWorkEventAsAdminAction(original.id));
+
+    expect(ok(await previewRestoreWorkEventAsAdminAction(original.id))).toEqual(
+      { withdrawals: [], handedOverMonth: null },
+    );
+
+    // Only the month of the entry counts, and only the entry's own person.
+    await createMonthlyReport(sb.id, OCTOBER);
+    await createMonthlyReport(
+      (await createUser(Role.SCHOOL_ASSISTANT)).id,
+      NOVEMBER,
+    );
+    expect(
+      ok(await previewRestoreWorkEventAsAdminAction(original.id))
+        .handedOverMonth,
+    ).toBeNull();
+
+    await createMonthlyReport(sb.id, NOVEMBER);
+    expect(ok(await previewRestoreWorkEventAsAdminAction(original.id))).toEqual(
+      { withdrawals: [], handedOverMonth: NOVEMBER },
+    );
+  });
+
   // #396: the restore withdraws only what the admin was told. The
   // Schulbegleiter's confirmation takes no child lock, so it can sign the
   // correction between the restore's read and its write. The restore claims
@@ -1210,7 +1239,7 @@ describeDb("taking back a correction", () => {
     expect(await rejectCorrectionAction(correction.id)).toEqual({
       ok: false,
       error:
-        "Die Korrektur kann nicht abgelehnt werden: Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.",
+        "Die Korrektur kann nicht abgelehnt werden: Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte wenden Sie sich an die Verwaltung.",
     });
     expect(await databaseSnapshot()).toEqual(before);
     await expectBilledOnce(again.id);
@@ -1233,7 +1262,7 @@ describeDb("taking back a correction", () => {
     expect(results.find((r) => !r.ok)).toMatchObject({
       ok: false,
       error: expect.stringMatching(
-        /^Die Korrektur kann nicht (abgelehnt|zurückgenommen) werden: Sie ist gelöscht\.$/,
+        /^(Die Korrektur kann nicht abgelehnt werden: Die Korrektur wurde bereits zurückgenommen\.|Die Korrektur kann nicht zurückgenommen werden: Sie ist gelöscht\.)$/,
       ),
     });
     expect(

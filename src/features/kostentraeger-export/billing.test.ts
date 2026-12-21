@@ -1000,7 +1000,8 @@ describe("indirect hours and auffüllen", () => {
 
   // Decided 2026-12-21: nobody bills less than they logged. When the
   // approved hours are only a little above what was logged, a share can
-  // round down below what its Schulbegleiter logged; that sheet then bills
+  // round down below what its Schulbegleiter logged, a rare consequence of
+  // giving the hundredths left over by remainder only; that sheet then bills
   // what was logged, less than a hundredth above the share.
   it("per Schulbegleiter, bills what was logged when a share rounds down below it", async () => {
     withApprovedIndirect(2.67);
@@ -1062,8 +1063,8 @@ describe("indirect hours and auffüllen", () => {
     const documents = await perAssistant({ fillWithIndirect: true });
 
     // Logged 3 h + 5 h = 8 h, approved 6 h: max(8, 6) = 8.00 h combined.
-    // Shares of 6 h by 3 : 5 are 2.25 h and 3.75 h, each below what was
-    // logged, so the sheets bill 3.00 h and 5.00 h.
+    // Approved 6 h is less than the 8 h logged, so nothing is topped up and
+    // each sheet bills what was logged: 3.00 h and 5.00 h.
     expect(november.indirectHours).toBe(8);
     expect(documents.map((d) => d.months[0].indirectHours)).toEqual([3, 5]);
   });

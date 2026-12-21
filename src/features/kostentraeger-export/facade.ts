@@ -111,8 +111,9 @@ function isMoreThan(hundredths: number, minutes: number): boolean {
  *
  * The shares are whole hundredths, split by the largest remainder with ties
  * in sheet order (decided 2026-12-21; exact before, #410), so what the sheets
- * print adds up to what the combined export prints: 10 h between three is
- * 3,34 + 3,33 + 3,33 = 10,00, not 3,33 three times. What the sheets bill
+ * print adds up to what the combined export prints (but for the rare case
+ * below): 10 h between three is 3,34 + 3,33 + 3,33 = 10,00, not 3,33 three
+ * times. What the sheets bill
  * (buildMonth bills the share, or what was logged when that is more):
  * - Approved hours no more than was logged in the month: nothing is topped
  *   up, every share is 0 and each sheet bills what its Schulbegleiter
@@ -120,11 +121,15 @@ function isMoreThan(hundredths: number, minutes: number): boolean {
  *   rounded up could otherwise bill up to a hundredth more than was logged.)
  * - Approved hours more than was logged (always so when nobody logged
  *   indirect time): each sheet bills its share, and the shares add up to
- *   the approved hours, which the combined export bills. A share can round
- *   down below what its Schulbegleiter logged only when their part of the
- *   top-up is under a hundredth of an hour; that sheet then bills what was
- *   logged, less than a hundredth more than its share, and the sheets bill
- *   that much more than the combined export.
+ *   the approved hours, which the combined export bills. A rare
+ *   consequence of this simple rule (the hundredths left over go by
+ *   remainder only, not to whoever would fall below what they logged): a
+ *   share can round down below what its Schulbegleiter logged, only when
+ *   their part of the top-up is under a hundredth of an hour. That sheet
+ *   then prints and bills what was logged, less than a hundredth more than
+ *   its share, so the sheets bill up to 0,01 h per such Schulbegleiter more
+ *   than the combined export. With four or more sheets their printed values
+ *   can then also add up to 0,01 more (22,58 against 22,57).
  */
 function monthlyFillTargets(
   fillTarget: number | null,

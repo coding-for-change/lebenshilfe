@@ -441,14 +441,14 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-21 (first decided 2026-12-19)
 - **Decision:** The Krankheitsfälle and Weitere Fälle show a period, by default the last and the next 7 days (see "Handlungsbedarf shows a period of your choice"), for items such as a sick Schulbegleiter without a Vertretung. Items that need a person's look stay in a list of open items, however old, until an admin marks them handled (who, when) or the cause is gone. Changed 2026-12-21: was "next 7 days" (today plus the 6 days after it).
 - **Why:** Today's flags are worked out on every page load; looking only forward, older problems dropped out unseen, although work is only booked for today or earlier.
-- **Status:** The 7-day window was built in [#388], the period in the pull request of branch `feat/handlungsbedarf-date-range`; the open items are planned in [#423].
+- **Status:** The 7-day window was built in [#388], the period in [#535]; the open items are planned in [#423].
 
 ### Handlungsbedarf shows a period of your choice
 
 - **Date:** 2026-12-21
 - **Decision:** By default the page shows the last and the next 7 days around today's Berlin date, today included (today−7 to today+7, 15 days), and says so ("Zeitraum: 14.12.2026 – 28.12.2026"). The admin picks another period with presets ("Letzte und nächste 7 Tage", "Letzte 30 Tage", "Nächste 30 Tage", "Letzte 365 Tage", "Nächste 365 Tage", "Gesamter Zeitraum"; "Letzte N Tage" is today−N to today, "Nächste N Tage" today to today+N) or any start and end day in a calendar. The period lives in the URL (`?period=<preset>` or `?from=YYYY-MM-DD&to=YYYY-MM-DD`), so reloading, going back and links keep it; a preset counts from the day the page loads. A URL the page can't read (an unknown preset, a missing or impossible day, a day before 1900) shows the default; a period that ends before it starts is turned around rather than refused, as the calendar does with a second day before the first. "Gesamter Zeitraum" runs from the first to the last day in the data that can become an item (live sick days and work for a child, a child's sick days, Vertretungen, the day the first Stundenplan block was entered), and covers at least the default. Every kind of item follows the period, past days included, told in the past tense ("war krank"). A Stundenplan block without a Schulbegleiter is checked from the day the block was entered, using today's Zuweisungen, and at most 365 days after today; the page says so when the period reaches further. Open Vertretungs-Anträge and Indirekte Leistungen, and a missing Schweigepflichtsentbindung, show whatever the period.
 - **Why:** Work is booked for today or earlier, so past problems must be visible; a block repeats every week for ever, so without bounds a long period would list it thousands of times (with a year of data, 1900 to 9999 took 17.7 s and listed 2.1 million items before, 45 ms and 929 items after).
-- **Status:** Built in the pull request of branch `feat/handlungsbedarf-date-range`.
+- **Status:** Built in [#535].
 
 ### What becomes an open item
 
@@ -868,3 +868,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#514]: https://github.com/coding-for-change/lebenshilfe/pull/514
 [#515]: https://github.com/coding-for-change/lebenshilfe/pull/515
 [#517]: https://github.com/coding-for-change/lebenshilfe/pull/517
+[#535]: https://github.com/coding-for-change/lebenshilfe/pull/535

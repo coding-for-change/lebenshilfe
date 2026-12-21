@@ -131,7 +131,6 @@ export const AssignmentSchema = z.object({
   weekday: z.number().int().min(0).max(6),
   startTime,
   endTime,
-  tandem: z.boolean().default(false),
 });
 export type AssignmentInput = z.infer<typeof AssignmentSchema>;
 

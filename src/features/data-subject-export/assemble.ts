@@ -715,7 +715,6 @@ export function assemblePersonExport(
     wochentag: weekday(assignment.weekday),
     beginn: assignment.startTime,
     ende: assignment.endTime,
-    tandem: assignment.tandem,
     angelegtAm: instant(assignment.createdAt),
   }));
 
@@ -856,7 +855,6 @@ export function assembleChildExport(
     wochentag: weekday(assignment.weekday),
     beginn: assignment.startTime,
     ende: assignment.endTime,
-    tandem: assignment.tandem,
     angelegtAm: instant(assignment.createdAt),
   }));
 

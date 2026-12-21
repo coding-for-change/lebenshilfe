@@ -518,7 +518,6 @@ export async function findProfileForDataExport(
           weekday: true,
           startTime: true,
           endTime: true,
-          tandem: true,
           createdAt: true,
           child: { select: { firstName: true, lastName: true } },
         },

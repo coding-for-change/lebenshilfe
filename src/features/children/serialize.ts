@@ -9,7 +9,6 @@ export type SerializedAssignment = {
   weekday: number;
   startTime: string;
   endTime: string;
-  tandem: boolean;
 };
 
 export type SerializedSchedule = {
@@ -143,7 +142,6 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
       weekday: a.weekday,
       startTime: a.startTime,
       endTime: a.endTime,
-      tandem: a.tandem,
     })),
     schedules: c.schedules.map((s) => ({
       id: s.id,

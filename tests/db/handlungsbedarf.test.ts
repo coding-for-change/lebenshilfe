@@ -219,6 +219,29 @@ describeDb("Handlungsbedarf", () => {
       );
     });
 
+    it("flags the child of a sick Schulbegleiter once, though another Schulbegleiter is with the child at the same time", async () => {
+      // Two Schulbegleiter with one child at the same time (#453 removed the
+      // Tandem label of such assignments). Only a Vertretung counts as cover,
+      // so the healthy one does not clear the flag, and has none of their own.
+      const sick = await createSchoolAssistant();
+      const healthy = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      await assign(mia.id, sick.profile.id, 0);
+      await assign(mia.id, healthy.profile.id, 0);
+      await sickDay(sick.user.id, MON);
+
+      expect(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)).toEqual([
+        {
+          kind: "SB_SICK_NO_SUBSTITUTE",
+          date: MON,
+          sbUserId: sick.user.id,
+          sbName: sick.user.name,
+          childId: mia.id,
+          childName: "Mia Beispiel",
+        },
+      ]);
+    });
+
     it("counts a Vertretung by an invited Schulbegleiter without an account as cover", async () => {
       const { user, profile } = await createSchoolAssistant();
       const { profile: invited } = await createInvitedSchoolAssistant();

@@ -51,33 +51,6 @@ function child(
   return createChild({ firstName, lastName, ...data });
 }
 
-/**
- * An assistant of the map without its Tandem label. #453 removes the Tandem
- * checkbox and this label. Until then the payload still has it, so these
- * tests leave out only that field and compare every other one exactly.
- */
-function withoutTandemLabel(assistant: object): Record<string, unknown> {
-  const rest: Record<string, unknown> = { ...assistant };
-  delete rest.tandem;
-  return rest;
-}
-
-/** The map's data, each assistant without its Tandem label (#453). */
-function withoutTandemLabels<
-  T extends { schools: { children: { assistants: object[] }[] }[] },
->(data: T) {
-  return {
-    ...data,
-    schools: data.schools.map((s) => ({
-      ...s,
-      children: s.children.map((c) => ({
-        ...c,
-        assistants: c.assistants.map(withoutTandemLabel),
-      })),
-    })),
-  };
-}
-
 describeDb("admin map: getMapDataForDate", () => {
   let admin: TestUser;
 
@@ -95,7 +68,7 @@ describeDb("admin map: getMapDataForDate", () => {
       await assign(mia.id, profile.id, 0);
       actAs(await createUser(role));
 
-      expect(withoutTandemLabels(ok(await getMapDataForDate(MON)))).toEqual({
+      expect(ok(await getMapDataForDate(MON))).toEqual({
         date: MON,
         weekday: 0,
         schools: [
@@ -160,9 +133,9 @@ describeDb("admin map: getMapDataForDate", () => {
 
     expect(children).toHaveLength(1);
     expect(
-      children[0].assistants
-        .sort((a, b) => a.startTime.localeCompare(b.startTime))
-        .map(withoutTandemLabel),
+      children[0].assistants.sort((a, b) =>
+        a.startTime.localeCompare(b.startTime),
+      ),
     ).toEqual([
       {
         profileId: first.profile.id,

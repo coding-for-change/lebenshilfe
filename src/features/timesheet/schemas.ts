@@ -38,23 +38,12 @@ export const CreateEventSchema = z
     childIds: z.array(z.string().min(1)).default([]),
     startTime: startTimeSchema(INVALID_TIME_ERROR).optional(),
     endTime: endTimeSchema(INVALID_TIME_ERROR).optional(),
-    // A sick day's note keeps its own limit; the note on a work or indirect
-    // entry is checked below.
-    note: z.string().max(2000).optional(),
+    // Every note the Schulbegleiter writes on an entry, the one on their own
+    // sick day included (decided 2026-12-21; it took 2,000 before).
+    note: z.string().max(SHORT_TEXT_MAX_LENGTH, NOTE_TOO_LONG).optional(),
     signaturePngBase64: signatureSchema,
   })
   .superRefine((val, ctx) => {
-    if (
-      val.type !== "SICK" &&
-      val.note !== undefined &&
-      val.note.length > SHORT_TEXT_MAX_LENGTH
-    )
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["note"],
-        message: NOTE_TOO_LONG,
-      });
-
     const requireTimes = () => {
       if (!val.startTime)
         ctx.addIssue({

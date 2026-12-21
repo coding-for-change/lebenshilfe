@@ -56,6 +56,7 @@ export default async function LandingPage() {
     allChildren,
     pendingVertretungRequests,
     pendingIndirectRequests,
+    poolSchoolHolidays,
   ] = await Promise.all([
     TimesheetFacade.getEventsInRange(user.id, rangeStart, rangeEnd),
     // Not cut to the range above: an admin can restore or correct an entry of
@@ -73,6 +74,7 @@ export default async function LandingPage() {
     ChildrenFacade.list(),
     VertretungRequestsFacade.listForUser(user.id, rangeStart, rangeEnd),
     VertretungRequestsFacade.listIndirectForUser(user.id, rangeStart, rangeEnd),
+    TimesheetFacade.listPoolSchoolHolidays(user.id),
   ]);
 
   // Resolve each assigned child's school holiday-plan ranges so the day view can
@@ -116,6 +118,7 @@ export default async function LandingPage() {
         email: user.email,
       }}
       inPool={!!profile?.poolId}
+      poolSchoolHolidays={poolSchoolHolidays}
       assignedChildren={assignedChildren}
       events={events}
       awaitingConfirmation={awaitingConfirmation}

@@ -43,6 +43,11 @@ import {
   updateHolidayEntryAction,
   updateHolidayPlanAction,
 } from "@/features/holiday-plans/actions";
+import {
+  assignHolidayPlanAction,
+  createSchoolAction,
+  updateSchoolAction,
+} from "@/features/schools/actions";
 import { DELETION_CONFIRMATION_PHRASE } from "@/features/school-assistants/schemas";
 import type { ActionResult } from "@/lib/action-result";
 import { actAs } from "../session";
@@ -52,6 +57,7 @@ import {
   createChild,
   createEntry,
   createHolidayPlan,
+  createSchool,
   createSchoolAssistant,
   createUser,
   databaseSnapshot,
@@ -678,6 +684,42 @@ const changes: Change[] = [
       });
       await signedInAdmin();
       return () => deleteHolidayEntryAction(plan.holidays[0].id);
+    },
+  },
+  // A school's holiday plan (decided 2026-12-21)
+  {
+    name: "admin assigns a holiday plan to schools",
+    arrange: async () => {
+      const plan = await createHolidayPlan();
+      const first = await createSchool();
+      const second = await createSchool({
+        holidayPlanId: (await createHolidayPlan()).id,
+      });
+      await signedInAdmin();
+      return () =>
+        assignHolidayPlanAction({
+          schoolIds: [first.id, second.id],
+          holidayPlanId: plan.id,
+        });
+    },
+  },
+  {
+    name: "admin removes a school's holiday plan in its details",
+    arrange: async () => {
+      const school = await createSchool({
+        holidayPlanId: (await createHolidayPlan()).id,
+      });
+      await signedInAdmin();
+      return () => updateSchoolAction(school.id, { holidayPlanId: null });
+    },
+  },
+  {
+    name: "admin creates a school with a holiday plan",
+    arrange: async () => {
+      const plan = await createHolidayPlan();
+      await signedInAdmin();
+      return () =>
+        createSchoolAction({ name: "Schule am Hang", holidayPlanId: plan.id });
     },
   },
 ];

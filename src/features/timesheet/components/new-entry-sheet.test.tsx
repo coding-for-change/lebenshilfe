@@ -29,7 +29,10 @@ import {
 } from "../weekday";
 import type { ChildOption } from "./children-filter";
 import { NewEntrySheet } from "./new-entry-sheet";
-import type { ChildSchoolHolidayItem } from "./timesheet-shell";
+import type {
+  ChildSchoolHolidayItem,
+  PoolSchoolHolidayItem,
+} from "./timesheet-shell";
 
 // The Server Actions the form calls (through runAction), replaced by mocks the
 // tests control. The date field tests never save; the saving tests set what
@@ -313,6 +316,7 @@ type SheetData = Pick<
   | "events"
   | "inPool"
   | "childSchoolHolidays"
+  | "poolSchoolHolidays"
 >;
 
 /**
@@ -1203,6 +1207,11 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     await user.click(
       screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
     );
+    // At most 191 characters, like every other note (decided 2026-12-21).
+    expect(screen.getByLabelText("Notiz (optional)")).toHaveAttribute(
+      "maxLength",
+      "191",
+    );
     await user.type(screen.getByLabelText("Notiz (optional)"), "Arzttermin");
     await user.click(saveButton());
 
@@ -1699,6 +1708,95 @@ describe("NewEntrySheet on a day the child's school is off", () => {
     await user.type(screen.getByLabelText("Name des Kindes"), "Ida Neu");
 
     await waitFor(() => expect(screen.queryByText(OFF)).toBeNull());
+    expect(saveButton()).toBeEnabled();
+  });
+});
+
+// Pool work follows the plan of the pool's school, as direct work for a child
+// follows the plan of the child's school (decided 2026-12-21). The form shows
+// the day as off before anything is signed; the server refuses it too.
+describe("NewEntrySheet for pool work on a day the pool's school is off", () => {
+  const OFF = "Am 1. Dezember ist schulfrei (Pädagogischer Tag).";
+  const DAY_OFF: PoolSchoolHolidayItem = {
+    name: "Pädagogischer Tag",
+    startDate: "2026-12-01",
+    endDate: "2026-12-01",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    save.createPoolWorkEvent.mockResolvedValue({
+      ok: true,
+      data: { createdCount: 1, signatureKey: "k" },
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("says that the day is off and takes no pool work", () => {
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      inPool: true,
+      poolSchoolHolidays: [DAY_OFF],
+    });
+
+    sheet.openOn(TUESDAY);
+
+    expect(screen.getByText(OFF)).toBeVisible();
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it("takes pool work on the day before", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      inPool: true,
+      poolSchoolHolidays: [DAY_OFF],
+    });
+    sheet.openOn("2026-11-30");
+
+    expect(screen.queryByText(/ist schulfrei/)).toBeNull();
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createPoolWorkEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ date: "2026-11-30" }),
+    );
+  });
+
+  it("still takes the Schulbegleiter's own sick day", async () => {
+    save.createEvent.mockResolvedValue({
+      ok: true,
+      data: { createdCount: 1, signatureKey: "k" },
+    });
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      inPool: true,
+      poolSchoolHolidays: [DAY_OFF],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Krank" }));
+    await user.click(
+      screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
+    );
+
+    expect(screen.queryByText(OFF)).toBeNull();
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "SICK", date: TUESDAY }),
+    );
+  });
+
+  it("leaves a Schulbegleiter outside a pool alone", () => {
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      poolSchoolHolidays: [DAY_OFF],
+    });
+
+    sheet.openOn(TUESDAY);
+
+    expect(screen.queryByText(OFF)).toBeNull();
     expect(saveButton()).toBeEnabled();
   });
 });

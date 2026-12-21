@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/mail";
 import { uploadSignaturePng } from "@/lib/storage";
-import { Role } from "@/generated/prisma";
+import { EventType, Role } from "@/generated/prisma";
 import {
+  createEventAction,
   createIndirectEventByNameAction,
   submitMonthlyReportAction,
 } from "@/features/timesheet/actions";
@@ -110,6 +111,43 @@ describeDb("text longer than its database column (#401)", () => {
     });
     expect(await databaseSnapshot()).toEqual(before);
     expect(uploadSignaturePng).not.toHaveBeenCalled();
+  });
+
+  // The note on the Schulbegleiter's own sick day took 2,000 characters
+  // before; it keeps to 191 like every other note now (decided 2026-12-21).
+  describe("the note on the Schulbegleiter's own sick day", () => {
+    const sickDay = (note: string) =>
+      createEventAction({
+        type: "SICK",
+        date: MONDAY,
+        childIds: [],
+        note,
+        signaturePngBase64: SIGNATURE,
+      });
+
+    it("is refused at 192 characters with a message, and nothing is stored, no signature image either", async () => {
+      actAs(sb);
+      const before = await databaseSnapshot();
+
+      expect(await sickDay(text(192))).toEqual({
+        ok: false,
+        error: "Die Notiz ist zu lang (höchstens 191 Zeichen).",
+      });
+
+      expect(await databaseSnapshot()).toEqual(before);
+      expect(uploadSignaturePng).not.toHaveBeenCalled();
+    });
+
+    it("is stored in full at 191 characters", async () => {
+      actAs(sb);
+      const note = text(191);
+
+      ok(await sickDay(note));
+
+      expect(
+        await prisma.event.findFirstOrThrow({ where: { userId: sb.id } }),
+      ).toMatchObject({ type: EventType.SICK, note });
+    });
   });
 
   describe("the supervisor's name at the monthly handover", () => {
@@ -254,6 +292,64 @@ describeDb("text longer than its database column (#401)", () => {
       );
 
       expect(await liveEntry()).toMatchObject({ note: shortened });
+    });
+  });
+
+  // The same for an own sick day whose note was stored before the limit of
+  // 191 characters (decided 2026-12-21): it stays as long as the change
+  // sends it back as it was.
+  describe("an admin's change of an own sick day whose note was stored before the limit", () => {
+    const LONG_NOTE = text(500);
+    let entryId: string;
+
+    beforeEach(async () => {
+      entryId = (
+        await signedEntry({
+          userId: sb.id,
+          type: EventType.SICK,
+          date: MONDAY,
+          startTime: null,
+          endTime: null,
+          note: LONG_NOTE,
+        })
+      ).id;
+      actAs(admin);
+    });
+
+    it("saves a change of the day with the note sent back as it was", async () => {
+      ok(
+        await updateWorkEventAsAdminAction(entryId, {
+          version: await shownVersion(entryId),
+          date: "2026-11-03",
+          note: LONG_NOTE,
+        }),
+      );
+
+      const live = await prisma.event.findFirstOrThrow({
+        where: { deleted: false },
+      });
+      expect(live).toMatchObject({
+        type: EventType.SICK,
+        date: new Date("2026-11-03T00:00:00.000Z"),
+        note: LONG_NOTE,
+      });
+    });
+
+    it("refuses a changed note longer than 191 characters, and changes nothing", async () => {
+      const version = await shownVersion(entryId);
+      const before = await databaseSnapshot();
+
+      expect(
+        await updateWorkEventAsAdminAction(entryId, {
+          version,
+          note: text(192),
+        }),
+      ).toEqual({
+        ok: false,
+        error: "Der Hinweis ist zu lang (höchstens 191 Zeichen).",
+      });
+
+      expect(await databaseSnapshot()).toEqual(before);
     });
   });
 

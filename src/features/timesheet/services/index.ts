@@ -12,7 +12,10 @@ import {
   runInChildrenTransaction,
   type EntrySlot,
 } from "@/lib/entry-overlap";
-import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
+import {
+  findHolidayOfChild as findChildHoliday,
+  findHolidayOfPool as findPoolHoliday,
+} from "@/lib/entry-holiday";
 import {
   WEEKDAYS,
   emptyAssignmentsByWeekday,
@@ -176,6 +179,47 @@ export async function findHolidayOfChild(
   db: Db = prisma,
 ) {
   return findChildHoliday(db, childId, date);
+}
+
+/**
+ * The holiday of the plan of the pool's school that covers the day, or null
+ * (src/lib/entry-holiday.ts).
+ */
+export async function findHolidayOfPool(
+  poolId: string,
+  date: Date,
+  db: Db = prisma,
+) {
+  return findPoolHoliday(db, poolId, date);
+}
+
+/**
+ * The holidays of the plan of the school of the Schulbegleiter's pool, by
+ * start date; none for someone in no pool, or a school without a plan.
+ */
+export async function listPoolSchoolHolidays(userId: string) {
+  const profile = await prisma.schoolAssistantProfile.findUnique({
+    where: { userId },
+    select: {
+      pool: {
+        select: {
+          school: {
+            select: {
+              holidayPlan: {
+                select: {
+                  holidays: {
+                    select: { name: true, startDate: true, endDate: true },
+                    orderBy: { startDate: "asc" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  return profile?.pool?.school.holidayPlan?.holidays ?? [];
 }
 
 // One row per child, created one by one (not createMany) so every entry's id

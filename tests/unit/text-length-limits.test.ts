@@ -38,7 +38,8 @@ import { InviteAdminUserSchema } from "@/features/users/schemas";
 import { CreateInvitationSchema } from "@/features/invitations/schemas";
 
 // Every name, e-mail address, school address and Place ID, and every note on
-// a time entry, holds at most 191 characters (#401): what Prisma's `String`
+// a time entry (the Schulbegleiter's own sick day included, decided
+// 2026-12-21), holds at most 191 characters (#401): what Prisma's `String`
 // holds on MySQL. Before, the inputs allowed 200 or 2,000 characters, or had
 // no limit, so a longer value passed validation and then failed in the
 // database with the generic error. Each field is tested at the server
@@ -101,6 +102,20 @@ const FIELDS: Field[] = [
       childIds: ["child-1"],
       startTime: "13:00",
       endTime: "14:00",
+      note,
+      signaturePngBase64: SIGNATURE,
+    }),
+    path: ["note"],
+    message: NOTE,
+  },
+  {
+    // It took 2,000 characters before (decided 2026-12-21).
+    what: "the note on the Schulbegleiter's own sick day",
+    schema: CreateEventSchema,
+    input: (note) => ({
+      type: "SICK",
+      date: MONDAY,
+      childIds: [],
       note,
       signaturePngBase64: SIGNATURE,
     }),
@@ -390,23 +405,3 @@ describe.each(FIELDS)(
     });
   },
 );
-
-// A sick day's note is not a note on a time entry: it keeps its limit of
-// 2,000 characters, like a child's sick report.
-describe("the note on a Schulbegleiter's own sick day", () => {
-  const sickDay = (note: string) =>
-    CreateEventSchema.safeParse({
-      type: "SICK",
-      date: MONDAY,
-      childIds: [],
-      note,
-      signaturePngBase64: SIGNATURE,
-    });
-
-  it("still takes 2,000 characters and refuses 2,001", () => {
-    expect(sickDay("x".repeat(2000)).error?.issues).toBeUndefined();
-    expect(sickDay("x".repeat(2001)).error?.issues).toEqual([
-      expect.objectContaining({ path: ["note"] }),
-    ]);
-  });
-});

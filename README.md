@@ -293,9 +293,14 @@ Coverage only shows that code ran, so the gate can't see:
 ### End-to-end tests
 
 A small Playwright suite checks that the core flows work together in a real browser,
-against a production build: a Schulbegleiter records and signs work on a phone, the
-Hauptadmin signs in with 2FA and exports the Einsatznachweis as XLSX, and the access
-rules hold. Everything a unit or database test can check belongs in `tests/` (Vitest).
+against a production build: signing in and out (2FA and its first setup for admins),
+"Passwort vergessen", recording and signing work on a phone (overlaps refused, indirect
+service), an admin's correction that the Schulbegleiter signs or rejects, the hand-over
+of a month, the Einsatznachweis as XLSX and PDF (with unsigned entries, per
+Schulbegleiter), and the access rules. Specs in `e2e/admin/` run in a desktop browser,
+those in `e2e/schulbegleiter/` on a phone; a flow across both roles opens the other
+role's browser next to it and lives in the folder of the role that starts it.
+Everything a unit or database test can check belongs in `tests/` (Vitest).
 The suite is a required check: the `e2e` job in CI must pass before a pull request can
 be merged.
 
@@ -308,7 +313,10 @@ The run builds the app and starts it on a free port; the tests start once its lo
 page answers. It starts a throwaway MySQL and S3 server (RustFS) in Docker, with their
 data in memory, waits until their health checks pass, and removes them afterwards.
 Every setting the app reads is overridden with a test value from `e2e/env.ts`, so your
-`.env` does not apply, and no mail leaves the machine. A unit test
+`.env` does not apply. Mail goes to a small SMTP catcher that the run starts on this
+machine (`e2e/mail.ts`), where the tests read it (the reset link), so no mail leaves
+the machine. The password-reset tests make the app ask Have I Been Pwned about the new
+password, as in production. A unit test
 (`tests/unit/e2e-env.test.ts`) fails when the app starts reading a variable that is
 not listed there. Every test empties the database and seeds its own data
 (`e2e/seed.ts`, accounts in `e2e/test-data.ts`), so the tests pass in any order. The

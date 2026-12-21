@@ -10,6 +10,7 @@ import {
   runInChildrenTransaction,
   type EntrySlot,
 } from "@/lib/entry-overlap";
+import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
 import { isBilledEntryType } from "../billed-entries";
 import {
   entryAudit,
@@ -514,6 +515,18 @@ export async function listEntryVersions(
  */
 export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
   return findEntriesOverlapping(db, slot);
+}
+
+/**
+ * The holiday of the plan of the child's school that covers the day, or null
+ * (src/lib/entry-holiday.ts, #424).
+ */
+export async function findHolidayOfChild(
+  childId: string,
+  date: Date,
+  db: Db = prisma,
+) {
+  return findChildHoliday(db, childId, date);
 }
 
 /** The live, unsigned entries that replace one of `ids` (open corrections). */

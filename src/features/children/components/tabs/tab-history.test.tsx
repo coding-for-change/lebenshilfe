@@ -1,4 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   afterAll,
@@ -819,3 +825,109 @@ describe.each(["Europe/Berlin", ...NON_BERLIN_TIME_ZONES])(
     });
   },
 );
+
+// No direct work on a day the child's school is off (#424). The dialog says
+// so at the date before anything is saved: for a new entry, and for a work
+// entry moved to such a day. An entry that already lies on such a day can
+// still be corrected there, and indirect service can be moved onto it.
+describe("TabHistory: a day the child's school is off", () => {
+  const OFF = "Am 19. Oktober ist schulfrei (Herbstferien).";
+  const childWithHolidays = {
+    ...child,
+    school: {
+      id: "school-1",
+      name: "Schule am Deich",
+      address: null,
+      placeId: null,
+      lat: null,
+      lng: null,
+      holidays: [
+        {
+          name: "Herbstferien",
+          startDate: "2026-10-19",
+          endDate: "2026-10-30",
+        },
+      ],
+    },
+  } as unknown as SerializedChild;
+
+  function showWithHolidays(events: HistoryEvent[]) {
+    listEvents.mockResolvedValue({
+      ok: true,
+      data: { year: 2026, month: 11, earliest: null, events },
+    });
+    render(
+      <TabHistory
+        child={childWithHolidays}
+        schoolAssistantOptions={[{ id: "sb-1", name: "Sam Muster" }]}
+      />,
+    );
+  }
+
+  const dateField = () =>
+    screen
+      .getByRole("dialog")
+      .querySelector<HTMLInputElement>('input[type="date"]')!;
+  const saveButton = () =>
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Speichern",
+    });
+
+  function pickDate(value: string) {
+    fireEvent.change(dateField(), { target: { value } });
+  }
+
+  it("says that a new entry's day is off, and saves nothing", async () => {
+    const user = userEvent.setup();
+    showWithHolidays([]);
+    await screen.findByText("Keine Einträge in diesem Zeitraum.");
+    await user.click(screen.getByRole("button", { name: "Eintrag" }));
+
+    pickDate("2026-10-19");
+
+    expect(dateField()).toHaveAccessibleDescription(OFF);
+    expect(saveButton()).toBeDisabled();
+
+    pickDate("2026-11-02");
+
+    expect(screen.queryByText(OFF)).toBeNull();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it("says so for a work entry moved to such a day, not for one that lies there already", async () => {
+    const user = userEvent.setup();
+    showWithHolidays([
+      liveEntry({ id: "school-day", date: "2026-11-02", signed: true }),
+      liveEntry({ id: "holiday", date: "2026-10-20", signed: true }),
+    ]);
+    const [onSchoolDay, onHoliday] = await screen.findAllByRole("button", {
+      name: "Eintrag bearbeiten",
+    });
+
+    await user.click(onSchoolDay);
+    pickDate("2026-10-19");
+    expect(screen.getByText(OFF)).toBeVisible();
+    expect(saveButton()).toBeDisabled();
+    await user.keyboard("{Escape}");
+
+    await user.click(onHoliday);
+    expect(dateField()).toHaveValue("2026-10-20");
+    expect(screen.queryByText(/ist schulfrei/)).toBeNull();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it("lets indirect service move onto such a day", async () => {
+    const user = userEvent.setup();
+    showWithHolidays([
+      liveEntry({ id: "indirect", type: "INDIRECT", date: "2026-11-02" }),
+    ]);
+    await user.click(
+      await screen.findByRole("button", { name: "Eintrag bearbeiten" }),
+    );
+
+    pickDate("2026-10-19");
+
+    expect(screen.queryByText(OFF)).toBeNull();
+    expect(saveButton()).toBeEnabled();
+  });
+});

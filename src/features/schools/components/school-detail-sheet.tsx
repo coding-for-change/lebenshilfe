@@ -19,6 +19,7 @@ import type { UpdateSchoolInput } from "../schemas";
 import type { SerializedSchool } from "../serialize";
 import { SchoolAutocomplete, type SchoolValue } from "./school-autocomplete";
 import { SchoolPreview } from "./school-preview";
+import { NoHolidayPlanWarning } from "./no-holiday-plan-warning";
 
 const FORM_ID = "school-detail-form";
 
@@ -185,13 +186,7 @@ export function SchoolDetailSheet({
                   holidayPlans.find(
                     (p) => p.id === editor.form?.holidayPlanId,
                   ) ?? null;
-                if (!selectedPlan) {
-                  return (
-                    <p className="text-sm text-muted-foreground">
-                      Kein Ferienplan zugewiesen.
-                    </p>
-                  );
-                }
+                if (!selectedPlan) return <NoHolidayPlanWarning />;
                 if (selectedPlan.holidays.length === 0) {
                   return (
                     <p className="text-sm text-muted-foreground">

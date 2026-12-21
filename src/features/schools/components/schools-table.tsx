@@ -24,6 +24,7 @@ import {
 import { SchoolWizard } from "./school-wizard";
 import { SchoolDetailSheet } from "./school-detail-sheet";
 import { SchoolRowActions } from "./school-row-actions";
+import { NoHolidayPlanWarning } from "./no-holiday-plan-warning";
 import { assignHolidayPlanAction } from "../actions";
 import type { SerializedSchool } from "../serialize";
 
@@ -219,7 +220,13 @@ export function SchoolsTable({ schools, holidayPlans }: Props) {
                         </TableCell>
                         <TableCell className="font-medium">{s.name}</TableCell>
                         <TableCell>{s.address ?? "—"}</TableCell>
-                        <TableCell>{s.holidayPlan?.name ?? "—"}</TableCell>
+                        <TableCell>
+                          {s.holidayPlan ? (
+                            s.holidayPlan.name
+                          ) : (
+                            <NoHolidayPlanWarning compact />
+                          )}
+                        </TableCell>
                         <TableCell className="text-center tabular-nums">
                           {s.childrenCount}
                         </TableCell>

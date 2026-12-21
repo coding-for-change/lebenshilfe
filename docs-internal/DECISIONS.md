@@ -105,21 +105,28 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-19 (first decided 2026-12-18)
 - **Decision:** Direct work on a public holiday or a school holiday of the child's school is refused, for Schulbegleiter and admins, also when a correction moves an entry onto such a day. The message names the holiday. Public and school holidays are the same thing in the data: entries of the school's holiday plan.
 - **Why:** The child has no school that day.
-- **Status:** Planned in [#424]. Entries already stored on such days show in Handlungsbedarf ([#423]).
+- **Status:** Built in the fix of [#424]: the Schulbegleiter's work entry, a Vertretung with a matched name and the admin's assignment of a Vertretung request, the admin's new entry and a correction that moves a work entry to another day. The entry forms show the day as off before anything is signed. Entries already stored on such days are not touched; they are to show in Handlungsbedarf ([#423]).
 
 ### Indirect hours on a holiday, and direct work on a child's sick day, are allowed but flagged
 
 - **Date:** 2026-12-19
 - **Decision:** Indirect hours on a public or school holiday, and direct work recorded on a day the child is reported sick, are accepted. They show in Handlungsbedarf for an admin to check. Indirect hours on a child's sick day are not flagged. Changed 2026-12-19: was any work on a sick day.
 - **Why:** Flag rather than block where blocking adds friction (as with indirect hours for any child, section 6): plans and sick reports can be wrong or late, and the admin decides.
-- **Status:** Planned in [#424] and [#423].
+- **Status:** Accepting them is built (the fix of [#424] refuses only direct work); the flags are planned in [#423].
 
 ### No built-in list of public holidays
 
 - **Date:** 2026-12-19
 - **Decision:** The app ships no list of public holidays; admins enter them in the holiday plans. A school without a holiday plan gets a warning, on the school and in Handlungsbedarf.
 - **Why:** The holiday plans are the one source of work-free days (see "Public holidays go into the holiday plans").
-- **Status:** Planned in [#424].
+- **Status:** The warning on the school (schools list and school details) is built in the fix of [#424]; the one in Handlungsbedarf is planned in [#423].
+
+### What the holiday check leaves alone
+
+- **Date:** 2026-12-21
+- **Decision:** The holiday check covers only the ways new direct work for a child is made or moved to another day. It leaves pool work (it has no child), a restore, taking back or rejecting a correction, and a correction that keeps the entry's day, so an entry stored before the rule can still be corrected. A Vertretung whose name matches no child is checked when the admin assigns it. Plan and holiday names are free text and go into the audit log only as present or changed.
+- **Why:** The decisions of [#424] name new entries and corrections moved onto such a day; the issue comments don't decide pool work.
+- **Status:** Proposed in the fix of [#424].
 
 ### A signature that can't be loaded gives a warning
 
@@ -309,7 +316,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-19
 - **Decision:** Deleting a holiday plan that schools still use is refused, with the number of schools. Creating, renaming and deleting a plan, and creating, changing and deleting a holiday, are written to the audit log.
 - **Why:** Holiday plans decide which days can be recorded and billed.
-- **Status:** Planned in [#424].
+- **Status:** Built in the fix of [#424].
 
 ### Changing a holiday updates only the fields that are sent
 

@@ -84,4 +84,9 @@ export type VertretungPrefillResult =
       endTime: string | null;
       vorviertelstunde: boolean;
       nachviertelstunde: boolean;
+      /**
+       * Only when the child's school is off that day (#424): the refusal
+       * that saving the Vertretung would give, for the form to show first.
+       */
+      schoolOff?: string;
     };

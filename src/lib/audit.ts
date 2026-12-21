@@ -89,6 +89,15 @@ export const AUDIT_ACTIONS = [
   "USER_REMOVED",
   "SCHOOL_ASSISTANT_DELETED",
   "SIGNATURE_FILES_DELETED",
+  // Holiday plans and their holidays: they decide on which days direct work
+  // can be recorded and billed (#424). Dates with their values; the names
+  // only as present or changed (free text, see the rules above).
+  "HOLIDAY_PLAN_CREATED",
+  "HOLIDAY_PLAN_UPDATED",
+  "HOLIDAY_PLAN_DELETED",
+  "HOLIDAY_CREATED",
+  "HOLIDAY_UPDATED",
+  "HOLIDAY_DELETED",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -102,7 +111,9 @@ export type AuditObjectType =
   | "SchoolAssistantProfile"
   | "Session"
   | "Child"
-  | "Pool";
+  | "Pool"
+  | "HolidayPlan"
+  | "HolidayPlanEntry";
 
 export type AuditDetails = Prisma.InputJsonObject;
 

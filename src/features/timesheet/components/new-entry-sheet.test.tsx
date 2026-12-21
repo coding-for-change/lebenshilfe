@@ -29,6 +29,7 @@ import {
 } from "../weekday";
 import type { ChildOption } from "./children-filter";
 import { NewEntrySheet } from "./new-entry-sheet";
+import type { ChildSchoolHolidayItem } from "./timesheet-shell";
 
 // The Server Actions the form calls (through runAction), replaced by mocks the
 // tests control. The date field tests never save; the saving tests set what
@@ -311,6 +312,7 @@ type SheetData = Pick<
   | "substituteOn"
   | "events"
   | "inPool"
+  | "childSchoolHolidays"
 >;
 
 /**
@@ -1558,3 +1560,145 @@ describe.each(NON_BERLIN_TIME_ZONES)(
     });
   },
 );
+
+// No direct work on a day the child's school is off (#424): a public or
+// school holiday of the plan of the child's school. The form shows the child
+// as off, so nobody fills in and signs an entry the server refuses anyway.
+// Indirect service stays possible.
+describe("NewEntrySheet on a day the child's school is off", () => {
+  const OFF = "Am 1. Dezember ist schulfrei (Pädagogischer Tag).";
+  const dayOff = (childId: string): ChildSchoolHolidayItem => ({
+    childId,
+    name: "Pädagogischer Tag",
+    startDate: "2026-12-01",
+    endDate: "2026-12-01",
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    save.createEvent.mockResolvedValue({
+      ok: true,
+      data: { createdCount: 1, signatureKey: "k" },
+    });
+    save.createIndirectEventByName.mockResolvedValue({
+      ok: true,
+      data: { status: "CREATED" },
+    });
+    save.lookupVertretungPrefill.mockResolvedValue({
+      ok: true,
+      data: { matched: false },
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("shows the day's only child as off and takes no direct work for it", () => {
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      childSchoolHolidays: [dayOff(CHILD.id)],
+    });
+
+    sheet.openOn(TUESDAY);
+
+    expect(screen.getByText(OFF)).toBeVisible();
+    expect(screen.getByText("Kind:").parentElement).toHaveTextContent(
+      "Kind: Lina Beispielkind",
+    );
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it("takes direct work again on the day before", () => {
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      childSchoolHolidays: [dayOff(CHILD.id)],
+    });
+
+    sheet.openOn("2026-11-30");
+
+    expect(screen.queryByText(/ist schulfrei/)).toBeNull();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it("shows another child as off, and saves direct work for the child with school", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      assignedChildren: [CHILD, TOM],
+      assignmentsByWeekday: {
+        ...emptyAssignmentsByWeekday(),
+        tue: [CHILD.id, TOM.id],
+      },
+      childSchoolHolidays: [dayOff(TOM.id)],
+    });
+    sheet.openOn(TUESDAY);
+
+    const tom = screen.getByRole("checkbox", { name: /Tom Testkind/ });
+    expect(tom).toBeDisabled();
+    expect(tom.closest("label")).toHaveTextContent(
+      "Tom Testkindschulfrei (Pädagogischer Tag)",
+    );
+    expect(saveButton()).toBeDisabled();
+    await user.click(
+      screen.getByRole("checkbox", { name: "Lina Beispielkind" }),
+    );
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ childIds: [CHILD.id] }),
+    );
+  });
+
+  it("still takes indirect service for the child", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      childSchoolHolidays: [dayOff(CHILD.id)],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Indirekt" }));
+    await user.type(screen.getByLabelText("Notiz (Pflicht)"), "Förderplan");
+
+    expect(screen.queryByText(OFF)).toBeNull();
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createIndirectEventByName).toHaveBeenCalledWith(
+      expect.objectContaining({
+        childNameText: "Lina Beispielkind",
+        date: TUESDAY,
+      }),
+    );
+  });
+
+  it("shows a typed Vertretung's child as off and takes no Vertretung for it", async () => {
+    save.lookupVertretungPrefill.mockResolvedValue({
+      ok: true,
+      data: {
+        matched: true,
+        startTime: "08:00",
+        endTime: "12:00",
+        vorviertelstunde: false,
+        nachviertelstunde: false,
+        schoolOff: OFF,
+      },
+    });
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    await user.type(screen.getByLabelText("Name des Kindes"), "Max Muster");
+
+    expect(await screen.findByText(OFF)).toBeVisible();
+    expect(saveButton()).toBeDisabled();
+
+    // Another name, whose child has school that day.
+    save.lookupVertretungPrefill.mockResolvedValue({
+      ok: true,
+      data: { matched: false },
+    });
+    await user.clear(screen.getByLabelText("Name des Kindes"));
+    await user.type(screen.getByLabelText("Name des Kindes"), "Ida Neu");
+
+    await waitFor(() => expect(screen.queryByText(OFF)).toBeNull());
+    expect(saveButton()).toBeEnabled();
+  });
+});

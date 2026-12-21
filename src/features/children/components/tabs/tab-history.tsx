@@ -54,6 +54,7 @@ import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
 import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
 import { isBilledEntryType } from "../../billed-entries";
+import { holidayOn, holidayRefusal } from "@/lib/school-holiday";
 
 type Props = {
   child: SerializedChild;
@@ -458,8 +459,21 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     });
   };
 
+  // Direct work on a day the child's school is off (a public or school
+  // holiday of its plan) is refused (#424): a new entry, or an entry moved
+  // to such a day. The form says so before anything is saved. An entry that
+  // already lies on such a day can still be corrected there.
+  const movesWork =
+    !editingEvent ||
+    (editingEvent.type === "WORK" && formData.date !== editingEvent.date);
+  const offDay = movesWork
+    ? holidayOn(child.school?.holidays ?? [], formData.date)
+    : null;
+  const schoolOff = offDay ? holidayRefusal(formData.date, offDay.name) : null;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (schoolOff) return;
     startTransition(async () => {
       try {
         if (editingEvent) {
@@ -715,6 +729,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                aria-label="Eintrag bearbeiten"
                                 onClick={() => handleOpenEdit(r)}
                               >
                                 <Pencil className="h-4 w-4" />
@@ -791,10 +806,22 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                   type="date"
                   required
                   value={formData.date}
+                  aria-invalid={schoolOff ? true : undefined}
+                  aria-describedby={
+                    schoolOff ? "history-entry-school-off" : undefined
+                  }
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, date: e.target.value }))
                   }
                 />
+                {schoolOff && (
+                  <p
+                    id="history-entry-school-off"
+                    className="rounded-md border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                  >
+                    {schoolOff}
+                  </p>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="flex flex-col gap-2">
@@ -841,7 +868,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                 </Button>
                 <Button
                   type="submit"
-                  disabled={isPending}
+                  disabled={isPending || Boolean(schoolOff)}
                 >
                   {isPending && (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />

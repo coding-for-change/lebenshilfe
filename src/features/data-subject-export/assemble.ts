@@ -312,6 +312,16 @@ const SCHOOL_HOLIDAY_PLAN_RECORD: DetailRule = {
   changes: { holidayPlanId: fromTo("value") },
 };
 
+// An admin's change of a child's sick-day note (decided 2026-12-21): the
+// sick day's date, and whether it had and has a note; never the note itself.
+// The record names the child, so it is in the child's export.
+const CHILD_ABSENCE_NOTE_RECORD: DetailRule = {
+  date: "value",
+  hadNote: "value",
+  hasNote: "value",
+  changedWithoutContent: "value",
+};
+
 export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
   SIGN_IN_SUCCEEDED: { method: "value", secondFactor: "value" },
   SIGN_IN_FAILED: { stage: "value", method: "value", reason: "value" },
@@ -389,6 +399,7 @@ export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
   HOLIDAY_UPDATED: HOLIDAY_RECORD,
   HOLIDAY_DELETED: HOLIDAY_RECORD,
   SCHOOL_HOLIDAY_PLAN_CHANGED: SCHOOL_HOLIDAY_PLAN_RECORD,
+  CHILD_ABSENCE_NOTE_UPDATED: CHILD_ABSENCE_NOTE_RECORD,
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

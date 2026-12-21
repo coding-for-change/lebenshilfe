@@ -7,6 +7,7 @@ import {
   deleteWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
   takeBackCorrectionAsAdminAction,
+  updateAbsenceNoteAction,
   updateSickDayAsAdminAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
@@ -56,6 +57,7 @@ import { actAs } from "../session";
 import {
   SIGNATURE,
   assign,
+  createAbsence,
   createChild,
   createEntry,
   createHolidayPlan,
@@ -752,6 +754,21 @@ const changes: Change[] = [
       await signedInAdmin();
       return () =>
         createSchoolAction({ name: "Schule am Hang", holidayPlanId: plan.id });
+    },
+  },
+  // A child's sick-day note (decided 2026-12-21)
+  {
+    name: "admin changes the note of a child's sick day",
+    arrange: async () => {
+      const absence = await createAbsence((await createChild()).id, {
+        note: "Fieber",
+      });
+      await signedInAdmin();
+      return () =>
+        updateAbsenceNoteAction(absence.id, {
+          version: absence.updatedAt.toISOString(),
+          note: "Arzttermin",
+        });
     },
   },
 ];

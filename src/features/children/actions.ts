@@ -13,6 +13,7 @@ import type {
   CreateChildInput,
   DeleteChildInput,
   ScheduleInput,
+  UpdateAbsenceNoteInput,
   UpdateChildInput,
   UpdateVertretungInput,
   VertretungInput,
@@ -141,6 +142,18 @@ export const deleteAbsenceAction = serverAction(async (id: string) => {
   revalidatePath(ROUTE);
   return { success: true as const };
 });
+
+// "Notiz bearbeiten" on a child's sick day: admins only, for any sick day,
+// whoever reported it (decided 2026-12-21). Recorded in the audit log without
+// the note's text (ChildrenFacade.updateAbsenceNote).
+export const updateAbsenceNoteAction = serverAction(
+  async (id: string, input: UpdateAbsenceNoteInput) => {
+    const actor = auditActor(await requireAdmin());
+    await ChildrenFacade.updateAbsenceNote(actor, id, input);
+    revalidatePath(ROUTE);
+    return { success: true as const };
+  },
+);
 
 export const listWorkEventsForChildAction = serverAction(
   async (childId: string, query?: HistoryQuery) => {

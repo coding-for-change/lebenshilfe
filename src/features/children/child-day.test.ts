@@ -86,6 +86,39 @@ describe("buildChildDay", () => {
     expect(d.tint).toBeNull();
   });
 
+  it("covers only the part of a block inside the Zuweisung windows", () => {
+    const d = day({
+      blocks: [{ id: "b1", startTime: "08:00", endTime: "13:00" }],
+      assignments: [
+        { ...anna, id: "a1", startTime: "08:00", endTime: "09:00" },
+        { ...anna, id: "a2", startTime: "11:00", endTime: "12:00" },
+      ],
+      pastUntil: 0,
+    });
+
+    // Anna is named once, however many windows she has in the block.
+    expect(d.planBoxes[0].coverers).toEqual([
+      { name: "Anna", vertretung: false },
+    ]);
+    expect(fills(d)).toEqual([
+      "planAssigned 08:00-09:00",
+      "planUnassigned 09:00-11:00",
+      "planAssigned 11:00-12:00",
+      "planUnassigned 12:00-13:00",
+    ]);
+  });
+
+  it("counts only the assigned part as missing once the time is over", () => {
+    const d = day({
+      assignments: [{ ...anna, startTime: "10:00", endTime: "12:00" }],
+    });
+
+    expect(fills(d)).toEqual([
+      "planUnassigned 08:00-10:00",
+      "planMissing 10:00-12:00",
+    ]);
+  });
+
   it("leaves a block without Zuweisung on a date without one", () => {
     const d = day({ assignments: [] });
     expect(d.planBoxes[0].coverers).toEqual([]);

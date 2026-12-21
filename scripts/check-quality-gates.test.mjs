@@ -2975,11 +2975,37 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
     'run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80';
   const PR_IF =
     "if: ${{ !cancelled() && github.event_name == 'pull_request' }}";
+  // NEL (U+0085): a line break for YAML parsers of the libyaml family, but
+  // not for this check, which splits lines at \n only.
+  const NEL = String.fromCharCode(0x85);
+  const TAB = String.fromCharCode(0x09);
+  const VERTICAL_TAB = String.fromCharCode(0x0b);
+  const CHANGED_LINES_NAME = "- name: Check coverage of changed lines";
+  const E2E_TESTS_NAME = "- name: Build the app and run the E2E tests";
+  const HIDDEN_KEEP_GOING = `${CHANGED_LINES_NAME}${NEL}        continue-on-error: true`;
+  const HIDDEN_NEVER = `${E2E_TESTS_NAME}${NEL}        if: ` + "${{ false }}";
+
   // An approval cannot cover a weakening, nor any change but another value
   // of one line: [what, job, change of ci.yml and the canonical copy, the
   // entry's change, why the entry has no route (null when the entry alone
   // cannot tell), why the line has none].
   it.each([
+    [
+      "a gate step's name that hides `continue-on-error: true` after a NEL",
+      "test",
+      (text) => replace(text, CHANGED_LINES_NAME, HIDDEN_KEEP_GOING),
+      { from: CHANGED_LINES_NAME, to: HIDDEN_KEEP_GOING },
+      NO_ROUTE.notOneValue,
+      NO_ROUTE.notOneValue,
+    ],
+    [
+      "the browser-test step's name that hides `if: ${{ false }}` after a NEL",
+      "e2e",
+      (text) => replace(text, E2E_TESTS_NAME, HIDDEN_NEVER),
+      { from: E2E_TESTS_NAME, to: HIDDEN_NEVER },
+      NO_ROUTE.notOneValue,
+      NO_ROUTE.notOneValue,
+    ],
     [
       "a lower --min",
       "test",
@@ -3240,6 +3266,9 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
     ["a reserved character", "@ubuntu-24.04"],
     ["a directive", "%ubuntu-24.04"],
     ["a flow separator", ",ubuntu-24.04"],
+    ["a NEL, a line break for YAML", `ubuntu-24.04${NEL}    if: false`],
+    ["a tab", `ubuntu${TAB}24.04`],
+    ["another control character", `ubuntu${VERTICAL_TAB}24.04`],
   ])(
     "fail: an approved value that YAML could read as more than one value: %s",
     (_, value) => {

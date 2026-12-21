@@ -1671,9 +1671,16 @@ function lineKinds(lines) {
   });
 }
 
+// A control character (a tab too) or a line break other than \n, where this
+// check splits lines: YAML parsers of the libyaml family also break lines at
+// NEL (U+0085), so a value with one could hide a key such as
+// `continue-on-error: true` on a line of its own.
+const CONTROL_OR_BREAK = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+
 /** Whether YAML reads a value (lineKinds()) as one value, on its line. */
 const isOneValue = (value) =>
   value !== "" &&
+  !CONTROL_OR_BREAK.test(value) &&
   (QUOTED_VALUE.test(value) || !STARTS_WITH_INDICATOR.test(value));
 
 /** Why no approval can change a line of the frozen job `id`, or null when one can. */
@@ -1694,7 +1701,7 @@ export const NO_ROUTE = {
     `\`${key}:\` decides whether or how a step runs, and no approval can change ${FROZEN_KEYS.map((frozen) => `\`${frozen}:\``).join(", ")}`,
   opensBlock: "the line opens a block",
   notOneValue:
-    "its value is empty (the key of the lines below it) or starts with a YAML indicator (such as `*`, `&`, `!`, `{`, `[`, or a quote that does not close on its line), so YAML could read it as more than this line's value",
+    "its value is empty (the key of the lines below it), holds a control character or an invisible line break (such as a tab or NEL, U+0085), or starts with a YAML indicator (such as `*`, `&`, `!`, `{`, `[`, or a quote that does not close on its line), so YAML could read it as more than this line's value",
   elsewhere:
     "the job has the new line on another line too, or had it before this change (as when a line is added, removed or moved), and an entry names its line only by its text, so it could not say which of them it is for; no approval can allow this, but the code owner can still make the change, with a deliberate change to how this check compares",
 };

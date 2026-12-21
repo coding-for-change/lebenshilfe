@@ -261,7 +261,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-21
 - **Decision:** "Eintrag" in the child's Historie lists every Schulbegleiter by their profile, as the Zuweisung and the Vertretung on the same page do, also those whose invitation is still open. The new entry is saved for the account of the person picked, unsigned, and waits for their confirmation. For a Schulbegleiter whose invitation is open (no account yet, so nobody could confirm the entry) nothing is saved: „Schulbegleitung nicht gefunden oder Einladung noch offen.“, as for an admin's sick day. To confirm: whether the list should leave out or mark those whose invitation is open.
 - **Why:** The list held profile ids and the entry took account ids, so no new entry could be saved (a database error, found by the browser tests of [#547]). Every admin screen now picks a Schulbegleiter by profile, and the server finds the account.
-- **Status:** Built in [#TBD].
+- **Status:** Built in [#548].
 
 ### Admins enter and correct a Schulbegleiter's own sick day; the Schulbegleiter signs it
 
@@ -920,3 +920,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#544]: https://github.com/coding-for-change/lebenshilfe/pull/544
 [#546]: https://github.com/coding-for-change/lebenshilfe/pull/546
 [#547]: https://github.com/coding-for-change/lebenshilfe/pull/547
+[#548]: https://github.com/coding-for-change/lebenshilfe/pull/548

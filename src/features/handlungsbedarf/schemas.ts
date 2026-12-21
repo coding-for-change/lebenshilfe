@@ -8,8 +8,9 @@ export type ProblemFlag =
   | MissingSchweigepflichtFlag;
 
 /**
- * Krankheit: SB is sick on a date but one of their normally-assigned children
- * has no ChildVertretung covering it.
+ * Krankheit: SB is sick on a date but a child they are assigned to that
+ * date has no ChildVertretung replacing them (or an older one replacing
+ * everyone).
  */
 export type SbSickNoSubstituteFlag = {
   kind: "SB_SICK_NO_SUBSTITUTE";

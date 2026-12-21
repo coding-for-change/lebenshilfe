@@ -185,9 +185,19 @@ export const HandlungsbedarfFacade = {
       ),
     ]);
 
-    const coverageKey = new Set(
-      vertretungen.map((v) => `${v.childId}|${isoDate(v.date)}`),
-    );
+    // Who is replaced per (child, date): a Vertretung covers the
+    // Schulbegleiter it names; an older one without a name covers everyone.
+    const replacedByChildDate = new Map<string, Set<string | null>>();
+    for (const v of vertretungen) {
+      const key = `${v.childId}|${isoDate(v.date)}`;
+      const replaced = replacedByChildDate.get(key) ?? new Set();
+      replaced.add(v.replacedProfileId);
+      replacedByChildDate.set(key, replaced);
+    }
+    const isReplaced = (childId: string, date: string, profileId: string) => {
+      const replaced = replacedByChildDate.get(`${childId}|${date}`);
+      return !!replaced && (replaced.has(null) || replaced.has(profileId));
+    };
     // The child's Stundenplan of a date, where it has one.
     const scheduleByChildDate = new Map(
       schedules.days.map((d) => [
@@ -199,7 +209,7 @@ export const HandlungsbedarfFacade = {
     // Zuweisung windows per (account, date, child).
     const windows = new Map<
       string,
-      { childId: string; childName: string; spans: Span[] }
+      { childId: string; childName: string; profileId: string; spans: Span[] }
     >();
     for (const s of slots) {
       if (!s.userId) continue;
@@ -207,6 +217,7 @@ export const HandlungsbedarfFacade = {
       const entry = windows.get(key) ?? {
         childId: s.childId,
         childName: s.childName,
+        profileId: s.profileId,
         spans: [],
       };
       entry.spans.push({ start: s.start, end: s.end });
@@ -218,7 +229,7 @@ export const HandlungsbedarfFacade = {
       const date = isoDate(ev.date);
       for (const [key, w] of windows) {
         if (!key.startsWith(`${ev.userId}|${date}|`)) continue;
-        if (coverageKey.has(`${w.childId}|${date}`)) continue;
+        if (isReplaced(w.childId, date, w.profileId)) continue;
         // Nothing to cover when the child's Stundenplan that date lies
         // outside the Zuweisung (or there is no school). Without any
         // Stundenplan the Zuweisung alone counts.

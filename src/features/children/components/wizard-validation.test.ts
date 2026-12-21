@@ -74,17 +74,21 @@ describe("validateWizardStep", () => {
     });
 
     it.each([
-      ["bescheid", 5000],
-      ["bemerkung", 5000],
-      ["sbIb", 200],
-    ] as const)("refuses a %s longer than %i characters", (field, max) => {
-      expect(validateWizardStep(1, form({ [field]: "x".repeat(max) }))).toBe(
-        null,
-      );
-      expect(
-        validateWizardStep(1, form({ [field]: "x".repeat(max + 1) })),
-      ).toEqual({ [field]: "Eingabe ist zu lang." });
-    });
+      ["bescheid", 5000, "Eingabe ist zu lang."],
+      ["bemerkung", 5000, "Eingabe ist zu lang."],
+      // The column holds 191 characters (#401).
+      ["sbIb", 191, "SB / IB ist zu lang (höchstens 191 Zeichen)."],
+    ] as const)(
+      "refuses a %s longer than %i characters",
+      (field, max, message) => {
+        expect(validateWizardStep(1, form({ [field]: "x".repeat(max) }))).toBe(
+          null,
+        );
+        expect(
+          validateWizardStep(1, form({ [field]: "x".repeat(max + 1) })),
+        ).toEqual({ [field]: message });
+      },
+    );
 
     it("does not look at the names of step 0", () => {
       expect(validateWizardStep(1, form({ firstName: "" }))).toBe(null);

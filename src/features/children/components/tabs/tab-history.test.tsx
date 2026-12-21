@@ -161,6 +161,70 @@ describe("TabHistory: the month's hours", () => {
   });
 });
 
+// An entry's note may hold line breaks: the Schulbegleiter writes it in a
+// textarea, and notes stored before #401 may be longer than an admin's change
+// may make them. The dialog shows the note in a textarea and sends it back as
+// it was unless the admin changes it, so a change of the time is not refused
+// as a changed, too long note, and an edited note keeps its line breaks.
+describe("TabHistory: editing an entry with a note", () => {
+  const LONG_NOTE = `Elterngespräch mit der Lehrkraft.\r\nAbsprache zum Förderplan.\n${"Ablauf der Woche besprochen. ".repeat(12)}`;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    updateEntry.mockResolvedValue({ ok: true, data: { success: true } });
+  });
+
+  async function openEdit(note: string) {
+    showHistory(
+      [liveEntry({ id: "entry", note, signed: true })],
+      [{ id: "sb-1", name: "Sam Muster" }],
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Eintrag bearbeiten" }),
+    );
+    return screen.getByLabelText("Hinweis (optional)");
+  }
+
+  it("sends a long note with line breaks back unchanged when only the time changes", async () => {
+    expect(LONG_NOTE.length).toBeGreaterThan(191);
+    await openEdit(LONG_NOTE);
+
+    fireEvent.change(screen.getByDisplayValue("12:00"), {
+      target: { value: "13:00" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Speichern" }));
+
+    await waitFor(() => expect(updateEntry).toHaveBeenCalledTimes(1));
+    const [id, input] = updateEntry.mock.calls[0];
+    expect(id).toBe("entry");
+    expect(input.endTime).toBe("13:00");
+    expect(input.note).toBe(LONG_NOTE);
+  });
+
+  it("shows the note in a textarea, which keeps its line breaks when the admin edits it", async () => {
+    // A text input would drop them (browsers strip line breaks from its
+    // value); jsdom does not, so the field's kind is checked as well.
+    const note = "Elterngespräch.\r\nAbsprache zum Förderplan.\nTermin folgt";
+    const field = await openEdit(note);
+    expect(field.tagName).toBe("TEXTAREA");
+
+    await userEvent.type(field, "!");
+    await userEvent.click(screen.getByRole("button", { name: "Speichern" }));
+
+    await waitFor(() => expect(updateEntry).toHaveBeenCalledTimes(1));
+    // A textarea may give \r\n back as \n; the breaks stay.
+    const lf = (text: string | null | undefined) =>
+      text?.replace(/\r\n/g, "\n");
+    expect(lf(updateEntry.mock.calls[0][1].note)).toBe(`${lf(note)}!`);
+  });
+
+  it("takes no more characters than the limit in the note", async () => {
+    const field = await openEdit("Kurz");
+
+    expect(field).toHaveAttribute("maxLength", "191");
+  });
+});
+
 describe("TabHistory: restoring a deleted entry", () => {
   let confirmSpy: ReturnType<typeof vi.spyOn>;
 

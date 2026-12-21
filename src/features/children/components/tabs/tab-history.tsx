@@ -30,6 +30,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -55,6 +56,7 @@ import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
 import { isBilledEntryType } from "../../billed-entries";
 import { holidayOn, holidayRefusal } from "@/lib/school-holiday";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
   child: SerializedChild;
@@ -851,9 +853,15 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                 </div>
               </div>
               <div className="flex flex-col gap-2">
-                <Label>Hinweis (optional)</Label>
-                <Input
-                  type="text"
+                <Label htmlFor="entry-note">Hinweis (optional)</Label>
+                {/* A textarea, as in the Schulbegleiter's form: a text input
+                    would drop the note's line breaks. A longer note stored
+                    before the limit shows in full and can be saved unchanged
+                    (#401). */}
+                <Textarea
+                  id="entry-note"
+                  rows={3}
+                  maxLength={SHORT_TEXT_MAX_LENGTH}
                   value={formData.note}
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, note: e.target.value }))

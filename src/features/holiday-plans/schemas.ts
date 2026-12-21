@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { isoDateSchema } from "@/lib/iso-date-schema";
+import { SHORT_TEXT_MAX_LENGTH, tooLong } from "@/lib/text-limits";
 
-const optionalString = (max: number) =>
+const optionalString = (max: number, message: string) =>
   z
     .string()
     .trim()
-    .max(max, "Eingabe ist zu lang.")
+    .max(max, message)
     .transform((v) => (v === "" ? null : v))
     .nullable()
     .optional();
@@ -15,7 +16,7 @@ export const END_BEFORE_START_ERROR =
 
 const entryRange = z
   .object({
-    name: optionalString(200),
+    name: optionalString(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name")),
     startDate: isoDateSchema,
     endDate: isoDateSchema,
   })
@@ -29,13 +30,19 @@ const entryRange = z
     }
   });
 
+const planName = z
+  .string()
+  .trim()
+  .min(1, "Name fehlt.")
+  .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name"));
+
 export const HolidayPlanFieldsSchema = z.object({
-  name: z.string().trim().min(1, "Name fehlt.").max(200),
+  name: planName,
 });
 
 // Create accepts an optional initial set of holiday ranges.
 export const CreateHolidayPlanSchema = z.object({
-  name: z.string().trim().min(1, "Name fehlt.").max(200),
+  name: planName,
   entries: z.array(entryRange).optional(),
 });
 export type CreateHolidayPlanInput = z.infer<typeof CreateHolidayPlanSchema>;
@@ -46,7 +53,7 @@ export type UpdateHolidayPlanInput = z.infer<typeof UpdateHolidayPlanSchema>;
 export const HolidayEntrySchema = z
   .object({
     planId: z.string().min(1),
-    name: optionalString(200),
+    name: optionalString(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name")),
     startDate: isoDateSchema,
     endDate: isoDateSchema,
   })
@@ -67,7 +74,7 @@ export type HolidayEntryInput = z.infer<typeof HolidayEntrySchema>;
 // the facade.
 export const UpdateHolidayEntrySchema = z
   .object({
-    name: optionalString(200),
+    name: optionalString(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name")),
     startDate: isoDateSchema.optional(),
     endDate: isoDateSchema.optional(),
   })

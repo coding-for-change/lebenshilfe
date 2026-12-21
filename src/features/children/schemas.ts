@@ -7,15 +7,16 @@ import {
   endsAfterStart,
   startTimeSchema,
 } from "@/lib/time-schema";
+import { SHORT_TEXT_MAX_LENGTH, tooLong } from "@/lib/text-limits";
 
 const INVALID_TIME_ERROR = "Ungültige Uhrzeit (HH:MM).";
 const startTime = startTimeSchema(INVALID_TIME_ERROR);
 const endTime = endTimeSchema(INVALID_TIME_ERROR);
 
-const optionalText = (max: number) =>
+const optionalText = (max: number, message = "Eingabe ist zu lang.") =>
   z
     .string()
-    .max(max, "Eingabe ist zu lang.")
+    .max(max, message)
     .transform((v) => (v === "" ? null : v))
     .nullable()
     .optional();
@@ -70,7 +71,7 @@ export type SchoolInput = z.infer<typeof SchoolSchema>;
 const kindFieldsSchema = z.object({
   leosOne: z.boolean(),
   bescheid: optionalText(5000),
-  sbIb: optionalText(200),
+  sbIb: optionalText(SHORT_TEXT_MAX_LENGTH, tooLong("SB / IB")),
   approvedDirectHours: optionalHours(),
   approvedIndirectHours: optionalHours(),
   vorviertelstunde: z.boolean(),
@@ -218,6 +219,9 @@ export function parseHoursInput(raw: string): number | null {
   return Number.isFinite(value) && value >= 0 ? value : null;
 }
 
+/** An entry's note, which the admin's dialog calls "Hinweis" (#401). */
+export const ENTRY_NOTE_TOO_LONG = tooLong("Der Hinweis");
+
 export const WorkEventSchema = z
   .object({
     childId: z.string().min(1),
@@ -225,7 +229,7 @@ export const WorkEventSchema = z
     date: isoDateSchema,
     startTime,
     endTime,
-    note: optionalText(2000),
+    note: optionalText(SHORT_TEXT_MAX_LENGTH, ENTRY_NOTE_TOO_LONG),
   })
   .refine((v) => endsAfterStart(v.startTime, v.endTime), {
     message: END_NOT_AFTER_START_ERROR,
@@ -237,9 +241,10 @@ export type WorkEventInput = z.infer<typeof WorkEventSchema>;
  * An admin's change of an entry: only the fields sent change. Whether the end
  * still lies after the start is checked against the stored entry
  * (ChildrenFacade.updateWorkEventAsAdmin), since a change may send only one of
- * the two times. `version` is the entry's version the edit dialog showed
- * (entryVersion): the change is saved only if the entry is still that
- * version.
+ * the two times. So is the note's length (#401): a note stored before the
+ * limit may be longer, and the dialog sends it back unchanged. `version` is
+ * the entry's version the edit dialog showed (entryVersion): the change is
+ * saved only if the entry is still that version.
  */
 export const UpdateWorkEventSchema = z.object({
   version: entryVersionSchema,

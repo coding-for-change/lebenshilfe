@@ -13,6 +13,7 @@ import { haveIBeenPwned, twoFactor } from "better-auth/plugins";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import type { BetterAuthOptions } from "better-auth";
 import { INVITE_TOKEN_HEADER } from "./invite-token";
+import { SHORT_TEXT_MAX_LENGTH, tooLong } from "./text-limits";
 import {
   auditLogPlugin,
   recordInvitationAccepted,
@@ -221,6 +222,11 @@ export const auth = betterAuth({
             throw new APIError("FORBIDDEN", {
               message: INVALID_INVITATION_MESSAGE,
             });
+          }
+          // An admin types their own name at sign-up. A name longer than its
+          // column failed in the database with "Failed to create user" (#401).
+          if (user.name.length > SHORT_TEXT_MAX_LENGTH) {
+            throw new APIError("BAD_REQUEST", { message: tooLong("Der Name") });
           }
           return {
             data: {

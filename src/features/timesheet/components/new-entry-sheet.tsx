@@ -59,6 +59,7 @@ import {
   schoolOffLabel,
 } from "@/lib/school-holiday";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type EventLike = Pick<
   Event,
@@ -988,6 +989,7 @@ export function NewEntrySheet({
                     <Label htmlFor="vertretung-child">Name des Kindes</Label>
                     <Input
                       id="vertretung-child"
+                      maxLength={SHORT_TEXT_MAX_LENGTH}
                       value={vertretungChildName}
                       onChange={(e) => setVertretungChildName(e.target.value)}
                       placeholder="Vor- und Nachname"
@@ -1004,6 +1006,7 @@ export function NewEntrySheet({
                     <Label htmlFor="indirect-child">Name des Kindes</Label>
                     <Input
                       id="indirect-child"
+                      maxLength={SHORT_TEXT_MAX_LENGTH}
                       value={indirectChildName}
                       onChange={(e) => setIndirectChildName(e.target.value)}
                       placeholder="Vor- und Nachname"
@@ -1161,6 +1164,12 @@ export function NewEntrySheet({
                         </Label>
                         <Textarea
                           id="note"
+                          // A sick day's note keeps its own, longer limit.
+                          maxLength={
+                            type === EventType.SICK
+                              ? undefined
+                              : SHORT_TEXT_MAX_LENGTH
+                          }
                           value={note}
                           onChange={(e) => setNote(e.target.value)}
                           placeholder={

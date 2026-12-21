@@ -10,12 +10,9 @@ import { csvRows } from "../files";
 // real renderer (src/features/kostentraeger-export/render/csv.ts). Each note
 // in "writes a note …" below has exactly one reason to be quoted or guarded,
 // so dropping any single one of the renderer's rules fails a test here:
-// quotes around a cell with ";", '"' or a line feed, '""' for a quote inside,
-// and the apostrophe before a leading = + - @ tab or CR. The first test checks
-// the BOM and CRLF between rows.
-// Not checked here: a note with a carriage return but no line feed. The
-// renderer writes it unquoted, which is bug #413, and csvRows refuses such a
-// file.
+// quotes around a cell with ";", '"', a line feed or a carriage return, '""'
+// for a quote inside, and the apostrophe before a leading = + - @ tab or CR.
+// The first test checks the BOM and CRLF between rows.
 
 function day(overrides: Partial<ExportDay> = {}): ExportDay {
   return {
@@ -27,7 +24,7 @@ function day(overrides: Partial<ExportDay> = {}): ExportDay {
     hours: 4,
     schulbegleiter: "Anna Muster",
     bemerkungen: "",
-    signatureKey: null,
+    signatures: [],
     ...overrides,
   };
 }
@@ -91,6 +88,8 @@ describe("csvRows", () => {
     ["a ;", "a;b", '"a;b"', "a;b"],
     ['a "', 'sagt "hallo"', '"sagt ""hallo"""', 'sagt "hallo"'],
     ["a line feed", "eins\nzwei", '"eins\nzwei"', "eins\nzwei"],
+    // #413: text pasted from some programs ends its lines with a CR alone.
+    ["a carriage return", "Pause\rweiter", '"Pause\rweiter"', "Pause\rweiter"],
     ["nothing to quote", "Ausflug Zoo", "Ausflug Zoo", "Ausflug Zoo"],
     ["a leading =", "=1+1", "'=1+1", "'=1+1"],
     ["a leading +", "+49 89", "'+49 89", "'+49 89"],

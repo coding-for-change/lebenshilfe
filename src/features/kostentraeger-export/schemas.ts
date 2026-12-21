@@ -104,9 +104,16 @@ export const SCOPE_OPTIONS: { value: ExportScope; label: string }[] = [
   { value: "per-assistant", label: "Pro Schulbegleiter (eine Datei je SB)" },
 ];
 
+/** A Schulbegleiter's signature in a day row of the PDF. */
+export type DaySignature = {
+  /** Storage key of the signature image. */
+  key: string;
+  schulbegleiterName: string;
+};
+
 /** A single calendar-day row of the Einsatznachweis table. */
 export type ExportDay = {
-  iso: string;
+  iso: IsoDate;
   dateLabel: string;
   weekday: string;
   isWeekend: boolean;
@@ -115,8 +122,12 @@ export type ExportDay = {
   hours: number;
   schulbegleiter: string;
   bemerkungen: string;
-  /** S3 key of the day's signature (first entry of the day), or null. */
-  signatureKey: string | null;
+  /**
+   * The day's signatures, one per Schulbegleiter (that of their first entry
+   * of the day), in the order the row lists them. A shared day shows each
+   * Schulbegleiter's signature (#413). Empty on a day without entries.
+   */
+  signatures: DaySignature[];
 };
 
 /** One month sheet of the Einsatznachweis. */
@@ -146,6 +157,16 @@ export type ExportDocument = {
   /** Set for `per-assistant` documents, `null` for the combined document. */
   schulbegleiterName: string | null;
   months: ExportMonth[];
+};
+
+/**
+ * A signature the PDF should show but doesn't: the image could not be
+ * downloaded or read. The export is still delivered (decided for #94), and
+ * the admin is told, to export again once the storage is reachable.
+ */
+export type MissingSignature = {
+  date: IsoDate;
+  schulbegleiterName: string;
 };
 
 /** A rendered, downloadable export file. */

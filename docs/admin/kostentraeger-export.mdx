@@ -40,6 +40,9 @@ Der **Einsatznachweis** ist das Abrechnungsdokument für den **Kostenträger** e
     je Kind und Tag: Teilen sich mehrere Schulbegleitungen einen Tag, bekommt nur die Datei
     der Schulbegleitung, die zuerst anfängt, die Vorviertelstunde, und nur die Datei der
     Schulbegleitung, die zuletzt aufhört, die Nachviertelstunde.
+
+    Jede Datei bekommt einen eigenen Namen. Heißen zwei Schulbegleitungen gleich, endet der
+    Name der zweiten Datei auf „_2" (der dritten auf „_3").
   </Step>
   <Step title="Format wählen">
     Wählen Sie **PDF**, **Excel (.xlsx)** oder **CSV**.
@@ -55,6 +58,13 @@ Der **Einsatznachweis** ist das Abrechnungsdokument für den **Kostenträger** e
 </Steps>
 
 <VideoPlaceholder title="Einen Einsatznachweis exportieren" />
+
+## Namen in den Dateien
+
+Namen und Bemerkungen behalten in PDF, Excel und CSV ihre Schreibweise, auch mit
+Buchstaben wie Ł, ı, ş, ğ, ć oder ř. Nur die Dateinamen schreiben solche Buchstaben aus,
+wie die Umlaute: Aus „Łucja Yılmaz" wird „Lucja_Yilmaz", aus „Müller" wird „Mueller". So
+lassen sich die Dateien in jedem E-Mail-Programm und jedem ZIP-Archiv öffnen.
 
 ## Wie die Stunden gezählt werden
 
@@ -81,8 +91,14 @@ mit „Gesamt" übereinstimmt.
     zusammengefasste Export. Niemand bekommt weniger als selbst erfasst.
   </Accordion>
   <Accordion title="Unterschriften einbetten (nur PDF)">
-    Fügt je Tag die gespeicherte Unterschrift als kleine Spalte in das PDF ein. Diese Option
-    ist nur beim Format **PDF** verfügbar.
+    Fügt je Tag die gespeicherte Unterschrift als kleine Spalte in das PDF ein. Haben an
+    einem Tag mehrere Schulbegleitungen gearbeitet, stehen ihre Unterschriften nebeneinander
+    in der Zeile des Tages. Diese Option ist nur beim Format **PDF** verfügbar.
+
+    Lässt sich eine Unterschrift nicht laden (etwa weil der Speicher gerade nicht erreichbar
+    ist), wird das PDF trotzdem erstellt und heruntergeladen. Ihr Feld bleibt leer, und das
+    Fenster nennt Datum und Schulbegleitung jeder fehlenden Unterschrift. Exportieren Sie
+    dann später erneut.
   </Accordion>
 </AccordionGroup>
 

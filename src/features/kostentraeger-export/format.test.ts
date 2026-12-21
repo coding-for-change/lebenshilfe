@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatHoursDe, sanitizeFileName } from "./format";
+import { formatHoursDe, sanitizeFileName, uniqueFileNames } from "./format";
 
 // The small helpers the billed numbers of the Einsatznachweis are made of
 // (test package L1). Expected values are worked out by hand. Times of day are
@@ -43,5 +43,68 @@ describe("sanitizeFileName", () => {
     expect(sanitizeFileName("Nachweis_2026-11.pdf")).toBe(
       "Nachweis_2026-11.pdf",
     );
+  });
+
+  // #413: file names stay ASCII, so every mail program and ZIP tool reads
+  // them (Windows' built-in ZIP refuses letters outside its code page). The
+  // letters are spelled out rather than dropped, so the name stays readable.
+  it("spells out letters such as Ł, ı, ş, ğ, ć and ř instead of dropping them", () => {
+    expect(sanitizeFileName("Łucja Yılmaz")).toBe("Lucja_Yilmaz");
+    expect(sanitizeFileName("Ayşe Doğan-Dvořák")).toBe("Ayse_Dogan-Dvorak");
+    expect(sanitizeFileName("Ćirić Øland Æsir Œuvre Đorđe Þór")).toBe(
+      "Ciric_Oland_AEsir_OEuvre_Dorde_Thor",
+    );
+    expect(sanitizeFileName("Straße STRAẞE")).toBe("Strasse_STRASSE");
+  });
+
+  it("spells out an umlaut the same way whether it is stored as one character or two", () => {
+    // "ü" as u + combining diaeresis, as some keyboards and macOS write it.
+    expect(sanitizeFileName("Müller")).toBe("Mueller");
+    expect(sanitizeFileName("Müller")).toBe("Mueller");
+  });
+
+  it("drops letters it cannot spell out, and every control or format character", () => {
+    expect(sanitizeFileName("Олена Test")).toBe("Test");
+    // A right-to-left override could make "fdp.exe" read as "exe.pdf".
+    expect(sanitizeFileName("Mia‮fdp.exe")).toBe("Mia_fdp.exe");
+    expect(sanitizeFileName("Mia​\tTest\r\n")).toBe("Mia_Test");
+  });
+});
+
+describe("uniqueFileNames", () => {
+  it("keeps names that occur once, and numbers a repeated name from its second time on", () => {
+    expect(
+      uniqueFileNames([
+        "Nachweis_Sam_2026-11.pdf",
+        "Nachweis_Anna_2026-11.pdf",
+        "Nachweis_Sam_2026-11.pdf",
+        "Nachweis_Sam_2026-11.pdf",
+      ]),
+    ).toEqual([
+      "Nachweis_Sam_2026-11.pdf",
+      "Nachweis_Anna_2026-11.pdf",
+      "Nachweis_Sam_2026-11_2.pdf",
+      "Nachweis_Sam_2026-11_3.pdf",
+    ]);
+  });
+
+  it("treats names that differ only in case as the same, as Windows and macOS do", () => {
+    expect(uniqueFileNames(["Nachweis_SAM.csv", "Nachweis_Sam.csv"])).toEqual([
+      "Nachweis_SAM.csv",
+      "Nachweis_Sam_2.csv",
+    ]);
+  });
+
+  it("never gives a number that another file already has as its name", () => {
+    expect(
+      uniqueFileNames(["Nachweis_2.csv", "Nachweis.csv", "Nachweis.csv"]),
+    ).toEqual(["Nachweis_2.csv", "Nachweis.csv", "Nachweis_3.csv"]);
+  });
+
+  it("numbers a name without an extension at its end", () => {
+    expect(uniqueFileNames(["Nachweis", "Nachweis"])).toEqual([
+      "Nachweis",
+      "Nachweis_2",
+    ]);
   });
 });

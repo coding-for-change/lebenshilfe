@@ -4,6 +4,7 @@ import { createHash } from "crypto";
 import {
   ExportRequestSchema,
   PoolExportRequestSchema,
+  type DaySignature,
   type ExportDay,
   type ExportDocument,
   type ExportFile,
@@ -223,10 +224,19 @@ function buildMonth(
     const sheetBlocks = blocks.filter((block) => onSheet(block.event));
     const assistantNames = new Set<string>();
     const notes: string[] = [];
+    // One signature per Schulbegleiter, that of their first entry of the day:
+    // a shared day shows each one's (#413).
+    const signatures = new Map<string, DaySignature>();
     for (const event of sheetEvents) {
       if (event.user?.name) assistantNames.add(event.user.name);
       const note = event.note?.trim();
       if (note) notes.push(note);
+      if (event.signatureKey && !signatures.has(event.userId)) {
+        signatures.set(event.userId, {
+          key: event.signatureKey,
+          schulbegleiterName: event.user.name,
+        });
+      }
     }
 
     const ranges = sheetBlocks.map((block) => `${block.start} - ${block.end}`);
@@ -237,7 +247,7 @@ function buildMonth(
     directMinutes += minutes;
 
     days.push({
-      iso: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+      iso: formatIsoDateUtc(date),
       dateLabel: dateLabelShort(date),
       weekday: weekdayShort(date),
       isWeekend: isWeekend(date),
@@ -247,7 +257,7 @@ function buildMonth(
       hours: minutes / 60,
       schulbegleiter: [...assistantNames].join(", "),
       bemerkungen: notes.join(" | "),
-      signatureKey: sheetEvents[0]?.signatureKey ?? null,
+      signatures: [...signatures.values()],
     });
   }
 

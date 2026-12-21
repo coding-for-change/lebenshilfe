@@ -8,7 +8,7 @@ import {
 } from "@/features/kostentraeger-export/actions";
 import { actAs, type TestUser } from "../session";
 import { csvRows } from "../files";
-import { pageText, readPdf } from "../pdf";
+import { imagesInFile, pageText, readPdf, type PdfImage } from "../pdf";
 import { parseRef, readXlsx, type ReadSheet } from "../xlsx";
 import {
   assign,
@@ -176,6 +176,21 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     ]);
   });
 
+  // #413 (B12): text pasted from some programs breaks lines with a carriage
+  // return alone. Unquoted, Excel ends the row there.
+  it("quotes a note with a lone carriage return, so it reads back as stored", async () => {
+    await signedEntry({ userId: sb.id, childId, note: "Pause\rweiter" });
+    actAs(admin);
+
+    const { files } = ok(
+      await generateCostBearerExportAction(childExport(childId)),
+    );
+
+    expect(csvMonth(files[0]).billedDays).toEqual([
+      ["Mo", "02.11.26", "08:00 - 12:00", "4,00", SB_NAME, "Pause\rweiter"],
+    ]);
+  });
+
   it("delivers one XLSX per Schulbegleiter, named after them, with their own hours", async () => {
     const anna = (await namedAssistant("Anna Zweite")).user;
     await signedEntry({ userId: sb.id, childId });
@@ -229,6 +244,80 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
       ["Mo", "02.11.26", "08:00 - 12:00", 4, SB_NAME, ""],
     ]);
     expect(total(sheets[1])).toBe(4);
+  });
+
+  // #413 (B11): two files with the same name, and the browser keeps or
+  // renames only one of them. The second namesake's file gets "_2"; a name
+  // that occurs once keeps its plain file name.
+  it("gives two Schulbegleiter with the same name their own file names", async () => {
+    const namesake = (await namedAssistant(SB_NAME)).user;
+    const anna = (await namedAssistant("Anna Zweite")).user;
+    await signedEntry({ userId: sb.id, childId });
+    await signedEntry({
+      userId: namesake.id,
+      childId,
+      date: "2026-11-03",
+      startTime: "09:00",
+      endTime: "11:00",
+    });
+    await signedEntry({ userId: anna.id, childId, date: "2026-11-04" });
+    actAs(admin);
+
+    const { files } = ok(
+      await generateCostBearerExportAction(
+        childExport(childId, { scope: "per-assistant" }),
+      ),
+    );
+
+    expect(files.map((f) => f.filename)).toEqual([
+      "Einsatznachweis_Mia_Testkind_Anna_Zweite_2026-11.csv",
+      "Einsatznachweis_Mia_Testkind_Sam_Beispiel_2026-11.csv",
+      "Einsatznachweis_Mia_Testkind_Sam_Beispiel_2026-11_2.csv",
+    ]);
+    // Each Sam's file holds their own hours: the one whose entry comes
+    // first in the month is listed first.
+    expect(files.map((file) => csvMonth(file).billedDays)).toEqual([
+      [["Mi", "04.11.26", "08:00 - 12:00", "4,00", "Anna Zweite", ""]],
+      [["Mo", "02.11.26", "08:00 - 12:00", "4,00", SB_NAME, ""]],
+      [["Di", "03.11.26", "09:00 - 11:00", "2,00", SB_NAME, ""]],
+    ]);
+  });
+
+  // #413 (B9): the PDF embeds a Unicode font. File names stay ASCII: they
+  // spell such letters out, as they do umlauts.
+  it("prints names and notes with letters such as Ł, ı, ş, ğ, ć and ř exactly as stored in the PDF", async () => {
+    const lucja = (await namedAssistant("Łucja Yılmaz")).user;
+    const child = await createChild({
+      firstName: "Ayşe",
+      lastName: "Doğan-Dvořák",
+    });
+    await signedEntry({
+      userId: lucja.id,
+      childId: child.id,
+      note: "Ausflug mit Frau Ćwik",
+    });
+    actAs(admin);
+
+    const { files } = ok(
+      await generateCostBearerExportAction(
+        childExport(child.id, { format: "pdf", scope: "per-assistant" }),
+      ),
+    );
+
+    const [page] = await readPdf(files[0]);
+    expect(page.lines).toContainEqual(["für:", "Ayşe Doğan-Dvořák"]);
+    expect(page.lines).toContainEqual(["SchulbegleiterIn:", "Łucja Yılmaz"]);
+    expect(page.lines).toContainEqual([
+      "Mo",
+      "02.11.26",
+      "08:00 - 12:00",
+      "4,00",
+      "Łucja Yılmaz",
+      "Ausflug mit Frau Ćwik",
+    ]);
+    expect(files.map((f) => f.filename)).toEqual([
+      "Einsatznachweis_Ayse_Dogan-Dvorak_Lucja_Yilmaz_2026-11.pdf",
+    ]);
   });
 
   // #411, decided 2026-12-19: the export adds up minutes and turns them into
@@ -395,7 +484,8 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     ]);
     expect(november.lines).toContainEqual(["Gesamt:", "4,00"]);
     // Without signatures: no Unterschrift column and no images.
-    expect(pageText(november)).not.toContain("Unterschrift |");
+    expect(pageText(november)).toContain("| Bemerkungen");
+    expect(pageText(november)).not.toContain("| Unterschrift");
     expect(pages.map((page) => page.images)).toEqual([0, 0]);
   });
 
@@ -414,7 +504,7 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     });
     actAs(admin);
 
-    const { files } = ok(
+    const { files, missingSignatures } = ok(
       await generateCostBearerExportAction(
         childExport(childId, { format: "pdf", embedSignatures: true }),
       ),
@@ -424,6 +514,7 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     expect(fetched.sort()).toEqual(
       [monday.signatureKey, tuesday.signatureKey].sort(),
     );
+    expect(missingSignatures).toEqual([]);
     const [page] = await readPdf(files[0]);
     expect(page.lines[3]).toEqual([
       "Tag",
@@ -437,10 +528,93 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
     expect(page.images).toBe(2);
   });
 
+  // #413 (B8): on a day two Schulbegleiter share, the row shows each one's
+  // signature, side by side in the Unterschrift cell, and one total.
+  it("shows the signature of each Schulbegleiter on a shared day, side by side in the day's row", async () => {
+    const anna = (await namedAssistant("Anna Zweite")).user;
+    const morning = await signedEntry({
+      userId: sb.id,
+      childId,
+      endTime: "10:00",
+    });
+    const late = await signedEntry({
+      userId: anna.id,
+      childId,
+      startTime: "10:00",
+      endTime: "12:00",
+    });
+    const tuesday = await signedEntry({
+      userId: sb.id,
+      childId,
+      date: "2026-11-03",
+    });
+    actAs(admin);
+
+    const { files, missingSignatures } = ok(
+      await generateCostBearerExportAction(
+        childExport(childId, { format: "pdf", embedSignatures: true }),
+      ),
+    );
+
+    const fetched = vi.mocked(downloadObject).mock.calls.map(([key]) => key);
+    expect(fetched.sort()).toEqual(
+      [morning.signatureKey, late.signatureKey, tuesday.signatureKey].sort(),
+    );
+    expect(missingSignatures).toEqual([]);
+    const [page] = await readPdf(files[0]);
+    const row = (date: string) => page.lines.find((line) => line[1] === date);
+    expect(row("02.11.26")?.slice(0, 2)).toEqual(["Mo", "02.11.26"]);
+    expect(row("02.11.26")?.[3]).toBe("4,00");
+    expect(page.lines).toContainEqual(["Gesamt:", "8,00"]);
+    // Monday's two signatures in one row, next to each other; Tuesday's one
+    // in the row below, between them, in the same column.
+    expect(page.imagesDrawn).toHaveLength(3);
+    const [first, second, alone] = page.imagesDrawn;
+    const middle = (image: PdfImage) => image.y + image.height / 2;
+    const centre = (image: PdfImage) => image.x + image.width / 2;
+    expect(middle(first)).toBe(middle(second));
+    expect(first.x + first.width).toBeLessThanOrEqual(second.x);
+    expect(middle(alone)).toBeLessThan(middle(first));
+    expect(centre(first)).toBeLessThan(centre(alone));
+    expect(centre(alone)).toBeLessThan(centre(second));
+  });
+
+  // Each sheet of "Pro Schulbegleiter" carries only its own Schulbegleiter's
+  // signatures, also on a shared day.
+  it("puts only the Schulbegleiter's own signatures into their sheet", async () => {
+    const anna = (await namedAssistant("Anna Zweite")).user;
+    await signedEntry({ userId: sb.id, childId, endTime: "10:00" });
+    await signedEntry({
+      userId: anna.id,
+      childId,
+      startTime: "10:00",
+      endTime: "12:00",
+    });
+    actAs(admin);
+
+    const { files } = ok(
+      await generateCostBearerExportAction(
+        childExport(childId, {
+          format: "pdf",
+          scope: "per-assistant",
+          embedSignatures: true,
+        }),
+      ),
+    );
+
+    expect(files).toHaveLength(2);
+    for (const file of files) {
+      const [page] = await readPdf(file);
+      expect(page.images).toBe(1);
+      expect(await imagesInFile(file)).toBe(1);
+    }
+  });
+
   // A signature that cannot be loaded warns but does not refuse (decided for
-  // #94): the PDF is delivered and still bills every day. The warning itself
-  // comes with the fix of #94; today the admin is not told.
-  it("still delivers every billed day when a signature cannot be downloaded or read", async () => {
+  // #94): the PDF is delivered, still bills every day, and the admin is told
+  // which signatures are missing (Schulbegleiter and date), to export again
+  // once the storage is reachable.
+  it("still delivers every billed day when a signature cannot be downloaded or read, and tells the admin which are missing", async () => {
     for (const date of ["2026-11-02", "2026-11-03", "2026-11-04"]) {
       await signedEntry({ userId: sb.id, childId, date });
     }
@@ -450,12 +624,16 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
       .mockResolvedValueOnce(Buffer.from("kein Bild"));
     actAs(admin);
 
-    const { files } = ok(
+    const { files, missingSignatures } = ok(
       await generateCostBearerExportAction(
         childExport(childId, { format: "pdf", embedSignatures: true }),
       ),
     );
 
+    expect(missingSignatures).toEqual([
+      { date: "2026-11-02", schulbegleiterName: SB_NAME },
+      { date: "2026-11-03", schulbegleiterName: SB_NAME },
+    ]);
     const [page] = await readPdf(files[0]);
     for (const [weekday, date] of [
       ["Mo", "02.11.26"],
@@ -589,6 +767,7 @@ describeDb("pool export: what the cost bearer receives", () => {
             isCorrection: false,
           },
         ],
+        missingSignatures: [],
       });
       expect(await auditRecords()).toEqual([]);
 

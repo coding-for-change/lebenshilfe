@@ -13,6 +13,7 @@ import {
 } from "../format";
 import type { ExportDay, ExportDocument, ExportMonth } from "../schemas";
 import { isWeekend } from "@/lib/dates";
+import { formatIsoDateUtc } from "@/lib/utils";
 import { renderXlsx } from "./xlsx";
 
 // Generated test data only: the names are made up.
@@ -38,7 +39,7 @@ function month(
     const date = new Date(Date.UTC(year, monthNumber - 1, day));
     const entry = entries[day];
     days.push({
-      iso: date.toISOString().slice(0, 10),
+      iso: formatIsoDateUtc(date),
       dateLabel: dateLabelShort(date),
       weekday: weekdayShort(date),
       isWeekend: isWeekend(date),
@@ -46,7 +47,7 @@ function month(
       hours: entry?.hours ?? 0,
       schulbegleiter: entry ? (entry.schulbegleiter ?? ASSISTANT) : "",
       bemerkungen: entry?.bemerkungen ?? "",
-      signatureKey: null,
+      signatures: [],
     });
   }
   // Exact sums, as the facade's (#411): nothing is rounded before it is

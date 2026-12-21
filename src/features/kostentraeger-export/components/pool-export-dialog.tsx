@@ -1,7 +1,8 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 import { downloadFile } from "@/lib/download-file";
-import type { UnsignedEntry } from "../schemas";
+import type { MissingSignature, UnsignedEntry } from "../schemas";
+import { MissingSignaturesWarning } from "./missing-signatures-warning";
 import { UnsignedEntriesWarning } from "./unsigned-entries-warning";
 
 import { useState } from "react";
@@ -60,6 +61,11 @@ export function PoolExportDialog({ poolId, poolName }: Props) {
   const [busy, setBusy] = useState(false);
   // Entries still waiting for a signature; set when the server held the export back.
   const [unsigned, setUnsigned] = useState<UnsignedEntry[] | null>(null);
+  // Signatures the downloaded PDF lacks; set after an export that could not
+  // load them all.
+  const [missingSignatures, setMissingSignatures] = useState<
+    MissingSignature[] | null
+  >(null);
 
   async function handleExport(exportWithoutUnsigned = false) {
     const from = { year: fromYear, month: fromMonth };
@@ -81,9 +87,11 @@ export function PoolExportDialog({ poolId, poolName }: Props) {
 
     setBusy(true);
     try {
-      const { files, unsigned: notSigned } = await runAction(
-        generatePoolExportAction(parsed.data),
-      );
+      const {
+        files,
+        unsigned: notSigned,
+        missingSignatures: missing,
+      } = await runAction(generatePoolExportAction(parsed.data));
       if (files.length === 0 && notSigned.length > 0) {
         setUnsigned(notSigned);
         return;
@@ -96,6 +104,10 @@ export function PoolExportDialog({ poolId, poolName }: Props) {
       files.forEach((file, index) => {
         window.setTimeout(() => downloadFile(file), index * 350);
       });
+      if (missing.length > 0) {
+        setMissingSignatures(missing);
+        return;
+      }
       toast.success(
         files.length === 1
           ? "Einsatznachweis wurde erstellt."
@@ -108,6 +120,17 @@ export function PoolExportDialog({ poolId, poolName }: Props) {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (missingSignatures) {
+    return (
+      <div className="flex flex-col gap-4">
+        <MissingSignaturesWarning
+          entries={missingSignatures}
+          onDone={() => setMissingSignatures(null)}
+        />
+      </div>
+    );
   }
 
   if (unsigned) {
@@ -241,7 +264,7 @@ export function PoolExportDialog({ poolId, poolName }: Props) {
           <FlagRow
             id="pool-export-embed-signatures"
             label="Unterschriften einbetten"
-            description="Fügt je Tag die gespeicherte Unterschrift in das PDF ein."
+            description="Fügt je Tag die gespeicherten Unterschriften in das PDF ein."
             checked={embedSignatures}
             onChange={setEmbedSignatures}
           />

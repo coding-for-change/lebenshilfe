@@ -24,6 +24,13 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // The Kostenträger export reads its PDF fonts from disk when it runs
+  // (src/features/kostentraeger-export/render/pdf.ts). Named here, so the
+  // standalone build keeps them whatever the tracer finds on its own. The key
+  // matches every route whose path contains "/admin", where the export is.
+  outputFileTracingIncludes: {
+    "/admin": ["./src/features/kostentraeger-export/render/fonts/*.ttf"],
+  },
   poweredByHeader: false,
   ...(localOrigins.length > 0 && { allowedDevOrigins: localOrigins }),
   async headers() {

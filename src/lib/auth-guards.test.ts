@@ -106,7 +106,7 @@ describe("auth guards", () => {
     ["requireOwner", requireOwner],
   ])("%s sends a caller without a session to the login", async (_, guard) => {
     mocks.getSession.mockResolvedValue(null);
-    expect(await redirectOf(guard)).toEqual(LOGIN("Bitte melde dich an."));
+    expect(await redirectOf(guard)).toEqual(LOGIN("Bitte melden Sie sich an."));
   });
 
   it("requireAuth lets any signed-in person through, without asking for 2FA", async () => {

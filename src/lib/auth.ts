@@ -23,7 +23,7 @@ import {
 } from "./auth-audit";
 
 const INVALID_INVITATION_MESSAGE =
-  "Diese Einladung ist nicht mehr gültig. Bitte öffne den Link aus der neuesten Einladungs-E-Mail.";
+  "Diese Einladung ist nicht mehr gültig. Bitte öffnen Sie den Link aus der neuesten Einladungs-E-Mail.";
 
 // The invitation a sign-up may use: the one whose link was opened (token),
 // unused, not expired or withdrawn, and for this email. Null otherwise.
@@ -126,7 +126,7 @@ export const auth = betterAuth({
     // Reject breached passwords (HIBP k-anonymity: only a hashed SHA-1 prefix leaves the server).
     haveIBeenPwned({
       customPasswordCompromisedMessage:
-        "Dieses Passwort taucht in bekannten Datenlecks auf. Bitte wähle ein anderes.",
+        "Dieses Passwort taucht in bekannten Datenlecks auf. Bitte wählen Sie ein anderes.",
     }),
     // TOTP (authenticator app) as the only second factor — no email/SMS OTP.
     // better-auth encrypts the TOTP secret at rest with BETTER_AUTH_SECRET; backup

@@ -496,7 +496,7 @@ export const VertretungRequestsFacade = {
       );
       if (handedOver) {
         throw new UserError(
-          `Die Vertretung kann nicht mehr gelöscht werden: Der ${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year} wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wende dich an die Verwaltung.`,
+          `Die Vertretung kann nicht mehr gelöscht werden: Der ${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year} wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wenden Sie sich an die Verwaltung.`,
         );
       }
       await softDeleteVertretungWorkEvents(entries, requestId, actor, tx);

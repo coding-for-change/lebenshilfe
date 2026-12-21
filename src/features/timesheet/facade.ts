@@ -32,11 +32,13 @@ import {
   insertSickEvent,
   insertWorkEvents,
   findHolidayOfChild,
+  findHolidayOfPool,
   findOverlappingEntries,
   listAllEntriesForDataExport,
   listMonthlyReportsForDataExport,
   listRemovedSignaturesForDataExport,
   listMonthlyReportsForUser,
+  listPoolSchoolHolidays,
   runInChildTransaction,
   signWorkEvents,
   type Db,
@@ -44,6 +46,7 @@ import {
   uploadSignature,
 } from "./services";
 import { isMonthOverInBerlin, parseIsoDate } from "@/lib/dates";
+import { formatIsoDateUtc } from "@/lib/utils";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";
@@ -84,6 +87,17 @@ async function assertNoSchoolHoliday(childIds: string[], date: Date) {
   }
 }
 
+/**
+ * Refuses pool work on a day the pool's school is off, a public or school
+ * holiday of its holiday plan, like direct work for a child (decided
+ * 2026-12-21), naming the day. Checked with the month lock, before the
+ * signature is stored, so a refused entry stores nothing.
+ */
+async function assertNoPoolSchoolHoliday(poolId: string, date: Date) {
+  const holiday = await findHolidayOfPool(poolId, date);
+  if (holiday) throw new UserError(entryHolidayRefusal(date, holiday));
+}
+
 function checkIsMonthFinished(year: number, month: number) {
   if (!isMonthOverInBerlin(year, month)) {
     throw new UserError(
@@ -103,6 +117,20 @@ export const TimesheetFacade = {
 
   async getSchedulesForChildren(childIds: string[]) {
     return getSchedulesForChildren(childIds);
+  },
+
+  /**
+   * The holidays of the plan of the school of the Schulbegleiter's pool, with
+   * their days as YYYY-MM-DD: on them the entry form takes no pool work.
+   * None for someone in no pool, or a pool whose school has no plan.
+   */
+  async listPoolSchoolHolidays(userId: string) {
+    const holidays = await listPoolSchoolHolidays(userId);
+    return holidays.map((h) => ({
+      name: h.name,
+      startDate: formatIsoDateUtc(h.startDate),
+      endDate: formatIsoDateUtc(h.endDate),
+    }));
   },
 
   async getEventsForWeek(userId: string, mondayUtc: Date) {
@@ -268,7 +296,7 @@ export const TimesheetFacade = {
     assertNotFutureDate(parsed.date);
     const poolId = await getUserPoolId(userId);
     if (!poolId) {
-      throw new UserError("Du bist keinem Pool zugewiesen.");
+      throw new UserError("Sie sind keinem Pool zugewiesen.");
     }
     const date = parseIsoDate(parsed.date);
 
@@ -278,6 +306,7 @@ export const TimesheetFacade = {
       date.getUTCMonth() + 1,
     );
     assertMonthNotLocked(report);
+    await assertNoPoolSchoolHoliday(poolId, date);
 
     const eventId = randomUUID();
     const signatureKey = `signatures/events/${userId}/${eventId}.png`;

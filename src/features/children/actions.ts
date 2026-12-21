@@ -36,7 +36,7 @@ const ROUTE = "/admin/children";
 const ALREADY_SICK_TO_ADMIN =
   "Das Kind ist für diesen Tag bereits krank gemeldet. Der vorhandene Krankheitstag bleibt unverändert.";
 const ALREADY_SICK_TO_SCHULBEGLEITER =
-  "Das Kind ist für diesen Tag bereits krank gemeldet. Du musst es nicht noch einmal melden.";
+  "Das Kind ist für diesen Tag bereits krank gemeldet. Sie müssen es nicht noch einmal melden.";
 
 export const createChildAction = serverAction(
   async (input: CreateChildInput) => {
@@ -356,7 +356,7 @@ export const cancelChildSickAction = serverAction(async (absenceId: string) => {
   );
   if (!absence) {
     throw new UserError(
-      "Krankmeldung nicht gefunden oder nicht von dir erstellt.",
+      "Krankmeldung nicht gefunden oder nicht von Ihnen erstellt.",
     );
   }
 

@@ -58,7 +58,11 @@ import {
   holidayRefusal,
   schoolOffLabel,
 } from "@/lib/school-holiday";
-import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
+import type {
+  ChildSchoolHolidayItem,
+  PoolSchoolHolidayItem,
+  VertretungDay,
+} from "./timesheet-shell";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type EventLike = Pick<
@@ -67,8 +71,9 @@ type EventLike = Pick<
 >;
 type WorkVariant = "OWN" | "VERTRETUNG" | "INDIRECT";
 
-// One empty list for every render, so the memos that depend on it stay put.
+// Empty lists for every render, so the memos that depend on them stay put.
 const NO_HOLIDAYS: ChildSchoolHolidayItem[] = [];
+const NO_POOL_HOLIDAYS: PoolSchoolHolidayItem[] = [];
 
 /**
  * The hint for a date that was today when the form opened, now that `todayIso`
@@ -104,6 +109,11 @@ type Props = {
    * gets no direct work (#424): the form shows the child as off.
    */
   childSchoolHolidays?: ChildSchoolHolidayItem[];
+  /**
+   * The holidays of the school of the pool (with `inPool`). On such a day
+   * the form takes no pool work, as for a child (decided 2026-12-21).
+   */
+  poolSchoolHolidays?: PoolSchoolHolidayItem[];
 };
 
 export function NewEntrySheet({
@@ -119,6 +129,7 @@ export function NewEntrySheet({
   events = [],
   inPool = false,
   childSchoolHolidays = NO_HOLIDAYS,
+  poolSchoolHolidays = NO_POOL_HOLIDAYS,
 }: Props) {
   const [type, setType] = useState<EventType>(EventType.WORK);
   const [workVariant, setWorkVariant] = useState<WorkVariant>("OWN");
@@ -190,6 +201,14 @@ export function NewEntrySheet({
     () => dayAssignedChildren.filter((c) => !schoolOffByChild.has(c.id)),
     [dayAssignedChildren, schoolOffByChild],
   );
+
+  // The refusal for pool work on the date when the pool's school is off, as
+  // for a child's (decided 2026-12-21); the server refuses such an entry too.
+  const poolSchoolOff = useMemo(() => {
+    if (!inPool) return null;
+    const holiday = holidayOn(poolSchoolHolidays, date);
+    return holiday ? holidayRefusal(date, holiday.name) : null;
+  }, [inPool, poolSchoolHolidays, date]);
 
   // Vertretungen for the day, grouped by child, excluding ones already used
   const availableVertretungen = useMemo(() => {
@@ -368,7 +387,7 @@ export function NewEntrySheet({
     }
     if (workVariant === "OWN") {
       if (dateIsWeekend) return false;
-      if (inPool) return Boolean(duration);
+      if (inPool) return !poolSchoolOff && Boolean(duration);
       return (
         childIds.some((id) => !schoolOffByChild.has(id)) && Boolean(duration)
       );
@@ -392,6 +411,7 @@ export function NewEntrySheet({
     indirectChildName,
     note,
     inPool,
+    poolSchoolOff,
   ]);
 
   const toggleChild = (id: string) => {
@@ -788,7 +808,7 @@ export function NewEntrySheet({
                       ))}
                       {dayAssignedChildren.length === 0 && (
                         <p className="rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
-                          An diesem Tag ist dir kein Kind zugewiesen.
+                          An diesem Tag ist Ihnen kein Kind zugewiesen.
                         </p>
                       )}
                     </div>
@@ -915,11 +935,15 @@ export function NewEntrySheet({
                   </div>
                 )}
 
+                {inPool && workVariant === "OWN" && poolSchoolOff && (
+                  <SchoolOffHint text={poolSchoolOff} />
+                )}
+
                 {!inPool &&
                   workVariant === "OWN" &&
                   (dayAssignedChildren.length === 0 ? (
                     <p className="rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
-                      An diesem Tag ist dir kein Kind zugewiesen.
+                      An diesem Tag ist Ihnen kein Kind zugewiesen.
                     </p>
                   ) : dayAssignedChildren.length === 1 ? (
                     <div className="space-y-1.5">
@@ -1164,12 +1188,7 @@ export function NewEntrySheet({
                         </Label>
                         <Textarea
                           id="note"
-                          // A sick day's note keeps its own, longer limit.
-                          maxLength={
-                            type === EventType.SICK
-                              ? undefined
-                              : SHORT_TEXT_MAX_LENGTH
-                          }
+                          maxLength={SHORT_TEXT_MAX_LENGTH}
                           value={note}
                           onChange={(e) => setNote(e.target.value)}
                           placeholder={

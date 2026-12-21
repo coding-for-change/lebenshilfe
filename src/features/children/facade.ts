@@ -84,6 +84,7 @@ import {
   findEventById,
   listEntryVersions,
   findHolidayOfChild,
+  findHolidayOfPool,
   findOverlappingEntries,
   listOpenCorrectionsOf,
   listOtherLiveVersions,
@@ -219,6 +220,16 @@ async function assertNoOverlappingEntry(tx: Db, slot: EntrySlot) {
  */
 async function assertNoSchoolHoliday(tx: Db, childId: string, date: Date) {
   const holiday = await findHolidayOfChild(childId, date, tx);
+  if (holiday) throw new UserError(entryHolidayRefusal(date, holiday));
+}
+
+/**
+ * Refuses pool work moved to a day the pool's school is off, like direct
+ * work for a child (decided 2026-12-21), naming the day. Call it in the
+ * transaction that writes.
+ */
+async function assertNoPoolSchoolHoliday(tx: Db, poolId: string, date: Date) {
+  const holiday = await findHolidayOfPool(poolId, date, tx);
   if (holiday) throw new UserError(entryHolidayRefusal(date, holiday));
 }
 
@@ -775,11 +786,12 @@ export const ChildrenFacade = {
    * writes it. So is whether the changed entry would overlap another of the
    * Schulbegleiter's entries for the child (#412); the entry itself doesn't
    * count, since the change replaces it. Direct work moved to a day the
-   * child's school is off is refused (#424); an entry that already lies on
-   * such a day (stored before the rule) can still be corrected there. The
-   * transaction locks the child first (runInEntryTransaction). The change is
-   * saved only if the entry is still the version the edit dialog showed
-   * (`input.version`). A new or changed note may be at most
+   * child's school is off is refused (#424), and so is pool work moved to a
+   * day the pool's school is off (decided 2026-12-21); an entry that already
+   * lies on such a day (stored before the rule) can still be corrected
+   * there. The transaction locks the child first (runInEntryTransaction).
+   * The change is saved only if the entry is still the version the edit
+   * dialog showed (`input.version`). A new or changed note may be at most
    * SHORT_TEXT_MAX_LENGTH characters (#401); a longer note stored before that
    * limit stays as long as the change sends it back as it was.
    *
@@ -818,10 +830,13 @@ export const ChildrenFacade = {
         movedTo &&
         movedTo.getTime() !== existing.date.getTime() &&
         !existing.deleted &&
-        existing.childId &&
         existing.type === EventType.WORK
       ) {
-        await assertNoSchoolHoliday(tx, existing.childId, movedTo);
+        if (existing.childId) {
+          await assertNoSchoolHoliday(tx, existing.childId, movedTo);
+        } else if (existing.poolId) {
+          await assertNoPoolSchoolHoliday(tx, existing.poolId, movedTo);
+        }
       }
       // A withdrawn entry is never edited (updateWorkEventAsAdmin refuses it).
       if (

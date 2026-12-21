@@ -35,7 +35,8 @@ import {
 
 const REFUSED = {
   ok: false,
-  error: "Für einen Tag in der Zukunft kannst du nur Krankmeldungen eintragen.",
+  error:
+    "Für einen Tag in der Zukunft können Sie nur Krankmeldungen eintragen.",
 };
 
 // Tuesday 1 December 2026, 10:00 in Berlin (UTC+1).

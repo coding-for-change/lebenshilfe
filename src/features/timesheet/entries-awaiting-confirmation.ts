@@ -16,4 +16,4 @@ export function entriesAwaitingConfirmationMessage(count: number): string {
 // or took it back, or it was confirmed elsewhere), the server confirms
 // nothing and answers with this; the dialog then loads the entries again.
 export const CONFIRMATION_OUTDATED =
-  "Die Änderung wurde inzwischen noch einmal angepasst. Bitte prüfe sie erneut.";
+  "Die Einträge haben sich inzwischen geändert. Bitte prüfen Sie sie erneut.";

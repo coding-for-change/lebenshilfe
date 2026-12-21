@@ -26,7 +26,8 @@ import {
   DAY_SHORT_DE,
   dayMonthLabel,
   dayOfMonthLabel,
-  einsatzExceeds,
+  einsatzHomeBlock,
+  einsatzOutsideBlocks,
   germanWeekRangeLabel,
   parseTime,
   weekIsoDates,
@@ -163,6 +164,10 @@ export function CalendarMobileView({
   const dayAbsence = absencesByWeekday.get(selectedWeekday) ?? null;
   const dayVertretungen = vertretungenByDate.get(selectedIso) ?? [];
   const dayEinsaetze = workEventsByDate.get(selectedIso) ?? [];
+  const scheduleSpans = daySchedules.map((s) => ({
+    startHour: parseTime(s.startTime),
+    endHour: parseTime(s.endTime),
+  }));
 
   return (
     <div className="flex flex-col gap-3">
@@ -277,63 +282,67 @@ export function CalendarMobileView({
           </p>
         ) : (
           <ul className="flex flex-col gap-2">
-            {daySchedules.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setScheduleSheet({ mode: "edit", schedule: s })
-                  }
-                  className="w-full rounded-md border border-sky-500/40 bg-sky-500/5 p-2 text-left transition-colors active:bg-sky-500/10"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 font-medium">
-                      <Clock className="size-4 text-sky-600" />
-                      <span className="tabular-nums">
-                        {s.startTime}–{s.endTime}
+            {daySchedules.map((s, scheduleIndex) => {
+              const blockEinsaetze = dayEinsaetze.filter(
+                (e) => einsatzHomeBlock(e, scheduleSpans) === scheduleIndex,
+              );
+              return (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setScheduleSheet({ mode: "edit", schedule: s })
+                    }
+                    className="w-full rounded-md border border-sky-500/40 bg-sky-500/5 p-2 text-left transition-colors active:bg-sky-500/10"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <Clock className="size-4 text-sky-600" />
+                        <span className="tabular-nums">
+                          {s.startTime}–{s.endTime}
+                        </span>
                       </span>
-                    </span>
-                    <Pencil className="size-4 text-muted-foreground" />
-                  </div>
-                  {dayEinsaetze.length > 0 ? (
-                    <div className="mt-1.5 flex flex-col gap-1 border-t border-sky-500/20 pt-1.5">
-                      {dayEinsaetze.map((e) => {
-                        const exceeds = einsatzExceeds(
-                          e,
-                          parseTime(s.startTime),
-                          parseTime(s.endTime),
-                        );
-                        return (
-                          <div
-                            key={e.id}
-                            className={cn(
-                              "flex items-center gap-1.5 text-xs",
-                              exceeds && "text-red-600 dark:text-red-400",
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "size-1.5 shrink-0 rounded-full",
-                                exceeds ? "bg-red-500" : "bg-sky-500",
-                              )}
-                            />
-                            <span className="font-medium">{e.userName}</span>
-                            <span className="tabular-nums">
-                              {e.startTime}–{e.endTime}
-                            </span>
-                            {exceeds ? (
-                              <span className="ml-auto font-medium">
-                                außerhalb
-                              </span>
-                            ) : null}
-                          </div>
-                        );
-                      })}
+                      <Pencil className="size-4 text-muted-foreground" />
                     </div>
-                  ) : null}
-                </button>
-              </li>
-            ))}
+                    {blockEinsaetze.length > 0 ? (
+                      <div className="mt-1.5 flex flex-col gap-1 border-t border-sky-500/20 pt-1.5">
+                        {blockEinsaetze.map((e) => {
+                          const exceeds = einsatzOutsideBlocks(
+                            e,
+                            scheduleSpans,
+                          );
+                          return (
+                            <div
+                              key={e.id}
+                              className={cn(
+                                "flex items-center gap-1.5 text-xs",
+                                exceeds && "text-red-600 dark:text-red-400",
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "size-1.5 shrink-0 rounded-full",
+                                  exceeds ? "bg-red-500" : "bg-sky-500",
+                                )}
+                              />
+                              <span className="font-medium">{e.userName}</span>
+                              <span className="tabular-nums">
+                                {e.startTime}–{e.endTime}
+                              </span>
+                              {exceeds ? (
+                                <span className="ml-auto font-medium">
+                                  außerhalb
+                                </span>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

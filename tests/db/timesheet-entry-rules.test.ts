@@ -13,6 +13,7 @@ import {
   rejectCorrectionAction,
 } from "@/features/timesheet/actions";
 import type { CreateEventInput } from "@/features/timesheet/schemas";
+import { CONFIRMATION_OUTDATED } from "@/features/timesheet/entries-awaiting-confirmation";
 import { actAs, type TestUser } from "../session";
 import {
   SIGNATURE,
@@ -32,6 +33,7 @@ import {
   ok,
   resetDatabase,
   signedEntry,
+  shownEntries,
 } from "./helpers";
 import { csvRows } from "../files";
 
@@ -711,7 +713,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       expect(
         ok(
           await confirmWorkEventsAction({
-            eventIds: [correction.id],
+            entries: await shownEntries([correction.id]),
             signaturePngBase64: SIGNATURE,
           }),
         ),
@@ -751,14 +753,17 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       actAs(sb);
       const bySchulbegleiter = await answerOf(
         confirmWorkEventsAction({
-          eventIds: [othersCorrection.id, alreadySigned.id, "no-such-entry"],
+          entries: [
+            ...(await shownEntries([othersCorrection.id, alreadySigned.id])),
+            { id: "no-such-entry", version: "2026-11-02T08:00:00.000Z" },
+          ],
           signaturePngBase64: SIGNATURE,
         }),
       );
       actAs(await createUser(Role.ADMIN));
       const byAdmin = await answerOf(
         confirmWorkEventsAction({
-          eventIds: [sbsCorrection.id],
+          entries: await shownEntries([sbsCorrection.id]),
           signaturePngBase64: SIGNATURE,
         }),
       );
@@ -779,12 +784,10 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
         answers: [bySchulbegleiter, byAdmin],
       } = await confirmNothingSignable();
 
-      // Today the Schulbegleiter's request succeeds with nothing signed. A fix
-      // of #414 may refuse it instead; then change this answer, not the rows
-      // below.
+      // Refused since #491: a confirmation signs every listed entry or none.
       expect(bySchulbegleiter).toEqual({
-        ok: true,
-        data: { confirmedCount: 0 },
+        ok: false,
+        error: CONFIRMATION_OUTDATED,
       });
       // The admin has no correction of their own to confirm. Either answer
       // counts, "0 signed" or a refusal, as long as nothing is signed.
@@ -826,7 +829,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       expect(uploadSignaturePng).not.toHaveBeenCalled();
     });
 
-    it("deletes the image again when the entry was withdrawn while it uploaded", async () => {
+    it("deletes the image again, and refuses, when the entry was withdrawn while it uploaded", async () => {
       const correction = await createEntry({ userId: sb.id, childId: ben });
       // An admin deletes the entry while the image uploads, so the signing
       // finds nothing left to sign.
@@ -840,13 +843,11 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       actAs(sb);
 
       expect(
-        ok(
-          await confirmWorkEventsAction({
-            eventIds: [correction.id],
-            signaturePngBase64: SIGNATURE,
-          }),
-        ),
-      ).toEqual({ confirmedCount: 0 });
+        await confirmWorkEventsAction({
+          entries: await shownEntries([correction.id]),
+          signaturePngBase64: SIGNATURE,
+        }),
+      ).toEqual({ ok: false, error: CONFIRMATION_OUTDATED });
 
       const [[key]] = vi.mocked(uploadSignaturePng).mock.calls;
       expect(vi.mocked(deleteObjects).mock.calls).toEqual([[[key]]]);

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   clampHours,
-  einsatzExceeds,
+  einsatzHomeBlock,
+  einsatzOutsideBlocks,
   END_HOUR,
   hoursToTime,
   packEvents,
@@ -131,18 +132,58 @@ describe("packEvents: overlapping blocks share the day column", () => {
   });
 });
 
-describe("einsatzExceeds: the red flag for an Einsatz outside the Stundenplan", () => {
-  // The Stundenplan block runs 08:00–12:00.
+describe("einsatzOutsideBlocks: the red flag for an Einsatz outside the Stundenplan", () => {
+  const single = [{ startHour: 8, endHour: 12 }];
+  const split = [
+    { startHour: 8, endHour: 10 },
+    { startHour: 11, endHour: 13 },
+  ];
+
   it.each([
     ["inside", "08:30", "11:30", false],
     ["exactly on it", "08:00", "12:00", false],
     ["starting earlier", "07:45", "12:00", true],
     ["ending later", "08:00", "12:15", true],
     ["around it", "07:00", "13:00", true],
-  ])("is %s for an Einsatz %s, %s–%s", (_, start, end, exceeds) => {
-    expect(einsatzExceeds({ startTime: start, endTime: end }, 8, 12)).toBe(
-      exceeds,
-    );
+  ])("with one block is %s for an Einsatz %s, %s–%s", (_, start, end, out) => {
+    expect(
+      einsatzOutsideBlocks({ startTime: start, endTime: end }, single),
+    ).toBe(out);
+  });
+
+  it.each([
+    ["the first block", "08:00", "10:00", false],
+    ["the second block", "11:00", "13:00", false],
+    ["inside the first block", "08:15", "09:45", false],
+    ["through the break", "08:00", "13:00", true],
+    ["starting before the first block", "07:30", "10:00", true],
+    ["only in the break", "10:15", "10:45", true],
+    ["ending after the second block", "12:00", "13:15", true],
+    ["from the first block into the break", "09:00", "10:30", true],
+  ])("with a split Stundenplan is %s for %s–%s", (_, start, end, out) => {
+    expect(
+      einsatzOutsideBlocks({ startTime: start, endTime: end }, split),
+    ).toBe(out);
+  });
+
+  it("counts blocks that touch or overlap as one", () => {
+    const touching = [
+      { startHour: 8, endHour: 10 },
+      { startHour: 10, endHour: 12 },
+    ];
+    const overlapping = [
+      { startHour: 8, endHour: 11 },
+      { startHour: 10, endHour: 12 },
+    ];
+    const einsatz = { startTime: "08:00", endTime: "12:00" };
+    expect(einsatzOutsideBlocks(einsatz, touching)).toBe(false);
+    expect(einsatzOutsideBlocks(einsatz, overlapping)).toBe(false);
+  });
+
+  it("flags an Einsatz when the day has no block", () => {
+    expect(
+      einsatzOutsideBlocks({ startTime: "08:00", endTime: "09:00" }, []),
+    ).toBe(true);
   });
 
   it.each([
@@ -150,7 +191,62 @@ describe("einsatzExceeds: the red flag for an Einsatz outside the Stundenplan", 
     [{ startTime: "08:00", endTime: null }],
     [{ startTime: null, endTime: null }],
   ])("is false without both times (%o)", (einsatz) => {
-    expect(einsatzExceeds(einsatz, 8, 12)).toBe(false);
+    expect(einsatzOutsideBlocks(einsatz, single)).toBe(false);
+  });
+});
+
+describe("einsatzHomeBlock: the one block an Einsatz is listed under", () => {
+  const split = [
+    { startHour: 11, endHour: 13 },
+    { startHour: 8, endHour: 10 },
+  ];
+
+  it.each([
+    ["inside the first block (by time)", "08:00", "10:00", 1],
+    ["inside the second block", "11:00", "13:00", 0],
+    [
+      "through the break, equal overlap: the earlier block",
+      "08:00",
+      "13:00",
+      1,
+    ],
+    ["more overlap in the later block", "09:30", "13:00", 0],
+    [
+      "only in the second block, starting early in the break",
+      "10:30",
+      "12:00",
+      0,
+    ],
+    ["in no block: the first block of the day", "10:15", "10:45", 1],
+  ])("is %s for %s–%s", (_, start, end, home) => {
+    expect(einsatzHomeBlock({ startTime: start, endTime: end }, split)).toBe(
+      home,
+    );
+  });
+
+  it("picks the block with most overlap, not the first one touched", () => {
+    const blocks = [
+      { startHour: 7.25, endHour: 8 },
+      { startHour: 8.25, endHour: 13 },
+    ];
+    expect(
+      einsatzHomeBlock({ startTime: "07:15", endTime: "13:00" }, blocks),
+    ).toBe(1);
+  });
+
+  it("resolves blocks with the same start by their end, whatever the order", () => {
+    const einsatz = { startTime: "07:00", endTime: "07:30" };
+    const a = { startHour: 8, endHour: 9 };
+    const b = { startHour: 8, endHour: 10 };
+    expect(einsatzHomeBlock(einsatz, [a, b])).toBe(0);
+    expect(einsatzHomeBlock(einsatz, [b, a])).toBe(1);
+  });
+
+  it("is the first block without times and -1 without blocks", () => {
+    expect(einsatzHomeBlock({ startTime: null, endTime: null }, split)).toBe(1);
+    expect(einsatzHomeBlock({ startTime: "08:00", endTime: "09:00" }, [])).toBe(
+      -1,
+    );
   });
 });
 

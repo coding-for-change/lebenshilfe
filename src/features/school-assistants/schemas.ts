@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { IsoDate } from "@/lib/dates";
 import { isoDateSchema } from "@/lib/iso-date-schema";
 import { matchesTypedConfirmation } from "@/lib/typed-confirmation";
+import { SHORT_TEXT_MAX_LENGTH, tooLong } from "@/lib/text-limits";
 
 export const WorkshopSelectionSchema = z.object({
   workshopId: z.string().min(1),
@@ -38,8 +39,17 @@ const profileFieldsCreateSchema = profileFieldsSchema.extend({
 });
 
 const stammdatenSchema = z.object({
-  name: z.string().trim().min(1, "Name fehlt.").max(200),
-  email: z.string().trim().toLowerCase().email("Ungültige E-Mail-Adresse."),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Name fehlt.")
+    .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name")),
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email("Ungültige E-Mail-Adresse.")
+    .max(SHORT_TEXT_MAX_LENGTH, tooLong("Die E-Mail-Adresse")),
 });
 
 const sharedRefinement = (

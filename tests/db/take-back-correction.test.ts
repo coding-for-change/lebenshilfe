@@ -23,6 +23,7 @@ import {
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
 import { actAs, testSession, type TestUser } from "../session";
 import {
+  LOCK_WAIT_MS,
   SIGNATURE,
   asText,
   assign,
@@ -35,6 +36,9 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  shownVersion,
+  shownEntries,
+  whileHeld,
 } from "./helpers";
 
 // "Korrektur zurücknehmen": an admin takes back a correction the
@@ -58,8 +62,6 @@ const CHANGED =
 /** A restore whose versions changed since the admin was told (#396). */
 const RESTORE_CHANGED =
   "Der Eintrag wurde inzwischen geändert. Bitte die Ansicht neu laden.";
-/** How long a call may take before it counts as waiting for a lock. */
-const WAIT_MS = 1000;
 
 describeDb("taking back a correction", () => {
   let admin: TestUser;
@@ -183,45 +185,6 @@ describeDb("taking back a correction", () => {
     expect(billedOnMonday((await exportNovember(true)).files[0])).toBe("4,00");
   }
 
-  /**
-   * Runs `hold` in a transaction and keeps it open, with its locks, while
-   * `act` runs on another connection. Tells whether `act` waited for it, then
-   * commits and returns what `act` returned.
-   */
-  async function whileHeld<T>(
-    hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
-    act: () => Promise<T>,
-  ) {
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    let held!: () => void;
-    const holding = new Promise<void>((resolve) => (held = resolve));
-    const holder = prisma.$transaction(
-      async (tx) => {
-        await hold(tx);
-        held();
-        await released;
-      },
-      { timeout: 30_000 },
-    );
-    await holding;
-
-    const acting = act();
-    let outcome: "done" | "waiting";
-    try {
-      outcome = await Promise.race([
-        acting.then(() => "done" as const),
-        new Promise<"waiting">((resolve) =>
-          setTimeout(() => resolve("waiting"), WAIT_MS),
-        ),
-      ]);
-    } finally {
-      release();
-      await holder;
-    }
-    return { outcome, result: await acting };
-  }
-
   /** Locks the child's row, as an admin's restore or take-back does first. */
   function lockChild(tx: Prisma.TransactionClient) {
     return tx.$queryRaw`SELECT id FROM child WHERE id = ${childId} FOR UPDATE`;
@@ -246,7 +209,12 @@ describeDb("taking back a correction", () => {
   /** An admin corrects an entry; returns the new, unsigned version. */
   async function correct(id: string, endTime: string) {
     actAs(admin);
-    ok(await updateWorkEventAsAdminAction(id, { endTime }));
+    ok(
+      await updateWorkEventAsAdminAction(id, {
+        version: await shownVersion(id),
+        endTime,
+      }),
+    );
     return prisma.event.findFirstOrThrow({ where: { replacesEventId: id } });
   }
 
@@ -255,7 +223,7 @@ describeDb("taking back a correction", () => {
     actAs(sb);
     ok(
       await confirmWorkEventsAction({
-        eventIds: [id],
+        entries: await shownEntries([id]),
         signaturePngBase64: SIGNATURE,
       }),
     );
@@ -393,7 +361,12 @@ describeDb("taking back a correction", () => {
     // and it says where the correction is taken back: in October.
     const original = await signedEntry();
     actAs(admin);
-    ok(await updateWorkEventAsAdminAction(original.id, { date: "2026-10-05" }));
+    ok(
+      await updateWorkEventAsAdminAction(original.id, {
+        version: await shownVersion(original.id),
+        date: "2026-10-05",
+      }),
+    );
     const correction = await prisma.event.findFirstOrThrow({
       where: { replacesEventId: original.id },
     });
@@ -662,7 +635,12 @@ describeDb("taking back a correction", () => {
   it("refuses when the correction moved the entry to another day and the Schulbegleiter recorded the first day again (V4)", async () => {
     const original = await signedEntry();
     actAs(admin);
-    ok(await updateWorkEventAsAdminAction(original.id, { date: TUESDAY }));
+    ok(
+      await updateWorkEventAsAdminAction(original.id, {
+        version: await shownVersion(original.id),
+        date: TUESDAY,
+      }),
+    );
     const correction = await prisma.event.findFirstOrThrow({
       where: { replacesEventId: original.id },
     });
@@ -684,6 +662,7 @@ describeDb("taking back a correction", () => {
     actAs(admin);
     ok(
       await updateWorkEventAsAdminAction(original.id, {
+        version: await shownVersion(original.id),
         userId: other.user.id,
       }),
     );
@@ -953,8 +932,11 @@ describeDb("taking back a correction", () => {
     },
     {
       what: "an admin's edit of the original's correction",
-      act: (ids: { original: string; correction: string }) =>
-        updateWorkEventAsAdminAction(ids.correction, { endTime: "14:00" }),
+      act: async (ids: { original: string; correction: string }) =>
+        updateWorkEventAsAdminAction(ids.correction, {
+          version: await shownVersion(ids.correction),
+          endTime: "14:00",
+        }),
     },
     {
       what: "the Schulbegleiter's rejection of the correction (#414)",
@@ -974,7 +956,7 @@ describeDb("taking back a correction", () => {
       const { outcome, result } = await whileHeld(lockChild, async () => {
         const acting = act(ids);
         // Nothing has changed while it waits.
-        await new Promise((resolve) => setTimeout(resolve, WAIT_MS / 2));
+        await new Promise((resolve) => setTimeout(resolve, LOCK_WAIT_MS / 2));
         expect(await databaseSnapshot()).toEqual(before);
         return acting;
       });
@@ -1095,13 +1077,23 @@ describeDb("taking back a correction", () => {
     // mornings (review of #380, D2).
     const first = await signedEntry();
     actAs(admin);
-    ok(await updateWorkEventAsAdminAction(first.id, { date: TUESDAY }));
+    ok(
+      await updateWorkEventAsAdminAction(first.id, {
+        version: await shownVersion(first.id),
+        date: TUESDAY,
+      }),
+    );
     const c1 = await prisma.event.findFirstOrThrow({
       where: { replacesEventId: first.id },
     });
     const again = await recordMorning();
     actAs(admin);
-    ok(await updateWorkEventAsAdminAction(again.id, { date: WEDNESDAY }));
+    ok(
+      await updateWorkEventAsAdminAction(again.id, {
+        version: await shownVersion(again.id),
+        date: WEDNESDAY,
+      }),
+    );
     const c2 = await prisma.event.findFirstOrThrow({
       where: { replacesEventId: again.id },
     });
@@ -1169,10 +1161,15 @@ describeDb("taking back a correction", () => {
       const id = await withdraw(original);
       const before = await databaseSnapshot();
 
-      // Then the admin saves the dialog.
+      // Then the admin saves the dialog. It sends the version of the entry
+      // as it is now, withdrawn: a withdrawn entry is never edited, whatever
+      // version the save carries.
       actAs(admin);
       expect(
-        await updateWorkEventAsAdminAction(id, { endTime: "14:00" }),
+        await updateWorkEventAsAdminAction(id, {
+          version: await shownVersion(id),
+          endTime: "14:00",
+        }),
       ).toEqual({ ok: false, error: CHANGED });
 
       // Nothing changed and nothing is live: no correction to take back or
@@ -1198,7 +1195,12 @@ describeDb("taking back a correction", () => {
   it("refuses the Schulbegleiter's rejection when they recorded the time of the original again (#414)", async () => {
     const original = await signedEntry();
     actAs(admin);
-    ok(await updateWorkEventAsAdminAction(original.id, { date: TUESDAY }));
+    ok(
+      await updateWorkEventAsAdminAction(original.id, {
+        version: await shownVersion(original.id),
+        date: TUESDAY,
+      }),
+    );
     const correction = await prisma.event.findFirstOrThrow({
       where: { replacesEventId: original.id },
     });
@@ -1248,13 +1250,17 @@ describeDb("taking back a correction", () => {
     const correction = await correct(original.id, "13:00");
     // The admin opens the edit dialog of the correction. Meanwhile the
     // Schulbegleiter rejects it in the app.
+    const version = await shownVersion(correction.id);
     actAs(sb);
     ok(await rejectCorrectionAction(correction.id));
     const before = await databaseSnapshot();
 
     actAs(admin);
     expect(
-      await updateWorkEventAsAdminAction(correction.id, { endTime: "14:00" }),
+      await updateWorkEventAsAdminAction(correction.id, {
+        version,
+        endTime: "14:00",
+      }),
     ).toEqual({ ok: false, error: CHANGED });
 
     expect(await databaseSnapshot()).toEqual(before);
@@ -1301,6 +1307,7 @@ describeDb("taking back a correction", () => {
   it("refuses an admin's edit when the Schulbegleiter withdraws the entry at that moment", async () => {
     const original = await signedEntry();
     actAs(admin);
+    const version = await shownVersion(original.id);
 
     // The withdrawal has written but not committed when the admin's save
     // reads the entry: the save still sees it live, then waits for its row
@@ -1311,7 +1318,11 @@ describeDb("taking back a correction", () => {
           where: { id: original.id },
           data: { deleted: true },
         }),
-      () => updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }),
+      () =>
+        updateWorkEventAsAdminAction(original.id, {
+          version,
+          endTime: "13:00",
+        }),
     );
 
     expect(outcome).toBe("waiting");
@@ -1325,6 +1336,7 @@ describeDb("taking back a correction", () => {
     const original = await signedEntry();
     const correction = await correct(original.id, "13:00");
     const key = `signatures/events/${sb.id}/confirm-at-once.png`;
+    const version = await shownVersion(correction.id);
 
     // The confirmation has signed the correction but not committed yet when
     // the admin's save reads it: the save still sees it unsigned, then waits
@@ -1335,7 +1347,11 @@ describeDb("taking back a correction", () => {
           where: { id: correction.id },
           data: { signatureKey: key },
         }),
-      () => updateWorkEventAsAdminAction(correction.id, { endTime: "14:00" }),
+      () =>
+        updateWorkEventAsAdminAction(correction.id, {
+          version,
+          endTime: "14:00",
+        }),
     );
 
     expect(outcome).toBe("waiting");
@@ -1349,5 +1365,37 @@ describeDb("taking back a correction", () => {
     expect(
       await prisma.event.count({ where: { replacesEventId: correction.id } }),
     ).toBe(0);
+  });
+
+  // Two writes in the same millisecond share a version (entryVersion). The
+  // claim also keeps the signature as read, so even then a signed entry is
+  // never changed in place. Here the confirmation keeps the correction's
+  // version, as one in the same millisecond would.
+  it("never changes in place a correction confirmed at that moment, even when the version stays the same", async () => {
+    const original = await signedEntry();
+    const correction = await correct(original.id, "13:00");
+    const key = `signatures/events/${sb.id}/confirm-same-millisecond.png`;
+    const version = await shownVersion(correction.id);
+
+    const { outcome, result } = await whileHeld(
+      (tx) =>
+        tx.event.update({
+          where: { id: correction.id },
+          data: { signatureKey: key, updatedAt: new Date(version) },
+        }),
+      () =>
+        updateWorkEventAsAdminAction(correction.id, {
+          version,
+          endTime: "14:00",
+        }),
+    );
+
+    expect(outcome).toBe("waiting");
+    expect(result).toEqual({ ok: false, error: CHANGED });
+    expect(await row(correction.id)).toMatchObject({
+      deleted: false,
+      signatureKey: key,
+      endTime: "13:00",
+    });
   });
 });

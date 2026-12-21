@@ -76,10 +76,12 @@ const KOSTENTRAEGER = [
   },
 ];
 
-// Holiday plans are shared across schools. Offsets are relative to "today" so a
-// reseed always lands a current closure (to exercise the "Heute sind
-// Schulferien" banner) plus a future range. Most schools use the standard plan;
-// the Realschule models a special plan with its own extra closure.
+// Holiday plans are shared across schools. Offsets are relative to "today".
+// Direct work is refused on a holiday of the child's school (#424), so only
+// the Realschule's special plan has a closure over today (it shows the
+// "Heute sind Schulferien" banner and the refusal for Paul); the standard plan
+// of the other three schools keeps today a school day, so direct work can be
+// entered for their children after a reseed. Both plans have future ranges.
 type SeedHolidayPlan = {
   id: string;
   name: string;
@@ -95,7 +97,7 @@ const HOLIDAY_PLANS: SeedHolidayPlan[] = [
     id: "seed-plan-bayern",
     name: "Bayern Standard 2026/27",
     entries: [
-      { name: "Pfingstferien", startOffset: -2, endOffset: 9 },
+      { name: "Pfingstferien", startOffset: 21, endOffset: 32 },
       { name: "Sommerferien", startOffset: 60, endOffset: 100 },
     ],
   },
@@ -551,7 +553,6 @@ async function assignChildren() {
 
   // Anna splits her week: Lena Mon/Wed/Fri, Max Tue/Thu.
   // Ben covers Mia all five weekdays. Clara covers Paul all five weekdays.
-  // One day per pair is flagged tandem=true so the UI surfaces that variation.
   // weekday uses Mon=0..Sun=6 (matches Schedule/ChildAssignment everywhere in
   // the app: WEEKDAYS[0]="mon" and (getUTCDay()+6)%7), so Mon=0 … Fri=4.
   const assignments: Array<{
@@ -560,7 +561,6 @@ async function assignChildren() {
     weekday: number;
     startTime: string;
     endTime: string;
-    tandem: boolean;
   }> = [
     // Anna ↔ Lena (Mon/Wed/Fri)
     {
@@ -569,7 +569,6 @@ async function assignChildren() {
       weekday: 0,
       startTime: "08:00",
       endTime: "13:00",
-      tandem: false,
     },
     {
       childId: "seed-lena-fischer",
@@ -577,7 +576,6 @@ async function assignChildren() {
       weekday: 2,
       startTime: "08:00",
       endTime: "13:00",
-      tandem: true,
     },
     {
       childId: "seed-lena-fischer",
@@ -585,7 +583,6 @@ async function assignChildren() {
       weekday: 4,
       startTime: "08:00",
       endTime: "13:00",
-      tandem: false,
     },
     // Anna ↔ Max (Tue/Thu)
     {
@@ -594,7 +591,6 @@ async function assignChildren() {
       weekday: 1,
       startTime: "08:00",
       endTime: "12:30",
-      tandem: false,
     },
     {
       childId: "seed-max-huber",
@@ -602,7 +598,6 @@ async function assignChildren() {
       weekday: 3,
       startTime: "08:00",
       endTime: "12:30",
-      tandem: false,
     },
     // Ben ↔ Mia (full week)
     {
@@ -611,7 +606,6 @@ async function assignChildren() {
       weekday: 0,
       startTime: "09:00",
       endTime: "14:00",
-      tandem: false,
     },
     {
       childId: "seed-mia-bauer",
@@ -619,7 +613,6 @@ async function assignChildren() {
       weekday: 1,
       startTime: "09:00",
       endTime: "14:00",
-      tandem: false,
     },
     {
       childId: "seed-mia-bauer",
@@ -627,7 +620,6 @@ async function assignChildren() {
       weekday: 2,
       startTime: "09:00",
       endTime: "14:00",
-      tandem: false,
     },
     {
       childId: "seed-mia-bauer",
@@ -635,7 +627,6 @@ async function assignChildren() {
       weekday: 3,
       startTime: "09:00",
       endTime: "14:00",
-      tandem: true,
     },
     {
       childId: "seed-mia-bauer",
@@ -643,7 +634,6 @@ async function assignChildren() {
       weekday: 4,
       startTime: "09:00",
       endTime: "14:00",
-      tandem: false,
     },
     // Clara ↔ Paul (full week)
     {
@@ -652,7 +642,6 @@ async function assignChildren() {
       weekday: 0,
       startTime: "08:00",
       endTime: "13:00",
-      tandem: false,
     },
     {
       childId: "seed-paul-koch",
@@ -660,7 +649,6 @@ async function assignChildren() {
       weekday: 1,
       startTime: "08:00",
       endTime: "13:00",
-      tandem: false,
     },
     {
       childId: "seed-paul-koch",
@@ -668,7 +656,6 @@ async function assignChildren() {
       weekday: 2,
       startTime: "08:00",
       endTime: "13:00",
-      tandem: false,
     },
     {
       childId: "seed-paul-koch",
@@ -676,7 +663,6 @@ async function assignChildren() {
       weekday: 3,
       startTime: "08:00",
       endTime: "13:00",
-      tandem: false,
     },
     {
       childId: "seed-paul-koch",
@@ -684,7 +670,6 @@ async function assignChildren() {
       weekday: 4,
       startTime: "08:00",
       endTime: "13:00",
-      tandem: false,
     },
   ];
 

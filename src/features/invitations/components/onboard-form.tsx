@@ -6,6 +6,7 @@ import { CheckIcon } from "lucide-react";
 
 import { authClient } from "@/lib/auth-client";
 import { INVITE_TOKEN_HEADER } from "@/lib/invite-token";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import { logger } from "@/lib/logger";
 import { Button } from "@/components/ui/button";
 import {
@@ -120,6 +121,7 @@ export function OnboardForm({
               <Input
                 id="name"
                 required
+                maxLength={SHORT_TEXT_MAX_LENGTH}
                 autoComplete="name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}

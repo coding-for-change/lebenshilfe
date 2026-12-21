@@ -25,6 +25,7 @@ import {
 } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
+  LOCK_WAIT_MS,
   SIGNATURE,
   assign,
   createChild,
@@ -34,6 +35,9 @@ import {
   ok,
   resetDatabase,
   signedEntry,
+  shownVersion,
+  shownEntries,
+  whileHeld,
 } from "./helpers";
 
 // One Schulbegleiter, one child, one time (#412, decided 2026-12-19): a
@@ -55,8 +59,6 @@ const TAKEN =
 /** The same, to an admin, who is not the Schulbegleiter. */
 const takenForAdmin = (span: string) =>
   `Für diese Zeit hat die Schulbegleitung bei diesem Kind bereits einen Eintrag (${span}).`;
-/** How long a call may take before it counts as waiting for a lock. */
-const WAIT_MS = 1000;
 
 describeDb("one Schulbegleiter, one child, one time (#412)", () => {
   let admin: TestUser;
@@ -106,45 +108,6 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       e.type,
       `${e.startTime}–${e.endTime}`,
     ]);
-  }
-
-  /**
-   * Runs `hold` in a transaction and keeps it open, with its locks, while
-   * `act` runs on another connection. Tells whether `act` waited for it, then
-   * commits and returns what `act` returned.
-   */
-  async function whileHeld<T>(
-    hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
-    act: () => Promise<T>,
-  ) {
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    let held!: () => void;
-    const holding = new Promise<void>((resolve) => (held = resolve));
-    const holder = prisma.$transaction(
-      async (tx) => {
-        await hold(tx);
-        held();
-        await released;
-      },
-      { timeout: 30_000 },
-    );
-    await holding;
-
-    const acting = act();
-    let outcome: "done" | "waiting";
-    try {
-      outcome = await Promise.race([
-        acting.then(() => "done" as const),
-        new Promise<"waiting">((resolve) =>
-          setTimeout(() => resolve("waiting"), WAIT_MS),
-        ),
-      ]);
-    } finally {
-      release();
-      await holder;
-    }
-    return { outcome, result: await acting };
   }
 
   describe("the Schulbegleiter's form", () => {
@@ -327,6 +290,7 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       ).toEqual({ ok: false, error: takenForAdmin("08:00–12:00") });
       expect(
         await updateWorkEventAsAdminAction(afternoon.id, {
+          version: await shownVersion(afternoon.id),
           startTime: "11:00",
         }),
       ).toEqual({ ok: false, error: takenForAdmin("08:00–12:00") });
@@ -345,7 +309,12 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       actAs(admin);
 
       // The correction replaces the entry, so it doesn't collide with it.
-      ok(await updateWorkEventAsAdminAction(entry.id, { endTime: "13:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(entry.id, {
+          version: await shownVersion(entry.id),
+          endTime: "13:00",
+        }),
+      );
       ok(
         await createWorkEventAsAdminAction({
           childId: mia,
@@ -370,19 +339,29 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
     it("restores an entry over its own other versions, a confirmed correction and a later one included", async () => {
       const original = await signedEntry({ userId: sb.id, childId: mia });
       actAs(admin);
-      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(original.id, {
+          version: await shownVersion(original.id),
+          endTime: "13:00",
+        }),
+      );
       const first = await prisma.event.findFirstOrThrow({
         where: { replacesEventId: original.id },
       });
       actAs(sb);
       ok(
         await confirmWorkEventsAction({
-          eventIds: [first.id],
+          entries: await shownEntries([first.id]),
           signaturePngBase64: SIGNATURE,
         }),
       );
       actAs(admin);
-      ok(await updateWorkEventAsAdminAction(first.id, { endTime: "14:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(first.id, {
+          version: await shownVersion(first.id),
+          endTime: "14:00",
+        }),
+      );
 
       // The original is deleted; its confirmed correction (08:00–13:00) is
       // deleted too, and the correction of that (08:00–14:00) is live.
@@ -403,7 +382,10 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       actAs(admin);
 
       expect(
-        await updateWorkEventAsAdminAction(entry.id, { userId: other.id }),
+        await updateWorkEventAsAdminAction(entry.id, {
+          version: await shownVersion(entry.id),
+          userId: other.id,
+        }),
       ).toEqual({ ok: false, error: takenForAdmin("10:00–11:00") });
     });
 
@@ -722,7 +704,7 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
           endTime: "09:00",
         }),
       );
-      await new Promise((resolve) => setTimeout(resolve, WAIT_MS / 2));
+      await new Promise((resolve) => setTimeout(resolve, LOCK_WAIT_MS / 2));
       const other = createEventAction(
         work({
           childIds: [second, first],
@@ -730,7 +712,7 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
           endTime: "11:00",
         }),
       );
-      await new Promise((resolve) => setTimeout(resolve, WAIT_MS / 2));
+      await new Promise((resolve) => setTimeout(resolve, LOCK_WAIT_MS / 2));
       release();
       await holder;
 

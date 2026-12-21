@@ -1,7 +1,6 @@
 export type MapAssistant = {
   profileId: string;
   name: string;
-  tandem: boolean;
   startTime: string;
   endTime: string;
 };

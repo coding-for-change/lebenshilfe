@@ -38,6 +38,7 @@ import { TabMonat } from "./tab-monat";
 import { SettingsDialog } from "./settings-dialog";
 import { ConfirmChangesDialog } from "./confirm-changes-dialog";
 import { isOpenCorrection } from "../open-correction";
+import { entryVersion } from "@/lib/entry-version";
 import {
   hourInBerlin,
   isSameUtcDay,
@@ -459,6 +460,7 @@ export function SchoolAssistantApp({
           substituteOn={substituteOn}
           events={events}
           inPool={inPool}
+          childSchoolHolidays={childSchoolHolidays}
         />
 
         <SettingsDialog
@@ -474,6 +476,7 @@ export function SchoolAssistantApp({
           onConfirmed={() => setConfirmDismissed(true)}
           events={awaitingConfirmation.map((e) => ({
             id: e.id,
+            version: entryVersion(e),
             date: e.date,
             startTime: e.startTime,
             endTime: e.endTime,

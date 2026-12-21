@@ -283,6 +283,29 @@ const ROLE: DetailRule = { role: "value" };
 // For actions whose records have no details today.
 const NO_DETAILS: DetailRule = {};
 
+// Holiday plans and holidays (#424). Their records are about no person, so a
+// person's export never carries their details (personAuditRecords); listed
+// all the same, with values only: dates, counts, IDs of plans and holidays.
+const HOLIDAY: DetailRule = {
+  planId: "value",
+  startDate: "value",
+  endDate: "value",
+  hasName: "value",
+};
+
+const HOLIDAY_RECORD: DetailRule = {
+  holiday: HOLIDAY,
+  reason: "value",
+  planId: "value",
+  changes: { startDate: fromTo("value"), endDate: fromTo("value") },
+  changedWithoutContent: "value",
+};
+
+const HOLIDAY_PLAN_RECORD: DetailRule = {
+  holidayCount: "value",
+  changedWithoutContent: "value",
+};
+
 export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
   SIGN_IN_SUCCEEDED: { method: "value", secondFactor: "value" },
   SIGN_IN_FAILED: { stage: "value", method: "value", reason: "value" },
@@ -353,6 +376,12 @@ export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
     deleted: "value",
     failed: "value",
   },
+  HOLIDAY_PLAN_CREATED: HOLIDAY_PLAN_RECORD,
+  HOLIDAY_PLAN_UPDATED: HOLIDAY_PLAN_RECORD,
+  HOLIDAY_PLAN_DELETED: HOLIDAY_PLAN_RECORD,
+  HOLIDAY_CREATED: HOLIDAY_RECORD,
+  HOLIDAY_UPDATED: HOLIDAY_RECORD,
+  HOLIDAY_DELETED: HOLIDAY_RECORD,
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -686,7 +715,6 @@ export function assemblePersonExport(
     wochentag: weekday(assignment.weekday),
     beginn: assignment.startTime,
     ende: assignment.endTime,
-    tandem: assignment.tandem,
     angelegtAm: instant(assignment.createdAt),
   }));
 
@@ -827,7 +855,6 @@ export function assembleChildExport(
     wochentag: weekday(assignment.weekday),
     beginn: assignment.startTime,
     ende: assignment.endTime,
-    tandem: assignment.tandem,
     angelegtAm: instant(assignment.createdAt),
   }));
 

@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { IsoDate } from "@/lib/dates";
 import { isoDateSchema } from "@/lib/iso-date-schema";
+import { matchesTypedConfirmation } from "@/lib/typed-confirmation";
+import { SHORT_TEXT_MAX_LENGTH, tooLong } from "@/lib/text-limits";
 
 export const WorkshopSelectionSchema = z.object({
   workshopId: z.string().min(1),
@@ -37,8 +39,17 @@ const profileFieldsCreateSchema = profileFieldsSchema.extend({
 });
 
 const stammdatenSchema = z.object({
-  name: z.string().trim().min(1, "Name fehlt.").max(200),
-  email: z.string().trim().toLowerCase().email("Ungültige E-Mail-Adresse."),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Name fehlt.")
+    .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name")),
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email("Ungültige E-Mail-Adresse.")
+    .max(SHORT_TEXT_MAX_LENGTH, tooLong("Die E-Mail-Adresse")),
 });
 
 const sharedRefinement = (
@@ -102,30 +113,11 @@ export const DELETION_CONFIRMATION_PHRASE =
 export const DELETION_CONFIRMATION_MISMATCH =
   "Bitte gib den Bestätigungssatz ein, um den Schulbegleiter mit allen Einträgen zu löschen.";
 
-// Folds what a keyboard (especially a phone keyboard) may change without the
-// meaning changing: case, ä/ö/ü written as ae/oe/ue, ß as ss, commas and
-// periods, and any run of spaces.
-function normalizeConfirmation(text: string): string {
-  return text
-    .normalize("NFC")
-    .toLowerCase()
-    .replace(/ä/g, "ae")
-    .replace(/ö/g, "oe")
-    .replace(/ü/g, "ue")
-    .replace(/ß/g, "ss")
-    .replace(/[.,]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-const NORMALIZED_PHRASE = normalizeConfirmation(DELETION_CONFIRMATION_PHRASE);
-
 /** True when `typed` is the confirmation phrase, give or take case, umlauts and spaces. */
 export function matchesDeletionConfirmation(
   typed: string | null | undefined,
 ): boolean {
-  if (typeof typed !== "string") return false;
-  return normalizeConfirmation(typed) === NORMALIZED_PHRASE;
+  return matchesTypedConfirmation(typed, DELETION_CONFIRMATION_PHRASE);
 }
 
 export const DeleteSchulbegleiterSchema = z.object({

@@ -3,6 +3,7 @@ import { runAction } from "@/lib/run-action";
 
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DetailSheet } from "@/components/detail-sheet";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,6 +28,7 @@ import {
 import { PoolExportDialog } from "@/features/kostentraeger-export";
 import type { SerializedPool } from "../serialize";
 import { MemberTable } from "./member-table";
+import { PoolMoveWarning, poolMoves } from "./pool-move-warning";
 import { SchoolMismatchWarning } from "./school-mismatch-warning";
 import type { PoolAssistantOption, PoolChildOption } from "./types";
 
@@ -62,6 +64,7 @@ export function PoolDetailSheet({
   const [childIds, setChildIds] = useState<string[]>([]);
   const [assistantIds, setAssistantIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const [confirmMovesOpen, setConfirmMovesOpen] = useState(false);
 
   useEffect(() => {
     if (!pool) return;
@@ -107,6 +110,24 @@ export function PoolDetailSheet({
       .map((c) => `${c.firstName} ${c.lastName}`);
   }, [childOptions, childIds, schoolId]);
 
+  // The members who leave another pool on saving; saving asks first (#425).
+  const poolId = pool?.id ?? null;
+  const childMoves = useMemo(
+    () =>
+      poolMoves(
+        childOptions,
+        childIds,
+        poolId,
+        (c) => `${c.firstName} ${c.lastName}`,
+      ),
+    [childOptions, childIds, poolId],
+  );
+  const assistantMoves = useMemo(
+    () => poolMoves(assistantOptions, assistantIds, poolId, (a) => a.name),
+    [assistantOptions, assistantIds, poolId],
+  );
+  const moves = [...childMoves, ...assistantMoves];
+
   const childMembers = useMemo(
     () =>
       childOptions.map((c) => {
@@ -135,10 +156,14 @@ export function PoolDetailSheet({
     (setter: React.Dispatch<React.SetStateAction<string[]>>) => (id: string) =>
       setter((prev) => prev.filter((x) => x !== id));
 
-  async function save() {
+  async function save(movesConfirmed = false) {
     if (!pool) return;
     if (!name.trim() || !schoolId || !kostentraegerId) {
       toast.error("Name, Schule und Kostenträger sind erforderlich.");
+      return;
+    }
+    if (moves.length > 0 && !movesConfirmed) {
+      setConfirmMovesOpen(true);
       return;
     }
     setSaving(true);
@@ -186,7 +211,7 @@ export function PoolDetailSheet({
         pool && tab === "general" ? (
           <Button
             type="button"
-            onClick={save}
+            onClick={() => void save()}
             disabled={!dirty || saving}
           >
             {saving ? "Speichern…" : "Speichern"}
@@ -257,6 +282,7 @@ export function PoolDetailSheet({
                 <Separator />
 
                 <SchoolMismatchWarning names={mismatchedNames} />
+                <PoolMoveWarning moves={childMoves} />
 
                 <MemberTable
                   title="Kinder"
@@ -268,6 +294,8 @@ export function PoolDetailSheet({
                   emptyText="Noch keine Kinder zugewiesen."
                   searchPlaceholder="Kind suchen…"
                 />
+
+                <PoolMoveWarning moves={assistantMoves} />
 
                 <MemberTable
                   title="Schulbegleiter"
@@ -291,6 +319,14 @@ export function PoolDetailSheet({
           </div>
         </Tabs>
       ) : null}
+      <ConfirmDialog
+        open={confirmMovesOpen}
+        onOpenChange={setConfirmMovesOpen}
+        title="Pool-Wechsel bestätigen"
+        description={<PoolMoveWarning moves={moves} />}
+        confirmLabel="Speichern"
+        onConfirm={() => save(true)}
+      />
     </DetailSheet>
   );
 }

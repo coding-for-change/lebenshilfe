@@ -8,11 +8,12 @@ import { Role, SchulbegleiterStatus } from "@/generated/prisma";
 import { sendMail } from "./mail";
 import { renderEmail } from "./email/render";
 import { ResetPasswordEmail } from "./email/templates/reset-password-email";
-import { logger } from "@/lib/logger";
+import { errorFields, logger } from "@/lib/logger";
 import { haveIBeenPwned, twoFactor } from "better-auth/plugins";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import type { BetterAuthOptions } from "better-auth";
 import { INVITE_TOKEN_HEADER } from "./invite-token";
+import { SHORT_TEXT_MAX_LENGTH, tooLong } from "./text-limits";
 import {
   auditLogPlugin,
   recordInvitationAccepted,
@@ -222,6 +223,11 @@ export const auth = betterAuth({
               message: INVALID_INVITATION_MESSAGE,
             });
           }
+          // An admin types their own name at sign-up. A name longer than its
+          // column failed in the database with "Failed to create user" (#401).
+          if (user.name.length > SHORT_TEXT_MAX_LENGTH) {
+            throw new APIError("BAD_REQUEST", { message: tooLong("Der Name") });
+          }
           return {
             data: {
               ...user,
@@ -252,7 +258,7 @@ export const auth = betterAuth({
               // The account exists at this point; failing the request now would
               // only tell the person their sign-up failed when it did not.
               logger.error(
-                { err: error, userId: user.id },
+                { ...errorFields(error), userId: user.id },
                 "[auth] could not consume the invitation after sign-up",
               );
             }
@@ -281,7 +287,7 @@ export const auth = betterAuth({
           } catch (error) {
             // No matching profile (e.g. legacy invite without wizard data) — log and continue.
             logger.error(
-              { err: error, userId: user.id },
+              { ...errorFields(error), userId: user.id },
               "[auth] could not link Schulbegleiter profile",
             );
           }

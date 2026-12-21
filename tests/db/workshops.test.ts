@@ -194,12 +194,16 @@ describeDb("workshops", () => {
       expect(revalidatePath).not.toHaveBeenCalled();
     });
 
-    it("refuses a name longer than 200 characters and stores nothing", async () => {
+    // The column holds 191 characters (#401).
+    it("refuses a name longer than 191 characters and stores nothing", async () => {
       actAs(admin);
 
-      const result = await createWorkshopAction({ name: "W".repeat(201) });
+      const result = await createWorkshopAction({ name: "W".repeat(192) });
 
-      expect(result.ok).toBe(false);
+      expect(result).toEqual({
+        ok: false,
+        error: "Der Name ist zu lang (höchstens 191 Zeichen).",
+      });
       expect(await prisma.workshop.count()).toBe(0);
     });
   });

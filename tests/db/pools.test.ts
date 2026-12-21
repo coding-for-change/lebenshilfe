@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { Role } from "@/generated/prisma";
+import { EventType, Role } from "@/generated/prisma";
 import type { ActionResult } from "@/lib/action-result";
 import {
   createPoolAction,
@@ -9,13 +9,20 @@ import {
   setPoolChildrenAction,
   updatePoolAction,
 } from "@/features/pools/actions";
+import { CostBearerExportFacade } from "@/features/kostentraeger-export/facade";
 import { PoolsFacade } from "@/features/pools/facade";
-import type { CreatePoolInput } from "@/features/pools/schemas";
+import {
+  POOL_DELETION_CONFIRMATION_MISMATCH,
+  POOL_DELETION_CONFIRMATION_PHRASE,
+  type CreatePoolInput,
+} from "@/features/pools/schemas";
+import { DELETION_CONFIRMATION_PHRASE } from "@/features/school-assistants/schemas";
 import { serializePool } from "@/features/pools/serialize";
 import { actAs, type TestUser } from "../session";
 import {
   createChild,
   createCostBearer,
+  createEntry,
   createPool,
   createSchool,
   createSchoolAssistant,
@@ -233,6 +240,7 @@ describeDb("pools", () => {
     const pools = await PoolsFacade.list();
 
     expect(pools.map((p) => p.name)).toEqual(["Pool A", "Pool B"]);
+    // signedMinutes: see "counts the signed hours of each pool" below.
     expect(serializePool(pools[1])).toEqual({
       id: pools[1].id,
       name: "Pool B",
@@ -250,6 +258,7 @@ describeDb("pools", () => {
       ],
       childCount: 3,
       assistantCount: 1,
+      signedMinutes: 0,
     });
     expect((await PoolsFacade.getById(pools[1].id))?.name).toBe("Pool B");
     expect(await PoolsFacade.getById("no-such-pool")).toBe(null);
@@ -368,11 +377,198 @@ describeDb("pools", () => {
 
   // M1, decided 2026-12-18 (#397): a pool with signed hours is deleted only
   // after the admin has seen how many hours become unbillable and typed a
-  // confirmation sentence. The tests for it come with #397.
+  // confirmation sentence. The hours stay in the database, without a pool, so
+  // no export bills them any more. The dialog: pools-table.test.tsx.
+  describe("deleting a pool with signed hours (M1, #397)", () => {
+    /** A pool with 4 h of signed pool work on Monday, 2 November 2026. */
+    async function poolWithSignedHours() {
+      const f = await poolFixture();
+      const entry = await signedEntry({
+        userId: f.assistant.id,
+        poolId: f.pool.id,
+        startTime: "08:00",
+        endTime: "12:00",
+      });
+      return { ...f, entry };
+    }
+
+    it("counts the signed hours of each pool, as the pool export bills them", async () => {
+      const { pool, assistant, child } = await poolFixture();
+      const other = await createPool({ name: "Pool Süd" });
+      const userId = assistant.id;
+      // Billed: signed, live pool work. 4 h + 1.5 h + 0.25 h.
+      await signedEntry({ userId, poolId: pool.id });
+      await signedEntry({
+        userId,
+        poolId: pool.id,
+        date: "2026-11-03",
+        startTime: "13:00",
+        endTime: "14:30",
+      });
+      await signedEntry({
+        userId: (await createSchoolAssistant()).user.id,
+        poolId: pool.id,
+        startTime: "12:00",
+        endTime: "12:15",
+      });
+      // Not billed: unsigned, deleted, or a child's work.
+      await createEntry({ userId, poolId: pool.id, date: "2026-11-04" });
+      await signedEntry({
+        userId,
+        poolId: pool.id,
+        date: "2026-11-05",
+        deleted: true,
+      });
+      await signedEntry({ userId, childId: child.id, date: "2026-11-06" });
+      // Another pool's hours are its own.
+      await signedEntry({ userId, poolId: other.id, date: "2026-11-09" });
+
+      const pools = await PoolsFacade.list();
+
+      expect(
+        pools.map((p) => [p.name, serializePool(p).signedMinutes]),
+      ).toEqual([
+        ["Pool Nord", 240 + 90 + 15],
+        ["Pool Süd", 240],
+      ]);
+    });
+
+    it("counts one Schulbegleiter's overlapping entries of a day once, as the pool export bills them, over all months", async () => {
+      const { pool, assistant } = await poolFixture();
+      const second = (await createSchoolAssistant()).user;
+      const work = (
+        userId: string,
+        date: string,
+        startTime: string,
+        endTime: string,
+      ) => signedEntry({ userId, poolId: pool.id, date, startTime, endTime });
+      // 5 October: blocks that only touch are not merged. 4 h.
+      await work(assistant.id, "2026-10-05", "08:00", "10:00");
+      await work(assistant.id, "2026-10-05", "10:00", "12:00");
+      // 2 November: the same form sent twice. Billed once: 4 h.
+      await work(assistant.id, "2026-11-02", "08:00", "12:00");
+      await work(assistant.id, "2026-11-02", "08:00", "12:00");
+      // 3 November: two overlapping entries, billed as 08:00–13:00 (5 h), and
+      // another Schulbegleiter at the same time, billed on their own (1 h).
+      await work(assistant.id, "2026-11-03", "08:00", "12:00");
+      await work(assistant.id, "2026-11-03", "10:00", "13:00");
+      await work(second.id, "2026-11-03", "09:00", "10:00");
+
+      const [listed] = await PoolsFacade.list();
+      const { documents } = await CostBearerExportFacade.buildForPool({
+        poolId: pool.id,
+        format: "csv",
+        scope: "combined",
+        from: { year: 2026, month: 10 },
+        to: { year: 2026, month: 11 },
+        embedSignatures: false,
+        exportWithoutUnsigned: false,
+      });
+      const exportedMinutes = documents
+        .flatMap((document) => document.months)
+        .reduce((sum, month) => sum + month.directHours * 60, 0);
+
+      expect(listed.signedMinutes).toBe((4 + 4 + 5 + 1) * 60);
+      expect(exportedMinutes).toBeCloseTo(listed.signedMinutes, 6);
+    });
+
+    it.each([
+      ["no sentence", undefined],
+      ["a part of the sentence", "Ich bestätige, dass diese Stunden"],
+      [
+        "the sentence for deleting a Schulbegleiter",
+        DELETION_CONFIRMATION_PHRASE,
+      ],
+    ])(
+      "refuses the delete with %s and changes nothing",
+      async (_what, confirmation) => {
+        const { pool } = await poolWithSignedHours();
+        actAs(admin);
+        const before = await databaseSnapshot();
+
+        expect(await deletePoolAction(pool.id, { confirmation })).toEqual({
+          ok: false,
+          error: POOL_DELETION_CONFIRMATION_MISMATCH,
+        });
+
+        expect(await databaseSnapshot()).toEqual(before);
+      },
+    );
+
+    it.each([
+      ["as shown", POOL_DELETION_CONFIRMATION_PHRASE],
+      [
+        "without umlauts, commas and capitals",
+        "ich bestaetige dass diese stunden danach nicht mehr abgerechnet werden koennen",
+      ],
+    ])(
+      "deletes it with the sentence typed %s, and keeps its hours signed but without a pool",
+      async (_how, confirmation) => {
+        const { pool, entry } = await poolWithSignedHours();
+        actAs(admin);
+
+        ok(await deletePoolAction(pool.id, { confirmation }));
+
+        expect(await prisma.pool.count({ where: { id: pool.id } })).toBe(0);
+        // The entry is still there and signed, but belongs to no pool and no
+        // child, so no export reaches it any more.
+        expect(
+          await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+        ).toEqual({
+          ...entry,
+          poolId: null,
+          updatedAt: expect.any(Date),
+        });
+        expect(entry).toMatchObject({
+          type: EventType.WORK,
+          childId: null,
+          deleted: false,
+          signatureKey: expect.any(String),
+        });
+      },
+    );
+
+    it("deletes a pool with only unsigned or deleted entries without the sentence, as before", async () => {
+      const { pool, assistant } = await poolFixture();
+      const unsigned = await createEntry({
+        userId: assistant.id,
+        poolId: pool.id,
+      });
+      const withdrawn = await signedEntry({
+        userId: assistant.id,
+        poolId: pool.id,
+        date: "2026-11-03",
+        deleted: true,
+      });
+      actAs(admin);
+
+      ok(await deletePoolAction(pool.id));
+
+      expect(await prisma.pool.count({ where: { id: pool.id } })).toBe(0);
+      expect(
+        await prisma.event.findMany({
+          where: { id: { in: [unsigned.id, withdrawn.id] } },
+          select: { poolId: true },
+        }),
+      ).toEqual([{ poolId: null }, { poolId: null }]);
+    });
+
+    it("refuses to delete a pool that does not exist", async () => {
+      actAs(admin);
+
+      expect(
+        await deletePoolAction("no-such-pool", {
+          confirmation: POOL_DELETION_CONFIRMATION_PHRASE,
+        }),
+      ).toEqual({ ok: false, error: "Pool nicht gefunden." });
+    });
+  });
 
   // M5, decided 2026-12-18: warn (#425). One pool per member, so joining a
   // pool takes the child out of its old pool, and the server keeps doing so.
-  // The form is to warn about it before saving; today it does not (#425).
+  // The forms name them, and the pool they leave, before saving: the detail
+  // sheet asks first, the wizard names them in its summary
+  // (pools-table.test.tsx). The same goes for Schulbegleiter.
   it("replaces a pool's children and moves a child out of its other pool (#425)", async () => {
     const [stays, leaves, joins, moves] = await Promise.all(
       [1, 2, 3, 4].map(() => createChild()),
@@ -397,6 +593,88 @@ describeDb("pools", () => {
     expect(await prisma.child.count({ where: { poolId: otherPool.id } })).toBe(
       0,
     );
+  });
+
+  it("moves a Schulbegleiter out of their other pool, which keeps its other Schulbegleiter (#425)", async () => {
+    const [stays, moves, staysThere] = await Promise.all(
+      [1, 2, 3].map(async () => (await createSchoolAssistant()).profile),
+    );
+    const pool = await createPool({ profileIds: [stays.id] });
+    const otherPool = await createPool({
+      profileIds: [moves.id, staysThere.id],
+    });
+    actAs(admin);
+
+    ok(
+      await setPoolAssistantsAction({
+        poolId: pool.id,
+        profileIds: [stays.id, moves.id],
+      }),
+    );
+
+    const membersOf = async (poolId: string) =>
+      (
+        await prisma.schoolAssistantProfile.findMany({
+          where: { poolId },
+          select: { id: true },
+        })
+      )
+        .map((p) => p.id)
+        .sort();
+    expect(await membersOf(pool.id)).toEqual([stays.id, moves.id].sort());
+    expect(await membersOf(otherPool.id)).toEqual([staysThere.id]);
+  });
+
+  it("refuses an unknown child or Schulbegleiter, also the id of the other kind, and changes nothing (#425)", async () => {
+    const child = await createChild();
+    const { profile } = await createSchoolAssistant();
+    const pool = await createPool({
+      childIds: [child.id],
+      profileIds: [profile.id],
+    });
+    const newChild = await createChild();
+    const { profile: newProfile } = await createSchoolAssistant();
+    actAs(admin);
+    const before = await databaseSnapshot();
+    const unknownChild = {
+      ok: false,
+      error:
+        "Ein ausgewähltes Kind wurde nicht gefunden. Bitte die Ansicht neu laden.",
+    };
+    const unknownAssistant = {
+      ok: false,
+      error:
+        "Ein ausgewählter Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden.",
+    };
+
+    // One unknown id among known ones is enough.
+    expect(
+      await setPoolChildrenAction({
+        poolId: pool.id,
+        childIds: [newChild.id, "no-such-child"],
+      }),
+    ).toEqual(unknownChild);
+    expect(
+      await setPoolAssistantsAction({
+        poolId: pool.id,
+        profileIds: [newProfile.id, "no-such-profile"],
+      }),
+    ).toEqual(unknownAssistant);
+    // A Schulbegleiter is no child, and a child no Schulbegleiter.
+    expect(
+      await setPoolChildrenAction({
+        poolId: pool.id,
+        childIds: [newProfile.id],
+      }),
+    ).toEqual(unknownChild);
+    expect(
+      await setPoolAssistantsAction({
+        poolId: pool.id,
+        profileIds: [newChild.id],
+      }),
+    ).toEqual(unknownAssistant);
+
+    expect(await databaseSnapshot()).toEqual(before);
   });
 
   it("replaces a pool's Schulbegleiter, and an empty list removes them all", async () => {

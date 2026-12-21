@@ -132,21 +132,92 @@ export function parseTime(hhmm: string): number {
   return h + m / 60;
 }
 
+export type HourSpan = { startHour: number; endHour: number };
+
+const toMinutes = (hours: number) => Math.round(hours * 60);
+
 /**
- * Whether a logged Einsatz falls outside a scheduled window — the calendar's
- * coverage cross-check. Shared by the desktop grid block and the mobile day
- * view so both flag over-runs identically.
+ * How many minutes of the Einsatz lie inside the given span (0 when they do
+ * not overlap).
  */
-export function einsatzExceeds(
+function overlapMinutes(
+  einsatz: { startTime: string; endTime: string },
+  span: HourSpan,
+): number {
+  const start = Math.max(
+    toMinutes(parseTime(einsatz.startTime)),
+    toMinutes(span.startHour),
+  );
+  const end = Math.min(
+    toMinutes(parseTime(einsatz.endTime)),
+    toMinutes(span.endHour),
+  );
+  return Math.max(0, end - start);
+}
+
+/**
+ * Whether at least one minute of the Einsatz lies outside ALL of the day's
+ * Stundenplan blocks. An Einsatz that runs through the break between two
+ * blocks is outside; one that fits inside a single block never is. Blocks may
+ * overlap or touch. Without both times there is nothing to flag.
+ */
+export function einsatzOutsideBlocks(
   einsatz: { startTime: string | null; endTime: string | null },
-  scheduleStartHour: number,
-  scheduleEndHour: number,
+  blocks: HourSpan[],
 ): boolean {
   if (!einsatz.startTime || !einsatz.endTime) return false;
-  return (
-    parseTime(einsatz.startTime) < scheduleStartHour ||
-    parseTime(einsatz.endTime) > scheduleEndHour
+  const times = { startTime: einsatz.startTime, endTime: einsatz.endTime };
+  const total = Math.max(
+    0,
+    toMinutes(parseTime(times.endTime)) - toMinutes(parseTime(times.startTime)),
   );
+  // Merge the blocks first so overlapping ones are not counted twice.
+  const merged: HourSpan[] = [];
+  for (const b of [...blocks].sort((a, c) => a.startHour - c.startHour)) {
+    const last = merged[merged.length - 1];
+    if (last && b.startHour <= last.endHour) {
+      last.endHour = Math.max(last.endHour, b.endHour);
+    } else {
+      merged.push({ ...b });
+    }
+  }
+  const covered = merged.reduce((sum, b) => sum + overlapMinutes(times, b), 0);
+  return covered < total;
+}
+
+/**
+ * Index of the block an Einsatz is listed under: the block it overlaps most
+ * (ties: the earlier start, then the earlier end). An Einsatz overlapping no
+ * block goes under the earliest block of the day so it stays visible. Each
+ * Einsatz is listed under exactly one block. -1 without blocks.
+ */
+export function einsatzHomeBlock(
+  einsatz: { startTime: string | null; endTime: string | null },
+  blocks: HourSpan[],
+): number {
+  const times =
+    einsatz.startTime && einsatz.endTime
+      ? { startTime: einsatz.startTime, endTime: einsatz.endTime }
+      : null;
+  let home = -1;
+  let homeOverlap = -1;
+  blocks.forEach((b, i) => {
+    const overlap = times ? overlapMinutes(times, b) : 0;
+    const h = home === -1 ? null : blocks[home];
+    const earlier =
+      h !== null &&
+      (b.startHour < h.startHour ||
+        (b.startHour === h.startHour && b.endHour < h.endHour));
+    if (
+      h === null ||
+      overlap > homeOverlap ||
+      (overlap === homeOverlap && earlier)
+    ) {
+      home = i;
+      homeOverlap = overlap;
+    }
+  });
+  return home;
 }
 
 // Column-pack overlapping events per weekday, like Google/Outlook calendars.

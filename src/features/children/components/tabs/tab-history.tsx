@@ -30,6 +30,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -54,6 +55,8 @@ import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
 import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
 import { isBilledEntryType } from "../../billed-entries";
+import { holidayOn, holidayRefusal } from "@/lib/school-holiday";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
   child: SerializedChild;
@@ -458,14 +461,30 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     });
   };
 
+  // Direct work on a day the child's school is off (a public or school
+  // holiday of its plan) is refused (#424): a new entry, or an entry moved
+  // to such a day. The form says so before anything is saved. An entry that
+  // already lies on such a day can still be corrected there.
+  const movesWork =
+    !editingEvent ||
+    (editingEvent.type === "WORK" && formData.date !== editingEvent.date);
+  const offDay = movesWork
+    ? holidayOn(child.school?.holidays ?? [], formData.date)
+    : null;
+  const schoolOff = offDay ? holidayRefusal(formData.date, offDay.name) : null;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (schoolOff) return;
     startTransition(async () => {
       try {
         if (editingEvent) {
           await runAction(
             updateWorkEventAsAdminAction(editingEvent.id, {
               ...formData,
+              // The entry as this dialog showed it: the save is refused if
+              // it changed since.
+              version: editingEvent.version,
               userId: formData.userId || undefined,
               note: formData.note || undefined,
             }),
@@ -715,6 +734,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                aria-label="Eintrag bearbeiten"
                                 onClick={() => handleOpenEdit(r)}
                               >
                                 <Pencil className="h-4 w-4" />
@@ -791,10 +811,22 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                   type="date"
                   required
                   value={formData.date}
+                  aria-invalid={schoolOff ? true : undefined}
+                  aria-describedby={
+                    schoolOff ? "history-entry-school-off" : undefined
+                  }
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, date: e.target.value }))
                   }
                 />
+                {schoolOff && (
+                  <p
+                    id="history-entry-school-off"
+                    className="rounded-md border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                  >
+                    {schoolOff}
+                  </p>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="flex flex-col gap-2">
@@ -821,9 +853,15 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                 </div>
               </div>
               <div className="flex flex-col gap-2">
-                <Label>Hinweis (optional)</Label>
-                <Input
-                  type="text"
+                <Label htmlFor="entry-note">Hinweis (optional)</Label>
+                {/* A textarea, as in the Schulbegleiter's form: a text input
+                    would drop the note's line breaks. A longer note stored
+                    before the limit shows in full and can be saved unchanged
+                    (#401). */}
+                <Textarea
+                  id="entry-note"
+                  rows={3}
+                  maxLength={SHORT_TEXT_MAX_LENGTH}
                   value={formData.note}
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, note: e.target.value }))
@@ -841,7 +879,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                 </Button>
                 <Button
                   type="submit"
-                  disabled={isPending}
+                  disabled={isPending || Boolean(schoolOff)}
                 >
                   {isPending && (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />

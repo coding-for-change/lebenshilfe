@@ -170,15 +170,13 @@ describeDb("schools", () => {
     });
   });
 
-  // The address input allows 2,000 characters, but the column holds only
-  // 191, so addresses between the two fail in the database (#401). This case
-  // checks only the input limit.
+  // The address column holds 191 characters, and so does the input (#401).
   it.each<[string, SchoolInput, string]>([
     ["a blank name", { name: "  " }, "Schulname fehlt."],
     [
-      "a 2,001-character address, over the input limit",
-      { name: "Schule", address: "x".repeat(2001) },
-      "Eingabe ist zu lang.",
+      "a 192-character address, over the column's limit",
+      { name: "Schule", address: "x".repeat(192) },
+      "Die Schuladresse ist zu lang (höchstens 191 Zeichen).",
     ],
   ])("refuses to create a school with %s", async (_why, input, message) => {
     actAs(admin);

@@ -32,6 +32,7 @@ import {
   createUser,
   describeDb,
   resetDatabase,
+  shownEntries,
 } from "./helpers";
 
 // Deleting a Schulbegleiter (#377) against a real database: what the services
@@ -955,7 +956,7 @@ describeDb("deleting a Schulbegleiter", () => {
       });
       await ChildrenFacade.restoreWorkEventAsAdmin(admin, entry.id);
       await TimesheetFacade.confirmWorkEvents(auditActor(user), {
-        eventIds: [entry.id],
+        entries: await shownEntries([entry.id]),
         signaturePngBase64: SIGNATURE,
       });
       const [confirmKey] = bucket.keysContaining(user.id);

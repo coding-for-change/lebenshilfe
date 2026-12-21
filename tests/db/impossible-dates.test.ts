@@ -44,6 +44,7 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  shownVersion,
 } from "./helpers";
 
 // Dates that are not on the calendar (finding on #362). The date schemas
@@ -348,7 +349,11 @@ describeDb("dates that are not on the calendar", () => {
       },
       {
         what: "moving an entry to another day",
-        send: (date) => updateWorkEventAsAdminAction(entryId, { date }),
+        send: async (date) =>
+          updateWorkEventAsAdminAction(entryId, {
+            version: await shownVersion(entryId),
+            date,
+          }),
       },
       {
         what: "entering a child's sick day",

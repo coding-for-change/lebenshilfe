@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { testDatabaseUrl } from "./test-database";
+import { testDatabaseUrl, workerDatabaseUrl } from "./test-database";
 
 // Runs before every test file (both projects in vitest.config.mts).
 //
@@ -17,8 +17,13 @@ import { testDatabaseUrl } from "./test-database";
 // not set, their global setup starts a throwaway MySQL and sets it
 // (tests/db/global-setup.ts); without one they fail (describeDb in
 // tests/db/helpers.ts).
-process.env.DATABASE_URL =
-  testDatabaseUrl(process.env) ?? "mysql://unused@127.0.0.1:1/unused_test";
+// Test files run in parallel, one per Vitest worker at a time, and each
+// worker uses a database of its own on that server (workerDatabaseUrl), which
+// the global setup creates: no two test files empty the same tables.
+const testDatabase = testDatabaseUrl(process.env);
+process.env.DATABASE_URL = testDatabase
+  ? workerDatabaseUrl(testDatabase, Number(process.env.VITEST_POOL_ID ?? 1))
+  : "mysql://unused@127.0.0.1:1/unused_test";
 process.env.BETTER_AUTH_SECRET ??= "test-secret-test-secret-test-secret-0123";
 process.env.BETTER_AUTH_URL ??= "http://localhost:3000";
 process.env.LOG_PRETTY = "false";

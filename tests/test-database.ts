@@ -41,6 +41,26 @@ export function testDatabaseUrl(
   return url;
 }
 
+/**
+ * The database of Vitest worker `poolId` (VITEST_POOL_ID, 1 to the number
+ * of workers) on the server of the test database `url`: "_w<poolId>" goes
+ * before the name's "_test" (lebenshilfe_test → lebenshilfe_w3_test), or at
+ * the end of a name that starts with "test_" (test_app → test_app_w3). Each
+ * worker empties only its own database, so test files run in parallel; the
+ * global setup of the database tests creates these databases
+ * (tests/db/global-setup.ts).
+ */
+export function workerDatabaseUrl(url: string, poolId: number): string {
+  const worker = new URL(url);
+  const name = worker.pathname.replace(/^\//, "");
+  worker.pathname = `/${
+    /_test$/i.test(name)
+      ? name.replace(/_test$/i, (suffix) => `_w${poolId}${suffix}`)
+      : `${name}_w${poolId}`
+  }`;
+  return worker.toString();
+}
+
 /** Why the database tests cannot run, and what to do about it. */
 export const NO_TEST_DATABASE =
   'The database tests (tests/db/) need a MySQL test database, and they never skip. Start Docker, so that the test run can start a throwaway MySQL by itself, or set TEST_DATABASE_URL to a test database (its name must end in "_test" or start with "test_"). Die Datenbanktests brauchen eine MySQL-Testdatenbank: Docker starten oder TEST_DATABASE_URL setzen.';

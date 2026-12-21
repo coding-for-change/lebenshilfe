@@ -30,13 +30,16 @@ import { isTestDatabaseName, requireTestDatabaseUrl } from "../test-database";
 // starts nothing.
 //
 // With TEST_DATABASE_URL set (as in CI), nothing starts: the tests use that
-// database, which must already have the migrations
+// database's server, and the database must already have the migrations
 // (DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy).
 //
 // The database name must end in "_test" or start with "test_"
 // (tests/test-database.ts; tests/setup.ts and resetDatabase() refuse any
-// other). Within one run the test files run one at a time (fileParallelism:
-// false in vitest.config.mts), so the files of a single run never collide.
+// other). Within one run the test files run in parallel, but each Vitest
+// worker runs one file at a time against a database of its own on that
+// server (lebenshilfe_w1_test, lebenshilfe_w2_test, …; workerDatabaseUrl()),
+// which the global setup creates, so the files of a single run never
+// collide.
 //
 // Factories
 // ---------

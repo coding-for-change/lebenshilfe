@@ -18,9 +18,11 @@ import TestModesReporter from "./scripts/test-modes-reporter.mjs";
 // A file named like a test that no project below runs fails the run
 // (tests/unit/test-files.test.ts).
 //
-// Origin: alias, setupFiles and fileParallelism come from vitest.config.mts on
-// feat/data-subject-export (#381). The node/jsdom projects and the coverage
-// section are new here.
+// Origin: alias and setupFiles come from vitest.config.mts on
+// feat/data-subject-export (#381), and so did `fileParallelism: false`, which
+// #546 removed: test files run in parallel, each Vitest worker with a
+// database of its own. The node/jsdom projects and the coverage section are
+// new here.
 export default defineConfig({
   resolve: {
     alias: {
@@ -45,9 +47,6 @@ export default defineConfig({
     // spelling.
     reporters: [...configDefaults.reporters, "json", new TestModesReporter()],
     outputFile: { json: "./coverage/test-report.json" },
-    // The database tests share one database and empty it before each test,
-    // so test files run one after another.
-    fileParallelism: false,
     projects: [
       {
         extends: true,

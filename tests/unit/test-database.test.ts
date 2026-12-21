@@ -4,6 +4,7 @@ import {
   isTestDatabaseName,
   requireTestDatabaseUrl,
   testDatabaseUrl,
+  workerDatabaseUrl,
 } from "../test-database";
 
 const url = (name: string) => `mysql://root:secret@127.0.0.1:3306/${name}`;
@@ -62,6 +63,33 @@ describe("testDatabaseUrl", () => {
       );
     },
   );
+});
+
+describe("workerDatabaseUrl", () => {
+  it.each([
+    ["lebenshilfe_test", 1, "lebenshilfe_w1_test"],
+    ["lebenshilfe_test", 12, "lebenshilfe_w12_test"],
+    ["LEBENSHILFE_TEST", 3, "LEBENSHILFE_w3_TEST"],
+    ["test_lebenshilfe", 2, "test_lebenshilfe_w2"],
+    ["test_lebenshilfe_test", 4, "test_lebenshilfe_w4_test"],
+  ])(
+    "gives worker %s/%i the database %s, a test database too",
+    (name, id, worker) => {
+      expect(workerDatabaseUrl(url(name), id)).toBe(url(worker));
+      expect(isTestDatabaseName(worker)).toBe(true);
+    },
+  );
+
+  it("keeps the server, the user and the options", () => {
+    expect(
+      workerDatabaseUrl(
+        "mysql://tester:p%40ss@db.example.test:3307/app_test?connection_limit=5",
+        2,
+      ),
+    ).toBe(
+      "mysql://tester:p%40ss@db.example.test:3307/app_w2_test?connection_limit=5",
+    );
+  });
 });
 
 describe("requireTestDatabaseUrl", () => {

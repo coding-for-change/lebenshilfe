@@ -264,6 +264,8 @@ export const auth = betterAuth({
           // Consume the invitation as part of the sign-up itself, and close any
           // other open invitation for this email: the person has an account now,
           // so no other link may create a second one or a different role.
+          // Their names go too: the account holds the name now, and a closed
+          // invitation needs none (data minimisation).
           const token = inviteTokenOf(ctx);
           if (token) {
             let inviteId: string | null = null;
@@ -271,11 +273,11 @@ export const auth = betterAuth({
               inviteId = await prisma.$transaction(async (tx) => {
                 const invite = await tx.invitation.update({
                   where: { token },
-                  data: { isUsed: true },
+                  data: { isUsed: true, name: null },
                 });
                 await tx.invitation.updateMany({
                   where: { email: invite.email, isUsed: false },
-                  data: { expiresAt: new Date(0) },
+                  data: { expiresAt: new Date(0), name: null },
                 });
                 return invite.id;
               });

@@ -13,7 +13,7 @@ import {
   processNewInvitation,
   getAllInvitations as fetchAllInvitations,
 } from "./services";
-import { Role } from "@/generated/prisma";
+import type { Role } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import type { AuditActor } from "@/lib/audit";
 
@@ -34,12 +34,13 @@ export const InvitationFacade = {
   //
   // `name` is the name the admin entered for a new Admin or Hauptadmin:
   // sign-up takes it instead of the name in the request. A Schulbegleiter
-  // invitation has none; sign-up takes their name from their profile.
+  // invitation has none (null); sign-up takes their name from their profile.
+  // Every caller states it, so none drops a name by leaving it out.
   async generateAndSendInvite(
     actor: AuditActor,
     email: string,
-    role: Role = Role.SCHOOL_ASSISTANT,
-    name: string | null = null,
+    role: Role,
+    name: string | null,
   ) {
     const parsed = CreateInvitationSchema.parse({ email, role, name });
     return processNewInvitation(parsed.email, parsed.role, parsed.name, {
@@ -55,7 +56,7 @@ export const InvitationFacade = {
     actor: AuditActor,
     email: string,
     role: Role,
-    name: string | null = null,
+    name: string | null,
   ) {
     const parsed = CreateInvitationSchema.parse({ email, role, name });
     return processNewInvitation(parsed.email, parsed.role, parsed.name, {

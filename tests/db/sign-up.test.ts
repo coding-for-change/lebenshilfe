@@ -303,13 +303,46 @@ describeDb("sign-up with an invitation", () => {
       const invitations = await prisma.invitation.findMany({
         where: { email: EMAIL },
       });
-      const first = invitations.find((i) => i.name === "Alex Amdin")!;
-      const second = invitations.find((i) => i.name === "Alex Admin")!;
+      expect(invitations).toHaveLength(2);
+      // The first one is closed and keeps no name.
+      const first = invitations.find((i) => i.expiresAt.getTime() === 0)!;
+      const second = invitations.find((i) => i.expiresAt.getTime() !== 0)!;
+      expect(first.name).toBeNull();
+      expect(second.name).toBe("Alex Admin");
 
       expect((await signUp(EMAIL, first.token)).status).toBe(403);
       const response = await signUp(EMAIL, second.token, "Alex Amdin");
 
       expect(response.status).toBe(200);
+      expect(
+        await prisma.user.findUniqueOrThrow({ where: { email: EMAIL } }),
+      ).toMatchObject({ name: "Alex Admin" });
+    });
+
+    // Data minimisation: once the account has the name, no invitation of
+    // that email keeps a copy, neither the used one nor the others the
+    // sign-up closes.
+    it("is kept on no invitation of the email after sign-up", async () => {
+      const opened = await createInvitation({
+        email: EMAIL,
+        role: Role.ADMIN,
+        name: "Alex Admin",
+      });
+      const other = await createInvitation({
+        email: EMAIL,
+        role: Role.OWNER,
+        name: "Alex Admin",
+      });
+
+      const response = await signUp(EMAIL, opened.token, "Alex Admin");
+
+      expect(response.status).toBe(200);
+      expect(
+        await prisma.invitation.findUniqueOrThrow({ where: { id: opened.id } }),
+      ).toMatchObject({ isUsed: true, name: null });
+      expect(
+        await prisma.invitation.findUniqueOrThrow({ where: { id: other.id } }),
+      ).toMatchObject({ isUsed: false, expiresAt: new Date(0), name: null });
       expect(
         await prisma.user.findUniqueOrThrow({ where: { email: EMAIL } }),
       ).toMatchObject({ name: "Alex Admin" });

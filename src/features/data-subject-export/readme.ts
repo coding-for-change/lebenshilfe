@@ -93,8 +93,9 @@ abgelaufeneSitzungen
   denselben Angaben.
 einladungen
   Einladungen, die an die E-Mail-Adresse der Person verschickt wurden:
-  Name (bei Einladungen als Admin oder Hauptadmin der Name, den die
-  Verwaltung eingetragen hat, sonst null), Rolle, verschickt am
+  Name (bei offenen Einladungen als Admin oder Hauptadmin der Name, den die
+  Verwaltung eingetragen hat; angenommene, ersetzte und widerrufene
+  Einladungen speichern ihn nicht mehr, dann null), Rolle, verschickt am
   ("angelegtAm"), gültig bis, ob sie angenommen wurde. Der Schlüssel aus dem
   Einladungslink ist nicht enthalten.
 schulbegleiterProfil

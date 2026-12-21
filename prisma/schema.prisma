@@ -153,7 +153,9 @@ model Invitation {
   // instead of the name in the request (src/lib/auth.ts). Null for
   // Schulbegleiter invitations, whose name is in SchoolAssistantProfile, and
   // for admin invitations sent before the name was stored: there the person
-  // types their name at sign-up.
+  // types their name at sign-up. Cleared when the invitation is used, closed
+  // by a newer one or withdrawn. One whose 7 days ran out keeps it until the
+  // next invitation or sign-up for its email.
   name      String?
   token     String   @unique
   role      Role     @default(SCHOOL_ASSISTANT)

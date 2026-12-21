@@ -128,6 +128,10 @@ describeDb("invitations", () => {
         role: Role.ADMIN,
         name,
       });
+      // The closed link keeps no copy of the name (data minimisation).
+      expect(
+        await prisma.invitation.findUniqueOrThrow({ where: { id: old.id } }),
+      ).toMatchObject({ expiresAt: new Date(0), name: null });
       // The audit record names the invitation, never the person.
       expect(asText(await auditRecords())).not.toContain("Alex");
     });
@@ -221,6 +225,24 @@ describeDb("invitations", () => {
         }),
       ]);
       expect(asText(records)).not.toContain("neu.admin");
+    });
+
+    // A withdrawn link needs no name (data minimisation).
+    it("keeps no name on the withdrawn invitation", async () => {
+      const invitation = await openInvitation(
+        "neu.admin@example.test",
+        Role.ADMIN,
+        "Alex Admin",
+      );
+      actAs(admin);
+
+      ok(await cancelAdminInvitationAction(invitation.id));
+
+      expect(
+        await prisma.invitation.findUniqueOrThrow({
+          where: { id: invitation.id },
+        }),
+      ).toMatchObject({ expiresAt: new Date(0), name: null });
     });
 
     it("refuses an invitation that was already accepted", async () => {

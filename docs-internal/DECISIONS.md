@@ -140,7 +140,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-21 (decided by the developer)
 - **Decision:** The holiday check covers the ways new direct work is made or moved to another day. Pool work is checked like direct work for a child, against the holiday plan of the pool's school: the Schulbegleiter's pool entry and a correction that moves pool work to another day are refused with the same message, and the entry form shows the day as off before anything is signed; a pool whose school has no plan refuses nothing (B1). For children and pools alike, the check leaves a restore, taking back or rejecting a correction, and a correction that keeps the entry's day, so an entry stored before the rule can still be corrected; such entries show in Handlungsbedarf ([#423]) (B2). Of nested holidays, the message names the one that starts last, so the 3rd of October in the autumn holidays is named as the public holiday (B3). A Vertretung whose name matches no child is checked when the admin assigns it. Plan and holiday names are free text and go into the audit log only as present or changed. Changed 2026-12-21: pool work was left unchecked (proposed in the fix of [#424]).
 - **Why:** A pool's school has the same days off as its children. A restore or a take-back brings back what was stored before, and an entry on its own day must stay correctable.
-- **Status:** Decided. Built in the fix of [#424]; the check of pool work in its follow-up of 2026-12-21. The Handlungsbedarf part is planned in [#423].
+- **Status:** Decided. Built in the fix of [#424]; the check of pool work in [#511]. The Handlungsbedarf part is planned in [#423].
 
 ### A signature that can't be loaded gives a warning
 
@@ -261,7 +261,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-21 (decided by the developer)
 - **Decision:** Names, e-mail addresses, a school's address and Place ID, and every note on an entry hold at most 191 characters. A longer value is refused with a message that names the field ("Die Notiz ist zu lang (höchstens 191 Zeichen)."), and the form fields stop at 191. This includes the note on the Schulbegleiter's own sick day, which took 2,000 characters before (C2). A longer note stored before the limit stays: an admin's change that sends it back unchanged is saved, and only a new or changed note must fit (C1). The fields capped at 191 in [#502] stay capped (C3). A child's sick report, a child's Bescheid and Bemerkung, a Schulbegleiter's ZV-Neu note, a cost bearer's address and a workshop's description keep their longer limits (to confirm).
 - **Why:** 191 characters is what a text column holds in the database; a longer value passed the form and then failed with the generic error. One limit for every note, so the form can tell the user before they sign.
-- **Status:** Built in [#502] ([#401]); the own sick day's note in the follow-up of 2026-12-21 to the fix of [#424].
+- **Status:** Built in [#502] ([#401]); the own sick day's note in [#511].
 
 ### Open: draw the signature once, or every time
 
@@ -372,7 +372,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-21 (first decided 2026-12-19)
 - **Decision:** Deleting a holiday plan that schools still use is refused, with the number of schools. Creating, renaming and deleting a plan, and creating, changing and deleting a holiday, are written to the audit log. So is a school's plan being assigned, switched to another plan or removed (from plan A to B, A to none, none to A; also a new school's first plan): who, when, and the plan's ID before and after, never its name. A change that keeps the plan writes no record. Each record is written in the transaction of the change, so a failed record undoes it (B4, decided 2026-12-21).
 - **Why:** Holiday plans decide which days can be recorded and billed, and so does which plan a school follows.
-- **Status:** Built in the fix of [#424]; the school's plan in its follow-up of 2026-12-21.
+- **Status:** Built in the fix of [#424]; the school's plan in [#511].
 
 ### Changing a holiday updates only the fields that are sent
 
@@ -826,3 +826,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#503]: https://github.com/coding-for-change/lebenshilfe/pull/503
 [#506]: https://github.com/coding-for-change/lebenshilfe/pull/506
 [#507]: https://github.com/coding-for-change/lebenshilfe/pull/507
+[#511]: https://github.com/coding-for-change/lebenshilfe/pull/511

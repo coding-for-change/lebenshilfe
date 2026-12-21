@@ -414,10 +414,10 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   const handleRestore = (e: WorkEvent) => {
     startTransition(async () => {
       try {
-        const { withdrawals } = await runAction(
+        const { withdrawals, handedOverMonth } = await runAction(
           previewRestoreWorkEventAsAdminAction(e.id),
         );
-        const question = restoreQuestion(e, withdrawals);
+        const question = restoreQuestion(e, withdrawals, handedOverMonth);
         if (question && !confirm(question)) return;
         await runAction(restoreWorkEventAsAdminAction(e.id, withdrawals));
         toast.success(
@@ -479,14 +479,18 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     startTransition(async () => {
       try {
         if (editingEvent) {
+          // No userId: an edit keeps the entry's Schulbegleiter
+          // (updateWorkEventAsAdmin).
+          const { date, startTime, endTime, note } = formData;
           await runAction(
             updateWorkEventAsAdminAction(editingEvent.id, {
-              ...formData,
               // The entry as this dialog showed it: the save is refused if
               // it changed since.
               version: editingEvent.version,
-              userId: formData.userId || undefined,
-              note: formData.note || undefined,
+              date,
+              startTime,
+              endTime,
+              note: note || undefined,
             }),
           );
           toast.success("Eintrag aktualisiert.");
@@ -782,28 +786,49 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
               className="flex flex-col gap-4"
             >
               <div className="flex flex-col gap-2">
-                <Label>Mitarbeiter</Label>
-                <Select
-                  value={formData.userId}
-                  onValueChange={(v) =>
-                    setFormData((p) => ({ ...p, userId: v }))
-                  }
-                  required
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Bitte wählen..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {schoolAssistantOptions.map((opt) => (
-                      <SelectItem
-                        key={opt.id}
-                        value={opt.id}
-                      >
-                        {opt.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label htmlFor="entry-person">Mitarbeiter</Label>
+                {/* An edit keeps the entry's Schulbegleiter: someone else
+                    would have to confirm work they did not do. */}
+                {editingEvent ? (
+                  <>
+                    <Input
+                      id="entry-person"
+                      readOnly
+                      value={editingEvent.userName}
+                      aria-describedby="entry-person-hint"
+                    />
+                    <p
+                      id="entry-person-hint"
+                      className="text-xs text-muted-foreground"
+                    >
+                      Die Schulbegleitung eines Eintrags lässt sich nicht
+                      ändern. Ist es die falsche Person, löschen Sie den Eintrag
+                      und legen ihn für die richtige Person neu an.
+                    </p>
+                  </>
+                ) : (
+                  <Select
+                    value={formData.userId}
+                    onValueChange={(v) =>
+                      setFormData((p) => ({ ...p, userId: v }))
+                    }
+                    required
+                  >
+                    <SelectTrigger id="entry-person">
+                      <SelectValue placeholder="Bitte wählen..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {schoolAssistantOptions.map((opt) => (
+                        <SelectItem
+                          key={opt.id}
+                          value={opt.id}
+                        >
+                          {opt.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
               </div>
               <div className="flex flex-col gap-2">
                 <Label>Datum</Label>

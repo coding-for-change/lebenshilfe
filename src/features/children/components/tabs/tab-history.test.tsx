@@ -39,7 +39,12 @@ const restoreEntry = vi.hoisted(() =>
 // What a restore would withdraw (#396); nothing unless a test says so.
 const previewRestore = vi.hoisted(() =>
   vi.fn<
-    (id: string) => Promise<ActionResult<{ withdrawals: RestoreWithdrawal[] }>>
+    (id: string) => Promise<
+      ActionResult<{
+        withdrawals: RestoreWithdrawal[];
+        handedOverMonth?: { year: number; month: number } | null;
+      }>
+    >
   >(),
 );
 const takeBackCorrection = vi.hoisted(() =>
@@ -375,14 +380,48 @@ describe("TabHistory: editing an entry", () => {
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Eintrag aktualisiert."),
     );
+    // No userId: an edit keeps the entry's Schulbegleiter.
     expect(updateEntry).toHaveBeenCalledWith("correction", {
       version: SHOWN,
-      userId: "sb-1",
       date: "2026-11-02",
       startTime: "08:00",
       endTime: "13:00",
       note: undefined,
     });
+    expect(updateEntry.mock.calls[0][1]).not.toHaveProperty("userId");
+  });
+
+  // Decided 2026-12-21: an edit never gives the entry to another
+  // Schulbegleiter, who would have to confirm work they did not do. The
+  // dialog shows whose entry it is; only a new entry offers the choice.
+  it("shows the entry's Schulbegleiter without a choice, and a new entry still offers one", async () => {
+    const user = userEvent.setup();
+    const ALEX = { id: "sb-2", name: "Alex Anders" };
+    showHistory([liveEntry({ id: "correction" })], [SAM, ALEX]);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Eintrag bearbeiten" }),
+    );
+    const edit = screen.getByRole("dialog", { name: "Eintrag bearbeiten" });
+    expect(within(edit).queryByRole("combobox")).toBeNull();
+    const person = within(edit).getByLabelText("Mitarbeiter");
+    expect(person).toHaveValue("Sam Muster");
+    expect(person).toHaveAttribute("readonly");
+    expect(person).toHaveAccessibleDescription(
+      "Die Schulbegleitung eines Eintrags lässt sich nicht ändern. Ist es die falsche Person, löschen Sie den Eintrag und legen ihn für die richtige Person neu an.",
+    );
+    await user.click(within(edit).getByRole("button", { name: "Abbrechen" }));
+
+    await user.click(screen.getByRole("button", { name: "Eintrag" }));
+    const add = screen.getByRole("dialog", {
+      name: "Neuen Eintrag hinzufügen",
+    });
+    const choice = within(add).getByRole("combobox", { name: "Mitarbeiter" });
+    await user.click(choice);
+    await user.click(
+      await screen.findByRole("option", { name: "Alex Anders" }),
+    );
+    expect(choice).toHaveTextContent("Alex Anders");
   });
 
   it("shows the refusal when the entry changed since, and keeps the dialog open", async () => {
@@ -445,6 +484,24 @@ describe("TabHistory: what a restore withdraws", () => {
     expect(previewRestore).toHaveBeenCalledWith(entry.id);
     return confirmSpy.mock.calls[0][0] as string;
   }
+
+  it("warns that the month is handed over when the server says so", async () => {
+    confirmSpy.mockReturnValue(true);
+    previewRestore.mockResolvedValue({
+      ok: true,
+      data: { withdrawals: [], handedOverMonth: { year: 2026, month: 11 } },
+    });
+    showHistory([deletedEntry({ id: "original" })]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Wiederherstellen/ }),
+    );
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    expect(confirmSpy.mock.calls[0][0]).toBe(
+      "Eintrag wiederherstellen?\n\nDer November 2026 ist bereits an die Lehrkraft übergeben. Der wiederhergestellte Eintrag ist in der unterschriebenen Monatssumme nicht enthalten.",
+    );
+    // A warning only: confirming restores.
+    await waitFor(() => expect(restoreEntry).toHaveBeenCalled());
+  });
 
   it("names a confirmed correction it withdraws, and that the original must be confirmed again", async () => {
     const confirmed = withdrawal({ confirmed: true });

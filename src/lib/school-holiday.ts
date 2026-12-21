@@ -5,7 +5,8 @@ import { MONTHS_LONG, parseIsoDate } from "./dates";
 // school (`School.holidayPlan`). Both are entries of that plan; a public
 // holiday is an entry of one day. A school without a plan has no such days:
 // the app knows no holidays of its own, and the admin is warned instead.
-// Indirect service, sick days and pool work stay allowed on such a day.
+// Pool work follows the plan of the pool's school the same way (decided
+// 2026-12-21). Indirect service and sick days stay allowed on such a day.
 //
 // The refusal and what the entry forms show are built here, so the form and
 // the server say the same. The server's query is in entry-holiday.ts.
@@ -18,11 +19,11 @@ export type SchoolHoliday = {
 };
 
 /**
- * The holiday that covers `isoDate`, of the given holidays of one child's
- * school, or null. When several cover it (a public holiday inside the
+ * The holiday that covers `isoDate`, of the given holidays of one school (a
+ * child's, or a pool's), or null. When several cover it (a public holiday inside the
  * holidays), the one that starts last, and of those the one that ends first:
  * so the 3rd of October in the autumn holidays is named as the public holiday
- * it is. The server picks the same (findHolidayOfChild).
+ * it is. The server picks the same (findHolidayOfChild, findHolidayOfPool).
  */
 export function holidayOn<T extends SchoolHoliday>(
   holidays: readonly T[],

@@ -379,7 +379,7 @@ describe("DeleteSchoolAssistantDialog: deleting", () => {
     summaryReturns(withAccount);
     deleteSchoolAssistant.mockResolvedValue({
       ok: false,
-      error: "Bitte gib den Bestätigungssatz ein.",
+      error: "Bitte geben Sie den Bestätigungssatz ein.",
     });
     const { user, onOpenChange } = renderDialog();
 
@@ -391,7 +391,7 @@ describe("DeleteSchoolAssistantDialog: deleting", () => {
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        "Bitte gib den Bestätigungssatz ein.",
+        "Bitte geben Sie den Bestätigungssatz ein.",
       ),
     );
     expect(toast.success).not.toHaveBeenCalled();

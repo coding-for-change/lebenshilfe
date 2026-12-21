@@ -62,6 +62,14 @@ export type ChildAbsenceItem = Pick<ChildAbsence, "childId" | "note"> & {
   createdByUserId: string | null;
 };
 
+// A holiday of the plan of the school of the Schulbegleiter's pool: on such a
+// day the entry form takes no pool work.
+export type PoolSchoolHolidayItem = {
+  name: string | null;
+  startDate: IsoDate;
+  endDate: IsoDate;
+};
+
 // A school holiday range mapped onto an assigned child (its school is closed).
 export type ChildSchoolHolidayItem = {
   childId: string;
@@ -130,6 +138,8 @@ type Props = {
   pendingIndirectRequests?: PendingIndirectRequestItem[];
   /** When true, the SB belongs to a pool: simplified entry form, no child selection. */
   inPool?: boolean;
+  /** The holidays of the plan of the pool's school (only for a SB in a pool). */
+  poolSchoolHolidays?: PoolSchoolHolidayItem[];
 };
 
 const NAV_ITEMS: Array<{
@@ -173,6 +183,7 @@ export function SchoolAssistantApp({
   pendingVertretungRequests = [],
   pendingIndirectRequests = [],
   inPool = false,
+  poolSchoolHolidays,
 }: Props) {
   // The Berlin date, not the UTC one: from midnight to 1:00 (2:00 in summer
   // time) UTC still has yesterday. It moves on to the new day on a page that
@@ -216,6 +227,16 @@ export function SchoolAssistantApp({
   const lockedMonths = useMemo(
     () => new Set(lockedMonthKeys),
     [lockedMonthKeys],
+  );
+
+  // The requests the admins have still to decide, of both kinds: the
+  // hand-over of their month waits for them (F11).
+  const openRequests = useMemo(
+    () => [
+      ...pendingVertretungRequests.filter((r) => r.status === "PENDING"),
+      ...pendingIndirectRequests,
+    ],
+    [pendingVertretungRequests, pendingIndirectRequests],
   );
 
   const openNewEntry = () => {
@@ -294,6 +315,7 @@ export function SchoolAssistantApp({
             substituteOn={substituteOn}
             entriesAwaitingConfirmation={awaitingConfirmation}
             onReviewCorrections={() => setConfirmDismissed(false)}
+            openRequests={openRequests}
           />
         );
     }
@@ -461,6 +483,7 @@ export function SchoolAssistantApp({
           events={events}
           inPool={inPool}
           childSchoolHolidays={childSchoolHolidays}
+          poolSchoolHolidays={poolSchoolHolidays}
         />
 
         <SettingsDialog

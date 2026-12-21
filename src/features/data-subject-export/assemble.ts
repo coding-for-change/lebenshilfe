@@ -283,9 +283,10 @@ const ROLE: DetailRule = { role: "value" };
 // For actions whose records have no details today.
 const NO_DETAILS: DetailRule = {};
 
-// Holiday plans and holidays (#424). Their records are about no person, so a
-// person's export never carries their details (personAuditRecords); listed
-// all the same, with values only: dates, counts, IDs of plans and holidays.
+// Holiday plans and holidays (#424), and the plan a school follows (decided
+// 2026-12-21). Their records are about no person, so a person's export never
+// carries their details (personAuditRecords); listed all the same, with
+// values only: dates, counts, IDs of plans and holidays.
 const HOLIDAY: DetailRule = {
   planId: "value",
   startDate: "value",
@@ -303,6 +304,21 @@ const HOLIDAY_RECORD: DetailRule = {
 
 const HOLIDAY_PLAN_RECORD: DetailRule = {
   holidayCount: "value",
+  changedWithoutContent: "value",
+};
+
+// A school's plan before and after: IDs of plans, or null for none.
+const SCHOOL_HOLIDAY_PLAN_RECORD: DetailRule = {
+  changes: { holidayPlanId: fromTo("value") },
+};
+
+// An admin's change of a child's sick-day note (decided 2026-12-21): the
+// sick day's date, and whether it had and has a note; never the note itself.
+// The record names the child, so it is in the child's export.
+const CHILD_ABSENCE_NOTE_RECORD: DetailRule = {
+  date: "value",
+  hadNote: "value",
+  hasNote: "value",
   changedWithoutContent: "value",
 };
 
@@ -382,6 +398,8 @@ export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
   HOLIDAY_CREATED: HOLIDAY_RECORD,
   HOLIDAY_UPDATED: HOLIDAY_RECORD,
   HOLIDAY_DELETED: HOLIDAY_RECORD,
+  SCHOOL_HOLIDAY_PLAN_CHANGED: SCHOOL_HOLIDAY_PLAN_RECORD,
+  CHILD_ABSENCE_NOTE_UPDATED: CHILD_ABSENCE_NOTE_RECORD,
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

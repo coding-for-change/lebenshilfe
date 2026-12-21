@@ -8,7 +8,7 @@ describe("loginNoticeText", () => {
   it("gives the text for an accepted invitation, the notice the invitation link sends people to", () => {
     expect(LOGIN_NOTICE.INVITATION_ACCEPTED).toBe("einladung-angenommen");
     expect(loginNoticeText("einladung-angenommen")).toBe(
-      "Du hast deine Einladung bereits angenommen. Melde dich mit deiner E-Mail-Adresse und deinem Passwort an.",
+      "Sie haben Ihre Einladung bereits angenommen. Melden Sie sich mit Ihrer E-Mail-Adresse und Ihrem Passwort an.",
     );
   });
 

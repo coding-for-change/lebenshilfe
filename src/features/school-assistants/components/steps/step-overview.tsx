@@ -21,7 +21,7 @@ export function StepOverview({ value, workshops }: Props) {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        Prüfe die Angaben. Mit dem Absenden wird die Einladung per E-Mail
+        Prüfen Sie die Angaben. Mit dem Absenden wird die Einladung per E-Mail
         verschickt.
       </p>
 

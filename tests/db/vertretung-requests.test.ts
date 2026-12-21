@@ -28,6 +28,7 @@ import {
   restoreWorkEventAsAdminAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
+import { CHILD_DELETION_CONFIRMATION_PHRASE } from "@/features/children/schemas";
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
 import { actAs, type TestUser } from "../session";
 import {
@@ -42,6 +43,7 @@ import {
   createVertretung,
   databaseSnapshot,
   describeDb,
+  legacyMoveToAnotherPerson,
   ok,
   resetDatabase,
   shownVersion,
@@ -1376,7 +1378,11 @@ describeDb("Vertretung and indirect-service requests", () => {
         await resolveVertretungRequestAction(request.id, { childId: child.id }),
       );
       const entry = await prisma.event.findFirstOrThrow();
-      ok(await deleteChildAction(child.id));
+      ok(
+        await deleteChildAction(child.id, {
+          confirmation: CHILD_DELETION_CONFIRMATION_PHRASE,
+        }),
+      );
       // Deleting the child clears it on the request (an assigned request
       // carries it in resolvedChildId; matchedChildId was never set) and on
       // the entry, so the undo can only find the entry by its link.
@@ -1408,20 +1414,15 @@ describeDb("Vertretung and indirect-service requests", () => {
         endTime: "15:00",
         signatureKey: "signatures/events/other.png",
       });
-      // An admin moves the Vertretung entry to the other Schulbegleiter, who
-      // confirms it. The correction is still linked to the request, so only
-      // the filter on the Schulbegleiter keeps it out.
-      actAs(admin);
-      ok(
-        await updateWorkEventAsAdminAction(entry.id, {
-          version: await shownVersion(entry.id),
-          userId: other.id,
-        }),
-      );
-      const moved = await prisma.event.findFirstOrThrow({
-        where: { replacesEventId: entry.id },
+      // An admin moved the Vertretung entry to the other Schulbegleiter
+      // (refused since 2026-12-21; old data still has it), who confirms it.
+      // The correction is still linked to the request, so only the filter on
+      // the Schulbegleiter keeps it out.
+      const moved = await legacyMoveToAnotherPerson(entry.id, other.id, admin);
+      expect(moved).toMatchObject({
+        replacesEventId: entry.id,
+        requestId: request.id,
       });
-      expect(moved.requestId).toBe(request.id);
       actAs(other);
       ok(
         await confirmWorkEventsAction({
@@ -1531,7 +1532,7 @@ describeDb("Vertretung and indirect-service requests", () => {
       }
 
       const NOVEMBER_LOCKED =
-        "Die Vertretung kann nicht mehr gelöscht werden: Der November 2026 wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wende dich an die Verwaltung.";
+        "Die Vertretung kann nicht mehr gelöscht werden: Der November 2026 wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wenden Sie sich an die Verwaltung.";
 
       /** An admin moves the Vertretung entry to 1 December. */
       async function movedToDecember(entry: { id: string }) {

@@ -1,9 +1,9 @@
-import { minutesToTime, spanMinutes, timeToMinutes } from "./dates";
+import { minutesToTime, shiftTime, spanMinutes, timeToMinutes } from "./dates";
 
 // How the Kostenträger export measures the time it bills, for every feature
-// that has to name the same number: the export itself, and the pools page,
-// which tells an admin how many signed hours a pool's deletion leaves
-// unbilled (#397).
+// that has to name the same number: the export itself, and the pools and
+// children pages, which tell an admin how many signed hours the deletion of a
+// pool (#397) or a child (#422) leaves unbilled.
 
 /** What billing reads of an entry. */
 export type BilledEntry = {
@@ -82,12 +82,61 @@ export function mergeOwnOverlaps<E extends Pick<BilledEntry, "userId">>(
   return merged.filter((block): block is Block<E> => block !== null);
 }
 
+/** A child's "Vorviertelstunde" and "Nachviertelstunde" switches. */
+export type QuarterHours = { before: boolean; after: boolean };
+
 /**
- * The minutes the export bills for these entries, before any quarter hour:
- * per day, each Schulbegleiter's overlapping entries counted once (#412).
- * Pass only the entries to bill (signed, not deleted, of one type).
+ * Vor-/Nachviertelstunde: widens one day's direct-service span by a quarter
+ * hour on each enabled side, changing `blocks` in place. Applied once per
+ * child and day — to the earliest start and the latest end of all its
+ * blocks, never per block or per Schulbegleiter — so a multi-block day still
+ * gains at most 15 min per side. On a tie, the first block listed gets it, in
+ * every scope. This is a billing-only convention: the underlying
+ * Einträge/Historie stay untouched; the widening lives solely in the export
+ * (and in what the children page says a child's deletion leaves unbilled,
+ * #422). A block that is not a real span (an impossible time, or an end that
+ * is not after its start, #399) bills 0 hours and gets no quarter hour.
  */
-export function billedMinutes(entries: BilledEntry[]): number {
+export function addQuarterHours<E extends Pick<BilledEntry, "userId">>(
+  blocks: Block<E>[],
+  quarterHours: QuarterHours,
+): void {
+  const billable = blocks
+    .map((block, index) => ({ block, index }))
+    .filter(({ block }) => spanMinutes(block.start, block.end) > 0);
+  if (billable.length === 0) return;
+  let earliestIndex = billable[0].index;
+  let latestIndex = billable[0].index;
+  for (const { block, index } of billable) {
+    if (
+      timeToMinutes(block.start) < timeToMinutes(blocks[earliestIndex].start)
+    ) {
+      earliestIndex = index;
+    }
+    if (timeToMinutes(block.end) > timeToMinutes(blocks[latestIndex].end)) {
+      latestIndex = index;
+    }
+  }
+  if (quarterHours.before) {
+    blocks[earliestIndex].start = shiftTime(blocks[earliestIndex].start, -15);
+  }
+  if (quarterHours.after) {
+    blocks[latestIndex].end = shiftTime(blocks[latestIndex].end, 15);
+  }
+}
+
+/**
+ * The minutes the export bills for these entries: per day, each
+ * Schulbegleiter's overlapping entries counted once (#412). Pass only the
+ * entries to bill (signed, not deleted, of one type). With `quarterHours`,
+ * each day also gets the child's quarter hours (addQuarterHours), as the
+ * child export adds them to direct work; without, the minutes are those
+ * before any quarter hour (indirect work, pool work).
+ */
+export function billedMinutes(
+  entries: BilledEntry[],
+  quarterHours?: QuarterHours,
+): number {
   const byDay = new Map<number, BilledEntry[]>();
   for (const entry of entries) {
     const day = entry.date.getTime();
@@ -95,7 +144,9 @@ export function billedMinutes(entries: BilledEntry[]): number {
   }
   let total = 0;
   for (const dayEntries of byDay.values()) {
-    for (const block of mergeOwnOverlaps(blocksOf(dayEntries))) {
+    const blocks = mergeOwnOverlaps(blocksOf(dayEntries));
+    if (quarterHours) addQuarterHours(blocks, quarterHours);
+    for (const block of blocks) {
       total += spanMinutes(block.start, block.end);
     }
   }

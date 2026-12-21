@@ -47,6 +47,7 @@ import {
   rejectRequest,
   resolveRequest,
   runInChildTransaction,
+  runInHandOverTransaction,
   runInTransaction,
   softDeleteVertretungWorkEvents,
   type Db,
@@ -64,13 +65,70 @@ import { entryHolidayRefusal } from "@/lib/entry-holiday";
 /**
  * Refuses a submission for a day in a month the Schulbegleiter has handed
  * over to the teacher, as for an own entry (TimesheetFacade.createEvent).
- * Called before the signature is uploaded, so a refusal stores nothing.
+ * Called before the signature is uploaded, so a refusal stores nothing. A
+ * request for the admin's queue is checked again where it is written, under
+ * the Schulbegleiter's hand-over lock (writeOpenRequest).
  */
-async function assertSubmissionMonthOpen(userId: string, date: Date) {
-  const [handedOver] = await findHandedOverMonths(userId, [
-    { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 },
-  ]);
+async function assertSubmissionMonthOpen(userId: string, date: Date, db?: Db) {
+  const [handedOver] = await findHandedOverMonths(
+    userId,
+    [{ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 }],
+    db,
+  );
   assertMonthNotLocked(handedOver);
+}
+
+/**
+ * Stores a request for the admin's queue, signed with the image the
+ * Schulbegleiter just uploaded. The hand-over of the request's month waits
+ * until it is decided (F11), so it is written under the Schulbegleiter's
+ * hand-over lock, after checking once more that the month is not handed
+ * over (src/lib/month-handover.ts): a hand-over at the same moment either
+ * counts this request and is refused, or was first, and this is refused.
+ * A refused request keeps no image that signs nothing.
+ */
+async function writeOpenRequest(
+  actor: AuditActor,
+  data: Parameters<typeof createPendingVertretungRequest>[0],
+) {
+  const { substituteUserId, date, signatureKey } = data;
+  return writeSignedOrDeleteSignature(signatureKey, substituteUserId, () =>
+    runInHandOverTransaction(substituteUserId, async (tx) => {
+      await assertSubmissionMonthOpen(substituteUserId, date, tx);
+      return createPendingVertretungRequest(data, actor, tx);
+    }),
+  );
+}
+
+/**
+ * Refuses to assign a request whose day lies in a month the Schulbegleiter
+ * has handed over to the teacher: the entry it would create is signed, so it
+ * would be billed without being in the total the teacher signed. The
+ * hand-over waits for open requests (F11), so this is a safety net, for
+ * requests sent before that rule. Run it in the transaction that assigns, after the
+ * claim, so the claim rolls back. A hand-over can't slip in after this check:
+ * while the claim is not committed, the hand-over still counts the request as
+ * open and is refused.
+ */
+async function assertRequestMonthNotHandedOver(
+  request: { substituteUserId: string; date: Date },
+  db: Db,
+) {
+  const [handedOver] = await findHandedOverMonths(
+    request.substituteUserId,
+    [
+      {
+        year: request.date.getUTCFullYear(),
+        month: request.date.getUTCMonth() + 1,
+      },
+    ],
+    db,
+  );
+  if (handedOver) {
+    throw new UserError(
+      `Der Monat wurde bereits an die Lehrkraft übergeben (${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year}). Der Antrag kann deshalb nicht mehr zugeordnet, nur noch abgelehnt werden.`,
+    );
+  }
 }
 
 /**
@@ -85,7 +143,7 @@ async function assertNoOverlappingEntry(
   db?: Db,
 ) {
   const [existing] = await findOverlappingEntries(slot, db);
-  if (existing) throw new UserError(overlapRefusal(existing, to));
+  if (existing) throw new UserError(overlapRefusal(existing, to, "child"));
 }
 
 /**
@@ -276,20 +334,17 @@ export const VertretungRequestsFacade = {
     }
 
     // No child, or more than one, matches the name — goes to admin queue.
-    return createPendingVertretungRequest(
-      {
-        substituteUserId,
-        childNameText: parsed.childNameText,
-        date,
-        startTime: parsed.startTime,
-        endTime: parsed.endTime,
-        signatureKey,
-        matchedChildId: null,
-        matchConfidence: null,
-        status: PendingVertretungStatus.PENDING,
-      },
-      actor,
-    );
+    return writeOpenRequest(actor, {
+      substituteUserId,
+      childNameText: parsed.childNameText,
+      date,
+      startTime: parsed.startTime,
+      endTime: parsed.endTime,
+      signatureKey,
+      matchedChildId: null,
+      matchConfidence: null,
+      status: PendingVertretungStatus.PENDING,
+    });
   },
 
   // Reuses the same exact-match rule that auto-assigns on submit, so prefill and
@@ -370,6 +425,7 @@ export const VertretungRequestsFacade = {
       // Resolving first claims the request (only a PENDING one), so a second,
       // concurrent decision rolls back before it writes anything.
       const resolved = await resolveRequest(id, parsed.childId, actor, tx);
+      await assertRequestMonthNotHandedOver(request, tx);
       // The entry is direct work: not on a day the child's school is off
       // (#424). Nor may it give the Schulbegleiter a second one for the
       // child at that time (#412). Refusing rolls the claim back.
@@ -496,7 +552,7 @@ export const VertretungRequestsFacade = {
       );
       if (handedOver) {
         throw new UserError(
-          `Die Vertretung kann nicht mehr gelöscht werden: Der ${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year} wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wende dich an die Verwaltung.`,
+          `Die Vertretung kann nicht mehr gelöscht werden: Der ${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year} wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wenden Sie sich an die Verwaltung.`,
         );
       }
       await softDeleteVertretungWorkEvents(entries, requestId, actor, tx);
@@ -538,22 +594,19 @@ export const VertretungRequestsFacade = {
     const signatureKey = `signatures/indirect-requests/${substituteUserId}/${randomUUID()}.png`;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
 
-    return createPendingVertretungRequest(
-      {
-        kind: PendingRequestKind.INDIRECT,
-        substituteUserId,
-        childNameText: parsed.childNameText,
-        date,
-        startTime: parsed.startTime,
-        endTime: parsed.endTime,
-        signatureKey,
-        note: parsed.note,
-        matchedChildId: null,
-        matchConfidence: null,
-        status: PendingVertretungStatus.PENDING,
-      },
-      actor,
-    );
+    return writeOpenRequest(actor, {
+      kind: PendingRequestKind.INDIRECT,
+      substituteUserId,
+      childNameText: parsed.childNameText,
+      date,
+      startTime: parsed.startTime,
+      endTime: parsed.endTime,
+      signatureKey,
+      note: parsed.note,
+      matchedChildId: null,
+      matchConfidence: null,
+      status: PendingVertretungStatus.PENDING,
+    });
   },
 
   async listPendingIndirect() {
@@ -593,6 +646,7 @@ export const VertretungRequestsFacade = {
     const note = request.note;
     return runInChildTransaction(parsed.childId, async (tx) => {
       const resolved = await resolveRequest(id, parsed.childId, actor, tx);
+      await assertRequestMonthNotHandedOver(request, tx);
       // As in resolve(): refusing rolls the claim back (#412).
       await assertNoOverlappingEntry(
         {

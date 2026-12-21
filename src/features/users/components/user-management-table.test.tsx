@@ -66,4 +66,30 @@ describe("UserManagementTable on a device set to New York time", () => {
     expect(screen.getAllByText(/01\.12\.2026/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/30\.11\.2026/)).not.toBeInTheDocument();
   });
+
+  const self = {
+    id: "user-2",
+    name: "Testperson Zwei",
+    email: "owner@example.test",
+    role: Role.OWNER,
+    createdAt: "2026-11-30T23:30:00.000Z",
+    twoFactorEnabled: false,
+    hasTwoFactorRow: false,
+  };
+  const renderSelf = () =>
+    render(
+      <UserManagementTable
+        users={[self]}
+        invitations={[]}
+        ownerCount={1}
+        currentUser={{ id: self.id, role: Role.OWNER }}
+      />,
+    );
+
+  it("marks the signed-in user with (Sie), in the table and in the cards", () => {
+    // Both layouts are in the page; CSS shows one of them.
+    renderSelf();
+
+    expect(screen.getAllByText("Testperson Zwei (Sie)")).toHaveLength(2);
+  });
 });

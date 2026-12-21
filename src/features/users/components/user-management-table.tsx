@@ -143,7 +143,7 @@ export function UserManagementTable({
                   title={
                     row.kind === "user"
                       ? isSelf
-                        ? `${row.data.name} (du)`
+                        ? `${row.data.name} (Sie)`
                         : row.data.name
                       : "Ausstehende Einladung"
                   }
@@ -206,7 +206,9 @@ export function UserManagementTable({
                           {row.kind === "user" ? (
                             <NameCell
                               name={
-                                isSelf ? `${row.data.name} (du)` : row.data.name
+                                isSelf
+                                  ? `${row.data.name} (Sie)`
+                                  : row.data.name
                               }
                               email={row.data.email}
                             />

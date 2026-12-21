@@ -4,6 +4,8 @@ import { entryVersion } from "@/lib/entry-version";
 import { Role } from "@/generated/prisma";
 import { confirmWorkEventsAction } from "@/features/timesheet/actions";
 import { CONFIRMATION_OUTDATED } from "@/features/timesheet/entries-awaiting-confirmation";
+import { TimesheetFacade } from "@/features/timesheet/facade";
+import { generatePoolExportAction } from "@/features/kostentraeger-export/actions";
 import {
   createWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
@@ -18,6 +20,8 @@ import {
   assign,
   auditRecords,
   createChild,
+  createEntry,
+  createPool,
   createUser,
   databaseSnapshot,
   describeDb,
@@ -27,7 +31,12 @@ import {
   shownVersion,
   shownEntries,
 } from "./helpers";
-import { billedInNovember, namedAssistant } from "./billing-fixtures";
+import {
+  NOVEMBER,
+  billedInNovember,
+  csvMonth,
+  namedAssistant,
+} from "./billing-fixtures";
 
 // An admin's corrections in the child's history change what the export bills.
 // Each test drives the corrections through the Server Actions, lets the
@@ -38,6 +47,8 @@ import { billedInNovember, namedAssistant } from "./billing-fixtures";
 
 const SB_NAME = "Sam Beispiel";
 const MONDAY = "2026-11-02";
+const SCHULBEGLEITUNG_STAYS =
+  "Die Schulbegleitung eines Eintrags kann nicht geändert werden. Bitte den Eintrag löschen und für die richtige Person neu anlegen.";
 
 describeDb("admin corrections: what the export bills", () => {
   let admin: TestUser;
@@ -122,6 +133,47 @@ describeDb("admin corrections: what the export bills", () => {
     },
   );
 
+  // A correction of signed pool work stays in the pool: otherwise, once
+  // confirmed, it would be billed by no export, and the pool would lose the
+  // hours.
+  it("keeps an admin's correction of pool work in its pool, and the pool export bills it once confirmed", async () => {
+    const pool = await createPool({ name: "Pool Nord" });
+    const original = await signedEntry({ userId: sb.id, poolId: pool.id });
+    actAs(admin);
+    ok(
+      await updateWorkEventAsAdminAction(original.id, {
+        version: await shownVersion(original.id),
+        endTime: "13:00",
+      }),
+    );
+
+    expect(await replacementOf(original.id)).toMatchObject({
+      poolId: pool.id,
+      childId: null,
+    });
+    expect(await confirmAllAsSchulbegleiter()).toEqual({
+      confirmedCount: 1,
+    });
+    actAs(admin);
+    const { files } = ok(
+      await generatePoolExportAction({
+        poolId: pool.id,
+        format: "csv",
+        scope: "combined",
+        from: NOVEMBER,
+        to: NOVEMBER,
+        embedSignatures: false,
+        exportWithoutUnsigned: false,
+      }),
+    );
+    expect(files).toHaveLength(1);
+    expect(csvMonth(files[0])).toEqual({
+      billedDays: [["Mo", "02.11.26", "08:00 - 13:00", "5,00", SB_NAME, ""]],
+      indirect: "",
+      total: "5,00",
+    });
+  });
+
   it("does not bill a correction that another Schulbegleiter confirms", async () => {
     const other = (await namedAssistant("Alex Anders")).user;
     const original = await signedEntry({ userId: sb.id, childId });
@@ -146,6 +198,68 @@ describeDb("admin corrections: what the export bills", () => {
     expect(bill).toMatchObject({ billedDays: [], total: "0,00" });
     expect(bill.unsigned).toHaveLength(1);
     expect(await auditRecords({ action: "ENTRY_SIGNED" })).toEqual([]);
+  });
+
+  // Decided 2026-12-21: an admin's edit keeps the entry's Schulbegleiter.
+  // Given to someone else, it would wait for the confirmation of a person who
+  // did not do the work, and they could not reject it. A wrong person's entry
+  // is deleted and entered anew for the right one.
+  it.each([
+    { what: "a signed entry", signed: true },
+    { what: "an unsigned entry", signed: false },
+  ])(
+    "refuses to give $what to another Schulbegleiter, and changes nothing",
+    async ({ signed }) => {
+      const other = (await namedAssistant("Alex Anders")).user;
+      const entry = signed
+        ? await signedEntry({ userId: sb.id, childId })
+        : await createEntry({ userId: sb.id, childId });
+      const version = await shownVersion(entry.id);
+      const before = await databaseSnapshot();
+      actAs(admin);
+
+      expect(
+        await updateWorkEventAsAdminAction(entry.id, {
+          version,
+          userId: other.id,
+          endTime: "13:00",
+        }),
+      ).toEqual({ ok: false, error: SCHULBEGLEITUNG_STAYS });
+
+      // The entry and its versions are as they were, nothing waits for the
+      // other person's confirmation, and no audit record was written.
+      expect(await databaseSnapshot()).toEqual(before);
+      expect(
+        await TimesheetFacade.listEntriesAwaitingConfirmation(other.id),
+      ).toEqual([]);
+    },
+  );
+
+  it("saves a change that names the entry's own Schulbegleiter, or none", async () => {
+    const original = await signedEntry({ userId: sb.id, childId });
+    actAs(admin);
+
+    ok(
+      await updateWorkEventAsAdminAction(original.id, {
+        version: await shownVersion(original.id),
+        userId: sb.id,
+        endTime: "13:00",
+      }),
+    );
+    const correction = await replacementOf(original.id);
+    expect(correction).toMatchObject({ userId: sb.id, endTime: "13:00" });
+    ok(
+      await updateWorkEventAsAdminAction(correction.id, {
+        version: await shownVersion(correction.id),
+        endTime: "14:00",
+      }),
+    );
+
+    expect(
+      (await TimesheetFacade.listEntriesAwaitingConfirmation(sb.id)).map(
+        (e) => [e.id, e.userId, e.endTime],
+      ),
+    ).toEqual([[correction.id, sb.id, "14:00"]]);
   });
 
   // #399: an admin's entry or correction may end before it starts, and the
@@ -544,12 +658,13 @@ describeDb("admin corrections: what the export bills", () => {
             isCorrection: true,
           },
         ],
+        handedOverMonth: null,
       },
     );
     // Nothing for an entry with no other version.
     expect(
       ok(await previewRestoreWorkEventAsAdminAction(unrelated.id)),
-    ).toEqual({ withdrawals: [] });
+    ).toEqual({ withdrawals: [], handedOverMonth: null });
     // Asking changes nothing.
     expect(await databaseSnapshot()).toEqual(before);
 
@@ -571,6 +686,7 @@ describeDb("admin corrections: what the export bills", () => {
             isCorrection: true,
           }),
         ],
+        handedOverMonth: null,
       },
     );
   });

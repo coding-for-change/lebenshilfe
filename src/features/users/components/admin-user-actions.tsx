@@ -244,8 +244,9 @@ export function AdminUserActions({ user, currentUser, ownerCount }: Props) {
           <>
             Die Zwei-Faktor-Einrichtung von <strong>{user.name}</strong> wird
             gelöscht. Beim nächsten Login genügt das Passwort und es muss eine
-            neue Authenticator-App eingerichtet werden. Nutze dies nur, wenn die
-            Person keinen Zugriff mehr auf App und Wiederherstellungscodes hat.
+            neue Authenticator-App eingerichtet werden. Nutzen Sie dies nur,
+            wenn die Person keinen Zugriff mehr auf App und
+            Wiederherstellungscodes hat.
           </>
         }
         confirmLabel="Zurücksetzen"

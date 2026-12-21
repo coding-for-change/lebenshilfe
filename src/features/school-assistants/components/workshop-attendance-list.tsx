@@ -14,7 +14,7 @@ type Props = {
 };
 
 const DEFAULT_EMPTY =
-  "Noch keine Workshops angelegt. Lege zuerst unter „Workshops“ Einträge an, um sie hier auswählen zu können.";
+  "Noch keine Workshops angelegt. Legen Sie zuerst unter „Workshops“ Einträge an, um sie hier auswählen zu können.";
 
 export function WorkshopAttendanceList({
   rows,

@@ -45,9 +45,14 @@ vi.mock("@/features/vertretung-requests/actions", () => ({
 }));
 // Sign-out in the sidebar and the settings; not used here.
 vi.mock("@/lib/auth-client", () => ({ authClient: { signOut: vi.fn() } }));
+const routerRefresh = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
-  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({
+    push: vi.fn(),
+    refresh: routerRefresh,
+    replace: vi.fn(),
+  }),
 }));
 
 beforeAll(() => {
@@ -508,7 +513,10 @@ function unsignedEntry(id: string, isoDate: string): EntryWithChild {
 function renderApp(
   props: Pick<
     ComponentProps<typeof SchoolAssistantApp>,
-    "events" | "awaitingConfirmation"
+    | "events"
+    | "awaitingConfirmation"
+    | "pendingVertretungRequests"
+    | "pendingIndirectRequests"
   >,
 ) {
   render(
@@ -636,6 +644,53 @@ describe("SchoolAssistantApp: entries to confirm", () => {
   });
 });
 
+// F11: the hand-over also waits until the admins have decided the month's
+// requests, of both kinds. A Vertretung matched at once is listed as decided
+// (RESOLVED) and doesn't count.
+describe("SchoolAssistantApp: the hand-over of a month with open requests", () => {
+  it("names the open requests of the month in the hand-over", async () => {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date("2026-12-15T12:00:00.000Z"),
+    });
+    try {
+      const user = userEvent.setup();
+      const request = (id: string, date: string) => ({
+        id,
+        date,
+        childNameText: "Lina B.",
+        startTime: "08:00",
+        endTime: "12:00",
+      });
+      renderApp({
+        events: [],
+        awaitingConfirmation: [],
+        pendingVertretungRequests: [
+          { ...request("open", "2026-11-03"), status: "PENDING" },
+          { ...request("matched", "2026-11-04"), status: "RESOLVED" },
+          { ...request("december", "2026-12-01"), status: "PENDING" },
+        ],
+        pendingIndirectRequests: [
+          { ...request("indirect", "2026-11-05"), note: "Elterngespräch" },
+        ],
+      });
+
+      await openTab(user, "Lehrer Ansicht");
+      await user.click(button("Vorheriger Monat"));
+      await user.click(button("An Lehrkraft übergeben"));
+      const handover = screen.getByRole("dialog", {
+        name: "Freigabe — November 2026",
+      });
+
+      expect(within(handover).getByRole("alert")).toHaveTextContent(
+        "Für diesen Monat sind noch 2 Anträge offen, die die Verwaltung zuordnen muss. Bitte warten Sie, bis sie zugeordnet sind.",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 /** An admin's correction of a signed entry, waiting for confirmation. */
 function openCorrection(id: string, isoDate: string): EntryWithChild {
   return {
@@ -660,6 +715,7 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
     vi.restoreAllMocks();
     entries.rejectCorrection.mockReset();
     entries.delete.mockReset();
+    routerRefresh.mockClear();
   });
 
   const today = () => todayIsoBerlin();
@@ -706,7 +762,7 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
     const user = userEvent.setup();
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const reason =
-      "Die Korrektur kann nicht abgelehnt werden: Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.";
+      "Die Korrektur kann nicht abgelehnt werden: Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte wenden Sie sich an die Verwaltung.";
     entries.rejectCorrection.mockResolvedValue({ ok: false, error: reason });
     renderApp({
       events: [],
@@ -716,6 +772,25 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
     await user.click(screen.getByRole("button", { name: "Ablehnen" }));
 
     expect(await screen.findByText(reason)).toBeInTheDocument();
+    // The page is loaded again, so the stale correction shows its state.
+    expect(routerRefresh).toHaveBeenCalled();
+  });
+
+  it("loads the day again when the rejection in the day view is refused", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const reason =
+      "Die Korrektur kann nicht abgelehnt werden: Die Korrektur wurde bereits zurückgenommen.";
+    entries.rejectCorrection.mockResolvedValue({ ok: false, error: reason });
+    renderApp({
+      events: [openCorrection("corrected", today())],
+      awaitingConfirmation: [],
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Ablehnen" }));
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(routerRefresh).toHaveBeenCalledTimes(1);
   });
 
   it("rejects nothing when the Schulbegleiter does not confirm the question", async () => {

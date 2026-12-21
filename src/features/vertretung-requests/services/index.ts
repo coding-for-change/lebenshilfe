@@ -21,6 +21,7 @@ import {
   type EntrySlot,
 } from "@/lib/entry-overlap";
 import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
+import { runInHandOverTransaction as runInHandOverLock } from "@/lib/month-handover";
 
 /** The transaction client the facade hands back to these services. */
 export type { Db };
@@ -40,6 +41,18 @@ export function runInChildTransaction<T>(
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
   return runInChildrenTransaction(prisma, [childId], fn);
+}
+
+/**
+ * Runs several of the writes below as one transaction whose first statement
+ * takes the Schulbegleiter's hand-over lock, which the hand-over of a month
+ * takes too (src/lib/month-handover.ts, F11).
+ */
+export function runInHandOverTransaction<T>(
+  userId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInHandOverLock(prisma, userId, fn);
 }
 
 /**
@@ -403,8 +416,9 @@ export async function insertVertretungWorkEvent(
 // id (Event.requestId): the entry created from the request, and every admin
 // correction of it, however often it was corrected, restored or confirmed.
 // Returns the ones that are still active, which is what the undo withdraws.
-// Versions that an admin moved to another Schulbegleiter carry the id too,
-// but are theirs now and stay.
+// Versions that an admin moved to another Schulbegleiter (refused since
+// 2026-12-21; old data still has them) carry the id too, but are theirs now
+// and stay.
 export async function findVertretungEntryVersions(
   args: { userId: string; requestId: string },
   db: Db = prisma,

@@ -18,14 +18,17 @@ import { toast } from "sonner";
 import { SignaturePadDialog } from "./signature-pad-dialog";
 import { submitMonthlyReportAction } from "../actions";
 import { entriesAwaitingConfirmationMessage } from "../entries-awaiting-confirmation";
+import { openRequestsMessage } from "../open-requests";
 import {
   MONTHS_LONG,
   WEEKDAYS_SHORT,
-  timeToMinutes,
+  formatMinutes,
   weekdayIndex,
 } from "@/lib/dates";
 import type { Event } from "@/generated/prisma";
 import type { VertretungDay } from "./timesheet-shell";
+import { hasTimesToCheck, ownTotals } from "./own-totals";
+import { TimesToCheckBadge } from "./times-to-check-badge";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
@@ -50,6 +53,12 @@ type Props = {
   awaitingConfirmationCount?: number;
   /** Leads to the confirmation of the open corrections. */
   onReviewCorrections?: () => void;
+  /**
+   * The Schulbegleiter's requests for days of the month that the admins have
+   * still to decide. The hand-over waits for them too (F11); the server
+   * refuses it as well.
+   */
+  openRequestCount?: number;
 };
 
 type Stage = "intro" | "sign" | "done";
@@ -63,6 +72,7 @@ export function HandoverDialog({
   substituteOn = [],
   awaitingConfirmationCount = 0,
   onReviewCorrections,
+  openRequestCount = 0,
 }: Props) {
   const [stage, setStage] = useState<Stage>("intro");
   const [supervisorName, setSupervisorName] = useState("");
@@ -98,31 +108,25 @@ export function HandoverDialog({
     [vertretungKeys],
   );
 
+  // The Schulbegleiter's own month: time with two children at once counts
+  // once, and an entry with impossible times counts 0 (#483). Direkt and
+  // Vertretung each show their own time; what they share counts once in the
+  // total.
   const totals = useMemo(() => {
-    let directMin = 0;
-    let indirectMin = 0;
-    let vertretungMin = 0;
-    let sickDays = 0;
-    for (const ev of events) {
-      if (ev.type === "SICK") {
-        sickDays++;
-        continue;
-      }
-      if (!ev.startTime || !ev.endTime) continue;
-      const mins = timeToMinutes(ev.endTime) - timeToMinutes(ev.startTime);
-      if (ev.type === "INDIRECT") indirectMin += mins;
-      else if (isVertretung(ev)) vertretungMin += mins;
-      else directMin += mins;
-    }
+    const own = ownTotals(events, isVertretung);
     return {
-      direct: fmtHm(directMin),
-      indirect: fmtHm(indirectMin),
-      vertretung: fmtHm(vertretungMin),
-      hours: fmtHm(directMin + indirectMin + vertretungMin),
-      sickDays,
+      direct: formatMinutes(own.directMinutes),
+      indirect: formatMinutes(own.indirectMinutes),
+      vertretung: formatMinutes(own.vertretungMinutes),
+      overlap:
+        own.overlapMinutes > 0 ? formatMinutes(own.overlapMinutes) : null,
+      hours: formatMinutes(own.totalMinutes),
+      sickDays: own.sickDays,
       count: events.length,
     };
   }, [events, isVertretung]);
+
+  const waiting = awaitingConfirmationCount > 0 || openRequestCount > 0;
 
   const reset = () => {
     setStage("intro");
@@ -178,17 +182,22 @@ export function HandoverDialog({
 
           {stage === "intro" && (
             <div className="space-y-4">
-              {awaitingConfirmationCount > 0 && (
+              {waiting && (
                 <div
                   role="alert"
                   className="space-y-3 rounded-xl border border-amber-200 bg-amber-500/10 p-4 text-sm text-amber-900"
                 >
-                  <p>
-                    {entriesAwaitingConfirmationMessage(
-                      awaitingConfirmationCount,
-                    )}
-                  </p>
-                  {onReviewCorrections && (
+                  {awaitingConfirmationCount > 0 && (
+                    <p>
+                      {entriesAwaitingConfirmationMessage(
+                        awaitingConfirmationCount,
+                      )}
+                    </p>
+                  )}
+                  {openRequestCount > 0 && (
+                    <p>{openRequestsMessage(openRequestCount)}</p>
+                  )}
+                  {awaitingConfirmationCount > 0 && onReviewCorrections && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -230,6 +239,12 @@ export function HandoverDialog({
                   }
                 />
               </div>
+              {totals.overlap && (
+                <p className="text-xs text-muted-foreground">
+                  Direkt und Vertretung überschneiden sich um {totals.overlap};
+                  diese Zeit zählt in der Summe einmal.
+                </p>
+              )}
 
               <div className="space-y-1.5">
                 <Label htmlFor="supervisor">Name Lehrkraft</Label>
@@ -286,6 +301,7 @@ export function HandoverDialog({
                                   <span className="font-mono tabular-nums text-muted-foreground">
                                     {e.startTime}–{e.endTime}
                                   </span>
+                                  {hasTimesToCheck(e) && <TimesToCheckBadge />}
                                   {e.type === "INDIRECT" ? (
                                     <Badge className="bg-violet-500/15 text-violet-700 border-violet-200">
                                       Indirekt
@@ -316,9 +332,7 @@ export function HandoverDialog({
                   Abbrechen
                 </Button>
                 <Button
-                  disabled={
-                    !supervisorName.trim() || awaitingConfirmationCount > 0
-                  }
+                  disabled={!supervisorName.trim() || waiting}
                   onClick={() => setSigOpen(true)}
                 >
                   Weiter zur Unterschrift
@@ -356,10 +370,6 @@ export function HandoverDialog({
       />
     </>
   );
-}
-
-function fmtHm(mins: number) {
-  return `${Math.floor(mins / 60)}h${mins % 60 ? ` ${mins % 60}m` : ""}`;
 }
 
 function Stat({ label, value }: { label: string; value: string }) {

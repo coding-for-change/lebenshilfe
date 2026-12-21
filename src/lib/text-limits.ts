@@ -1,6 +1,7 @@
 /**
  * The most characters a name, an e-mail address, a school's address or
- * Google Place ID, or a note on a time entry may have (#401).
+ * Google Place ID, or a note on a time entry may have (#401). That includes
+ * the note on a Schulbegleiter's own sick day (decided 2026-12-21).
  *
  * 191 is what Prisma's `String` holds on MySQL (VARCHAR(191)). Without the
  * limit, a longer value passed validation and then failed in the database,

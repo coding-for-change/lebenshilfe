@@ -17,6 +17,7 @@ import type { AuditActor } from "@/lib/audit";
 import {
   countEntriesAwaitingConfirmation,
   countEntriesAwaitingConfirmationInMonth,
+  countOpenRequestsInMonth,
   findEventById,
   findMonthlyReport,
   getAssignedChildren,
@@ -32,18 +33,25 @@ import {
   insertSickEvent,
   insertWorkEvents,
   findHolidayOfChild,
+  findOtherLiveSickDay,
+  findHolidayOfPool,
   findOverlappingEntries,
   listAllEntriesForDataExport,
   listMonthlyReportsForDataExport,
   listRemovedSignaturesForDataExport,
   listMonthlyReportsForUser,
+  listPoolSchoolHolidays,
   runInChildTransaction,
+  runInHandOverTransaction,
+  runInPoolTransaction,
+  runInSickDayTransaction,
   signWorkEvents,
   type Db,
   softDeleteEventById,
   uploadSignature,
 } from "./services";
 import { isMonthOverInBerlin, parseIsoDate } from "@/lib/dates";
+import { formatIsoDateUtc } from "@/lib/utils";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";
@@ -52,22 +60,46 @@ import {
   CONFIRMATION_OUTDATED,
   entriesAwaitingConfirmationMessage,
 } from "./entries-awaiting-confirmation";
-import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+import { openRequestsMessage } from "./open-requests";
+import {
+  overlapRefusal,
+  placeOfSlot,
+  type EntrySlot,
+} from "@/lib/entry-overlap";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
+import { sickDayTakenRefusal } from "@/lib/own-sick-day";
 
 /**
  * Refuses a new entry when the Schulbegleiter already has an entry for one
- * of the children at an overlapping time (#412), naming its time. Checked
- * once before the signature is stored, so a refused entry stores nothing,
- * and again in the transaction that writes, after the children's lock, so
- * two saves at the same moment can't both pass.
+ * of the children at an overlapping time (#412), or pool work in the pool
+ * (decided 2026-12-21), naming its time. Checked once before the signature
+ * is stored, so a refused entry stores nothing, and again in the transaction
+ * that writes, after the lock of the children or the pool, so two saves at
+ * the same moment can't both pass.
  */
 async function assertNoOverlappingEntry(slots: EntrySlot[], db?: Db) {
   for (const slot of slots) {
     const [existing] = await findOverlappingEntries(slot, db);
     if (existing) {
-      throw new UserError(overlapRefusal(existing, "schulbegleiter"));
+      throw new UserError(
+        overlapRefusal(existing, "schulbegleiter", placeOfSlot(slot)),
+      );
     }
+  }
+}
+
+/**
+ * Refuses a second own sick day for the same day (decided by the user on
+ * 2026-12-21), whoever entered the first: the Schulbegleiter, or an admin
+ * whose sick day still waits for their signature, which the refusal then
+ * points to. Checked once before the signature is stored, so a refused report
+ * stores nothing, and again in the transaction that writes, after the
+ * person's lock (src/lib/own-sick-day.ts).
+ */
+async function assertNoOtherSickDay(userId: string, date: Date, db?: Db) {
+  const existing = await findOtherLiveSickDay({ userId, date }, db);
+  if (existing) {
+    throw new UserError(sickDayTakenRefusal("schulbegleiter", existing));
   }
 }
 
@@ -82,6 +114,46 @@ async function assertNoSchoolHoliday(childIds: string[], date: Date) {
     const holiday = await findHolidayOfChild(childId, date);
     if (holiday) throw new UserError(entryHolidayRefusal(date, holiday));
   }
+}
+
+/**
+ * Refuses pool work on a day the pool's school is off, a public or school
+ * holiday of its holiday plan, like direct work for a child (decided
+ * 2026-12-21), naming the day. Checked with the month lock, before the
+ * signature is stored, so a refused entry stores nothing.
+ */
+async function assertNoPoolSchoolHoliday(poolId: string, date: Date) {
+  const holiday = await findHolidayOfPool(poolId, date);
+  if (holiday) throw new UserError(entryHolidayRefusal(date, holiday));
+}
+
+const MONTH_ALREADY_HANDED_OVER = "Monat bereits freigegeben.";
+
+/**
+ * Refuses the hand-over while something of the month still waits, naming
+ * all of it: entries awaiting the Schulbegleiter's confirmation (#466), and
+ * requests the admins have still to decide (F11). The teacher signs the
+ * month's total, and neither is in it yet.
+ */
+async function assertNothingOpenInMonth(
+  userId: string,
+  year: number,
+  month: number,
+  db?: Db,
+) {
+  const awaitingConfirmation = await countEntriesAwaitingConfirmationInMonth(
+    userId,
+    year,
+    month,
+    db,
+  );
+  const openRequests = await countOpenRequestsInMonth(userId, year, month, db);
+  const reasons: string[] = [];
+  if (awaitingConfirmation > 0) {
+    reasons.push(entriesAwaitingConfirmationMessage(awaitingConfirmation));
+  }
+  if (openRequests > 0) reasons.push(openRequestsMessage(openRequests));
+  if (reasons.length > 0) throw new UserError(reasons.join(" "));
 }
 
 function checkIsMonthFinished(year: number, month: number) {
@@ -103,6 +175,20 @@ export const TimesheetFacade = {
 
   async getSchedulesForChildren(childIds: string[]) {
     return getSchedulesForChildren(childIds);
+  },
+
+  /**
+   * The holidays of the plan of the school of the Schulbegleiter's pool, with
+   * their days as YYYY-MM-DD: on them the entry form takes no pool work.
+   * None for someone in no pool, or a pool whose school has no plan.
+   */
+  async listPoolSchoolHolidays(userId: string) {
+    const holidays = await listPoolSchoolHolidays(userId);
+    return holidays.map((h) => ({
+      name: h.name,
+      startDate: formatIsoDateUtc(h.startDate),
+      endDate: formatIsoDateUtc(h.endDate),
+    }));
   },
 
   async getEventsForWeek(userId: string, mondayUtc: Date) {
@@ -244,17 +330,24 @@ export const TimesheetFacade = {
       return { createdCount: 1, signatureKey };
     }
 
+    await assertNoOtherSickDay(userId, date);
     const eventId = randomUUID();
     const signatureKey = `signatures/events/${userId}/${eventId}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    await insertSickEvent(
-      {
-        userId,
-        date,
-        note: parsed.note ?? null,
-        signatureKey,
-      },
-      actor,
+    await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+      runInSickDayTransaction(userId, async (tx) => {
+        await assertNoOtherSickDay(userId, date, tx);
+        await insertSickEvent(
+          {
+            userId,
+            date,
+            note: parsed.note ?? null,
+            signatureKey,
+          },
+          actor,
+          tx,
+        );
+      }),
     );
     return { createdCount: 1, signatureKey };
   },
@@ -268,7 +361,7 @@ export const TimesheetFacade = {
     assertNotFutureDate(parsed.date);
     const poolId = await getUserPoolId(userId);
     if (!poolId) {
-      throw new UserError("Du bist keinem Pool zugewiesen.");
+      throw new UserError("Sie sind keinem Pool zugewiesen.");
     }
     const date = parseIsoDate(parsed.date);
 
@@ -278,21 +371,39 @@ export const TimesheetFacade = {
       date.getUTCMonth() + 1,
     );
     assertMonthNotLocked(report);
+    await assertNoPoolSchoolHoliday(poolId, date);
 
-    const eventId = randomUUID();
-    const signatureKey = `signatures/events/${userId}/${eventId}.png`;
-    await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    await insertPoolWorkEvent(
+    // One entry per person and pool at any time (decided 2026-12-21).
+    const slots: EntrySlot[] = [
       {
         userId,
         poolId,
         date,
         startTime: parsed.startTime,
         endTime: parsed.endTime,
-        note: parsed.note ?? null,
-        signatureKey,
       },
-      actor,
+    ];
+    await assertNoOverlappingEntry(slots);
+    const eventId = randomUUID();
+    const signatureKey = `signatures/events/${userId}/${eventId}.png`;
+    await uploadSignature(signatureKey, parsed.signaturePngBase64);
+    await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+      runInPoolTransaction(poolId, async (tx) => {
+        await assertNoOverlappingEntry(slots, tx);
+        await insertPoolWorkEvent(
+          {
+            userId,
+            poolId,
+            date,
+            startTime: parsed.startTime,
+            endTime: parsed.endTime,
+            note: parsed.note ?? null,
+            signatureKey,
+          },
+          actor,
+          tx,
+        );
+      }),
     );
     return { createdCount: 1, signatureKey };
   },
@@ -339,46 +450,48 @@ export const TimesheetFacade = {
     const { userId } = actor;
     const parsed = SubmitMonthlyReportSchema.parse(input);
 
-    checkIsMonthFinished(parsed.year, parsed.month);
+    const { year, month } = parsed;
+    checkIsMonthFinished(year, month);
 
-    const existing = await findMonthlyReport(userId, parsed.year, parsed.month);
-    if (existing) {
-      throw new UserError("Monat bereits freigegeben.");
-    }
     // The teacher signs the month's total. An admin's correction, or an entry
     // an admin added or restored, is billed only once the Schulbegleiter
-    // confirms it, so the hand-over waits for every such entry of the month
-    // (#466), and refuses before the signature is uploaded.
-    const awaitingConfirmationCount =
-      await countEntriesAwaitingConfirmationInMonth(
-        userId,
-        parsed.year,
-        parsed.month,
-      );
-    if (awaitingConfirmationCount > 0) {
-      throw new UserError(
-        entriesAwaitingConfirmationMessage(awaitingConfirmationCount),
-      );
+    // confirms it (#466), and a request becomes an entry only once an admin
+    // assigns it (F11). So the hand-over waits for both. Checked before the
+    // signature is uploaded, so a refused hand-over stores nothing.
+    if (await findMonthlyReport(userId, year, month)) {
+      throw new UserError(MONTH_ALREADY_HANDED_OVER);
     }
-    const key = `signatures/monthly/${userId}/${parsed.year}-${String(
-      parsed.month,
-    ).padStart(2, "0")}.png`;
+    await assertNothingOpenInMonth(userId, year, month);
+    const mm = String(month).padStart(2, "0");
+    const key = `signatures/monthly/${userId}/${year}-${mm}.png`;
     await uploadSignature(key, parsed.signaturePngBase64);
-    logBusinessEvent("MONTHLY_REPORT_SUBMITTED", {
-      userId,
-      year: parsed.year,
-      month: parsed.month,
+    logBusinessEvent("MONTHLY_REPORT_SUBMITTED", { userId, year, month });
+    // Checked again under the Schulbegleiter's hand-over lock, which every
+    // submission of a request takes too (src/lib/month-handover.ts): a
+    // request sent at this moment is either in the count, or is refused
+    // because the month is handed over.
+    return runInHandOverTransaction(userId, async (tx) => {
+      // Another hand-over of the month got there first (sent twice). The
+      // image under this month's key is that report's: it stays.
+      if (await findMonthlyReport(userId, year, month, tx)) {
+        throw new UserError(MONTH_ALREADY_HANDED_OVER);
+      }
+      // Refused now, the image signs nothing and is deleted again.
+      return writeSignedOrDeleteSignature(key, userId, async () => {
+        await assertNothingOpenInMonth(userId, year, month, tx);
+        return insertMonthlyReport(
+          {
+            userId,
+            year,
+            month,
+            supervisorName: parsed.supervisorName,
+            supervisorSignatureKey: key,
+          },
+          actor,
+          tx,
+        );
+      });
     });
-    return insertMonthlyReport(
-      {
-        userId,
-        year: parsed.year,
-        month: parsed.month,
-        supervisorName: parsed.supervisorName,
-        supervisorSignatureKey: key,
-      },
-      actor,
-    );
   },
 
   // The Schulbegleiter confirms admin-created/edited entries with a fresh

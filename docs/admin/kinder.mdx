@@ -87,10 +87,22 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     einen Krankheitstag: Ist das Kind für den Tag schon krank gemeldet, von einer
     Schulbegleitung oder der Verwaltung, wird ein weiterer Eintrag nicht gespeichert („Das
     Kind ist für diesen Tag bereits krank gemeldet. Der vorhandene Krankheitstag bleibt
-    unverändert."). Seine Notiz und wer ihn gemeldet hat, bleiben so erhalten. Um die Notiz
-    zu ändern, löschen Sie den Krankheitstag und tragen ihn neu ein. Er gilt danach als von
-    der Verwaltung eingetragen: Die Schulbegleitung, die ihn gemeldet hatte, kann ihn dann
-    nicht mehr selbst zurücknehmen.
+    unverändert."). Seine Notiz und wer ihn gemeldet hat, bleiben so erhalten.
+
+    Die Notiz eines Krankheitstags ändern Sie im Kalender des Kindes: Tippen oder klicken
+    Sie beim Tag auf **Krank**. Es öffnet sich **Notiz bearbeiten**; ändern Sie den Text und
+    wählen Sie **Speichern**. Lassen Sie das Feld leer, wird die Notiz entfernt. Das geht
+    bei jedem Krankheitstag, auch bei einem, den eine Schulbegleitung gemeldet hat. Er
+    bleibt dabei ihre Meldung: Die Schulbegleitung kann ihn weiterhin selbst zurücknehmen.
+    Hat jemand die Notiz geändert, seit Sie das Fenster geöffnet haben, wird nichts
+    gespeichert („Die Notiz wurde inzwischen geändert. Bitte die Ansicht neu laden."); der
+    Kalender lädt den Krankheitstag dann neu, und beim nächsten Öffnen sehen Sie die
+    aktuelle Notiz. Jede Änderung wird mit Datum und Person im Änderungsprotokoll
+    festgehalten, ohne den Text der Notiz, denn er kann Gesundheitsdaten des Kindes
+    enthalten.
+
+    Das **×** neben „Krank" löscht den Krankheitstag mit seiner Notiz. Vorher fragt die App
+    nach („Krankheitstag löschen?").
   </Accordion>
   <Accordion title="Einsatznachweis / Arbeitseinträge">
     Die einzelnen Arbeitseinträge der Schulbegleitungen. Als Admin können Sie Einträge auch
@@ -114,6 +126,11 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     Schulbegleitung hat ihn zurückgezogen oder bestätigt, oder jemand anderes hat ihn
     bearbeitet –, wird Ihre Änderung nicht gespeichert: „Der Eintrag wurde inzwischen
     zurückgezogen oder geändert. Bitte die Ansicht neu laden."
+
+    Beim Bearbeiten bleibt die Schulbegleitung eines Eintrags dieselbe: Der Dialog zeigt sie
+    an, Sie können aber keine andere Person wählen. Sonst müsste eine andere Person Arbeit
+    bestätigen, die sie nicht geleistet hat. Steht ein Eintrag bei der falschen Person,
+    löschen Sie ihn und legen ihn für die richtige Person neu an.
 
     Eine Schulbegleitung kann für ein Kind dieselbe Zeit nur einmal haben. Ein neuer Eintrag,
     eine Änderung oder ein Wiederherstellen, das sich mit einem anderen Eintrag derselben
@@ -158,6 +175,13 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     **Wiederherstellen (ohne Unterschrift)**. Das gilt auch in allen anderen Fällen: Die
     Schulbegleitung hat einen Eintrag gelöscht, den sie selbst angelegt hat, ein Admin hat
     einen Eintrag gelöscht, oder die Korrektur ist schon bestätigt.
+
+    Liegt der wiederhergestellte Eintrag in einem Monat, den die Schulbegleitung schon an
+    die Lehrkraft übergeben hat, weist die Rückfrage darauf hin: „Der November 2026 ist
+    bereits an die Lehrkraft übergeben. Der wiederhergestellte Eintrag ist in der
+    unterschriebenen Monatssumme nicht enthalten." Das ist nur ein Hinweis, Sie können den
+    Eintrag trotzdem wiederherstellen; die Schulbegleitung bestätigt ihn dann wie jeden
+    wiederhergestellten Eintrag.
   </Accordion>
 </AccordionGroup>
 
@@ -183,12 +207,36 @@ vermerkt. Die Schaltfläche sehen nur Hauptadmins.
 
 ## Ein Kind löschen
 
-Über **Löschen** entfernen Sie ein Kind. Eine Sicherheitsabfrage **Kind löschen?** weist
-darauf hin, dass „{`{Name}`} sowie alle zugehörigen Zuweisungen, Stundenpläne und
-Krankheitstage … unwiderruflich entfernt" werden.
+Über **Löschen** im Aktionsmenü eines Kindes öffnet sich die Abfrage **Kind löschen?**. Sie
+zeigt, was mit dem Kind geschieht:
+
+- **Mit dem Kind werden gelöscht:** seine Zuweisungen, Stundenplan-Einträge, Krankheitstage
+  und geplanten Vertretungen, jeweils mit ihrer Anzahl. Eine Vertretung zählt einmal je
+  Schulbegleitung und Tag, auch wenn sie mehrere Zeitblöcke hat.
+- **Bleiben gespeichert, gehören danach aber zu keinem Kind mehr:** die Einträge des Kindes
+  (auch gelöschte, mit ihren Unterschriften) und die Anträge auf Vertretung oder indirekte
+  Leistung, die ihm zugeordnet sind. In der Historie des Kindes und in einem Einsatznachweis
+  erscheinen sie danach nicht mehr.
+- **Für diese Stunden kann danach kein Einsatznachweis mehr erstellt werden:** eine Tabelle
+  mit den Stunden jedes Monats, getrennt nach unterschrieben und nicht unterschrieben.
+  Bereits erstellte Einsatznachweise bleiben gültig. Die unterschriebenen Stunden zählen
+  wie im [Einsatznachweis](/admin/kostentraeger-export): mit Vor- und Nachviertelstunde,
+  falls eingestellt, und ohne „Stunden mit indirekter Leistung auffüllen“. Die nicht
+  unterschriebenen zählen, wie sie erfasst sind.
+
+Ist zu dem Kind irgendetwas davon gespeichert, tippen Sie zum Bestätigen den angezeigten
+Satz ab: „Ich bestätige, dass das Kind gelöscht wird und seine Stunden danach nicht mehr
+abgerechnet werden können.“ Erst dann lässt sich **Löschen** anklicken. Groß- und
+Kleinschreibung, Kommas und Punkte spielen keine Rolle, „ae“, „oe“ und „ue“ gelten als
+„ä“, „ö“ und „ü“. Ist zu dem Kind nichts gespeichert, etwa direkt nach dem Anlegen, genügt
+ein Klick auf **Löschen**.
+
+Hat die Abfrage keinen Satz verlangt, und wurde inzwischen doch etwas zu dem Kind
+gespeichert (etwa ein Eintrag einer Schulbegleitung), wird nichts gelöscht: Die Seite lädt
+neu, zeigt den aktuellen Stand und verlangt den Satz.
 
 <Warning>
-  Das Löschen eines Kindes entfernt **alle zugehörigen Daten** unwiderruflich. Für die
-  Abrechnung benötigte Nachweise sollten Sie vorher
-  [exportieren](/admin/kostentraeger-export).
+  Das Löschen kann nicht rückgängig gemacht werden. Erstellen Sie die
+  [Einsatznachweise](/admin/kostentraeger-export) für alle Monate, die noch abgerechnet
+  werden müssen, **vor** dem Löschen.
 </Warning>

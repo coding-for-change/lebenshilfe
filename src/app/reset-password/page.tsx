@@ -43,8 +43,8 @@ function ResetPasswordForm() {
     if (result.error) {
       setErrorMsg(
         result.error.code === "PASSWORD_COMPROMISED"
-          ? "Dieses Passwort taucht in bekannten Datenlecks auf. Bitte wähle ein anderes."
-          : "Der Reset-Link ist ungültig oder abgelaufen. Bitte fordere einen neuen an.",
+          ? "Dieses Passwort taucht in bekannten Datenlecks auf. Bitte wählen Sie ein anderes."
+          : "Der Reset-Link ist ungültig oder abgelaufen. Bitte fordern Sie einen neuen an.",
       );
       setStatus("error");
     } else {
@@ -57,7 +57,7 @@ function ResetPasswordForm() {
     return (
       <div className="rounded-lg bg-destructive/10 border border-destructive/30 p-4 text-center">
         <p className="text-sm text-destructive font-medium">
-          Kein gültiger Reset-Link gefunden. Bitte fordere einen neuen an.
+          Kein gültiger Reset-Link gefunden. Bitte fordern Sie einen neuen an.
         </p>
       </div>
     );
@@ -68,7 +68,7 @@ function ResetPasswordForm() {
       <div className="space-y-4">
         <div className="rounded-lg bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800 p-4 text-center">
           <p className="text-sm text-green-700 dark:text-green-400 font-medium">
-            Passwort erfolgreich geändert! Du wirst weitergeleitet…
+            Passwort erfolgreich geändert! Sie werden weitergeleitet…
           </p>
         </div>
       </div>
@@ -122,7 +122,7 @@ export default function ResetPasswordPage() {
             Neues Passwort
           </h1>
           <p className="text-sm text-muted-foreground">
-            Wähle ein sicheres neues Passwort für dein Konto.
+            Wählen Sie ein sicheres neues Passwort für Ihr Konto.
           </p>
         </div>
         {/* Suspense required because useSearchParams needs it in Next.js App Router */}

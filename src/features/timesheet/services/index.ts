@@ -10,9 +10,22 @@ import { CONFIRMATION_OUTDATED } from "../entries-awaiting-confirmation";
 import {
   findOverlappingEntries as findEntriesOverlapping,
   runInChildrenTransaction,
+  runInPoolTransaction as runInPoolTransactionWith,
   type EntrySlot,
 } from "@/lib/entry-overlap";
-import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
+import {
+  findHolidayOfChild as findChildHoliday,
+  findHolidayOfPool as findPoolHoliday,
+} from "@/lib/entry-holiday";
+import {
+  countOpenRequestsInMonth as countOpenRequests,
+  runInHandOverTransaction as runInHandOverLock,
+} from "@/lib/month-handover";
+import {
+  findOtherLiveSickDay as findOtherSickDay,
+  lockOwnSickDays,
+  type SickDaySlot,
+} from "@/lib/own-sick-day";
 import {
   WEEKDAYS,
   emptyAssignmentsByWeekday,
@@ -84,13 +97,15 @@ export async function getEventsForUserInRange(
 
 /**
  * The entries that wait for the Schulbegleiter's confirming signature: live
- * work and indirect entries without one, because an admin created, corrected
- * or restored them. They are billed only once confirmed (signWorkEvents). The
- * list and the signing share this condition, so every listed entry can be
- * confirmed.
+ * work and indirect entries and own sick days without one, because an admin
+ * created, corrected or restored them. They are billed, or counted as sick
+ * days, only once confirmed (signWorkEvents). The list and the signing share
+ * this condition, so every listed entry can be confirmed. A sick day joined
+ * on 2026-12-21, when admins began to enter and correct them; before, every
+ * sick day was the Schulbegleiter's own and signed.
  */
 const AWAITING_CONFIRMATION = {
-  type: { in: [EventType.WORK, EventType.INDIRECT] },
+  type: { in: [EventType.WORK, EventType.INDIRECT, EventType.SICK] },
   signatureKey: null,
   deleted: false,
 } satisfies Prisma.EventWhereInput;
@@ -120,8 +135,9 @@ export async function countEntriesAwaitingConfirmationInMonth(
   userId: string,
   year: number,
   month: number,
+  db: Db = prisma,
 ) {
-  return prisma.event.count({
+  return db.event.count({
     where: {
       userId,
       ...AWAITING_CONFIRMATION,
@@ -131,6 +147,21 @@ export async function countEntriesAwaitingConfirmationInMonth(
       },
     },
   });
+}
+
+/**
+ * How many of the Schulbegleiter's Vertretung and indirect-service requests
+ * for a day in the month an admin has still to decide
+ * (src/lib/month-handover.ts). The hand-over of the month waits for them
+ * (F11).
+ */
+export async function countOpenRequestsInMonth(
+  userId: string,
+  year: number,
+  month: number,
+  db: Db = prisma,
+) {
+  return countOpenRequests(db, userId, year, month);
 }
 
 export async function getEventsForUserInMonth(
@@ -159,8 +190,56 @@ export async function runInChildTransaction<T>(
 }
 
 /**
- * The person's live work and indirect entries for the child on the day that
- * overlap the slot's time, earliest first (src/lib/entry-overlap.ts).
+ * Runs `fn` in one transaction whose first statement locks the pool, as
+ * every write of pool work that checks the others does (decided 2026-12-21,
+ * src/lib/entry-overlap.ts).
+ */
+export async function runInPoolTransaction<T>(
+  poolId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInPoolTransactionWith(prisma, poolId, fn);
+}
+
+/**
+ * Runs `fn` in one transaction whose first statement takes the
+ * Schulbegleiter's hand-over lock, which every submission of a request takes
+ * too (src/lib/month-handover.ts, F11).
+ */
+export async function runInHandOverTransaction<T>(
+  userId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInHandOverLock(prisma, userId, fn);
+}
+
+/**
+ * Runs `fn` in one transaction whose first statement locks the person's sick
+ * days (src/lib/own-sick-day.ts): a new own sick day, checked for another on
+ * the same day.
+ */
+export async function runInSickDayTransaction<T>(
+  userId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await lockOwnSickDays(tx, userId);
+    return fn(tx);
+  });
+}
+
+/**
+ * The person's live sick day on the slot's day, other than the slot's
+ * `excludeIds`, or null (src/lib/own-sick-day.ts).
+ */
+export async function findOtherLiveSickDay(slot: SickDaySlot, db: Db = prisma) {
+  return findOtherSickDay(db, slot);
+}
+
+/**
+ * The person's live entries on the day that overlap the slot's time,
+ * earliest first: work and indirect entries for the slot's child, or pool
+ * work in the slot's pool (src/lib/entry-overlap.ts).
  */
 export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
   return findEntriesOverlapping(db, slot);
@@ -176,6 +255,47 @@ export async function findHolidayOfChild(
   db: Db = prisma,
 ) {
   return findChildHoliday(db, childId, date);
+}
+
+/**
+ * The holiday of the plan of the pool's school that covers the day, or null
+ * (src/lib/entry-holiday.ts).
+ */
+export async function findHolidayOfPool(
+  poolId: string,
+  date: Date,
+  db: Db = prisma,
+) {
+  return findPoolHoliday(db, poolId, date);
+}
+
+/**
+ * The holidays of the plan of the school of the Schulbegleiter's pool, by
+ * start date; none for someone in no pool, or a school without a plan.
+ */
+export async function listPoolSchoolHolidays(userId: string) {
+  const profile = await prisma.schoolAssistantProfile.findUnique({
+    where: { userId },
+    select: {
+      pool: {
+        select: {
+          school: {
+            select: {
+              holidayPlan: {
+                select: {
+                  holidays: {
+                    select: { name: true, startDate: true, endDate: true },
+                    orderBy: { startDate: "asc" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  return profile?.pool?.school.holidayPlan?.holidays ?? [];
 }
 
 // One row per child, created one by one (not createMany) so every entry's id
@@ -263,6 +383,7 @@ export async function insertPoolWorkEvent(
     signatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
   return insertEventWithAudit(
     {
@@ -277,6 +398,7 @@ export async function insertPoolWorkEvent(
       signatureKey: args.signatureKey,
     },
     actor,
+    db,
   );
 }
 
@@ -288,6 +410,7 @@ export async function insertSickEvent(
     signatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
   return insertEventWithAudit(
     {
@@ -301,6 +424,7 @@ export async function insertSickEvent(
       signatureKey: args.signatureKey,
     },
     actor,
+    db,
   );
 }
 
@@ -440,8 +564,9 @@ export async function findMonthlyReport(
   userId: string,
   year: number,
   month: number,
+  db: Db = prisma,
 ) {
-  return prisma.monthlyReport.findUnique({
+  return db.monthlyReport.findUnique({
     where: { userId_year_month: { userId, year, month } },
   });
 }
@@ -462,8 +587,9 @@ export async function insertMonthlyReport(
     supervisorSignatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
-  return prisma.$transaction(async (tx) => {
+  return withTransaction(db, async (tx) => {
     const report = await tx.monthlyReport.create({ data: args });
     await recordAudit(tx, {
       actor,

@@ -55,7 +55,7 @@ const CHILD_NAME = "Mia Beispielkind";
 const NOTE = "Elterngespräch vorbereitet";
 /** The decided message, to the Schulbegleiter. */
 const TAKEN =
-  "Für diese Zeit hast du bei diesem Kind bereits einen Eintrag (08:00–12:00).";
+  "Für diese Zeit haben Sie bei diesem Kind bereits einen Eintrag (08:00–12:00).";
 /** The same, to an admin, who is not the Schulbegleiter. */
 const takenForAdmin = (span: string) =>
   `Für diese Zeit hat die Schulbegleitung bei diesem Kind bereits einen Eintrag (${span}).`;
@@ -371,7 +371,10 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       });
     });
 
-    it("refuses a correction that moves the entry onto another Schulbegleiter's covered time", async () => {
+    // An edit never gives the entry to another Schulbegleiter (decided
+    // 2026-12-21), so their covered time never comes into it: the edit is
+    // refused for the person before any overlap is looked at.
+    it("refuses a correction that would give the entry to another Schulbegleiter, also onto their covered time", async () => {
       const entry = await signedEntry({ userId: sb.id, childId: mia });
       await signedEntry({
         userId: other.id,
@@ -386,7 +389,11 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
           version: await shownVersion(entry.id),
           userId: other.id,
         }),
-      ).toEqual({ ok: false, error: takenForAdmin("10:00–11:00") });
+      ).toEqual({
+        ok: false,
+        error:
+          "Die Schulbegleitung eines Eintrags kann nicht geändert werden. Bitte den Eintrag löschen und für die richtige Person neu anlegen.",
+      });
     });
 
     it.each([

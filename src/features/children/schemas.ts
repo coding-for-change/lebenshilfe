@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { IsoDate } from "@/lib/dates";
 import { entryVersionSchema } from "@/lib/entry-version";
 import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";
 import {
@@ -8,6 +9,7 @@ import {
   startTimeSchema,
 } from "@/lib/time-schema";
 import { SHORT_TEXT_MAX_LENGTH, tooLong } from "@/lib/text-limits";
+import { matchesTypedConfirmation } from "@/lib/typed-confirmation";
 
 const INVALID_TIME_ERROR = "Ungültige Uhrzeit (HH:MM).";
 const startTime = startTimeSchema(INVALID_TIME_ERROR);
@@ -149,6 +151,22 @@ export const AbsenceSchema = z.object({
 });
 export type AbsenceInput = z.infer<typeof AbsenceSchema>;
 
+/**
+ * An admin's change of a sick day's note ("Notiz bearbeiten"): the note of a
+ * sick report, with its limit (AbsenceSchema), sent every time and trimmed;
+ * an empty one clears it. `version` is the sick day as the dialog showed it
+ * (entryVersion), so a dialog opened before another change can't overwrite
+ * that change.
+ */
+export const UpdateAbsenceNoteSchema = z.object({
+  note: z.preprocess(
+    (value) => (typeof value === "string" ? value.trim() : value),
+    AbsenceSchema.shape.note.unwrap(),
+  ),
+  version: entryVersionSchema,
+});
+export type UpdateAbsenceNoteInput = z.infer<typeof UpdateAbsenceNoteSchema>;
+
 export const VertretungSchema = z.object({
   childId: z.string().min(1),
   substituteProfileId: z.string().min(1),
@@ -243,7 +261,10 @@ export type WorkEventInput = z.infer<typeof WorkEventSchema>;
  * the two times. So is the note's length (#401): a note stored before the
  * limit may be longer, and the dialog sends it back unchanged. `version` is
  * the entry's version the edit dialog showed (entryVersion): the change is
- * saved only if the entry is still that version.
+ * saved only if the entry is still that version. The Schulbegleiter never
+ * changes: `userId` is accepted only so that a change naming another person
+ * (an older dialog sent it) is refused with a clear message instead of being
+ * saved without it.
  */
 export const UpdateWorkEventSchema = z.object({
   version: entryVersionSchema,
@@ -254,6 +275,35 @@ export const UpdateWorkEventSchema = z.object({
   note: optionalText(2000),
 });
 export type UpdateWorkEventInput = z.infer<typeof UpdateWorkEventSchema>;
+
+/**
+ * An own sick day an admin enters for a Schulbegleiter (decided 2026-12-21):
+ * the person by their profile, the day and an optional note. The note keeps
+ * to the limit of every entry note (#401).
+ */
+export const SickDaySchema = z.object({
+  profileId: z.string().min(1),
+  date: isoDateSchema,
+  note: optionalText(SHORT_TEXT_MAX_LENGTH, ENTRY_NOTE_TOO_LONG),
+});
+export type SickDayInput = z.infer<typeof SickDaySchema>;
+
+/**
+ * An admin's change of an own sick day: its day and note only, saved only if
+ * the sick day is still the version the dialog showed. An empty note clears
+ * it. As for any entry, a new or changed note must fit the limit, and a
+ * longer note stored before it may be sent back unchanged
+ * (ChildrenFacade.updateSickDayAsAdmin).
+ */
+export const UpdateSickDaySchema = z.object({
+  version: entryVersionSchema,
+  date: isoDateSchema.optional(),
+  note: optionalText(2000),
+});
+export type UpdateSickDayInput = z.infer<typeof UpdateSickDaySchema>;
+
+/** Which year of a Schulbegleiter's sick days the admin's list shows. */
+export const SickDayYearSchema = yearSchema;
 
 /**
  * The other versions the admin was told a restore withdraws, and whether each
@@ -279,3 +329,109 @@ export const HistoryQuerySchema = z.object({
   order: z.enum(["asc", "desc"]).default("desc"),
 });
 export type HistoryQuery = z.infer<typeof HistoryQuerySchema>;
+
+// ---------------------------------------------------------------------------
+// Deleting a child (#422)
+// ---------------------------------------------------------------------------
+
+/**
+ * The sentence an admin types before a child with anything stored about it
+ * (entries, Zuweisungen, Stundenplan, sick days, Vertretungen, requests) is
+ * deleted. The child's plan data goes with it; its entries stay in the
+ * database, but without the child no export bills them any more. The dialog
+ * shows the sentence and the server checks it again with
+ * `matchesChildDeletionConfirmation`.
+ */
+export const CHILD_DELETION_CONFIRMATION_PHRASE =
+  "Ich bestätige, dass das Kind gelöscht wird und seine Stunden danach nicht mehr abgerechnet werden können.";
+
+export const CHILD_DELETION_CONFIRMATION_MISMATCH =
+  "Bitte den Bestätigungssatz eingeben, um das Kind mit seinen Daten zu löschen.";
+
+/** The refusal when the child is gone, e.g. another admin deleted it. */
+export const CHILD_NOT_FOUND = "Kind nicht gefunden.";
+
+/** True when `typed` is the confirmation sentence, give or take case, umlauts and spaces. */
+export function matchesChildDeletionConfirmation(
+  typed: string | null | undefined,
+): boolean {
+  return matchesTypedConfirmation(typed, CHILD_DELETION_CONFIRMATION_PHRASE);
+}
+
+export const DeleteChildSchema = z.object({
+  // Only required (and checked) when anything is stored about the child.
+  confirmation: z.string().max(500).optional(),
+});
+
+export type DeleteChildInput = z.infer<typeof DeleteChildSchema>;
+
+/** One month of a child's entries, which no export bills once the child is deleted. */
+export type ChildDeletionMonth = {
+  /** The first day of the month. */
+  month: IsoDate;
+  /**
+   * Minutes of signed work and indirect work, as the child's Einsatznachweis
+   * bills them: with the quarter hours, without "auffüllen".
+   */
+  signedMinutes: number;
+  /** Minutes of entries not signed yet, as recorded (not billed until signed). */
+  unsignedMinutes: number;
+};
+
+/**
+ * What deleting a child does, computed from the database when the dialog
+ * opens and again inside the deletion itself.
+ *
+ * Deleted with the child: its Zuweisungen, Stundenplan, sick days and
+ * planned Vertretungen. Kept, but no longer linked to the child: its entries
+ * (with their signatures) and the Vertretung and indirect-service requests
+ * assigned to it.
+ */
+export type ChildDeletionSummary = {
+  /** The live entries' hours per month, oldest first; empty without any. */
+  months: ChildDeletionMonth[];
+  entries: {
+    /** Every entry of the child, deleted ones and earlier versions included. */
+    total: number;
+    /** Of those, deleted entries and earlier versions of corrected ones. */
+    deleted: number;
+  };
+  assignments: number;
+  scheduleEntries: number;
+  sickDays: number;
+  /** Planned Vertretungen: one per substitute and day, however many time blocks. */
+  vertretungen: number;
+  requests: { total: number; open: number };
+  /** False only when nothing but the child itself is stored. */
+  requiresTypedConfirmation: boolean;
+};
+
+/**
+ * The search parameter that opens a child's delete dialog on the children
+ * page (`?deleteChild=<child id>`). The page loads that child's deletion
+ * summary with it, so the dialog shows what the server counts, for that
+ * child only.
+ */
+export const DELETE_CHILD_PARAM = "deleteChild";
+
+/**
+ * The child a `?deleteChild=` link names: one non-empty id, or null for an
+ * empty or repeated parameter, which opens no dialog.
+ */
+export function linkedDeleteChildId(
+  value: string | string[] | null | undefined,
+): string | null {
+  const id = Array.isArray(value)
+    ? value.length === 1
+      ? value[0]
+      : null
+    : value;
+  return id ? id : null;
+}
+
+/** The deletion summary the children page loaded for `?deleteChild=`. */
+export type ChildDeletion = {
+  childId: string;
+  /** Null when there is no such child. */
+  summary: ChildDeletionSummary | null;
+};

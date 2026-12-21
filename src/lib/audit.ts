@@ -98,6 +98,13 @@ export const AUDIT_ACTIONS = [
   "HOLIDAY_CREATED",
   "HOLIDAY_UPDATED",
   "HOLIDAY_DELETED",
+  // A school's holiday plan assigned, switched or removed (decided
+  // 2026-12-21): the plan's IDs before and after, never its name.
+  "SCHOOL_HOLIDAY_PLAN_CHANGED",
+  // An admin changed the note of a child's sick day (decided 2026-12-21):
+  // its date, and the note only as changed and present, never its text
+  // (health data, see the rules above).
+  "CHILD_ABSENCE_NOTE_UPDATED",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -113,7 +120,9 @@ export type AuditObjectType =
   | "Child"
   | "Pool"
   | "HolidayPlan"
-  | "HolidayPlanEntry";
+  | "HolidayPlanEntry"
+  | "School"
+  | "ChildAbsence";
 
 export type AuditDetails = Prisma.InputJsonObject;
 

@@ -2,10 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { PendingRequestKind, Role } from "@/generated/prisma";
 import {
+  createSickDayAsAdminAction,
   createWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
   takeBackCorrectionAsAdminAction,
+  updateAbsenceNoteAction,
+  updateSickDayAsAdminAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
 import {
@@ -43,15 +46,22 @@ import {
   updateHolidayEntryAction,
   updateHolidayPlanAction,
 } from "@/features/holiday-plans/actions";
+import {
+  assignHolidayPlanAction,
+  createSchoolAction,
+  updateSchoolAction,
+} from "@/features/schools/actions";
 import { DELETION_CONFIRMATION_PHRASE } from "@/features/school-assistants/schemas";
 import type { ActionResult } from "@/lib/action-result";
 import { actAs } from "../session";
 import {
   SIGNATURE,
   assign,
+  createAbsence,
   createChild,
   createEntry,
   createHolidayPlan,
+  createSchool,
   createSchoolAssistant,
   createUser,
   databaseSnapshot,
@@ -209,6 +219,36 @@ const changes: Change[] = [
       const version = await shownVersion(entry.id);
       return () =>
         updateWorkEventAsAdminAction(entry.id, { version, endTime: "13:00" });
+    },
+  },
+  // A Schulbegleiter's own sick day, by an admin (decided 2026-12-21)
+  {
+    name: "admin enters a Schulbegleiter's sick day",
+    arrange: async () => {
+      const { profile } = await createSchoolAssistant();
+      await signedInAdmin();
+      return () =>
+        createSickDayAsAdminAction({ profileId: profile.id, date: MONDAY });
+    },
+  },
+  {
+    name: "admin corrects a signed sick day",
+    arrange: async () => {
+      const { user: sb } = await createSchoolAssistant();
+      const sickDay = await createEntry({
+        userId: sb.id,
+        type: "SICK",
+        startTime: null,
+        endTime: null,
+        signatureKey: "sig.png",
+      });
+      await signedInAdmin();
+      const version = await shownVersion(sickDay.id);
+      return () =>
+        updateSickDayAsAdminAction(sickDay.id, {
+          version,
+          date: "2026-11-03",
+        });
     },
   },
   {
@@ -678,6 +718,57 @@ const changes: Change[] = [
       });
       await signedInAdmin();
       return () => deleteHolidayEntryAction(plan.holidays[0].id);
+    },
+  },
+  // A school's holiday plan (decided 2026-12-21)
+  {
+    name: "admin assigns a holiday plan to schools",
+    arrange: async () => {
+      const plan = await createHolidayPlan();
+      const first = await createSchool();
+      const second = await createSchool({
+        holidayPlanId: (await createHolidayPlan()).id,
+      });
+      await signedInAdmin();
+      return () =>
+        assignHolidayPlanAction({
+          schoolIds: [first.id, second.id],
+          holidayPlanId: plan.id,
+        });
+    },
+  },
+  {
+    name: "admin removes a school's holiday plan in its details",
+    arrange: async () => {
+      const school = await createSchool({
+        holidayPlanId: (await createHolidayPlan()).id,
+      });
+      await signedInAdmin();
+      return () => updateSchoolAction(school.id, { holidayPlanId: null });
+    },
+  },
+  {
+    name: "admin creates a school with a holiday plan",
+    arrange: async () => {
+      const plan = await createHolidayPlan();
+      await signedInAdmin();
+      return () =>
+        createSchoolAction({ name: "Schule am Hang", holidayPlanId: plan.id });
+    },
+  },
+  // A child's sick-day note (decided 2026-12-21)
+  {
+    name: "admin changes the note of a child's sick day",
+    arrange: async () => {
+      const absence = await createAbsence((await createChild()).id, {
+        note: "Fieber",
+      });
+      await signedInAdmin();
+      return () =>
+        updateAbsenceNoteAction(absence.id, {
+          version: absence.updatedAt.toISOString(),
+          note: "Arzttermin",
+        });
     },
   },
 ];

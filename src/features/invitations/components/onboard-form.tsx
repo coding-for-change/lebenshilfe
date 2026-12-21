@@ -86,7 +86,7 @@ export function OnboardForm({
           <div className="space-y-1">
             <h1 className="text-xl font-semibold">Profil erstellt</h1>
             <p className="text-sm text-muted-foreground">
-              Du wirst ins Dashboard weitergeleitet…
+              Sie werden ins Dashboard weitergeleitet…
             </p>
           </div>
         </CardContent>
@@ -101,7 +101,7 @@ export function OnboardForm({
           Willkommen
         </CardTitle>
         <CardDescription className="text-sm">
-          Schließe deine Registrierung ab.
+          Schließen Sie Ihre Registrierung ab.
         </CardDescription>
       </CardHeader>
       <CardContent>

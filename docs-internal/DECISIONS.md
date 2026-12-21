@@ -205,7 +205,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-21 (decided by the developer)
 - **Decision:** In the child's calendar, an admin can change or clear the note of a child's sick day ("Notiz bearbeiten"), whoever reported it. Schulbegleiter can't. The sick day stays the report of whoever made it, so a Schulbegleiter can still take back their report. The note keeps the limit of a sick report's note (2,000 characters); saved empty, it is removed. The save applies only to the sick day as the dialog showed it: if the note was changed since, nothing is saved ("Die Notiz wurde inzwischen geändert. Bitte die Ansicht neu laden."). Each change is written to the audit log in the same transaction: who, when, the sick day, its child and its date, and the note only as changed and as present before and after, never its text. A save that leaves the note as it is writes nothing and no record.
 - **Why:** Since a second report for the same day is refused ([#416]), an admin could change a note only by deleting the sick day and entering it anew, which took it away from the Schulbegleiter who reported it. The note can hold health data about the child, so the audit log keeps no text ("The audit log stores no free text", section 8).
-- **Status:** Built in the pull request that adds "Notiz bearbeiten".
+- **Status:** Built in [#519].
 
 ### A restored entry comes back unsigned
 
@@ -857,3 +857,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#512]: https://github.com/coding-for-change/lebenshilfe/pull/512
 [#513]: https://github.com/coding-for-change/lebenshilfe/pull/513
 [#514]: https://github.com/coding-for-change/lebenshilfe/pull/514
+[#519]: https://github.com/coding-for-change/lebenshilfe/pull/519

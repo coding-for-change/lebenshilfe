@@ -237,6 +237,8 @@ async function assertNoPoolSchoolHoliday(tx: Db, poolId: string, date: Date) {
 
 const CANNOT_TAKE_BACK = "Die Korrektur kann nicht zurückgenommen werden:";
 const CANNOT_REJECT = "Die Korrektur kann nicht abgelehnt werden:";
+const SCHULBEGLEITUNG_STAYS =
+  "Die Schulbegleitung eines Eintrags kann nicht geändert werden. Bitte den Eintrag löschen und für die richtige Person neu anlegen.";
 
 /**
  * Whether an admin's correction can be withdrawn (taken back by an admin or
@@ -792,6 +794,12 @@ export const ChildrenFacade = {
    * dialog showed (`input.version`). A new or changed note may be at most
    * SHORT_TEXT_MAX_LENGTH characters (#401); a longer note stored before that
    * limit stays as long as the change sends it back as it was.
+   *
+   * A change never gives the entry to another Schulbegleiter (decided
+   * 2026-12-21): they would have to confirm work they did not do, and could
+   * not reject it. A `userId` other than the entry's is refused and nothing
+   * changes; a wrong person's entry is deleted and entered anew for the right
+   * one. The entry's own `userId`, as an older dialog still sends it, passes.
    */
   async updateWorkEventAsAdmin(
     actor: AuditActor,
@@ -802,6 +810,9 @@ export const ChildrenFacade = {
     const updated = await runInEntryTransaction(id, async (tx) => {
       const existing = await findEventById(id, tx);
       if (!existing) throw new UserError("Eintrag nicht gefunden.");
+      if (parsed.userId !== undefined && parsed.userId !== existing.userId) {
+        throw new UserError(SCHULBEGLEITUNG_STAYS);
+      }
       if (
         parsed.note &&
         parsed.note !== existing.note &&
@@ -834,7 +845,7 @@ export const ChildrenFacade = {
         isBilledEntryType(existing.type)
       ) {
         await assertNoOverlappingEntry(tx, {
-          userId: parsed.userId ?? existing.userId,
+          userId: existing.userId,
           childId: existing.childId,
           date: movedTo ?? existing.date,
           // Billed entries always have times; one without counts as the day.

@@ -245,7 +245,10 @@ export type WorkEventInput = z.infer<typeof WorkEventSchema>;
  * the two times. So is the note's length (#401): a note stored before the
  * limit may be longer, and the dialog sends it back unchanged. `version` is
  * the entry's version the edit dialog showed (entryVersion): the change is
- * saved only if the entry is still that version.
+ * saved only if the entry is still that version. The Schulbegleiter never
+ * changes: `userId` is accepted only so that a change naming another person
+ * (an older dialog sent it) is refused with a clear message instead of being
+ * saved without it.
  */
 export const UpdateWorkEventSchema = z.object({
   version: entryVersionSchema,

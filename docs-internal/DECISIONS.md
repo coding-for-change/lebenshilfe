@@ -242,6 +242,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** A signature must only cover times the Schulbegleiter saw ([#491]), and the admin help already promised that an edit after a withdrawal or confirmation is not saved (finding F1 of the review of [#380]).
 - **Status:** Built in [#503].
 
+### An admin's edit keeps the entry's Schulbegleiter
+
+- **Date:** 2026-12-21 (decided by the developer)
+- **Decision:** An admin's edit of an entry ("Eintrag bearbeiten" in the child's history) can change its day, times and note, but never its Schulbegleiter. The dialog shows the person without a choice; the server refuses an edit that names another person ("Die Schulbegleitung eines Eintrags kann nicht geändert werden. …") and changes nothing. To fix an entry recorded for the wrong person, the admin deletes it and creates it anew for the right one. Corrections that gave an entry to someone else before this stay as they are, and so does the refusal when that person rejects one ("… hat einen Eintrag einer anderen Person geändert …").
+- **Why:** The correction would wait for the confirmation of a person who did not do the work, and they could not reject it.
+- **Status:** Built in [#512].
+
 ### Old signature images after a restore
 
 - **Date:** 2026-12-19 (first decided 2026-12-18)
@@ -835,4 +842,5 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#507]: https://github.com/coding-for-change/lebenshilfe/pull/507
 [#509]: https://github.com/coding-for-change/lebenshilfe/pull/509
 [#511]: https://github.com/coding-for-change/lebenshilfe/pull/511
+[#512]: https://github.com/coding-for-change/lebenshilfe/pull/512
 [#513]: https://github.com/coding-for-change/lebenshilfe/pull/513

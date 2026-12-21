@@ -403,8 +403,9 @@ export async function insertVertretungWorkEvent(
 // id (Event.requestId): the entry created from the request, and every admin
 // correction of it, however often it was corrected, restored or confirmed.
 // Returns the ones that are still active, which is what the undo withdraws.
-// Versions that an admin moved to another Schulbegleiter carry the id too,
-// but are theirs now and stay.
+// Versions that an admin moved to another Schulbegleiter (refused since
+// 2026-12-21; old data still has them) carry the id too, but are theirs now
+// and stay.
 export async function findVertretungEntryVersions(
   args: { userId: string; requestId: string },
   db: Db = prisma,

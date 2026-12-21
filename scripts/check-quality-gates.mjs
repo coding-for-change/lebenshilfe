@@ -30,10 +30,16 @@
 //    request that lowers --min again or removes the step fails, also when it
 //    changes the canonical copy back. No exception can allow any other change
 //    to the frozen jobs: an entry could not say what may differ, and it would
-//    also cover later changes. A neutral change (a MySQL digest, a Node
-//    version) has no route yet; it needs a change to this comparison. A base
-//    branch whose copy of this check predates the freeze of a job
-//    (FROZEN_LATER) has no canonical copy of it, so that one is not compared.
+//    also cover later changes. A neutral change to one line of the test or
+//    e2e job (a MySQL digest, a Node version, a step's name) passes with a
+//    person's approval recorded in .github/ci-job-changes.json, one entry per
+//    line, in the pull request that makes it (CI_JOB_CHANGES); the base
+//    branch's copy of this check reads it too, once it has this route. A
+//    line added, removed or moved, a key that decides whether or how a step
+//    runs, and the all-required job have no route: they need a change to
+//    this comparison. A base branch whose copy of this check predates the
+//    freeze of a job (FROZEN_LATER) has no canonical copy of it, so that one
+//    is not compared.
 // 5. Coverage ignore hints (for v8, c8, istanbul or node:coverage) in code in
 //    the coverage scope need an exception entry each: every such line in the
 //    file counts, also one that an earlier pull request added. Lines that
@@ -493,7 +499,7 @@ export const SKIP_RULE =
   "Skipping or focusing tests (.skip, .only, skipIf/runIf, xit/xdescribe, fit, skip()) is not allowed, and no exception can allow it, also not for the database tests: without a test database they fail.";
 /** Why the frozen jobs get no exception, for messages. */
 export const FROZEN_JOB_RULE =
-  'The "test", "all-required" and "e2e" jobs are frozen, and no exception can allow a change to them: an entry could not say what may differ, and it would also cover what later pull requests change in the job. Only comments, blank lines, the versions of actions and the stricter changes may differ (a higher --min, steps added after the last one that only run a command, a job added to the needs), with the same change to the canonical copy. A neutral change, such as a new digest of the MySQL image or another Node version, has no route yet: it needs a deliberate change to how this check compares, approved by the code owner.';
+  'The "test", "all-required" and "e2e" jobs are frozen, and no exception can allow a change to them: an entry could not say what may differ, and it would also cover what later pull requests change in the job. Only comments, blank lines, the versions of actions and the stricter changes may differ (a higher --min, steps added after the last one that only run a command, a job added to the needs), with the same change to the canonical copy. A neutral change to one line of the test or e2e job, such as a new digest of the MySQL image or another Node version, needs a person\'s approval recorded in .github/ci-job-changes.json, not an exception. Anything else needs a deliberate change to how this check compares, approved by the code owner.';
 /** Why tests that are marked to fail, skipped, focused or to do at run time are refused, for messages. */
 export const TEST_MODE_RULE =
   'At run time no test may be marked `fails` (in any spelling: it.fails, { fails: true }, it["fails"], a helper), skipped, focused or to do, and no exception can allow one, also not for the database tests (tests/db/).';
@@ -889,11 +895,12 @@ function notInCanonicalCopy(id, jobLines, canonical, options = {}) {
  * With `exact` (this check as the repository has it), the job must be its
  * canonical copy (`canonical`, TESTS_JOB_CANONICAL unless a test gives
  * another); without (the base branch's copy, which compares with its own
- * older canonical copy), it may also be only stricter (STRICTER).
+ * older canonical copy), it may also be only stricter (STRICTER), or differ
+ * by lines that `approvals` approves (approvedDifference()).
  */
 export function testsJobViolations(
   ci,
-  { exact = true, canonical = TESTS_JOB_CANONICAL } = {},
+  { exact = true, canonical = TESTS_JOB_CANONICAL, approvals = null } = {},
 ) {
   const job = workflowJobs(ci).get(TESTS_JOB);
   const found = [];
@@ -916,12 +923,21 @@ export function testsJobViolations(
   }
   // Everything the rules below do not name: the job must be its canonical
   // copy. They stay, so that a weakened canonical copy still fails.
-  const difference = jobDifference(job, canonical, STRICTER[TESTS_JOB]);
+  // The base branch's copy accepts approved neutral changes against its own
+  // older canonical copy; this copy holds the job to its canonical copy, and
+  // that to the base branch's (canonicalViolations()).
+  const difference = approvedDifference(
+    TESTS_JOB,
+    job,
+    canonical,
+    exact ? null : approvals,
+    STRICTER[TESTS_JOB],
+  );
   if (difference !== null) {
     add(
       "tests-job",
       "definition",
-      `the "${TESTS_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Any other key or value (such as a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ. What only makes the job stricter (a higher --min, up to 100, and steps added after the last one that only run a command) needs the same change to the canonical copy. Anything else has no route, not even with a person's yes: no exception can allow it, and it needs a deliberate change to how this check compares, approved by the code owner.`,
+      `the "${TESTS_JOB}" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Any other key or value (such as a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ. What only makes the job stricter (a higher --min, up to 100, and steps added after the last one that only run a command) needs the same change to the canonical copy. ${NEUTRAL_CHANGE_RULE} Anything else has no route, not even with a person's yes: no exception can allow it, and it needs a deliberate change to how this check compares, approved by the code owner.${describeRoute(difference)}`,
     );
   } else if (exact) {
     const stricter = notInCanonicalCopy(TESTS_JOB, job, canonical);
@@ -1049,12 +1065,13 @@ export function minViolations(baseCi, headCi) {
  * 3. The "e2e" job, which runs the browser tests: like the test job, it must
  * be its canonical copy (`canonical`, E2E_JOB_CANONICAL unless a test gives
  * another), and without `exact` (the base branch's copy) it may also be only
- * stricter (STRICTER). The rules below stay, so that a weakened canonical
+ * stricter (STRICTER), or differ by lines that `approvals` approves
+ * (approvedDifference()). The rules below stay, so that a weakened canonical
  * copy still fails. A new spec file needs no change to the job.
  */
 export function e2eJobViolations(
   ci,
-  { exact = true, canonical = E2E_JOB_CANONICAL } = {},
+  { exact = true, canonical = E2E_JOB_CANONICAL, approvals = null } = {},
 ) {
   const job = workflowJobs(ci).get(E2E_JOB);
   const found = [];
@@ -1075,11 +1092,17 @@ export function e2eJobViolations(
       `the "${E2E_JOB}" job is defined more than once; this check reads only the last one.`,
     );
   }
-  const difference = jobDifference(job, canonical, STRICTER[E2E_JOB]);
+  const difference = approvedDifference(
+    E2E_JOB,
+    job,
+    canonical,
+    exact ? null : approvals,
+    STRICTER[E2E_JOB],
+  );
   if (difference !== null) {
     add(
       "definition",
-      `the "${E2E_JOB}" job differs from its canonical copy in ${SELF}: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Any other key or value (such as \`if:\`, \`continue-on-error:\`, a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the browser tests off or let them fail unseen; only comments, blank lines and the versions of actions may differ. A new spec file needs no change here. Steps added after the last one that only run a command make the job stricter and need the same change to the canonical copy. Anything else has no route, not even with a person's yes: no exception can allow it, and it needs a deliberate change to how this check compares, approved by the code owner.`,
+      `the "${E2E_JOB}" job differs from its canonical copy in ${SELF}: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. Any other key or value (such as \`if:\`, \`continue-on-error:\`, a shell other than \`shell: bash\`, working-directory:, defaults: or env:), step or order of steps could switch the browser tests off or let them fail unseen; only comments, blank lines and the versions of actions may differ. A new spec file needs no change here. Steps added after the last one that only run a command make the job stricter and need the same change to the canonical copy. ${NEUTRAL_CHANGE_RULE} Anything else has no route, not even with a person's yes: no exception can allow it, and it needs a deliberate change to how this check compares, approved by the code owner.${describeRoute(difference)}`,
     );
   } else if (exact) {
     const stricter = notInCanonicalCopy(E2E_JOB, job, canonical);
@@ -1546,14 +1569,402 @@ export const aggregatorDifference = (
     ...STRICTER[AGGREGATOR_JOB],
   });
 
+// ---------------------------------------------------------------------------
+// Neutral changes to the frozen jobs, with a person's approval (rule 4).
+//
+// A change to the test or e2e job that is neither stricter nor weaker, such
+// as another MySQL image or Node version, or a renamed step, passes when a
+// person approved it and the approval is recorded in CI_JOB_CHANGES, in the
+// pull request that makes the change; the canonical copy changes with the
+// job, as for a stricter change. An entry approves exactly one line of one
+// job: the line `from` of the base branch's canonical copy replaced by `to`,
+// both as this check prints them (without indentation, `uses:` without its
+// version), at the same place, with the same key and indentation, so only
+// the value changes. No approval can change (jobRoute(), lineRoute()):
+// - a line of the all-required job, whose script decides whether every
+//   required job passed;
+// - the value of a key that decides whether or how a step runs (FROZEN_KEYS:
+//   run, shell, if, continue-on-error, uses, needs), so neither --min nor a
+//   command of the gates;
+// - a line inside a block (`run: |`, `options: >-`), a line that is not
+//   `key: value` (a list item such as `- 3306:3306`), a key or an
+//   indentation;
+// - a line added, removed or moved: a removed step is weaker, and an added
+//   line could be `if:` or `continue-on-error:`.
+// Those still need a deliberate change to how this check compares, approved
+// by the code owner. The rules that name the gate steps (testsJobViolations(),
+// e2eJobViolations()) hold, whatever an approval says.
+//
+// An entry stays in the file for as long as the job has its `to` line, as the
+// record of who approved the change and why, like the approvals of npm
+// overrides and of looser Server Action guards (jobChangeProblems()): an
+// entry that the base branch has too approves nothing (an approval is for the
+// pull request that makes the change, and is not used again later), it fails
+// once the job no longer has its `to` line (remove it in the pull request
+// that replaces that line), and it may not go or change while the job still
+// has that line.
+//
+// This copy uses the approvals for its canonical copies against the base
+// branch's (canonicalViolations()). The base branch's copy, which runs too,
+// reads the same file and uses them for the jobs against its own canonical
+// copies (testsJobViolations(), e2eJobViolations()). A base branch whose copy
+// of this check predates this route refuses every neutral change, so the
+// first one can only pass once the route is on the base branch.
+
+/** Where the approvals of neutral changes to the frozen jobs are recorded. */
+export const CI_JOB_CHANGES = ".github/ci-job-changes.json";
+/** The frozen jobs whose lines an approval may change. */
+export const APPROVABLE_JOBS = [TESTS_JOB, E2E_JOB];
+/** The keys whose value no approval can change: they decide whether or how a step runs. */
+export const FROZEN_KEYS = [
+  "run",
+  "shell",
+  "if",
+  "continue-on-error",
+  "uses",
+  "needs",
+];
+/** What a neutral change needs, for messages. */
+export const NEUTRAL_CHANGE_RULE = `A neutral change to one line of the test or e2e job (another value for the same key, at its place, but not of ${FROZEN_KEYS.map((key) => `${key}:`).join(", ")}) needs a person's approval recorded in ${CI_JOB_CHANGES} and the same change to the canonical copy.`;
+// A GitHub login, written as a mention (as in check-action-guards.mjs).
+const GITHUB_LOGIN = /^@[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+// A `key: value` line of a job (or `key:` alone), also as the first line of
+// a step (`- key: value`).
+const KEY_LINE = /^( *)(- )?([\w-]+):(?: (.*))?$/;
+// A value that opens a block (`run: |`, `options: >-`).
+const OPENS_BLOCK = /^[|>][-+]?$/;
+
+/**
+ * What each line of a job (significantLines()) is: { indent, item, key,
+ * value } for a `key: value` line, { block: true } for a line inside a
+ * block (below `run: |`), {} for anything else.
+ */
+function lineKinds(lines) {
+  let block = null;
+  return lines.map((line) => {
+    const indent = line.search(/\S/);
+    if (block !== null && indent > block) return { block: true };
+    block = null;
+    const match = KEY_LINE.exec(line);
+    if (match === null) return {};
+    const [, spaces, item = "", key, value = ""] = match;
+    if (OPENS_BLOCK.test(value)) block = spaces.length + item.length;
+    return { indent: spaces.length, item: item !== "", key, value };
+  });
+}
+
+/** Why no approval can change a line of the frozen job `id`, or null when one can. */
+const jobRoute = (id) =>
+  APPROVABLE_JOBS.includes(id)
+    ? null
+    : `the "${id}" job decides whether every required job passed, so no approval can change it`;
+
+// Why no approval can allow a change to a line (lineRoute()), for messages.
+export const NO_ROUTE = {
+  addedOrRemoved:
+    "a line is added or removed, and an approval only replaces one line by another, at its place",
+  block: "the line is inside a block (such as `run: |` or `options: >-`)",
+  notKeyValue: "the line is not `key: value`",
+  keyOrPlace:
+    "its key, its indentation or its place changes (as when a line is added, removed or moved), and an approval only changes the value of a line",
+  frozenKey: (key) =>
+    `\`${key}:\` decides whether or how a step runs, and no approval can change ${FROZEN_KEYS.map((frozen) => `\`${frozen}:\``).join(", ")}`,
+  opensBlock: "the line opens a block",
+};
+
+/**
+ * Why no approval can replace the line `expected` of a job by the line
+ * `found` (null for a line added or removed), with `was` and `now` their
+ * lineKinds(), or null when one can.
+ */
+function lineRoute(expected, found, was, now) {
+  if (expected === null || found === null) return NO_ROUTE.addedOrRemoved;
+  if (was.block || now.block) return NO_ROUTE.block;
+  if (was.key === undefined || now.key === undefined) {
+    return NO_ROUTE.notKeyValue;
+  }
+  if (
+    was.key !== now.key ||
+    was.item !== now.item ||
+    was.indent !== now.indent
+  ) {
+    return NO_ROUTE.keyOrPlace;
+  }
+  if (FROZEN_KEYS.includes(was.key)) return NO_ROUTE.frozenKey(was.key);
+  if (OPENS_BLOCK.test(was.value) || OPENS_BLOCK.test(now.value)) {
+    return NO_ROUTE.opensBlock;
+  }
+  return null;
+}
+
+/** The entry that approves replacing the line `from` of the job `id` by `to`, for messages. */
+export const approvalTemplate = (id, from, to) =>
+  `{ "job": ${JSON.stringify(id)}, "change": { "from": ${JSON.stringify(from)}, "to": ${JSON.stringify(to)} }, "reason": "<why, in at least a sentence>", "approvedBy": "@<GitHub login>", "approvedOn": "YYYY-MM-DD" }`;
+
+/** What a difference of a frozen job (approvedDifference()) needs, for a message, or "". */
+function describeRoute({ route }) {
+  if (route === undefined) return "";
+  if (route.why !== undefined) {
+    const at =
+      route.line === undefined
+        ? ""
+        : ` (expected ${describeLine(route.line.expected, "no more lines")}, found ${describeLine(route.line.found, "nothing")})`;
+    return ` This change has no route${at}: ${route.why}.`;
+  }
+  const { needed } = route;
+  return ` A person may approve ${needed.length === 1 ? "this change: record it" : `these changes: record each line`} in ${CI_JOB_CHANGES} (${needed.map(({ id, from, to }) => approvalTemplate(id, from, to)).join(", ")}), and make the same change in the job and its canonical copy.`;
+}
+
+/**
+ * Like jobDifference(): the first line where a job (`jobLines`) differs from
+ * the canonical copy `canonical` of the frozen job `id` other than by being
+ * stricter (`options`), or null. A line replaced by another that a new entry
+ * of `approvals` (jobChangeApprovals(), or null for none) approves passes,
+ * and uses up that entry. The difference also has a `route`, from all the
+ * lines that differ: { needed }, the entries ({ id, from, to }) that would
+ * approve the lines no entry approves, or { why, line } for the first line
+ * that no approval can allow (`line` when it is not the first difference).
+ */
+export function approvedDifference(
+  id,
+  jobLines,
+  canonical,
+  approvals,
+  options = {},
+) {
+  const [head, ...rest] = canonical.split("\n");
+  const found = significantLines([head, ...jobLines], options);
+  const expected = significantLines([head, ...rest], options);
+  const foundKinds = lineKinds(found);
+  const expectedKinds = lineKinds(expected);
+  // The first line no entry approves, and the entries that would.
+  let first = null;
+  const needed = [];
+  let start = 0;
+  for (;;) {
+    const difference = stricterDifference(
+      expected.slice(start),
+      found.slice(start),
+      options,
+    );
+    if (difference === null) break;
+    const index = start + difference.index;
+    const was = difference.expected ?? null;
+    const now = difference.found ?? null;
+    const line = {
+      expected: was?.trim() ?? null,
+      found: now?.trim() ?? null,
+      ...(difference.reason === undefined ? {} : { reason: difference.reason }),
+    };
+    const why =
+      jobRoute(id) ??
+      lineRoute(was, now, expectedKinds[index] ?? {}, foundKinds[index] ?? {});
+    // The lines after one that has no route may be out of place: stop.
+    if (why !== null) {
+      return first === null
+        ? { ...line, route: { why } }
+        : { ...first, route: { why, line } };
+    }
+    if (!approvals?.approve(id, line.expected, line.found)) {
+      first ??= line;
+      needed.push({ id, from: line.expected, to: line.found });
+    }
+    start = index + 1;
+  }
+  return first === null ? null : { ...first, route: { needed } };
+}
+
+/**
+ * The approvals of neutral changes in CI_JOB_CHANGES (`file`, parsed, or
+ * null without one) against those on the base branch (`baseFile`): its
+ * `entries`, which of them the base has too (`old`, by index: records of
+ * earlier pull requests, which approve nothing here), the base's entries
+ * that are gone or changed (`dropped`), and approve(id, from, to), which
+ * uses up a new entry that approves replacing the line `from` of the job
+ * `id` by `to` (`used`, by index) and says whether there was one.
+ */
+export function jobChangeApprovals(file, baseFile = null) {
+  const listOf = (parsed) =>
+    Array.isArray(parsed?.changes) ? parsed.changes : [];
+  const entries = listOf(file);
+  const old = new Set();
+  const dropped = [];
+  for (const entry of listOf(baseFile)) {
+    const index = entries.findIndex(
+      (candidate, i) => !old.has(i) && isDeepStrictEqual(candidate, entry),
+    );
+    if (index === -1) dropped.push(entry);
+    else old.add(index);
+  }
+  const used = new Set();
+  return {
+    file,
+    entries,
+    old,
+    dropped,
+    used,
+    approve(id, from, to) {
+      const index = entries.findIndex(
+        (entry, i) =>
+          !old.has(i) &&
+          !used.has(i) &&
+          entry?.job === id &&
+          entry.change?.from === from &&
+          entry.change?.to === to,
+      );
+      if (index !== -1) used.add(index);
+      return index !== -1;
+    },
+  };
+}
+
+/** Today in Berlin, as YYYY-MM-DD: no approval may be dated after it. */
+export function berlinDay(now = new Date()) {
+  // en-CA writes dates as YYYY-MM-DD.
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(
+    now,
+  );
+}
+
+/** Whether a text is a real day written as YYYY-MM-DD. */
+function isDay(text) {
+  if (typeof text !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    return false;
+  }
+  // new Date() rolls 2027-02-30 over to 2027-03-02 instead of failing.
+  const date = new Date(text);
+  return (
+    !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text
+  );
+}
+
+/** Problems with one entry of CI_JOB_CHANGES itself (`label` names it), on the day `day`. */
+function approvalProblems(entry, label, day) {
+  const problems = [];
+  if (!APPROVABLE_JOBS.includes(entry.job)) {
+    problems.push(
+      entry.job === AGGREGATOR_JOB
+        ? `${label}: ${jobRoute(AGGREGATOR_JOB)}.`
+        : `${label}: "job" must be ${APPROVABLE_JOBS.map((id) => `"${id}"`).join(" or ")}, a frozen job whose lines an approval may change.`,
+    );
+  }
+  const change =
+    entry.change !== null && typeof entry.change === "object"
+      ? entry.change
+      : {};
+  const isLine = (text) =>
+    typeof text === "string" &&
+    text !== "" &&
+    text === text.trim() &&
+    !text.includes("\n");
+  if (!isLine(change.from) || !isLine(change.to) || change.from === change.to) {
+    problems.push(
+      `${label}: "change" must have "from" and "to", each a line of the job as this check prints it (without its indentation), and they must differ.`,
+    );
+  } else {
+    const why = lineRoute(
+      change.from,
+      change.to,
+      lineKinds([change.from])[0],
+      lineKinds([change.to])[0],
+    );
+    if (why !== null) {
+      problems.push(`${label}: no approval can allow this change: ${why}.`);
+    }
+  }
+  if (typeof entry.reason !== "string" || entry.reason.trim().length < 20) {
+    problems.push(`${label}: "reason" must explain it in at least a sentence.`);
+  }
+  if (
+    typeof entry.approvedBy !== "string" ||
+    !GITHUB_LOGIN.test(entry.approvedBy)
+  ) {
+    problems.push(
+      `${label}: "approvedBy" must be the GitHub login of the person who approved it, as "@login".`,
+    );
+  }
+  if (!isDay(entry.approvedOn)) {
+    problems.push(
+      `${label}: "approvedOn" must be the day of the approval (YYYY-MM-DD).`,
+    );
+  } else if (entry.approvedOn > day) {
+    problems.push(
+      `${label}: "approvedOn" is ${entry.approvedOn}, after today (${day}).`,
+    );
+  }
+  return problems;
+}
+
+/**
+ * Problems with the approvals of neutral changes (jobChangeApprovals()),
+ * after the comparisons used them: a malformed entry; a new entry that
+ * approved no change (it does not match one exactly, or there is none); an
+ * entry that the base has too, whose `to` line the job (in `ci`, the
+ * workflow now) no longer has; and an entry of the base that is gone or
+ * changed while the job still has its `to` line. `day`: today (berlinDay()).
+ */
+export function jobChangeProblems(approvals, { ci, day }) {
+  const { file, entries, old, dropped, used } = approvals;
+  const problems = [];
+  if (file != null && !Array.isArray(file.changes)) {
+    problems.push(`${CI_JOB_CHANGES}: "changes" must be a list.`);
+  }
+  const jobs = workflowJobs(ci);
+  const has = (id, line) =>
+    typeof id === "string" &&
+    jobs.has(id) &&
+    significantLines(jobs.get(id)).some((text) => text.trim() === line);
+  const nameOf = (entry) =>
+    JSON.stringify({
+      job: entry.job,
+      from: entry.change?.from,
+      to: entry.change?.to,
+    });
+  const isObject = (entry) =>
+    entry !== null && typeof entry === "object" && !Array.isArray(entry);
+  entries.forEach((entry, index) => {
+    const label = `${CI_JOB_CHANGES}: change ${index + 1}${isObject(entry) ? ` ${nameOf(entry)}` : ""}`;
+    if (!isObject(entry)) {
+      problems.push(`${label} must be an object.`);
+      return;
+    }
+    problems.push(...approvalProblems(entry, label, day));
+    if (old.has(index)) {
+      if (!has(entry.job, entry.change?.to)) {
+        problems.push(
+          `${label} no longer applies: the "${entry.job}" job no longer has \`${entry.change?.to}\`. Remove it in the pull request that replaces that line.`,
+        );
+      }
+    } else if (!used.has(index)) {
+      problems.push(
+        `${label} approves no change: no line of the "${entry.job}" job differs from the base branch's canonical copy in exactly this way. "from" and "to" must be the lines this check prints (expected and found), and an approval is for the pull request that makes the change.`,
+      );
+    }
+  });
+  for (const entry of dropped) {
+    if (isObject(entry) && has(entry.job, entry.change?.to)) {
+      problems.push(
+        `${CI_JOB_CHANGES}: the approval ${nameOf(entry)} of the base branch is gone or changed, while the "${entry.job}" job still has \`${entry.change.to}\`. Keep it as it was: it records who approved that change, and why.`,
+      );
+    }
+  }
+  return problems;
+}
+
 /**
  * 4. The canonical copies (`own`, CANONICAL_JOBS) against the base branch's
  * (`base`, by job id, as baseCanonicalCopies() reads them; `where` names the
- * base): each may only be the same or stricter (STRICTER). Undefined `base`:
+ * base): each may only be the same or stricter (STRICTER), or differ by
+ * lines that `approvals` approves (approvedDifference()). Undefined `base`:
  * not compared (the base branch's copy of this check, or a base without one);
  * a job of FROZEN_LATER that `base` has no copy of is not compared either.
  */
-export function canonicalViolations(base, where, own = CANONICAL_JOBS) {
+export function canonicalViolations(
+  base,
+  where,
+  own = CANONICAL_JOBS,
+  approvals = null,
+) {
   if (base === undefined) return [];
   const ids = [TESTS_JOB, AGGREGATOR_JOB, E2E_JOB].filter(
     (id) => own[id] !== undefined,
@@ -1572,17 +1983,20 @@ export function canonicalViolations(base, where, own = CANONICAL_JOBS) {
         ),
       ];
     }
-    const difference = jobDifference(own[id].split("\n").slice(1), was, {
-      anyNeeds: id === AGGREGATOR_JOB,
-      ...STRICTER[id],
-    });
+    const difference = approvedDifference(
+      id,
+      own[id].split("\n").slice(1),
+      was,
+      approvals,
+      { anyNeeds: id === AGGREGATOR_JOB, ...STRICTER[id] },
+    );
     if (difference === null) return [];
     return [
       violation(
         "canonical-copy",
         id,
         undefined,
-        `${SELF}: the canonical copy of the "${id}" job is neither the same as on ${where} nor only stricter: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (a higher --min, up to 100, and steps added after the last one that only run a command). Any other change to it fails here, and no exception can allow it; it needs a deliberate change to this comparison, approved by the code owner.`,
+        `${SELF}: the canonical copy of the "${id}" job is neither the same as on ${where} nor only stricter: expected ${describeLine(difference.expected, "no more lines")}, found ${describeLine(difference.found, "nothing")}${describeReason(difference)}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (a higher --min, up to 100, and steps added after the last one that only run a command), or change one line of the test or e2e job with a person's approval recorded in ${CI_JOB_CHANGES}. Any other change to it fails here, and no exception can allow it; it needs a deliberate change to this comparison, approved by the code owner.${describeRoute(difference)}`,
       ),
     ];
   });
@@ -1924,7 +2338,7 @@ export const RULES = {
   "test-report": { runtime: true },
   "canonical-copy": {
     refused:
-      "A job stricter than its canonical copy, or a canonical copy that is not the same as the base branch's or only stricter, gets no exception: change the canonical copy with the job, and only make it stricter.",
+      "A job stricter than its canonical copy, or a canonical copy that is not the same as the base branch's or only stricter, gets no exception: change the canonical copy with the job, and only make it stricter, or change one line of the test or e2e job with a person's approval recorded in .github/ci-job-changes.json.",
   },
 };
 
@@ -2083,10 +2497,14 @@ export function applyExceptions(
  * parseRenames() of the change; `mustRun(path)`: whether a path is a test
  * file that must run. `exact`: whether the jobs must be exactly their
  * canonical copies (this check as the repository has it) or may also be
- * only stricter (the base branch's copy). `canonical`: the canonical copies
- * by job id (CANONICAL_JOBS unless a test gives others). `baseCanonical`:
- * the base branch's canonical copies (baseCanonicalCopies()), undefined
- * when not compared; `baseName` names the base for messages.
+ * only stricter, or differ by approved lines (the base branch's copy).
+ * `canonical`: the canonical copies by job id (CANONICAL_JOBS unless a test
+ * gives others). `baseCanonical`: the base branch's canonical copies
+ * (baseCanonicalCopies()), undefined when not compared; `baseName` names the
+ * base for messages. `jobChanges` and `baseJobChanges`: the parsed approvals
+ * of neutral changes (CI_JOB_CHANGES) now and on the base, null without
+ * them; `day`: today in Berlin (berlinDay()), which no approval may be dated
+ * after. The result has `approvedChanges` when approvals were used.
  */
 export function checkQualityGates({
   base,
@@ -2107,7 +2525,11 @@ export function checkQualityGates({
   canonical = CANONICAL_JOBS,
   baseCanonical,
   baseName = "the base branch",
+  jobChanges = null,
+  baseJobChanges = null,
+  day = today.toISOString().slice(0, 10),
 }) {
+  const approvals = jobChangeApprovals(jobChanges, baseJobChanges);
   const report = [];
   if (testReport !== undefined && !databaseUrl) {
     report.push(
@@ -2142,13 +2564,21 @@ export function checkQualityGates({
     ...scopeSourceViolations(head.vitestConfig),
     ...scopeViolations(base.scope, head.scope),
     ...testScriptViolations(base.packageJson, head.packageJson),
-    ...testsJobViolations(head.ci, { exact, canonical: canonical[TESTS_JOB] }),
+    ...testsJobViolations(head.ci, {
+      exact,
+      canonical: canonical[TESTS_JOB],
+      approvals,
+    }),
     ...minViolations(base.ci, head.ci),
     ...aggregatorViolations(head.ci, {
       exact,
       canonical: canonical[AGGREGATOR_JOB],
     }),
-    ...e2eJobViolations(head.ci, { exact, canonical: canonical[E2E_JOB] }),
+    ...e2eJobViolations(head.ci, {
+      exact,
+      canonical: canonical[E2E_JOB],
+      approvals,
+    }),
     ...playwrightConfigViolations(base.playwrightConfig, head.playwrightConfig),
     ...e2eScriptViolations(base.packageJson, head.packageJson),
     ...e2eCodeViolations(
@@ -2158,7 +2588,7 @@ export function checkQualityGates({
         maxTimeout: e2eCodeTimeout(head.playwrightConfig),
       },
     ),
-    ...canonicalViolations(baseCanonical, baseName, canonical),
+    ...canonicalViolations(baseCanonical, baseName, canonical, approvals),
     ...lineViolations(new Set([...files, ...changes.keys()]), changes, {
       readFile: head.readFile,
       inScope,
@@ -2177,11 +2607,15 @@ export function checkQualityGates({
     changedLinesMin: head.ci === null ? null : changedLinesMin(head.ci),
     exists: (path) => head.readFile(path) !== null,
   };
-  return applyExceptions(exceptions, violations, {
+  const result = applyExceptions(exceptions, violations, {
     today,
     now,
     runtimeChecked: testReport !== undefined,
   });
+  // After the comparisons, which use up the approvals they need.
+  result.problems.push(...jobChangeProblems(approvals, { ci: head.ci, day }));
+  if (approvals.used.size > 0) result.approvedChanges = approvals.used.size;
+  return result;
 }
 
 /** The report: lines for stdout (passed) or stderr (failed). */
@@ -2190,9 +2624,12 @@ export function formatResult(result, { base, testReport }) {
     const allowed = result.allowed
       ? ` (${result.allowed} by exception${result.allowed === 1 ? "" : "s"})`
       : "";
+    const approved = result.approvedChanges
+      ? `; ${result.approvedChanges} line${result.approvedChanges === 1 ? "" : "s"} of a frozen job changed with the approval in ${CI_JOB_CHANGES}`
+      : "";
     const tests = testReport === undefined ? "" : "; no test was skipped";
     return [
-      `Quality gates: nothing weakened against ${base}${allowed}${tests}.`,
+      `Quality gates: nothing weakened against ${base}${allowed}${approved}${tests}.`,
     ];
   }
   const out = ["Quality gate violations:", ""];
@@ -2410,7 +2847,26 @@ export async function main(
       );
     }
   }
+  // The approvals of neutral changes to the frozen jobs, now and on the base,
+  // which tells the ones this pull request adds from the earlier ones.
+  const jobChanges = {};
+  for (const [side, text] of [
+    ["head", readFile(CI_JOB_CHANGES)],
+    ["base", atBase(CI_JOB_CHANGES)],
+  ]) {
+    try {
+      jobChanges[side] = text === null ? null : JSON.parse(text);
+    } catch (e) {
+      error(
+        `${CI_JOB_CHANGES}${side === "base" ? ` on ${options.base}` : ""} is not valid JSON: ${e.message}`,
+      );
+      return 2;
+    }
+  }
   const result = checkQualityGates({
+    jobChanges: jobChanges.head,
+    baseJobChanges: jobChanges.base,
+    day: berlinDay(now),
     base: {
       vitestConfig: atBase(VITEST_CONFIG),
       ci: atBase(WORKFLOW),

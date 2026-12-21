@@ -141,6 +141,8 @@ function vertretungBlock(startTime: string, endTime: string) {
     substituteProfileId: "profile-2",
     substituteUserId: null,
     substituteUserName: "Testperson Zwei",
+    replacedProfileId: null,
+    replacedUserName: null,
     date: DATE,
     startTime,
     endTime,

@@ -8,6 +8,7 @@ import {
   WeeklyPlanSchema,
   DayScheduleSchema,
   UpdateChildSchema,
+  ReplacedProfileIdSchema,
   UpdateVertretungSchema,
   VertretungSchema,
   type AbsenceInput,
@@ -94,6 +95,7 @@ import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
 import { parseIsoDate, todayIsoBerlin } from "@/lib/dates";
 import { isBilledEntryType } from "./billed-entries";
 import {
+  hasStundenplan,
   planForDate,
   resolveDay,
   resolveRange,
@@ -104,18 +106,22 @@ import {
 import {
   resolveAssignmentRange,
   resolveAssignmentsOn,
+  vertretungSpans,
+  WHOLE_DAY,
 } from "@/lib/assignments";
+import type { Span } from "@/lib/calendar-fill";
 
 const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
 /**
- * Re-copies the Stundenplan blocks into a child's Vertretungen after the
- * Stundenplan changed — for the given dates, or for every date from `from`.
- * A Vertretung covers the child's Stundenplan of its date, so its rows mirror
- * the blocks (one row per block, same substitute). Only dates whose times
- * change are rewritten. Dates that now have no blocks are left untouched: the
- * Vertretung stays recorded, and readers take the times from the Stundenplan
- * of the date anyway.
+ * Re-computes the times of a child's Vertretungen after its Stundenplan or a
+ * Zuweisung changed — for the given dates, or for every date from `from`.
+ * A Vertretung for one Schulbegleiter covers their Zuweisung within the
+ * Stundenplan of its date (`vertretungSpans`); an older one without a
+ * replaced Schulbegleiter covers the whole Stundenplan. Each Vertretung
+ * (replaced Schulbegleiter + substitute) keeps its own rows. Only dates
+ * whose times change are rewritten. A Vertretung that would cover nothing
+ * now keeps its times: it stays recorded.
  */
 async function syncVertretungen(
   childId: string,
@@ -124,49 +130,82 @@ async function syncVertretungen(
   const rows = await listVertretungRowsForSync(childId, scope);
   if (rows.length === 0) return;
 
-  const byDate = new Map<
-    string,
-    { substituteProfileId: string; times: string[] }
-  >();
+  type Group = {
+    replacedProfileId: string | null;
+    substituteProfileId: string;
+    times: Span[];
+  };
+  const byDate = new Map<string, Map<string, Group>>();
   for (const r of rows) {
     const iso = formatIsoDateUtc(r.date);
-    const entry = byDate.get(iso) ?? {
+    const groups = byDate.get(iso) ?? new Map<string, Group>();
+    const key = `${r.replacedProfileId ?? ""}|${r.substituteProfileId}`;
+    const group = groups.get(key) ?? {
+      replacedProfileId: r.replacedProfileId,
       substituteProfileId: r.substituteProfileId,
       times: [],
     };
-    entry.times.push(`${r.startTime}-${r.endTime}`);
-    byDate.set(iso, entry);
+    group.times.push({ start: r.startTime, end: r.endTime });
+    groups.set(key, group);
+    byDate.set(iso, groups);
   }
 
-  const [source] = await loadScheduleSources([childId]);
+  const [schedule] = await loadScheduleSources([childId]);
   const dayMap = new Map<string, DayOverride>(
-    source.days.map((d) => [d.date, d]),
+    schedule.days.map((d) => [d.date, d]),
   );
-  const resync = [...byDate.entries()].flatMap(([iso, current]) => {
-    const blocks = resolveDay(source.versions, dayMap, iso).blocks;
-    if (blocks.length === 0) return [];
-    const wanted = blocks.map((b) => `${b.startTime}-${b.endTime}`);
-    const unchanged =
-      wanted.length === current.times.length &&
-      wanted.every((t, i) => t === current.times[i]);
-    return unchanged
-      ? []
-      : [{ iso, substituteProfileId: current.substituteProfileId, blocks }];
-  });
-  if (resync.length === 0) return;
+  const assignments = rows.some((r) => r.replacedProfileId)
+    ? await loadAssignmentSources({ childIds: [childId] })
+    : [];
+  const sameTimes = (a: Span[], b: Span[]) =>
+    a.length === b.length &&
+    a.every((x, i) => x.start === b[i].start && x.end === b[i].end);
 
-  await replaceVertretungBlocks(
-    childId,
-    resync.map((d) => isoToDate(d.iso)),
-    resync.flatMap((d) =>
-      d.blocks.map((b) => ({
-        substituteProfileId: d.substituteProfileId,
-        date: isoToDate(d.iso),
-        startTime: b.startTime,
-        endTime: b.endTime,
-      })),
-    ),
-  );
+  const dates: Date[] = [];
+  const replacement: {
+    substituteProfileId: string;
+    replacedProfileId: string | null;
+    date: Date;
+    startTime: string;
+    endTime: string;
+  }[] = [];
+  for (const [iso, groups] of byDate) {
+    const day = resolveDay(schedule.versions, dayMap, iso);
+    const blocks = day.blocks.map((b) => ({
+      start: b.startTime,
+      end: b.endTime,
+    }));
+    const onDate = assignments.length
+      ? resolveAssignmentsOn(assignments, iso)
+      : [];
+    let changed = false;
+    const next: typeof replacement = [];
+    for (const g of groups.values()) {
+      const wanted = g.replacedProfileId
+        ? vertretungSpans(
+            onDate.filter((s) => s.profileId === g.replacedProfileId),
+            hasStundenplan(day) ? { blocks } : null,
+          )
+        : blocks;
+      const times = wanted.length > 0 ? wanted : g.times;
+      if (!sameTimes(times, g.times)) changed = true;
+      for (const t of times) {
+        next.push({
+          substituteProfileId: g.substituteProfileId,
+          replacedProfileId: g.replacedProfileId,
+          date: isoToDate(iso),
+          startTime: t.start,
+          endTime: t.end,
+        });
+      }
+    }
+    if (!changed) continue;
+    dates.push(isoToDate(iso));
+    replacement.push(...next);
+  }
+  if (dates.length === 0) return;
+
+  await replaceVertretungBlocks(childId, dates, replacement);
 }
 
 function childFieldsFromCreate(input: CreateChildInput) {
@@ -457,6 +496,7 @@ export const ChildrenFacade = {
     }));
     if (parsed.scope === "day") {
       await setAssignmentDay({ childId, profileId, date, blocks });
+      await syncVertretungen(childId, { dates: [date] });
       return;
     }
     if (date < todayIsoBerlin()) {
@@ -482,12 +522,14 @@ export const ChildrenFacade = {
       validFrom: date,
       blocks: [...otherDays, ...blocks.map((b) => ({ ...b, weekday }))],
     });
+    await syncVertretungen(childId, { from: date });
   },
 
   /** Drops a date's own Zuweisung: the weekly version applies again. */
   async resetAssignmentDay(childId: string, profileId: string, date: string) {
     const parsed = AssignmentDateSchema.parse({ childId, profileId, date });
     await deleteAssignmentDay(parsed.childId, parsed.profileId, parsed.date);
+    await syncVertretungen(parsed.childId, { dates: [parsed.date] });
   },
 
   /** Start dates of the Zuweisung versions a change from `date` replaces. */
@@ -626,52 +668,110 @@ export const ChildrenFacade = {
     return getEventDateBoundsForChild(childId);
   },
 
+  /**
+   * Books a substitute for a child on a date. With a replaced Schulbegleiter
+   * (assigned that date; being sick is the usual reason) the Vertretung
+   * covers their Zuweisung within the Stundenplan of the date, and there is
+   * at most one per replaced Schulbegleiter and date. Without one (older
+   * callers) it covers the whole Stundenplan, or the whole day without one.
+   */
   async createVertretung(input: VertretungInput) {
     const parsed = VertretungSchema.parse(input);
-    const date = new Date(`${parsed.date}T00:00:00.000Z`);
+    const { childId } = parsed;
+    const replacedProfileId = parsed.replacedProfileId ?? null;
+    const date = isoToDate(parsed.date);
 
-    // Copy the Stundenplan blocks of this date exactly as-is (a changed day
-    // or the weekly plan in effect). The Stundenplan is the source of truth
-    // for WHEN the Schulbegleiter works — the Zuweisung only records WHO.
-    const [source] = await loadScheduleSources([parsed.childId], {
+    const [source] = await loadScheduleSources([childId], {
       from: date,
       to: date,
     });
-    const dayBlocks = resolveDay(
-      source.versions,
-      source.days,
-      parsed.date,
-    ).blocks.map((b) => ({ startTime: b.startTime, endTime: b.endTime }));
+    const day = resolveDay(source.versions, source.days, parsed.date);
+    const blocks = day.blocks.map((b) => ({
+      start: b.startTime,
+      end: b.endTime,
+    }));
 
-    // Fallback: if no schedule rows exist, create a single whole-day block.
-    const timeBlocks =
-      dayBlocks.length > 0
-        ? dayBlocks
-        : [{ startTime: "00:00", endTime: "23:59" }];
+    let spans: Span[];
+    if (replacedProfileId) {
+      if (replacedProfileId === parsed.substituteProfileId) {
+        throw new UserError(
+          "Eine Schulbegleitung kann sich nicht selbst vertreten.",
+        );
+      }
+      const [assignments, existing] = await Promise.all([
+        loadAssignmentSources(
+          { childIds: [childId], profileId: replacedProfileId },
+          { from: date, to: date },
+        ),
+        listVertretungRowsForSync(childId, { dates: [parsed.date] }),
+      ]);
+      const windows = resolveAssignmentsOn(assignments, parsed.date);
+      if (windows.length === 0) {
+        throw new UserError(
+          "Diese Schulbegleitung ist dem Kind an diesem Tag nicht zugewiesen.",
+        );
+      }
+      if (
+        existing.some(
+          (r) =>
+            r.replacedProfileId === replacedProfileId ||
+            r.replacedProfileId === null,
+        )
+      ) {
+        throw new UserError(
+          "Für diese Schulbegleitung gibt es an diesem Tag schon eine Vertretung.",
+        );
+      }
+      spans = vertretungSpans(windows, hasStundenplan(day) ? { blocks } : null);
+      if (spans.length === 0) {
+        throw new UserError(
+          "Laut Stundenplan gibt es an diesem Tag nichts zu vertreten.",
+        );
+      }
+    } else {
+      spans = blocks.length > 0 ? blocks : [WHOLE_DAY];
+    }
 
     await createVertretungBlocks({
-      childId: parsed.childId,
+      childId,
       substituteProfileId: parsed.substituteProfileId,
+      replacedProfileId,
       date,
-      timeBlocks,
+      timeBlocks: spans.map((t) => ({ startTime: t.start, endTime: t.end })),
     });
   },
 
+  /**
+   * Hands the Vertretungen of a date to another substitute: the one for
+   * `replacedProfileId` (null = the older one replacing everyone), or every
+   * Vertretung of the date when not given.
+   */
   async updateVertretung(
     childId: string,
     date: string,
     input: UpdateVertretungInput,
+    replacedProfileId?: string | null,
   ) {
     const parsed = UpdateVertretungSchema.parse(input);
     await updateVertretungSubstituteForDate(
       childId,
       parseValidIsoDate(date),
       parsed.substituteProfileId,
+      ReplacedProfileIdSchema.parse(replacedProfileId),
     );
   },
 
-  async deleteVertretung(childId: string, date: string) {
-    await deleteVertretungByChildAndDate(childId, parseValidIsoDate(date));
+  /** Deletes Vertretungen of a date, chosen as in `updateVertretung`. */
+  async deleteVertretung(
+    childId: string,
+    date: string,
+    replacedProfileId?: string | null,
+  ) {
+    await deleteVertretungByChildAndDate(
+      childId,
+      parseValidIsoDate(date),
+      ReplacedProfileIdSchema.parse(replacedProfileId),
+    );
   },
 
   /**

@@ -30,6 +30,8 @@ const benVertretung: SerializedVertretung = {
   substituteProfileId: "p-ben",
   substituteUserId: "u-ben",
   substituteUserName: "Ben",
+  replacedProfileId: null,
+  replacedUserName: null,
   date: DATE,
   startTime: "08:00",
   endTime: "12:00",

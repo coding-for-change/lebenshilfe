@@ -126,6 +126,8 @@ function vertretung(date: string): SerializedVertretung {
     substituteProfileId: "profile-2",
     substituteUserId: null,
     substituteUserName: "Testperson Zwei",
+    replacedProfileId: null,
+    replacedUserName: null,
     date,
     startTime: "08:00",
     endTime: "12:00",

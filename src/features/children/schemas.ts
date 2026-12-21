@@ -213,14 +213,26 @@ export type AbsenceInput = z.infer<typeof AbsenceSchema>;
 export const VertretungSchema = z.object({
   childId: z.string().min(1),
   substituteProfileId: z.string().min(1),
+  /**
+   * The Schulbegleiter replaced that date. Without one (older data) the
+   * Vertretung replaces everyone assigned that day.
+   */
+  replacedProfileId: z.string().min(1).nullable().optional(),
   date: isoDateSchema,
-  // startTime / endTime are NOT provided by the caller — they are copied
-  // directly from the ChildAssignment rows for that child+weekday.
+  // startTime / endTime are NOT provided by the caller: they are the
+  // replaced Schulbegleiter's Zuweisung within the Stundenplan of the date
+  // (see vertretungSpans), or the whole Stundenplan without one.
 });
 export type VertretungInput = z.infer<typeof VertretungSchema>;
 
+/**
+ * Which Vertretung of a date to change or delete: the one for a replaced
+ * Schulbegleiter, null = the older one replacing everyone, not given = all.
+ */
+export const ReplacedProfileIdSchema = z.string().min(1).nullable().optional();
+
 export const UpdateVertretungSchema = z.object({
-  // Only the substitute can be changed; times always mirror the Zuweisung.
+  // Only the substitute can be changed; the times follow the Zuweisung.
   substituteProfileId: z.string().min(1),
 });
 export type UpdateVertretungInput = z.infer<typeof UpdateVertretungSchema>;

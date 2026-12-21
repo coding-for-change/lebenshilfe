@@ -14,7 +14,9 @@ export type ChildWithRelations = Prisma.ChildGetPayload<{
     schedulePlans: { include: { blocks: true } };
     scheduleDays: { include: { blocks: true } };
     absences: true;
-    vertretungen: { include: { substituteProfile: true } };
+    vertretungen: {
+      include: { substituteProfile: true; replacedProfile: true };
+    };
   };
 }>;
 
@@ -51,7 +53,7 @@ const childInclude = {
     orderBy: { date: "asc" },
   },
   absences: true,
-  vertretungen: { include: { substituteProfile: true } },
+  vertretungen: { include: { substituteProfile: true, replacedProfile: true } },
 } satisfies Prisma.ChildInclude;
 
 export async function listChildren(): Promise<ChildWithRelations[]> {

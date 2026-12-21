@@ -149,6 +149,53 @@ export function DeviationChips({
   );
 }
 
+/**
+ * The red "!" of a box whose time is over with something off (child
+ * calendar): the details are in its popover.
+ */
+export function DeviationAlert() {
+  return (
+    <span
+      role="img"
+      aria-label="Abweichung"
+      title="Abweichung – Details beim Anklicken"
+      className="grid size-4 shrink-0 place-items-center rounded-full bg-red-600 text-[10px] font-bold leading-none text-white"
+    >
+      !
+    </span>
+  );
+}
+
+/**
+ * The red lines of a box's details, from its fills: "Ohne Eintrag:
+ * 10:00–11:00 Uhr (1:00 h)" for planned time that is over without an entry,
+ * "Nicht geplant: …" for time recorded outside the Stundenplan.
+ */
+export function FillDeviationLines({ fills }: { fills: Fill[] }) {
+  const of = (kind: FillKind) =>
+    fills
+      .filter((f) => f.kind === kind)
+      .map((f) => ({ start: f.start, end: f.end }));
+  const missing = of("planMissing");
+  const unplanned = of("entryOnly");
+  const line = (label: string, list: Span[]) => (
+    <div className="text-xs font-medium text-red-600 dark:text-red-400">
+      {label}:{" "}
+      <span className="tabular-nums">
+        {list.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr (
+        {formatDuration(list)})
+      </span>
+    </div>
+  );
+  if (missing.length === 0 && unplanned.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-0.5">
+      {missing.length > 0 ? line("Ohne Eintrag", missing) : null}
+      {unplanned.length > 0 ? line("Nicht geplant", unplanned) : null}
+    </div>
+  );
+}
+
 /** Totals of a day / week: "5:00 geplant · 4:00 erfasst · −1:00 · +0:30". */
 export function TotalsLine({
   planned,
@@ -334,6 +381,7 @@ export function EntryOnlyBox({
   end,
   entries,
   label,
+  alertOnly = false,
 }: {
   ev: PositionedEvent;
   start: string;
@@ -341,6 +389,8 @@ export function EntryOnlyBox({
   entries: EntryLike[];
   /** Person (child calendar) or child (Schulbegleiter calendar). */
   label: string;
+  /** A red "!" instead of the "+1:00" chip (child calendar). */
+  alertOnly?: boolean;
 }) {
   return (
     <Popover>
@@ -356,13 +406,18 @@ export function EntryOnlyBox({
           onPointerDown={(e) => e.stopPropagation()}
         >
           <span className="flex flex-col gap-0.5 px-1.5 py-1">
-            <span className="font-semibold tabular-nums">
-              {start}–{end}
+            <span className="flex items-center justify-between gap-1">
+              <span className="font-semibold tabular-nums">
+                {start}–{end}
+              </span>
+              {alertOnly ? <DeviationAlert /> : null}
             </span>
-            <DeviationChips
-              minus={0}
-              over={toMin(end) - toMin(start)}
-            />
+            {alertOnly ? null : (
+              <DeviationChips
+                minus={0}
+                over={toMin(end) - toMin(start)}
+              />
+            )}
             <span className="truncate font-medium">{label}</span>
             <span className="text-[10px]">Ohne Stundenplan</span>
           </span>

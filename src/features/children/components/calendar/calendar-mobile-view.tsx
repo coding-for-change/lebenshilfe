@@ -30,11 +30,11 @@ import {
 import { DayQuickAddSection } from "./day-quick-add";
 import { buildChildDay } from "../../child-day";
 import { assignmentsOn } from "../../assignments-on";
-import { minutesOf, pastUntilFor } from "@/lib/calendar-fill";
+import { pastUntilFor } from "@/lib/calendar-fill";
 import {
   DayNumber,
-  DeviationChips,
-  DeviationLines,
+  DeviationAlert,
+  FillDeviationLines,
   ENTRY_ONLY_FRAME,
   EntryList,
   FILL_CLASSES,
@@ -374,7 +374,6 @@ export function CalendarMobileView({
           <ul className="flex flex-col gap-2">
             {daySchedules.map((s) => {
               const box = planBoxById.get(s.id);
-              const names = box?.coverers.map((c) => c.name).join(", ");
               return (
                 <li key={s.id}>
                   <button
@@ -407,30 +406,16 @@ export function CalendarMobileView({
                           <span className="font-medium tabular-nums">
                             {s.startTime}–{s.endTime}
                           </span>
-                          {box ? (
-                            <DeviationChips
-                              minus={minutesOf(box.fills, "planMissing")}
-                              over={minutesOf(box.fills, "entryOnly")}
-                            />
-                          ) : null}
+                          {box?.alert ? <DeviationAlert /> : null}
                         </span>
                         <Pencil className="size-4 text-muted-foreground" />
                       </span>
-                      <span className="text-xs">
-                        {!box
-                          ? "Kein Einsatz geplant"
-                          : names
-                            ? box.coverers.some((c) => c.vertretung)
-                              ? `Vertretung: ${names}`
-                              : names
-                            : "Keine Zuweisung"}
-                      </span>
-                      {box ? (
-                        <DeviationLines
-                          planned={[{ start: s.startTime, end: s.endTime }]}
-                          entries={box.entries}
-                        />
+                      {!box ? (
+                        <span className="text-xs">Kein Einsatz geplant</span>
+                      ) : box.coverers.length === 0 ? (
+                        <span className="text-xs">Keine Zuweisung</span>
                       ) : null}
+                      {box ? <FillDeviationLines fills={box.fills} /> : null}
                       {box ? <EntryList entries={box.entries} /> : null}
                     </span>
                   </button>

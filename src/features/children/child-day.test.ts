@@ -199,6 +199,86 @@ describe("buildChildDay", () => {
     ]);
   });
 
+  it("lists everyone with time in the block, with why they are not there", () => {
+    const d = day({
+      blocks: [{ id: "b1", startTime: "08:00", endTime: "13:00" }],
+      assignments: [
+        { ...anna, startTime: "07:00", endTime: "10:00" },
+        { ...anna, id: "a-anna-2", startTime: "11:00", endTime: "12:00" },
+        {
+          ...anna,
+          id: "a-carl",
+          profileId: "p-carl",
+          userId: "u-carl",
+          userName: "Carl",
+          startTime: "10:00",
+          endTime: "13:00",
+        },
+        {
+          ...anna,
+          id: "a-dora",
+          profileId: "p-dora",
+          userId: "u-dora",
+          userName: "Dora",
+          startTime: "14:00",
+          endTime: "15:00",
+        },
+      ],
+      vertretungen: [
+        {
+          ...benVertretung,
+          replacedProfileId: "p-carl",
+          replacedUserName: "Carl",
+          startTime: "10:00",
+          endTime: "13:00",
+        },
+      ],
+      sickUserIds: new Set(["u-anna"]),
+    });
+
+    // Dora's time lies outside the block.
+    expect(d.planBoxes[0].people).toEqual([
+      {
+        name: "Anna",
+        vertretung: false,
+        spans: [
+          { start: "08:00", end: "10:00" },
+          { start: "11:00", end: "12:00" },
+        ],
+        out: "krank",
+      },
+      {
+        name: "Carl",
+        vertretung: false,
+        spans: [{ start: "10:00", end: "13:00" }],
+        out: "vertreten",
+      },
+      {
+        name: "Ben",
+        vertretung: true,
+        spans: [{ start: "10:00", end: "13:00" }],
+        out: null,
+      },
+    ]);
+  });
+
+  it.each([
+    ["an open block on a later day", { pastUntil: 0 }, false],
+    ["a block fully recorded", { entries: [entry("08:00", "12:00")] }, false],
+    ["a past block without an entry", {}, true],
+    ["a past block not assigned", { assignments: [] }, false],
+    [
+      "a block with time recorded right after it",
+      { entries: [entry("08:00", "13:00")] },
+      true,
+    ],
+  ] satisfies [string, Partial<Parameters<typeof day>[0]>, boolean][])(
+    "marks %s as alert: %s",
+    (_why, overrides, alert) => {
+      expect(day(overrides).planBoxes[0].alert).toBe(alert);
+    },
+  );
+
   it("drops a sick Schulbegleiter, and names them in the day head", () => {
     const d = day({ sickUserIds: new Set(["u-anna"]) });
     expect(d.planBoxes[0].coverers).toEqual([]);

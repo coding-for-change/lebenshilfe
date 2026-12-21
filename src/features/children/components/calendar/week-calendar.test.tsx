@@ -1043,6 +1043,95 @@ describeInEachTimeZone(
 
 // The phone shows one day at a time. Everything the desktop grid does by
 // dragging is done there by tapping, with the same Server Actions.
+// What a Stundenplan block shows in the child calendar. Who is assigned
+// stands in the day head, so the block shows only its time, with a red "!"
+// once its time is over with something off; a click names who covers when
+// and what is off. "Today" is Wednesday 21 October.
+describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
+  const MONDAY_BLOCK = {
+    schedules: [schedule(0, "08:00", "12:00"), schedule(3, "08:00", "12:00")],
+    // Testperson Eins is assigned 08:00–10:00 on Mondays and all of
+    // Thursday; on Monday Testperson Zwei recorded 08:00–09:00 only.
+    assignments: [
+      { ...MONDAY_ZUWEISUNG, startTime: "08:00", endTime: "10:00" },
+      { ...MONDAY_ZUWEISUNG, id: "assignment-thursday", weekday: 3 },
+    ],
+    workEvents: [
+      einsatz("2026-10-19", "08:00", "09:00", "Testperson Zwei"),
+      // Tuesday has no Stundenplan.
+      einsatz("2026-10-20", "13:00", "14:00"),
+    ],
+  };
+
+  it('marks a past block with something off by a red "!", without names or hours on it', async () => {
+    const { desktop } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
+
+    const monday = within(desktopColumn(desktop, 0)).getByRole("button", {
+      name: /^Stundenplan/,
+    });
+    await waitFor(() =>
+      expect(monday).toHaveAccessibleName(
+        "Stundenplan 08:00–12:00, Abweichung",
+      ),
+    );
+    expect(
+      within(monday).getByRole("img", { name: "Abweichung" }),
+    ).toBeVisible();
+    expect(monday).not.toHaveTextContent("Testperson Eins");
+    expect(monday).not.toHaveTextContent("−");
+    // Thursday is still to come: nothing is off yet.
+    const thursday = within(desktopColumn(desktop, 3)).getByRole("button", {
+      name: /^Stundenplan/,
+    });
+    expect(thursday).toHaveAccessibleName("Stundenplan 08:00–12:00");
+    expect(within(thursday).queryByRole("img")).toBeNull();
+    // No hours in the day head either.
+    expect(desktopDay(desktop, "Mo").queryByText(/−|\+\d/)).toBeNull();
+  });
+
+  it("names who covers when and what is off in the block's details", async () => {
+    const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
+
+    await user.click(
+      within(desktopColumn(desktop, 0)).getByRole("button", {
+        name: /^Stundenplan/,
+      }),
+    );
+
+    const details = within(
+      (await screen.findByText("Stundenplan", { selector: "div" }))
+        .parentElement!.parentElement!,
+    );
+    expect(details.getByText("Testperson Eins")).toBeInTheDocument();
+    expect(details.getByText("08:00–10:00")).toBeInTheDocument();
+    expect(details.getByText(/^Ohne Eintrag:/)).toHaveTextContent(
+      "Ohne Eintrag: 09:00–10:00 Uhr (1:00 h)",
+    );
+  });
+
+  it('marks time recorded outside the Stundenplan by a red "!" instead of hours', async () => {
+    const { desktop } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
+
+    const tuesday = within(desktopColumn(desktop, 1));
+    const box = (await tuesday.findByText("13:00–14:00")).closest("button")!;
+    expect(within(box).getByRole("img", { name: "Abweichung" })).toBeVisible();
+    expect(box).not.toHaveTextContent("+1:00");
+  });
+
+  it('shows the "!" and the details in the mobile view, without names on the block', async () => {
+    const { user, mobile } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
+
+    await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+
+    const block = (await mobile.findByText("08:00–12:00")).closest("button")!;
+    expect(
+      within(block).getByRole("img", { name: "Abweichung" }),
+    ).toBeVisible();
+    expect(block).toHaveTextContent("Ohne Eintrag: 09:00–10:00 Uhr (1:00 h)");
+    expect(within(block).queryByText("Testperson Eins")).toBeNull();
+  });
+});
+
 describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
   it("adds a Stundenplan block by touch for the picked day only", async () => {
     const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT);

@@ -1,6 +1,7 @@
 import {
   entryOnlyRanges,
   fillPlanBlock,
+  intersectSpans,
   overlaps,
   type DayTint as CalendarTint,
   type Fill,
@@ -31,14 +32,31 @@ export type EntryView = Span & {
 
 export type Coverer = { name: string; vertretung: boolean };
 
+/**
+ * Someone with a Zuweisung or Vertretung in a block, for the block's
+ * details: their time within the block, and why they are not there (a
+ * Vertretung replaces them, or they are sick).
+ */
+export type BlockPerson = {
+  name: string;
+  vertretung: boolean;
+  spans: Span[];
+  out: "vertreten" | "krank" | null;
+};
+
 export type PlanBox = Span & {
   /** The Stundenplan block; the box (start–end) may be longer when
    *  Überstunden directly before/after it are joined in. */
   block: DayBlock;
   /** Who covers the block; empty = no Zuweisung (also: SB sick, no Vertretung). */
   coverers: Coverer[];
+  /** Everyone with time in the block, in order: assigned, then substitutes. */
+  people: BlockPerson[];
   fills: Fill[];
   entries: EntryView[];
+  /** Time over with something off: planned time without an entry, or time
+   *  recorded outside the Stundenplan (shown as "!"). */
+  alert: boolean;
 };
 
 export type ExtraBox = Span & { key: string; entries: EntryView[] };
@@ -130,12 +148,55 @@ export function buildChildDay(input: Input): ChildDay {
       ).values(),
     ];
     const blockEntries = entries.filter((e) => overlaps(e, span));
+
+    const people = new Map<string, BlockPerson>();
+    const addPerson = (
+      key: string,
+      name: string,
+      vertretung: boolean,
+      window: Span,
+      out: BlockPerson["out"],
+    ) => {
+      const within = intersectSpans([window], [span]);
+      if (within.length === 0) return;
+      const person = people.get(key) ?? { name, vertretung, spans: [], out };
+      person.spans.push(...within);
+      people.set(key, person);
+    };
+    for (const a of input.assignments) {
+      addPerson(
+        `a|${a.profileId}`,
+        a.userName,
+        false,
+        { start: a.startTime, end: a.endTime },
+        isReplaced(a.profileId)
+          ? "vertreten"
+          : isSick(a.userId)
+            ? "krank"
+            : null,
+      );
+    }
+    for (const v of input.vertretungen) {
+      addPerson(
+        `v|${v.substituteProfileId}`,
+        v.substituteUserName,
+        true,
+        { start: v.startTime, end: v.endTime },
+        isSick(v.substituteUserId) ? "krank" : null,
+      );
+    }
+
     return {
       ...span,
       block,
       coverers,
+      people: [...people.values()].map((p) => ({
+        ...p,
+        spans: p.spans.sort((x, y) => x.start.localeCompare(y.start)),
+      })),
       fills: fillPlanBlock(span, inBlock, blockEntries, input.pastUntil),
       entries: blockEntries,
+      alert: false,
     };
   });
 
@@ -168,6 +229,12 @@ export function buildChildDay(input: Input): ChildDay {
       ...range,
       entries: rangeEntries,
     });
+  }
+
+  for (const box of planBoxes) {
+    box.alert = box.fills.some(
+      (f) => f.kind === "planMissing" || f.kind === "entryOnly",
+    );
   }
 
   const sickCoverers = [

@@ -9,7 +9,7 @@ import {
   PopoverContent,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { minutesOf, toMin, type Fill } from "@/lib/calendar-fill";
+import { toMin, type Fill } from "@/lib/calendar-fill";
 import {
   END_HOUR,
   HOUR_HEIGHT,
@@ -18,20 +18,23 @@ import {
   type PositionedEvent,
 } from "@/components/calendar/week-utils";
 import {
-  DeviationChips,
-  DeviationLines,
+  DeviationAlert,
   EntryList,
+  FillDeviationLines,
   FillLayer,
   PLAN_FRAME,
   VERTRETUNG_MARK,
   slotStyle,
   type EntryLike,
 } from "@/components/calendar/plan-boxes";
+import type { BlockPerson } from "../../child-day";
 
 /**
- * A Stundenplan block of the child calendar: filled by Zuweisung and entries.
- * Drag moves the block on this date only; click shows details and lets the
- * block be removed for this date.
+ * A Stundenplan block of the child calendar: filled by Zuweisung and entries,
+ * with a red "!" when its time is over with something off. Who is there is
+ * named in the day head, so the block shows only its time; click shows who
+ * covers when, what is off, the entries, and lets the block be removed for
+ * this date. Drag moves the block on this date only.
  */
 export function PlanBlockBox({
   ev,
@@ -40,7 +43,8 @@ export function PlanBlockBox({
   blockStart,
   blockEnd,
   fills,
-  coverersLabel,
+  people,
+  alert,
   vertretung,
   entries,
   onMove,
@@ -54,8 +58,10 @@ export function PlanBlockBox({
   blockStart: string;
   blockEnd: string;
   fills: Fill[];
-  /** "Anna" / "Vertretung: Ben" / null = keine Zuweisung. */
-  coverersLabel: string | null;
+  /** Everyone with time in the block (see BlockPerson). */
+  people: BlockPerson[];
+  /** Time over with something off: shows the red "!". */
+  alert: boolean;
   vertretung: boolean;
   entries: (EntryLike & { userName: string })[];
   onMove: (newStartHour: number, newEndHour: number) => void | Promise<void>;
@@ -130,7 +136,7 @@ export function PlanBlockBox({
             dragOffset !== null && "cursor-grabbing ring-2 ring-primary",
           )}
           style={slotStyle(ev, dragOffset)}
-          aria-label={`Stundenplan ${start}–${end}, ${coverersLabel ?? "keine Zuweisung"}`}
+          aria-label={`Stundenplan ${start}–${end}${alert ? ", Abweichung" : ""}`}
           onPointerDown={handlePointerDown}
           onClick={handleClick}
         >
@@ -139,17 +145,11 @@ export function PlanBlockBox({
             end={end}
             fills={fills}
           />
-          <span className="relative flex flex-col items-start gap-0.5 px-1.5 py-1">
+          <span className="relative flex items-start justify-between gap-1 px-1.5 py-1">
             <span className="rounded bg-background/85 px-1 font-semibold tabular-nums">
               {start}–{end}
             </span>
-            <DeviationChips
-              minus={minutesOf(fills, "planMissing")}
-              over={minutesOf(fills, "entryOnly")}
-            />
-            <span className="inline-block max-w-full self-start truncate rounded bg-background/85 px-1 font-medium">
-              {coverersLabel ?? "Keine Zuweisung"}
-            </span>
+            {alert ? <DeviationAlert /> : null}
           </span>
         </button>
       </PopoverAnchor>
@@ -165,15 +165,9 @@ export function PlanBlockBox({
             <div className="font-medium tabular-nums">
               {blockStart}–{blockEnd}
             </div>
-            <div className="mt-1 text-xs">
-              <span className="text-muted-foreground">Zuweisung: </span>
-              {coverersLabel ?? "keine"}
-            </div>
           </div>
-          <DeviationLines
-            planned={[{ start: blockStart, end: blockEnd }]}
-            entries={entries}
-          />
+          <BlockPeople people={people} />
+          <FillDeviationLines fills={fills} />
           {entries.length > 0 ? (
             <div className="border-t pt-2">
               <EntryList entries={entries} />
@@ -194,5 +188,41 @@ export function PlanBlockBox({
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** Who has time in the block: name, times, and why they are not there. */
+function BlockPeople({ people }: { people: BlockPerson[] }) {
+  if (people.length === 0) {
+    return <div className="text-xs text-muted-foreground">Keine Zuweisung</div>;
+  }
+  return (
+    <ul className="flex flex-col gap-0.5 text-xs">
+      {people.map((p) => (
+        <li
+          key={`${p.vertretung}|${p.name}`}
+          className="flex flex-wrap items-baseline gap-x-1.5"
+        >
+          <span
+            className={cn(
+              "font-medium",
+              p.vertretung && "text-amber-700 dark:text-amber-300",
+              p.out && "text-muted-foreground line-through",
+            )}
+          >
+            {p.name}
+          </span>
+          <span className="tabular-nums text-muted-foreground">
+            {p.spans.map((s) => `${s.start}–${s.end}`).join(", ")}
+          </span>
+          {p.vertretung ? (
+            <span className="text-muted-foreground">Vertretung</span>
+          ) : null}
+          {p.out ? (
+            <span className="text-muted-foreground">{p.out}</span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
   );
 }

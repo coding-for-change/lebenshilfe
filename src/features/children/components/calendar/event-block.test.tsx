@@ -54,6 +54,23 @@ describe("EventBlock", () => {
     expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a Zuweisung by its name only, with no Tandem badge (#453), and moves it", () => {
+    const { block, onMove } = renderBlock({
+      layer: "assignment",
+      weekday: 0,
+      startHour: 8,
+      endHour: 12,
+      id: "assignment-1",
+      label: "Testperson Eins",
+    });
+
+    expect(block).toHaveTextContent(/^Testperson Eins$/);
+    expect(block.className).not.toContain("ring-1");
+    dragAnHourDown(block);
+
+    expect(onMove).toHaveBeenCalledWith(9, 13);
+  });
+
   it("keeps a Schulbegleiter's Termin read-only: no move, no delete", async () => {
     const { block, onMove, onDelete } = renderBlock({
       layer: "event",

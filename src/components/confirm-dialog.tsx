@@ -39,6 +39,10 @@ export function ConfirmDialog({
     try {
       await onConfirm();
       onOpenChange(false);
+    } catch {
+      // A refused action throws to keep the dialog open; the caller has
+      // already said why (a toast). Caught here, so it is no unhandled
+      // rejection of the click.
     } finally {
       setBusy(false);
     }

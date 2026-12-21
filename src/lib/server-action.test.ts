@@ -1,9 +1,10 @@
 import { redirect } from "next/navigation";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z, ZodError } from "zod";
 import { UserError } from "./action-result";
+import { logger } from "./logger";
 import { GENERIC_ACTION_ERROR, runAction } from "./run-action";
-import { serverAction } from "./server-action";
+import { serverAction, VALUE_TOO_LONG_ERROR } from "./server-action";
 
 // The two ends of every Server Action call: serverAction() on the server
 // turns expected failures into { ok: false } with a message for the user, and
@@ -77,6 +78,59 @@ describe("serverAction", () => {
     expect(error).toMatchObject({
       digest: expect.stringMatching(/^NEXT_REDIRECT;replace;\/login;/),
     });
+  });
+
+  // A safety net for a limit missing from a schema (#401): the database
+  // refuses a value longer than its column (Prisma's code P2000). The user
+  // gets a message instead of the generic error; the log names the column,
+  // never the value.
+  it("returns a message for a value too long for its database column, and logs the column", async () => {
+    const logged = vi.spyOn(logger, "error").mockImplementation(() => {});
+    const value = "Mia ".repeat(60);
+    const tooLong = Object.assign(
+      new Error(
+        "The provided value for the column is too long for the column's type. Column: note",
+      ),
+      {
+        code: "P2000",
+        meta: { modelName: "Event", column_name: "note" },
+        value,
+      },
+    );
+    const action = serverAction(async () => {
+      throw tooLong;
+    });
+
+    await expect(action()).resolves.toEqual({
+      ok: false,
+      error: VALUE_TOO_LONG_ERROR,
+    });
+    expect(VALUE_TOO_LONG_ERROR).toBe("Eine Eingabe ist zu lang.");
+    expect(logged).toHaveBeenCalledWith(
+      { meta: { modelName: "Event", column_name: "note" } },
+      "[serverAction] a value was too long for its database column",
+    );
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("Mia");
+    logged.mockRestore();
+  });
+
+  it("rethrows another database error unchanged", async () => {
+    const other = Object.assign(new Error("Unique constraint failed"), {
+      code: "P2002",
+    });
+    const action = serverAction(async () => {
+      throw other;
+    });
+
+    expect(await rejection(action())).toBe(other);
+  });
+
+  it("rethrows a thrown value that is no object unchanged", async () => {
+    const action = serverAction(async () => {
+      throw "P2000";
+    });
+
+    expect(await rejection(action())).toBe("P2000");
   });
 
   it("rethrows any other error unchanged, so its details stay on the server", async () => {

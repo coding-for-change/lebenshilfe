@@ -1,15 +1,18 @@
 import "server-only";
 
 import { prisma, withTransaction, type Db } from "@/lib/prisma";
-import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
+import { uploadSignaturePng } from "@/lib/storage";
 import { EventType, type Prisma } from "@/generated/prisma";
 import { entryAudit, recordAudit, type AuditActor } from "@/lib/audit";
 import { UserError } from "@/lib/action-result";
+import { updatedAtOf } from "@/lib/entry-version";
+import { CONFIRMATION_OUTDATED } from "../entries-awaiting-confirmation";
 import {
   findOverlappingEntries as findEntriesOverlapping,
   runInChildrenTransaction,
   type EntrySlot,
 } from "@/lib/entry-overlap";
+import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
 import {
   WEEKDAYS,
   emptyAssignmentsByWeekday,
@@ -161,6 +164,18 @@ export async function runInChildTransaction<T>(
  */
 export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
   return findEntriesOverlapping(db, slot);
+}
+
+/**
+ * The holiday of the plan of the child's school that covers the day, or null
+ * (src/lib/entry-holiday.ts, #424).
+ */
+export async function findHolidayOfChild(
+  childId: string,
+  date: Date,
+  db: Db = prisma,
+) {
+  return findChildHoliday(db, childId, date);
 }
 
 // One row per child, created one by one (not createMany) so every entry's id
@@ -336,31 +351,58 @@ export async function findEventById(id: string) {
   return prisma.event.findUnique({ where: { id } });
 }
 
-/** How many of `eventIds` are the user's entries awaiting confirmation. */
-export async function countEntriesAwaitingConfirmation(
-  userId: string,
-  eventIds: string[],
-) {
-  return prisma.event.count({
-    where: { id: { in: eventIds }, userId, ...AWAITING_CONFIRMATION },
-  });
+/** An entry as the Schulbegleiter was shown it: its id and version. */
+export type ShownEntry = { id: string; version: string };
+
+/**
+ * The user's entries awaiting confirmation that are still the versions in
+ * `entries` (entryVersion).
+ */
+function awaitingAsShown(userId: string, entries: ShownEntry[]) {
+  return {
+    userId,
+    ...AWAITING_CONFIRMATION,
+    OR: entries.map((entry) => ({
+      id: entry.id,
+      updatedAt: updatedAtOf(entry.version),
+    })),
+  } satisfies Prisma.EventWhereInput;
 }
 
+/**
+ * How many of `entries` still await the user's confirmation as they were
+ * shown.
+ */
+export async function countEntriesAwaitingConfirmation(
+  userId: string,
+  entries: ShownEntry[],
+) {
+  return prisma.event.count({ where: awaitingAsShown(userId, entries) });
+}
+
+/**
+ * Signs `entries` with `signatureKey` only if every one of them still awaits
+ * the user's confirmation as it was shown (#491). The rows are claimed on
+ * their version in the write itself, so the write sees a change that
+ * committed before it; if one changed, nothing is signed and it refuses
+ * (CONFIRMATION_OUTDATED).
+ */
 export async function signWorkEvents(
   userId: string,
-  eventIds: string[],
+  entries: ShownEntry[],
   signatureKey: string,
   actor: AuditActor,
 ) {
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.event.updateMany({
-      where: { id: { in: eventIds }, userId, ...AWAITING_CONFIRMATION },
+      where: awaitingAsShown(userId, entries),
       data: { signatureKey },
     });
+    if (count !== entries.length) throw new UserError(CONFIRMATION_OUTDATED);
     // The key is new for every confirmation, so exactly the rows this call
     // signed carry it.
     const signed = await tx.event.findMany({
-      where: { id: { in: eventIds }, signatureKey },
+      where: { id: { in: entries.map((entry) => entry.id) }, signatureKey },
     });
     await recordAudit(
       tx,
@@ -437,11 +479,6 @@ export async function insertMonthlyReport(
 
 export async function uploadSignature(key: string, pngBase64: string) {
   return uploadSignaturePng(key, pngBase64);
-}
-
-/** Deletes a signature image from storage. Never throws, see deleteObjects. */
-export async function deleteSignature(key: string) {
-  return deleteObjects([key]);
 }
 
 /**

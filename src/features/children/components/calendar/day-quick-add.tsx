@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Plus, Stethoscope, User, UserCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -127,8 +126,6 @@ export function DayQuickAddSection({
           key={a.id}
           variant="assignment"
           label={a.userName}
-          title={a.tandem ? "Tandem" : undefined}
-          tandem={a.tandem}
           strikethrough={hasVertretung}
           onDelete={() => handleDeleteAssignment(a.id)}
         />
@@ -250,14 +247,12 @@ function DayChip({
   variant,
   label,
   title,
-  tandem,
   strikethrough,
   onDelete,
 }: {
   variant: "assignment" | "absence";
   label: string;
   title?: string;
-  tandem?: boolean;
   strikethrough?: boolean;
   onDelete: () => void;
 }) {
@@ -283,11 +278,6 @@ function DayChip({
       >
         {label}
       </span>
-      {tandem && !strikethrough ? (
-        <span className="shrink-0 rounded bg-primary px-1 py-px text-[9px] font-semibold text-primary-foreground">
-          T
-        </span>
-      ) : null}
       <button
         type="button"
         aria-label="Entfernen"
@@ -455,7 +445,6 @@ function DayAssignmentForm({
   const [profileId, setProfileId] = useState(
     schoolAssistantOptions[0]?.id ?? "",
   );
-  const [tandem, setTandem] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -476,7 +465,6 @@ function DayAssignmentForm({
           weekday,
           startTime: "00:00",
           endTime: "23:59",
-          tandem,
         }),
       );
       toast.success("Zuweisung gespeichert.");
@@ -499,13 +487,6 @@ function DayAssignmentForm({
         onChange={(id) => setProfileId(id ?? "")}
         placeholder="Schulbegleiter…"
       />
-      <label className="flex cursor-pointer items-center gap-2">
-        <Checkbox
-          checked={tandem}
-          onCheckedChange={(v) => setTandem(v === true)}
-        />
-        <span className="text-xs">Tandem</span>
-      </label>
       {error ? <div className="text-xs text-destructive">{error}</div> : null}
       <div className="flex justify-end gap-2 pt-1">
         <Button

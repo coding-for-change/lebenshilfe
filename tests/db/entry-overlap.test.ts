@@ -35,6 +35,8 @@ import {
   ok,
   resetDatabase,
   signedEntry,
+  shownVersion,
+  shownEntries,
   whileHeld,
 } from "./helpers";
 
@@ -288,6 +290,7 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       ).toEqual({ ok: false, error: takenForAdmin("08:00–12:00") });
       expect(
         await updateWorkEventAsAdminAction(afternoon.id, {
+          version: await shownVersion(afternoon.id),
           startTime: "11:00",
         }),
       ).toEqual({ ok: false, error: takenForAdmin("08:00–12:00") });
@@ -306,7 +309,12 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       actAs(admin);
 
       // The correction replaces the entry, so it doesn't collide with it.
-      ok(await updateWorkEventAsAdminAction(entry.id, { endTime: "13:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(entry.id, {
+          version: await shownVersion(entry.id),
+          endTime: "13:00",
+        }),
+      );
       ok(
         await createWorkEventAsAdminAction({
           childId: mia,
@@ -331,19 +339,29 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
     it("restores an entry over its own other versions, a confirmed correction and a later one included", async () => {
       const original = await signedEntry({ userId: sb.id, childId: mia });
       actAs(admin);
-      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(original.id, {
+          version: await shownVersion(original.id),
+          endTime: "13:00",
+        }),
+      );
       const first = await prisma.event.findFirstOrThrow({
         where: { replacesEventId: original.id },
       });
       actAs(sb);
       ok(
         await confirmWorkEventsAction({
-          eventIds: [first.id],
+          entries: await shownEntries([first.id]),
           signaturePngBase64: SIGNATURE,
         }),
       );
       actAs(admin);
-      ok(await updateWorkEventAsAdminAction(first.id, { endTime: "14:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(first.id, {
+          version: await shownVersion(first.id),
+          endTime: "14:00",
+        }),
+      );
 
       // The original is deleted; its confirmed correction (08:00–13:00) is
       // deleted too, and the correction of that (08:00–14:00) is live.
@@ -364,7 +382,10 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       actAs(admin);
 
       expect(
-        await updateWorkEventAsAdminAction(entry.id, { userId: other.id }),
+        await updateWorkEventAsAdminAction(entry.id, {
+          version: await shownVersion(entry.id),
+          userId: other.id,
+        }),
       ).toEqual({ ok: false, error: takenForAdmin("10:00–11:00") });
     });
 

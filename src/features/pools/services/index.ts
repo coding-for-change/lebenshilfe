@@ -11,4 +11,11 @@ export {
   runInPoolTransaction,
   type PoolWithRelations,
 } from "./pools";
-export { setPoolChildren, setPoolAssistants } from "./members";
+export {
+  setPoolChildren,
+  setPoolAssistants,
+  runInMembersTransaction,
+  lockPool,
+  lockChildrenAndListUnknown,
+  lockProfilesAndListUnknown,
+} from "./members";

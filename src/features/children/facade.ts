@@ -4,6 +4,7 @@ import {
   AbsenceSchema,
   AssignmentSchema,
   CreateChildSchema,
+  ENTRY_NOTE_TOO_LONG,
   ScheduleSchema,
   UpdateChildSchema,
   UpdateVertretungSchema,
@@ -24,7 +25,7 @@ import {
 } from "./schemas";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
-import type { Event } from "@/generated/prisma";
+import { EventType, type Event } from "@/generated/prisma";
 import {
   createAssignment,
   createChild,
@@ -72,6 +73,7 @@ import {
   recordReplacedSignatureDeleted,
   findEventById,
   listEntryVersions,
+  findHolidayOfChild,
   findOverlappingEntries,
   listOpenCorrectionsOf,
   listOtherLiveVersions,
@@ -85,8 +87,10 @@ import { UserError } from "@/lib/action-result";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+import { entryHolidayRefusal } from "@/lib/entry-holiday";
 import { parseIsoDate, todayBerlinUtcMidnight } from "@/lib/dates";
 import { isBilledEntryType } from "./billed-entries";
 
@@ -191,6 +195,16 @@ async function deleteReplacedSignatureImage(
 async function assertNoOverlappingEntry(tx: Db, slot: EntrySlot) {
   const [existing] = await findOverlappingEntries(slot, tx);
   if (existing) throw new UserError(overlapRefusal(existing, "admin"));
+}
+
+/**
+ * Refuses an admin's direct work for the child on a day the child's school is
+ * off, a public or school holiday of its holiday plan (#424), naming the day.
+ * Call it in the transaction that writes.
+ */
+async function assertNoSchoolHoliday(tx: Db, childId: string, date: Date) {
+  const holiday = await findHolidayOfChild(childId, date, tx);
+  if (holiday) throw new UserError(entryHolidayRefusal(date, holiday));
 }
 
 // ----- Withdrawing a correction ("Korrektur zurücknehmen", "Ablehnen") ------
@@ -617,11 +631,13 @@ export const ChildrenFacade = {
 
   async createWorkEventAsAdmin(actor: AuditActor, input: WorkEventInput) {
     const parsed = WorkEventSchema.parse(input);
+    const date = parseIsoDate(parsed.date);
     return runInChildTransaction(parsed.childId, async (tx) => {
+      await assertNoSchoolHoliday(tx, parsed.childId, date);
       await assertNoOverlappingEntry(tx, {
         userId: parsed.userId,
         childId: parsed.childId,
-        date: parseIsoDate(parsed.date),
+        date,
         startTime: parsed.startTime,
         endTime: parsed.endTime,
       });
@@ -635,8 +651,14 @@ export const ChildrenFacade = {
    * is checked against the stored entry (#399), in the transaction that
    * writes it. So is whether the changed entry would overlap another of the
    * Schulbegleiter's entries for the child (#412); the entry itself doesn't
-   * count, since the change replaces it. The transaction locks the child
-   * first (runInEntryTransaction).
+   * count, since the change replaces it. Direct work moved to a day the
+   * child's school is off is refused (#424); an entry that already lies on
+   * such a day (stored before the rule) can still be corrected there. The
+   * transaction locks the child first (runInEntryTransaction). The change is
+   * saved only if the entry is still the version the edit dialog showed
+   * (`input.version`). A new or changed note may be at most
+   * SHORT_TEXT_MAX_LENGTH characters (#401); a longer note stored before that
+   * limit stays as long as the change sends it back as it was.
    */
   async updateWorkEventAsAdmin(
     actor: AuditActor,
@@ -647,10 +669,27 @@ export const ChildrenFacade = {
     const updated = await runInEntryTransaction(id, async (tx) => {
       const existing = await findEventById(id, tx);
       if (!existing) throw new UserError("Eintrag nicht gefunden.");
+      if (
+        parsed.note &&
+        parsed.note !== existing.note &&
+        parsed.note.length > SHORT_TEXT_MAX_LENGTH
+      ) {
+        throw new UserError(ENTRY_NOTE_TOO_LONG);
+      }
       const startTime = parsed.startTime ?? existing.startTime;
       const endTime = parsed.endTime ?? existing.endTime;
       if (startTime && endTime && !endsAfterStart(startTime, endTime)) {
         throw new UserError(END_NOT_AFTER_START_ERROR);
+      }
+      const movedTo = parsed.date ? parseIsoDate(parsed.date) : null;
+      if (
+        movedTo &&
+        movedTo.getTime() !== existing.date.getTime() &&
+        !existing.deleted &&
+        existing.childId &&
+        existing.type === EventType.WORK
+      ) {
+        await assertNoSchoolHoliday(tx, existing.childId, movedTo);
       }
       // A withdrawn entry is never edited (updateWorkEventAsAdmin refuses it).
       if (
@@ -661,7 +700,7 @@ export const ChildrenFacade = {
         await assertNoOverlappingEntry(tx, {
           userId: parsed.userId ?? existing.userId,
           childId: existing.childId,
-          date: parsed.date ? parseIsoDate(parsed.date) : existing.date,
+          date: movedTo ?? existing.date,
           // Billed entries always have times; one without counts as the day.
           startTime: startTime ?? "00:00",
           endTime: endTime ?? "24:00",
@@ -670,8 +709,9 @@ export const ChildrenFacade = {
       }
       return updateWorkEventAsAdmin(existing, parsed, actor, tx);
     });
-    // The dialog was opened on an older state of the entry: the
-    // Schulbegleiter withdrew or confirmed it since (updateWorkEventAsAdmin).
+    // The dialog showed an older version of the entry: the Schulbegleiter
+    // withdrew or confirmed it since, or someone else changed it
+    // (updateWorkEventAsAdmin).
     if (!updated) {
       throw new UserError(
         "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.",

@@ -45,8 +45,8 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
   <Tab title="Allgemeines">
     Stammdaten sowie die **Einsätze** (Zuweisungen von Schulbegleitungen) und der
     **Stundenplan** des Kindes. Hier legen Sie fest, welche Schulbegleitung an welchem
-    Wochentag und in welchem Zeitfenster eingesetzt ist. Wird ein Kind von zwei
-    Schulbegleitungen begleitet, spricht man von einem **Tandem**.
+    Wochentag und in welchem Zeitfenster eingesetzt ist. Begleiten zwei Schulbegleitungen
+    ein Kind, legen Sie für jede einen eigenen Einsatz an.
   </Tab>
   <Tab title="Historie">
     Der **Einsatznachweis** – alle erfassten Arbeitseinträge des Kindes. Hier können Sie
@@ -66,9 +66,9 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
 
 <AccordionGroup>
   <Accordion title="Einsätze (Zuweisungen)">
-    Ein Einsatz verbindet ein Kind mit einer Schulbegleitung – pro Wochentag, mit
-    Zeitfenster und optional als **Tandem**. Einsätze legen Sie an, bearbeiten oder löschen
-    Sie in der Detailansicht des Kindes.
+    Ein Einsatz verbindet ein Kind mit einer Schulbegleitung – pro Wochentag und mit
+    Zeitfenster. Einsätze legen Sie an, bearbeiten oder löschen Sie in der Detailansicht
+    des Kindes.
   </Accordion>
   <Accordion title="Stundenplan">
     Der offizielle Schulstundenplan des Kindes. Er dient den Schulbegleitungen als
@@ -110,9 +110,10 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     Nachweis gespeichert; es wird erst mit der Schulbegleitung gelöscht. Je Eintrag bleibt
     nur das Bild der zuletzt entfernten Unterschrift: Stellen Sie denselben Eintrag später
     noch einmal wieder her, wird das ältere Bild gelöscht, sofern kein anderer Eintrag es
-    nutzt. Hat die Schulbegleitung einen Eintrag zurückgezogen oder bestätigt, während Ihr
-    Dialog zum Bearbeiten offen war, wird Ihre Änderung nicht gespeichert: „Der Eintrag wurde
-    inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden."
+    nutzt. Hat sich ein Eintrag geändert, während Ihr Dialog zum Bearbeiten offen war – die
+    Schulbegleitung hat ihn zurückgezogen oder bestätigt, oder jemand anderes hat ihn
+    bearbeitet –, wird Ihre Änderung nicht gespeichert: „Der Eintrag wurde inzwischen
+    zurückgezogen oder geändert. Bitte die Ansicht neu laden."
 
     Eine Schulbegleitung kann für ein Kind dieselbe Zeit nur einmal haben. Ein neuer Eintrag,
     eine Änderung oder ein Wiederherstellen, das sich mit einem anderen Eintrag derselben
@@ -122,6 +123,14 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     Antrag bleibt dann offen. Zwei verschiedene Schulbegleitungen können zur selben Zeit beim
     selben Kind eingetragen sein. Überschneidungen, die schon gespeichert sind, rechnet der
     Export nur einmal ab.
+
+    An einem Ferien- oder Feiertag laut Ferienplan der Schule des Kindes können Sie keine
+    direkte Arbeit anlegen und keinen Eintrag auf einen solchen Tag verschieben. Der Dialog
+    zeigt das schon beim Datum, zum Beispiel „Am 3. Oktober ist schulfrei (Tag der Deutschen
+    Einheit)." Dasselbe gilt, wenn Sie einen Vertretungs-Antrag einem Kind zuordnen, das an
+    dem Tag keine Schule hat; der Antrag bleibt dann offen. Einen Eintrag, der schon an einem
+    solchen Tag liegt, können Sie dort weiter korrigieren. Indirekte Leistungen sind an diesen
+    Tagen möglich.
 
     **Korrektur zurücknehmen:** Haben Sie einen unterschriebenen Eintrag korrigiert und die
     Schulbegleitung hat die Korrektur noch nicht bestätigt, können Sie die Korrektur in der

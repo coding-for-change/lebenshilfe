@@ -44,6 +44,8 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  shownVersion,
+  shownEntries,
 } from "./helpers";
 
 // Vertretung and indirect-service requests (issue #7) with their audit
@@ -971,7 +973,12 @@ describeDb("Vertretung and indirect-service requests", () => {
       { confirm = true } = {},
     ) {
       actAs(admin);
-      ok(await updateWorkEventAsAdminAction(version.id, { startTime }));
+      ok(
+        await updateWorkEventAsAdminAction(version.id, {
+          version: await shownVersion(version.id),
+          startTime,
+        }),
+      );
       const corrected = await prisma.event.findFirstOrThrow({
         where: { replacesEventId: version.id, deleted: false },
       });
@@ -979,7 +986,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         actAs(sb);
         ok(
           await confirmWorkEventsAction({
-            eventIds: [corrected.id],
+            entries: await shownEntries([corrected.id]),
             signaturePngBase64: SIGNATURE,
           }),
         );
@@ -1082,7 +1089,12 @@ describeDb("Vertretung and indirect-service requests", () => {
     it("also withdraws an admin's correction of the Vertretung entry", async () => {
       const { request, entry } = await submittedVertretung();
       actAs(admin);
-      ok(await updateWorkEventAsAdminAction(entry.id, { startTime: "09:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(entry.id, {
+          version: await shownVersion(entry.id),
+          startTime: "09:00",
+        }),
+      );
       const correction = await prisma.event.findFirstOrThrow({
         where: { replacesEventId: entry.id },
       });
@@ -1214,7 +1226,7 @@ describeDb("Vertretung and indirect-service requests", () => {
       actAs(sb);
       ok(
         await confirmWorkEventsAction({
-          eventIds: [entry.id],
+          entries: await shownEntries([entry.id]),
           signaturePngBase64: SIGNATURE,
         }),
       );
@@ -1271,7 +1283,7 @@ describeDb("Vertretung and indirect-service requests", () => {
       actAs(sb);
       ok(
         await confirmWorkEventsAction({
-          eventIds: [entry.id],
+          entries: await shownEntries([entry.id]),
           signaturePngBase64: SIGNATURE,
         }),
       );
@@ -1283,7 +1295,12 @@ describeDb("Vertretung and indirect-service requests", () => {
       // unsigned correction changes it in place.
       const second = await correction(entry, "10:00", { confirm: false });
       actAs(admin);
-      ok(await updateWorkEventAsAdminAction(second.id, { startTime: "10:30" }));
+      ok(
+        await updateWorkEventAsAdminAction(second.id, {
+          version: await shownVersion(second.id),
+          startTime: "10:30",
+        }),
+      );
       expect(await version(second.id)).toMatchObject({
         replacesEventId: entry.id,
         startTime: "10:30",
@@ -1299,7 +1316,7 @@ describeDb("Vertretung and indirect-service requests", () => {
       actAs(sb);
       ok(
         await confirmWorkEventsAction({
-          eventIds: [entry.id],
+          entries: await shownEntries([entry.id]),
           signaturePngBase64: SIGNATURE,
         }),
       );
@@ -1395,7 +1412,12 @@ describeDb("Vertretung and indirect-service requests", () => {
       // confirms it. The correction is still linked to the request, so only
       // the filter on the Schulbegleiter keeps it out.
       actAs(admin);
-      ok(await updateWorkEventAsAdminAction(entry.id, { userId: other.id }));
+      ok(
+        await updateWorkEventAsAdminAction(entry.id, {
+          version: await shownVersion(entry.id),
+          userId: other.id,
+        }),
+      );
       const moved = await prisma.event.findFirstOrThrow({
         where: { replacesEventId: entry.id },
       });
@@ -1403,7 +1425,7 @@ describeDb("Vertretung and indirect-service requests", () => {
       actAs(other);
       ok(
         await confirmWorkEventsAction({
-          eventIds: [moved.id],
+          entries: await shownEntries([moved.id]),
           signaturePngBase64: SIGNATURE,
         }),
       );
@@ -1515,7 +1537,10 @@ describeDb("Vertretung and indirect-service requests", () => {
       async function movedToDecember(entry: { id: string }) {
         actAs(admin);
         ok(
-          await updateWorkEventAsAdminAction(entry.id, { date: "2026-12-01" }),
+          await updateWorkEventAsAdminAction(entry.id, {
+            version: await shownVersion(entry.id),
+            date: "2026-12-01",
+          }),
         );
         return prisma.event.findFirstOrThrow({
           where: { replacesEventId: entry.id },

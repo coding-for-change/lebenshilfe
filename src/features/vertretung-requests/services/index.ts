@@ -20,6 +20,7 @@ import {
   runInChildrenTransaction,
   type EntrySlot,
 } from "@/lib/entry-overlap";
+import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
 
 /** The transaction client the facade hands back to these services. */
 export type { Db };
@@ -47,6 +48,18 @@ export function runInChildTransaction<T>(
  */
 export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
   return findEntriesOverlapping(db, slot);
+}
+
+/**
+ * The holiday of the plan of the child's school that covers the day, or null
+ * (src/lib/entry-holiday.ts, #424).
+ */
+export async function findHolidayOfChild(
+  childId: string,
+  date: Date,
+  db: Db = prisma,
+) {
+  return findChildHoliday(db, childId, date);
 }
 
 type RequestAuditAction = "CREATED" | "RESOLVED" | "REJECTED" | "WITHDRAWN";

@@ -29,7 +29,6 @@ const actions = vi.hoisted(() => ({
         weekday: number;
         startTime: string;
         endTime: string;
-        tandem: boolean;
       }) => Promise<Ok>
     >(),
   deleteAssignmentAction: vi.fn<(id: string) => Promise<Ok>>(),
@@ -157,21 +156,30 @@ describe("DayQuickAddSection", () => {
       await user.click(screen.getByRole("button", { name: "Anlegen" }));
 
       expect(actions.createAssignmentAction).toHaveBeenCalledTimes(1);
-      expect(actions.createAssignmentAction).toHaveBeenCalledWith(
-        expect.objectContaining({
-          childId: CHILD_ID,
-          profileId: "profile-2",
-          weekday: WEEKDAY,
-          startTime: "00:00",
-          endTime: "23:59",
-        }),
-      );
+      expect(actions.createAssignmentAction).toHaveBeenCalledWith({
+        childId: CHILD_ID,
+        profileId: "profile-2",
+        weekday: WEEKDAY,
+        startTime: "00:00",
+        endTime: "23:59",
+      });
       await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
       expect(toast.success).toHaveBeenCalledWith("Zuweisung gespeichert.");
       // The menu closes.
       await waitFor(() =>
         expect(screen.queryByText("Neue Zuweisung")).toBeNull(),
       );
+    });
+
+    it("asks only for the Schulbegleiter, with no Tandem checkbox (#453)", async () => {
+      const { user } = renderDay();
+
+      await choose(user, "Zuweisung");
+
+      expect(screen.getByText("Neue Zuweisung")).toBeInTheDocument();
+      expect(screen.getByRole("combobox")).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(screen.queryByText(/Tandem/)).toBeNull();
     });
 
     it("asks for a Schulbegleiter when there is none to pick, and saves nothing", async () => {
@@ -444,7 +452,6 @@ describe("DayQuickAddSection", () => {
       weekday: WEEKDAY,
       startTime: "00:00",
       endTime: "23:59",
-      tandem: false,
     };
     const absence: SerializedAbsence = {
       id: "absence-1",

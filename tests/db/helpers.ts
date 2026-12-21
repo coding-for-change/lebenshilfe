@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { describe, expect } from "vitest";
+import { describe, expect, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import {
   EventType,
@@ -9,6 +9,7 @@ import {
   type PrismaClient,
 } from "@/generated/prisma";
 import type { ActionResult } from "@/lib/action-result";
+import { entryVersion } from "@/lib/entry-version";
 import type { TestUser } from "../session";
 import { isTestDatabaseName, requireTestDatabaseUrl } from "../test-database";
 
@@ -212,10 +213,10 @@ export async function createChild(
 
 /**
  * Assigns a Schulbegleiter to a child on a weekday (Mon = 0). Defaults:
- * 08:00-12:00, not tandem. The app always sets the times; 08:00-12:00 matches
- * the other factories, so a Vertretung made with defaults covers the
- * assignment as the app's would (it copies the assignment's times). The
- * schema's own default would be 08:00-14:00.
+ * 08:00-12:00. The app always sets the times; 08:00-12:00 matches the other
+ * factories, so a Vertretung made with defaults covers the assignment as the
+ * app's would (it copies the assignment's times). The schema's own default
+ * would be 08:00-14:00.
  */
 export async function assign(
   childId: string,
@@ -627,6 +628,38 @@ export async function whileHeld<T>(
     await holder;
   }
   return { outcome, result: await acting };
+}
+
+/**
+ * The version of entry `id` as a screen shows it now (entryVersion), for a
+ * save that sends it back: an admin's edit, the Schulbegleiter's
+ * confirmation. Returns once the clock is past it: a person takes longer than
+ * a millisecond between seeing an entry and the next change, a test may not,
+ * and two writes in one millisecond would share a version. Under fake timers
+ * the test's clock is not the one the database writes with, so it does not
+ * wait; such a test reads the version right before it saves.
+ */
+export async function shownVersion(id: string): Promise<string> {
+  const version = entryVersion(
+    await prisma.event.findUniqueOrThrow({
+      where: { id },
+      select: { updatedAt: true },
+    }),
+  );
+  while (!vi.isFakeTimers() && Date.now() <= Date.parse(version)) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  return version;
+}
+
+/**
+ * The entries `ids` as "Änderungen bestätigen" shows and sends them: each
+ * with its version now (shownVersion).
+ */
+export async function shownEntries(ids: string[]) {
+  const entries = [];
+  for (const id of ids) entries.push({ id, version: await shownVersion(id) });
+  return entries;
 }
 
 export async function auditRecords(where: Prisma.AuditLogWhereInput = {}) {

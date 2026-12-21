@@ -32,6 +32,7 @@ import { actAs, type TestUser } from "../session";
 import {
   SIGNATURE,
   asText,
+  assign,
   auditRecords,
   createChild,
   createEntry,
@@ -137,11 +138,17 @@ describeDb("Vertretung and indirect-service requests", () => {
       const blocks = await prisma.childVertretung.findMany({
         orderBy: { startTime: "asc" },
       });
+      // Nobody is assigned that day, so it replaces no one in particular.
       expect(
-        blocks.map((b) => [b.substituteProfileId, b.startTime, b.endTime]),
+        blocks.map((b) => [
+          b.replacedProfileId,
+          b.substituteProfileId,
+          b.startTime,
+          b.endTime,
+        ]),
       ).toEqual([
-        [sbProfileId, "08:00", "10:00"],
-        [sbProfileId, "10:30", "13:00"],
+        [null, sbProfileId, "08:00", "10:00"],
+        [null, sbProfileId, "10:30", "13:00"],
       ]);
       const entry = await prisma.event.findFirstOrThrow();
       expect(entry).toMatchObject({
@@ -190,6 +197,64 @@ describeDb("Vertretung and indirect-service requests", () => {
       ]);
       // The typed name is free text and stays out of the log.
       expect(asText(records)).not.toContain("Beispielkind");
+    });
+
+    it("replaces the one other Schulbegleiter assigned that day, for their Zuweisung within the Stundenplan", async () => {
+      for (const [startTime, endTime] of [
+        ["08:00", "10:00"],
+        ["10:30", "13:00"],
+      ]) {
+        await createSchedule(child.id, { weekday: 0, startTime, endTime });
+      }
+      const regular = await createSchoolAssistant();
+      await assign(child.id, regular.profile.id, 0, {
+        startTime: "09:00",
+        endTime: "11:00",
+      });
+      // The substitute's own Zuweisung does not count.
+      await assign(child.id, sbProfileId, 0);
+      actAs(sb);
+
+      ok(await createVertretungRequestAction(vertretung(childName)));
+
+      const blocks = await prisma.childVertretung.findMany({
+        orderBy: { startTime: "asc" },
+      });
+      expect(
+        blocks.map((b) => [
+          b.replacedProfileId,
+          b.substituteProfileId,
+          b.startTime,
+          b.endTime,
+        ]),
+      ).toEqual([
+        [regular.profile.id, sbProfileId, "09:00", "10:00"],
+        [regular.profile.id, sbProfileId, "10:30", "11:00"],
+      ]);
+    });
+
+    it("replaces no one in particular when several others are assigned that day, and covers the Stundenplan", async () => {
+      await createSchedule(child.id, { weekday: 0 });
+      for (const assistant of [
+        await createSchoolAssistant(),
+        await createSchoolAssistant(),
+      ]) {
+        await assign(child.id, assistant.profile.id, 0, {
+          startTime: "09:00",
+          endTime: "10:00",
+        });
+      }
+      actAs(sb);
+
+      ok(await createVertretungRequestAction(vertretung(childName)));
+
+      expect(
+        (await prisma.childVertretung.findMany()).map((b) => [
+          b.replacedProfileId,
+          b.startTime,
+          b.endTime,
+        ]),
+      ).toEqual([[null, "08:00", "12:00"]]);
     });
 
     it("uses the submitted times when the child has no Stundenplan that day", async () => {
@@ -462,6 +527,30 @@ describeDb("Vertretung and indirect-service requests", () => {
       expect((await auditRecords()).map((r) => r.action)).toEqual([
         "VERTRETUNG_REQUEST_RESOLVED",
         "ENTRY_CREATED",
+      ]);
+    });
+
+    it("records the one Schulbegleiter assigned that day as replaced", async () => {
+      await createSchedule(child.id, { weekday: 0 });
+      const regular = await createSchoolAssistant();
+      await assign(child.id, regular.profile.id, 0, {
+        startTime: "00:00",
+        endTime: "23:59",
+      });
+      const request = await storedRequest(sb.id);
+      actAs(admin);
+
+      ok(
+        await resolveVertretungRequestAction(request.id, { childId: child.id }),
+      );
+
+      expect(await prisma.childVertretung.findMany()).toEqual([
+        expect.objectContaining({
+          replacedProfileId: regular.profile.id,
+          substituteProfileId: sbProfileId,
+          startTime: "08:00",
+          endTime: "12:00",
+        }),
       ]);
     });
 

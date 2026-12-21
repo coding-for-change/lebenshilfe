@@ -31,6 +31,7 @@ import {
   findRequestById,
   findVertretungEntryVersions,
   findScheduleSourceForDate,
+  findAssignmentSourcesForDate,
   insertChildVertretungBlocks,
   insertIndirectWorkEvent,
   insertVertretungWorkEvent,
@@ -54,14 +55,19 @@ import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
-import { resolveDay } from "@/lib/schedule";
+import { hasStundenplan, resolveDay } from "@/lib/schedule";
+import {
+  resolveAssignmentsOn,
+  vertretungSpans,
+  type AssignmentSource,
+} from "@/lib/assignments";
 import { formatIsoDateUtc } from "@/lib/utils";
 
 /**
  * The child's Stundenplan blocks on a date: its own Stundenplan for that day,
  * else the weekly plan version in effect (shared `@/lib/schedule`).
  */
-async function scheduleBlocksOn(childId: string, date: Date) {
+async function scheduleDayOn(childId: string, date: Date) {
   const { plan, day } = await findScheduleSourceForDate(childId, date);
   return resolveDay(
     plan
@@ -75,7 +81,88 @@ async function scheduleBlocksOn(childId: string, date: Date) {
       : [],
     day ? [{ date: formatIsoDateUtc(day.date), blocks: day.blocks }] : [],
     formatIsoDateUtc(date),
-  ).blocks.map((b) => ({ startTime: b.startTime, endTime: b.endTime }));
+  );
+}
+
+async function scheduleBlocksOn(childId: string, date: Date) {
+  return (await scheduleDayOn(childId, date)).blocks.map((b) => ({
+    startTime: b.startTime,
+    endTime: b.endTime,
+  }));
+}
+
+/**
+ * The Vertretung a Schulbegleiter's request books for a child on a date.
+ * When exactly one other Schulbegleiter is assigned that date, it replaces
+ * them and covers their Zuweisung within the Stundenplan (as one an admin
+ * books). Otherwise — nobody or several assigned, or nothing of theirs to
+ * cover — it replaces no one in particular and covers the whole
+ * Stundenplan, or the requested time without one.
+ */
+async function vertretungToBook(
+  childId: string,
+  date: Date,
+  substituteUserId: string,
+  requested: { startTime: string; endTime: string },
+): Promise<{
+  replacedProfileId: string | null;
+  blocks: { startTime: string; endTime: string }[];
+}> {
+  const iso = formatIsoDateUtc(date);
+  const [day, raw] = await Promise.all([
+    scheduleDayOn(childId, date),
+    findAssignmentSourcesForDate(childId, date),
+  ]);
+  const blocks = day.blocks.map((b) => ({
+    startTime: b.startTime,
+    endTime: b.endTime,
+  }));
+  const fallback = {
+    replacedProfileId: null,
+    blocks: blocks.length > 0 ? blocks : [requested],
+  };
+
+  const sources = new Map<string, AssignmentSource>();
+  const sourceOf = (row: {
+    profileId: string;
+    profile: { userId: string | null };
+  }) => {
+    if (row.profile.userId === substituteUserId) return null;
+    const source = sources.get(row.profileId) ?? {
+      childId,
+      profileId: row.profileId,
+      versions: [],
+      days: [],
+    };
+    sources.set(row.profileId, source);
+    return source;
+  };
+  for (const p of raw.plans) {
+    sourceOf(p)?.versions.push({
+      id: p.id,
+      validFrom: formatIsoDateUtc(p.validFrom),
+      blocks: p.blocks,
+    });
+  }
+  for (const d of raw.days) {
+    sourceOf(d)?.days.push({ date: iso, blocks: d.blocks });
+  }
+  const slots = resolveAssignmentsOn([...sources.values()], iso);
+  const assigned = new Set(slots.map((s) => s.profileId));
+  if (assigned.size !== 1) return fallback;
+
+  const [replacedProfileId] = assigned;
+  const spans = vertretungSpans(
+    slots,
+    hasStundenplan(day)
+      ? { blocks: blocks.map((b) => ({ start: b.startTime, end: b.endTime })) }
+      : null,
+  );
+  if (spans.length === 0) return fallback;
+  return {
+    replacedProfileId,
+    blocks: spans.map((s) => ({ startTime: s.start, endTime: s.end })),
+  };
 }
 
 /**
@@ -172,15 +259,12 @@ export const VertretungRequestsFacade = {
       // Exact name match, no prior assignment — create ChildVertretung + Event
       // and store the request as RESOLVED so the SB can later undo from the
       // dashboard if it was a mistake.
-      const schedules = await scheduleBlocksOn(match.childId, date);
-
-      const timeBlocks =
-        schedules.length > 0
-          ? schedules.map((s) => ({
-              startTime: s.startTime,
-              endTime: s.endTime,
-            }))
-          : [{ startTime: parsed.startTime, endTime: parsed.endTime }];
+      const vertretung = await vertretungToBook(
+        match.childId,
+        date,
+        substituteUserId,
+        { startTime: parsed.startTime, endTime: parsed.endTime },
+      );
 
       // A refused write leaves no image that signs nothing (#412).
       return writeSignedOrDeleteSignature(signatureKey, substituteUserId, () =>
@@ -190,8 +274,9 @@ export const VertretungRequestsFacade = {
             {
               childId: match.childId,
               substituteUserId,
+              replacedProfileId: vertretung.replacedProfileId,
               date,
-              blocks: timeBlocks,
+              blocks: vertretung.blocks,
             },
             tx,
           );
@@ -309,12 +394,12 @@ export const VertretungRequestsFacade = {
     }
 
     const date = request.date;
-    const schedules = await scheduleBlocksOn(parsed.childId, date);
-
-    const timeBlocks =
-      schedules.length > 0
-        ? schedules.map((s) => ({ startTime: s.startTime, endTime: s.endTime }))
-        : [{ startTime: request.startTime, endTime: request.endTime }];
+    const vertretung = await vertretungToBook(
+      parsed.childId,
+      date,
+      request.substituteUserId,
+      { startTime: request.startTime, endTime: request.endTime },
+    );
 
     return runInChildTransaction(parsed.childId, async (tx) => {
       // Resolving first claims the request (only a PENDING one), so a second,
@@ -346,8 +431,9 @@ export const VertretungRequestsFacade = {
         {
           childId: parsed.childId,
           substituteUserId: request.substituteUserId,
+          replacedProfileId: vertretung.replacedProfileId,
           date,
-          blocks: timeBlocks,
+          blocks: vertretung.blocks,
         },
         tx,
       );

@@ -44,9 +44,14 @@ vi.mock("@/features/vertretung-requests/actions", () => ({
 }));
 // Sign-out in the sidebar and the settings; not used here.
 vi.mock("@/lib/auth-client", () => ({ authClient: { signOut: vi.fn() } }));
+const routerRefresh = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
-  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({
+    push: vi.fn(),
+    refresh: routerRefresh,
+    replace: vi.fn(),
+  }),
 }));
 
 beforeAll(() => {
@@ -709,6 +714,7 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
     vi.restoreAllMocks();
     entries.rejectCorrection.mockReset();
     entries.delete.mockReset();
+    routerRefresh.mockClear();
   });
 
   const today = () => todayIsoBerlin();
@@ -755,7 +761,7 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
     const user = userEvent.setup();
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const reason =
-      "Die Korrektur kann nicht abgelehnt werden: Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.";
+      "Die Korrektur kann nicht abgelehnt werden: Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte wenden Sie sich an die Verwaltung.";
     entries.rejectCorrection.mockResolvedValue({ ok: false, error: reason });
     renderApp({
       events: [],
@@ -765,6 +771,25 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
     await user.click(screen.getByRole("button", { name: "Ablehnen" }));
 
     expect(await screen.findByText(reason)).toBeInTheDocument();
+    // The page is loaded again, so the stale correction shows its state.
+    expect(routerRefresh).toHaveBeenCalled();
+  });
+
+  it("loads the day again when the rejection in the day view is refused", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const reason =
+      "Die Korrektur kann nicht abgelehnt werden: Die Korrektur wurde bereits zurückgenommen.";
+    entries.rejectCorrection.mockResolvedValue({ ok: false, error: reason });
+    renderApp({
+      events: [openCorrection("corrected", today())],
+      awaitingConfirmation: [],
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Ablehnen" }));
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(routerRefresh).toHaveBeenCalledTimes(1);
   });
 
   it("rejects nothing when the Schulbegleiter does not confirm the question", async () => {

@@ -2,6 +2,7 @@
 import { runAction } from "@/lib/run-action";
 
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { match } from "ts-pattern";
 import {
   Clock,
@@ -110,6 +111,7 @@ export function TabDay({
   pendingVertretungRequests = [],
   pendingIndirectRequests = [],
 }: Props) {
+  const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const dayEvents = useMemo(
@@ -335,6 +337,9 @@ export function TabDay({
       toast.success(REJECTED);
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Ablehnen fehlgeschlagen.");
+      // The correction may be gone or confirmed meanwhile: show its current
+      // state instead of asking to reload.
+      router.refresh();
     } finally {
       setBusyId(null);
     }

@@ -71,8 +71,28 @@ import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 type EventLike = Pick<
   Event,
   "id" | "type" | "date" | "childId" | "startTime" | "endTime"
->;
+> &
+  Partial<Pick<Event, "deleted">>;
 type WorkVariant = "OWN" | "VERTRETUNG" | "INDIRECT";
+type TimeBlock = { startTime: string; endTime: string };
+
+/**
+ * Whether an entry takes the time of a planned Vertretung's block: its time
+ * overlaps the block, as the server's check counts it (#478,
+ * findOverlappingEntries). Touching ends don't overlap (an entry 10:00–11:00
+ * leaves the blocks 08:00–10:00 and 11:00–13:00 open); an entry without times
+ * takes the whole day. An entry that covers only part of a block takes all of
+ * it: the server would refuse the block at that time anyway, and an entry
+ * whose times differ a little from the plan (08:10–09:50 for 08:00–10:00) is
+ * that block's entry.
+ */
+function entryTakesBlock(entry: EventLike, block: TimeBlock): boolean {
+  if (!entry.startTime || !entry.endTime) return true;
+  return (
+    timeToMinutes(entry.startTime) < timeToMinutes(block.endTime) &&
+    timeToMinutes(block.startTime) < timeToMinutes(entry.endTime)
+  );
+}
 
 // Empty lists for every render, so the memos that depend on them stay put.
 const NO_HOLIDAYS: ChildSchoolHolidayItem[] = [];
@@ -103,7 +123,11 @@ type Props = {
   schedules: PlannedBlock[];
   /** Vertretung days for the current user — listed in the Vertretung tab. */
   substituteOn?: VertretungDay[];
-  /** Existing events — used to hide Vertretungen that already have an Eintrag. */
+  /**
+   * The user's own live entries. A planned Vertretung's block is offered only
+   * while none of them for its child takes it (entryTakesBlock), so the list
+   * must hold no one else's entries.
+   */
   events?: EventLike[];
   /** Pool SB: only Direkt work + own sick, no child selection. */
   inPool?: boolean;
@@ -161,16 +185,26 @@ export function NewEntrySheet({
   // The day/child context we last auto-filled the Vertretung fields for, so the
   // fill happens once per context and never fights the SB's own edits.
   const vertretungFilledKeyRef = useRef<string | null>(null);
+  // The times on "Vertretung" when the SB switched to another kind of work,
+  // with the date and the name: coming back brings them back (chooseWorkVariant).
+  const vertretungTimesRef = useRef<{
+    date: string;
+    name: string;
+    startTime: string;
+    endTime: string;
+  } | null>(null);
 
-  // Child IDs that already have a work Event for this date — used to hide
-  // Vertretungen the SB has already submitted an Eintrag for. Filtering by
-  // childId is correct because one Event represents one Vertretung (regardless
-  // of how many time blocks the ChildVertretung was split into).
-  const usedChildIdsForDate = useMemo(() => {
-    const out = new Set<string>();
+  // The SB's live work and indirect entries on this date, by child: the
+  // entries that take a planned Vertretung's blocks (entryTakesBlock). The
+  // same entries the server checks for an overlap; a withdrawn one doesn't
+  // count.
+  const dayEntriesByChild = useMemo(() => {
+    const out = new Map<string, EventLike[]>();
     for (const e of events) {
-      if (e.type !== "WORK" || !e.childId) continue;
-      if (formatIsoDateUtc(e.date) === date) out.add(e.childId);
+      if (e.deleted || !e.childId) continue;
+      if (e.type !== "WORK" && e.type !== "INDIRECT") continue;
+      if (formatIsoDateUtc(e.date) !== date) continue;
+      out.set(e.childId, [...(out.get(e.childId) ?? []), e]);
     }
     return out;
   }, [events, date]);
@@ -213,10 +247,17 @@ export function NewEntrySheet({
     return holiday ? holidayRefusal(date, holiday.name) : null;
   }, [inPool, poolSchoolHolidays, date]);
 
-  // Vertretungen for the day, grouped by child, excluding ones already used
+  // The day's planned Vertretungen, grouped by child, with the blocks that
+  // have no entry yet. A Vertretung with several blocks is recorded as one
+  // entry per block (#469), so each block is offered until an entry takes it,
+  // and a Vertretung whose blocks all have one is no longer offered.
   const availableVertretungen = useMemo(() => {
     const blocks = substituteOn.filter(
-      (v) => v.date === date && !usedChildIdsForDate.has(v.childId),
+      (v) =>
+        v.date === date &&
+        !(dayEntriesByChild.get(v.childId) ?? []).some((e) =>
+          entryTakesBlock(e, v),
+        ),
     );
     const map = new Map<
       string,
@@ -225,7 +266,7 @@ export function NewEntrySheet({
         childName: string;
         vorviertelstunde: boolean;
         nachviertelstunde: boolean;
-        timeBlocks: { startTime: string; endTime: string }[];
+        timeBlocks: TimeBlock[];
       }
     >();
     for (const v of blocks) {
@@ -246,7 +287,7 @@ export function NewEntrySheet({
       entry.timeBlocks.sort((a, b) => a.startTime.localeCompare(b.startTime));
     }
     return Array.from(map.values());
-  }, [substituteOn, date, usedChildIdsForDate]);
+  }, [substituteOn, date, dayEntriesByChild]);
 
   const [childIds, setChildIds] = useState<string[]>(
     dayAssignedChildren.length === 1 && workableChildren.length === 1
@@ -255,25 +296,6 @@ export function NewEntrySheet({
   );
   const [sigOpen, setSigOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (open) {
-      setDate(formatIsoDateUtc(defaultDate));
-      setType(EventType.WORK);
-      setWorkVariant("OWN");
-      setSickTarget(null);
-      setSickChildId(null);
-      setNote("");
-      setVertretungChildName("");
-      setIndirectChildName("");
-      setVertretungQuarter(null);
-      setVertretungSchoolOff(null);
-      pickedTimesRef.current = false;
-      indirectAutoFilledRef.current = "";
-      vertretungFilledKeyRef.current = null;
-    }
-    // Start/End are owned by the Stundenplan effect below, not reset here.
-  }, [open, defaultDate]);
 
   // The Berlin date when the form opened. On a page left open overnight
   // `todayIso` moves on, but the form keeps its date so nothing typed is lost.
@@ -328,8 +350,9 @@ export function NewEntrySheet({
   }, [open, type, workVariant, dayAssignedChildren]);
 
   // When the admin (or a prior submission) has set up exactly one Vertretung for
-  // the day, pre-fill its name, times and ±15 flags so the SB usually only has
-  // to confirm — mirroring the indirect prefill and the Vertretung quick-picks.
+  // the day, pre-fill its name, the times of its first block without an entry
+  // and its ±15 flags so the SB usually only has to confirm — mirroring the
+  // indirect prefill and the Vertretung quick-picks.
   // Filling once per (date, child) context means we never fight an edit the SB
   // makes afterwards, and `pickedTimesRef` keeps the debounce lookup from
   // clobbering the exact block times.
@@ -416,6 +439,37 @@ export function NewEntrySheet({
     inPool,
     poolSchoolOff,
   ]);
+
+  // Start and End are shared by every kind of work, and "Direkt" fills in its
+  // own times. Leaving "Vertretung" keeps its times; coming back on the same
+  // day, with a name entered, brings them back (a filled-in or picked block,
+  // or typed times). Otherwise the child's name came back with Direkt's times
+  // (08:00–17:00 without a Stundenplan): the fill-in runs only once per day
+  // and child. `pickedTimesRef` keeps the name lookup, which runs again on
+  // the way back, from moving them.
+  const chooseWorkVariant = (next: WorkVariant) => {
+    if (workVariant === "VERTRETUNG") {
+      vertretungTimesRef.current = {
+        date,
+        name: vertretungChildName,
+        startTime,
+        endTime,
+      };
+    } else if (next === "VERTRETUNG") {
+      const kept = vertretungTimesRef.current;
+      if (
+        kept &&
+        kept.date === date &&
+        kept.name === vertretungChildName &&
+        kept.name.trim().length >= 2
+      ) {
+        pickedTimesRef.current = true;
+        setStartTime(kept.startTime);
+        setEndTime(kept.endTime);
+      }
+    }
+    setWorkVariant(next);
+  };
 
   const toggleChild = (id: string) => {
     setChildIds((cur) =>
@@ -565,6 +619,32 @@ export function NewEntrySheet({
       clearTimeout(handle);
     };
   }, [open, type, workVariant, vertretungChildName, date]);
+
+  // Each opening starts afresh. This effect comes after the effects that fill
+  // the form in: on the render that opens the form they still see the state
+  // of the last opening, so a form closed on "Vertretung" would fill in a
+  // Vertretung (and mark it as filled in) before this reset, and the
+  // Vertretung picked next would keep the wrong times. Running last, the
+  // reset undoes that.
+  useEffect(() => {
+    if (open) {
+      setDate(formatIsoDateUtc(defaultDate));
+      setType(EventType.WORK);
+      setWorkVariant("OWN");
+      setSickTarget(null);
+      setSickChildId(null);
+      setNote("");
+      setVertretungChildName("");
+      setIndirectChildName("");
+      setVertretungQuarter(null);
+      setVertretungSchoolOff(null);
+      pickedTimesRef.current = false;
+      indirectAutoFilledRef.current = "";
+      vertretungFilledKeyRef.current = null;
+      vertretungTimesRef.current = null;
+    }
+    // Start/End are owned by the Stundenplan effect above, not reset here.
+  }, [open, defaultDate]);
 
   const submitWithSignature = async (pngBase64: string) => {
     setSubmitting(true);
@@ -907,7 +987,7 @@ export function NewEntrySheet({
                     <Button
                       type="button"
                       variant={workVariant === "OWN" ? "default" : "outline"}
-                      onClick={() => setWorkVariant("OWN")}
+                      onClick={() => chooseWorkVariant("OWN")}
                       className="h-10 text-xs sm:text-sm"
                     >
                       <Briefcase className="size-3.5" /> Direkt
@@ -917,7 +997,7 @@ export function NewEntrySheet({
                       variant={
                         workVariant === "VERTRETUNG" ? "default" : "outline"
                       }
-                      onClick={() => setWorkVariant("VERTRETUNG")}
+                      onClick={() => chooseWorkVariant("VERTRETUNG")}
                       className={cn(
                         "h-10 text-xs sm:text-sm",
                         workVariant === "VERTRETUNG" &&
@@ -931,7 +1011,7 @@ export function NewEntrySheet({
                       variant={
                         workVariant === "INDIRECT" ? "default" : "outline"
                       }
-                      onClick={() => setWorkVariant("INDIRECT")}
+                      onClick={() => chooseWorkVariant("INDIRECT")}
                       className="h-10 text-xs sm:text-sm"
                     >
                       <FileText className="size-3.5" /> Indirekt

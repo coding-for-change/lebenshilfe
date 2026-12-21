@@ -21,7 +21,7 @@ import {
   listPools,
   listSignedPoolWork,
   lockPoolForDeletion,
-  runInPoolTransaction,
+  runInPoolDeletionTransaction,
   setPoolAssistants,
   setPoolChildren,
   updatePool,
@@ -95,7 +95,7 @@ export const PoolsFacade = {
   async delete(id: string, input: DeletePoolInput = {}) {
     const parsed = DeletePoolSchema.parse(input);
     const confirmed = matchesPoolDeletionConfirmation(parsed.confirmation);
-    await runInPoolTransaction(async (tx) => {
+    await runInPoolDeletionTransaction(async (tx) => {
       if (!(await lockPoolForDeletion(id, tx))) {
         throw new UserError("Pool nicht gefunden.");
       }
@@ -118,7 +118,7 @@ export const PoolsFacade = {
    */
   async setChildren(poolId: string, childIds: string[]) {
     await runInMembersTransaction(async (tx) => {
-      if (!(await lockPool(poolId, tx))) {
+      if (!(await lockPool(tx, poolId))) {
         throw new UserError("Pool nicht gefunden.");
       }
       if ((await lockChildrenAndListUnknown(childIds, tx)).length > 0) {
@@ -133,7 +133,7 @@ export const PoolsFacade = {
   /** Like `setChildren`, for the pool's Schulbegleiter (profile ids). */
   async setAssistants(poolId: string, profileIds: string[]) {
     await runInMembersTransaction(async (tx) => {
-      if (!(await lockPool(poolId, tx))) {
+      if (!(await lockPool(tx, poolId))) {
         throw new UserError("Pool nicht gefunden.");
       }
       if ((await lockProfilesAndListUnknown(profileIds, tx)).length > 0) {

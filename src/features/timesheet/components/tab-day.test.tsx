@@ -32,6 +32,10 @@ const actions = vi.hoisted(() => ({
   deleteOwnVertretungRequest: vi.fn(),
 }));
 vi.mock("../actions", () => ({ deleteEventAction: actions.deleteEvent }));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+}));
 vi.mock("@/features/children/actions", () => ({
   cancelChildSickAction: actions.cancelChildSick,
 }));

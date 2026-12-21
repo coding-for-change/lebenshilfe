@@ -143,7 +143,7 @@ async function assertNoOverlappingEntry(
   db?: Db,
 ) {
   const [existing] = await findOverlappingEntries(slot, db);
-  if (existing) throw new UserError(overlapRefusal(existing, to));
+  if (existing) throw new UserError(overlapRefusal(existing, to, "child"));
 }
 
 /**

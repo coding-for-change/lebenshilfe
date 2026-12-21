@@ -409,10 +409,10 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   const handleRestore = (e: WorkEvent) => {
     startTransition(async () => {
       try {
-        const { withdrawals } = await runAction(
+        const { withdrawals, handedOverMonth } = await runAction(
           previewRestoreWorkEventAsAdminAction(e.id),
         );
-        const question = restoreQuestion(e, withdrawals);
+        const question = restoreQuestion(e, withdrawals, handedOverMonth);
         if (question && !confirm(question)) return;
         await runAction(restoreWorkEventAsAdminAction(e.id, withdrawals));
         toast.success(

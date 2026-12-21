@@ -91,6 +91,7 @@ import {
   findHolidayOfPool,
   findOverlappingEntries,
   listOpenCorrectionsOf,
+  findHandedOverMonthOf,
   listOtherLiveVersions,
   runInChildTransaction,
   runInEntryTransaction,
@@ -133,7 +134,11 @@ import { formatDate, formatIsoDateUtc, formatMonthYearLong } from "@/lib/utils";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import type { RestoreWithdrawal } from "./restore-question";
-import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+import {
+  overlapRefusal,
+  placeOfSlot,
+  type EntrySlot,
+} from "@/lib/entry-overlap";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
 import {
   addDays,
@@ -240,11 +245,27 @@ async function deleteReplacedSignatureImage(
 /**
  * Refuses an admin's entry, correction or restore that would give the
  * Schulbegleiter a second live entry for the child at an overlapping time
- * (#412). Call it in the transaction that writes, after the child's lock.
+ * (#412), or in the pool (decided 2026-12-21). Call it in the transaction
+ * that writes, after the lock of the child or the pool.
  */
 async function assertNoOverlappingEntry(tx: Db, slot: EntrySlot) {
   const [existing] = await findOverlappingEntries(slot, tx);
-  if (existing) throw new UserError(overlapRefusal(existing, "admin"));
+  if (existing) {
+    throw new UserError(overlapRefusal(existing, "admin", placeOfSlot(slot)));
+  }
+}
+
+/**
+ * Where an entry takes its time, for the overlap check: its child, or for
+ * pool work its pool. Null for an entry with neither (a sick day, or pool
+ * work whose pool was deleted), which takes no one's time.
+ */
+function placeOfEntry(
+  entry: Pick<Event, "childId" | "poolId">,
+): { childId: string } | { poolId: string } | null {
+  if (entry.childId) return { childId: entry.childId };
+  if (entry.poolId) return { poolId: entry.poolId };
+  return null;
 }
 
 /**
@@ -298,12 +319,42 @@ async function checkCorrectionTakeBack(
   correction: Event | null,
   db?: Db,
   cannot: string = CANNOT_TAKE_BACK,
+  forSchulbegleiter = false,
 ): Promise<{ predecessor: Event } | { refusal: string }> {
   if (!correction) return { refusal: "Eintrag nicht gefunden." };
-  const refuse = (why: string) => ({ refusal: `${cannot} ${why}` });
-  if (correction.deleted) return refuse("Sie ist gelöscht.");
+  // The reasons speak to whoever withdraws: an admin is told what to clear up,
+  // the Schulbegleiter whom to turn to ("Ablehnen", #414).
+  const toAdmin = (why: string) => `${cannot} ${why}`;
+  const refuse = (why: string) => ({
+    refusal: toAdmin(
+      forSchulbegleiter
+        ? `${why} Bitte wenden Sie sich an die Verwaltung.`
+        : why,
+    ),
+  });
+  // For the Schulbegleiter first what the entry is: a signed or deleted entry
+  // that is no correction is not "a correction already confirmed".
+  if (forSchulbegleiter && !correction.replacesEventId) {
+    return refuse("Dieser Eintrag ist keine Korrektur.");
+  }
+  if (correction.deleted) {
+    return {
+      refusal: toAdmin(
+        // Whoever deleted it: the admin's take-back or their own rejection.
+        forSchulbegleiter
+          ? "Die Korrektur wurde bereits zurückgenommen."
+          : "Sie ist gelöscht.",
+      ),
+    };
+  }
   if (correction.signatureKey) {
-    return refuse("Die Schulbegleitung hat sie schon bestätigt.");
+    return {
+      refusal: toAdmin(
+        forSchulbegleiter
+          ? "Sie haben die Korrektur bereits bestätigt."
+          : "Die Schulbegleitung hat sie schon bestätigt.",
+      ),
+    };
   }
   const predecessor = correction.replacesEventId
     ? await findEventById(correction.replacesEventId, db)
@@ -319,7 +370,11 @@ async function checkCorrectionTakeBack(
   if (versions.some((v) => v.id !== correction.id && !v.deleted)) {
     return refuse("Von diesem Eintrag gilt noch eine andere Version.");
   }
-  if (!correction.childId) return refuse("Sie gehört zu keinem Kind.");
+  if (!correction.childId) {
+    return forSchulbegleiter
+      ? refuse("Die Korrektur gehört zu keinem Kind.")
+      : refuse("Sie gehört zu keinem Kind.");
+  }
   const overlapping = await findOverlappingEntries(
     {
       userId: predecessor.userId,
@@ -333,9 +388,13 @@ async function checkCorrectionTakeBack(
     db,
   );
   if (overlapping.length > 0) {
-    return refuse(
-      "Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.",
-    );
+    return {
+      refusal: toAdmin(
+        forSchulbegleiter
+          ? "Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte wenden Sie sich an die Verwaltung."
+          : "Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.",
+      ),
+    };
   }
   return { predecessor };
 }
@@ -343,7 +402,8 @@ async function checkCorrectionTakeBack(
 /**
  * Withdraws a correction and brings back the signed entry it replaced, with
  * its signature (checkCorrectionTakeBack, takeBackCorrectionRows), in one
- * transaction that locks the child first (runInEntryTransaction): the checks
+ * transaction that locks the entry's child first (runInEntryTransaction; for
+ * pool work, which checkCorrectionTakeBack refuses, its pool): the checks
  * then see every entry of the child, also one being saved at that moment, and
  * an admin's restore or edit of the same entry waits instead of deadlocking.
  * With `schulbegleiterId` (a rejection) only that person's correction of
@@ -368,7 +428,12 @@ async function withdrawCorrection(
     ) {
       throw new UserError("Eintrag nicht gefunden.");
     }
-    const check = await checkCorrectionTakeBack(correction, tx, cannot);
+    const check = await checkCorrectionTakeBack(
+      correction,
+      tx,
+      cannot,
+      schulbegleiterId !== undefined,
+    );
     if ("refusal" in check) throw new UserError(check.refusal);
     if (
       schulbegleiterId !== undefined &&
@@ -1192,12 +1257,14 @@ export const ChildrenFacade = {
    * only one of the two times, so whether the end still lies after the start
    * is checked against the stored entry (#399), in the transaction that
    * writes it. So is whether the changed entry would overlap another of the
-   * Schulbegleiter's entries for the child (#412); the entry itself doesn't
-   * count, since the change replaces it. Direct work moved to a day the
-   * child's school is off is refused (#424), and so is pool work moved to a
-   * day the pool's school is off (decided 2026-12-21); an entry that already
-   * lies on such a day (stored before the rule) can still be corrected
-   * there. The transaction locks the child first (runInEntryTransaction).
+   * Schulbegleiter's entries for the child (#412), or for pool work another
+   * of their entries in the pool (decided 2026-12-21); the entry itself
+   * doesn't count, since the change replaces it. Direct work moved to a day
+   * the child's school is off is refused (#424), and so is pool work moved
+   * to a day the pool's school is off (decided 2026-12-21); an entry that
+   * already lies on such a day (stored before the rule) can still be
+   * corrected there. The transaction locks the child, or the pool, first
+   * (runInEntryTransaction).
    * The change is saved only if the entry is still the version the edit
    * dialog showed (`input.version`). A new or changed note may be at most
    * SHORT_TEXT_MAX_LENGTH characters (#401); a longer note stored before that
@@ -1247,14 +1314,11 @@ export const ChildrenFacade = {
         }
       }
       // A withdrawn entry is never edited (updateWorkEventAsAdmin refuses it).
-      if (
-        !existing.deleted &&
-        existing.childId &&
-        isBilledEntryType(existing.type)
-      ) {
+      const place = placeOfEntry(existing);
+      if (!existing.deleted && place && isBilledEntryType(existing.type)) {
         await assertNoOverlappingEntry(tx, {
+          ...place,
           userId: existing.userId,
-          childId: existing.childId,
           date: movedTo ?? existing.date,
           // Billed entries always have times; one without counts as the day.
           startTime: startTime ?? "00:00",
@@ -1289,10 +1353,12 @@ export const ChildrenFacade = {
   // `expectedWithdrawals` is what previewRestoreWorkEventAsAdmin told the
   // admin; when given and no longer true, nothing is restored.
   // A restore that would give the Schulbegleiter a second live entry for the
-  // child at an overlapping time is refused (#412). The entry's own other
-  // versions (rows linked through `replacesEventId`, both ways, a confirmed
-  // correction included) don't count: a restore withdraws them (decided for
-  // #396, option A), so they never stand next to it.
+  // child at an overlapping time is refused (#412), and so is one of pool
+  // work that would overlap another of their entries in the pool (decided
+  // 2026-12-21). The entry's own other versions (rows linked through
+  // `replacesEventId`, both ways, a confirmed correction included) don't
+  // count: a restore withdraws them (decided for #396, option A), so they
+  // never stand next to it.
   async restoreWorkEventAsAdmin(
     actor: AuditActor,
     id: string,
@@ -1308,15 +1374,12 @@ export const ChildrenFacade = {
       id,
       async (tx) => {
         const target = await findEventById(id, tx);
-        if (
-          target?.deleted &&
-          target.childId &&
-          isBilledEntryType(target.type)
-        ) {
+        const place = target && placeOfEntry(target);
+        if (target?.deleted && place && isBilledEntryType(target.type)) {
           const versions = await listEntryVersions(target, tx);
           await assertNoOverlappingEntry(tx, {
+            ...place,
             userId: target.userId,
-            childId: target.childId,
             date: target.date,
             startTime: target.startTime ?? "00:00",
             endTime: target.endTime ?? "24:00",
@@ -1336,21 +1399,32 @@ export const ChildrenFacade = {
    * What a restore of `id` would withdraw (#396): the other live versions of
    * the entry, with who they belong to, their day and times, whether they are
    * signed (confirmed) and whether they are a correction. The admin's restore
-   * question names them; an empty list leaves it as it is.
+   * question names them; an empty list leaves it as it is. Also the month of
+   * the restored entry when its Schulbegleiter has already handed it over to
+   * the teacher: the restored entry is not in the month sum they signed, so
+   * the question says so (a warning only, the restore stays allowed).
    */
   async previewRestoreWorkEventAsAdmin(id: string) {
     const versions = await listOtherLiveVersions(id);
-    return versions.map(
-      (v): RestoreWithdrawal => ({
-        id: v.id,
-        userName: v.user.name,
-        date: formatIsoDateUtc(v.date),
-        startTime: v.startTime,
-        endTime: v.endTime,
-        confirmed: v.signatureKey !== null,
-        isCorrection: v.replacesEventId !== null,
-      }),
-    );
+    const entry = await findEventById(id);
+    const handedOverMonth =
+      entry && isBilledEntryType(entry.type)
+        ? await findHandedOverMonthOf(entry.userId, entry.date)
+        : null;
+    return {
+      withdrawals: versions.map(
+        (v): RestoreWithdrawal => ({
+          id: v.id,
+          userName: v.user.name,
+          date: formatIsoDateUtc(v.date),
+          startTime: v.startTime,
+          endTime: v.endTime,
+          confirmed: v.signatureKey !== null,
+          isCorrection: v.replacesEventId !== null,
+        }),
+      ),
+      handedOverMonth,
+    };
   },
 
   /**

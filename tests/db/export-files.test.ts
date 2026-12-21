@@ -274,13 +274,77 @@ describeDb("Kostenträger export: what the cost bearer receives", () => {
       "Einsatznachweis_Mia_Testkind_Sam_Beispiel_2026-11.csv",
       "Einsatznachweis_Mia_Testkind_Sam_Beispiel_2026-11_2.csv",
     ]);
-    // Each Sam's file holds their own hours: the one whose entry comes
-    // first in the month is listed first.
+    // Each Sam's file holds their own hours. Namesakes are ordered by their
+    // account id, so the plain name goes to the lower id.
+    const samSheets: Record<string, string[][]> = {
+      [sb.id]: [["Mo", "02.11.26", "08:00 - 12:00", "4,00", SB_NAME, ""]],
+      [namesake.id]: [["Di", "03.11.26", "09:00 - 11:00", "2,00", SB_NAME, ""]],
+    };
+    const [plain, numbered] = [sb.id, namesake.id].sort();
     expect(files.map((file) => csvMonth(file).billedDays)).toEqual([
       [["Mi", "04.11.26", "08:00 - 12:00", "4,00", "Anna Zweite", ""]],
-      [["Mo", "02.11.26", "08:00 - 12:00", "4,00", SB_NAME, ""]],
-      [["Di", "03.11.26", "09:00 - 11:00", "2,00", SB_NAME, ""]],
+      samSheets[plain],
+      samSheets[numbered],
     ]);
+  });
+
+  // Which namesake gets "_2" does not depend on who works first in the
+  // month, so the plain file name means the same person in every export.
+  it("gives each of two namesakes the same file name in every month, whoever works first", async () => {
+    const namesake = (await namedAssistant(SB_NAME)).user;
+    // October: Sam works first (2 h); November: the namesake does (3 h).
+    await signedEntry({
+      userId: sb.id,
+      childId,
+      date: "2026-10-05",
+      endTime: "10:00",
+    });
+    await signedEntry({
+      userId: namesake.id,
+      childId,
+      date: "2026-10-06",
+      endTime: "11:00",
+    });
+    await signedEntry({
+      userId: namesake.id,
+      childId,
+      date: "2026-11-02",
+      endTime: "11:00",
+    });
+    await signedEntry({
+      userId: sb.id,
+      childId,
+      date: "2026-11-03",
+      endTime: "10:00",
+    });
+    actAs(admin);
+
+    const sheets = async (month: { year: number; month: number }) =>
+      ok(
+        await generateCostBearerExportAction(
+          childExport(childId, {
+            scope: "per-assistant",
+            from: month,
+            to: month,
+          }),
+        ),
+      ).files;
+    const october = await sheets({ year: 2026, month: 10 });
+    const november = await sheets(NOVEMBER);
+
+    expect(october.map((f) => f.filename)).toEqual([
+      "Einsatznachweis_Mia_Testkind_Sam_Beispiel_2026-10.csv",
+      "Einsatznachweis_Mia_Testkind_Sam_Beispiel_2026-10_2.csv",
+    ]);
+    expect(november.map((f) => f.filename)).toEqual([
+      "Einsatznachweis_Mia_Testkind_Sam_Beispiel_2026-11.csv",
+      "Einsatznachweis_Mia_Testkind_Sam_Beispiel_2026-11_2.csv",
+    ]);
+    // The same person's hours behind each name in both months: Sam works
+    // 2 h a day, the namesake 3 h.
+    const hours = (files: { base64: string }[]) =>
+      files.map((file) => csvMonth(file).billedDays[0][3]);
+    expect(hours(october)).toEqual(hours(november));
   });
 
   // #413 (B9): the PDF embeds a Unicode font. File names stay ASCII: they

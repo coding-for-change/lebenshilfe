@@ -117,6 +117,63 @@ describe("renderPdf", () => {
     );
   });
 
+  // Text copied from macOS file names or some PDFs can store "ü" as "u" and
+  // a separate diaeresis. pdf-lib places no accents, so drawn that way the
+  // dots land on the next letter ("Mul̈ler"). The PDF draws the one letter.
+  it("prints a letter stored as base letter and separate accent as the one letter", async () => {
+    const { bytes } = await renderPdf(
+      document(
+        [
+          day({
+            schulbegleiter: "Müller",
+            bemerkungen: "Ausflug mit Dvořák",
+          }),
+        ],
+        {
+          subjectName: "Zoë Beispiel",
+          schulbegleiterName: "Müller",
+        },
+      ),
+    );
+
+    const [page] = await readPdf(bytes);
+    expect(page.lines).toContainEqual(["für:", "Zoë Beispiel"]);
+    expect(page.lines).toContainEqual(["SchulbegleiterIn:", "Müller"]);
+    expect(page.lines).toContainEqual([
+      "Mo",
+      "02.11.26",
+      "08:00 - 12:00",
+      "4,00",
+      "Müller",
+      "Ausflug mit Dvořák",
+    ]);
+  });
+
+  // The font has no emoji, arrows, ticks or Chinese. Such a character prints
+  // as the font's empty box (its .notdef glyph): the PDF is still made, the
+  // row keeps its hours, and the place of the character stays visible.
+  it("prints a character the font lacks as an empty box, and still makes the PDF", async () => {
+    const { bytes } = await renderPdf(
+      document([
+        day({
+          schulbegleiter: "李 Muster",
+          bemerkungen: "Schule → Hort ✓ 😊",
+        }),
+      ]),
+    );
+
+    const [page] = await readPdf(bytes);
+    expect(page.lines).toContainEqual([
+      "Mo",
+      "02.11.26",
+      "08:00 - 12:00",
+      "4,00",
+      "□ Muster",
+      "Schule □ Hort □ □",
+    ]);
+    expect(page.lines).toContainEqual(["Gesamt:", "4,00"]);
+  });
+
   it("cuts a long note to the longest start that fits its cell, followed by ...", async () => {
     const note = "Ausflug in den Tierpark mit Picknick. ".repeat(50).trim();
     const { bytes } = await renderPdf(document([day({ bemerkungen: note })]));

@@ -280,6 +280,22 @@ function buildMonth(
   };
 }
 
+/**
+ * The order of the "Pro Schulbegleiter" sheets: by name, and namesakes by
+ * their account id. So the same namesake comes first, and keeps the file name
+ * without "_2" (#413), in every export, whoever works first in the period.
+ */
+function bySheetOrder(
+  a: { userId: string; name: string },
+  b: { userId: string; name: string },
+): number {
+  return (
+    a.name.localeCompare(b.name, "de") ||
+    // The ids in plain character order, the same on every server.
+    Number(a.userId > b.userId) - Number(a.userId < b.userId)
+  );
+}
+
 function exportRange(request: {
   from: { year: number; month: number };
   to: { year: number; month: number };
@@ -451,9 +467,7 @@ export const CostBearerExportFacade = {
       );
     }
 
-    const sortedAssistants = [...byAssistant.values()].sort((a, b) =>
-      a.name.localeCompare(b.name, "de"),
-    );
+    const sortedAssistants = [...byAssistant.values()].sort(bySheetOrder);
 
     // Distribute the auffüllen budget across all assistants per month once,
     // so the per-sheet shares add up to the approved target.
@@ -531,10 +545,11 @@ export const CostBearerExportFacade = {
 
     const byAssistant = new Map<
       string,
-      { name: string; events: ExportEvent[] }
+      { userId: string; name: string; events: ExportEvent[] }
     >();
     for (const event of events) {
       const entry = byAssistant.get(event.userId) ?? {
+        userId: event.userId,
         name: event.user?.name ?? "Unbekannt",
         events: [],
       };
@@ -549,21 +564,19 @@ export const CostBearerExportFacade = {
     }
 
     return exportBuild(
-      [...byAssistant.values()]
-        .sort((a, b) => a.name.localeCompare(b.name, "de"))
-        .map((assistant) => ({
-          subjectName: pool.name,
-          schulbegleiterName: assistant.name,
-          months: months.map((marker) =>
-            buildMonth(
-              marker.year,
-              marker.month,
-              assistant.events,
-              null,
-              noQuarterHour,
-            ),
+      [...byAssistant.values()].sort(bySheetOrder).map((assistant) => ({
+        subjectName: pool.name,
+        schulbegleiterName: assistant.name,
+        months: months.map((marker) =>
+          buildMonth(
+            marker.year,
+            marker.month,
+            assistant.events,
+            null,
+            noQuarterHour,
           ),
-        })),
+        ),
+      })),
       events,
     );
   },

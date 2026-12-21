@@ -52,6 +52,8 @@ const DRAW_IMAGE = new RegExp(
 );
 const MATRIX = new RegExp(String.raw`((?:${NUMBER} ){6})cm`, "g");
 const BF_CHAR = /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g;
+/** The code of glyph 0, .notdef, in an embedded font. */
+const NOTDEF = "0000";
 
 type Matrix = [number, number, number, number, number, number];
 
@@ -127,6 +129,9 @@ function fontDecoders(page: PDFPage): Map<string, (hex: string) => string> {
     decoders.set(name.decodeText(), (hex) =>
       (hex.toLowerCase().match(/.{4}/g) ?? [])
         .map((code) => {
+          // Glyph 0 is the font's .notdef, the empty box it draws for a
+          // character it lacks (an emoji, Chinese): it reads as what it shows.
+          if (code === NOTDEF) return "□";
           const text = unicode.get(code) ?? "�";
           if (/\S/.test(text) && !hasOutline(code)) {
             throw new Error(

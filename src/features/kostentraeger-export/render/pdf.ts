@@ -82,11 +82,14 @@ async function readFonts(): Promise<[Buffer, Buffer]> {
 
 /**
  * Text for one line of a cell: line breaks and tabs become one space, and
- * control and format characters, which print nothing, are dropped. Every
- * other character prints as stored.
+ * control and format characters, which print nothing, are dropped. A letter
+ * stored as base letter and separate accent ("u" and a diaeresis) becomes the
+ * one letter ("ü"): pdf-lib places no accents, so drawn apart the accent
+ * would land on the next letter. Every other character prints as stored.
  */
 function pdfText(value: string): string {
   return value
+    .normalize("NFC")
     .replace(/\s+/g, " ")
     .replace(/[\p{Cc}\p{Cf}]/gu, "")
     .trim();

@@ -1,0 +1,409 @@
+"use client";
+import { runAction } from "@/lib/run-action";
+import type { ActionData } from "@/lib/action-result";
+
+import { useEffect, useState, useTransition } from "react";
+import { ChevronLeft, ChevronRight, Loader2, Plus } from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  createSickDayAsAdminAction,
+  deleteWorkEventAsAdminAction,
+  listSickDaysForSchoolAssistantAction,
+  takeBackCorrectionAsAdminAction,
+  updateSickDayAsAdminAction,
+} from "@/features/children/actions";
+import { currentMonthInBerlin, todayIsoBerlin } from "@/lib/dates";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
+import { formatDate, formatShortDateWithWeekday } from "@/lib/utils";
+
+// A Schulbegleiter's own sick days, on their page (decided 2026-12-21). An
+// admin enters a sick day, or changes its day and note; the Schulbegleiter
+// then signs it in "Änderungen bestätigen", and only then does it count. A
+// change of a signed sick day is a correction, which the Schulbegleiter can
+// reject and the admin can take back until it is confirmed.
+
+type SickDay = NonNullable<
+  ActionData<typeof listSickDaysForSchoolAssistantAction>
+>[number];
+
+type Loaded = {
+  /** Which year of which person the rows are, and the load they came from. */
+  key: string;
+  /** null: the person has no account yet (the invitation is open). */
+  rows: SickDay[] | null;
+  error: string | null;
+};
+
+type Props = {
+  profileId: string;
+  /** The Schulbegleiter's name, for the questions. */
+  name: string;
+};
+
+function statusOf(day: SickDay) {
+  if (day.signed) {
+    return {
+      label: "Unterschrieben",
+      tone: "border-emerald-200 text-emerald-700",
+    };
+  }
+  return {
+    label: day.canTakeBackCorrection
+      ? "Korrektur · Bestätigung ausstehend"
+      : "Bestätigung ausstehend",
+    tone: "border-amber-200 text-amber-700",
+  };
+}
+
+export function SchoolAssistantSickDays({ profileId, name }: Props) {
+  const [year, setYear] = useState(() => currentMonthInBerlin().year);
+  const [fetchGen, setFetchGen] = useState(0);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [editing, setEditing] = useState<SickDay | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [form, setForm] = useState({ date: "", note: "" });
+  const [isPending, startTransition] = useTransition();
+
+  const key = `${profileId}|${year}|${fetchGen}`;
+  useEffect(() => {
+    let cancelled = false;
+    runAction(listSickDaysForSchoolAssistantAction(profileId, year))
+      .then((rows) => {
+        if (!cancelled) setLoaded({ key, rows, error: null });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLoaded({
+          key,
+          rows: [],
+          error: err instanceof Error ? err.message : "Laden fehlgeschlagen.",
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [key, profileId, year]);
+
+  const current = loaded?.key === key ? loaded : null;
+  const reload = () => setFetchGen((n) => n + 1);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm({ date: todayIsoBerlin(), note: "" });
+    setDialogOpen(true);
+  };
+
+  const openEdit = (day: SickDay) => {
+    setEditing(day);
+    setForm({ date: day.date, note: day.note ?? "" });
+    setDialogOpen(true);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    startTransition(async () => {
+      try {
+        if (editing) {
+          await runAction(
+            updateSickDayAsAdminAction(editing.id, {
+              // The sick day as this dialog showed it: the save is refused if
+              // it changed since.
+              version: editing.version,
+              date: form.date,
+              note: form.note,
+            }),
+          );
+          toast.success(
+            "Krankheitstag geändert. Er zählt, sobald die Schulbegleitung die Änderung bestätigt hat.",
+          );
+        } else {
+          await runAction(
+            createSickDayAsAdminAction({
+              profileId,
+              date: form.date,
+              note: form.note,
+            }),
+          );
+          toast.success(
+            "Krankheitstag eingetragen. Er zählt, sobald die Schulbegleitung ihn bestätigt hat.",
+          );
+        }
+        setDialogOpen(false);
+        // Show the year of the saved day; this also loads the list again.
+        const savedYear = Number(form.date.slice(0, 4));
+        if (savedYear !== year) setYear(savedYear);
+        else reload();
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Speichern fehlgeschlagen.",
+        );
+      }
+    });
+  };
+
+  const handleDelete = (day: SickDay) => {
+    if (!confirm(`Krankheitstag am ${formatDate(day.date)} löschen?`)) return;
+    startTransition(async () => {
+      try {
+        await runAction(deleteWorkEventAsAdminAction(day.id));
+        toast.success("Krankheitstag gelöscht.");
+        reload();
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
+        );
+      }
+    });
+  };
+
+  // "Korrektur zurücknehmen": the change is withdrawn and the signed sick day
+  // it replaced counts again, with its signature.
+  const handleTakeBack = (day: SickDay) => {
+    if (
+      !confirm(
+        `Korrektur zurücknehmen?\n\nDie Änderung wird verworfen. Der ursprüngliche, unterschriebene Krankheitstag gilt wieder; ${name} muss nichts neu bestätigen.`,
+      )
+    ) {
+      return;
+    }
+    startTransition(async () => {
+      try {
+        await runAction(takeBackCorrectionAsAdminAction(day.id));
+        toast.success(
+          "Korrektur zurückgenommen. Der ursprüngliche, unterschriebene Krankheitstag gilt wieder.",
+        );
+        reload();
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Zurücknehmen fehlgeschlagen.",
+        );
+      }
+    });
+  };
+
+  return (
+    <section
+      aria-labelledby="sb-sick-days-title"
+      className="flex flex-col gap-3 rounded-lg border p-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3
+          id="sb-sick-days-title"
+          className="text-sm font-medium"
+        >
+          Krankheitstage
+        </h3>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Vorheriges Jahr"
+            onClick={() => setYear((y) => y - 1)}
+          >
+            <ChevronLeft />
+          </Button>
+          <span
+            className="min-w-12 text-center text-sm tabular-nums"
+            aria-live="polite"
+          >
+            {year}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Nächstes Jahr"
+            onClick={() => setYear((y) => y + 1)}
+          >
+            <ChevronRight />
+          </Button>
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Von der Verwaltung eingetragene oder geänderte Krankheitstage muss die
+        Schulbegleitung in der App bestätigen. Erst dann zählen sie.
+      </p>
+
+      {!current ? (
+        <p className="text-sm text-muted-foreground">Laden…</p>
+      ) : current.error ? (
+        <p
+          role="alert"
+          className="text-sm text-destructive"
+        >
+          {current.error}
+        </p>
+      ) : current.rows === null ? (
+        <p className="text-sm text-muted-foreground">
+          Krankheitstage lassen sich eintragen, sobald die Schulbegleitung ihre
+          Einladung angenommen hat.
+        </p>
+      ) : (
+        <>
+          {current.rows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Keine Krankheitstage im Jahr {year}.
+            </p>
+          ) : (
+            <ul
+              aria-label={`Krankheitstage ${year}`}
+              className="divide-y rounded-md border"
+            >
+              {current.rows.map((day) => {
+                const status = statusOf(day);
+                const label = formatDate(day.date);
+                return (
+                  <li
+                    key={day.id}
+                    className="flex flex-col gap-2 p-3 sm:flex-row sm:items-start sm:justify-between"
+                  >
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <span className="text-sm font-medium">
+                        {formatShortDateWithWeekday(day.date)}
+                      </span>
+                      <Badge
+                        variant="outline"
+                        className={`w-fit ${status.tone}`}
+                      >
+                        {status.label}
+                      </Badge>
+                      {day.note && (
+                        <p className="text-sm break-words text-muted-foreground">
+                          {day.note}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 flex-wrap gap-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        aria-label={`Krankheitstag am ${label} bearbeiten`}
+                        onClick={() => openEdit(day)}
+                        disabled={isPending}
+                      >
+                        Bearbeiten
+                      </Button>
+                      {day.canTakeBackCorrection ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          aria-label={`Korrektur am ${label} zurücknehmen`}
+                          onClick={() => handleTakeBack(day)}
+                          disabled={isPending}
+                        >
+                          Korrektur zurücknehmen
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          aria-label={`Krankheitstag am ${label} löschen`}
+                          onClick={() => handleDelete(day)}
+                          disabled={isPending}
+                        >
+                          Löschen
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="w-fit"
+            onClick={openCreate}
+          >
+            <Plus /> Krankheitstag eintragen
+          </Button>
+        </>
+      )}
+
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {editing ? "Krankheitstag bearbeiten" : "Krankheitstag eintragen"}
+            </DialogTitle>
+            <DialogDescription>
+              {editing?.signed
+                ? `Die Änderung zählt erst, wenn ${name} sie in der App bestätigt. Lehnt ${name} sie ab, gilt der bisherige, unterschriebene Krankheitstag wieder.`
+                : `${name} muss den Krankheitstag in der App bestätigen. Erst dann zählt er.`}
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={handleSubmit}
+            className="flex flex-col gap-4"
+          >
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="sick-day-date">Datum</Label>
+              <Input
+                id="sick-day-date"
+                type="date"
+                required
+                value={form.date}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, date: e.target.value }))
+                }
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="sick-day-note">Hinweis (optional)</Label>
+              {/* A longer note stored before the limit shows in full and can
+                  be saved unchanged (#401). */}
+              <Textarea
+                id="sick-day-note"
+                rows={3}
+                maxLength={SHORT_TEXT_MAX_LENGTH}
+                value={form.note}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, note: e.target.value }))
+                }
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDialogOpen(false)}
+                disabled={isPending}
+              >
+                Abbrechen
+              </Button>
+              <Button
+                type="submit"
+                disabled={isPending}
+              >
+                {isPending && <Loader2 className="animate-spin" />}
+                Speichern
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}

@@ -33,6 +33,7 @@ import {
   insertSickEvent,
   insertWorkEvents,
   findHolidayOfChild,
+  findOtherLiveSickDay,
   findHolidayOfPool,
   findOverlappingEntries,
   listAllEntriesForDataExport,
@@ -42,6 +43,7 @@ import {
   listPoolSchoolHolidays,
   runInChildTransaction,
   runInHandOverTransaction,
+  runInSickDayTransaction,
   signWorkEvents,
   type Db,
   softDeleteEventById,
@@ -60,6 +62,7 @@ import {
 import { openRequestsMessage } from "./open-requests";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
+import { sickDayTakenRefusal } from "@/lib/own-sick-day";
 
 /**
  * Refuses a new entry when the Schulbegleiter already has an entry for one
@@ -74,6 +77,19 @@ async function assertNoOverlappingEntry(slots: EntrySlot[], db?: Db) {
     if (existing) {
       throw new UserError(overlapRefusal(existing, "schulbegleiter"));
     }
+  }
+}
+
+/**
+ * Refuses a second own sick day for the same day (decided 2026-12-21),
+ * whoever entered the first: the Schulbegleiter, or an admin whose sick day
+ * still waits for their signature. Checked once before the signature is
+ * stored, so a refused report stores nothing, and again in the transaction
+ * that writes, after the person's lock (src/lib/own-sick-day.ts).
+ */
+async function assertNoOtherSickDay(userId: string, date: Date, db?: Db) {
+  if (await findOtherLiveSickDay({ userId, date }, db)) {
+    throw new UserError(sickDayTakenRefusal("schulbegleiter"));
   }
 }
 
@@ -304,17 +320,24 @@ export const TimesheetFacade = {
       return { createdCount: 1, signatureKey };
     }
 
+    await assertNoOtherSickDay(userId, date);
     const eventId = randomUUID();
     const signatureKey = `signatures/events/${userId}/${eventId}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    await insertSickEvent(
-      {
-        userId,
-        date,
-        note: parsed.note ?? null,
-        signatureKey,
-      },
-      actor,
+    await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+      runInSickDayTransaction(userId, async (tx) => {
+        await assertNoOtherSickDay(userId, date, tx);
+        await insertSickEvent(
+          {
+            userId,
+            date,
+            note: parsed.note ?? null,
+            signatureKey,
+          },
+          actor,
+          tx,
+        );
+      }),
     );
     return { createdCount: 1, signatureKey };
   },

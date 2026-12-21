@@ -20,8 +20,10 @@ import type {
   UpdateWorkEventInput,
   HistoryQuery,
   ExpectedRestoreWithdrawals,
+  SickDayInput,
+  UpdateSickDayInput,
 } from "./schemas";
-import { HistoryQuerySchema } from "./schemas";
+import { HistoryQuerySchema, SickDayYearSchema } from "./schemas";
 import { resolveHistoryPeriod, historyRange, monthOf } from "./history-period";
 import { UserError } from "@/lib/action-result";
 import { isoDateInBerlin, todayIsoBerlin } from "@/lib/dates";
@@ -30,6 +32,9 @@ import { formatIsoDateUtc } from "@/lib/utils";
 import { entryVersion } from "@/lib/entry-version";
 
 const ROUTE = "/admin/children";
+// The admin enters and corrects a Schulbegleiter's own sick days on the
+// Schulbegleiter's page (decided 2026-12-21).
+const SCHOOL_ASSISTANTS_ROUTE = "/admin/school-assistants";
 
 // A second sick report for a child and date that already has one is refused,
 // and the stored one stays as it is (#416, ChildrenFacade.addAbsence).
@@ -272,6 +277,55 @@ export const takeBackCorrectionAsAdminAction = serverAction(
     const actor = auditActor(await requireAdmin());
     await ChildrenFacade.takeBackCorrectionAsAdmin(actor, id);
     revalidatePath(ROUTE);
+    return { success: true as const };
+  },
+);
+
+// ----- A Schulbegleiter's own sick days, entered by an admin ----------------
+// (decided 2026-12-21). The admin enters and corrects them; the
+// Schulbegleiter signs them in "Änderungen bestätigen", or rejects a
+// correction (rejectCorrectionAction). Deleting one, taking back a
+// correction and restoring use the actions above, as for any entry.
+
+// The year's sick days of the Schulbegleiter with the profile `profileId`,
+// for the list on their page. Null for a profile whose invitation is open.
+export const listSickDaysForSchoolAssistantAction = serverAction(
+  async (profileId: string, year: number) => {
+    await requireAdmin();
+    const listed = await ChildrenFacade.listSickDaysOfSchoolAssistant(
+      profileId,
+      SickDayYearSchema.parse(year),
+    );
+    if (!listed) return null;
+    return listed.events.map((e) => ({
+      id: e.id,
+      // What the edit dialog sends back, so a save after a change in
+      // between is refused (updateSickDayAsAdmin).
+      version: entryVersion(e),
+      date: formatIsoDateUtc(e.date),
+      note: e.note,
+      signed: !!e.signatureKey,
+      // An admin's correction of a signed sick day that the Schulbegleiter
+      // has not confirmed yet and that can be taken back.
+      canTakeBackCorrection: listed.corrections.has(e.id),
+    }));
+  },
+);
+
+export const createSickDayAsAdminAction = serverAction(
+  async (input: SickDayInput) => {
+    const actor = auditActor(await requireAdmin());
+    await ChildrenFacade.createSickDayAsAdmin(actor, input);
+    revalidatePath(SCHOOL_ASSISTANTS_ROUTE);
+    return { success: true as const };
+  },
+);
+
+export const updateSickDayAsAdminAction = serverAction(
+  async (id: string, input: UpdateSickDayInput) => {
+    const actor = auditActor(await requireAdmin());
+    await ChildrenFacade.updateSickDayAsAdmin(actor, id, input);
+    revalidatePath(SCHOOL_ASSISTANTS_ROUTE);
     return { success: true as const };
   },
 );

@@ -15,6 +15,11 @@ import {
   findHolidayOfChild as findChildHoliday,
   findHolidayOfPool as findPoolHoliday,
 } from "@/lib/entry-holiday";
+import {
+  findOtherLiveSickDay as findOtherSickDay,
+  lockOwnSickDays,
+  type SickDaySlot,
+} from "@/lib/own-sick-day";
 import { isBilledEntryType } from "../billed-entries";
 import {
   entryAudit,
@@ -119,11 +124,12 @@ export async function runInChildTransaction<T>(
 
 /**
  * Runs `fn` in one transaction whose first statement locks the child of the
- * entry `id` (lockChildEntries). The child is read before the transaction
- * starts: a read inside it would fix the transaction's snapshot before the
- * lock is held, and later reads would miss entries added while it waited.
- * An entry's child never changes. Entries without a child (a sick day, pool
- * work) have no child to lock.
+ * entry `id` (lockChildEntries), or, for a sick day, the person's sick days
+ * (lockOwnSickDays): what its checks read. The entry is read before the
+ * transaction starts: a read inside it would fix the transaction's snapshot
+ * before the lock is held, and later reads would miss entries added while it
+ * waited. An entry's child, person and type never change. Pool work has no
+ * child to lock.
  */
 export async function runInEntryTransaction<T>(
   id: string,
@@ -131,11 +137,93 @@ export async function runInEntryTransaction<T>(
 ): Promise<T> {
   const entry = await prisma.event.findUnique({
     where: { id },
-    select: { childId: true },
+    select: { childId: true, userId: true, type: true },
   });
   return prisma.$transaction(async (tx) => {
     if (entry?.childId) await lockChildEntries(entry.childId, tx);
+    else if (entry?.type === EventType.SICK) {
+      await lockOwnSickDays(tx, entry.userId);
+    }
     return fn(tx);
+  });
+}
+
+/**
+ * Runs `fn` in one transaction whose first statement locks the person's sick
+ * days (src/lib/own-sick-day.ts): for a new sick day, which has no row to
+ * start from yet.
+ */
+export async function runInSickDayTransaction<T>(
+  userId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await lockOwnSickDays(tx, userId);
+    return fn(tx);
+  });
+}
+
+/**
+ * The person's live sick day on the slot's day, other than the slot's
+ * `excludeIds`, or null (src/lib/own-sick-day.ts).
+ */
+export async function findOtherLiveSickDay(slot: SickDaySlot, db: Db = prisma) {
+  return findOtherSickDay(db, slot);
+}
+
+/**
+ * The account of the Schulbegleiter with the profile `profileId`: null when
+ * there is no such profile, or its invitation is still open (no account
+ * yet, so no entries).
+ */
+export async function findSchoolAssistantUser(profileId: string) {
+  const profile = await prisma.schoolAssistantProfile.findUnique({
+    where: { id: profileId },
+    select: { userId: true },
+  });
+  return profile?.userId ?? null;
+}
+
+/**
+ * An own sick day an admin enters for a Schulbegleiter (decided 2026-12-21):
+ * unsigned, so it waits in the Schulbegleiter's "Änderungen bestätigen" and
+ * counts once they sign it. Its audit record has the date and whether there
+ * is a note, never the note. Runs in the caller's transaction, which locked
+ * the person first (runInSickDayTransaction).
+ */
+export async function createSickDayAsAdmin(
+  input: { userId: string; date: Date; note: string | null },
+  actor: AuditActor,
+  tx: Db,
+) {
+  const event = await tx.event.create({
+    data: {
+      userId: input.userId,
+      childId: null,
+      type: EventType.SICK,
+      date: input.date,
+      startTime: null,
+      endTime: null,
+      note: input.note,
+    },
+  });
+  await recordAudit(tx, entryAudit("ENTRY_CREATED", actor, event));
+  return event;
+}
+
+/**
+ * A person's live sick days from `from` (inclusive) to `to` (exclusive), by
+ * day, for the admin's list on the Schulbegleiter's page.
+ */
+export async function listSickDaysOfUser(userId: string, from: Date, to: Date) {
+  return prisma.event.findMany({
+    where: {
+      userId,
+      type: EventType.SICK,
+      deleted: false,
+      date: { gte: from, lt: to },
+    },
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
   });
 }
 

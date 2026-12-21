@@ -21,6 +21,11 @@ import {
   runInHandOverTransaction as runInHandOverLock,
 } from "@/lib/month-handover";
 import {
+  findOtherLiveSickDay as findOtherSickDay,
+  lockOwnSickDays,
+  type SickDaySlot,
+} from "@/lib/own-sick-day";
+import {
   WEEKDAYS,
   emptyAssignmentsByWeekday,
   type AssignmentsByWeekday,
@@ -91,13 +96,15 @@ export async function getEventsForUserInRange(
 
 /**
  * The entries that wait for the Schulbegleiter's confirming signature: live
- * work and indirect entries without one, because an admin created, corrected
- * or restored them. They are billed only once confirmed (signWorkEvents). The
- * list and the signing share this condition, so every listed entry can be
- * confirmed.
+ * work and indirect entries and own sick days without one, because an admin
+ * created, corrected or restored them. They are billed, or counted as sick
+ * days, only once confirmed (signWorkEvents). The list and the signing share
+ * this condition, so every listed entry can be confirmed. A sick day joined
+ * on 2026-12-21, when admins began to enter and correct them; before, every
+ * sick day was the Schulbegleiter's own and signed.
  */
 const AWAITING_CONFIRMATION = {
-  type: { in: [EventType.WORK, EventType.INDIRECT] },
+  type: { in: [EventType.WORK, EventType.INDIRECT, EventType.SICK] },
   signatureKey: null,
   deleted: false,
 } satisfies Prisma.EventWhereInput;
@@ -191,6 +198,29 @@ export async function runInHandOverTransaction<T>(
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
   return runInHandOverLock(prisma, userId, fn);
+}
+
+/**
+ * Runs `fn` in one transaction whose first statement locks the person's sick
+ * days (src/lib/own-sick-day.ts): a new own sick day, checked for another on
+ * the same day.
+ */
+export async function runInSickDayTransaction<T>(
+  userId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await lockOwnSickDays(tx, userId);
+    return fn(tx);
+  });
+}
+
+/**
+ * The person's live sick day on the slot's day, other than the slot's
+ * `excludeIds`, or null (src/lib/own-sick-day.ts).
+ */
+export async function findOtherLiveSickDay(slot: SickDaySlot, db: Db = prisma) {
+  return findOtherSickDay(db, slot);
 }
 
 /**
@@ -364,6 +394,7 @@ export async function insertSickEvent(
     signatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
   return insertEventWithAudit(
     {
@@ -377,6 +408,7 @@ export async function insertSickEvent(
       signatureKey: args.signatureKey,
     },
     actor,
+    db,
   );
 }
 

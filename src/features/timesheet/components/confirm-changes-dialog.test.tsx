@@ -107,6 +107,45 @@ describe("ConfirmChangesDialog", () => {
     expect(correction).not.toHaveTextContent(/-\d+h/);
   });
 
+  // An own sick day an admin entered or changed (decided 2026-12-21): no
+  // child and no times, but its day and who changed it.
+  it("names a sick day by its day, and says whether the admin entered or changed it", () => {
+    renderDialog([
+      {
+        ...CORRECTION,
+        id: "sick-entered",
+        type: "SICK",
+        date: new Date("2026-11-03T00:00:00.000Z"),
+        startTime: null,
+        endTime: null,
+        note: null,
+        child: null,
+      },
+      {
+        ...CORRECTION,
+        id: "sick-changed",
+        type: "SICK",
+        date: new Date("2027-01-05T00:00:00.000Z"),
+        startTime: null,
+        endTime: null,
+        note: "Attest liegt vor",
+        child: null,
+        isCorrection: true,
+      },
+    ]);
+
+    const [entered, changed] = within(confirmDialog()).getAllByRole("listitem");
+    expect(entered).toHaveTextContent(
+      /^Krankheitstag am 3\. November 2026 \(von der Verwaltung eingetragen\)$/,
+    );
+    expect(
+      within(entered).queryByRole("button", { name: "Ablehnen" }),
+    ).not.toBeInTheDocument();
+    expect(changed).toHaveTextContent(
+      /^Krankheitstag am 5\. Januar 2027 \(von der Verwaltung geändert\)Attest liegt vorAblehnen$/,
+    );
+  });
+
   it("speaks of one entry in the singular", () => {
     renderDialog([CORRECTION]);
 
@@ -231,6 +270,23 @@ describe.each(NON_BERLIN_TIME_ZONES)(
         within(confirmDialog()).getAllByRole("listitem");
       expect(correction).toHaveTextContent("Montag, 2. November 2026");
       expect(indirect).toHaveTextContent("Montag, 4. Januar 2027");
+    });
+
+    it("shows a sick day's own day and year", () => {
+      renderDialog([
+        {
+          ...CORRECTION,
+          type: "SICK",
+          date: new Date("2027-01-01T00:00:00.000Z"),
+          startTime: null,
+          endTime: null,
+          child: null,
+        },
+      ]);
+
+      expect(within(confirmDialog()).getByRole("listitem")).toHaveTextContent(
+        "Krankheitstag am 1. Januar 2027",
+      );
     });
   },
 );

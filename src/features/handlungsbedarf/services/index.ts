@@ -91,6 +91,8 @@ export async function findVertretungenInRange(from: Date, to: Date) {
     select: {
       childId: true,
       date: true,
+      // Whom it replaces; null = everyone assigned that day (older data).
+      replacedProfileId: true,
       child: { select: { firstName: true, lastName: true } },
       substituteProfile: { select: { userId: true, name: true } },
     },

@@ -323,18 +323,28 @@ export const createVertretungAction = serverAction(
 );
 
 export const updateVertretungAction = serverAction(
-  async (childId: string, date: string, input: UpdateVertretungInput) => {
+  async (
+    childId: string,
+    date: string,
+    input: UpdateVertretungInput,
+    replacedProfileId?: string | null,
+  ) => {
     await requireAdmin();
-    await ChildrenFacade.updateVertretung(childId, date, input);
+    await ChildrenFacade.updateVertretung(
+      childId,
+      date,
+      input,
+      replacedProfileId,
+    );
     revalidatePath(ROUTE);
     return { success: true as const };
   },
 );
 
 export const deleteVertretungAction = serverAction(
-  async (childId: string, date: string) => {
+  async (childId: string, date: string, replacedProfileId?: string | null) => {
     await requireAdmin();
-    await ChildrenFacade.deleteVertretung(childId, date);
+    await ChildrenFacade.deleteVertretung(childId, date, replacedProfileId);
     revalidatePath(ROUTE);
     return { success: true as const };
   },

@@ -119,6 +119,23 @@ async function zuweisungOn(childId: string, profileId: string, date: string) {
   return day.blocks.map((b) => [b.startTime, b.endTime]);
 }
 
+/**
+ * The Vertretung rows of a child on a date, as [replaced, substitute, start,
+ * end] (replaced null = everyone).
+ */
+async function vertretungRows(childId: string, date: string) {
+  const rows = await prisma.childVertretung.findMany({
+    where: { childId, date: dateOnly(date) },
+    orderBy: [{ replacedProfileId: "asc" }, { startTime: "asc" }],
+  });
+  return rows.map((r) => [
+    r.replacedProfileId,
+    r.substituteProfileId,
+    r.startTime,
+    r.endTime,
+  ]);
+}
+
 /** The Vertretung blocks of a child on a date, as [substitute, start, end]. */
 async function vertretungBlocks(childId: string, date: string) {
   const rows = await prisma.childVertretung.findMany({
@@ -1377,6 +1394,176 @@ describeDb("children: plan", () => {
 
       expect(result.ok).toBe(false);
       expect(await databaseSnapshot()).toEqual(before);
+    });
+  });
+
+  describe("Vertretung for one Schulbegleiter", () => {
+    // Monday 16 November: the child is at school 08:00-12:00 and
+    // 13:00-15:00; `profile` is assigned 08:00-12:00, `other` 10:00-14:00.
+    const DAY = "2026-11-16";
+
+    async function fixture() {
+      const f = await planFixture();
+      await createSchedule(f.child.id, {
+        weekday: 0,
+        startTime: "13:00",
+        endTime: "15:00",
+      });
+      await assign(f.child.id, f.other.profile.id, 0, {
+        startTime: "10:00",
+        endTime: "14:00",
+      });
+      const third = await createSchoolAssistant();
+      actAs(admin);
+      const replace = (
+        replacedProfileId: string,
+        substituteProfileId: string,
+        date = DAY,
+      ) =>
+        createVertretungAction({
+          childId: f.child.id,
+          substituteProfileId,
+          replacedProfileId,
+          date,
+        });
+      return { ...f, third, replace };
+    }
+
+    it("covers the replaced Schulbegleiter's Zuweisung within the Stundenplan, one Vertretung each", async () => {
+      const { child, profile, other, substitute, third, replace } =
+        await fixture();
+
+      ok(await replace(profile.id, substitute.profile.id));
+      ok(await replace(other.profile.id, third.profile.id));
+
+      expect(await vertretungRows(child.id, DAY)).toEqual(
+        [
+          [profile.id, substitute.profile.id, "08:00", "12:00"],
+          [other.profile.id, third.profile.id, "10:00", "12:00"],
+          [other.profile.id, third.profile.id, "13:00", "14:00"],
+        ].sort((a, b) => a[0].localeCompare(b[0])),
+      );
+      expect(await mayBook(third.user.id, child.id, DAY)).toBe(true);
+    });
+
+    it.each<[string, RegExp]>([
+      [
+        "someone not assigned that date",
+        /ist dem Kind an diesem Tag nicht zugewiesen/,
+      ],
+      ["the substitute themselves", /nicht selbst vertreten/],
+      [
+        "someone who already has a Vertretung that date",
+        /schon eine Vertretung/,
+      ],
+      [
+        "someone on a date whose Vertretung replaces everyone",
+        /schon eine Vertretung/,
+      ],
+      ["someone with no Stundenplan time to cover", /nichts zu vertreten/],
+    ])("refuses to replace %s, and stores nothing", async (why, message) => {
+      const { child, profile, other, substitute, third, replace } =
+        await fixture();
+      let call: () => ReturnType<typeof replace>;
+      switch (why) {
+        case "someone not assigned that date":
+          call = () => replace(other.profile.id, third.profile.id, TUESDAY);
+          break;
+        case "the substitute themselves":
+          call = () => replace(profile.id, profile.id);
+          break;
+        case "someone who already has a Vertretung that date":
+          ok(await replace(profile.id, substitute.profile.id));
+          call = () => replace(profile.id, third.profile.id);
+          break;
+        case "someone on a date whose Vertretung replaces everyone":
+          // The fixture's Vertretung on 9 November replaces everyone.
+          call = () => replace(profile.id, third.profile.id, NEXT_MONDAY);
+          break;
+        default:
+          await prisma.assignmentDay.create({
+            data: {
+              childId: child.id,
+              profileId: profile.id,
+              date: dateOnly(DAY),
+              blocks: { create: { startTime: "16:00", endTime: "17:00" } },
+            },
+          });
+          call = () => replace(profile.id, third.profile.id);
+      }
+      const before = await databaseSnapshot();
+
+      const result = await call();
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toMatch(message);
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+
+    it("changes and deletes only the Vertretung of the given replaced Schulbegleiter", async () => {
+      const { child, profile, other, substitute, third, replace } =
+        await fixture();
+      ok(await replace(profile.id, substitute.profile.id));
+      ok(await replace(other.profile.id, third.profile.id));
+
+      ok(
+        await updateVertretungAction(
+          child.id,
+          DAY,
+          { substituteProfileId: third.profile.id },
+          profile.id,
+        ),
+      );
+      ok(await deleteVertretungAction(child.id, DAY, other.profile.id));
+
+      expect(await vertretungRows(child.id, DAY)).toEqual([
+        [profile.id, third.profile.id, "08:00", "12:00"],
+      ]);
+    });
+
+    it("follows the Zuweisung and the Stundenplan when they change, each Vertretung on its own", async () => {
+      const { child, profile, other, substitute, third, replace } =
+        await fixture();
+      ok(await replace(profile.id, substitute.profile.id));
+      ok(await replace(other.profile.id, third.profile.id));
+      const rowsOf = async (replaced: string) =>
+        (await vertretungRows(child.id, DAY))
+          .filter((r) => r[0] === replaced)
+          .map((r) => r.slice(1));
+
+      ok(
+        await changeAssignmentAction({
+          childId: child.id,
+          profileId: other.profile.id,
+          date: DAY,
+          scope: "day",
+          blocks: [{ startTime: "12:00", endTime: "15:00" }],
+        }),
+      );
+
+      expect(await rowsOf(other.profile.id)).toEqual([
+        [third.profile.id, "13:00", "15:00"],
+      ]);
+      expect(await rowsOf(profile.id)).toEqual([
+        [substitute.profile.id, "08:00", "12:00"],
+      ]);
+
+      ok(
+        await setDayScheduleAction({
+          childId: child.id,
+          date: DAY,
+          blocks: [{ startTime: "09:00", endTime: "11:00" }],
+        }),
+      );
+
+      expect(await rowsOf(profile.id)).toEqual([
+        [substitute.profile.id, "09:00", "11:00"],
+      ]);
+      // Nothing of the other one's Zuweisung is left to cover: their
+      // Vertretung keeps its times and stays recorded.
+      expect(await rowsOf(other.profile.id)).toEqual([
+        [third.profile.id, "13:00", "15:00"],
+      ]);
     });
   });
 

@@ -30,8 +30,9 @@ import {
 // Krankheitsfälle (listKrankheitFlags):
 // - SB_SICK_NO_SUBSTITUTE: a Schulbegleiter is sick and a child they are
 //   assigned to that date (Zuweisung version in effect, or the date's own
-//   change) has no Vertretung that day, unless the child's Stundenplan of
-//   the date lies outside the Zuweisung;
+//   change) has no Vertretung for them that day (one replacing them, or an
+//   older one replacing everyone), unless the child's Stundenplan of the
+//   date lies outside the Zuweisung;
 // - SUBSTITUTE_ALSO_SICK: the Vertretung's substitute is sick that day;
 // - CHILD_ABSENT_BUT_WORK_BOOKED: a child is absent, but work is booked;
 // - CHILD_ABSENT_INFO: a child is absent, nothing booked.
@@ -198,6 +199,32 @@ describeDb("Handlungsbedarf", () => {
       await sickDay(user.id, MON);
       await createVertretung(mia.id, substitute.profile.id, { date: MON });
       await createVertretung(ben.id, substitute.profile.id, { date: TUE });
+
+      expect(
+        summary(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)),
+      ).toEqual([["SB_SICK_NO_SUBSTITUTE", MON, "Ben Muster"]]);
+    });
+
+    it("is cleared only by a Vertretung for the sick Schulbegleiter, not by one for another", async () => {
+      const sick = await createSchoolAssistant();
+      const colleague = await createSchoolAssistant();
+      const substitute = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      const ben = await child("Ben", "Muster");
+      for (const c of [mia, ben]) {
+        await assign(c.id, sick.profile.id, 0);
+        await assign(c.id, colleague.profile.id, 0);
+      }
+      await sickDay(sick.user.id, MON);
+      // Mia's Vertretung replaces the sick one, Ben's their colleague.
+      await createVertretung(mia.id, substitute.profile.id, {
+        date: MON,
+        replacedProfileId: sick.profile.id,
+      });
+      await createVertretung(ben.id, substitute.profile.id, {
+        date: MON,
+        replacedProfileId: colleague.profile.id,
+      });
 
       expect(
         summary(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)),

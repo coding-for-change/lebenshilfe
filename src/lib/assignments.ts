@@ -102,6 +102,21 @@ export function effectiveSpans(
   return unionSpans(windows.filter((w) => !isWholeDay(w)));
 }
 
+/**
+ * The time a Vertretung for one Schulbegleiter covers on a date: their
+ * Zuweisung windows ∩ the child's Stundenplan of the date (`schedule`, null
+ * = no Stundenplan at all). Without a Stundenplan their windows count as
+ * they are (the whole-day placeholder too: the time is not known). Empty =
+ * nothing to cover that date (no school, or school only outside them).
+ */
+export function vertretungSpans(
+  windows: Span[],
+  schedule: { blocks: Span[] } | null,
+): Span[] {
+  if (schedule) return intersectSpans(windows, schedule.blocks);
+  return unionSpans(windows);
+}
+
 /** A Vertretung of a child on one date (its rows, grouped). */
 export type CoverVertretung = {
   /** Who is replaced; null = everyone (older data). */

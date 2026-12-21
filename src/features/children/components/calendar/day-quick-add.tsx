@@ -32,6 +32,43 @@ import {
   type SchoolAssistantOption,
 } from "./school-assistant-combobox";
 import { AssignmentForm, assignmentTimeLabel } from "./assignment-form";
+import { vertretungSpans } from "@/lib/assignments";
+
+/** One Vertretung of the day: whom it replaces, who covers, and when. */
+type DayVertretung = {
+  replacedProfileId: string | null;
+  replacedUserName: string | null;
+  substituteProfileId: string;
+  substituteUserName: string;
+  blocks: { startTime: string; endTime: string }[];
+};
+
+/** The day's Vertretung rows grouped per replaced and substitute. */
+function groupDayVertretungen(rows: SerializedVertretung[]): DayVertretung[] {
+  const groups = new Map<string, DayVertretung>();
+  for (const v of rows) {
+    const key = `${v.replacedProfileId ?? ""}|${v.substituteProfileId}`;
+    const group = groups.get(key) ?? {
+      replacedProfileId: v.replacedProfileId,
+      replacedUserName: v.replacedUserName,
+      substituteProfileId: v.substituteProfileId,
+      substituteUserName: v.substituteUserName,
+      blocks: [],
+    };
+    group.blocks.push({ startTime: v.startTime, endTime: v.endTime });
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+/** A Schulbegleiter assigned that day, as the Vertretung form lists them. */
+type AssignedOnDay = {
+  profileId: string;
+  userName: string;
+  sick: boolean;
+  /** Already replaced by a Vertretung that day. */
+  replaced: boolean;
+};
 
 type Props = {
   /**
@@ -46,6 +83,8 @@ type Props = {
   vertretungen: SerializedVertretung[];
   /** The day's Stundenplan blocks — used to preview Vertretung times. */
   daySchedules: SerializedSchedule[];
+  /** Accounts reported sick that day (marked in the Vertretung form). */
+  sickUserIds?: Set<string>;
   schoolAssistantOptions: SchoolAssistantOption[];
   onChanged: () => void;
 };
@@ -59,6 +98,7 @@ export function DayQuickAddSection({
   absence,
   vertretungen,
   daySchedules,
+  sickUserIds,
   schoolAssistantOptions,
   onChanged,
 }: Props) {
@@ -81,9 +121,11 @@ export function DayQuickAddSection({
     }
   }
 
-  async function handleDeleteVertretung(childId: string, date: string) {
+  async function handleDeleteVertretung(replacedProfileId: string | null) {
     try {
-      await runAction(deleteVertretungAction(childId, date));
+      await runAction(
+        deleteVertretungAction(childId, isoDate, replacedProfileId),
+      );
       toast.success("Vertretung entfernt.");
       onChanged();
     } catch (err) {
@@ -93,7 +135,27 @@ export function DayQuickAddSection({
     }
   }
 
-  const hasVertretung = vertretungen.length > 0;
+  // A Vertretung replaces the Schulbegleiter it names; an older one without
+  // a name replaces everyone.
+  const dayVertretungen = groupDayVertretungen(vertretungen);
+  const replacesAll = vertretungen.some((v) => v.replacedProfileId === null);
+  const replacedIds = new Set(vertretungen.map((v) => v.replacedProfileId));
+  const isReplaced = (profileId: string) =>
+    replacesAll || replacedIds.has(profileId);
+  const assignedOnDay: AssignedOnDay[] = [
+    ...new Map(
+      assignments.map((a) => [
+        a.profileId,
+        {
+          profileId: a.profileId,
+          userName: a.userName,
+          sick: a.userId !== null && (sickUserIds?.has(a.userId) ?? false),
+          replaced: isReplaced(a.profileId),
+        },
+      ]),
+    ).values(),
+  ];
+  const canReplace = assignedOnDay.some((a) => !a.replaced);
 
   return (
     <div className="flex w-full min-w-0 flex-col items-stretch gap-1">
@@ -112,26 +174,22 @@ export function DayQuickAddSection({
           isoDate={isoDate}
           dayAssignments={assignments}
           schoolAssistantOptions={schoolAssistantOptions}
-          strikethrough={hasVertretung}
+          strikethrough={isReplaced(a.profileId)}
           onChanged={onChanged}
         />
       ))}
 
-      {vertretungen.length > 0 && (
+      {dayVertretungen.map((v) => (
         <VertretungChip
+          key={`${v.replacedProfileId ?? ""}|${v.substituteProfileId}`}
           childId={childId}
           date={isoDate}
-          substituteProfileId={vertretungen[0].substituteProfileId}
-          substituteUserName={vertretungen[0].substituteUserName}
-          timeBlocks={vertretungen.map((v) => ({
-            startTime: v.startTime,
-            endTime: v.endTime,
-          }))}
+          vertretung={v}
           schoolAssistantOptions={schoolAssistantOptions}
-          onDelete={() => handleDeleteVertretung(childId, isoDate)}
+          onDelete={() => handleDeleteVertretung(v.replacedProfileId)}
           onChanged={onChanged}
         />
-      )}
+      ))}
 
       <Popover
         open={popoverOpen}
@@ -165,7 +223,7 @@ export function DayQuickAddSection({
                 <User className="size-4" />
                 <span className="font-medium">Zuweisung</span>
               </button>
-              {vertretungen.length === 0 && (
+              {canReplace && (
                 <button
                   type="button"
                   onClick={() => setStep("vertretung")}
@@ -203,6 +261,8 @@ export function DayQuickAddSection({
             <DayVertretungForm
               childId={childId}
               isoDate={isoDate}
+              assignedOnDay={assignedOnDay}
+              assignments={assignments}
               daySchedules={daySchedules}
               schoolAssistantOptions={schoolAssistantOptions}
               onSaved={() => {
@@ -339,42 +399,43 @@ function AbsenceChip({
 function VertretungChip({
   childId,
   date,
-  substituteProfileId: initialSubstituteProfileId,
-  substituteUserName,
-  timeBlocks,
+  vertretung,
   schoolAssistantOptions,
   onDelete,
   onChanged,
 }: {
   childId: string;
   date: string;
-  substituteProfileId: string;
-  substituteUserName: string;
-  timeBlocks: { startTime: string; endTime: string }[];
+  vertretung: DayVertretung;
   schoolAssistantOptions: SchoolAssistantOption[];
   onDelete: () => void;
   onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [substituteProfileId, setSubstituteProfileId] = useState(
-    initialSubstituteProfileId,
+    vertretung.substituteProfileId,
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
-      setSubstituteProfileId(initialSubstituteProfileId);
+      setSubstituteProfileId(vertretung.substituteProfileId);
       setError(null);
     }
-  }, [open, initialSubstituteProfileId]);
+  }, [open, vertretung.substituteProfileId]);
 
   async function handleSave() {
     setBusy(true);
     setError(null);
     try {
       await runAction(
-        updateVertretungAction(childId, date, { substituteProfileId }),
+        updateVertretungAction(
+          childId,
+          date,
+          { substituteProfileId },
+          vertretung.replacedProfileId,
+        ),
       );
       toast.success("Vertretung aktualisiert.");
       setOpen(false);
@@ -388,9 +449,10 @@ function VertretungChip({
     }
   }
 
-  const timeDisplay = timeBlocks
+  const timeDisplay = vertretung.blocks
     .map((b) => `${b.startTime}–${b.endTime}`)
     .join(", ");
+  const replaces = vertretung.replacedUserName ?? "alle Zugewiesenen";
 
   return (
     <Popover
@@ -398,6 +460,7 @@ function VertretungChip({
       onOpenChange={setOpen}
     >
       <div
+        title={`${vertretung.substituteUserName} vertritt ${replaces}`}
         className={cn(
           "group/chip flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] leading-tight",
           "bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-500/30",
@@ -409,7 +472,7 @@ function VertretungChip({
             className="min-w-0 flex-1 truncate text-left"
             onClick={() => setOpen(true)}
           >
-            {substituteUserName}
+            {vertretung.substituteUserName}
           </button>
         </PopoverAnchor>
         <button
@@ -431,11 +494,16 @@ function VertretungChip({
       >
         <div className="flex flex-col gap-2 text-sm">
           <div className="text-xs font-medium">Vertretung bearbeiten</div>
+          <p className="text-[11px] text-muted-foreground">
+            Vertritt: {replaces}
+          </p>
 
           <div className="flex flex-col gap-1">
             <Label className="text-xs text-muted-foreground">Vertreter</Label>
             <SchoolAssistantCombobox
-              options={schoolAssistantOptions}
+              options={schoolAssistantOptions.filter(
+                (o) => o.id !== vertretung.replacedProfileId,
+              )}
               value={substituteProfileId}
               onChange={(id) => setSubstituteProfileId(id ?? "")}
               placeholder="Wer vertritt?"
@@ -443,7 +511,7 @@ function VertretungChip({
           </div>
 
           <p className="text-[11px] text-muted-foreground">
-            Zeit: {timeDisplay} (laut Stundenplan)
+            Zeit: {timeDisplay}
           </p>
 
           {error ? (
@@ -478,6 +546,8 @@ function VertretungChip({
 function DayVertretungForm({
   childId,
   isoDate,
+  assignedOnDay,
+  assignments,
   daySchedules,
   schoolAssistantOptions,
   onSaved,
@@ -485,28 +555,47 @@ function DayVertretungForm({
 }: {
   childId: string;
   isoDate: string;
+  assignedOnDay: AssignedOnDay[];
+  assignments: SerializedAssignment[];
   daySchedules: SerializedSchedule[];
   schoolAssistantOptions: SchoolAssistantOption[];
   onSaved: () => void;
   onBack: () => void;
 }) {
-  const timeDisplay =
-    daySchedules.length > 0
-      ? daySchedules
-          .slice()
-          .sort((a, b) => a.startTime.localeCompare(b.startTime))
-          .map((s) => `${s.startTime}–${s.endTime}`)
-          .join(", ")
-      : "00:00–23:59";
-
+  // A sick Schulbegleiter is the usual reason, so they come first.
+  const open = assignedOnDay.filter((a) => !a.replaced);
+  const [replacedProfileId, setReplacedProfileId] = useState(
+    (open.find((a) => a.sick) ?? open[0])?.profileId ?? "",
+  );
+  const substitutes = schoolAssistantOptions.filter(
+    (o) => o.id !== replacedProfileId,
+  );
   const [substituteProfileId, setSubstituteProfileId] = useState(
-    schoolAssistantOptions[0]?.id ?? "",
+    substitutes[0]?.id ?? "",
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // What the Vertretung will cover: the replaced Schulbegleiter's
+  // Zuweisung within the day's Stundenplan (the server decides).
+  const windows = assignments
+    .filter((a) => a.profileId === replacedProfileId)
+    .map((a) => ({ start: a.startTime, end: a.endTime }));
+  const blocks = daySchedules
+    .map((s) => ({ start: s.startTime, end: s.endTime }))
+    .sort((x, y) => x.start.localeCompare(y.start));
+  const times = vertretungSpans(windows, blocks.length > 0 ? { blocks } : null);
+  const timeDisplay =
+    times.length > 0
+      ? times.map((t) => `${t.start}–${t.end}`).join(", ")
+      : "nichts laut Stundenplan";
+
   async function handleSave() {
-    if (!substituteProfileId) {
+    if (!replacedProfileId) {
+      setError("Bitte wählen, wer vertreten wird.");
+      return;
+    }
+    if (!substituteProfileId || substituteProfileId === replacedProfileId) {
       setError("Bitte den Vertreter wählen.");
       return;
     }
@@ -517,6 +606,7 @@ function DayVertretungForm({
         createVertretungAction({
           childId,
           substituteProfileId,
+          replacedProfileId,
           date: isoDate,
         }),
       );
@@ -535,10 +625,52 @@ function DayVertretungForm({
     <div className="flex flex-col gap-2 text-sm">
       <div className="text-xs font-medium">Vertretung eintragen</div>
 
+      <fieldset className="flex flex-col gap-0.5">
+        <legend className="mb-1 text-xs text-muted-foreground">
+          Wer wird vertreten?
+        </legend>
+        {assignedOnDay.map((a) => (
+          <label
+            key={a.profileId}
+            className={cn(
+              "flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 text-xs hover:bg-accent",
+              a.replaced &&
+                "cursor-not-allowed opacity-50 hover:bg-transparent",
+            )}
+          >
+            <input
+              type="radio"
+              name={`vertretung-replaced-${isoDate}`}
+              checked={replacedProfileId === a.profileId}
+              disabled={a.replaced}
+              onChange={() => {
+                setReplacedProfileId(a.profileId);
+                if (substituteProfileId === a.profileId) {
+                  setSubstituteProfileId(
+                    schoolAssistantOptions.find((o) => o.id !== a.profileId)
+                      ?.id ?? "",
+                  );
+                }
+              }}
+            />
+            <span className="min-w-0 flex-1 truncate">{a.userName}</span>
+            {a.replaced ? (
+              <span className="text-[10px] text-muted-foreground">
+                schon vertreten
+              </span>
+            ) : a.sick ? (
+              <span className="rounded bg-red-500/15 px-1 text-[10px] font-medium text-red-900 dark:text-red-200">
+                krank
+              </span>
+            ) : null}
+          </label>
+        ))}
+      </fieldset>
+
       <div className="flex flex-col gap-1">
         <Label className="text-xs text-muted-foreground">Vertreter</Label>
         <SchoolAssistantCombobox
-          options={schoolAssistantOptions}
+          options={substitutes}
           value={substituteProfileId || null}
           onChange={(id) => setSubstituteProfileId(id ?? "")}
           placeholder="Wer vertritt?"
@@ -546,7 +678,7 @@ function DayVertretungForm({
       </div>
 
       <p className="text-[11px] text-muted-foreground">
-        Zeit: {timeDisplay} (laut Stundenplan)
+        Zeit: {timeDisplay} (Zuweisung im Stundenplan)
       </p>
 
       {error ? <div className="text-xs text-destructive">{error}</div> : null}

@@ -168,6 +168,7 @@ describe("buildSchoolAssistantWeek", () => {
       startTime,
       endTime,
       bySelf: true,
+      replacesSelf: false,
     });
 
     it("plans the child's whole Stundenplan of the date, marked as Vertretung", () => {
@@ -183,6 +184,37 @@ describe("buildSchoolAssistantWeek", () => {
         }),
       ]);
       expect(planned(days)).toEqual(["08:00-12:00 V"]);
+    });
+
+    it("plans only its own times within the Stundenplan when it replaces one Schulbegleiter", () => {
+      const days = week([
+        child({
+          vertretungen: [own("10:00", "12:00")],
+          scheduleDays: [
+            {
+              date: MONDAY,
+              blocks: [{ startTime: "08:00", endTime: "12:00" }],
+            },
+          ],
+        }),
+      ]);
+      expect(planned(days)).toEqual(["10:00-12:00 V"]);
+    });
+
+    it("plans their own Zuweisung too when they stand in for a colleague of the child", () => {
+      const days = week([
+        child({
+          slots: [{ date: MONDAY, startTime: "08:00", endTime: "10:00" }],
+          vertretungen: [own("10:00", "12:00")],
+          scheduleDays: [
+            {
+              date: MONDAY,
+              blocks: [{ startTime: "08:00", endTime: "12:00" }],
+            },
+          ],
+        }),
+      ]);
+      expect(planned(days)).toEqual(["08:00-10:00", "10:00-12:00 V"]);
     });
 
     it("takes the Vertretung's times only without any Stundenplan, never the whole day", () => {
@@ -243,6 +275,25 @@ describe("buildSchoolAssistantWeek", () => {
       expect(allSick[0].tint).toBe("sick");
     });
 
+    it("keeps the Zuweisung when someone else's Vertretung replaces a colleague", () => {
+      const days = week([
+        child({
+          slots: [ZUWEISUNG_MO_08_14],
+          vertretungen: [
+            {
+              date: MONDAY,
+              startTime: "08:00",
+              endTime: "14:00",
+              bySelf: false,
+              replacesSelf: false,
+            },
+          ],
+        }),
+      ]);
+      expect(planned(days)).toEqual(["08:00-14:00"]);
+      expect(days[0].notes).toEqual([]);
+    });
+
     it("notes when someone else covers the child that day", () => {
       const days = week([
         child({
@@ -253,6 +304,7 @@ describe("buildSchoolAssistantWeek", () => {
               startTime: "08:00",
               endTime: "14:00",
               bySelf: false,
+              replacesSelf: true,
             },
           ],
         }),

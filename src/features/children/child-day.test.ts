@@ -30,6 +30,8 @@ const benVertretung: SerializedVertretung = {
   substituteProfileId: "p-ben",
   substituteUserId: "u-ben",
   substituteUserName: "Ben",
+  replacedProfileId: null,
+  replacedUserName: null,
   date: DATE,
   startTime: "08:00",
   endTime: "12:00",
@@ -131,6 +133,70 @@ describe("buildChildDay", () => {
       { name: "Ben", vertretung: true },
     ]);
     expect(d.tint).toBe("vertretung");
+  });
+
+  it("replaces only the Schulbegleiter a Vertretung names", () => {
+    const carl: SerializedAssignment = {
+      ...anna,
+      id: "a-carl",
+      profileId: "p-carl",
+      userId: "u-carl",
+      userName: "Carl",
+      startTime: "10:00",
+      endTime: "12:00",
+    };
+    const d = day({
+      assignments: [{ ...anna, startTime: "08:00", endTime: "10:00" }, carl],
+      vertretungen: [
+        {
+          ...benVertretung,
+          replacedProfileId: "p-anna",
+          replacedUserName: "Anna",
+          startTime: "08:00",
+          endTime: "10:00",
+        },
+      ],
+      pastUntil: 0,
+    });
+
+    expect(d.planBoxes[0].coverers).toEqual([
+      { name: "Carl", vertretung: false },
+      { name: "Ben", vertretung: true },
+    ]);
+    expect(fills(d)).toEqual(["planAssigned 08:00-12:00"]);
+  });
+
+  it("leaves the time of a replaced Schulbegleiter open when the substitute is sick", () => {
+    const d = day({
+      assignments: [
+        { ...anna, startTime: "08:00", endTime: "10:00" },
+        {
+          ...anna,
+          id: "a-carl",
+          profileId: "p-carl",
+          userId: "u-carl",
+          userName: "Carl",
+          startTime: "10:00",
+          endTime: "12:00",
+        },
+      ],
+      vertretungen: [
+        {
+          ...benVertretung,
+          replacedProfileId: "p-anna",
+          replacedUserName: "Anna",
+          startTime: "08:00",
+          endTime: "10:00",
+        },
+      ],
+      sickUserIds: new Set(["u-ben"]),
+      pastUntil: 0,
+    });
+
+    expect(fills(d)).toEqual([
+      "planUnassigned 08:00-10:00",
+      "planAssigned 10:00-12:00",
+    ]);
   });
 
   it("drops a sick Schulbegleiter, and names them in the day head", () => {

@@ -47,6 +47,9 @@ export type SerializedVertretung = {
   // with the Vertretung; the picker uses substituteProfileId instead.
   substituteUserId: string | null;
   substituteUserName: string;
+  /** Whom it replaces; null = everyone assigned that day (older data). */
+  replacedProfileId: string | null;
+  replacedUserName: string | null;
   date: string; // YYYY-MM-DD
   startTime: string;
   endTime: string;
@@ -193,6 +196,8 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
       substituteProfileId: v.substituteProfileId,
       substituteUserId: v.substituteProfile.userId,
       substituteUserName: v.substituteProfile.name,
+      replacedProfileId: v.replacedProfileId,
+      replacedUserName: v.replacedProfile?.name ?? null,
       date: formatIsoDateUtc(v.date),
       startTime: v.startTime,
       endTime: v.endTime,

@@ -35,9 +35,19 @@ export async function listVertretungenForUserAsSubstitute(
   });
 }
 
+/**
+ * Which Vertretung rows of a date a change or delete applies to: those
+ * replacing one Schulbegleiter (`null` = the older ones replacing
+ * everyone), or every row of the date when not given.
+ */
+function replacedFilter(replacedProfileId: string | null | undefined) {
+  return replacedProfileId === undefined ? {} : { replacedProfileId };
+}
+
 export async function createVertretungBlocks(data: {
   childId: string;
   substituteProfileId: string;
+  replacedProfileId: string | null;
   date: Date;
   timeBlocks: { startTime: string; endTime: string }[];
 }) {
@@ -45,6 +55,7 @@ export async function createVertretungBlocks(data: {
     data: data.timeBlocks.map((block) => ({
       childId: data.childId,
       substituteProfileId: data.substituteProfileId,
+      replacedProfileId: data.replacedProfileId,
       date: data.date,
       startTime: block.startTime,
       endTime: block.endTime,
@@ -56,9 +67,10 @@ export async function updateVertretungSubstituteForDate(
   childId: string,
   date: Date,
   substituteProfileId: string,
+  replacedProfileId?: string | null,
 ) {
   await prisma.childVertretung.updateMany({
-    where: { childId, date },
+    where: { childId, date, ...replacedFilter(replacedProfileId) },
     data: { substituteProfileId },
   });
 }
@@ -66,11 +78,18 @@ export async function updateVertretungSubstituteForDate(
 export async function deleteVertretungByChildAndDate(
   childId: string,
   date: Date,
+  replacedProfileId?: string | null,
 ) {
-  await prisma.childVertretung.deleteMany({ where: { childId, date } });
+  await prisma.childVertretung.deleteMany({
+    where: { childId, date, ...replacedFilter(replacedProfileId) },
+  });
 }
 
-/** Vertretung rows (date + substitute) of a child for a Stundenplan re-sync. */
+/**
+ * Vertretung rows (date, substitute, replaced Schulbegleiter, times) of a
+ * child on some dates or from a date on: for a re-sync, and to see whom a
+ * date's Vertretungen replace.
+ */
 export async function listVertretungRowsForSync(
   childId: string,
   scope: { dates: string[] } | { from: string },
@@ -85,6 +104,7 @@ export async function listVertretungRowsForSync(
     select: {
       date: true,
       substituteProfileId: true,
+      replacedProfileId: true,
       startTime: true,
       endTime: true,
     },
@@ -98,6 +118,7 @@ export async function replaceVertretungBlocks(
   dates: Date[],
   rows: {
     substituteProfileId: string;
+    replacedProfileId: string | null;
     date: Date;
     startTime: string;
     endTime: string;

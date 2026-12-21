@@ -86,8 +86,16 @@ async function weekFixture() {
     startTime: "09:00",
     endTime: "13:00",
   });
+  // The colleague stands in for the Schulbegleiter on Thursday; on Friday
+  // someone stands in for another Schulbegleiter of Lena, not for them.
   await createVertretung(lena.id, colleague.profile.id, {
     date: "2026-11-19",
+    replacedProfileId: sb.profile.id,
+  });
+  const other = await createSchoolAssistant();
+  await createVertretung(lena.id, colleague.profile.id, {
+    date: "2026-11-20",
+    replacedProfileId: other.profile.id,
   });
   // Outside the week: must not count.
   await createVertretung(unrelated.id, sb.profile.id, { date: "2026-11-30" });
@@ -173,13 +181,22 @@ describeDb("school assistants: calendar week", () => {
           { date: MONDAY, startTime: "00:00", endTime: "23:59" },
           { date: "2026-11-17", startTime: "08:00", endTime: "12:00" },
         ],
-        // Someone else covers Lena on Thursday.
+        // Someone else covers Lena: for them on Thursday, for another
+        // Schulbegleiter on Friday.
         vertretungen: [
           {
             date: "2026-11-19",
             startTime: "08:00",
             endTime: "12:00",
             bySelf: false,
+            replacesSelf: true,
+          },
+          {
+            date: "2026-11-20",
+            startTime: "08:00",
+            endTime: "12:00",
+            bySelf: false,
+            replacesSelf: false,
           },
         ],
         absenceDates: ["2026-11-17"],
@@ -199,6 +216,7 @@ describeDb("school assistants: calendar week", () => {
             startTime: "09:00",
             endTime: "13:00",
             bySelf: true,
+            replacesSelf: false,
           },
         ],
       });

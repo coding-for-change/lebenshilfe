@@ -6,6 +6,7 @@ import {
   isWholeDay,
   resolveAssignmentRange,
   resolveAssignmentsOn,
+  vertretungSpans,
   WHOLE_DAY,
   type AssignmentSource,
 } from "./assignments";
@@ -160,6 +161,30 @@ describe("effectiveSpans", () => {
       effectiveSpans([span("08:00", "10:00"), span("09:00", "11:00")], null),
     ).toEqual([span("08:00", "11:00")]);
     expect(effectiveSpans([WHOLE_DAY], null)).toEqual([]);
+  });
+});
+
+describe("vertretungSpans", () => {
+  const schedule = { blocks: [span("08:00", "10:00"), span("10:30", "13:00")] };
+
+  it("is the replaced Schulbegleiter's windows within the Stundenplan", () => {
+    expect(vertretungSpans([span("09:00", "11:00")], schedule)).toEqual([
+      span("09:00", "10:00"),
+      span("10:30", "11:00"),
+    ]);
+    expect(vertretungSpans([WHOLE_DAY], schedule)).toEqual(schedule.blocks);
+  });
+
+  it("is nothing on a day without school or with school outside the windows", () => {
+    expect(vertretungSpans([WHOLE_DAY], { blocks: [] })).toEqual([]);
+    expect(vertretungSpans([span("14:00", "15:00")], schedule)).toEqual([]);
+  });
+
+  it("is the windows themselves without any Stundenplan, the whole day included", () => {
+    expect(vertretungSpans([WHOLE_DAY], null)).toEqual([WHOLE_DAY]);
+    expect(
+      vertretungSpans([span("08:00", "10:00"), span("09:00", "11:00")], null),
+    ).toEqual([span("08:00", "11:00")]);
   });
 });
 

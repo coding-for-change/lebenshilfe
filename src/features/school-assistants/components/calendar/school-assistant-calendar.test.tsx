@@ -88,6 +88,7 @@ function weekOf(weekStart: string): SerializedSchoolAssistantWeek {
             startTime: "09:00",
             endTime: "13:00",
             bySelf: true,
+            replacesSelf: false,
           },
         ],
         absenceDates: [],

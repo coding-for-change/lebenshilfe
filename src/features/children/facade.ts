@@ -29,6 +29,8 @@ import {
   type ChildDeletionMonth,
   type ChildDeletionSummary,
   type DeleteChildInput,
+  UpdateAbsenceNoteSchema,
+  type UpdateAbsenceNoteInput,
 } from "./schemas";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
@@ -72,6 +74,8 @@ import {
   updateChild,
   updateSchedule,
   createAbsenceIfNone,
+  runInAbsenceTransaction,
+  updateAbsenceNote,
   createWorkEventAsAdmin,
   updateWorkEventAsAdmin,
   deleteWorkEventAsAdmin,
@@ -98,6 +102,7 @@ import {
 import { UserError } from "@/lib/action-result";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
+import { updatedAtOf } from "@/lib/entry-version";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import type { RestoreWithdrawal } from "./restore-question";
@@ -511,6 +516,12 @@ function vertretungTimeBlocks(dayBlocks: TimeBlock[]): TimeBlock[] {
     : [{ startTime: "00:00", endTime: "23:59" }];
 }
 
+const ABSENCE_NOT_FOUND =
+  "Krankheitstag nicht gefunden. Bitte die Ansicht neu laden.";
+// The dialog showed an older version: the note was changed since.
+const ABSENCE_NOTE_CHANGED_SINCE =
+  "Die Notiz wurde inzwischen geändert. Bitte die Ansicht neu laden.";
+
 const SCHEDULE_NOT_FOUND =
   "Stundenplan-Eintrag nicht gefunden. Bitte die Ansicht neu laden.";
 
@@ -723,6 +734,39 @@ export const ChildrenFacade = {
 
   async deleteAbsence(id: string) {
     await deleteAbsenceById(id);
+  },
+
+  /**
+   * An admin's change of a sick day's note ("Notiz bearbeiten", decided
+   * 2026-12-21), for any sick day, whoever reported it; it keeps its reporter,
+   * who can still withdraw it. The note is trimmed; an empty one clears it.
+   * The note is saved only if the sick day is still the version the dialog
+   * showed (`input.version`), so a dialog opened before another change can't
+   * overwrite it. A note that stays as it is writes nothing and no audit
+   * record, also one stored with spaces around it and sent back trimmed.
+   * The change and its record are written together
+   * (updateAbsenceNote).
+   */
+  async updateAbsenceNote(
+    actor: AuditActor,
+    id: string,
+    input: UpdateAbsenceNoteInput,
+  ) {
+    const parsed = UpdateAbsenceNoteSchema.parse(input);
+    return runInAbsenceTransaction(async (tx) => {
+      const existing = await findAbsenceById(id, tx);
+      if (!existing) throw new UserError(ABSENCE_NOT_FOUND);
+      if ((existing.note?.trim() || null) === parsed.note) return existing;
+      const updated = await updateAbsenceNote(
+        existing,
+        parsed.note,
+        updatedAtOf(parsed.version),
+        actor,
+        tx,
+      );
+      if (!updated) throw new UserError(ABSENCE_NOTE_CHANGED_SINCE);
+      return updated;
+    });
   },
 
   async listWorkEventsForChild(

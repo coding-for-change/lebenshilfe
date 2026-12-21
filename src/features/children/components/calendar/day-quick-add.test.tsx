@@ -59,6 +59,13 @@ const actions = vi.hoisted(() => ({
       }) => Promise<Ok>
     >(),
   deleteAbsenceAction: vi.fn<(id: string) => Promise<Ok>>(),
+  updateAbsenceNoteAction:
+    vi.fn<
+      (
+        id: string,
+        input: { version: string; note: string | null },
+      ) => Promise<Ok>
+    >(),
 }));
 vi.mock("../../actions", () => actions);
 vi.mock("sonner", () => ({
@@ -88,20 +95,23 @@ function renderDay(
 ) {
   const onChanged = vi.fn();
   const user = userEvent.setup();
-  render(
+  const day = (absence: SerializedAbsence | null) => (
     <DayQuickAddSection
       weekday={WEEKDAY}
       isoDate={DATE}
       childId={CHILD_ID}
       assignments={data.assignments ?? []}
-      absence={data.absence ?? null}
+      absence={absence}
       vertretungen={data.vertretungen ?? []}
       daySchedules={data.daySchedules ?? []}
       schoolAssistantOptions={data.schoolAssistantOptions ?? SCHOOL_ASSISTANTS}
       onChanged={onChanged}
-    />,
+    />
   );
-  return { user, onChanged };
+  const { rerender } = render(day(data.absence ?? null));
+  /** The calendar after it loaded the day again, with this sick day. */
+  const reload = (absence: SerializedAbsence | null) => rerender(day(absence));
+  return { user, onChanged, reload };
 }
 
 /** Opens the "+" menu and picks a kind of entry. */
@@ -416,6 +426,256 @@ describe("DayQuickAddSection", () => {
     });
   });
 
+  // The day's sick day (decided 2026-12-21): its "Krank" label opens
+  // "Notiz bearbeiten", which sends the note with the version the calendar
+  // showed, so the server can refuse a save after someone else's change
+  // (tests/db/child-absence-note.test.ts). Its delete button is a separate
+  // control and asks first. Both name the day: the week shows up to seven.
+  describe("sick day: note and delete", () => {
+    const VERSION = "2026-10-22T06:30:00.000Z";
+    const sickDay: SerializedAbsence = {
+      id: "absence-1",
+      version: VERSION,
+      date: DATE,
+      note: "Fieber",
+    };
+    const EDIT = "Krank – Notiz bearbeiten (Donnerstag, 22.10.)";
+    const DELETE = "Krankheitstag löschen (Donnerstag, 22.10.)";
+    const CHANGED_SINCE =
+      "Die Notiz wurde inzwischen geändert. Bitte die Ansicht neu laden.";
+
+    async function openNote(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole("button", { name: EDIT }));
+      return screen.findByRole("dialog", { name: "Notiz bearbeiten" });
+    }
+
+    it("opens the note from the Krank label, and names both buttons with the day", async () => {
+      const { user } = renderDay({ absence: sickDay });
+
+      const label = screen.getByRole("button", { name: EDIT });
+      expect(label).toHaveTextContent("Krank");
+      expect(screen.getByRole("button", { name: DELETE })).toBeInTheDocument();
+      // Two separate controls, not one inside the other.
+      expect(label).not.toContainElement(
+        screen.getByRole("button", { name: DELETE }),
+      );
+
+      const dialog = await openNote(user);
+      expect(
+        within(dialog).getByText("Krankheitstag am 22.10.2026"),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue("Fieber");
+      expect(actions.deleteAbsenceAction).not.toHaveBeenCalled();
+    });
+
+    it("saves the changed note, trimmed, with the version it showed", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+
+      const dialog = await openNote(user);
+      const note = within(dialog).getByLabelText("Notiz");
+      await user.clear(note);
+      await user.type(note, "  Arzttermin  ");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Speichern" }),
+      );
+
+      expect(actions.updateAbsenceNoteAction).toHaveBeenCalledWith(
+        "absence-1",
+        { version: VERSION, note: "Arzttermin" },
+      );
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Notiz gespeichert.");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("clears the note when the text is removed", async () => {
+      const { user } = renderDay({ absence: sickDay });
+
+      const dialog = await openNote(user);
+      await user.clear(within(dialog).getByLabelText("Notiz"));
+      await user.type(within(dialog).getByLabelText("Notiz"), "   ");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Speichern" }),
+      );
+
+      expect(actions.updateAbsenceNoteAction).toHaveBeenCalledWith(
+        "absence-1",
+        { version: VERSION, note: null },
+      );
+    });
+
+    it("keeps the dialog open with the server's refusal and loads the calendar again", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+      actions.updateAbsenceNoteAction.mockResolvedValueOnce({
+        ok: false,
+        error: CHANGED_SINCE,
+      });
+
+      const dialog = await openNote(user);
+      await user.type(within(dialog).getByLabelText("Notiz"), ", Husten");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Speichern" }),
+      );
+
+      expect(
+        await within(dialog).findByText(CHANGED_SINCE),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue(
+        "Fieber, Husten",
+      );
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it("never saves the open text over the newer note the calendar loaded, and shows that note when opened again", async () => {
+      const { user, reload } = renderDay({ absence: sickDay });
+      actions.updateAbsenceNoteAction.mockResolvedValue({
+        ok: false,
+        error: CHANGED_SINCE,
+      });
+      const save = (dialog: HTMLElement) =>
+        user.click(within(dialog).getByRole("button", { name: "Speichern" }));
+
+      let dialog = await openNote(user);
+      await user.type(within(dialog).getByLabelText("Notiz"), ", Husten");
+      await save(dialog);
+      await within(dialog).findByText(CHANGED_SINCE);
+      // The calendar has loaded the newer note.
+      const newer = {
+        ...sickDay,
+        version: "2026-10-22T07:00:00.000Z",
+        note: "Arzttermin",
+      };
+      reload(newer);
+      await save(dialog);
+
+      // Both saves send the version the dialog opened with.
+      expect(
+        actions.updateAbsenceNoteAction.mock.calls.map(([, input]) => input),
+      ).toEqual([
+        { version: VERSION, note: "Fieber, Husten" },
+        { version: VERSION, note: "Fieber, Husten" },
+      ]);
+
+      await user.click(
+        within(dialog).getByRole("button", { name: "Abbrechen" }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      dialog = await openNote(user);
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue("Arzttermin");
+    });
+
+    it("saves nothing when cancelled, and starts again from the stored note", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+
+      let dialog = await openNote(user);
+      await user.type(within(dialog).getByLabelText("Notiz"), " und Husten");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Abbrechen" }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      dialog = await openNote(user);
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue("Fieber");
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      expect(actions.updateAbsenceNoteAction).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+    });
+
+    it("opens with an empty note for a sick day without one", async () => {
+      const { user } = renderDay({ absence: { ...sickDay, note: null } });
+
+      const dialog = await openNote(user);
+
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue("");
+    });
+
+    it("asks before deleting the sick day, and deletes it by its id once confirmed", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+
+      await user.click(screen.getByRole("button", { name: DELETE }));
+      const question = await screen.findByRole("dialog", {
+        name: "Krankheitstag löschen?",
+      });
+      expect(question).toHaveTextContent(
+        "Der Krankheitstag am Donnerstag, 22.10. wird mit seiner Notiz gelöscht.",
+      );
+      expect(actions.deleteAbsenceAction).not.toHaveBeenCalled();
+
+      await user.click(
+        within(question).getByRole("button", { name: "Löschen" }),
+      );
+
+      expect(actions.deleteAbsenceAction).toHaveBeenCalledWith("absence-1");
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Krankheitstag entfernt.");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("deletes nothing when the question is cancelled", async () => {
+      const { user, onChanged } = renderDay({
+        absence: { ...sickDay, note: null },
+      });
+
+      await user.click(screen.getByRole("button", { name: DELETE }));
+      const question = await screen.findByRole("dialog", {
+        name: "Krankheitstag löschen?",
+      });
+      expect(question).toHaveTextContent(
+        "Der Krankheitstag am Donnerstag, 22.10. wird gelöscht.",
+      );
+      await user.click(
+        within(question).getByRole("button", { name: "Abbrechen" }),
+      );
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(actions.deleteAbsenceAction).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+    });
+
+    it("shows the server's refusal to delete, keeps the question open and reports no change", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+      actions.deleteAbsenceAction.mockResolvedValueOnce({
+        ok: false,
+        error: "Schon gelöscht.",
+      });
+
+      await user.click(screen.getByRole("button", { name: DELETE }));
+      const question = await screen.findByRole("dialog", {
+        name: "Krankheitstag löschen?",
+      });
+      await user.click(
+        within(question).getByRole("button", { name: "Löschen" }),
+      );
+
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith("Schon gelöscht."),
+      );
+      expect(question).toBeInTheDocument();
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+    });
+
+    it("is not offered on a Zuweisung", async () => {
+      const assignment: SerializedAssignment = {
+        id: "assignment-1",
+        profileId: "profile-1",
+        userName: "Testperson Eins",
+        weekday: WEEKDAY,
+        startTime: "00:00",
+        endTime: "23:59",
+      };
+      renderDay({ assignments: [assignment] });
+
+      expect(screen.getByText("Testperson Eins")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Notiz bearbeiten/ }),
+      ).toBeNull();
+    });
+  });
+
   it("saves nothing when the admin goes back or closes the menu, and opens it again at the choice", async () => {
     const { user, onChanged } = renderDay();
 
@@ -455,6 +715,7 @@ describe("DayQuickAddSection", () => {
     };
     const absence: SerializedAbsence = {
       id: "absence-1",
+      version: "2026-10-01T08:00:00.000Z",
       date: DATE,
       note: null,
     };
@@ -468,13 +729,6 @@ describe("DayQuickAddSection", () => {
             "assignment-1",
           ),
         "Zuweisung entfernt.",
-      ],
-      [
-        "a sick day, by its id",
-        "Krank",
-        () =>
-          expect(actions.deleteAbsenceAction).toHaveBeenCalledWith("absence-1"),
-        "Krankheitstag entfernt.",
       ],
       [
         "a Vertretung, by child and date",
@@ -509,7 +763,6 @@ describe("DayQuickAddSection", () => {
 
     it.each([
       ["a Zuweisung", "Testperson Eins", actions.deleteAssignmentAction],
-      ["a sick day", "Krank", actions.deleteAbsenceAction],
       ["a Vertretung", "Testperson Zwei", actions.deleteVertretungAction],
     ])(
       "shows the server's refusal to remove %s and reports no change",

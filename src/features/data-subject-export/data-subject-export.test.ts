@@ -1342,6 +1342,23 @@ describe("exportedAuditDetails", () => {
       ),
     ).toEqual({ profileId: "Schulbegleitung" });
   });
+
+  it("shows an admin's change of a sick-day note with its date and whether there was and is a note, never a note", () => {
+    const details = {
+      date: "2026-11-02",
+      hadNote: true,
+      hasNote: false,
+      changedWithoutContent: ["note"],
+    };
+    expect(
+      exportedAuditDetails(
+        "CHILD_ABSENCE_NOTE_UPDATED",
+        // Never written by the app; must stay out if it ever is.
+        { ...details, note: "Fieber" },
+        { userId: null, profileId: null, childId: "child-1" },
+      ),
+    ).toEqual(details);
+  });
 });
 
 describe("personAuditRecords: details in an unexpected shape", () => {

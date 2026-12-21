@@ -318,6 +318,10 @@ model ChildAbsence {
   note            String?  @db.Text
   createdByUserId String?
   createdAt       DateTime @default(now())
+  // The version an admin's "Notiz bearbeiten" dialog sends back, so a dialog
+  // opened before another change of the note can't overwrite it. Rows stored
+  // before the column existed got the time of the migration.
+  updatedAt       DateTime @default(now()) @updatedAt
   child           Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
   createdByUser   User?    @relation("ChildAbsenceCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
 

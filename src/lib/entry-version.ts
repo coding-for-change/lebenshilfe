@@ -22,6 +22,9 @@ import { z } from "zod";
  * Schulbegleiter's confirmation (#491) and an admin's edit. Two writes in the
  * same millisecond would share a version, but a person takes longer than that
  * between being shown an entry and saving.
+ *
+ * A child's sick day (a `ChildAbsence` row) has a version the same way, for an
+ * admin's "Notiz bearbeiten" (ChildrenFacade.updateAbsenceNote).
  */
 export function entryVersion(entry: { updatedAt: Date }): string {
   return entry.updatedAt.toISOString();

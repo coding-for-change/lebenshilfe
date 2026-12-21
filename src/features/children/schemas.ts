@@ -151,6 +151,22 @@ export const AbsenceSchema = z.object({
 });
 export type AbsenceInput = z.infer<typeof AbsenceSchema>;
 
+/**
+ * An admin's change of a sick day's note ("Notiz bearbeiten"): the note of a
+ * sick report, with its limit (AbsenceSchema), sent every time and trimmed;
+ * an empty one clears it. `version` is the sick day as the dialog showed it
+ * (entryVersion), so a dialog opened before another change can't overwrite
+ * that change.
+ */
+export const UpdateAbsenceNoteSchema = z.object({
+  note: z.preprocess(
+    (value) => (typeof value === "string" ? value.trim() : value),
+    AbsenceSchema.shape.note.unwrap(),
+  ),
+  version: entryVersionSchema,
+});
+export type UpdateAbsenceNoteInput = z.infer<typeof UpdateAbsenceNoteSchema>;
+
 export const VertretungSchema = z.object({
   childId: z.string().min(1),
   substituteProfileId: z.string().min(1),
@@ -259,6 +275,35 @@ export const UpdateWorkEventSchema = z.object({
   note: optionalText(2000),
 });
 export type UpdateWorkEventInput = z.infer<typeof UpdateWorkEventSchema>;
+
+/**
+ * An own sick day an admin enters for a Schulbegleiter (decided 2026-12-21):
+ * the person by their profile, the day and an optional note. The note keeps
+ * to the limit of every entry note (#401).
+ */
+export const SickDaySchema = z.object({
+  profileId: z.string().min(1),
+  date: isoDateSchema,
+  note: optionalText(SHORT_TEXT_MAX_LENGTH, ENTRY_NOTE_TOO_LONG),
+});
+export type SickDayInput = z.infer<typeof SickDaySchema>;
+
+/**
+ * An admin's change of an own sick day: its day and note only, saved only if
+ * the sick day is still the version the dialog showed. An empty note clears
+ * it. As for any entry, a new or changed note must fit the limit, and a
+ * longer note stored before it may be sent back unchanged
+ * (ChildrenFacade.updateSickDayAsAdmin).
+ */
+export const UpdateSickDaySchema = z.object({
+  version: entryVersionSchema,
+  date: isoDateSchema.optional(),
+  note: optionalText(2000),
+});
+export type UpdateSickDayInput = z.infer<typeof UpdateSickDaySchema>;
+
+/** Which year of a Schulbegleiter's sick days the admin's list shows. */
+export const SickDayYearSchema = yearSchema;
 
 /**
  * The other versions the admin was told a restore withdraws, and whether each

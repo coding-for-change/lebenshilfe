@@ -62,13 +62,20 @@ export type SubstituteAlsoSickFlag = {
 };
 
 /**
- * Weiterer Fall: a Schedule block exists on a weekday but no SB is on it for
- * that date (no ChildAssignment + no covering ChildVertretung). School-holiday
- * dates are excluded by the facade.
+ * Weiterer Fall: a Schedule block with no SB on its weekday (no
+ * ChildAssignment), one item per block. `dates` are its open dates in the
+ * period: today or later (never a past day), at most 365 days ahead, on its
+ * weekday, not in the school's holidays and without a ChildVertretung for the
+ * child that day.
  */
 export type ScheduleBlockUnassignedFlag = {
   kind: "SCHEDULE_BLOCK_UNASSIGNED";
+  /** The first open date (ISO YYYY-MM-DD), the same as dates[0]. */
   date: string;
+  /** Every open date in the period, ascending; never empty. */
+  dates: string[];
+  /** Monday=0..Sunday=6, as Schedule.weekday. */
+  weekday: number;
   childId: string;
   childName: string;
   startTime: string;

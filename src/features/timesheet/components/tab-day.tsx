@@ -2,6 +2,7 @@
 import { runAction } from "@/lib/run-action";
 
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { match } from "ts-pattern";
 import {
   Clock,
@@ -110,6 +111,7 @@ export function TabDay({
   pendingVertretungRequests = [],
   pendingIndirectRequests = [],
 }: Props) {
+  const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const dayEvents = useMemo(
@@ -336,6 +338,9 @@ export function TabDay({
       toast.success(REJECTED);
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Ablehnen fehlgeschlagen.");
+      // The correction may be gone or confirmed meanwhile: show its current
+      // state instead of asking to reload.
+      router.refresh();
     } finally {
       setBusyId(null);
     }
@@ -659,19 +664,42 @@ export function TabDay({
             </div>
             <div className="flex-1">
               <p className="font-semibold text-rose-900">Krank · ganztägig</p>
+              {/* A sick day an admin entered or changed counts once the
+                  Schulbegleiter signs it in "Änderungen bestätigen". */}
+              {!sickEvent.signatureKey && (
+                <Badge
+                  variant="outline"
+                  className="mt-1 border-amber-200 text-amber-700"
+                >
+                  Bestätigung ausstehend
+                </Badge>
+              )}
               {sickEvent.note && (
                 <p className="text-sm text-rose-900/80">{sickEvent.note}</p>
               )}
             </div>
-            {!locked && (
+            {/* An admin's correction of a signed sick day is rejected, not
+                deleted, as for work: the signed sick day comes back. */}
+            {isOpenCorrection(sickEvent) ? (
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => handleDelete(sickEvent.id)}
+                onClick={() => handleReject(sickEvent.id)}
                 disabled={busyId === sickEvent.id}
               >
-                Löschen
+                Ablehnen
               </Button>
+            ) : (
+              !locked && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => handleDelete(sickEvent.id)}
+                  disabled={busyId === sickEvent.id}
+                >
+                  Löschen
+                </Button>
+              )
             )}
           </div>
         </Card>

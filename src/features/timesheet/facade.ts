@@ -33,6 +33,7 @@ import {
   insertSickEvent,
   insertWorkEvents,
   findHolidayOfChild,
+  findOtherLiveSickDay,
   findHolidayOfPool,
   findOverlappingEntries,
   listAllEntriesForDataExport,
@@ -42,6 +43,8 @@ import {
   listPoolSchoolHolidays,
   runInChildTransaction,
   runInHandOverTransaction,
+  runInPoolTransaction,
+  runInSickDayTransaction,
   signWorkEvents,
   type Db,
   softDeleteEventById,
@@ -58,22 +61,45 @@ import {
   entriesAwaitingConfirmationMessage,
 } from "./entries-awaiting-confirmation";
 import { openRequestsMessage } from "./open-requests";
-import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
+import {
+  overlapRefusal,
+  placeOfSlot,
+  type EntrySlot,
+} from "@/lib/entry-overlap";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
+import { sickDayTakenRefusal } from "@/lib/own-sick-day";
 
 /**
  * Refuses a new entry when the Schulbegleiter already has an entry for one
- * of the children at an overlapping time (#412), naming its time. Checked
- * once before the signature is stored, so a refused entry stores nothing,
- * and again in the transaction that writes, after the children's lock, so
- * two saves at the same moment can't both pass.
+ * of the children at an overlapping time (#412), or pool work in the pool
+ * (decided 2026-12-21), naming its time. Checked once before the signature
+ * is stored, so a refused entry stores nothing, and again in the transaction
+ * that writes, after the lock of the children or the pool, so two saves at
+ * the same moment can't both pass.
  */
 async function assertNoOverlappingEntry(slots: EntrySlot[], db?: Db) {
   for (const slot of slots) {
     const [existing] = await findOverlappingEntries(slot, db);
     if (existing) {
-      throw new UserError(overlapRefusal(existing, "schulbegleiter"));
+      throw new UserError(
+        overlapRefusal(existing, "schulbegleiter", placeOfSlot(slot)),
+      );
     }
+  }
+}
+
+/**
+ * Refuses a second own sick day for the same day (decided by the user on
+ * 2026-12-21), whoever entered the first: the Schulbegleiter, or an admin
+ * whose sick day still waits for their signature, which the refusal then
+ * points to. Checked once before the signature is stored, so a refused report
+ * stores nothing, and again in the transaction that writes, after the
+ * person's lock (src/lib/own-sick-day.ts).
+ */
+async function assertNoOtherSickDay(userId: string, date: Date, db?: Db) {
+  const existing = await findOtherLiveSickDay({ userId, date }, db);
+  if (existing) {
+    throw new UserError(sickDayTakenRefusal("schulbegleiter", existing));
   }
 }
 
@@ -304,17 +330,24 @@ export const TimesheetFacade = {
       return { createdCount: 1, signatureKey };
     }
 
+    await assertNoOtherSickDay(userId, date);
     const eventId = randomUUID();
     const signatureKey = `signatures/events/${userId}/${eventId}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    await insertSickEvent(
-      {
-        userId,
-        date,
-        note: parsed.note ?? null,
-        signatureKey,
-      },
-      actor,
+    await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+      runInSickDayTransaction(userId, async (tx) => {
+        await assertNoOtherSickDay(userId, date, tx);
+        await insertSickEvent(
+          {
+            userId,
+            date,
+            note: parsed.note ?? null,
+            signatureKey,
+          },
+          actor,
+          tx,
+        );
+      }),
     );
     return { createdCount: 1, signatureKey };
   },
@@ -340,20 +373,37 @@ export const TimesheetFacade = {
     assertMonthNotLocked(report);
     await assertNoPoolSchoolHoliday(poolId, date);
 
-    const eventId = randomUUID();
-    const signatureKey = `signatures/events/${userId}/${eventId}.png`;
-    await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    await insertPoolWorkEvent(
+    // One entry per person and pool at any time (decided 2026-12-21).
+    const slots: EntrySlot[] = [
       {
         userId,
         poolId,
         date,
         startTime: parsed.startTime,
         endTime: parsed.endTime,
-        note: parsed.note ?? null,
-        signatureKey,
       },
-      actor,
+    ];
+    await assertNoOverlappingEntry(slots);
+    const eventId = randomUUID();
+    const signatureKey = `signatures/events/${userId}/${eventId}.png`;
+    await uploadSignature(signatureKey, parsed.signaturePngBase64);
+    await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+      runInPoolTransaction(poolId, async (tx) => {
+        await assertNoOverlappingEntry(slots, tx);
+        await insertPoolWorkEvent(
+          {
+            userId,
+            poolId,
+            date,
+            startTime: parsed.startTime,
+            endTime: parsed.endTime,
+            note: parsed.note ?? null,
+            signatureKey,
+          },
+          actor,
+          tx,
+        );
+      }),
     );
     return { createdCount: 1, signatureKey };
   },

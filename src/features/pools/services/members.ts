@@ -44,18 +44,6 @@ export async function runInMembersTransaction<T>(fn: (tx: Db) => Promise<T>) {
 }
 
 /**
- * Locks the pool's row until the transaction ends (SELECT … FOR UPDATE). False
- * when there is no such pool. The member changes take it first, before the
- * members: deleting a pool locks the pool row before its members too, so the
- * two run one after the other instead of waiting for each other in a circle.
- */
-export async function lockPool(poolId: string, tx: Db) {
-  const pools = await tx.$queryRaw<{ id: string }[]>`
-    SELECT id FROM pool WHERE id = ${poolId} FOR UPDATE`;
-  return pools.length > 0;
-}
-
-/**
  * Locks the rows of the listed children until the transaction ends (SELECT …
  * FOR UPDATE), one by one in a fixed order, and returns the ids that belong to
  * no child. A locked child cannot be deleted before the transaction ends, and

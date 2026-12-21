@@ -74,8 +74,13 @@ export async function listSignedPoolWork(poolId?: string, db: Db = prisma) {
   });
 }
 
-/** Runs `fn` in one database transaction, see `PoolsFacade.delete`. */
-export async function runInPoolTransaction<T>(fn: (tx: Db) => Promise<T>) {
+/**
+ * Runs `fn` in one database transaction, see `PoolsFacade.delete`. It takes
+ * no lock itself: the deletion takes lockPoolForDeletion first, inside it.
+ */
+export async function runInPoolDeletionTransaction<T>(
+  fn: (tx: Db) => Promise<T>,
+) {
   return prisma.$transaction(fn);
 }
 

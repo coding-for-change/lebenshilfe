@@ -20,8 +20,10 @@ import { CONFIRMATION_OUTDATED } from "../entries-awaiting-confirmation";
 // billed only once the Schulbegleiter has confirmed them with a signature. The
 // real signature dialog is used.
 const confirmWorkEvents = vi.hoisted(() => vi.fn());
+const rejectCorrection = vi.hoisted(() => vi.fn());
 vi.mock("../actions", () => ({
   confirmWorkEventsAction: confirmWorkEvents,
+  rejectCorrectionAction: rejectCorrection,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 // The page's entries are loaded again with router.refresh().
@@ -105,6 +107,45 @@ describe("ConfirmChangesDialog", () => {
       "Lina Beispielkind10:00–08:30Montag, 2. November 2026Zeiten prüfen",
     );
     expect(correction).not.toHaveTextContent(/-\d+h/);
+  });
+
+  // An own sick day an admin entered or changed (decided 2026-12-21): no
+  // child and no times, but its day and who changed it.
+  it("names a sick day by its day, and says whether the admin entered or changed it", () => {
+    renderDialog([
+      {
+        ...CORRECTION,
+        id: "sick-entered",
+        type: "SICK",
+        date: new Date("2026-11-03T00:00:00.000Z"),
+        startTime: null,
+        endTime: null,
+        note: null,
+        child: null,
+      },
+      {
+        ...CORRECTION,
+        id: "sick-changed",
+        type: "SICK",
+        date: new Date("2027-01-05T00:00:00.000Z"),
+        startTime: null,
+        endTime: null,
+        note: "Attest liegt vor",
+        child: null,
+        isCorrection: true,
+      },
+    ]);
+
+    const [entered, changed] = within(confirmDialog()).getAllByRole("listitem");
+    expect(entered).toHaveTextContent(
+      /^Krankheitstag am 3\. November 2026 \(von der Verwaltung eingetragen\)$/,
+    );
+    expect(
+      within(entered).queryByRole("button", { name: "Ablehnen" }),
+    ).not.toBeInTheDocument();
+    expect(changed).toHaveTextContent(
+      /^Krankheitstag am 5\. Januar 2027 \(von der Verwaltung geändert\)Attest liegt vorAblehnen$/,
+    );
   });
 
   it("speaks of one entry in the singular", () => {
@@ -205,6 +246,24 @@ describe("ConfirmChangesDialog", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  // After any refused "Ablehnen" the list is loaded again, so a correction
+  // that can no longer be rejected is gone or shows its current state.
+  it("loads the entries again after a refused rejection and shows the reason", async () => {
+    const reason =
+      "Die Korrektur kann nicht abgelehnt werden: Die Korrektur wurde bereits zurückgenommen.";
+    rejectCorrection.mockResolvedValue({ ok: false, error: reason });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const user = userEvent.setup();
+    renderDialog([{ ...CORRECTION, isCorrection: true }]);
+
+    await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason));
+    expect(rejectCorrection).toHaveBeenCalledWith("event-1");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
   it("lets the Schulbegleiter put it off without signing", async () => {
     const user = userEvent.setup();
     const { onLater, onConfirmed } = renderDialog();
@@ -231,6 +290,23 @@ describe.each(NON_BERLIN_TIME_ZONES)(
         within(confirmDialog()).getAllByRole("listitem");
       expect(correction).toHaveTextContent("Montag, 2. November 2026");
       expect(indirect).toHaveTextContent("Montag, 4. Januar 2027");
+    });
+
+    it("shows a sick day's own day and year", () => {
+      renderDialog([
+        {
+          ...CORRECTION,
+          type: "SICK",
+          date: new Date("2027-01-01T00:00:00.000Z"),
+          startTime: null,
+          endTime: null,
+          child: null,
+        },
+      ]);
+
+      expect(within(confirmDialog()).getByRole("listitem")).toHaveTextContent(
+        "Krankheitstag am 1. Januar 2027",
+      );
     });
   },
 );

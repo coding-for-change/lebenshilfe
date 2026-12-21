@@ -18,6 +18,10 @@ import {
   findHolidayOfPool as findPoolHoliday,
 } from "@/lib/entry-holiday";
 import {
+  countOpenRequestsInMonth as countOpenRequests,
+  runInHandOverTransaction as runInHandOverLock,
+} from "@/lib/month-handover";
+import {
   WEEKDAYS,
   emptyAssignmentsByWeekday,
   type AssignmentsByWeekday,
@@ -124,8 +128,9 @@ export async function countEntriesAwaitingConfirmationInMonth(
   userId: string,
   year: number,
   month: number,
+  db: Db = prisma,
 ) {
-  return prisma.event.count({
+  return db.event.count({
     where: {
       userId,
       ...AWAITING_CONFIRMATION,
@@ -135,6 +140,21 @@ export async function countEntriesAwaitingConfirmationInMonth(
       },
     },
   });
+}
+
+/**
+ * How many of the Schulbegleiter's Vertretung and indirect-service requests
+ * for a day in the month an admin has still to decide
+ * (src/lib/month-handover.ts). The hand-over of the month waits for them
+ * (F11).
+ */
+export async function countOpenRequestsInMonth(
+  userId: string,
+  year: number,
+  month: number,
+  db: Db = prisma,
+) {
+  return countOpenRequests(db, userId, year, month);
 }
 
 export async function getEventsForUserInMonth(
@@ -172,6 +192,18 @@ export async function runInPoolTransaction<T>(
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
   return runInPoolTransactionWith(prisma, poolId, fn);
+}
+
+/**
+ * Runs `fn` in one transaction whose first statement takes the
+ * Schulbegleiter's hand-over lock, which every submission of a request takes
+ * too (src/lib/month-handover.ts, F11).
+ */
+export async function runInHandOverTransaction<T>(
+  userId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInHandOverLock(prisma, userId, fn);
 }
 
 /**
@@ -500,8 +532,9 @@ export async function findMonthlyReport(
   userId: string,
   year: number,
   month: number,
+  db: Db = prisma,
 ) {
-  return prisma.monthlyReport.findUnique({
+  return db.monthlyReport.findUnique({
     where: { userId_year_month: { userId, year, month } },
   });
 }
@@ -522,8 +555,9 @@ export async function insertMonthlyReport(
     supervisorSignatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
-  return prisma.$transaction(async (tx) => {
+  return withTransaction(db, async (tx) => {
     const report = await tx.monthlyReport.create({ data: args });
     await recordAudit(tx, {
       actor,

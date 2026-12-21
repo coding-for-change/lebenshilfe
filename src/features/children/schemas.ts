@@ -300,6 +300,9 @@ export const CHILD_DELETION_CONFIRMATION_PHRASE =
 export const CHILD_DELETION_CONFIRMATION_MISMATCH =
   "Bitte den Bestätigungssatz eingeben, um das Kind mit seinen Daten zu löschen.";
 
+/** The refusal when the child is gone, e.g. another admin deleted it. */
+export const CHILD_NOT_FOUND = "Kind nicht gefunden.";
+
 /** True when `typed` is the confirmation sentence, give or take case, umlauts and spaces. */
 export function matchesChildDeletionConfirmation(
   typed: string | null | undefined,
@@ -348,6 +351,7 @@ export type ChildDeletionSummary = {
   assignments: number;
   scheduleEntries: number;
   sickDays: number;
+  /** Planned Vertretungen: one per substitute and day, however many time blocks. */
   vertretungen: number;
   requests: { total: number; open: number };
   /** False only when nothing but the child itself is stored. */
@@ -361,6 +365,21 @@ export type ChildDeletionSummary = {
  * child only.
  */
 export const DELETE_CHILD_PARAM = "deleteChild";
+
+/**
+ * The child a `?deleteChild=` link names: one non-empty id, or null for an
+ * empty or repeated parameter, which opens no dialog.
+ */
+export function linkedDeleteChildId(
+  value: string | string[] | null | undefined,
+): string | null {
+  const id = Array.isArray(value)
+    ? value.length === 1
+      ? value[0]
+      : null
+    : value;
+  return id ? id : null;
+}
 
 /** The deletion summary the children page loaded for `?deleteChild=`. */
 export type ChildDeletion = {

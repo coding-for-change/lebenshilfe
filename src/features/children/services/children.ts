@@ -103,11 +103,13 @@ export async function runInChildDeletionTransaction<T>(
  * foreign-key check reads the child row), and so does a change to one of its
  * entries, such as a confirmation that signs it. So what
  * findChildDeletionImpact reads after this in the same transaction is what
- * the delete takes. The child row first, as every other writer of the
- * child's entries locks it (lockChildren), so they never wait for each other
- * in a circle. Take it first in the transaction: a read before it would fix
- * the transaction's snapshot, and later reads would miss what was saved while
- * it waited.
+ * the delete takes. Not covered: a request matched to the child on
+ * submission (`matchedChildId` has no foreign key), so one submitted at that
+ * moment may be missed in the count; it stays stored either way. The child
+ * row first, like every writer that takes the child lock (lockChildren), so
+ * they never wait for each other in a circle. Take it first in the
+ * transaction: a read before it would fix the transaction's snapshot, and
+ * later reads would miss what was saved while it waited.
  */
 export async function lockChildForDeletion(id: string, tx: Db) {
   await tx.$queryRaw`SELECT id FROM child WHERE id = ${id} FOR UPDATE`;
@@ -144,13 +146,19 @@ export async function findChildDeletionImpact(id: string, db: Db = prisma) {
           assignments: true,
           schedules: true,
           absences: true,
-          vertretungen: true,
         },
       },
     },
   });
   if (!child) return null;
   const requests = { OR: [{ matchedChildId: id }, { resolvedChildId: id }] };
+  // A Vertretung is one substitute on one day; it is stored as one row per
+  // time block.
+  const vertretungen = await db.childVertretung.findMany({
+    where: { childId: id },
+    select: { date: true, substituteProfileId: true },
+    distinct: ["date", "substituteProfileId"],
+  });
   const [requestCount, openRequestCount] = await Promise.all([
     db.pendingVertretungRequest.count({ where: requests }),
     db.pendingVertretungRequest.count({
@@ -166,7 +174,7 @@ export async function findChildDeletionImpact(id: string, db: Db = prisma) {
     assignments: child._count.assignments,
     scheduleEntries: child._count.schedules,
     sickDays: child._count.absences,
-    vertretungen: child._count.vertretungen,
+    vertretungen: vertretungen.length,
     requests: { total: requestCount, open: openRequestCount },
   };
 }

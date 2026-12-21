@@ -6,7 +6,7 @@ export type {
   ScheduleInput,
   UpdateChildInput,
 } from "./schemas";
-export { DELETE_CHILD_PARAM } from "./schemas";
+export { DELETE_CHILD_PARAM, linkedDeleteChildId } from "./schemas";
 export {
   serializeChild,
   type SerializedAbsence,

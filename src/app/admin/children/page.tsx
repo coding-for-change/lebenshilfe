@@ -3,6 +3,7 @@ import { isOwner } from "@/lib/roles";
 import {
   ChildrenTable,
   DELETE_CHILD_PARAM,
+  linkedDeleteChildId,
   serializeChild,
 } from "@/features/children";
 import { ChildrenFacade } from "@/features/children/facade";
@@ -22,9 +23,9 @@ export default async function ChildrenPage({
 
   // The open delete dialog (?deleteChild=<id>) gets that child's deletion
   // summary with the page (#422).
-  const deleteChildId = (await searchParams)[DELETE_CHILD_PARAM];
-  const deletingChildId =
-    typeof deleteChildId === "string" ? deleteChildId : null;
+  const deletingChildId = linkedDeleteChildId(
+    (await searchParams)[DELETE_CHILD_PARAM],
+  );
 
   const [children, costBearers, schoolAssistants, schools, deletionSummary] =
     await Promise.all([

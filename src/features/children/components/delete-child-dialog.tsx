@@ -20,6 +20,7 @@ import { deleteChildAction } from "../actions";
 import {
   CHILD_DELETION_CONFIRMATION_MISMATCH,
   CHILD_DELETION_CONFIRMATION_PHRASE,
+  CHILD_NOT_FOUND,
   matchesChildDeletionConfirmation,
   type ChildDeletionSummary,
 } from "../schemas";
@@ -111,9 +112,14 @@ function DeleteChildForm({
       const message =
         error instanceof Error ? error.message : "Löschen fehlgeschlagen.";
       toast.error(message);
-      if (message === CHILD_DELETION_CONFIRMATION_MISMATCH) {
-        // Something was stored for the child after the page was loaded. Load
-        // the page again, so this dialog lists it and asks for the sentence.
+      if (
+        message === CHILD_DELETION_CONFIRMATION_MISMATCH ||
+        message === CHILD_NOT_FOUND
+      ) {
+        // Something was stored for the child after the page was loaded, or
+        // someone else deleted it. Load the page again, so this dialog lists
+        // what is there now and asks for the sentence, or says that the child
+        // is gone (and its row leaves the table).
         router.refresh();
       }
     } finally {
@@ -300,8 +306,8 @@ function UnbilledHours({ summary }: { summary: ChildDeletionSummary }) {
   return (
     <div className="grid gap-1">
       <p>
-        Diese Stunden kann danach <strong>kein Einsatznachweis</strong> mehr
-        abrechnen:
+        Für diese Stunden kann danach <strong>kein Einsatznachweis</strong> mehr
+        erstellt werden:
       </p>
       <div className="max-h-60 overflow-y-auto rounded-md border">
         <table className="w-full text-sm">
@@ -347,6 +353,10 @@ function UnbilledHours({ summary }: { summary: ChildDeletionSummary }) {
           ) : null}
         </table>
       </div>
+      <p>
+        Bereits erstellte Einsatznachweise bleiben gültig. Einsatznachweise für
+        Monate, die noch abgerechnet werden müssen, deshalb vorher erstellen.
+      </p>
       <p className="text-xs text-muted-foreground">
         Unterschriebene Stunden wie im Einsatznachweis (mit Vor- und
         Nachviertelstunde, falls eingestellt), nicht unterschriebene wie

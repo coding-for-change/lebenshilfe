@@ -22,7 +22,11 @@ import { ChildDetailSheet } from "./child-detail-sheet";
 import { DeleteChildDialog } from "./delete-child-dialog";
 import type { CostBearerOption } from "@/features/cost-bearers";
 import type { SchoolOption } from "@/features/schools";
-import { DELETE_CHILD_PARAM, type ChildDeletion } from "../schemas";
+import {
+  DELETE_CHILD_PARAM,
+  linkedDeleteChildId,
+  type ChildDeletion,
+} from "../schemas";
 import type { SerializedChild } from "../serialize";
 
 type SchoolAssistantOption = {
@@ -126,7 +130,7 @@ export function ChildrenTable({
   // URL, so the page loads its deletion summary; the dialog shows a
   // placeholder until it is there.
   const [deletingChildId, setDeletingChildId] = useState<string | null>(
-    searchParams.get(DELETE_CHILD_PARAM),
+    linkedDeleteChildId(searchParams.getAll(DELETE_CHILD_PARAM)),
   );
   const deletingChild = data.find((c) => c.id === deletingChildId) ?? null;
   const openDelete = (childId: string) => {

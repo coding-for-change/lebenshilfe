@@ -9,6 +9,7 @@ import {
   type ChildDeletionSummary,
 } from "@/features/children/schemas";
 import { lockChildForDeletion } from "@/features/children/services";
+import { lockChildren } from "@/lib/entry-overlap";
 import { CostBearerExportFacade } from "@/features/kostentraeger-export/facade";
 import { POOL_DELETION_CONFIRMATION_PHRASE } from "@/features/pools/schemas";
 import { actAs, type TestUser } from "../session";
@@ -220,7 +221,13 @@ describeDb("children: what deleting a child deletes and unlinks (#422)", () => {
     await createSchedule(childId, { weekday: 2 });
     await createAbsence(childId, { date: "2026-11-09" });
     await createAbsence(childId, { date: "2026-11-10" });
+    // One Vertretung in two time blocks: it counts once.
     await createVertretung(childId, b.profile.id, { date: "2026-11-16" });
+    await createVertretung(childId, b.profile.id, {
+      date: "2026-11-16",
+      startTime: "13:00",
+      endTime: "14:00",
+    });
     const matched = await createRequest(b.user.id, { matchedChildId: childId });
     const resolved = await createRequest(b.user.id, {
       resolvedChildId: childId,
@@ -491,6 +498,51 @@ describeDb("children: what deleting a child deletes and unlinks (#422)", () => {
 describeDb("child deletion: the lock (#422)", () => {
   beforeEach(async () => {
     await resetDatabase();
+  });
+
+  afterEach(() => {
+    actAs(null);
+  });
+
+  // The delete itself takes the lock before it counts: a child with nothing
+  // stored, whose first entry a Schulbegleiter is saving (and signing) at
+  // this moment, holding the child's lock as every new entry does. A delete
+  // that counted first, or without the lock, would see no entry, ask for no
+  // sentence, and take the child off the new signed entry once it is saved.
+  it("refuses a delete without the sentence when an entry for the child is saved while it waits", async () => {
+    const child = await createChild();
+    const { user } = await createSchoolAssistant();
+    actAs(await createUser(Role.ADMIN));
+
+    const { outcome, result } = await whileHeld(
+      async (tx) => {
+        await lockChildren(tx, [child.id]);
+        await tx.event.create({
+          data: {
+            userId: user.id,
+            childId: child.id,
+            type: EventType.WORK,
+            date: dateOnly("2026-11-02"),
+            startTime: "08:00",
+            endTime: "12:00",
+            signatureKey: `signatures/events/${user.id}/1.png`,
+          },
+        });
+      },
+      () => deleteChildAction(child.id),
+    );
+
+    expect(outcome).toBe("waiting");
+    expect(result).toEqual({
+      ok: false,
+      error: CHILD_DELETION_CONFIRMATION_MISMATCH,
+    });
+    expect(await prisma.child.count({ where: { id: child.id } })).toBe(1);
+    expect(
+      await prisma.event.count({
+        where: { childId: child.id, deleted: false },
+      }),
+    ).toBe(1);
   });
 
   it("makes signing one of the child's entries wait (entry rows)", async () => {

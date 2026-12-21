@@ -23,6 +23,7 @@ import {
   ExpectedRestoreWithdrawalsSchema,
   type ExpectedRestoreWithdrawals,
   CHILD_DELETION_CONFIRMATION_MISMATCH,
+  CHILD_NOT_FOUND,
   DeleteChildSchema,
   matchesChildDeletionConfirmation,
   type ChildDeletionMonth,
@@ -522,7 +523,7 @@ export const ChildrenFacade = {
     await runInChildDeletionTransaction(async (tx) => {
       await lockChildForDeletion(id, tx);
       const impact = await findChildDeletionImpact(id, tx);
-      if (!impact) throw new UserError("Kind nicht gefunden.");
+      if (!impact) throw new UserError(CHILD_NOT_FOUND);
       const summary = toChildDeletionSummary(impact);
       if (summary.requiresTypedConfirmation && !confirmed) {
         throw new UserError(CHILD_DELETION_CONFIRMATION_MISMATCH);

@@ -5,6 +5,8 @@ import type { ActionResult } from "@/lib/action-result";
 import {
   CHILD_DELETION_CONFIRMATION_MISMATCH,
   CHILD_DELETION_CONFIRMATION_PHRASE,
+  CHILD_NOT_FOUND,
+  linkedDeleteChildId,
   type ChildDeletion,
   type ChildDeletionSummary,
 } from "../schemas";
@@ -144,7 +146,10 @@ describe("DeleteChildDialog: what the deletion does", () => {
       ],
     ]);
     expect(dialog()).toHaveTextContent(
-      "Diese Stunden kann danach kein Einsatznachweis mehr abrechnen:",
+      "Für diese Stunden kann danach kein Einsatznachweis mehr erstellt werden:",
+    );
+    expect(dialog()).toHaveTextContent(
+      "Bereits erstellte Einsatznachweise bleiben gültig. Einsatznachweise für Monate, die noch abgerechnet werden müssen, deshalb vorher erstellen.",
     );
     expect(hourRows()).toEqual([
       ["Monat", "Unterschrieben", "Nicht unterschrieben"],
@@ -320,14 +325,39 @@ describe("DeleteChildDialog: the typed sentence", () => {
     expect(deleteButton()).toBeDisabled();
   });
 
+  it("loads the page again when the child is gone, so the dialog says so", async () => {
+    deleteChild.mockResolvedValue({ ok: false, error: CHILD_NOT_FOUND });
+    const { user, onOpenChange, rerenderWith } = renderDialog(NOTHING);
+
+    await user.click(deleteButton());
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(CHILD_NOT_FOUND),
+    );
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // The reloaded page has no summary for a child that is gone.
+    rerenderWith(null);
+    expect(within(dialog()).getByRole("alert")).toHaveTextContent(
+      "Das Kind wurde nicht gefunden.",
+    );
+    expect(deleteButton()).toBeDisabled();
+  });
+
   it("shows any other refusal and stays open, without loading the page again", async () => {
-    deleteChild.mockResolvedValue({ ok: false, error: "Kind nicht gefunden." });
+    deleteChild.mockResolvedValue({
+      ok: false,
+      error: "Die Datenbank ist gerade nicht erreichbar.",
+    });
     const { user, onOpenChange } = renderDialog(NOTHING);
 
     await user.click(deleteButton());
 
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith("Kind nicht gefunden."),
+      expect(toast.error).toHaveBeenCalledWith(
+        "Die Datenbank ist gerade nicht erreichbar.",
+      ),
     );
     expect(router.refresh).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalled();
@@ -437,6 +467,18 @@ describe("ChildrenTable: opening the delete dialog", () => {
     expect(deleteButton()).toBeDisabled();
   });
 
+  it.each([
+    ["an empty", "deleteChild="],
+    ["a repeated", `deleteChild=${CHILD_ID}&deleteChild=child-2`],
+  ])("opens no dialog for %s link", (_what, query) => {
+    searchParams.current = new URLSearchParams(query);
+    renderTable(null);
+
+    expect(
+      screen.queryByRole("dialog", { name: "Kind löschen?" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("opens the dialog from a link with the child, and takes the child out of the URL on close", async () => {
     searchParams.current = new URLSearchParams({ deleteChild: CHILD_ID });
     const { user } = renderTable({ childId: CHILD_ID, summary: NOTHING });
@@ -451,5 +493,23 @@ describe("ChildrenTable: opening the delete dialog", () => {
     expect(
       screen.queryByRole("dialog", { name: "Kind löschen?" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+// The page reads ?deleteChild= as Next.js gives it (a string, or an array
+// when repeated), the table with getAll(); both open a dialog only for one
+// non-empty id.
+describe("linkedDeleteChildId", () => {
+  it.each([
+    ["child-1", "child-1"],
+    [["child-1"], "child-1"],
+    ["", null],
+    [[""], null],
+    [["child-1", "child-2"], null],
+    [[], null],
+    [undefined, null],
+    [null, null],
+  ])("reads %j as %j", (value, expected) => {
+    expect(linkedDeleteChildId(value)).toBe(expected);
   });
 });

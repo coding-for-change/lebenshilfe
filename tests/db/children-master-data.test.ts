@@ -8,9 +8,10 @@ import {
   updateChildAction,
 } from "@/features/children/actions";
 import { ChildrenFacade } from "@/features/children/facade";
-import type {
-  CreateChildInput,
-  UpdateChildInput,
+import {
+  CHILD_DELETION_CONFIRMATION_PHRASE,
+  type CreateChildInput,
+  type UpdateChildInput,
 } from "@/features/children/schemas";
 import { actAs, type TestUser } from "../session";
 import {
@@ -37,9 +38,9 @@ import { describeAdminOnly } from "./fixtures/children-admin";
 // use. Only admins and the Hauptadmin may touch it.
 //
 // Not here:
-// - What deleting a child does to its entries (#422): the deletion makes its
-//   signed entries unbillable. The test for the fixed behaviour ships with the
-//   fix; here only a child without entries is deleted.
+// - What deleting a child does to its entries, the summary and the typed
+//   sentence (#422): tests/db/children-delete-entries.test.ts. Here only a
+//   child without entries is deleted; its plan needs the sentence too.
 // - Audit records: no child action writes one yet (AU1, #81).
 
 const BESCHEID = "Bescheid vom 01.08.2026, 25 Wochenstunden";
@@ -120,7 +121,10 @@ describeDb("children: master data", () => {
     },
     {
       name: "deleteChildAction",
-      call: (f) => deleteChildAction(f.child.id),
+      call: (f) =>
+        deleteChildAction(f.child.id, {
+          confirmation: CHILD_DELETION_CONFIRMATION_PHRASE,
+        }),
       outcome: async (f) => {
         expect(
           await prisma.child.findUnique({ where: { id: f.child.id } }),
@@ -389,7 +393,11 @@ describeDb("children: master data", () => {
       );
       actAs(admin);
 
-      ok(await deleteChildAction(child.id));
+      ok(
+        await deleteChildAction(child.id, {
+          confirmation: CHILD_DELETION_CONFIRMATION_PHRASE,
+        }),
+      );
 
       const where = { childId: child.id };
       expect(await prisma.child.findUnique({ where: { id: child.id } })).toBe(
@@ -428,7 +436,11 @@ describeDb("children: master data", () => {
       });
       actAs(admin);
 
-      ok(await deleteChildAction(child.id));
+      ok(
+        await deleteChildAction(child.id, {
+          confirmation: CHILD_DELETION_CONFIRMATION_PHRASE,
+        }),
+      );
 
       expect(await prisma.school.count({ where: { id: school.id } })).toBe(1);
       expect(

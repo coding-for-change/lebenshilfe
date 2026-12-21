@@ -147,7 +147,21 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-19
 - **Decision:** If a signature image can't be loaded while an export is made, the export is still produced. The admin sees which entries are affected (Schulbegleiter, date) and can export again once storage is reachable.
 - **Why:** The export stays possible, and the admin knows what to redo.
-- **Status:** Planned in [#94] (its export part).
+- **Status:** Built in [#506] (the fix of [#413], and the export part of [#94]): after the download, the export dialog lists the missing signatures.
+
+### A shared day shows every Schulbegleiter's signature
+
+- **Date:** 2026-12-21
+- **Decision:** In the PDF with signatures, a day with entries from several Schulbegleiter shows each one's signature (that of their first entry of the day) side by side in the day's Unterschrift cell, scaled down where they don't fit. The day keeps one row and one total.
+- **Why:** With only the first signature, the other Schulbegleiter's hours looked unsigned to the cost bearer.
+- **Status:** Built in [#506] (the fix of [#413]).
+
+### Names and notes print as stored; file names stay ASCII
+
+- **Date:** 2026-12-21
+- **Decision:** The PDF embeds a Unicode font (Noto Sans, SIL Open Font License), so names and notes print exactly as stored, including letters such as Ł, ı, ş, ğ, ć and ř; nothing is transliterated. A letter stored as base letter and separate accent is printed as the one letter. A character the font lacks (an emoji, Chinese) prints as an empty box. File names stay ASCII and spell such letters out ("Łucja Yılmaz" gives "Lucja_Yilmaz", as "Müller" gives "Mueller"). When two files of one export would get the same name (two Schulbegleiter with the same name), the second gets "_2", the third "_3", before the extension; namesakes are ordered by their account, so the same person keeps the plain name in every export. The CSV quotes a cell with a carriage return alone too, so every note reads back as stored.
+- **Why:** A misspelt name or a broken row can be a reason to return the bill. ASCII file names work in every mail program and ZIP tool (Windows' built-in ZIP refuses letters outside its code page), and the cost bearer reads the name in the file.
+- **Status:** Built in [#506] (the fix of [#413]).
 
 ### Kept as they are for now
 
@@ -323,7 +337,14 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-19 (first decided 2026-12-18)
 - **Decision:** Deleting a pool stays possible. If the pool has signed hours, the dialog names their exact number, and the admin must type "Ich bestätige, dass diese Stunden danach nicht mehr abgerechnet werden können." The sentence is matched as leniently as for deleting a Schulbegleiter, with the same shared matcher. Without signed hours the normal confirmation stays.
 - **Why:** The hours stay in the database but belong to no pool, so no export can bill them any more.
-- **Status:** Planned in [#397].
+- **Status:** Built in [#493] ([#397]).
+
+### Deleting a child shows what it affects and needs a typed sentence
+
+- **Date:** 2026-12-21
+- **Decision:** Deleting a child stays possible, and what it does to the data stays as it is: the child's Zuweisungen, Stundenplan, sick days and planned Vertretungen are deleted; its entries (signed or not, deleted ones too) and the requests assigned to it stay, without the child. Before the admin confirms, the dialog lists all of that with counts, and the signed and unsigned hours of each month that no Einsatznachweis can bill any more (signed hours as the export bills them, with the quarter hours, without "auffüllen"). If anything besides the child itself is stored, the admin types "Ich bestätige, dass das Kind gelöscht wird und seine Stunden danach nicht mehr abgerechnet werden können.", matched with the shared lenient matcher; the server counts again and checks the sentence in the same transaction. A child with nothing stored keeps the normal confirmation. Erasing the entries is [#74].
+- **Why:** Without the child, its signed hours can't be billed any more, and the old dialog named neither the entries nor the Vertretungen.
+- **Status:** Built in [#507], fixing [#422].
 
 ### Cost bearers and schools in use can't be deleted
 
@@ -754,12 +775,14 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#409]: https://github.com/coding-for-change/lebenshilfe/pull/409
 [#410]: https://github.com/coding-for-change/lebenshilfe/issues/410
 [#412]: https://github.com/coding-for-change/lebenshilfe/issues/412
+[#413]: https://github.com/coding-for-change/lebenshilfe/issues/413
 [#414]: https://github.com/coding-for-change/lebenshilfe/issues/414
 [#416]: https://github.com/coding-for-change/lebenshilfe/issues/416
 [#417]: https://github.com/coding-for-change/lebenshilfe/issues/417
 [#418]: https://github.com/coding-for-change/lebenshilfe/pull/418
 [#419]: https://github.com/coding-for-change/lebenshilfe/issues/419
 [#420]: https://github.com/coding-for-change/lebenshilfe/issues/420
+[#422]: https://github.com/coding-for-change/lebenshilfe/issues/422
 [#423]: https://github.com/coding-for-change/lebenshilfe/issues/423
 [#424]: https://github.com/coding-for-change/lebenshilfe/issues/424
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
@@ -788,6 +811,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#488]: https://github.com/coding-for-change/lebenshilfe/pull/488
 [#491]: https://github.com/coding-for-change/lebenshilfe/issues/491
 [#492]: https://github.com/coding-for-change/lebenshilfe/pull/492
+[#493]: https://github.com/coding-for-change/lebenshilfe/pull/493
 [#494]: https://github.com/coding-for-change/lebenshilfe/pull/494
 [#495]: https://github.com/coding-for-change/lebenshilfe/issues/495
 [#503]: https://github.com/coding-for-change/lebenshilfe/pull/503
+[#506]: https://github.com/coding-for-change/lebenshilfe/pull/506
+[#507]: https://github.com/coding-for-change/lebenshilfe/pull/507

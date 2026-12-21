@@ -1,7 +1,8 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 import { downloadFile } from "@/lib/download-file";
-import type { UnsignedEntry } from "../schemas";
+import type { MissingSignature, UnsignedEntry } from "../schemas";
+import { MissingSignaturesWarning } from "./missing-signatures-warning";
 import { UnsignedEntriesWarning } from "./unsigned-entries-warning";
 
 import { useState } from "react";
@@ -70,6 +71,11 @@ export function CostBearerExportDialog({
   const [busy, setBusy] = useState(false);
   // Entries still waiting for a signature; set when the server held the export back.
   const [unsigned, setUnsigned] = useState<UnsignedEntry[] | null>(null);
+  // Signatures the downloaded PDF lacks; set after an export that could not
+  // load them all.
+  const [missingSignatures, setMissingSignatures] = useState<
+    MissingSignature[] | null
+  >(null);
 
   async function handleExport(exportWithoutUnsigned = false) {
     const from = { year: fromYear, month: fromMonth };
@@ -92,9 +98,11 @@ export function CostBearerExportDialog({
 
     setBusy(true);
     try {
-      const { files, unsigned: notSigned } = await runAction(
-        generateCostBearerExportAction(parsed.data),
-      );
+      const {
+        files,
+        unsigned: notSigned,
+        missingSignatures: missing,
+      } = await runAction(generateCostBearerExportAction(parsed.data));
       if (files.length === 0 && notSigned.length > 0) {
         setUnsigned(notSigned);
         return;
@@ -107,6 +115,11 @@ export function CostBearerExportDialog({
       files.forEach((file, index) => {
         window.setTimeout(() => downloadFile(file), index * 350);
       });
+      if (missing.length > 0) {
+        // The dialog stays open and lists them.
+        setMissingSignatures(missing);
+        return;
+      }
       toast.success(
         files.length === 1
           ? "Einsatznachweis wurde erstellt."
@@ -127,7 +140,10 @@ export function CostBearerExportDialog({
       open={open}
       onOpenChange={(next) => {
         if (busy) return;
-        if (!next) setUnsigned(null);
+        if (!next) {
+          setUnsigned(null);
+          setMissingSignatures(null);
+        }
         onOpenChange(next);
       }}
     >
@@ -138,7 +154,15 @@ export function CostBearerExportDialog({
             Abrechnung für <strong>{childName}</strong> im Format der Tabelle 7.
           </DialogDescription>
         </DialogHeader>
-        {unsigned ? (
+        {missingSignatures ? (
+          <MissingSignaturesWarning
+            entries={missingSignatures}
+            onDone={() => {
+              setMissingSignatures(null);
+              onOpenChange(false);
+            }}
+          />
+        ) : unsigned ? (
           <UnsignedEntriesWarning
             entries={unsigned}
             busy={busy}
@@ -265,7 +289,7 @@ export function CostBearerExportDialog({
                 <FlagRow
                   id="export-embed-signatures"
                   label="Unterschriften einbetten"
-                  description="Fügt je Tag die gespeicherte Unterschrift als kleine Spalte in das PDF ein."
+                  description="Fügt je Tag die gespeicherten Unterschriften als kleine Spalte in das PDF ein."
                   checked={embedSignatures}
                   onChange={setEmbedSignatures}
                 />

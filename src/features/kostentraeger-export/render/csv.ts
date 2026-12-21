@@ -8,9 +8,14 @@ const SEPARATOR = ";";
 // so the recipient's spreadsheet renders them as literal text.
 const FORMULA_LEAD = /^[=+\-@\t\r]/;
 
+// Quoted: a cell with the separator, a quote, or a line break of any kind. A
+// carriage return alone (text pasted from some programs) ends Excel's row
+// too (#413).
+const NEEDS_QUOTES = /[;"\r\n]/;
+
 function escapeCell(value: string): string {
   const safe = FORMULA_LEAD.test(value) ? `'${value}` : value;
-  if (safe.includes(SEPARATOR) || safe.includes('"') || safe.includes("\n")) {
+  if (NEEDS_QUOTES.test(safe)) {
     return `"${safe.replace(/"/g, '""')}"`;
   }
   return safe;

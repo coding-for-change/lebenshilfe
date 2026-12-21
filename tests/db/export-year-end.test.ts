@@ -110,6 +110,7 @@ describeDb("Kostenträger export: a period that ends in December", () => {
               isCorrection: false,
             },
           ],
+          missingSignatures: [],
         });
       });
 

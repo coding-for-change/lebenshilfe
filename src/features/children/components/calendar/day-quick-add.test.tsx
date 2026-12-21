@@ -445,7 +445,6 @@ describe("DayQuickAddSection", () => {
       weekday: WEEKDAY,
       startTime: "00:00",
       endTime: "23:59",
-      tandem: false,
     };
     const absence: SerializedAbsence = {
       id: "absence-1",

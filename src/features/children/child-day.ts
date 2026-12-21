@@ -29,7 +29,7 @@ export type EntryView = Span & {
   note: string | null;
 };
 
-export type Coverer = { name: string; tandem: boolean; vertretung: boolean };
+export type Coverer = { name: string; vertretung: boolean };
 
 export type PlanBox = Span & {
   /** The Stundenplan block; the box (start–end) may be longer when
@@ -103,7 +103,6 @@ export function buildChildDay(input: Input): ChildDay {
             )
             .map((v) => ({
               name: v.substituteUserName,
-              tandem: false,
               vertretung: true,
             }))
         : input.assignments
@@ -114,7 +113,6 @@ export function buildChildDay(input: Input): ChildDay {
             )
             .map((a) => ({
               name: a.userName,
-              tandem: a.tandem,
               vertretung: false,
             }));
     const blockEntries = entries.filter((e) => overlaps(e, span));

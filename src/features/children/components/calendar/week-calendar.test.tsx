@@ -1171,7 +1171,6 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
           weekday: 0,
           startTime: "00:00",
           endTime: "23:59",
-          tandem: false,
         },
       ],
     });

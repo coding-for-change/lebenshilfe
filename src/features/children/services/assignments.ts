@@ -67,12 +67,14 @@ export async function createAssignment(
     weekday: number;
     startTime: string;
     endTime: string;
-    tandem: boolean;
   },
   on: Date,
 ) {
   const planId = await assignmentPlanIdOn(data.childId, data.profileId, on);
-  return prisma.childAssignment.create({ data: { ...data, planId } });
+  // Tandem is no longer set (the column stays for older data).
+  return prisma.childAssignment.create({
+    data: { ...data, tandem: false, planId },
+  });
 }
 
 /**
@@ -86,7 +88,6 @@ export async function updateAssignment(
     weekday: number;
     startTime: string;
     endTime: string;
-    tandem: boolean;
   }>,
   on: Date,
 ) {

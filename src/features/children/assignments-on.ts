@@ -24,7 +24,6 @@ export function assignmentsOn(
       weekday,
       startTime: b.startTime,
       endTime: b.endTime,
-      tandem: false,
     })),
   );
 }

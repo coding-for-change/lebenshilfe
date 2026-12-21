@@ -13,7 +13,6 @@ export type SerializedAssignment = {
   weekday: number;
   startTime: string;
   endTime: string;
-  tandem: boolean;
 };
 
 /**

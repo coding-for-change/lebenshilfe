@@ -22,7 +22,6 @@ const anna: SerializedAssignment = {
   weekday: 0,
   startTime: "00:00",
   endTime: "23:59",
-  tandem: false,
 };
 
 const benVertretung: SerializedVertretung = {
@@ -77,7 +76,7 @@ describe("buildChildDay", () => {
 
     expect(d.planBoxes).toHaveLength(1);
     expect(d.planBoxes[0].coverers).toEqual([
-      { name: "Anna", tandem: false, vertretung: false },
+      { name: "Anna", vertretung: false },
     ]);
     expect(fills(d)).toEqual([
       "planEntry 08:00-10:00",
@@ -95,7 +94,7 @@ describe("buildChildDay", () => {
   it("puts the substitute in place of the Zuweisung on a Vertretung day", () => {
     const d = day({ vertretungen: [benVertretung] });
     expect(d.planBoxes[0].coverers).toEqual([
-      { name: "Ben", tandem: false, vertretung: true },
+      { name: "Ben", vertretung: true },
     ]);
     expect(d.tint).toBe("vertretung");
   });

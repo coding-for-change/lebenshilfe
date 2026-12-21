@@ -71,7 +71,7 @@ describe("assignmentsOn", () => {
     expect(on("2026-11-17")).toEqual([]);
   });
 
-  it("gives each window its Schulbegleiter, the date's weekday and no Tandem", () => {
+  it("gives each window its Schulbegleiter, and the date's weekday", () => {
     expect(assignmentsOn(sources, "2026-11-16")).toEqual([
       {
         id: "a1",
@@ -81,7 +81,6 @@ describe("assignmentsOn", () => {
         weekday: 0,
         startTime: "08:00",
         endTime: "12:00",
-        tandem: false,
       },
       {
         id: "b1",
@@ -91,7 +90,6 @@ describe("assignmentsOn", () => {
         weekday: 0,
         startTime: "11:00",
         endTime: "13:00",
-        tandem: false,
       },
     ]);
   });

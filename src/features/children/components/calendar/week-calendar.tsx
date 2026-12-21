@@ -92,12 +92,12 @@ function dayTotals(view: ReturnType<typeof buildChildDay>) {
   };
 }
 
-/** "Anna" / "Anna, Ben (Tandem)" / "Vertretung: Ben" / null = keine. */
+/** "Anna" / "Anna, Ben" / "Vertretung: Ben" / null = keine. */
 function coverersLabel(plan: PlanBox): string | null {
   if (plan.coverers.length === 0) return null;
   const names = plan.coverers.map((c) => c.name).join(", ");
   if (plan.coverers.some((c) => c.vertretung)) return `Vertretung: ${names}`;
-  return plan.coverers.some((c) => c.tandem) ? `${names} (Tandem)` : names;
+  return names;
 }
 
 type SchoolAssistantOption = { id: string; name: string };

@@ -264,6 +264,7 @@ function personSource(): PersonExportSource {
     invitations: [
       {
         email: "sam@example.test",
+        name: null,
         role: "SCHOOL_ASSISTANT",
         createdAt: t("2026-01-04T10:00:00.000Z"),
         expiresAt: t("2026-01-11T10:00:00.000Z"),
@@ -589,6 +590,7 @@ describe("person export: data.json", () => {
     expect(data.einladungen).toEqual([
       {
         email: "sam@example.test",
+        name: null,
         rolle: "SCHOOL_ASSISTANT",
         rolleBezeichnung: "Schulbegleiter",
         angelegtAm: "2026-01-04T10:00:00.000Z",
@@ -597,6 +599,26 @@ describe("person export: data.json", () => {
       },
     ]);
     expect(data.uebersicht.einladungen).toBe(1);
+  });
+
+  // An Admin or Hauptadmin invitation stores the name the admin entered for
+  // the person: their data too.
+  it("lists the name the admin entered on an admin invitation", () => {
+    const source = personSource();
+    source.invitations = [
+      {
+        email: "sam@example.test",
+        name: "Sam Beispiel",
+        role: "ADMIN",
+        createdAt: t("2026-01-04T10:00:00.000Z"),
+        expiresAt: t("2026-01-11T10:00:00.000Z"),
+        isUsed: false,
+      },
+    ];
+
+    expect(personJson(source).einladungen).toEqual([
+      expect.objectContaining({ name: "Sam Beispiel", rolle: "ADMIN" }),
+    ]);
   });
 
   it("names the supervisor of a monthly report but leaves out their signature", () => {

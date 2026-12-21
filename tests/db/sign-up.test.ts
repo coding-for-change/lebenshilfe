@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hashPassword } from "better-auth/crypto";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { Prisma, Role } from "@/generated/prisma";
 import { INVITE_TOKEN_HEADER } from "@/lib/invite-token";
+import { inviteAdminUserAction } from "@/features/users/actions";
+import { actAs } from "../session";
 import {
   auditRecords,
   createInvitation,
@@ -14,6 +16,7 @@ import {
   createUser,
   databaseSnapshot,
   describeDb,
+  ok,
   resetDatabase,
 } from "./helpers";
 
@@ -185,9 +188,152 @@ describeDb("sign-up with an invitation", () => {
     },
   );
 
-  // An admin types their own name at sign-up, and its column holds 191
-  // characters (#401). Before, a longer name failed in the database, and
-  // Better Auth answered 422 "Failed to create user".
+  // The account gets the name the admin entered (decision A2). The form shows
+  // it locked, but a request can be changed, so the server takes it from the
+  // invitation (Admin, Hauptadmin) or the profile (Schulbegleiter), whatever
+  // name the request sends. Before, it kept the name of the request.
+  describe("the name of the new account", () => {
+    const TYPED: [string, string][] = [
+      ["another name", "Jemand Anders"],
+      ["a name of 192 characters", "N".repeat(192)],
+    ];
+
+    it.each(TYPED)(
+      "is the one on the admin invitation, when the request sends %s",
+      async (_, typed) => {
+        const invite = await createInvitation({
+          email: EMAIL,
+          role: Role.ADMIN,
+          name: "Alex Admin",
+        });
+
+        const response = await signUp(EMAIL, invite.token, typed);
+
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+          user: { name: "Alex Admin" },
+        });
+        expect(
+          await prisma.user.findUniqueOrThrow({ where: { email: EMAIL } }),
+        ).toMatchObject({ name: "Alex Admin", role: Role.ADMIN });
+      },
+    );
+
+    it.each(TYPED)(
+      "is the one in the Schulbegleiter's profile, when the request sends %s",
+      async (_, typed) => {
+        const { invitation: invite } = await createInvitedSchoolAssistant({
+          email: "sam@example.test",
+          name: "Sam Beispiel",
+        });
+
+        const response = await signUp("sam@example.test", invite.token, typed);
+
+        expect(response.status).toBe(200);
+        expect(
+          await prisma.user.findUniqueOrThrow({
+            where: { email: "sam@example.test" },
+          }),
+        ).toMatchObject({ name: "Sam Beispiel", role: Role.SCHOOL_ASSISTANT });
+      },
+    );
+
+    // The Schulbegleiter's name is read at sign-up, so a correction the admin
+    // made after sending the invitation counts.
+    it("is the profile's name as corrected after the invitation went out", async () => {
+      const { invitation: invite, profile } =
+        await createInvitedSchoolAssistant({
+          email: "sam@example.test",
+          name: "Sam Beispeil",
+        });
+      await prisma.schoolAssistantProfile.update({
+        where: { id: profile.id },
+        data: { name: "Sam Beispiel" },
+      });
+
+      const response = await signUp(
+        "sam@example.test",
+        invite.token,
+        "Sam Beispeil",
+      );
+
+      expect(response.status).toBe(200);
+      expect(
+        await prisma.user.findUniqueOrThrow({
+          where: { email: "sam@example.test" },
+        }),
+      ).toMatchObject({ name: "Sam Beispiel" });
+    });
+
+    // The whole way: the admin invites through the user management, the
+    // person signs up with the link from the email.
+    it("is the one the admin entered in the invite dialog, trimmed", async () => {
+      actAs(await createUser(Role.OWNER));
+      ok(
+        await inviteAdminUserAction({
+          name: "  Alex Admin  ",
+          email: EMAIL,
+          role: Role.ADMIN,
+        }),
+      );
+      actAs(null);
+      const invite = await prisma.invitation.findFirstOrThrow({
+        where: { email: EMAIL },
+      });
+      expect(invite).toMatchObject({ name: "Alex Admin", role: Role.ADMIN });
+
+      const response = await signUp(EMAIL, invite.token, "Jemand Anders");
+
+      expect(response.status).toBe(200);
+      expect(
+        await prisma.user.findUniqueOrThrow({ where: { email: EMAIL } }),
+      ).toMatchObject({ name: "Alex Admin", role: Role.ADMIN });
+    });
+
+    // A typo in the name is fixed by inviting again (docs/admin/
+    // benutzerverwaltung.mdx): the new invitation closes the old link.
+    it("is the corrected one after the admin invited the person again", async () => {
+      actAs(await createUser(Role.OWNER));
+      for (const name of ["Alex Amdin", "Alex Admin"]) {
+        ok(
+          await inviteAdminUserAction({ name, email: EMAIL, role: Role.ADMIN }),
+        );
+      }
+      actAs(null);
+      const invitations = await prisma.invitation.findMany({
+        where: { email: EMAIL },
+      });
+      const first = invitations.find((i) => i.name === "Alex Amdin")!;
+      const second = invitations.find((i) => i.name === "Alex Admin")!;
+
+      expect((await signUp(EMAIL, first.token)).status).toBe(403);
+      const response = await signUp(EMAIL, second.token, "Alex Amdin");
+
+      expect(response.status).toBe(200);
+      expect(
+        await prisma.user.findUniqueOrThrow({ where: { email: EMAIL } }),
+      ).toMatchObject({ name: "Alex Admin" });
+    });
+
+    // An admin invitation sent before the name was stored has none: that
+    // person types their name, as before, so nobody gets stuck.
+    it("is the typed one on an admin invitation without a name", async () => {
+      const invite = await createInvitation({ email: EMAIL, role: Role.ADMIN });
+      expect(invite.name).toBeNull();
+
+      const response = await signUp(EMAIL, invite.token, "Neue Person");
+
+      expect(response.status).toBe(200);
+      expect(
+        await prisma.user.findUniqueOrThrow({ where: { email: EMAIL } }),
+      ).toMatchObject({ name: "Neue Person", role: Role.ADMIN });
+    });
+  });
+
+  // A person whose admin invitation has no name (sent before the name was
+  // stored) types their own, and its column holds 191 characters (#401).
+  // Before, a longer name failed in the database, and Better Auth answered
+  // 422 "Failed to create user".
   it("refuses a name of 192 characters with a message, and creates nothing", async () => {
     const invite = await createInvitation({ email: EMAIL, role: Role.ADMIN });
     const before = await databaseSnapshot();

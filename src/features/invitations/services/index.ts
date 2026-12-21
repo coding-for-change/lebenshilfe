@@ -18,6 +18,7 @@ export async function insertInvitation(
   email: string,
   token: string,
   role: Role,
+  name: string | null,
   expiresAt: Date,
   audit: {
     actor: AuditActor;
@@ -32,7 +33,7 @@ export async function insertInvitation(
     });
     const replacesEarlier = audit.replacesEarlier ?? closed.count > 0;
     const invitation = await tx.invitation.create({
-      data: { email, token, role, expiresAt, isUsed: false },
+      data: { email, token, role, name, expiresAt, isUsed: false },
     });
     await recordAudit(tx, {
       actor: audit.actor,
@@ -79,6 +80,7 @@ const SUBJECTS: Record<Role, string> = {
 export async function processNewInvitation(
   email: string,
   role: Role,
+  name: string | null,
   audit: {
     replacesEarlier?: boolean;
     actor: AuditActor;
@@ -92,6 +94,7 @@ export async function processNewInvitation(
     email,
     token,
     role,
+    name,
     expiresAt,
     audit,
   );
@@ -122,6 +125,7 @@ export async function listInvitationsForDataExport(emails: string[]) {
     where: { email: { in: emails } },
     select: {
       email: true,
+      name: true,
       role: true,
       createdAt: true,
       expiresAt: true,

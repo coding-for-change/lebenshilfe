@@ -108,10 +108,13 @@ export const resendAdminInvitationAction = serverAction(
       await requireOwner();
     }
 
+    // With the name the admin entered (null on an invitation sent before
+    // the name was stored: then the person still types it).
     await InvitationFacade.regenerateAndSend(
       actor,
       invitation.email,
       invitation.role,
+      invitation.name,
     );
     revalidatePath(ROUTE);
     return { success: true };

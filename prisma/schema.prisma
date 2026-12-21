@@ -149,6 +149,12 @@ model Verification {
 model Invitation {
   id        String   @id @default(cuid())
   email     String
+  // The name the admin entered for a new Admin or Hauptadmin. Sign-up takes it
+  // instead of the name in the request (src/lib/auth.ts). Null for
+  // Schulbegleiter invitations, whose name is in SchoolAssistantProfile, and
+  // for admin invitations sent before the name was stored: there the person
+  // types their name at sign-up.
+  name      String?
   token     String   @unique
   role      Role     @default(SCHOOL_ASSISTANT)
   expiresAt DateTime

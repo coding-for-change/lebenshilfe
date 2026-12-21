@@ -93,8 +93,10 @@ abgelaufeneSitzungen
   denselben Angaben.
 einladungen
   Einladungen, die an die E-Mail-Adresse der Person verschickt wurden:
-  Rolle, verschickt am ("angelegtAm"), gültig bis, ob sie angenommen wurde.
-  Der Schlüssel aus dem Einladungslink ist nicht enthalten.
+  Name (bei Einladungen als Admin oder Hauptadmin der Name, den die
+  Verwaltung eingetragen hat, sonst null), Rolle, verschickt am
+  ("angelegtAm"), gültig bis, ob sie angenommen wurde. Der Schlüssel aus dem
+  Einladungslink ist nicht enthalten.
 schulbegleiterProfil
   Profil als Schulbegleiterin / Schulbegleiter: Status, Stunden pro Woche,
   Leos One, Outlook, ZV neu nach Bescheid mit Notiz, Einführungstag, Pool.

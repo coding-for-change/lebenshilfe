@@ -31,24 +31,34 @@ export const InvitationFacade = {
   // with it (in its transaction): one email has at most one working link, so
   // an old link can never decide the role (e.g. an old Schulbegleiter link
   // after an Admin invite).
+  //
+  // `name` is the name the admin entered for a new Admin or Hauptadmin:
+  // sign-up takes it instead of the name in the request. A Schulbegleiter
+  // invitation has none; sign-up takes their name from their profile.
   async generateAndSendInvite(
     actor: AuditActor,
     email: string,
     role: Role = Role.SCHOOL_ASSISTANT,
+    name: string | null = null,
   ) {
-    CreateInvitationSchema.parse({ email, role });
-    return processNewInvitation(email, role, {
+    const parsed = CreateInvitationSchema.parse({ email, role, name });
+    return processNewInvitation(parsed.email, parsed.role, parsed.name, {
       actor,
       action: "USER_INVITED",
     });
   },
 
-  // Resends with the role of the invitation being resent. (It used to take the
-  // role of the newest invitation for the email, so a resend from the
-  // Schulbegleiter list could go out as an Admin invite and vice versa.)
-  async regenerateAndSend(actor: AuditActor, email: string, role: Role) {
-    CreateInvitationSchema.parse({ email, role });
-    return processNewInvitation(email, role, {
+  // Resends with the role and name of the invitation being resent. (It used
+  // to take the role of the newest invitation for the email, so a resend from
+  // the Schulbegleiter list could go out as an Admin invite and vice versa.)
+  async regenerateAndSend(
+    actor: AuditActor,
+    email: string,
+    role: Role,
+    name: string | null = null,
+  ) {
+    const parsed = CreateInvitationSchema.parse({ email, role, name });
+    return processNewInvitation(parsed.email, parsed.role, parsed.name, {
       replacesEarlier: true,
       actor,
       action: "INVITATION_RESENT",

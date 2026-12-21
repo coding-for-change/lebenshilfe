@@ -8,6 +8,7 @@ import { deleteObjects } from "@/lib/storage";
 import {
   findOverlappingEntries as findEntriesOverlapping,
   lockChildren,
+  lockPool,
   runInChildrenTransaction,
   type EntrySlot,
 } from "@/lib/entry-overlap";
@@ -119,11 +120,13 @@ export async function runInChildTransaction<T>(
 
 /**
  * Runs `fn` in one transaction whose first statement locks the child of the
- * entry `id` (lockChildEntries). The child is read before the transaction
+ * entry `id` (lockChildEntries), or for pool work its pool (lockPool, decided
+ * 2026-12-21). The child and the pool are read before the transaction
  * starts: a read inside it would fix the transaction's snapshot before the
  * lock is held, and later reads would miss entries added while it waited.
- * An entry's child never changes. Entries without a child (a sick day, pool
- * work) have no child to lock.
+ * An entry's child never changes, nor does its pool (only deleting the pool
+ * clears it; then there is nothing to lock or check). A sick day has
+ * neither.
  */
 export async function runInEntryTransaction<T>(
   id: string,
@@ -131,10 +134,11 @@ export async function runInEntryTransaction<T>(
 ): Promise<T> {
   const entry = await prisma.event.findUnique({
     where: { id },
-    select: { childId: true },
+    select: { childId: true, poolId: true },
   });
   return prisma.$transaction(async (tx) => {
     if (entry?.childId) await lockChildEntries(entry.childId, tx);
+    else if (entry?.poolId) await lockPool(tx, entry.poolId);
     return fn(tx);
   });
 }
@@ -153,7 +157,9 @@ export async function runInEntryTransaction<T>(
  * entry the Schulbegleiter withdrew could be taken back, and the withdrawn
  * hours would count again with the old signature (review of #380, D1).
  * The entry keeps its Schulbegleiter: `input.userId` is never written (the
- * facade refuses a different one).
+ * facade refuses a different one). It keeps its child, or for pool work its
+ * pool: a correction of signed pool work stays in the pool, so the pool
+ * export bills it once confirmed.
  */
 export async function updateWorkEventAsAdmin(
   existing: Event,
@@ -179,6 +185,7 @@ export async function updateWorkEventAsAdmin(
     const replacement = await tx.event.create({
       data: {
         childId: existing.childId,
+        poolId: existing.poolId,
         userId: existing.userId,
         type: existing.type,
         date: input.date
@@ -393,9 +400,10 @@ export async function restoreWorkEventAsAdmin(
   // one the Schulbegleiter already confirmed; restoring a correction
   // re-applies it and withdraws the original and any later correction.
   // Otherwise two versions would be billed once both are signed. They are
-  // soft-deleted, so they stay on record. The child's lock, taken first,
-  // makes two restores of the same entry run one after the other, so the
-  // second sees what the first brought back.
+  // soft-deleted, so they stay on record. The lock taken first, the child's
+  // or for pool work the pool's (runInEntryTransaction), makes two restores
+  // of the same entry run one after the other, so the second sees what the
+  // first brought back.
   // `expected` is what the admin was told before confirming
   // (listOtherLiveVersions): if another version became live, or one was
   // confirmed or withdrawn since, nothing is restored.
@@ -538,11 +546,12 @@ export async function listEntryVersions(
 }
 
 /**
- * The live work and indirect entries of one person for one child on one day
- * whose time overlaps `startTime`–`endTime` (touching ends do not overlap),
- * leaving out `excludeIds`, earliest first. An entry without times counts as
- * the whole day. The query is shared with the other features that write
- * entries (src/lib/entry-overlap.ts, #412).
+ * The live work and indirect entries of one person for one child, or their
+ * pool work in one pool, on one day whose time overlaps
+ * `startTime`–`endTime` (touching ends do not overlap), leaving out
+ * `excludeIds`, earliest first. An entry without times counts as the whole
+ * day. The query is shared with the other features that write entries
+ * (src/lib/entry-overlap.ts, #412).
  */
 export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
   return findEntriesOverlapping(db, slot);

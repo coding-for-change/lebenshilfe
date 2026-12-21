@@ -39,7 +39,12 @@ const restoreEntry = vi.hoisted(() =>
 // What a restore would withdraw (#396); nothing unless a test says so.
 const previewRestore = vi.hoisted(() =>
   vi.fn<
-    (id: string) => Promise<ActionResult<{ withdrawals: RestoreWithdrawal[] }>>
+    (id: string) => Promise<
+      ActionResult<{
+        withdrawals: RestoreWithdrawal[];
+        handedOverMonth?: { year: number; month: number } | null;
+      }>
+    >
   >(),
 );
 const takeBackCorrection = vi.hoisted(() =>
@@ -479,6 +484,24 @@ describe("TabHistory: what a restore withdraws", () => {
     expect(previewRestore).toHaveBeenCalledWith(entry.id);
     return confirmSpy.mock.calls[0][0] as string;
   }
+
+  it("warns that the month is handed over when the server says so", async () => {
+    confirmSpy.mockReturnValue(true);
+    previewRestore.mockResolvedValue({
+      ok: true,
+      data: { withdrawals: [], handedOverMonth: { year: 2026, month: 11 } },
+    });
+    showHistory([deletedEntry({ id: "original" })]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Wiederherstellen/ }),
+    );
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    expect(confirmSpy.mock.calls[0][0]).toBe(
+      "Eintrag wiederherstellen?\n\nDer November 2026 ist bereits an die Lehrkraft übergeben. Der wiederhergestellte Eintrag ist in der unterschriebenen Monatssumme nicht enthalten.",
+    );
+    // A warning only: confirming restores.
+    await waitFor(() => expect(restoreEntry).toHaveBeenCalled());
+  });
 
   it("names a confirmed correction it withdraws, and that the original must be confirmed again", async () => {
     const confirmed = withdrawal({ confirmed: true });

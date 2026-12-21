@@ -250,9 +250,7 @@ export const deleteWorkEventAsAdminAction = serverAction(async (id: string) => {
 export const previewRestoreWorkEventAsAdminAction = serverAction(
   async (id: string) => {
     await requireAdmin();
-    return {
-      withdrawals: await ChildrenFacade.previewRestoreWorkEventAsAdmin(id),
-    };
+    return ChildrenFacade.previewRestoreWorkEventAsAdmin(id);
   },
 );
 

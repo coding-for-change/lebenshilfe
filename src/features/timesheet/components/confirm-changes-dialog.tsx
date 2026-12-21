@@ -69,7 +69,9 @@ export function ConfirmChangesDialog({
   const [submitting, setSubmitting] = useState(false);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
 
-  // The page loads the list again afterwards, without the rejected entry.
+  // The page loads the list again afterwards, without the rejected entry. A
+  // refused rejection loads it again too: the correction may be gone or
+  // confirmed meanwhile, and the list shows its current state.
   const handleReject = async (id: string) => {
     if (!confirm(REJECT_QUESTION)) return;
     setRejectingId(id);
@@ -80,6 +82,7 @@ export function ConfirmChangesDialog({
       toast.error(
         err instanceof Error ? err.message : "Ablehnen fehlgeschlagen.",
       );
+      router.refresh();
     } finally {
       setRejectingId(null);
     }

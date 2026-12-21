@@ -32,6 +32,10 @@ vi.mock("../actions", () => ({
   deleteEventAction: actions.deleteEvent,
   rejectCorrectionAction: actions.rejectCorrection,
 }));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+}));
 vi.mock("@/features/children/actions", () => ({
   cancelChildSickAction: actions.cancelChildSick,
 }));

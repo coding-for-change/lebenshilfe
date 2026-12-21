@@ -622,9 +622,21 @@ describeDb("an admin's sick day for a Schulbegleiter", () => {
       expect(await rejectCorrectionAction(correction.id)).toEqual({
         ok: false,
         error:
-          "Die Korrektur kann nicht abgelehnt werden: Für den Tag des ursprünglichen Krankheitstags ist bereits ein anderer Krankheitstag eingetragen. Bitte zuerst klären.",
+          "Die Korrektur kann nicht abgelehnt werden: Für den Tag des ursprünglichen Krankheitstags sind Sie bereits krank gemeldet. Bitte wenden Sie sich an die Verwaltung.",
       });
       expect(await databaseSnapshot()).toEqual(before);
+    });
+
+    it("is told in their own words when they already confirmed the correction", async () => {
+      const original = await ownSickDay();
+      const correction = await changeSickDay(original.id, { date: TUESDAY });
+      ok(await confirm([correction.id]));
+
+      expect(await rejectCorrectionAction(correction.id)).toEqual({
+        ok: false,
+        error:
+          "Die Korrektur kann nicht abgelehnt werden: Sie haben die Korrektur bereits bestätigt.",
+      });
     });
   });
 
@@ -733,6 +745,29 @@ describeDb("an admin's sick day for a Schulbegleiter", () => {
         error:
           "Die Korrektur kann nicht zurückgenommen werden: Die Schulbegleitung hat sie schon bestätigt.",
       });
+    });
+
+    it("is refused while the original's day has another sick day, in the admin's words", async () => {
+      const original = await ownSickDay(MONDAY);
+      const correction = await changeSickDay(original.id, { date: TUESDAY });
+      actAs(sb);
+      ok(
+        await createEventAction({
+          type: "SICK",
+          date: MONDAY,
+          childIds: [],
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      expect(await takeBackCorrectionAsAdminAction(correction.id)).toEqual({
+        ok: false,
+        error:
+          "Die Korrektur kann nicht zurückgenommen werden: Für den Tag des ursprünglichen Krankheitstags ist die Schulbegleitung bereits krank gemeldet. Bitte zuerst klären.",
+      });
+      expect(await databaseSnapshot()).toEqual(before);
     });
   });
 

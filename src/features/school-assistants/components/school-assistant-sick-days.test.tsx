@@ -311,7 +311,31 @@ describe("SchoolAssistantSickDays: entering and changing", () => {
     );
   });
 
-  it("warns too when a change moves a sick day into a handed-over month", async () => {
+  it("warns too when a change moves a sick day from another month into a handed-over one", async () => {
+    // April is handed over; the signed sick day lies on 2 March.
+    actions.list.mockResolvedValue(
+      listed(undefined, [{ year: YEAR, month: 4 }]),
+    );
+    const user = userEvent.setup();
+    renderList();
+
+    await user.click(
+      within(await row("Grippe")).getByRole("button", { name: /bearbeiten/ }),
+    );
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    const date = screen.getByLabelText("Datum");
+    fireEvent.change(date, { target: { value: `${YEAR}-04-07` } });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `Der April ${YEAR} ist bereits an die Lehrkraft übergeben. Der Krankheitstag ist in der unterschriebenen Monatssumme nicht enthalten.`,
+    );
+    fireEvent.change(date, { target: { value: "" } });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  // A sick day that was in the month at its hand-over was signed then (an
+  // unsigned one holds the hand-over back), so it is in the signed sum.
+  it("doesn't warn when a change keeps a sick day in its handed-over month", async () => {
     actions.list.mockResolvedValue(listed(undefined, MARCH_HANDED_OVER));
     const user = userEvent.setup();
     renderList();
@@ -319,14 +343,23 @@ describe("SchoolAssistantSickDays: entering and changing", () => {
     await user.click(
       within(await row("Grippe")).getByRole("button", { name: /bearbeiten/ }),
     );
-
-    expect(screen.getByRole("status")).toHaveTextContent(
-      `Der März ${YEAR} ist bereits an die Lehrkraft übergeben.`,
-    );
-    fireEvent.change(screen.getByLabelText("Datum"), {
-      target: { value: "" },
-    });
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Datum"), {
+      target: { value: `${YEAR}-03-09` },
+    });
+    fireEvent.change(screen.getByLabelText("Hinweis (optional)"), {
+      target: { value: "Grippe, Attest liegt vor" },
+    });
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+    await waitFor(() =>
+      expect(actions.update).toHaveBeenCalledWith(SIGNED.id, {
+        version: SIGNED.version,
+        date: `${YEAR}-03-09`,
+        note: "Grippe, Attest liegt vor",
+      }),
+    );
   });
 
   it("keeps the dialog open with the server's message when entering is refused", async () => {

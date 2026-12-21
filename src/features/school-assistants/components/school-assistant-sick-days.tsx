@@ -90,13 +90,17 @@ function deleteQuestion(day: SickDay) {
 }
 
 /**
- * The warning when the dialog's day lies in a month the Schulbegleiter has
+ * The warning when a sick day goes into a month the Schulbegleiter has
  * handed over to the teacher, like the restore's (#518): the sick day is not
- * in the month sum the teacher signed. A warning only, the save stays
- * allowed.
+ * in the month sum the teacher signed. A new sick day there, or one a change
+ * moves there from another month (`from`, the sick day's day before the
+ * change). A change that keeps it in its month warns not: the sick day was
+ * there at the hand-over, signed (an unsigned one holds the hand-over back),
+ * so it is in that sum. A warning only, the save stays allowed.
  */
-function handedOverWarning(date: string, months: Month[]) {
+function handedOverWarning(date: string, months: Month[], from?: string) {
   if (!isValidIsoDate(date)) return null;
+  if (from && from.slice(0, 7) === date.slice(0, 7)) return null;
   const year = Number(date.slice(0, 4));
   const month = Number(date.slice(5, 7));
   if (!months.some((m) => m.year === year && m.month === month)) return null;
@@ -138,6 +142,7 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
   const warning = handedOverWarning(
     form.date,
     loaded?.listed?.handedOverMonths ?? [],
+    editing?.date,
   );
 
   const openCreate = () => {

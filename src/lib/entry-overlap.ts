@@ -103,6 +103,6 @@ export function overlapRefusal(
       ? `${existing.startTime}–${existing.endTime}`
       : "ganztägig";
   return to === "schulbegleiter"
-    ? `Für diese Zeit hast du bei diesem Kind bereits einen Eintrag (${span}).`
+    ? `Für diese Zeit haben Sie bei diesem Kind bereits einen Eintrag (${span}).`
     : `Für diese Zeit hat die Schulbegleitung bei diesem Kind bereits einen Eintrag (${span}).`;
 }

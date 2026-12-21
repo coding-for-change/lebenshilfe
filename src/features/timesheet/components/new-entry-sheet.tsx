@@ -808,7 +808,7 @@ export function NewEntrySheet({
                       ))}
                       {dayAssignedChildren.length === 0 && (
                         <p className="rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
-                          An diesem Tag ist dir kein Kind zugewiesen.
+                          An diesem Tag ist Ihnen kein Kind zugewiesen.
                         </p>
                       )}
                     </div>
@@ -943,7 +943,7 @@ export function NewEntrySheet({
                   workVariant === "OWN" &&
                   (dayAssignedChildren.length === 0 ? (
                     <p className="rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
-                      An diesem Tag ist dir kein Kind zugewiesen.
+                      An diesem Tag ist Ihnen kein Kind zugewiesen.
                     </p>
                   ) : dayAssignedChildren.length === 1 ? (
                     <div className="space-y-1.5">

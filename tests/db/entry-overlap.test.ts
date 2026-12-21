@@ -55,7 +55,7 @@ const CHILD_NAME = "Mia Beispielkind";
 const NOTE = "Elterngespräch vorbereitet";
 /** The decided message, to the Schulbegleiter. */
 const TAKEN =
-  "Für diese Zeit hast du bei diesem Kind bereits einen Eintrag (08:00–12:00).";
+  "Für diese Zeit haben Sie bei diesem Kind bereits einen Eintrag (08:00–12:00).";
 /** The same, to an admin, who is not the Schulbegleiter. */
 const takenForAdmin = (span: string) =>
   `Für diese Zeit hat die Schulbegleitung bei diesem Kind bereits einen Eintrag (${span}).`;

@@ -1536,7 +1536,7 @@ describeDb("Vertretung and indirect-service requests", () => {
       }
 
       const NOVEMBER_LOCKED =
-        "Die Vertretung kann nicht mehr gelöscht werden: Der November 2026 wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wende dich an die Verwaltung.";
+        "Die Vertretung kann nicht mehr gelöscht werden: Der November 2026 wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wenden Sie sich an die Verwaltung.";
 
       /** An admin moves the Vertretung entry to 1 December. */
       async function movedToDecember(entry: { id: string }) {

@@ -296,7 +296,7 @@ export const TimesheetFacade = {
     assertNotFutureDate(parsed.date);
     const poolId = await getUserPoolId(userId);
     if (!poolId) {
-      throw new UserError("Du bist keinem Pool zugewiesen.");
+      throw new UserError("Sie sind keinem Pool zugewiesen.");
     }
     const date = parseIsoDate(parsed.date);
 

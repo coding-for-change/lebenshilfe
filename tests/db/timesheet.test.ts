@@ -330,7 +330,7 @@ describeDb("timesheet entries", () => {
       actAs(sb);
       expect(await createPoolWorkEventAction(poolWork)).toEqual({
         ok: false,
-        error: "Du bist keinem Pool zugewiesen.",
+        error: "Sie sind keinem Pool zugewiesen.",
       });
 
       await joinPool(profileId);

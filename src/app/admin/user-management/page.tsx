@@ -20,6 +20,7 @@ export default async function UserManagementPage() {
     .map((i) => ({
       id: i.id,
       email: i.email,
+      name: i.name,
       role: i.role,
       createdAt: i.createdAt.toISOString(),
     }));

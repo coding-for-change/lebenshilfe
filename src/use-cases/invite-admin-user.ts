@@ -35,10 +35,13 @@ export async function inviteAdminUserUseCase(input: InviteAdminUserInput) {
     );
   }
 
+  // The name goes with the invitation: sign-up takes it, not the name the
+  // person types (src/lib/auth.ts).
   const invitation = await InvitationFacade.generateAndSendInvite(
     auditActor(actor),
     parsed.email,
     parsed.role,
+    parsed.name,
   );
   // Who invited whom, by reference only (no email/PII): resolve the invitee via
   // invitationId in the DB if needed.

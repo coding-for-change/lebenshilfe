@@ -1,6 +1,6 @@
 ---
 title: "Handlungsbedarf"
-description: "Offene Vertretungs-Anträge einem Kind zuordnen oder ablehnen"
+description: "Krankheitsfälle und weitere Fälle eines Zeitraums prüfen, offene Vertretungs-Anträge zuordnen oder ablehnen"
 ---
 
 import { VideoPlaceholder } from "/snippets/loom.mdx";
@@ -13,6 +13,61 @@ nicht **eindeutig** einem Kind zuordnen lässt.
 <Frame caption="Offene Vertretungs-Anträge im Handlungsbedarf">
   <img src="/images/admin/handlungsbedarf.png" alt="Handlungsbedarf" />
 </Frame>
+
+## Zeitraum wählen
+
+Oben auf der Seite stehen die **Krankheitsfälle** (zum Beispiel ein kranker Schulbegleiter
+ohne Vertretung oder gebuchte Arbeit an einem Krankheitstag des Kindes) und die **Weiteren
+Fälle** (zum Beispiel ein Stundenplan-Block ohne Schulbegleiter oder mehr gebuchte Stunden,
+als der Stundenplan vorsieht). Beide Listen zeigen die Fälle eines Zeitraums. Ohne eigene
+Wahl sind das die letzten und die nächsten 7 Tage, heute eingeschlossen: am 21.12.2026 also
+die Tage vom 14.12.2026 bis zum 28.12.2026. Über den Listen steht der gezeigte Zeitraum,
+zum Beispiel „Zeitraum: 14.12.2026 – 28.12.2026".
+
+<Steps>
+  <Step title="Auswahl öffnen">
+    Klicken Sie neben dem Zeitraum auf die Schaltfläche mit der aktuellen Auswahl, zum
+    Beispiel **Letzte und nächste 7 Tage**.
+  </Step>
+  <Step title="Vorauswahl oder eigener Zeitraum">
+    Klicken Sie auf eine Vorauswahl; die Seite zeigt den Zeitraum sofort. Für einen eigenen
+    Zeitraum klicken Sie im Kalender zuerst auf den ersten und dann auf den letzten Tag und
+    anschließend auf **Übernehmen**. Klicken Sie als zweiten Tag einen früheren Tag an, wird
+    dieser zum ersten Tag. Über die Auswahlfelder für Monat und Jahr springen Sie schnell in
+    andere Monate.
+  </Step>
+</Steps>
+
+| Vorauswahl                    | Gezeigte Tage                                          |
+| ----------------------------- | ------------------------------------------------------ |
+| **Letzte und nächste 7 Tage** | 7 Tage vor heute bis 7 Tage nach heute (Standard)      |
+| **Letzte 30 Tage**            | 30 Tage vor heute bis heute                            |
+| **Nächste 30 Tage**           | heute bis 30 Tage nach heute                           |
+| **Letzte 365 Tage**           | 365 Tage vor heute bis heute                           |
+| **Nächste 365 Tage**          | heute bis 365 Tage nach heute                          |
+| **Gesamter Zeitraum**         | vom ersten bis zum letzten Tag mit Daten (siehe unten) |
+
+**Gesamter Zeitraum** reicht vom frühesten bis zum spätesten Tag, an dem Einträge,
+Krankmeldungen oder Vertretungen vorliegen oder an dem der erste Stundenplan-Block angelegt
+wurde – mindestens aber über die letzten und die nächsten 7 Tage.
+
+Fälle an vergangenen Tagen sind in der Vergangenheitsform beschrieben, zum Beispiel
+„Schulbegleiter … war krank — keine Vertretung eingetragen."
+
+<Note>
+  Der gewählte Zeitraum steht in der Adresse der Seite. Beim Neuladen, mit der Zurück-Taste
+  des Browsers und über einen weitergegebenen Link bleibt er erhalten. Eine Vorauswahl zählt
+  dabei immer ab dem Tag, an dem die Seite geöffnet wird: „Letzte 30 Tage" zeigt morgen
+  einen Tag später als heute.
+</Note>
+
+Nicht vom Zeitraum abhängig sind die offenen **Vertretungs-Anträge** und **Indirekten
+Leistungen** (unten auf der Seite) sowie eine fehlende Schweigepflichtsentbindung: Sie
+erscheinen immer, bis sie erledigt sind.
+
+Einen Stundenplan-Block ohne Schulbegleiter prüft die Seite ab dem Tag, an dem der Block
+angelegt wurde, und höchstens 365 Tage im Voraus. Reicht der gewählte Zeitraum weiter, steht
+das über den weiteren Fällen. Für vergangene Tage gelten dabei die heutigen Zuweisungen.
 
 ## Einen Antrag zuordnen
 

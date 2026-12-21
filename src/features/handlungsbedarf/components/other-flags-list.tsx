@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { CalendarClock, FileWarning, ShieldAlert } from "lucide-react";
-import { cn } from "@/lib/utils";
+import type { IsoDate } from "@/lib/dates";
+import { cn, formatDate } from "@/lib/utils";
+import { SCHEDULE_HORIZON_DAYS, scheduleHorizon } from "../period";
 import type { ProblemFlag } from "../schemas";
 
 type OtherFlag = Extract<
@@ -15,7 +17,13 @@ type OtherFlag = Extract<
   }
 >;
 
-type Props = { flags: OtherFlag[] };
+type Props = {
+  flags: OtherFlag[];
+  /** The last day of the period shown. */
+  periodTo: IsoDate;
+  /** Today's Berlin date. */
+  today: IsoDate;
+};
 
 function formatGermanDate(iso: string): string {
   const [y, m, d] = iso.split("-");
@@ -30,25 +38,42 @@ function formatMinutes(min: number): string {
   return `${h} h ${m} min`;
 }
 
-export function OtherFlagsList({ flags }: Props) {
+export function OtherFlagsList({ flags, periodTo, today }: Props) {
+  // A Stundenplan block is checked up to SCHEDULE_HORIZON_DAYS ahead only
+  // (period.ts); say so when the period reaches further.
+  const horizon = scheduleHorizon(today);
+  const horizonNote =
+    periodTo > horizon ? (
+      <p className="border-b px-3 py-2 text-xs text-muted-foreground sm:px-4">
+        Stundenplan-Blöcke ohne Schulbegleiter werden bis zum{" "}
+        {formatDate(horizon)} geprüft, {SCHEDULE_HORIZON_DAYS} Tage im Voraus.
+      </p>
+    ) : null;
+
   if (flags.length === 0) {
     return (
-      <p className="text-sm text-muted-foreground py-6 text-center">
-        Keine weiteren problematischen Fälle.
-      </p>
+      <>
+        {horizonNote}
+        <p className="text-sm text-muted-foreground py-6 text-center">
+          Keine weiteren problematischen Fälle im gewählten Zeitraum.
+        </p>
+      </>
     );
   }
 
   return (
-    <ul className="divide-y">
-      {flags.map((flag, i) => (
-        <li key={`${flag.kind}-${i}`}>
-          <FlagRowWrapper flag={flag}>
-            <FlagRow flag={flag} />
-          </FlagRowWrapper>
-        </li>
-      ))}
-    </ul>
+    <>
+      {horizonNote}
+      <ul className="divide-y">
+        {flags.map((flag, i) => (
+          <li key={`${flag.kind}-${i}`}>
+            <FlagRowWrapper flag={flag}>
+              <FlagRow flag={flag} />
+            </FlagRowWrapper>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 

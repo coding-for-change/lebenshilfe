@@ -617,7 +617,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 ### Test files run in parallel, each worker with a database of its own
 
 - **Date:** 2026-12-21 (decided by the developer)
-- **Decision:** Vitest runs the test files in parallel (`fileParallelism: false` is gone from `vitest.config.mts`). Each Vitest worker uses its own database on the test MySQL (`lebenshilfe_w<n>_test` next to `lebenshilfe_test`), which the database tests' global setup creates with the migrations before the first test, so no two test files empty the same tables.
+- **Decision:** Vitest runs the test files in parallel (`fileParallelism: false` is gone from `vitest.config.mts`). Each Vitest worker uses its own database on the test MySQL (`lebenshilfe_w<n>_test` next to `lebenshilfe_test`), which the database tests' global setup creates before the first test as a copy of the migrated test database (its tables and migration history, checked against the original), so no two test files empty the same tables.
 - **Why:** Run one after another, the suite took about 5 minutes in CI, most of it in the database tests.
 - **Status:** Built in [#546].
 

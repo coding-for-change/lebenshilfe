@@ -187,8 +187,10 @@ can go in parallel: each gets its own container.
 
 Test files run in parallel. Each Vitest worker gets a database of its own on the test
 MySQL, named after the test database with the worker's number (`lebenshilfe_w1_test`,
-`lebenshilfe_w2_test`, …), so no two files empty the same tables. The run creates them
-with the migrations before the first test and drops them at the end.
+`lebenshilfe_w2_test`, …), so no two files empty the same tables. Before the first test,
+the run copies the migrated test database's tables and migration history into each of
+them (no `prisma migrate deploy` per worker), checks every copy against the original, and
+drops them at the end.
 
 Without Docker and without `TEST_DATABASE_URL` the run **fails** and says so: the database
 tests never skip. To use a database of your own instead (as CI does), set

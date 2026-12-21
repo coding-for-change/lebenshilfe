@@ -79,12 +79,12 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** The per-Schulbegleiter files must bill exactly as much as the combined file.
 - **Status:** Built in [#477].
 
-### Overlapping entries of one Schulbegleiter for one child are refused
+### Overlapping entries of one Schulbegleiter for one child, or in one pool, are refused
 
-- **Date:** 2026-12-19 (first decided 2026-12-18)
-- **Decision:** A second entry of the same Schulbegleiter for the same child at an overlapping time is refused, on every way an entry is made or brought back, with the times of the entry already there ("Für diese Zeit hast du bei diesem Kind bereits einen Eintrag (08:00–12:00)."). Overlapping entries already stored are billed once.
-- **Why:** A form sent twice was stored twice and billed twice.
-- **Status:** Built in [#478], part of [#412]. "Korrektur zurücknehmen" already checked it (built in [#380]).
+- **Date:** 2026-12-21 (first decided 2026-12-18)
+- **Decision:** A second entry of the same Schulbegleiter for the same child at an overlapping time is refused, on every way an entry is made or brought back, with the times of the entry already there ("Für diese Zeit haben Sie bei diesem Kind bereits einen Eintrag (08:00–12:00)."; to an admin, "Für diese Zeit hat die Schulbegleitung bei diesem Kind …"). Pool work follows the same rule within its pool: a second pool entry of the same Schulbegleiter in the same pool at an overlapping time is refused ("Für diese Zeit haben Sie in diesem Pool bereits einen Eintrag (08:00–12:00)."), on the Schulbegleiter's pool entry and on an admin's correction and restore of pool work. Entries that only touch (08:00–10:00 and 10:00–12:00), another Schulbegleiter's entries and withdrawn or deleted entries don't count, nor does pool work in another pool. A pool entry and an entry for a child at the same time are not checked against each other; that is not decided. Overlapping entries already stored are billed once, in the child's and in the pool's export. Changed 2026-12-21: pool work was not checked.
+- **Why:** A form sent twice was stored twice and billed twice. The pool export already billed such pool work once, but the data held it twice.
+- **Status:** Built in [#478], part of [#412]; pool work built in [#517]. "Korrektur zurücknehmen" already checked it (built in [#380]); it can't be used on pool work.
 
 ### One Schulbegleiter with two children at the same time
 
@@ -867,4 +867,5 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#513]: https://github.com/coding-for-change/lebenshilfe/pull/513
 [#514]: https://github.com/coding-for-change/lebenshilfe/pull/514
 [#515]: https://github.com/coding-for-change/lebenshilfe/pull/515
+[#517]: https://github.com/coding-for-change/lebenshilfe/pull/517
 [#519]: https://github.com/coding-for-change/lebenshilfe/pull/519

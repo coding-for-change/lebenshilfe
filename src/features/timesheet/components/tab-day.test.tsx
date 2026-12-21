@@ -150,6 +150,12 @@ function card(text: string | RegExp) {
 const deleteButtons = () =>
   screen.queryAllByRole("button", { name: "Löschen" });
 
+/** The day's total, shown next to the day's heading. */
+function dayTotal() {
+  return screen.getByRole("heading", { level: 1 }).parentElement
+    ?.nextElementSibling?.textContent;
+}
+
 /** A Server Action call that stays pending until `settle` is called. */
 function pending(action: ReturnType<typeof vi.fn>) {
   let settle: (result: unknown) => void = () => {};
@@ -244,6 +250,66 @@ describe("TabDay: the day's entries", () => {
       screen.getByText("6h", { selector: "[data-slot='badge']" }),
     ).toBeVisible();
     expect(screen.queryByText("8h")).not.toBeInTheDocument();
+  });
+
+  it("counts indirect hours for two children at the same time once in the day's total", () => {
+    renderDay({
+      events: [
+        entry("lina", { type: "INDIRECT", times: ["14:00", "15:00"] }),
+        entry("tom", {
+          type: "INDIRECT",
+          child: TOM,
+          times: ["14:00", "15:00"],
+        }),
+      ],
+    });
+
+    // 14:00–15:00 once: not 2h.
+    expect(dayTotal()).toBe("1h");
+  });
+
+  it("counts indirect hours at the time of direct work for another child in the day's total, as well as the direct work", () => {
+    renderDay({
+      events: [
+        entry("tom", { child: TOM, times: ["08:00", "12:00"] }),
+        entry("lina", { type: "INDIRECT", times: ["11:00", "12:00"] }),
+      ],
+    });
+
+    // 4h direct plus 1h indirect.
+    expect(dayTotal()).toBe("5h");
+  });
+
+  it("counts a Vertretung at the time of the own direct work once in the day's total", () => {
+    const mia: ChildOption = {
+      id: "mia",
+      firstName: "Mia",
+      lastName: "Vertretungskind",
+      vorviertelstunde: false,
+      nachviertelstunde: false,
+    };
+    renderDay({
+      events: [
+        entry("lina", { times: ["08:00", "10:00"] }),
+        entry("mia", { child: mia, times: ["08:15", "12:00"] }),
+      ],
+      substituteOn: [
+        {
+          id: "block",
+          date: MONDAY,
+          childId: "mia",
+          childName: "Mia Vertretungskind",
+          startTime: "08:15",
+          endTime: "12:00",
+          vorviertelstunde: false,
+          nachviertelstunde: false,
+          sbRequestId: null,
+        },
+      ],
+    });
+
+    // 08:00–12:00: not 2h + 3h 45m.
+    expect(dayTotal()).toBe("4h");
   });
 
   it("asks to check the times of an entry stored as ending before it starts, and counts it as 0 h", () => {

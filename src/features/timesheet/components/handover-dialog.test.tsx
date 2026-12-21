@@ -177,21 +177,43 @@ describe("HandoverDialog: the month the teacher signs", () => {
     );
   });
 
-  it("counts a Vertretung at the time of the Schulbegleiter's own direct work once, as direct work", () => {
+  it("shows a Vertretung at the time of the Schulbegleiter's own direct work under both, and counts it once in the total", async () => {
+    const user = userEvent.setup();
     renderDialog({
       events: [
-        // Lina 08:00–10:00 and the Vertretung for Mia 08:15–12:00: the
-        // Vertretung adds 10:00–12:00.
+        // Lina 08:00–10:00 and the Vertretung for Mia 08:15–12:00 share
+        // 08:15–10:00.
         entry("e1", "2026-11-04", "WORK", ["08:00", "10:00"], "lina"),
         entry("e4", "2026-11-04", "WORK", ["08:15", "12:00"], "mia"),
       ],
     });
 
     expect(total("Direkt")).toBe("2h");
-    expect(total("Vertretung")).toBe("2h");
+    expect(total("Vertretung")).toBe("3h 45m");
+    expect(
+      screen.getByText(
+        "Direkt und Vertretung überschneiden sich um 1h 45m; diese Zeit zählt in der Summe einmal.",
+      ),
+    ).toBeVisible();
+    await user.type(screen.getByLabelText("Name Lehrkraft"), "Frau Muster");
+    await user.click(
+      screen.getByRole("button", { name: "Weiter zur Unterschrift" }),
+    );
+    // 08:00–12:00, not 2h + 3h 45m.
+    expect(signatureDialog()).toHaveAccessibleDescription(
+      "2 Einträge · 4h Arbeit · 0 Krankentage",
+    );
   });
 
-  it("adds up indirect hours for two children at the same time", () => {
+  it("says nothing about an overlap when Direkt and Vertretung share no time", () => {
+    // The month of the first test: the Vertretung is on a day of its own.
+    renderDialog();
+
+    expect(total("Vertretung")).toBe("3h 45m");
+    expect(screen.queryByText(/überschneiden sich/)).not.toBeInTheDocument();
+  });
+
+  it("counts indirect hours for two children at the same time once", () => {
     renderDialog({
       events: [
         entry("e1", "2026-11-03", "INDIRECT", ["14:00", "15:00"], "lina"),
@@ -199,7 +221,29 @@ describe("HandoverDialog: the month the teacher signs", () => {
       ],
     });
 
-    expect(total("Indirekt")).toBe("2h");
+    expect(total("Indirekt")).toBe("1h");
+  });
+
+  it("counts indirect hours at the time of direct work for another child in both, up to the signature", async () => {
+    const user = userEvent.setup();
+    renderDialog({
+      events: [
+        entry("e1", "2026-11-03", "WORK", ["08:00", "12:00"], "ben"),
+        entry("e2", "2026-11-03", "INDIRECT", ["11:00", "12:00"], "lina"),
+      ],
+    });
+
+    expect(total("Direkt")).toBe("4h");
+    expect(total("Indirekt")).toBe("1h");
+    // Only Direkt and Vertretung can overlap.
+    expect(screen.queryByText(/überschneiden sich/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Name Lehrkraft"), "Frau Muster");
+    await user.click(
+      screen.getByRole("button", { name: "Weiter zur Unterschrift" }),
+    );
+    expect(signatureDialog()).toHaveAccessibleDescription(
+      "2 Einträge · 5h Arbeit · 0 Krankentage",
+    );
   });
 
   it("counts an indirect entry stored twice for the same child once, as the export bills it", () => {

@@ -89,9 +89,16 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 ### One Schulbegleiter with two children at the same time
 
 - **Date:** 2026-12-21 (first decided 2026-12-18)
-- **Decision:** The time counts once for the Schulbegleiter, and once for each child. In the Schulbegleiter's own totals (the day's total in the day view, the month's totals in the hand-over), direct work for several children at the same time is merged per day: 08:00–12:00 for two children is 4 h. This includes Vertretungen and pool work; a Vertretung at the time of the Schulbegleiter's own direct work counts under "Direkt", and "Vertretung" shows only the time it adds (to confirm). Indirect hours are merged per day and per child, as the export bills them, but not across children: only direct work is merged across children, as [#483] says nothing about indirect hours (to confirm). Both totals use the export's `billedMinutes` (`src/lib/billed-minutes.ts`).
+- **Decision:** The time counts once for the Schulbegleiter, and once for each child. In the Schulbegleiter's own totals (the day's total in the day view, the month's totals in the hand-over), time on the same day at the same time is merged across children: direct work (Vertretungen and pool work included) with direct work, and indirect hours with indirect hours. 08:00–12:00 for two children is 4 h; indirect hours 14:00–15:00 for Lina and 14:00–15:00 for Ben are 1 h. Indirect hours are not merged with direct work: direct work with Ben 08:00–12:00 and indirect hours for Lina 11:00–12:00 are 4 h + 1 h = 5 h. How "Direkt" and "Vertretung" show shared time: see the next entry. Both totals use the export's `billedMinutes` (`src/lib/billed-minutes.ts`); the bill doesn't change.
 - **Why:** The Schulbegleiter works that time once, but each child receives the service.
-- **Status:** "Once for each child": built in [#478], which allows both entries and bills them per child. "Once for the Schulbegleiter": built for [#483].
+- **Status:** "Once for each child": built in [#478], which allows both entries and bills them per child. "Once for the Schulbegleiter": built for [#483]. Indirect hours at the time of direct work for another child are to show in Handlungsbedarf ([#423], see "What becomes an open item").
+
+### "Direkt" and "Vertretung" each show their full time; the total counts it once
+
+- **Date:** 2026-12-21
+- **Decision:** In the hand-over, "Direkt" shows the Schulbegleiter's own direct work (pool work included) and "Vertretung" the Vertretungen, each with its full time; two Vertretungen at the same time count once. A Vertretung at the time of the own direct work counts under both, and once in the total ("Arbeit" at the signature, and the day's total). Example: Lina 08:00–10:00 and a Vertretung for Mia 08:15–12:00 are Direkt 2 h, Vertretung 3 h 45 min and 4 h in total (08:00–12:00). So the parts can add up to more than the total; the hand-over then says by how much: "Direkt und Vertretung überschneiden sich um 1h 45m; diese Zeit zählt in der Summe einmal."
+- **Why:** Each part shows the whole time of its kind, and the total counts the Schulbegleiter's time once; the total had added the parts (5 h 45 min in the example).
+- **Status:** Built for [#483].
 
 ### Entries with impossible times count 0 h in the Schulbegleiter's totals
 
@@ -392,10 +399,10 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 
 ### What becomes an open item
 
-- **Date:** 2026-12-19
-- **Decision:** Indirect hours for a child the Schulbegleiter neither supports nor covers by a Vertretung that day; two Schulbegleiter with the same child at the same time; a correction the Schulbegleiter rejected; indirect hours on a public or school holiday; direct work on a day the child is reported sick (indirect hours that day are not flagged); a school without a holiday plan; Vertretungen a Schulbegleiter entered themselves, in two sections: those whose name isn't matched yet, and those matched but entered by the Schulbegleiter themselves (item 7 in [#423]); work outside the planned times (item 8).
+- **Date:** 2026-12-21 (first decided 2026-12-19)
+- **Decision:** Indirect hours for a child the Schulbegleiter neither supports nor covers by a Vertretung that day; indirect hours at the same time as the Schulbegleiter's direct work for another child (direct work with Ben 08:00–12:00, indirect hours for Lina 11:00–12:00); two Schulbegleiter with the same child at the same time; a correction the Schulbegleiter rejected; indirect hours on a public or school holiday; direct work on a day the child is reported sick (indirect hours that day are not flagged); a school without a holiday plan; Vertretungen a Schulbegleiter entered themselves, in two sections: those whose name isn't matched yet, and those matched but entered by the Schulbegleiter themselves (item 7 in [#423]); work outside the planned times (item 8).
 - **Why:** Each of these is allowed, but an admin should check it.
-- **Status:** Planned in [#423] (from [#412], [#414] and [#424]).
+- **Status:** Planned in [#423] (from [#412], [#414], [#424] and [#483]). Open: whether indirect hours for two different children at the same time become an item too; the partner organisation is asked first. Changed 2026-12-21: added indirect hours at the time of direct work for another child.
 
 ### Indirect hours for any child stay allowed
 

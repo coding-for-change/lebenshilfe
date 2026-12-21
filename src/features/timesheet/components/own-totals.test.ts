@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Event } from "@/generated/prisma";
 import {
   entryMinutes,
   hasTimesToCheck,
@@ -10,7 +11,7 @@ import {
 // add up. Time with two children at once counts once for the Schulbegleiter,
 // and an entry stored with impossible times counts 0, as the export bills it.
 
-type Entry = OwnEntry;
+type Entry = OwnEntry & Pick<Event, "childId">;
 
 function entry(
   type: "WORK" | "INDIRECT" | "SICK",
@@ -133,40 +134,105 @@ describe("ownTotals: the Schulbegleiter's own hours", () => {
     expect(partly.indirectMinutes).toBe(90);
   });
 
-  it("adds up indirect hours for different children, also at the same time", () => {
+  it("counts indirect hours for two children at the same time once", () => {
     const totals = ownTotals([
-      work("08:00", "12:00"),
-      indirect("14:00", "15:00"),
+      indirect("14:00", "15:00", "lina"),
       indirect("14:00", "15:00", "ben"),
-      indirect("11:00", "11:30", "ben"),
     ]);
 
-    expect(totals.directMinutes).toBe(240);
-    expect(totals.indirectMinutes).toBe(150);
-    expect(totals.totalMinutes).toBe(390);
+    expect(totals.indirectMinutes).toBe(60);
+    expect(totals.totalMinutes).toBe(60);
   });
 
-  it("counts a Vertretung at the time of the Schulbegleiter's own direct work once, as direct work", () => {
+  it("counts partly shared indirect hours for two children once, and separate ones twice", () => {
+    const totals = ownTotals([
+      indirect("14:00", "15:00", "lina"),
+      indirect("14:30", "15:30", "ben"),
+      indirect("16:00", "16:30", "ben"),
+    ]);
+
+    // 14:00–15:30 and 16:00–16:30.
+    expect(totals.indirectMinutes).toBe(120);
+  });
+
+  it("counts indirect hours at the time of direct work for another child in both", () => {
+    // Direct with Ben 08:00–12:00, indirect for Lina 11:00–12:00.
+    const totals = ownTotals([
+      work("08:00", "12:00", "ben"),
+      indirect("11:00", "12:00", "lina"),
+    ]);
+
+    expect(totals).toMatchObject({
+      directMinutes: 240,
+      indirectMinutes: 60,
+      overlapMinutes: 0,
+      totalMinutes: 300,
+    });
+  });
+
+  it("counts indirect hours on two days twice", () => {
+    const totals = ownTotals([
+      entry("INDIRECT", ["14:00", "15:00"], {
+        childId: "lina",
+        date: "2026-11-02",
+      }),
+      entry("INDIRECT", ["14:00", "15:00"], {
+        childId: "ben",
+        date: "2026-11-03",
+      }),
+    ]);
+
+    expect(totals.indirectMinutes).toBe(120);
+  });
+
+  it("shows a Vertretung at the time of the Schulbegleiter's own direct work in both, and counts it once in the total", () => {
+    // Own child Lina 08:00–10:00, Vertretung for Mia 08:15–12:00.
+    const isVertretung = (e: Entry) => e.childId === "mia";
+
+    const totals = ownTotals(
+      [work("08:00", "10:00", "lina"), work("08:15", "12:00", "mia")],
+      isVertretung,
+    );
+
+    expect(totals).toMatchObject({
+      directMinutes: 120,
+      vertretungMinutes: 225,
+      // 08:15–10:00.
+      overlapMinutes: 105,
+      // 08:00–12:00.
+      totalMinutes: 240,
+    });
+  });
+
+  it("counts a Vertretung at exactly the time of the own direct work in both, and once in the total", () => {
     const isVertretung = (e: Entry) => e.childId === "ben";
 
-    const same = ownTotals(
+    const totals = ownTotals(
       [work("08:00", "12:00"), work("08:00", "12:00", "ben")],
       isVertretung,
     );
-    expect(same).toMatchObject({
+
+    expect(totals).toMatchObject({
       directMinutes: 240,
-      vertretungMinutes: 0,
+      vertretungMinutes: 240,
+      overlapMinutes: 240,
       totalMinutes: 240,
     });
+  });
 
-    const later = ownTotals(
-      [work("08:00", "12:00"), work("10:00", "14:00", "ben")],
+  it("finds no overlap between a Vertretung and direct work that only touch", () => {
+    const isVertretung = (e: Entry) => e.childId === "ben";
+
+    const totals = ownTotals(
+      [work("08:00", "10:00"), work("10:00", "12:00", "ben")],
       isVertretung,
     );
-    expect(later).toMatchObject({
-      directMinutes: 240,
+
+    expect(totals).toMatchObject({
+      directMinutes: 120,
       vertretungMinutes: 120,
-      totalMinutes: 360,
+      overlapMinutes: 0,
+      totalMinutes: 240,
     });
   });
 
@@ -179,7 +245,25 @@ describe("ownTotals: the Schulbegleiter's own hours", () => {
     expect(totals).toMatchObject({
       directMinutes: 0,
       vertretungMinutes: 300,
+      overlapMinutes: 0,
       totalMinutes: 300,
+    });
+  });
+
+  it("counts pool work as direct work, also next to a Vertretung", () => {
+    // Pool work has no child; only a child can be a Vertretung.
+    const isVertretung = (e: Entry) => e.childId === "ben";
+
+    const totals = ownTotals(
+      [work("08:00", "10:00", null), work("09:00", "11:00", "ben")],
+      isVertretung,
+    );
+
+    expect(totals).toMatchObject({
+      directMinutes: 120,
+      vertretungMinutes: 120,
+      overlapMinutes: 60,
+      totalMinutes: 180,
     });
   });
 
@@ -195,6 +279,7 @@ describe("ownTotals: the Schulbegleiter's own hours", () => {
       directMinutes: 0,
       vertretungMinutes: 0,
       indirectMinutes: 0,
+      overlapMinutes: 0,
       totalMinutes: 0,
       sickDays: 2,
     });

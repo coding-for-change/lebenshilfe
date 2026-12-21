@@ -101,13 +101,17 @@ export function HandoverDialog({
   );
 
   // The Schulbegleiter's own month: time with two children at once counts
-  // once, and an entry with impossible times counts 0 (#483).
+  // once, and an entry with impossible times counts 0 (#483). Direkt and
+  // Vertretung each show their own time; what they share counts once in the
+  // total.
   const totals = useMemo(() => {
     const own = ownTotals(events, isVertretung);
     return {
       direct: formatMinutes(own.directMinutes),
       indirect: formatMinutes(own.indirectMinutes),
       vertretung: formatMinutes(own.vertretungMinutes),
+      overlap:
+        own.overlapMinutes > 0 ? formatMinutes(own.overlapMinutes) : null,
       hours: formatMinutes(own.totalMinutes),
       sickDays: own.sickDays,
       count: events.length,
@@ -220,6 +224,12 @@ export function HandoverDialog({
                   }
                 />
               </div>
+              {totals.overlap && (
+                <p className="text-xs text-muted-foreground">
+                  Direkt und Vertretung überschneiden sich um {totals.overlap};
+                  diese Zeit zählt in der Summe einmal.
+                </p>
+              )}
 
               <div className="space-y-1.5">
                 <Label htmlFor="supervisor">Name Lehrkraft</Label>

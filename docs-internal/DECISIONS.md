@@ -464,13 +464,6 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Not recorded.
 - **Status:** Planned, as a fix after the hardening stack.
 
-### The app addresses users as "Sie"
-
-- **Date:** 2026-12-21 (decided by the developer)
-- **Decision:** Every text addresses users with "Sie", Schulbegleiter and admins alike: messages, dialogs, hints, emails and help. Impersonal admin messages ("Bitte die Ansicht neu laden.") stay impersonal.
-- **Why:** One form throughout. The help, the emails and the legal texts already used "Sie"; about 20 app messages still used "du".
-- **Status:** Built in [#509].
-
 ## 8. Data protection
 
 ### Data-subject export for the Hauptadmin
@@ -532,6 +525,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 ## 9. Development rules
 
 [AGENTS.md] spells out the rules and how CI enforces them. These entries record what was decided, and why.
+
+### The app addresses users as "Sie"
+
+- **Date:** 2026-12-21 (decided by the developer)
+- **Decision:** Every text addresses users with "Sie", Schulbegleiter and admins alike: messages, dialogs, hints, emails and help. Impersonal admin messages ("Bitte die Ansicht neu laden.") stay impersonal.
+- **Why:** One form throughout. The help, the emails and the legal texts already used "Sie"; about 50 app texts still used "du".
+- **Status:** Built in [#509].
 
 ### No `it.fails`: a bug's test ships with its fix
 

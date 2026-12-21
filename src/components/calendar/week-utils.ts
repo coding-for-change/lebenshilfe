@@ -98,14 +98,12 @@ export function clampHours(h: number): number {
   return Math.max(START_HOUR, Math.min(END_HOUR, h));
 }
 
-export type EventLayer = "schedule" | "assignment" | "absence" | "event";
+export type EventLayer = "schedule" | "absence" | "event";
 export type EventKind = "work" | "indirect";
 
 export type CalendarEvent = {
   layer: EventLayer;
-  // Schedule + Assignment are weekly recurring → weekday only.
-  // Absence + Event are date-specific (still rendered on a single weekday column
-  // when the calendar's week happens to contain that date).
+  // The column the event is drawn in (the calendar shows one week).
   weekday: number; // 0..6 (Mon..Sun)
   startHour: number; // for full-day absences: START_HOUR
   endHour: number; // for full-day absences: END_HOUR
@@ -114,8 +112,6 @@ export type CalendarEvent = {
   // Display fields
   label: string;
   sublabel?: string;
-  // Assignment-only
-  tandem?: boolean;
   // Event-only: distinguishes regular work from indirect
   // (Lehrergespräch/Workshop) entries so EventBlock can color them.
   eventKind?: EventKind;

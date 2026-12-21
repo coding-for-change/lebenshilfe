@@ -2,10 +2,8 @@
 
 import { DAY_LABELS_DE, hoursToTime } from "@/components/calendar/week-utils";
 import type { EventKind } from "./week-calendar";
-import { EventFormAssignment } from "./event-form-assignment";
 import { EventFormSchedule } from "./event-form-schedule";
 import { EventFormAbsence } from "./event-form-absence";
-import type { SchoolAssistantOption } from "./school-assistant-combobox";
 
 type Props = {
   kind: EventKind;
@@ -14,7 +12,6 @@ type Props = {
   weekday: number;
   startHour: number;
   endHour: number;
-  schoolAssistantOptions: SchoolAssistantOption[];
   /** For kind "schedule": the date and its current Stundenplan blocks. */
   scheduleDate?: string;
   scheduleDayBlocks?: { startTime: string; endTime: string }[];
@@ -32,7 +29,6 @@ export function EventCreateForm({
   weekday,
   startHour,
   endHour,
-  schoolAssistantOptions,
   scheduleDate,
   scheduleDayBlocks = [],
   onSaved,
@@ -43,20 +39,6 @@ export function EventCreateForm({
       ? `${DAY_LABELS_DE[weekday]} · Ganzer Tag`
       : `${DAY_LABELS_DE[weekday]} · ${hoursToTime(startHour)} – ${hoursToTime(endHour)}`;
 
-  if (kind === "assignment") {
-    return (
-      <EventFormAssignment
-        childId={childId}
-        weekday={weekday}
-        startHour={startHour}
-        endHour={endHour}
-        schoolAssistantOptions={schoolAssistantOptions}
-        subtitle={subtitle}
-        onSaved={onSaved}
-        onCancel={onCancel}
-      />
-    );
-  }
   if (kind === "schedule" && scheduleDate) {
     return (
       <EventFormSchedule

@@ -201,22 +201,6 @@ export async function addAdminCorrection(
 }
 
 /**
- * A work entry the Hauptadmin adds for a Schulbegleiter, made by the app's
- * own code (the facade behind "Eintrag" in the child's Historie): unsigned,
- * it waits for the Schulbegleiter's confirmation and is not billed until
- * then.
- */
-export async function addAdminEntry(
-  seeded: Seeded,
-  entry: { userId: string; date: string; startTime: string; endTime: string },
-) {
-  return ChildrenFacade.createWorkEventAsAdmin(
-    { userId: seeded.hauptadmin.id, role: seeded.hauptadmin.role },
-    { childId: seeded.child.id, ...entry },
-  );
-}
-
-/**
  * A Schulbegleiter with an account and a profile, but no assignment: the
  * test adds what it needs. Returns the user.
  */

@@ -97,12 +97,21 @@ it to an empty stub for the scripts only.
 
 > [!NOTE]
 > **Upgrading from MySQL 8.0.** The local database runs Percona Server 8.4 LTS, the same
-> server as production (it was MySQL 8.0 before). A data volume that an older checkout
-> created is not what you want to keep: reset it once with
-> `docker compose down -v && npm run db:seed` (this deletes all local data, which
-> `db:seed` rebuilds anyway). Without that, 8.4 upgrades the old volume in place on its
-> first start, which is supported but leaves you with a database that no fresh
-> checkout has. Pull the new image first (`docker compose pull db`) if Docker does not.
+> server as production (it was MySQL 8.0 before). A database volume that MySQL 8.0
+> created can't be reused: the new image runs as another user and stops at its first
+> start with a "Permission denied" error (and Compose keeps restarting it). Reset only
+> the database volume once, then load the test data again:
+>
+> ```bash
+> docker compose rm -sf db
+> docker volume ls --filter name=_mysql   # e.g. lebenshilfe_mysql
+> docker volume rm lebenshilfe_mysql      # the name the line above shows
+> npm run db:seed
+> ```
+>
+> `docker compose down -v` would also work, but it deletes the file storage volume
+> (uploaded signatures) too. Pull the new image first (`docker compose pull db`) if
+> Docker does not.
 
 > [!WARNING]
 > **Known issue: MinIO images are no longer available.** MinIO removed the
@@ -165,7 +174,7 @@ test, so they need a database of their own. Locally you need nothing but a runni
 **Docker**: when a run includes files below `tests/db/` and `TEST_DATABASE_URL` is not set,
 the test run starts a throwaway MySQL container itself, with the same image as CI (read
 from `.github/workflows/ci.yml`: `mysql:8.0` with a pinned digest; moving it to 8.4
-is still to do, see the pull request that moved the local database), the label
+is still to do, see #542), the label
 `lebenshilfe-test-db=1` and a free port on 127.0.0.1. It waits for the health check,
 applies the migrations, runs the tests against it and removes the container with its
 volume when the run ends: after a pass or a failure, and on Ctrl-C, `SIGTERM` or `SIGHUP`,

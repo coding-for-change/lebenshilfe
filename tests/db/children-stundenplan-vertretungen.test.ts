@@ -18,6 +18,7 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  whileHeld,
 } from "./helpers";
 import { NON_BERLIN_TIME_ZONES, runInTimeZone } from "../time-zone";
 
@@ -242,6 +243,28 @@ describeDb("children: a Stundenplan change and the Vertretungen", () => {
           [substitute.id, "09:00", "12:00"],
         ]);
       });
+
+      // Catches a "today" read from the process's own date in a zone ahead of
+      // Berlin (Kiritimati is already on Tuesday); the cases above catch it
+      // in a zone behind Berlin.
+      it("rewrites today's Vertretung late in the evening in Berlin, while it is already tomorrow further east", async () => {
+        // Monday 23 November, 23:30 in Berlin; Tuesday in Kiritimati.
+        vi.setSystemTime(new Date("2026-11-23T22:30:00.000Z"));
+        const { child, monday, substitute } = await mondayChild([
+          PAST_MONDAY,
+          NEXT_MONDAY,
+        ]);
+        actAs(admin);
+
+        ok(await updateScheduleAction(monday.id, { startTime: "09:00" }));
+
+        expect(await vertretungBlocks(child.id, NEXT_MONDAY)).toEqual([
+          [substitute.id, "09:00", "12:00"],
+        ]);
+        expect(await vertretungBlocks(child.id, PAST_MONDAY)).toEqual([
+          [substitute.id, "08:00", "12:00"],
+        ]);
+      });
     },
   );
 
@@ -255,13 +278,11 @@ describeDb("children: a Stundenplan change and the Vertretungen", () => {
     // may not read childId, which a foreign key deletes with the child.
     const CHECK = "test_refuse_child_vertretung";
 
-    async function refuseNewVertretungTimes() {
-      await prisma.$executeRawUnsafe(
-        `ALTER TABLE child_vertretung ADD CONSTRAINT ${CHECK} CHECK (startTime = '08:00')`,
-      );
-    }
-
-    afterEach(async () => {
+    /**
+     * Drops the check if it is there, also one a killed earlier run left in
+     * a reused test database (MySQL has no DROP CHECK IF EXISTS).
+     */
+    async function dropRefusal() {
       const found = await prisma.$queryRawUnsafe<unknown[]>(
         `SELECT 1 FROM information_schema.CHECK_CONSTRAINTS
           WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = ?`,
@@ -272,7 +293,14 @@ describeDb("children: a Stundenplan change and the Vertretungen", () => {
           `ALTER TABLE child_vertretung DROP CHECK ${CHECK}`,
         );
       }
-    });
+    }
+
+    async function refuseNewVertretungTimes() {
+      await dropRefusal();
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE child_vertretung ADD CONSTRAINT ${CHECK} CHECK (startTime = '08:00')`,
+      );
+    }
 
     it.each([
       [
@@ -304,15 +332,91 @@ describeDb("children: a Stundenplan change and the Vertretungen", () => {
           MONDAY_AFTER,
         ]);
         await refuseNewVertretungTimes();
-        actAs(admin);
-        const before = await databaseSnapshot();
+        try {
+          actAs(admin);
+          const before = await databaseSnapshot();
 
-        await expect(
-          call({ childId: child.id, scheduleId: monday.id }),
-        ).rejects.toThrow(CHECK);
+          await expect(
+            call({ childId: child.id, scheduleId: monday.id }),
+          ).rejects.toThrow(CHECK);
 
-        expect(await databaseSnapshot()).toEqual(before);
+          expect(await databaseSnapshot()).toEqual(before);
+        } finally {
+          await dropRefusal();
+        }
       },
     );
   });
+
+  // The change locks the child first, as every write of the child's entries
+  // does, and only then reads the Vertretungen it rewrites. So it waits for a
+  // Vertretung being saved at that moment, and then rewrites that one too.
+  // Without the lock, the copy would read past it and leave it with the old
+  // times, and two changes at once would each write a full set of blocks.
+  // Here the Vertretung is saved in a transaction held open. Like the
+  // foreign-key check of any new Vertretung, it holds a shared lock on the
+  // child's row (taken explicitly below, FOR SHARE). A new block's own
+  // foreign-key check takes that shared lock too and doesn't wait; only the
+  // change's own lock does.
+  it.each([
+    {
+      change: "a block is added",
+      call: (f: { childId: string; scheduleId: string }) =>
+        createScheduleAction({
+          childId: f.childId,
+          weekday: 0,
+          startTime: "13:00",
+          endTime: "15:00",
+        }),
+      blocks: [
+        ["08:00", "12:00"],
+        ["13:00", "15:00"],
+      ],
+    },
+    {
+      change: "a block is changed",
+      call: (f: { childId: string; scheduleId: string }) =>
+        updateScheduleAction(f.scheduleId, { startTime: "09:00" }),
+      blocks: [["09:00", "12:00"]],
+    },
+    {
+      change: "the last block is deleted",
+      call: (f: { childId: string; scheduleId: string }) =>
+        deleteScheduleAction(f.scheduleId),
+      blocks: [["00:00", "23:59"]],
+    },
+  ])(
+    "waits for the child's lock when $change, and rewrites a Vertretung saved meanwhile too",
+    async ({ call, blocks }) => {
+      const { child, monday, substitute } = await mondayChild([NEXT_MONDAY]);
+      const { profile: other } = await createSchoolAssistant();
+      actAs(admin);
+
+      const { outcome, result } = await whileHeld(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM child WHERE id = ${child.id} FOR SHARE`;
+          await tx.childVertretung.create({
+            data: {
+              childId: child.id,
+              substituteProfileId: other.id,
+              date: dateOnly(NEXT_MONDAY),
+              startTime: "08:00",
+              endTime: "12:00",
+            },
+          });
+        },
+        () => call({ childId: child.id, scheduleId: monday.id }),
+      );
+
+      expect(outcome).toBe("waiting");
+      ok(result);
+      const [first, second] = [substitute.id, other.id].sort();
+      expect(await vertretungBlocks(child.id, NEXT_MONDAY)).toEqual(
+        blocks.flatMap(([start, end]) => [
+          [first, start, end],
+          [second, start, end],
+        ]),
+      );
+    },
+  );
 });

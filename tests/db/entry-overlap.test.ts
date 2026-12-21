@@ -25,6 +25,7 @@ import {
 } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
+  LOCK_WAIT_MS,
   SIGNATURE,
   assign,
   createChild,
@@ -34,6 +35,7 @@ import {
   ok,
   resetDatabase,
   signedEntry,
+  whileHeld,
 } from "./helpers";
 
 // One Schulbegleiter, one child, one time (#412, decided 2026-12-19): a
@@ -55,8 +57,6 @@ const TAKEN =
 /** The same, to an admin, who is not the Schulbegleiter. */
 const takenForAdmin = (span: string) =>
   `Für diese Zeit hat die Schulbegleitung bei diesem Kind bereits einen Eintrag (${span}).`;
-/** How long a call may take before it counts as waiting for a lock. */
-const WAIT_MS = 1000;
 
 describeDb("one Schulbegleiter, one child, one time (#412)", () => {
   let admin: TestUser;
@@ -106,45 +106,6 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       e.type,
       `${e.startTime}–${e.endTime}`,
     ]);
-  }
-
-  /**
-   * Runs `hold` in a transaction and keeps it open, with its locks, while
-   * `act` runs on another connection. Tells whether `act` waited for it, then
-   * commits and returns what `act` returned.
-   */
-  async function whileHeld<T>(
-    hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
-    act: () => Promise<T>,
-  ) {
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    let held!: () => void;
-    const holding = new Promise<void>((resolve) => (held = resolve));
-    const holder = prisma.$transaction(
-      async (tx) => {
-        await hold(tx);
-        held();
-        await released;
-      },
-      { timeout: 30_000 },
-    );
-    await holding;
-
-    const acting = act();
-    let outcome: "done" | "waiting";
-    try {
-      outcome = await Promise.race([
-        acting.then(() => "done" as const),
-        new Promise<"waiting">((resolve) =>
-          setTimeout(() => resolve("waiting"), WAIT_MS),
-        ),
-      ]);
-    } finally {
-      release();
-      await holder;
-    }
-    return { outcome, result: await acting };
   }
 
   describe("the Schulbegleiter's form", () => {
@@ -722,7 +683,7 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
           endTime: "09:00",
         }),
       );
-      await new Promise((resolve) => setTimeout(resolve, WAIT_MS / 2));
+      await new Promise((resolve) => setTimeout(resolve, LOCK_WAIT_MS / 2));
       const other = createEventAction(
         work({
           childIds: [second, first],
@@ -730,7 +691,7 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
           endTime: "11:00",
         }),
       );
-      await new Promise((resolve) => setTimeout(resolve, WAIT_MS / 2));
+      await new Promise((resolve) => setTimeout(resolve, LOCK_WAIT_MS / 2));
       release();
       await holder;
 

@@ -45,9 +45,6 @@ export default defineConfig({
     // spelling.
     reporters: [...configDefaults.reporters, "json", new TestModesReporter()],
     outputFile: { json: "./coverage/test-report.json" },
-    // The database tests share one database and empty it before each test,
-    // so test files run one after another.
-    fileParallelism: false,
     projects: [
       {
         extends: true,

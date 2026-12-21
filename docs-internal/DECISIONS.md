@@ -600,6 +600,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** A local run that quietly skipped the database tests looked green while it tested less than CI (to confirm).
 - **Status:** Built in [#485]: without `TEST_DATABASE_URL`, a run with database tests starts a throwaway MySQL in Docker, with the same image as CI.
 
+### Test files run in parallel, each worker with a database of its own
+
+- **Date:** 2026-12-21 (decided by the developer)
+- **Decision:** Vitest runs the test files in parallel (`fileParallelism: false` is gone from `vitest.config.mts`). Each Vitest worker uses its own database on the test MySQL (`lebenshilfe_w<n>_test` next to `lebenshilfe_test`), which the database tests' global setup creates with the migrations before the first test, so no two test files empty the same tables.
+- **Why:** Run one after another, the suite took about 5 minutes in CI, most of it in the database tests.
+- **Status:** Built in [#TBD].
+
 ### The changed-lines gate is strict
 
 - **Date:** 2026-12-18

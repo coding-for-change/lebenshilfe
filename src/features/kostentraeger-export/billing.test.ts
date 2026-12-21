@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CostBearerExportFacade } from "./facade";
+import { formatHoursDe } from "./format";
 import type {
   ExportDay,
   ExportDocument,
@@ -33,7 +34,11 @@ import {
 // - "auffüllen" tops the indirect line up to the child's approved indirect
 //   hours, never below what was logged. Per Schulbegleiter, the approved hours
 //   are shared in proportion to logged INDIRECT hours, else WORK hours, else
-//   equally, exactly, with no rounding (#410, decided 2026-12-18).
+//   equally, in whole hundredths of an hour: each gets the whole hundredths
+//   of their exact share, and the hundredths left over go one each to the
+//   largest remainders, equal remainders in sheet order (decided 2026-12-21;
+//   exact shares before, #410). When the approved hours are no more than
+//   what was logged, nothing is topped up.
 // - Pools get neither the quarter hour nor auffüllen.
 //
 // Known bugs and behaviour that was decided to change are not tested here:
@@ -54,6 +59,7 @@ const CHILD_ID = "child-1";
 const POOL_ID = "pool-1";
 const SAM = { id: "user-sam", name: "Sam Beispiel" };
 const ALEX = { id: "user-alex", name: "Alex Muster" };
+const LINA = { id: "user-lina", name: "Lina Probe" };
 type Assistant = typeof SAM;
 
 const NOVEMBER_2026 = { year: 2026, month: 11 };
@@ -354,10 +360,12 @@ describe("a day's direct hours and the Vor-/Nachviertelstunde", () => {
     // Sam: 13:00–14:30 on Tuesday = 1.50 h, and 1.00 h on Wednesday (another
     // day, not merged): 2.50 h. Alex: 1.00 h. 3.50 h, not 4.50 h.
     expect(november.indirectHours).toBe(3.5);
-    // Auffüllen shares the approved 10 h by the hours billed: 1 : 2.5.
+    // Auffüllen shares the approved 10 h by the hours billed, 60 : 150
+    // minutes, in hundredths: 1000 × 60/210 = 285 rest 150/210 and
+    // 1000 × 150/210 = 714 rest 60/210. The hundredth left over goes to
+    // Alex's larger remainder: 2.86 h and 7.14 h.
     expect(documents.map((d) => d.months[0].indirectHours)).toEqual([
-      10 / 3.5,
-      25 / 3.5,
+      2.86, 7.14,
     ]);
   });
 
@@ -783,6 +791,23 @@ describe("indirect hours and auffüllen", () => {
     expect(november.totalHours).toBe(6.25);
   });
 
+  // Decided 2026-12-21: the topped-up line holds the hundredths it prints.
+  it("bills topped-up hours as the very hundredths it prints, with no floating-point noise", async () => {
+    withApprovedIndirect(3.34);
+    events = [
+      work(SAM, "2026-11-02", "08:00", "12:00"),
+      indirect(SAM, "2026-11-03", "13:00", "14:00"),
+    ];
+
+    const [november] = await combined({ fillWithIndirect: true });
+
+    // Logged 1.00 h, approved 3.34 h: max(1, 3.34) = 3.34 h, and the Excel
+    // cell holds 3.34 itself. Turned into 200.4 minutes and back, it was
+    // 3.3399999999999994. Total: 4.00 + 3.34 = 7.34 h.
+    expect(november.indirectHours).toBe(3.34);
+    expect(november.totalHours).toBe(7.34);
+  });
+
   it("bills only the logged indirect hours when the child has no approved hours", async () => {
     withApprovedIndirect(null);
     events = [
@@ -830,7 +855,7 @@ describe("indirect hours and auffüllen", () => {
     expect(documents.map((d) => d.months[0].totalHours)).toEqual([9, 3]);
   });
 
-  // B2 (#410, decided 2026-12-18: exact shares): per Schulbegleiter, the approved hours are shared exactly, with no half-hour grid, so a single sheet bills what the combined export bills.
+  // B2 (#410, decided 2026-12-18): per Schulbegleiter, the approved hours are shared with no half-hour grid, so a single sheet bills what the combined export bills.
   it("per Schulbegleiter, bills 2.25 approved hours of a single Schulbegleiter as 2.25 h", async () => {
     withApprovedIndirect(2.25);
     events = [indirect(SAM, "2026-11-03", "13:00", "14:00")];
@@ -839,12 +864,12 @@ describe("indirect hours and auffüllen", () => {
     const [sheet] = await perAssistant({ fillWithIndirect: true });
 
     // Logged 1.00 h, approved 2.25 h: max(1, 2.25) = 2.25 h in both scopes.
-    // Today the one share lands on the half-hour grid at 2.50 h.
+    // On the old half-hour grid the one share was 2.50 h.
     expect(november.indirectHours).toBe(2.25);
-    expect(sheet.months[0].indirectHours).toBeCloseTo(2.25, 2);
+    expect(sheet.months[0].indirectHours).toBe(2.25);
   });
 
-  // B2 (#410, decided 2026-12-18: exact shares): the sheets together bill no more indirect time than the combined export.
+  // B2 (#410, decided 2026-12-18): the sheets together bill no more indirect time than the combined export.
   it("per Schulbegleiter, bills no more indirect time in all than the combined export", async () => {
     withApprovedIndirect(10);
     events = [
@@ -857,46 +882,75 @@ describe("indirect hours and auffüllen", () => {
     const shares = documents.map((d) => d.months[0].indirectHours);
 
     // Logged 24 min = 0.40 h and 9 h 36 min = 9.60 h, 10.00 h in all;
-    // approved 10 h. Combined: max(10, 10) = 10.00 h. Exact shares by logged
-    // hours: 10 × 0.4/10 = 0.40 h and 10 × 9.6/10 = 9.60 h. Today the
-    // shares are 0.50 h and 9.50 h, and the sheets bill max(0.4, 0.5) +
-    // max(9.6, 9.5) = 10.10 h.
+    // approved 10 h. Combined: max(10, 10) = 10.00 h. Nothing is left to
+    // top up, so each sheet bills what was logged: 0.40 h and 9.60 h. On
+    // the old half-hour grid the shares were 0.50 h and 9.50 h, and the
+    // sheets billed max(0.4, 0.5) + max(9.6, 9.5) = 10.10 h.
     expect(november.indirectHours).toBe(10);
     expect(documents.map((d) => d.schulbegleiterName)).toEqual([
       "Alex Muster",
       "Sam Beispiel",
     ]);
-    expect(shares[0]).toBeCloseTo(0.4, 2);
-    expect(shares[1]).toBeCloseTo(9.6, 2);
-    expect(sum(shares)).toBeCloseTo(10, 2);
+    expect(shares).toEqual([24 / 60, 576 / 60]);
+    expect(sum(shares)).toBeCloseTo(10, 9);
   });
 
-  // B2 (#410, decided 2026-12-18: exact shares).
-  it("per Schulbegleiter, shares 10 approved hours exactly between three equal weights", async () => {
-    const KIM = { id: "user-kim", name: "Kim Probe" };
+  // Decided 2026-12-21: the shares in whole hundredths, by the largest
+  // remainder, so the shares the sheets print add up to the approved hours
+  // the combined export prints. Exact shares printed 3,33 + 3,33 + 3,33.
+  it("per Schulbegleiter, shares 10 approved hours between three equal weights as 3.34 h, 3.33 h and 3.33 h", async () => {
+    withApprovedIndirect(10);
+    // Sam's entry comes first, so the first sheet's extra hundredth is not
+    // given in the order the entries came in.
+    events = [
+      indirect(SAM, "2026-11-02", "13:00", "14:00"),
+      indirect(LINA, "2026-11-03", "13:00", "14:00"),
+      indirect(ALEX, "2026-11-04", "13:00", "14:00"),
+    ];
+
+    const [november] = await combined({ fillWithIndirect: true });
+    const documents = await perAssistant({ fillWithIndirect: true });
+    const shares = documents.map((d) => d.months[0].indirectHours);
+
+    // 10 h = 1000 hundredths over three equal weights: 333 each, and 1000 −
+    // 999 = 1 hundredth left over. The three remainders are equal (1/3 each),
+    // so it goes to the first sheet: Alex, by name. 3.34 + 3.33 + 3.33 =
+    // 10.00 h, as printed by the combined export.
+    expect(documents.map((d) => d.schulbegleiterName)).toEqual([
+      "Alex Muster",
+      "Lina Probe",
+      "Sam Beispiel",
+    ]);
+    expect(shares).toEqual([3.34, 3.33, 3.33]);
+    expect(shares.map(formatHoursDe)).toEqual(["3,34", "3,33", "3,33"]);
+    expect(formatHoursDe(november.indirectHours)).toBe("10,00");
+    expect(documents.map((d) => d.months[0].totalHours)).toEqual([
+      3.34, 3.33, 3.33,
+    ]);
+  });
+
+  // Decided 2026-12-21.
+  it("per Schulbegleiter, shares 10 approved hours 2 : 3 : 4 as 2.22 h, 3.33 h and 4.45 h", async () => {
     withApprovedIndirect(10);
     events = [
-      indirect(ALEX, "2026-11-02", "13:00", "14:00"),
-      indirect(KIM, "2026-11-03", "13:00", "14:00"),
-      indirect(SAM, "2026-11-04", "13:00", "14:00"),
+      indirect(ALEX, "2026-11-02", "13:00", "15:00"),
+      indirect(LINA, "2026-11-03", "13:00", "16:00"),
+      indirect(SAM, "2026-11-04", "13:00", "17:00"),
     ];
 
     const documents = await perAssistant({ fillWithIndirect: true });
     const shares = documents.map((d) => d.months[0].indirectHours);
 
-    // 10 h over three equal weights is 3.33… h each: 3.33 h or 3.34 h with
-    // two decimals, and together exactly 10.00 h. Today the half-hour grid
-    // gives 3.00 h, 3.50 h and 3.50 h.
-    expect(shares).toHaveLength(3);
-    for (const share of shares) {
-      expect(share).toBeGreaterThanOrEqual(3.33);
-      expect(share).toBeLessThanOrEqual(3.34);
-    }
-    expect(sum(shares)).toBeCloseTo(10, 2);
+    // Logged 2 h : 3 h : 4 h = 120 : 180 : 240 minutes, 9 h in all, below
+    // the approved 10 h. 1000 hundredths × 120/540 = 222 rest 120/540,
+    // × 180/540 = 333 rest 180/540, × 240/540 = 444 rest 240/540. The one
+    // hundredth left over goes to the largest remainder, Sam's: 2.22 +
+    // 3.33 + 4.45 = 10.00 h. Exact shares printed 2,22 + 3,33 + 4,44.
+    expect(shares).toEqual([2.22, 3.33, 4.45]);
   });
 
-  // B2 (#410, decided 2026-12-18: exact shares).
-  it("per Schulbegleiter, shares 10 approved hours 1 : 2 exactly, as 3.33 h and 6.67 h", async () => {
+  // Decided 2026-12-21.
+  it("per Schulbegleiter, shares 10 approved hours 1 : 2 as 3.33 h and 6.67 h", async () => {
     withApprovedIndirect(10);
     events = [
       indirect(ALEX, "2026-11-02", "13:00", "14:00"),
@@ -906,16 +960,93 @@ describe("indirect hours and auffüllen", () => {
     const documents = await perAssistant({ fillWithIndirect: true });
     const shares = documents.map((d) => d.months[0].indirectHours);
 
-    // Logged 1 h : 2 h. Shares of 10 h: 10 × 1/3 = 3.33… h and
-    // 10 × 2/3 = 6.66… h, so 3.33 h and 6.67 h with two decimals, 10.00 h
-    // together. Today the half-hour grid gives 3.50 h and 6.50 h.
+    // Logged 1 h : 2 h. 1000 hundredths × 1/3 = 333 rest 1/3, × 2/3 = 666
+    // rest 2/3: the hundredth left over goes to Sam's larger remainder.
+    // 3.33 + 6.67 = 10.00 h. On the old half-hour grid: 3.50 h and 6.50 h.
     expect(documents.map((d) => d.schulbegleiterName)).toEqual([
       "Alex Muster",
       "Sam Beispiel",
     ]);
-    expect(shares[0]).toBeCloseTo(10 / 3, 2);
-    expect(shares[1]).toBeCloseTo(20 / 3, 2);
-    expect(sum(shares)).toBeCloseTo(10, 2);
+    expect(shares).toEqual([3.33, 6.67]);
+  });
+
+  // Decided 2026-12-21: equal remainders go by the sheet order, and
+  // namesakes are in the order of their account id (#413).
+  it("per Schulbegleiter, gives a tied hundredth to the namesake whose sheet comes first", async () => {
+    const OTHER_SAM = { id: "user-sam-2", name: SAM.name };
+    withApprovedIndirect(1.01);
+    // The second Sam works first, and nobody logged indirect time, so the
+    // shares are weighed by direct hours: 2 h : 2 h.
+    events = [
+      work(OTHER_SAM, "2026-11-02", "08:00", "10:00"),
+      work(SAM, "2026-11-03", "08:00", "10:00"),
+    ];
+
+    const documents = await perAssistant({ fillWithIndirect: true });
+
+    // 101 hundredths 1 : 1 is 50 each, with 1 left over and equal
+    // remainders. "user-sam" comes before "user-sam-2", so that Sam's sheet
+    // (the one with 3 November) comes first and gets it: 0.51 h and 0.50 h.
+    expect(
+      documents.map((d) => [
+        d.months[0].days.find((row) => row.hours > 0)?.iso,
+        d.months[0].indirectHours,
+      ]),
+    ).toEqual([
+      ["2026-11-03", 0.51],
+      ["2026-11-02", 0.5],
+    ]);
+  });
+
+  // Decided 2026-12-21: nobody bills less than they logged. When the
+  // approved hours are only a little above what was logged, a share can
+  // round down below what its Schulbegleiter logged, a rare consequence of
+  // giving the hundredths left over by remainder only; that sheet then bills
+  // what was logged, less than a hundredth above the share.
+  it("per Schulbegleiter, bills what was logged when a share rounds down below it", async () => {
+    withApprovedIndirect(2.67);
+    events = [
+      indirect(ALEX, "2026-11-02", "13:00", "14:20"),
+      indirect(SAM, "2026-11-03", "13:00", "14:20"),
+    ];
+
+    const [november] = await combined({ fillWithIndirect: true });
+    const documents = await perAssistant({ fillWithIndirect: true });
+    const shares = documents.map((d) => d.months[0].indirectHours);
+
+    // Logged 80 min = 1.333… h each, 2.666… h in all; approved 2.67 h.
+    // Combined: max(2.666…, 2.67) = 2.67 h. 267 hundredths 1 : 1 is 133
+    // each, and the one left over goes to Alex's sheet (first): 1.34 h.
+    // Sam's 1.33 h is below the 1.333… h Sam logged, so Sam's sheet bills
+    // those 80 minutes. The sheets print 1,34 + 1,33 = 2,67, as the combined
+    // export does, and bill 1.34 + 1.333… = 2.673… h, 12 seconds more.
+    expect(november.indirectHours).toBe(2.67);
+    expect(shares).toEqual([1.34, 80 / 60]);
+    expect(shares.map(formatHoursDe)).toEqual(["1,34", "1,33"]);
+  });
+
+  // Decided 2026-12-21: when the approved hours are no more than what was
+  // logged, nothing is topped up, so no share rounded up bills more than its
+  // Schulbegleiter logged.
+  it("per Schulbegleiter, bills what was logged when the approved hours are a little below it", async () => {
+    withApprovedIndirect(1.33);
+    events = [
+      indirect(ALEX, "2026-11-02", "13:00", "13:40"),
+      indirect(SAM, "2026-11-03", "13:00", "13:40"),
+    ];
+
+    const [november] = await combined({ fillWithIndirect: true });
+    const documents = await perAssistant({ fillWithIndirect: true });
+
+    // Logged 40 min = 0.666… h each, 1.333… h in all; approved 1.33 h, less.
+    // Combined: max(1.333…, 1.33) = 1.333… h. Each sheet bills its 40
+    // minutes, together the same. Splitting the 133 hundredths would have
+    // given Alex 0.67 h, more than the 0.666… h Alex logged.
+    expect(november.indirectHours).toBe(80 / 60);
+    expect(documents.map((d) => d.months[0].indirectHours)).toEqual([
+      40 / 60,
+      40 / 60,
+    ]);
   });
 
   // #410: when more was logged than approved, nothing is topped up, and each
@@ -932,8 +1063,8 @@ describe("indirect hours and auffüllen", () => {
     const documents = await perAssistant({ fillWithIndirect: true });
 
     // Logged 3 h + 5 h = 8 h, approved 6 h: max(8, 6) = 8.00 h combined.
-    // Shares of 6 h by 3 : 5 are 2.25 h and 3.75 h, each below what was
-    // logged, so the sheets bill 3.00 h and 5.00 h.
+    // Approved 6 h is less than the 8 h logged, so nothing is topped up and
+    // each sheet bills what was logged: 3.00 h and 5.00 h.
     expect(november.indirectHours).toBe(8);
     expect(documents.map((d) => d.months[0].indirectHours)).toEqual([3, 5]);
   });

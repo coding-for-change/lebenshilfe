@@ -309,12 +309,16 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** It is the same rule as for the Schulbegleiter's own entries: a handed-over month stays as it was handed over (to confirm).
 - **Status:** Built in [#480].
 
-### No hand-over while corrections are unconfirmed
+### No hand-over while entries await confirmation or requests are open
 
-- **Date:** 2026-12-19
-- **Decision:** A Schulbegleiter can't hand over a month while it has corrections they haven't confirmed yet. The server refuses it, and the hand-over dialog says so.
-- **Why:** An unconfirmed correction is not signed, and only signed entries are billed, so the month would be handed over incomplete (to confirm).
-- **Status:** Built in [#481].
+- **Date:** 2026-12-21 (open requests, F11, and that every entry awaiting confirmation counts: decided by the developer); first decided 2026-12-19
+- **Decision:** A Schulbegleiter can't hand over a month while something of it is still open:
+  - an entry of the month that awaits their confirmation: an admin's correction, or an entry an admin added or restored for them, as listed in "Änderungen bestätigen";
+  - a Vertretung or indirect-service request they sent for a day of the month whose name an admin still has to match to a child. It counts until an admin assigns or declines it, or they withdraw it. The request's own day decides the month, and it is the month of the Schulbegleiter who sent it.
+
+  The server refuses the hand-over, also when a request is sent at the same moment (the hand-over and the request take the same lock), and the hand-over dialog names both before the teacher signs. As a safety net, an admin can't assign a request whose day lies in a month the Schulbegleiter has already handed over (sent before this rule); it can only be declined ("Der Monat wurde bereits an die Lehrkraft übergeben (November 2026). Der Antrag kann deshalb nicht mehr zugeordnet, nur noch abgelehnt werden.").
+- **Why:** The teacher signs the month's total. An entry awaiting confirmation is not signed yet, and a request becomes a signed entry on its day only once an admin assigns it; either would otherwise be billed without being in the total the teacher signed.
+- **Status:** Entries awaiting confirmation built in [#481] ([#466]); open requests and the safety net built in the pull request of F11. Changed 2026-12-21: was "corrections they haven't confirmed yet", to confirm; [#481] already waited for every entry awaiting confirmation.
 
 ### A Vertretung can be planned for someone who hasn't accepted their invitation
 
@@ -818,6 +822,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#459]: https://github.com/coding-for-change/lebenshilfe/issues/459
 [#460]: https://github.com/coding-for-change/lebenshilfe/issues/460
 [#462]: https://github.com/coding-for-change/lebenshilfe/pull/462
+[#466]: https://github.com/coding-for-change/lebenshilfe/issues/466
 [#471]: https://github.com/coding-for-change/lebenshilfe/issues/471
 [#472]: https://github.com/coding-for-change/lebenshilfe/pull/472
 [#473]: https://github.com/coding-for-change/lebenshilfe/pull/473

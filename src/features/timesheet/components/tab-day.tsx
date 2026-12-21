@@ -84,9 +84,9 @@ function UnassignedNotice() {
         <p className="font-medium">Noch keinem Kind zugeordnet</p>
         <p className="mt-0.5">
           Der eingegebene Name konnte keinem Kind zugeordnet werden. Bitte
-          erstellen Sie den Eintrag mit dem korrekten Namen neu oder warten Sie,
-          bis ein Admin ihn zuordnet. Bis dahin wird er nicht im Monatsabschluss
-          berücksichtigt.
+          löschen Sie ihn und erstellen Sie den Eintrag mit dem korrekten Namen
+          neu, oder warten Sie, bis ein Admin ihn zuordnet. Bis dahin lässt sich
+          der Monat nicht an die Lehrkraft übergeben.
         </p>
       </div>
     </div>

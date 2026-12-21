@@ -67,26 +67,48 @@ export async function findChildAbsencesInRange(from: Date, to: Date) {
   });
 }
 
+/**
+ * How many (child, day) pairs one query asks for. A long period can hold
+ * hundreds of sick days. On a year of data, 270 pairs in one query took 72 ms,
+ * chunks of 50 to 190 pairs 5 to 8 ms. Likely cause: above 200 ranges
+ * (eq_range_index_dive_limit) MySQL plans from index statistics and reads the
+ * table instead of using the (childId, date) index for each pair.
+ */
+const PAIRS_PER_QUERY = 100;
+
+/**
+ * Live WORK entries for each (child, day) pair. Each pair is a lookup in the
+ * (childId, date) index, so the cost follows the number of pairs, not the
+ * number of entries in the database.
+ */
 export async function findWorkEventsForChildrenOnDates(
   pairs: { childId: string; date: Date }[],
 ) {
-  if (pairs.length === 0) return [];
-  return prisma.event.findMany({
-    where: {
-      type: EventType.WORK,
-      deleted: false,
-      OR: pairs.map((p) => ({ childId: p.childId, date: p.date })),
-    },
-    select: {
-      id: true,
-      childId: true,
-      date: true,
-      startTime: true,
-      endTime: true,
-      userId: true,
-      user: { select: { name: true } },
-    },
-  });
+  const chunks: { childId: string; date: Date }[][] = [];
+  for (let i = 0; i < pairs.length; i += PAIRS_PER_QUERY) {
+    chunks.push(pairs.slice(i, i + PAIRS_PER_QUERY));
+  }
+  const results = await Promise.all(
+    chunks.map((chunk) =>
+      prisma.event.findMany({
+        where: {
+          type: EventType.WORK,
+          deleted: false,
+          OR: chunk.map((p) => ({ childId: p.childId, date: p.date })),
+        },
+        select: {
+          id: true,
+          childId: true,
+          date: true,
+          startTime: true,
+          endTime: true,
+          userId: true,
+          user: { select: { name: true } },
+        },
+      }),
+    ),
+  );
+  return results.flat();
 }
 
 /**
@@ -130,8 +152,9 @@ export async function findAllAssignments() {
 /**
  * All WORK events touching a child in the range. Returned with startTime/endTime
  * so the facade can sum daily minutes per (child, date) and compare against
- * Schedule minutes. The child's name is included so the facade can label a
- * flagged child even when they have no Schedule row (scheduled = 0).
+ * Schedule minutes. A year holds thousands of them, so they come without the
+ * child's name: the facade names a flagged child from its Stundenplan, or
+ * with findChildNames.
  */
 export async function findChildWorkEventsInRange(from: Date, to: Date) {
   return prisma.event.findMany({
@@ -146,8 +169,16 @@ export async function findChildWorkEventsInRange(from: Date, to: Date) {
       date: true,
       startTime: true,
       endTime: true,
-      child: { select: { firstName: true, lastName: true } },
     },
+  });
+}
+
+/** The names of the given children. */
+export async function findChildNames(ids: string[]) {
+  if (ids.length === 0) return [];
+  return prisma.child.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, firstName: true, lastName: true },
   });
 }
 
@@ -161,4 +192,48 @@ export async function findChildrenMissingSchweigepflicht() {
     select: { id: true, firstName: true, lastName: true },
     orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
   });
+}
+
+/**
+ * The first and the last day of the stored rows that can become an item of
+ * Handlungsbedarf: live sick days and live work for a child (entries), a
+ * child's sick days, the Vertretungen; and how many Stundenplan blocks there
+ * are (a block is checked up to a year ahead, whatever the rows). A new kind
+ * of item that reads other rows must be added here, or "Gesamter Zeitraum"
+ * would miss it.
+ */
+export async function findDataDateBounds() {
+  const [events, absences, vertretungen, scheduleBlocks] = await Promise.all([
+    prisma.event.aggregate({
+      where: {
+        deleted: false,
+        OR: [
+          { type: EventType.SICK },
+          { type: EventType.WORK, childId: { not: null } },
+        ],
+      },
+      _min: { date: true },
+      _max: { date: true },
+    }),
+    prisma.childAbsence.aggregate({
+      _min: { date: true },
+      _max: { date: true },
+    }),
+    prisma.childVertretung.aggregate({
+      _min: { date: true },
+      _max: { date: true },
+    }),
+    prisma.schedule.count(),
+  ]);
+  return {
+    days: [
+      events._min.date,
+      events._max.date,
+      absences._min.date,
+      absences._max.date,
+      vertretungen._min.date,
+      vertretungen._max.date,
+    ].filter((d): d is Date => d !== null),
+    scheduleBlocks,
+  };
 }

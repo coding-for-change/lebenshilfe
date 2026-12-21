@@ -2,7 +2,6 @@ import "server-only";
 
 import {
   addDays,
-  isoDateInBerlin,
   parseIsoDate,
   startOfDayUtc,
   todayBerlinUtcMidnight,
@@ -60,11 +59,6 @@ function berlinToday(now: Date): IsoDate {
   return formatIsoDateUtc(todayBerlinUtcMidnight(now));
 }
 
-/** The Berlin date of a point in time, such as a row's createdAt. */
-function berlinDay(at: Date): Date {
-  return parseIsoDate(isoDateInBerlin(at));
-}
-
 function isoDate(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
@@ -115,9 +109,10 @@ export const HandlungsbedarfFacade = {
    * The days /admin/handlungsbedarf shows for what its URL asks for
    * (parsePeriodParams in period.ts), and today's Berlin date. A preset is
    * counted from today. "Gesamter Zeitraum" runs from the first to the last
-   * day in the data (findDataDateBounds), and at least over the default
-   * period, so it never shows less than the page does without a choice. Pass
-   * the result to the list methods below.
+   * day in the data (findDataDateBounds), up to the Stundenplan horizon when
+   * there are blocks, and at least over the default period, so it never shows
+   * less than the page does without a choice or than "Nächste 365 Tage".
+   * Pass the result to the list methods below.
    */
   async resolvePeriod(
     choice: PeriodChoice,
@@ -135,15 +130,15 @@ export const HandlungsbedarfFacade = {
       };
     }
     const around = presetPeriod("around-7", today);
-    const { days, firstScheduleCreatedAt } = await findDataDateBounds();
-    // YYYY-MM-DD dates sort as text.
+    const { days, scheduleBlocks } = await findDataDateBounds();
+    // YYYY-MM-DD dates sort as text. A Stundenplan block is checked up to
+    // the horizon, so with blocks the period reaches that far, as far as
+    // "Nächste 365 Tage" does.
     const all = [
       around.from,
       around.to,
       ...days.map(formatIsoDateUtc),
-      ...(firstScheduleCreatedAt
-        ? [formatIsoDateUtc(berlinDay(firstScheduleCreatedAt))]
-        : []),
+      ...(scheduleBlocks > 0 ? [scheduleHorizon(today)] : []),
     ].sort();
     return { preset: "all", from: all[0], to: all[all.length - 1], today };
   },
@@ -293,9 +288,10 @@ export const HandlungsbedarfFacade = {
    * (date-unabhängig, deshalb ohne Window-Bezug).
    *
    * A Stundenplan block repeats every week, so its missing Schulbegleiter is
-   * checked only from the day the block was entered (Berlin date of
-   * createdAt) to SCHEDULE_HORIZON_DAYS after today (`now`), and only on its
-   * own weekday: a period of any length costs one step per week and block.
+   * one item per block, checked from today (`now`, Berlin) to
+   * SCHEDULE_HORIZON_DAYS after it, never on past days, and only on its own
+   * weekday: a period of any length costs at most one step per week and
+   * block.
    */
   async listOtherFlags(
     {
@@ -309,6 +305,7 @@ export const HandlungsbedarfFacade = {
   ): Promise<ProblemFlag[]> {
     const f = toDay(from);
     const t = toDay(to);
+    const today = parseIsoDate(berlinToday(now));
     const horizon = parseIsoDate(scheduleHorizon(berlinToday(now)));
 
     const [schedules, assignments, vertretungen, workEvents, missingSchweige] =
@@ -342,15 +339,17 @@ export const HandlungsbedarfFacade = {
       holidayRangesByChild.set(s.childId, ranges);
     }
 
-    // SCHEDULE_BLOCK_UNASSIGNED
+    // SCHEDULE_BLOCK_UNASSIGNED: one item per block, with its open dates.
+    // Only today and later (today's Zuweisungen say nothing about a past
+    // day), up to the horizon, on the block's weekday: one step per week.
+    const first = later(f, today);
+    const last = earlier(t, horizon);
     const scheduleUnassignedFlags: ScheduleBlockUnassignedFlag[] = [];
     for (const s of schedules) {
       // An assignment on the weekday covers the block on every date.
       if (assignedKey.has(`${s.childId}|${s.weekday}`)) continue;
-      const childName = `${s.child.firstName} ${s.child.lastName}`;
       const ranges = holidayRangesByChild.get(s.childId) ?? [];
-      const first = later(f, berlinDay(s.createdAt));
-      const last = earlier(t, horizon);
+      const dates: string[] = [];
       // The block's first weekday on or after `first`, then every 7 days.
       const offset = (s.weekday - isoWeekday(first) + 7) % 7;
       for (
@@ -360,15 +359,19 @@ export const HandlungsbedarfFacade = {
       ) {
         if (isInHoliday(d, ranges)) continue;
         if (vertretungKey.has(`${s.childId}|${isoDate(d)}`)) continue;
-        scheduleUnassignedFlags.push({
-          kind: "SCHEDULE_BLOCK_UNASSIGNED",
-          date: isoDate(d),
-          childId: s.childId,
-          childName,
-          startTime: s.startTime,
-          endTime: s.endTime,
-        });
+        dates.push(isoDate(d));
       }
+      if (dates.length === 0) continue;
+      scheduleUnassignedFlags.push({
+        kind: "SCHEDULE_BLOCK_UNASSIGNED",
+        date: dates[0],
+        dates,
+        weekday: s.weekday,
+        childId: s.childId,
+        childName: `${s.child.firstName} ${s.child.lastName}`,
+        startTime: s.startTime,
+        endTime: s.endTime,
+      });
     }
 
     // BOOKED_HOURS_OVER_SCHEDULE

@@ -14,7 +14,20 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/handlungsbedarf",
 }));
 
-import { PeriodPicker } from "./period-picker";
+// The picker pushes the new URL in a transition and shows "Lädt…" until the
+// page has loaded it. Here the transition runs at once, unless a test sets
+// `pending` to see the loading state.
+const transition = vi.hoisted(() => ({ pending: false }));
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  return {
+    ...actual,
+    useTransition: () =>
+      [transition.pending, (callback: () => void) => callback()] as const,
+  };
+});
+
+import { PeriodPicker, calendarYears } from "./period-picker";
 
 const TODAY = "2026-12-21";
 const DEFAULT: Period = {
@@ -57,6 +70,7 @@ function day(iso: string): HTMLElement {
 
 beforeEach(() => {
   push.mockClear();
+  transition.pending = false;
 });
 
 describe("PeriodPicker", () => {
@@ -245,6 +259,41 @@ describe("PeriodPicker", () => {
     ).toEqual(["März 2027", "April 2027"]);
   });
 
+  it("shows that the new period is loading", () => {
+    transition.pending = true;
+    renderPicker();
+
+    const trigger = screen.getByRole("button", {
+      name: "Zeitraum ändern: Letzte und nächste 7 Tage",
+    });
+    expect(trigger).toHaveTextContent("Lädt…");
+    expect(trigger).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("is not busy otherwise", () => {
+    renderPicker();
+
+    const trigger = screen.getByRole("button", { name: /Zeitraum ändern/ });
+    expect(trigger).toHaveTextContent("Letzte und nächste 7 Tage");
+    expect(trigger).toHaveAttribute("aria-busy", "false");
+  });
+
+  it("offers the years around the period in the calendar, not thousands", async () => {
+    const user = userEvent.setup();
+    renderPicker({ preset: null, from: "1900-01-01", to: "9999-12-31" });
+
+    const dialog = await openPicker(user);
+    const [years] = within(dialog).getAllByRole("combobox", {
+      name: "Jahr auswählen",
+    });
+    const options = within(years)
+      .getAllByRole("option")
+      .map((o) => o.textContent);
+    expect(options[0]).toBe("1976");
+    expect(options.at(-1)).toBe("2076");
+    expect(options).toHaveLength(101);
+  });
+
   describe("on a phone", () => {
     let width: number;
     beforeEach(() => {
@@ -267,5 +316,24 @@ describe("PeriodPicker", () => {
           .map((grid) => grid.getAttribute("aria-label")),
       ).toEqual(["Dezember 2026"]);
     });
+  });
+});
+
+describe("calendarYears", () => {
+  it.each([
+    // [what, from, to, first year, last year] with today in 2026
+    ["the default", "2026-12-14", "2026-12-28", 2021, 2031],
+    ["a period in the past", "2019-03-01", "2019-06-30", 2014, 2031],
+    ["a period ahead", "2029-01-01", "2030-12-31", 2021, 2035],
+    ["far years from a URL", "1900-01-01", "9999-12-31", 1976, 2076],
+    ["a typo year in the data", "0202-09-01", "2027-12-21", 1976, 2032],
+  ] as const)("covers %s", (_, from, to, first, last) => {
+    expect(calendarYears({ from, to }, TODAY)).toEqual({ first, last });
+  });
+
+  it("never starts before 1900", () => {
+    expect(
+      calendarYears({ from: "1900-01-01", to: "1900-12-31" }, "1930-06-01"),
+    ).toEqual({ first: 1900, last: 1935 });
   });
 });

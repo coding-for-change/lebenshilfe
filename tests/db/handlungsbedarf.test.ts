@@ -59,18 +59,30 @@ const TWO_WEEKS = { from: dateOnly(MON), to: dateOnly(NEXT_SUN) };
 const YEAR_END = { from: dateOnly("2026-12-28"), to: dateOnly("2027-01-03") };
 
 /**
- * When the Stundenplan blocks of these tests were entered, unless a test says
- * otherwise: before every window they use. A block is not checked on days
- * before it was entered.
+ * "Now" for the tests of Stundenplan blocks without a Schulbegleiter, which
+ * are checked from today on (never on a past day) and up to 365 days ahead:
+ * Sunday 1 March 2026, 11:00 in Berlin, before every window of these tests.
  */
-const ENTERED = new Date("2025-01-01T00:00:00.000Z");
+const BEFORE_WINDOWS = new Date("2026-03-01T10:00:00.000Z");
 
-/** A Stundenplan block (createSchedule), entered on ENTERED by default. */
+/** A Stundenplan block: Mondays 08:00-12:00 unless given (createSchedule). */
 function scheduleBlock(
   childId: string,
   overrides: Parameters<typeof createSchedule>[1] = {},
 ) {
-  return createSchedule(childId, { createdAt: ENTERED, ...overrides });
+  return createSchedule(childId, overrides);
+}
+
+/**
+ * Each Stundenplan block without a Schulbegleiter: child, weekday and its
+ * open dates, in the order the facade returns them.
+ */
+function openBlocks(flags: ProblemFlag[]) {
+  return ofKind(flags, "SCHEDULE_BLOCK_UNASSIGNED").map((f) => [
+    f.childName,
+    f.weekday,
+    f.dates,
+  ]);
 }
 
 /**
@@ -520,14 +532,16 @@ describeDb("Handlungsbedarf", () => {
       });
 
       expect(
-        summary(await HandlungsbedarfFacade.listOtherFlags(YEAR_END)),
+        summary(
+          await HandlungsbedarfFacade.listOtherFlags(YEAR_END, BEFORE_WINDOWS),
+        ),
       ).toEqual([
         ["SCHEDULE_BLOCK_UNASSIGNED", "2027-01-02", "Mia Beispiel"],
         ["BOOKED_HOURS_OVER_SCHEDULE", "2027-01-03", "Ben Muster"],
       ]);
     });
 
-    it("finds a Sunday block in every week of the window", async () => {
+    it("lists a block once, with its date in every week of the window, Sunday included", async () => {
       const mia = await child("Mia", "Beispiel");
       await scheduleBlock(mia.id, {
         weekday: 0,
@@ -540,19 +554,26 @@ describeDb("Handlungsbedarf", () => {
         endTime: "11:00",
       });
 
-      const block = (date: string, startTime: string, endTime: string) => ({
+      const block = (
+        weekday: number,
+        dates: string[],
+        startTime: string,
+        endTime: string,
+      ) => ({
         kind: "SCHEDULE_BLOCK_UNASSIGNED",
-        date,
+        date: dates[0],
+        dates,
+        weekday,
         childId: mia.id,
         childName: "Mia Beispiel",
         startTime,
         endTime,
       });
-      expect(await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS)).toEqual([
-        block(MON, "08:00", "12:00"),
-        block(SUN, "09:00", "11:00"),
-        block(NEXT_MON, "08:00", "12:00"),
-        block(NEXT_SUN, "09:00", "11:00"),
+      expect(
+        await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS, BEFORE_WINDOWS),
+      ).toEqual([
+        block(0, [MON, NEXT_MON], "08:00", "12:00"),
+        block(6, [SUN, NEXT_SUN], "09:00", "11:00"),
       ]);
     });
 
@@ -561,30 +582,25 @@ describeDb("Handlungsbedarf", () => {
     it("finds every Sunday block when the clocks change within the window", async () => {
       const mia = await child("Mia", "Beispiel");
       await scheduleBlock(mia.id, { weekday: 6 });
-      const sundays = (dates: string[]) =>
-        dates.map((date) => [
-          "SCHEDULE_BLOCK_UNASSIGNED",
-          date,
-          "Mia Beispiel",
-        ]);
+      const sundays = (dates: string[]) => [["Mia Beispiel", 6, dates]];
 
       // The clocks go back on 25 October (Berlin) and 1 November 2026
       // (New York).
       expect(
-        summary(
-          await HandlungsbedarfFacade.listOtherFlags({
-            from: dateOnly("2026-10-19"),
-            to: dateOnly("2026-11-08"),
-          }),
+        openBlocks(
+          await HandlungsbedarfFacade.listOtherFlags(
+            { from: dateOnly("2026-10-19"), to: dateOnly("2026-11-08") },
+            BEFORE_WINDOWS,
+          ),
         ),
       ).toEqual(sundays(["2026-10-25", "2026-11-01", "2026-11-08"]));
       // They go forward on 8 March (New York) and 29 March 2026 (Berlin).
       expect(
-        summary(
-          await HandlungsbedarfFacade.listOtherFlags({
-            from: dateOnly("2026-03-02"),
-            to: dateOnly("2026-04-05"),
-          }),
+        openBlocks(
+          await HandlungsbedarfFacade.listOtherFlags(
+            { from: dateOnly("2026-03-02"), to: dateOnly("2026-04-05") },
+            BEFORE_WINDOWS,
+          ),
         ),
       ).toEqual(
         sundays([
@@ -615,9 +631,11 @@ describeDb("Handlungsbedarf", () => {
       await assign(ben.id, profile.id, 1); // Tuesdays only
       await assign(lea.id, invited.id, 0); // invited, no account yet
 
-      expect(summary(await HandlungsbedarfFacade.listOtherFlags(WEEK))).toEqual(
-        [["SCHEDULE_BLOCK_UNASSIGNED", MON, "Ben Muster"]],
-      );
+      expect(
+        summary(
+          await HandlungsbedarfFacade.listOtherFlags(WEEK, BEFORE_WINDOWS),
+        ),
+      ).toEqual([["SCHEDULE_BLOCK_UNASSIGNED", MON, "Ben Muster"]]);
     });
 
     it("is cleared by a Vertretung on that date only, on the first and the last day of the window too", async () => {
@@ -631,10 +649,12 @@ describeDb("Handlungsbedarf", () => {
       });
 
       expect(
-        summary(await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS)),
+        openBlocks(
+          await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS, BEFORE_WINDOWS),
+        ),
       ).toEqual([
-        ["SCHEDULE_BLOCK_UNASSIGNED", SUN, "Mia Beispiel"],
-        ["SCHEDULE_BLOCK_UNASSIGNED", NEXT_MON, "Mia Beispiel"],
+        ["Mia Beispiel", 6, [SUN]],
+        ["Mia Beispiel", 0, [NEXT_MON]],
       ]);
     });
 
@@ -658,16 +678,20 @@ describeDb("Handlungsbedarf", () => {
       // Ben's school has no holiday plan. #424 decided that the admin is
       // warned about that, so this test checks only the kinds of flags that
       // exist today and leaves the warning to the #424 fix.
+      // Mia's Monday block is on holidays on both Mondays: no item.
       expect(
-        summary(
-          todaysKinds(await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS)),
+        openBlocks(
+          todaysKinds(
+            await HandlungsbedarfFacade.listOtherFlags(
+              TWO_WEEKS,
+              BEFORE_WINDOWS,
+            ),
+          ),
         ),
       ).toEqual([
-        ["SCHEDULE_BLOCK_UNASSIGNED", MON, "Ben Muster"],
-        ["SCHEDULE_BLOCK_UNASSIGNED", MON, "Lea Probe"],
-        ["SCHEDULE_BLOCK_UNASSIGNED", WED, "Mia Beispiel"],
-        ["SCHEDULE_BLOCK_UNASSIGNED", NEXT_MON, "Ben Muster"],
-        ["SCHEDULE_BLOCK_UNASSIGNED", NEXT_MON, "Lea Probe"],
+        ["Ben Muster", 0, [MON, NEXT_MON]],
+        ["Lea Probe", 0, [MON, NEXT_MON]],
+        ["Mia Beispiel", 2, [WED]],
       ]);
     });
   });
@@ -807,7 +831,9 @@ describeDb("Handlungsbedarf", () => {
     await work(user.id, lea.id, MON, "08:00", "09:00");
     await work(user.id, emil.id, MON, "10:00", "11:00");
 
-    expect(summary(await HandlungsbedarfFacade.listOtherFlags(WEEK))).toEqual([
+    expect(
+      summary(await HandlungsbedarfFacade.listOtherFlags(WEEK, BEFORE_WINDOWS)),
+    ).toEqual([
       ["SCHEDULE_BLOCK_UNASSIGNED", MON, "Anna Zett"],
       ["SCHEDULE_BLOCK_UNASSIGNED", MON, "Ben Muster"],
       ["SCHEDULE_BLOCK_UNASSIGNED", TUE, "Mia Beispiel"],
@@ -1005,29 +1031,43 @@ describeDb("Handlungsbedarf", () => {
         });
       });
 
-      it("starts on the Berlin day the first Stundenplan block was entered", async () => {
+      it("reaches 365 days ahead when there is a Stundenplan block, as far as 'Nächste 365 Tage'", async () => {
+        // An unstaffed Monday block and no other future data.
         const mia = await child("Mia", "Beispiel");
-        // 23:30 UTC is 00:30 on 2 March in Berlin.
-        await scheduleBlock(mia.id, {
-          createdAt: new Date("2026-03-01T23:30:00.000Z"),
-        });
+        await scheduleBlock(mia.id);
+        await createAbsence(mia.id, { date: "2026-12-01" });
 
-        expect(await periodFor({ period: "all" })).toMatchObject({
-          from: "2026-03-02",
-          to: "2026-12-28",
-        });
+        const all = await periodFor({ period: "all" });
+        expect(all).toMatchObject({ from: "2026-12-01", to: "2027-12-21" });
+
+        const next365 = await periodFor({ period: "next-365" });
+        const allBlocks = openBlocks(
+          await HandlungsbedarfFacade.listOtherFlags(all, NOW),
+        );
+        expect(allBlocks).toEqual(
+          openBlocks(await HandlungsbedarfFacade.listOtherFlags(next365, NOW)),
+        );
+        // Every Monday from today, 21 December 2026, to 20 December 2027.
+        expect(allBlocks).toEqual([
+          [
+            "Mia Beispiel",
+            0,
+            Array.from({ length: 53 }, (_, i) =>
+              dateOnly(new Date(Date.UTC(2026, 11, 21 + 7 * i)))
+                .toISOString()
+                .slice(0, 10),
+            ),
+          ],
+        ]);
       });
 
-      it("lists an unstaffed block only from its entry to a year ahead, however wide the data", async () => {
+      it("lists an unstaffed block once, from today to a year ahead, however wide the data", async () => {
         // Rows far apart: 1950 and 2090.
         const mia = await child("Mia", "Beispiel");
         await createAbsence(mia.id, { date: "1950-06-05" });
         await createAbsence(mia.id, { date: "2090-06-05" });
         const ben = await child("Ben", "Muster");
-        // Monday 30 November 2026, nobody assigned on Mondays.
-        await scheduleBlock(ben.id, {
-          createdAt: new Date("2026-11-30T10:00:00.000Z"),
-        });
+        await scheduleBlock(ben.id); // Mondays, nobody assigned
 
         const period = await periodFor({ period: "all" });
         expect(period).toMatchObject({ from: "1950-06-05", to: "2090-06-05" });
@@ -1036,11 +1076,18 @@ describeDb("Handlungsbedarf", () => {
           "SCHEDULE_BLOCK_UNASSIGNED",
         );
 
-        // Every Monday from 30 November 2026 to 20 December 2027, the last
-        // Monday before 21 December 2027 (365 days after today).
-        expect(flags).toHaveLength(56);
-        expect(flags[0].date).toBe("2026-11-30");
-        expect(flags[flags.length - 1].date).toBe("2027-12-20");
+        // One item: every Monday from today, 21 December 2026, to 20 December
+        // 2027, the last Monday before 21 December 2027 (365 days ahead).
+        expect(flags).toHaveLength(1);
+        expect(flags[0]).toMatchObject({
+          date: "2026-12-21",
+          weekday: 0,
+          childName: "Ben Muster",
+          startTime: "08:00",
+          endTime: "12:00",
+        });
+        expect(flags[0].dates).toHaveLength(53);
+        expect(flags[0].dates.at(-1)).toBe("2027-12-20");
       });
     });
 
@@ -1050,52 +1097,92 @@ describeDb("Handlungsbedarf", () => {
       const window = { from: "2027-12-13", to: "2028-01-10" } as const;
 
       expect(
-        summary(await HandlungsbedarfFacade.listOtherFlags(window, NOW)),
-      ).toEqual([
-        ["SCHEDULE_BLOCK_UNASSIGNED", "2027-12-13", "Mia Beispiel"],
-        ["SCHEDULE_BLOCK_UNASSIGNED", "2027-12-20", "Mia Beispiel"],
-      ]);
+        openBlocks(await HandlungsbedarfFacade.listOtherFlags(window, NOW)),
+      ).toEqual([["Mia Beispiel", 0, ["2027-12-13", "2027-12-20"]]]);
       // A week later the horizon has moved on by a week.
       expect(
-        summary(
+        openBlocks(
           await HandlungsbedarfFacade.listOtherFlags(
             window,
             new Date("2026-12-28T10:00:00.000Z"),
           ),
         ),
       ).toEqual([
-        ["SCHEDULE_BLOCK_UNASSIGNED", "2027-12-13", "Mia Beispiel"],
-        ["SCHEDULE_BLOCK_UNASSIGNED", "2027-12-20", "Mia Beispiel"],
-        ["SCHEDULE_BLOCK_UNASSIGNED", "2027-12-27", "Mia Beispiel"],
+        ["Mia Beispiel", 0, ["2027-12-13", "2027-12-20", "2027-12-27"]],
       ]);
+    });
+
+    it("leaves out the dates a Vertretung covers, and a block with none left", async () => {
+      const substitute = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      const ben = await child("Ben", "Muster");
+      await scheduleBlock(mia.id); // Mondays
+      await scheduleBlock(ben.id); // Mondays
+      // Today and next Monday: Mia has a Vertretung on 28 December, Ben on
+      // both days.
+      await createVertretung(mia.id, substitute.profile.id, {
+        date: "2026-12-28",
+      });
+      for (const date of ["2026-12-21", "2026-12-28"]) {
+        await createVertretung(ben.id, substitute.profile.id, { date });
+      }
+
+      expect(
+        openBlocks(
+          await HandlungsbedarfFacade.listOtherFlags(
+            { from: "2026-12-14", to: "2026-12-28" },
+            NOW,
+          ),
+        ),
+      ).toEqual([["Mia Beispiel", 0, ["2026-12-21"]]]);
     });
   });
 
-  describeInEachTimeZone("a Stundenplan block's first day", () => {
-    it("is the Berlin day it was entered on", async () => {
+  // A Stundenplan block without a Schulbegleiter is judged with today's
+  // Zuweisungen, which say nothing about a past day: it is shown for today
+  // and later only (decided 2026-12-21).
+  describeInEachTimeZone("Stundenplan blocks from today on", () => {
+    it("never shows a past day, counting today by the Berlin date", async () => {
       const mia = await child("Mia", "Beispiel");
-      // Sunday 8 November, 23:30 UTC: already Monday 9 November in Berlin.
-      await scheduleBlock(mia.id, {
-        createdAt: new Date("2026-11-08T23:30:00.000Z"),
-      });
+      await scheduleBlock(mia.id); // Mondays
 
+      // Monday 2 November, 23:30 UTC: already Tuesday 3 November in Berlin,
+      // so Monday 2 November is past.
       expect(
-        summary(await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS)),
-      ).toEqual([["SCHEDULE_BLOCK_UNASSIGNED", NEXT_MON, "Mia Beispiel"]]);
+        openBlocks(
+          await HandlungsbedarfFacade.listOtherFlags(
+            TWO_WEEKS,
+            new Date("2026-11-02T23:30:00.000Z"),
+          ),
+        ),
+      ).toEqual([["Mia Beispiel", 0, [NEXT_MON]]]);
     });
 
-    it("is never before the period", async () => {
+    it("includes today", async () => {
       const mia = await child("Mia", "Beispiel");
-      await scheduleBlock(mia.id, {
-        createdAt: new Date("2026-10-01T08:00:00.000Z"),
-      });
+      await scheduleBlock(mia.id); // Mondays
+
+      // Sunday 1 November, 23:30 UTC: Monday 2 November in Berlin.
+      expect(
+        openBlocks(
+          await HandlungsbedarfFacade.listOtherFlags(
+            TWO_WEEKS,
+            new Date("2026-11-01T23:30:00.000Z"),
+          ),
+        ),
+      ).toEqual([["Mia Beispiel", 0, [MON, NEXT_MON]]]);
+    });
+
+    it("shows nothing for a period that lies wholly in the past", async () => {
+      const mia = await child("Mia", "Beispiel");
+      await scheduleBlock(mia.id); // Mondays
 
       expect(
-        summary(await HandlungsbedarfFacade.listOtherFlags(TWO_WEEKS)),
-      ).toEqual([
-        ["SCHEDULE_BLOCK_UNASSIGNED", MON, "Mia Beispiel"],
-        ["SCHEDULE_BLOCK_UNASSIGNED", NEXT_MON, "Mia Beispiel"],
-      ]);
+        await HandlungsbedarfFacade.listOtherFlags(
+          TWO_WEEKS,
+          new Date("2026-11-16T10:00:00.000Z"),
+        ),
+      ).toEqual([]);
     });
   });
 });

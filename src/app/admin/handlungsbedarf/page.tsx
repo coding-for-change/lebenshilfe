@@ -143,6 +143,7 @@ export default async function HandlungsbedarfPage({
       <PageSection title={`Weitere Fälle (${weitere.length})`}>
         <OtherFlagsList
           flags={weitere}
+          periodFrom={period.from}
           periodTo={period.to}
           today={period.today}
         />

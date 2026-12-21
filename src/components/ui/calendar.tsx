@@ -50,8 +50,10 @@ function Calendar({
   return (
     <DayPicker
       showOutsideDays={showOutsideDays}
+      // Day cells are 44 px touch targets on phones (smaller only on a
+      // screen too narrow for seven of them) and 32 px from `sm` on.
       className={cn(
-        "group/calendar bg-background p-3 [--cell-size:--spacing(9)] sm:[--cell-size:--spacing(8)] [[data-slot=card-content]_&]:bg-transparent [[data-slot=popover-content]_&]:bg-transparent",
+        "group/calendar bg-background p-3 [--cell-size:min(--spacing(11),calc((100vw_-_3rem)/7))] sm:[--cell-size:--spacing(8)] [[data-slot=card-content]_&]:bg-transparent [[data-slot=popover-content]_&]:bg-transparent",
         className,
       )}
       captionLayout={captionLayout}

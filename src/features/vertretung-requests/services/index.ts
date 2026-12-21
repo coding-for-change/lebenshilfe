@@ -21,6 +21,7 @@ import {
   type EntrySlot,
 } from "@/lib/entry-overlap";
 import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
+import { runInHandOverTransaction as runInHandOverLock } from "@/lib/month-handover";
 
 /** The transaction client the facade hands back to these services. */
 export type { Db };
@@ -40,6 +41,18 @@ export function runInChildTransaction<T>(
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
   return runInChildrenTransaction(prisma, [childId], fn);
+}
+
+/**
+ * Runs several of the writes below as one transaction whose first statement
+ * takes the Schulbegleiter's hand-over lock, which the hand-over of a month
+ * takes too (src/lib/month-handover.ts, F11).
+ */
+export function runInHandOverTransaction<T>(
+  userId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInHandOverLock(prisma, userId, fn);
 }
 
 /**

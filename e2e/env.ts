@@ -24,10 +24,13 @@ import type { E2eAppEnvName } from "../playwright.app-env";
 // them, e2e/global-setup.ts starts a MySQL and an S3 container for the run and
 // removes them afterwards.
 
-/** The same images as docker-compose.yml and the Tests job in CI. */
+/**
+ * The same images as docker-compose.yml: Percona Server 8.4, like production.
+ * The e2e job in CI still runs mysql:8.0 until the frozen CI jobs are moved.
+ */
 export const IMAGES = {
   mysql:
-    "mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b",
+    "percona/percona-server:8.4@sha256:b07e51c6f1875e52db619aca6cf2da877cadbc22185186396085ef51b3c657df",
   s3: "rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2",
 } as const;
 

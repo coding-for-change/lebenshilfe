@@ -21,11 +21,13 @@ import { entriesAwaitingConfirmationMessage } from "../entries-awaiting-confirma
 import {
   MONTHS_LONG,
   WEEKDAYS_SHORT,
-  timeToMinutes,
+  formatMinutes,
   weekdayIndex,
 } from "@/lib/dates";
 import type { Event } from "@/generated/prisma";
 import type { VertretungDay } from "./timesheet-shell";
+import { hasTimesToCheck, ownTotals } from "./own-totals";
+import { TimesToCheckBadge } from "./times-to-check-badge";
 
 type Props = {
   open: boolean;
@@ -97,28 +99,16 @@ export function HandoverDialog({
     [vertretungKeys],
   );
 
+  // The Schulbegleiter's own month: time with two children at once counts
+  // once, and an entry with impossible times counts 0 (#483).
   const totals = useMemo(() => {
-    let directMin = 0;
-    let indirectMin = 0;
-    let vertretungMin = 0;
-    let sickDays = 0;
-    for (const ev of events) {
-      if (ev.type === "SICK") {
-        sickDays++;
-        continue;
-      }
-      if (!ev.startTime || !ev.endTime) continue;
-      const mins = timeToMinutes(ev.endTime) - timeToMinutes(ev.startTime);
-      if (ev.type === "INDIRECT") indirectMin += mins;
-      else if (isVertretung(ev)) vertretungMin += mins;
-      else directMin += mins;
-    }
+    const own = ownTotals(events, isVertretung);
     return {
-      direct: fmtHm(directMin),
-      indirect: fmtHm(indirectMin),
-      vertretung: fmtHm(vertretungMin),
-      hours: fmtHm(directMin + indirectMin + vertretungMin),
-      sickDays,
+      direct: formatMinutes(own.directMinutes),
+      indirect: formatMinutes(own.indirectMinutes),
+      vertretung: formatMinutes(own.vertretungMinutes),
+      hours: formatMinutes(own.totalMinutes),
+      sickDays: own.sickDays,
       count: events.length,
     };
   }, [events, isVertretung]);
@@ -284,6 +274,7 @@ export function HandoverDialog({
                                   <span className="font-mono tabular-nums text-muted-foreground">
                                     {e.startTime}–{e.endTime}
                                   </span>
+                                  {hasTimesToCheck(e) && <TimesToCheckBadge />}
                                   {e.type === "INDIRECT" ? (
                                     <Badge className="bg-violet-500/15 text-violet-700 border-violet-200">
                                       Indirekt
@@ -354,10 +345,6 @@ export function HandoverDialog({
       />
     </>
   );
-}
-
-function fmtHm(mins: number) {
-  return `${Math.floor(mins / 60)}h${mins % 60 ? ` ${mins % 60}m` : ""}`;
 }
 
 function Stat({ label, value }: { label: string; value: string }) {

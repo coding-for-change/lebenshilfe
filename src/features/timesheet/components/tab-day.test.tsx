@@ -215,6 +215,72 @@ describe("TabDay: the day's entries", () => {
     expect(card("07:00–16:00")).not.toHaveTextContent("inkl.");
   });
 
+  it("counts time with two children at once once in the day's total", () => {
+    renderDay({
+      events: [
+        entry("lina", { times: ["08:00", "12:00"] }),
+        entry("tom", { child: TOM, times: ["08:00", "12:00"] }),
+        entry("tom-later", { child: TOM, times: ["13:00", "14:30"] }),
+      ],
+    });
+
+    // 08:00–12:00 once, plus 1h 30m: not 9h 30m.
+    expect(
+      screen.getByText("5h 30m", { selector: "[data-slot='badge']" }),
+    ).toBeVisible();
+    expect(screen.queryByText("9h 30m")).not.toBeInTheDocument();
+  });
+
+  it("counts partly shared time once in the day's total", () => {
+    renderDay({
+      events: [
+        entry("lina", { times: ["08:00", "12:00"] }),
+        entry("tom", { child: TOM, times: ["10:00", "14:00"] }),
+      ],
+    });
+
+    // 08:00–14:00, not 4h + 4h.
+    expect(
+      screen.getByText("6h", { selector: "[data-slot='badge']" }),
+    ).toBeVisible();
+    expect(screen.queryByText("8h")).not.toBeInTheDocument();
+  });
+
+  it("asks to check the times of an entry stored as ending before it starts, and counts it as 0 h", () => {
+    renderDay({
+      events: [
+        entry("lina", { times: ["08:00", "10:00"] }),
+        entry("tom", { child: TOM, times: ["10:30", "12:00"] }),
+        entry("stored", { child: TOM, times: ["12:00", "09:30"] }),
+      ],
+    });
+
+    expect(card("12:00–09:30")).toHaveTextContent(
+      "Tom Testkind12:00–09:30Zeiten prüfenSigniert",
+    );
+    expect(card("12:00–09:30")).not.toHaveTextContent(/-\d+h/);
+    // 2h + 1h 30m; the stored entry takes nothing off.
+    expect(
+      screen.getByText("3h 30m", { selector: "[data-slot='badge']" }),
+    ).toBeVisible();
+    expect(card("08:00–10:00")).not.toHaveTextContent("Zeiten prüfen");
+  });
+
+  it("gives an entry with impossible times no quarter hour, and leaves the child's latest end to the real entry", () => {
+    renderDay({
+      events: [
+        entry("real", { times: ["08:00", "12:00"] }),
+        entry("stored", { times: ["14:00", "13:00"] }),
+      ],
+    });
+
+    expect(card("08:00–12:00")).toHaveTextContent(
+      "inkl. Vor- & Nachviertelstunde · 07:45–12:15",
+    );
+    expect(card("14:00–13:00")).toHaveTextContent("Zeiten prüfen");
+    expect(card("14:00–13:00")).not.toHaveTextContent("inkl.");
+  });
+
   it("marks an entry an admin made or corrected as awaiting the Schulbegleiter's confirmation", () => {
     renderDay({
       events: [

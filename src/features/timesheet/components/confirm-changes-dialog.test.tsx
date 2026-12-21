@@ -86,6 +86,18 @@ describe("ConfirmChangesDialog", () => {
     );
   });
 
+  it("asks to check the times of an entry that ends before it starts, instead of a negative length", () => {
+    renderDialog([
+      { ...CORRECTION, startTime: "10:00", endTime: "08:30", note: null },
+    ]);
+
+    const [correction] = within(confirmDialog()).getAllByRole("listitem");
+    expect(correction).toHaveTextContent(
+      "Lina Beispielkind10:00–08:30Montag, 2. November 2026Zeiten prüfen",
+    );
+    expect(correction).not.toHaveTextContent(/-\d+h/);
+  });
+
   it("speaks of one entry in the singular", () => {
     renderDialog([CORRECTION]);
 

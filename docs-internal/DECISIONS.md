@@ -88,10 +88,17 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 
 ### One Schulbegleiter with two children at the same time
 
-- **Date:** 2026-12-18
-- **Decision:** The time counts once for the Schulbegleiter, and once for each child.
+- **Date:** 2026-12-21 (first decided 2026-12-18)
+- **Decision:** The time counts once for the Schulbegleiter, and once for each child. In the Schulbegleiter's own totals (the day's total in the day view, the month's totals in the hand-over), direct work for several children at the same time is merged per day: 08:00–12:00 for two children is 4 h. This includes Vertretungen; a Vertretung at the time of the Schulbegleiter's own direct work counts under "Direkt", and "Vertretung" shows only the time it adds (to confirm). Indirect hours are added up entry by entry: only direct work is merged, as [#483] says nothing about indirect hours (to confirm).
 - **Why:** The Schulbegleiter works that time once, but each child receives the service.
-- **Status:** "Once for each child" holds: [#478] allows both entries and bills them per child. "Once for the Schulbegleiter" is tracked in [#483].
+- **Status:** "Once for each child": built in [#478], which allows both entries and bills them per child. "Once for the Schulbegleiter": built for [#483].
+
+### Entries with impossible times count 0 h in the Schulbegleiter's totals
+
+- **Date:** 2026-12-21
+- **Decision:** An entry stored before [#399] that ends before it starts, or at a time that doesn't exist (12:00–08:00, 08:00–25:00), counts 0 h in the Schulbegleiter's day and hand-over totals, as the export bills it. Where the app would show its length (the day view, "Änderungen bestätigen") or lists it (the hand-over), it shows "Zeiten prüfen" instead of a negative length, and the day view gives it no quarter hour.
+- **Why:** The app and the bill must not disagree on old data, and "-2h -30m" was wrong as well as confusing.
+- **Status:** Built for [#483].
 
 ### Two Schulbegleiter with one child at the same time are allowed
 
@@ -714,6 +721,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#393]: https://github.com/coding-for-change/lebenshilfe/pull/393
 [#396]: https://github.com/coding-for-change/lebenshilfe/issues/396
 [#397]: https://github.com/coding-for-change/lebenshilfe/issues/397
+[#399]: https://github.com/coding-for-change/lebenshilfe/issues/399
 [#408]: https://github.com/coding-for-change/lebenshilfe/pull/408
 [#409]: https://github.com/coding-for-change/lebenshilfe/pull/409
 [#410]: https://github.com/coding-for-change/lebenshilfe/issues/410

@@ -18,6 +18,8 @@ import { formatDateLong, formatDuration } from "@/lib/dates";
 import { SignaturePadDialog } from "./signature-pad-dialog";
 import { confirmWorkEventsAction, rejectCorrectionAction } from "../actions";
 import { REJECTED, REJECT_QUESTION } from "../open-correction";
+import { hasTimesToCheck } from "./own-totals";
+import { TimesToCheckBadge } from "./times-to-check-badge";
 
 export type PendingConfirmEvent = {
   id: string;
@@ -147,13 +149,17 @@ export function ConfirmChangesDialog({
                     <span>
                       {formatDateLong(ev.date)} {ev.date.getUTCFullYear()}
                     </span>
-                    {dur && (
-                      <Badge
-                        variant="secondary"
-                        className="font-mono"
-                      >
-                        {dur}
-                      </Badge>
+                    {hasTimesToCheck(ev) ? (
+                      <TimesToCheckBadge />
+                    ) : (
+                      dur && (
+                        <Badge
+                          variant="secondary"
+                          className="font-mono"
+                        >
+                          {dur}
+                        </Badge>
+                      )
                     )}
                   </div>
                   {ev.note && (

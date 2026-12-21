@@ -30,6 +30,12 @@ type MonthEvent = Pick<
 
 const LINA = { firstName: "Lina", lastName: "Beispielkind" };
 const MIA = { firstName: "Mia", lastName: "Vertretungskind" };
+const BEN = { firstName: "Ben", lastName: "Klassenkind" };
+const CHILDREN: Record<string, MonthEvent["child"]> = {
+  lina: LINA,
+  mia: MIA,
+  ben: BEN,
+};
 
 function entry(
   id: string,
@@ -45,7 +51,7 @@ function entry(
     startTime: times?.[0] ?? null,
     endTime: times?.[1] ?? null,
     childId,
-    child: childId === "lina" ? LINA : childId === "mia" ? MIA : null,
+    child: childId ? CHILDREN[childId] : null,
   };
 }
 
@@ -146,6 +152,72 @@ describe("HandoverDialog: the month the teacher signs", () => {
     expect(total("Vertretung")).toBe("3h 45m");
     expect(total("Direkt")).toBe("1h");
     expect(total("Krank")).toBe("0 Tage");
+  });
+
+  it("counts time with two children at once once for the Schulbegleiter, up to the signature", async () => {
+    const user = userEvent.setup();
+    renderDialog({
+      events: [
+        // Lina and Ben in the same class: 4h, not 8h.
+        entry("e1", "2026-11-02", "WORK", ["08:00", "12:00"], "lina"),
+        entry("e2", "2026-11-02", "WORK", ["08:00", "12:00"], "ben"),
+        // Partly together: 08:00–14:00 is 6h, not 8h.
+        entry("e3", "2026-11-03", "WORK", ["08:00", "12:00"], "lina"),
+        entry("e4", "2026-11-03", "WORK", ["10:00", "14:00"], "ben"),
+      ],
+    });
+
+    expect(total("Direkt")).toBe("10h");
+    await user.type(screen.getByLabelText("Name Lehrkraft"), "Frau Muster");
+    await user.click(
+      screen.getByRole("button", { name: "Weiter zur Unterschrift" }),
+    );
+    expect(signatureDialog()).toHaveAccessibleDescription(
+      "4 Einträge · 10h Arbeit · 0 Krankentage",
+    );
+  });
+
+  it("counts a Vertretung at the time of the Schulbegleiter's own direct work once, as direct work", () => {
+    renderDialog({
+      events: [
+        // Lina 08:00–10:00 and the Vertretung for Mia 08:15–12:00: the
+        // Vertretung adds 10:00–12:00.
+        entry("e1", "2026-11-04", "WORK", ["08:00", "10:00"], "lina"),
+        entry("e4", "2026-11-04", "WORK", ["08:15", "12:00"], "mia"),
+      ],
+    });
+
+    expect(total("Direkt")).toBe("2h");
+    expect(total("Vertretung")).toBe("2h");
+  });
+
+  it("adds up indirect hours entry by entry, also at the same time", () => {
+    renderDialog({
+      events: [
+        entry("e1", "2026-11-03", "INDIRECT", ["14:00", "15:00"], "lina"),
+        entry("e2", "2026-11-03", "INDIRECT", ["14:00", "15:00"], "ben"),
+      ],
+    });
+
+    expect(total("Indirekt")).toBe("2h");
+  });
+
+  it("counts entries stored with impossible times as 0 h and asks to check them", () => {
+    renderDialog({
+      events: [
+        entry("e1", "2026-11-02", "WORK", ["08:00", "12:00"], "lina"),
+        // Stored before such times were refused (#399).
+        entry("e2", "2026-11-03", "WORK", ["12:00", "08:00"], "lina"),
+        entry("e3", "2026-11-03", "INDIRECT", ["14:00", "25:00"], "lina"),
+      ],
+    });
+
+    expect(total("Direkt")).toBe("4h");
+    expect(total("Indirekt")).toBe("0h");
+    expect(dayRow("Di 03.")).toHaveTextContent(
+      "Di 03.Lina Beispielkind12:00–08:00Zeiten prüfenLina Beispielkind14:00–25:00Zeiten prüfenIndirekt",
+    );
+    expect(dayRow("Mo 02.")).not.toHaveTextContent("Zeiten prüfen");
   });
 
   it("says one sick day in the singular", () => {

@@ -14,7 +14,6 @@ import {
   HOUR_HEIGHT,
   START_HOUR,
   snapHours,
-  einsatzExceeds,
   type PositionedEvent,
 } from "./week-utils";
 import type { SerializedWorkEvent } from "../../serialize";
@@ -24,6 +23,8 @@ type Props = {
   col: number;
   cols: number;
   einsaetze: SerializedWorkEvent[];
+  /** Ids of the Einsätze with a minute outside all of the day's blocks. */
+  outsideIds: ReadonlySet<string>;
   onDelete: () => void;
   onMove: (newStartHour: number, newEndHour: number) => void | Promise<void>;
 };
@@ -33,6 +34,7 @@ export function ScheduleEinsatzBlock({
   col,
   cols,
   einsaetze,
+  outsideIds,
   onDelete,
   onMove,
 }: Props) {
@@ -55,9 +57,7 @@ export function ScheduleEinsatzBlock({
     width: `calc(${slotWidthPct}% - ${2 * SIDE_INSET}px)`,
   };
 
-  const anyExceeds = einsaetze.some((e) =>
-    einsatzExceeds(e, ev.startHour, ev.endHour),
-  );
+  const anyExceeds = einsaetze.some((e) => outsideIds.has(e.id));
 
   const blockClasses = anyExceeds
     ? "z-0 bg-red-500/15 border border-red-500/40 text-red-900 dark:text-red-200"
@@ -124,7 +124,7 @@ export function ScheduleEinsatzBlock({
             </div>
           )}
           {einsaetze.map((e) => {
-            const exceeds = einsatzExceeds(e, ev.startHour, ev.endHour);
+            const exceeds = outsideIds.has(e.id);
             return (
               <div
                 key={e.id}
@@ -162,7 +162,7 @@ export function ScheduleEinsatzBlock({
               Stundenplan {ev.sublabel}
             </div>
             {einsaetze.map((e) => {
-              const exceeds = einsatzExceeds(e, ev.startHour, ev.endHour);
+              const exceeds = outsideIds.has(e.id);
               return (
                 <div
                   key={e.id}

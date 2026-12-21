@@ -20,6 +20,8 @@ import {
   clampHours,
   currentWeekStart,
   dayOfMonthLabel,
+  einsatzHomeBlock,
+  einsatzOutsideBlocks,
   germanWeekRangeLabel,
   hoursToTime,
   packEvents,
@@ -414,6 +416,14 @@ export function KinderWeekCalendar({
               const dateIso = weekDates[weekday];
               const dayEinsaetze = workEventsByDate.get(dateIso) ?? [];
               const dayHoliday = holidayByWeekday.get(weekday) ?? null;
+              const scheduleBlocks = dayStacked.filter(
+                (e) => e.layer === "schedule",
+              );
+              const outsideIds = new Set(
+                dayEinsaetze
+                  .filter((e) => einsatzOutsideBlocks(e, scheduleBlocks))
+                  .map((e) => e.id),
+              );
               return (
                 <div
                   key={label}
@@ -442,7 +452,13 @@ export function KinderWeekCalendar({
                         ev={ev}
                         col={ev.col}
                         cols={ev.cols}
-                        einsaetze={dayEinsaetze}
+                        einsaetze={dayEinsaetze.filter(
+                          (e) =>
+                            scheduleBlocks[
+                              einsatzHomeBlock(e, scheduleBlocks)
+                            ] === ev,
+                        )}
+                        outsideIds={outsideIds}
                         onDelete={() => handleDelete(ev.layer, ev.id)}
                         onMove={(s, e) => handleMove(ev, s, e)}
                       />

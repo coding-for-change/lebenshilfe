@@ -3,8 +3,8 @@ import "server-only";
 import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { createAuthMiddleware, getIP, isAPIError } from "better-auth/api";
 import type { Prisma } from "@/generated/prisma";
-import { logger } from "./logger";
-import { recordAudit, type AuditEntry } from "./audit";
+import { errorFields, logger } from "./logger";
+import { auditLogRow, recordAudit, type AuditEntry } from "./audit";
 
 /**
  * Sign-in events for the audit log (issue #81): sign-in succeeded or failed,
@@ -13,8 +13,8 @@ import { recordAudit, type AuditEntry } from "./audit";
  *
  * These events change nothing of ours that the record could share a
  * transaction with; Better Auth makes its own writes. The record is written
- * right after them, and a failure to write it is logged instead of failing
- * the sign-in.
+ * right after them, and a failure to write it does not fail the sign-in: the
+ * record goes to the server log instead (writeAuthAudit).
  *
  * A failed sign-in stores the user only if an account exists for the email.
  * The typed email itself is never stored.
@@ -53,13 +53,23 @@ export function requestOrigin(
   };
 }
 
+/**
+ * Writes the record. If that fails, the server log is the fallback: one line
+ * with the fixed message "[audit-fallback] could not record a sign-in event"
+ * (for alerts to match on) and the fields the record would have held
+ * (auditLogRow: actor and role, action, object, subject, time, IP address and
+ * browser clipped like in the record, details), plus the error's name and
+ * code. Never the error itself: its message can hold the call's arguments
+ * (errorFields in ./logger).
+ */
 async function writeAuthAudit(db: AuthAuditDb, entry: AuditEntry) {
+  const createdAt = new Date();
   try {
     await recordAudit(db, entry);
   } catch (error) {
     logger.error(
-      { err: error, action: entry.action },
-      "[audit] could not record a sign-in event",
+      { ...auditLogRow(entry, createdAt), ...errorFields(error) },
+      "[audit-fallback] could not record a sign-in event",
     );
   }
 }

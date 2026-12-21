@@ -43,6 +43,7 @@ type Row = {
   date: string;
   note: string | null;
   signed: boolean;
+  isCorrection: boolean;
   canTakeBackCorrection: boolean;
 };
 
@@ -52,6 +53,7 @@ const SIGNED: Row = {
   date: `${YEAR}-03-02`,
   note: "Grippe",
   signed: true,
+  isCorrection: false,
   canTakeBackCorrection: false,
 };
 const ENTERED: Row = {
@@ -60,6 +62,7 @@ const ENTERED: Row = {
   date: `${YEAR}-03-03`,
   note: null,
   signed: false,
+  isCorrection: false,
   canTakeBackCorrection: false,
 };
 const CORRECTION: Row = {
@@ -68,8 +71,26 @@ const CORRECTION: Row = {
   date: `${YEAR}-03-05`,
   note: null,
   signed: false,
+  isCorrection: true,
   canTakeBackCorrection: true,
 };
+// A correction whose signed original can't come back (another sick day was
+// entered for its day since): it offers "Löschen", not the take-back.
+const STUCK_CORRECTION: Row = {
+  ...CORRECTION,
+  id: "sick-stuck",
+  date: `${YEAR}-03-06`,
+  canTakeBackCorrection: false,
+};
+/** March of the year shown, handed over to the teacher. */
+const MARCH_HANDED_OVER = [{ year: YEAR, month: 3 }];
+
+function listed(
+  sickDays: Row[] = [SIGNED, ENTERED, CORRECTION],
+  handedOverMonths: { year: number; month: number }[] = [],
+) {
+  return { ok: true, data: { sickDays, handedOverMonths } };
+}
 
 const done: ActionResult<{ success: true }> = {
   ok: true,
@@ -94,10 +115,7 @@ const row = async (text: string) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
-  actions.list.mockResolvedValue({
-    ok: true,
-    data: [SIGNED, ENTERED, CORRECTION],
-  });
+  actions.list.mockResolvedValue(listed());
   actions.create.mockResolvedValue(done);
   actions.update.mockResolvedValue(done);
   actions.remove.mockResolvedValue(done);
@@ -136,8 +154,33 @@ describe("SchoolAssistantSickDays: the list", () => {
     ).toBeInTheDocument();
   });
 
+  it("labels a correction that can't be taken back as one, and says before deleting it that the original stays withdrawn", async () => {
+    actions.list.mockResolvedValue(listed([STUCK_CORRECTION]));
+    const user = userEvent.setup();
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderList();
+
+    const stuck = within(await list()).getByRole("listitem");
+    expect(stuck).toHaveTextContent("Korrektur · Bestätigung ausstehend");
+    expect(
+      within(stuck).queryByRole("button", { name: /zurücknehmen/ }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      within(stuck).getByRole("button", {
+        name: `Korrektur am 06.03.${YEAR} löschen`,
+      }),
+    );
+
+    expect(ask).toHaveBeenCalledWith(
+      `Korrektur am 06.03.${YEAR} löschen?\n\nDer ursprüngliche, unterschriebene Krankheitstag bleibt dabei zurückgezogen: Er lässt sich nicht zurückholen, etwa weil für seinen Tag inzwischen ein anderer Krankheitstag eingetragen ist.`,
+    );
+    await waitFor(() =>
+      expect(actions.remove).toHaveBeenCalledWith(STUCK_CORRECTION.id),
+    );
+  });
+
   it("says so when the year has none", async () => {
-    actions.list.mockResolvedValue({ ok: true, data: [] });
+    actions.list.mockResolvedValue(listed([]));
     renderList();
 
     expect(
@@ -237,6 +280,53 @@ describe("SchoolAssistantSickDays: entering and changing", () => {
     await waitFor(() =>
       expect(actions.list).toHaveBeenLastCalledWith(PROFILE_ID, YEAR + 1),
     );
+  });
+
+  // Like the restore's warning (#518): the sick day is not in the month sum
+  // the teacher signed. A warning only, the save stays allowed.
+  it("warns, without blocking, when the day lies in a month already handed over", async () => {
+    actions.list.mockResolvedValue(listed(undefined, MARCH_HANDED_OVER));
+    const user = userEvent.setup();
+    renderList();
+    await list();
+
+    await user.click(
+      screen.getByRole("button", { name: "Krankheitstag eintragen" }),
+    );
+    const date = screen.getByLabelText("Datum");
+    fireEvent.change(date, { target: { value: `${YEAR}-04-01` } });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    fireEvent.change(date, { target: { value: `${YEAR}-03-20` } });
+
+    const warning = `Der März ${YEAR} ist bereits an die Lehrkraft übergeben. Der Krankheitstag ist in der unterschriebenen Monatssumme nicht enthalten.`;
+    expect(screen.getByRole("status")).toHaveTextContent(warning);
+    expect(date).toHaveAccessibleDescription(warning);
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+    await waitFor(() =>
+      expect(actions.create).toHaveBeenCalledWith({
+        profileId: PROFILE_ID,
+        date: `${YEAR}-03-20`,
+        note: "",
+      }),
+    );
+  });
+
+  it("warns too when a change moves a sick day into a handed-over month", async () => {
+    actions.list.mockResolvedValue(listed(undefined, MARCH_HANDED_OVER));
+    const user = userEvent.setup();
+    renderList();
+
+    await user.click(
+      within(await row("Grippe")).getByRole("button", { name: /bearbeiten/ }),
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `Der März ${YEAR} ist bereits an die Lehrkraft übergeben.`,
+    );
+    fireEvent.change(screen.getByLabelText("Datum"), {
+      target: { value: "" },
+    });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("keeps the dialog open with the server's message when entering is refused", async () => {

@@ -50,7 +50,10 @@ function renderSheet(profile: SerializedProfile | null) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  listSickDays.mockResolvedValue({ ok: true, data: [] });
+  listSickDays.mockResolvedValue({
+    ok: true,
+    data: { sickDays: [], handedOverMonths: [] },
+  });
 });
 
 describe("SchoolAssistantDetailSheet", () => {

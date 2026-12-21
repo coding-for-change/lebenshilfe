@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
-import { EventType, Role } from "@/generated/prisma";
+import { EventType, Role, type Prisma } from "@/generated/prisma";
 import {
   confirmWorkEventsAction,
   createEventAction,
@@ -67,6 +67,9 @@ const ADMIN_TAKEN =
   "Die Schulbegleitung ist für diesen Tag bereits krank gemeldet. Der vorhandene Krankheitstag bleibt unverändert.";
 const SB_TAKEN =
   "Sie sind für diesen Tag bereits krank gemeldet. Sie müssen es nicht noch einmal melden.";
+/** The Schulbegleiter's report on a day with an admin's unsigned sick day. */
+const SB_TAKEN_BY_ADMIN =
+  "Die Verwaltung hat für diesen Tag bereits einen Krankheitstag eingetragen. Bitte bestätigen Sie ihn unter „Änderungen bestätigen“.";
 const NOT_FOUND = "Eintrag nicht gefunden.";
 const EDIT_CHANGED =
   "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.";
@@ -270,6 +273,8 @@ describeDb("an admin's sick day for a Schulbegleiter", () => {
       expect(await prisma.event.count({ where: { deleted: false } })).toBe(1);
     });
 
+    // Waiting alone doesn't prove the lock: the insert's foreign-key check on
+    // the user row would wait too. "Two writes at once" below does.
     it("waits for a hand-over of the month that holds the person's lock", async () => {
       const { outcome, result } = await whileHeld(
         // The lock a hand-over of the Schulbegleiter takes first.
@@ -315,7 +320,7 @@ describeDb("an admin's sick day for a Schulbegleiter", () => {
   });
 
   describe("the Schulbegleiter's own report", () => {
-    it("is refused on a day an admin already entered, before the signature is stored", async () => {
+    it("is refused on a day an admin already entered, pointing to its confirmation, before the signature is stored", async () => {
       await enterSickDay();
       actAs(sb);
 
@@ -326,7 +331,7 @@ describeDb("an admin's sick day for a Schulbegleiter", () => {
           childIds: [],
           signaturePngBase64: SIGNATURE,
         }),
-      ).toEqual({ ok: false, error: SB_TAKEN });
+      ).toEqual({ ok: false, error: SB_TAKEN_BY_ADMIN });
       expect(await prisma.event.count()).toBe(1);
       expect(uploadSignaturePng).not.toHaveBeenCalled();
     });
@@ -364,12 +369,88 @@ describeDb("an admin's sick day for a Schulbegleiter", () => {
           childIds: [],
           signaturePngBase64: SIGNATURE,
         }),
-      ).toEqual({ ok: false, error: SB_TAKEN });
+      ).toEqual({ ok: false, error: SB_TAKEN_BY_ADMIN });
       const [[uploaded]] = vi.mocked(uploadSignaturePng).mock.calls;
       expect(vi.mocked(deleteObjects)).toHaveBeenCalledWith([uploaded]);
       expect(
         await prisma.event.count({ where: { signatureKey: { not: null } } }),
       ).toBe(0);
+    });
+  });
+
+  // Each way in checks for another sick day under the person's lock (their
+  // user row, src/lib/own-sick-day.ts). Another transaction holds that lock
+  // and writes a sick day for the same day meanwhile: the waiting write must
+  // see it once the lock is free, and be refused. Without the lock its check
+  // would read before the other commits, and the person would end up with
+  // two sick days that day.
+  describe("two writes at once", () => {
+    /** Holds the person's lock and writes their sick day on `date` meanwhile. */
+    function holdAndWrite(date: string) {
+      return async (tx: Prisma.TransactionClient) => {
+        await lockOwnSickDays(tx, sb.id);
+        await tx.event.create({
+          data: {
+            userId: sb.id,
+            type: EventType.SICK,
+            date: dateOnly(date),
+            signatureKey: `signatures/events/${sb.id}/held.png`,
+          },
+        });
+      };
+    }
+
+    const liveSickDaysOn = (date: string) =>
+      prisma.event.count({
+        where: { type: EventType.SICK, date: dateOnly(date), deleted: false },
+      });
+
+    it("admin create: refuses a sick day committed while it waited", async () => {
+      const { outcome, result } = await whileHeld(holdAndWrite(MONDAY), () => {
+        actAs(admin);
+        return createSickDayAsAdminAction({ profileId, date: MONDAY });
+      });
+
+      expect(outcome).toBe("waiting");
+      expect(result).toEqual({ ok: false, error: ADMIN_TAKEN });
+      expect(await liveSickDaysOn(MONDAY)).toBe(1);
+    });
+
+    it("admin move (entry transaction): refuses a sick day committed while it waited", async () => {
+      const sickDay = await enterSickDay(MONDAY);
+      const version = await shownVersion(sickDay.id);
+
+      const { outcome, result } = await whileHeld(holdAndWrite(TUESDAY), () => {
+        actAs(admin);
+        return updateSickDayAsAdminAction(sickDay.id, {
+          version,
+          date: TUESDAY,
+        });
+      });
+
+      expect(outcome).toBe("waiting");
+      expect(result).toEqual({ ok: false, error: ADMIN_TAKEN });
+      expect(await liveSickDaysOn(TUESDAY)).toBe(1);
+      expect((await row(sickDay.id)).date).toEqual(dateOnly(MONDAY));
+    });
+
+    it("Schulbegleiter's own report: refuses a sick day committed while it waited", async () => {
+      const { outcome, result } = await whileHeld(holdAndWrite(MONDAY), () => {
+        actAs(sb);
+        return createEventAction({
+          type: "SICK",
+          date: MONDAY,
+          childIds: [],
+          signaturePngBase64: SIGNATURE,
+        });
+      });
+
+      expect(outcome).toBe("waiting");
+      expect(result).toEqual({ ok: false, error: SB_TAKEN });
+      expect(await liveSickDaysOn(MONDAY)).toBe(1);
+      // The image it uploaded signs nothing, so it went again.
+      const [[uploaded]] = vi.mocked(uploadSignaturePng).mock.calls;
+      expect(vi.mocked(deleteObjects)).toHaveBeenCalledWith([uploaded]);
     });
   });
 
@@ -814,24 +895,93 @@ describeDb("an admin's sick day for a Schulbegleiter", () => {
         await listSickDaysForSchoolAssistantAction(profileId, 2026),
       );
 
-      expect(listed).toEqual([
-        {
-          id: correction.id,
-          version: (await row(correction.id)).updatedAt.toISOString(),
-          date: TUESDAY,
-          note: NOTE,
-          signed: false,
-          canTakeBackCorrection: true,
-        },
-        {
-          id: entered.id,
-          version: entered.updatedAt.toISOString(),
-          date: WEDNESDAY,
-          note: null,
-          signed: false,
-          canTakeBackCorrection: false,
-        },
+      expect(listed).toEqual({
+        sickDays: [
+          {
+            id: correction.id,
+            version: (await row(correction.id)).updatedAt.toISOString(),
+            date: TUESDAY,
+            note: NOTE,
+            signed: false,
+            isCorrection: true,
+            canTakeBackCorrection: true,
+          },
+          {
+            id: entered.id,
+            version: entered.updatedAt.toISOString(),
+            date: WEDNESDAY,
+            note: null,
+            signed: false,
+            isCorrection: false,
+            canTakeBackCorrection: false,
+          },
+        ],
+        handedOverMonths: [],
+      });
+    });
+
+    it("marks a correction that can't be taken back as a correction still", async () => {
+      const original = await ownSickDay(MONDAY);
+      const correction = await changeSickDay(original.id, { date: TUESDAY });
+      // The Schulbegleiter reports the original's Monday themselves since.
+      actAs(sb);
+      ok(
+        await createEventAction({
+          type: "SICK",
+          date: MONDAY,
+          childIds: [],
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
+      actAs(admin);
+
+      const { sickDays } = ok(
+        await listSickDaysForSchoolAssistantAction(profileId, 2026),
+      )!;
+
+      expect(
+        sickDays.map((d) => [
+          d.date,
+          d.signed,
+          d.isCorrection,
+          d.canTakeBackCorrection,
+        ]),
+      ).toEqual([
+        [MONDAY, true, false, false],
+        [TUESDAY, false, true, false],
       ]);
+      // Deleting it is allowed; the signed original stays withdrawn (the
+      // dialog says so), and the Monday the Schulbegleiter reported counts.
+      ok(await deleteWorkEventAsAdminAction(correction.id));
+      expect((await row(original.id)).deleted).toBe(true);
+      expect(await prisma.event.count({ where: { deleted: false } })).toBe(1);
+    });
+
+    it("names the months the Schulbegleiter has handed over, for the dialog's warning", async () => {
+      for (const month of [10, 11]) {
+        await prisma.monthlyReport.create({
+          data: {
+            userId: sb.id,
+            year: 2026,
+            month,
+            supervisorName: "Lehrkraft",
+            supervisorSignatureKey: `signatures/monthly/${sb.id}/2026-${month}.png`,
+          },
+        });
+      }
+      actAs(admin);
+
+      expect(
+        ok(await listSickDaysForSchoolAssistantAction(profileId, 2027)),
+      ).toEqual({
+        sickDays: [],
+        handedOverMonths: [
+          { year: 2026, month: 10 },
+          { year: 2026, month: 11 },
+        ],
+      });
+      // A warning only: entering a sick day there is still allowed.
+      ok(await createSickDayAsAdminAction({ profileId, date: MONDAY }));
     });
 
     it("is empty for a Schulbegleiter whose invitation is still open", async () => {
@@ -875,5 +1025,37 @@ describeDb("an admin's sick day for a Schulbegleiter", () => {
         });
       }
     }
+
+    it("lets the Hauptadmin list, enter and change sick days", async () => {
+      const owner = await createUser(Role.OWNER);
+      const signed = await ownSickDay(MONDAY);
+      actAs(owner);
+
+      ok(await createSickDayAsAdminAction({ profileId, date: WEDNESDAY }));
+      ok(
+        await updateSickDayAsAdminAction(signed.id, {
+          version: await shownVersion(signed.id),
+          date: TUESDAY,
+        }),
+      );
+      const { sickDays } = ok(
+        await listSickDaysForSchoolAssistantAction(profileId, 2026),
+      )!;
+
+      expect(sickDays.map((d) => [d.date, d.isCorrection])).toEqual([
+        [TUESDAY, true],
+        [WEDNESDAY, false],
+      ]);
+      expect(
+        (await auditRecords({ actorUserId: owner.id })).map((r) => [
+          r.action,
+          r.actorRole,
+        ]),
+      ).toEqual([
+        ["ENTRY_CREATED", Role.OWNER],
+        ["ENTRY_UPDATED", Role.OWNER],
+        ["ENTRY_CREATED", Role.OWNER],
+      ]);
+    });
   });
 });

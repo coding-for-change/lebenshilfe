@@ -94,6 +94,7 @@ import {
   findSchoolAssistantUser,
   createSickDayAsAdmin,
   listSickDaysOfUser,
+  listHandedOverMonthsOfUser,
   listOpenCorrectionsOf,
   findHandedOverMonthOf,
   listOtherLiveVersions,
@@ -251,9 +252,8 @@ function placeOfEntry(
  * writes, after the person's lock.
  */
 async function assertNoOtherSickDay(tx: Db, slot: SickDaySlot) {
-  if (await findOtherLiveSickDay(slot, tx)) {
-    throw new UserError(sickDayTakenRefusal("admin"));
-  }
+  const existing = await findOtherLiveSickDay(slot, tx);
+  if (existing) throw new UserError(sickDayTakenRefusal("admin", existing));
 }
 
 /**
@@ -1016,20 +1016,26 @@ export const ChildrenFacade = {
    * The live own sick days of the Schulbegleiter with the profile
    * `profileId` in `year`, for the admin's list on the Schulbegleiter's page,
    * with the corrections the admin can take back now
-   * (findCorrectionsToTakeBack). Null when the profile has no account (its
-   * invitation is open), so it can have no entries.
+   * (findCorrectionsToTakeBack), and the months the Schulbegleiter has
+   * handed over: a sick day entered or moved into one is not in the month
+   * sum the teacher signed, so the dialog warns (a warning only, like the
+   * restore's, #518). Null when the profile has no account (its invitation is
+   * open), so it can have no entries.
    */
   async listSickDaysOfSchoolAssistant(profileId: string, year: number) {
     const userId = await findSchoolAssistantUser(profileId);
     if (!userId) return null;
-    const events = await listSickDaysOfUser(
-      userId,
-      new Date(Date.UTC(year, 0, 1)),
-      new Date(Date.UTC(year + 1, 0, 1)),
-    );
+    const [events, handedOverMonths] = await Promise.all([
+      listSickDaysOfUser(
+        userId,
+        new Date(Date.UTC(year, 0, 1)),
+        new Date(Date.UTC(year + 1, 0, 1)),
+      ),
+      listHandedOverMonthsOfUser(userId),
+    ]);
     const { corrections } =
       await ChildrenFacade.findCorrectionsToTakeBack(events);
-    return { events, corrections };
+    return { events, corrections, handedOverMonths };
   },
 
   /**

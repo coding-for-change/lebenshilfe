@@ -25,7 +25,12 @@ import {
   takeBackCorrectionAsAdminAction,
   updateSickDayAsAdminAction,
 } from "@/features/children/actions";
-import { currentMonthInBerlin, todayIsoBerlin } from "@/lib/dates";
+import {
+  MONTHS_LONG,
+  currentMonthInBerlin,
+  isValidIsoDate,
+  todayIsoBerlin,
+} from "@/lib/dates";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import { formatDate, formatShortDateWithWeekday } from "@/lib/utils";
 
@@ -35,15 +40,17 @@ import { formatDate, formatShortDateWithWeekday } from "@/lib/utils";
 // change of a signed sick day is a correction, which the Schulbegleiter can
 // reject and the admin can take back until it is confirmed.
 
-type SickDay = NonNullable<
+type Listed = NonNullable<
   ActionData<typeof listSickDaysForSchoolAssistantAction>
->[number];
+>;
+type SickDay = Listed["sickDays"][number];
+type Month = Listed["handedOverMonths"][number];
 
 type Loaded = {
   /** Which year of which person the rows are, and the load they came from. */
   key: string;
   /** null: the person has no account yet (the invitation is open). */
-  rows: SickDay[] | null;
+  listed: Listed | null;
   error: string | null;
 };
 
@@ -61,11 +68,39 @@ function statusOf(day: SickDay) {
     };
   }
   return {
-    label: day.canTakeBackCorrection
+    label: day.isCorrection
       ? "Korrektur · Bestätigung ausstehend"
       : "Bestätigung ausstehend",
     tone: "border-amber-200 text-amber-700",
   };
+}
+
+/**
+ * The question before a delete. Deleting a correction leaves the signed sick
+ * day it replaced withdrawn: the list offers "Korrektur zurücknehmen" instead
+ * wherever that brings it back, so a correction offers "Löschen" only when it
+ * can't (say, another sick day was entered for the original's day since).
+ * The question says so, rather than leave the original withdrawn unsaid.
+ */
+function deleteQuestion(day: SickDay) {
+  const date = formatDate(day.date);
+  return day.isCorrection
+    ? `Korrektur am ${date} löschen?\n\nDer ursprüngliche, unterschriebene Krankheitstag bleibt dabei zurückgezogen: Er lässt sich nicht zurückholen, etwa weil für seinen Tag inzwischen ein anderer Krankheitstag eingetragen ist.`
+    : `Krankheitstag am ${date} löschen?`;
+}
+
+/**
+ * The warning when the dialog's day lies in a month the Schulbegleiter has
+ * handed over to the teacher, like the restore's (#518): the sick day is not
+ * in the month sum the teacher signed. A warning only, the save stays
+ * allowed.
+ */
+function handedOverWarning(date: string, months: Month[]) {
+  if (!isValidIsoDate(date)) return null;
+  const year = Number(date.slice(0, 4));
+  const month = Number(date.slice(5, 7));
+  if (!months.some((m) => m.year === year && m.month === month)) return null;
+  return `Der ${MONTHS_LONG[month - 1]} ${year} ist bereits an die Lehrkraft übergeben. Der Krankheitstag ist in der unterschriebenen Monatssumme nicht enthalten.`;
 }
 
 export function SchoolAssistantSickDays({ profileId, name }: Props) {
@@ -81,14 +116,14 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
   useEffect(() => {
     let cancelled = false;
     runAction(listSickDaysForSchoolAssistantAction(profileId, year))
-      .then((rows) => {
-        if (!cancelled) setLoaded({ key, rows, error: null });
+      .then((listed) => {
+        if (!cancelled) setLoaded({ key, listed, error: null });
       })
       .catch((err) => {
         if (cancelled) return;
         setLoaded({
           key,
-          rows: [],
+          listed: null,
           error: err instanceof Error ? err.message : "Laden fehlgeschlagen.",
         });
       });
@@ -99,6 +134,11 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
 
   const current = loaded?.key === key ? loaded : null;
   const reload = () => setFetchGen((n) => n + 1);
+  // A person's handed-over months don't depend on the year shown.
+  const warning = handedOverWarning(
+    form.date,
+    loaded?.listed?.handedOverMonths ?? [],
+  );
 
   const openCreate = () => {
     setEditing(null);
@@ -155,7 +195,7 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
   };
 
   const handleDelete = (day: SickDay) => {
-    if (!confirm(`Krankheitstag am ${formatDate(day.date)} löschen?`)) return;
+    if (!confirm(deleteQuestion(day))) return;
     startTransition(async () => {
       try {
         await runAction(deleteWorkEventAsAdminAction(day.id));
@@ -247,14 +287,14 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
         >
           {current.error}
         </p>
-      ) : current.rows === null ? (
+      ) : current.listed === null ? (
         <p className="text-sm text-muted-foreground">
           Krankheitstage lassen sich eintragen, sobald die Schulbegleitung ihre
           Einladung angenommen hat.
         </p>
       ) : (
         <>
-          {current.rows.length === 0 ? (
+          {current.listed.sickDays.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               Keine Krankheitstage im Jahr {year}.
             </p>
@@ -263,7 +303,7 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
               aria-label={`Krankheitstage ${year}`}
               className="divide-y rounded-md border"
             >
-              {current.rows.map((day) => {
+              {current.listed.sickDays.map((day) => {
                 const status = statusOf(day);
                 const label = formatDate(day.date);
                 return (
@@ -314,7 +354,7 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
                           type="button"
                           size="sm"
                           variant="outline"
-                          aria-label={`Krankheitstag am ${label} löschen`}
+                          aria-label={`${day.isCorrection ? "Korrektur" : "Krankheitstag"} am ${label} löschen`}
                           onClick={() => handleDelete(day)}
                           disabled={isPending}
                         >
@@ -365,10 +405,20 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
                 type="date"
                 required
                 value={form.date}
+                aria-describedby={warning ? "sick-day-handed-over" : undefined}
                 onChange={(e) =>
                   setForm((f) => ({ ...f, date: e.target.value }))
                 }
               />
+              {warning && (
+                <p
+                  id="sick-day-handed-over"
+                  role="status"
+                  className="rounded-md border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                >
+                  {warning}
+                </p>
+              )}
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="sick-day-note">Hinweis (optional)</Label>

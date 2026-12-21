@@ -451,6 +451,19 @@ export async function findHandedOverMonthOf(
   });
 }
 
+/**
+ * Every month `userId` has handed over to the teacher, for the warning when
+ * an admin enters or moves a sick day into one (decided 2026-12-21). A few
+ * rows per person and year.
+ */
+export async function listHandedOverMonthsOfUser(userId: string) {
+  return prisma.monthlyReport.findMany({
+    where: { userId },
+    select: { year: true, month: true },
+    orderBy: [{ year: "asc" }, { month: "asc" }],
+  });
+}
+
 /** A version the admin was told a restore withdraws, and whether it was signed. */
 export type ExpectedWithdrawal = { id: string; signed: boolean };
 

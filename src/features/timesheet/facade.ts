@@ -89,15 +89,17 @@ async function assertNoOverlappingEntry(slots: EntrySlot[], db?: Db) {
 }
 
 /**
- * Refuses a second own sick day for the same day (decided 2026-12-21),
- * whoever entered the first: the Schulbegleiter, or an admin whose sick day
- * still waits for their signature. Checked once before the signature is
- * stored, so a refused report stores nothing, and again in the transaction
- * that writes, after the person's lock (src/lib/own-sick-day.ts).
+ * Refuses a second own sick day for the same day (proposed 2026-12-21, to
+ * confirm), whoever entered the first: the Schulbegleiter, or an admin whose
+ * sick day still waits for their signature, which the refusal then points
+ * to. Checked once before the signature is stored, so a refused report
+ * stores nothing, and again in the transaction that writes, after the
+ * person's lock (src/lib/own-sick-day.ts).
  */
 async function assertNoOtherSickDay(userId: string, date: Date, db?: Db) {
-  if (await findOtherLiveSickDay({ userId, date }, db)) {
-    throw new UserError(sickDayTakenRefusal("schulbegleiter"));
+  const existing = await findOtherLiveSickDay({ userId, date }, db);
+  if (existing) {
+    throw new UserError(sickDayTakenRefusal("schulbegleiter", existing));
   }
 }
 

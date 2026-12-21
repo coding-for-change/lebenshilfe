@@ -286,7 +286,9 @@ export const takeBackCorrectionAsAdminAction = serverAction(
 // correction and restoring use the actions above, as for any entry.
 
 // The year's sick days of the Schulbegleiter with the profile `profileId`,
-// for the list on their page. Null for a profile whose invitation is open.
+// for the list on their page, and the months they have handed over (the
+// dialog warns before a sick day goes into one). Null for a profile whose
+// invitation is open.
 export const listSickDaysForSchoolAssistantAction = serverAction(
   async (profileId: string, year: number) => {
     await requireAdmin();
@@ -295,18 +297,23 @@ export const listSickDaysForSchoolAssistantAction = serverAction(
       SickDayYearSchema.parse(year),
     );
     if (!listed) return null;
-    return listed.events.map((e) => ({
-      id: e.id,
-      // What the edit dialog sends back, so a save after a change in
-      // between is refused (updateSickDayAsAdmin).
-      version: entryVersion(e),
-      date: formatIsoDateUtc(e.date),
-      note: e.note,
-      signed: !!e.signatureKey,
-      // An admin's correction of a signed sick day that the Schulbegleiter
-      // has not confirmed yet and that can be taken back.
-      canTakeBackCorrection: listed.corrections.has(e.id),
-    }));
+    return {
+      sickDays: listed.events.map((e) => ({
+        id: e.id,
+        // What the edit dialog sends back, so a save after a change in
+        // between is refused (updateSickDayAsAdmin).
+        version: entryVersion(e),
+        date: formatIsoDateUtc(e.date),
+        note: e.note,
+        signed: !!e.signatureKey,
+        // An admin's correction of a signed sick day that the
+        // Schulbegleiter has not confirmed yet (isOpenCorrection's rule).
+        isCorrection: !e.signatureKey && e.replacesEventId !== null,
+        // Such a correction that can be taken back now.
+        canTakeBackCorrection: listed.corrections.has(e.id),
+      })),
+      handedOverMonths: listed.handedOverMonths,
+    };
   },
 );
 

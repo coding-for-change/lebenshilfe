@@ -51,13 +51,24 @@ export async function findOtherLiveSickDay(tx: Db, slot: SickDaySlot) {
       deleted: false,
       id: { notIn: slot.excludeIds ?? [] },
     },
-    select: { id: true },
+    select: { id: true, signatureKey: true },
   });
 }
 
-/** The refusal of a second sick day for the same person and day. */
-export function sickDayTakenRefusal(to: "schulbegleiter" | "admin"): string {
-  return to === "schulbegleiter"
+/**
+ * The refusal of a second sick day for the same person and day. To the
+ * Schulbegleiter it depends on the sick day already there: their own (signed)
+ * needs nothing more, but one the admins entered or changed (unsigned) still
+ * waits for their signature, so they are told where to sign it.
+ */
+export function sickDayTakenRefusal(
+  to: "schulbegleiter" | "admin",
+  existing: { signatureKey: string | null },
+): string {
+  if (to === "admin") {
+    return "Die Schulbegleitung ist für diesen Tag bereits krank gemeldet. Der vorhandene Krankheitstag bleibt unverändert.";
+  }
+  return existing.signatureKey
     ? "Sie sind für diesen Tag bereits krank gemeldet. Sie müssen es nicht noch einmal melden."
-    : "Die Schulbegleitung ist für diesen Tag bereits krank gemeldet. Der vorhandene Krankheitstag bleibt unverändert.";
+    : "Die Verwaltung hat für diesen Tag bereits einen Krankheitstag eingetragen. Bitte bestätigen Sie ihn unter „Änderungen bestätigen“.";
 }

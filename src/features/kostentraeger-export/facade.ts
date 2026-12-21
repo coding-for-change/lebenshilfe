@@ -4,6 +4,7 @@ import { createHash } from "crypto";
 import {
   ExportRequestSchema,
   PoolExportRequestSchema,
+  type DaySignature,
   type ExportDay,
   type ExportDocument,
   type ExportFile,
@@ -223,10 +224,19 @@ function buildMonth(
     const sheetBlocks = blocks.filter((block) => onSheet(block.event));
     const assistantNames = new Set<string>();
     const notes: string[] = [];
+    // One signature per Schulbegleiter, that of their first entry of the day:
+    // a shared day shows each one's (#413).
+    const signatures = new Map<string, DaySignature>();
     for (const event of sheetEvents) {
       if (event.user?.name) assistantNames.add(event.user.name);
       const note = event.note?.trim();
       if (note) notes.push(note);
+      if (event.signatureKey && !signatures.has(event.userId)) {
+        signatures.set(event.userId, {
+          key: event.signatureKey,
+          schulbegleiterName: event.user.name,
+        });
+      }
     }
 
     const ranges = sheetBlocks.map((block) => `${block.start} - ${block.end}`);
@@ -237,7 +247,7 @@ function buildMonth(
     directMinutes += minutes;
 
     days.push({
-      iso: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+      iso: formatIsoDateUtc(date),
       dateLabel: dateLabelShort(date),
       weekday: weekdayShort(date),
       isWeekend: isWeekend(date),
@@ -247,7 +257,7 @@ function buildMonth(
       hours: minutes / 60,
       schulbegleiter: [...assistantNames].join(", "),
       bemerkungen: notes.join(" | "),
-      signatureKey: sheetEvents[0]?.signatureKey ?? null,
+      signatures: [...signatures.values()],
     });
   }
 
@@ -268,6 +278,22 @@ function buildMonth(
     indirectHours: indirectMinutes / 60,
     totalHours: (directMinutes + indirectMinutes) / 60,
   };
+}
+
+/**
+ * The order of the "Pro Schulbegleiter" sheets: by name, and namesakes by
+ * their account id. So the same namesake comes first, and keeps the file name
+ * without "_2" (#413), in every export, whoever works first in the period.
+ */
+function bySheetOrder(
+  a: { userId: string; name: string },
+  b: { userId: string; name: string },
+): number {
+  return (
+    a.name.localeCompare(b.name, "de") ||
+    // The ids in plain character order, the same on every server.
+    Number(a.userId > b.userId) - Number(a.userId < b.userId)
+  );
 }
 
 function exportRange(request: {
@@ -441,9 +467,7 @@ export const CostBearerExportFacade = {
       );
     }
 
-    const sortedAssistants = [...byAssistant.values()].sort((a, b) =>
-      a.name.localeCompare(b.name, "de"),
-    );
+    const sortedAssistants = [...byAssistant.values()].sort(bySheetOrder);
 
     // Distribute the auffüllen budget across all assistants per month once,
     // so the per-sheet shares add up to the approved target.
@@ -521,10 +545,11 @@ export const CostBearerExportFacade = {
 
     const byAssistant = new Map<
       string,
-      { name: string; events: ExportEvent[] }
+      { userId: string; name: string; events: ExportEvent[] }
     >();
     for (const event of events) {
       const entry = byAssistant.get(event.userId) ?? {
+        userId: event.userId,
         name: event.user?.name ?? "Unbekannt",
         events: [],
       };
@@ -539,21 +564,19 @@ export const CostBearerExportFacade = {
     }
 
     return exportBuild(
-      [...byAssistant.values()]
-        .sort((a, b) => a.name.localeCompare(b.name, "de"))
-        .map((assistant) => ({
-          subjectName: pool.name,
-          schulbegleiterName: assistant.name,
-          months: months.map((marker) =>
-            buildMonth(
-              marker.year,
-              marker.month,
-              assistant.events,
-              null,
-              noQuarterHour,
-            ),
+      [...byAssistant.values()].sort(bySheetOrder).map((assistant) => ({
+        subjectName: pool.name,
+        schulbegleiterName: assistant.name,
+        months: months.map((marker) =>
+          buildMonth(
+            marker.year,
+            marker.month,
+            assistant.events,
+            null,
+            noQuarterHour,
           ),
-        })),
+        ),
+      })),
       events,
     );
   },

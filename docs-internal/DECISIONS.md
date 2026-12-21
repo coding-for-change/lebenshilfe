@@ -133,7 +133,21 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-19
 - **Decision:** If a signature image can't be loaded while an export is made, the export is still produced. The admin sees which entries are affected (Schulbegleiter, date) and can export again once storage is reachable.
 - **Why:** The export stays possible, and the admin knows what to redo.
-- **Status:** Planned in [#94] (its export part).
+- **Status:** Built in [#506] (the fix of [#413], and the export part of [#94]): after the download, the export dialog lists the missing signatures.
+
+### A shared day shows every Schulbegleiter's signature
+
+- **Date:** 2026-12-21
+- **Decision:** In the PDF with signatures, a day with entries from several Schulbegleiter shows each one's signature (that of their first entry of the day) side by side in the day's Unterschrift cell, scaled down where they don't fit. The day keeps one row and one total.
+- **Why:** With only the first signature, the other Schulbegleiter's hours looked unsigned to the cost bearer.
+- **Status:** Built in [#506] (the fix of [#413]).
+
+### Names and notes print as stored; file names stay ASCII
+
+- **Date:** 2026-12-21
+- **Decision:** The PDF embeds a Unicode font (Noto Sans, SIL Open Font License), so names and notes print exactly as stored, including letters such as Ł, ı, ş, ğ, ć and ř; nothing is transliterated. A letter stored as base letter and separate accent is printed as the one letter. A character the font lacks (an emoji, Chinese) prints as an empty box. File names stay ASCII and spell such letters out ("Łucja Yılmaz" gives "Lucja_Yilmaz", as "Müller" gives "Mueller"). When two files of one export would get the same name (two Schulbegleiter with the same name), the second gets "_2", the third "_3", before the extension; namesakes are ordered by their account, so the same person keeps the plain name in every export. The CSV quotes a cell with a carriage return alone too, so every note reads back as stored.
+- **Why:** A misspelt name or a broken row can be a reason to return the bill. ASCII file names work in every mail program and ZIP tool (Windows' built-in ZIP refuses letters outside its code page), and the cost bearer reads the name in the file.
+- **Status:** Built in [#506] (the fix of [#413]).
 
 ### Kept as they are for now
 
@@ -739,6 +753,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#409]: https://github.com/coding-for-change/lebenshilfe/pull/409
 [#410]: https://github.com/coding-for-change/lebenshilfe/issues/410
 [#412]: https://github.com/coding-for-change/lebenshilfe/issues/412
+[#413]: https://github.com/coding-for-change/lebenshilfe/issues/413
 [#414]: https://github.com/coding-for-change/lebenshilfe/issues/414
 [#416]: https://github.com/coding-for-change/lebenshilfe/issues/416
 [#417]: https://github.com/coding-for-change/lebenshilfe/issues/417
@@ -776,3 +791,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#494]: https://github.com/coding-for-change/lebenshilfe/pull/494
 [#495]: https://github.com/coding-for-change/lebenshilfe/issues/495
 [#503]: https://github.com/coding-for-change/lebenshilfe/pull/503
+[#506]: https://github.com/coding-for-change/lebenshilfe/pull/506

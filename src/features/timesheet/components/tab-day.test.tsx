@@ -560,6 +560,10 @@ describe("TabDay: Vertretungen and requests", () => {
     const request = card("Max Muster");
     expect(request).toHaveTextContent("VertretungMax Muster08:00–12:00");
     expect(request).toHaveTextContent("Noch keinem Kind zugeordnet");
+    // The hand-over of the month waits for it (F11).
+    expect(request).toHaveTextContent(
+      "Bitte löschen Sie ihn und erstellen Sie den Eintrag mit dem korrekten Namen neu, oder warten Sie, bis ein Admin ihn zuordnet. Bis dahin lässt sich der Monat nicht an die Lehrkraft übergeben.",
+    );
     await user.click(within(request).getByRole("button", { name: "Löschen" }));
 
     expect(actions.deleteOwnVertretungRequest).toHaveBeenCalledWith(

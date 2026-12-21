@@ -738,7 +738,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-21
 - **Decision:** The browser tests read the mail the app sends, such as the link of "Passwort vergessen", from a small SMTP catcher that the Playwright global setup starts on the same machine, locally and in CI alike (`e2e/mail.ts`). The app sends to it with its own mail transport. There is no mail service in the `e2e` job, and no test reads the reset token from the database: it opens the link from the mail. The reset tests reach Have I Been Pwned through the app, as production does.
 - **Why:** The frozen `e2e` job has no route for a new service, and a token read from the database would skip the mail the person actually gets.
-- **Status:** Built in [#TBD].
+- **Status:** Built in [#547].
 
 ### Merge order and deploy for the hardening stack
 
@@ -912,3 +912,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#541]: https://github.com/coding-for-change/lebenshilfe/pull/541
 [#544]: https://github.com/coding-for-change/lebenshilfe/pull/544
 [#546]: https://github.com/coding-for-change/lebenshilfe/pull/546
+[#547]: https://github.com/coding-for-change/lebenshilfe/pull/547

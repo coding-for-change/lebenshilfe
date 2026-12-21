@@ -27,8 +27,19 @@
 //   <path>`, `git stash pop`, `git apply`, ...), the npm commands above, and
 //   writes the guard cannot follow (to "$F", by a command it does not know)
 //   ask, as above.
-// A guarded file that is only read, or only named in a commit message, a PR
-// body or a heredoc, does not count.
+// Only the file a command actually writes counts (readLine()):
+// - a guarded file that is only read, or only named in a commit message, a
+//   PR body, a heredoc, a grep pattern or text that inline code writes into
+//   another file, does not count;
+// - a path outside every checkout (the scratchpad, /tmp, the home folder)
+//   does not count, unless another command on the line may make it a
+//   checkout's first; a guarded file in any checkout, a worktree in the
+//   scratchpad too, does. The guard places paths after a `cd` at the start
+//   of the line and with the variables the line sets to plain text;
+// - inline code (node -e, python3 - <<EOF, perl -e, awk) counts for the
+//   files it writes (judgeCode());
+// - git checkout and git restore count for the guarded files that differ
+//   from where git takes them (git diff), when git can say.
 //
 // The three guards (this one, quality-gate-guard.mjs and
 // action-guards-guard.mjs) run side by side on every call. When more than
@@ -47,6 +58,7 @@
 // decide() is the whole decision as a function of the hook input (tested in
 // dependency-guard.test.mjs); main() reads stdin, agrees with the other
 // guards who asks, and writes the answer.
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import {
   basename,
@@ -581,6 +593,7 @@ const REDIRECTS = [
  * - redirects: { op, target } (a word)
  * - input: the bodies of heredocs and here-strings, which are data
  * - pipeline: commands joined by `|` share the number
+ * - depth: how many subshells it runs in: ( ... ), $(...), `...`, <(...)
  * The commands inside $(...), `...`, <(...) and inside heredocs with an
  * unquoted delimiter come as commands of their own. `stop` (")" or "`") ends a
  * nested command at that character; `end` is its index.
@@ -643,6 +656,7 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
       command.input.length > 0 ||
       command.heredoc
     ) {
+      command.depth = groups;
       commands.push(command);
     }
     if (!samePipeline) pipeline = ids.next++;
@@ -652,6 +666,7 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
   // returns the index after it.
   const substitution = (i, close) => {
     const inner = parseShell(source, i, close, ids);
+    for (const nested of inner.commands) nested.depth += groups + 1;
     commands.push(...inner.commands);
     append(source.slice(i - (close === ")" ? 2 : 1), inner.end + 1), {
       dynamic: true,
@@ -772,8 +787,8 @@ export function parseShell(source, start = 0, stop = null, ids = { next: 0 }) {
         return { commands, end: i };
       }
       if (groups === 0) throw new ShellSyntaxError('unmatched ")"');
-      groups--;
       endCommand();
+      groups--;
       i++;
     } else if (at(/&&|\|\||;;&?|;&|;|&(?!>)/y)) {
       const separator = at(/&&|\|\||;;&?|;&|;|&(?!>)/y);
@@ -858,6 +873,7 @@ function expansionsIn(text, ids) {
     } else if (text.startsWith("$(", i) || text[i] === "`") {
       const close = text[i] === "`" ? "`" : ")";
       const inner = parseShell(text, i + (close === ")" ? 2 : 1), close, ids);
+      for (const nested of inner.commands) nested.depth += 1;
       found.push(...inner.commands);
       i = inner.end;
     }
@@ -877,7 +893,8 @@ export function getopt(args, values = []) {
   let afterDashes = false;
   for (let i = 0; i < args.length; i++) {
     const { text } = args[i];
-    if (afterDashes || !text.startsWith("-") || text === "-") {
+    // What xargs or find -exec passes on (fed) is a file, not an option.
+    if (afterDashes || args[i].fed || !text.startsWith("-") || text === "-") {
       operands.push(args[i]);
     } else if (text === "--") {
       afterDashes = true;
@@ -1374,6 +1391,38 @@ function gitCommand(args) {
 }
 
 /**
+ * Where git runs, from its own options before the subcommand: { dir, other }.
+ * `dir` is the folder of its -C options (a word, joined as git joins them;
+ * null without -C); `other` that it has an option that changes where its
+ * paths point or how it reads them (--work-tree, --git-dir, -c, ...), so
+ * the guard cannot ask git what a restore writes.
+ */
+function gitPlace(args) {
+  let dir = null;
+  let other = false;
+  for (let i = 0; i < args.length && args[i].text.startsWith("-"); i++) {
+    const { text } = args[i];
+    if (text === "-C" && args[i + 1] !== undefined) {
+      const next = args[++i];
+      dir =
+        dir === null || next.text.startsWith("/")
+          ? next
+          : {
+              ...next,
+              text: `${dir.text.replace(/\/+$/, "")}/${next.text}`,
+              dynamic: dir.dynamic || next.dynamic,
+            };
+    } else if (!/^(--no-pager|-P|--no-optional-locks)$/.test(text)) {
+      other = true;
+      if (["-c", "--git-dir", "--work-tree", "--namespace"].includes(text)) {
+        i++;
+      }
+    }
+  }
+  return { dir, other };
+}
+
+/**
  * The options and operands of a command whose options the guard knows
  * exactly (`spec`): `short` maps a letter to its kind, `long` a name to
  * its kind; a kind is "flag", "value" (takes a value) or a name the caller
@@ -1393,6 +1442,11 @@ export function readOptions(args, spec) {
       rest !== undefined && rest !== ""
         ? { ...args[i], text: rest }
         : args[++i];
+    // What xargs or find -exec passes on is a file, not an option.
+    if (args[i].fed) {
+      operands.push(args[i]);
+      continue;
+    }
     // A variable or a brace expansion may hide an option (O=-oFILE; sort $O).
     if (args[i].dynamic) {
       unknown = true;
@@ -1640,6 +1694,62 @@ function toolWrites(base, args) {
   return writes;
 }
 
+/** The language of an interpreter's inline code, for codeWrites(). */
+export function codeLanguage(base) {
+  if (/^(python|pypy)[\d.]*$/.test(base)) return "py";
+  if (base === "perl" || base === "ruby" || base === "php") return base;
+  if (/^[gmn]?awk$/.test(base)) return "awk";
+  return "js";
+}
+
+/**
+ * What `git diff` shows of the files `git checkout` or `git restore` would
+ * write, as its arguments before `--`: [] when they come from the index
+ * (git checkout -- <path>, git restore <path>), [<commit>] from a commit,
+ * ["--cached", <commit>] for git restore --staged, which writes only the
+ * index. Null when it merges (--ours, --merge, -p) or the commit is not
+ * plain text; git's own options are read by gitPlace().
+ */
+function checkoutDiff(sub, opts, operands) {
+  if (
+    opts.has(
+      "-p",
+      "--patch",
+      "--ours",
+      "--theirs",
+      "-m",
+      "--merge",
+      "--conflict",
+      "-b",
+      "-B",
+      "--orphan",
+    )
+  ) {
+    return null;
+  }
+  const plain = (text) =>
+    text !== undefined && text !== "" && !/^-|[$`]/.test(text);
+  if (sub === "checkout") {
+    const commit =
+      operands.dashes === undefined
+        ? operands.length > 1
+          ? operands[0]
+          : undefined
+        : operands.dashes === 1
+          ? operands[0]
+          : undefined;
+    if (operands.dashes > 1) return null;
+    if (commit === undefined) return [];
+    return !commit.dynamic && plain(commit.text) ? [commit.text] : null;
+  }
+  const source = opts.values("-s", "--source").at(-1);
+  if (source !== undefined && !plain(source)) return null;
+  if (opts.has("-S", "--staged") && !opts.has("-W", "--worktree")) {
+    return ["--cached", source ?? "HEAD"];
+  }
+  return source === undefined ? [] : [source];
+}
+
 /**
  * What one simple command writes. Returns a list of:
  * - { target, data, tree }: it writes the file (or, with `tree`, anything
@@ -1647,12 +1757,17 @@ function toolWrites(base, args) {
  *   end up in it
  * - { unknown }: it changes files the command line does not name (git apply,
  *   patch, ...)
- * - { code }: it runs inline code, which may write files
- * `git` marks what git writes on the way (checkout, restore, stash, ...).
+ * - { code, lang }: it runs inline code (in that language, codeLanguage()),
+ *   which may write files
+ * `git` marks what git writes on the way (checkout, restore, stash, ...);
+ * `gitDiff`, for checkout and restore, what `git diff` shows of the files it
+ * writes (checkoutDiff()).
  */
 export function writesOf(command) {
-  const { name, redirects, input, from } = command;
-  // xargs and find -exec put their input where `{}` is, or at the end.
+  const { name, redirects, input } = command;
+  // xargs and find -exec put their input where `{}` is, or at the end: as
+  // files, never as options (find's -name is no sed option).
+  const from = command.from.map((arg) => ({ ...arg, fed: true }));
   const args = !command.fed
     ? command.args
     : command.args.some((arg) => arg.text === "{}")
@@ -1667,8 +1782,17 @@ export function writesOf(command) {
     )
     .map(({ target }) => ({ target, data: [...ownData, ...pipedData] }));
   if (name === undefined) return writes;
-  writes.push(...inlineCode({ ...command, args }).map((code) => ({ code })));
   const base = basename(name);
+  writes.push(
+    ...inlineCode({ ...command, args }).map((code) => ({
+      code,
+      lang: codeLanguage(base),
+      // What the code is given to work on (process.argv, sys.argv).
+      given: args.filter(
+        (arg) => arg.text !== code && !arg.text.startsWith("-"),
+      ),
+    })),
+  );
   const operands = (values = []) => getopt(args, values).operands;
   // {-o,x} becomes words the guards do not see.
   if (args.some((arg) => arg.braces)) {
@@ -1825,25 +1949,33 @@ export function writesOf(command) {
           "--pathspec-from-file",
         ]);
         const { operands } = opts;
-        // A directory counts when its files come from another commit (`git
-        // checkout main -- .`, `git restore --source=HEAD~3 .`), not when
-        // local changes are discarded (`git checkout -- .`).
+        // The paths: after `--`, or after the commit of `git checkout main x`.
         let paths = operands;
-        let fromCommit = false;
         if (operands.dashes !== undefined) {
           paths = operands.slice(operands.dashes);
-          fromCommit = operands.dashes > 0;
         } else if (sub === "checkout" && operands.length > 1) {
           paths = operands.slice(1);
-          fromCommit = true;
         }
-        if (sub === "restore") fromCommit = opts.has("-s", "--source");
+        const here = gitPlace(args);
+        const gitDiff = here.other ? null : checkoutDiff(sub, opts, operands);
+        // A folder counts, also when local changes are discarded (git
+        // checkout -- .), for the guarded files that git diff says it
+        // writes; asked about when git cannot be asked. With -C, the paths
+        // are in that folder.
         writes.push(
-          ...paths.map((target) => ({
-            target,
-            tree: fromCommit,
+          ...paths.map((path) => ({
+            target:
+              here.dir === null || path.text.startsWith("/")
+                ? path
+                : {
+                    ...path,
+                    text: `${here.dir.text.replace(/\/+$/, "")}/${path.text}`,
+                    dynamic: here.dir.dynamic || path.dynamic,
+                  },
+            tree: true,
             data: [],
             git: true,
+            ...(gitDiff && { gitDiff }),
           })),
         );
       } else if (sub === "rm") {
@@ -2329,35 +2461,293 @@ export function realPlace(
   return resolve(path);
 }
 
+// --- A whole command line -------------------------------------------------
+
+// The commands that set variables of the shell itself.
+const SETTERS = /^(export|declare|typeset|local|readonly)$/;
+
+/** Whether a command only sets variables (S=/x, export S=/x). */
+const setsOnly = (command) =>
+  command.redirects.length === 0 &&
+  (command.name === undefined
+    ? command.assignments.length > 0
+    : SETTERS.test(command.name) &&
+      command.args.every(
+        (arg) => ASSIGNMENT.test(arg.text) || arg.text.startsWith("-"),
+      ));
+
+// $NAME and ${NAME}, as the shell expands them.
+const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
+
+/**
+ * The line's commands with the variables it sets to plain text expanded in
+ * their words (`S=/tmp/x; ... > "$S/out.log"` writes /tmp/x/out.log), and
+ * what it knows of the others: { commands, values, loops }.
+ * - values: each variable the line sets, by name: its text, or null when it
+ *   may hold anything else (a command's output, a glob, read, a for loop,
+ *   a variable the line does not set)
+ * - loops: each for loop's variable, with the words of its list
+ * Variables of the environment stay as they are. A variable set in a
+ * subshell counts for the rest of the line too.
+ */
+export function expandLine(commands) {
+  const values = new Map();
+  const loops = new Map();
+  const expandText = (text) =>
+    text.replace(
+      VARIABLE,
+      (whole, braced, bare) => values.get(braced ?? bare) ?? whole,
+    );
+  const expand = (w) => {
+    if (!w.dynamic) return w;
+    const text = expandText(w.text);
+    return text === w.text ? w : { ...w, text, dynamic: /[$`]/.test(text) };
+  };
+  const set = (text) => {
+    const value = expandText(text.replace(ASSIGNMENT, ""));
+    values.set(
+      text.slice(0, text.indexOf("=")),
+      /[$`*?[]/.test(value) ? null : value,
+    );
+  };
+  const expanded = commands.map((command) => {
+    const result = {
+      ...command,
+      args: command.args.map(expand),
+      redirects: command.redirects.map((redirect) => ({
+        ...redirect,
+        target: expand(redirect.target),
+      })),
+      from: (command.from ?? []).map(expand),
+    };
+    if (command.name === undefined) {
+      for (const text of command.assignments) set(text);
+    } else if (SETTERS.test(command.name)) {
+      for (const arg of command.args) {
+        if (ASSIGNMENT.test(arg.text)) set(arg.text);
+      }
+    } else if (command.name === "for" && command.args[0]) {
+      loops.set(command.args[0].text, result.args.slice(2));
+      values.set(command.args[0].text, null);
+    } else if (/^(read|mapfile|readarray|getopts)$/.test(command.name)) {
+      for (const arg of command.args) {
+        if (/^[A-Za-z_]\w*$/.test(arg.text)) values.set(arg.text, null);
+      }
+    }
+    return result;
+  });
+  return { commands: expanded, values, loops };
+}
+
+/** The names of the shell functions a command line defines: f() { ...; }, function f { ...; }. */
+export function functionNames(source) {
+  const names = new Set();
+  for (const match of source.matchAll(
+    /(?:^|[\s;&|(){}])(?:function\s+([A-Za-z_][\w.:-]*)|([A-Za-z_][\w.:-]*)\s*\(\s*\))/g,
+  )) {
+    names.add(match[1] ?? match[2]);
+  }
+  return names;
+}
+
+/**
+ * A command line as the guards read it: { commands, line, values, loops,
+ * functions }: its simple commands with the variables it sets expanded
+ * (expandLine()), lineEffects() for them seen from the session's folder
+ * `cwd`, and the shell functions it defines (outside heredocs, which are
+ * data). `options` go to lineEffects(). Throws ShellSyntaxError.
+ */
+export function readLine(source, cwd, options = {}) {
+  const parsed = simpleCommands(source);
+  const { commands, values, loops } = expandLine(parsed);
+  const functions = functionNames(
+    parsed
+      .flatMap((command) => command.input)
+      .reduce((text, body) => text.replace(body, ""), source),
+  );
+  return {
+    commands,
+    values,
+    loops,
+    functions,
+    line: lineEffects(commands, { cwd, functions, ...options }),
+  };
+}
+
+/**
+ * The guarded file that a write to a word that expands at run time may
+ * stand for (`matches(word)` for a word, `names` for text that expands),
+ * or null. Only what the line itself may put there counts (`read`:
+ * readLine()): a for loop's list (a guarded word in it), and a command's
+ * output, a function's argument, a for loop over what expands, or a
+ * variable the line sets from one of them (then the guarded file the line
+ * names, mentionedFile()). A variable of the environment alone ($OUT/x)
+ * does not: the name the line writes is all there is.
+ */
+export function dynamicFile(target, read, matches, names) {
+  const text = target.text;
+  const used = [...text.matchAll(VARIABLE)].map(
+    (match) => match[1] ?? match[2],
+  );
+  for (const name of used) {
+    const hit = read.loops.get(name)?.find((w) => !w.dynamic && matches(w));
+    if (hit) return hit.text;
+    // Set for one command (F=AGENTS.md sh -c '... "$F"'), or to text that
+    // expands.
+    for (const set of read.commands.flatMap((c) => c.assignments)) {
+      if (!set.startsWith(`${name}=`)) continue;
+      const value = set.slice(name.length + 1);
+      if (
+        matches({ text: value, dynamic: /[$`]/.test(value), quoted: false })
+      ) {
+        return value;
+      }
+      if (names.test(value)) return value.match(names)[0];
+    }
+  }
+  const expands =
+    /\$\(|`|\$\{?[0-9@*#]/.test(text) ||
+    used.some(
+      (name) =>
+        read.values.get(name) === null &&
+        !(read.loops.get(name)?.every((w) => !w.dynamic) ?? false),
+    );
+  return expands ? mentionedFile(read.commands, matches, names) : null;
+}
+
+/** Whether a command changes the folder of the commands after it. */
+const changesFolder = (command) => {
+  const name = command.name === undefined ? "" : basename(command.name);
+  return (
+    /^(cd|pushd|popd|chdir)$/.test(name) ||
+    SHELLS.test(name) ||
+    command.chdir === true ||
+    (name === "find" &&
+      command.args.some((arg) => /^-(execdir|okdir)$/.test(arg.text)))
+  );
+};
+
+/**
+ * Whether a command may make a checkout, or a link, where a folder in no
+ * checkout is now: git clone, worktree, init and submodule, gh repo clone,
+ * ln, mv, a recursive copy, an archive it unpacks.
+ */
+export function createsCheckout(command) {
+  const name = command.name === undefined ? "" : basename(command.name);
+  const texts = command.args.map((arg) => arg.text);
+  if (name === "git") {
+    return ["clone", "worktree", "init", "submodule"].includes(
+      gitCommand(command.args).sub,
+    );
+  }
+  if (name === "gh") {
+    return texts[0] === "repo" && ["clone", "fork"].includes(texts[1]);
+  }
+  if (name === "cp" || name === "rsync") {
+    return recursive(getopt(command.args));
+  }
+  if (name === "install") return texts.some((text) => /^-[^-]*l/.test(text));
+  return [
+    "ln",
+    "link",
+    "mv",
+    "ditto",
+    "tar",
+    "bsdtar",
+    "gtar",
+    "unzip",
+    "7z",
+    "mount",
+  ].includes(name);
+}
+
+/**
+ * The folder a `cd` at the start of the line moves to, for the commands
+ * after it: { at, dir } (its index, its real path), or null. Only a plain
+ * `cd <folder>` after nothing but variables set (`S=/x; cd "$S/wt" && ...`),
+ * in no subshell or pipe, to a folder that exists, so that the cd cannot
+ * fail and leave the rest in the session's folder.
+ */
+function leadingCd(commands, cwd, exists, real) {
+  let at = 0;
+  while (at < commands.length && setsOnly(commands[at])) at++;
+  const cd = commands[at];
+  if (
+    typeof cwd !== "string" ||
+    cd?.name !== "cd" ||
+    (cd.depth ?? 0) !== 0 ||
+    cd.args.length !== 1 ||
+    cd.args[0].dynamic ||
+    commands.some((other, k) => k !== at && other.pipeline === cd.pipeline)
+  ) {
+    return null;
+  }
+  const text = normalise(cd.args[0].text);
+  const home = process.env.HOME;
+  const path = /^~(\/|$)/.test(text) ? home && `${home}${text.slice(1)}` : text;
+  if (!path || path === "-" || /^~|[*?[{]/.test(path)) return null;
+  const dir = path.startsWith("/") ? path : `${cwd}/${path}`;
+  // "dir/." exists only for a folder.
+  if (!exists(`${dir}/.`)) return null;
+  try {
+    return { at, dir: real(dir) };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * What the line (simpleCommands() `commands`) does around one of its
  * commands that changes where that command's paths point when it runs, as
- * a function of the command: { moved, alone }.
- * - `moved`: a command may change folder first (cd, pushd, popd, a shell
- *   such as sh -c, env -C, sudo -D, find -execdir): relative paths are not
- *   relative to the session's folder. Only command words count, not a "cd"
- *   or "(" inside quotes.
+ * a function of the command: { moved, alone, base, creates }.
+ * - `base`: the folder a `cd` at the start of the line moved to
+ *   (leadingCd()), for a command after it; its relative paths are read
+ *   from there. `cwd` is the session's folder (without it, no base).
+ * - `moved`: another command before it may have changed folder (cd, pushd,
+ *   popd, a shell such as sh -c, env -C, sudo -D, find -execdir), or one
+ *   anywhere when the line has a loop or a function, which may run it
+ *   later: relative paths are not relative to a known folder. Only command
+ *   words count, not a "cd" or "(" inside quotes.
  * - `alone`: every other command on the line is a plain read of
- *   isReadOnly(). Any other command (git worktree add, git clone, cp -R,
- *   ln, mkdir, a second write, one the guards do not know) may make a path
- *   appear before the write: a whitelist, not a list of such commands.
+ *   isReadOnly().
+ * - `creates`: a command on the line may make a checkout or a link
+ *   (createsCheckout()), so a path in no checkout may be in one when the
+ *   write runs.
+ * `functions`: the names of the shell functions the line defines.
  */
-export function lineEffects(commands) {
-  const names = commands.map((command) =>
-    command.name === undefined ? "" : basename(command.name),
-  );
-  const moved = commands.some(
-    (command, k) =>
-      /^(cd|pushd|popd|chdir)$/.test(names[k]) ||
-      SHELLS.test(names[k]) ||
+export function lineEffects(
+  commands,
+  {
+    cwd,
+    functions = new Set(),
+    exists = existsSync,
+    real = realpathSync.native,
+  } = {},
+) {
+  const lead = leadingCd(commands, cwd, exists, real);
+  const changes = commands
+    .map((command, k) => (k !== lead?.at && changesFolder(command) ? k : -1))
+    .filter((k) => k !== -1);
+  const later =
+    functions.size > 0 ||
+    commands.some((command) =>
+      /^(for|while|until|select)$/.test(command.name ?? ""),
+    );
+  const creates = commands.some(createsCheckout);
+  return (command) => {
+    const k = commands.indexOf(command);
+    const moved =
       command.chdir === true ||
-      (names[k] === "find" &&
-        command.args.some((arg) => /^-(execdir|okdir)$/.test(arg.text))),
-  );
-  return (command) => ({
-    moved,
-    alone: commands.every((other) => other === command || plainRead(other)),
-  });
+      changes.some((j) => j < k || later) ||
+      // Not one of the line's commands: as if after every folder change.
+      (k === -1 && changes.length > 0);
+    return {
+      moved,
+      alone: commands.every((other) => other === command || plainRead(other)),
+      base: lead !== null && k > lead.at && !moved ? lead.dir : null,
+      creates,
+    };
+  };
 }
 
 const SETTINGS_ANYWHERE = /(^|\/)\.claude\/settings(\.local)?\.json$/;
@@ -2368,9 +2758,8 @@ const SETTINGS_ANYWHERE = /(^|\/)\.claude\/settings(\.local)?\.json$/;
  * - { word }: read by its name, for certain: a relative path in the
  *   repository as written, or a hook settings file outside any checkout
  *   (~/.claude/settings.json switches hooks off too);
- * - { word, unsure }: read by its name, but it may be another file: a path
- *   with .. in no checkout, or an absolute path in no checkout on a line
- *   that moved folder;
+ * - { word, unsure }: read by its name, but it may be another file: a
+ *   relative path to Claude Code's settings in no checkout;
  * - { word, unknown }: read by its name, and the guard cannot say where it
  *   is when the line runs: a variable, ~user, a relative path on a line that
  *   moved folder, a glob or a path in no checkout next to a command that is
@@ -2383,11 +2772,14 @@ const SETTINGS_ANYWHERE = /(^|\/)\.claude\/settings(\.local)?\.json$/;
  *   checkout ("." for its root folder, `root`), `checkout` its folder;
  * - { word, ancestor }: a folder above the repository, in no checkout,
  *   which holds it;
- * - { word, outside }: anything else: an absolute path in no checkout, with
- *   no glob, on a line that does not move folder and where every other
- *   command only reads.
+ * - { word, outside }: anything else: a path in no checkout (absolute, with
+ *   .., or below the folder of a cd at the start of the line), with no glob,
+ *   where no other command on the line may make it a checkout's file first:
+ *   every other command only reads, or its folder exists already and none
+ *   makes a checkout or a link (lineEffects() `creates`).
  * Links are followed (realPlace()). `root` is the repository's folder
- * (default: from cwd), `exists` and `real` the file system's.
+ * (default: from cwd), `base` the folder of a cd at the start of the line,
+ * `exists` and `real` the file system's.
  */
 export function placed(
   target,
@@ -2396,6 +2788,8 @@ export function placed(
     root,
     moved = false,
     alone = true,
+    base = null,
+    creates = false,
     exists = existsSync,
     real = realpathSync.native,
   } = {},
@@ -2404,19 +2798,24 @@ export function placed(
   const unknown = { word: target, unknown: true };
   if (target.dynamic || text.includes("$")) return unknown;
   const home = process.env.HOME;
-  const path = /^~(\/|$)/.test(text)
+  let path = /^~(\/|$)/.test(text)
     ? home && `${home}${text.slice(1)}`
     : /^~/.test(text)
       ? undefined
       : text;
   if (!path) return unknown;
+  // After a cd at the start of the line: below the folder it moved to.
+  if (base !== null && !moved && !path.startsWith("/")) {
+    path = `${base}/${path}`;
+  }
   const absolute = path.startsWith("/");
   const plain = !absolute && !/(^|\/)\.\.(\/|$)/.test(path);
   if (!absolute && moved) return unknown;
   if (typeof cwd !== "string") return plain ? { word: target } : unknown;
   // The shell expands a glob when the line runs: no folder of it exists.
   if (!plain && /[*?[]/.test(path)) return unknown;
-  const where = realPlace(absolute ? path : `${cwd}/${path}`, exists, real);
+  const literal = absolute ? path : `${cwd}/${path}`;
+  const where = realPlace(literal, exists, real);
   const repository = realPlace(
     root ?? repositoryRoot(cwd, exists),
     exists,
@@ -2436,14 +2835,98 @@ export function placed(
   const above = relative(where, repository);
   if (!above.startsWith("..") && !isAbsolute(above))
     return { word: target, ancestor: true };
+  // Claude Code's settings switch hooks off wherever they are.
+  if (SETTINGS_ANYWHERE.test(path)) {
+    return /^[/~]/.test(text)
+      ? { word: target }
+      : { word: target, unsure: true };
+  }
+  // npm reads ~/.npmrc for every audit on this machine.
+  if (home && where === realPlace(`${home}/.npmrc`, exists, real)) {
+    return { word: target };
+  }
   // Another command on the line may make the path appear first: a link, a
-  // worktree, a clone, a copy of a checkout.
-  if (!alone) return unknown;
-  if (!absolute) return { word: target, unsure: true };
-  if (SETTINGS_ANYWHERE.test(text)) return { word: target };
-  return moved
-    ? { word: target, unsure: true }
-    : { word: target, outside: true };
+  // worktree, a clone, a copy of a checkout, a new folder ("dir/." exists
+  // only for a folder).
+  if (!alone && (creates || !exists(`${dirname(literal)}/.`))) return unknown;
+  return { word: target, outside: true };
+}
+
+/**
+ * Whether a word that expands at run time ($S/x.log, ../out-$(date).txt)
+ * names a file in a folder in no checkout: the part before the first
+ * expansion names that folder (placed() outside), and nothing after it
+ * climbs out of it with "..".
+ */
+function inFolderOutside(target, cwd, line) {
+  const text = normalise(target.text);
+  const at = text.search(/[$`]/);
+  if (at === -1 || /(^|\/)\.\.(\/|$)/.test(text.slice(at))) return false;
+  const prefix = text.slice(0, at);
+  const slash = prefix.lastIndexOf("/");
+  const folder = slash === -1 ? "." : prefix.slice(0, slash) || "/";
+  return placed(word(folder), cwd, line).outside === true;
+}
+
+/** The output of git in the checkout `dir`, never one above it; null when it fails. */
+export function runGit(dir, args) {
+  try {
+    return execFileSync(
+      "git",
+      [
+        "--no-pager",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.quotePath=false",
+        ...args,
+      ],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        timeout: 3000,
+        stdio: ["ignore", "pipe", "ignore"],
+        env: {
+          ...process.env,
+          GIT_CEILING_DIRECTORIES: dirname(dir),
+          GIT_OPTIONAL_LOCKS: "0",
+        },
+      },
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The files `git checkout` or `git restore` would write at a target placed
+ * by placed(), as paths in its checkout: those `git diff --name-only`
+ * (write.gitDiff) lists there. Null when git cannot say: no gitDiff, no
+ * session folder, a checkout without a real .git, or git fails.
+ */
+export function gitChanged(write, target, cwd, run = runGit) {
+  if (!write.gitDiff || typeof cwd !== "string") return null;
+  let checkout;
+  let path;
+  if (target.resolved) {
+    checkout = target.checkout;
+    path = target.word.text;
+  } else {
+    const here = realPlace(normalise(cwd));
+    checkout = checkoutOf(here);
+    if (checkout === null) return null;
+    path = relative(checkout, resolve(here, normalise(target.word.text)));
+  }
+  if (path.startsWith("..") || isAbsolute(path)) return null;
+  const out = run(checkout, [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    ...write.gitDiff,
+    "--",
+    path || ".",
+  ]);
+  return out === null ? null : out.split("\n").filter(Boolean);
 }
 
 /**
@@ -2453,7 +2936,8 @@ export function placed(
  * certain: the word), { ask, file, git, checkout, backup } (it may: the
  * file to show, the checkout's folder for a whole folder of one, the source
  * and target of a backup), or { dynamic } (a target the guard cannot read).
- * It refuses only what it is sure of.
+ * It refuses only what it is sure of. git checkout and restore ask only
+ * when a guarded file there differs from where git takes it (gitChanged()).
  */
 export function judgeWrite(write, cwd, isGuarded, line = { alone: false }) {
   const target = placed(write.target, cwd, line);
@@ -2489,9 +2973,24 @@ export function judgeWrite(write, cwd, isGuarded, line = { alone: false }) {
     return write.tree ? { ask: true, file: write.target.text } : null;
   }
   if (!isGuarded(target.word, { tree: write.tree })) {
-    return write.target.dynamic ? { dynamic: true } : null;
+    if (!write.target.dynamic) return null;
+    if (inFolderOutside(write.target, cwd, line)) return null;
+    // A folder git restores that the guard cannot read may hold any file.
+    return write.git && write.tree
+      ? { ask: true, git: true, file: write.target.text }
+      : { dynamic: true };
   }
-  if (write.git) return { ask: true, git: true, file: write.target.text };
+  if (write.git) {
+    // What git would write there: only files that differ from where they
+    // come from (git diff), when git can say.
+    const changed =
+      target.unknown || target.unsure ? null : gitChanged(write, target, cwd);
+    if (changed === null) {
+      return { ask: true, git: true, file: write.target.text };
+    }
+    const hit = changed.find((path) => isGuarded(word(path)));
+    return hit === undefined ? null : { ask: true, git: true, file: hit };
+  }
   // Read by its name only: it may be another file.
   if (target.unknown || target.unsure) {
     return { ask: true, file: write.target.text, backup };
@@ -2556,21 +3055,6 @@ const plainRead = (command) =>
   Object.hasOwn(READ_ONLY, command.name) &&
   READ_ONLY[command.name](command.args);
 
-/**
- * The first word of a for loop's list that `matches` (a guarded file) when
- * the line also runs anything but plain reads: the loop's variable may then
- * stand for that file in a write (for f in AGENTS.md; do … -o $f). Null
- * otherwise.
- */
-export function loopOver(commands, matches) {
-  if (commands.every((c) => c.name === "for" || plainRead(c))) return null;
-  for (const head of commands.filter((c) => c.name === "for")) {
-    const hit = head.args.slice(2).find(matches);
-    if (hit) return hit.text;
-  }
-  return null;
-}
-
 /** "this folder" for ".", else the word as written. */
 export const shownWord = (text) =>
   /^(\.\/?)?$/.test(text) ? "this folder" : text;
@@ -2620,17 +3104,526 @@ export const writesFiles = (code) => CODE_WRITES.test(code);
 // Printing: process.stdout.write(), sys.stderr.write() and the like.
 const PRINTS = /\b(?:stdout|stderr)\.write\(/g;
 
+// --- What inline code writes ------------------------------------------------
+
+// The guard reads inline code (node -e, python3 - <<EOF, perl -e, awk) for
+// the calls that write files and the paths they write: a file named as a
+// plain string there, or through a variable set to one, is judged like a
+// shell write of it (refused in the repository, let through outside every
+// checkout). A path it cannot work out, or code that runs other commands,
+// asks when the code names a guarded file as a path. Text with spaces, such
+// as a pull request body the code writes into a file, names no path.
+
 /**
- * The guarded file inline code may write, as named in it (`names`), or null:
- * { file, sure }, `sure` unless all it does that looks like a write is
- * printing (`process.stdout.write(readFileSync("AGENTS.md"))`), which the
- * guard cannot tell from a write.
+ * Code with its string literals and comments out of the way: { masked,
+ * literals }. In `masked`, each literal is "\u0001<n>\u0001" (n: its index
+ * in `literals`, whose `text` is as written between the quotes, `prefix`
+ * the letters before them, as in f"..."), each comment blank.
  */
-export function inlineWrite(code, names) {
-  const file = writesFiles(code) ? code.match(names)?.[0] : undefined;
-  return file === undefined
-    ? null
-    : { file, sure: writesFiles(code.replace(PRINTS, "")) };
+export function scanCode(code, lang) {
+  const literals = [];
+  let masked = "";
+  const hashComments = lang !== "js";
+  const slashComments = lang === "js" || lang === "php";
+  let i = 0;
+  while (i < code.length) {
+    const comment =
+      (hashComments && code[i] === "#" && code[i - 1] !== "$") ||
+      (slashComments && code.startsWith("//", i))
+        ? "\n"
+        : slashComments && code.startsWith("/*", i)
+          ? "*/"
+          : null;
+    if (comment !== null) {
+      const end = code.indexOf(comment, i + 1);
+      const stop = end === -1 ? code.length : end + (comment === "*/" ? 2 : 0);
+      masked += " ".repeat(stop - i);
+      i = stop;
+      continue;
+    }
+    const quote =
+      lang === "py" && /^("""|''')/.test(code.slice(i, i + 3))
+        ? code.slice(i, i + 3)
+        : code[i] === '"' ||
+            code[i] === "'" ||
+            (code[i] === "`" && lang === "js")
+          ? code[i]
+          : null;
+    if (quote === null) {
+      masked += code[i];
+      i++;
+      continue;
+    }
+    let j = i + quote.length;
+    while (j < code.length && !code.startsWith(quote, j)) {
+      j += code[j] === "\\" ? 2 : 1;
+    }
+    const prefix = /[A-Za-z]{0,2}$/.exec(masked)[0];
+    masked += `\u0001${literals.length}\u0001`;
+    literals.push({ text: code.slice(i + quote.length, j), prefix, quote });
+    i = j + quote.length;
+  }
+  return { masked, literals };
+}
+
+/** The arguments of the call whose "(" is at `open` in masked code. */
+function callArgs(masked, open) {
+  const args = [];
+  let depth = 0;
+  let start = open + 1;
+  let i = open;
+  for (; i < masked.length; i++) {
+    if ("([{".includes(masked[i])) {
+      depth++;
+    } else if (")]}".includes(masked[i])) {
+      depth--;
+      if (depth === 0) break;
+    } else if (masked[i] === "," && depth === 1) {
+      args.push(masked.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const last = masked.slice(start, i).trim();
+  if (last !== "" || args.length > 0) args.push(last);
+  return args;
+}
+
+/**
+ * The arguments of a Perl call with or without parentheses, from `at`
+ * (after its name): up to the closing parenthesis, or to the end of the
+ * statement (";", a newline, `or`, `||`).
+ */
+function perlArgs(masked, at) {
+  const rest = masked.slice(at);
+  const open = rest.search(/\S/);
+  if (rest[open] === "(") return callArgs(masked, at + open);
+  const end = rest.search(/;|\n|\s(?:or|and)\s|\|\|/);
+  return callArgs(`(${rest.slice(0, end === -1 ? rest.length : end)})`, 0);
+}
+
+/** The expression a method is called on, before the "." at `dot`. */
+function receiver(masked, dot) {
+  let i = dot;
+  let depth = 0;
+  while (i > 0) {
+    const char = masked[i - 1];
+    if (")]".includes(char)) {
+      depth++;
+    } else if ("([".includes(char)) {
+      if (depth === 0) break;
+      depth--;
+    } else if (depth === 0 && !/[\w.$\u0001]/.test(char)) {
+      break;
+    }
+    i--;
+  }
+  return masked.slice(i, dot).trim();
+}
+
+/** Parts of an expression split at `separator` outside parentheses. */
+function splitTop(expression, separator) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < expression.length; i++) {
+    if ("([{".includes(expression[i])) depth++;
+    else if (")]}".includes(expression[i])) depth--;
+    else if (depth === 0 && expression.startsWith(separator, i)) {
+      parts.push(expression.slice(start, i).trim());
+      start = i + separator.length;
+    }
+  }
+  parts.push(expression.slice(start).trim());
+  return parts;
+}
+
+/** The index of the bracket that closes the one at `open`, or -1. */
+function closing(text, open) {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if ("([{".includes(text[i])) depth++;
+    else if (")]}".includes(text[i]) && --depth === 0) return i;
+  }
+  return -1;
+}
+
+/** Whether a whole expression is one pair of parentheses around the rest. */
+const wrapped = (expression) =>
+  expression.startsWith("(") &&
+  closing(expression, 0) === expression.length - 1;
+
+// How each language joins strings.
+const CONCAT = {
+  py: [" + ", " / "],
+  perl: [" . "],
+  php: [" . "],
+  js: [" + "],
+  ruby: [" + "],
+  awk: [],
+};
+
+// Calls that make a path ("Path", "join"), whose arguments are its parts.
+const PATH_CALLS =
+  /^(?:[\w$]+\.)*(?:Path|PurePath|PosixPath|String|str|join|resolve|abspath|expanduser|normpath|realpath)$/;
+
+/**
+ * The texts an expression of masked code (`scan`: scanCode()) may stand
+ * for: [{ text, dynamic }], or null when the guard cannot say. A string
+ * literal, a variable the code sets to one, a path made of such parts
+ * (Path(a) / b, os.path.join(a, b), a + b) and the current folder count.
+ * `dynamic`: the text holds a part that expands (`${x}`, f"{x}", "$x"),
+ * written as "$" so that placed() reads it by its name only.
+ */
+function resolveExpression(expression, scan, lang, depth = 0) {
+  let text = expression.trim().replace(/^await\s+/, "");
+  while (wrapped(text)) text = text.slice(1, -1).trim();
+  if (depth > 4 || text === "") return null;
+  const literal = /^[A-Za-z]{0,2}\u0001(\d+)\u0001$/.exec(text);
+  if (literal) {
+    const found = scan.literals[Number(literal[1])];
+    const template =
+      found.quote === "`"
+        ? /\$\{[^}]*\}/g
+        : /f/i.test(found.prefix)
+          ? /\{[^}]*\}/g
+          : lang === "perl" || lang === "php"
+            ? found.quote === '"'
+              ? /[$@][\w{}]+/g
+              : null
+            : null;
+    const value = template ? found.text.replace(template, "$") : found.text;
+    return [{ text: value, dynamic: value !== found.text, shown: found.text }];
+  }
+  if (
+    /^(?:process\.cwd\(\)|os\.getcwd\(\)|__dirname|Path\.cwd\(\))$/.test(text)
+  ) {
+    return [{ text: ".", dynamic: false }];
+  }
+  if (/^\$?[A-Za-z_][\w$]*$/.test(text)) {
+    return resolveName(text, scan, lang, depth);
+  }
+  const call = /^([\w.$]+)\s*\(/.exec(text);
+  if (
+    call &&
+    PATH_CALLS.test(call[1]) &&
+    closing(text, call[0].length - 1) === text.length - 1
+  ) {
+    return joined(callArgs(text, call[0].length - 1), scan, lang, depth, "/");
+  }
+  for (const separator of CONCAT[lang] ?? CONCAT.js) {
+    const parts = splitTop(text, separator);
+    if (parts.length > 1) {
+      return joined(parts, scan, lang, depth, separator === " / " ? "/" : "");
+    }
+  }
+  return null;
+}
+
+/** The parts of a path or a string joined (by "/" as a path, or as they are), or null. */
+function joined(parts, scan, lang, depth, by) {
+  let text = "";
+  let shown = "";
+  let dynamic = false;
+  for (const part of parts) {
+    const values = resolveExpression(part, scan, lang, depth + 1);
+    if (values === null || values.length !== 1) return null;
+    const [value] = values;
+    dynamic ||= value.dynamic;
+    const join = (sofar, next) =>
+      by === "/" && next.startsWith("/")
+        ? next
+        : by === "/" && sofar !== ""
+          ? `${sofar.replace(/\/+$/, "")}/${next}`
+          : `${sofar}${next}`;
+    text = join(text, value.text);
+    shown = join(shown, value.shown ?? value.text);
+  }
+  return [{ text, dynamic, shown }];
+}
+
+/**
+ * The texts a variable may hold: every value the code sets it to with `=`,
+ * or null. These need not be all: a parameter, a loop or a destructuring
+ * may bind the same name, so a write through a name also counts what the
+ * code names as a path (judgeCode(), `viaName`). Read once per name; more
+ * than MAX_VALUES values count as unknown.
+ */
+function resolveName(name, scan, lang, depth) {
+  scan.viaName = true;
+  scan.names ??= new Map();
+  if (scan.names.has(name)) return scan.names.get(name);
+  // While it is read, a name that leads back to itself is unknown.
+  scan.names.set(name, null);
+  const values = readName(name, scan, lang, depth);
+  const result = values === null || values.length > MAX_VALUES ? null : values;
+  scan.names.set(name, result);
+  return result;
+}
+
+// More values than this for one name count as unknown.
+const MAX_VALUES = 20;
+
+/** resolveName() without the memo. */
+function readName(name, scan, lang, depth) {
+  const escaped = name.replace(/\$/g, "\\$");
+  // p += "x" and the like: the guard does not add up.
+  if (new RegExp(`(?:^|[^\\w.$])${escaped}\\s*[-+*/.|&]=`).test(scan.masked)) {
+    return null;
+  }
+  const sets = [
+    ...scan.masked.matchAll(
+      new RegExp(
+        `(?:^|[^\\w.$])(?:(?:const|let|var|my|our|local)\\s+)?${escaped}\\s*(?::[^=\\n]+)?=(?![=>~])\\s*([^\\n;]+)`,
+        "g",
+      ),
+    ),
+  ];
+  if (sets.length === 0) return null;
+  const values = new Map();
+  for (const set of sets) {
+    const found = resolveExpression(set[1], scan, lang, depth + 1);
+    if (found === null) return null;
+    for (const value of found) values.set(value.text, value);
+    if (values.size > MAX_VALUES) return null;
+  }
+  return [...values.values()];
+}
+
+// The calls that write a file, by language: [pattern, which arguments name
+// it ("receiver" for the object a method is called on)]. "mode" calls
+// write only when their mode argument (python's second, or mode=) says so.
+const WRITE_CALLS = {
+  js: [
+    [
+      /\b(?:writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream|truncateSync|truncate|unlinkSync|unlink|rmSync|rm|rmdirSync|rmdir|writeTextFileSync|writeTextFile|outputFileSync|outputFile|writeJsonSync|writeJson|removeSync|remove)\s*\(/g,
+      [0],
+    ],
+    [
+      /\b(?:copyFileSync|copyFile|cpSync|cp|copySync|copy|symlinkSync|symlink|linkSync|link)\s*\(/g,
+      [1],
+    ],
+    [/\b(?:renameSync|rename|moveSync|move)\s*\(/g, [0, 1]],
+    [/\b(?:openSync|open)\s*\(/g, "mode"],
+  ],
+  py: [
+    [/\bopen\s*\(/g, "mode"],
+    [/\bshutil\.(?:copy|copy2|copyfile|copytree|copymode|copystat)\s*\(/g, [1]],
+    [/\bshutil\.move\s*\(/g, [0, 1]],
+    [/\bshutil\.rmtree\s*\(/g, [0]],
+    [/\bos\.(?:remove|unlink|rmdir|removedirs|truncate)\s*\(/g, [0]],
+    [/\bos\.(?:rename|replace|renames)\s*\(/g, [0, 1]],
+    [/\bos\.(?:symlink|link)\s*\(/g, [1]],
+    [
+      /\.(?:write_text|write_bytes|touch|unlink|rmdir|symlink_to|hardlink_to)\s*\(/g,
+      "receiver",
+    ],
+    // Path.rename(x) and Path.replace(x), not str.replace(a, b).
+    [/\.(?:rename|replace)\s*\(/g, "pathMove"],
+  ],
+  perl: [
+    [/\bopen\b/g, "perlOpen"],
+    [/\bunlink\b/g, "all"],
+    [/\brename\b/g, "perlAll"],
+    [/\b(?:copy|move)\s*\(/g, [1]],
+  ],
+  ruby: [
+    [/\bFile\.(?:write|binwrite|delete|unlink)\s*\(/g, [0]],
+    [/\bFile\.open\s*\(/g, "mode"],
+    [/\bFile\.rename\s*\(/g, [0, 1]],
+    [/\bFileUtils\.(?:cp|cp_r|install|ln|ln_s|copy)\s*\(/g, [1]],
+    [/\bFileUtils\.mv\s*\(/g, [0, 1]],
+    [/\bFileUtils\.(?:rm|rm_f|rm_r|rm_rf|touch|remove)\s*\(/g, [0]],
+  ],
+  php: [
+    [/\b(?:file_put_contents|unlink|touch)\s*\(/g, [0]],
+    [/\bfopen\s*\(/g, "mode"],
+    [/\brename\s*\(/g, [0, 1]],
+    [/\bcopy\s*\(/g, [1]],
+  ],
+  awk: [],
+};
+
+// Code that runs other commands, which the guard does not read.
+const RUNS_COMMANDS = {
+  // exec() alone is often a RegExp's; child_process, imported by name, counts below.
+  js: /\b(?:execSync|execFileSync|spawnSync|execFile)\s*\(|\bchild_process\b|Bun\.spawn|Deno\.(?:run|Command)/,
+  py: /\bsubprocess\.|\bos\.(?:system|popen|exec\w*|spawn\w*)\s*\(|\bpty\.spawn|\bcommands\.get/,
+  perl: /`|\bqx\b|\bsystem\b|\bexec\b/,
+  ruby: /`|%x|\bsystem\b|\bexec\b|\bspawn\b|Open3/,
+  php: /`|\b(?:shell_exec|exec|system|passthru|popen|proc_open)\s*\(/,
+  awk: /\bsystem\s*\(|\|/,
+};
+
+// A mode that writes: python's "w", "a", "x" and "+", node's flags, PHP's.
+const WRITE_MODE = /[wax+]/;
+
+/**
+ * What inline code writes: null when it writes no file, else { targets,
+ * unresolved, viaName, commands }: the paths it writes ([{ text, dynamic }],
+ * resolveExpression(), each once), whether it writes somewhere the guard
+ * cannot work out, whether a path it writes came through a name (which
+ * may hold more than the guard saw), and whether it runs other commands.
+ */
+export function codeWrites(code, lang = "js") {
+  const scan = scanCode(code, lang);
+  const { masked, literals } = scan;
+  const targets = [];
+  let unresolved = false;
+  let viaName = false;
+  let sites = 0;
+  const add = (expression) => {
+    sites++;
+    scan.viaName = false;
+    const found =
+      expression === undefined
+        ? null
+        : resolveExpression(expression, scan, lang);
+    viaName ||= scan.viaName;
+    if (found === null) unresolved = true;
+    else targets.push(...found);
+  };
+  const literalOf = (expression) => {
+    const match = /^[A-Za-z]{0,2}\u0001(\d+)\u0001$/.exec(expression ?? "");
+    return match ? literals[Number(match[1])].text : null;
+  };
+  for (const [pattern, which] of WRITE_CALLS[lang] ?? WRITE_CALLS.js) {
+    for (const match of masked.matchAll(pattern)) {
+      const open = match.index + match[0].length - 1;
+      if (which === "receiver") {
+        add(receiver(masked, match.index));
+        continue;
+      }
+      if (which === "perlOpen" || which === "perlAll" || which === "all") {
+        const args = perlArgs(masked, match.index + match[0].length);
+        if (which === "all") {
+          for (const arg of args) add(arg);
+        } else if (which === "perlAll") {
+          add(args[0]);
+          add(args[1]);
+        } else {
+          // open(F, ">x"), open(my $f, ">", $x); "<x" and "x" read.
+          const mode = literalOf(args[1]);
+          if (mode === null) {
+            add(args[2] ?? undefined);
+          } else if (args.length > 2) {
+            if (/[>+]/.test(mode)) add(args[2]);
+          } else if (/^\s*(\+?>|>>|\+<)/.test(mode)) {
+            const path = mode.replace(/^\s*(\+?>>?|\+<)\s*/, "");
+            const text = path.replace(/[$@][\w{}]+/g, "$");
+            sites++;
+            targets.push({ text, dynamic: text !== path, shown: path });
+          }
+        }
+        continue;
+      }
+      const args = callArgs(masked, open);
+      if (which === "mode") {
+        const modeArg =
+          args
+            .find((arg) => /^(?:mode|flags)\s*[=:]/.test(arg))
+            ?.replace(/^(?:mode|flags)\s*[=:]\s*/, "") ?? args[1];
+        if (modeArg === undefined) continue;
+        const mode = literalOf(modeArg);
+        if (mode === null || WRITE_MODE.test(mode)) add(args[0]);
+      } else if (which === "pathMove") {
+        if (args.length === 1) {
+          add(receiver(masked, match.index));
+          add(args[0]);
+        }
+      } else {
+        for (const k of which) add(args[k]);
+      }
+    }
+  }
+  if (lang === "awk") {
+    for (const match of masked.matchAll(
+      /\bprintf?\b[^;\n}]*?(>>?)\s*([^;\n}]+)/g,
+    )) {
+      add(match[2].trim());
+    }
+  }
+  // A write the guard does not know (a call it has no pattern for).
+  if (sites === 0 && writesFiles(masked.replace(PRINTS, ""))) unresolved = true;
+  const commands =
+    (RUNS_COMMANDS[lang] ?? RUNS_COMMANDS.js).test(masked) ||
+    literals.some(({ text }) => /^(node:)?child_process$/.test(text));
+  if (sites === 0 && !unresolved && !commands) return null;
+  return {
+    targets: [...new Map(targets.map((t) => [t.text, t])).values()],
+    unresolved,
+    viaName,
+    commands,
+  };
+}
+
+/**
+ * What inline code (a writesOf() { code, lang, given }) means for a guard
+ * whose files `isGuarded(word)` matches and whose file names `names`
+ * matches, seen from `cwd` on a line with the lineEffects() `line`: null
+ * when it writes no file, else codeWrites() with { refuse } for a guarded
+ * file it surely writes, or { ask } for one it may write: a path it writes
+ * that the guard reads by its name only, or, when it writes where the guard
+ * cannot say, through a name, or runs other commands, a guarded file it is
+ * given (`given`, words) or names as a path (a string without spaces; with
+ * other commands, any string). `paths`: the other paths it names then, not
+ * outside every checkout.
+ */
+export function judgeCode(
+  { code, lang = "js", given = [] },
+  cwd,
+  isGuarded,
+  names,
+  line = { alone: false },
+) {
+  const found = codeWrites(code, lang);
+  if (found === null) return null;
+  // A write through a name may write what the code names elsewhere: the
+  // name may also be a parameter, a loop variable or destructured.
+  let unsure = found.unresolved || found.commands || found.viaName;
+  for (const target of found.targets) {
+    const judged = judgeWrite(
+      {
+        target: { text: target.text, dynamic: target.dynamic, quoted: true },
+        data: [],
+      },
+      cwd,
+      isGuarded,
+      line,
+    );
+    if (judged?.refuse) return { ...found, refuse: judged.refuse };
+    if (judged?.ask) {
+      return {
+        ...found,
+        ask: target.dynamic ? target.shown : (judged.file ?? target.text),
+      };
+    }
+    if (judged?.dynamic) unsure = true;
+  }
+  if (!unsure) return { ...found, paths: [] };
+  for (const w of given) {
+    const where = placed(w, cwd, line);
+    if (!where.outside && isGuarded(where.word)) {
+      return { ...found, ask: w.text, paths: [] };
+    }
+  }
+  // The paths the code names (strings without spaces, not outside every
+  // checkout): one may be what it writes.
+  const paths = [];
+  for (const { text } of scanCode(code, lang).literals) {
+    if (/\s/.test(text.trim())) {
+      if (found.commands && names.test(text)) {
+        return { ...found, ask: text.match(names)[0], paths };
+      }
+      continue;
+    }
+    const path = text.trim().replace(/^(?:\+?[<>]{1,2}|\|)\s*/, "");
+    if (path === "") continue;
+    const where = placed(word(path), cwd, line);
+    if (where.outside) continue;
+    if (isGuarded(where.word)) return { ...found, ask: path, paths };
+    paths.push(path);
+  }
+  return { ...found, paths };
 }
 
 /**
@@ -2816,9 +3809,9 @@ const shell = (what) =>
  * guard cannot show asks.
  */
 export function commandChange(command, cwd) {
-  let commands;
+  let read;
   try {
-    commands = simpleCommands(command);
+    read = readLine(command, cwd);
   } catch (error) {
     if (!(error instanceof ShellSyntaxError)) throw error;
     const file = command.match(GUARDED_NAMES)?.[0];
@@ -2831,6 +3824,7 @@ export function commandChange(command, cwd) {
       : null;
   }
   if (isReadOnly(command)) return null;
+  const { commands, line } = read;
   // Variables set anywhere on the line (export NPM_CONFIG_FORCE=true; ...).
   const exported = commands.flatMap((c) => [
     ...c.assignments,
@@ -2843,14 +3837,20 @@ export function commandChange(command, cwd) {
     .map((c) => packageManagerChange(c, exported))
     .filter(Boolean);
   if (commands.some((c) => runsHiddenCode(c, exported))) asks.push(HIDDEN_CODE);
-  const line = lineEffects(commands);
   for (const c of commands) {
     for (const write of writesOf(c)) {
       if (write.code !== undefined) {
-        const found = inlineWrite(write.code, GUARDED_NAMES);
-        if (found?.sure) return refuse(found.file, "with inline code");
-        if (found)
-          asks.push(shellAsk(shell(found.file), found.file, VIA_SHELL));
+        const judged = judgeCode(
+          write,
+          cwd,
+          isGuardedWord,
+          GUARDED_NAMES,
+          line(c),
+        );
+        if (judged?.refuse) return refuse(judged.refuse, "with inline code");
+        if (judged?.ask) {
+          asks.push(shellAsk(shell(judged.ask), judged.ask, VIA_SHELL));
+        }
       } else if (write.unknown !== undefined) {
         const file = guardedMention(commands);
         if (file) {
@@ -2876,15 +3876,18 @@ export function commandChange(command, cwd) {
             ),
           );
         } else if (judged?.dynamic) {
-          const file = guardedMention(commands);
+          // $f of `for f in AGENTS.md`, $(...), $1: what the line may put there.
+          const file = dynamicFile(
+            write.target,
+            read,
+            isGuardedWord,
+            GUARDED_NAMES,
+          );
           if (file) asks.push(shellAsk(shell(file), file, VIA_SHELL));
         }
       }
     }
   }
-  // for f in AGENTS.md; do … $f …: the variable may stand for the file.
-  const looped = loopOver(commands, isGuardedWord);
-  if (looped) asks.push(shellAsk(shell(looped), looped, VIA_SHELL));
   return asks[0] ?? null;
 }
 
@@ -2972,10 +3975,40 @@ export const shownPath = (path, cwd) => {
 };
 
 /**
+ * Whether the Edit or Write tool changes a file outside every checkout (a
+ * scratch file in /tmp, a note in the home folder): an absolute path, with
+ * its links followed, in neither the session's repository (the folder of
+ * `cwd`, repositoryRoot()) nor any folder with a .git up the tree. An .npmrc
+ * and Claude Code's settings count anywhere.
+ */
+export function outsideCheckouts(
+  path,
+  cwd,
+  exists = existsSync,
+  real = realpathSync.native,
+) {
+  const file = normalise(path);
+  if (typeof cwd !== "string" || !file.startsWith("/")) return false;
+  if (SETTINGS_ANYWHERE.test(file) || isNpmrcName(basename(file))) {
+    return false;
+  }
+  const where = realPlace(file, exists, real);
+  const repository = realPlace(
+    repositoryRoot(normalise(cwd), exists),
+    exists,
+    real,
+  );
+  const inside = relative(repository, where);
+  if (!inside.startsWith("..") && !isAbsolute(inside)) return false;
+  return checkoutOf(where, exists) === null;
+}
+
+/**
  * The guard's finding for a parsed PreToolUse input ({ tool_name,
  * tool_input, permission_mode, cwd, ... }), or null to let the call through.
  * `readFile` gives a file's current content ("" when it does not exist), for
- * the diff of Edit and MultiEdit. An input that is not an object throws; any
+ * the diff of Edit and MultiEdit. A file outside every checkout counts for
+ * nothing (outsideCheckouts()). An input that is not an object throws; any
  * other error asks when the call names a guarded file.
  */
 export function findingOf(input, { readFile = readCurrent } = {}) {
@@ -2987,6 +4020,7 @@ export function findingOf(input, { readFile = readCurrent } = {}) {
     }
     if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
       const path = normalise(String(args.file_path ?? ""));
+      if (outsideCheckouts(path, input.cwd)) return null;
       const before = lf(readFile(path));
       return fileChange(
         path,

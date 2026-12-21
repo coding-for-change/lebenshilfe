@@ -59,6 +59,13 @@ const actions = vi.hoisted(() => ({
       }) => Promise<Ok>
     >(),
   deleteAbsenceAction: vi.fn<(id: string) => Promise<Ok>>(),
+  updateAbsenceNoteAction:
+    vi.fn<
+      (
+        id: string,
+        input: { version: string; note: string | null },
+      ) => Promise<Ok>
+    >(),
 }));
 vi.mock("../../actions", () => actions);
 vi.mock("sonner", () => ({
@@ -416,6 +423,130 @@ describe("DayQuickAddSection", () => {
     });
   });
 
+  // "Notiz bearbeiten" (decided 2026-12-21): the note of the day's sick day,
+  // with the version the calendar showed, so the server can refuse a save
+  // after someone else's change (tests/db/child-absence-note.test.ts).
+  describe("sick-day note", () => {
+    const VERSION = "2026-10-22T06:30:00.000Z";
+    const sickDay: SerializedAbsence = {
+      id: "absence-1",
+      version: VERSION,
+      date: DATE,
+      note: "Fieber",
+    };
+    const EDIT = "Notiz bearbeiten";
+
+    async function openNote(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole("button", { name: EDIT }));
+      return screen.findByRole("dialog", { name: EDIT });
+    }
+
+    it("shows the stored note and saves the changed one, trimmed, with the version it showed", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+
+      const dialog = await openNote(user);
+      expect(
+        within(dialog).getByText("Krankheitstag am 22.10.2026"),
+      ).toBeInTheDocument();
+      const note = within(dialog).getByLabelText("Notiz");
+      expect(note).toHaveValue("Fieber");
+      await user.clear(note);
+      await user.type(note, "  Arzttermin  ");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Speichern" }),
+      );
+
+      expect(actions.updateAbsenceNoteAction).toHaveBeenCalledWith(
+        "absence-1",
+        { version: VERSION, note: "Arzttermin" },
+      );
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Notiz gespeichert.");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("clears the note when the text is removed", async () => {
+      const { user } = renderDay({ absence: sickDay });
+
+      const dialog = await openNote(user);
+      await user.clear(within(dialog).getByLabelText("Notiz"));
+      await user.type(within(dialog).getByLabelText("Notiz"), "   ");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Speichern" }),
+      );
+
+      expect(actions.updateAbsenceNoteAction).toHaveBeenCalledWith(
+        "absence-1",
+        { version: VERSION, note: null },
+      );
+    });
+
+    it("keeps the dialog open with the server's refusal, and reports no change", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+      const refusal =
+        "Die Notiz wurde inzwischen geändert. Bitte die Ansicht neu laden.";
+      actions.updateAbsenceNoteAction.mockResolvedValueOnce({
+        ok: false,
+        error: refusal,
+      });
+
+      const dialog = await openNote(user);
+      await user.type(within(dialog).getByLabelText("Notiz"), ", Husten");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Speichern" }),
+      );
+
+      expect(await within(dialog).findByText(refusal)).toBeInTheDocument();
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue(
+        "Fieber, Husten",
+      );
+      expect(onChanged).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it("saves nothing when cancelled, and starts again from the stored note", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+
+      let dialog = await openNote(user);
+      await user.type(within(dialog).getByLabelText("Notiz"), " und Husten");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Abbrechen" }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      dialog = await openNote(user);
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue("Fieber");
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      expect(actions.updateAbsenceNoteAction).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+    });
+
+    it("opens with an empty note for a sick day without one", async () => {
+      const { user } = renderDay({ absence: { ...sickDay, note: null } });
+
+      const dialog = await openNote(user);
+
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue("");
+    });
+
+    it("is offered on the sick day only, not on a Zuweisung or a day without a sick day", async () => {
+      const assignment: SerializedAssignment = {
+        id: "assignment-1",
+        profileId: "profile-1",
+        userName: "Testperson Eins",
+        weekday: WEEKDAY,
+        startTime: "00:00",
+        endTime: "23:59",
+      };
+      renderDay({ assignments: [assignment] });
+
+      expect(screen.getByText("Testperson Eins")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: EDIT })).toBeNull();
+    });
+  });
+
   it("saves nothing when the admin goes back or closes the menu, and opens it again at the choice", async () => {
     const { user, onChanged } = renderDay();
 
@@ -455,6 +586,7 @@ describe("DayQuickAddSection", () => {
     };
     const absence: SerializedAbsence = {
       id: "absence-1",
+      version: "2026-10-01T08:00:00.000Z",
       date: DATE,
       note: null,
     };

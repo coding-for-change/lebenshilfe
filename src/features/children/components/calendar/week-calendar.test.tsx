@@ -416,7 +416,14 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
 
   it("shows Vertretungen, sick days and holidays under their own weekday", async () => {
     const { user, desktop } = renderCalendar("2026-10-21T08:00:00Z", {
-      absences: [{ id: "absence-1", date: "2026-10-27", note: null }],
+      absences: [
+        {
+          id: "absence-1",
+          version: "2026-10-01T08:00:00.000Z",
+          date: "2026-10-27",
+          note: null,
+        },
+      ],
       vertretungen: [vertretung("2026-10-26")],
       holidays: [
         {
@@ -1072,7 +1079,14 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
 
   it("removes a sick day and a Zuweisung of the picked day by touch", async () => {
     const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
-      absences: [{ id: "absence-1", date: "2026-10-19", note: null }],
+      absences: [
+        {
+          id: "absence-1",
+          version: "2026-10-01T08:00:00.000Z",
+          date: "2026-10-19",
+          note: null,
+        },
+      ],
       assignments: [
         {
           id: "assignment-1",

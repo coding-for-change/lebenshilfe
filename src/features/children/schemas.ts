@@ -151,6 +151,17 @@ export const AbsenceSchema = z.object({
 });
 export type AbsenceInput = z.infer<typeof AbsenceSchema>;
 
+/**
+ * An admin's change of a sick day's note ("Notiz bearbeiten"): the note of a
+ * sick report, with its limit (AbsenceSchema), sent every time; an empty one
+ * clears it. `version` is the sick day as the dialog showed it (entryVersion),
+ * so a dialog opened before another change can't overwrite that change.
+ */
+export const UpdateAbsenceNoteSchema = AbsenceSchema.pick({ note: true })
+  .required()
+  .extend({ version: entryVersionSchema });
+export type UpdateAbsenceNoteInput = z.infer<typeof UpdateAbsenceNoteSchema>;
+
 export const VertretungSchema = z.object({
   childId: z.string().min(1),
   substituteProfileId: z.string().min(1),

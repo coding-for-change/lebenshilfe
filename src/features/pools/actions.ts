@@ -9,6 +9,7 @@ import {
   SetPoolAssistantsSchema,
   SetPoolChildrenSchema,
   type CreatePoolInput,
+  type DeletePoolInput,
   type UpdatePoolInput,
 } from "./schemas";
 
@@ -30,12 +31,16 @@ export const updatePoolAction = serverAction(
   },
 );
 
-export const deletePoolAction = serverAction(async (id: string) => {
-  await requireAdmin();
-  await PoolsFacade.delete(id);
-  revalidatePath(ROUTE);
-  return { success: true as const };
-});
+// `input.confirmation` is the sentence the admin typed; the deletion checks it
+// whenever the pool has signed hours.
+export const deletePoolAction = serverAction(
+  async (id: string, input?: DeletePoolInput) => {
+    await requireAdmin();
+    await PoolsFacade.delete(id, input);
+    revalidatePath(ROUTE);
+    return { success: true as const };
+  },
+);
 
 export const setPoolChildrenAction = serverAction(
   async (input: { poolId: string; childIds: string[] }) => {

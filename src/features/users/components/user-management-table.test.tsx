@@ -92,4 +92,36 @@ describe("UserManagementTable on a device set to New York time", () => {
 
     expect(screen.getAllByText("Testperson Zwei (Sie)")).toHaveLength(2);
   });
+
+  // The invited person signs up with the name on the invitation and cannot
+  // change it (decision A2), so the admin must be able to check it before.
+  it("shows an open invitation by the name it was sent with, in the table and in the cards", () => {
+    render(
+      <UserManagementTable
+        users={[self]}
+        invitations={[
+          {
+            id: "invitation-1",
+            email: "alex@example.test",
+            name: "Alex Admin",
+            role: Role.ADMIN,
+            createdAt: "2026-12-01T09:00:00.000Z",
+          },
+          // Sent before the name was stored.
+          {
+            id: "invitation-2",
+            email: "alt@example.test",
+            name: null,
+            role: Role.ADMIN,
+            createdAt: "2026-12-01T09:00:00.000Z",
+          },
+        ]}
+        ownerCount={1}
+        currentUser={{ id: self.id, role: Role.OWNER }}
+      />,
+    );
+
+    expect(screen.getAllByText("Alex Admin")).toHaveLength(2);
+    expect(screen.getAllByText("Ausstehende Einladung")).toHaveLength(2);
+  });
 });

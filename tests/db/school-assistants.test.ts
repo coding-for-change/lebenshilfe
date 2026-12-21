@@ -264,9 +264,11 @@ describeDb("Schulbegleiter create and edit", () => {
       ]);
 
       const invitation = await prisma.invitation.findFirstOrThrow();
+      // No name on the invitation: sign-up reads it from the profile.
       expect(invitation).toMatchObject({
         email: "erika.beispiel@example.test",
         role: Role.SCHOOL_ASSISTANT,
+        name: null,
         isUsed: false,
         expiresAt: new Date(NOW.getTime() + SEVEN_DAYS),
       });

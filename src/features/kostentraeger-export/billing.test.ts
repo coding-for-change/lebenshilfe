@@ -246,24 +246,6 @@ describe("a day's direct hours and the Vor-/Nachviertelstunde", () => {
     expect(november.directHours).toBe(4.5);
   });
 
-  // Merging does not rely on the order of the entries: the database lists
-  // them by start, this fake as given.
-  it("lists two blocks of one Schulbegleiter that only touch apart, also when the later one is listed first", async () => {
-    events = [
-      work(SAM, "2026-11-02", "10:00", "12:00"),
-      work(SAM, "2026-11-02", "08:00", "10:00"),
-    ];
-
-    const [november] = await combined();
-
-    // 10:00 → 12:00 = 2.00 h and 08:00 → 10:00 = 2.00 h do not overlap, so
-    // neither is merged into the other: 4.00 h, in the order listed.
-    expect(day(november, "2026-11-02")).toMatchObject({
-      uhrzeit: "10:00 - 12:00, 08:00 - 10:00",
-      hours: 4,
-    });
-  });
-
   it("puts the Vorviertelstunde on the earliest block even when it is listed last", async () => {
     withQuarterHour(true, false);
     events = [

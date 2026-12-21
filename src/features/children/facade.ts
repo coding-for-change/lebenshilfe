@@ -87,6 +87,7 @@ import {
   findHolidayOfPool,
   findOverlappingEntries,
   listOpenCorrectionsOf,
+  findHandedOverMonthOf,
   listOtherLiveVersions,
   runInChildTransaction,
   runInEntryTransaction,
@@ -264,12 +265,36 @@ async function checkCorrectionTakeBack(
   correction: Event | null,
   db?: Db,
   cannot: string = CANNOT_TAKE_BACK,
+  forSchulbegleiter = false,
 ): Promise<{ predecessor: Event } | { refusal: string }> {
   if (!correction) return { refusal: "Eintrag nicht gefunden." };
-  const refuse = (why: string) => ({ refusal: `${cannot} ${why}` });
-  if (correction.deleted) return refuse("Sie ist gelöscht.");
+  // The reasons speak to whoever withdraws: an admin is told what to clear up,
+  // the Schulbegleiter whom to turn to ("Ablehnen", #414).
+  const toAdmin = (why: string) => `${cannot} ${why}`;
+  const refuse = (why: string) => ({
+    refusal: toAdmin(
+      forSchulbegleiter
+        ? `${why} Bitte wenden Sie sich an die Verwaltung.`
+        : why,
+    ),
+  });
+  if (correction.deleted) {
+    return {
+      refusal: toAdmin(
+        forSchulbegleiter
+          ? "Die Verwaltung hat die Korrektur inzwischen zurückgenommen."
+          : "Sie ist gelöscht.",
+      ),
+    };
+  }
   if (correction.signatureKey) {
-    return refuse("Die Schulbegleitung hat sie schon bestätigt.");
+    return {
+      refusal: toAdmin(
+        forSchulbegleiter
+          ? "Sie haben die Korrektur bereits bestätigt."
+          : "Die Schulbegleitung hat sie schon bestätigt.",
+      ),
+    };
   }
   const predecessor = correction.replacesEventId
     ? await findEventById(correction.replacesEventId, db)
@@ -299,9 +324,13 @@ async function checkCorrectionTakeBack(
     db,
   );
   if (overlapping.length > 0) {
-    return refuse(
-      "Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.",
-    );
+    return {
+      refusal: toAdmin(
+        forSchulbegleiter
+          ? "Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte wenden Sie sich an die Verwaltung."
+          : "Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte zuerst klären.",
+      ),
+    };
   }
   return { predecessor };
 }
@@ -334,7 +363,12 @@ async function withdrawCorrection(
     ) {
       throw new UserError("Eintrag nicht gefunden.");
     }
-    const check = await checkCorrectionTakeBack(correction, tx, cannot);
+    const check = await checkCorrectionTakeBack(
+      correction,
+      tx,
+      cannot,
+      schulbegleiterId !== undefined,
+    );
     if ("refusal" in check) throw new UserError(check.refusal);
     if (
       schulbegleiterId !== undefined &&
@@ -928,21 +962,32 @@ export const ChildrenFacade = {
    * What a restore of `id` would withdraw (#396): the other live versions of
    * the entry, with who they belong to, their day and times, whether they are
    * signed (confirmed) and whether they are a correction. The admin's restore
-   * question names them; an empty list leaves it as it is.
+   * question names them; an empty list leaves it as it is. Also the month of
+   * the restored entry when its Schulbegleiter has already handed it over to
+   * the teacher: the restored entry is not in the month sum they signed, so
+   * the question says so (a warning only, the restore stays allowed).
    */
   async previewRestoreWorkEventAsAdmin(id: string) {
     const versions = await listOtherLiveVersions(id);
-    return versions.map(
-      (v): RestoreWithdrawal => ({
-        id: v.id,
-        userName: v.user.name,
-        date: formatIsoDateUtc(v.date),
-        startTime: v.startTime,
-        endTime: v.endTime,
-        confirmed: v.signatureKey !== null,
-        isCorrection: v.replacesEventId !== null,
-      }),
-    );
+    const entry = await findEventById(id);
+    const handedOverMonth =
+      entry && isBilledEntryType(entry.type)
+        ? await findHandedOverMonthOf(entry.userId, entry.date)
+        : null;
+    return {
+      withdrawals: versions.map(
+        (v): RestoreWithdrawal => ({
+          id: v.id,
+          userName: v.user.name,
+          date: formatIsoDateUtc(v.date),
+          startTime: v.startTime,
+          endTime: v.endTime,
+          confirmed: v.signatureKey !== null,
+          isCorrection: v.replacesEventId !== null,
+        }),
+      ),
+      handedOverMonth,
+    };
   },
 
   /**

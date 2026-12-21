@@ -157,7 +157,9 @@ export async function runInEntryTransaction<T>(
  * entry the Schulbegleiter withdrew could be taken back, and the withdrawn
  * hours would count again with the old signature (review of #380, D1).
  * The entry keeps its Schulbegleiter: `input.userId` is never written (the
- * facade refuses a different one).
+ * facade refuses a different one). It keeps its child, or for pool work its
+ * pool: a correction of signed pool work stays in the pool, so the pool
+ * export bills it once confirmed.
  */
 export async function updateWorkEventAsAdmin(
   existing: Event,
@@ -183,6 +185,7 @@ export async function updateWorkEventAsAdmin(
     const replacement = await tx.event.create({
       data: {
         childId: existing.childId,
+        poolId: existing.poolId,
         userId: existing.userId,
         type: existing.type,
         date: input.date

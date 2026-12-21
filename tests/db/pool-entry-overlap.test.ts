@@ -253,6 +253,38 @@ describeDb(
         expect(await databaseSnapshot()).toEqual(before);
       });
 
+      it("checks a correction of corrected pool work in the pool too", async () => {
+        const original = await signedEntry({ userId: sb.id, poolId: pool });
+        await signedEntry({
+          userId: sb.id,
+          poolId: pool,
+          startTime: "13:00",
+          endTime: "15:00",
+        });
+        actAs(admin);
+        ok(
+          await updateWorkEventAsAdminAction(original.id, {
+            version: await shownVersion(original.id),
+            endTime: "12:30",
+          }),
+        );
+        const correction = await prisma.event.findFirstOrThrow({
+          where: { replacesEventId: original.id },
+        });
+
+        expect(
+          await updateWorkEventAsAdminAction(correction.id, {
+            version: await shownVersion(correction.id),
+            endTime: "14:00",
+          }),
+        ).toEqual({ ok: false, error: takenForAdmin("13:00–15:00") });
+
+        expect(await liveEntries()).toEqual([
+          ["sb", "pool", "08:00–12:30"],
+          ["sb", "pool", "13:00–15:00"],
+        ]);
+      });
+
       it("corrects pool work over its own time, and restores it when nothing else has the time", async () => {
         // Unsigned (an admin's entry): the correction changes it in place.
         const entry = await createEntry({ userId: sb.id, poolId: pool });

@@ -5,6 +5,7 @@ import { Role } from "@/generated/prisma";
 import { confirmWorkEventsAction } from "@/features/timesheet/actions";
 import { CONFIRMATION_OUTDATED } from "@/features/timesheet/entries-awaiting-confirmation";
 import { TimesheetFacade } from "@/features/timesheet/facade";
+import { generatePoolExportAction } from "@/features/kostentraeger-export/actions";
 import {
   createWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
@@ -20,6 +21,7 @@ import {
   auditRecords,
   createChild,
   createEntry,
+  createPool,
   createUser,
   databaseSnapshot,
   describeDb,
@@ -29,7 +31,12 @@ import {
   shownVersion,
   shownEntries,
 } from "./helpers";
-import { billedInNovember, namedAssistant } from "./billing-fixtures";
+import {
+  NOVEMBER,
+  billedInNovember,
+  csvMonth,
+  namedAssistant,
+} from "./billing-fixtures";
 
 // An admin's corrections in the child's history change what the export bills.
 // Each test drives the corrections through the Server Actions, lets the
@@ -125,6 +132,47 @@ describeDb("admin corrections: what the export bills", () => {
       });
     },
   );
+
+  // A correction of signed pool work stays in the pool: otherwise, once
+  // confirmed, it would be billed by no export, and the pool would lose the
+  // hours.
+  it("keeps an admin's correction of pool work in its pool, and the pool export bills it once confirmed", async () => {
+    const pool = await createPool({ name: "Pool Nord" });
+    const original = await signedEntry({ userId: sb.id, poolId: pool.id });
+    actAs(admin);
+    ok(
+      await updateWorkEventAsAdminAction(original.id, {
+        version: await shownVersion(original.id),
+        endTime: "13:00",
+      }),
+    );
+
+    expect(await replacementOf(original.id)).toMatchObject({
+      poolId: pool.id,
+      childId: null,
+    });
+    expect(await confirmAllAsSchulbegleiter()).toEqual({
+      confirmedCount: 1,
+    });
+    actAs(admin);
+    const { files } = ok(
+      await generatePoolExportAction({
+        poolId: pool.id,
+        format: "csv",
+        scope: "combined",
+        from: NOVEMBER,
+        to: NOVEMBER,
+        embedSignatures: false,
+        exportWithoutUnsigned: false,
+      }),
+    );
+    expect(files).toHaveLength(1);
+    expect(csvMonth(files[0])).toEqual({
+      billedDays: [["Mo", "02.11.26", "08:00 - 13:00", "5,00", SB_NAME, ""]],
+      indirect: "",
+      total: "5,00",
+    });
+  });
 
   it("does not bill a correction that another Schulbegleiter confirms", async () => {
     const other = (await namedAssistant("Alex Anders")).user;

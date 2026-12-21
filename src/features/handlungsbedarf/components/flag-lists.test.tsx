@@ -5,7 +5,10 @@ import type { ProblemFlag } from "../schemas";
 // The Krankheitsfälle and Weitere Fälle of /admin/handlungsbedarf, since the
 // page also shows days before today (decided 2026-12-21): what happened on
 // an earlier day is told in the past tense, and a period that reaches past the
-// Stundenplan check's horizon says how far it is checked.
+// Stundenplan check's horizon says how far it is checked. Work outside the
+// Stundenplan and two Schulbegleiter at once (decided 2026-12-21) name the
+// Schulbegleiter, the day with its weekday, the times, and the plan compared
+// with: today's, as the Stundenplan keeps no history.
 
 vi.mock("@/features/children/actions", () => ({
   createVertretungAction: vi.fn(),
@@ -164,5 +167,110 @@ describe("OtherFlagsList", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(HORIZON_NOTE)).toBeInTheDocument();
+  });
+});
+
+describe("OtherFlagsList: work outside the Stundenplan and two at once", () => {
+  const day = { date: "2026-12-14", childId: "c1", childName: "Mia Testkind" };
+  const outside = {
+    kind: "WORK_OUTSIDE_SCHEDULE",
+    ...day,
+    workEventId: "e1",
+    sbUserId: "u1",
+    sbName: "Anna Schmidt",
+  } as const;
+  const flags: OtherFlag[] = [
+    {
+      ...outside,
+      startTime: "07:45",
+      endTime: "10:00",
+      minutesOutside: 15,
+      plan: {
+        kind: "blocks",
+        blocks: [{ startTime: "08:00", endTime: "12:00" }],
+      },
+    },
+    {
+      ...outside,
+      startTime: "08:00",
+      endTime: "15:00",
+      minutesOutside: 60,
+      plan: {
+        kind: "blocks",
+        blocks: [
+          { startTime: "08:00", endTime: "12:00" },
+          { startTime: "13:00", endTime: "15:00" },
+        ],
+      },
+    },
+    {
+      ...outside,
+      startTime: "08:00",
+      endTime: "12:00",
+      minutesOutside: 240,
+      plan: { kind: "none" },
+    },
+    {
+      ...outside,
+      startTime: "08:00",
+      endTime: "09:15",
+      minutesOutside: 75,
+      plan: { kind: "holiday", name: "Herbstferien" },
+    },
+    {
+      ...outside,
+      startTime: "08:00",
+      endTime: "08:01",
+      minutesOutside: 1,
+      plan: { kind: "holiday", name: null },
+    },
+    {
+      kind: "TWO_SCHULBEGLEITER_AT_ONCE",
+      ...day,
+      schulbegleiter: [
+        { userId: "u1", name: "Anna Schmidt" },
+        { userId: "u2", name: "Ben Kurz" },
+      ],
+      sharedTime: [
+        { startTime: "09:00", endTime: "10:00" },
+        { startTime: "11:00", endTime: "12:00" },
+      ],
+    },
+  ];
+
+  it("names the Schulbegleiter, the times, the minutes outside and the plan compared with", () => {
+    render(
+      <OtherFlagsList
+        flags={flags}
+        periodTo={TODAY}
+        today={TODAY}
+      />,
+    );
+
+    expect(hints()).toEqual([
+      "Anna Schmidt · 07:45–10:00 · 15 Min. außerhalb (aktueller Plan 08:00–12:00)",
+      "Anna Schmidt · 08:00–15:00 · 1 Std. außerhalb (aktueller Plan 08:00–12:00, 13:00–15:00)",
+      "Anna Schmidt · 08:00–12:00 · 4 Std. außerhalb (aktuell kein Stundenplan)",
+      "Anna Schmidt · 08:00–09:15 · 1 Std. 15 Min. außerhalb, schulfrei (Herbstferien)",
+      "Anna Schmidt · 08:00–08:01 · 1 Min. außerhalb, schulfrei",
+      "Anna Schmidt und Ben Kurz · gleichzeitig 09:00–10:00, 11:00–12:00",
+    ]);
+  });
+
+  it("shows the child, the day with its weekday and what kind of item it is", () => {
+    render(
+      <OtherFlagsList
+        flags={flags}
+        periodTo={TODAY}
+        today={TODAY}
+      />,
+    );
+
+    const [first] = screen.getAllByRole("listitem");
+    expect(first).toHaveTextContent("Mia Testkind");
+    expect(first).toHaveTextContent("Mo 14.12.2026");
+    expect(screen.getAllByText("Außerhalb Stundenplan")).toHaveLength(5);
+    expect(screen.getAllByText("Zwei SB gleichzeitig")).toHaveLength(1);
+    expect(screen.queryAllByRole("link")).toEqual([]);
   });
 });

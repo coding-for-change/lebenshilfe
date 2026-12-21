@@ -112,14 +112,14 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-19
 - **Decision:** Overlapping entries of two different Schulbegleiter for the same child stay allowed. They show in Handlungsbedarf until an admin signs them off ([#423]), also once the "Tandem" checkbox is gone ([#453]).
 - **Why:** Depending on the organisation, two people may supervise one child together.
-- **Status:** Kept: [#478] still allows them. The Handlungsbedarf part is planned in [#423]. How such days are billed is an open question for the partner organisation ([#453]).
+- **Status:** Kept: [#478] still allows them. They show in Handlungsbedarf for the chosen period ("Zwei Schulbegleiter gleichzeitig beim Kind", built for [#423]); signing them off is still planned in [#423]. How such days are billed is an open question for the partner organisation ([#453]).
 
 ### No direct work on a public or school holiday
 
 - **Date:** 2026-12-19 (first decided 2026-12-18)
 - **Decision:** Direct work on a public holiday or a school holiday of the child's school is refused, for Schulbegleiter and admins, also when a correction moves an entry onto such a day. The message names the holiday. Public and school holidays are the same thing in the data: entries of the school's holiday plan. Pool work is refused the same way on a holiday of the pool's school (decided 2026-12-21, see "What the holiday check leaves alone").
 - **Why:** The child has no school that day.
-- **Status:** Built in the fix of [#424]: the Schulbegleiter's work entry, a Vertretung with a matched name and the admin's assignment of a Vertretung request, the admin's new entry and a correction that moves a work entry to another day. The entry forms show the day as off before anything is signed. Entries already stored on such days are not touched; they are to show in Handlungsbedarf ([#423]).
+- **Status:** Built in the fix of [#424]: the Schulbegleiter's work entry, a Vertretung with a matched name and the admin's assignment of a Vertretung request, the admin's new entry and a correction that moves a work entry to another day. The entry forms show the day as off before anything is signed. Entries already stored on such days are not touched; direct work for a child on such a day shows in Handlungsbedarf as work outside the Stundenplan, "schulfrei (…)" (built for [#423]).
 
 ### Indirect hours on a holiday, and direct work on a child's sick day, are allowed but flagged
 
@@ -140,7 +140,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-21 (decided by the developer)
 - **Decision:** The holiday check covers the ways new direct work is made or moved to another day. Pool work is checked like direct work for a child, against the holiday plan of the pool's school: the Schulbegleiter's pool entry and a correction that moves pool work to another day are refused with the same message, and the entry form shows the day as off before anything is signed; a pool whose school has no plan refuses nothing (B1). For children and pools alike, the check leaves a restore, taking back or rejecting a correction, and a correction that keeps the entry's day, so an entry stored before the rule can still be corrected; such entries show in Handlungsbedarf ([#423]) (B2). Of nested holidays, the message names the one that starts last, so the 3rd of October in the autumn holidays is named as the public holiday (B3). A Vertretung whose name matches no child is checked when the admin assigns it. Plan and holiday names are free text and go into the audit log only as present or changed. Changed 2026-12-21: pool work was left unchecked (proposed in the fix of [#424]).
 - **Why:** A pool's school has the same days off as its children. A restore or a take-back brings back what was stored before, and an entry on its own day must stay correctable.
-- **Status:** Decided. Built in the fix of [#424]; the check of pool work in [#511]. The Handlungsbedarf part is planned in [#423].
+- **Status:** Decided. Built in the fix of [#424]; the check of pool work in [#511]. The Handlungsbedarf part is built for direct work for a child (work outside the Stundenplan, built for [#423]) and still planned for pool work ([#423]).
 
 ### A signature that can't be loaded gives a warning
 
@@ -450,12 +450,19 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** Work is booked for today or earlier, so past problems must be visible; a block repeats every week for ever, so without bounds a long period would list it thousands of times (with a year of data, 1900 to 9999 took 17.7 s and listed 2.1 million items before, 45 ms and 929 items after).
 - **Status:** Built in [#535].
 
+### Work outside the Stundenplan, and two Schulbegleiter at once
+
+- **Date:** 2026-12-21
+- **Decision:** Two kinds of "Weitere Fälle" replace "more hours booked than the Stundenplan has" (the day's total against the Stundenplan's, 30 minutes tolerated). "Einsatz außerhalb des Stundenplans" is one item per entry of direct work for a child (a Vertretung included; indirect hours and pool work are not checked) with time outside the child's Stundenplan blocks of that weekday. There is no tolerance: one minute counts. Time between two blocks is outside (08:00–15:00 with blocks 08:00–12:00 and 13:00–15:00: 60 minutes). A day without any block, and a public or school holiday of the child's school, is outside in full. The item names the Schulbegleiter, the child, the day with its weekday, the booked time, the minutes outside and the plan of that day: "Anna Schmidt · 07:45–10:00 · 15 Min. außerhalb (aktueller Plan 08:00–12:00)", "(aktuell kein Stundenplan)" or ", schulfrei (Herbstferien)". It compares with the Stundenplan as it is today, also for earlier days and for a Vertretung (not with the Vertretung's own times), because the Stundenplan keeps no history yet ([#516], [#521] would change that); "aktueller Plan" says so. "Zwei Schulbegleiter gleichzeitig beim Kind" is one item per pair of different Schulbegleiter and day whose direct work for the same child overlaps (touching ends don't count), with both names and the time they shared ("Anna Schmidt und Ben Kurz · gleichzeitig 09:00–10:00"); three at once are three pairs. Both read every live entry, each once (a deleted, withdrawn or replaced version is not live), signed or not: an admin's correction the Schulbegleiter has not confirmed yet counts. An entry without a real span (no times, an end not after its start, a time that doesn't exist, [#399]) lasts no time, as the export bills it, so it is never outside the plan nor at the same time as another. Both follow the chosen period. There is no "Geprüft" button yet ([#423]).
+- **Why:** The Einsatznachweis shows the raw times, so work at the wrong time of day, or a quarter hour every day, must not hide behind a daily total and its tolerance; unsigned entries are included so a problem shows before the entry is billed.
+- **Status:** Built for [#423], on top of [#535].
+
 ### What becomes an open item
 
 - **Date:** 2026-12-21 (first decided 2026-12-19)
 - **Decision:** Indirect hours for a child the Schulbegleiter neither supports nor covers by a Vertretung that day; indirect hours at the same time as the Schulbegleiter's direct work for another child (direct work with Ben 08:00–12:00, indirect hours for Lina 11:00–12:00); two Schulbegleiter with the same child at the same time; a correction the Schulbegleiter rejected; indirect hours on a public or school holiday; direct work on a day the child is reported sick (indirect hours that day are not flagged); a school without a holiday plan; Vertretungen a Schulbegleiter entered themselves, in two sections: those whose name isn't matched yet, and those matched but entered by the Schulbegleiter themselves (item 7 in [#423]); work outside the planned times (item 8).
 - **Why:** Each of these is allowed, but an admin should check it.
-- **Status:** Planned in [#423] (from [#412], [#414], [#424] and [#483]). Open: whether indirect hours for two different children at the same time become an item too; the partner organisation is asked first. Changed 2026-12-21: added indirect hours at the time of direct work for another child.
+- **Status:** Planned in [#423] (from [#412], [#414], [#424] and [#483]). Two Schulbegleiter with the same child at the same time, and work outside the planned times (item 8, also direct work on a holiday), show in the period view (see "Work outside the Stundenplan, and two Schulbegleiter at once"); keeping them as open items until an admin marks them handled is still planned. Open: whether indirect hours for two different children at the same time become an item too; the partner organisation is asked first. Changed 2026-12-21: added indirect hours at the time of direct work for another child.
 
 ### Indirect hours for any child stay allowed
 
@@ -867,5 +874,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#513]: https://github.com/coding-for-change/lebenshilfe/pull/513
 [#514]: https://github.com/coding-for-change/lebenshilfe/pull/514
 [#515]: https://github.com/coding-for-change/lebenshilfe/pull/515
+[#516]: https://github.com/coding-for-change/lebenshilfe/issues/516
 [#517]: https://github.com/coding-for-change/lebenshilfe/pull/517
+[#521]: https://github.com/coding-for-change/lebenshilfe/pull/521
 [#535]: https://github.com/coding-for-change/lebenshilfe/pull/535

@@ -1,18 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { CalendarClock, FileWarning, ShieldAlert } from "lucide-react";
-import type { IsoDate } from "@/lib/dates";
+import { CalendarClock, Clock, ShieldAlert, Users } from "lucide-react";
+import {
+  WEEKDAYS_SHORT,
+  parseIsoDate,
+  weekdayIndex,
+  type IsoDate,
+} from "@/lib/dates";
+import { schoolOffLabel } from "@/lib/school-holiday";
 import { cn, formatDate } from "@/lib/utils";
 import { SCHEDULE_HORIZON_DAYS, scheduleHorizon } from "../period";
 import type { ProblemFlag } from "../schemas";
+import type { DayPlan, TimeSpan } from "../work-checks";
 
 type OtherFlag = Extract<
   ProblemFlag,
   {
     kind:
       | "SCHEDULE_BLOCK_UNASSIGNED"
-      | "BOOKED_HOURS_OVER_SCHEDULE"
+      | "WORK_OUTSIDE_SCHEDULE"
+      | "TWO_SCHULBEGLEITER_AT_ONCE"
       | "MISSING_SCHWEIGEPFLICHT";
   }
 >;
@@ -25,17 +33,40 @@ type Props = {
   today: IsoDate;
 };
 
-function formatGermanDate(iso: string): string {
+/** "Mo 14.12.2026" */
+function formatDayWithWeekday(iso: string): string {
   const [y, m, d] = iso.split("-");
-  return `${d}.${m}.${y}`;
+  return `${WEEKDAYS_SHORT[weekdayIndex(parseIsoDate(iso))]} ${d}.${m}.${y}`;
 }
 
-function formatMinutes(min: number): string {
+/** "15 Min.", "4 Std.", "1 Std. 15 Min." */
+function formatLength(min: number): string {
   const h = Math.floor(min / 60);
   const m = min % 60;
-  if (h === 0) return `${m} min`;
-  if (m === 0) return `${h} h`;
-  return `${h} h ${m} min`;
+  if (h === 0) return `${m} Min.`;
+  if (m === 0) return `${h} Std.`;
+  return `${h} Std. ${m} Min.`;
+}
+
+/** "08:00–12:00, 13:00–15:00" */
+function formatSpans(spans: TimeSpan[]): string {
+  return spans.map((s) => `${s.startTime}–${s.endTime}`).join(", ");
+}
+
+/**
+ * What follows "außerhalb": the plan the entry was compared with. The
+ * Stundenplan keeps no history, so it is today's ("aktueller Plan"), also
+ * for an earlier day.
+ */
+function planSuffix(plan: DayPlan): string {
+  switch (plan.kind) {
+    case "blocks":
+      return ` (aktueller Plan ${formatSpans(plan.blocks)})`;
+    case "none":
+      return " (aktuell kein Stundenplan)";
+    case "holiday":
+      return `, ${schoolOffLabel(plan.name)}`;
+  }
 }
 
 export function OtherFlagsList({ flags, periodTo, today }: Props) {
@@ -110,7 +141,7 @@ function FlagRow({ flag }: { flag: OtherFlag }) {
           <span className="font-medium">{flag.childName}</span>
           {flag.kind !== "MISSING_SCHWEIGEPFLICHT" ? (
             <span className="text-xs text-muted-foreground tabular-nums">
-              {formatGermanDate(flag.date)}
+              {formatDayWithWeekday(flag.date)}
             </span>
           ) : null}
           <SeverityBadge kind={flag.kind} />
@@ -123,41 +154,38 @@ function FlagRow({ flag }: { flag: OtherFlag }) {
   );
 }
 
+const ICONS = {
+  SCHEDULE_BLOCK_UNASSIGNED: {
+    Icon: CalendarClock,
+    color: "text-muted-foreground",
+  },
+  WORK_OUTSIDE_SCHEDULE: { Icon: Clock, color: "text-amber-500" },
+  TWO_SCHULBEGLEITER_AT_ONCE: { Icon: Users, color: "text-amber-500" },
+  MISSING_SCHWEIGEPFLICHT: { Icon: ShieldAlert, color: "text-red-500" },
+} satisfies Record<OtherFlag["kind"], unknown>;
+
+const NEUTRAL = "bg-muted/40 text-muted-foreground border-muted-foreground/30";
+const WARNING =
+  "bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-500/30";
+const URGENT = "bg-red-500/15 text-red-900 dark:text-red-200 border-red-500/30";
+
+const BADGES = {
+  SCHEDULE_BLOCK_UNASSIGNED: { label: "Stundenplan ohne SB", classes: NEUTRAL },
+  WORK_OUTSIDE_SCHEDULE: { label: "Außerhalb Stundenplan", classes: WARNING },
+  TWO_SCHULBEGLEITER_AT_ONCE: {
+    label: "Zwei SB gleichzeitig",
+    classes: WARNING,
+  },
+  MISSING_SCHWEIGEPFLICHT: { label: "Schweigepflicht fehlt", classes: URGENT },
+} satisfies Record<OtherFlag["kind"], { label: string; classes: string }>;
+
 function FlagIcon({ kind }: { kind: OtherFlag["kind"] }) {
-  const Icon =
-    kind === "SCHEDULE_BLOCK_UNASSIGNED"
-      ? CalendarClock
-      : kind === "BOOKED_HOURS_OVER_SCHEDULE"
-        ? FileWarning
-        : ShieldAlert;
-  const colorClass =
-    kind === "MISSING_SCHWEIGEPFLICHT"
-      ? "text-red-500"
-      : kind === "BOOKED_HOURS_OVER_SCHEDULE"
-        ? "text-amber-500"
-        : "text-muted-foreground";
-  return <Icon className={cn("mt-0.5 size-5 shrink-0", colorClass)} />;
+  const { Icon, color } = ICONS[kind];
+  return <Icon className={cn("mt-0.5 size-5 shrink-0", color)} />;
 }
 
 function SeverityBadge({ kind }: { kind: OtherFlag["kind"] }) {
-  const { label, classes } =
-    kind === "SCHEDULE_BLOCK_UNASSIGNED"
-      ? {
-          label: "Stundenplan ohne SB",
-          classes:
-            "bg-muted/40 text-muted-foreground border-muted-foreground/30",
-        }
-      : kind === "BOOKED_HOURS_OVER_SCHEDULE"
-        ? {
-            label: "Über Stundenplan",
-            classes:
-              "bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-500/30",
-          }
-        : {
-            label: "Schweigepflicht fehlt",
-            classes:
-              "bg-red-500/15 text-red-900 dark:text-red-200 border-red-500/30",
-          };
+  const { label, classes } = BADGES[kind];
   return (
     <span
       className={cn(
@@ -179,14 +207,20 @@ function FlagHint({ flag }: { flag: OtherFlag }) {
           zugewiesen und keine Vertretung eingetragen.
         </>
       );
-    case "BOOKED_HOURS_OVER_SCHEDULE":
+    case "WORK_OUTSIDE_SCHEDULE":
       return (
         <>
-          {formatMinutes(flag.bookedMinutes)} gebucht, Stundenplan sieht{" "}
-          {formatMinutes(flag.scheduledMinutes)} vor (Differenz{" "}
-          {formatMinutes(flag.bookedMinutes - flag.scheduledMinutes)}).
+          {`${flag.sbName} · ${flag.startTime}–${flag.endTime} · ${formatLength(flag.minutesOutside)} außerhalb${planSuffix(flag.plan)}`}
         </>
       );
+    case "TWO_SCHULBEGLEITER_AT_ONCE": {
+      const [first, second] = flag.schulbegleiter;
+      return (
+        <>
+          {`${first.name} und ${second.name} · gleichzeitig ${formatSpans(flag.sharedTime)}`}
+        </>
+      );
+    }
     case "MISSING_SCHWEIGEPFLICHT":
       return <>Schweigepflichtsentbindung liegt noch nicht vor.</>;
   }

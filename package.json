@@ -79,7 +79,7 @@
     "eslint-plugin-boundaries": "^7.0.2",
     "husky": "^9.1.7",
     "jsdom": "^31.3.0",
-    "lint-staged": "^16.4.0",
+    "lint-staged": "^17.7.0",
     "prettier": "^3.8.1",
     "tailwindcss": "^4",
     "tsx": "^4.23.16",

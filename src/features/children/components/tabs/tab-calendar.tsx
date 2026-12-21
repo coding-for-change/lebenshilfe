@@ -3,10 +3,11 @@
 import { useRouter } from "next/navigation";
 import { KinderWeekCalendar } from "../calendar/week-calendar";
 import type { SerializedChild } from "../../serialize";
+import type { PlanPersonOption } from "../calendar/block-dialog";
 
 type Props = {
   child: SerializedChild;
-  schoolAssistantOptions: { id: string; name: string }[];
+  schoolAssistantOptions: PlanPersonOption[];
 };
 
 export function TabCalendar({ child, schoolAssistantOptions }: Props) {
@@ -16,11 +17,9 @@ export function TabCalendar({ child, schoolAssistantOptions }: Props) {
     <KinderWeekCalendar
       childId={child.id}
       childLabel={`${child.firstName} ${child.lastName}`}
-      schedules={child.schedules}
-      assignments={child.assignments}
+      plan={child.plan}
       absences={child.absences}
       holidays={child.school?.holidays ?? []}
-      vertretungen={child.vertretungen}
       schoolAssistantOptions={schoolAssistantOptions}
       onChanged={() => router.refresh()}
     />

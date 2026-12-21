@@ -1,6 +1,17 @@
 import type { IsoDate } from "@/lib/dates";
+import { blockOn, planOn, type PlanBlock } from "@/lib/block-plan";
 import { formatIsoDateUtc } from "@/lib/utils";
 import type { ChildWithRelations } from "./services";
+
+/**
+ * The child's Stundenplan blocks with their whole history (#516), and the
+ * people they name: profile id → name and linked account (null while the
+ * invitation is open).
+ */
+export type SerializedPlan = {
+  blocks: PlanBlock[];
+  people: Record<string, { name: string; userId: string | null }>;
+};
 
 export type SerializedAssignment = {
   id: string;
@@ -91,7 +102,86 @@ export type SerializedChild = {
   schedules: SerializedSchedule[];
   absences: SerializedAbsence[];
   vertretungen: SerializedVertretung[];
+  plan: SerializedPlan;
 };
+
+const isoOrNull = (d: Date | null) => (d === null ? null : formatIsoDateUtc(d));
+
+export function serializePlan(
+  blocks: ChildWithRelations["scheduleBlocks"],
+): SerializedPlan {
+  const people: SerializedPlan["people"] = {};
+  const person = (
+    profileId: string,
+    profile: { name: string; userId: string | null },
+  ) => {
+    people[profileId] = { name: profile.name, userId: profile.userId };
+    return profileId;
+  };
+  return {
+    blocks: blocks.map((b) => ({
+      id: b.id,
+      childId: b.childId,
+      weekday: b.weekday,
+      versions: b.versions.map((v) => ({
+        validFrom: isoOrNull(v.validFrom),
+        validUntil: isoOrNull(v.validUntil),
+        startTime: v.startTime,
+        endTime: v.endTime,
+      })),
+      covers: b.covers.map((c) => ({
+        profileId: person(c.profileId, c.profile),
+        validFrom: isoOrNull(c.validFrom),
+        validUntil: isoOrNull(c.validUntil),
+      })),
+      exceptions: b.exceptions.map((e) => ({
+        id: e.id,
+        date: formatIsoDateUtc(e.date),
+        startTime: e.startTime,
+        endTime: e.endTime,
+        cancelled: e.cancelled,
+        coverOverride: e.coverOverride,
+        profileIds: e.covers.map((c) => person(c.profileId, c.profile)),
+      })),
+    })),
+    people,
+  };
+}
+
+/**
+ * The names of the people who cover the child in the regular plan of
+ * `date` (#516), each once: how the admin tells children with the same name
+ * apart.
+ */
+export function regularPeopleOn(plan: SerializedPlan, date: IsoDate): string[] {
+  const names = planOn(plan.blocks, date).flatMap((block) =>
+    block.regularProfileIds.map((id) => plan.people[id]?.name ?? ""),
+  );
+  return [...new Set(names)].filter((name) => name !== "");
+}
+
+/**
+ * "userId|YYYY-MM-DD" for every Vertretung of the plan: a person an
+ * exception names on a date who is not in the block's regular plan. People
+ * without an account (invitation open) have no entries to mark and are left
+ * out.
+ */
+export function vertretungKeysOf(plan: SerializedPlan): Set<string> {
+  const keys = new Set<string>();
+  for (const block of plan.blocks) {
+    for (const e of block.exceptions) {
+      const day = blockOn(block, e.date);
+      if (!day?.isVertretung) continue;
+      for (const id of day.profileIds) {
+        const userId = plan.people[id]?.userId;
+        if (userId && !day.regularProfileIds.includes(id)) {
+          keys.add(`${userId}|${e.date}`);
+        }
+      }
+    }
+  }
+  return keys;
+}
 
 export function serializeChild(c: ChildWithRelations): SerializedChild {
   return {
@@ -163,5 +253,6 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
       startTime: v.startTime,
       endTime: v.endTime,
     })),
+    plan: serializePlan(c.scheduleBlocks),
   };
 }

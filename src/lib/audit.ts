@@ -101,6 +101,13 @@ export const AUDIT_ACTIONS = [
   // A school's holiday plan assigned, switched or removed (decided
   // 2026-12-21): the plan's IDs before and after, never its name.
   "SCHOOL_HOLIDAY_PLAN_CHANGED",
+  // A child's Stundenplan blocks and who covers them (#516): which block,
+  // from when the change applies (scope and date), times and profile IDs
+  // before and after, never a name.
+  "SCHEDULE_BLOCK_CREATED",
+  "SCHEDULE_BLOCK_TIMES_CHANGED",
+  "SCHEDULE_BLOCK_COVER_CHANGED",
+  "SCHEDULE_BLOCK_REMOVED",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -117,7 +124,8 @@ export type AuditObjectType =
   | "Pool"
   | "HolidayPlan"
   | "HolidayPlanEntry"
-  | "School";
+  | "School"
+  | "ScheduleBlock";
 
 export type AuditDetails = Prisma.InputJsonObject;
 

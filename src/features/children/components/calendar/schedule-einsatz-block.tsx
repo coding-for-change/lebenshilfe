@@ -27,6 +27,8 @@ type Props = {
   outsideIds: ReadonlySet<string>;
   onDelete: () => void;
   onMove: (newStartHour: number, newEndHour: number) => void | Promise<void>;
+  /** A Stundenplan block (#516): a click opens its dialog instead. */
+  onEdit?: () => void;
 };
 
 export function ScheduleEinsatzBlock({
@@ -37,6 +39,7 @@ export function ScheduleEinsatzBlock({
   outsideIds,
   onDelete,
   onMove,
+  onEdit,
 }: Props) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [dragOffset, setDragOffset] = useState<number | null>(null);
@@ -61,7 +64,9 @@ export function ScheduleEinsatzBlock({
 
   const blockClasses = anyExceeds
     ? "z-0 bg-red-500/15 border border-red-500/40 text-red-900 dark:text-red-200"
-    : "z-0 bg-sky-500/15 border border-sky-500/40 text-sky-900 dark:text-sky-200";
+    : ev.vertretung
+      ? "z-0 bg-amber-500/15 border border-amber-500/60 text-amber-900 dark:text-amber-200"
+      : "z-0 bg-sky-500/15 border border-sky-500/40 text-sky-900 dark:text-sky-200";
 
   function handlePointerDown(e: React.PointerEvent<HTMLButtonElement>) {
     if (e.button !== 0) return;
@@ -91,7 +96,8 @@ export function ScheduleEinsatzBlock({
       if (dragged && lastOffset !== 0) {
         void onMove(ev.startHour + lastOffset, ev.endHour + lastOffset);
       } else if (!dragged) {
-        setPopoverOpen(true);
+        if (onEdit) onEdit();
+        else setPopoverOpen(true);
       }
     };
     target.addEventListener("pointermove", onMoveEv);
@@ -121,6 +127,11 @@ export function ScheduleEinsatzBlock({
                 Stundenplan
               </span>
               <div className="font-medium">{ev.sublabel}</div>
+              {ev.people ? (
+                <div className="truncate text-[10px] font-medium">
+                  {ev.people}
+                </div>
+              ) : null}
             </div>
           )}
           {einsaetze.map((e) => {

@@ -189,6 +189,7 @@ model Child {
   events                     Event[]
   absences                   ChildAbsence[]
   vertretungen               ChildVertretung[]
+  scheduleBlocks             ScheduleBlock[]
   pendingVertretungRequests  PendingVertretungRequest[]
 
   @@index([kostentraegerId])
@@ -243,17 +244,17 @@ model HolidayPlanEntry {
 }
 
 model ChildAssignment {
-  id        String   @id @default(cuid())
+  id        String                 @id @default(cuid())
   childId   String
   profileId String
-  weekday   Int      @default(0)
-  startTime String   @default("08:00")
-  endTime   String   @default("14:00")
+  weekday   Int                    @default(0)
+  startTime String                 @default("08:00")
+  endTime   String                 @default("14:00")
   // The database still has the column `tandem` (unused since #453, NOT NULL
   // DEFAULT false). The migration drop_child_assignment_tandem on branch
   // chore/453-drop-tandem-column drops it after the next deploy. Until then
   // `prisma migrate dev` proposes dropping it: don't create that migration.
-  createdAt DateTime @default(now())
+  createdAt DateTime               @default(now())
   child     Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
   profile   SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
@@ -339,6 +340,104 @@ model Schedule {
   @@map("schedule")
 }
 
+// ----- Stundenplan blocks with validity periods (#516, draft) ---------------
+//
+// A child's week as blocks that know who covers them. Replaces Schedule,
+// ChildAssignment and ChildVertretung (expand step: those tables keep their
+// rows, the migration copied them here, and a later step drops them).
+//
+// - ScheduleBlock: the stable identity of one block, a weekday slot of a child.
+// - ScheduleBlockVersion: its times over time. validFrom/validUntil are dates,
+//   both inclusive; null means since the beginning / open-ended. Versions of
+//   one block never overlap; on a date without a version the block does not
+//   exist.
+// - ScheduleBlockCover: who covers the block over time, 0..n people at once
+//   (two people on one block stay possible). A person's rows never overlap.
+// - ScheduleBlockException: one date of a block that differs from its regular
+//   plan ("Nur an diesem Tag"): other times, the block cancelled that day, or
+//   other people (coverOverride, with ScheduleBlockExceptionCover). Other
+//   people on one date is a Vertretung. It stores no times of its own unless
+//   it changes them, so a later change of the block's times reaches it.
+//
+// Times and people are two separate histories, so changing one never touches
+// the other. src/lib/block-plan.ts reads the plan of a date and holds the
+// rules for changing it.
+
+model ScheduleBlock {
+  id         String                   @id @default(cuid())
+  childId    String
+  // Mon = 0 … Sun = 6, like Schedule.weekday.
+  weekday    Int
+  createdAt  DateTime                 @default(now())
+  child      Child                    @relation(fields: [childId], references: [id], onDelete: Cascade)
+  versions   ScheduleBlockVersion[]
+  covers     ScheduleBlockCover[]
+  exceptions ScheduleBlockException[]
+
+  @@index([childId, weekday])
+  @@map("schedule_block")
+}
+
+model ScheduleBlockVersion {
+  id         String        @id @default(cuid())
+  blockId    String
+  validFrom  DateTime?     @db.Date
+  validUntil DateTime?     @db.Date
+  startTime  String
+  endTime    String
+  createdAt  DateTime      @default(now())
+  block      ScheduleBlock @relation(fields: [blockId], references: [id], onDelete: Cascade)
+
+  @@index([blockId])
+  @@map("schedule_block_version")
+}
+
+model ScheduleBlockCover {
+  id         String                 @id @default(cuid())
+  blockId    String
+  profileId  String
+  validFrom  DateTime?              @db.Date
+  validUntil DateTime?              @db.Date
+  createdAt  DateTime               @default(now())
+  block      ScheduleBlock          @relation(fields: [blockId], references: [id], onDelete: Cascade)
+  profile    SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([blockId])
+  @@index([profileId])
+  @@map("schedule_block_cover")
+}
+
+model ScheduleBlockException {
+  id            String                        @id @default(cuid())
+  blockId       String
+  date          DateTime                      @db.Date
+  // Null: the block's regular times that day.
+  startTime     String?
+  endTime       String?
+  cancelled     Boolean                       @default(false)
+  // True: the people below replace the regular ones that day (a Vertretung).
+  coverOverride Boolean                       @default(false)
+  createdAt     DateTime                      @default(now())
+  block         ScheduleBlock                 @relation(fields: [blockId], references: [id], onDelete: Cascade)
+  covers        ScheduleBlockExceptionCover[]
+
+  @@unique([blockId, date])
+  @@index([date])
+  @@map("schedule_block_exception")
+}
+
+model ScheduleBlockExceptionCover {
+  id          String                 @id @default(cuid())
+  exceptionId String
+  profileId   String
+  exception   ScheduleBlockException @relation(fields: [exceptionId], references: [id], onDelete: Cascade)
+  profile     SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([exceptionId, profileId])
+  @@index([profileId])
+  @@map("schedule_block_exception_cover")
+}
+
 model Event {
   id                   String    @id @default(cuid())
   childId              String?
@@ -411,25 +510,27 @@ model MonthlyReport {
 }
 
 model SchoolAssistantProfile {
-  id                String               @id @default(cuid())
-  userId            String?              @unique
-  email             String               @unique
-  name              String
-  status            SchulbegleiterStatus @default(INVITATION_PENDING)
-  leosOne           Boolean              @default(false)
-  outlook           Boolean              @default(false)
-  weeklyHours       Decimal?             @db.Decimal(5, 2)
-  zvNeuNachBescheid Boolean              @default(false)
-  zvNeuNote         String?              @db.Text
-  introductionDay   DateTime?            @db.Date
-  poolId            String?
-  createdAt         DateTime             @default(now())
-  updatedAt         DateTime             @updatedAt
-  user              User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  pool              Pool?                @relation(fields: [poolId], references: [id], onDelete: SetNull)
-  attendances       WorkshopAttendance[]
-  assignments       ChildAssignment[]
+  id                     String                        @id @default(cuid())
+  userId                 String?                       @unique
+  email                  String                        @unique
+  name                   String
+  status                 SchulbegleiterStatus          @default(INVITATION_PENDING)
+  leosOne                Boolean                       @default(false)
+  outlook                Boolean                       @default(false)
+  weeklyHours            Decimal?                      @db.Decimal(5, 2)
+  zvNeuNachBescheid      Boolean                       @default(false)
+  zvNeuNote              String?                       @db.Text
+  introductionDay        DateTime?                     @db.Date
+  poolId                 String?
+  createdAt              DateTime                      @default(now())
+  updatedAt              DateTime                      @updatedAt
+  user                   User?                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pool                   Pool?                         @relation(fields: [poolId], references: [id], onDelete: SetNull)
+  attendances            WorkshopAttendance[]
+  assignments            ChildAssignment[]
   substituteVertretungen ChildVertretung[]
+  blockCovers            ScheduleBlockCover[]
+  blockExceptionCovers   ScheduleBlockExceptionCover[]
 
   @@index([status])
   @@index([poolId])

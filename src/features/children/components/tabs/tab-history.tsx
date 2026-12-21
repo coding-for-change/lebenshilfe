@@ -53,7 +53,7 @@ import {
 import { restoreQuestion } from "../../restore-question";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
 import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
-import type { SerializedChild } from "../../serialize";
+import { vertretungKeysOf, type SerializedChild } from "../../serialize";
 import { isBilledEntryType } from "../../billed-entries";
 import { holidayOn, holidayRefusal } from "@/lib/school-holiday";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
@@ -292,19 +292,14 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   const [isPending, startTransition] = useTransition();
   const [exportOpen, setExportOpen] = useState(false);
 
-  // A WORK entry is a Vertretung when this child has a Vertretung block for the
-  // same substitute (the entry's user) on the same day. Vertretung is not a flag
-  // on the Event, so it is derived from the child's serialized Vertretungen.
-  const vertretungKeys = useMemo(() => {
-    const keys = new Set<string>();
-    for (const v of child.vertretungen) {
-      // Skip invitation-pending substitutes (no linked User) — they cannot have
-      // signed WORK Events to correlate with.
-      if (!v.substituteUserId) continue;
-      keys.add(`${v.substituteUserId}|${v.date}`);
-    }
-    return keys;
-  }, [child.vertretungen]);
+  // A WORK entry is a Vertretung when this child's Stundenplan has a
+  // Vertretung for the same person (the entry's user) on the same day: an
+  // exception of a block with someone who is not in its regular plan (#516).
+  // Vertretung is not a flag on the Event, so it is derived from the plan.
+  const vertretungKeys = useMemo(
+    () => vertretungKeysOf(child.plan),
+    [child.plan],
+  );
 
   // null mid-switch (state still belongs to the previous child) → picker hidden.
   const active = state.childId === child.id ? state.period : null;

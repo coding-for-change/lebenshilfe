@@ -427,6 +427,34 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** Both views show the same records.
 - **Status:** Planned in [#363].
 
+### Stundenplan blocks know who covers them, with validity periods
+
+- **Date:** 2026-12-21
+- **Decision:** A child's Stundenplan is a set of blocks (weekday and time). Each block names the Schulbegleiter who cover it (none, one, or two on purpose), and both its times and its people have a history: each value is valid from one date until another. A Vertretung is an exception of one date: other people on that block that day. It stores no times of its own, so a later change of the block's times reaches it without a copy (it would replace the copy of [#432]). Zuweisungen with their own times go: who may record work for a child on a date follows the blocks of that date.
+- **Why:** Stundenplan, Zuweisung and Vertretung did not know about each other, which caused duplicated Vertretungen ([#433]), Vertretungen for only part of a day that could not be planned, and the copying into Vertretungen.
+- **Status:** Proposed in the draft pull request for [#516], to decide with the team; not merged before that.
+
+### A plan change asks from when it applies
+
+- **Date:** 2026-12-21
+- **Decision:** Changing a block's times, its people, or removing it asks "Ab wann gilt die Änderung?": "Ab [Datum]" (today by default, any date can be picked; the weeks before keep the old plan, and later planned changes of the same thing are replaced), "Für alle Wochen" (the whole history, keeping when the block starts and ends) or "Nur an diesem Tag" (an exception of that date; other people that day is a Vertretung). Entries never change, only the plan.
+- **Why:** Admins often hear of a change late, and looking back at a week must show the plan of that week (Ben's example in [#516]).
+- **Status:** Proposed in the draft pull request for [#516] (it includes [#495]), to decide with the team.
+
+### A plan change stops at months already handed over
+
+- **Date:** 2026-12-21
+- **Decision:** A plan change never reaches into a month that one of the Schulbegleiter it touches (who cover the block in the changed period, before or after the change) has handed over to the teacher. "Für alle Wochen" stops there: it applies from the first day after the latest such month, and the dialog says so. "Ab [Datum]" and "Nur an diesem Tag" with a date in or before such a month are refused, naming the earliest possible date. To decide: whether to count only the months in which that person covered the block.
+- **Why:** The teacher signed those months; an explicit date the admin picked should not be moved silently, while "Für alle Wochen" means "as far back as possible".
+- **Status:** Proposed in the draft pull request for [#516] (open points 1 and 3 there), to decide with the team.
+
+### A Vertretung covers whole blocks, one person per block
+
+- **Date:** 2026-12-21
+- **Decision:** A Vertretung replaces the people of whole blocks of one date; for part of a block the admin splits the block. One person per block and date, unless the regular plan has two or more that day. Vertretungen a Schulbegleiter reports with a time cover the blocks of that day the time overlaps; a day without such a block gets a block of that date only. A Schulbegleiter whom a Vertretung replaces may still record work for the child that day, as with a Zuweisung before; the entry form no longer offers them that block. Pools, the export and billing stay as they are (they bill entries).
+- **Why:** The same block and date can't get two substitutes by accident ([#433]), and the plan stays readable.
+- **Status:** Proposed in the draft pull request for [#516] (open points 2 to 5 of the concept), to decide with the team.
+
 ### Settings and feature flags
 
 - **Date:** 2026-12-11
@@ -820,6 +848,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#424]: https://github.com/coding-for-change/lebenshilfe/issues/424
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
 [#432]: https://github.com/coding-for-change/lebenshilfe/issues/432
+[#433]: https://github.com/coding-for-change/lebenshilfe/issues/433
 [#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
 [#452]: https://github.com/coding-for-change/lebenshilfe/issues/452
 [#453]: https://github.com/coding-for-change/lebenshilfe/issues/453
@@ -860,4 +889,5 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#513]: https://github.com/coding-for-change/lebenshilfe/pull/513
 [#514]: https://github.com/coding-for-change/lebenshilfe/pull/514
 [#515]: https://github.com/coding-for-change/lebenshilfe/pull/515
+[#516]: https://github.com/coding-for-change/lebenshilfe/issues/516
 [#517]: https://github.com/coding-for-change/lebenshilfe/pull/517

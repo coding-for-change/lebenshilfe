@@ -3,6 +3,7 @@ import { hashPassword, symmetricEncrypt } from "better-auth/crypto";
 import { EventType, Role, SchulbegleiterStatus } from "@/generated/prisma";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { runPlanBackfill } from "../scripts/plan-backfill";
 import {
   CHILD,
   COST_BEARER,
@@ -147,6 +148,8 @@ export async function seed() {
       data: { childId: child.id, weekday, ...SCHOOL_DAY },
     });
   }
+  // The same week as Stundenplan blocks (#516), as the migration maps it.
+  await runPlanBackfill(prisma);
 
   return { hauptadmin, schulbegleiter, profile, child };
 }

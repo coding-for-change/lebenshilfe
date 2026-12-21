@@ -27,16 +27,23 @@ export default async function ChildrenPage({
     (await searchParams)[DELETE_CHILD_PARAM],
   );
 
-  const [children, costBearers, schoolAssistants, schools, deletionSummary] =
-    await Promise.all([
-      ChildrenFacade.list(),
-      CostBearersFacade.list(),
-      SchoolAssistantsFacade.list(),
-      SchoolsFacade.list(),
-      deletingChildId
-        ? ChildrenFacade.getDeletionSummary(deletingChildId)
-        : null,
-    ]);
+  const [
+    children,
+    costBearers,
+    schoolAssistants,
+    schools,
+    deletionSummary,
+    handedOverUntil,
+  ] = await Promise.all([
+    ChildrenFacade.list(),
+    CostBearersFacade.list(),
+    SchoolAssistantsFacade.list(),
+    SchoolsFacade.list(),
+    deletingChildId ? ChildrenFacade.getDeletionSummary(deletingChildId) : null,
+    // The change dialog of the Stundenplan says from when "Für alle Wochen"
+    // applies (#516).
+    ChildrenFacade.listHandedOverUntil(),
+  ]);
 
   return (
     <ChildrenTable
@@ -48,6 +55,7 @@ export default async function ChildrenPage({
       schoolAssistantOptions={schoolAssistants.map((p) => ({
         id: p.id,
         name: p.name,
+        handedOverUntil: handedOverUntil.get(p.id) ?? null,
       }))}
       schoolOptions={schools.map((s) => ({ id: s.id, name: s.name }))}
       // Data-subject export (Art. 15/20 DSGVO): Hauptadmin only.

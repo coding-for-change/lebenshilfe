@@ -1,34 +1,41 @@
-// Weekday model for Schulbegleiter assignments.
-// Monday is the first day (matches our calendars and the DB `weekday`
-// column, which stores Mon=0..Sun=6).
+// The Schulbegleiter's planned week, by date (#516). Since Stundenplan
+// blocks have validity periods and exceptions of one day, the server works
+// out the plan of each date in the start page's range and sends it as it
+// is: no weekday rule on the device. Dates are read in UTC (they are stored
+// as UTC midnight).
 
-export const WEEKDAYS = [
-  "mon",
-  "tue",
-  "wed",
-  "thu",
-  "fri",
-  "sat",
-  "sun",
-] as const;
+import type { IsoDate } from "@/lib/dates";
 
-export type Weekday = (typeof WEEKDAYS)[number];
+/**
+ * One of the Schulbegleiter's own Stundenplan blocks on one date: a block
+ * they cover in the regular plan that day (not a Vertretung, which comes in
+ * `substituteOn`). Times are that day's, exceptions included.
+ */
+export type PlannedBlock = {
+  /** Unique per block and date. */
+  id: string;
+  blockId: string;
+  childId: string;
+  date: IsoDate;
+  startTime: string;
+  endTime: string;
+};
 
-export type AssignmentsByWeekday = Record<Weekday, string[]>;
-
-export function emptyAssignmentsByWeekday(): AssignmentsByWeekday {
-  return { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] };
-}
-
-export function weekdayKeyFromDate(date: Date): Weekday {
-  return WEEKDAYS[(date.getUTCDay() + 6) % 7];
-}
+/**
+ * The children a Schulbegleiter covers in the regular plan, by date
+ * (YYYY-MM-DD). A day a Vertretung replaces them still counts: they may
+ * still book for the child that day, as with a Zuweisung before #516.
+ */
+export type AssignmentsByDate = Record<string, string[]>;
 
 export function childIdsForDate(
-  assignments: AssignmentsByWeekday,
+  assignments: AssignmentsByDate,
   date: Date,
 ): string[] {
-  return assignments[weekdayKeyFromDate(date)];
+  // A half-typed date in the form is no day.
+  if (Number.isNaN(date.getTime())) return [];
+  // The UTC day, whatever the time of day (dates are UTC midnight).
+  return assignments[date.toISOString().slice(0, 10)] ?? [];
 }
 
 export function weekStartsSundayToWeekStartsMondayDayKeyTranslation(

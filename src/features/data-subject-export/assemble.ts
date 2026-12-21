@@ -312,6 +312,24 @@ const SCHOOL_HOLIDAY_PLAN_RECORD: DetailRule = {
   changes: { holidayPlanId: fromTo("value") },
 };
 
+// A child's Stundenplan block (#516): scope and dates, times, and the
+// profile IDs of who covers it (anyone else's as their role).
+const SCHEDULE_BLOCK_RECORD: DetailRule = {
+  scope: "value",
+  from: "value",
+  date: "value",
+  weekday: "value",
+  startTime: "value",
+  endTime: "value",
+  profileIds: "profil",
+  exceptionsRemoved: "value",
+  changes: {
+    startTime: fromTo("value"),
+    endTime: fromTo("value"),
+    profileIds: fromTo("profil"),
+  },
+};
+
 export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
   SIGN_IN_SUCCEEDED: { method: "value", secondFactor: "value" },
   SIGN_IN_FAILED: { stage: "value", method: "value", reason: "value" },
@@ -389,6 +407,10 @@ export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
   HOLIDAY_UPDATED: HOLIDAY_RECORD,
   HOLIDAY_DELETED: HOLIDAY_RECORD,
   SCHOOL_HOLIDAY_PLAN_CHANGED: SCHOOL_HOLIDAY_PLAN_RECORD,
+  SCHEDULE_BLOCK_CREATED: SCHEDULE_BLOCK_RECORD,
+  SCHEDULE_BLOCK_TIMES_CHANGED: SCHEDULE_BLOCK_RECORD,
+  SCHEDULE_BLOCK_COVER_CHANGED: SCHEDULE_BLOCK_RECORD,
+  SCHEDULE_BLOCK_REMOVED: SCHEDULE_BLOCK_RECORD,
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

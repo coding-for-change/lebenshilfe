@@ -1,6 +1,7 @@
 import { auth } from "../src/lib/auth";
 import { INVITE_TOKEN_HEADER } from "../src/lib/invite-token";
 import { prisma } from "../src/lib/prisma";
+import { runPlanBackfill } from "./plan-backfill";
 import { EventType, Role, SchulbegleiterStatus } from "../src/generated/prisma";
 
 type SeedUser = {
@@ -205,6 +206,21 @@ const CHILDREN: SeedChild[] = [
     bemerkung: null,
     schoolId: "seed-school-impler",
     kostentraegerId: "seed-kt-stadt-muenchen",
+  },
+  // The example of #516: Monday 08:00-12:00 with Anna, from last week's
+  // Monday on 09:00-13:00, and next Monday Clara as Vertretung
+  // (seedPlanExample).
+  {
+    id: "seed-ben-beispiel",
+    firstName: "Ben",
+    lastName: "Beispiel",
+    leosOne: false,
+    bescheid: null,
+    sbIb: "SB",
+    schweigepflichtsentbindung: true,
+    bemerkung: null,
+    schoolId: "seed-school-bergmann",
+    kostentraegerId: "seed-kt-bezirk-obb",
   },
   {
     id: "seed-paul-koch",
@@ -472,6 +488,56 @@ async function seedChildrenAndSchedules() {
       });
     }
   }
+}
+
+/**
+ * Ben's Monday (#516): 08:00-12:00 with Anna until the Sunday before last
+ * week's Monday, 09:00-13:00 from then on, and next Monday Clara instead of
+ * Anna, only that day. Written as blocks directly: the old tables cannot
+ * hold a history.
+ */
+async function seedPlanExample() {
+  console.log("Seeding the Stundenplan example with a history (Ben)…");
+  const profiles = await prisma.schoolAssistantProfile.findMany({
+    where: {
+      email: {
+        in: ["anna.schmidt@lebenshilfe.de", "clara.becker@lebenshilfe.de"],
+      },
+    },
+    select: { id: true, email: true },
+  });
+  const byEmail = Object.fromEntries(profiles.map((p) => [p.email, p.id]));
+  // Monday of this week, then a week back and a week ahead.
+  const monday = dayOffset(-((TODAY.getUTCDay() + 6) % 7));
+  const lastMonday = new Date(monday.getTime() - 7 * 86_400_000);
+  const nextMonday = new Date(monday.getTime() + 7 * 86_400_000);
+  const dayBefore = new Date(lastMonday.getTime() - 86_400_000);
+  await prisma.scheduleBlock.create({
+    data: {
+      childId: "seed-ben-beispiel",
+      weekday: 0,
+      versions: {
+        create: [
+          { validUntil: dayBefore, startTime: "08:00", endTime: "12:00" },
+          { validFrom: lastMonday, startTime: "09:00", endTime: "13:00" },
+        ],
+      },
+      covers: {
+        create: [{ profileId: byEmail["anna.schmidt@lebenshilfe.de"] }],
+      },
+      exceptions: {
+        create: [
+          {
+            date: nextMonday,
+            coverOverride: true,
+            covers: {
+              create: [{ profileId: byEmail["clara.becker@lebenshilfe.de"] }],
+            },
+          },
+        ],
+      },
+    },
+  });
 }
 
 async function seedChildAbsences() {
@@ -1031,6 +1097,10 @@ async function main() {
   await seedChildrenAndSchedules();
   await assignChildren();
   await seedVertretungen();
+  // The Stundenplan blocks (#516) the app reads, as the migration maps the
+  // rows above; then the example with a history.
+  await runPlanBackfill(prisma);
+  await seedPlanExample();
   await seedChildAbsences();
   await enrichProfiles();
   await seedEvents(usersByEmail);

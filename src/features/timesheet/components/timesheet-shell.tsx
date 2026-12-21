@@ -48,8 +48,8 @@ import {
 } from "@/lib/dates";
 import { useBerlinToday } from "@/hooks/use-berlin-today";
 import type { ChildOption } from "./children-filter";
-import type { ChildAbsence, Event, Schedule } from "@/generated/prisma";
-import type { AssignmentsByWeekday } from "../weekday";
+import type { ChildAbsence, Event } from "@/generated/prisma";
+import type { AssignmentsByDate, PlannedBlock } from "../weekday";
 
 type EventWithChild = Event & {
   child: { firstName: string; lastName: string } | null;
@@ -125,10 +125,10 @@ type Props = {
    * only of the range `events` covers.
    */
   awaitingConfirmation: EventWithChild[];
-  schedules: Schedule[];
+  schedules: PlannedBlock[];
   lockedMonthKeys: string[];
   childAbsences: ChildAbsenceItem[];
-  assignmentsByWeekday: AssignmentsByWeekday;
+  assignmentsByDate: AssignmentsByDate;
   childSchoolHolidays: ChildSchoolHolidayItem[];
   /** Days this user steps in as substitute Schulbegleiter. */
   substituteOn?: VertretungDay[];
@@ -177,7 +177,7 @@ export function SchoolAssistantApp({
   schedules,
   lockedMonthKeys,
   childAbsences,
-  assignmentsByWeekday,
+  assignmentsByDate,
   childSchoolHolidays,
   substituteOn = [],
   pendingVertretungRequests = [],
@@ -277,7 +277,7 @@ export function SchoolAssistantApp({
             childAbsences={childAbsences}
             schedules={schedules}
             childSchoolHolidays={childSchoolHolidays}
-            assignmentsByWeekday={assignmentsByWeekday}
+            assignmentsByDate={assignmentsByDate}
             substituteOn={substituteOn}
             pendingVertretungRequests={pendingVertretungRequests}
             pendingIndirectRequests={pendingIndirectRequests}
@@ -297,7 +297,7 @@ export function SchoolAssistantApp({
             events={events}
             schedules={schedules}
             childSchoolHolidays={childSchoolHolidays}
-            assignmentsByWeekday={assignmentsByWeekday}
+            assignmentsByDate={assignmentsByDate}
             substituteOn={substituteOn}
           />
         );
@@ -476,7 +476,7 @@ export function SchoolAssistantApp({
           todayIso={todayIso}
           defaultDate={newEntryDate}
           assignedChildren={assignedChildren}
-          assignmentsByWeekday={assignmentsByWeekday}
+          assignmentsByDate={assignmentsByDate}
           currentUserName={currentUser.name}
           schedules={schedules}
           substituteOn={substituteOn}

@@ -12,8 +12,25 @@ export type ChildWithRelations = Prisma.ChildGetPayload<{
     schedules: true;
     absences: true;
     vertretungen: { include: { substituteProfile: true } };
+    scheduleBlocks: typeof scheduleBlocksInclude;
   };
 }>;
+
+const planPerson = { select: { name: true, userId: true } } as const;
+
+// The child's Stundenplan blocks with their whole history (#516), with the
+// names of the people, for the calendar.
+const scheduleBlocksInclude = {
+  include: {
+    versions: { orderBy: { validFrom: "asc" } },
+    covers: { include: { profile: planPerson } },
+    exceptions: {
+      include: { covers: { include: { profile: planPerson } } },
+      orderBy: { date: "asc" },
+    },
+  },
+  orderBy: [{ weekday: "asc" }, { createdAt: "asc" }],
+} as const satisfies Prisma.Child$scheduleBlocksArgs;
 
 const childInclude = {
   kostentraeger: true,
@@ -27,6 +44,7 @@ const childInclude = {
   schedules: true,
   absences: true,
   vertretungen: { include: { substituteProfile: true } },
+  scheduleBlocks: scheduleBlocksInclude,
 } satisfies Prisma.ChildInclude;
 
 export async function listChildren(): Promise<ChildWithRelations[]> {

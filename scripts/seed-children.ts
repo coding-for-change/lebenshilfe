@@ -1,4 +1,5 @@
 import { prisma } from "../src/lib/prisma";
+import { runPlanBackfill } from "./plan-backfill";
 
 /**
  * Seed one or more children and assign them to a Schulbegleiter (by email).
@@ -73,6 +74,9 @@ async function run() {
     }
   }
 
+  // The Stundenplan blocks (#516) the app reads, as the migration maps the
+  // rows above.
+  await runPlanBackfill(prisma);
   console.log("Done.");
 }
 

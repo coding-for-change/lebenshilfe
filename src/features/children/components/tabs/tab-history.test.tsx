@@ -93,7 +93,7 @@ const child = {
   id: "child-1",
   firstName: "Mia",
   lastName: "Beispiel",
-  vertretungen: [],
+  plan: { blocks: [], people: {} },
 } as unknown as SerializedChild;
 
 function deletedEntry(overrides: Partial<HistoryEvent>): HistoryEvent {

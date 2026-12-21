@@ -20,7 +20,11 @@ import type {
   UpdateWorkEventInput,
   HistoryQuery,
   ExpectedRestoreWithdrawals,
+  CreateBlockInput,
+  UpdateBlockInput,
+  SetDayCoverInput,
 } from "./schemas";
+import type { ChangeScope } from "@/lib/block-plan";
 import { HistoryQuerySchema } from "./schemas";
 import { resolveHistoryPeriod, historyRange, monthOf } from "./history-period";
 import { UserError } from "@/lib/action-result";
@@ -95,6 +99,47 @@ export const deleteAssignmentAction = serverAction(async (id: string) => {
   revalidatePath(ROUTE);
   return { success: true as const };
 });
+
+// ----- Stundenplan blocks with validity periods (#516, draft) ---------------
+// The child's calendar uses these. The Stundenplan, Zuweisung and Vertretung
+// actions below write only the old tables (kept until a later step removes
+// them, with their lines in scripts/action-guards.json).
+
+export const createBlockAction = serverAction(
+  async (input: CreateBlockInput) => {
+    const actor = auditActor(await requireAdmin());
+    const created = await ChildrenFacade.createBlock(actor, input);
+    revalidatePath(ROUTE);
+    return created;
+  },
+);
+
+export const updateBlockAction = serverAction(
+  async (blockId: string, input: UpdateBlockInput) => {
+    const actor = auditActor(await requireAdmin());
+    await ChildrenFacade.updateBlock(actor, blockId, input);
+    revalidatePath(ROUTE);
+    return { success: true as const };
+  },
+);
+
+export const removeBlockAction = serverAction(
+  async (blockId: string, scope: ChangeScope) => {
+    const actor = auditActor(await requireAdmin());
+    await ChildrenFacade.removeBlock(actor, blockId, scope);
+    revalidatePath(ROUTE);
+    return { success: true as const };
+  },
+);
+
+export const setDayCoverAction = serverAction(
+  async (input: SetDayCoverInput) => {
+    const actor = auditActor(await requireAdmin());
+    await ChildrenFacade.setDayCover(actor, input);
+    revalidatePath(ROUTE);
+    return { success: true as const };
+  },
+);
 
 export const createScheduleAction = serverAction(
   async (input: ScheduleInput) => {

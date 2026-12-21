@@ -26,7 +26,7 @@ import type { AuditActor } from "@/lib/audit";
 import {
   countPendingRequests,
   createPendingVertretungRequest,
-  deleteChildVertretungForSubstitute,
+  withdrawReportedVertretung,
   deleteOwnRequest,
   deletePendingVertretungRequestById,
   findExistingVertretungForSubstitute,
@@ -35,8 +35,8 @@ import {
   findOverlappingEntries,
   findRequestById,
   findVertretungEntryVersions,
-  getScheduleTimeBlocks,
-  insertChildVertretungBlocks,
+  getDayBlockTimes,
+  planReportedVertretung,
   insertIndirectWorkEvent,
   insertVertretungWorkEvent,
   listAllRequestsForUserDataExport,
@@ -270,30 +270,21 @@ export const VertretungRequestsFacade = {
         return null;
       }
 
-      // Exact name match, no prior assignment — create ChildVertretung + Event
-      // and store the request as RESOLVED so the SB can later undo from the
-      // dashboard if it was a mistake.
-      const weekday = (date.getUTCDay() + 6) % 7;
-      const schedules = await getScheduleTimeBlocks(match.childId, weekday);
-
-      const timeBlocks =
-        schedules.length > 0
-          ? schedules.map((s) => ({
-              startTime: s.startTime,
-              endTime: s.endTime,
-            }))
-          : [{ startTime: parsed.startTime, endTime: parsed.endTime }];
-
+      // Exact name match, no prior assignment — plan the Vertretung (#516:
+      // the day's blocks the reported times overlap, or a block of that day
+      // only) + Event, and store the request as RESOLVED so the SB can later
+      // undo from the dashboard if it was a mistake.
       // A refused write leaves no image that signs nothing (#412).
       return writeSignedOrDeleteSignature(signatureKey, substituteUserId, () =>
         runInChildTransaction(match.childId, async (tx) => {
           await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
-          await insertChildVertretungBlocks(
+          await planReportedVertretung(
             {
               childId: match.childId,
               substituteUserId,
               date,
-              blocks: timeBlocks,
+              startTime: parsed.startTime,
+              endTime: parsed.endTime,
             },
             tx,
           );
@@ -361,8 +352,7 @@ export const VertretungRequestsFacade = {
     const match = await matchVertretungChild(name, substituteUserId, date);
     if (!match) return { matched: false };
 
-    const weekday = (date.getUTCDay() + 6) % 7;
-    const blocks = await getScheduleTimeBlocks(match.childId, weekday);
+    const blocks = await getDayBlockTimes(match.childId, date);
 
     let startTime: string | null = null;
     let endTime: string | null = null;
@@ -413,13 +403,6 @@ export const VertretungRequestsFacade = {
     }
 
     const date = request.date;
-    const weekday = (date.getUTCDay() + 6) % 7;
-    const schedules = await getScheduleTimeBlocks(parsed.childId, weekday);
-
-    const timeBlocks =
-      schedules.length > 0
-        ? schedules.map((s) => ({ startTime: s.startTime, endTime: s.endTime }))
-        : [{ startTime: request.startTime, endTime: request.endTime }];
 
     return runInChildTransaction(parsed.childId, async (tx) => {
       // Resolving first claims the request (only a PENDING one), so a second,
@@ -442,7 +425,7 @@ export const VertretungRequestsFacade = {
         tx,
       );
 
-      await deleteChildVertretungForSubstitute(
+      await withdrawReportedVertretung(
         {
           childId: parsed.childId,
           substituteUserId: request.substituteUserId,
@@ -450,12 +433,13 @@ export const VertretungRequestsFacade = {
         },
         tx,
       );
-      await insertChildVertretungBlocks(
+      await planReportedVertretung(
         {
           childId: parsed.childId,
           substituteUserId: request.substituteUserId,
           date,
-          blocks: timeBlocks,
+          startTime: request.startTime,
+          endTime: request.endTime,
         },
         tx,
       );
@@ -557,7 +541,7 @@ export const VertretungRequestsFacade = {
       }
       await softDeleteVertretungWorkEvents(entries, requestId, actor, tx);
       if (childId) {
-        await deleteChildVertretungForSubstitute(
+        await withdrawReportedVertretung(
           { childId, substituteUserId: userId, date: request.date },
           tx,
         );

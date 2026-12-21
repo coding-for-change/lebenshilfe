@@ -12,7 +12,6 @@ import {
 import type { ComponentProps } from "react";
 import type { Event } from "@/generated/prisma";
 import { todayIsoBerlin } from "@/lib/dates";
-import { emptyAssignmentsByWeekday } from "../weekday";
 import type { ChildAbsenceItem } from "./timesheet-shell";
 import { SchoolAssistantApp } from "./timesheet-shell";
 import { drawSignature } from "../../../../tests/setup-dom";
@@ -114,7 +113,7 @@ function app(
       schedules={[]}
       lockedMonthKeys={[]}
       childAbsences={childAbsences}
-      assignmentsByWeekday={emptyAssignmentsByWeekday()}
+      assignmentsByDate={{}}
       childSchoolHolidays={[]}
     />
   );
@@ -531,7 +530,7 @@ function renderApp(
       schedules={[]}
       lockedMonthKeys={[]}
       childAbsences={[]}
-      assignmentsByWeekday={emptyAssignmentsByWeekday()}
+      assignmentsByDate={{}}
       childSchoolHolidays={[]}
       {...props}
     />,
@@ -848,7 +847,7 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
           schedules={[]}
           lockedMonthKeys={locked ? [`${year}-${month}`] : []}
           childAbsences={[]}
-          assignmentsByWeekday={emptyAssignmentsByWeekday()}
+          assignmentsByDate={{}}
           childSchoolHolidays={[]}
         />,
       );

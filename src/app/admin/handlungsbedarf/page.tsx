@@ -1,6 +1,8 @@
 import { requireAdmin } from "@/lib/auth-guards";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { ChildrenFacade } from "@/features/children/facade";
+import { regularPeopleOn, serializeChild } from "@/features/children";
+import { todayIsoBerlin, type IsoDate } from "@/lib/dates";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import { HandlungsbedarfFacade } from "@/features/handlungsbedarf/facade";
 import { PendingRequestsTable } from "@/features/vertretung-requests/components/pending-requests-table";
@@ -13,6 +15,7 @@ export default async function HandlungsbedarfPage() {
   await requireAdmin();
 
   const { from, to } = HandlungsbedarfFacade.upcomingWindow();
+  const today = todayIsoBerlin() as IsoDate;
 
   const [
     rawRequests,
@@ -58,7 +61,8 @@ export default async function HandlungsbedarfPage() {
     firstName: c.firstName,
     lastName: c.lastName,
     schoolName: c.school?.name ?? null,
-    assistantNames: c.assignments.map((a) => a.profile.name),
+    // Who covers the child in today's Stundenplan (#516).
+    assistantNames: regularPeopleOn(serializeChild(c).plan, today),
   }));
 
   // Vertretung is keyed by SchoolAssistantProfile, so the substitute picker

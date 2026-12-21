@@ -2,12 +2,16 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
-import type { Event, Schedule } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma";
 import {
   NON_BERLIN_TIME_ZONES,
   runInTimeZone,
 } from "../../../../tests/time-zone";
-import { emptyAssignmentsByWeekday } from "../weekday";
+import type { AssignmentsByDate, PlannedBlock } from "../weekday";
+import {
+  assignmentsOnWeekdays,
+  blocksOnWeekdays,
+} from "../../../../tests/plan-fixtures";
 import type { ChildOption } from "./children-filter";
 import type {
   ChildAbsenceItem,
@@ -113,9 +117,9 @@ function renderDay({
   substituteOn = [] as VertretungDay[],
   pendingVertretungRequests = [] as PendingVertretungRequestItem[],
   pendingIndirectRequests = [] as PendingIndirectRequestItem[],
-  schedules = [] as Schedule[],
+  schedules = [] as PlannedBlock[],
   childSchoolHolidays = [] as ChildSchoolHolidayItem[],
-  assignmentsByWeekday = emptyAssignmentsByWeekday(),
+  assignmentsByDate = {} as AssignmentsByDate,
 } = {}) {
   const onRequestNewEntry = vi.fn();
   const day = new Date(`${date}T00:00:00.000Z`);
@@ -132,7 +136,7 @@ function renderDay({
       childAbsences={childAbsences}
       schedules={schedules}
       childSchoolHolidays={childSchoolHolidays}
-      assignmentsByWeekday={assignmentsByWeekday}
+      assignmentsByDate={assignmentsByDate}
       substituteOn={substituteOn}
       pendingVertretungRequests={pendingVertretungRequests}
       pendingIndirectRequests={pendingIndirectRequests}
@@ -803,31 +807,27 @@ describe.each(NON_BERLIN_TIME_ZONES)(
       weekday: number,
       startTime: string,
       endTime: string,
-    ): Schedule => ({
+    ) => ({
       id,
       childId,
       weekday,
       startTime,
       endTime,
-      createdAt: new Date("2026-08-01T00:00:00.000Z"),
     });
-    const SCHEDULES = [
+    const SCHEDULES = blocksOnWeekdays([
       block("lina-afternoon", LINA.id, 0, "12:00", "14:00"),
       block("lina-morning", LINA.id, 0, "08:00", "11:00"),
       block("lina-tuesday", LINA.id, 1, "07:00", "09:00"),
       block("tom-monday", TOM.id, 0, "09:00", "12:00"),
-    ];
+    ]);
     // Lina is the Schulbegleiter's on Mondays, Tom only on Tuesdays.
-    const ASSIGNMENTS = {
-      ...emptyAssignmentsByWeekday(),
-      mon: [LINA.id],
-      tue: [LINA.id, TOM.id],
-    };
+    const WEEKLY = { mon: [LINA.id], tue: [LINA.id, TOM.id] };
+    const ASSIGNMENTS = assignmentsOnWeekdays(WEEKLY);
     const stundenplan = () =>
       card("Stundenplan der Kinder").querySelectorAll("li");
 
     it("lists the Monday blocks of the children assigned on Mondays, with the quarter hours once per day", () => {
-      renderDay({ schedules: SCHEDULES, assignmentsByWeekday: ASSIGNMENTS });
+      renderDay({ schedules: SCHEDULES, assignmentsByDate: ASSIGNMENTS });
 
       const rows = Array.from(stundenplan()).map((li) => li.textContent);
       expect(rows).toEqual([
@@ -839,7 +839,10 @@ describe.each(NON_BERLIN_TIME_ZONES)(
     it("shows a school holiday instead of the child's Stundenplan", () => {
       renderDay({
         schedules: SCHEDULES,
-        assignmentsByWeekday: { ...ASSIGNMENTS, mon: [LINA.id, TOM.id] },
+        assignmentsByDate: assignmentsOnWeekdays({
+          ...WEEKLY,
+          mon: [LINA.id, TOM.id],
+        }),
         childSchoolHolidays: [
           {
             childId: LINA.id,
@@ -873,7 +876,7 @@ describe.each(NON_BERLIN_TIME_ZONES)(
     it("lists every child on holiday", () => {
       renderDay({
         schedules: SCHEDULES,
-        assignmentsByWeekday: ASSIGNMENTS,
+        assignmentsByDate: ASSIGNMENTS,
         childSchoolHolidays: [
           {
             childId: TOM.id,

@@ -5,11 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-} from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import {
   DAY_LABELS_DE,
@@ -30,43 +25,51 @@ import {
   weekIsoDates,
   type CalendarEvent,
 } from "./week-utils";
-import { addDays, todayIsoBerlin } from "@/lib/dates";
+import { addDays, todayIsoBerlin, type IsoDate } from "@/lib/dates";
+import { planOn, type DayBlock } from "@/lib/block-plan";
 import { formatDate } from "@/lib/utils";
-import { EventCreateForm } from "./event-create-dialog";
 import { EventBlock } from "./event-block";
 import { ScheduleEinsatzBlock } from "./schedule-einsatz-block";
 import { DayQuickAddSection } from "./day-quick-add";
 import { CalendarMobileView } from "./calendar-mobile-view";
 import {
+  BlockDialog,
+  blockPeopleLabel,
+  type PlanPersonOption,
+} from "./block-dialog";
+import {
   deleteAbsenceAction,
-  deleteAssignmentAction,
-  deleteScheduleAction,
   listWorkEventsForChildInRangeAction,
-  updateAssignmentAction,
-  updateScheduleAction,
 } from "../../actions";
 import type {
   SerializedAbsence,
-  SerializedAssignment,
-  SerializedSchedule,
+  SerializedPlan,
   SerializedSchoolHoliday,
-  SerializedVertretung,
   SerializedWorkEvent,
 } from "../../serialize";
-
-type SchoolAssistantOption = { id: string; name: string };
 
 type Props = {
   childId: string;
   childLabel: string;
-  schedules: SerializedSchedule[];
-  assignments: SerializedAssignment[];
+  /** The child's Stundenplan blocks with their history (#516). */
+  plan: SerializedPlan;
   absences: SerializedAbsence[];
   holidays: SerializedSchoolHoliday[];
-  vertretungen: SerializedVertretung[];
-  schoolAssistantOptions: SchoolAssistantOption[];
+  schoolAssistantOptions: PlanPersonOption[];
   onChanged: () => void;
 };
+
+/** The blocks of the dialog: a block of a date, or a new one. */
+export type BlockDialogState =
+  | {
+      mode: "edit";
+      date: IsoDate;
+      day: DayBlock;
+      startTime?: string;
+      endTime?: string;
+    }
+  | { mode: "create"; date: IsoDate; startTime: string; endTime: string }
+  | null;
 
 type DragState = {
   weekday: number;
@@ -78,7 +81,6 @@ export type EventKind = "schedule" | "assignment" | "absence";
 
 const LEGEND_ITEMS: { label: string; swatch: string }[] = [
   { label: "Stundenplan", swatch: "bg-sky-500" },
-  { label: "Zuweisung", swatch: "bg-primary/70" },
   { label: "Vertretung", swatch: "bg-amber-500/70" },
   { label: "Krankheit", swatch: "bg-red-500/70" },
   { label: "Einsatz überschreitet", swatch: "bg-red-500" },
@@ -92,11 +94,9 @@ const HOURS = Array.from(
 export function KinderWeekCalendar({
   childId,
   childLabel,
-  schedules,
-  assignments,
+  plan,
   absences,
   holidays,
-  vertretungen,
   schoolAssistantOptions,
   onChanged,
 }: Props) {
@@ -104,7 +104,7 @@ export function KinderWeekCalendar({
   const [weekStart, setWeekStart] = useState<Date>(() => currentWeekStart());
   const [workEvents, setWorkEvents] = useState<SerializedWorkEvent[]>([]);
   const [drag, setDrag] = useState<DragState>(null);
-  const [createOpen, setCreateOpen] = useState(false);
+  const [dialog, setDialog] = useState<BlockDialogState>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
   // The dates of the columns Mo … So. Everything a column shows or saves is
@@ -127,20 +127,36 @@ export function KinderWeekCalendar({
     return map;
   }, [workEvents]);
 
-  // Hour grid is schedules only — assignments and absences are whole-day
-  // and live in the day-header chips, not the time grid.
+  // The blocks of each column's date, as planned that day (#516): the
+  // version of its times and the people valid then, with that day's
+  // exception (other times, a Vertretung, or cancelled).
+  const dayPlans = useMemo(
+    () =>
+      weekDates.map((date) =>
+        planOn(plan.blocks, date as IsoDate, { includeCancelled: true }),
+      ),
+    [plan.blocks, weekDates],
+  );
+
+  // Hour grid is the Stundenplan only — absences are whole-day and live in
+  // the day-header chips, not the time grid.
   const stacked = useMemo(() => {
-    const stackable: CalendarEvent[] = schedules.map((s) => ({
-      layer: "schedule",
-      weekday: s.weekday,
-      startHour: clampHours(parseTime(s.startTime)),
-      endHour: clampHours(parseTime(s.endTime)),
-      id: s.id,
-      label: "Stundenplan",
-      sublabel: `${s.startTime}–${s.endTime}`,
-    }));
+    const stackable: CalendarEvent[] = dayPlans.flatMap((day, weekday) =>
+      day.map((b) => ({
+        layer: "schedule" as const,
+        weekday,
+        startHour: clampHours(parseTime(b.startTime)),
+        endHour: clampHours(parseTime(b.endTime)),
+        id: b.blockId,
+        label: "Stundenplan",
+        sublabel: `${b.startTime}–${b.endTime}`,
+        people: blockPeopleLabel(b, plan),
+        vertretung: b.isVertretung,
+        cancelled: b.cancelled,
+      })),
+    );
     return packEvents(stackable);
-  }, [schedules]);
+  }, [dayPlans, plan]);
 
   // Map column → sick day on its date, restricted to the visible week.
   const absencesByWeekday = useMemo(() => {
@@ -151,26 +167,6 @@ export function KinderWeekCalendar({
     }
     return map;
   }, [absences, weekDates]);
-
-  const assignmentsByWeekday = useMemo(() => {
-    const map = new Map<number, SerializedAssignment[]>();
-    for (const a of assignments) {
-      if (!map.has(a.weekday)) map.set(a.weekday, []);
-      map.get(a.weekday)!.push(a);
-    }
-    return map;
-  }, [assignments]);
-
-  // Map ISO date string → vertretungen for that date (restricted to visible week).
-  const vertretungenByDate = useMemo(() => {
-    const map = new Map<string, SerializedVertretung[]>();
-    for (const v of vertretungen) {
-      if (!weekDates.includes(v.date)) continue;
-      if (!map.has(v.date)) map.set(v.date, []);
-      map.get(v.date)!.push(v);
-    }
-    return map;
-  }, [vertretungen, weekDates]);
 
   // For each weekday in the visible week, the school holiday covering it (if
   // any), keeping the latest end date for the "bis …" hint. Compares the
@@ -225,8 +221,17 @@ export function KinderWeekCalendar({
         col.removeEventListener("pointercancel", onUp);
         setDrag((prev) => {
           if (!prev) return null;
-          // Open dialog next render with the captured selection.
-          queueMicrotask(() => setCreateOpen(true));
+          const a = Math.min(prev.startHour, prev.endHour);
+          const b = Math.max(prev.startHour, prev.endHour);
+          // Open the dialog next render with the captured selection.
+          queueMicrotask(() =>
+            setDialog({
+              mode: "create",
+              date: weekDates[prev.weekday] as IsoDate,
+              startTime: hoursToTime(a),
+              endTime: hoursToTime(b),
+            }),
+          );
           return prev;
         });
       };
@@ -234,15 +239,13 @@ export function KinderWeekCalendar({
       col.addEventListener("pointerup", onUp);
       col.addEventListener("pointercancel", onUp);
     },
-    [],
+    [weekDates],
   );
 
   async function handleDelete(layer: CalendarEvent["layer"], id: string) {
-    if (layer === "event") return;
+    if (layer !== "absence") return;
     try {
-      if (layer === "assignment") await runAction(deleteAssignmentAction(id));
-      else if (layer === "schedule") await runAction(deleteScheduleAction(id));
-      else await runAction(deleteAbsenceAction(id));
+      await runAction(deleteAbsenceAction(id));
       toast.success("Eintrag gelöscht.");
       onChanged();
     } catch (err) {
@@ -252,40 +255,33 @@ export function KinderWeekCalendar({
     }
   }
 
-  async function handleMove(
+  /** Opens a block of a column's date in the dialog (#516). */
+  function openBlock(
+    ev: CalendarEvent,
+    times?: { startTime: string; endTime: string },
+  ) {
+    const day = dayPlans[ev.weekday].find((b) => b.blockId === ev.id);
+    if (!day) return;
+    setDialog({
+      mode: "edit",
+      date: weekDates[ev.weekday] as IsoDate,
+      day,
+      ...times,
+    });
+  }
+
+  // A block moved by drag opens its dialog with the new times: the admin
+  // says from when the change applies before it is saved (#516).
+  function handleMove(
     ev: CalendarEvent,
     newStartHour: number,
     newEndHour: number,
   ) {
-    try {
-      const startTime = hoursToTime(newStartHour);
-      const endTime = hoursToTime(newEndHour);
-      if (ev.layer === "assignment") {
-        await runAction(
-          updateAssignmentAction(ev.id, {
-            weekday: ev.weekday,
-            startTime,
-            endTime,
-          }),
-        );
-      } else if (ev.layer === "schedule") {
-        await runAction(
-          updateScheduleAction(ev.id, {
-            weekday: ev.weekday,
-            startTime,
-            endTime,
-          }),
-        );
-      } else {
-        return;
-      }
-      toast.success("Verschoben.");
-      onChanged();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Verschieben fehlgeschlagen.",
-      );
-    }
+    if (ev.layer !== "schedule") return;
+    openBlock(ev, {
+      startTime: hoursToTime(newStartHour),
+      endTime: hoursToTime(newEndHour),
+    });
   }
 
   const dragSelection = useMemo(() => {
@@ -351,13 +347,8 @@ export function KinderWeekCalendar({
             {DAY_LABELS_DE.map((label, weekday) => {
               const isoDate = weekDates[weekday];
               const isToday = isoDate === todayIso;
-              const dayAssignments = assignmentsByWeekday.get(weekday) ?? [];
               const dayAbsence = absencesByWeekday.get(weekday) ?? null;
               const dayHoliday = holidayByWeekday.get(weekday) ?? null;
-              const dayVertretungen = vertretungenByDate.get(isoDate) ?? [];
-              const daySchedules = schedules.filter(
-                (s) => s.weekday === weekday,
-              );
               return (
                 <div
                   key={label}
@@ -382,13 +373,11 @@ export function KinderWeekCalendar({
                     </div>
                   ) : null}
                   <DayQuickAddSection
-                    weekday={weekday}
-                    isoDate={isoDate}
+                    isoDate={isoDate as IsoDate}
                     childId={childId}
-                    assignments={dayAssignments}
                     absence={dayAbsence}
-                    vertretungen={dayVertretungen}
-                    daySchedules={daySchedules}
+                    dayBlocks={dayPlans[weekday].filter((b) => !b.cancelled)}
+                    plan={plan}
                     schoolAssistantOptions={schoolAssistantOptions}
                     onChanged={onChanged}
                   />
@@ -416,8 +405,9 @@ export function KinderWeekCalendar({
               const dateIso = weekDates[weekday];
               const dayEinsaetze = workEventsByDate.get(dateIso) ?? [];
               const dayHoliday = holidayByWeekday.get(weekday) ?? null;
+              // A block cancelled that day is no planned time.
               const scheduleBlocks = dayStacked.filter(
-                (e) => e.layer === "schedule",
+                (e) => e.layer === "schedule" && !e.cancelled,
               );
               const outsideIds = new Set(
                 dayEinsaetze
@@ -461,6 +451,7 @@ export function KinderWeekCalendar({
                         outsideIds={outsideIds}
                         onDelete={() => handleDelete(ev.layer, ev.id)}
                         onMove={(s, e) => handleMove(ev, s, e)}
+                        onEdit={() => openBlock(ev)}
                       />
                     ) : (
                       <EventBlock
@@ -470,6 +461,11 @@ export function KinderWeekCalendar({
                         cols={ev.cols}
                         onDelete={() => handleDelete(ev.layer, ev.id)}
                         onMove={(s, e) => handleMove(ev, s, e)}
+                        onEdit={
+                          ev.layer === "schedule"
+                            ? () => openBlock(ev)
+                            : undefined
+                        }
                       />
                     ),
                   )}
@@ -504,65 +500,23 @@ export function KinderWeekCalendar({
                     })}
 
                   {dragSelection && dragSelection.weekday === weekday ? (
-                    <Popover
-                      open={createOpen}
-                      onOpenChange={(next) => {
-                        if (!next) {
-                          setCreateOpen(false);
-                          setDrag(null);
-                        }
+                    <div
+                      className="pointer-events-none absolute inset-x-1 z-30 rounded border-2 border-sky-500 bg-sky-500/15"
+                      style={{
+                        top:
+                          (dragSelection.startHour - START_HOUR) * HOUR_HEIGHT,
+                        height: Math.max(
+                          12,
+                          (dragSelection.endHour - dragSelection.startHour) *
+                            HOUR_HEIGHT,
+                        ),
                       }}
                     >
-                      <PopoverAnchor asChild>
-                        <div
-                          className="pointer-events-none absolute inset-x-1 z-30 rounded border-2 border-sky-500 bg-sky-500/15"
-                          style={{
-                            top:
-                              (dragSelection.startHour - START_HOUR) *
-                              HOUR_HEIGHT,
-                            height: Math.max(
-                              12,
-                              (dragSelection.endHour -
-                                dragSelection.startHour) *
-                                HOUR_HEIGHT,
-                            ),
-                          }}
-                        >
-                          <div className="absolute -top-5 left-0 rounded bg-sky-500 px-1.5 py-0.5 text-[10px] font-medium text-white">
-                            {hoursToTime(dragSelection.startHour)}–
-                            {hoursToTime(dragSelection.endHour)}
-                          </div>
-                        </div>
-                      </PopoverAnchor>
-                      <PopoverContent
-                        side="right"
-                        align="start"
-                        sideOffset={8}
-                        collisionPadding={12}
-                        className="w-72 p-3"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onPointerDownOutside={(e) => e.stopPropagation()}
-                      >
-                        <EventCreateForm
-                          kind="schedule"
-                          childId={childId}
-                          weekStart={weekStart}
-                          weekday={dragSelection.weekday}
-                          startHour={dragSelection.startHour}
-                          endHour={dragSelection.endHour}
-                          schoolAssistantOptions={schoolAssistantOptions}
-                          onSaved={() => {
-                            setCreateOpen(false);
-                            setDrag(null);
-                            onChanged();
-                          }}
-                          onCancel={() => {
-                            setCreateOpen(false);
-                            setDrag(null);
-                          }}
-                        />
-                      </PopoverContent>
-                    </Popover>
+                      <div className="absolute -top-5 left-0 rounded bg-sky-500 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                        {hoursToTime(dragSelection.startHour)}–
+                        {hoursToTime(dragSelection.endHour)}
+                      </div>
+                    </div>
                   ) : null}
                 </div>
               );
@@ -572,7 +526,8 @@ export function KinderWeekCalendar({
 
         <p className="text-xs text-muted-foreground">
           Tipp: Klicken und ziehen Sie in der Wochenansicht, um einen neuen
-          Eintrag für <strong>{childLabel}</strong> anzulegen.
+          Block für <strong>{childLabel}</strong> anzulegen. Ein Klick auf einen
+          Block ändert seine Zeiten oder wer ihn betreut.
         </p>
       </div>
 
@@ -584,15 +539,61 @@ export function KinderWeekCalendar({
           onPrevWeek={goPrevWeek}
           onNextWeek={goNextWeek}
           onToday={goToday}
-          schedules={schedules}
-          assignments={assignments}
+          plan={plan}
+          dayPlans={dayPlans}
           absences={absences}
-          vertretungen={vertretungen}
           workEventsByDate={workEventsByDate}
           schoolAssistantOptions={schoolAssistantOptions}
+          onOpenBlock={(weekday, day) =>
+            setDialog({
+              mode: "edit",
+              date: weekDates[weekday] as IsoDate,
+              day,
+            })
+          }
+          onCreateBlock={(weekday) =>
+            setDialog({
+              mode: "create",
+              date: weekDates[weekday] as IsoDate,
+              startTime: "08:00",
+              endTime: "12:00",
+            })
+          }
           onChanged={onChanged}
         />
       </div>
+
+      {dialog ? (
+        <BlockDialog
+          // A new dialog for each block and date, so its fields start fresh.
+          key={`${dialog.mode}-${dialog.date}-${dialog.mode === "edit" ? dialog.day.blockId : ""}-${dialog.startTime ?? ""}`}
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setDialog(null);
+              setDrag(null);
+            }
+          }}
+          options={schoolAssistantOptions}
+          plan={plan}
+          onChanged={onChanged}
+          {...(dialog.mode === "edit"
+            ? {
+                mode: "edit" as const,
+                date: dialog.date,
+                day: dialog.day,
+                startTime: dialog.startTime,
+                endTime: dialog.endTime,
+              }
+            : {
+                mode: "create" as const,
+                date: dialog.date,
+                childId,
+                startTime: dialog.startTime,
+                endTime: dialog.endTime,
+              })}
+        />
+      ) : null}
     </>
   );
 }

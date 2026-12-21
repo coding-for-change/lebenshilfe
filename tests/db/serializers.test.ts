@@ -221,6 +221,76 @@ describeDb("serializers of the admin pages", () => {
             endTime: "11:30",
           },
         ],
+        // The same week as Stundenplan blocks (#516), as the migration maps
+        // it: the Monday block with the regular Schulbegleiter, and each
+        // Vertretung on a day without a block as a block of that date only.
+        plan: {
+          blocks: [
+            {
+              id: f.schedule.id,
+              childId: f.child.id,
+              weekday: 0,
+              versions: [
+                {
+                  validFrom: null,
+                  validUntil: null,
+                  startTime: "07:45",
+                  endTime: "13:00",
+                },
+              ],
+              covers: [
+                {
+                  profileId: f.regular.profile.id,
+                  validFrom: null,
+                  validUntil: null,
+                },
+              ],
+              exceptions: [],
+            },
+            ...[
+              [f.vertretung, f.substitute.profile.id, 1, "2026-10-27"],
+              [f.pendingVertretung, f.pending.id, 2, "2026-10-28"],
+            ].map(([row, profileId, weekday, date]) => {
+              const v = row as typeof f.vertretung;
+              return {
+                id: v.id,
+                childId: f.child.id,
+                weekday,
+                versions: [
+                  {
+                    validFrom: date,
+                    validUntil: date,
+                    startTime: v.startTime,
+                    endTime: v.endTime,
+                  },
+                ],
+                covers: [],
+                exceptions: [
+                  {
+                    id: expect.any(String),
+                    date,
+                    startTime: null,
+                    endTime: null,
+                    cancelled: false,
+                    coverOverride: true,
+                    profileIds: [profileId],
+                  },
+                ],
+              };
+            }),
+          ],
+          people: {
+            [f.regular.profile.id]: {
+              name: f.regular.profile.name,
+              userId: f.regular.user.id,
+            },
+            [f.substitute.profile.id]: {
+              name: f.substitute.profile.name,
+              userId: f.substitute.user.id,
+            },
+            [f.pending.id]: { name: f.pending.name, userId: null },
+          },
+        },
       });
       // The day of each sick day, in every time zone. Which sick days the
       // page sends, and whether with their notes, changes with #420: it is to
@@ -265,6 +335,7 @@ describeDb("serializers of the admin pages", () => {
         schedules: [],
         absences: [],
         vertretungen: [],
+        plan: { blocks: [], people: {} },
       });
       // A school without coordinates or a holiday plan.
       expect(list[1]).toMatchObject({

@@ -1,6 +1,9 @@
 import "server-only";
 
-import { prisma } from "@/lib/prisma";
+import { prisma, type Db } from "@/lib/prisma";
+import type { ChildAbsence } from "@/generated/prisma";
+import { recordAudit, type AuditActor } from "@/lib/audit";
+import { formatIsoDateUtc } from "@/lib/utils";
 
 export async function listAbsencesForChild(childId: string) {
   return prisma.childAbsence.findMany({
@@ -24,8 +27,8 @@ export async function listAbsencesForChildrenInRange(
   });
 }
 
-export async function findAbsenceById(id: string) {
-  return prisma.childAbsence.findUnique({ where: { id } });
+export async function findAbsenceById(id: string, db: Db = prisma) {
+  return db.childAbsence.findUnique({ where: { id } });
 }
 
 export async function findAbsenceByIdAndCreator(
@@ -80,4 +83,57 @@ export async function createAbsenceIfNone(data: {
 
 export async function deleteAbsenceById(id: string) {
   await prisma.childAbsence.delete({ where: { id } });
+}
+
+/** Runs `fn` in one transaction (an admin's change of a sick day's note). */
+export async function runInAbsenceTransaction<T>(
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(fn);
+}
+
+/** Whether a note has text; its content never goes into the audit log. */
+function hasNote(note: string | null): boolean {
+  return note !== null && note.trim() !== "";
+}
+
+/**
+ * An admin's change of the note of the sick day `existing`, read in the
+ * transaction `tx` (runInAbsenceTransaction, taken by the facade). The write
+ * claims the row on `version`, the sick day as the admin's dialog showed it
+ * (its `updatedAt`, entryVersion): if it changed since, also at this very
+ * moment, nothing changes and null comes back. The change is recorded in the
+ * same transaction: who, the sick day and its child, its date, and the note
+ * only as changed and as present before and after, never its text (health
+ * data, src/lib/audit.ts).
+ */
+export async function updateAbsenceNote(
+  existing: ChildAbsence,
+  note: string | null,
+  version: Date,
+  actor: AuditActor,
+  tx: Db,
+) {
+  const { count } = await tx.childAbsence.updateMany({
+    where: { id: existing.id, updatedAt: version },
+    data: { note },
+  });
+  if (count === 0) return null;
+  const updated = await tx.childAbsence.findUniqueOrThrow({
+    where: { id: existing.id },
+  });
+  await recordAudit(tx, {
+    actor,
+    action: "CHILD_ABSENCE_NOTE_UPDATED",
+    objectType: "ChildAbsence",
+    objectId: existing.id,
+    childId: existing.childId,
+    details: {
+      date: formatIsoDateUtc(existing.date),
+      hadNote: hasNote(existing.note),
+      hasNote: hasNote(updated.note),
+      changedWithoutContent: ["note"],
+    },
+  });
+  return updated;
 }

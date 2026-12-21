@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { CalendarRange, ChevronDown } from "lucide-react";
+import { CalendarRange, ChevronDown, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import {
@@ -55,6 +55,28 @@ function firstMonthShown(
 }
 
 /**
+ * The years the calendar's year dropdown offers: five before and after the
+ * period and today, but no more than 50 years from today (and not before
+ * EARLIEST_YEAR), so a hand-written "?from=1900-01-01&to=9999-12-31" does not
+ * build lists of thousands of years.
+ */
+export function calendarYears(
+  period: { from: IsoDate; to: IsoDate },
+  today: IsoDate,
+): { first: number; last: number } {
+  const year = (day: IsoDate) => parseIsoDate(day).getUTCFullYear();
+  const todayYear = year(today);
+  return {
+    first: Math.max(
+      EARLIEST_YEAR,
+      todayYear - 50,
+      Math.min(year(period.from), todayYear) - 5,
+    ),
+    last: Math.min(todayYear + 50, Math.max(year(period.to), todayYear) + 5),
+  };
+}
+
+/**
  * Chooses the period of /admin/handlungsbedarf: a preset with one tap, or any
  * start and end day in the calendar. The choice goes into the URL
  * (period.ts), and the page loads the items for it.
@@ -64,6 +86,8 @@ export function PeriodPicker({ period, today }: Props) {
   const pathname = usePathname();
   const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
+  // True while the page loads the new period: the old lists stay until then.
+  const [pending, startTransition] = useTransition();
   // The days picked in the calendar, not applied yet. `to` is null while the
   // end day is still to be picked.
   const [draft, setDraft] = useState<{ from: IsoDate; to: IsoDate | null }>({
@@ -76,11 +100,13 @@ export function PeriodPicker({ period, today }: Props) {
     period.preset === null
       ? "Eigener Zeitraum"
       : PERIOD_PRESET_LABELS[period.preset];
-  const todayYear = parseIsoDate(today).getUTCFullYear();
+  const years = calendarYears(period, today);
 
   const go = (choice: PeriodChoice) => {
     setOpen(false);
-    router.push(`${pathname}${periodSearch(choice)}`, { scroll: false });
+    startTransition(() => {
+      router.push(`${pathname}${periodSearch(choice)}`, { scroll: false });
+    });
   };
 
   // The first tap starts a new period, the second ends it; a second day
@@ -115,10 +141,15 @@ export function PeriodPicker({ period, today }: Props) {
             variant="outline"
             className="w-full justify-between sm:w-auto"
             aria-label={`Zeitraum ändern: ${label}`}
+            aria-busy={pending}
           >
             <span className="flex min-w-0 items-center gap-2">
-              <CalendarRange className="size-4" />
-              <span className="truncate">{label}</span>
+              {pending ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <CalendarRange className="size-4" />
+              )}
+              <span className="truncate">{pending ? "Lädt…" : label}</span>
             </span>
             <ChevronDown className="size-4 opacity-60" />
           </Button>
@@ -152,33 +183,8 @@ export function PeriodPicker({ period, today }: Props) {
                 mode="range"
                 numberOfMonths={months}
                 captionLayout="dropdown"
-                startMonth={
-                  new Date(
-                    Date.UTC(
-                      Math.max(
-                        EARLIEST_YEAR,
-                        Math.min(
-                          parseIsoDate(period.from).getUTCFullYear(),
-                          todayYear - 5,
-                        ),
-                      ),
-                      0,
-                      1,
-                    ),
-                  )
-                }
-                endMonth={
-                  new Date(
-                    Date.UTC(
-                      Math.max(
-                        parseIsoDate(period.to).getUTCFullYear(),
-                        todayYear + 5,
-                      ),
-                      11,
-                      1,
-                    ),
-                  )
-                }
+                startMonth={new Date(Date.UTC(years.first, 0, 1))}
+                endMonth={new Date(Date.UTC(years.last, 11, 1))}
                 defaultMonth={firstMonthShown(period, today, months)}
                 today={parseIsoDate(today)}
                 selected={{

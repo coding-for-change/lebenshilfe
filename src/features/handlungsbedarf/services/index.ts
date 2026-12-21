@@ -114,14 +114,12 @@ export async function findWorkEventsForChildrenOnDates(
 /**
  * Schedule blocks across all children with the child's school holiday plan
  * attached. Used to detect uncovered weekday slots (after subtracting holiday
- * dates and existing assignments / Vertretungen). `createdAt` is when the
- * block was entered: it is not checked on days before that.
+ * dates and existing assignments / Vertretungen).
  */
 export async function findAllSchedulesWithHolidayPlan() {
   return prisma.schedule.findMany({
     select: {
       childId: true,
-      createdAt: true,
       weekday: true,
       startTime: true,
       endTime: true,
@@ -235,14 +233,15 @@ export async function findChildrenMissingSchweigepflicht() {
 }
 
 /**
- * The first and the last day any dated item of Handlungsbedarf can come from:
- * live sick days and live work for a child (entries), a child's sick days, the
- * Vertretungen, and the first moment a Stundenplan block was entered. Each is
- * null when there is no such row. A new kind of item that reads other rows
- * must be added here, or "Gesamter Zeitraum" would miss it.
+ * The first and the last day of the stored rows that can become an item of
+ * Handlungsbedarf: live sick days and live work for a child (entries), a
+ * child's sick days, the Vertretungen; and how many Stundenplan blocks there
+ * are (a block is checked up to a year ahead, whatever the rows). A new kind
+ * of item that reads other rows must be added here, or "Gesamter Zeitraum"
+ * would miss it.
  */
 export async function findDataDateBounds() {
-  const [events, absences, vertretungen, schedules] = await Promise.all([
+  const [events, absences, vertretungen, scheduleBlocks] = await Promise.all([
     prisma.event.aggregate({
       where: {
         deleted: false,
@@ -262,7 +261,7 @@ export async function findDataDateBounds() {
       _min: { date: true },
       _max: { date: true },
     }),
-    prisma.schedule.aggregate({ _min: { createdAt: true } }),
+    prisma.schedule.count(),
   ]);
   return {
     days: [
@@ -273,6 +272,6 @@ export async function findDataDateBounds() {
       vertretungen._min.date,
       vertretungen._max.date,
     ].filter((d): d is Date => d !== null),
-    firstScheduleCreatedAt: schedules._min.createdAt,
+    scheduleBlocks,
   };
 }

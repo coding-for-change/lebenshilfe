@@ -27,6 +27,7 @@ import {
   type SchoolAssistantOption,
 } from "@/features/children";
 import type { ProblemFlag } from "../schemas";
+import { FlagGroups, splitByToday } from "./flag-groups";
 
 /**
  * Krankheit-related subset of ProblemFlag — all four kinds carry a `date` and a
@@ -64,21 +65,29 @@ export function SickFlagsList({ flags, schoolAssistantOptions, today }: Props) {
     );
   }
 
+  // Today's and upcoming cases first: they can still be acted on.
+  const { current, past } = splitByToday(flags, today);
   return (
-    <ul className="divide-y">
-      {flags.map((flag, i) => (
-        <li
-          key={`${flag.kind}-${i}`}
-          className="p-3 sm:p-4"
-        >
-          <FlagRow
-            flag={flag}
-            schoolAssistantOptions={schoolAssistantOptions}
-            past={flag.date < today}
-          />
-        </li>
-      ))}
-    </ul>
+    <FlagGroups
+      current={current}
+      past={past}
+      renderList={(items) => (
+        <ul className="divide-y">
+          {items.map((flag, i) => (
+            <li
+              key={`${flag.kind}-${i}`}
+              className="p-3 sm:p-4"
+            >
+              <FlagRow
+                flag={flag}
+                schoolAssistantOptions={schoolAssistantOptions}
+                past={flag.date < today}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    />
   );
 }
 

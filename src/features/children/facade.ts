@@ -22,6 +22,10 @@ import {
   type UpdateWorkEventInput,
   ExpectedRestoreWithdrawalsSchema,
   type ExpectedRestoreWithdrawals,
+  SickDaySchema,
+  UpdateSickDaySchema,
+  type SickDayInput,
+  type UpdateSickDayInput,
   CHILD_DELETION_CONFIRMATION_MISMATCH,
   CHILD_NOT_FOUND,
   DeleteChildSchema,
@@ -29,6 +33,8 @@ import {
   type ChildDeletionMonth,
   type ChildDeletionSummary,
   type DeleteChildInput,
+  UpdateAbsenceNoteSchema,
+  type UpdateAbsenceNoteInput,
 } from "./schemas";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
@@ -72,6 +78,8 @@ import {
   updateChild,
   updateSchedule,
   createAbsenceIfNone,
+  runInAbsenceTransaction,
+  updateAbsenceNote,
   createWorkEventAsAdmin,
   updateWorkEventAsAdmin,
   deleteWorkEventAsAdmin,
@@ -86,11 +94,17 @@ import {
   findHolidayOfChild,
   findHolidayOfPool,
   findOverlappingEntries,
+  findOtherLiveSickDay,
+  findSchoolAssistantUser,
+  createSickDayAsAdmin,
+  listSickDaysOfUser,
+  listHandedOverMonthsOfUser,
   listOpenCorrectionsOf,
   findHandedOverMonthOf,
   listOtherLiveVersions,
   runInChildTransaction,
   runInEntryTransaction,
+  runInSickDayTransaction,
   takeBackCorrectionRows,
   type CorrectionWithdrawal,
   type Db,
@@ -98,6 +112,7 @@ import {
 import { UserError } from "@/lib/action-result";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
+import { updatedAtOf } from "@/lib/entry-version";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import type { RestoreWithdrawal } from "./restore-question";
@@ -107,6 +122,7 @@ import {
   type EntrySlot,
 } from "@/lib/entry-overlap";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
+import { sickDayTakenRefusal, type SickDaySlot } from "@/lib/own-sick-day";
 import {
   parseIsoDate,
   todayBerlinUtcMidnight,
@@ -235,6 +251,17 @@ function placeOfEntry(
 }
 
 /**
+ * Refuses an admin's sick day, correction or restore that would give the
+ * Schulbegleiter a second live sick day on the same day (decided
+ * 2026-12-21, src/lib/own-sick-day.ts). Call it in the transaction that
+ * writes, after the person's lock.
+ */
+async function assertNoOtherSickDay(tx: Db, slot: SickDaySlot) {
+  const existing = await findOtherLiveSickDay(slot, tx);
+  if (existing) throw new UserError(sickDayTakenRefusal("admin", existing));
+}
+
+/**
  * Refuses an admin's direct work for the child on a day the child's school is
  * off, a public or school holiday of its holiday plan (#424), naming the day.
  * Call it in the transaction that writes.
@@ -260,6 +287,9 @@ const CANNOT_TAKE_BACK = "Die Korrektur kann nicht zurückgenommen werden:";
 const CANNOT_REJECT = "Die Korrektur kann nicht abgelehnt werden:";
 const SCHULBEGLEITUNG_STAYS =
   "Die Schulbegleitung eines Eintrags kann nicht geändert werden. Bitte den Eintrag löschen und für die richtige Person neu anlegen.";
+const SCHOOL_ASSISTANT_NOT_FOUND =
+  "Schulbegleitung nicht gefunden oder Einladung noch offen.";
+const SICK_DAY_HAS_NO_TIMES = "Ein Krankheitstag hat keine Uhrzeiten.";
 
 /**
  * Whether an admin's correction can be withdrawn (taken back by an admin or
@@ -277,9 +307,11 @@ const SCHULBEGLEITUNG_STAYS =
  *   entered the time again, say after deleting the correction or after the
  *   correction moved the entry to another day. Bringing the signed original
  *   back next to it would bill the same hours twice (review of #380, T1).
- * Only entries of a child can be taken back: the history that offers it is a
- * child's, and the rule above is about a child. Otherwise `refusal` says why
- * not, after `cannot` (the take-back's or the rejection's wording).
+ * Only entries of a child and own sick days can be taken back. For a sick
+ * day, the last rule is the sick day's own (decided 2026-12-21): no other
+ * live sick day of the person on the original's day, since the person is
+ * ill on a day once. Pool work has no such history. Otherwise `refusal` says
+ * why not, after `cannot` (the take-back's or the rejection's wording).
  */
 async function checkCorrectionTakeBack(
   correction: Event | null,
@@ -335,6 +367,31 @@ async function checkCorrectionTakeBack(
   const versions = await listEntryVersions(correction, db);
   if (versions.some((v) => v.id !== correction.id && !v.deleted)) {
     return refuse("Von diesem Eintrag gilt noch eine andere Version.");
+  }
+  // An own sick day (decided 2026-12-21): the person is ill on a day once,
+  // so no other live sick day of theirs may be on the original's day.
+  if (
+    correction.type === EventType.SICK &&
+    predecessor.type === EventType.SICK
+  ) {
+    const other = await findOtherLiveSickDay(
+      {
+        userId: predecessor.userId,
+        date: predecessor.date,
+        excludeIds: [correction.id, predecessor.id],
+      },
+      db,
+    );
+    if (other) {
+      return {
+        refusal: toAdmin(
+          forSchulbegleiter
+            ? "Für den Tag des ursprünglichen Krankheitstags sind Sie bereits krank gemeldet. Bitte wenden Sie sich an die Verwaltung."
+            : "Für den Tag des ursprünglichen Krankheitstags ist die Schulbegleitung bereits krank gemeldet. Bitte zuerst klären.",
+        ),
+      };
+    }
+    return { predecessor };
   }
   if (!correction.childId) {
     return forSchulbegleiter
@@ -510,6 +567,12 @@ function vertretungTimeBlocks(dayBlocks: TimeBlock[]): TimeBlock[] {
     ? dayBlocks
     : [{ startTime: "00:00", endTime: "23:59" }];
 }
+
+const ABSENCE_NOT_FOUND =
+  "Krankheitstag nicht gefunden. Bitte die Ansicht neu laden.";
+// The dialog showed an older version: the note was changed since.
+const ABSENCE_NOTE_CHANGED_SINCE =
+  "Die Notiz wurde inzwischen geändert. Bitte die Ansicht neu laden.";
 
 const SCHEDULE_NOT_FOUND =
   "Stundenplan-Eintrag nicht gefunden. Bitte die Ansicht neu laden.";
@@ -725,6 +788,39 @@ export const ChildrenFacade = {
     await deleteAbsenceById(id);
   },
 
+  /**
+   * An admin's change of a sick day's note ("Notiz bearbeiten", decided
+   * 2026-12-21), for any sick day, whoever reported it; it keeps its reporter,
+   * who can still withdraw it. The note is trimmed; an empty one clears it.
+   * The note is saved only if the sick day is still the version the dialog
+   * showed (`input.version`), so a dialog opened before another change can't
+   * overwrite it. A note that stays as it is writes nothing and no audit
+   * record, also one stored with spaces around it and sent back trimmed.
+   * The change and its record are written together
+   * (updateAbsenceNote).
+   */
+  async updateAbsenceNote(
+    actor: AuditActor,
+    id: string,
+    input: UpdateAbsenceNoteInput,
+  ) {
+    const parsed = UpdateAbsenceNoteSchema.parse(input);
+    return runInAbsenceTransaction(async (tx) => {
+      const existing = await findAbsenceById(id, tx);
+      if (!existing) throw new UserError(ABSENCE_NOT_FOUND);
+      if ((existing.note?.trim() || null) === parsed.note) return existing;
+      const updated = await updateAbsenceNote(
+        existing,
+        parsed.note,
+        updatedAtOf(parsed.version),
+        actor,
+        tx,
+      );
+      if (!updated) throw new UserError(ABSENCE_NOTE_CHANGED_SINCE);
+      return updated;
+    });
+  },
+
   async listWorkEventsForChild(
     childId: string,
     range?: { from: Date; to: Date },
@@ -855,8 +951,10 @@ export const ChildrenFacade = {
    * the child's school is off is refused (#424), and so is pool work moved
    * to a day the pool's school is off (decided 2026-12-21); an entry that
    * already lies on such a day (stored before the rule) can still be
-   * corrected there. The transaction locks the child, or the pool, first
-   * (runInEntryTransaction).
+   * corrected there. An own sick day (decided 2026-12-21) changes only its
+   * day and note: times are refused, and so is a day on which the person
+   * already has another live sick day. The transaction locks the child, the
+   * pool, or for a sick day the person, first (runInEntryTransaction).
    * The change is saved only if the entry is still the version the edit
    * dialog showed (`input.version`). A new or changed note may be at most
    * SHORT_TEXT_MAX_LENGTH characters (#401); a longer note stored before that
@@ -867,16 +965,22 @@ export const ChildrenFacade = {
    * not reject it. A `userId` other than the entry's is refused and nothing
    * changes; a wrong person's entry is deleted and entered anew for the right
    * one. The entry's own `userId`, as an older dialog still sends it, passes.
+   *
+   * With `only`, an entry of another type counts as not found: the sick-day
+   * dialog changes sick days only (updateSickDayAsAdmin).
    */
   async updateWorkEventAsAdmin(
     actor: AuditActor,
     id: string,
     input: UpdateWorkEventInput,
+    only?: EventType,
   ) {
     const parsed = UpdateWorkEventSchema.parse(input);
     const updated = await runInEntryTransaction(id, async (tx) => {
       const existing = await findEventById(id, tx);
-      if (!existing) throw new UserError("Eintrag nicht gefunden.");
+      if (!existing || (only && existing.type !== only)) {
+        throw new UserError("Eintrag nicht gefunden.");
+      }
       if (parsed.userId !== undefined && parsed.userId !== existing.userId) {
         throw new UserError(SCHULBEGLEITUNG_STAYS);
       }
@@ -886,6 +990,13 @@ export const ChildrenFacade = {
         parsed.note.length > SHORT_TEXT_MAX_LENGTH
       ) {
         throw new UserError(ENTRY_NOTE_TOO_LONG);
+      }
+      const isSickDay = existing.type === EventType.SICK;
+      if (
+        isSickDay &&
+        (parsed.startTime !== undefined || parsed.endTime !== undefined)
+      ) {
+        throw new UserError(SICK_DAY_HAS_NO_TIMES);
       }
       const startTime = parsed.startTime ?? existing.startTime;
       const endTime = parsed.endTime ?? existing.endTime;
@@ -904,6 +1015,20 @@ export const ChildrenFacade = {
         } else if (existing.poolId) {
           await assertNoPoolSchoolHoliday(tx, existing.poolId, movedTo);
         }
+      }
+      // A sick day on its own day stays correctable, also where an older one
+      // shares it (stored before the rule).
+      if (
+        movedTo &&
+        movedTo.getTime() !== existing.date.getTime() &&
+        !existing.deleted &&
+        isSickDay
+      ) {
+        await assertNoOtherSickDay(tx, {
+          userId: existing.userId,
+          date: movedTo,
+          excludeIds: [existing.id],
+        });
       }
       // A withdrawn entry is never edited (updateWorkEventAsAdmin refuses it).
       const place = placeOfEntry(existing);
@@ -931,6 +1056,74 @@ export const ChildrenFacade = {
     return updated;
   },
 
+  /**
+   * The live own sick days of the Schulbegleiter with the profile
+   * `profileId` in `year`, for the admin's list on the Schulbegleiter's page,
+   * with the corrections the admin can take back now
+   * (findCorrectionsToTakeBack), and the months the Schulbegleiter has
+   * handed over: a sick day entered or moved into one is not in the month
+   * sum the teacher signed, so the dialog warns (a warning only, like the
+   * restore's, #518). Null when the profile has no account (its invitation is
+   * open), so it can have no entries.
+   */
+  async listSickDaysOfSchoolAssistant(profileId: string, year: number) {
+    const userId = await findSchoolAssistantUser(profileId);
+    if (!userId) return null;
+    const [events, handedOverMonths] = await Promise.all([
+      listSickDaysOfUser(
+        userId,
+        new Date(Date.UTC(year, 0, 1)),
+        new Date(Date.UTC(year + 1, 0, 1)),
+      ),
+      listHandedOverMonthsOfUser(userId),
+    ]);
+    const { corrections } =
+      await ChildrenFacade.findCorrectionsToTakeBack(events);
+    return { events, corrections, handedOverMonths };
+  },
+
+  /**
+   * An admin enters a Schulbegleiter's own sick day (decided 2026-12-21). It
+   * is stored unsigned and waits in the Schulbegleiter's "Änderungen
+   * bestätigen"; it counts as a sick day, and the month can be handed over,
+   * only once they sign it. Refused when the person already has a live sick
+   * day that day, checked under the person's lock. A day ahead is allowed:
+   * sick reports are announcements. Audited without the note.
+   */
+  async createSickDayAsAdmin(actor: AuditActor, input: SickDayInput) {
+    const parsed = SickDaySchema.parse(input);
+    const userId = await findSchoolAssistantUser(parsed.profileId);
+    if (!userId) throw new UserError(SCHOOL_ASSISTANT_NOT_FOUND);
+    const date = parseIsoDate(parsed.date);
+    return runInSickDayTransaction(userId, async (tx) => {
+      await assertNoOtherSickDay(tx, { userId, date });
+      return createSickDayAsAdmin(
+        { userId, date, note: parsed.note ?? null },
+        actor,
+        tx,
+      );
+    });
+  },
+
+  /**
+   * An admin changes a Schulbegleiter's own sick day: its day and note
+   * (decided 2026-12-21). A signed sick day gets an unsigned correction that
+   * the Schulbegleiter confirms or rejects, exactly like a work entry; an
+   * unsigned one changes in place (updateWorkEventAsAdmin). Only sick days.
+   */
+  async updateSickDayAsAdmin(
+    actor: AuditActor,
+    id: string,
+    input: UpdateSickDayInput,
+  ) {
+    return ChildrenFacade.updateWorkEventAsAdmin(
+      actor,
+      id,
+      UpdateSickDaySchema.parse(input),
+      EventType.SICK,
+    );
+  },
+
   async deleteWorkEventAsAdmin(actor: AuditActor, id: string) {
     return deleteWorkEventAsAdmin(id, actor);
   },
@@ -946,8 +1139,9 @@ export const ChildrenFacade = {
   // admin; when given and no longer true, nothing is restored.
   // A restore that would give the Schulbegleiter a second live entry for the
   // child at an overlapping time is refused (#412), and so is one of pool
-  // work that would overlap another of their entries in the pool (decided
-  // 2026-12-21). The entry's own other versions (rows linked through
+  // work that would overlap another of their entries in the pool, and one
+  // that would give them a second live sick day on the same day (both
+  // decided 2026-12-21). The entry's own other versions (rows linked through
   // `replacesEventId`, both ways, a confirmed correction included) don't
   // count: a restore withdraws them (decided for #396, option A), so they
   // never stand next to it.
@@ -975,6 +1169,14 @@ export const ChildrenFacade = {
             date: target.date,
             startTime: target.startTime ?? "00:00",
             endTime: target.endTime ?? "24:00",
+            excludeIds: versions.map((version) => version.id),
+          });
+        }
+        if (target?.deleted && target.type === EventType.SICK) {
+          const versions = await listEntryVersions(target, tx);
+          await assertNoOtherSickDay(tx, {
+            userId: target.userId,
+            date: target.date,
             excludeIds: versions.map((version) => version.id),
           });
         }

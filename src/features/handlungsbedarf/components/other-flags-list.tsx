@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { CalendarClock, Clock, ShieldAlert, Users } from "lucide-react";
 import {
+  WEEKDAYS_LONG,
   WEEKDAYS_SHORT,
   parseIsoDate,
   weekdayIndex,
@@ -13,6 +14,7 @@ import { cn, formatDate } from "@/lib/utils";
 import { SCHEDULE_HORIZON_DAYS, scheduleHorizon } from "../period";
 import type { ProblemFlag } from "../schemas";
 import type { DayPlan, TimeSpan } from "../work-checks";
+import { FlagGroups, splitByToday } from "./flag-groups";
 
 type OtherFlag = Extract<
   ProblemFlag,
@@ -27,16 +29,22 @@ type OtherFlag = Extract<
 
 type Props = {
   flags: OtherFlag[];
+  /** The first day of the period shown. */
+  periodFrom: IsoDate;
   /** The last day of the period shown. */
   periodTo: IsoDate;
   /** Today's Berlin date. */
   today: IsoDate;
 };
 
-/** "Mo 14.12.2026" */
-function formatDayWithWeekday(iso: string): string {
+function formatGermanDate(iso: string): string {
   const [y, m, d] = iso.split("-");
-  return `${WEEKDAYS_SHORT[weekdayIndex(parseIsoDate(iso))]} ${d}.${m}.${y}`;
+  return `${d}.${m}.${y}`;
+}
+
+/** "Mo 14.12.2026": the day of an entry, with its weekday. */
+function formatDayWithWeekday(iso: string): string {
+  return `${WEEKDAYS_SHORT[weekdayIndex(parseIsoDate(iso))]} ${formatGermanDate(iso)}`;
 }
 
 /** "15 Min.", "4 Std.", "1 Std. 15 Min." */
@@ -69,22 +77,44 @@ function planSuffix(plan: DayPlan): string {
   }
 }
 
-export function OtherFlagsList({ flags, periodTo, today }: Props) {
-  // A Stundenplan block is checked up to SCHEDULE_HORIZON_DAYS ahead only
-  // (period.ts); say so when the period reaches further.
+/**
+ * Which days a Stundenplan block without a Schulbegleiter is checked on
+ * (facade): from today, never on a past day, up to SCHEDULE_HORIZON_DAYS
+ * ahead. Said when the period reaches past either end; null otherwise.
+ */
+function scheduleCheckNote(
+  periodFrom: IsoDate,
+  periodTo: IsoDate,
+  today: IsoDate,
+): string | null {
   const horizon = scheduleHorizon(today);
-  const horizonNote =
-    periodTo > horizon ? (
-      <p className="border-b px-3 py-2 text-xs text-muted-foreground sm:px-4">
-        Stundenplan-Blöcke ohne Schulbegleiter werden bis zum{" "}
-        {formatDate(horizon)} geprüft, {SCHEDULE_HORIZON_DAYS} Tage im Voraus.
-      </p>
-    ) : null;
+  const fromToday = periodFrom < today;
+  const toHorizon = periodTo >= horizon;
+  const ahead = `bis zum ${formatDate(horizon)} geprüft, ${SCHEDULE_HORIZON_DAYS} Tage im Voraus`;
+  if (fromToday && toHorizon) {
+    return `Stundenplan-Blöcke ohne Schulbegleiter werden ab heute ${ahead}, nicht für vergangene Tage.`;
+  }
+  if (fromToday) {
+    return "Stundenplan-Blöcke ohne Schulbegleiter werden ab heute geprüft, nicht für vergangene Tage.";
+  }
+  if (toHorizon) {
+    return `Stundenplan-Blöcke ohne Schulbegleiter werden ${ahead}.`;
+  }
+  return null;
+}
+
+export function OtherFlagsList({ flags, periodFrom, periodTo, today }: Props) {
+  const text = scheduleCheckNote(periodFrom, periodTo, today);
+  const note = text ? (
+    <p className="border-b px-3 py-2 text-xs text-muted-foreground sm:px-4">
+      {text}
+    </p>
+  ) : null;
 
   if (flags.length === 0) {
     return (
       <>
-        {horizonNote}
+        {note}
         <p className="text-sm text-muted-foreground py-6 text-center">
           Keine weiteren problematischen Fälle im gewählten Zeitraum.
         </p>
@@ -92,18 +122,26 @@ export function OtherFlagsList({ flags, periodTo, today }: Props) {
     );
   }
 
+  // Today's and upcoming cases first: they can still be acted on.
+  const { current, past } = splitByToday(flags, today);
   return (
     <>
-      {horizonNote}
-      <ul className="divide-y">
-        {flags.map((flag, i) => (
-          <li key={`${flag.kind}-${i}`}>
-            <FlagRowWrapper flag={flag}>
-              <FlagRow flag={flag} />
-            </FlagRowWrapper>
-          </li>
-        ))}
-      </ul>
+      {note}
+      <FlagGroups
+        current={current}
+        past={past}
+        renderList={(items) => (
+          <ul className="divide-y">
+            {items.map((flag, i) => (
+              <li key={`${flag.kind}-${i}`}>
+                <FlagRowWrapper flag={flag}>
+                  <FlagRow flag={flag} />
+                </FlagRowWrapper>
+              </li>
+            ))}
+          </ul>
+        )}
+      />
     </>
   );
 }
@@ -141,7 +179,11 @@ function FlagRow({ flag }: { flag: OtherFlag }) {
           <span className="font-medium">{flag.childName}</span>
           {flag.kind !== "MISSING_SCHWEIGEPFLICHT" ? (
             <span className="text-xs text-muted-foreground tabular-nums">
-              {formatDayWithWeekday(flag.date)}
+              {flag.kind === "SCHEDULE_BLOCK_UNASSIGNED"
+                ? flag.dates.length > 1
+                  ? `ab ${formatGermanDate(flag.date)}`
+                  : formatGermanDate(flag.date)
+                : formatDayWithWeekday(flag.date)}
             </span>
           ) : null}
           <SeverityBadge kind={flag.kind} />
@@ -203,8 +245,9 @@ function FlagHint({ flag }: { flag: OtherFlag }) {
     case "SCHEDULE_BLOCK_UNASSIGNED":
       return (
         <>
-          Stundenplan-Block {flag.startTime}–{flag.endTime}, kein Schulbegleiter
-          zugewiesen und keine Vertretung eingetragen.
+          Stundenplan {weekdayAdverb(flag.weekday)} {flag.startTime}–
+          {flag.endTime}: kein Schulbegleiter zugewiesen und keine Vertretung
+          eingetragen, {openDates(flag.dates)}.
         </>
       );
     case "WORK_OUTSIDE_SCHEDULE":
@@ -224,4 +267,24 @@ function FlagHint({ flag }: { flag: OtherFlag }) {
     case "MISSING_SCHWEIGEPFLICHT":
       return <>Schweigepflichtsentbindung liegt noch nicht vor.</>;
   }
+}
+
+/** "montags" … "sonntags" for Schedule.weekday (Monday=0). */
+function weekdayAdverb(weekday: number): string {
+  return `${WEEKDAYS_LONG[weekday].toLowerCase()}s`;
+}
+
+/**
+ * The open dates of a block, readable at a glance: up to three are named
+ * ("am 22.12.2026, 29.12.2026 und 05.01.2027"); more are counted, with the
+ * first and the last ("53 Termine im Zeitraum, vom 22.12.2026 bis
+ * 20.12.2027"), since a Vertretung can leave gaps in between.
+ */
+function openDates(dates: string[]): string {
+  const shown = dates.map(formatGermanDate);
+  if (shown.length === 1) return `am ${shown[0]}`;
+  if (shown.length <= 3) {
+    return `am ${shown.slice(0, -1).join(", ")} und ${shown[shown.length - 1]}`;
+  }
+  return `${shown.length} Termine im Zeitraum, vom ${shown[0]} bis ${shown[shown.length - 1]}`;
 }

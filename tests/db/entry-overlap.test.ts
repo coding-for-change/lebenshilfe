@@ -154,6 +154,28 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       },
     );
 
+    // The form always sends times now; an entry without times (older data)
+    // counts as the whole day.
+    it("refuses an entry on a day that already has the Schulbegleiter's entry without times for the child", async () => {
+      await signedEntry({
+        userId: sb.id,
+        childId: mia,
+        date: MONDAY,
+        startTime: null,
+        endTime: null,
+      });
+      actAs(sb);
+
+      expect(await createEventAction(work())).toEqual({
+        ok: false,
+        error:
+          "Für diese Zeit haben Sie bei diesem Kind bereits einen Eintrag (ganztägig).",
+      });
+
+      expect(await liveEntries()).toEqual([["sb", "mia", "WORK", "null–null"]]);
+      expect(uploadSignaturePng).not.toHaveBeenCalled();
+    });
+
     it("saves a time that only touches it, the same time for another child, and another Schulbegleiter at the same time", async () => {
       actAs(sb);
       ok(await createEventAction(work()));

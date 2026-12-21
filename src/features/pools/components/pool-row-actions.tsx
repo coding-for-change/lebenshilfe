@@ -1,9 +1,7 @@
 "use client";
-import { runAction } from "@/lib/run-action";
 
 import { useState } from "react";
 import { MoreVertical, Pencil, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -12,29 +10,23 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { deletePoolAction } from "../actions";
+import { DeletePoolDialog } from "./delete-pool-dialog";
 
 type Props = {
   poolId: string;
   poolName: string;
+  /** Minutes of signed work on the pool, for the delete dialog. */
+  signedMinutes: number;
   onOpenDetails: () => void;
 };
 
-export function PoolRowActions({ poolId, poolName, onOpenDetails }: Props) {
+export function PoolRowActions({
+  poolId,
+  poolName,
+  signedMinutes,
+  onOpenDetails,
+}: Props) {
   const [confirmOpen, setConfirmOpen] = useState(false);
-
-  async function handleDelete() {
-    try {
-      await runAction(deletePoolAction(poolId));
-      toast.success(`Pool „${poolName}" wurde entfernt.`);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Löschen fehlgeschlagen.",
-      );
-      throw error;
-    }
-  }
 
   return (
     <>
@@ -67,20 +59,12 @@ export function PoolRowActions({ poolId, poolName, onOpenDetails }: Props) {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <ConfirmDialog
+      <DeletePoolDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title="Pool löschen?"
-        description={
-          <>
-            <strong>{poolName}</strong> wird gelöscht. Zugeordnete Kinder und
-            Schulbegleiter werden aus dem Pool entfernt (aber nicht gelöscht).
-            Bereits erfasste Einsätze bleiben erhalten.
-          </>
-        }
-        confirmLabel="Löschen"
-        variant="destructive"
-        onConfirm={handleDelete}
+        poolId={poolId}
+        poolName={poolName}
+        signedMinutes={signedMinutes}
       />
     </>
   );

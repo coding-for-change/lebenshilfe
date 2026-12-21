@@ -2,6 +2,7 @@
 import { runAction } from "@/lib/run-action";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 
@@ -137,7 +138,15 @@ export function TwoFactorSetup() {
           <form onSubmit={handleEnable}>
             <FieldGroup className="gap-6">
               <Field>
-                <FieldLabel htmlFor="password">Passwort</FieldLabel>
+                <div className="flex items-center">
+                  <FieldLabel htmlFor="password">Passwort</FieldLabel>
+                  <Link
+                    href="/forgot-password"
+                    className="ml-auto text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  >
+                    Passwort vergessen?
+                  </Link>
+                </div>
                 <Input
                   id="password"
                   type="password"

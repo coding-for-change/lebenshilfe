@@ -1444,6 +1444,10 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
       "maxLength",
       "191",
     );
+    // Admins see it in the Schulbegleiter's sick days (decided 2026-12-21).
+    expect(
+      screen.getByLabelText("Notiz (optional)"),
+    ).toHaveAccessibleDescription("Die Verwaltung kann diese Notiz sehen.");
     await user.type(screen.getByLabelText("Notiz (optional)"), "Arzttermin");
     await user.click(saveButton());
 
@@ -1464,6 +1468,26 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     expect(toast.success).toHaveBeenCalledWith("Krankheit gespeichert");
   });
 
+  it("says that the admins see the note only on the own sick report, not on work or indirect hours", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    const hint = () =>
+      screen.queryByText("Die Verwaltung kann diese Notiz sehen.");
+
+    await user.click(screen.getByRole("button", { name: "Direkt" }));
+    expect(screen.getByLabelText("Notiz (optional)")).toBeVisible();
+    expect(hint()).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Indirekt" }));
+    expect(screen.getByLabelText("Notiz (Pflicht)")).toBeVisible();
+    expect(hint()).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Krank" }));
+    await user.click(
+      screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
+    );
+    expect(hint()).toBeVisible();
+  });
+
   it("reports the day's child sick without a signature, and can go back", async () => {
     const user = userEvent.setup();
     const sheet = mountSheet(TUESDAY_1000_BERLIN);
@@ -1471,6 +1495,10 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     await user.click(screen.getByRole("button", { name: "Krank" }));
     await user.click(screen.getByRole("button", { name: "Lina Beispielkind" }));
     await user.type(screen.getByLabelText("Notiz (optional)"), "Fieber");
+    // Only the own sick report says that the admins see its note.
+    expect(
+      screen.queryByText("Die Verwaltung kann diese Notiz sehen."),
+    ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Zurück" }));
     expect(screen.getByText("Wer ist krank?")).toBeVisible();

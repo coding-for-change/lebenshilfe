@@ -23,11 +23,15 @@ import { TabDay } from "./tab-day";
 // Actions are mocks that return an ActionResult like the real ones.
 const actions = vi.hoisted(() => ({
   deleteEvent: vi.fn(),
+  rejectCorrection: vi.fn(),
   cancelChildSick: vi.fn(),
   deleteOwnVertretung: vi.fn(),
   deleteOwnVertretungRequest: vi.fn(),
 }));
-vi.mock("../actions", () => ({ deleteEventAction: actions.deleteEvent }));
+vi.mock("../actions", () => ({
+  deleteEventAction: actions.deleteEvent,
+  rejectCorrectionAction: actions.rejectCorrection,
+}));
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
@@ -447,6 +451,80 @@ describe("TabDay: withdrawing an entry", () => {
     expect(actions.deleteEvent).toHaveBeenCalledWith("sick");
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht."),
+    );
+  });
+
+  // An own sick day an admin entered or changed counts once the
+  // Schulbegleiter signs it (decided 2026-12-21).
+  it("marks a sick day an admin entered as waiting, and lets the Schulbegleiter withdraw it", async () => {
+    const user = userEvent.setup();
+    renderDay({
+      events: [
+        entry("sick", {
+          type: "SICK",
+          times: null,
+          child: null,
+          signatureKey: null,
+        }),
+      ],
+    });
+
+    expect(card("Krank · ganztägig")).toHaveTextContent(
+      "Bestätigung ausstehend",
+    );
+    await user.click(
+      within(card("Krank · ganztägig")).getByRole("button", {
+        name: "Löschen",
+      }),
+    );
+    expect(actions.deleteEvent).toHaveBeenCalledWith("sick");
+  });
+
+  it("offers Ablehnen instead of Löschen on an admin's change of a signed sick day, also in a handed-over month", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    actions.rejectCorrection.mockResolvedValue({ ok: true, data: undefined });
+    renderDay({
+      events: [
+        {
+          ...entry("sick-correction", {
+            type: "SICK",
+            times: null,
+            child: null,
+            signatureKey: null,
+          }),
+          replacesEventId: "sick-original",
+        },
+      ],
+      lockedMonths: ["2026-11"],
+    });
+
+    const sick = card("Krank · ganztägig");
+    expect(sick).toHaveTextContent("Bestätigung ausstehend");
+    expect(
+      within(sick).queryByRole("button", { name: "Löschen" }),
+    ).not.toBeInTheDocument();
+    await user.click(within(sick).getByRole("button", { name: "Ablehnen" }));
+
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("Korrektur ablehnen?"),
+    );
+    expect(actions.rejectCorrection).toHaveBeenCalledWith("sick-correction");
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Korrektur abgelehnt. Ihr ursprünglicher Eintrag gilt wieder.",
+      ),
+    );
+    vi.mocked(window.confirm).mockRestore();
+  });
+
+  it("shows no Bestätigung ausstehend on the Schulbegleiter's own, signed sick day", () => {
+    renderDay({
+      events: [entry("sick", { type: "SICK", times: null, child: null })],
+    });
+
+    expect(card("Krank · ganztägig")).not.toHaveTextContent(
+      "Bestätigung ausstehend",
     );
   });
 

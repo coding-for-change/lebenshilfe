@@ -10,12 +10,15 @@ import {
 // add up. Time with two children at once counts once for the Schulbegleiter,
 // and an entry stored with impossible times counts 0, as the export bills it.
 
-type Entry = OwnEntry & { childId: string };
+type Entry = OwnEntry;
 
 function entry(
   type: "WORK" | "INDIRECT" | "SICK",
   times: [string, string] | null,
-  { date = "2026-11-02", childId = "mia" } = {},
+  {
+    date = "2026-11-02",
+    childId = "mia" as string | null,
+  }: { date?: string; childId?: string | null } = {},
 ): Entry {
   return {
     date: new Date(`${date}T00:00:00.000Z`),
@@ -26,8 +29,12 @@ function entry(
   };
 }
 
-const work = (start: string, end: string, childId = "mia", date?: string) =>
-  entry("WORK", [start, end], { childId, date });
+const work = (
+  start: string,
+  end: string,
+  childId: string | null = "mia",
+  date?: string,
+) => entry("WORK", [start, end], { childId, date });
 const indirect = (start: string, end: string, childId = "mia") =>
   entry("INDIRECT", [start, end], { childId });
 
@@ -101,7 +108,32 @@ describe("ownTotals: the Schulbegleiter's own hours", () => {
     expect(totals.directMinutes).toBe(480);
   });
 
-  it("adds up indirect hours entry by entry, also where they overlap", () => {
+  it("counts pool work at the time of work for a child once", () => {
+    // Pool work has no child.
+    const totals = ownTotals([
+      work("08:00", "12:00", null),
+      work("10:00", "13:00"),
+    ]);
+
+    expect(totals.directMinutes).toBe(300);
+    expect(totals.totalMinutes).toBe(300);
+  });
+
+  it("counts an indirect entry stored twice for the same child once, as the export bills it", () => {
+    const twice = ownTotals([
+      indirect("14:00", "15:00"),
+      indirect("14:00", "15:00"),
+    ]);
+    expect(twice.indirectMinutes).toBe(60);
+
+    const partly = ownTotals([
+      indirect("14:00", "15:00"),
+      indirect("14:30", "15:30"),
+    ]);
+    expect(partly.indirectMinutes).toBe(90);
+  });
+
+  it("adds up indirect hours for different children, also at the same time", () => {
     const totals = ownTotals([
       work("08:00", "12:00"),
       indirect("14:00", "15:00"),

@@ -191,7 +191,7 @@ describe("HandoverDialog: the month the teacher signs", () => {
     expect(total("Vertretung")).toBe("2h");
   });
 
-  it("adds up indirect hours entry by entry, also at the same time", () => {
+  it("adds up indirect hours for two children at the same time", () => {
     renderDialog({
       events: [
         entry("e1", "2026-11-03", "INDIRECT", ["14:00", "15:00"], "lina"),
@@ -200,6 +200,17 @@ describe("HandoverDialog: the month the teacher signs", () => {
     });
 
     expect(total("Indirekt")).toBe("2h");
+  });
+
+  it("counts an indirect entry stored twice for the same child once, as the export bills it", () => {
+    renderDialog({
+      events: [
+        entry("e1", "2026-11-03", "INDIRECT", ["14:00", "15:00"], "lina"),
+        entry("e2", "2026-11-03", "INDIRECT", ["14:00", "15:00"], "lina"),
+      ],
+    });
+
+    expect(total("Indirekt")).toBe("1h");
   });
 
   it("counts entries stored with impossible times as 0 h and asks to check them", () => {

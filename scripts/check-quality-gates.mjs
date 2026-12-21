@@ -1594,6 +1594,9 @@ export const aggregatorDifference = (
 //   indicator, such as an alias (`*name`, which takes the value of another
 //   job), an anchor, a tag, `{`, `[`, or a quote that does not close on its
 //   line (it would run on into the lines below, and could swallow steps);
+// - a line into one that the job has on another line too, now or before the
+//   change: an entry names its line by its text, so it could not say which
+//   of them it is for, and this check could not tell when its line goes;
 // - a line added, removed or moved: a removed step is weaker, and an added
 //   line could be `if:` or `continue-on-error:`.
 // Those still need a deliberate change to how this check compares, approved
@@ -1692,6 +1695,8 @@ export const NO_ROUTE = {
   opensBlock: "the line opens a block",
   notOneValue:
     "its value is empty (the key of the lines below it) or starts with a YAML indicator (such as `*`, `&`, `!`, `{`, `[`, or a quote that does not close on its line), so YAML could read it as more than this line's value",
+  elsewhere:
+    "the job has the new line on another line too, or had it before this change (as when a line is added, removed or moved), and an entry names its line only by its text, so it could not say which of them it is for; no approval can allow this, but the code owner can still make the change, with a deliberate change to how this check compares",
 };
 
 /**
@@ -1762,6 +1767,11 @@ export function approvedDifference(
   const expected = significantLines([head, ...rest], options);
   const foundKinds = lineKinds(found);
   const expectedKinds = lineKinds(expected);
+  // An entry names its line by its text, so a new line may be on no other
+  // line of the job, now or before the change (jobChangeProblems()).
+  const elsewhere = (index, text) =>
+    found.some((other, i) => i !== index && other.trim() === text) ||
+    expected.some((other) => other.trim() === text);
   // The first line no entry approves, and the entries that would.
   let first = null;
   const needed = [];
@@ -1783,7 +1793,13 @@ export function approvedDifference(
     };
     const why =
       jobRoute(id) ??
-      lineRoute(was, now, expectedKinds[index] ?? {}, foundKinds[index] ?? {});
+      lineRoute(
+        was,
+        now,
+        expectedKinds[index] ?? {},
+        foundKinds[index] ?? {},
+      ) ??
+      (elsewhere(index, line.found) ? NO_ROUTE.elsewhere : null);
     // The lines after one that has no route may be out of place: stop.
     if (why !== null) {
       return first === null

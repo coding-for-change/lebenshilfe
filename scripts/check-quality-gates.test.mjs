@@ -2821,6 +2821,156 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
     );
   });
 
+  // A record names its line by its text: a new line that the job has on
+  // another line too, or had before the change, has no route, so that the
+  // check always knows which line a record is for (review, row 23).
+  describe("a new line that the job has on another line", () => {
+    const JOB_LIMIT = "    timeout-minutes: 15\n";
+    const STEP_LIMIT = "        timeout-minutes: 10\n";
+    /** The e2e job's own time limit set to `minutes`. */
+    const jobLimit = (minutes) => (text) =>
+      replace(text, JOB_LIMIT, `    timeout-minutes: ${minutes}\n`);
+    /** The time limit of its browser-test step set to `minutes`. */
+    const stepLimit = (minutes) => (text) =>
+      replace(text, STEP_LIMIT, `        timeout-minutes: ${minutes}\n`);
+    const limit = (from, to) =>
+      approval("e2e", `timeout-minutes: ${from}`, `timeout-minutes: ${to}`);
+    const why = ` This change has no route: ${NO_ROUTE.elsewhere}.`;
+
+    it("fail: the job's time limit set to the one its step has (review, row 23)", () => {
+      const change = jobLimit(10);
+      const entry = limit(15, 10);
+      const jobChanges = approvals(entry);
+      const mine = own(change, withJob("e2e", change), { jobChanges });
+      expect(keys(mine)).toEqual([key("canonical-copy", "e2e")]);
+      expect(mine.violations[0].message).toContain(
+        "expected `timeout-minutes: 15`, found `timeout-minutes: 10`. ",
+      );
+      expect(mine.violations[0].message.endsWith(why)).toBe(true);
+      expect(mine.problems).toEqual([unused(entry)]);
+      const theirs = baseCopy(change, { jobChanges });
+      expect(keys(theirs)).toEqual([key("e2e-job", "definition")]);
+      expect(theirs.violations[0].message.endsWith(why)).toBe(true);
+      expect(theirs.approvedChanges).toBeUndefined();
+      // Without an entry it names no entry: none could allow it.
+      const plain = own(change, withJob("e2e", change)).violations[0].message;
+      expect(plain.endsWith(why)).toBe(true);
+    });
+
+    it("fail: the step's time limit set to the job's; pass: set to one the job does not have", () => {
+      const same = stepLimit(15);
+      const mine = own(same, withJob("e2e", same), {
+        jobChanges: approvals(limit(10, 15)),
+      });
+      expect(keys(mine)).toEqual([key("canonical-copy", "e2e")]);
+      expect(mine.violations[0].message.endsWith(why)).toBe(true);
+      const other = stepLimit(12);
+      const jobChanges = approvals(limit(10, 12));
+      const approved = { ...PASS, approvedChanges: 1 };
+      expect(own(other, withJob("e2e", other), { jobChanges })).toEqual(
+        approved,
+      );
+      expect(baseCopy(other, { jobChanges })).toEqual(approved);
+    });
+
+    it("fail: a line set to what another line had before the change", () => {
+      // The job now has `timeout-minutes: 10` once, but the base had it on
+      // the step's line: a record could not say which of them it is for.
+      const change = (text) => stepLimit(12)(jobLimit(10)(text));
+      const entries = [limit(15, 10), limit(10, 12)];
+      const jobChanges = approvals(...entries);
+      const mine = own(change, withJob("e2e", change), { jobChanges });
+      expect(keys(mine)).toEqual([key("canonical-copy", "e2e")]);
+      expect(mine.violations[0].message).toContain(
+        "expected `timeout-minutes: 15`, found `timeout-minutes: 10`. ",
+      );
+      expect(mine.violations[0].message.endsWith(why)).toBe(true);
+      expect(mine.problems).toEqual([
+        unused(entries[0]),
+        unused(entries[1], 2),
+      ]);
+      const theirs = baseCopy(change, { jobChanges });
+      expect(keys(theirs)).toEqual([key("e2e-job", "definition")]);
+      expect(theirs.violations[0].message.endsWith(why)).toBe(true);
+    });
+
+    it("fail: two lines set to the same new text, one entry each", () => {
+      const change = (text) => stepLimit(12)(jobLimit(12)(text));
+      const entries = [limit(15, 12), limit(10, 12)];
+      const jobChanges = approvals(...entries);
+      const mine = own(change, withJob("e2e", change), { jobChanges });
+      expect(keys(mine)).toEqual([key("canonical-copy", "e2e")]);
+      expect(mine.violations[0].message.endsWith(why)).toBe(true);
+      expect(mine.problems).toEqual([
+        unused(entries[0]),
+        unused(entries[1], 2),
+      ]);
+      const theirs = baseCopy(change, { jobChanges });
+      expect(keys(theirs)).toEqual([key("e2e-job", "definition")]);
+      expect(theirs.violations[0].message.endsWith(why)).toBe(true);
+    });
+
+    it.each([true, false])(
+      "pass: a line set back with its record removed; fail: the record kept (exact: %s)",
+      (exact) => {
+        // An earlier pull request set the job's limit to 20, with E.
+        const E = limit(15, 20);
+        const BASE_JOBS = withJob("e2e", jobLimit(20));
+        const back = (...entries) =>
+          check({
+            base: { ci: jobLimit(20)(CI) },
+            head: { ci: CI },
+            ...(exact
+              ? { canonical: CANONICAL_JOBS, baseCanonical: BASE_JOBS }
+              : { exact, canonical: BASE_JOBS }),
+            jobChanges: approvals(...entries),
+            baseJobChanges: approvals(E),
+          });
+        expect(back(limit(20, 15))).toEqual({ ...PASS, approvedChanges: 1 });
+        expect(back(E, limit(20, 15))).toEqual({
+          ...PASS,
+          problems: [
+            `${label(E)} no longer applies: the "e2e" job no longer has \`timeout-minutes: 20\`. Remove it in the pull request that replaces that line.`,
+          ],
+          approvedChanges: 1,
+        });
+      },
+    );
+
+    it.each([true, false])(
+      "pass: the review's mirror, which changes the step's line, keeps the record of the job's line (exact: %s)",
+      (exact) => {
+        // A base that a record of the job's 10 and the step's own 10 share,
+        // as before this rule: the step's line set to 15 leaves the job's
+        // line, so its record stays.
+        const E = limit(15, 10);
+        const BASE_JOBS = withJob("e2e", jobLimit(10));
+        const mirror = (...entries) =>
+          check({
+            base: { ci: jobLimit(10)(CI) },
+            head: { ci: stepLimit(15)(jobLimit(10)(CI)) },
+            ...(exact
+              ? {
+                  canonical: withJob("e2e", (text) =>
+                    stepLimit(15)(jobLimit(10)(text)),
+                  ),
+                  baseCanonical: BASE_JOBS,
+                }
+              : { exact, canonical: BASE_JOBS }),
+            jobChanges: approvals(...entries),
+            baseJobChanges: approvals(E),
+          });
+        expect(mirror(E, limit(10, 15))).toEqual({
+          ...PASS,
+          approvedChanges: 1,
+        });
+        expect(mirror(limit(10, 15)).problems).toEqual([
+          `${CI_JOB_CHANGES}: the approval ${JSON.stringify({ job: "e2e", from: "timeout-minutes: 15", to: "timeout-minutes: 10" })} of the base branch is gone or changed, while the "e2e" job still has \`timeout-minutes: 10\`. Keep it as it was: it records who approved that change, and why.`,
+        ]);
+      },
+    );
+  });
+
   const MIN_LINE =
     'run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80';
   const PR_IF =
@@ -3156,8 +3306,9 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
   );
 
   it("fail: a step removed, whatever the entries say", () => {
-    // An entry can only replace a line, so the first line of the next step
-    // may stand for the removed one; the lines after it have no route.
+    // An entry can only replace a line, and the first line of the next step,
+    // which would stand for the removed one, was in the job before the
+    // change (as that step's first line), so it has no route either.
     const generate = (text) =>
       replace(
         text,
@@ -3172,24 +3323,24 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
       "- name: Generate Prisma Client",
       "- name: Apply migrations to the test database",
     );
-    const run =
-      "expected `run: npx prisma generate`, found `run: npx prisma migrate deploy`. ";
-    const why = ` This change has no route: ${NO_ROUTE.frozenKey("run")}.`;
+    const name =
+      "expected `- name: Generate Prisma Client`, found `- name: Apply migrations to the test database`. ";
+    const why = ` This change has no route: ${NO_ROUTE.elsewhere}.`;
     const jobChanges = approvals(entry);
     const mine = own(generate, withJob("test", generate), { jobChanges });
     expect(keys(mine)).toEqual([key("canonical-copy", "test")]);
-    expect(mine.violations[0].message).toContain(run);
+    expect(mine.violations[0].message).toContain(name);
     expect(mine.violations[0].message.endsWith(why)).toBe(true);
+    expect(mine.problems).toEqual([unused(entry)]);
     const theirs = baseCopy(generate, { jobChanges });
     expect(keys(theirs)).toEqual([key("tests-job", "definition")]);
-    expect(theirs.violations[0].message).toContain(run);
+    expect(theirs.violations[0].message).toContain(name);
     expect(theirs.violations[0].message.endsWith(why)).toBe(true);
-    // Without the entry, the first line names the line that has no route.
-    expect(
-      own(generate, withJob("test", generate)).violations[0].message,
-    ).toContain(
-      ` This change has no route (expected \`run: npx prisma generate\`, found \`run: npx prisma migrate deploy\`): ${NO_ROUTE.frozenKey("run")}.`,
-    );
+    // Without the entry, the same: no entry could allow it.
+    const plain = own(generate, withJob("test", generate)).violations[0]
+      .message;
+    expect(plain).toContain(name);
+    expect(plain.endsWith(why)).toBe(true);
     // The last step, which no entry can name.
     const upload = (text) => {
       const start = text.indexOf("      - name: Upload coverage report");

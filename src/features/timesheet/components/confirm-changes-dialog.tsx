@@ -21,7 +21,11 @@ import { confirmWorkEventsAction, rejectCorrectionAction } from "../actions";
 import { REJECTED, REJECT_QUESTION } from "../open-correction";
 import { hasTimesToCheck } from "./own-totals";
 import { TimesToCheckBadge } from "./times-to-check-badge";
-import { CONFIRMATION_OUTDATED } from "../entries-awaiting-confirmation";
+import {
+  CONFIRMATION_OUTDATED,
+  sickDayOrigin,
+  sickDayToConfirm,
+} from "../entries-awaiting-confirmation";
 
 export type PendingConfirmEvent = {
   id: string;
@@ -145,40 +149,53 @@ export function ConfirmChangesDialog({
                   key={ev.id}
                   className="rounded-lg border p-3 text-sm"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">
-                      {ev.child
-                        ? `${ev.child.firstName} ${ev.child.lastName}`
-                        : "Arbeit"}
-                      {ev.type === "INDIRECT" && (
-                        <span className="font-normal text-muted-foreground">
-                          {" "}
-                          · indirekte Leistung
+                  {/* An own sick day has no child and no times: it reads as
+                      the day it is for, and who made the change. */}
+                  {ev.type === "SICK" ? (
+                    <p className="font-medium">
+                      {sickDayToConfirm(ev.date)}{" "}
+                      <span className="font-normal text-muted-foreground">
+                        {sickDayOrigin(Boolean(ev.isCorrection))}
+                      </span>
+                    </p>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium">
+                          {ev.child
+                            ? `${ev.child.firstName} ${ev.child.lastName}`
+                            : "Arbeit"}
+                          {ev.type === "INDIRECT" && (
+                            <span className="font-normal text-muted-foreground">
+                              {" "}
+                              · indirekte Leistung
+                            </span>
+                          )}
                         </span>
-                      )}
-                    </span>
-                    <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                      {ev.startTime}–{ev.endTime}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-                    {/* With the year: an entry can be from any month. */}
-                    <span>
-                      {formatDateLong(ev.date)} {ev.date.getUTCFullYear()}
-                    </span>
-                    {hasTimesToCheck(ev) ? (
-                      <TimesToCheckBadge />
-                    ) : (
-                      dur && (
-                        <Badge
-                          variant="secondary"
-                          className="font-mono"
-                        >
-                          {dur}
-                        </Badge>
-                      )
-                    )}
-                  </div>
+                        <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                          {ev.startTime}–{ev.endTime}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                        {/* With the year: an entry can be from any month. */}
+                        <span>
+                          {formatDateLong(ev.date)} {ev.date.getUTCFullYear()}
+                        </span>
+                        {hasTimesToCheck(ev) ? (
+                          <TimesToCheckBadge />
+                        ) : (
+                          dur && (
+                            <Badge
+                              variant="secondary"
+                              className="font-mono"
+                            >
+                              {dur}
+                            </Badge>
+                          )
+                        )}
+                      </div>
+                    </>
+                  )}
                   {ev.note && (
                     <p className="mt-1 text-muted-foreground">{ev.note}</p>
                   )}

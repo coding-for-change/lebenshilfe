@@ -256,6 +256,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** The correction would wait for the confirmation of a person who did not do the work, and they could not reject it.
 - **Status:** Built in [#512].
 
+### Admins enter and correct a Schulbegleiter's own sick day; the Schulbegleiter signs it
+
+- **Date:** 2026-12-21 (decided by the developer, also that the Schulbegleiter's own second report is refused and that the own sick report's form says the admins can see its note)
+- **Decision:** On the Schulbegleiter's page ("Krankheitstage"), an admin can enter the Schulbegleiter's own sick day (a day, also ahead, and an optional note of at most 191 characters) and change its day and note. It works like an admin's work entry: the sick day is stored unsigned and waits in the Schulbegleiter's "Änderungen bestätigen" ("Krankheitstag am 3. November 2026 (von der Verwaltung eingetragen)"), and the month can't be handed over until it is signed, so "Krank" counts it only signed. A sick day entered or moved into a month the Schulbegleiter has already handed over is allowed, with a warning, as for a restore ("Der November 2026 ist bereits an die Lehrkraft übergeben. Der Krankheitstag ist in der unterschriebenen Monatssumme nicht enthalten."). A change of a signed sick day is a correction: the signed original is withdrawn, the Schulbegleiter confirms the change by signing or rejects it ("Ablehnen" brings the original back), and the admin can take it back until it is confirmed ("Korrektur zurücknehmen"). The admin's list labels every unconfirmed correction as one; where it can't be taken back (say, the original's day has another sick day since), it can be deleted, and the question says that the original stays withdrawn. An unsigned sick day changes in place and still waits. A person has one live sick day per day: a second one is refused on every admin's way in, a new sick day, a correction and a restore, and on a take-back or rejection. The Schulbegleiter's own second report for a day is refused too ("Sie sind für diesen Tag bereits krank gemeldet. Sie müssen es nicht noch einmal melden."; when the day has an admin's sick day still to sign: "Die Verwaltung hat für diesen Tag bereits einen Krankheitstag eingetragen. Bitte bestätigen Sie ihn unter „Änderungen bestätigen“."); it had no such check before. Admins see the notes Schulbegleiter write on their own sick reports in this list, so the own sick report's form says so under its note field ("Die Verwaltung kann diese Notiz sehen."); the notes of work, indirect hours and a child's sick report have no such line. Every admin create and edit writes its audit record in the same transaction: who, when, the person and the entry, the day (before and after), and the note only as present or changed, never its text. Handlungsbedarf keeps reading a sick day as soon as it is stored, signed or not, since it plans Vertretungen, which shouldn't wait for the signature (to confirm).
+- **Why:** Admins need to record and correct sick days too, but a sick day counts only with the Schulbegleiter's signature, as work does; reusing the correction flow keeps one way to confirm, reject and take back.
+- **Status:** Built in [#520].
+
 ### Old signature images after a restore
 
 - **Date:** 2026-12-19 (first decided 2026-12-18)
@@ -320,7 +327,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 
 - **Date:** 2026-12-21 (open requests, and that every entry awaiting confirmation counts: decided by the developer); first decided 2026-12-19
 - **Decision:** A Schulbegleiter can't hand over a month while something of it is still open:
-  - an entry of the month that awaits their confirmation: an admin's correction, or an entry an admin added or restored for them, as listed in "Änderungen bestätigen";
+  - an entry of the month that awaits their confirmation: an admin's correction, or an entry an admin added or restored for them, as listed in "Änderungen bestätigen" (work, indirect hours, and since 2026-12-21 an own sick day an admin entered or changed);
   - a Vertretung or indirect-service request they sent for a day of the month whose name an admin still has to match to a child. It counts until an admin assigns or declines it, or they withdraw it. The request's own day decides the month, and it is the month of the Schulbegleiter who sent it.
 
   The server refuses the hand-over, also when a request is sent at the same moment (the hand-over and the request take the same lock), and the hand-over dialog names both before the teacher signs. As a safety net, an admin can't assign a request whose day lies in a month the Schulbegleiter has already handed over (sent before this rule); it can only be declined ("Der Monat wurde bereits an die Lehrkraft übergeben (November 2026). Der Antrag kann deshalb nicht mehr zugeordnet, nur noch abgelehnt werden.").
@@ -432,7 +439,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-11
 - **Decision:** While a Zuweisung links a child and a Schulbegleiter, admins can edit the child's Stundenplan from the child's view or from the Schulbegleiter's. Removing the Zuweisung removes it from the Schulbegleiter's view; it stays on the child. Admins also record a Schulbegleiter's sick report in the Schulbegleiter's view.
 - **Why:** Both views show the same records.
-- **Status:** Planned in [#363].
+- **Status:** The Stundenplan part is planned in [#363]. The sick report in the Schulbegleiter's view is built in [#520] (2026-12-21, see "Admins enter and correct a Schulbegleiter's own sick day").
 
 ### Settings and feature flags
 
@@ -869,4 +876,5 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#515]: https://github.com/coding-for-change/lebenshilfe/pull/515
 [#517]: https://github.com/coding-for-change/lebenshilfe/pull/517
 [#519]: https://github.com/coding-for-change/lebenshilfe/pull/519
+[#520]: https://github.com/coding-for-change/lebenshilfe/pull/520
 [#533]: https://github.com/coding-for-change/lebenshilfe/pull/533

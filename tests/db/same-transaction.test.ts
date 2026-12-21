@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { PendingRequestKind, Role } from "@/generated/prisma";
 import {
+  createSickDayAsAdminAction,
   createWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
   takeBackCorrectionAsAdminAction,
   updateAbsenceNoteAction,
+  updateSickDayAsAdminAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
 import {
@@ -217,6 +219,36 @@ const changes: Change[] = [
       const version = await shownVersion(entry.id);
       return () =>
         updateWorkEventAsAdminAction(entry.id, { version, endTime: "13:00" });
+    },
+  },
+  // A Schulbegleiter's own sick day, by an admin (decided 2026-12-21)
+  {
+    name: "admin enters a Schulbegleiter's sick day",
+    arrange: async () => {
+      const { profile } = await createSchoolAssistant();
+      await signedInAdmin();
+      return () =>
+        createSickDayAsAdminAction({ profileId: profile.id, date: MONDAY });
+    },
+  },
+  {
+    name: "admin corrects a signed sick day",
+    arrange: async () => {
+      const { user: sb } = await createSchoolAssistant();
+      const sickDay = await createEntry({
+        userId: sb.id,
+        type: "SICK",
+        startTime: null,
+        endTime: null,
+        signatureKey: "sig.png",
+      });
+      await signedInAdmin();
+      const version = await shownVersion(sickDay.id);
+      return () =>
+        updateSickDayAsAdminAction(sickDay.id, {
+          version,
+          date: "2026-11-03",
+        });
     },
   },
   {

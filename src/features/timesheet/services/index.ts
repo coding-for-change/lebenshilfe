@@ -10,6 +10,7 @@ import { CONFIRMATION_OUTDATED } from "../entries-awaiting-confirmation";
 import {
   findOverlappingEntries as findEntriesOverlapping,
   runInChildrenTransaction,
+  runInPoolTransaction as runInPoolTransactionWith,
   type EntrySlot,
 } from "@/lib/entry-overlap";
 import {
@@ -189,6 +190,18 @@ export async function runInChildTransaction<T>(
 }
 
 /**
+ * Runs `fn` in one transaction whose first statement locks the pool, as
+ * every write of pool work that checks the others does (decided 2026-12-21,
+ * src/lib/entry-overlap.ts).
+ */
+export async function runInPoolTransaction<T>(
+  poolId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInPoolTransactionWith(prisma, poolId, fn);
+}
+
+/**
  * Runs `fn` in one transaction whose first statement takes the
  * Schulbegleiter's hand-over lock, which every submission of a request takes
  * too (src/lib/month-handover.ts, F11).
@@ -224,8 +237,9 @@ export async function findOtherLiveSickDay(slot: SickDaySlot, db: Db = prisma) {
 }
 
 /**
- * The person's live work and indirect entries for the child on the day that
- * overlap the slot's time, earliest first (src/lib/entry-overlap.ts).
+ * The person's live entries on the day that overlap the slot's time,
+ * earliest first: work and indirect entries for the slot's child, or pool
+ * work in the slot's pool (src/lib/entry-overlap.ts).
  */
 export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
   return findEntriesOverlapping(db, slot);
@@ -369,6 +383,7 @@ export async function insertPoolWorkEvent(
     signatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
   return insertEventWithAudit(
     {
@@ -383,6 +398,7 @@ export async function insertPoolWorkEvent(
       signatureKey: args.signatureKey,
     },
     actor,
+    db,
   );
 }
 

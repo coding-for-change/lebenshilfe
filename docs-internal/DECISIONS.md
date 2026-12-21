@@ -79,12 +79,12 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** The per-Schulbegleiter files must bill exactly as much as the combined file.
 - **Status:** Built in [#477].
 
-### Overlapping entries of one Schulbegleiter for one child are refused
+### Overlapping entries of one Schulbegleiter for one child, or in one pool, are refused
 
-- **Date:** 2026-12-19 (first decided 2026-12-18)
-- **Decision:** A second entry of the same Schulbegleiter for the same child at an overlapping time is refused, on every way an entry is made or brought back, with the times of the entry already there ("Für diese Zeit hast du bei diesem Kind bereits einen Eintrag (08:00–12:00)."). Overlapping entries already stored are billed once.
-- **Why:** A form sent twice was stored twice and billed twice.
-- **Status:** Built in [#478], part of [#412]. "Korrektur zurücknehmen" already checked it (built in [#380]).
+- **Date:** 2026-12-21 (first decided 2026-12-18)
+- **Decision:** A second entry of the same Schulbegleiter for the same child at an overlapping time is refused, on every way an entry is made or brought back, with the times of the entry already there ("Für diese Zeit haben Sie bei diesem Kind bereits einen Eintrag (08:00–12:00)."; to an admin, "Für diese Zeit hat die Schulbegleitung bei diesem Kind …"). Pool work follows the same rule within its pool: a second pool entry of the same Schulbegleiter in the same pool at an overlapping time is refused ("Für diese Zeit haben Sie in diesem Pool bereits einen Eintrag (08:00–12:00)."), on the Schulbegleiter's pool entry and on an admin's correction and restore of pool work. Entries that only touch (08:00–10:00 and 10:00–12:00), another Schulbegleiter's entries and withdrawn or deleted entries don't count, nor does pool work in another pool. A pool entry and an entry for a child at the same time are not checked against each other; that is not decided. Overlapping entries already stored are billed once, in the child's and in the pool's export. Changed 2026-12-21: pool work was not checked.
+- **Why:** A form sent twice was stored twice and billed twice. The pool export already billed such pool work once, but the data held it twice.
+- **Status:** Built in [#478], part of [#412]; pool work built in [#517]. "Korrektur zurücknehmen" already checked it (built in [#380]); it can't be used on pool work.
 
 ### One Schulbegleiter with two children at the same time
 
@@ -354,6 +354,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** A change to a child's Stundenplan is copied into the child's Vertretungen on that weekday from today on (the Berlin date). Earlier Vertretungen keep their times. Every substitute of a date keeps their Vertretung, with the new blocks. When a weekday has no block left, its upcoming Vertretungen get the whole-day block (00:00–23:59) that a new Vertretung gets when the child has no Stundenplan that day. The Stundenplan change and the copy are saved together or not at all.
 - **Why:** A past Vertretung shows what was planned for a day that has passed, and a substitute must not lose a day they cover.
 - **Status:** Built for [#432]. Asking from which date a change applies (today by default) is planned in [#495].
+
+### A Vertretung with several blocks is recorded block by block
+
+- **Date:** 2026-12-21
+- **Decision:** A Vertretung whose day has several blocks (08:00–10:00 and 11:00–13:00) is recorded as one entry per block. "Neuer Eintrag" offers each block until the Schulbegleiter has an entry for the child that day whose time overlaps it, and no longer offers the Vertretung once every block has one. An entry that covers only part of a block (08:00–09:30) takes the whole block, as does an entry whose times differ a little from the plan (08:10–09:50): the overlap check refuses the block at that time anyway ([#478]). Work and indirect entries count (indirect hours did not before), since the overlap check refuses a Vertretung at the time of either. Time that is really missing can still be typed in with the child's name. Withdrawn entries don't count.
+- **Why:** The form hid the whole Vertretung after the first entry, so the second block had to be typed in by hand.
+- **Status:** Built in the entry form in [#515], a follow-up of [#469] (split days in the child's calendar, fixed in [#500]).
 
 ## 5. Master data
 
@@ -830,6 +837,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#460]: https://github.com/coding-for-change/lebenshilfe/issues/460
 [#462]: https://github.com/coding-for-change/lebenshilfe/pull/462
 [#466]: https://github.com/coding-for-change/lebenshilfe/issues/466
+[#469]: https://github.com/coding-for-change/lebenshilfe/issues/469
 [#471]: https://github.com/coding-for-change/lebenshilfe/issues/471
 [#472]: https://github.com/coding-for-change/lebenshilfe/pull/472
 [#473]: https://github.com/coding-for-change/lebenshilfe/pull/473
@@ -848,6 +856,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#493]: https://github.com/coding-for-change/lebenshilfe/pull/493
 [#494]: https://github.com/coding-for-change/lebenshilfe/pull/494
 [#495]: https://github.com/coding-for-change/lebenshilfe/issues/495
+[#500]: https://github.com/coding-for-change/lebenshilfe/pull/500
 [#502]: https://github.com/coding-for-change/lebenshilfe/pull/502
 [#503]: https://github.com/coding-for-change/lebenshilfe/pull/503
 [#506]: https://github.com/coding-for-change/lebenshilfe/pull/506
@@ -857,4 +866,6 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#512]: https://github.com/coding-for-change/lebenshilfe/pull/512
 [#513]: https://github.com/coding-for-change/lebenshilfe/pull/513
 [#514]: https://github.com/coding-for-change/lebenshilfe/pull/514
+[#515]: https://github.com/coding-for-change/lebenshilfe/pull/515
+[#517]: https://github.com/coding-for-change/lebenshilfe/pull/517
 [#520]: https://github.com/coding-for-change/lebenshilfe/pull/520

@@ -43,7 +43,9 @@ From the code, not the description, in plain words for a non-developer:
 - important behaviour without a test, or with a test that would not fail if the behaviour broke;
 - missed edge cases: holidays, month boundaries and handed-over months, Berlin time against UTC, summer time, deleted users, two people on the same child;
 - docs that now say something false (see the docs check below);
-- a copy of existing code that already behaves differently from the original (see the reuse check below).
+- a copy of existing code that already behaves differently from the original (see the reuse check below);
+- a core user flow added or changed without a browser test: recording and signing work, the hand-over, corrections, exports, user management and sign-in (AGENTS.md, section 5, "Browser tests (Playwright)");
+- retries, longer timeouts or a skip added to make a flaky browser test pass: a flaky test is a failing test, and its cause must be fixed.
 
 **🟡 Note or question.** Keep these few, so the important findings don't get lost.
 

@@ -264,9 +264,9 @@ Anyone can read this repository: the code, the docs, the issues, the PRs and the
 
 A skill is the procedure for one kind of task. Read the matching skill before you start that task. When you change a convention, update its skill in the same PR.
 
-| Skill                                    | When to use it                                                                                        |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| [`review-pr`](skills/review-pr/SKILL.md) | An independent review of a pull request before the developer merges it, a re-review or a final review |
-| `fix-bug-with-test`                      | Planned: fix a bug together with the test that fails on the old code                                  |
-| `update-branch`                          | Planned: bring a branch or a stack of PRs up to date with its base                                    |
-| `write-tests-for-area`                   | Planned: cover an area of the app with tests                                                          |
+| Skill                                                          | When to use it                                                                                        |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| [`review-pr`](skills/review-pr/SKILL.md)                       | An independent review of a pull request before the developer merges it, a re-review or a final review |
+| [`fix-bug-with-test`](skills/fix-bug-with-test/SKILL.md)       | Fix a bug from an issue, together with the test that fails on the old code                            |
+| [`update-branch`](skills/update-branch/SKILL.md)               | Bring a PR up to date with main, or a stacked PR with the PR below it                                 |
+| [`write-tests-for-area`](skills/write-tests-for-area/SKILL.md) | Cover an area of the app with tests, in a test-only PR                                                |

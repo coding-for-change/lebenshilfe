@@ -311,14 +311,14 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 
 ### No hand-over while entries await confirmation or requests are open
 
-- **Date:** 2026-12-21 (open requests, F11, and that every entry awaiting confirmation counts: decided by the developer); first decided 2026-12-19
+- **Date:** 2026-12-21 (open requests, and that every entry awaiting confirmation counts: decided by the developer); first decided 2026-12-19
 - **Decision:** A Schulbegleiter can't hand over a month while something of it is still open:
   - an entry of the month that awaits their confirmation: an admin's correction, or an entry an admin added or restored for them, as listed in "Änderungen bestätigen";
   - a Vertretung or indirect-service request they sent for a day of the month whose name an admin still has to match to a child. It counts until an admin assigns or declines it, or they withdraw it. The request's own day decides the month, and it is the month of the Schulbegleiter who sent it.
 
   The server refuses the hand-over, also when a request is sent at the same moment (the hand-over and the request take the same lock), and the hand-over dialog names both before the teacher signs. As a safety net, an admin can't assign a request whose day lies in a month the Schulbegleiter has already handed over (sent before this rule); it can only be declined ("Der Monat wurde bereits an die Lehrkraft übergeben (November 2026). Der Antrag kann deshalb nicht mehr zugeordnet, nur noch abgelehnt werden.").
 - **Why:** The teacher signs the month's total. An entry awaiting confirmation is not signed yet, and a request becomes a signed entry on its day only once an admin assigns it; either would otherwise be billed without being in the total the teacher signed.
-- **Status:** Entries awaiting confirmation built in [#481] ([#466]); open requests and the safety net built in the pull request of F11. Changed 2026-12-21: was "corrections they haven't confirmed yet", to confirm; [#481] already waited for every entry awaiting confirmation.
+- **Status:** Entries awaiting confirmation built in [#481] ([#466]); open requests and the safety net built in [#514]. Changed 2026-12-21: was "corrections they haven't confirmed yet", to confirm; [#481] already waited for every entry awaiting confirmation.
 
 ### A Vertretung can be planned for someone who hasn't accepted their invitation
 
@@ -848,3 +848,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#509]: https://github.com/coding-for-change/lebenshilfe/pull/509
 [#511]: https://github.com/coding-for-change/lebenshilfe/pull/511
 [#512]: https://github.com/coding-for-change/lebenshilfe/pull/512
+[#514]: https://github.com/coding-for-change/lebenshilfe/pull/514

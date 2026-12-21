@@ -21,6 +21,7 @@ import {
 } from "@/features/vertretung-requests/actions";
 import {
   createWorkEventAsAdminAction,
+  restoreWorkEventAsAdminAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
@@ -50,7 +51,8 @@ import {
 // an admin's decision on a request), an admin's new entry and a correction
 // moved onto such a day. Indirect service stays allowed (#423 flags it), and
 // so does everything for a child whose school has no plan: the app knows no
-// holidays of its own. Pool work has no child and stays as it was.
+// holidays of its own. Pool work is refused the same way on a holiday of the
+// pool's school (decided 2026-12-21).
 // Generated test data only: every name is made up.
 
 const HOLIDAY = "2026-10-19"; // Monday, the first day of the autumn holidays
@@ -71,6 +73,10 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
   let lea: string;
   /** He has no school. */
   let ben: string;
+  /** Mia's school, with the plan. */
+  let schoolWithPlan: string;
+  /** Lea's school, without a plan. */
+  let schoolWithoutPlan: string;
 
   beforeEach(async () => {
     await resetDatabase();
@@ -97,20 +103,20 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
         },
       ],
     });
-    const withPlan = await createSchool({ holidayPlanId: plan.id });
-    const withoutPlan = await createSchool();
+    schoolWithPlan = (await createSchool({ holidayPlanId: plan.id })).id;
+    schoolWithoutPlan = (await createSchool()).id;
     mia = (
       await createChild({
         firstName: "Mia",
         lastName: "Beispielkind",
-        schoolId: withPlan.id,
+        schoolId: schoolWithPlan,
       })
     ).id;
     lea = (
       await createChild({
         firstName: "Lea",
         lastName: "Muster",
-        schoolId: withoutPlan.id,
+        schoolId: schoolWithoutPlan,
       })
     ).id;
     ben = (await createChild({ firstName: "Ben", lastName: "Probe" })).id;
@@ -240,33 +246,200 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
         ["sb", "mia", "INDIRECT", HOLIDAY],
       ]);
     });
+  });
 
-    // Not decided by #424: pool work has no child, so it is left as it was,
-    // also on a holiday of the pool's school.
-    it("leaves pool work on a holiday of the pool's school as it was", async () => {
+  // Pool work has no child; it follows the plan of the pool's school, like
+  // direct work for a child follows the plan of the child's school (decided
+  // 2026-12-21). Not checked, as for a child: a restore, and a correction
+  // that keeps the entry's day.
+  describe("pool work", () => {
+    /** A Schulbegleiter in a pool of the school, signed in. */
+    async function pooledSchoolAssistant(schoolId: string) {
       const pooled = await createSchoolAssistant();
-      const school = await prisma.child.findUniqueOrThrow({
-        where: { id: mia },
-        select: { schoolId: true },
-      });
-      await createPool({
-        schoolId: school.schoolId!,
+      const pool = await createPool({
+        schoolId,
         profileIds: [pooled.profile.id],
       });
+      return { user: pooled.user, poolId: pool.id };
+    }
+
+    const poolWork = (date: string) =>
+      createPoolWorkEventAction({
+        date,
+        startTime: "08:00",
+        endTime: "12:00",
+        signaturePngBase64: SIGNATURE,
+      });
+
+    /** The live entries of the pool: day and times. */
+    async function livePoolEntries(userId: string) {
+      const rows = await prisma.event.findMany({
+        where: { userId, deleted: false },
+        orderBy: { date: "asc" },
+      });
+      return rows.map((e) => [
+        e.date.toISOString().slice(0, 10),
+        e.startTime,
+        e.endTime,
+      ]);
+    }
+
+    it.each([
+      { date: HOLIDAY, error: AUTUMN_OFF },
+      {
+        date: LAST_HOLIDAY,
+        error: "Am 30. Oktober ist schulfrei (Herbstferien).",
+      },
+      { date: UNNAMED_DAY_OFF, error: "Am 18. November ist schulfrei." },
+      // A public holiday inside school holidays is named as such.
+      {
+        date: "2025-10-03",
+        error: "Am 3. Oktober ist schulfrei (Tag der Deutschen Einheit).",
+      },
+    ])(
+      "is refused on $date, a day off at the pool's school, names the day, and stores nothing",
+      async ({ date, error }) => {
+        const pooled = await pooledSchoolAssistant(schoolWithPlan);
+        actAs(pooled.user);
+        const before = await databaseSnapshot();
+
+        expect(await poolWork(date)).toEqual({ ok: false, error });
+
+        expect(await databaseSnapshot()).toEqual(before);
+        // Refused before the signature is stored.
+        expect(uploadSignaturePng).not.toHaveBeenCalled();
+      },
+    );
+
+    it("is saved on a school day, and on the holiday for a pool whose school has no plan", async () => {
+      const pooled = await pooledSchoolAssistant(schoolWithPlan);
+      const other = await pooledSchoolAssistant(schoolWithoutPlan);
+
       actAs(pooled.user);
+      ok(await poolWork(SCHOOL_DAY));
+      actAs(other.user);
+      ok(await poolWork(HOLIDAY));
+
+      expect(await livePoolEntries(pooled.user.id)).toEqual([
+        [SCHOOL_DAY, "08:00", "12:00"],
+      ]);
+      expect(await livePoolEntries(other.user.id)).toEqual([
+        [HOLIDAY, "08:00", "12:00"],
+      ]);
+    });
+
+    it.each([
+      { what: "signed", signed: true },
+      { what: "unsigned", signed: false },
+    ])(
+      "can't be moved onto a holiday of the pool's school by an admin's correction ($what), and nothing changes",
+      async ({ signed }) => {
+        const pooled = await pooledSchoolAssistant(schoolWithPlan);
+        const stored = await (signed ? signedEntry : createEntry)({
+          userId: pooled.user.id,
+          poolId: pooled.poolId,
+          date: SCHOOL_DAY,
+        });
+        actAs(admin);
+        const before = await databaseSnapshot();
+
+        expect(
+          await updateWorkEventAsAdminAction(stored.id, {
+            version: await shownVersion(stored.id),
+            date: HOLIDAY,
+          }),
+        ).toEqual({ ok: false, error: AUTUMN_OFF });
+        expect(
+          await updateWorkEventAsAdminAction(stored.id, {
+            version: await shownVersion(stored.id),
+            date: UNNAMED_DAY_OFF,
+            startTime: "09:00",
+          }),
+        ).toEqual({ ok: false, error: "Am 18. November ist schulfrei." });
+
+        expect(await databaseSnapshot()).toEqual(before);
+      },
+    );
+
+    it("is moved by an admin to another school day, and onto the holiday for a pool whose school has no plan", async () => {
+      const pooled = await pooledSchoolAssistant(schoolWithPlan);
+      const other = await pooledSchoolAssistant(schoolWithoutPlan);
+      const withPlan = await signedEntry({
+        userId: pooled.user.id,
+        poolId: pooled.poolId,
+        date: SCHOOL_DAY,
+      });
+      const withoutPlan = await signedEntry({
+        userId: other.user.id,
+        poolId: other.poolId,
+        date: SCHOOL_DAY,
+      });
+      actAs(admin);
 
       ok(
-        await createPoolWorkEventAction({
+        await updateWorkEventAsAdminAction(withPlan.id, {
+          version: await shownVersion(withPlan.id),
+          date: LATER_SCHOOL_DAY,
+        }),
+      );
+      ok(
+        await updateWorkEventAsAdminAction(withoutPlan.id, {
+          version: await shownVersion(withoutPlan.id),
           date: HOLIDAY,
-          startTime: "08:00",
-          endTime: "12:00",
-          signaturePngBase64: SIGNATURE,
         }),
       );
 
+      expect(await livePoolEntries(pooled.user.id)).toEqual([
+        [LATER_SCHOOL_DAY, "08:00", "12:00"],
+      ]);
+      expect(await livePoolEntries(other.user.id)).toEqual([
+        [HOLIDAY, "08:00", "12:00"],
+      ]);
+    });
+
+    // Entries stored on a holiday before the rule stay as they are (#423
+    // shows them); they can still be corrected on their day and restored.
+    it("is corrected by an admin on a holiday without moving it", async () => {
+      const pooled = await pooledSchoolAssistant(schoolWithPlan);
+      const stored = await signedEntry({
+        userId: pooled.user.id,
+        poolId: pooled.poolId,
+        date: HOLIDAY,
+      });
+      actAs(admin);
+
+      ok(
+        await updateWorkEventAsAdminAction(stored.id, {
+          version: await shownVersion(stored.id),
+          date: HOLIDAY,
+          endTime: "11:00",
+        }),
+      );
+
+      expect(await livePoolEntries(pooled.user.id)).toEqual([
+        [HOLIDAY, "08:00", "11:00"],
+      ]);
+    });
+
+    it("is restored by an admin on a holiday", async () => {
+      const pooled = await pooledSchoolAssistant(schoolWithPlan);
+      const deleted = await signedEntry({
+        userId: pooled.user.id,
+        poolId: pooled.poolId,
+        date: HOLIDAY,
+        deleted: true,
+      });
+      actAs(admin);
+
+      ok(await restoreWorkEventAsAdminAction(deleted.id));
+
       expect(
-        await prisma.event.count({ where: { userId: pooled.user.id } }),
-      ).toBe(1);
+        await prisma.event.findUniqueOrThrow({ where: { id: deleted.id } }),
+      ).toMatchObject({
+        deleted: false,
+        poolId: pooled.poolId,
+        date: dateOnly(HOLIDAY),
+      });
     });
   });
 

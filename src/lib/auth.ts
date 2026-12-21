@@ -41,6 +41,25 @@ async function findUsableInvitation(token: string | null, email: string) {
   return invite;
 }
 
+// The name the admin entered for the person an invitation is for: a
+// Schulbegleiter's is in their profile, an Admin's or Hauptadmin's in the
+// invitation. Null when there is none: an admin invitation sent before the
+// name was stored, or a Schulbegleiter invitation without a profile. The
+// onboarding page shows the same name, locked
+// (src/use-cases/get-onboarding-state.ts).
+async function invitedName(invite: {
+  email: string;
+  role: Role;
+  name: string | null;
+}): Promise<string | null> {
+  if (invite.role !== Role.SCHOOL_ASSISTANT) return invite.name;
+  const profile = await prisma.schoolAssistantProfile.findUnique({
+    where: { email: invite.email },
+    select: { name: true },
+  });
+  return profile?.name ?? null;
+}
+
 // Rendering and sending are not awaited by the reset request (see
 // sendResetPassword below). The server is a long-running Node process, so the
 // mail still goes out; a failure is logged instead of reaching the caller.
@@ -223,14 +242,20 @@ export const auth = betterAuth({
               message: INVALID_INVITATION_MESSAGE,
             });
           }
-          // An admin types their own name at sign-up. A name longer than its
-          // column failed in the database with "Failed to create user" (#401).
-          if (user.name.length > SHORT_TEXT_MAX_LENGTH) {
+          // The account gets the name the admin entered, whatever name the
+          // request sends: the form shows it locked, but a request can be
+          // changed. Only where the admin entered none (see invitedName) does
+          // the person's own typed name count.
+          const name = (await invitedName(invite)) ?? user.name;
+          // A name longer than its column failed in the database with
+          // "Failed to create user" (#401).
+          if (name.length > SHORT_TEXT_MAX_LENGTH) {
             throw new APIError("BAD_REQUEST", { message: tooLong("Der Name") });
           }
           return {
             data: {
               ...user,
+              name,
               role: invite.role,
             },
           };
@@ -239,6 +264,8 @@ export const auth = betterAuth({
           // Consume the invitation as part of the sign-up itself, and close any
           // other open invitation for this email: the person has an account now,
           // so no other link may create a second one or a different role.
+          // Their names go too: the account holds the name now, and a closed
+          // invitation needs none (data minimisation).
           const token = inviteTokenOf(ctx);
           if (token) {
             let inviteId: string | null = null;
@@ -246,11 +273,11 @@ export const auth = betterAuth({
               inviteId = await prisma.$transaction(async (tx) => {
                 const invite = await tx.invitation.update({
                   where: { token },
-                  data: { isUsed: true },
+                  data: { isUsed: true, name: null },
                 });
                 await tx.invitation.updateMany({
                   where: { email: invite.email, isUsed: false },
-                  data: { expiresAt: new Date(0) },
+                  data: { expiresAt: new Date(0), name: null },
                 });
                 return invite.id;
               });

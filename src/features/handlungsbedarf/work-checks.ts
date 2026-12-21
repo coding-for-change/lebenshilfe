@@ -1,5 +1,6 @@
 import { minutesToTime, spanMinutes, timeToMinutes } from "@/lib/dates";
 import { holidayOn, type SchoolHoliday } from "@/lib/school-holiday";
+import type { DayPlan, TimeSpan } from "./schemas";
 
 // Two items of Handlungsbedarf about a child's direct work (decided
 // 2026-12-21), worked out from plain rows so the minute arithmetic can be
@@ -15,9 +16,6 @@ import { holidayOn, type SchoolHoliday } from "@/lib/school-holiday";
 // a time that does not exist, #399), lasts no time, so it is never outside
 // and never at the same time as another.
 
-/** A time of day span, "HH:MM" to "HH:MM". */
-export type TimeSpan = { startTime: string; endTime: string };
-
 /** A live entry of direct work for a child, as the checks read it. */
 export type DirectWork = {
   id: string;
@@ -28,12 +26,6 @@ export type DirectWork = {
   startTime: string | null;
   endTime: string | null;
 };
-
-/** What the child's day looked like for the comparison. */
-export type DayPlan =
-  | { kind: "blocks"; blocks: TimeSpan[] }
-  | { kind: "none" }
-  | { kind: "holiday"; name: string | null };
 
 /** Minutes since midnight, start included, end excluded. */
 type Range = [number, number];
@@ -122,6 +114,25 @@ export function sharedTime(a: TimeSpan[], b: TimeSpan[]): TimeSpan[] {
   }));
 }
 
+/**
+ * The blocks of a day as the item shows them: earliest first, a block entered
+ * twice once. A block that is not a real span is shown as stored, so the
+ * admin sees it.
+ */
+function planOf(blocks: TimeSpan[]): TimeSpan[] {
+  const sorted = [...blocks].sort(
+    (x, y) =>
+      x.startTime.localeCompare(y.startTime) ||
+      x.endTime.localeCompare(y.endTime),
+  );
+  return sorted.filter(
+    (block, i) =>
+      i === 0 ||
+      block.startTime !== sorted[i - 1].startTime ||
+      block.endTime !== sorted[i - 1].endTime,
+  );
+}
+
 /** An entry with time outside the plan of its day, before naming. */
 export type WorkOutside = {
   entry: DirectWork & TimeSpan;
@@ -161,14 +172,7 @@ export function findWorkOutsideSchedule(
     const plan: DayPlan = holiday
       ? { kind: "holiday", name: holiday.name }
       : blocks.length > 0
-        ? {
-            kind: "blocks",
-            blocks: [...blocks].sort(
-              (x, y) =>
-                x.startTime.localeCompare(y.startTime) ||
-                x.endTime.localeCompare(y.endTime),
-            ),
-          }
+        ? { kind: "blocks", blocks: planOf(blocks) }
         : { kind: "none" };
     found.push({ entry: timed, plan, minutesOutside: outside });
   }

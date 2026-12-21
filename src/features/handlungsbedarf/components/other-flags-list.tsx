@@ -12,8 +12,7 @@ import {
 import { schoolOffLabel } from "@/lib/school-holiday";
 import { cn, formatDate } from "@/lib/utils";
 import { SCHEDULE_HORIZON_DAYS, scheduleHorizon } from "../period";
-import type { ProblemFlag } from "../schemas";
-import type { DayPlan, TimeSpan } from "../work-checks";
+import type { DayPlan, ProblemFlag, TimeSpan } from "../schemas";
 import { FlagGroups, splitByToday } from "./flag-groups";
 
 type OtherFlag = Extract<

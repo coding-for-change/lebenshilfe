@@ -5,8 +5,8 @@ import {
   minutesOutside,
   sharedTime,
   type DirectWork,
-  type TimeSpan,
 } from "./work-checks";
+import type { TimeSpan } from "./schemas";
 
 // The minute arithmetic of two Handlungsbedarf items (decided 2026-12-21):
 // an entry's time outside the child's Stundenplan, one minute already
@@ -66,6 +66,13 @@ describe("minutesOutside", () => {
     expect(minutesOutside(span("08:00", "12:00"), blocks)).toBe(0);
     expect(minutesOutside(span("07:00", "13:00"), blocks)).toBe(120);
     expect(minutesOutside(span("08:00", "12:00"), [MORNING, MORNING])).toBe(0);
+  });
+
+  it("counts a block inside another block once, whichever comes first", () => {
+    const inner = span("09:00", "10:00");
+    expect(minutesOutside(span("08:00", "12:00"), [MORNING, inner])).toBe(0);
+    expect(minutesOutside(span("07:00", "12:00"), [inner, MORNING])).toBe(60);
+    expect(minutesOutside(span("07:00", "13:00"), [MORNING, inner])).toBe(120);
   });
 
   it("lets a block that is not a real span cover nothing", () => {
@@ -146,6 +153,12 @@ describe("sharedTime", () => {
     ).toEqual([span("08:00", "09:00"), span("11:00", "12:00")]);
   });
 
+  it("keeps the whole time when one span lies inside another", () => {
+    expect(sharedTime([MORNING, span("09:00", "10:00")], [MORNING])).toEqual([
+      MORNING,
+    ]);
+  });
+
   it("ignores spans that are not real ones", () => {
     expect(sharedTime([span("12:00", "08:00")], [MORNING])).toEqual([]);
     expect(sharedTime([MORNING], [span("09:00", "25:00")])).toEqual([]);
@@ -194,6 +207,19 @@ describe("findWorkOutsideSchedule", () => {
       {
         entry: work[2],
         plan: { kind: "blocks", blocks: [MORNING, AFTERNOON] },
+        minutesOutside: 60,
+      },
+    ]);
+  });
+
+  it("shows a block entered twice once, and a block that is not a real span as stored", () => {
+    const work = [entry("early", "07:00", "12:00")];
+    const odd = [MORNING, span("12:00", "08:00"), MORNING];
+
+    expect(findWorkOutsideSchedule(work, () => odd, noHolidays)).toEqual([
+      {
+        entry: work[0],
+        plan: { kind: "blocks", blocks: [MORNING, span("12:00", "08:00")] },
         minutesOutside: 60,
       },
     ]);

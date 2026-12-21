@@ -1,4 +1,14 @@
-import type { DayPlan, TimeSpan } from "./work-checks";
+/** A time of day span, "HH:MM" to "HH:MM". */
+export type TimeSpan = { startTime: string; endTime: string };
+
+/**
+ * What a child's day looked like for WORK_OUTSIDE_SCHEDULE: today's
+ * Stundenplan blocks of its weekday, none, or a holiday of the child's school.
+ */
+export type DayPlan =
+  | { kind: "blocks"; blocks: TimeSpan[] }
+  | { kind: "none" }
+  | { kind: "holiday"; name: string | null };
 
 export type ProblemFlag =
   | SbSickNoSubstituteFlag

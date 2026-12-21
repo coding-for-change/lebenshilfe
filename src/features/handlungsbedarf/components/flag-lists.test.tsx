@@ -477,6 +477,51 @@ describe("OtherFlagsList: work outside the Stundenplan and two at once", () => {
     ]);
   });
 
+  it("gives the weekday to these items only: an unstaffed block keeps its own dates", () => {
+    render(
+      <OtherFlagsList
+        flags={[
+          {
+            kind: "SCHEDULE_BLOCK_UNASSIGNED",
+            date: TODAY,
+            dates: [TODAY, "2026-12-28"],
+            weekday: 0,
+            childId: "c2",
+            childName: "Ben Muster",
+            startTime: "08:00",
+            endTime: "12:00",
+          },
+          {
+            kind: "SCHEDULE_BLOCK_UNASSIGNED",
+            date: "2026-12-23",
+            dates: ["2026-12-23"],
+            weekday: 2,
+            childId: "c3",
+            childName: "Lea Probe",
+            startTime: "08:00",
+            endTime: "12:00",
+          },
+          { ...early, date: TODAY },
+          { ...together, date: TODAY },
+        ]}
+        periodFrom={TODAY}
+        periodTo="2026-12-28"
+        today={TODAY}
+      />,
+    );
+
+    expect(
+      screen
+        .getAllByRole("listitem")
+        .map((item) => item.querySelector(".tabular-nums")?.textContent),
+    ).toEqual([
+      "ab 21.12.2026",
+      "23.12.2026",
+      "Mo 21.12.2026",
+      "Mo 21.12.2026",
+    ]);
+  });
+
   it("shows the child, the day with its weekday and what kind of item it is", () => {
     render(
       <OtherFlagsList

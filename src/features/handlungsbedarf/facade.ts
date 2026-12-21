@@ -25,6 +25,7 @@ import {
 } from "./services";
 import type {
   ChildAbsentInfoFlag,
+  TimeSpan,
   ChildAbsentWorkBookedFlag,
   MissingSchweigepflichtFlag,
   ProblemFlag,
@@ -44,7 +45,6 @@ import {
   findTwoAtOnce,
   findWorkOutsideSchedule,
   type DirectWork,
-  type TimeSpan,
 } from "./work-checks";
 
 /**

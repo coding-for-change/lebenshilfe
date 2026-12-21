@@ -464,6 +464,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Not recorded.
 - **Status:** Planned, as a fix after the hardening stack.
 
+### The app addresses users as "Sie"
+
+- **Date:** 2026-12-21 (decided by the developer)
+- **Decision:** Every text addresses users with "Sie", Schulbegleiter and admins alike: messages, dialogs, hints, emails and help. Impersonal admin messages ("Bitte die Ansicht neu laden.") stay impersonal.
+- **Why:** One form throughout. The help, the emails and the legal texts already used "Sie"; about 20 app messages still used "du".
+- **Status:** Built in this change (PR number to follow).
+
 ## 8. Data protection
 
 ### Data-subject export for the Hauptadmin

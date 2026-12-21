@@ -99,7 +99,7 @@ vi.mock("./signature-pad-dialog", () => ({
 }));
 
 const FUTURE_DATE_ERROR =
-  "Für einen Tag in der Zukunft kannst du nur Krankmeldungen eintragen.";
+  "Für einen Tag in der Zukunft können Sie nur Krankmeldungen eintragen.";
 
 /** Opens the form at `now` (UTC) with `defaultDate` preselected, as the shell does. */
 function openForm(now: string, defaultDate: string) {
@@ -831,7 +831,7 @@ describe.each(["UTC", "America/New_York"])(
 const TUESDAY_1000_BERLIN = "2026-12-01T09:00:00.000Z";
 const TUESDAY = "2026-12-01";
 const GENERIC_ACTION_ERROR =
-  "Etwas ist schiefgelaufen. Bitte versuche es erneut. Wenn der Fehler bleibt, wende dich an den Support.";
+  "Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut. Wenn der Fehler bleibt, wenden Sie sich an den Support.";
 
 const TOM: ChildOption = {
   id: "child-2",

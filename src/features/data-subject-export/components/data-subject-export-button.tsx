@@ -81,7 +81,7 @@ export function DataSubjectExportButton({
               Beschreibung.
             </p>
             <p>
-              Gib die Datei nur an die betroffene Person
+              Geben Sie die Datei nur an die betroffene Person
               {isChild ? " bzw. die Sorgeberechtigten" : ""} heraus. Der Export
               wird im Protokoll vermerkt.
             </p>

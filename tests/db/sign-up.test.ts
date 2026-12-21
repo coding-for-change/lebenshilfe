@@ -24,7 +24,7 @@ import {
 const ORIGIN = "http://localhost:3000";
 const PASSWORD = "ein-sehr-langes-test-passwort";
 const INVALID_INVITATION =
-  "Diese Einladung ist nicht mehr gültig. Bitte öffne den Link aus der neuesten Einladungs-E-Mail.";
+  "Diese Einladung ist nicht mehr gültig. Bitte öffnen Sie den Link aus der neuesten Einladungs-E-Mail.";
 const DAY = 24 * 60 * 60 * 1000;
 
 function post(path: string, body: unknown, headers: Record<string, string>) {

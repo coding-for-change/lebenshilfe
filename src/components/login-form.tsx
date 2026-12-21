@@ -69,7 +69,7 @@ export function LoginForm({
             Anmelden
           </CardTitle>
           <CardDescription className="text-sm">
-            Bitte logge dich mit deinem Passwort ein.
+            Bitte loggen Sie sich mit Ihrem Passwort ein.
           </CardDescription>
           {notice && (
             <p

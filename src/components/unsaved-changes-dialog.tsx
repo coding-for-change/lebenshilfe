@@ -47,7 +47,7 @@ export function UnsavedChangesDialog({
         <DialogHeader>
           <DialogTitle>Ungespeicherte Änderungen</DialogTitle>
           <DialogDescription>
-            Möchtest du deine Änderungen speichern, bevor du schließt?
+            Möchten Sie Ihre Änderungen speichern, bevor Sie schließen?
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

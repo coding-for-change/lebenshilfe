@@ -571,8 +571,8 @@ export function KinderWeekCalendar({
         </div>
 
         <p className="text-xs text-muted-foreground">
-          Tipp: Klicke und ziehe in der Wochenansicht, um einen neuen Eintrag
-          für <strong>{childLabel}</strong> anzulegen.
+          Tipp: Klicken und ziehen Sie in der Wochenansicht, um einen neuen
+          Eintrag für <strong>{childLabel}</strong> anzulegen.
         </p>
       </div>
 

@@ -19,7 +19,7 @@ export function StepWorkshops({ value, onChange, errors, workshops }: Props) {
     <div className="flex flex-col gap-2">
       {workshops.length > 0 ? (
         <p className="text-sm text-muted-foreground">
-          Wähle die besuchten Workshops und gib jeweils das Datum an.
+          Wählen Sie die besuchten Workshops und geben Sie jeweils das Datum an.
         </p>
       ) : null}
       <WorkshopAttendanceList

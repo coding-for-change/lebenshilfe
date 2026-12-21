@@ -23,7 +23,9 @@
 // only reads passes, a command that writes one of these files itself (or
 // AGENTS.md, package.json or ci.yml, which hold test gates too) is refused in
 // every mode, so that the change comes as an Edit with a diff the user sees,
-// and what git changes on the way or the guard cannot follow asks.
+// and what git changes on the way or the guard cannot follow asks. Only the
+// file a command actually writes counts (readLine() of dependency-guard.mjs):
+// not a name in text, and not a path outside every checkout.
 // A call that would add `.fails` or `.todo` to a test file (also as
 // it["fails"] or { fails: true }) it refuses in every permission mode, and
 // says why: the repository never uses them, a
@@ -573,9 +575,9 @@ function shellAsk(why, text, how) {
  * guarded file in a way the guard cannot show, or skip tests, asks.
  */
 export function commandChange(command, cwd) {
-  let commands;
+  let read;
   try {
-    commands = guard.simpleCommands(command);
+    read = guard.readLine(command, cwd);
   } catch (error) {
     if (!(error instanceof guard.ShellSyntaxError)) throw error;
     const unreadable = `, and the guard could not read the command (${error.message})`;
@@ -592,20 +594,33 @@ export function commandChange(command, cwd) {
       : null;
   }
   if (guard.isReadOnly(command)) return null;
+  // The commands with the line's variables expanded, and where each runs.
+  const { commands, line } = read;
   const mention = () =>
     guard.mentionedFile(commands, isGuardedWord, GUARDED_NAMES);
   const asks = [];
-  // A cd or a link on the line: some paths are read by their names only.
-  const line = guard.lineEffects(commands);
   for (const c of commands) {
     for (const write of guard.writesOf(c)) {
       if (write.code !== undefined) {
-        if (!guard.writesFiles(write.code)) continue;
-        const found = guard.inlineWrite(write.code, GUARDED_NAMES);
-        if (found?.sure) return guard.refuse(found.file, "with inline code");
-        if (found) {
-          asks.push(shellAsk(shell(found.file), found.file, guard.VIA_SHELL));
-        } else if (/\.[cm]?[jt]sx?\b/.test(write.code)) {
+        const found = guard.judgeCode(
+          write,
+          cwd,
+          isGuardedWord,
+          GUARDED_NAMES,
+          line(c),
+        );
+        if (found === null) continue;
+        if (found.refuse) return guard.refuse(found.refuse, "with inline code");
+        if (found.ask) {
+          asks.push(shellAsk(shell(found.ask), found.ask, guard.VIA_SHELL));
+        } else if (
+          // Code that writes only files that are not code (a PR body) adds
+          // no test markers anywhere.
+          (found.unresolved ||
+            found.commands ||
+            found.targets.some((target) => CODE_FILE.test(target.text))) &&
+          /\.[cm]?[jt]sx?\b/.test(write.code)
+        ) {
           if (FAILS_OR_TODO_COMMAND.test(write.code)) {
             return FAILS_OR_TODO_FROM_SHELL;
           }
@@ -656,15 +671,19 @@ export function commandChange(command, cwd) {
         ) {
           asks.push(skipsFromShell(SKIPS_FROM_SHELL, guard.VIA_SHELL));
         } else if (judged?.dynamic) {
-          const file = mention();
+          // $f of `for f in vitest.config.mts`, $(...), $1: what the line
+          // may put there.
+          const file = guard.dynamicFile(
+            write.target,
+            read,
+            isGuardedWord,
+            GUARDED_NAMES,
+          );
           if (file) asks.push(shellAsk(shell(file), file, guard.VIA_SHELL));
         }
       }
     }
   }
-  // for f in vitest.config.mts; do … $f …: the variable may stand for it.
-  const looped = guard.loopOver(commands, isGuardedWord);
-  if (looped) asks.push(shellAsk(shell(looped), looped, guard.VIA_SHELL));
   return asks[0] ?? null;
 }
 
@@ -726,6 +745,8 @@ export function findingOf(input, { readFile = readCurrent } = {}) {
     }
     if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
       const path = normalise(String(args.file_path ?? ""));
+      // A scratch file outside every checkout counts for nothing.
+      if (guard.outsideCheckouts(path, input.cwd)) return null;
       const before = readFile(path);
       return fileChange(
         path,

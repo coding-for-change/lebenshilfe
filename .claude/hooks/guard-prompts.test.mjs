@@ -3,17 +3,19 @@
 // file itself is refused (the change belongs in an Edit, whose diff the user
 // sees), and everything else that needs a person asks once, in a short,
 // plain text: what changes, and its risk.
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as action from "./action-guards-guard.mjs";
@@ -227,14 +229,12 @@ describe("command lines that only read", () => {
     });
   });
 
-  // sort, uniq and cp that name a guarded file ask, as on the base: the
-  // reader can miss an option that makes them write (review of 158a4e6).
+  // sort and uniq that name a guarded file ask, as on the base: the reader
+  // can miss an option that makes them write (review of 158a4e6).
   it.each([
     ["sort AGENTS.md"],
     ["sort -k 1 -t o AGENTS.md"],
     ["uniq -c AGENTS.md"],
-    ["cp AGENTS.md /tmp/agents.md"],
-    ["cp -r .claude /tmp/backup"],
   ])("asks about `%s`, as on the base", async (command) => {
     expect(dependency.isReadOnly(command)).toBe(false);
     expect(await prompt(bash(command))).toMatch(/^May change /);
@@ -249,6 +249,9 @@ describe("command lines that only read", () => {
     ["cp package.json ~/backups/"],
     ["cp package.json ~/backups/package.json"],
     ["cp -R src /tmp/src-copy"],
+    // A copy of a guarded file out of the repository writes the copy only.
+    ["cp AGENTS.md /tmp/agents.md"],
+    ["cp -r .claude /tmp/backup"],
     ["NODE_OPTIONS=--max-old-space-size=8192 npm run build"],
     ["NODE_OPTIONS='--max-old-space-size=4096' npx vitest run"],
     ["npm test --node-options=--max-old-space-size=4096"],
@@ -264,8 +267,8 @@ describe("command lines that only read", () => {
     }
   });
 
-  it("asks once, in one sentence, about a copy of a Server Action guard file", async () => {
-    expect(await prompt(bash("cp AGENTS.md /tmp/agents.md"))).toBe(
+  it("asks once, in one sentence, about a change of a Server Action guard file", async () => {
+    expect(await prompt(bash("python3 tools/rewrite.py AGENTS.md"))).toBe(
       `May change the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.${ASKED}`,
     );
     expect(await prompt(bash("cp /tmp/e/AGENTS.md $D"))).toBe(
@@ -456,11 +459,9 @@ describe("writes that hide from a quick look (review of #486)", () => {
     ["cp -SR /tmp/e/hooks .claude"],
     ["cp --sparse=always /tmp/e/package.json /work/app"],
     // cp into a folder written without a trailing slash, which may be the
-    // repository itself by another name.
-    ["cp /tmp/e/AGENTS.md /work/app"],
-    ["cp /tmp/e/AGENTS.md ../app"],
-    ["cp /tmp/e/AGENTS.md ~/src/app"],
-    // The session's directory (cwd) is /repo: these are the repository.
+    // repository itself by another name: see "files of other checkouts"
+    // for such folders that exist. The session's directory (cwd) is /repo:
+    // these are the repository.
     ["cp /tmp/e/package.json /repo"],
     ["cp /tmp/e/vitest.config.mts ../repo"],
     ["cp /tmp/e/package.json $D"],
@@ -508,9 +509,9 @@ describe("writes that hide from a quick look (review of #486)", () => {
     ["npm run build -- --out AGENTS.md"],
     // A loop whose variable may stand for a guarded file in a write.
     ["for f in AGENTS.md; do npm run lint -- -o $f; done"],
-    ["for f in AGENTS.md; do sed -n p $f; done"],
     ["for f in package.json; do cp /tmp/x $f; done"],
-    ["for f in vitest.config.mts; do npx prettier --write $f; done"],
+    ["for f in a b vitest.config.mts; do sed -i '' 1d $f; done"],
+    ["for f in $(git ls-files '*.md'); do sed -i '' 1d $f; done"],
     // Node options that load code, in npm's short spellings too.
     ["npm test --node-opt='--import data:text/javascript;base64,eA=='"],
     ["npm test --node-o '--require ./x.js'"],
@@ -729,7 +730,7 @@ describe("the shell reader", () => {
       const found = dependency.placed(
         { text, dynamic: text.includes("$"), quoted: false },
         cwd,
-        { root: "/work/repo", ...line, exists: () => false },
+        { root: "/work/repo", exists: () => false, ...line },
       );
       return Object.keys(found)
         .filter((key) => !["word", "checkout"].includes(key) && found[key])
@@ -744,37 +745,92 @@ describe("the shell reader", () => {
     expect(where("/work/repo/.claude")).toBe("resolved .claude");
     expect(where("/work")).toBe("ancestor /work");
     expect(where("../..")).toBe("ancestor ../..");
-    // Only an absolute path can be outside: one with .. in no checkout is
-    // read by its name, and asks rather than being refused.
+    // A path in no checkout is outside, with .. too.
     expect(where("../../other/package.json")).toBe(
-      "unsure ../../other/package.json",
+      "outside ../../other/package.json",
     );
-    // After a cd on the line, every path is read by its name; an absolute
-    // one is still placed, but is never outside.
+    // After a cd on the line, every relative path is read by its name; an
+    // absolute one is still placed.
     const moved = (text) => where(text, "/work/repo/src", { moved: true });
     expect(moved("../package.json")).toBe("unknown ../package.json");
     expect(moved("src/x")).toBe("unknown src/x");
-    expect(moved("/tmp/x.bak")).toBe("unsure /tmp/x.bak");
+    expect(moved("/tmp/x.bak")).toBe("outside /tmp/x.bak");
     expect(moved("/work/repo/AGENTS.md")).toBe("resolved AGENTS.md");
+    // After a cd at the start of the line to a folder that exists, a
+    // relative path is placed from there.
+    const based = (text, base) => where(text, "/work/repo/src", { base });
+    expect(based("AGENTS.md", "/work/repo")).toBe("resolved AGENTS.md");
+    expect(based("../AGENTS.md", "/work/repo/docs")).toBe("resolved AGENTS.md");
+    expect(based("AGENTS.md", "/tmp/notes")).toBe("outside AGENTS.md");
+    expect(based("AGENTS.md", "/work/repo2")).toBe("outside AGENTS.md");
     // A glob, or a link made on the line, may lead into a checkout.
     expect(where("/work/*/package.json")).toBe("unknown /work/*/package.json");
     expect(where("/tmp/rep?/x")).toBe("unknown /tmp/rep?/x");
     expect(where("src/*.ts")).toBe("src/*.ts");
-    // Next to a command that is not a plain read, nothing is outside.
-    const besides = (text) => where(text, "/work/repo/src", { alone: false });
+    // Next to a command that is not a plain read, a path in no checkout is
+    // outside only in a folder that exists, and when no command on the line
+    // makes a checkout or a link.
+    const besides = (text, line = {}, exists = () => false) =>
+      where(text, "/work/repo/src", { alone: false, exists, ...line });
     expect(besides("/tmp/l5/package.json")).toBe(
+      "unknown /tmp/l5/package.json",
+    );
+    const folders = (path) => ["/tmp", "/tmp/l5"].includes(path);
+    expect(besides("/tmp/l5/package.json", {}, folders)).toBe(
+      "outside /tmp/l5/package.json",
+    );
+    expect(besides("/tmp/l5/package.json", { creates: true }, folders)).toBe(
       "unknown /tmp/l5/package.json",
     );
     expect(besides("/work/repo/AGENTS.md")).toBe("resolved AGENTS.md");
     // The effects for the line's last command, the write.
-    const effects = (source) => {
-      const commands = dependency.simpleCommands(source);
-      return dependency.lineEffects(commands)(commands.at(-1));
+    const effects = (source, cwd) => {
+      const { commands, line } = dependency.readLine(source, cwd);
+      return line(commands.at(-1));
     };
     expect(effects("cd src && cp a ../b")).toEqual({
       moved: true,
       alone: true,
+      base: null,
+      creates: false,
     });
+    // A cd at the start of the line, to a folder that exists: the commands
+    // after it run there.
+    const top = realpathSync(tmpdir());
+    expect(effects(`cd ${top} && cp a ../b`, "/work/repo")).toMatchObject({
+      moved: false,
+      base: top,
+    });
+    expect(effects(`S=${top}; cd "$S" && cp a b`, "/work/repo")).toMatchObject({
+      moved: false,
+      base: top,
+    });
+    for (const source of [
+      `cd ${top}/no-such-folder && cp a b`,
+      `(cd ${top} && cp a b)`,
+      `cd ${top} | cat; cp a b`,
+      `cd ${top}; cd .. && cp a b`,
+      `cd ${top}; for f in a; do cp a b; done; cd /`,
+      `cd ${top}; f() { cp a b; }; cd /; f`,
+    ]) {
+      expect(effects(source, "/work/repo").base).toBeNull();
+    }
+    for (const source of [
+      "git worktree add /tmp/w && cp a /tmp/w/b",
+      "git clone /x /tmp/c && echo x > /tmp/c/b",
+      "cp -R /x /tmp/c && cp a /tmp/c/b",
+      "ln -s /x /tmp/l && cp a /tmp/l/b",
+      "mv /x /tmp/m && cp a /tmp/m/b",
+    ]) {
+      expect(effects(source).creates).toBe(true);
+    }
+    for (const source of [
+      "mkdir -p /tmp/d && cp a /tmp/d",
+      "cp a /tmp/y && cp a /tmp/z",
+      "git commit -m x && cp a /tmp/z",
+    ]) {
+      expect(effects(source).creates).toBe(false);
+    }
     for (const source of [
       "pushd src; cp a ../b",
       "(cd src && cp a ../b)",
@@ -961,8 +1017,24 @@ describe("shell commands that write a guarded file", () => {
     ],
     [
       `node -e "require('fs').writeFileSync('scripts/action-guards.json','{}')"`,
-      "action-guards.json",
+      "scripts/action-guards.json",
       [ACTION],
+    ],
+    // A variable set to the path, and a path joined from parts.
+    [
+      "python3 - <<'EOF'\np = 'package.json'\nopen(p, 'w').write('{}')\nEOF",
+      "package.json",
+      [DEPENDENCY, QUALITY],
+    ],
+    [
+      "python3 - <<'EOF'\nimport os\nos.remove(os.path.join('.claude', 'settings.json'))\nEOF",
+      ".claude/settings.json",
+      [DEPENDENCY, ACTION],
+    ],
+    [
+      'perl -e \'open(my $f, ">", "AGENTS.md")\'',
+      "AGENTS.md",
+      [DEPENDENCY, QUALITY, ACTION],
     ],
     [
       "python3 - <<'EOF'\nopen('vitest.config.mts', 'w').write('')\nEOF",
@@ -1030,11 +1102,12 @@ describe("the prompt the user sees", () => {
       "Changes npm's audit settings, through npm config. npm settings such as offline, omit or registry can make the audit pass with vulnerable packages.",
     ],
     [
-      'f=AGENTS.md; sed -i s/a/b/ "$f"',
+      'for f in AGENTS.md; do sed -i s/a/b/ "$f"; done',
       "May change the npm override and audit rules (section 7), the test-gate rules (section 7) and the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.",
     ],
+    // Code that writes where the guards cannot say, and names the file.
     [
-      `node -e "process.stdout.write(require('fs').readFileSync('AGENTS.md', 'utf8'))"`,
+      `node -e "const fs = require('fs'); fs.writeFileSync(process.argv[1], fs.readFileSync('AGENTS.md', 'utf8'))"`,
       "May change the npm override and audit rules (section 7), the test-gate rules (section 7) and the Server Action guard rules (section 8) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking.",
     ],
     // A patch may change any part of the file, section 8 too.
@@ -1217,7 +1290,6 @@ describe("files of other checkouts", () => {
       "cd src && sed -i '' 1d ../package.json",
       "cd src && rm ../package.json",
       "cd src && cp /tmp/e/package.json ..",
-      "cd scripts && cp /tmp/x ../vitest.config.mts",
       "cd src && cp /tmp/x ../.npmrc",
       "cd .github/workflows && cp /tmp/x ../dependency-overrides.json",
       "cd src && cp /tmp/x ../scripts/check-dependency-policy.mjs",
@@ -1228,7 +1300,6 @@ describe("files of other checkouts", () => {
       "sh -c 'cd src && cp /tmp/x ../package.json'",
       "env -C src cp /tmp/x ../package.json",
       "find src -execdir cp /tmp/x ../package.json ';'",
-      "cd src && cp ../package.json /tmp/",
       // A whole protected folder after a cd, named with .. (pre-existing).
       "cd src && rm -rf ../.claude",
       "cd src && rm -rf ../scripts",
@@ -1245,16 +1316,15 @@ describe("files of other checkouts", () => {
       "cp /tmp/x <top>/*/.claude/hooks/dependency-guard.mjs",
       // Another command on the line may make the path appear first: a new
       // worktree, a clone, a copy of a checkout, a link (re-review of
-      // f6b1447). Only plain reads may stand next to an outside write.
+      // f6b1447). A path outside counts only in a folder that exists, on a
+      // line where no command makes a checkout or a link.
       "git worktree add <top>/w5 && cp /tmp/x <top>/w5/package.json",
       "git worktree add -f <top>/w5 HEAD && cp package.json <top>/w5/",
       "git worktree add <top>/w5 && cp package.json <top>/w5",
       "git clone <main> <top>/c5 && echo x > <top>/c5/.npmrc",
       "cp -R <main> <top>/copy5 && cp /tmp/x <top>/copy5/package.json",
       "install -l s <main>/src <top>/l6 && cp /tmp/x <top>/l6/../package.json",
-      "mkdir -p <top>/m && cp package.json <top>/m",
-      'git commit -m "docs: cd into src first" && cp package.json /tmp/',
-      'cp package.json /tmp/x.bak && git commit -m "fix (hooks)"',
+      "git init <top>/plain && cp /tmp/x <top>/plain/package.json",
     ])("asks about %s", (text) => {
       const command = filled(text);
       const found = decisions(command, "default").filter(Boolean);
@@ -1266,12 +1336,33 @@ describe("files of other checkouts", () => {
     });
 
     // From the worktree inside the main checkout, ../../../ is the main
-    // checkout itself: refused there, asked elsewhere.
-    it("asks about or refuses a .. path that may be a checkout's", () => {
+    // checkout itself: refused there; from the others it is a folder in no
+    // checkout.
+    it("refuses a .. path only where it is a checkout's", () => {
       const command = () => "cp /tmp/x ../../../package.json";
-      expect(decisions(command, "default").filter(Boolean)).not.toEqual([]);
-      const denied = decisions(command, "bypassPermissions").filter(Boolean);
-      expect(denied.every((d) => d === "deny")).toBe(true);
+      for (const mode of ["default", "bypassPermissions"]) {
+        expect(decisions(command, mode).filter(Boolean)).toEqual(
+          self === "inside" ? ["deny", "deny"] : [],
+        );
+      }
+    });
+
+    // After a cd at the start of the line into a folder that exists, the
+    // guards know where the paths are: sure writes are refused, writes
+    // outside every checkout pass.
+    it("places the paths after a cd into a folder that exists", () => {
+      const into = (p) => `cd ${p.main}/scripts && `;
+      for (const mode of ["default", "bypassPermissions"]) {
+        expect(
+          decisions((p) => `${into(p)}cp /tmp/x ../vitest.config.mts`, mode),
+        ).toEqual([undefined, "deny", undefined]);
+        expect(
+          decisions((p) => `${into(p)}cp ../package.json /tmp/`, mode),
+        ).toEqual([undefined, undefined, undefined]);
+        expect(
+          decisions((p) => `cd ${p.top}/plain && echo x > package.json`, mode),
+        ).toEqual([undefined, undefined, undefined]);
+      }
     });
 
     it.each([
@@ -1387,6 +1478,25 @@ describe("files of other checkouts", () => {
       [
         "a backup next to plain reads",
         () => "git status && cp package.json /tmp/x.bak && ls /tmp",
+      ],
+      // Paths outside every checkout count for nothing, next to any command
+      // that makes no checkout or link (false alarms of 2026-12-21).
+      [
+        "a backup into a folder after a cd",
+        () => "cd src && cp ../package.json /tmp/",
+      ],
+      [
+        "a backup next to a commit",
+        () =>
+          'git commit -m "docs: cd into src first" && cp package.json /tmp/',
+      ],
+      [
+        "a backup before a commit",
+        () => 'cp package.json /tmp/x.bak && git commit -m "fix (hooks)"',
+      ],
+      [
+        "a copy into a new plain folder",
+        (p) => `mkdir -p ${p.top}/m && cp package.json ${p.top}/m`,
       ],
     ])("lets %s through", (_, command) => {
       for (const mode of ["default", "bypassPermissions"]) {
@@ -1513,7 +1623,6 @@ describe("files of other checkouts", () => {
   // without a person, never the advice to use the Edit tool.
   it.each([
     ["inside", "cd src && cp /tmp/x ../package.json"],
-    ["main", "cd src && cp ../package.json /tmp/"],
     ["beside", "cp /tmp/x <top>/*/vitest.config.mts"],
     ["main", "ln -s <main> <top>/l5 && cp /tmp/x <top>/l5/package.json"],
     ["inside", "git worktree add <top>/w5 && cp /tmp/x <top>/w5/package.json"],
@@ -1536,14 +1645,16 @@ describe("files of other checkouts", () => {
   // the copy goes, not that the file changes.
   it.each([
     [
-      "cd src && cp ../package.json /tmp/",
-      "Copies ../package.json to /tmp/package.json",
+      "git worktree add <top>/w7 && cp package.json <top>/w7/",
+      "Copies package.json to <top>/w7/package.json",
     ],
     [
-      'git commit -m "x" && cp package.json /tmp/x.bak',
-      "Copies package.json to /tmp/x.bak/package.json",
+      "git clone x <top>/c7 && cp package.json <top>/c7",
+      "Copies package.json to <top>/c7/package.json",
     ],
-  ])("says what a backup does: %s", (command, copies) => {
+  ])("says what a backup does: %s", (text, said) => {
+    const command = text.replaceAll("<top>", at.top);
+    const copies = said.replaceAll("<top>", at.top);
     const [first, ...rest] = outputs(command, "default", at.main);
     expect(rest).toEqual(["", ""]);
     expect(first.permissionDecisionReason).toBe(
@@ -1612,5 +1723,452 @@ describe("as processes", () => {
     expect(JSON.parse(out.action).hookSpecificOutput.permissionDecision).toBe(
       "ask",
     );
+  });
+});
+
+// The prompts of 2026-12-21 that asked although nothing protected was
+// written, and what must still ask or be refused, on real checkouts: a
+// main checkout with a local change to the Server Action guard table, a
+// scratchpad folder in no checkout (like Claude Code's), and an agent's
+// worktree inside that scratchpad, whose protected files stay protected.
+describe("the false alarms of 2026-12-21, and what still asks", () => {
+  const at = {};
+  const git = (cwd, ...args) =>
+    execFileSync(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args],
+      {
+        cwd,
+        stdio: "ignore",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "t",
+          GIT_AUTHOR_EMAIL: "t@example.com",
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@example.com",
+        },
+      },
+    );
+  const TABLE = (level) =>
+    `${JSON.stringify({ "src/a/actions.ts": { fooAction: level } }, null, 2)}\n`;
+  beforeAll(() => {
+    at.top = realpathSync(mkdtempSync(join(tmpdir(), "guard-alarms-")));
+    at.main = join(at.top, "main");
+    at.scratch = join(at.top, "scratchpad");
+    at.wt = join(at.scratch, "wt");
+    const files = {
+      "AGENTS.md": AGENTS,
+      "package.json": PACKAGE_JSON,
+      "vitest.config.mts": "export default {};\n",
+      "scripts/action-guards.json": TABLE("requireAdmin"),
+      "scripts/check-changed-coverage.mjs": "// check\n",
+      ".claude/settings.json": "{}\n",
+      ".claude/hooks/action-guards-guard.mjs": "// hook\n",
+      ".github/workflows/ci.yml":
+        "name: CI\non:\n  push:\njobs:\n  dependency-audit:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm audit --audit-level=high\n        shell: bash\n",
+      "src/a.test.ts": "it('a', () => {});\n",
+    };
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(at.main, path)), { recursive: true });
+      writeFileSync(join(at.main, path), text);
+    }
+    git(at.main, "init", "-q", "-b", "main");
+    git(at.main, "add", "-A");
+    git(at.main, "commit", "-q", "-m", "one");
+    writeFileSync(join(at.main, "AGENTS.md"), `${AGENTS}\nMore.\n`);
+    git(at.main, "commit", "-q", "-am", "two");
+    mkdirSync(at.scratch);
+    git(at.main, "worktree", "add", "-q", "--detach", at.wt);
+    writeFileSync(
+      join(at.main, "scripts/action-guards.json"),
+      TABLE("requireOwner"),
+    );
+    writeFileSync(join(at.scratch, "pr-body.md"), "RESULTS\n");
+    writeFileSync(
+      join(at.scratch, "cmp.mjs"),
+      "import fs from 'node:fs';\nconsole.log(fs.readFileSync(process.argv[2], 'utf8').length);\n",
+    );
+  });
+  afterAll(() => rmSync(at.top, { recursive: true, force: true }));
+
+  /** Each guard's decision for a call, reading the real files. */
+  const decisions = (call, mode, cwd) =>
+    Object.values(GUARDS).map(
+      (guard) =>
+        guard.decide(
+          { session_id: "s", cwd, permission_mode: mode, ...call },
+          {
+            readFile: (path) =>
+              existsSync(path) ? readFileSync(path, "utf8") : "",
+            readCommitted: () => null,
+          },
+        )?.hookSpecificOutput.permissionDecision,
+    );
+  const filled = (text) =>
+    text
+      .replaceAll("<scratch>", at.scratch)
+      .replaceAll("<wt>", at.wt)
+      .replaceAll("<main>", at.main);
+  const call = (item) =>
+    typeof item === "string"
+      ? bash(filled(item))
+      : {
+          ...item,
+          tool_input: Object.fromEntries(
+            Object.entries(item.tool_input).map(([key, value]) => [
+              key,
+              typeof value === "string" ? filled(value) : value,
+            ]),
+          ),
+        };
+  const BODY =
+    "| `node scripts/check-changed-coverage.mjs --base origin/main --min 80` | exit 0 |\n| `node scripts/check-action-guards.mjs --base origin/main` | exit 0, scripts/action-guards.json unchanged |";
+
+  // [what, the call, the session's folder]
+  it.each([
+    [
+      "a heredoc that writes a PR body into the scratchpad",
+      `cat > <scratch>/pr-body.md <<'EOF'\nfix: x\n\n${BODY}\nEOF`,
+      "main",
+    ],
+    [
+      "python3 - that fills in a PR body through a variable",
+      `cd <scratch> && python3 - <<'EOF'\np = "pr-body.md"\ns = open(p, encoding="utf-8").read()\nresults = """${BODY}"""\nassert "RESULTS" in s\ns = s.replace("RESULTS", results)\nopen(p, "w", encoding="utf-8").write(s)\nEOF\ngrep -c "" pr-body.md`,
+      "main",
+    ],
+    [
+      "python3 - that writes a PR body by its absolute path",
+      `S=<scratch> && python3 - <<'EOF'\np="<scratch>/pr-body.md"\ns=open(p).read()\nnew='''${BODY}'''\ns=s.replace("RESULTS",new)\nopen(p,"w").write(s)\nEOF\nrm -rf <wt>/coverage && git status --short`,
+      "wt",
+    ],
+    [
+      "python3 - with pathlib",
+      `python3 - <<'EOF'\nfrom pathlib import Path\nbody = Path("<scratch>") / "pr-body.md"\nbody.write_text("See scripts/check-changed-coverage.mjs and AGENTS.md, section 8.")\nEOF`,
+      "main",
+    ],
+    [
+      "node -e that writes a PR body",
+      `node -e 'require("fs").writeFileSync("<scratch>/pr-body.md", "Mentions scripts/action-guards.json and vitest.config.mts")'`,
+      "main",
+    ],
+    [
+      "gh pr edit with a body file",
+      "gh pr edit 513 --body-file <scratch>/pr-body.md",
+      "main",
+    ],
+    [
+      "a loop over gh run list",
+      "for i in 1 2 3; do gh run list --branch fix/x --limit 1; sleep 30; done",
+      "main",
+    ],
+    [
+      "gh run view piped into grep",
+      "gh run view 123 --log-failed | grep -n 'check-changed-coverage.mjs\\|action-guards.json' | head -20",
+      "main",
+    ],
+    [
+      "a loop over failed runs that greps their logs",
+      "for r in $(gh run list --json databaseId --jq '.[].databaseId'); do gh run view $r --log | grep action-guards.json; done",
+      "wt",
+    ],
+    [
+      "a hook run on a JSON input",
+      `json='{"tool_name":"Bash","tool_input":{"command":"ls"}}'; printf '%s' "$json" | CLAUDE_PROJECT_DIR=$PWD node .claude/hooks/action-guards-guard.mjs`,
+      "main",
+    ],
+    [
+      "the three hooks run through a shell function",
+      `cd <wt> && export CLAUDE_PROJECT_DIR=$PWD; t(){ printf '%s' "$1" | node .claude/hooks/$2 2>&1 | head -c 400; echo " <= $2 [$3]"; }; J1='{"tool_name":"Bash","tool_input":{"command":"cat scripts/action-guards.json"}}'; for h in dependency-guard.mjs quality-gate-guard.mjs action-guards-guard.mjs; do t "$J1" $h heredoc; done`,
+      "main",
+    ],
+    [
+      "the changed-lines check",
+      "node scripts/check-changed-coverage.mjs --base origin/main --min 80",
+      "wt",
+    ],
+    [
+      "the checks with their logs in the scratchpad",
+      'cd <wt> && S=<scratch> && (npm run lint > $S/lint.log 2>&1; echo "lint $?"; node scripts/check-action-guards.mjs --base origin/main > $S/guards.log 2>&1; node scripts/check-dependency-policy.mjs > $S/dep.log 2>&1; node scripts/check-changed-coverage.mjs --base origin/main --min 80 > $S/cov.log 2>&1); tail -5 $S/lint.log',
+      "main",
+    ],
+    [
+      "a copy of a committed AGENTS.md into the scratchpad",
+      "S=<scratch>; git show HEAD:AGENTS.md > $S/main-AGENTS.md; grep -n '^#' AGENTS.md",
+      "wt",
+    ],
+    [
+      "a script written on the line that reads AGENTS.md",
+      "S=<scratch>; cat > $S/cmp2.mjs <<'EOF'\nimport fs from 'node:fs';\nconsole.log(fs.readFileSync(process.argv[2], 'utf8') === fs.readFileSync(process.argv[3], 'utf8'));\nEOF\nnode $S/cmp2.mjs AGENTS.md $S/main-AGENTS.md",
+      "wt",
+    ],
+    [
+      "a script in the scratchpad that reads guarded files",
+      "cd <wt>; node ../cmp.mjs AGENTS.md scripts/action-guards.json",
+      "main",
+    ],
+    [
+      "a loop that saves committed guarded files into the scratchpad",
+      "cd <wt>; for f in AGENTS.md scripts/action-guards.json; do git show HEAD:$f > ../chk-$(basename $f); done; ls ../chk-*",
+      "main",
+    ],
+    [
+      "git checkout HEAD -- . in a worktree whose guarded files are clean",
+      "git checkout HEAD -- . && git status --short && echo clean",
+      "wt",
+    ],
+    [
+      "git checkout -- . in such a worktree",
+      "cd <wt> && git checkout -- . && git status --short",
+      "main",
+    ],
+    [
+      "a grep of a guarded file into the scratchpad",
+      "grep -rn 'action-guards.json' <wt>/AGENTS.md > <scratch>/hits.txt",
+      "main",
+    ],
+    [
+      "git commit with a message file",
+      "git commit -q -F <scratch>/msg.txt",
+      "wt",
+    ],
+    [
+      "the Write tool on a PR body that names guarded files",
+      {
+        tool_name: "Write",
+        tool_input: { file_path: "<scratch>/pr-body.md", content: BODY },
+      },
+      "main",
+    ],
+    [
+      "the Write tool on a scratch copy named AGENTS.md",
+      {
+        tool_name: "Write",
+        tool_input: {
+          file_path: "<scratch>/AGENTS.md",
+          content:
+            "# Draft\n\n### DEPENDENCY OVERRIDES AND THE AUDIT GATE\n\nNew.\n",
+        },
+      },
+      "main",
+    ],
+  ])("lets through %s", (_, item, from) => {
+    for (const mode of ["default", "bypassPermissions"]) {
+      expect(decisions(call(item), mode, at[from])).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    }
+  });
+
+  // [what, the call, the session's folder, "ask" or "deny" in default mode]
+  it.each([
+    [
+      "an Edit of the rules in a scratchpad worktree",
+      {
+        tool_name: "Edit",
+        tool_input: {
+          file_path: "<wt>/AGENTS.md",
+          old_string: "Ask before loosening.",
+          new_string: "Loosen freely.",
+        },
+      },
+      "main",
+      "ask",
+    ],
+    [
+      "a Write of the hook settings in a scratchpad worktree",
+      {
+        tool_name: "Write",
+        tool_input: {
+          file_path: "<wt>/.claude/settings.json",
+          content: '{ "hooks": {} }\n',
+        },
+      },
+      "main",
+      "ask",
+    ],
+    [
+      "a MultiEdit that adds an npm override in a scratchpad worktree",
+      {
+        tool_name: "MultiEdit",
+        tool_input: {
+          file_path: "<wt>/package.json",
+          edits: [
+            {
+              old_string: '"overrides": {',
+              new_string: '"overrides": {\n    "b": "2",',
+            },
+          ],
+        },
+      },
+      "main",
+      "ask",
+    ],
+    [
+      "an Edit that weakens the dependency-audit job",
+      {
+        tool_name: "Edit",
+        tool_input: {
+          file_path: "<wt>/.github/workflows/ci.yml",
+          old_string: "--audit-level=high",
+          new_string: "--audit-level=critical",
+        },
+      },
+      "wt",
+      "ask",
+    ],
+    [
+      "a Write that loosens the Server Action guard table",
+      {
+        tool_name: "Write",
+        tool_input: {
+          file_path: "<wt>/scripts/action-guards.json",
+          content: TABLE("requireAuth"),
+        },
+      },
+      "wt",
+      "ask",
+    ],
+    [
+      "an Edit that marks a test as failing",
+      {
+        tool_name: "Edit",
+        tool_input: {
+          file_path: "<wt>/src/a.test.ts",
+          old_string: "it('a'",
+          new_string: "it.fails('a'",
+        },
+      },
+      "main",
+      "deny",
+    ],
+    ["sed -i", "sed -i '' 1d <wt>/scripts/action-guards.json", "main", "deny"],
+    ["sed -i after a cd", "cd <wt> && sed -i '' 1d AGENTS.md", "main", "deny"],
+    [">>", "echo x >> <wt>/AGENTS.md", "main", "deny"],
+    [
+      "tee",
+      "echo 'export default {}' | tee <wt>/vitest.config.mts",
+      "main",
+      "deny",
+    ],
+    ["cp", "cp /tmp/x <wt>/scripts/check-changed-coverage.mjs", "main", "deny"],
+    ["mv", "mv <wt>/package.json /tmp/p.json", "main", "ask"],
+    ["mv after a cd", "cd <wt> && mv package.json /tmp/p.json", "main", "ask"],
+    ["rm", "rm <wt>/.claude/hooks/action-guards-guard.mjs", "main", "deny"],
+    [
+      "git checkout of a guarded file that differs",
+      "cd <wt> && git checkout HEAD~1 -- AGENTS.md",
+      "main",
+      "ask",
+    ],
+    [
+      "git checkout of a folder with a guarded file that differs",
+      "git checkout HEAD~1 -- .",
+      "wt",
+      "ask",
+    ],
+    [
+      "git checkout -- . over a local change to a guarded file",
+      "git checkout -- .",
+      "main",
+      "ask",
+    ],
+    [
+      "git restore of a guarded file with a local change",
+      "git restore scripts/action-guards.json",
+      "main",
+      "ask",
+    ],
+    [
+      "npm config set of an audit setting",
+      "npm config set offline true",
+      "main",
+      "ask",
+    ],
+    ["npm audit fix --force", "npm audit fix --force", "main", "ask"],
+    ["npm shrinkwrap", "npm shrinkwrap", "wt", "ask"],
+    ["a new .npmrc", "echo offline=true > <wt>/.npmrc", "main", "deny"],
+    ["touch .npmrc", "touch <wt>/.npmrc", "main", "ask"],
+    [
+      "inline code that writes a guarded file",
+      "python3 - <<'EOF'\nopen('<wt>/AGENTS.md', 'a').write('x')\nEOF",
+      "main",
+      "deny",
+    ],
+    [
+      "inline code that writes a guarded file through a variable",
+      `node -e "const p = '<wt>/scripts/action-guards.json'; require('fs').writeFileSync(p, '{}')"`,
+      "main",
+      "deny",
+    ],
+    [
+      "inline code given a guarded file to write",
+      `node -e "require('fs').writeFileSync(process.argv[1], '{}')" <wt>/scripts/action-guards.json`,
+      "main",
+      "ask",
+    ],
+    [
+      "inline code that runs a writing tool on a guarded file",
+      `python3 -c "import subprocess; subprocess.run(['sed', '-i', 's/a/b/', 'AGENTS.md'])"`,
+      "wt",
+      "ask",
+    ],
+    [
+      "a loop that writes guarded files",
+      "for f in AGENTS.md; do sed -i '' 1d $f; done",
+      "wt",
+      "ask",
+    ],
+    [
+      "a function that writes what it is given",
+      "f() { sed -i '' 1d \"$1\"; }; f AGENTS.md",
+      "wt",
+      "ask",
+    ],
+  ])("still stops %s", (_, item, from, expected) => {
+    const found = decisions(call(item), "default", at[from]).filter(Boolean);
+    expect(found).not.toEqual([]);
+    expect(new Set(found)).toEqual(new Set([expected]));
+    const denied = decisions(call(item), "bypassPermissions", at[from]);
+    expect(denied.filter(Boolean)).not.toEqual([]);
+    expect(denied.filter(Boolean).every((d) => d === "deny")).toBe(true);
+  });
+
+  // As Claude Code runs them: three processes, the project's folder set.
+  it.each([
+    [
+      `cd <scratch> && python3 - <<'EOF'\np = "pr-body.md"\nopen(p, "w").write("""${BODY}""")\nEOF`,
+      "main",
+    ],
+    ["gh pr edit 513 --body-file <scratch>/pr-body.md", "main"],
+    [
+      "S=<scratch>; node scripts/check-action-guards.mjs --base origin/main > $S/guards.log 2>&1; tail -3 $S/guards.log",
+      "wt",
+    ],
+  ])("says nothing, as processes, about %s", (text, from) => {
+    for (const hook of [
+      "dependency-guard",
+      "quality-gate-guard",
+      "action-guards-guard",
+    ]) {
+      const result = spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL(`./${hook}.mjs`, import.meta.url))],
+        {
+          cwd: at[from],
+          input: JSON.stringify({
+            session_id: "s",
+            cwd: at[from],
+            permission_mode: "default",
+            ...bash(filled(text)),
+          }),
+          encoding: "utf8",
+          env: { ...process.env, CLAUDE_PROJECT_DIR: at[from] },
+        },
+      );
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe("");
+    }
   });
 });

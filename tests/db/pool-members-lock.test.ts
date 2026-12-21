@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
-import { prisma, type Db } from "@/lib/prisma";
+import type { Db } from "@/lib/prisma";
 import { Role } from "@/generated/prisma";
 import {
   setPoolAssistantsAction,
@@ -13,6 +13,7 @@ import {
   createUser,
   describeDb,
   resetDatabase,
+  whileHeld,
 } from "./helpers";
 
 // Setting a pool's children or Schulbegleiter checks that every id is a
@@ -21,30 +22,6 @@ import {
 // only once the save waits for that member's row. A check outside the lock
 // would still have seen the member, and the save would then have left them
 // out without a word.
-
-/**
- * How long the save may take to start waiting for the member's row. Below
- * Vitest's 5 s test timeout, so a run that never waits still releases the
- * held row (in `finally`) before the test is given up.
- */
-const WAIT_MS = 4_000;
-
-/**
- * Resolves once a transaction waits for a row lock, fails after WAIT_MS.
- * InnoDB refreshes INNODB_TRX only when it was last read more than 0.1 s ago,
- * so a faster poll would keep reading the same stale rows.
- */
-async function untilATransactionWaitsForALock() {
-  const deadline = Date.now() + WAIT_MS;
-  while (Date.now() < deadline) {
-    const [{ waiting }] = await prisma.$queryRaw<{ waiting: bigint }[]>`
-      SELECT COUNT(*) AS waiting FROM information_schema.INNODB_TRX
-      WHERE trx_state = 'LOCK WAIT'`;
-    if (waiting > 0) return;
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  throw new Error(`No transaction waited for a lock within ${WAIT_MS} ms.`);
-}
 
 describeDb("pool members: the lock", () => {
   beforeEach(async () => {
@@ -78,32 +55,15 @@ describeDb("pool members: the lock", () => {
       const id = await create();
       actAs(await createUser(Role.ADMIN));
 
-      // Another admin's deletion holds the member's row until `commit()`,
-      // which `finally` always calls.
-      let commit!: () => void;
-      const committed = new Promise<void>((resolve) => (commit = resolve));
-      let held!: () => void;
-      const rowHeld = new Promise<void>((resolve) => (held = resolve));
-      const deletion = prisma.$transaction(
-        async (tx) => {
-          await remove(tx, id);
-          held();
-          await committed;
-        },
-        { timeout: WAIT_MS + 1_000 },
+      // Another admin's deletion holds the member's row, and commits once
+      // the save waits for it.
+      const { outcome, result } = await whileHeld(
+        (tx) => remove(tx, id),
+        () => save(pool.id, id),
       );
-      let saving: ReturnType<typeof save> | undefined;
-      try {
-        // A failed deletion ends the wait too, instead of hanging.
-        await Promise.race([rowHeld, deletion]);
-        saving = save(pool.id, id);
-        await untilATransactionWaitsForALock();
-      } finally {
-        commit();
-        await deletion;
-      }
 
-      expect(await saving).toEqual({ ok: false, error });
+      expect(outcome).toBe("waiting");
+      expect(result).toEqual({ ok: false, error });
     },
   );
 });

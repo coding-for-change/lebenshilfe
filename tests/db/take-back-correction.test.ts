@@ -23,7 +23,6 @@ import {
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
 import { actAs, testSession, type TestUser } from "../session";
 import {
-  LOCK_WAIT_MS,
   SIGNATURE,
   asText,
   assign,
@@ -951,13 +950,15 @@ describeDb("taking back a correction", () => {
       const ids = { original: original.id, correction: correction.id };
       const before = await databaseSnapshot();
 
-      const { outcome, result } = await whileHeld(lockChild, async () => {
-        const acting = act(ids);
-        // Nothing has changed while it waits.
-        await new Promise((resolve) => setTimeout(resolve, LOCK_WAIT_MS / 2));
-        expect(await databaseSnapshot()).toEqual(before);
-        return acting;
-      });
+      const { outcome, result } = await whileHeld(
+        lockChild,
+        async () => act(ids),
+        {
+          // Nothing has changed while it waits.
+          whileWaiting: async () =>
+            expect(await databaseSnapshot()).toEqual(before),
+        },
+      );
 
       expect(outcome).toBe("waiting");
       expect(result).toMatchObject({ ok: true });

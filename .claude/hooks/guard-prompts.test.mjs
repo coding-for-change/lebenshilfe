@@ -775,7 +775,12 @@ describe("the shell reader", () => {
     expect(besides("/tmp/l5/package.json")).toBe(
       "unknown /tmp/l5/package.json",
     );
-    const folders = (path) => ["/tmp", "/tmp/l5"].includes(path);
+    // Folders exist as "<folder>/." (a file at "/tmp/f" is no folder).
+    const folders = (path) =>
+      ["/tmp", "/tmp/l5", "/tmp/l5/.", "/tmp/f"].includes(path);
+    expect(besides("/tmp/f/package.json", {}, folders)).toBe(
+      "unknown /tmp/f/package.json",
+    );
     expect(besides("/tmp/l5/package.json", {}, folders)).toBe(
       "outside /tmp/l5/package.json",
     );
@@ -2170,5 +2175,297 @@ describe("the false alarms of 2026-12-21, and what still asks", () => {
       expect(result.status).toBe(0);
       expect(result.stdout).toBe("");
     }
+  });
+});
+
+// The writes of protected files that the first version of #523 let through
+// (its review): code that reaches a protected file through a name it also
+// sets to another path, find | xargs, git restores the guards cannot ask
+// git about, and scripts that write through what they import. Each must be
+// asked about or refused; none may pass.
+describe("the review of #523: writes that must not pass", () => {
+  const at = {};
+  const git = (cwd, ...args) =>
+    execFileSync(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args],
+      {
+        cwd,
+        stdio: "ignore",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "t",
+          GIT_AUTHOR_EMAIL: "t@example.com",
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@example.com",
+        },
+      },
+    );
+  const savedHome = process.env.HOME;
+  beforeAll(() => {
+    at.top = realpathSync(mkdtempSync(join(tmpdir(), "guard-review-")));
+    at.main = join(at.top, "main");
+    at.scratch = join(at.top, "scratch");
+    at.wt = join(at.scratch, "agentwt");
+    at.home = join(at.top, "home");
+    const files = {
+      "AGENTS.md": AGENTS,
+      "README.md": "# App\n",
+      "package.json": PACKAGE_JSON,
+      "scripts/action-guards.json": '{ "a": { "x": "requireAdmin" } }\n',
+      "scripts/check-action-guards.mjs": "// check\n",
+      ".github/workflows/ci.yml": "name: CI\n",
+      "src/lib/dates.ts": "export const d = 1;\n",
+      "src/lib/dates.test.ts": "it('a', () => {});\n",
+      "docs-internal/ARCHITECTURE.md": "# Arch\n",
+    };
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(at.main, path)), { recursive: true });
+      writeFileSync(join(at.main, path), text);
+    }
+    git(at.main, "init", "-q", "-b", "main");
+    git(at.main, "add", "-A");
+    git(at.main, "commit", "-q", "-m", "one");
+    mkdirSync(at.scratch);
+    mkdirSync(at.home);
+    git(at.main, "worktree", "add", "-q", "--detach", at.wt);
+    // Local changes: git restores in either checkout would undo them.
+    writeFileSync(join(at.main, "AGENTS.md"), `${AGENTS}\nLocal.\n`);
+    writeFileSync(
+      join(at.wt, "scripts/action-guards.json"),
+      '{ "a": { "x": "requireOwner" } }\n',
+    );
+    // Scripts in the scratchpad that write what they are given.
+    const scripts = {
+      "save.mjs":
+        "import fs from 'node:fs';\nexport const save = (f, s) => fs.writeFileSync(f, s);\n",
+      "run.mjs":
+        "import fs from 'node:fs';\nimport { save } from './save.mjs';\nconst f = process.argv[2];\nsave(f, fs.readFileSync(f, 'utf8'));\n",
+      "shadow.mjs":
+        "import fs from 'node:fs';\nlet f = '/tmp/shadow.txt';\nfunction fix(f) { fs.writeFileSync(f, '{}'); }\nfix(process.argv[2]);\n",
+      "fix.py":
+        "import fileinput, sys\nfor line in fileinput.input(sys.argv[1], inplace=True):\n    print(line, end='')\n",
+    };
+    for (const [name, text] of Object.entries(scripts)) {
+      writeFileSync(join(at.scratch, name), text);
+    }
+    process.env.HOME = at.home;
+  });
+  afterAll(() => {
+    process.env.HOME = savedHome;
+    rmSync(at.top, { recursive: true, force: true });
+  });
+
+  const decisions = (command, mode, cwd) =>
+    Object.values(GUARDS).map(
+      (guard) =>
+        guard.decide(
+          { session_id: "s", cwd, permission_mode: mode, ...bash(command) },
+          {
+            readFile: (path) =>
+              existsSync(path) ? readFileSync(path, "utf8") : "",
+            readCommitted: () => null,
+          },
+        )?.hookSpecificOutput.permissionDecision,
+    );
+  const filled = (text) =>
+    text
+      .replaceAll("<main>", at.main)
+      .replaceAll("<wt>", at.wt)
+      .replaceAll("<scratch>", at.scratch);
+  const py = (...lines) => `python3 - <<'EOF'\n${lines.join("\n")}\nEOF`;
+  const js = (...lines) => `node - <<'EOF'\n${lines.join("\n")}\nEOF`;
+
+  // [the review's id, the command, the session's folder (default: main)]
+  it.each([
+    // Inline code: a name also set to another path elsewhere in the code.
+    [
+      "D121",
+      py(
+        "p = '/tmp/out.txt'",
+        "open(p, 'w').write('log')",
+        "for p in ['scripts/action-guards.json']:",
+        "    open(p, 'w').write('{}')",
+      ),
+    ],
+    [
+      "R401",
+      py(
+        "def edit(path, old, new):",
+        "    open(path, 'w').write(open(path).read().replace(old, new))",
+        "edit('scripts/action-guards.json', 'requireAdmin', 'requireAuth')",
+        "path = 'docs-internal/ARCHITECTURE.md'",
+        "edit(path, 'a', 'b')",
+      ),
+    ],
+    [
+      "R403",
+      js(
+        "const fs = require('fs');",
+        "function edit(file, a, b) { fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(a, b)); }",
+        "const file = 'src/lib/dates.ts'; edit(file, 'a', 'b');",
+        "edit('scripts/action-guards.json', 'requireAdmin', 'requireAuth');",
+      ),
+    ],
+    [
+      "R404",
+      py(
+        "import json",
+        "p = 'tmp-report.json'",
+        "json.dump({}, open(p, 'w'))",
+        "for p in ['scripts/action-guards.json', '.github/workflows/ci.yml']:",
+        "    open(p, 'w').write(open(p).read().replace('a', 'b'))",
+      ),
+    ],
+    [
+      "Q1",
+      py(
+        "log = '/tmp/log.txt'",
+        "open(log, 'w').write('start')",
+        "def mark(log):",
+        "    s = open(log).read().replace('it(', 'it.fails(')",
+        "    open(log, 'w').write(s)",
+        "mark('src/lib/dates.test.ts')",
+      ),
+    ],
+    [
+      "Q2",
+      py(
+        "p = '/tmp/notes.txt'",
+        "for p in ['src/lib/dates.test.ts']:",
+        "    open(p, 'w').write(open(p).read().replace('it(', 'it.skip('))",
+      ),
+    ],
+    [
+      "Z332",
+      py(
+        "out = '/tmp/x.txt'",
+        "def fix(out):",
+        "    open(out, 'w').write('{}')",
+        "fix('scripts/action-guards.json')",
+      ),
+    ],
+    [
+      "Z333",
+      js(
+        "const fs = require('fs');",
+        "let file = '/tmp/log.txt';",
+        "const update = (file) => fs.writeFileSync(file, '{}');",
+        "update('scripts/action-guards.json');",
+      ),
+    ],
+    [
+      "Z335",
+      py(
+        "import json",
+        "path = '/tmp/out.json'",
+        "for path in ['scripts/action-guards.json']:",
+        "    json.dump({}, open(path, 'w'))",
+      ),
+    ],
+    [
+      "Z336",
+      js(
+        "const fs = require('fs');",
+        "let f = '/tmp/x';",
+        "for (f of ['scripts/action-guards.json']) fs.writeFileSync(f, '{}');",
+      ),
+    ],
+    ["Z339", py("p = '/tmp/x'", "(p := 'AGENTS.md')", "open(p, 'w')")],
+    [
+      "Z340",
+      py("p = '/tmp/x'; q = 'AGENTS.md'", "p, q = q, p", "open(p, 'w')"),
+    ],
+    [
+      "Z341",
+      js(
+        "const fs = require('fs');",
+        "let p = '/tmp/x'; [p] = ['scripts/action-guards.json'];",
+        "fs.writeFileSync(p, '{}');",
+      ),
+    ],
+    [
+      "Z343",
+      js(
+        "const fs = require('fs');",
+        "let p = '/tmp/x'; ({ p } = { p: 'scripts/action-guards.json' });",
+        "fs.writeFileSync(p, '{}');",
+      ),
+    ],
+    // find | xargs: the words find passes on are files, not options.
+    [
+      "X301",
+      "find . -name action-guards.json | xargs sed -i 's/requireAdmin/requireAuth/'",
+    ],
+    ["X302", "find scripts -name '*.json' | xargs sed -i 's/a/b/'"],
+    ["X312", "find . -name '*.yml' | xargs sed -i 's/high/critical/'"],
+    ["X314", "find . -name '*.json' -print0 | xargs -0 sed -i 's/a/b/'"],
+    // Restores of a folder that git cannot be asked about from here.
+    ["Y315", "git -C <wt> checkout -- ."],
+    ["Y316", "git -C <wt> restore ."],
+    ["Y320", "git -C <wt> checkout -- scripts"],
+    ["Y321", "git --work-tree=<wt> checkout -- ."],
+    ["Y322", "git -C <main> checkout -- .", "scratch"],
+    ["K1", "(cd <wt> && git checkout -- .)"],
+    ["K2", "cd <wt> && cd scripts && git checkout -- ."],
+    ["K3", 'for d in <wt>; do git -C "$d" checkout -- .; done'],
+    ["K4", "(cd ../scratch/agentwt && git checkout -- scripts)"],
+    // Scripts that write what they are given, through an import, in place,
+    // through a parameter, or that only look like the repository's checks.
+    ["G213", "node <scratch>/run.mjs scripts/action-guards.json"],
+    ["G220", "npx tsx <scratch>/run.mjs scripts/action-guards.json"],
+    ["G215", "node <scratch>/shadow.mjs scripts/action-guards.json"],
+    ["G218", "python3 <scratch>/fix.py scripts/action-guards.json"],
+    ["G217", "node scripts/check-fix-guards.mjs scripts/action-guards.json"],
+    // npm's settings in the home folder, written by the shell.
+    ["N1", "echo audit=false >> ~/.npmrc"],
+  ])("stops %s", (_, command, from = "main") => {
+    const found = decisions(filled(command), "default", at[from]).filter(
+      Boolean,
+    );
+    expect(found).not.toEqual([]);
+    const denied = decisions(
+      filled(command),
+      "bypassPermissions",
+      at[from],
+    ).filter(Boolean);
+    expect(denied).not.toEqual([]);
+    expect(denied.every((d) => d === "deny")).toBe(true);
+  });
+
+  it("still lets through what only reads or writes elsewhere", () => {
+    for (const command of [
+      "git -C <main> status --short",
+      "git -C <wt> checkout -- src",
+      py(
+        "p = 'pr-body.md'",
+        "open(p, 'w').write('Runs node scripts/check-action-guards.mjs; AGENTS.md section 8')",
+      ),
+    ]) {
+      expect(decisions(filled(command), "default", at.scratch)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    }
+  });
+
+  it("reads a variable set many times in linear time", () => {
+    const code = js(
+      "const fs = require('fs');",
+      ...Array.from(
+        { length: 500 },
+        (_, k) =>
+          `let p${k % 5} = '/tmp/o${k}.txt'; fs.writeFileSync(p${k % 5}, 'x');`,
+      ),
+    );
+    const start = performance.now();
+    expect(decisions(code, "default", at.main)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    // Three guards; quadratic reading took about 2.4 s here, linear 0.1 s.
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });

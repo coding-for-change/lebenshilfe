@@ -893,7 +893,8 @@ export function getopt(args, values = []) {
   let afterDashes = false;
   for (let i = 0; i < args.length; i++) {
     const { text } = args[i];
-    if (afterDashes || !text.startsWith("-") || text === "-") {
+    // What xargs or find -exec passes on (fed) is a file, not an option.
+    if (afterDashes || args[i].fed || !text.startsWith("-") || text === "-") {
       operands.push(args[i]);
     } else if (text === "--") {
       afterDashes = true;
@@ -1390,6 +1391,38 @@ function gitCommand(args) {
 }
 
 /**
+ * Where git runs, from its own options before the subcommand: { dir, other }.
+ * `dir` is the folder of its -C options (a word, joined as git joins them;
+ * null without -C); `other` that it has an option that changes where its
+ * paths point or how it reads them (--work-tree, --git-dir, -c, ...), so
+ * the guard cannot ask git what a restore writes.
+ */
+function gitPlace(args) {
+  let dir = null;
+  let other = false;
+  for (let i = 0; i < args.length && args[i].text.startsWith("-"); i++) {
+    const { text } = args[i];
+    if (text === "-C" && args[i + 1] !== undefined) {
+      const next = args[++i];
+      dir =
+        dir === null || next.text.startsWith("/")
+          ? next
+          : {
+              ...next,
+              text: `${dir.text.replace(/\/+$/, "")}/${next.text}`,
+              dynamic: dir.dynamic || next.dynamic,
+            };
+    } else if (!/^(--no-pager|-P|--no-optional-locks)$/.test(text)) {
+      other = true;
+      if (["-c", "--git-dir", "--work-tree", "--namespace"].includes(text)) {
+        i++;
+      }
+    }
+  }
+  return { dir, other };
+}
+
+/**
  * The options and operands of a command whose options the guard knows
  * exactly (`spec`): `short` maps a letter to its kind, `long` a name to
  * its kind; a kind is "flag", "value" (takes a value) or a name the caller
@@ -1409,6 +1442,11 @@ export function readOptions(args, spec) {
       rest !== undefined && rest !== ""
         ? { ...args[i], text: rest }
         : args[++i];
+    // What xargs or find -exec passes on is a file, not an option.
+    if (args[i].fed) {
+      operands.push(args[i]);
+      continue;
+    }
     // A variable or a brace expansion may hide an option (O=-oFILE; sort $O).
     if (args[i].dynamic) {
       unknown = true;
@@ -1669,11 +1707,10 @@ export function codeLanguage(base) {
  * write, as its arguments before `--`: [] when they come from the index
  * (git checkout -- <path>, git restore <path>), [<commit>] from a commit,
  * ["--cached", <commit>] for git restore --staged, which writes only the
- * index. Null when git runs with options of its own (-C, --work-tree, ...),
- * merges (--ours, --merge, -p) or the commit is not plain text.
+ * index. Null when it merges (--ours, --merge, -p) or the commit is not
+ * plain text; git's own options are read by gitPlace().
  */
-function checkoutDiff(sub, opts, operands, args) {
-  if (args[0]?.text.startsWith("-")) return null;
+function checkoutDiff(sub, opts, operands) {
   if (
     opts.has(
       "-p",
@@ -1727,8 +1764,10 @@ function checkoutDiff(sub, opts, operands, args) {
  * writes (checkoutDiff()).
  */
 export function writesOf(command) {
-  const { name, redirects, input, from } = command;
-  // xargs and find -exec put their input where `{}` is, or at the end.
+  const { name, redirects, input } = command;
+  // xargs and find -exec put their input where `{}` is, or at the end: as
+  // files, never as options (find's -name is no sed option).
+  const from = command.from.map((arg) => ({ ...arg, fed: true }));
   const args = !command.fed
     ? command.args
     : command.args.some((arg) => arg.text === "{}")
@@ -1910,29 +1949,33 @@ export function writesOf(command) {
           "--pathspec-from-file",
         ]);
         const { operands } = opts;
-        // A directory counts when its files come from another commit (`git
-        // checkout main -- .`, `git restore --source=HEAD~3 .`), not when
-        // local changes are discarded (`git checkout -- .`).
+        // The paths: after `--`, or after the commit of `git checkout main x`.
         let paths = operands;
-        let fromCommit = false;
         if (operands.dashes !== undefined) {
           paths = operands.slice(operands.dashes);
-          fromCommit = operands.dashes > 0;
         } else if (sub === "checkout" && operands.length > 1) {
           paths = operands.slice(1);
-          fromCommit = true;
         }
-        if (sub === "restore") fromCommit = opts.has("-s", "--source");
-        const gitDiff = checkoutDiff(sub, opts, operands, args);
-        // With git to ask (gitDiff), a folder counts when local changes are
-        // discarded too, but only for the guarded files it reverts.
+        const here = gitPlace(args);
+        const gitDiff = here.other ? null : checkoutDiff(sub, opts, operands);
+        // A folder counts, also when local changes are discarded (git
+        // checkout -- .), for the guarded files that git diff says it
+        // writes; asked about when git cannot be asked. With -C, the paths
+        // are in that folder.
         writes.push(
-          ...paths.map((target) => ({
-            target,
-            tree: fromCommit || gitDiff !== null,
+          ...paths.map((path) => ({
+            target:
+              here.dir === null || path.text.startsWith("/")
+                ? path
+                : {
+                    ...path,
+                    text: `${here.dir.text.replace(/\/+$/, "")}/${path.text}`,
+                    dynamic: here.dir.dynamic || path.dynamic,
+                  },
+            tree: true,
             data: [],
             git: true,
-            ...(gitDiff && { gitDiff, fromIndex: !fromCommit }),
+            ...(gitDiff && { gitDiff }),
           })),
         );
       } else if (sub === "rm") {
@@ -2798,9 +2841,14 @@ export function placed(
       ? { word: target }
       : { word: target, unsure: true };
   }
+  // npm reads ~/.npmrc for every audit on this machine.
+  if (home && where === realPlace(`${home}/.npmrc`, exists, real)) {
+    return { word: target };
+  }
   // Another command on the line may make the path appear first: a link, a
-  // worktree, a clone, a copy of a checkout, a new folder.
-  if (!alone && (creates || !exists(dirname(literal)))) return unknown;
+  // worktree, a clone, a copy of a checkout, a new folder ("dir/." exists
+  // only for a folder).
+  if (!alone && (creates || !exists(`${dirname(literal)}/.`))) return unknown;
   return { word: target, outside: true };
 }
 
@@ -2926,7 +2974,11 @@ export function judgeWrite(write, cwd, isGuarded, line = { alone: false }) {
   }
   if (!isGuarded(target.word, { tree: write.tree })) {
     if (!write.target.dynamic) return null;
-    return inFolderOutside(write.target, cwd, line) ? null : { dynamic: true };
+    if (inFolderOutside(write.target, cwd, line)) return null;
+    // A folder git restores that the guard cannot read may hold any file.
+    return write.git && write.tree
+      ? { ask: true, git: true, file: write.target.text }
+      : { dynamic: true };
   }
   if (write.git) {
     // What git would write there: only files that differ from where they
@@ -2934,9 +2986,6 @@ export function judgeWrite(write, cwd, isGuarded, line = { alone: false }) {
     const changed =
       target.unknown || target.unsure ? null : gitChanged(write, target, cwd);
     if (changed === null) {
-      // git checkout -- . discards local changes; without git to say which,
-      // a folder does not count (a guarded file named on its own does).
-      if (write.fromIndex && !isGuarded(target.word)) return null;
       return { ask: true, git: true, file: write.target.text };
     }
     const hit = changed.find((path) => isGuarded(word(path)));
@@ -3292,8 +3341,30 @@ function joined(parts, scan, lang, depth, by) {
   return [{ text, dynamic, shown }];
 }
 
-/** The texts a variable may hold: every value the code sets it to, or null. */
+/**
+ * The texts a variable may hold: every value the code sets it to with `=`,
+ * or null. These need not be all: a parameter, a loop or a destructuring
+ * may bind the same name, so a write through a name also counts what the
+ * code names as a path (judgeCode(), `viaName`). Read once per name; more
+ * than MAX_VALUES values count as unknown.
+ */
 function resolveName(name, scan, lang, depth) {
+  scan.viaName = true;
+  scan.names ??= new Map();
+  if (scan.names.has(name)) return scan.names.get(name);
+  // While it is read, a name that leads back to itself is unknown.
+  scan.names.set(name, null);
+  const values = readName(name, scan, lang, depth);
+  const result = values === null || values.length > MAX_VALUES ? null : values;
+  scan.names.set(name, result);
+  return result;
+}
+
+// More values than this for one name count as unknown.
+const MAX_VALUES = 20;
+
+/** resolveName() without the memo. */
+function readName(name, scan, lang, depth) {
   const escaped = name.replace(/\$/g, "\\$");
   // p += "x" and the like: the guard does not add up.
   if (new RegExp(`(?:^|[^\\w.$])${escaped}\\s*[-+*/.|&]=`).test(scan.masked)) {
@@ -3308,13 +3379,14 @@ function resolveName(name, scan, lang, depth) {
     ),
   ];
   if (sets.length === 0) return null;
-  const values = [];
+  const values = new Map();
   for (const set of sets) {
     const found = resolveExpression(set[1], scan, lang, depth + 1);
     if (found === null) return null;
-    values.push(...found);
+    for (const value of found) values.set(value.text, value);
+    if (values.size > MAX_VALUES) return null;
   }
-  return values;
+  return [...values.values()];
 }
 
 // The calls that write a file, by language: [pattern, which arguments name
@@ -3387,22 +3459,26 @@ const WRITE_MODE = /[wax+]/;
 
 /**
  * What inline code writes: null when it writes no file, else { targets,
- * unresolved, commands }: the paths it writes ([{ text, dynamic }],
- * resolveExpression()), whether it writes somewhere the guard cannot work
- * out, and whether it runs other commands.
+ * unresolved, viaName, commands }: the paths it writes ([{ text, dynamic }],
+ * resolveExpression(), each once), whether it writes somewhere the guard
+ * cannot work out, whether a path it writes came through a name (which
+ * may hold more than the guard saw), and whether it runs other commands.
  */
 export function codeWrites(code, lang = "js") {
   const scan = scanCode(code, lang);
   const { masked, literals } = scan;
   const targets = [];
   let unresolved = false;
+  let viaName = false;
   let sites = 0;
   const add = (expression) => {
     sites++;
+    scan.viaName = false;
     const found =
       expression === undefined
         ? null
         : resolveExpression(expression, scan, lang);
+    viaName ||= scan.viaName;
     if (found === null) unresolved = true;
     else targets.push(...found);
   };
@@ -3472,7 +3548,12 @@ export function codeWrites(code, lang = "js") {
     (RUNS_COMMANDS[lang] ?? RUNS_COMMANDS.js).test(masked) ||
     literals.some(({ text }) => /^(node:)?child_process$/.test(text));
   if (sites === 0 && !unresolved && !commands) return null;
-  return { targets, unresolved, commands };
+  return {
+    targets: [...new Map(targets.map((t) => [t.text, t])).values()],
+    unresolved,
+    viaName,
+    commands,
+  };
 }
 
 /**
@@ -3482,9 +3563,10 @@ export function codeWrites(code, lang = "js") {
  * when it writes no file, else codeWrites() with { refuse } for a guarded
  * file it surely writes, or { ask } for one it may write: a path it writes
  * that the guard reads by its name only, or, when it writes where the guard
- * cannot say or runs other commands, a guarded file it is given (`given`,
- * words) or names as a path (a string without spaces; with other commands,
- * any string).
+ * cannot say, through a name, or runs other commands, a guarded file it is
+ * given (`given`, words) or names as a path (a string without spaces; with
+ * other commands, any string). `paths`: the other paths it names then, not
+ * outside every checkout.
  */
 export function judgeCode(
   { code, lang = "js", given = [] },
@@ -3495,7 +3577,9 @@ export function judgeCode(
 ) {
   const found = codeWrites(code, lang);
   if (found === null) return null;
-  let unsure = found.unresolved || found.commands;
+  // A write through a name may write what the code names elsewhere: the
+  // name may also be a parameter, a loop variable or destructured.
+  let unsure = found.unresolved || found.commands || found.viaName;
   for (const target of found.targets) {
     const judged = judgeWrite(
       {
@@ -3515,28 +3599,31 @@ export function judgeCode(
     }
     if (judged?.dynamic) unsure = true;
   }
-  if (!unsure) return found;
+  if (!unsure) return { ...found, paths: [] };
   for (const w of given) {
     const where = placed(w, cwd, line);
     if (!where.outside && isGuarded(where.word)) {
-      return { ...found, ask: w.text };
+      return { ...found, ask: w.text, paths: [] };
     }
   }
+  // The paths the code names (strings without spaces, not outside every
+  // checkout): one may be what it writes.
+  const paths = [];
   for (const { text } of scanCode(code, lang).literals) {
     if (/\s/.test(text.trim())) {
       if (found.commands && names.test(text)) {
-        return { ...found, ask: text.match(names)[0] };
+        return { ...found, ask: text.match(names)[0], paths };
       }
       continue;
     }
     const path = text.trim().replace(/^(?:\+?[<>]{1,2}|\|)\s*/, "");
     if (path === "") continue;
     const where = placed(word(path), cwd, line);
-    if (!where.outside && isGuarded(where.word)) {
-      return { ...found, ask: path };
-    }
+    if (where.outside) continue;
+    if (isGuarded(where.word)) return { ...found, ask: path, paths };
+    paths.push(path);
   }
-  return found;
+  return { ...found, paths };
 }
 
 /**

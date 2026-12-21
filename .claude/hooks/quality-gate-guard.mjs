@@ -615,10 +615,13 @@ export function commandChange(command, cwd) {
           asks.push(shellAsk(shell(found.ask), found.ask, guard.VIA_SHELL));
         } else if (
           // Code that writes only files that are not code (a PR body) adds
-          // no test markers anywhere.
+          // no test markers anywhere; through a name, it may write a code
+          // file it names.
           (found.unresolved ||
             found.commands ||
-            found.targets.some((target) => CODE_FILE.test(target.text))) &&
+            found.targets.some((target) => CODE_FILE.test(target.text)) ||
+            (found.viaName &&
+              found.paths.some((path) => CODE_FILE.test(path)))) &&
           /\.[cm]?[jt]sx?\b/.test(write.code)
         ) {
           if (FAILS_OR_TODO_COMMAND.test(write.code)) {

@@ -1162,7 +1162,6 @@ describe("Bash", () => {
       ["npm rm lodash && git add package.json package-lock.json"],
       ["rm -rf node_modules && npm ci && git diff --stat package.json"],
       ["git checkout main && cat package.json"],
-      ["git checkout -- ."],
       ["git switch main && git pull && cat .npmrc"],
       ["cp package.json backup/package.json.bak"],
       ["cp .github/workflows/ci.yml /tmp/ci.yml"],
@@ -1313,6 +1312,10 @@ describe("Bash", () => {
       ["git rm -r scripts", "scripts"],
       ["git mv AGENTS.md docs/AGENTS.md", "docs/AGENTS.md"],
       ["git checkout HEAD~3 -- .", "."],
+      // Where git cannot be asked (here: no repository), a folder restored
+      // from the index asks too, as the action guard did on main.
+      ["git checkout -- .", "."],
+      ["git -C .github checkout -- .", ".github/."],
       ["git checkout main .", "."],
       ["git restore --source=HEAD~2 .", "."],
       ["git checkout -- package.json", "package.json"],
@@ -1579,7 +1582,8 @@ describe("simpleCommands and writesOf", () => {
     expect(writes("ruby -i -pe 'x' f")).toEqual(["x", "f"]);
     expect(writes("yq --from-file x.yq -i f")).toEqual(["f"]);
     expect(writes("yq '.a' f")).toEqual([]);
-    expect(writes("git -C repo -c a=b restore -- f")).toEqual(["f"]);
+    // With -C, the path is in that folder.
+    expect(writes("git -C repo -c a=b restore -- f")).toEqual(["repo/f"]);
     expect(writes("git checkout -b x origin/y")).toEqual(["origin/y"]);
     expect(writes("git am < x.mbox")).toEqual(["git am"]);
     expect(writes("git stash list")).toEqual([]);
@@ -2601,16 +2605,46 @@ describe("inline code", () => {
         { text: "AGENTS.md", dynamic: false, quoted: false },
       ]),
     ).toMatchObject({ ask: "AGENTS.md" });
-    expect(
-      judged("open(sys.argv[1], 'w')", "py", [
-        { text: "/tmp/x/AGENTS.md", dynamic: false, quoted: false },
-      ]),
-    ).not.toHaveProperty("ask");
+    // Given a file in a folder in no checkout: only one that exists, and is
+    // a folder, is surely outside.
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "judge-code-")));
+    try {
+      writeFileSync(join(top, "file"), "x\n");
+      const given = (path) =>
+        judged("open(sys.argv[1], 'w')", "py", [
+          { text: path, dynamic: false, quoted: false },
+        ]);
+      expect(given(`${top}/AGENTS.md`)).not.toHaveProperty("ask");
+      expect(given(`${top}/no-such-folder/AGENTS.md`)).toMatchObject({
+        ask: `${top}/no-such-folder/AGENTS.md`,
+      });
+      expect(given(`${top}/file/AGENTS.md`)).toMatchObject({
+        ask: `${top}/file/AGENTS.md`,
+      });
+    } finally {
+      rmSync(top, { recursive: true, force: true });
+    }
     // Other commands: any text that names it.
     expect(
       judged("import os\nos.system('sed -i s/a/b/ AGENTS.md')"),
     ).toMatchObject({ ask: "AGENTS.md" });
     expect(judged("open(p, 'w'); x = '>'")).not.toHaveProperty("ask");
+    // Through a name, which a parameter or a loop may also bind: what the
+    // code names as a path counts too (review of #523).
+    expect(
+      judged(
+        "p = '/tmp/x'\nfor p in ['AGENTS.md']:\n    open(p, 'w').write('x')",
+      ),
+    ).toMatchObject({ viaName: true, ask: "AGENTS.md" });
+    expect(
+      judged(
+        "p = 'notes.md'\nopen(p, 'w').write('About AGENTS.md, section 8')",
+      ),
+    ).toMatchObject({
+      viaName: true,
+      paths: expect.arrayContaining(["notes.md"]),
+    });
+    expect(judged("p = 'notes.md'")).toBeNull();
   });
 });
 
@@ -2711,29 +2745,30 @@ describe("a command line", () => {
 
   it("reads what git checkout and git restore would write", () => {
     const diff = (source) =>
-      writesOf(simpleCommands(source)[0]).map(
-        ({ gitDiff, fromIndex, tree }) => [
-          gitDiff ?? null,
-          fromIndex ?? false,
-          tree,
-        ],
-      );
-    expect(diff("git checkout HEAD -- .")).toEqual([[["HEAD"], false, true]]);
+      writesOf(simpleCommands(source)[0]).map(({ gitDiff, target }) => [
+        gitDiff ?? null,
+        target.text,
+      ]);
+    expect(diff("git checkout HEAD -- .")).toEqual([[["HEAD"], "."]]);
     expect(diff("git checkout main x y")).toEqual([
-      [["main"], false, true],
-      [["main"], false, true],
+      [["main"], "x"],
+      [["main"], "y"],
     ]);
-    expect(diff("git checkout -- .")).toEqual([[[], true, true]]);
-    expect(diff("git restore x")).toEqual([[[], true, true]]);
-    expect(diff("git restore --source=HEAD~1 x")).toEqual([
-      [["HEAD~1"], false, true],
-    ]);
+    expect(diff("git checkout -- .")).toEqual([[[], "."]]);
+    expect(diff("git restore x")).toEqual([[[], "x"]]);
+    expect(diff("git restore --source=HEAD~1 x")).toEqual([[["HEAD~1"], "x"]]);
     expect(diff("git restore --staged x")).toEqual([
-      [["--cached", "HEAD"], true, true],
+      [["--cached", "HEAD"], "x"],
     ]);
-    expect(diff("git restore -S -W -s v1 x")).toEqual([[["v1"], false, true]]);
+    expect(diff("git restore -S -W -s v1 x")).toEqual([[["v1"], "x"]]);
+    // git -C: the paths are in that folder, and git can be asked there.
+    expect(diff("git -C d checkout -- x")).toEqual([[[], "d/x"]]);
+    expect(diff("git -C /w -C d --no-pager restore /x")).toEqual([[[], "/x"]]);
+    expect(diff("git -C /w -C d restore x")).toEqual([[[], "/w/d/x"]]);
+    expect(diff("git -C $D restore x")[0][1]).toBe("$D/x");
     for (const source of [
-      "git -C d checkout -- x",
+      "git --work-tree=w checkout -- x",
+      "git -c core.worktree=w restore x",
       "git checkout --ours -- x",
       "git checkout a b -- x",
       "git checkout $REF -- x",

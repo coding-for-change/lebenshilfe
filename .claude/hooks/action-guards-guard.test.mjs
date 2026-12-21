@@ -960,7 +960,7 @@ describe("Bash", () => {
         "scripts/action-guards.json",
       ],
       ["git checkout origin/main -- .", "."],
-      ["git -C /repo restore --source=HEAD~3 scripts", "scripts"],
+      ["git -C /repo restore --source=HEAD~3 scripts", "/repo/scripts"],
       [
         "git rm .claude/hooks/action-guards-guard.mjs",
         ".claude/hooks/action-guards-guard.mjs",
@@ -1097,13 +1097,54 @@ describe("Bash", () => {
           `cat > ${top}/new.mjs <<'EOF'\nconsole.log(process.argv[2]);\nEOF\nnode ${top}/new.mjs ${table}`,
         ),
       ).toBeUndefined();
-      // The repository's own checks and hooks only read.
+      // The repository's own checks and hooks only read: those that exist
+      // in a checkout, not a name alone (review of #523).
+      const repo = join(top, "repo");
+      mkdirSync(join(repo, ".git"), { recursive: true });
+      mkdirSync(join(repo, "scripts"));
+      mkdirSync(join(repo, ".claude", "hooks"), { recursive: true });
+      writeFileSync(join(repo, "scripts", "check-x.mjs"), "save(x);\n");
+      writeFileSync(
+        join(repo, ".claude", "hooks", "x-guard.mjs"),
+        "fs.writeFileSync(x);\n",
+      );
+      expect(at(repo, `node scripts/check-x.mjs ${table}`)).toBeUndefined();
       expect(
-        at(ROOT, `node scripts/check-action-guards.mjs ${table}`),
+        at(repo, `node .claude/hooks/x-guard.mjs ${table}`),
       ).toBeUndefined();
-      expect(
-        at(ROOT, `node .claude/hooks/action-guards-guard.mjs ${table}`),
-      ).toBeUndefined();
+      expect(at(repo, `node scripts/check-y.mjs ${table}`)).toBe("ask");
+      expect(at(ROOT, `node scripts/check-action-guards.mjs ${table}`)).toBe(
+        "ask",
+      );
+      // Code that may write through a call the reader does not know.
+      for (const [name, code] of [
+        [
+          "helper.mjs",
+          "import { save } from './save.mjs';\nsave(process.argv[2]);\n",
+        ],
+        ["dump.py", "import json, sys\njson.dump({}, open_for(sys.argv[1]))\n"],
+        ["inplace.py", "import fileinput\nfileinput.input(inplace=True)\n"],
+        [
+          "shadow.mjs",
+          "let f = '/tmp/x';\nfunction fix(f) { fs.writeFileSync(f, '{}'); }\n",
+        ],
+      ]) {
+        writeFileSync(join(top, name), code);
+        const run = name.endsWith(".py") ? "python3" : "node";
+        expect(at(ROOT, `${run} ${top}/${name} ${table}`)).toBe("ask");
+      }
+      // A python module next to the script is local code too.
+      writeFileSync(join(top, "helpers.py"), "def go(p): pass\n");
+      writeFileSync(
+        join(top, "uses.py"),
+        "import sys, helpers\nhelpers.go(sys.argv[1])\n",
+      );
+      expect(at(ROOT, `python3 ${top}/uses.py ${table}`)).toBe("ask");
+      writeFileSync(
+        join(top, "reads.py"),
+        "import sys\nprint(open(sys.argv[1]).read())\n",
+      );
+      expect(at(ROOT, `python3 ${top}/reads.py ${table}`)).toBeUndefined();
     });
 
     it("reads inline code that npx or deno runs", () => {

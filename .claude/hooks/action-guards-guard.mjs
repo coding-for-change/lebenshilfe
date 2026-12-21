@@ -777,56 +777,97 @@ const JUDGED = new Set([
 ]);
 // git subcommands whose writes the shell reader reads (writesOf()).
 const GIT_JUDGED = new Set(["checkout", "restore", "rm", "mv"]);
-// The repository's checks and hooks, which only read what they are given.
-const OWN_SCRIPTS =
-  /^(?:\.\/)?(?:scripts\/check-[\w-]+|\.claude\/hooks\/[\w-]+)\.mjs$/;
+// The repository's checks and hooks, which only read what they are given:
+// their paths in a checkout.
+const OWN_SCRIPTS = /^(?:scripts\/check-[\w-]+|\.claude\/hooks\/[\w-]+)\.mjs$/;
+// Code that may write through a call the shell reader does not know (a
+// helper, fs-extra, fileinput's inplace, json.dump to a handle).
+const WRITE_WORDS =
+  /write|dump|save|output|inplace|rename|unlink|remove|copy|move|truncate|chmod|symlink|mkdir|rmdir/i;
 
 /**
- * The code of a script file a command runs: written by a heredoc on the
- * same line (`cat > x.mjs <<'EOF'`), or as it is on disk; null when the
- * guard cannot find it, or it is large.
+ * The script file a command runs: { code, dir } when it is written by a
+ * heredoc on the same line (`cat > x.mjs <<'EOF'`) or is on disk, with the
+ * folder it is in; { path } as well for one on disk; null when the guard
+ * cannot place or read it, or it is large.
  */
-function scriptCode(script, read, cwd, line) {
-  const written = read.commands.findLast((other) =>
-    other.redirects.some(
-      ({ op, target }) =>
-        OUTPUT_REDIRECTS.has(op) && target.text === script.text,
-    ),
-  );
-  if (written !== undefined) return written.input.join("\n");
+function scriptFile(script, read, cwd, line) {
   const where = guard.placed(script, cwd, line);
   if (where.unknown || typeof cwd !== "string") return null;
   const text = normalise(script.text);
   const path = text.startsWith("/")
     ? text
     : `${line.base ?? normalise(cwd)}/${text}`;
+  const written = read.commands.findLast((other) =>
+    other.redirects.some(
+      ({ op, target }) =>
+        OUTPUT_REDIRECTS.has(op) && target.text === script.text,
+    ),
+  );
+  if (written !== undefined) {
+    return { code: written.input.join("\n"), dir: dirname(path) };
+  }
   try {
-    const code = readFileSync(path, "utf8");
-    return code.length > 256 * 1024 ? null : code;
+    const real = realpathSync(path);
+    const code = readFileSync(real, "utf8");
+    return code.length > 256 * 1024
+      ? null
+      : { code, dir: dirname(real), path: real };
   } catch {
     return null;
   }
 }
 
+/** Whether code imports something next to it (./x, ../x, /x, a .py there). */
+function importsLocal(code, lang, dir) {
+  const { masked, literals } = guard.scanCode(code, lang);
+  const local = (n) => /^(?:\.|\/)/.test(literals[Number(n)].text);
+  for (const match of masked.matchAll(
+    /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s+)\u0001(\d+)\u0001/g,
+  )) {
+    if (local(match[1])) return true;
+  }
+  if (lang !== "py") return false;
+  for (const match of masked.matchAll(
+    /^\s*(?:from\s+([.\w]+)\s+import|import\s+([\w., ]+))/gm,
+  )) {
+    for (const imported of (match[1] ?? match[2]).split(",")) {
+      const first = imported.trim().split(/[.\s]/)[0];
+      if (imported.trim().startsWith(".")) return true;
+      if (
+        first &&
+        (existsSync(`${dir}/${first}.py`) || existsSync(`${dir}/${first}`))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Whether a script an interpreter runs writes none of what it is given:
- * one of the repository's checks or hooks, or code that writes no file, or
- * only files it names itself (codeWrites()), none of them guarded.
+ * one of the repository's checks or hooks (by its real path in a checkout),
+ * or code with no write the reader knows, no word that may write
+ * (WRITE_WORDS) and nothing it imports from next to it.
  */
 function scriptReadsOnly(script, base, read, cwd, line) {
-  if (!script.dynamic && OWN_SCRIPTS.test(normalise(script.text))) return true;
-  const code = scriptCode(script, read, cwd, line);
-  if (code === null) return false;
-  const found = guard.judgeCode(
-    { code, lang: guard.codeLanguage(base) },
-    cwd,
-    (w) => isGuarded(w.text),
-    GUARDED_NAMES,
-    line,
-  );
+  if (script.dynamic) return false;
+  const file = scriptFile(script, read, cwd, line);
+  if (file === null) return false;
+  const checkout = file.path ? guard.checkoutOf(file.path) : null;
+  if (
+    checkout !== null &&
+    OWN_SCRIPTS.test(normalise(file.path).slice(checkout.length + 1))
+  ) {
+    return true;
+  }
+  const lang = guard.codeLanguage(base);
+  const { masked } = guard.scanCode(file.code, lang);
   return (
-    found === null ||
-    (!found.unresolved && !found.commands && !found.ask && !found.refuse)
+    guard.codeWrites(file.code, lang) === null &&
+    !WRITE_WORDS.test(masked.replace(/\b(?:stdout|stderr)\.write\(/g, "")) &&
+    !importsLocal(file.code, lang, file.dir)
   );
 }
 
@@ -890,7 +931,13 @@ function writes(command, mentioned, read, cwd, line) {
   // {-i,""} or {x,AGENTS.md} become words this guard does not see.
   const braced = words.find((w) => w.braces);
   if (braced && mentioned) return { target: braced.text, unsure: true };
-  if (JUDGED.has(base) || /^[gmn]?awk$/.test(base)) return null;
+  if (JUDGED.has(base) || /^[gmn]?awk$/.test(base)) {
+    // What xargs or find -exec hands it the reader may misread (an option
+    // it does not know): when it writes, every word that names a guarded
+    // file counts, as before.
+    if (!fed || guard.writesOf(command).length === 0) return null;
+    return named(["rm", "cp", "mv", "rsync", "ditto", "ln"].includes(base));
+  }
   if (base === "git") {
     const { sub, rest } = gitCommand(args);
     if (sub === undefined || GIT_READS.has(sub) || GIT_JUDGED.has(sub)) {

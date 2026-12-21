@@ -588,6 +588,48 @@ export async function databaseSnapshot() {
   return snapshot;
 }
 
+/** How long a call may take before it counts as waiting for a lock. */
+export const LOCK_WAIT_MS = 1000;
+
+/**
+ * Runs `hold` in a transaction and keeps it open, with its locks, while
+ * `act` runs on another connection. Tells whether `act` waited for it, then
+ * commits and returns what `act` returned.
+ */
+export async function whileHeld<T>(
+  hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
+  act: () => Promise<T>,
+) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held!: () => void;
+  const holding = new Promise<void>((resolve) => (held = resolve));
+  const holder = prisma.$transaction(
+    async (tx) => {
+      await hold(tx);
+      held();
+      await released;
+    },
+    { timeout: 30_000 },
+  );
+  await holding;
+
+  const acting = act();
+  let outcome: "done" | "waiting";
+  try {
+    outcome = await Promise.race([
+      acting.then(() => "done" as const),
+      new Promise<"waiting">((resolve) =>
+        setTimeout(() => resolve("waiting"), LOCK_WAIT_MS),
+      ),
+    ]);
+  } finally {
+    release();
+    await holder;
+  }
+  return { outcome, result: await acting };
+}
+
 /**
  * The version of entry `id` as a screen shows it now (entryVersion), for a
  * save that sends it back: an admin's edit, the Schulbegleiter's

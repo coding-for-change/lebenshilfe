@@ -23,6 +23,7 @@ import {
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
 import { actAs, testSession, type TestUser } from "../session";
 import {
+  LOCK_WAIT_MS,
   SIGNATURE,
   asText,
   assign,
@@ -37,6 +38,7 @@ import {
   resetDatabase,
   shownVersion,
   shownEntries,
+  whileHeld,
 } from "./helpers";
 
 // "Korrektur zurücknehmen": an admin takes back a correction the
@@ -60,8 +62,6 @@ const CHANGED =
 /** A restore whose versions changed since the admin was told (#396). */
 const RESTORE_CHANGED =
   "Der Eintrag wurde inzwischen geändert. Bitte die Ansicht neu laden.";
-/** How long a call may take before it counts as waiting for a lock. */
-const WAIT_MS = 1000;
 
 describeDb("taking back a correction", () => {
   let admin: TestUser;
@@ -183,45 +183,6 @@ describeDb("taking back a correction", () => {
       }),
     ).toEqual([{ id: entryId }]);
     expect(billedOnMonday((await exportNovember(true)).files[0])).toBe("4,00");
-  }
-
-  /**
-   * Runs `hold` in a transaction and keeps it open, with its locks, while
-   * `act` runs on another connection. Tells whether `act` waited for it, then
-   * commits and returns what `act` returned.
-   */
-  async function whileHeld<T>(
-    hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
-    act: () => Promise<T>,
-  ) {
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    let held!: () => void;
-    const holding = new Promise<void>((resolve) => (held = resolve));
-    const holder = prisma.$transaction(
-      async (tx) => {
-        await hold(tx);
-        held();
-        await released;
-      },
-      { timeout: 30_000 },
-    );
-    await holding;
-
-    const acting = act();
-    let outcome: "done" | "waiting";
-    try {
-      outcome = await Promise.race([
-        acting.then(() => "done" as const),
-        new Promise<"waiting">((resolve) =>
-          setTimeout(() => resolve("waiting"), WAIT_MS),
-        ),
-      ]);
-    } finally {
-      release();
-      await holder;
-    }
-    return { outcome, result: await acting };
   }
 
   /** Locks the child's row, as an admin's restore or take-back does first. */
@@ -995,7 +956,7 @@ describeDb("taking back a correction", () => {
       const { outcome, result } = await whileHeld(lockChild, async () => {
         const acting = act(ids);
         // Nothing has changed while it waits.
-        await new Promise((resolve) => setTimeout(resolve, WAIT_MS / 2));
+        await new Promise((resolve) => setTimeout(resolve, LOCK_WAIT_MS / 2));
         expect(await databaseSnapshot()).toEqual(before);
         return acting;
       });

@@ -337,6 +337,25 @@ export async function listOtherLiveVersions(id: string, db: Db = prisma) {
   });
 }
 
+/**
+ * The month of `date` when `userId` has handed it over to the teacher (a
+ * monthly report exists for it), else null.
+ */
+export async function findHandedOverMonthOf(
+  userId: string,
+  date: Date,
+  db: Db = prisma,
+) {
+  return db.monthlyReport.findFirst({
+    where: {
+      userId,
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+    },
+    select: { year: true, month: true },
+  });
+}
+
 /** A version the admin was told a restore withdraws, and whether it was signed. */
 export type ExpectedWithdrawal = { id: string; signed: boolean };
 

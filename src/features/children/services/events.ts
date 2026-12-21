@@ -75,8 +75,12 @@ export async function getEventDateBoundsForChild(
   return { earliest: _min.date, latest: _max.date };
 }
 
+/**
+ * Stores an admin's new entry for the account `userId` (the facade found it
+ * from the profile the admin picked), unsigned.
+ */
 export async function createWorkEventAsAdmin(
-  input: WorkEventInput,
+  input: Omit<WorkEventInput, "profileId"> & { userId: string },
   actor: AuditActor,
   db?: Db,
 ) {

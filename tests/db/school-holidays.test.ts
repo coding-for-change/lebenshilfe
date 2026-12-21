@@ -67,6 +67,7 @@ const AUTUMN_OFF = "Am 19. Oktober ist schulfrei (Herbstferien).";
 describeDb("no direct work on a holiday of the child's school (#424)", () => {
   let admin: TestUser;
   let sb: TestUser;
+  let sbProfileId: string;
   let substitute: TestUser;
   /** Her school has a plan with the holidays below. */
   let mia: string;
@@ -85,6 +86,7 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
     admin = await createUser(Role.ADMIN);
     const assistant = await createSchoolAssistant();
     sb = assistant.user;
+    sbProfileId = assistant.profile.id;
     substitute = (await createSchoolAssistant()).user;
     const plan = await createHolidayPlan({
       name: "Ferienplan Nord",
@@ -585,7 +587,7 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
   describe("an admin", () => {
     const entry = (date: string, childId = mia) => ({
       childId,
-      userId: sb.id,
+      profileId: sbProfileId,
       date,
       startTime: "08:00",
       endTime: "12:00",

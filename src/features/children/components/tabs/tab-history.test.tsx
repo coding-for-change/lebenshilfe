@@ -19,7 +19,7 @@ import {
 import type { ActionData, ActionResult } from "@/lib/action-result";
 import type { SerializedChild } from "../../serialize";
 import type { RestoreWithdrawal } from "../../restore-question";
-import type { UpdateWorkEventInput } from "../../schemas";
+import type { UpdateWorkEventInput, WorkEventInput } from "../../schemas";
 import {
   NON_BERLIN_TIME_ZONES,
   runInTimeZone,
@@ -58,9 +58,12 @@ const updateEntry = vi.hoisted(() =>
     ) => Promise<ActionResult<{ success: true }>>
   >(),
 );
+const createEntry = vi.hoisted(() =>
+  vi.fn<(input: WorkEventInput) => Promise<ActionResult<{ success: true }>>>(),
+);
 vi.mock("../../actions", () => ({
   listWorkEventsForChildAction: listEvents,
-  createWorkEventAsAdminAction: vi.fn(),
+  createWorkEventAsAdminAction: createEntry,
   updateWorkEventAsAdminAction: updateEntry,
   deleteWorkEventAsAdminAction: vi.fn(),
   previewRestoreWorkEventAsAdminAction: previewRestore,
@@ -437,6 +440,76 @@ describe("TabHistory: editing an entry", () => {
     expect(
       screen.getByRole("dialog", { name: "Eintrag bearbeiten" }),
     ).toBeVisible();
+  });
+});
+
+// "Eintrag": the "Mitarbeiter" list offers every Schulbegleiter by their
+// profile, as the children page passes them for the assignment form too (a
+// Schulbegleiter whose invitation is open has a profile, but no account yet).
+// The new entry names the person picked there as `profileId`; the server
+// finds their account (createWorkEventAsAdmin).
+describe("TabHistory: adding an entry", () => {
+  const SAM = { id: "profile-sam", name: "Sam Muster" };
+  const ALEX = { id: "profile-alex", name: "Alex Anders" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    createEntry.mockResolvedValue({ ok: true, data: { success: true } });
+  });
+
+  async function addEntry() {
+    const user = userEvent.setup();
+    showHistory([], [SAM, ALEX]);
+    await screen.findByText("Keine Einträge in diesem Zeitraum.");
+    await user.click(screen.getByRole("button", { name: "Eintrag" }));
+    const add = screen.getByRole("dialog", {
+      name: "Neuen Eintrag hinzufügen",
+    });
+    await user.click(
+      within(add).getByRole("combobox", { name: "Mitarbeiter" }),
+    );
+    await user.click(await screen.findByRole("option", { name: ALEX.name }));
+    fireEvent.change(within(add).getByLabelText("Datum"), {
+      target: { value: "2026-11-03" },
+    });
+    fireEvent.change(within(add).getByLabelText("Von"), {
+      target: { value: "14:00" },
+    });
+    fireEvent.change(within(add).getByLabelText("Bis"), {
+      target: { value: "15:00" },
+    });
+    await user.click(within(add).getByRole("button", { name: "Speichern" }));
+    return add;
+  }
+
+  it("sends the picked Schulbegleiter by their profile", async () => {
+    const add = await addEntry();
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Eintrag hinzugefügt."),
+    );
+    expect(createEntry).toHaveBeenCalledTimes(1);
+    expect(createEntry).toHaveBeenCalledWith({
+      childId: "child-1",
+      profileId: ALEX.id,
+      date: "2026-11-03",
+      startTime: "14:00",
+      endTime: "15:00",
+      note: undefined,
+    });
+    expect(createEntry.mock.calls[0][0]).not.toHaveProperty("userId");
+    await waitFor(() => expect(add).not.toBeInTheDocument());
+  });
+
+  it("shows the server's refusal and keeps the dialog open", async () => {
+    const refusal = "Schulbegleitung nicht gefunden oder Einladung noch offen.";
+    createEntry.mockResolvedValue({ ok: false, error: refusal });
+
+    const add = await addEntry();
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(refusal));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(add).toBeVisible();
   });
 });
 

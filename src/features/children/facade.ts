@@ -924,19 +924,28 @@ export const ChildrenFacade = {
     }
   },
 
+  /**
+   * An admin's new entry for a Schulbegleiter, named by their profile
+   * (WorkEventSchema). It is stored for the profile's account, unsigned, and
+   * waits for their confirmation. Refused with a message when the profile
+   * has no account (its invitation is open) or the id is no profile's, for
+   * example an account's id: nothing is saved.
+   */
   async createWorkEventAsAdmin(actor: AuditActor, input: WorkEventInput) {
-    const parsed = WorkEventSchema.parse(input);
+    const { profileId, ...parsed } = WorkEventSchema.parse(input);
+    const userId = await findSchoolAssistantUser(profileId);
+    if (!userId) throw new UserError(SCHOOL_ASSISTANT_NOT_FOUND);
     const date = parseIsoDate(parsed.date);
     return runInChildTransaction(parsed.childId, async (tx) => {
       await assertNoSchoolHoliday(tx, parsed.childId, date);
       await assertNoOverlappingEntry(tx, {
-        userId: parsed.userId,
+        userId,
         childId: parsed.childId,
         date,
         startTime: parsed.startTime,
         endTime: parsed.endTime,
       });
-      return createWorkEventAsAdmin(parsed, actor, tx);
+      return createWorkEventAsAdmin({ ...parsed, userId }, actor, tx);
     });
   },
 

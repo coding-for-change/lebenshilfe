@@ -124,7 +124,7 @@ describeDb("audit log: entries", () => {
     ok(
       await createWorkEventAsAdminAction({
         childId,
-        userId: sb.id,
+        profileId,
         date: MONDAY,
         startTime: "08:00",
         endTime: "12:00",
@@ -271,7 +271,7 @@ describeDb("audit log: entries", () => {
       () =>
         createWorkEventAsAdminAction({
           childId,
-          userId: sb.id,
+          profileId,
           date: MONDAY,
           startTime: "08:00",
           endTime: "12:00",

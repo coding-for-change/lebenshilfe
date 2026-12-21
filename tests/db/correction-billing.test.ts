@@ -53,6 +53,7 @@ const SCHULBEGLEITUNG_STAYS =
 describeDb("admin corrections: what the export bills", () => {
   let admin: TestUser;
   let sb: TestUser;
+  let sbProfileId: string;
   let childId: string;
 
   beforeEach(async () => {
@@ -60,6 +61,7 @@ describeDb("admin corrections: what the export bills", () => {
     admin = await createUser(Role.ADMIN);
     const assistant = await namedAssistant(SB_NAME);
     sb = assistant.user;
+    sbProfileId = assistant.profile.id;
     childId = (await createChild()).id;
     await assign(childId, assistant.profile.id);
   });
@@ -270,7 +272,7 @@ describeDb("admin corrections: what the export bills", () => {
 
     const created = await createWorkEventAsAdminAction({
       childId,
-      userId: sb.id,
+      profileId: sbProfileId,
       date: "2026-11-03",
       startTime: "14:00",
       endTime: "08:00",
@@ -308,7 +310,7 @@ describeDb("admin corrections: what the export bills", () => {
     expect(
       await createWorkEventAsAdminAction({
         childId,
-        userId: sb.id,
+        profileId: sbProfileId,
         date: "2026-11-03",
         startTime: "07:75",
         endTime: "12:00",
@@ -338,7 +340,7 @@ describeDb("admin corrections: what the export bills", () => {
     ok(
       await createWorkEventAsAdminAction({
         childId,
-        userId: sb.id,
+        profileId: sbProfileId,
         date: MONDAY,
         startTime: "20:00",
         endTime: "24:00",
@@ -816,7 +818,7 @@ describeDb("admin corrections: what the export bills", () => {
       () =>
         createWorkEventAsAdminAction({
           childId,
-          userId: sb.id,
+          profileId: sbProfileId,
           date: "2026-11-04",
           startTime: "08:00",
           endTime: "12:00",

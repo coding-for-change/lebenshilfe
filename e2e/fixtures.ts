@@ -144,6 +144,27 @@ export async function openChildHistory(page: Page) {
   return child;
 }
 
+/**
+ * Opens "Eintrag" in the child's Historie and fills in a new entry for the
+ * Schulbegleiter named `person` (as the list "Mitarbeiter" names them), from
+ * `startTime` to `endTime`. The date stays as the dialog starts it, on the
+ * browser's date: a test sets the browser's clock to its day first
+ * (page.clock.setFixedTime). Returns the dialog, not saved yet.
+ */
+export async function fillNewHistoryEntry(
+  page: Page,
+  child: Locator,
+  entry: { person: string; startTime: string; endTime: string },
+) {
+  await child.getByRole("button", { name: "Eintrag", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Neuen Eintrag hinzufügen" });
+  await add.getByLabel("Mitarbeiter").click();
+  await page.getByRole("option", { name: entry.person }).click();
+  await add.getByLabel("Von").fill(entry.startTime);
+  await add.getByLabel("Bis").fill(entry.endTime);
+  return add;
+}
+
 /** A month in German, as the pickers name it: "Dezember". */
 export function monthName(isoDate: string): string {
   return MONTHS_LONG[parseIsoDate(isoDate).getUTCMonth()];

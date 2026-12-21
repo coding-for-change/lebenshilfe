@@ -67,6 +67,7 @@ const RESTORE_CHANGED =
 describeDb("taking back a correction", () => {
   let admin: TestUser;
   let sb: TestUser;
+  let sbProfileId: string;
   let childId: string;
 
   beforeEach(async () => {
@@ -75,6 +76,7 @@ describeDb("taking back a correction", () => {
     admin = await createUser(Role.ADMIN);
     const assistant = await createSchoolAssistant();
     sb = assistant.user;
+    sbProfileId = assistant.profile.id;
     childId = (await createChild()).id;
     await assign(childId, assistant.profile.id, 0);
   });
@@ -447,7 +449,7 @@ describeDb("taking back a correction", () => {
     ok(
       await createWorkEventAsAdminAction({
         childId,
-        userId: sb.id,
+        profileId: sbProfileId,
         date: MONDAY,
         startTime: "08:00",
         endTime: "12:00",

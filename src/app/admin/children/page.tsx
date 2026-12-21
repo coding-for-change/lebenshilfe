@@ -45,6 +45,9 @@ export default async function ChildrenPage({
         id: k.id,
         name: k.name,
       }))}
+      // Every Schulbegleiter by profile id, also before their invitation is
+      // accepted (SchoolAssistantOption): the Zuweisung, the Vertretung and
+      // the Historie's new entry send it as a profile id.
       schoolAssistantOptions={schoolAssistants.map((p) => ({
         id: p.id,
         name: p.name,

@@ -18,6 +18,12 @@ import {
 } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
 
+/**
+ * A Schulbegleiter an admin can pick. `id` is the profile's id
+ * (`SchoolAssistantProfile.id`), never the account's (`User.id`): a
+ * Schulbegleiter whose invitation is open has a profile but no account yet.
+ * The actions take it as `profileId` (or `substituteProfileId`).
+ */
 export type SchoolAssistantOption = {
   id: string;
   name: string;

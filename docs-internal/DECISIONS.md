@@ -651,10 +651,10 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 
 ### Neutral changes to a frozen job need a recorded approval
 
-- **Date:** 2026-12-19
-- **Decision:** A change to a frozen CI job that is neither stricter nor weaker, such as another Node or MySQL version or a renamed step, goes through a recorded approval, the same way as npm overrides and loosened action guards.
-- **Why:** Today such a change has no route except changing how the check compares.
-- **Status:** Planned; no issue yet.
+- **Date:** 2026-12-20 (first decided 2026-12-19)
+- **Decision:** A change to a frozen CI job that is neither stricter nor weaker, such as another Node or MySQL version or a renamed step, goes through a recorded approval, the same way as npm overrides and loosened action guards. It is recorded in `.github/ci-job-changes.json`, one entry per changed line of the test or e2e job, with the reason, who approved it and the day, in the pull request that makes the change; the entry stays as the record for as long as the job has that line. A line added, removed or moved, a new line that the job has on another line too or had before the change (an entry names its line only by its text, so it must be the only one), the commands, shells, conditions and actions of the steps, a value that YAML could read as more than that line's value (no value, an alias such as `*runner`, or a quote that does not close on its line), and the "All required CI passed" job still have no route.
+- **Why:** Before, such a change had no route except changing how the check compares.
+- **Status:** Built in [#544]. The first use (MySQL 8.4 in CI) comes in its own pull request, after the route is merged and production's MySQL version is confirmed. See [AGENTS.md], section 7.
 
 ### `skipIf` and `runIf` stay refused
 
@@ -903,4 +903,5 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#533]: https://github.com/coding-for-change/lebenshilfe/pull/533
 [#535]: https://github.com/coding-for-change/lebenshilfe/pull/535
 [#541]: https://github.com/coding-for-change/lebenshilfe/pull/541
+[#544]: https://github.com/coding-for-change/lebenshilfe/pull/544
 [#546]: https://github.com/coding-for-change/lebenshilfe/pull/546

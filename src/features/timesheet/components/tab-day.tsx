@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import {
   formatDateLong,
   formatDuration,
+  formatMinutes,
   isSameUtcDay,
   relativeLabel,
   timeToMinutes,
@@ -49,6 +50,8 @@ import {
   REJECT_QUESTION,
   isOpenCorrection,
 } from "../open-correction";
+import { entryMinutes, hasTimesToCheck, ownTotals } from "./own-totals";
+import { TimesToCheckBadge } from "./times-to-check-badge";
 
 type EventWithChild = Event & {
   child: { firstName: string; lastName: string } | null;
@@ -280,13 +283,16 @@ export function TabDay({
   );
 
   // Per child, the earliest start / latest end across the day's WORK entries —
-  // the ±15 hint applies only to those boundaries (mirrors the export).
+  // the ±15 hint applies only to those boundaries (mirrors the export). An
+  // entry whose times are not a real span gets no quarter hour, as in the
+  // export.
   const workBoundsByChild = new Map<
     string,
     { minStart: number; maxEnd: number }
   >();
   for (const e of workEvents) {
     if (e.type !== "WORK" || !e.childId || !e.startTime || !e.endTime) continue;
+    if (entryMinutes(e) === 0) continue;
     const start = timeToMinutes(e.startTime);
     const end = timeToMinutes(e.endTime);
     const b = workBoundsByChild.get(e.childId);
@@ -302,20 +308,10 @@ export function TabDay({
   }`;
   const locked = lockedMonths.has(monthKey);
 
-  const totalMinutes = workEvents.reduce(
-    (sum, e) =>
-      sum +
-      (e.startTime && e.endTime
-        ? timeToMinutes(e.endTime) - timeToMinutes(e.startTime)
-        : 0),
-    0,
-  );
-  const totalDuration =
-    totalMinutes > 0
-      ? `${Math.floor(totalMinutes / 60)}h${
-          totalMinutes % 60 ? ` ${totalMinutes % 60}m` : ""
-        }`
-      : null;
+  // The Schulbegleiter's own day: time with two children at once counts once,
+  // and an entry with impossible times counts 0 (#483).
+  const totalMinutes = ownTotals(workEvents).totalMinutes;
+  const totalDuration = totalMinutes > 0 ? formatMinutes(totalMinutes) : null;
 
   const handleDelete = async (id: string) => {
     setBusyId(id);
@@ -691,6 +687,9 @@ export function TabDay({
         >
           {workEvents.map((ev) => {
             const child = ev.child;
+            // Times that are not a real span (stored before #399) count 0 h:
+            // no length and no quarter hour, but a hint to check them.
+            const timesToCheck = hasTimesToCheck(ev);
             const dur =
               ev.startTime && ev.endTime
                 ? formatDuration(ev.startTime, ev.endTime)
@@ -720,7 +719,7 @@ export function TabDay({
               !!ev.endTime &&
               timeToMinutes(ev.endTime) === bounds.maxEnd;
             const hint =
-              ev.startTime && ev.endTime
+              ev.startTime && ev.endTime && !timesToCheck
                 ? quarterHourHint(before, after, ev.startTime, ev.endTime)
                 : null;
             const title = match(ev.type)
@@ -743,12 +742,16 @@ export function TabDay({
                       <span className="font-mono tabular-nums">
                         {ev.startTime}–{ev.endTime}
                       </span>
-                      <Badge
-                        variant="secondary"
-                        className="font-mono"
-                      >
-                        {dur}
-                      </Badge>
+                      {timesToCheck ? (
+                        <TimesToCheckBadge />
+                      ) : (
+                        <Badge
+                          variant="secondary"
+                          className="font-mono"
+                        >
+                          {dur}
+                        </Badge>
+                      )}
                       {ev.signatureKey ? (
                         <Badge
                           variant="outline"

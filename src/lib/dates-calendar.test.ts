@@ -3,6 +3,7 @@ import {
   addDays,
   formatDateLong,
   formatDuration,
+  formatMinutes,
   isSameUtcDay,
   isoWeek,
   isoWeekYear,
@@ -331,6 +332,18 @@ describe("times of day (HH:MM)", () => {
       ["08:00", "08:00", "0h"],
     ])("%s–%s is %s", (start, end, text) => {
       expect(formatDuration(start, end)).toBe(text);
+    });
+  });
+
+  describe("formatMinutes: a total in the day view and the hand-over", () => {
+    it.each([
+      [0, "0h"],
+      [45, "0h 45m"],
+      [240, "4h"],
+      [375, "6h 15m"],
+      [1440, "24h"],
+    ])("%i minutes are %s", (minutes, text) => {
+      expect(formatMinutes(minutes)).toBe(text);
     });
   });
 });

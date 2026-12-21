@@ -1261,6 +1261,10 @@ export function NewEntrySheet({
                   (() => {
                     const indirect =
                       type === EventType.WORK && workVariant === "INDIRECT";
+                    // Only the own sick report (the child's has its own
+                    // form): admins see its note in the Schulbegleiter's
+                    // sick days (decided 2026-12-21).
+                    const ownSick = type === EventType.SICK;
                     return (
                       <div className="space-y-1.5">
                         <Label htmlFor="note">
@@ -1274,12 +1278,23 @@ export function NewEntrySheet({
                           placeholder={
                             indirect
                               ? "z.B. Lehrergespräch, Workshop, Vorbereitung"
-                              : type === EventType.SICK
+                              : ownSick
                                 ? "z.B. Arzttermin"
                                 : "z.B. besondere Vorkommnisse"
                           }
+                          aria-describedby={
+                            ownSick ? "own-sick-note-hint" : undefined
+                          }
                           rows={3}
                         />
+                        {ownSick && (
+                          <p
+                            id="own-sick-note-hint"
+                            className="text-xs text-muted-foreground"
+                          >
+                            Die Verwaltung kann diese Notiz sehen.
+                          </p>
+                        )}
                       </div>
                     );
                   })()}

@@ -210,7 +210,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 ### A restore leaves one version of an entry live
 
 - **Date:** 2026-12-19
-- **Decision:** When an admin restores a version of an entry ("Wiederherstellen"), it becomes the only live version: every other version is withdrawn, also a confirmed correction (option A of [#396]). Before the admin confirms, the restore question names each version it withdraws.
+- **Decision:** When an admin restores a version of an entry ("Wiederherstellen"), it becomes the only live version: every other version is withdrawn, also a confirmed correction (option A of [#396]). Before the admin confirms, the restore question names each version it withdraws. Changed 2026-12-21: when the restored entry's month is already handed over to the teacher, the question also says so („Der November 2026 ist bereits an die Lehrkraft übergeben. Der wiederhergestellte Eintrag ist in der unterschriebenen Monatssumme nicht enthalten."), also when it would not have asked otherwise. A warning only: the restore stays allowed.
 - **Why:** A restore could leave two versions live, and the export billed both once both were signed.
 - **Status:** Built in [#473].
 
@@ -231,7 +231,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 ### The Schulbegleiter rejects an admin's correction ("Ablehnen")
 
 - **Date:** 2026-12-19 (changed the same day: was "the Schulbegleiter may delete it")
-- **Decision:** A Schulbegleiter no longer deletes an admin's unconfirmed correction. Next to "Bestätigen" they get "Ablehnen": the correction is withdrawn, and the original comes back live with their own signature. The admin who made the correction gets an email ([#374]) and a Handlungsbedarf item ([#423]). It also works in a handed-over month, and it uses the same overlap check as "Korrektur zurücknehmen". If they disagree with the original too, they handle their own entry under the normal rules.
+- **Decision:** A Schulbegleiter no longer deletes an admin's unconfirmed correction. Next to "Bestätigen" they get "Ablehnen": the correction is withdrawn, and the original comes back live with their own signature. The admin who made the correction gets an email ([#374]) and a Handlungsbedarf item ([#423]). It also works in a handed-over month, and it uses the same overlap check as "Korrektur zurücknehmen". If they disagree with the original too, they handle their own entry under the normal rules. Changed 2026-12-21: when "Ablehnen" is refused, the reasons speak to the Schulbegleiter ("Sie haben die Korrektur bereits bestätigt.", "Die Korrektur wurde bereits zurückgenommen.", true whether the admin took it back or they rejected it already, e.g. by a double tap) and, where they cannot clear it up themselves, end with "Bitte wenden Sie sich an die Verwaltung." The reasons are checked in the order that fits them: an entry that is no correction is never "already confirmed". A refused "Ablehnen" also loads the "Änderungen bestätigen" list and the day view again, so a correction that can no longer be rejected disappears or shows its current state. The admin's "Korrektur zurücknehmen" keeps its wording.
 - **Why:** Deleting the correction left the original deleted as well, so the work dropped out of the bill.
 - **Status:** Built in [#472]; the email ([#374]) and the Handlungsbedarf item ([#423]) are still planned.
 

@@ -11,13 +11,12 @@ import {
   type CreatePoolWorkEventInput,
   type SubmitMonthlyReportInput,
 } from "./schemas";
-import { logBusinessEvent, logger } from "@/lib/logger";
+import { logBusinessEvent } from "@/lib/logger";
 import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
 import type { AuditActor } from "@/lib/audit";
 import {
   countEntriesAwaitingConfirmation,
   countEntriesAwaitingConfirmationInMonth,
-  deleteSignature,
   findEventById,
   findMonthlyReport,
   getAssignedChildren,
@@ -49,7 +48,10 @@ import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";
 import { isOpenCorrection } from "./open-correction";
-import { entriesAwaitingConfirmationMessage } from "./entries-awaiting-confirmation";
+import {
+  CONFIRMATION_OUTDATED,
+  entriesAwaitingConfirmationMessage,
+} from "./entries-awaiting-confirmation";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
 
@@ -381,35 +383,29 @@ export const TimesheetFacade = {
 
   // The Schulbegleiter confirms admin-created/edited entries with a fresh
   // signature. One signature is stored and attached to every confirmed entry.
-  // A signature is personal data, so no image is kept that signs nothing
-  // (#414): none is uploaded when no listed entry awaits the caller's
-  // confirmation, and it is deleted again when the entries were confirmed or
-  // withdrawn while it uploaded.
+  // It signs the entries only as the dialog showed them (#491): each comes
+  // with its version, and if one of them is no longer the caller's entry
+  // awaiting confirmation in that version (an admin changed, deleted or took
+  // it back, or it was confirmed elsewhere), nothing is confirmed. A
+  // signature is personal data, so no image is kept that signs nothing
+  // (#414): none is uploaded when the check fails before, and it is deleted
+  // again when an entry changed while it uploaded.
   async confirmWorkEvents(actor: AuditActor, input: ConfirmWorkEventsInput) {
     const { userId } = actor;
     const parsed = ConfirmWorkEventsSchema.parse(input);
     if (
-      (await countEntriesAwaitingConfirmation(userId, parsed.eventIds)) === 0
+      (await countEntriesAwaitingConfirmation(userId, parsed.entries)) !==
+      parsed.entries.length
     ) {
-      return { confirmedCount: 0 };
+      throw new UserError(CONFIRMATION_OUTDATED);
     }
     const signatureKey = `signatures/events/${userId}/confirm-${randomUUID()}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    const { count } = await signWorkEvents(
-      userId,
-      parsed.eventIds,
+    const { count } = await writeSignedOrDeleteSignature(
       signatureKey,
-      actor,
+      userId,
+      () => signWorkEvents(userId, parsed.entries, signatureKey, actor),
     );
-    if (count === 0) {
-      const { failed, firstError } = await deleteSignature(signatureKey);
-      if (failed.length > 0) {
-        logger.error(
-          { err: firstError, userId },
-          "[timesheet] could not delete a confirmation signature that signs nothing",
-        );
-      }
-    }
     return { confirmedCount: count };
   },
 };

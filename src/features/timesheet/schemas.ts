@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { EventType } from "@/generated/prisma";
 import { isWeekend, parseIsoDate } from "@/lib/dates";
+import { entryVersionSchema } from "@/lib/entry-version";
 import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";
 import {
   END_NOT_AFTER_START_ERROR,
@@ -117,9 +118,13 @@ export type SubmitMonthlyReportInput = z.infer<
 >;
 
 // A Schulbegleiter confirms admin-created/edited work entries by re-signing
-// them. One signature applies to all listed (still-unconfirmed) entries.
+// them. One signature applies to all listed (still-unconfirmed) entries. Each
+// comes with the version the dialog showed (entryVersion): the signature
+// covers only what the Schulbegleiter saw (#491).
 export const ConfirmWorkEventsSchema = z.object({
-  eventIds: z.array(z.string().min(1)).min(1, "Keine Einträge ausgewählt."),
+  entries: z
+    .array(z.object({ id: z.string().min(1), version: entryVersionSchema }))
+    .min(1, "Keine Einträge ausgewählt."),
   signaturePngBase64: signatureSchema,
 });
 

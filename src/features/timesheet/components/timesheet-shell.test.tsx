@@ -15,15 +15,17 @@ import { todayIsoBerlin } from "@/lib/dates";
 import { emptyAssignmentsByWeekday } from "../weekday";
 import type { ChildAbsenceItem } from "./timesheet-shell";
 import { SchoolAssistantApp } from "./timesheet-shell";
+import { drawSignature } from "../../../../tests/setup-dom";
 
 // The Server Actions the time recording calls. Most tests never save, so they
 // only need to exist; the tests of "Ablehnen" (#414) check what is called.
 const entries = vi.hoisted(() => ({
+  confirm: vi.fn(),
   delete: vi.fn(),
   rejectCorrection: vi.fn(),
 }));
 vi.mock("../actions", () => ({
-  confirmWorkEventsAction: vi.fn(),
+  confirmWorkEventsAction: entries.confirm,
   createEventAction: vi.fn(),
   createIndirectEventByNameAction: vi.fn(),
   createPoolWorkEventAction: vi.fn(),
@@ -545,6 +547,38 @@ describe("SchoolAssistantApp: entries to confirm", () => {
       within(dialog).getByText("Montag, 2. März 2026"),
     ).toBeInTheDocument();
     expect(within(dialog).getByText("Ben Beispiel")).toBeInTheDocument();
+  });
+
+  // #491: the confirmation carries each entry's version as the page loaded
+  // it, so the signature covers only what the Schulbegleiter was shown.
+  it("confirms each entry with the version the page loaded", async () => {
+    entries.confirm.mockResolvedValue({
+      ok: true,
+      data: { confirmedCount: 1 },
+    });
+    const user = userEvent.setup();
+    renderApp({
+      events: [],
+      awaitingConfirmation: [
+        {
+          ...unsignedEntry("corrected", "2026-11-02"),
+          updatedAt: new Date("2026-12-18T09:15:00.123Z"),
+        },
+      ],
+    });
+
+    await user.click(button("Signieren"));
+    await drawSignature();
+    await user.click(
+      within(
+        screen.getByRole("dialog", { name: "Änderungen signieren" }),
+      ).getByRole("button", { name: "Bestätigen" }),
+    );
+
+    expect(entries.confirm).toHaveBeenCalledWith({
+      entries: [{ id: "corrected", version: "2026-12-18T09:15:00.123Z" }],
+      signaturePngBase64: expect.any(String),
+    });
   });
 
   it("does not take the entries to confirm from the loaded months", () => {

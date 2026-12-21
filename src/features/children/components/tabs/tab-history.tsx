@@ -480,6 +480,9 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
           await runAction(
             updateWorkEventAsAdminAction(editingEvent.id, {
               ...formData,
+              // The entry as this dialog showed it: the save is refused if
+              // it changed since.
+              version: editingEvent.version,
               userId: formData.userId || undefined,
               note: formData.note || undefined,
             }),

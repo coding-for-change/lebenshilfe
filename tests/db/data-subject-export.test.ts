@@ -33,6 +33,7 @@ import {
   ok,
   resetDatabase,
   SIGNATURE,
+  shownVersion,
 } from "./helpers";
 
 const SESSION_TOKEN = "SESSION-TOKEN-must-not-leak";
@@ -474,7 +475,12 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     const entry = await prisma.event.findFirstOrThrow({
       where: { userId: sb.user.id, date: new Date("2026-11-09") },
     });
-    ok(await updateWorkEventAsAdminAction(entry.id, { userId: other.user.id }));
+    ok(
+      await updateWorkEventAsAdminAction(entry.id, {
+        version: await shownVersion(entry.id),
+        userId: other.user.id,
+      }),
+    );
 
     actAs(owner);
     const { data, text } = unzip(
@@ -539,7 +545,12 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     async function correctionTakenBack() {
       const original = await signedEntry(CORRECTED_DAY);
       actAs(admin);
-      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(original.id, {
+          version: await shownVersion(original.id),
+          endTime: "13:00",
+        }),
+      );
       const correction = await prisma.event.findFirstOrThrow({
         where: { replacesEventId: original.id },
       });
@@ -586,7 +597,10 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       const other = await createSchoolAssistant();
       actAs(admin);
       ok(
-        await updateWorkEventAsAdminAction(entryId, { userId: other.user.id }),
+        await updateWorkEventAsAdminAction(entryId, {
+          version: await shownVersion(entryId),
+          userId: other.user.id,
+        }),
       );
       return other;
     }

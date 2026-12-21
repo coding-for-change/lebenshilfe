@@ -40,6 +40,7 @@ import {
   ok,
   resetDatabase,
   signedEntry,
+  shownVersion,
 } from "./helpers";
 
 // No direct work on a day the child has no school (#424, decided
@@ -438,10 +439,14 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
       const before = await databaseSnapshot();
 
       expect(
-        await updateWorkEventAsAdminAction(signed.id, { date: HOLIDAY }),
+        await updateWorkEventAsAdminAction(signed.id, {
+          version: await shownVersion(signed.id),
+          date: HOLIDAY,
+        }),
       ).toEqual({ ok: false, error: AUTUMN_OFF });
       expect(
         await updateWorkEventAsAdminAction(signed.id, {
+          version: await shownVersion(signed.id),
           date: UNNAMED_DAY_OFF,
           startTime: "09:00",
         }),
@@ -459,7 +464,10 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
       actAs(admin);
 
       expect(
-        await updateWorkEventAsAdminAction(unsigned.id, { date: HOLIDAY }),
+        await updateWorkEventAsAdminAction(unsigned.id, {
+          version: await shownVersion(unsigned.id),
+          date: HOLIDAY,
+        }),
       ).toEqual({ ok: false, error: AUTUMN_OFF });
 
       expect(await liveEntries()).toEqual([["sb", "mia", "WORK", SCHOOL_DAY]]);
@@ -484,10 +492,16 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
 
       ok(
         await updateWorkEventAsAdminAction(signed.id, {
+          version: await shownVersion(signed.id),
           date: LATER_SCHOOL_DAY,
         }),
       );
-      ok(await updateWorkEventAsAdminAction(indirect.id, { date: HOLIDAY }));
+      ok(
+        await updateWorkEventAsAdminAction(indirect.id, {
+          version: await shownVersion(indirect.id),
+          date: HOLIDAY,
+        }),
+      );
 
       expect(await liveEntries()).toEqual([
         ["sb", "mia", "INDIRECT", HOLIDAY],
@@ -507,6 +521,7 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
 
       ok(
         await updateWorkEventAsAdminAction(stored.id, {
+          version: await shownVersion(stored.id),
           date: HOLIDAY,
           endTime: "11:00",
         }),

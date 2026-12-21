@@ -19,6 +19,7 @@ import {
 import type { ActionData, ActionResult } from "@/lib/action-result";
 import type { SerializedChild } from "../../serialize";
 import type { RestoreWithdrawal } from "../../restore-question";
+import type { UpdateWorkEventInput } from "../../schemas";
 import {
   NON_BERLIN_TIME_ZONES,
   runInTimeZone,
@@ -44,10 +45,18 @@ const previewRestore = vi.hoisted(() =>
 const takeBackCorrection = vi.hoisted(() =>
   vi.fn<(id: string) => Promise<ActionResult<{ success: true }>>>(),
 );
+const updateEntry = vi.hoisted(() =>
+  vi.fn<
+    (
+      id: string,
+      input: UpdateWorkEventInput,
+    ) => Promise<ActionResult<{ success: true }>>
+  >(),
+);
 vi.mock("../../actions", () => ({
   listWorkEventsForChildAction: listEvents,
   createWorkEventAsAdminAction: vi.fn(),
-  updateWorkEventAsAdminAction: vi.fn(),
+  updateWorkEventAsAdminAction: updateEntry,
   deleteWorkEventAsAdminAction: vi.fn(),
   previewRestoreWorkEventAsAdminAction: previewRestore,
   restoreWorkEventAsAdminAction: restoreEntry,
@@ -85,6 +94,7 @@ const child = {
 function deletedEntry(overrides: Partial<HistoryEvent>): HistoryEvent {
   return {
     id: "entry",
+    version: "2026-11-02T13:00:00.000Z",
     date: "2026-11-02",
     startTime: "08:00",
     endTime: "12:00",
@@ -107,7 +117,10 @@ function liveEntry(overrides: Partial<HistoryEvent>): HistoryEvent {
   return deletedEntry({ deleted: false, ...overrides });
 }
 
-function showHistory(events: HistoryEvent[]) {
+function showHistory(
+  events: HistoryEvent[],
+  schoolAssistantOptions: { id: string; name: string }[] = [],
+) {
   listEvents.mockResolvedValue({
     ok: true,
     data: { year: 2026, month: 11, earliest: null, events },
@@ -115,7 +128,7 @@ function showHistory(events: HistoryEvent[]) {
   render(
     <TabHistory
       child={child}
-      schoolAssistantOptions={[]}
+      schoolAssistantOptions={schoolAssistantOptions}
     />,
   );
 }
@@ -262,6 +275,65 @@ describe("TabHistory: restoring a deleted entry", () => {
       ),
     );
     expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+// An admin's edit is saved only if the entry is still as the dialog showed
+// it: the Schulbegleiter may have withdrawn or confirmed it in the meantime,
+// or someone else changed it (updateWorkEventAsAdmin).
+describe("TabHistory: editing an entry", () => {
+  const SAM = { id: "sb-1", name: "Sam Muster" };
+  const SHOWN = "2026-11-02T13:00:00.123Z";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    updateEntry.mockResolvedValue({ ok: true, data: { success: true } });
+  });
+
+  async function editEndTime(endTime: string) {
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Eintrag bearbeiten" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Eintrag bearbeiten" });
+    // The entry's end time, 12:00.
+    const end = within(dialog).getByDisplayValue("12:00");
+    await user.clear(end);
+    await user.type(end, endTime);
+    await user.click(within(dialog).getByRole("button", { name: "Speichern" }));
+  }
+
+  it("sends the version of the entry the dialog showed", async () => {
+    showHistory([liveEntry({ id: "correction", version: SHOWN })], [SAM]);
+
+    await editEndTime("13:00");
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Eintrag aktualisiert."),
+    );
+    expect(updateEntry).toHaveBeenCalledWith("correction", {
+      version: SHOWN,
+      userId: "sb-1",
+      date: "2026-11-02",
+      startTime: "08:00",
+      endTime: "13:00",
+      note: undefined,
+    });
+  });
+
+  it("shows the refusal when the entry changed since, and keeps the dialog open", async () => {
+    const changed =
+      "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.";
+    updateEntry.mockResolvedValue({ ok: false, error: changed });
+    showHistory([liveEntry({ id: "correction", version: SHOWN })], [SAM]);
+
+    await editEndTime("14:00");
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(changed));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("dialog", { name: "Eintrag bearbeiten" }),
+    ).toBeVisible();
   });
 });
 

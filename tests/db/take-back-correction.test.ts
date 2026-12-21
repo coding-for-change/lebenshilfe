@@ -979,6 +979,9 @@ describeDb("taking back a correction", () => {
     // The second correction is held, so each restore that gets as far as
     // withdrawing it waits there. Without the child's lock both would have
     // read the other's version as deleted by then, and both would stay live.
+    // The row is released only once both restores are stuck: one at the
+    // held row, the other at the child's lock the first one took (or, without
+    // that lock, at the held row too).
     actAs(admin);
     const { outcome, result: results } = await whileHeld(
       (tx) =>
@@ -988,6 +991,7 @@ describeDb("taking back a correction", () => {
           restoreWorkEventAsAdminAction(original.id),
           restoreWorkEventAsAdminAction(first.id),
         ]),
+      { waiters: 2 },
     );
 
     expect(outcome).toBe("waiting");
@@ -1133,7 +1137,8 @@ describeDb("taking back a correction", () => {
     // before it writes. Without the child's lock the other one would check
     // in that moment too, find the Monday empty, and both would go through.
     // With it, the other one waits for the lock and checks after the first
-    // one committed.
+    // one committed. The corrections are released only once both take-backs
+    // are stuck, so either way both have got as far as they can.
     const { outcome, result: results } = await whileHeld(
       (tx) =>
         tx.$queryRaw`SELECT id FROM event WHERE id IN (${c1.id}, ${c2.id}) FOR UPDATE`,
@@ -1142,6 +1147,7 @@ describeDb("taking back a correction", () => {
           takeBackCorrectionAsAdminAction(c1.id),
           takeBackCorrectionAsAdminAction(c2.id),
         ]),
+      { waiters: 2 },
     );
 
     expect(outcome).toBe("waiting");

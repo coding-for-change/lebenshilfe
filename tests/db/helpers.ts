@@ -684,9 +684,11 @@ const LOCK_POLL_MS = 20;
 /** Locks held open in a transaction by holdLocks(). */
 export interface HeldLocks {
   /**
-   * Resolves once `count` lock requests wait for the held locks; `stop`
-   * (asked before every look) ends the wait early with false. Throws after
-   * LOCK_WAIT_LIMIT_MS.
+   * Resolves once `count` lock requests in this test's database wait, at
+   * least one of them for the held locks (the others may wait for those
+   * waiting ones, as a second call waits for a lock the first took before
+   * it got stuck); `stop` (asked before every look) ends the wait early with
+   * false. Throws after LOCK_WAIT_LIMIT_MS.
    */
   waitedForBy(
     count: number,
@@ -703,11 +705,12 @@ export interface HeldLocks {
  * waitedForBy() tells when other connections wait for those locks. It asks
  * MySQL every LOCK_POLL_MS: performance_schema.data_lock_waits lists every
  * lock request that waits, with the thread that holds the lock it waits
- * for. Only requests that wait for this transaction's thread, on tables of
- * this test's database, count, so a wait in another database on the same
- * server (another test run, another worker) never does. (INNODB_TRX would
- * not do: InnoDB refreshes it at most every 0.1 s, so it can still show a
- * wait that has ended.)
+ * for. Only requests on tables of this test's database count, and only once
+ * one of them waits for this transaction's thread, so a wait in another
+ * database on the same server (another test run, another worker) never does.
+ * While the locks are held, nothing that waits can stop waiting, so the
+ * count only grows. (INNODB_TRX would not do: InnoDB refreshes it at most
+ * every 0.1 s, so it can still show a wait that has ended.)
  */
 export async function holdLocks(
   hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
@@ -730,17 +733,17 @@ export async function holdLocks(
   const thread = await Promise.race([holding, holder.then(() => holding)]);
 
   const waiting = async () => {
-    const [{ requests }] = await prisma.$queryRaw<{ requests: bigint }[]>`
-      SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_LOCK_ID) AS requests
+    const [{ requests, onHeld }] = await prisma.$queryRaw<
+      { requests: bigint; onHeld: bigint }[]
+    >`
+      SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_LOCK_ID) AS requests,
+        COUNT(DISTINCT CASE WHEN w.BLOCKING_THREAD_ID = ${thread}
+          THEN w.REQUESTING_ENGINE_LOCK_ID END) AS onHeld
       FROM performance_schema.data_lock_waits w
       JOIN performance_schema.data_locks requested
         ON requested.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
-      JOIN performance_schema.data_locks blocking
-        ON blocking.ENGINE_LOCK_ID = w.BLOCKING_ENGINE_LOCK_ID
-      WHERE w.BLOCKING_THREAD_ID = ${thread}
-        AND requested.OBJECT_SCHEMA = DATABASE()
-        AND blocking.OBJECT_SCHEMA = DATABASE()`;
-    return Number(requests);
+      WHERE requested.OBJECT_SCHEMA = DATABASE()`;
+    return onHeld > 0 ? Number(requests) : 0;
   };
 
   return {
@@ -751,7 +754,7 @@ export async function holdLocks(
         if ((await waiting()) >= count) return true;
         if (Date.now() >= deadline) {
           throw new Error(
-            `Expected ${count} lock request(s) to wait for the held locks within ${LOCK_WAIT_LIMIT_MS} ms, but saw ${await waiting()}.`,
+            `Expected ${count} lock request(s) to wait, one for the held locks, within ${LOCK_WAIT_LIMIT_MS} ms, but saw ${await waiting()}.`,
           );
         }
         const pause = new Promise((resolve) =>
@@ -777,11 +780,19 @@ export async function holdLocks(
  *
  * `whileWaiting` runs once `act` is seen waiting, before the locks are
  * released: the place to check that nothing has changed yet.
+ *
+ * `waiters`: for an `act` of several calls at once, how many of them must be
+ * stuck before the locks are released (HeldLocks.waitedForBy()): each
+ * waiting for the held locks, or for a lock another one took. So the race
+ * the test is about plays out the same way every time, not by timing.
  */
 export async function whileHeld<T>(
   hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
   act: () => Promise<T>,
-  { whileWaiting }: { whileWaiting?: () => Promise<void> } = {},
+  {
+    whileWaiting,
+    waiters = 1,
+  }: { whileWaiting?: () => Promise<void>; waiters?: number } = {},
 ) {
   const held = await holdLocks(hold);
   const acting = act();
@@ -793,7 +804,7 @@ export async function whileHeld<T>(
 
   let outcome: "done" | "waiting";
   try {
-    const waited = await held.waitedForBy(1, {
+    const waited = await held.waitedForBy(waiters, {
       done: () => finished,
       settled,
     });

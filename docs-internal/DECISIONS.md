@@ -323,7 +323,14 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-19 (first decided 2026-12-18)
 - **Decision:** Deleting a pool stays possible. If the pool has signed hours, the dialog names their exact number, and the admin must type "Ich bestätige, dass diese Stunden danach nicht mehr abgerechnet werden können." The sentence is matched as leniently as for deleting a Schulbegleiter, with the same shared matcher. Without signed hours the normal confirmation stays.
 - **Why:** The hours stay in the database but belong to no pool, so no export can bill them any more.
-- **Status:** Planned in [#397].
+- **Status:** Built in [#493] ([#397]).
+
+### Deleting a child shows what it affects and needs a typed sentence
+
+- **Date:** 2026-12-21
+- **Decision:** Deleting a child stays possible, and what it does to the data stays as it is: the child's Zuweisungen, Stundenplan, sick days and planned Vertretungen are deleted; its entries (signed or not, deleted ones too) and the requests assigned to it stay, without the child. Before the admin confirms, the dialog lists all of that with counts, and the signed and unsigned hours of each month that no Einsatznachweis can bill any more (signed hours as the export bills them, with the quarter hours, without "auffüllen"). If anything besides the child itself is stored, the admin types "Ich bestätige, dass das Kind gelöscht wird und seine Stunden danach nicht mehr abgerechnet werden können.", matched with the shared lenient matcher; the server counts again and checks the sentence in the same transaction. A child with nothing stored keeps the normal confirmation. Erasing the entries is [#74].
+- **Why:** Without the child, its signed hours can't be billed any more, and the old dialog named neither the entries nor the Vertretungen.
+- **Status:** Built in [#507], fixing [#422].
 
 ### Cost bearers and schools in use can't be deleted
 
@@ -760,6 +767,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#418]: https://github.com/coding-for-change/lebenshilfe/pull/418
 [#419]: https://github.com/coding-for-change/lebenshilfe/issues/419
 [#420]: https://github.com/coding-for-change/lebenshilfe/issues/420
+[#422]: https://github.com/coding-for-change/lebenshilfe/issues/422
 [#423]: https://github.com/coding-for-change/lebenshilfe/issues/423
 [#424]: https://github.com/coding-for-change/lebenshilfe/issues/424
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
@@ -788,7 +796,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#488]: https://github.com/coding-for-change/lebenshilfe/pull/488
 [#491]: https://github.com/coding-for-change/lebenshilfe/issues/491
 [#492]: https://github.com/coding-for-change/lebenshilfe/pull/492
+[#493]: https://github.com/coding-for-change/lebenshilfe/pull/493
 [#494]: https://github.com/coding-for-change/lebenshilfe/pull/494
 [#495]: https://github.com/coding-for-change/lebenshilfe/issues/495
 [#503]: https://github.com/coding-for-change/lebenshilfe/pull/503
 [#506]: https://github.com/coding-for-change/lebenshilfe/pull/506
+[#507]: https://github.com/coding-for-change/lebenshilfe/pull/507

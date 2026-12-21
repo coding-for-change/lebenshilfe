@@ -8,6 +8,7 @@ import { deleteObjects } from "@/lib/storage";
 import {
   findOverlappingEntries as findEntriesOverlapping,
   lockChildren,
+  lockPool,
   runInChildrenTransaction,
   type EntrySlot,
 } from "@/lib/entry-overlap";
@@ -119,11 +120,13 @@ export async function runInChildTransaction<T>(
 
 /**
  * Runs `fn` in one transaction whose first statement locks the child of the
- * entry `id` (lockChildEntries). The child is read before the transaction
+ * entry `id` (lockChildEntries), or for pool work its pool (lockPool, decided
+ * 2026-12-21). The child and the pool are read before the transaction
  * starts: a read inside it would fix the transaction's snapshot before the
  * lock is held, and later reads would miss entries added while it waited.
- * An entry's child never changes. Entries without a child (a sick day, pool
- * work) have no child to lock.
+ * An entry's child never changes, nor does its pool (only deleting the pool
+ * clears it; then there is nothing to lock or check). A sick day has
+ * neither.
  */
 export async function runInEntryTransaction<T>(
   id: string,
@@ -131,10 +134,11 @@ export async function runInEntryTransaction<T>(
 ): Promise<T> {
   const entry = await prisma.event.findUnique({
     where: { id },
-    select: { childId: true },
+    select: { childId: true, poolId: true },
   });
   return prisma.$transaction(async (tx) => {
     if (entry?.childId) await lockChildEntries(entry.childId, tx);
+    else if (entry?.poolId) await lockPool(tx, entry.poolId);
     return fn(tx);
   });
 }
@@ -519,11 +523,12 @@ export async function listEntryVersions(
 }
 
 /**
- * The live work and indirect entries of one person for one child on one day
- * whose time overlaps `startTime`–`endTime` (touching ends do not overlap),
- * leaving out `excludeIds`, earliest first. An entry without times counts as
- * the whole day. The query is shared with the other features that write
- * entries (src/lib/entry-overlap.ts, #412).
+ * The live work and indirect entries of one person for one child, or their
+ * pool work in one pool, on one day whose time overlaps
+ * `startTime`–`endTime` (touching ends do not overlap), leaving out
+ * `excludeIds`, earliest first. An entry without times counts as the whole
+ * day. The query is shared with the other features that write entries
+ * (src/lib/entry-overlap.ts, #412).
  */
 export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
   return findEntriesOverlapping(db, slot);

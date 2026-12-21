@@ -254,7 +254,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-21 (decided by the developer)
 - **Decision:** On the Schulbegleiter's page ("Krankheitstage"), an admin can enter the Schulbegleiter's own sick day (a day, also ahead, and an optional note of at most 191 characters) and change its day and note. It works like an admin's work entry: the sick day is stored unsigned and waits in the Schulbegleiter's "Änderungen bestätigen" ("Krankheitstag am 3. November 2026 (von der Verwaltung eingetragen)"), and the month can't be handed over until it is signed, so "Krank" counts it only signed. A change of a signed sick day is a correction: the signed original is withdrawn, the Schulbegleiter confirms the change by signing or rejects it ("Ablehnen" brings the original back), and the admin can take it back until it is confirmed ("Korrektur zurücknehmen"). An unsigned sick day changes in place and still waits. A person has one live sick day per day: a second one is refused on every way in, an admin's new sick day, correction and restore, a take-back or rejection, and also the Schulbegleiter's own report ("Sie sind für diesen Tag bereits krank gemeldet. Sie müssen es nicht noch einmal melden."), which had no such check before. Every admin create and edit writes its audit record in the same transaction: who, when, the person and the entry, the day (before and after), and the note only as present or changed, never its text. Handlungsbedarf keeps reading a sick day as soon as it is stored, signed or not, since it plans Vertretungen, which shouldn't wait for the signature (to confirm).
 - **Why:** Admins need to record and correct sick days too, but a sick day counts only with the Schulbegleiter's signature, as work does; reusing the correction flow keeps one way to confirm, reject and take back.
-- **Status:** Built.
+- **Status:** Built in [#520].
 
 ### Old signature images after a restore
 
@@ -425,7 +425,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-11
 - **Decision:** While a Zuweisung links a child and a Schulbegleiter, admins can edit the child's Stundenplan from the child's view or from the Schulbegleiter's. Removing the Zuweisung removes it from the Schulbegleiter's view; it stays on the child. Admins also record a Schulbegleiter's sick report in the Schulbegleiter's view.
 - **Why:** Both views show the same records.
-- **Status:** The Stundenplan part is planned in [#363]. The sick report in the Schulbegleiter's view is built (2026-12-21, see "Admins enter and correct a Schulbegleiter's own sick day").
+- **Status:** The Stundenplan part is planned in [#363]. The sick report in the Schulbegleiter's view is built in [#520] (2026-12-21, see "Admins enter and correct a Schulbegleiter's own sick day").
 
 ### Settings and feature flags
 
@@ -857,3 +857,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#512]: https://github.com/coding-for-change/lebenshilfe/pull/512
 [#513]: https://github.com/coding-for-change/lebenshilfe/pull/513
 [#514]: https://github.com/coding-for-change/lebenshilfe/pull/514
+[#520]: https://github.com/coding-for-change/lebenshilfe/pull/520

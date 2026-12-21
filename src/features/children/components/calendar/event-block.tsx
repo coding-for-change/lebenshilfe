@@ -24,9 +24,11 @@ type Props = {
   cols: number;
   onDelete: () => void;
   onMove: (newStartHour: number, newEndHour: number) => void | Promise<void>;
+  /** A Stundenplan block (#516): a click opens its dialog instead. */
+  onEdit?: () => void;
 };
 
-export function EventBlock({ ev, col, cols, onDelete, onMove }: Props) {
+export function EventBlock({ ev, col, cols, onDelete, onMove, onEdit }: Props) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   // Visual offset (in fractional hours) while a drag-to-move is in progress.
   const [dragOffset, setDragOffset] = useState<number | null>(null);
@@ -54,8 +56,10 @@ export function EventBlock({ ev, col, cols, onDelete, onMove }: Props) {
 
   let layerClasses = "";
   if (ev.layer === "schedule") {
-    layerClasses =
-      "z-0 bg-sky-500/15 border border-sky-500/40 text-sky-900 dark:text-sky-200";
+    layerClasses = ev.vertretung
+      ? "z-0 bg-amber-500/15 border border-amber-500/60 text-amber-900 dark:text-amber-200"
+      : "z-0 bg-sky-500/15 border border-sky-500/40 text-sky-900 dark:text-sky-200";
+    if (ev.cancelled) layerClasses += " border-dashed opacity-60 line-through";
   } else if (ev.layer === "assignment") {
     layerClasses =
       "z-10 bg-primary/15 border border-primary/40 text-foreground";
@@ -122,7 +126,8 @@ export function EventBlock({ ev, col, cols, onDelete, onMove }: Props) {
       if (dragged && lastOffset !== 0) {
         void onMove(ev.startHour + lastOffset, ev.endHour + lastOffset);
       } else if (!dragged) {
-        setPopoverOpen(true);
+        if (onEdit) onEdit();
+        else setPopoverOpen(true);
       }
     };
     target.addEventListener("pointermove", onMoveEv);
@@ -150,6 +155,11 @@ export function EventBlock({ ev, col, cols, onDelete, onMove }: Props) {
           {ev.sublabel ? (
             <span className="truncate text-[10px] opacity-80">
               {ev.sublabel}
+            </span>
+          ) : null}
+          {ev.people ? (
+            <span className="truncate text-[10px] font-medium">
+              {ev.people}
             </span>
           ) : null}
         </button>

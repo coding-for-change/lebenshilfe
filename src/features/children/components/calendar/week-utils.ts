@@ -103,9 +103,8 @@ export type EventKind = "work" | "indirect";
 
 export type CalendarEvent = {
   layer: EventLayer;
-  // Schedule + Assignment are weekly recurring → weekday only.
-  // Absence + Event are date-specific (still rendered on a single weekday column
-  // when the calendar's week happens to contain that date).
+  // The column of the shown week. A schedule block is the block as planned
+  // on that column's date (#516); absences and events are date-specific.
   weekday: number; // 0..6 (Mon..Sun)
   startHour: number; // for full-day absences: START_HOUR
   endHour: number; // for full-day absences: END_HOUR
@@ -117,6 +116,11 @@ export type CalendarEvent = {
   // Event-only: distinguishes regular work from indirect
   // (Lehrergespräch/Workshop) entries so EventBlock can color them.
   eventKind?: EventKind;
+  // Schedule only (#516): who covers the block that day ("Sam", "Vertretung:
+  // Anna", "nicht besetzt"), and how the day differs from the regular plan.
+  people?: string;
+  vertretung?: boolean;
+  cancelled?: boolean;
 };
 
 /** "26.10. – 01.11." for the week that starts on Monday 2026-10-26. */

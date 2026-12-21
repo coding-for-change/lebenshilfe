@@ -18,9 +18,11 @@ import {
 } from "vitest";
 import type { ActionResult } from "@/lib/action-result";
 import { GENERIC_ACTION_ERROR } from "@/lib/run-action";
+import type { ChangeScope, PlanBlock } from "@/lib/block-plan";
 import type {
   SerializedAbsence,
   SerializedAssignment,
+  SerializedPlan,
   SerializedSchedule,
   SerializedSchoolHoliday,
   SerializedVertretung,
@@ -99,6 +101,34 @@ const actions = vi.hoisted(() => ({
   deleteScheduleAction: vi.fn<(id: string) => Promise<Ok>>(),
   updateScheduleAction:
     vi.fn<(id: string, input: Omit<ScheduleInput, "childId">) => Promise<Ok>>(),
+  // The Stundenplan blocks (#516).
+  createBlockAction:
+    vi.fn<
+      (
+        input: ScheduleInput & { profileIds: string[]; scope: ChangeScope },
+      ) => Promise<Ok>
+    >(),
+  updateBlockAction: vi.fn<
+    (
+      blockId: string,
+      input: {
+        times?: { startTime: string; endTime: string };
+        profileIds?: string[];
+        scope: ChangeScope;
+      },
+    ) => Promise<Ok>
+  >(),
+  removeBlockAction:
+    vi.fn<(blockId: string, scope: ChangeScope) => Promise<Ok>>(),
+  setDayCoverAction:
+    vi.fn<
+      (input: {
+        childId: string;
+        date: string;
+        profileIds: string[];
+        scope: ChangeScope;
+      }) => Promise<Ok>
+    >(),
 }));
 vi.mock("../../actions", () => actions);
 vi.mock("sonner", () => ({
@@ -108,7 +138,10 @@ vi.mock("sonner", () => ({
 import { KinderWeekCalendar } from "./week-calendar";
 
 const CHILD_ID = "child-1";
-const ADD = "Zuweisung, Vertretung oder Krankheit hinzufügen";
+const ADD = "Schulbegleitung oder Krankheit hinzufügen";
+const DAY_COVER = "Schulbegleitung für den Tag";
+// The scope's default: today in Berlin (#516).
+const FROM_21_OCT = { kind: "from", date: "2026-10-21" } as const;
 const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const SCHOOL_ASSISTANTS = [
   { id: "profile-1", name: "Testperson Eins" },
@@ -153,6 +186,63 @@ function einsatz(
 }
 
 /**
+ * The week as Stundenplan blocks (#516), the way the migration maps the old
+ * rows: each block valid always, the Zuweisungen as the people of the blocks
+ * they overlap, each Vertretung as an exception of its date on the blocks it
+ * overlaps.
+ */
+function toPlan(
+  schedules: SerializedSchedule[],
+  assignments: SerializedAssignment[],
+  vertretungen: SerializedVertretung[],
+): SerializedPlan {
+  const overlaps = (
+    a: { startTime: string; endTime: string },
+    b: { startTime: string; endTime: string },
+  ) => a.startTime < b.endTime && b.startTime < a.endTime;
+  const people: SerializedPlan["people"] = {};
+  for (const o of SCHOOL_ASSISTANTS)
+    people[o.id] = { name: o.name, userId: null };
+  const blocks: PlanBlock[] = schedules.map((s) => ({
+    id: s.id,
+    childId: CHILD_ID,
+    weekday: s.weekday,
+    versions: [
+      {
+        validFrom: null,
+        validUntil: null,
+        startTime: s.startTime,
+        endTime: s.endTime,
+      },
+    ],
+    covers: assignments
+      .filter((a) => a.weekday === s.weekday && overlaps(a, s))
+      .map((a) => ({
+        profileId: a.profileId,
+        validFrom: null,
+        validUntil: null,
+      })),
+    exceptions: [],
+  }));
+  for (const v of vertretungen) {
+    const weekday = (new Date(`${v.date}T00:00:00Z`).getUTCDay() + 6) % 7;
+    for (const b of blocks) {
+      if (b.weekday !== weekday || !overlaps(v, b.versions[0])) continue;
+      b.exceptions.push({
+        id: `${v.id}-${b.id}`,
+        date: v.date as PlanBlock["exceptions"][number]["date"],
+        startTime: null,
+        endTime: null,
+        cancelled: false,
+        coverOverride: true,
+        profileIds: [v.substituteProfileId],
+      });
+    }
+  }
+  return { blocks, people };
+}
+
+/**
  * Renders the calendar at the instant `now` (it opens on today's week). The
  * calendar loads `workEvents` as the Einsätze of whichever week it shows.
  */
@@ -178,11 +268,13 @@ function renderCalendar(
     <KinderWeekCalendar
       childId={CHILD_ID}
       childLabel="Kind Eins"
-      schedules={data.schedules ?? []}
-      assignments={data.assignments ?? []}
+      plan={toPlan(
+        data.schedules ?? [],
+        data.assignments ?? [],
+        data.vertretungen ?? [],
+      )}
       absences={data.absences ?? []}
       holidays={data.holidays ?? []}
-      vertretungen={data.vertretungen ?? []}
       schoolAssistantOptions={SCHOOL_ASSISTANTS}
       onChanged={onChanged}
     />,
@@ -221,12 +313,47 @@ function mobileStrip(mobile: View) {
 async function addFromMenu(
   user: ReturnType<typeof userEvent.setup>,
   addButton: HTMLElement,
-  kind: "Zuweisung" | "Vertretung" | "Krankheit",
+  kind: "Krankheit",
 ) {
   await user.click(addButton);
   await user.click(await screen.findByRole("button", { name: kind }));
   await user.click(screen.getByRole("button", { name: "Anlegen" }));
 }
+
+/** The open dialog of a block or a day (#516), by its title. */
+async function openDialog(name: string) {
+  return within(await screen.findByRole("dialog", { name }));
+}
+
+/** Picks a Schulbegleiter in the dialog's people field. */
+async function pickPerson(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: ReturnType<typeof within>,
+  name: string,
+) {
+  await user.click(dialog.getByRole("combobox"));
+  await user.click(await screen.findByRole("option", { name }));
+}
+
+/** Opens "Schulbegleitung für den Tag" from a day's "+". */
+async function openDayCover(
+  user: ReturnType<typeof userEvent.setup>,
+  addButton: HTMLElement,
+) {
+  await user.click(addButton);
+  await user.click(await screen.findByRole("button", { name: DAY_COVER }));
+  return openDialog(DAY_COVER);
+}
+
+/** Monday's regular Schulbegleiter, as a Zuweisung over the whole day. */
+const MONDAY_EINS: SerializedAssignment = {
+  id: "assignment-1",
+  profileId: "profile-1",
+  userName: "Testperson Eins",
+  weekday: 0,
+  startTime: "00:00",
+  endTime: "23:59",
+};
 
 /**
  * The hour grid's column of a weekday (0 = Mo), below the day heads. The grid
@@ -361,23 +488,62 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     );
   });
 
-  it("saves a Vertretung added in the Mo column on that Monday", async () => {
-    const { user, desktop, onChanged } = renderCalendar("2026-10-21T08:00:00Z");
+  it("gives every block of the Mo column another person only on that Monday: a Vertretung (#516)", async () => {
+    const { user, desktop, onChanged } = renderCalendar(
+      "2026-10-21T08:00:00Z",
+      {
+        schedules: [
+          schedule(0, "08:00", "12:00"),
+          {
+            id: "schedule-0b",
+            weekday: 0,
+            startTime: "13:00",
+            endTime: "15:00",
+          },
+        ],
+        assignments: [MONDAY_EINS],
+      },
+    );
     await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
 
-    await addFromMenu(
+    const dialog = await openDayCover(
       user,
       desktopDay(desktop, "Mo").getByRole("button", { name: ADD }),
-      "Vertretung",
     );
+    expect(
+      dialog.getByText("Montag, 26.10.2026 · 2 Blöcke"),
+    ).toBeInTheDocument();
+    // It starts with the day's people.
+    await user.click(
+      dialog.getByRole("button", { name: "Testperson Eins entfernen" }),
+    );
+    await pickPerson(user, dialog, "Testperson Zwei");
+    await user.click(dialog.getByRole("radio", { name: /Nur an diesem Tag/ }));
+    expect(dialog.getByText(/ist eine Vertretung/)).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Speichern" }));
 
-    expect(actions.createVertretungAction).toHaveBeenCalledTimes(1);
-    expect(actions.createVertretungAction).toHaveBeenCalledWith({
+    expect(actions.setDayCoverAction).toHaveBeenCalledTimes(1);
+    expect(actions.setDayCoverAction).toHaveBeenCalledWith({
       childId: CHILD_ID,
-      substituteProfileId: "profile-1",
       date: "2026-10-26",
+      profileIds: ["profile-2"],
+      scope: { kind: "day", date: "2026-10-26" },
     });
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(toast.success).toHaveBeenCalledWith("Schulbegleitung gespeichert.");
+  });
+
+  it("asks for a block first on a day without Stundenplan", async () => {
+    const { user, desktop } = renderCalendar("2026-10-21T08:00:00Z");
+
+    const dialog = await openDayCover(
+      user,
+      desktopDay(desktop, "Mi").getByRole("button", { name: ADD }),
+    );
+    expect(
+      dialog.getByText(/kein Block geplant. Bitte zuerst einen Block anlegen/),
+    ).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Speichern" })).toBeDisabled();
   });
 
   it("saves a sick day added in the So column on that Sunday", async () => {
@@ -414,8 +580,10 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     });
   });
 
-  it("shows Vertretungen, sick days and holidays under their own weekday", async () => {
+  it("shows Vertretungen on their block, sick days and holidays under their own weekday", async () => {
     const { user, desktop } = renderCalendar("2026-10-21T08:00:00Z", {
+      schedules: [schedule(0, "08:00", "12:00")],
+      assignments: [MONDAY_EINS],
       absences: [{ id: "absence-1", date: "2026-10-27", note: null }],
       vertretungen: [vertretung("2026-10-26")],
       holidays: [
@@ -427,12 +595,17 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
         },
       ],
     });
+    // The week before: the regular plan.
+    expect(desktopBlock(desktop, "08:00–12:00")).toHaveTextContent(
+      "Testperson Eins",
+    );
     await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
 
+    // The Vertretung shows on its Monday's block, on top of the plan.
+    expect(desktopBlock(desktop, "08:00–12:00")).toHaveTextContent(
+      "Vertretung: Testperson Zwei",
+    );
     const days = DAYS.map((day) => desktopDay(desktop, day));
-    expect(
-      days.map((day) => day.queryByText("Testperson Zwei") !== null),
-    ).toEqual([true, false, false, false, false, false, false]);
     expect(days.map((day) => day.queryByText("Krank") !== null)).toEqual([
       false,
       true,
@@ -455,29 +628,33 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     expect(actions.deleteAbsenceAction).toHaveBeenCalledWith("absence-1");
   });
 
-  it("changes and deletes the Vertretung of the Mo column on that Monday", async () => {
+  it("opens the Vertretung's block on that Monday, and gives the day back to the regular plan", async () => {
     const { user, desktop } = renderCalendar("2026-10-21T08:00:00Z", {
+      schedules: [schedule(0, "08:00", "12:00")],
+      assignments: [MONDAY_EINS],
       vertretungen: [vertretung("2026-10-26")],
     });
     await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
-    const monday = desktopDay(desktop, "Mo");
 
-    await user.click(monday.getByRole("button", { name: "Testperson Zwei" }));
+    press(desktopBlock(desktop, "08:00–12:00"));
+    const dialog = await openDialog("Block bearbeiten");
     expect(
-      await screen.findByText("Vertretung bearbeiten"),
+      dialog.getByText("Montag, 26.10.2026 · Vertretung an diesem Tag"),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Speichern" }));
-    expect(actions.updateVertretungAction).toHaveBeenCalledWith(
-      CHILD_ID,
-      "2026-10-26",
-      { substituteProfileId: "profile-2" },
+    expect(
+      dialog.getByText("Im regelmäßigen Plan: Testperson Eins"),
+    ).toBeInTheDocument();
+    await user.click(
+      dialog.getByRole("button", { name: "Testperson Zwei entfernen" }),
     );
+    await pickPerson(user, dialog, "Testperson Eins");
+    await user.click(dialog.getByRole("radio", { name: /Nur an diesem Tag/ }));
+    await user.click(dialog.getByRole("button", { name: "Speichern" }));
 
-    await user.click(monday.getByRole("button", { name: "Entfernen" }));
-    expect(actions.deleteVertretungAction).toHaveBeenCalledWith(
-      CHILD_ID,
-      "2026-10-26",
-    );
+    expect(actions.updateBlockAction).toHaveBeenCalledWith("schedule-0", {
+      profileIds: ["profile-1"],
+      scope: { kind: "day", date: "2026-10-26" },
+    });
   });
 
   it("opens on the week and day of today's date in Berlin, also where the device has another date", async () => {
@@ -527,21 +704,31 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     });
   });
 
-  it("saves a Vertretung picked on Monday in the mobile view on that Monday", async () => {
-    const { user, mobile } = renderCalendar("2027-03-31T08:00:00Z");
+  it("gives the picked Monday one person in the mobile view, from that date on", async () => {
+    const { user, mobile } = renderCalendar("2027-03-31T08:00:00Z", {
+      schedules: [schedule(0, "08:00", "12:00")],
+    });
     await user.click(mobile.getByRole("button", { name: "Vorherige Woche" }));
 
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
-    await addFromMenu(
+    const dialog = await openDayCover(
       user,
       mobile.getByRole("button", { name: ADD }),
-      "Vertretung",
     );
+    expect(dialog.getByText("nicht besetzt")).toBeInTheDocument();
+    await pickPerson(user, dialog, "Testperson Eins");
+    // "Ab" starts with today, 31 March; the admin picks that Monday.
+    expect(dialog.getByLabelText("Ab Datum")).toHaveValue("2027-03-31");
+    fireEvent.change(dialog.getByLabelText("Ab Datum"), {
+      target: { value: "2027-03-22" },
+    });
+    await user.click(dialog.getByRole("button", { name: "Speichern" }));
 
-    expect(actions.createVertretungAction).toHaveBeenCalledWith({
+    expect(actions.setDayCoverAction).toHaveBeenCalledWith({
       childId: CHILD_ID,
-      substituteProfileId: "profile-1",
       date: "2027-03-22",
+      profileIds: ["profile-1"],
+      scope: { kind: "from", date: "2027-03-22" },
     });
   });
 });
@@ -579,8 +766,8 @@ describeInEachTimeZone(
         return { ...view, block: desktopBlock(view.desktop, "08:00–12:00") };
       }
 
-      it("is moved to where it is dropped, snapped to the quarter hour, and saved on release", async () => {
-        const { block, onChanged } = await renderMondayBlock();
+      it("is moved to where it is dropped, snapped to the quarter hour, and saved from today on once confirmed", async () => {
+        const { user, block, onChanged } = await renderMondayBlock();
 
         // 0.65 h down is 39 minutes; the block snaps to 45.
         fireEvent.pointerDown(block, { ...MOUSE, clientY: 200 });
@@ -588,17 +775,22 @@ describeInEachTimeZone(
           ...MOUSE,
           clientY: 200 + 0.65 * HOUR_HEIGHT,
         });
-        expect(actions.updateScheduleAction).not.toHaveBeenCalled();
         fireEvent.pointerUp(block, MOUSE);
 
-        expect(actions.updateScheduleAction).toHaveBeenCalledTimes(1);
-        expect(actions.updateScheduleAction).toHaveBeenCalledWith(
-          "schedule-0",
-          { weekday: 0, startTime: "08:45", endTime: "12:45" },
-        );
+        // The move asks from when it applies before anything is saved.
+        const dialog = await openDialog("Block bearbeiten");
+        expect(dialog.getByLabelText("Von")).toHaveValue("08:45");
+        expect(dialog.getByLabelText("Bis")).toHaveValue("12:45");
+        expect(actions.updateBlockAction).not.toHaveBeenCalled();
+        await user.click(dialog.getByRole("button", { name: "Speichern" }));
+
+        expect(actions.updateBlockAction).toHaveBeenCalledTimes(1);
+        expect(actions.updateBlockAction).toHaveBeenCalledWith("schedule-0", {
+          times: { startTime: "08:45", endTime: "12:45" },
+          scope: FROM_21_OCT,
+        });
         await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-        expect(toast.success).toHaveBeenCalledWith("Verschoben.");
-        expect(toast.error).not.toHaveBeenCalled();
+        expect(toast.success).toHaveBeenCalledWith("Block gespeichert.");
       });
 
       it("is moved up by whole hours, keeping its length", async () => {
@@ -607,114 +799,124 @@ describeInEachTimeZone(
         drag(block, [300, 300 - HOUR_HEIGHT, 300 - 1.1 * HOUR_HEIGHT]);
 
         // 66 minutes up snaps to 60.
-        expect(actions.updateScheduleAction).toHaveBeenCalledWith(
-          "schedule-0",
-          { weekday: 0, startTime: "07:00", endTime: "11:00" },
-        );
+        const dialog = await openDialog("Block bearbeiten");
+        expect(dialog.getByLabelText("Von")).toHaveValue("07:00");
+        expect(dialog.getByLabelText("Bis")).toHaveValue("11:00");
       });
 
-      it("never leaves 06:00–21:00: a drop beyond the edge saves the block at the edge", async () => {
-        const { block } = await renderMondayBlock();
+      it("never leaves 06:00–21:00: a drop beyond the edge stops the block at the edge", async () => {
+        const { user, block } = await renderMondayBlock();
 
         drag(block, [600, 600 - 10 * HOUR_HEIGHT]);
-        expect(actions.updateScheduleAction).toHaveBeenLastCalledWith(
-          "schedule-0",
-          { weekday: 0, startTime: "06:00", endTime: "10:00" },
-        );
+        let dialog = await openDialog("Block bearbeiten");
+        expect(dialog.getByLabelText("Von")).toHaveValue("06:00");
+        await user.click(dialog.getByRole("button", { name: "Abbrechen" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
         drag(block, [100, 100 + 20 * HOUR_HEIGHT]);
-        expect(actions.updateScheduleAction).toHaveBeenLastCalledWith(
-          "schedule-0",
-          { weekday: 0, startTime: "17:00", endTime: "21:00" },
-        );
-        expect(actions.updateScheduleAction).toHaveBeenCalledTimes(2);
+        dialog = await openDialog("Block bearbeiten");
+        expect(dialog.getByLabelText("Bis")).toHaveValue("21:00");
       });
 
-      it("saves nothing for a click, a twitch of a few pixels, or a drag back to where it started", async () => {
+      it("opens on a click, and saves nothing for a twitch, a drag back, or Abbrechen", async () => {
         const { user, block, onChanged } = await renderMondayBlock();
 
-        press(block);
-        expect(
-          await screen.findByRole("button", { name: "Löschen" }),
-        ).toBeInTheDocument();
-        await user.keyboard("{Escape}");
-
         drag(block, [200, 203]);
-        drag(block, [200, 200 + HOUR_HEIGHT, 200]);
+        const dialog = await openDialog("Block bearbeiten");
+        expect(dialog.getByLabelText("Von")).toHaveValue("08:00");
+        await user.click(dialog.getByRole("button", { name: "Abbrechen" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-        expect(actions.updateScheduleAction).not.toHaveBeenCalled();
-        expect(actions.deleteScheduleAction).not.toHaveBeenCalled();
+        drag(block, [200, 200 + HOUR_HEIGHT, 200]);
+        expect(screen.queryByRole("dialog")).toBeNull();
+
+        // Saving an unchanged block sends nothing.
+        press(block);
+        await user.click(
+          (await openDialog("Block bearbeiten")).getByRole("button", {
+            name: "Speichern",
+          }),
+        );
+        expect(actions.updateBlockAction).not.toHaveBeenCalled();
+        expect(actions.removeBlockAction).not.toHaveBeenCalled();
         expect(onChanged).not.toHaveBeenCalled();
       });
 
-      it("shows the server's refusal of a move and reports no change", async () => {
-        const { block, onChanged } = await renderMondayBlock();
-        actions.updateScheduleAction.mockResolvedValueOnce({
+      it("keeps the dialog open with the server's refusal, and reports no change", async () => {
+        const { user, block, onChanged } = await renderMondayBlock();
+        actions.updateBlockAction.mockResolvedValueOnce({
           ok: false,
-          error: "Stundenplan nicht gefunden.",
+          error: "Block nicht gefunden. Bitte die Ansicht neu laden.",
         });
-        const top = block.style.top;
 
         drag(block, [200, 200 + HOUR_HEIGHT]);
+        const dialog = await openDialog("Block bearbeiten");
+        await user.click(dialog.getByRole("button", { name: "Speichern" }));
 
-        await waitFor(() =>
-          expect(toast.error).toHaveBeenCalledWith(
-            "Stundenplan nicht gefunden.",
+        expect(
+          await dialog.findByText(
+            "Block nicht gefunden. Bitte die Ansicht neu laden.",
           ),
-        );
+        ).toBeInTheDocument();
         expect(toast.success).not.toHaveBeenCalled();
         expect(onChanged).not.toHaveBeenCalled();
-        // The block is back at 08:00–12:00, where the server still has it.
-        expect(block.style.top).toBe(top);
+        // The block is still at 08:00–12:00, where the server has it.
         expect(block).toHaveTextContent("08:00–12:00");
       });
 
-      it("shows a general error when the move fails on the way, and reports no change", async () => {
-        const { block, onChanged } = await renderMondayBlock();
-        actions.updateScheduleAction.mockRejectedValueOnce(
+      it("shows a general error when the save fails on the way, and reports no change", async () => {
+        const { user, block, onChanged } = await renderMondayBlock();
+        actions.updateBlockAction.mockRejectedValueOnce(
           new TypeError("Failed to fetch"),
         );
 
         drag(block, [200, 200 + HOUR_HEIGHT]);
+        const dialog = await openDialog("Block bearbeiten");
+        await user.click(dialog.getByRole("button", { name: "Speichern" }));
 
-        await waitFor(() =>
-          expect(toast.error).toHaveBeenCalledWith(GENERIC_ACTION_ERROR),
-        );
+        expect(
+          await dialog.findByText(GENERIC_ACTION_ERROR),
+        ).toBeInTheDocument();
         expect(onChanged).not.toHaveBeenCalled();
       });
 
-      it("is deleted from the popover a click opens", async () => {
+      it("is removed for all weeks from the dialog a click opens", async () => {
         const { user, block, onChanged } = await renderMondayBlock();
 
         press(block);
+        const dialog = await openDialog("Block bearbeiten");
         await user.click(
-          await screen.findByRole("button", { name: "Löschen" }),
+          dialog.getByRole("radio", { name: "Für alle Wochen" }),
+        );
+        await user.click(
+          dialog.getByRole("button", { name: "Block entfernen" }),
         );
 
-        expect(actions.deleteScheduleAction).toHaveBeenCalledTimes(1);
-        expect(actions.deleteScheduleAction).toHaveBeenCalledWith("schedule-0");
+        expect(actions.removeBlockAction).toHaveBeenCalledTimes(1);
+        expect(actions.removeBlockAction).toHaveBeenCalledWith("schedule-0", {
+          kind: "always",
+        });
         await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-        expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht.");
-        expect(actions.updateScheduleAction).not.toHaveBeenCalled();
+        expect(toast.success).toHaveBeenCalledWith("Block entfernt.");
+        expect(actions.updateBlockAction).not.toHaveBeenCalled();
       });
 
-      it("shows the server's refusal of a delete and reports no change", async () => {
+      it("shows the server's refusal of a removal and reports no change", async () => {
         const { user, block, onChanged } = await renderMondayBlock();
-        actions.deleteScheduleAction.mockResolvedValueOnce({
+        actions.removeBlockAction.mockResolvedValueOnce({
           ok: false,
-          error: "Stundenplan nicht gefunden.",
+          error: "An diesem Tag ist der Block nicht geplant.",
         });
 
         press(block);
+        const dialog = await openDialog("Block bearbeiten");
         await user.click(
-          await screen.findByRole("button", { name: "Löschen" }),
+          dialog.getByRole("button", { name: "Block entfernen" }),
         );
 
-        await waitFor(() =>
-          expect(toast.error).toHaveBeenCalledWith(
-            "Stundenplan nicht gefunden.",
-          ),
-        );
+        expect(
+          await dialog.findByText("An diesem Tag ist der Block nicht geplant."),
+        ).toBeInTheDocument();
         expect(toast.success).not.toHaveBeenCalled();
         expect(onChanged).not.toHaveBeenCalled();
       });
@@ -730,84 +932,90 @@ describeInEachTimeZone(
         4.4 * HOUR_HEIGHT,
       ]);
 
-      expect(
-        await screen.findByText("Neuer Stundenplan-Eintrag"),
-      ).toBeInTheDocument();
-      expect(screen.getByText("Mittwoch · 08:00 – 10:30")).toBeInTheDocument();
-      expect(screen.getByLabelText("Von")).toHaveValue("08:00");
-      expect(screen.getByLabelText("Bis")).toHaveValue("10:30");
-      expect(actions.createScheduleAction).not.toHaveBeenCalled();
+      const dialog = await openDialog("Neuer Block");
+      expect(dialog.getByText("Mittwoch, 21.10.2026")).toBeInTheDocument();
+      expect(dialog.getByLabelText("Von")).toHaveValue("08:00");
+      expect(dialog.getByLabelText("Bis")).toHaveValue("10:30");
+      expect(dialog.getByText("nicht besetzt")).toBeInTheDocument();
+      expect(actions.createBlockAction).not.toHaveBeenCalled();
 
-      fireEvent.change(screen.getByLabelText("Bis"), {
+      fireEvent.change(dialog.getByLabelText("Bis"), {
         target: { value: "11:15" },
       });
-      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+      await pickPerson(user, dialog, "Testperson Eins");
+      await user.click(dialog.getByRole("button", { name: "Speichern" }));
 
-      expect(actions.createScheduleAction).toHaveBeenCalledTimes(1);
-      expect(actions.createScheduleAction).toHaveBeenCalledWith({
+      expect(actions.createBlockAction).toHaveBeenCalledTimes(1);
+      expect(actions.createBlockAction).toHaveBeenCalledWith({
         childId: CHILD_ID,
         weekday: 2,
         startTime: "08:00",
         endTime: "11:15",
+        profileIds: ["profile-1"],
+        scope: FROM_21_OCT,
       });
       await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-      expect(toast.success).toHaveBeenCalledWith("Stundenplan gespeichert.");
-      expect(screen.queryByText("Neuer Stundenplan-Eintrag")).toBeNull();
+      expect(toast.success).toHaveBeenCalledWith("Block gespeichert.");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     });
 
-    it("creates a block dragged upwards from its end to its start", async () => {
+    it("creates a block dragged upwards from its end to its start, only on that day", async () => {
       const { user, desktop } = renderCalendar(WEEK_OF_19_OCT);
 
       drag(desktopColumn(desktop, 6), [6 * HOUR_HEIGHT, 3.5 * HOUR_HEIGHT]);
 
-      expect(
-        await screen.findByText("Sonntag · 09:30 – 12:00"),
-      ).toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: "Anlegen" }));
-      expect(actions.createScheduleAction).toHaveBeenCalledWith({
+      const dialog = await openDialog("Neuer Block");
+      expect(dialog.getByText("Sonntag, 25.10.2026")).toBeInTheDocument();
+      await user.click(
+        dialog.getByRole("radio", { name: /Nur an diesem Tag/ }),
+      );
+      await user.click(dialog.getByRole("button", { name: "Speichern" }));
+      expect(actions.createBlockAction).toHaveBeenCalledWith({
         childId: CHILD_ID,
         weekday: 6,
         startTime: "09:30",
         endTime: "12:00",
+        profileIds: [],
+        scope: { kind: "day", date: "2026-10-25" },
       });
     });
 
-    it("saves no new block when it is cancelled or the popover is closed", async () => {
+    it("saves no new block when it is cancelled or the dialog is closed", async () => {
       const { user, desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT);
 
       drag(desktopColumn(desktop, 0), [2 * HOUR_HEIGHT, 4 * HOUR_HEIGHT]);
       await user.click(
-        await screen.findByRole("button", { name: "Abbrechen" }),
+        (await openDialog("Neuer Block")).getByRole("button", {
+          name: "Abbrechen",
+        }),
       );
-      expect(screen.queryByText("Neuer Stundenplan-Eintrag")).toBeNull();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       // The dragged selection is gone too.
       expect(desktop.queryByText(/^08:00–/)).toBeNull();
 
       drag(desktopColumn(desktop, 1), [2 * HOUR_HEIGHT, 4 * HOUR_HEIGHT]);
-      expect(
-        await screen.findByText("Neuer Stundenplan-Eintrag"),
-      ).toBeInTheDocument();
+      await openDialog("Neuer Block");
       await user.keyboard("{Escape}");
-      await waitFor(() =>
-        expect(screen.queryByText("Neuer Stundenplan-Eintrag")).toBeNull(),
-      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-      expect(actions.createScheduleAction).not.toHaveBeenCalled();
+      expect(actions.createBlockAction).not.toHaveBeenCalled();
       expect(onChanged).not.toHaveBeenCalled();
     });
 
-    it("keeps the new block's form open with the server's refusal, and reports no change", async () => {
+    it("keeps the new block's dialog open with the server's refusal, and reports no change", async () => {
       const { user, desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT);
-      actions.createScheduleAction.mockResolvedValueOnce({
+      actions.createBlockAction.mockResolvedValueOnce({
         ok: false,
-        error: "Ungültige Zeit.",
+        error: "Ende muss nach Start liegen.",
       });
 
       drag(desktopColumn(desktop, 0), [2 * HOUR_HEIGHT, 4 * HOUR_HEIGHT]);
-      await user.click(await screen.findByRole("button", { name: "Anlegen" }));
+      const dialog = await openDialog("Neuer Block");
+      await user.click(dialog.getByRole("button", { name: "Speichern" }));
 
-      expect(await screen.findByText("Ungültige Zeit.")).toBeInTheDocument();
-      expect(screen.getByText("Neuer Stundenplan-Eintrag")).toBeInTheDocument();
+      expect(
+        await dialog.findByText("Ende muss nach Start liegen."),
+      ).toBeInTheDocument();
       expect(toast.success).not.toHaveBeenCalled();
       expect(onChanged).not.toHaveBeenCalled();
     });
@@ -823,8 +1031,7 @@ describeInEachTimeZone(
       });
       fireEvent.pointerDown(desktopColumn(desktop, 3), { ...MOUSE, button: 2 });
 
-      expect(screen.queryByRole("button", { name: "Löschen" })).toBeNull();
-      expect(screen.queryByText("Neuer Stundenplan-Eintrag")).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
     });
   },
 );
@@ -897,19 +1104,20 @@ describeInEachTimeZone(
         ).toEqual(DAYS.map((_, weekday) => weekday === today.weekday));
 
         await user.click(mobile.getByRole("button", { name: "Hinzufügen" }));
-        const sheet = await screen.findByRole("dialog", {
-          name: "Neuer Stundenplan",
-        });
-        expect(within(sheet).getByText(today.label)).toBeInTheDocument();
-        await user.click(
-          within(sheet).getByRole("button", { name: "Anlegen" }),
-        );
-        expect(actions.createScheduleAction).toHaveBeenCalledWith({
+        const sheet = await openDialog("Neuer Block");
+        expect(
+          sheet.getByText(new RegExp(`^${today.label}, `)),
+        ).toBeInTheDocument();
+        await user.click(sheet.getByRole("button", { name: "Speichern" }));
+        expect(actions.createBlockAction).toHaveBeenCalledWith({
           childId: CHILD_ID,
           weekday: today.weekday,
           startTime: "08:00",
-          endTime: "13:00",
+          endTime: "12:00",
+          profileIds: [],
+          scope: { kind: "from", date: today.date },
         });
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
         await addFromMenu(
           user,
@@ -934,174 +1142,138 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
 
     await user.click(mobile.getByRole("button", { name: /^Fr\d/ }));
     await user.click(mobile.getByRole("button", { name: "Hinzufügen" }));
-    const sheet = await screen.findByRole("dialog", {
-      name: "Neuer Stundenplan",
-    });
-    expect(within(sheet).getByText("Freitag")).toBeInTheDocument();
-    expect(within(sheet).getByLabelText("Von")).toHaveValue("08:00");
-    expect(within(sheet).getByLabelText("Bis")).toHaveValue("13:00");
-    fireEvent.change(within(sheet).getByLabelText("Von"), {
+    const sheet = await openDialog("Neuer Block");
+    expect(sheet.getByText("Freitag, 23.10.2026")).toBeInTheDocument();
+    expect(sheet.getByLabelText("Von")).toHaveValue("08:00");
+    expect(sheet.getByLabelText("Bis")).toHaveValue("12:00");
+    fireEvent.change(sheet.getByLabelText("Von"), {
       target: { value: "07:45" },
     });
-    await user.click(within(sheet).getByRole("button", { name: "Anlegen" }));
+    await user.click(sheet.getByRole("radio", { name: "Für alle Wochen" }));
+    await user.click(sheet.getByRole("button", { name: "Speichern" }));
 
-    expect(actions.createScheduleAction).toHaveBeenCalledTimes(1);
-    expect(actions.createScheduleAction).toHaveBeenCalledWith({
+    expect(actions.createBlockAction).toHaveBeenCalledTimes(1);
+    expect(actions.createBlockAction).toHaveBeenCalledWith({
       childId: CHILD_ID,
       weekday: 4,
       startTime: "07:45",
-      endTime: "13:00",
+      endTime: "12:00",
+      profileIds: [],
+      scope: { kind: "always" },
     });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-    expect(toast.success).toHaveBeenCalledWith("Stundenplan gespeichert.");
+    expect(toast.success).toHaveBeenCalledWith("Block gespeichert.");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("changes a Stundenplan block by touch", async () => {
+  it("changes a block's times and people by touch, from a picked date on", async () => {
     const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
       schedules: [schedule(0, "08:00", "12:00")],
+      assignments: [MONDAY_EINS],
     });
 
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+    expect(mobile.getByText("Testperson Eins")).toBeInTheDocument();
     await user.click(mobile.getByRole("button", { name: /08:00–12:00/ }));
-    const sheet = await screen.findByRole("dialog", {
-      name: "Stundenplan bearbeiten",
-    });
-    expect(within(sheet).getByText("Montag")).toBeInTheDocument();
-    expect(within(sheet).getByLabelText("Von")).toHaveValue("08:00");
-    expect(within(sheet).getByLabelText("Bis")).toHaveValue("12:00");
-    fireEvent.change(within(sheet).getByLabelText("Bis"), {
+    const sheet = await openDialog("Block bearbeiten");
+    expect(sheet.getByText("Montag, 19.10.2026")).toBeInTheDocument();
+    expect(sheet.getByLabelText("Von")).toHaveValue("08:00");
+    expect(sheet.getByLabelText("Bis")).toHaveValue("12:00");
+    fireEvent.change(sheet.getByLabelText("Bis"), {
       target: { value: "11:30" },
     });
-    await user.click(within(sheet).getByRole("button", { name: "Speichern" }));
+    await pickPerson(user, sheet, "Testperson Zwei");
+    fireEvent.change(sheet.getByLabelText("Ab Datum"), {
+      target: { value: "2026-11-02" },
+    });
+    await user.click(sheet.getByRole("button", { name: "Speichern" }));
 
-    expect(actions.updateScheduleAction).toHaveBeenCalledTimes(1);
-    expect(actions.updateScheduleAction).toHaveBeenCalledWith("schedule-0", {
-      weekday: 0,
-      startTime: "08:00",
-      endTime: "11:30",
+    expect(actions.updateBlockAction).toHaveBeenCalledTimes(1);
+    expect(actions.updateBlockAction).toHaveBeenCalledWith("schedule-0", {
+      times: { startTime: "08:00", endTime: "11:30" },
+      profileIds: ["profile-1", "profile-2"],
+      scope: { kind: "from", date: "2026-11-02" },
     });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-    expect(toast.success).toHaveBeenCalledWith("Stundenplan aktualisiert.");
-    expect(actions.createScheduleAction).not.toHaveBeenCalled();
+    expect(actions.createBlockAction).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("deletes a Stundenplan block by touch", async () => {
+  it("cancels a block only on the picked day by touch", async () => {
     const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
       schedules: [schedule(0, "08:00", "12:00")],
     });
 
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
     await user.click(mobile.getByRole("button", { name: /08:00–12:00/ }));
-    const sheet = await screen.findByRole("dialog", {
-      name: "Stundenplan bearbeiten",
-    });
-    await user.click(within(sheet).getByRole("button", { name: "Löschen" }));
+    const sheet = await openDialog("Block bearbeiten");
+    await user.click(sheet.getByRole("radio", { name: /Nur an diesem Tag/ }));
+    await user.click(sheet.getByRole("button", { name: "Block entfernen" }));
 
-    expect(actions.deleteScheduleAction).toHaveBeenCalledTimes(1);
-    expect(actions.deleteScheduleAction).toHaveBeenCalledWith("schedule-0");
+    expect(actions.removeBlockAction).toHaveBeenCalledWith("schedule-0", {
+      kind: "day",
+      date: "2026-10-19",
+    });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-    expect(toast.success).toHaveBeenCalledWith("Stundenplan gelöscht.");
-    expect(actions.updateScheduleAction).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toast.success).toHaveBeenCalledWith("Block entfernt.");
+    expect(actions.updateBlockAction).not.toHaveBeenCalled();
   });
 
   it("keeps the sheet open with the server's refusal, and saves nothing on Abbrechen", async () => {
     const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
       schedules: [schedule(0, "08:00", "12:00")],
     });
-    actions.updateScheduleAction.mockResolvedValueOnce({
+    actions.updateBlockAction.mockResolvedValueOnce({
       ok: false,
-      error: "Ungültige Zeit.",
+      error: "Ende muss nach Start liegen.",
     });
-    actions.deleteScheduleAction.mockResolvedValueOnce({
+    actions.removeBlockAction.mockResolvedValueOnce({
       ok: false,
-      error: "Stundenplan nicht gefunden.",
+      error: "Block nicht gefunden. Bitte die Ansicht neu laden.",
     });
 
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
     await user.click(mobile.getByRole("button", { name: /08:00–12:00/ }));
-    const sheet = await screen.findByRole("dialog", {
-      name: "Stundenplan bearbeiten",
+    const sheet = await openDialog("Block bearbeiten");
+    fireEvent.change(sheet.getByLabelText("Bis"), {
+      target: { value: "07:00" },
     });
-    await user.click(within(sheet).getByRole("button", { name: "Speichern" }));
+    await user.click(sheet.getByRole("button", { name: "Speichern" }));
     expect(
-      await within(sheet).findByText("Ungültige Zeit."),
+      await sheet.findByText("Ende muss nach Start liegen."),
     ).toBeInTheDocument();
-    await user.click(within(sheet).getByRole("button", { name: "Löschen" }));
+    await user.click(sheet.getByRole("button", { name: "Block entfernen" }));
     expect(
-      await within(sheet).findByText("Stundenplan nicht gefunden."),
+      await sheet.findByText(
+        "Block nicht gefunden. Bitte die Ansicht neu laden.",
+      ),
     ).toBeInTheDocument();
     expect(onChanged).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
 
-    fireEvent.change(within(sheet).getByLabelText("Bis"), {
-      target: { value: "10:00" },
-    });
-    await user.click(within(sheet).getByRole("button", { name: "Abbrechen" }));
+    await user.click(sheet.getByRole("button", { name: "Abbrechen" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(actions.updateScheduleAction).toHaveBeenCalledTimes(1);
-    expect(actions.deleteScheduleAction).toHaveBeenCalledTimes(1);
+    expect(actions.updateBlockAction).toHaveBeenCalledTimes(1);
+    expect(actions.removeBlockAction).toHaveBeenCalledTimes(1);
     expect(onChanged).not.toHaveBeenCalled();
   });
 
-  it("adds a whole-day Zuweisung by touch on the picked weekday", async () => {
-    const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT);
-
-    await user.click(mobile.getByRole("button", { name: /^Do\d/ }));
-    await addFromMenu(
-      user,
-      mobile.getByRole("button", { name: ADD }),
-      "Zuweisung",
-    );
-
-    expect(actions.createAssignmentAction).toHaveBeenCalledTimes(1);
-    expect(actions.createAssignmentAction).toHaveBeenCalledWith(
-      expect.objectContaining({
-        childId: CHILD_ID,
-        profileId: "profile-1",
-        weekday: 3,
-        startTime: "00:00",
-        endTime: "23:59",
-      }),
-    );
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-    expect(toast.success).toHaveBeenCalledWith("Zuweisung gespeichert.");
-  });
-
-  it("removes a sick day and a Zuweisung of the picked day by touch", async () => {
+  it("removes a sick day of the picked day by touch", async () => {
     const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
       absences: [{ id: "absence-1", date: "2026-10-19", note: null }],
-      assignments: [
-        {
-          id: "assignment-1",
-          profileId: "profile-1",
-          userName: "Testperson Eins",
-          weekday: 0,
-          startTime: "00:00",
-          endTime: "23:59",
-        },
-      ],
     });
 
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
-    const chip = (label: string) =>
-      within(mobile.getByText(label).parentElement!).getByRole("button", {
+    await user.click(
+      within(mobile.getByText("Krank").parentElement!).getByRole("button", {
         name: "Entfernen",
-      });
-    await user.click(chip("Krank"));
+      }),
+    );
     expect(actions.deleteAbsenceAction).toHaveBeenCalledWith("absence-1");
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Krankheitstag entfernt."),
     );
-
-    await user.click(chip("Testperson Eins"));
-    expect(actions.deleteAssignmentAction).toHaveBeenCalledWith("assignment-1");
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith("Zuweisung entfernt."),
-    );
-    expect(onChanged).toHaveBeenCalledTimes(2);
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 });
 

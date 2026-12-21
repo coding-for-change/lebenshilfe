@@ -188,6 +188,30 @@ export const DayScheduleSchema = z
   .superRefine((day, ctx) => noOverlap(day.blocks, ctx));
 export type DayScheduleInput = z.infer<typeof DayScheduleSchema>;
 
+/**
+ * The Zuweisung of one Schulbegleiter with a child on a date: all their
+ * windows of that date (none = not there). "day" changes that date only;
+ * "from" changes that weekday in every week from the date on. A window of
+ * 00:00–23:59 means the whole Stundenplan.
+ */
+export const AssignmentChangeSchema = z
+  .object({
+    childId: z.string().min(1),
+    profileId: z.string().min(1),
+    date: isoDateSchema,
+    scope: z.enum(["day", "from"]),
+    blocks: z.array(timeRange).max(10),
+  })
+  .superRefine((change, ctx) => noOverlap(change.blocks, ctx));
+export type AssignmentChangeInput = z.infer<typeof AssignmentChangeSchema>;
+
+/** One Schulbegleiter's Zuweisung with a child on a date. */
+export const AssignmentDateSchema = z.object({
+  childId: z.string().min(1),
+  profileId: z.string().min(1),
+  date: isoDateSchema,
+});
+
 export const AbsenceSchema = z.object({
   childId: z.string().min(1),
   date: isoDateSchema,

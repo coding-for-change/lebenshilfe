@@ -111,6 +111,104 @@ export async function deleteAssignmentById(id: string) {
   await prisma.childAssignment.delete({ where: { id } });
 }
 
+const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+
+/**
+ * Saves a Zuweisung version of one Schulbegleiter with one child, valid from
+ * `validFrom`. Their versions starting on or after that date are replaced,
+ * and so is their own change of that very date (the change is made from
+ * it); earlier versions, and so past weeks, stay untouched. No blocks = no
+ * longer assigned from then on.
+ */
+export async function saveAssignmentPlanVersion(data: {
+  childId: string;
+  profileId: string;
+  validFrom: string;
+  blocks: { weekday: number; startTime: string; endTime: string }[];
+}) {
+  const { childId, profileId } = data;
+  const validFrom = isoToDate(data.validFrom);
+  return prisma.$transaction(async (tx) => {
+    await tx.assignmentPlan.deleteMany({
+      where: { childId, profileId, validFrom: { gte: validFrom } },
+    });
+    await tx.assignmentDay.deleteMany({
+      where: { childId, profileId, date: validFrom },
+    });
+    return tx.assignmentPlan.create({
+      data: {
+        childId,
+        profileId,
+        validFrom,
+        blocks: {
+          // Tandem is no longer set (the column stays for older data).
+          create: data.blocks.map((b) => ({
+            ...b,
+            childId,
+            profileId,
+            tandem: false,
+          })),
+        },
+      },
+    });
+  });
+}
+
+/**
+ * Start dates of one Schulbegleiter's Zuweisung versions with a child on or
+ * after a date (replaced when saving from it).
+ */
+export async function listAssignmentPlanVersionsFrom(
+  childId: string,
+  profileId: string,
+  dateIso: string,
+) {
+  return prisma.assignmentPlan.findMany({
+    where: { childId, profileId, validFrom: { gte: isoToDate(dateIso) } },
+    select: { validFrom: true },
+    orderBy: { validFrom: "asc" },
+  });
+}
+
+/**
+ * Replaces one Schulbegleiter's Zuweisung with a child on one date (no
+ * blocks = not there that day).
+ */
+export async function setAssignmentDay(data: {
+  childId: string;
+  profileId: string;
+  date: string;
+  blocks: { startTime: string; endTime: string }[];
+}) {
+  const { childId, profileId } = data;
+  const date = isoToDate(data.date);
+  return prisma.$transaction(async (tx) => {
+    const day = await tx.assignmentDay.upsert({
+      where: { childId_profileId_date: { childId, profileId, date } },
+      create: { childId, profileId, date },
+      update: {},
+    });
+    await tx.assignmentDayBlock.deleteMany({ where: { dayId: day.id } });
+    if (data.blocks.length > 0) {
+      await tx.assignmentDayBlock.createMany({
+        data: data.blocks.map((b) => ({ ...b, dayId: day.id })),
+      });
+    }
+    return day;
+  });
+}
+
+/** Removes a date's own Zuweisung: the weekly version applies again. */
+export async function deleteAssignmentDay(
+  childId: string,
+  profileId: string,
+  dateIso: string,
+) {
+  await prisma.assignmentDay.deleteMany({
+    where: { childId, profileId, date: isoToDate(dateIso) },
+  });
+}
+
 /** Zuweisungen of one Schulbegleiter with one child, with their account. */
 export type AssignmentSourceWithProfile = AssignmentSource & {
   userId: string | null;

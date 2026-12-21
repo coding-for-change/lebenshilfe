@@ -2,6 +2,8 @@ import "server-only";
 
 import {
   AbsenceSchema,
+  AssignmentChangeSchema,
+  AssignmentDateSchema,
   AssignmentSchema,
   CreateChildSchema,
   WeeklyPlanSchema,
@@ -10,6 +12,7 @@ import {
   UpdateVertretungSchema,
   VertretungSchema,
   type AbsenceInput,
+  type AssignmentChangeInput,
   type AssignmentInput,
   type CreateChildInput,
   type WeeklyPlanInput,
@@ -56,6 +59,10 @@ import {
   loadScheduleSources,
   savePlanVersion,
   listPlanVersionsFrom,
+  listAssignmentPlanVersionsFrom,
+  saveAssignmentPlanVersion,
+  setAssignmentDay,
+  deleteAssignmentDay,
   setScheduleDay,
   deleteScheduleDay,
   findChildDayStatus,
@@ -98,9 +105,11 @@ import {
 } from "@/lib/dates";
 import { isBilledEntryType } from "./billed-entries";
 import {
+  planForDate,
   resolveDay,
   resolveRange,
   resolveRangeDays,
+  weekdayOfIso,
   type DayOverride,
 } from "@/lib/schedule";
 import {
@@ -455,6 +464,74 @@ export const ChildrenFacade = {
 
   async deleteAssignment(id: string) {
     await deleteAssignmentById(id);
+  },
+
+  /**
+   * Sets one Schulbegleiter's Zuweisung with a child on a date: all their
+   * windows of that date (none = not there).
+   * - "day": that date only; other dates and the weekly versions stay.
+   * - "from": that weekday in every week from the date on. The version in
+   *   effect then keeps its other weekdays; later versions are replaced
+   *   (`listAssignmentVersionsFrom` lists them first). Not in the past,
+   *   like the weekly Stundenplan: that would rewrite weeks already worked.
+   * Dates changed for one day keep their own Zuweisung, except the date
+   * itself.
+   */
+  async changeAssignment(input: AssignmentChangeInput) {
+    const parsed = AssignmentChangeSchema.parse(input);
+    const { childId, profileId, date } = parsed;
+    const blocks = parsed.blocks.map(({ startTime, endTime }) => ({
+      startTime,
+      endTime,
+    }));
+    if (parsed.scope === "day") {
+      await setAssignmentDay({ childId, profileId, date, blocks });
+      return;
+    }
+    if (date < todayIsoBerlin()) {
+      throw new UserError(
+        "„Ab diesem Datum“ darf nicht in der Vergangenheit liegen – einen vergangenen Tag ändern Sie mit „Nur dieser Tag“.",
+      );
+    }
+    const [source] = await loadAssignmentSources({
+      childIds: [childId],
+      profileId,
+    });
+    const weekday = weekdayOfIso(date);
+    const otherDays = (planForDate(source?.versions ?? [], date)?.blocks ?? [])
+      .filter((b) => b.weekday !== weekday)
+      .map((b) => ({
+        weekday: b.weekday,
+        startTime: b.startTime,
+        endTime: b.endTime,
+      }));
+    await saveAssignmentPlanVersion({
+      childId,
+      profileId,
+      validFrom: date,
+      blocks: [...otherDays, ...blocks.map((b) => ({ ...b, weekday }))],
+    });
+  },
+
+  /** Drops a date's own Zuweisung: the weekly version applies again. */
+  async resetAssignmentDay(childId: string, profileId: string, date: string) {
+    const parsed = AssignmentDateSchema.parse({ childId, profileId, date });
+    await deleteAssignmentDay(parsed.childId, parsed.profileId, parsed.date);
+  },
+
+  /** Start dates of the Zuweisung versions a change from `date` replaces. */
+  async listAssignmentVersionsFrom(
+    childId: string,
+    profileId: string,
+    date: string,
+  ) {
+    const parsed = AssignmentDateSchema.parse({ childId, profileId, date });
+    const rows = await listAssignmentPlanVersionsFrom(
+      parsed.childId,
+      parsed.profileId,
+      parsed.date,
+    );
+    return rows.map((r) => formatIsoDateUtc(r.validFrom));
   },
 
   // ---------------------------------------------------------------------

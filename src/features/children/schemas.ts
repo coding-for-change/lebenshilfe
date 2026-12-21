@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { IsoDate } from "@/lib/dates";
 import { entryVersionSchema } from "@/lib/entry-version";
 import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";
 import {
@@ -8,6 +9,7 @@ import {
   startTimeSchema,
 } from "@/lib/time-schema";
 import { SHORT_TEXT_MAX_LENGTH, tooLong } from "@/lib/text-limits";
+import { matchesTypedConfirmation } from "@/lib/typed-confirmation";
 
 const INVALID_TIME_ERROR = "Ungültige Uhrzeit (HH:MM).";
 const startTime = startTimeSchema(INVALID_TIME_ERROR);
@@ -279,3 +281,90 @@ export const HistoryQuerySchema = z.object({
   order: z.enum(["asc", "desc"]).default("desc"),
 });
 export type HistoryQuery = z.infer<typeof HistoryQuerySchema>;
+
+// ---------------------------------------------------------------------------
+// Deleting a child (#422)
+// ---------------------------------------------------------------------------
+
+/**
+ * The sentence an admin types before a child with anything stored about it
+ * (entries, Zuweisungen, Stundenplan, sick days, Vertretungen, requests) is
+ * deleted. The child's plan data goes with it; its entries stay in the
+ * database, but without the child no export bills them any more. The dialog
+ * shows the sentence and the server checks it again with
+ * `matchesChildDeletionConfirmation`.
+ */
+export const CHILD_DELETION_CONFIRMATION_PHRASE =
+  "Ich bestätige, dass das Kind gelöscht wird und seine Stunden danach nicht mehr abgerechnet werden können.";
+
+export const CHILD_DELETION_CONFIRMATION_MISMATCH =
+  "Bitte den Bestätigungssatz eingeben, um das Kind mit seinen Daten zu löschen.";
+
+/** True when `typed` is the confirmation sentence, give or take case, umlauts and spaces. */
+export function matchesChildDeletionConfirmation(
+  typed: string | null | undefined,
+): boolean {
+  return matchesTypedConfirmation(typed, CHILD_DELETION_CONFIRMATION_PHRASE);
+}
+
+export const DeleteChildSchema = z.object({
+  // Only required (and checked) when anything is stored about the child.
+  confirmation: z.string().max(500).optional(),
+});
+
+export type DeleteChildInput = z.infer<typeof DeleteChildSchema>;
+
+/** One month of a child's entries, which no export bills once the child is deleted. */
+export type ChildDeletionMonth = {
+  /** The first day of the month. */
+  month: IsoDate;
+  /**
+   * Minutes of signed work and indirect work, as the child's Einsatznachweis
+   * bills them: with the quarter hours, without "auffüllen".
+   */
+  signedMinutes: number;
+  /** Minutes of entries not signed yet, as recorded (not billed until signed). */
+  unsignedMinutes: number;
+};
+
+/**
+ * What deleting a child does, computed from the database when the dialog
+ * opens and again inside the deletion itself.
+ *
+ * Deleted with the child: its Zuweisungen, Stundenplan, sick days and
+ * planned Vertretungen. Kept, but no longer linked to the child: its entries
+ * (with their signatures) and the Vertretung and indirect-service requests
+ * assigned to it.
+ */
+export type ChildDeletionSummary = {
+  /** The live entries' hours per month, oldest first; empty without any. */
+  months: ChildDeletionMonth[];
+  entries: {
+    /** Every entry of the child, deleted ones and earlier versions included. */
+    total: number;
+    /** Of those, deleted entries and earlier versions of corrected ones. */
+    deleted: number;
+  };
+  assignments: number;
+  scheduleEntries: number;
+  sickDays: number;
+  vertretungen: number;
+  requests: { total: number; open: number };
+  /** False only when nothing but the child itself is stored. */
+  requiresTypedConfirmation: boolean;
+};
+
+/**
+ * The search parameter that opens a child's delete dialog on the children
+ * page (`?deleteChild=<child id>`). The page loads that child's deletion
+ * summary with it, so the dialog shows what the server counts, for that
+ * child only.
+ */
+export const DELETE_CHILD_PARAM = "deleteChild";
+
+/** The deletion summary the children page loaded for `?deleteChild=`. */
+export type ChildDeletion = {
+  childId: string;
+  /** Null when there is no such child. */
+  summary: ChildDeletionSummary | null;
+};

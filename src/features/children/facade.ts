@@ -22,6 +22,12 @@ import {
   type UpdateWorkEventInput,
   ExpectedRestoreWithdrawalsSchema,
   type ExpectedRestoreWithdrawals,
+  CHILD_DELETION_CONFIRMATION_MISMATCH,
+  DeleteChildSchema,
+  matchesChildDeletionConfirmation,
+  type ChildDeletionMonth,
+  type ChildDeletionSummary,
+  type DeleteChildInput,
 } from "./schemas";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
@@ -34,6 +40,9 @@ import {
   deleteAbsenceById,
   deleteAssignmentById,
   deleteChildById,
+  findChildDeletionImpact,
+  lockChildForDeletion,
+  runInChildDeletionTransaction,
   deleteScheduleById,
   deleteVertretungByChildAndDate,
   updateVertretungSubstituteForDate,
@@ -88,7 +97,8 @@ import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import type { RestoreWithdrawal } from "./restore-question";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
-import { parseIsoDate } from "@/lib/dates";
+import { parseIsoDate, type IsoDate } from "@/lib/dates";
+import { billedMinutes, type BilledEntry } from "@/lib/billed-minutes";
 import { isBilledEntryType } from "./billed-entries";
 
 function childFieldsFromCreate(input: CreateChildInput) {
@@ -325,6 +335,81 @@ async function withdrawCorrection(
   });
 }
 
+type ChildDeletionImpact = NonNullable<
+  Awaited<ReturnType<typeof findChildDeletionImpact>>
+>;
+
+/**
+ * The deletion summary of a child (#422): its live entries' hours per month,
+ * signed ones as the child's Einsatznachweis bills them (direct work with
+ * the quarter hours, indirect work without, each Schulbegleiter's overlapping
+ * entries of a day once; "auffüllen" is a choice of the export, not data),
+ * unsigned ones as recorded; and how much else goes or loses the child.
+ */
+function toChildDeletionSummary(
+  impact: ChildDeletionImpact,
+): ChildDeletionSummary {
+  type MonthEntries = Record<
+    "signedWork" | "signedIndirect" | "unsignedWork" | "unsignedIndirect",
+    BilledEntry[]
+  >;
+  const byMonth = new Map<IsoDate, MonthEntries>();
+  let deleted = 0;
+  for (const entry of impact.entries) {
+    if (entry.deleted) {
+      deleted += 1;
+      continue;
+    }
+    // Only work and indirect entries belong to a child; anything else would
+    // be billed by no export anyway.
+    if (!isBilledEntryType(entry.type)) continue;
+    const month = `${formatIsoDateUtc(entry.date).slice(0, 7)}-01` as IsoDate;
+    let entries = byMonth.get(month);
+    if (!entries) {
+      entries = {
+        signedWork: [],
+        signedIndirect: [],
+        unsignedWork: [],
+        unsignedIndirect: [],
+      };
+      byMonth.set(month, entries);
+    }
+    const signed = entry.signatureKey ? "signed" : "unsigned";
+    const kind = entry.type === "INDIRECT" ? "Indirect" : "Work";
+    entries[`${signed}${kind}`].push(entry);
+  }
+  const months: ChildDeletionMonth[] = [...byMonth]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, entries]) => ({
+      month,
+      signedMinutes:
+        billedMinutes(entries.signedWork, impact.quarterHours) +
+        billedMinutes(entries.signedIndirect),
+      unsignedMinutes:
+        billedMinutes(entries.unsignedWork) +
+        billedMinutes(entries.unsignedIndirect),
+    }));
+  const summary = {
+    months,
+    entries: { total: impact.entries.length, deleted },
+    assignments: impact.assignments,
+    scheduleEntries: impact.scheduleEntries,
+    sickDays: impact.sickDays,
+    vertretungen: impact.vertretungen,
+    requests: impact.requests,
+  };
+  return {
+    ...summary,
+    requiresTypedConfirmation:
+      summary.entries.total > 0 ||
+      summary.assignments > 0 ||
+      summary.scheduleEntries > 0 ||
+      summary.sickDays > 0 ||
+      summary.vertretungen > 0 ||
+      summary.requests.total > 0,
+  };
+}
+
 export const ChildrenFacade = {
   async list() {
     return listChildren();
@@ -358,8 +443,39 @@ export const ChildrenFacade = {
     return updateChild(id, childFieldsFromUpdate(parsed));
   },
 
-  async delete(id: string) {
-    await deleteChildById(id);
+  /**
+   * What deleting the child would delete or unlink (#422), for the delete
+   * dialog. Null when there is no such child.
+   */
+  async getDeletionSummary(id: string): Promise<ChildDeletionSummary | null> {
+    const impact = await findChildDeletionImpact(id);
+    return impact ? toChildDeletionSummary(impact) : null;
+  },
+
+  /**
+   * Deletes the child, with its Zuweisungen, Stundenplan, sick days and
+   * Vertretungen. Its entries stay, with their signatures but without the
+   * child, so no export bills them any more, and so do the requests assigned
+   * to it (#422; erasing them is #74). A child with anything stored about it
+   * goes only with the typed confirmation sentence in `input.confirmation`;
+   * this is checked here so no caller can skip it.
+   *
+   * One transaction, with the child and its entries locked first, so what is
+   * checked is exactly what the delete takes.
+   */
+  async delete(id: string, input: DeleteChildInput = {}) {
+    const parsed = DeleteChildSchema.parse(input);
+    const confirmed = matchesChildDeletionConfirmation(parsed.confirmation);
+    await runInChildDeletionTransaction(async (tx) => {
+      await lockChildForDeletion(id, tx);
+      const impact = await findChildDeletionImpact(id, tx);
+      if (!impact) throw new UserError("Kind nicht gefunden.");
+      const summary = toChildDeletionSummary(impact);
+      if (summary.requiresTypedConfirmation && !confirmed) {
+        throw new UserError(CHILD_DELETION_CONFIRMATION_MISMATCH);
+      }
+      await deleteChildById(id, tx);
+    });
   },
 
   async listAssignments(childId: string) {

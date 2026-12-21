@@ -636,3 +636,42 @@ export function asText(value: unknown): string {
     typeof v === "bigint" ? v.toString() : v,
   );
 }
+
+/** How long a write may take before it counts as waiting for a lock. */
+export const LOCK_WAIT_MS = 1000;
+
+/**
+ * Holds a lock in one transaction (`lock`, such as a deletion's
+ * lock…ForDeletion), runs `write` on another connection, and tells whether
+ * the write waited for the lock ("waiting") or went through at once
+ * ("done"). Releases the lock afterwards and returns the write's result.
+ */
+export async function writeWhileLocked<T>(
+  lock: (tx: Prisma.TransactionClient) => Promise<unknown>,
+  write: () => Promise<T>,
+) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let locked!: () => void;
+  const lockTaken = new Promise<void>((resolve) => (locked = resolve));
+  const holding = prisma.$transaction(
+    async (tx) => {
+      await lock(tx);
+      locked();
+      await released;
+    },
+    { timeout: 30_000 },
+  );
+  await lockTaken;
+
+  const writing = write();
+  const outcome = await Promise.race([
+    writing.then(() => "done" as const),
+    new Promise<"waiting">((resolve) =>
+      setTimeout(() => resolve("waiting"), LOCK_WAIT_MS),
+    ),
+  ]);
+  release();
+  await holding;
+  return { outcome, result: await writing };
+}

@@ -11,6 +11,7 @@ import type {
   AbsenceInput,
   AssignmentInput,
   CreateChildInput,
+  DeleteChildInput,
   ScheduleInput,
   UpdateChildInput,
   UpdateVertretungInput,
@@ -59,12 +60,16 @@ export const updateChildAction = serverAction(
   },
 );
 
-export const deleteChildAction = serverAction(async (id: string) => {
-  await requireAdmin();
-  await ChildrenFacade.delete(id);
-  revalidatePath(ROUTE);
-  return { success: true as const };
-});
+// `input.confirmation` is the sentence the admin typed; the deletion checks it
+// whenever anything besides the child itself is stored about it (#422).
+export const deleteChildAction = serverAction(
+  async (id: string, input?: DeleteChildInput) => {
+    await requireAdmin();
+    await ChildrenFacade.delete(id, input);
+    revalidatePath(ROUTE);
+    return { success: true as const };
+  },
+);
 
 export const createAssignmentAction = serverAction(
   async (input: AssignmentInput) => {

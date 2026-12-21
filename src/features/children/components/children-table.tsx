@@ -19,8 +19,10 @@ import { SearchableTable } from "@/components/searchable-table";
 import { ChildRowActions } from "./child-row-actions";
 import { ChildWizard } from "./child-wizard";
 import { ChildDetailSheet } from "./child-detail-sheet";
+import { DeleteChildDialog } from "./delete-child-dialog";
 import type { CostBearerOption } from "@/features/cost-bearers";
 import type { SchoolOption } from "@/features/schools";
+import { DELETE_CHILD_PARAM, type ChildDeletion } from "../schemas";
 import type { SerializedChild } from "../serialize";
 
 type SchoolAssistantOption = {
@@ -35,6 +37,8 @@ type Props = {
   schoolOptions: SchoolOption[];
   /** Show "Datenauskunft exportieren" (Hauptadmin only). */
   canExportData?: boolean;
+  /** The summary for the delete dialog, when the URL asks for one. */
+  deletion?: ChildDeletion | null;
 };
 
 export function ChildrenTable({
@@ -43,6 +47,7 @@ export function ChildrenTable({
   schoolAssistantOptions,
   schoolOptions,
   canExportData = false,
+  deletion = null,
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
@@ -117,6 +122,23 @@ export function ChildrenTable({
     [data, openChildId],
   );
 
+  // The child whose delete dialog is open. Opening it puts the child in the
+  // URL, so the page loads its deletion summary; the dialog shows a
+  // placeholder until it is there.
+  const [deletingChildId, setDeletingChildId] = useState<string | null>(
+    searchParams.get(DELETE_CHILD_PARAM),
+  );
+  const deletingChild = data.find((c) => c.id === deletingChildId) ?? null;
+  const openDelete = (childId: string) => {
+    setDeletingChildId(childId);
+    const params = new URLSearchParams({ [DELETE_CHILD_PARAM]: childId });
+    router.replace(`${pathname}?${params}`, { scroll: false });
+  };
+  const closeDelete = () => {
+    setDeletingChildId(null);
+    router.replace(pathname, { scroll: false });
+  };
+
   return (
     <>
       <PageSection
@@ -173,9 +195,8 @@ export function ChildrenTable({
                 meta={`Kostenträger: ${c.costBearer?.name ?? "—"}`}
                 action={
                   <ChildRowActions
-                    childId={c.id}
-                    childName={`${c.firstName} ${c.lastName}`}
                     onOpenDetails={() => setOpenChildId(c.id)}
+                    onDelete={() => openDelete(c.id)}
                   />
                 }
                 onClick={() => setOpenChildId(c.id)}
@@ -223,9 +244,8 @@ export function ChildrenTable({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <ChildRowActions
-                          childId={c.id}
-                          childName={`${c.firstName} ${c.lastName}`}
                           onOpenDetails={() => setOpenChildId(c.id)}
+                          onDelete={() => openDelete(c.id)}
                         />
                       </TableCell>
                     </TableRow>
@@ -276,6 +296,24 @@ export function ChildrenTable({
         onSchoolCreated={addSchoolOption}
         canExportData={canExportData}
       />
+
+      {deletingChildId !== null ? (
+        <DeleteChildDialog
+          open
+          onOpenChange={(next) => {
+            if (!next) closeDelete();
+          }}
+          childId={deletingChildId}
+          childName={
+            deletingChild
+              ? `${deletingChild.firstName} ${deletingChild.lastName}`
+              : "Das Kind"
+          }
+          summary={
+            deletion?.childId === deletingChildId ? deletion.summary : undefined
+          }
+        />
+      ) : null}
     </>
   );
 }

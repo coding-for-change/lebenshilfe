@@ -28,6 +28,7 @@ import {
   restoreWorkEventAsAdminAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
+import { CHILD_DELETION_CONFIRMATION_PHRASE } from "@/features/children/schemas";
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
 import { actAs, type TestUser } from "../session";
 import {
@@ -1376,7 +1377,11 @@ describeDb("Vertretung and indirect-service requests", () => {
         await resolveVertretungRequestAction(request.id, { childId: child.id }),
       );
       const entry = await prisma.event.findFirstOrThrow();
-      ok(await deleteChildAction(child.id));
+      ok(
+        await deleteChildAction(child.id, {
+          confirmation: CHILD_DELETION_CONFIRMATION_PHRASE,
+        }),
+      );
       // Deleting the child clears it on the request (an assigned request
       // carries it in resolvedChildId; matchedChildId was never set) and on
       // the entry, so the undo can only find the entry by its link.

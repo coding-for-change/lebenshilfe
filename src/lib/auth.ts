@@ -8,7 +8,7 @@ import { Role, SchulbegleiterStatus } from "@/generated/prisma";
 import { sendMail } from "./mail";
 import { renderEmail } from "./email/render";
 import { ResetPasswordEmail } from "./email/templates/reset-password-email";
-import { logger } from "@/lib/logger";
+import { errorFields, logger } from "@/lib/logger";
 import { haveIBeenPwned, twoFactor } from "better-auth/plugins";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import type { BetterAuthOptions } from "better-auth";
@@ -252,7 +252,7 @@ export const auth = betterAuth({
               // The account exists at this point; failing the request now would
               // only tell the person their sign-up failed when it did not.
               logger.error(
-                { err: error, userId: user.id },
+                { ...errorFields(error), userId: user.id },
                 "[auth] could not consume the invitation after sign-up",
               );
             }
@@ -281,7 +281,7 @@ export const auth = betterAuth({
           } catch (error) {
             // No matching profile (e.g. legacy invite without wizard data) — log and continue.
             logger.error(
-              { err: error, userId: user.id },
+              { ...errorFields(error), userId: user.id },
               "[auth] could not link Schulbegleiter profile",
             );
           }

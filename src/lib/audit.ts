@@ -133,6 +133,27 @@ function clip(value: string | null | undefined, max: number): string | null {
 }
 
 /**
+ * The row an entry becomes in the audit log, with IP address and browser
+ * clipped to their columns. Sign-in events log it when it cannot be written
+ * (src/lib/auth-audit.ts).
+ */
+export function auditLogRow(entry: AuditEntry, createdAt: Date) {
+  return {
+    createdAt,
+    actorUserId: entry.actor?.userId ?? null,
+    actorRole: entry.actor?.role ?? null,
+    action: entry.action,
+    objectType: entry.objectType ?? null,
+    objectId: entry.objectId ?? null,
+    childId: entry.childId ?? null,
+    subjectUserId: entry.subjectUserId ?? null,
+    ipAddress: clip(entry.ipAddress, MAX_IP),
+    userAgent: clip(entry.userAgent, MAX_USER_AGENT),
+    details: entry.details,
+  };
+}
+
+/**
  * Writes audit records with the caller's transaction client, so they commit
  * together with the change they describe. Records of one call keep their order.
  */
@@ -145,19 +166,7 @@ export async function recordAudit(
   // Server time in UTC (Prisma stores DateTime as UTC).
   const createdAt = new Date();
   await db.auditLog.createMany({
-    data: list.map((entry) => ({
-      createdAt,
-      actorUserId: entry.actor?.userId ?? null,
-      actorRole: entry.actor?.role ?? null,
-      action: entry.action,
-      objectType: entry.objectType ?? null,
-      objectId: entry.objectId ?? null,
-      childId: entry.childId ?? null,
-      subjectUserId: entry.subjectUserId ?? null,
-      ipAddress: clip(entry.ipAddress, MAX_IP),
-      userAgent: clip(entry.userAgent, MAX_USER_AGENT),
-      details: entry.details,
-    })),
+    data: list.map((entry) => auditLogRow(entry, createdAt)),
   });
 }
 

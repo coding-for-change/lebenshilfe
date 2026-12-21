@@ -1,9 +1,9 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useEffect, useId, useState, type FormEvent } from "react";
-import { Check } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { TypedConfirmationField } from "@/components/typed-confirmation-field";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,8 +13,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/utils";
 import {
@@ -88,8 +86,6 @@ function DeleteSchoolAssistantForm({
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [typed, setTyped] = useState("");
-  const inputId = useId();
-  const phraseId = useId();
 
   useEffect(() => {
     let cancelled = false;
@@ -204,37 +200,12 @@ function DeleteSchoolAssistantForm({
       ) : null}
 
       {summary?.requiresTypedConfirmation ? (
-        <div className="grid gap-2">
-          <Label htmlFor={inputId}>Zum Bestätigen diesen Satz eintippen:</Label>
-          <p
-            id={phraseId}
-            className="rounded-md border bg-muted px-3 py-2 text-sm font-medium break-words"
-          >
-            {DELETION_CONFIRMATION_PHRASE}
-          </p>
-          <Input
-            id={inputId}
-            name="confirmation"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            aria-describedby={phraseId}
-            disabled={busy}
-            // Keep the phone from changing the words.
-            autoComplete="off"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-          />
-          {phraseMatches ? (
-            <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-              <Check
-                className="size-4 text-primary"
-                aria-hidden
-              />
-              Satz stimmt überein.
-            </p>
-          ) : null}
-        </div>
+        <TypedConfirmationField
+          phrase={DELETION_CONFIRMATION_PHRASE}
+          value={typed}
+          onChange={setTyped}
+          disabled={busy}
+        />
       ) : null}
 
       <DialogFooter>

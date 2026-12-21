@@ -34,6 +34,7 @@ import {
   createUser,
   databaseSnapshot,
   describeDb,
+  legacyMoveToAnotherPerson,
   ok,
   resetDatabase,
   shownVersion,
@@ -654,21 +655,17 @@ describeDb("taking back a correction", () => {
 
   it("refuses when the correction moved the entry to another Schulbegleiter and the first one recorded the time again", async () => {
     // The rule is about the original's Schulbegleiter, whose signature comes
-    // back, not the correction's: an admin's correction can give the entry
-    // to someone else (review of #380, D2).
+    // back, not the correction's: an admin's correction could give the entry
+    // to someone else (review of #380, D2). Refused since 2026-12-21, but old
+    // corrections may still do so.
     const other = await createSchoolAssistant();
     await assign(childId, other.profile.id, 0);
     const original = await signedEntry();
-    actAs(admin);
-    ok(
-      await updateWorkEventAsAdminAction(original.id, {
-        version: await shownVersion(original.id),
-        userId: other.user.id,
-      }),
+    const correction = await legacyMoveToAnotherPerson(
+      original.id,
+      other.user.id,
+      admin,
     );
-    const correction = await prisma.event.findFirstOrThrow({
-      where: { replacesEventId: original.id },
-    });
     // The morning is gone from the first Schulbegleiter's app, so they
     // record it again.
     const again = await recordMorning();

@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { SignaturePadDialog } from "./signature-pad-dialog";
 import { submitMonthlyReportAction } from "../actions";
 import { entriesAwaitingConfirmationMessage } from "../entries-awaiting-confirmation";
+import { openRequestsMessage } from "../open-requests";
 import {
   MONTHS_LONG,
   WEEKDAYS_SHORT,
@@ -52,6 +53,12 @@ type Props = {
   awaitingConfirmationCount?: number;
   /** Leads to the confirmation of the open corrections. */
   onReviewCorrections?: () => void;
+  /**
+   * The Schulbegleiter's requests for days of the month that the admins have
+   * still to decide. The hand-over waits for them too (F11); the server
+   * refuses it as well.
+   */
+  openRequestCount?: number;
 };
 
 type Stage = "intro" | "sign" | "done";
@@ -65,6 +72,7 @@ export function HandoverDialog({
   substituteOn = [],
   awaitingConfirmationCount = 0,
   onReviewCorrections,
+  openRequestCount = 0,
 }: Props) {
   const [stage, setStage] = useState<Stage>("intro");
   const [supervisorName, setSupervisorName] = useState("");
@@ -117,6 +125,8 @@ export function HandoverDialog({
       count: events.length,
     };
   }, [events, isVertretung]);
+
+  const waiting = awaitingConfirmationCount > 0 || openRequestCount > 0;
 
   const reset = () => {
     setStage("intro");
@@ -172,17 +182,22 @@ export function HandoverDialog({
 
           {stage === "intro" && (
             <div className="space-y-4">
-              {awaitingConfirmationCount > 0 && (
+              {waiting && (
                 <div
                   role="alert"
                   className="space-y-3 rounded-xl border border-amber-200 bg-amber-500/10 p-4 text-sm text-amber-900"
                 >
-                  <p>
-                    {entriesAwaitingConfirmationMessage(
-                      awaitingConfirmationCount,
-                    )}
-                  </p>
-                  {onReviewCorrections && (
+                  {awaitingConfirmationCount > 0 && (
+                    <p>
+                      {entriesAwaitingConfirmationMessage(
+                        awaitingConfirmationCount,
+                      )}
+                    </p>
+                  )}
+                  {openRequestCount > 0 && (
+                    <p>{openRequestsMessage(openRequestCount)}</p>
+                  )}
+                  {awaitingConfirmationCount > 0 && onReviewCorrections && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -317,9 +332,7 @@ export function HandoverDialog({
                   Abbrechen
                 </Button>
                 <Button
-                  disabled={
-                    !supervisorName.trim() || awaitingConfirmationCount > 0
-                  }
+                  disabled={!supervisorName.trim() || waiting}
                   onClick={() => setSigOpen(true)}
                 >
                   Weiter zur Unterschrift

@@ -229,6 +229,16 @@ export function SchoolAssistantApp({
     [lockedMonthKeys],
   );
 
+  // The requests the admins have still to decide, of both kinds: the
+  // hand-over of their month waits for them (F11).
+  const openRequests = useMemo(
+    () => [
+      ...pendingVertretungRequests.filter((r) => r.status === "PENDING"),
+      ...pendingIndirectRequests,
+    ],
+    [pendingVertretungRequests, pendingIndirectRequests],
+  );
+
   const openNewEntry = () => {
     setNewEntryDate(selectedDate);
     setNewEntryOpen(true);
@@ -305,6 +315,7 @@ export function SchoolAssistantApp({
             substituteOn={substituteOn}
             entriesAwaitingConfirmation={awaitingConfirmation}
             onReviewCorrections={() => setConfirmDismissed(false)}
+            openRequests={openRequests}
           />
         );
     }

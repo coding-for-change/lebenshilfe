@@ -1207,6 +1207,11 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     await user.click(
       screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
     );
+    // At most 191 characters, like every other note (decided 2026-12-21).
+    expect(screen.getByLabelText("Notiz (optional)")).toHaveAttribute(
+      "maxLength",
+      "191",
+    );
     await user.type(screen.getByLabelText("Notiz (optional)"), "Arzttermin");
     await user.click(saveButton());
 

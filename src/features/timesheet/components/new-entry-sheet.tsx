@@ -1188,12 +1188,7 @@ export function NewEntrySheet({
                         </Label>
                         <Textarea
                           id="note"
-                          // A sick day's note keeps its own, longer limit.
-                          maxLength={
-                            type === EventType.SICK
-                              ? undefined
-                              : SHORT_TEXT_MAX_LENGTH
-                          }
+                          maxLength={SHORT_TEXT_MAX_LENGTH}
                           value={note}
                           onChange={(e) => setNote(e.target.value)}
                           placeholder={

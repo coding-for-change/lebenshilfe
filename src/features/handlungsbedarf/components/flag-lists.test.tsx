@@ -7,7 +7,10 @@ import type { ProblemFlag } from "../schemas";
 // an earlier day is told in the past tense and listed below today's and
 // upcoming items; a Stundenplan block without a Schulbegleiter is one item
 // with its open dates, checked from today to 365 days ahead, and the list
-// says so when the period reaches past either end.
+// says so when the period reaches past either end. Work outside the
+// Stundenplan and two Schulbegleiter at once (decided 2026-12-21) name the
+// Schulbegleiter, the day with its weekday, the times, and the plan compared
+// with: today's, as the Stundenplan keeps no history.
 
 vi.mock("@/features/children/actions", () => ({
   createVertretungAction: vi.fn(),
@@ -291,21 +294,29 @@ describe("OtherFlagsList", () => {
     expect(screen.queryByText(/Stundenplan-Blöcke/)).not.toBeInTheDocument();
   });
 
-  it("lists past over-Stundenplan hours below today's items", () => {
-    const over = (date: string): OtherFlag => ({
-      kind: "BOOKED_HOURS_OVER_SCHEDULE",
+  it("lists past work outside the Stundenplan below today's items", () => {
+    const outside = (date: string): OtherFlag => ({
+      kind: "WORK_OUTSIDE_SCHEDULE",
       date,
       childId: "c2",
       childName: "Ben Muster",
-      bookedMinutes: 300,
-      scheduledMinutes: 240,
+      workEventId: `e-${date}`,
+      sbUserId: "u1",
+      sbName: "Anna Schmidt",
+      startTime: "08:00",
+      endTime: "13:00",
+      minutesOutside: 60,
+      plan: {
+        kind: "blocks",
+        blocks: [{ startTime: "08:00", endTime: "12:00" }],
+      },
     });
     render(
       <OtherFlagsList
         flags={[
           unassigned(["2026-12-21"]),
-          over("2026-12-15"),
-          over("2026-12-17"),
+          outside("2026-12-15"),
+          outside("2026-12-17"),
           { kind: "MISSING_SCHWEIGEPFLICHT", childId: "c3", childName: "Lea" },
         ]}
         periodFrom="2026-12-14"
@@ -326,7 +337,7 @@ describe("OtherFlagsList", () => {
     ).toEqual(["Mia Beispiel", "Lea"]);
     expect(within(past).getAllByRole("listitem")).toHaveLength(2);
     expect(within(past).getAllByRole("listitem")[0]).toHaveTextContent(
-      "17.12.2026",
+      "Do 17.12.2026",
     );
   });
 
@@ -346,5 +357,186 @@ describe("OtherFlagsList", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(/ab heute geprüft/)).toBeInTheDocument();
+  });
+});
+
+describe("OtherFlagsList: work outside the Stundenplan and two at once", () => {
+  const day = { date: "2026-12-14", childId: "c1", childName: "Mia Testkind" };
+  const outside = {
+    kind: "WORK_OUTSIDE_SCHEDULE",
+    ...day,
+    workEventId: "e1",
+    sbUserId: "u1",
+    sbName: "Anna Schmidt",
+  } as const;
+  const early = {
+    ...outside,
+    startTime: "07:45",
+    endTime: "10:00",
+    minutesOutside: 15,
+    plan: {
+      kind: "blocks",
+      blocks: [{ startTime: "08:00", endTime: "12:00" }],
+    },
+  } satisfies OtherFlag;
+  const together = {
+    kind: "TWO_SCHULBEGLEITER_AT_ONCE",
+    ...day,
+    schulbegleiter: [
+      { userId: "u1", name: "Anna Schmidt" },
+      { userId: "u2", name: "Ben Kurz" },
+    ],
+    sharedTime: [
+      { startTime: "09:00", endTime: "10:00" },
+      { startTime: "11:00", endTime: "12:00" },
+    ],
+  } satisfies OtherFlag;
+  const flags: OtherFlag[] = [
+    early,
+    {
+      ...outside,
+      startTime: "08:00",
+      endTime: "15:00",
+      minutesOutside: 60,
+      plan: {
+        kind: "blocks",
+        blocks: [
+          { startTime: "08:00", endTime: "12:00" },
+          { startTime: "13:00", endTime: "15:00" },
+        ],
+      },
+    },
+    {
+      ...outside,
+      startTime: "08:00",
+      endTime: "12:00",
+      minutesOutside: 240,
+      plan: { kind: "none" },
+    },
+    {
+      ...outside,
+      startTime: "08:00",
+      endTime: "09:15",
+      minutesOutside: 75,
+      plan: { kind: "holiday", name: "Herbstferien" },
+    },
+    {
+      ...outside,
+      startTime: "08:00",
+      endTime: "08:01",
+      minutesOutside: 1,
+      plan: { kind: "holiday", name: null },
+    },
+    together,
+  ];
+
+  it("names the Schulbegleiter, the times, the minutes outside and the plan compared with", () => {
+    render(
+      <OtherFlagsList
+        flags={flags}
+        periodFrom="2026-12-14"
+        periodTo={TODAY}
+        today={TODAY}
+      />,
+    );
+
+    expect(hints()).toEqual([
+      "Anna Schmidt · 07:45–10:00 · 15 Min. außerhalb (aktueller Plan 08:00–12:00)",
+      "Anna Schmidt · 08:00–15:00 · 1 Std. außerhalb (aktueller Plan 08:00–12:00, 13:00–15:00)",
+      "Anna Schmidt · 08:00–12:00 · 4 Std. außerhalb (aktuell kein Stundenplan)",
+      "Anna Schmidt · 08:00–09:15 · 1 Std. 15 Min. außerhalb, schulfrei (Herbstferien)",
+      "Anna Schmidt · 08:00–08:01 · 1 Min. außerhalb, schulfrei",
+      "Anna Schmidt und Ben Kurz · gleichzeitig 09:00–10:00, 11:00–12:00",
+    ]);
+  });
+
+  it("lists today's items first, then the past days, the most recent first", () => {
+    render(
+      <OtherFlagsList
+        flags={[
+          { ...early, date: "2026-12-15", childName: "Ben Muster" },
+          { ...early, date: TODAY },
+          { ...together, date: "2026-12-15" },
+          { ...together, date: "2026-12-18" },
+        ]}
+        periodFrom="2026-12-14"
+        periodTo="2026-12-28"
+        today={TODAY}
+      />,
+    );
+
+    const group = (name: string) =>
+      within(screen.getByRole("heading", { name }).parentElement as HTMLElement)
+        .getAllByRole("listitem")
+        .map((item) => item.querySelector(".tabular-nums")?.textContent);
+    expect(group("Heute und demnächst (1)")).toEqual(["Mo 21.12.2026"]);
+    expect(group("Vergangene Tage (3)")).toEqual([
+      "Di 15.12.2026",
+      "Fr 18.12.2026",
+      "Di 15.12.2026",
+    ]);
+  });
+
+  it("gives the weekday to these items only: an unstaffed block keeps its own dates", () => {
+    render(
+      <OtherFlagsList
+        flags={[
+          {
+            kind: "SCHEDULE_BLOCK_UNASSIGNED",
+            date: TODAY,
+            dates: [TODAY, "2026-12-28"],
+            weekday: 0,
+            childId: "c2",
+            childName: "Ben Muster",
+            startTime: "08:00",
+            endTime: "12:00",
+          },
+          {
+            kind: "SCHEDULE_BLOCK_UNASSIGNED",
+            date: "2026-12-23",
+            dates: ["2026-12-23"],
+            weekday: 2,
+            childId: "c3",
+            childName: "Lea Probe",
+            startTime: "08:00",
+            endTime: "12:00",
+          },
+          { ...early, date: TODAY },
+          { ...together, date: TODAY },
+        ]}
+        periodFrom={TODAY}
+        periodTo="2026-12-28"
+        today={TODAY}
+      />,
+    );
+
+    expect(
+      screen
+        .getAllByRole("listitem")
+        .map((item) => item.querySelector(".tabular-nums")?.textContent),
+    ).toEqual([
+      "ab 21.12.2026",
+      "23.12.2026",
+      "Mo 21.12.2026",
+      "Mo 21.12.2026",
+    ]);
+  });
+
+  it("shows the child, the day with its weekday and what kind of item it is", () => {
+    render(
+      <OtherFlagsList
+        flags={flags}
+        periodFrom="2026-12-14"
+        periodTo={TODAY}
+        today={TODAY}
+      />,
+    );
+
+    const [first] = screen.getAllByRole("listitem");
+    expect(first).toHaveTextContent("Mia Testkind");
+    expect(first).toHaveTextContent("Mo 14.12.2026");
+    expect(screen.getAllByText("Außerhalb Stundenplan")).toHaveLength(5);
+    expect(screen.getAllByText("Zwei SB gleichzeitig")).toHaveLength(1);
+    expect(screen.queryAllByRole("link")).toEqual([]);
   });
 });

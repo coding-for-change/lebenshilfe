@@ -1,10 +1,23 @@
+/** A time of day span, "HH:MM" to "HH:MM". */
+export type TimeSpan = { startTime: string; endTime: string };
+
+/**
+ * What a child's day looked like for WORK_OUTSIDE_SCHEDULE: today's
+ * Stundenplan blocks of its weekday, none, or a holiday of the child's school.
+ */
+export type DayPlan =
+  | { kind: "blocks"; blocks: TimeSpan[] }
+  | { kind: "none" }
+  | { kind: "holiday"; name: string | null };
+
 export type ProblemFlag =
   | SbSickNoSubstituteFlag
   | ChildAbsentWorkBookedFlag
   | ChildAbsentInfoFlag
   | SubstituteAlsoSickFlag
   | ScheduleBlockUnassignedFlag
-  | BookedHoursOverScheduleFlag
+  | WorkOutsideScheduleFlag
+  | TwoSchulbegleiterAtOnceFlag
   | MissingSchweigepflichtFlag;
 
 /**
@@ -83,18 +96,46 @@ export type ScheduleBlockUnassignedFlag = {
 };
 
 /**
- * Weiterer Fall: total daily WORK minutes booked for a child noticeably exceed
- * the scheduled minutes for that weekday (tolerance: 30 min/day).
+ * Weiterer Fall: a Schulbegleiter's live entry of direct work for a child
+ * (a Vertretung included) with time outside the child's Stundenplan blocks of
+ * that weekday; one minute counts. A day without any block, or a public or
+ * school holiday of the child's school, is outside in full. Compared with
+ * today's Stundenplan, which keeps no history. One flag per entry.
  */
-export type BookedHoursOverScheduleFlag = {
-  kind: "BOOKED_HOURS_OVER_SCHEDULE";
+export type WorkOutsideScheduleFlag = {
+  kind: "WORK_OUTSIDE_SCHEDULE";
   date: string;
   childId: string;
   childName: string;
-  /** Summed WORK minutes for this (child, date) across all SBs. */
-  bookedMinutes: number;
-  /** Summed Schedule minutes for the child's weekday. */
-  scheduledMinutes: number;
+  workEventId: string;
+  sbUserId: string;
+  sbName: string;
+  /** The entry's time, as booked. */
+  startTime: string;
+  endTime: string;
+  /** Minutes of the entry outside the plan of its day. */
+  minutesOutside: number;
+  /** The plan of that day it was compared with. */
+  plan: DayPlan;
+};
+
+/**
+ * Weiterer Fall: two different Schulbegleiter have live direct work for the
+ * same child at the same time (touching ends don't count). Allowed, but shown
+ * to an admin. One flag per pair and day.
+ */
+export type TwoSchulbegleiterAtOnceFlag = {
+  kind: "TWO_SCHULBEGLEITER_AT_ONCE";
+  date: string;
+  childId: string;
+  childName: string;
+  /** The two Schulbegleiter, by name. */
+  schulbegleiter: [
+    { userId: string; name: string },
+    { userId: string; name: string },
+  ];
+  /** The time both were with the child that day, earliest first. */
+  sharedTime: TimeSpan[];
 };
 
 /**

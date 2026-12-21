@@ -107,12 +107,14 @@ export default async function HandlungsbedarfPage({
       {
         kind:
           | "SCHEDULE_BLOCK_UNASSIGNED"
-          | "BOOKED_HOURS_OVER_SCHEDULE"
+          | "WORK_OUTSIDE_SCHEDULE"
+          | "TWO_SCHULBEGLEITER_AT_ONCE"
           | "MISSING_SCHWEIGEPFLICHT";
       }
     > =>
       f.kind === "SCHEDULE_BLOCK_UNASSIGNED" ||
-      f.kind === "BOOKED_HOURS_OVER_SCHEDULE" ||
+      f.kind === "WORK_OUTSIDE_SCHEDULE" ||
+      f.kind === "TWO_SCHULBEGLEITER_AT_ONCE" ||
       f.kind === "MISSING_SCHWEIGEPFLICHT",
   );
 

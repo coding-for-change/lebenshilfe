@@ -150,11 +150,11 @@ export async function findAllAssignments() {
 }
 
 /**
- * All WORK events touching a child in the range. Returned with startTime/endTime
- * so the facade can sum daily minutes per (child, date) and compare against
- * Schedule minutes. A year holds thousands of them, so they come without the
- * child's name: the facade names a flagged child from its Stundenplan, or
- * with findChildNames.
+ * The live direct work for a child in the range: WORK entries with a child,
+ * Vertretungen included, not deleted (a withdrawn or replaced version is
+ * deleted, so each entry counts once), signed or not. Pool work has no child.
+ * A year holds thousands of them, so they come without names: the facade
+ * names the flagged ones (findChildrenWithWorkInRange, findUserNames).
  */
 export async function findChildWorkEventsInRange(from: Date, to: Date) {
   return prisma.event.findMany({
@@ -165,7 +165,9 @@ export async function findChildWorkEventsInRange(from: Date, to: Date) {
       childId: { not: null },
     },
     select: {
+      id: true,
       childId: true,
+      userId: true,
       date: true,
       startTime: true,
       endTime: true,
@@ -173,12 +175,48 @@ export async function findChildWorkEventsInRange(from: Date, to: Date) {
   });
 }
 
-/** The names of the given children. */
-export async function findChildNames(ids: string[]) {
-  if (ids.length === 0) return [];
+/**
+ * The children with live direct work in the range, with their names and the
+ * holidays of their school's plan that touch the range. A child without a
+ * school, or a school without a plan, has no holidays.
+ */
+export async function findChildrenWithWorkInRange(from: Date, to: Date) {
   return prisma.child.findMany({
+    where: {
+      events: {
+        some: {
+          type: EventType.WORK,
+          deleted: false,
+          date: { gte: from, lte: to },
+        },
+      },
+    },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      school: {
+        select: {
+          holidayPlan: {
+            select: {
+              holidays: {
+                where: { startDate: { lte: to }, endDate: { gte: from } },
+                select: { name: true, startDate: true, endDate: true },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+}
+
+/** The names of the given users. */
+export async function findUserNames(ids: string[]) {
+  if (ids.length === 0) return [];
+  return prisma.user.findMany({
     where: { id: { in: ids } },
-    select: { id: true, firstName: true, lastName: true },
+    select: { id: true, name: true },
   });
 }
 

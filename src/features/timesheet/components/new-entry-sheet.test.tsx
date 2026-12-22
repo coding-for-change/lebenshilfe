@@ -1158,15 +1158,18 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     );
     expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
     expect(screen.getByLabelText(/^Ende/)).toHaveValue("10:00");
-    // The hint comes with the lookup of the filled-in name, which must not
-    // move the filled-in block.
+    // The block's hint comes with the block, not with the lookup of the
+    // filled-in name (#465), and that lookup must not move the block.
     expect(
-      await screen.findByText(/Vorviertelstunde genehmigt · Abrechnung/),
+      screen.getByText(/Vorviertelstunde genehmigt · Abrechnung/),
     ).toHaveTextContent("Vorviertelstunde genehmigt · Abrechnung ab 07:45.");
-    expect(save.lookupVertretungPrefill).toHaveBeenLastCalledWith({
-      name: "Mia Vertretungskind",
-      date: TUESDAY,
-    });
+    await waitFor(() =>
+      expect(save.lookupVertretungPrefill).toHaveBeenLastCalledWith({
+        name: "Mia Vertretungskind",
+        date: TUESDAY,
+      }),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
     expect(screen.getByLabelText(/^Ende/)).toHaveValue("10:00");
 
@@ -1719,6 +1722,204 @@ describe.each(NON_BERLIN_TIME_ZONES)(
     });
   },
 );
+
+// #465: the quarter hours count once per day, before the child's earliest
+// start and after its latest end. The hint of a filled-in or picked Vertretung
+// block follows that, as for direct work.
+describe("NewEntrySheet: the quarter-hour hint of a planned Vertretung's blocks", () => {
+  const block = (id: string, startTime: string, endTime: string) => ({
+    id,
+    date: TUESDAY,
+    childId: "mia",
+    childName: "Mia Vertretungskind",
+    startTime,
+    endTime,
+    vorviertelstunde: true,
+    nachviertelstunde: true,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    save.lookupVertretungPrefill.mockResolvedValue({
+      ok: true,
+      data: {
+        matched: true,
+        startTime: "08:00",
+        endTime: "12:00",
+        vorviertelstunde: true,
+        nachviertelstunde: true,
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("shows each quarter hour only on the block where the export adds it", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        block("block-1", "08:00", "10:00"),
+        block("block-2", "11:00", "12:00"),
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(await screen.findByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Vorviertelstunde genehmigt · Abrechnung ab 07:45.",
+    );
+
+    await user.click(screen.getByRole("button", { name: /11:00–12:00/ }));
+
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Nachviertelstunde genehmigt · Abrechnung bis 12:15.",
+    );
+    expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(1);
+    expect(screen.getByText("(ohne ¼-Std.)").parentElement).toHaveTextContent(
+      "Ende",
+    );
+  });
+
+  // The lookup of the filled-in name answers with the child's whole
+  // Stundenplan day, which gets both quarter hours. It must not give them to
+  // the block, and the block's hint must not wait for it.
+  it.each([
+    ["answers with the child's whole day", () => {}],
+    [
+      "fails",
+      () =>
+        save.lookupVertretungPrefill.mockRejectedValue(new Error("offline")),
+    ],
+  ])(
+    "keeps the filled-in block's quarter hour when the lookup of its name %s",
+    async (_, lookup) => {
+      lookup();
+      const user = userEvent.setup();
+      const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+        substituteOn: [
+          block("block-1", "08:00", "10:00"),
+          block("block-2", "11:00", "12:00"),
+        ],
+      });
+      sheet.openOn(TUESDAY);
+      await user.click(screen.getByRole("button", { name: "Vertretung" }));
+      await waitFor(() =>
+        expect(save.lookupVertretungPrefill).toHaveBeenCalledWith({
+          name: "Mia Vertretungskind",
+          date: TUESDAY,
+        }),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+      expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+      expect(screen.getByLabelText(/^Ende/)).toHaveValue("10:00");
+      expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+        "Vorviertelstunde genehmigt · Abrechnung ab 07:45.",
+      );
+      expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(1);
+      expect(screen.getByText("(ohne ¼-Std.)").parentElement).toHaveTextContent(
+        "Start",
+      );
+    },
+  );
+
+  // The export bills the day's entries, so the earlier block keeps the
+  // quarter hour before once it has an entry and is no longer offered.
+  it("gives the later block only the quarter hour after once the earlier block has an entry", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        block("block-1", "08:00", "10:00"),
+        block("block-2", "11:00", "12:00"),
+      ],
+      events: [
+        {
+          id: "entry-1",
+          type: "WORK",
+          date: day(TUESDAY),
+          childId: "mia",
+          startTime: "08:00",
+          endTime: "10:00",
+        },
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
+    expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:00");
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Nachviertelstunde genehmigt · Abrechnung bis 12:15.",
+    );
+    expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(1);
+    expect(screen.getByText("(ohne ¼-Std.)").parentElement).toHaveTextContent(
+      "Ende",
+    );
+  });
+
+  it("gives both quarter hours to a Vertretung with a single block", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [block("block-1", "08:00", "12:00")],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Vor- & Nachviertelstunde genehmigt · Abrechnung 07:45–12:15.",
+    );
+    expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(2);
+  });
+
+  // A block's quarter hours belong to its child: another name typed in its
+  // place gets only what the lookup says for that name.
+  it("drops the block's quarter hour when another name is typed", async () => {
+    save.lookupVertretungPrefill.mockImplementation(
+      async ({ name }: { name: string }) => ({
+        ok: true,
+        data:
+          name === "Mia Vertretungskind"
+            ? {
+                matched: true,
+                startTime: "08:00",
+                endTime: "12:00",
+                vorviertelstunde: true,
+                nachviertelstunde: true,
+              }
+            : { matched: false },
+      }),
+    );
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        block("block-1", "08:00", "10:00"),
+        block("block-2", "11:00", "12:00"),
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    await user.click(screen.getByRole("button", { name: /11:00–12:00/ }));
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Nachviertelstunde genehmigt · Abrechnung bis 12:15.",
+    );
+
+    const name = screen.getByLabelText("Name des Kindes");
+    await user.clear(name);
+    await user.type(name, "Max Muster");
+    await waitFor(() =>
+      expect(save.lookupVertretungPrefill).toHaveBeenLastCalledWith({
+        name: "Max Muster",
+        date: TUESDAY,
+      }),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    expect(screen.queryByText(/genehmigt · Abrechnung/)).toBeNull();
+    expect(screen.queryByText("(ohne ¼-Std.)")).toBeNull();
+  });
+});
 
 // The Stundenplan fills in the time of direct work. The quarter hours are shown
 // as a hint, for the child's earliest start and latest end of the day only, and

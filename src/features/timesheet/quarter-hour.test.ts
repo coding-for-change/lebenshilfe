@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { shiftTime as billedTime } from "@/lib/dates";
-import { quarterHourHint } from "./quarter-hour";
+import { quarterHourHint, quarterHoursOfBlock } from "./quarter-hour";
 
 // The Vor-/Nachviertelstunde hint in the Schulbegleiter's form. It only shows
 // the span the Kostenträger export will bill; the stored times stay as entered.
@@ -36,8 +36,9 @@ describe("quarterHourHint", () => {
   // This compares the hint's widening with shiftTime, which the export uses
   // too (one copy since #399), one block at a time. The rule that matters for
   // billing, ±15 once per day on the child's earliest start and latest end
-  // (not on every block of a split day), lives in tab-day.tsx
-  // (workBoundsByChild, isEarliest/isLatest) and is not tested here.
+  // (not on every block of a split day), is quarterHoursOfBlock below for the
+  // entry form; the day view keeps its own copy in tab-day.tsx
+  // (workBoundsByChild, isEarliest/isLatest).
   it("widens like the export's shiftTime, clamped to the day", () => {
     const blocks = [
       ["08:00", "12:00"],
@@ -63,5 +64,48 @@ describe("quarterHourHint", () => {
     expect(quarterHourHint(false, true, "20:00", "23:50")?.billed).toBe(
       "bis 24:00",
     );
+  });
+});
+
+// The export adds the quarter hours once per day, on the child's earliest
+// start and latest end, never per block (#465).
+describe("quarterHoursOfBlock", () => {
+  const both = { before: true, after: true };
+  const span = (startTime: string, endTime: string) => ({ startTime, endTime });
+  // In no particular order, as the planned blocks may come.
+  const day = [
+    span("13:00", "15:30"),
+    span("08:00", "10:00"),
+    span("10:30", "12:00"),
+  ];
+
+  it("gives a single block both approved quarter hours", () => {
+    const block = span("08:00", "12:00");
+    expect(quarterHoursOfBlock(both, [block], block)).toEqual(both);
+  });
+
+  it.each([
+    [
+      "the earliest block only the quarter hour before",
+      day[1],
+      { before: true, after: false },
+    ],
+    ["a block in between none", day[2], { before: false, after: false }],
+    [
+      "the latest block only the quarter hour after",
+      day[0],
+      { before: false, after: true },
+    ],
+  ])("gives %s", (_, block, expected) => {
+    expect(quarterHoursOfBlock(both, day, block)).toEqual(expected);
+  });
+
+  it("gives no quarter hour that is not approved", () => {
+    expect(
+      quarterHoursOfBlock({ before: false, after: true }, day, day[1]),
+    ).toEqual({ before: false, after: false });
+    expect(
+      quarterHoursOfBlock({ before: true, after: false }, day, day[0]),
+    ).toEqual({ before: false, after: false });
   });
 });

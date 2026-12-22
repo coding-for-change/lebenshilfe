@@ -131,6 +131,35 @@ describe("summarize", () => {
       "  - Attempt 1: `(interrupted, no error message)`",
     );
   });
+
+  it("escapes each backslash in a title too, so it shows as written and a pipe after it cannot break the table", () => {
+    // The title is: matches C:\path or a \| b
+    const escaped = testCase("matches C:\\path or a \\| b", "skipped", [
+      { status: "skipped" },
+    ]);
+
+    const { markdown } = summarize([escaped], "failed");
+
+    // In the Markdown: matches C:\\path or a \\\| b
+    expect(markdown).toContain(
+      "› matches C:\\\\path or a \\\\\\| b | skipped | skipped |",
+    );
+    expect(markdown).toContain(
+      "- **[phone-schulbegleiter] record-work.spec.ts › matches C:\\\\path or a \\\\\\| b**",
+    );
+  });
+
+  it("shows an attempt's error as it is: a code span in a list, where a pipe or a backslash needs no escape", () => {
+    // The error is: Expected: "a | b" at /\d+/
+    const piped = testCase("piped error", "flaky", [
+      { status: "failed", error: { message: 'Expected: "a | b" at /\\d+/' } },
+      { status: "passed" },
+    ]);
+
+    expect(summarize([piped], "failed").markdown).toContain(
+      '  - Attempt 1: `Expected: "a | b" at /\\d+/`',
+    );
+  });
 });
 
 describe("E2eSummaryReporter", () => {

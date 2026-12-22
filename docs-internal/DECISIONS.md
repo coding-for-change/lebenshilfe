@@ -552,6 +552,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Not recorded.
 - **Status:** Built in [#533].
 
+### A new Schulbegleiter stays saved when the invitation mail fails
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** Creating a Schulbegleiter saves the profile, then sends the invitation. When the mail can't be sent (mail server down, address refused), the profile stays. The admin reads „<Name> wurde gespeichert, aber die Einladung konnte nicht gesendet werden. Bitte „Einladung erneut senden“ nutzen.“ instead of the generic error, and the list shows the new person. „Einladung erneut senden“ then sends a new link, which replaces the one that never went out. The server log gets the error's name and code, never the address or the provider's message. Creating the same person again still answers „Ein Schulbegleiter mit dieser E-Mail existiert bereits.“: the other option, a second „Erstellen“ that only sends the invitation, was not chosen.
+- **Why:** Honest and simpler: it reuses the resend that exists, where the generic error suggested that nothing was saved.
+- **Status:** Built in #TBD ([#435]).
+
 ## 8. Data protection
 
 ### Data-subject export for the Hauptadmin
@@ -925,6 +932,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#424]: https://github.com/coding-for-change/lebenshilfe/issues/424
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
 [#432]: https://github.com/coding-for-change/lebenshilfe/issues/432
+[#435]: https://github.com/coding-for-change/lebenshilfe/issues/435
 [#444]: https://github.com/coding-for-change/lebenshilfe/issues/444
 [#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
 [#452]: https://github.com/coding-for-change/lebenshilfe/issues/452

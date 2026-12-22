@@ -31,6 +31,22 @@ describe("validateWizardStep", () => {
       ).toEqual({ firstName: "Vorname fehlt.", lastName: "Nachname fehlt." });
     });
 
+    // A child's first and last name hold at most 100 characters (#442).
+    it.each([
+      ["firstName", "Der Vorname ist zu lang (höchstens 100 Zeichen)."],
+      ["lastName", "Der Nachname ist zu lang (höchstens 100 Zeichen)."],
+    ] as const)(
+      "refuses a %s longer than 100 characters, in German",
+      (field, message) => {
+        expect(validateWizardStep(0, form({ [field]: "x".repeat(100) }))).toBe(
+          null,
+        );
+        expect(
+          validateWizardStep(0, form({ [field]: "x".repeat(101) })),
+        ).toEqual({ [field]: message });
+      },
+    );
+
     it("does not look at the fields of later steps", () => {
       expect(
         validateWizardStep(0, form({ approvedDirectHours: "99999" })),

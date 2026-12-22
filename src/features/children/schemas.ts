@@ -98,9 +98,20 @@ const kindFieldsCreateSchema = kindFieldsSchema.extend({
   schweigepflichtsentbindung: z.boolean().default(false),
 });
 
+/** The most characters a child's first or last name may have (#442). */
+const CHILD_NAME_MAX_LENGTH = 100;
+
 const stammdatenSchema = z.object({
-  firstName: z.string().trim().min(1, "Vorname fehlt.").max(100),
-  lastName: z.string().trim().min(1, "Nachname fehlt.").max(100),
+  firstName: z
+    .string()
+    .trim()
+    .min(1, "Vorname fehlt.")
+    .max(CHILD_NAME_MAX_LENGTH, tooLong("Der Vorname", CHILD_NAME_MAX_LENGTH)),
+  lastName: z
+    .string()
+    .trim()
+    .min(1, "Nachname fehlt.")
+    .max(CHILD_NAME_MAX_LENGTH, tooLong("Der Nachname", CHILD_NAME_MAX_LENGTH)),
 });
 
 export const BasicInfoStepSchema = stammdatenSchema;

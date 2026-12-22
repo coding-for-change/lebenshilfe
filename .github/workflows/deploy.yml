@@ -4,10 +4,11 @@ name: Deploy
 # (starts the inactive blue/green slot, waits for the health check, switches Caddy). The server side (compose file, secrets, Caddy) lives in infra-v2,
 # role `lebenshilfe`.
 #
-# Production deploys run only from main: on a push to main, or when started by hand on
-# main. A run started by hand on any other branch or on a tag fails in its first job and
-# builds and deploys nothing. The deploy job also runs in the GitHub environment
-# `production`, whose branch rule (in the repository settings) allows only main.
+# Production deploys are started by hand only, never by a merge: Actions -> Deploy ->
+# Run workflow, on main. A run started on any other branch or on a tag fails in its first
+# job and builds and deploys nothing. The deploy job runs in the GitHub environment
+# `production` (repository settings): its branch rule allows only main, and it waits for
+# the developer's approval before anything goes live.
 #
 # The app's domain points at the infra-v2 server, so every deploy goes live. The old VPS
 # gets no new versions any more.
@@ -22,8 +23,6 @@ name: Deploy
 # job starts infra-v2's deploy-dispatch.yml through the API and waits for it. The deploy
 # logs stay in infra-v2.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 env:

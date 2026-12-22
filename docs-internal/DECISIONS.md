@@ -488,7 +488,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-22
 - **Decision:** When an admin changes or deletes something that was deleted meanwhile (in another tab or by another admin), nothing changes and the app says so; it never answers with a quiet success or the generic error. The message names what is gone and, in the child's calendar, asks to reload the view: "Zuweisung nicht gefunden. Bitte die Ansicht neu laden.", likewise for a Stundenplan entry, a sick day ("Krankheitstag …") and a Vertretung. The same holds for a record that something new is added to or names: a holiday for a deleted plan ("Ferienplan nicht gefunden."), a Zuweisung or Vertretung for a deleted child ("Kind nicht gefunden.") or a deleted Schulbegleiter ("Der ausgewählte Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden."). The check holds until the change is saved, so a deletion at the same moment is caught too. Deleting a child, a holiday plan or a pool that is gone, and changing or deleting a holiday, already answered this way.
 - **Why:** Nothing is lost, but a generic error doesn't tell the admin that someone else changed the data, and a quiet success would hide it.
-- **Status:** Built in #TBD ([#449]); the workshop part of [#449] in #578, schools and cost bearers in #576 ([#417]). Still the generic error: a new Stundenplan entry, sick day or admin's entry for a child deleted meanwhile.
+- **Status:** Built in [#588] ([#449]); the workshop part of [#449] in #578, schools and cost bearers in #576 ([#417]). Still the generic error: a new Stundenplan entry, sick day or admin's entry for a child deleted meanwhile.
 
 ## 6. Handlungsbedarf and email notifications
 
@@ -1029,3 +1029,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
 [#582]: https://github.com/coding-for-change/lebenshilfe/pull/582
 [#583]: https://github.com/coding-for-change/lebenshilfe/pull/583
+[#588]: https://github.com/coding-for-change/lebenshilfe/pull/588

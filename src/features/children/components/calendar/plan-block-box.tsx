@@ -189,6 +189,7 @@ export function PlanBlockBox({
           </div>
           <BlockPeople people={people} />
           <FillDeviationLines fills={fills} />
+          <PersonMissingLines people={people} />
           {entries.length > 0 ? (
             <div className="border-t pt-2">
               <EntryList entries={entries} />
@@ -245,5 +246,30 @@ function BlockPeople({ people }: { people: BlockPerson[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * "Ohne Eintrag von Anna: 08:00–10:00 Uhr" for each Schulbegleiter whose
+ * time is over without an entry of their own, also when someone else's
+ * entry fills the block.
+ */
+export function PersonMissingLines({ people }: { people: BlockPerson[] }) {
+  const missing = people.filter((p) => p.missing.length > 0);
+  if (missing.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-0.5">
+      {missing.map((p) => (
+        <div
+          key={`${p.vertretung}|${p.name}`}
+          className="text-xs font-medium text-red-600 dark:text-red-400"
+        >
+          Ohne Eintrag von {p.name}:{" "}
+          <span className="tabular-nums">
+            {p.missing.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr
+          </span>
+        </div>
+      ))}
+    </div>
   );
 }

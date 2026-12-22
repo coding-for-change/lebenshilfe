@@ -2,6 +2,7 @@ import {
   entryOnlyRanges,
   fillPlanBlock,
   intersectSpans,
+  missingEntrySpans,
   overlaps,
   type DayTint as CalendarTint,
   type Fill,
@@ -24,6 +25,7 @@ import type {
 
 export type EntryView = Span & {
   id: string;
+  userId: string;
   userName: string;
   /** Signed by the Schulbegleiter (own entry or confirmed). */
   signed: boolean;
@@ -42,6 +44,9 @@ export type BlockPerson = {
   vertretung: boolean;
   spans: Span[];
   out: "vertreten" | "krank" | null;
+  /** Their time already over without an entry of their own (only for
+   *  someone there, with an account). */
+  missing: Span[];
 };
 
 export type PlanBox = Span & {
@@ -54,8 +59,9 @@ export type PlanBox = Span & {
   people: BlockPerson[];
   fills: Fill[];
   entries: EntryView[];
-  /** Time over with something off: planned time without an entry, or time
-   *  recorded outside the Stundenplan (shown as "!"). */
+  /** Time over with something off: planned time without an entry, time
+   *  recorded outside the Stundenplan, or someone there without an entry
+   *  of their own (shown as "!"). */
   alert: boolean;
 };
 
@@ -104,6 +110,7 @@ export function buildChildDay(input: Input): ChildDay {
             id: e.id,
             start: e.startTime,
             end: e.endTime,
+            userId: e.userId,
             userName: e.userName,
             signed: e.signed,
             note: e.note,
@@ -150,8 +157,10 @@ export function buildChildDay(input: Input): ChildDay {
     const blockEntries = entries.filter((e) => overlaps(e, span));
 
     const people = new Map<string, BlockPerson>();
+    const accounts = new Map<string, string | null>();
     const addPerson = (
       key: string,
+      userId: string | null,
       name: string,
       vertretung: boolean,
       window: Span,
@@ -159,13 +168,21 @@ export function buildChildDay(input: Input): ChildDay {
     ) => {
       const within = intersectSpans([window], [span]);
       if (within.length === 0) return;
-      const person = people.get(key) ?? { name, vertretung, spans: [], out };
+      const person = people.get(key) ?? {
+        name,
+        vertretung,
+        spans: [],
+        out,
+        missing: [],
+      };
       person.spans.push(...within);
       people.set(key, person);
+      accounts.set(key, userId);
     };
     for (const a of input.assignments) {
       addPerson(
         `a|${a.profileId}`,
+        a.userId,
         a.userName,
         false,
         { start: a.startTime, end: a.endTime },
@@ -179,6 +196,7 @@ export function buildChildDay(input: Input): ChildDay {
     for (const v of input.vertretungen) {
       addPerson(
         `v|${v.substituteProfileId}`,
+        v.substituteUserId,
         v.substituteUserName,
         true,
         { start: v.startTime, end: v.endTime },
@@ -190,10 +208,21 @@ export function buildChildDay(input: Input): ChildDay {
       ...span,
       block,
       coverers,
-      people: [...people.values()].map((p) => ({
-        ...p,
-        spans: p.spans.sort((x, y) => x.start.localeCompare(y.start)),
-      })),
+      people: [...people.entries()].map(([key, p]) => {
+        const userId = accounts.get(key) ?? null;
+        const ownEntries = blockEntries.filter((e) => e.userId === userId);
+        return {
+          ...p,
+          spans: p.spans.sort((x, y) => x.start.localeCompare(y.start)),
+          // Someone who is there and can record: what of their time is
+          // over without an entry of their own, even if someone else's
+          // entry fills the block.
+          missing:
+            p.out === null && userId !== null
+              ? missingEntrySpans(p.spans, ownEntries, input.pastUntil)
+              : [],
+        };
+      }),
       fills: fillPlanBlock(span, inBlock, blockEntries, input.pastUntil),
       entries: blockEntries,
       alert: false,
@@ -232,9 +261,10 @@ export function buildChildDay(input: Input): ChildDay {
   }
 
   for (const box of planBoxes) {
-    box.alert = box.fills.some(
-      (f) => f.kind === "planMissing" || f.kind === "entryOnly",
-    );
+    box.alert =
+      box.fills.some(
+        (f) => f.kind === "planMissing" || f.kind === "entryOnly",
+      ) || box.people.some((p) => p.missing.length > 0);
   }
 
   const sickCoverers = [

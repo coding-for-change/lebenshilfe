@@ -289,6 +289,7 @@ describeDb("children: entry history", () => {
           date: "2026-11-02",
           startTime: "08:00",
           endTime: "12:00",
+          userId: sb.id,
           userName: sb.name,
           signed: true,
           // Shown as the Begründung in the calendar's popover.
@@ -299,6 +300,7 @@ describeDb("children: entry history", () => {
           date: "2026-11-05",
           startTime: "09:00",
           endTime: "11:00",
+          userId: substitute.id,
           userName: substitute.name,
           signed: false,
           note: null,
@@ -308,6 +310,7 @@ describeDb("children: entry history", () => {
           date: "2026-11-08",
           startTime: "08:00",
           endTime: "12:00",
+          userId: sb.id,
           userName: sb.name,
           signed: false,
           note: null,

@@ -28,6 +28,7 @@ import {
   type PlanVersion,
 } from "@/lib/schedule";
 import { DayQuickAddSection } from "./day-quick-add";
+import { PersonMissingLines } from "./plan-block-box";
 import { buildChildDay } from "../../child-day";
 import { assignmentsOn } from "../../assignments-on";
 import { pastUntilFor } from "@/lib/calendar-fill";
@@ -419,6 +420,7 @@ export function CalendarMobileView({
                         <span className="text-xs">Keine Zuweisung</span>
                       ) : null}
                       {box ? <FillDeviationLines fills={box.fills} /> : null}
+                      {box ? <PersonMissingLines people={box.people} /> : null}
                       {box ? <EntryList entries={box.entries} /> : null}
                     </span>
                   </button>

@@ -47,6 +47,7 @@ function entry(
     date: DATE,
     startTime,
     endTime,
+    userId: "u-anna",
     userName: "Anna",
     signed: true,
     note: null,
@@ -246,18 +247,22 @@ describe("buildChildDay", () => {
           { start: "11:00", end: "12:00" },
         ],
         out: "krank",
+        missing: [],
       },
       {
         name: "Carl",
         vertretung: false,
         spans: [{ start: "10:00", end: "13:00" }],
         out: "vertreten",
+        missing: [],
       },
       {
         name: "Ben",
         vertretung: true,
         spans: [{ start: "10:00", end: "13:00" }],
         out: null,
+        // The day is over and Ben recorded nothing.
+        missing: [{ start: "10:00", end: "13:00" }],
       },
     ]);
   });
@@ -278,6 +283,59 @@ describe("buildChildDay", () => {
       expect(day(overrides).planBoxes[0].alert).toBe(alert);
     },
   );
+
+  it("warns about a Schulbegleiter without an entry even when another one's entry fills the block", () => {
+    const carl: SerializedAssignment = {
+      ...anna,
+      id: "a-carl",
+      profileId: "p-carl",
+      userId: "u-carl",
+      userName: "Carl",
+    };
+    const d = day({
+      assignments: [anna, carl],
+      entries: [entry("08:00", "12:00")],
+      pastUntil: 10 * 60,
+    });
+
+    // Anna's entry covers the whole block …
+    expect(fills(d)).toEqual(["planEntry 08:00-12:00"]);
+    // … but Carl's time until now has no entry of his.
+    expect(d.planBoxes[0].people.map((p) => [p.name, p.missing])).toEqual([
+      ["Anna", []],
+      ["Carl", [{ start: "08:00", end: "10:00" }]],
+    ]);
+    expect(d.planBoxes[0].alert).toBe(true);
+  });
+
+  it("does not warn about someone replaced, sick, or without an account", () => {
+    const d = day({
+      assignments: [
+        {
+          ...anna,
+          id: "a-p",
+          profileId: "p-pending",
+          userId: null,
+          userName: "Neu",
+        },
+        {
+          ...anna,
+          id: "a-s",
+          profileId: "p-sick",
+          userId: "u-sick",
+          userName: "Krank",
+        },
+        anna,
+      ],
+      entries: [entry("08:00", "12:00")],
+      sickUserIds: new Set(["u-sick"]),
+    });
+
+    expect(d.planBoxes[0].people.every((p) => p.missing.length === 0)).toBe(
+      true,
+    );
+    expect(d.planBoxes[0].alert).toBe(false);
+  });
 
   it("drops a sick Schulbegleiter, and names them in the day head", () => {
     const d = day({ sickUserIds: new Set(["u-anna"]) });
@@ -328,6 +386,7 @@ describe("buildChildDay", () => {
             id: "e-14:00",
             start: "14:00",
             end: "15:00",
+            userId: "u-anna",
             userName: "Anna",
             signed: true,
             note: "Elterngespräch",

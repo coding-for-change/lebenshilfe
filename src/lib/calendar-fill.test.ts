@@ -3,6 +3,7 @@ import {
   deviations,
   entryOnlyRanges,
   fillPlanBlock,
+  missingEntrySpans,
   formatMinutes,
   minutesOf,
   overlaps,
@@ -225,5 +226,34 @@ describe("pastUntilFor", () => {
     expect(pastUntilFor("2026-12-01", "2026-12-02", 600)).toBe(PAST);
     expect(pastUntilFor("2026-12-03", "2026-12-02", 600)).toBe(FUTURE);
     expect(pastUntilFor("2026-12-02", "2026-12-02", 600)).toBe(600);
+  });
+});
+
+describe("missingEntrySpans", () => {
+  const span = (start: string, end: string) => ({ start, end });
+
+  it("is the past planned time no entry covers", () => {
+    expect(
+      missingEntrySpans(
+        [span("08:00", "10:00"), span("11:00", "13:00")],
+        [span("08:30", "09:00")],
+        12 * 60,
+      ),
+    ).toEqual([
+      span("08:00", "08:30"),
+      span("09:00", "10:00"),
+      span("11:00", "12:00"),
+    ]);
+  });
+
+  it("is nothing before the time is over or when everything is recorded", () => {
+    expect(missingEntrySpans([span("08:00", "10:00")], [], 0)).toEqual([]);
+    expect(
+      missingEntrySpans(
+        [span("08:00", "10:00")],
+        [span("07:00", "11:00")],
+        24 * 60,
+      ),
+    ).toEqual([]);
   });
 });

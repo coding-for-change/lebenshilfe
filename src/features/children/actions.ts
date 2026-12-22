@@ -301,6 +301,7 @@ export const listChildWeekEntriesAction = serverAction(
         date: e.date.toISOString().slice(0, 10),
         startTime: e.startTime,
         endTime: e.endTime,
+        userId: e.userId,
         userName: e.user.name,
         signed: e.signatureKey !== null,
         note: e.note,

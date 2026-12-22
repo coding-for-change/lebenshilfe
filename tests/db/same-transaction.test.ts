@@ -179,13 +179,13 @@ const changes: Change[] = [
   {
     name: "admin creates an entry",
     arrange: async () => {
-      const { user: sb } = await createSchoolAssistant();
+      const { profile } = await createSchoolAssistant();
       const child = await createChild();
       await signedInAdmin();
       return () =>
         createWorkEventAsAdminAction({
           childId: child.id,
-          userId: sb.id,
+          profileId: profile.id,
           date: MONDAY,
           startTime: "08:00",
           endTime: "12:00",
@@ -781,7 +781,7 @@ describeDb("audit log: same transaction as the change", () => {
 
   describe("fails closed when the record cannot be written", () => {
     it("creates no entry without its audit record", async () => {
-      const { user: sb } = await createSchoolAssistant();
+      const { profile } = await createSchoolAssistant();
       const child = await createChild();
       await signedInAdmin();
       failAudit("before");
@@ -789,7 +789,7 @@ describeDb("audit log: same transaction as the change", () => {
       await expect(
         createWorkEventAsAdminAction({
           childId: child.id,
-          userId: sb.id,
+          profileId: profile.id,
           date: MONDAY,
           startTime: "08:00",
           endTime: "12:00",

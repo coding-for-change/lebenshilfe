@@ -201,22 +201,6 @@ export async function addAdminCorrection(
 }
 
 /**
- * A work entry the Hauptadmin adds for a Schulbegleiter, made by the app's
- * own code (the facade behind "Eintrag" in the child's Historie): unsigned,
- * it waits for the Schulbegleiter's confirmation and is not billed until
- * then.
- */
-export async function addAdminEntry(
-  seeded: Seeded,
-  entry: { userId: string; date: string; startTime: string; endTime: string },
-) {
-  return ChildrenFacade.createWorkEventAsAdmin(
-    { userId: seeded.hauptadmin.id, role: seeded.hauptadmin.role },
-    { childId: seeded.child.id, ...entry },
-  );
-}
-
-/**
  * A Schulbegleiter with an account and a profile, but no assignment: the
  * test adds what it needs. Returns the user.
  */
@@ -234,6 +218,26 @@ export async function addSchulbegleiter(person: {
     },
   });
   return user;
+}
+
+/**
+ * A Schulbegleiter whose invitation is still open: a profile without an
+ * account, as the Schulbegleiter wizard leaves them until they sign up. The
+ * invitation itself is left out, since no test opens it. Returns the
+ * profile.
+ */
+export async function addInvitedSchulbegleiter(person: {
+  name: string;
+  email: string;
+}) {
+  return prisma.schoolAssistantProfile.create({
+    data: {
+      userId: null,
+      email: person.email,
+      name: person.name,
+      status: SchulbegleiterStatus.INVITATION_PENDING,
+    },
+  });
 }
 
 /**

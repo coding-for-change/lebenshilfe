@@ -256,6 +256,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** The correction would wait for the confirmation of a person who did not do the work, and they could not reject it.
 - **Status:** Built in [#512].
 
+### An admin's new entry names the Schulbegleiter by their profile
+
+- **Date:** 2026-12-21; that the person need not be assigned to the child, and how the list shows an open invitation, decided by the developer on 2026-12-22
+- **Decision:** "Eintrag" in the child's Historie lists every Schulbegleiter by their profile, as the Zuweisung and the Vertretung on the same page do. The new entry is saved for the account of the person picked, unsigned, and waits for their confirmation. An admin may add an entry for any Schulbegleiter, assigned to the child or not: neither a Zuweisung nor a Vertretung for the child is checked, as before. A Schulbegleiter whose invitation is open (no account yet, so nobody could confirm the entry) is listed greyed out with „(Einladung offen)“ and can't be picked, by pointer or keyboard; the page tells the dialog only that, as a yes or no per person. Only this list does so: the Zuweisung and the Vertretung keep them selectable. The server still refuses such a person and saves nothing: „Schulbegleitung nicht gefunden oder Einladung noch offen.“, as for an admin's sick day.
+- **Why:** The list held profile ids and the entry took account ids, so no new entry could be saved (a database error, found by the browser tests of [#547]). Every admin screen now picks a Schulbegleiter by profile, and the server finds the account.
+- **Status:** Built in [#548].
+
 ### Admins enter and correct a Schulbegleiter's own sick day; the Schulbegleiter signs it
 
 - **Date:** 2026-12-21 (decided by the developer, also that the Schulbegleiter's own second report is refused and that the own sick report's form says the admins can see its note)
@@ -913,3 +920,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#544]: https://github.com/coding-for-change/lebenshilfe/pull/544
 [#546]: https://github.com/coding-for-change/lebenshilfe/pull/546
 [#547]: https://github.com/coding-for-change/lebenshilfe/pull/547
+[#548]: https://github.com/coding-for-change/lebenshilfe/pull/548

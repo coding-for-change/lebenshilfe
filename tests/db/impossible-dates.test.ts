@@ -341,7 +341,7 @@ describeDb("dates that are not on the calendar", () => {
         send: (date) =>
           createWorkEventAsAdminAction({
             childId: child.id,
-            userId: sb.id,
+            profileId: sbProfileId,
             date,
             startTime: "08:00",
             endTime: "12:00",
@@ -502,7 +502,7 @@ describeDb("dates that are not on the calendar", () => {
       ok(
         await createWorkEventAsAdminAction({
           childId: child.id,
-          userId: sb.id,
+          profileId: sbProfileId,
           date: "2020-01-01",
           startTime: "08:00",
           endTime: "12:00",

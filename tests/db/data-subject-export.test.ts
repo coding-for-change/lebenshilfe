@@ -467,7 +467,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     ok(
       await createWorkEventAsAdminAction({
         childId: child.id,
-        userId: sb.user.id,
+        profileId: sb.profile.id,
         date: "2026-11-09",
         startTime: "08:00",
         endTime: "12:00",

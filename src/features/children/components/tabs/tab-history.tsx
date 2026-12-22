@@ -54,13 +54,18 @@ import { restoreQuestion } from "../../restore-question";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
 import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
+import type { SchoolAssistantOption } from "../calendar/school-assistant-combobox";
 import { isBilledEntryType } from "../../billed-entries";
 import { holidayOn, holidayRefusal } from "@/lib/school-holiday";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
   child: SerializedChild;
-  schoolAssistantOptions: { id: string; name: string }[];
+  /**
+   * Every Schulbegleiter, by profile id (SchoolAssistantOption); those whose
+   * invitation is open are offered disabled.
+   */
+  schoolAssistantOptions: SchoolAssistantOption[];
 };
 
 type HistoryResult = ActionData<typeof listWorkEventsForChildAction>;
@@ -282,8 +287,10 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<WorkEvent | null>(null);
+  // `profileId`: a new entry's Schulbegleiter, picked from
+  // schoolAssistantOptions. An edit keeps the entry's own person.
   const [formData, setFormData] = useState({
-    userId: "",
+    profileId: "",
     date: "",
     startTime: "",
     endTime: "",
@@ -369,7 +376,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   const handleOpenAdd = () => {
     setEditingEvent(null);
     setFormData({
-      userId: "",
+      profileId: "",
       date: todayIsoBerlin(),
       startTime: "",
       endTime: "",
@@ -381,7 +388,8 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   const handleOpenEdit = (e: WorkEvent) => {
     setEditingEvent(e);
     setFormData({
-      userId: e.userId ?? "",
+      // Not sent: an edit keeps the entry's Schulbegleiter.
+      profileId: "",
       date: e.date,
       startTime: e.startTime ?? "",
       endTime: e.endTime ?? "",
@@ -496,11 +504,11 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
           toast.success("Eintrag aktualisiert.");
           reload();
         } else {
-          if (!formData.userId) throw new Error("Benutzer auswählen.");
+          if (!formData.profileId) throw new Error("Benutzer auswählen.");
           await runAction(
             createWorkEventAsAdminAction({
               childId: child.id,
-              userId: formData.userId,
+              profileId: formData.profileId,
               date: formData.date,
               startTime: formData.startTime,
               endTime: formData.endTime,
@@ -808,9 +816,9 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                   </>
                 ) : (
                   <Select
-                    value={formData.userId}
+                    value={formData.profileId}
                     onValueChange={(v) =>
-                      setFormData((p) => ({ ...p, userId: v }))
+                      setFormData((p) => ({ ...p, profileId: v }))
                     }
                     required
                   >
@@ -818,12 +826,19 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                       <SelectValue placeholder="Bitte wählen..." />
                     </SelectTrigger>
                     <SelectContent>
+                      {/* A Schulbegleiter whose invitation is open has no
+                          account, so nobody could confirm the entry: shown,
+                          but not selectable (decided 2026-12-22). The server
+                          refuses them too. */}
                       {schoolAssistantOptions.map((opt) => (
                         <SelectItem
                           key={opt.id}
                           value={opt.id}
+                          disabled={opt.invitationOpen}
                         >
-                          {opt.name}
+                          {opt.invitationOpen
+                            ? `${opt.name} (Einladung offen)`
+                            : opt.name}
                         </SelectItem>
                       ))}
                     </SelectContent>

@@ -239,10 +239,17 @@ export function parseHoursInput(raw: string): number | null {
 /** An entry's note, which the admin's dialog calls "Hinweis" (#401). */
 export const ENTRY_NOTE_TOO_LONG = tooLong("Der Hinweis");
 
+/**
+ * An admin's new entry ("Eintrag" in the child's Historie). The Schulbegleiter
+ * is named by their profile (`SchoolAssistantProfile.id`), as every admin
+ * screen picks them, never by their account (`User.id`): the "Mitarbeiter"
+ * list of the children page carries profile ids, which the assignment form
+ * needs. The facade finds the account (createWorkEventAsAdmin).
+ */
 export const WorkEventSchema = z
   .object({
     childId: z.string().min(1),
-    userId: z.string().min(1),
+    profileId: z.string().min(1),
     date: isoDateSchema,
     startTime,
     endTime,

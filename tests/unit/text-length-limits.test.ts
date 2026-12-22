@@ -223,7 +223,7 @@ const FIELDS: Field[] = [
     schema: WorkEventSchema,
     input: (note) => ({
       childId: "child-1",
-      userId: "user-1",
+      profileId: "profile-1",
       date: MONDAY,
       startTime: "08:00",
       endTime: "12:00",

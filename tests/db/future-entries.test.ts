@@ -60,6 +60,7 @@ type WorkKind = {
 
 describeDb("entries for a future day", () => {
   let sb: TestUser;
+  let sbProfileId: string;
   let poolSb: TestUser;
   let admin: TestUser;
   let child: Awaited<ReturnType<typeof createChild>>;
@@ -73,6 +74,7 @@ describeDb("entries for a future day", () => {
 
     const assistant = await createSchoolAssistant();
     sb = assistant.user;
+    sbProfileId = assistant.profile.id;
     child = await createChild({ firstName: "Ben", lastName: "Beispiel" });
     // Assigned Monday to Friday.
     for (const weekday of [0, 1, 2, 3, 4]) {
@@ -305,7 +307,7 @@ describeDb("entries for a future day", () => {
       ok(
         await createWorkEventAsAdminAction({
           childId: child.id,
-          userId: sb.id,
+          profileId: sbProfileId,
           date: TOMORROW,
           startTime: "08:00",
           endTime: "12:00",

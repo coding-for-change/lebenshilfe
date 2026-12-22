@@ -5,11 +5,12 @@ import { pageText, readPdf, type PdfPage } from "../../tests/pdf";
 import {
   expect,
   fillExportDialog,
+  fillNewHistoryEntry,
   openChildHistory,
   signInAsHauptadmin,
   test,
 } from "../fixtures";
-import { addAdminEntry, addSchulbegleiter, addSignedWorkEntry } from "../seed";
+import { addSchulbegleiter, addSignedWorkEntry } from "../seed";
 import {
   CHILD_NAME,
   SCHOOL_DAY,
@@ -18,8 +19,9 @@ import {
 } from "../test-data";
 
 // Desktop: the Kostenträger export of a month with an entry nobody signed
-// yet. Two Schulbegleiter signed their work on the day; the Hauptadmin added
-// a third entry, which waits for its Schulbegleiter's signature. The export
+// yet. Two Schulbegleiter signed their work on the day; the Hauptadmin adds
+// a third entry in the child's Historie, which waits for its
+// Schulbegleiter's signature (e2e/admin/history-add-entry.spec.ts). The export
 // says so first and bills it only once signed: "Ohne diese Einträge
 // exportieren" bills the signed work alone. As one PDF for the child, and as
 // one PDF per Schulbegleiter. The files are read back with the repository's
@@ -76,17 +78,22 @@ test("an export with an unsigned entry warns first and bills only the signed wor
     startTime: "13:00",
     endTime: "14:00",
   });
-  await addAdminEntry(seeded, {
-    userId: seeded.schulbegleiter.id,
-    date: workDay,
-    startTime: "14:00",
-    endTime: "15:00",
-  });
-  // The export dialog offers the browser's month at most (fillExportDialog).
+  // The export dialog offers the browser's month at most (fillExportDialog),
+  // and a new entry starts on the browser's date (fillNewHistoryEntry).
   await page.clock.setFixedTime(new Date(`${workDay}T12:00:00Z`));
 
   await signInAsHauptadmin(page);
   const child = await openChildHistory(page);
+
+  // The Hauptadmin's entry on the work day, unsigned.
+  const add = await fillNewHistoryEntry(page, child, {
+    person: SCHULBEGLEITER.name,
+    startTime: "14:00",
+    endTime: "15:00",
+  });
+  await expect(add.getByLabel("Datum")).toHaveValue(workDay);
+  await add.getByRole("button", { name: "Speichern" }).click();
+  await expect(add).toBeHidden();
 
   // The work day's row starts with the weekday and the date (dd.mm.yy).
   const date = parseIsoDate(workDay);

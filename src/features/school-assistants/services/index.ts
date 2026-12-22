@@ -6,7 +6,6 @@ import {
   Prisma,
   Role,
   SchulbegleiterStatus,
-  EventType,
   PendingVertretungStatus,
 } from "@/generated/prisma";
 import { recordAudit, type AuditActor, type AuditDetails } from "@/lib/audit";
@@ -14,20 +13,6 @@ import { recordAudit, type AuditActor, type AuditDetails } from "@/lib/audit";
 export type ProfileWithAttendances = Prisma.SchoolAssistantProfileGetPayload<{
   include: { attendances: { include: { workshop: true } }; pool: true };
 }>;
-
-export type UserWorkEvent = Prisma.EventGetPayload<{
-  include: { child: true };
-}>;
-
-export async function listWorkEventsForUser(
-  userId: string,
-): Promise<UserWorkEvent[]> {
-  return prisma.event.findMany({
-    where: { userId, type: EventType.WORK },
-    include: { child: true },
-    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
-  });
-}
 
 export async function listProfiles(): Promise<ProfileWithAttendances[]> {
   return prisma.schoolAssistantProfile.findMany({

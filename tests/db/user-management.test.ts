@@ -73,7 +73,7 @@ describeDb("user management", () => {
       });
       expect(await promoteUserToOwnerAction(sb.id)).toEqual({
         ok: false,
-        error: "Nur Admins können zum Owner befördert werden.",
+        error: "Nur Admins können zum Hauptadmin befördert werden.",
       });
 
       expect(await databaseSnapshot()).toEqual(before);
@@ -184,7 +184,7 @@ describeDb("user management", () => {
     const lastOwner = UserFacade.removeUser(auditActor(owner), owner.id);
     await expect(lastOwner).rejects.toBeInstanceOf(UserError);
     await expect(lastOwner).rejects.toThrow(
-      "Der letzte Owner kann nicht entfernt werden.",
+      "Der letzte Hauptadmin kann nicht entfernt werden.",
     );
     await expect(
       UserFacade.removeUser(auditActor(owner), "kein-solcher-benutzer"),

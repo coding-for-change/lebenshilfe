@@ -1,4 +1,5 @@
 import type { AuditAction } from "@/lib/audit";
+import { ROLE_LABELS } from "@/lib/roles";
 import type {
   AccountSource,
   AuditRecordSource,
@@ -28,12 +29,6 @@ const WEEKDAYS = [
   "Samstag",
   "Sonntag",
 ];
-
-const ROLES: Record<string, string> = {
-  SCHOOL_ASSISTANT: "Schulbegleiter",
-  ADMIN: "Admin",
-  OWNER: "Hauptadmin",
-};
 
 const PROFILE_STATUS: Record<string, string> = {
   INVITATION_PENDING: "eingeladen",
@@ -603,7 +598,7 @@ export function assemblePersonExport(
         name: account.name,
         email: account.email,
         rolle: account.role,
-        rolleBezeichnung: label(ROLES, account.role),
+        rolleBezeichnung: label(ROLE_LABELS, account.role),
         emailBestaetigt: account.emailVerified,
         zweiFaktorAnmeldungAktiv: account.twoFactorEnabled,
         gesperrt: account.banned ?? false,
@@ -645,7 +640,7 @@ export function assemblePersonExport(
     email: invitation.email,
     name: invitation.name,
     rolle: invitation.role,
-    rolleBezeichnung: label(ROLES, invitation.role),
+    rolleBezeichnung: label(ROLE_LABELS, invitation.role),
     angelegtAm: instant(invitation.createdAt),
     gueltigBis: instant(invitation.expiresAt),
     angenommen: invitation.isUsed,

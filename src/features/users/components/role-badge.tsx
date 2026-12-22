@@ -1,4 +1,5 @@
 import { Crown, Shield, Mail } from "lucide-react";
+import { ROLE_LABELS } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 
 export type AdminRoleVariant = "OWNER" | "ADMIN" | "PENDING";
@@ -10,8 +11,8 @@ const STYLES: Record<AdminRoleVariant, string> = {
 };
 
 const LABELS: Record<AdminRoleVariant, string> = {
-  OWNER: "Hauptadmin",
-  ADMIN: "Admin",
+  OWNER: ROLE_LABELS.OWNER,
+  ADMIN: ROLE_LABELS.ADMIN,
   PENDING: "Eingeladen",
 };
 

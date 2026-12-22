@@ -621,6 +621,27 @@ describe("person export: data.json", () => {
     ]);
   });
 
+  // The file names the role as the app does: OWNER is "Hauptadmin".
+  it("names an account's and an invitation's role as the app shows it", () => {
+    const source = personSource();
+    source.account = { ...source.account!, role: "OWNER" };
+    source.invitations = [
+      { ...source.invitations[0], role: "ADMIN" },
+      { ...source.invitations[0], role: "OWNER" },
+    ];
+
+    const data = personJson(source);
+
+    expect(data.konto).toMatchObject({
+      rolle: "OWNER",
+      rolleBezeichnung: "Hauptadmin",
+    });
+    expect(data.einladungen.map((i) => [i.rolle, i.rolleBezeichnung])).toEqual([
+      ["ADMIN", "Admin"],
+      ["OWNER", "Hauptadmin"],
+    ]);
+  });
+
   it("names the supervisor of a monthly report but leaves out their signature", () => {
     const source = personSource();
     const data = personJson(source);

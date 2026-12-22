@@ -799,6 +799,20 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Docs that drift from the code mislead the next person, or agent, who reads them.
 - **Status:** Built: [AGENTS.md], section 9, and `skills/review-pr`.
 
+### The user help is German only, for now
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** The user help in `docs/` is German only. The English part of its navigation, which listed 19 pages that were never written, is gone. German stays set as the site's language, so Mintlify's own texts ("Suchen…", "Auf dieser Seite") stay German.
+- **Why:** All users are German. The English navigation pointed at missing pages, so the broken-link check always failed and could not report real broken links.
+- **Status:** Built in [#560].
+
+### Dependabot updates the docs tooling monthly
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** Dependabot checks the Mintlify CLI in `docs/` for new versions once a month instead of every week. Security updates are tried right away, independent of this schedule, but they can only swap a package the CLI allows. When the CLI pins an exact version, only a new CLI release helps, and the monthly update is what picks it up.
+- **Why:** Mintlify releases very often, and each update pull request runs the full CI.
+- **Status:** Built in [#560].
+
 ### Reuse existing code instead of copying it
 
 - **Date:** 2026-12-20 (decided by the developer)
@@ -932,3 +946,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#546]: https://github.com/coding-for-change/lebenshilfe/pull/546
 [#547]: https://github.com/coding-for-change/lebenshilfe/pull/547
 [#548]: https://github.com/coding-for-change/lebenshilfe/pull/548
+[#560]: https://github.com/coding-for-change/lebenshilfe/pull/560

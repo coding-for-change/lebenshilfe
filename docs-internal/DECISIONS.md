@@ -67,10 +67,10 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 
 ### The entry form shows the quarter hours but saves the raw time
 
-- **Date:** 2026-06
-- **Decision:** For a child with quarter hours, the Schulbegleiter's entry form shows the wider billed span as a hint. The saved entry keeps the time from the Stundenplan.
+- **Date:** 2026-12-22 (first decided 2026-06)
+- **Decision:** For a child with quarter hours, the Schulbegleiter's entry form shows the wider billed span as a hint. The saved entry keeps the time from the Stundenplan. On a split day, or on a Vertretung with several planned blocks, only the block with the day's earliest planned start shows the Vorviertelstunde, and only the block with the latest planned end the Nachviertelstunde; blocks that already have an entry count too. A block keeps its quarter hours when its times are edited by hand. The hint follows the plan, and the export decides from what is recorded: when the day goes differently (a block is not recorded, someone else works earlier or later, times are typed by hand), the export can add a quarter hour the hint didn't show, or leave out one it did. Changed 2026-12-22: every block of a planned Vertretung showed both quarter hours ([#465]).
 - **Why:** The export stays the only place that adds the quarter hours, so nothing is billed twice.
-- **Status:** Built in [#62].
+- **Status:** Built in [#62]; the per-block rule for a planned Vertretung in [#582].
 
 ### On a shared day, the quarter hours count once per child
 
@@ -566,6 +566,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Not recorded.
 - **Status:** Built in [#533].
 
+### An invitation mail names a replaced link only when that link still worked
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** A new or resent invitation closes every earlier unused link for the same email, as before. Its mail says "Diese Einladung ersetzt frühere Einladungen – ältere Links funktionieren nicht mehr." only when one of those links still worked, and the audit record's `replacesEarlier` says the same. A link that had expired or was withdrawn is closed without that sentence. Changed 2026-12-22: a resend always said it, and a new invitation said it after an expired or withdrawn link too ([#490]).
+- **Why:** The mail should not tell the person that a link they could no longer use has stopped working.
+- **Status:** Built in [#582].
+
 ## 8. Data protection
 
 ### Data-subject export for the Hauptadmin
@@ -942,6 +949,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#459]: https://github.com/coding-for-change/lebenshilfe/issues/459
 [#460]: https://github.com/coding-for-change/lebenshilfe/issues/460
 [#462]: https://github.com/coding-for-change/lebenshilfe/pull/462
+[#465]: https://github.com/coding-for-change/lebenshilfe/issues/465
 [#466]: https://github.com/coding-for-change/lebenshilfe/issues/466
 [#469]: https://github.com/coding-for-change/lebenshilfe/issues/469
 [#471]: https://github.com/coding-for-change/lebenshilfe/issues/471
@@ -957,6 +965,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#483]: https://github.com/coding-for-change/lebenshilfe/issues/483
 [#485]: https://github.com/coding-for-change/lebenshilfe/pull/485
 [#488]: https://github.com/coding-for-change/lebenshilfe/pull/488
+[#490]: https://github.com/coding-for-change/lebenshilfe/issues/490
 [#491]: https://github.com/coding-for-change/lebenshilfe/issues/491
 [#492]: https://github.com/coding-for-change/lebenshilfe/pull/492
 [#493]: https://github.com/coding-for-change/lebenshilfe/pull/493
@@ -994,3 +1003,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568
 [#572]: https://github.com/coding-for-change/lebenshilfe/pull/572
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
+[#582]: https://github.com/coding-for-change/lebenshilfe/pull/582

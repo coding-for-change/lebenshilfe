@@ -2,17 +2,12 @@
 
 import Link from "next/link";
 import { CalendarClock, Clock, ShieldAlert, Users } from "lucide-react";
-import {
-  WEEKDAYS_LONG,
-  WEEKDAYS_SHORT,
-  parseIsoDate,
-  weekdayIndex,
-  type IsoDate,
-} from "@/lib/dates";
+import { WEEKDAYS_LONG, type IsoDate } from "@/lib/dates";
 import { schoolOffLabel } from "@/lib/school-holiday";
 import { cn, formatDate } from "@/lib/utils";
 import { SCHEDULE_HORIZON_DAYS, scheduleHorizon } from "../period";
 import type { DayPlan, ProblemFlag, TimeSpan } from "../schemas";
+import { formatDay, formatDayWithWeekday } from "./flag-dates";
 import { FlagGroups, splitByToday } from "./flag-groups";
 
 type OtherFlag = Extract<
@@ -35,16 +30,6 @@ type Props = {
   /** Today's Berlin date. */
   today: IsoDate;
 };
-
-function formatGermanDate(iso: string): string {
-  const [y, m, d] = iso.split("-");
-  return `${d}.${m}.${y}`;
-}
-
-/** "Mo 14.12.2026": the day of an entry, with its weekday. */
-function formatDayWithWeekday(iso: string): string {
-  return `${WEEKDAYS_SHORT[weekdayIndex(parseIsoDate(iso))]} ${formatGermanDate(iso)}`;
-}
 
 /** "15 Min.", "4 Std.", "1 Std. 15 Min." */
 function formatLength(min: number): string {
@@ -180,8 +165,8 @@ function FlagRow({ flag }: { flag: OtherFlag }) {
             <span className="text-xs text-muted-foreground tabular-nums">
               {flag.kind === "SCHEDULE_BLOCK_UNASSIGNED"
                 ? flag.dates.length > 1
-                  ? `ab ${formatGermanDate(flag.date)}`
-                  : formatGermanDate(flag.date)
+                  ? `ab ${formatDay(flag.date)}`
+                  : formatDay(flag.date)
                 : formatDayWithWeekday(flag.date)}
             </span>
           ) : null}
@@ -280,7 +265,7 @@ function weekdayAdverb(weekday: number): string {
  * 20.12.2027"), since a Vertretung can leave gaps in between.
  */
 function openDates(dates: string[]): string {
-  const shown = dates.map(formatGermanDate);
+  const shown = dates.map(formatDay);
   if (shown.length === 1) return `am ${shown[0]}`;
   if (shown.length <= 3) {
     return `am ${shown.slice(0, -1).join(", ")} und ${shown[shown.length - 1]}`;

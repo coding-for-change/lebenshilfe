@@ -65,7 +65,7 @@ export async function requireOwner() {
   }
   if (!isOwner(session.user.role)) {
     redirect(
-      "/login?error=" + encodeURIComponent("Inhaber-Rechte erforderlich."),
+      "/login?error=" + encodeURIComponent("Hauptadmin-Rechte erforderlich."),
     );
   }
   requireTwoFactorEnrolled(session.user);

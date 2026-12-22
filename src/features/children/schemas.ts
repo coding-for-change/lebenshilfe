@@ -167,9 +167,16 @@ export const UpdateAbsenceNoteSchema = z.object({
 });
 export type UpdateAbsenceNoteInput = z.infer<typeof UpdateAbsenceNoteSchema>;
 
+/**
+ * A Vertretung without a substitute: the calendar's forms show this before
+ * they send anything, and the server refuses with the same words.
+ */
+export const SUBSTITUTE_REQUIRED = "Bitte den Vertreter wählen.";
+const substituteProfileId = z.string().min(1, SUBSTITUTE_REQUIRED);
+
 export const VertretungSchema = z.object({
   childId: z.string().min(1),
-  substituteProfileId: z.string().min(1),
+  substituteProfileId,
   date: isoDateSchema,
   // startTime / endTime are NOT provided by the caller — they are copied
   // directly from the ChildAssignment rows for that child+weekday.
@@ -178,7 +185,7 @@ export type VertretungInput = z.infer<typeof VertretungSchema>;
 
 export const UpdateVertretungSchema = z.object({
   // Only the substitute can be changed; times always mirror the Zuweisung.
-  substituteProfileId: z.string().min(1),
+  substituteProfileId,
 });
 export type UpdateVertretungInput = z.infer<typeof UpdateVertretungSchema>;
 

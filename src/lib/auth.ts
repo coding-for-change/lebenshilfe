@@ -8,7 +8,7 @@ import { Role, SchulbegleiterStatus } from "@/generated/prisma";
 import { sendMail } from "./mail";
 import { renderEmail } from "./email/render";
 import { ResetPasswordEmail } from "./email/templates/reset-password-email";
-import { errorFields, logger } from "@/lib/logger";
+import { errorFields, logBetterAuth, logger } from "@/lib/logger";
 import { haveIBeenPwned, twoFactor } from "better-auth/plugins";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import type { BetterAuthOptions } from "better-auth";
@@ -118,6 +118,10 @@ export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: "mysql",
   }),
+  // Better Auth's own log lines go through the server logger, without their
+  // free arguments (logBetterAuth): its console logger would print an error
+  // with its message, which can quote the email of a sign-up.
+  logger: { log: logBetterAuth },
   // Better Auth endpoints this app never calls. Profiles are not self-service
   // here (names and roles are managed by admins in the app), so the update
   // endpoint stays off instead of exposing every client-settable user field.

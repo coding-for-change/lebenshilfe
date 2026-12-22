@@ -85,17 +85,67 @@ export const logger = pino({
 });
 
 /**
- * An error as the server log writes it: `{ type, code }`, the field names of
- * pino's own serializer, so a query on `err.type` or `err.code` still works.
- * The values come from errorFields: a name and a code, nothing that could be
- * data.
+ * An error as the server log writes it: `{ type, code, stack }`, the field
+ * names of pino's own serializer, so a query on `err.type` or `err.code`
+ * still works. Type and code come from errorFields: a name and a code,
+ * nothing that could be data. The stack keeps its frames only (stackFrames),
+ * never the message at its top.
  */
 function serializeError(error: unknown): {
   type: string;
   code: string | null;
+  stack?: string;
 } {
   const { errorName, errorCode } = errorFields(error);
-  return { type: errorName, code: errorCode };
+  const stack = stackFrames(error);
+  return {
+    type: errorName,
+    code: errorCode,
+    ...(stack === undefined ? {} : { stack }),
+  };
+}
+
+// A stack line that names a place in the code: "at fn (file.js:1:2)",
+// "at file.js:1:2", "at new Promise (<anonymous>)", "at async Promise.all
+// (index 0)". Anything else, such as a line of a message that spans several
+// lines, is not a frame.
+const STACK_FRAME =
+  /^\s*at \S.*(?::\d+:\d+\)?|\((?:<anonymous>|native|index \d+)\))$/;
+// Text that looks like an email address, in a line shaped like a frame. A
+// package path such as node_modules/@prisma/client does not match.
+const EMAIL_LIKE = /[^\s@/(]+@[^\s@/]+\.[A-Za-z]{2,}/;
+const MAX_STACK_FRAMES = 20;
+// Longer lines are not frames, and the patterns above need not read them.
+const MAX_FRAME_LENGTH = 500;
+
+/**
+ * The frames of an error's stack, at most MAX_STACK_FRAMES, one per line.
+ * The stack starts with the error's name and message, and a message can span
+ * several lines (a PrismaClientValidationError prints the call's arguments):
+ * only lines shaped like a frame, without an email address and at most
+ * MAX_FRAME_LENGTH long, are kept.
+ * Undefined when there is no stack or no frame. Never throws, like
+ * errorFields.
+ */
+function stackFrames(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  try {
+    const { stack } = error as { stack?: unknown };
+    if (typeof stack !== "string") return undefined;
+    const frames = stack
+      .split("\n")
+      .filter(
+        (line) =>
+          line.length <= MAX_FRAME_LENGTH &&
+          STACK_FRAME.test(line) &&
+          !EMAIL_LIKE.test(line),
+      )
+      .slice(0, MAX_STACK_FRAMES);
+    return frames.length > 0 ? frames.join("\n") : undefined;
+  } catch {
+    // A getter or Proxy that throws on read.
+    return undefined;
+  }
 }
 
 /** The message of a line that logs an error without a message of its own. */
@@ -171,6 +221,51 @@ export function errorFields(error: unknown): {
 
 function identifier(value: string): string {
   return IDENTIFIER.test(value) ? value : "unexpected";
+}
+
+/** The levels Better Auth logs at (its `logger.log` option). */
+export type BetterAuthLogLevel = "debug" | "info" | "warn" | "error";
+
+/** What a Better Auth line says instead of a message that is not words only. */
+export const BETTER_AUTH_MESSAGE_WITHHELD = "message withheld";
+
+// A message of Better Auth's that is words only: letters, spaces and a few
+// punctuation marks, such as "Failed to create user" or "[better-auth] Base
+// URL is not set. …". Some of its messages carry an email address, a URL, an
+// IP address or an error's text ("Sign-up attempt for existing email: …");
+// they have "@", "/", digits or quotes, and are withheld.
+const WORDS_ONLY = /^[A-Za-z ,.:;'()[\]`_-]{1,300}$/;
+const BETTER_AUTH_PREFIX = /^\[better-auth\] /i;
+
+/**
+ * Writes a log line of Better Auth's: src/lib/auth.ts passes it as Better
+ * Auth's `logger.log`. Better Auth's own logger prints to the console with
+ * every argument, which can be the user's input or an error whose message
+ * quotes it ("Failed to create user" with a Prisma error). Here a line has
+ * Better Auth's level, its message only when it is words only, and the first
+ * error among the arguments as `err` (name, code and frames, like every
+ * error). The other arguments are never written.
+ */
+export function logBetterAuth(
+  level: BetterAuthLogLevel,
+  message: string,
+  ...args: unknown[]
+) {
+  const error = args.find((arg) => arg instanceof Error);
+  // Some messages name Better Auth already; the line's prefix does that.
+  const own =
+    typeof message === "string" ? message.replace(BETTER_AUTH_PREFIX, "") : "";
+  const text = WORDS_ONLY.test(own) ? own : BETTER_AUTH_MESSAGE_WITHHELD;
+  logger[pinoLevel(level)](
+    error === undefined ? {} : { err: error },
+    `[better-auth] ${text}`,
+  );
+}
+
+function pinoLevel(level: string): BetterAuthLogLevel {
+  return level === "error" || level === "warn" || level === "debug"
+    ? level
+    : "info";
 }
 
 export type BusinessEvent =

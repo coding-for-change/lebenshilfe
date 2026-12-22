@@ -582,11 +582,11 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Free text can hold health data about children.
 - **Status:** Built in [#380] ([#81]). How long the log keeps its records, and whether it may keep sick-day dates and full IP addresses, is open in [#75].
 
-### Server logs write errors by name and code
+### Server logs write errors without their messages
 
 - **Date:** 2026-12-22
-- **Decision:** The server logger writes an error as its name and code only (for example `PrismaClientKnownRequestError` and `P2002`), wherever code logs it under `err` or `error`: never its message, stack, cause or other fields. A line that logs an error without a message of its own gets a fixed one, never the error's.
-- **Why:** An error's text can hold personal data: a mail server's refusal names the recipient, Prisma prints the call's arguments, a storage error the object key. In the logger, the rule covers every call, also future ones. The cost: these lines have no stack trace; the line's own message, the IDs next to the error and the code say where it failed.
+- **Decision:** The server logger writes an error as its name, its code and the frames of its stack (for example `PrismaClientKnownRequestError`, `P2002`, `at createUser (…)`), wherever code logs it under `err` or `error`: never its message, cause or other fields. Only stack lines shaped like a frame are kept, at most 20, without an email address. A line that logs an error without a message of its own gets a fixed one, never the error's. Better Auth's own log lines go through the same logger, with its level, its message only when it is words only, and the error among its arguments; never its other arguments.
+- **Why:** An error's text can hold personal data: a mail server's refusal names the recipient, Prisma prints the call's arguments, a storage error the object key. In the logger, the rule covers every call, also future ones. The stack frames are kept so that a line still says where it failed; the message is not, also where the stack repeats it.
 - **Status:** Built in [#TBD].
 
 ### The admin "Kinder" page loads only what it shows

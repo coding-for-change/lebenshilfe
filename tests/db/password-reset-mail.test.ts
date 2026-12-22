@@ -13,6 +13,8 @@ import { createUser, describeDb, resetDatabase } from "./helpers";
 
 const ADDRESS = "testperson@example.org";
 const RESET_MAIL_FAILED = "[auth] could not send the reset mail";
+// The stack's frames, without the message at its top.
+const FRAMES = expect.stringMatching(/^\s*at \S/);
 
 let log: ReturnType<typeof captureServerLog>;
 
@@ -62,7 +64,7 @@ describeDb("password-reset mail", () => {
     expect(log.parsed()).toContainEqual(
       expect.objectContaining({
         msg: RESET_MAIL_FAILED,
-        err: { type: "Error", code: "EENVELOPE" },
+        err: { type: "Error", code: "EENVELOPE", stack: FRAMES },
       }),
     );
   });
@@ -81,7 +83,7 @@ describeDb("password-reset mail", () => {
     expect(log.parsed()).toContainEqual(
       expect.objectContaining({
         msg: RESET_MAIL_FAILED,
-        err: { type: "Error", code: "validation_error" },
+        err: { type: "Error", code: "validation_error", stack: FRAMES },
       }),
     );
   });

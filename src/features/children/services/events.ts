@@ -5,6 +5,7 @@ import { EventType, type Event, type Prisma } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import { updatedAtOf } from "@/lib/entry-version";
 import { deleteObjects } from "@/lib/storage";
+import { signatureKeysInUse } from "@/lib/signature-references";
 import {
   findOverlappingEntries as findEntriesOverlapping,
   lockChildren,
@@ -563,21 +564,12 @@ export async function restoreWorkEventAsAdmin(
 }
 
 /**
- * How many rows point at a signature image: as an entry's signature or as the
- * one a restore took off it, as a request's or as a monthly report's. One
- * image can sign several entries (one per child, or one confirmation for
- * several entries), and a Vertretung or indirect-service request shares its
- * image with its entry.
+ * Whether a row points at a signature image: as an entry's signature or as the
+ * one a restore took off it, as a request's or as a monthly report's
+ * (src/lib/signature-references.ts).
  */
-export async function countSignatureKeyReferences(key: string) {
-  const [events, requests, reports] = await Promise.all([
-    prisma.event.count({
-      where: { OR: [{ signatureKey: key }, { previousSignatureKey: key }] },
-    }),
-    prisma.pendingVertretungRequest.count({ where: { signatureKey: key } }),
-    prisma.monthlyReport.count({ where: { supervisorSignatureKey: key } }),
-  ]);
-  return events + requests + reports;
+export async function isSignatureKeyInUse(key: string) {
+  return (await signatureKeysInUse(prisma, [key])).size > 0;
 }
 
 /** Deletes a signature image from storage. Never throws, see deleteObjects. */

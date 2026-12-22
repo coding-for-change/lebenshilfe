@@ -677,6 +677,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** An override hides a finding instead of removing the vulnerable code.
 - **Status:** Built in [#382] and [#383]. See [AGENTS.md], section 7.
 
+### Prisma 7
+
+- **Date:** 2026-12-21 (decided by the developer, "route A")
+- **Decision:** Upgrade to Prisma 7.10 now, take the 7.11 minor update when it is released (and delete the `@prisma/config` override then), and Prisma 8 once its MySQL support is stable. The app connects through Prisma's MariaDB driver adapter (`src/lib/prisma.ts`), the CLI reads `prisma.config.ts`. The connections behave as with Prisma 6: the driver may fetch the server's public key to sign in again after a MySQL restart (`allowPublicKeyRetrieval`, no TLS, as before), connections open when needed and close after 300 s unused, and opening one may take 5 s. `DATABASE_URL` takes no query parameters any more. Server code imports the generated client from `@/generated/prisma/client`, code that also runs in the browser from `@/generated/prisma/browser`.
+- **Why:** Prisma 6 gets no more updates, security fixes included. Without the public key the app never reconnected after a MySQL restart; checked with real restarts of MySQL 8.0 and Percona 8.4, and `tests/db/reconnect.test.ts` keeps it so.
+- **Status:** Built in [#TBD]. Open, each needing the developer's yes: an npm override for `mysql2`, which Prisma 7.10 pins at a version with a high advisory, and dropping the `deepmerge-ts` part of the `@prisma/config` override, which 7.10 no longer needs. TLS with a checked certificate is not decided. See [#543].
+
 ### Every Server Action starts with its listed guard
 
 - **Date:** 2026-12-19
@@ -917,6 +924,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#533]: https://github.com/coding-for-change/lebenshilfe/pull/533
 [#535]: https://github.com/coding-for-change/lebenshilfe/pull/535
 [#541]: https://github.com/coding-for-change/lebenshilfe/pull/541
+[#543]: https://github.com/coding-for-change/lebenshilfe/issues/543
 [#544]: https://github.com/coding-for-change/lebenshilfe/pull/544
 [#546]: https://github.com/coding-for-change/lebenshilfe/pull/546
 [#547]: https://github.com/coding-for-change/lebenshilfe/pull/547

@@ -64,11 +64,72 @@ export type SafeError = {
   statusCode?: number;
   /** An AWS SDK error's HTTP status (`$metadata.httpStatusCode`). */
   httpStatusCode?: number;
+  /**
+   * Next.js's digest of an error: the hash its error page shows the user, so
+   * a report can be matched to the log line.
+   */
+  digest?: string;
+  /** The message of a SafeMessageError, a fixed text; never another's. */
+  message?: string;
   /** The frames of its stack (stackFrames); never for a cause. */
   stack?: string;
   /** The error it was caused by, the same way, without frames. */
   cause?: SafeError;
 };
+
+// Marks a SafeMessageError, also when the class exists twice: Next.js can
+// bundle this module into more than one chunk, and `instanceof` would then
+// fail.
+const SAFE_MESSAGE = Symbol.for("lebenshilfe.safe-message");
+
+// A text the developer wrote out: a string literal type. Never `string`, and
+// never a pattern such as `Key ${string}`, the type of a template string
+// with a value in it: both can be used as an index signature's key, which a
+// literal cannot.
+type FixedText<T extends string> =
+  Record<never, never> extends Record<T, true> ? never : T;
+
+/**
+ * An error whose message the server's output writes, because it is a fixed
+ * text written by the developer, with no data in it, such as "S3_BUCKET is
+ * not set.". Every other error's message is withheld.
+ *
+ * Only for fixed texts, such as start-up and configuration errors. Never for a
+ * message built from values (a key, an ID, an address, the user's input),
+ * however harmless they look: the type refuses a template string or a
+ * variable, and that must not be worked around with a cast.
+ */
+export class SafeMessageError<T extends string = string> extends Error {
+  constructor(message: FixedText<T>) {
+    super(message);
+  }
+}
+Object.defineProperty(SafeMessageError.prototype, SAFE_MESSAGE, {
+  value: true,
+});
+
+// The longest fixed text that is written; a longer one is withheld too.
+const MAX_SAFE_MESSAGE_LENGTH = 300;
+
+/** The message of a SafeMessageError; undefined for every other value. */
+export function safeMessageOf(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  try {
+    const { message } = error as { message?: unknown };
+    return (error as Record<symbol, unknown>)[SAFE_MESSAGE] === true &&
+      typeof message === "string" &&
+      message.length <= MAX_SAFE_MESSAGE_LENGTH
+      ? message
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Next.js's digest: a number (a hash of the error) or a short identifier
+// such as DYNAMIC_SERVER_USAGE. A redirect's digest names its path, which
+// does not match.
+const DIGEST = /^[A-Za-z0-9_-]{1,40}$/;
 
 // Errors already made safe, so that doing it twice changes nothing: the
 // logger's formatter makes them safe first, then its serializers see them.
@@ -78,9 +139,10 @@ const MAX_CAUSE_DEPTH = 3;
 
 /**
  * An error as the server's output writes it (SafeError): name, code, class,
- * status numbers, the frames of its stack and its causes, each the same way.
- * Never its message or its other fields. Any value can be passed: a thrown
- * string gives `{ type: "string", code: null }`. Never throws.
+ * status numbers, Next.js's digest, the frames of its stack and its causes,
+ * each the same way. Never its message (unless it is a SafeMessageError) or
+ * its other fields. Any value can be passed: a thrown string gives
+ * `{ type: "string", code: null }`. Never throws.
  */
 export function serializeError(error: unknown): SafeError {
   if (typeof error === "object" && error !== null && SAFE.has(error)) {
@@ -112,6 +174,10 @@ function safeError(error: unknown, depth: number): SafeError {
       );
       if (httpStatusCode !== undefined) safe.httpStatusCode = httpStatusCode;
     }
+    const { digest } = fields;
+    if (typeof digest === "string" && DIGEST.test(digest)) safe.digest = digest;
+    const message = safeMessageOf(error);
+    if (message !== undefined) safe.message = message;
     if (depth === 0) {
       const stack = stackFrames(error);
       if (stack !== undefined) safe.stack = stack;
@@ -197,9 +263,9 @@ function stackFrames(error: object): string | undefined {
  */
 export function isErrorLike(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false;
-  if (value instanceof Error) return true;
   try {
     return (
+      value instanceof Error ||
       Object.prototype.toString.call(value) === "[object Error]" ||
       typeof (value as { stack?: unknown }).stack === "string"
     );
@@ -212,78 +278,141 @@ export function isErrorLike(value: unknown): boolean {
 // (its depthLimit, 5 per field; deeper it writes "[Object]"), so every error
 // pino would write is found. Deeper, the copy says "[Object]" too.
 const MAX_WALK_DEPTH = 12;
+// How many objects one walk looks into. A class instance can hold a large
+// graph (a request, a socket); past this many, an object is "[Object]".
+const MAX_WALK_OBJECTS = 2000;
+
+type WalkState = { path: object[]; objects: number };
 
 /**
- * A copy of `value` in which every error, at any place up to MAX_WALK_DEPTH
- * deep, also in arrays, is replaced by serializeError's safe form. Plain
- * objects and arrays are copied; other objects (a Date, a Buffer) and values
- * are kept as they are. A reference back to an object that contains it
- * becomes "[Circular]". Never throws.
+ * `value` with every error in it, up to MAX_WALK_DEPTH deep, replaced by
+ * serializeError's safe form: in plain objects and arrays, in the entries
+ * of a Map or Set, and in the own fields of a class instance. What holds an
+ * error is copied: an array or Map or Set as one of its kind, an object as a
+ * plain object of its own fields. What holds none is kept as it is, and so
+ * are values that hold no fields (a Date, a Buffer). A reference back to an
+ * object that contains it becomes "[Circular]", a field that cannot be read
+ * "[unreadable]". Never throws.
  */
 export function withSafeErrors(value: unknown): unknown {
-  return walk(value, 0, []);
+  return walk(value, 0, { path: [], objects: 0 });
 }
 
-function walk(value: unknown, depth: number, path: object[]): unknown {
+function walk(value: unknown, depth: number, state: WalkState): unknown {
   if (typeof value !== "object" || value === null) return value;
   if (isErrorLike(value)) return serializeError(value);
-  if (path.includes(value)) return "[Circular]";
-  if (depth >= MAX_WALK_DEPTH) return "[Object]";
   try {
-    if (Array.isArray(value)) {
-      path.push(value);
-      const copy = value.map((item) => walk(item, depth + 1, path));
-      path.pop();
-      return copy;
-    }
-    if (!isPlainObject(value)) return value;
-    path.push(value);
-    const copy: Record<string, unknown> = {};
-    for (const key of Object.keys(value)) {
-      copy[key] = walk(
-        (value as Record<string, unknown>)[key],
-        depth + 1,
-        path,
-      );
-    }
-    path.pop();
-    return copy;
+    if (!holdsFields(value)) return value;
   } catch {
-    // A getter that throws on read.
-    path.length = depth;
+    // A Proxy that throws when asked for its prototype.
     return "[unreadable]";
+  }
+  if (state.path.includes(value)) return "[Circular]";
+  if (depth >= MAX_WALK_DEPTH || state.objects >= MAX_WALK_OBJECTS) {
+    return "[Object]";
+  }
+  state.objects += 1;
+  state.path.push(value);
+  try {
+    return walkInside(value, depth + 1, state);
+  } catch {
+    // A getter or Proxy that throws on read.
+    return "[unreadable]";
+  } finally {
+    state.path.pop();
   }
 }
 
-function isPlainObject(value: object): boolean {
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
+// The value itself when nothing in it changed, else a copy.
+function walkInside(value: object, depth: number, state: WalkState): unknown {
+  const safe = (item: unknown) => walk(item, depth, state);
+  if (Array.isArray(value)) {
+    const items = value.map(safe);
+    return items.some((item, index) => item !== value[index]) ? items : value;
+  }
+  if (value instanceof Map) {
+    const entries = [...value].map(([key, item]) => [
+      key,
+      item,
+      safe(key),
+      safe(item),
+    ]);
+    return entries.some(
+      ([key, item, safeKey, safeItem]) => safeKey !== key || safeItem !== item,
+    )
+      ? new Map(entries.map(([, , safeKey, safeItem]) => [safeKey, safeItem]))
+      : value;
+  }
+  if (value instanceof Set) {
+    const items = [...value];
+    const safeItems = items.map(safe);
+    return safeItems.some((item, index) => item !== items[index])
+      ? new Set(safeItems)
+      : value;
+  }
+  const fields = Object.keys(value).map((key): [string, unknown] => [
+    key,
+    (value as Record<string, unknown>)[key],
+  ]);
+  const safeFields = fields.map(([, item]) => safe(item));
+  if (safeFields.every((item, index) => item === fields[index][1])) {
+    return value;
+  }
+  const copy: Record<string, unknown> = {};
+  fields.forEach(([key], index) => {
+    // defineProperty: a field named "__proto__" stays a field.
+    Object.defineProperty(copy, key, {
+      value: safeFields[index],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  });
+  return copy;
+}
+
+// Objects whose fields or entries the walk reads. Not binary data, whose
+// every byte is a field, and not objects whose state lives outside their
+// fields (a Date, a RegExp, a Promise), which a copy would break.
+function holdsFields(value: object): boolean {
+  return !(
+    ArrayBuffer.isView(value) ||
+    value instanceof ArrayBuffer ||
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Promise ||
+    value instanceof WeakMap ||
+    value instanceof WeakSet
+  );
 }
 
 /**
  * A log object made safe: every error in it as serializeError writes it (see
  * withSafeErrors), and the values under the keys `err` and `error` as errors,
- * whatever they are (a thrown string too). For pino's `formatters.log` and
- * `formatters.bindings`.
+ * whatever they are (a thrown string too). For pino's `formatters.log`, and
+ * a child logger's bindings.
  */
 export function safeLogObject(
   object: Record<string, unknown>,
 ): Record<string, unknown> {
+  const state: WalkState = { path: [object], objects: 1 };
   const safe: Record<string, unknown> = {};
   for (const key of Object.keys(object)) {
     const value = object[key];
     safe[key] =
       (key === "err" || key === "error") && value !== undefined
         ? serializeError(value)
-        : walk(value, 1, [object]);
+        : walk(value, 1, state);
   }
   return safe;
 }
 
 /**
  * An error as one line of text and its frames, for output that is not JSON
- * (the console): "Error [EENVELOPE] (SMTP 550)", then the frames, then
- * "caused by …" for each cause.
+ * (the console): "Error [EENVELOPE] SMTP 550", or "Error [P1001] digest
+ * 2866506665", then the frames, then "caused by …" for each cause. A
+ * SafeMessageError's line ends with its message: "Error (SafeMessageError):
+ * S3_BUCKET is not set.".
  */
 export function errorText(error: unknown): string {
   const safe = serializeError(error);
@@ -304,5 +433,7 @@ function headline(safe: SafeError): string {
   if (safe.httpStatusCode !== undefined) {
     parts.push(`HTTP ${safe.httpStatusCode}`);
   }
-  return parts.join(" ");
+  if (safe.digest !== undefined) parts.push(`digest ${safe.digest}`);
+  const line = parts.join(" ");
+  return safe.message === undefined ? line : `${line}: ${safe.message}`;
 }

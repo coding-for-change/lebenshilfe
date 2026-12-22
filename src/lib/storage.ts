@@ -7,6 +7,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { SafeMessageError } from "./safe-errors";
 
 const endpoint = process.env.S3_ENDPOINT;
 const accessKeyId = process.env.S3_ACCESS_KEY_ID;
@@ -17,8 +18,9 @@ let cachedClient: S3Client | null = null;
 
 function getClient(): S3Client {
   if (cachedClient) return cachedClient;
+  // Fixed texts, so the server's output writes them (SafeMessageError).
   if (!endpoint || !accessKeyId || !secretAccessKey || !bucket) {
-    throw new Error(
+    throw new SafeMessageError(
       "Hetzner S3 storage not configured. Set S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY.",
     );
   }
@@ -32,7 +34,7 @@ function getClient(): S3Client {
 }
 
 export function getBucketName(): string {
-  if (!bucket) throw new Error("S3_BUCKET is not set.");
+  if (!bucket) throw new SafeMessageError("S3_BUCKET is not set.");
   return bucket;
 }
 

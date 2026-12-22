@@ -1,10 +1,26 @@
-import { errorText, isErrorLike, withSafeErrors } from "./safe-errors";
+import {
+  errorText,
+  isErrorLike,
+  safeMessageOf,
+  serializeError,
+  withSafeErrors,
+} from "./safe-errors";
 
-// The console methods the guard wraps. Next.js prints an unhandled request
-// error with console.error ("⨯" and the error), better-call one inside
-// /api/auth with console.error ("# SERVER_ERROR: " and the error), and
-// libraries warn and log through the others.
-const METHODS = ["error", "warn", "log", "info", "debug"] as const;
+// The console methods that print what they are given. Next.js prints an
+// unhandled request error with console.error ("⨯" and the error),
+// better-call one inside /api/auth with console.error ("# SERVER_ERROR: " and
+// the error), and libraries warn and log through the others. console.trace
+// and console.dirxml format their arguments themselves, so they are wrapped
+// too. console.group, groupCollapsed and timeLog print through console.log.
+const PRINTING = [
+  "error",
+  "warn",
+  "log",
+  "info",
+  "debug",
+  "trace",
+  "dirxml",
+] as const;
 
 const GUARDED = Symbol.for("lebenshilfe.console-guard");
 
@@ -26,25 +42,53 @@ export const MESSAGE_WITHHELD = "[message withheld]";
 export function guardConsole(target: Console): void {
   const marked = target as Console & { [GUARDED]?: true };
   if (marked[GUARDED]) return;
-  for (const method of METHODS) {
-    const original = target[method];
-    target[method] = function (this: unknown, ...args: unknown[]) {
-      return original.apply(this, safeConsoleArgs(args));
-    };
+  for (const method of PRINTING) {
+    wrap(target, method, (args) => safeConsoleArgs(args));
   }
+  // console.dir and console.table show one value (their second argument is
+  // options), console.assert prints only when its first argument is false.
+  wrap(target, "dir", ([value, ...rest]) => [safeValue(value), ...rest]);
+  wrap(target, "table", ([value, ...rest]) => [safeValue(value), ...rest]);
+  wrap(target, "assert", ([condition, ...args]) =>
+    condition ? [condition] : [condition, ...safeConsoleArgs(args)],
+  );
   marked[GUARDED] = true;
+}
+
+function wrap(
+  target: Console,
+  method: keyof Console,
+  safeArgs: (args: unknown[]) => unknown[],
+) {
+  const original = target[method];
+  if (typeof original !== "function") return;
+  (target as unknown as Record<string, unknown>)[method] = function (
+    this: unknown,
+    ...args: unknown[]
+  ) {
+    return (original as (...args: unknown[]) => unknown).apply(
+      this,
+      safeArgs(args),
+    );
+  };
+}
+
+// A value to show as it is: an error in the logger's safe form.
+function safeValue(value: unknown): unknown {
+  return isErrorLike(value) ? serializeError(value) : withSafeErrors(value);
 }
 
 /**
  * A console call's arguments, made safe:
  * - an error becomes its text (errorText): one line with name, code and
  *   numbers, its frames, and its causes;
- * - in an object or array, every error is replaced the same way, in the
- *   logger's safe form (withSafeErrors);
+ * - in an object, array, Map, Set or class instance, every error is
+ *   replaced in the logger's safe form (withSafeErrors);
  * - text is printed as it is, but where it repeats the message of an error
  *   (or of one of its causes) passed in the same call, the message becomes
- *   MESSAGE_WITHHELD. Text printed without an error next to it is not
- *   changed: the guard cannot tell data from words there.
+ *   MESSAGE_WITHHELD, unless it is a SafeMessageError's fixed text. Text
+ *   printed without an error next to it is not changed: the guard cannot
+ *   tell data from words there.
  */
 export function safeConsoleArgs(args: unknown[]): unknown[] {
   const messages = args
@@ -69,7 +113,11 @@ function errorMessages(error: object): string[] {
         message?: unknown;
         cause?: unknown;
       };
-      if (typeof message === "string" && message.length >= MIN_MESSAGE_LENGTH) {
+      if (
+        typeof message === "string" &&
+        message.length >= MIN_MESSAGE_LENGTH &&
+        safeMessageOf(current) === undefined
+      ) {
         messages.push(message);
       }
       current = cause;

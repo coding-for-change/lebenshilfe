@@ -1,3 +1,5 @@
+import { Console } from "node:console";
+import { Writable } from "node:stream";
 import { inspect } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -5,6 +7,7 @@ import {
   guardConsole,
   safeConsoleArgs,
 } from "@/lib/console-guard";
+import { SafeMessageError } from "@/lib/safe-errors";
 
 // The console guard prints an error with its name, code and frames, never its
 // message or the fields that name the person. src/instrumentation.test.ts
@@ -64,6 +67,93 @@ describe("guardConsole", () => {
     );
     expect(spies.error.mock.contexts[0]).toBe(fake);
     expect(inspect(spies.error.mock.calls)).not.toContain("testperson");
+  });
+
+  it("wraps console.assert and keeps it silent when its condition holds", () => {
+    const { fake } = fakeConsole();
+    const assert = vi.fn();
+    fake.assert = assert as unknown as Console["assert"];
+    guardConsole(fake);
+
+    fake.assert(true, refusal());
+    fake.assert(false, "failed", refusal());
+
+    expect(assert.mock.calls).toEqual([
+      [true],
+      [
+        false,
+        "failed",
+        expect.stringMatching(/^Error \[EENVELOPE\] SMTP 550\n/),
+      ],
+    ]);
+  });
+});
+
+describe("a guarded Node.js console", () => {
+  // A real console writing into a buffer: every method formats as Node does
+  // on the server, also those that format their arguments themselves.
+  function nodeConsole() {
+    let output = "";
+    const sink = new Writable({
+      write(chunk, _encoding, done) {
+        output += String(chunk);
+        done();
+      },
+    });
+    const node = new Console({ stdout: sink, stderr: sink });
+    guardConsole(node);
+    return { node, output: () => output };
+  }
+
+  class Holder {
+    constructor(readonly inner: unknown) {}
+  }
+
+  it("prints no address through any method, also from a Map, a Set or a class instance", () => {
+    const { node, output } = nodeConsole();
+
+    node.error(refusal());
+    node.log({ m: new Map([["k", refusal()]]) });
+    node.log(new Set([refusal()]));
+    node.info(new Holder(refusal()));
+    node.debug([new Holder({ deeper: new Map([[refusal(), "key"]]) })]);
+    node.trace(refusal());
+    node.dir(refusal());
+    node.dir({ inner: new Holder(refusal()) }, { depth: 5 });
+    node.dirxml(refusal());
+    node.table([{ e: refusal() }]);
+    node.table(refusal());
+    node.assert(false, refusal());
+    node.group(refusal());
+    node.groupEnd();
+    node.time("t");
+    node.timeLog("t", refusal());
+
+    expect(output()).not.toContain("testperson");
+    expect(output()).not.toContain("example.org");
+    expect(output()).toContain("EENVELOPE");
+    expect(output()).toContain("Assertion failed");
+    expect(output()).toContain("Trace: Error [EENVELOPE]");
+  });
+
+  it("keeps console.assert silent when its condition holds", () => {
+    const { node, output } = nodeConsole();
+
+    node.assert(true, refusal());
+    node.assert(1 === 1);
+
+    expect(output()).toBe("");
+  });
+
+  it("prints the fixed text of a SafeMessageError, also where text repeats it", () => {
+    const { node, output } = nodeConsole();
+    const missing = new SafeMessageError("S3_BUCKET is not set.");
+
+    node.error("Error: S3_BUCKET is not set.", missing);
+
+    expect(output()).toMatch(
+      /^Error: S3_BUCKET is not set\. Error \(SafeMessageError\): S3_BUCKET is not set\.\n\s+at /,
+    );
   });
 });
 

@@ -90,6 +90,10 @@ describe("the console on the production server", () => {
     );
     expect(spies.error.mock.calls[1][0]).toBe("# SERVER_ERROR: ");
     expect(spies.error.mock.calls[2][0]).toBe(`Error: ${MESSAGE_WITHHELD}`);
+    // The digest the error page shows the user stays, to find this line.
+    expect(spies.error.mock.calls[2][1]).toMatch(
+      /^Error digest 4185951212\n\s+at /,
+    );
   });
 
   it("guards warn, log, info and debug too", async () => {

@@ -10,9 +10,9 @@ export { errorFields };
 
 const isBrowser = typeof window !== "undefined";
 
-// Defense-in-depth: strip these PII/secret field names from server logs (shipped
-// to Alloy) even if a future call site passes them. Targeted names, not a blanket
-// "name", so useful non-PII keys like err.name survive.
+// Defense-in-depth: strip these PII/secret field names from server logs (sent
+// to the log collector) even if a future call site passes them. Targeted
+// names, not a blanket "name", so useful non-PII keys like err.name survive.
 const REDACT_PATHS = [
   "email",
   "firstName",
@@ -126,8 +126,9 @@ function safeLogCall(
   method: pino.LogFn,
 ) {
   const [first, message] = args as unknown[];
+  // An object, or none (`logger.error(null, "msg")`), comes with its message.
   const call =
-    typeof first === "object" && first !== null
+    typeof first === "object" || first === undefined
       ? [
           first,
           message === undefined && carriesError(first)

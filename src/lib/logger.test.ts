@@ -10,6 +10,7 @@ import {
   logger,
   type BetterAuthLogLevel,
 } from "@/lib/logger";
+import { SafeMessageError } from "@/lib/safe-errors";
 
 // The real server logger: its output is caught where it is written, after
 // redaction and the serializers.
@@ -398,6 +399,33 @@ describe("errors anywhere in a line", () => {
     });
   });
 
+  it("finds an error held by a class instance, a Map or a Set", () => {
+    class Holder {
+      constructor(readonly inner: unknown) {}
+    }
+
+    logger.error({ holder: new Holder(refusal()) }, "class");
+    logger.error({ holders: [new Holder({ deeper: refusal() })] }, "nested");
+    logger.error({ byKey: new Map([["k", refusal()]]) }, "map");
+    logger.error({ all: new Set([refusal()]) }, "set");
+
+    expect(lines).toHaveLength(4);
+    for (const line of lines) expectNoPersonalData(line);
+    const [holder, nested] = log.parsed();
+    expect(holder.holder).toEqual({ inner: SAFE_REFUSAL });
+    expect(nested.holders).toEqual([{ inner: { deeper: SAFE_REFUSAL } }]);
+  });
+
+  it("keeps the message of a line that starts with null or undefined", () => {
+    logger.error(null, "with null");
+    logger.error(undefined, "with undefined");
+
+    expect(log.parsed().map((line) => line.msg)).toEqual([
+      "with null",
+      "with undefined",
+    ]);
+  });
+
   it("never writes the values of a message's placeholders", () => {
     logger.error("text %s", refusal());
     logger.error("text %o", refusal());
@@ -476,6 +504,34 @@ describe("the safe form of an error", () => {
       withFrames({
         ...plain,
         cause: { ...plain, cause: { ...plain, cause: plain } },
+      }),
+    );
+  });
+
+  it("keeps Next.js's digest, and the message of a fixed text only", () => {
+    const pageError = Object.assign(new Error("no user sam@example.test"), {
+      digest: "2866506665",
+    });
+    const redirect = Object.assign(new Error("NEXT_REDIRECT"), {
+      digest: "NEXT_REDIRECT;replace;/kinder/sam@example.test;307;",
+    });
+
+    logger.error({ err: pageError }, "page");
+    logger.error({ err: redirect }, "redirect");
+    logger.error({ err: new SafeMessageError("S3_BUCKET is not set.") }, "cfg");
+
+    for (const line of lines) expectNoPersonalData(line);
+    const [page, redirected, config] = log.parsed();
+    expect(page.err).toEqual(
+      withFrames({ type: "Error", code: null, digest: "2866506665" }),
+    );
+    expect(redirected.err).toEqual(withFrames({ type: "Error", code: null }));
+    expect(config.err).toEqual(
+      withFrames({
+        type: "Error",
+        code: null,
+        class: "SafeMessageError",
+        message: "S3_BUCKET is not set.",
       }),
     );
   });

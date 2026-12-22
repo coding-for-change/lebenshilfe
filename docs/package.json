@@ -8,6 +8,6 @@
     "broken-links": "mint broken-links"
   },
   "devDependencies": {
-    "mint": "^4.2.632"
+    "mint": "^4.3.204"
   }
 }

@@ -327,14 +327,14 @@ function SbPlanBlock({
             />
             <span
               {...FIT_PART}
-              className="max-w-full truncate rounded bg-background/85 px-1 font-medium"
+              className="max-w-full rounded bg-background/85 px-1 font-medium whitespace-nowrap"
             >
               {box.childName}
             </span>
             {box.schoolName ? (
               <span
                 {...FIT_PART}
-                className="max-w-full truncate rounded bg-background/85 px-1 text-[10px]"
+                className="max-w-full rounded bg-background/85 px-1 text-[10px] whitespace-nowrap"
               >
                 {box.schoolName}
               </span>

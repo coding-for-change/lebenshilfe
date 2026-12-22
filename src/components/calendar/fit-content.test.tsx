@@ -70,6 +70,21 @@ describe("hideClipped", () => {
     expect(time.style.display).toBe("");
   });
 
+  it("hides a part whose text runs over it, though the part itself fits", () => {
+    const b = box(80, 60);
+    const name = part(b, { left: 5, top: 5, right: 75, bottom: 18 });
+    Object.defineProperty(name, "clientWidth", { value: 70 });
+    Object.defineProperty(name, "scrollWidth", { value: 96 });
+    const kind = part(b, { left: 5, top: 20, right: 75, bottom: 32 });
+    Object.defineProperty(kind, "clientWidth", { value: 70 });
+    Object.defineProperty(kind, "scrollWidth", { value: 70 });
+
+    hideClipped(b);
+
+    expect(name.style.display).toBe("none");
+    expect(kind.style.display).toBe("");
+  });
+
   it("leaves the box's other content alone", () => {
     const b = box(20, 20);
     const other = document.createElement("span");

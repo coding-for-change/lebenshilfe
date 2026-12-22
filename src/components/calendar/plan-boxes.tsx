@@ -432,7 +432,7 @@ export function EntryOnlyBox({
             )}
             <span
               {...FIT_PART}
-              className="truncate font-medium"
+              className="font-medium whitespace-nowrap"
             >
               {label}
             </span>

@@ -4,7 +4,9 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 
 /**
  * Marks a piece of a calendar box (its time, the "!", a name) that is left
- * out when the box is too narrow or too short to show all of it.
+ * out when the box is too narrow or too short to show all of it. Its text
+ * should not wrap (`whitespace-nowrap`), so too little width shows as
+ * overflow rather than as more lines.
  */
 export const FIT_PART = { "data-fit": "" } as const;
 
@@ -30,8 +32,10 @@ export function useHideClipped<T extends HTMLElement>() {
 
 /**
  * Shows the box's parts again, then, in document order, hides each one that
- * reaches past the box's inner right or bottom edge. Parts after a hidden one
- * move up or left and get their own chance to fit.
+ * reaches past the box's inner right or bottom edge, or whose text is wider
+ * than the part itself (a part stretched to the box's width keeps inside it
+ * while its text runs over). Parts after a hidden one move up or left and
+ * get their own chance to fit.
  */
 export function hideClipped(box: HTMLElement) {
   const parts = Array.from(box.querySelectorAll<HTMLElement>("[data-fit]"));
@@ -41,7 +45,11 @@ export function hideClipped(box: HTMLElement) {
   const bottom = rect.top + box.clientTop + box.clientHeight;
   for (const part of parts) {
     const r = part.getBoundingClientRect();
-    if (r.right > right + 0.5 || r.bottom > bottom + 0.5) {
+    if (
+      r.right > right + 0.5 ||
+      r.bottom > bottom + 0.5 ||
+      part.scrollWidth > part.clientWidth
+    ) {
       part.style.display = "none";
     }
   }

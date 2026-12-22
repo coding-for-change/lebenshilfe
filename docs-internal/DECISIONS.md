@@ -696,7 +696,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-22
 - **Decision:** The Docker image the server runs in has Node and the app, and no package manager. Its last stage removes the npm and npx that the Node base image ships (the base image has no corepack, yarn or pnpm), and the CI job "Docker Image Build" fails when the built image has one. The build stages keep npm. The container runs the Prisma CLI with `node` (`prisma migrate deploy`), then starts the server with `exec`, so the server gets Docker's stop signal itself. Rollout: the demo's start command in infra-v2 called `npx` itself, so infra-v2 drops that command first, and the demo starts with the image's own command, as production does. Only then is this change merged and deployed, to the demo and to production.
 - **Why:** The app needs only Node at runtime. A package manager in the image is code the app never runs that still has to be kept patched, and npx can download and run packages.
-- **Status:** Built in [#PR].
+- **Status:** Built in [#569].
 
 ### Every Server Action starts with its listed guard
 
@@ -959,3 +959,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#560]: https://github.com/coding-for-change/lebenshilfe/pull/560
 [#564]: https://github.com/coding-for-change/lebenshilfe/pull/564
 [#566]: https://github.com/coding-for-change/lebenshilfe/pull/566
+[#569]: https://github.com/coding-for-change/lebenshilfe/pull/569

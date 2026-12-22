@@ -23,8 +23,10 @@ updates:
 
   # The Mintlify docs preview CLI (docs/package.json). It has a lockfile of its
   # own that the CI audit gate does not cover, so it needs its own update PRs.
-  # Monthly, because Mintlify releases very often. Security updates still come
-  # right away: they do not wait for this schedule.
+  # Monthly, because Mintlify releases very often. Security updates are tried
+  # right away, independent of this schedule, but they can only swap a package
+  # the CLI allows: when the CLI pins an exact version, only a new CLI release
+  # helps, and this monthly update is what picks it up.
   - package-ecosystem: "npm"
     directory: "/docs"
     schedule:

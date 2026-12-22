@@ -198,7 +198,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-19
 - **Decision:** If the child is already reported sick for that day, a second report is refused politely ("Das Kind ist für diesen Tag bereits krankgemeldet."). The first report and its note stay unchanged.
 - **Why:** A second report used to overwrite the first report's note.
-- **Status:** Built in [#492] ([#416]), for the Schulbegleiter's report and for the admin's "Krankheitstag eintragen" in the child's calendar alike. The messages say "krank gemeldet", with a second sentence for each role.
+- **Status:** Built in [#492] ([#416]), for the Schulbegleiter's report and for the admin's sick day in the child's calendar (the day's "+" menu, "Krankheit") alike. The messages say "krank gemeldet", with a second sentence for each role.
 
 ### Admins can edit the note of a child's sick day
 
@@ -262,6 +262,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Decision:** "Eintrag" in the child's Historie lists every Schulbegleiter by their profile, as the Zuweisung and the Vertretung on the same page do. The new entry is saved for the account of the person picked, unsigned, and waits for their confirmation. An admin may add an entry for any Schulbegleiter, assigned to the child or not: neither a Zuweisung nor a Vertretung for the child is checked, as before. A Schulbegleiter whose invitation is open (no account yet, so nobody could confirm the entry) is listed greyed out with „(Einladung offen)“ and can't be picked, by pointer or keyboard; the page tells the dialog only that, as a yes or no per person. Only this list does so: the Zuweisung and the Vertretung keep them selectable. The server still refuses such a person and saves nothing: „Schulbegleitung nicht gefunden oder Einladung noch offen.“, as for an admin's sick day.
 - **Why:** The list held profile ids and the entry took account ids, so no new entry could be saved (a database error, found by the browser tests of [#547]). Every admin screen now picks a Schulbegleiter by profile, and the server finds the account.
 - **Status:** Built in [#548].
+
+### An admin's new entry starts with the planned Schulbegleiter
+
+- **Date:** 2026-12-22 (asked for by the developer; the rule proposed to them; that a past day follows the current plan, that a pool child gets no preselection, and that only a click or Enter on a name is a choice, decided by the developer on 2026-12-22)
+- **Decision:** "Eintrag" in the child's Historie, the only admin form that creates a work entry for a child, starts with the Schulbegleiter the child's plan names for the entry's day. (1) A Vertretung for the child on that day: its substitute, in place of the Zuweisungen, as the calendar shows it. (2) Otherwise the person of the child's Zuweisungen on that day's weekday, taken from the calendar date, not the device's clock. (3) Only when that is exactly one person: with several (a morning and an afternoon with different people, two substitutes) the list starts empty. (4) With no valid date, or nobody planned that day, the child's only Schulbegleiter across all its Zuweisungen, if it has exactly one. (5) When the admin changes the date, the person follows it until the admin chooses one in the list; a person chosen stays when the date changes. A choice is a click on a name, or Enter on the highlighted one, also on the person already shown. Opening the list and closing it without a choice (Escape, a click outside; Tab does not leave the open list) is none, and the person still follows the date. The list is the searchable Schulbegleiter picker of the calendar (`SchoolAssistantCombobox`), set to `required` (a choice of the person shown keeps them instead of clearing the field, and the list opens on them), `disableInvited` and `modal` (it scrolls by mouse wheel and touch inside the dialog). An edit keeps the entry's own person, as before. (6) Only a person the list lets the admin pick: someone whose invitation is open is not preselected, and nobody is in their place. The times are not filled in, as before. The rule reads the Zuweisungen and Vertretungen the children page already loads for the child; nothing new goes to the browser. It does not look at the Schulbegleiter's own sick days, so on a day the assigned person is sick and no Vertretung is planned, the list still starts with them. For a past day, too, it reads the child's current Zuweisungen and Vertretungen, not the plan as it was then (Zuweisungen keep no history), so after a change of Schulbegleiter it may name the new person; the help tells the admin to check the person for an earlier day. Nor does it count a pool's Schulbegleiter, since a pool has several: a pool child's Zuweisungen are not kept on the child, so its list starts empty unless the child has Zuweisungen or Vertretungen of its own.
+- **Why:** The list started empty, and the admin had to pick the same person for almost every entry.
+- **Status:** Built in [#563].
 
 ### Admins enter and correct a Schulbegleiter's own sick day; the Schulbegleiter signs it
 
@@ -347,6 +354,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** An admin can plan a Vertretung for a Schulbegleiter whose invitation is still open.
 - **Why:** It is tied to their profile, so they see it once they accept.
 - **Status:** Kept as is (it already works).
+
+### The person field of a new Zuweisung or Vertretung starts empty
+
+- **Date:** 2026-12-22
+- **Decision:** In a child's calendar, the Schulbegleiter field of "Neue Zuweisung" and the Vertreter field of "Vertretung eintragen" start empty ("Schulbegleiter wählen…", "Wer vertritt?"). The list's order doesn't change: newest Schulbegleiter first, as `listProfiles()` returns them, so the person preselected before was the most recently added one. "Anlegen" without a choice saves nothing and says "Bitte Schulbegleiter wählen." or "Bitte den Vertreter wählen.". Editing an existing Vertretung still opens with its substitute. Clicking the chosen person in the field deselects them; "Speichern" with the field empty then sends nothing and says "Bitte den Vertreter wählen." too. The server refuses a Vertretung without a substitute, new or changed, with the same words.
+- **Why:** The field showed the first name in the list, so an admin who saved without looking planned that person by accident. An emptied field in "Vertretung bearbeiten" was sent as is, and the admin saw the validator's generic message instead of what was missing.
+- **Status:** Built in [#566].
 
 ### Admins get their own period lock
 
@@ -478,6 +492,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** The Einsatznachweis shows the raw times, so work at the wrong time of day, or a quarter hour every day, must not hide behind a daily total and its tolerance; unsigned entries are included so a problem shows before the entry is billed (to confirm).
 - **Status:** Built in [#541] for [#423], on top of [#535]. No longer shown anywhere: one Schulbegleiter's own overlapping entries for a child stored before [#478] (the export bills them once), and entries without a real span (billed 0 h); the old check could flag both.
 
+### Work on a child's sick day is called "Arbeitszeit"
+
+- **Date:** 2026-12-22
+- **Decision:** The Krankheitsfälle item for work booked on a day the child is reported sick calls the entry "Arbeitszeit", as the data-subject export calls a work entry: the badge "Arbeitszeit trotz Krankheit", "… hat Arbeitszeit gebucht." for an entry without times, the button "Arbeitszeit löschen", the question "Arbeitszeit von … wirklich löschen?" and the message "Arbeitszeit gelöscht.". The name of the entry type in the database (WORK) never shows. Each live entry is its own item, so the button deletes exactly that entry; two items with the same name, day and times are two stored entries: either one person's entry stored twice, which only data from before the overlap rule ([#412], built in [#478]) can have, or two people or two children with the same name. The delete question names the Schulbegleiter, the child, the day with its weekday and the times, so an admin sees which of two similar items they delete: "Arbeitszeit von Anna Schmidt bei Mia Beispiel am Mo 14.12.2026, 08:00–12:00 wirklich löschen?" (no times for an entry without both); the items themselves stay as they are, and old duplicate entries are not cleaned up.
+- **Why:** The page showed the database's name "WORK" to admins, who read German.
+- **Status:** Built in [#564].
+
 ### What becomes an open item
 
 - **Date:** 2026-12-21 (first decided 2026-12-19)
@@ -509,6 +530,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 ## 7. Permissions and sign-up
 
 Who may call which Server Action is listed in `scripts/action-guards.json` (section 9 and [AGENTS.md], section 8). The data-subject export is for the Hauptadmin only (section 8).
+
+### The main admin role is called "Hauptadmin"
+
+- **Date:** 2026-12-22
+- **Decision:** Users read "Hauptadmin" for the `OWNER` role everywhere: the Benutzerverwaltung's badges, role choice, search, menu, questions and messages, the errors the server shows, the invitation email, the data-subject export and the user help. Before, the Benutzerverwaltung said "Owner" in some places and the login page "Inhaber". The code, the database and the guards keep `OWNER` (`requireOwner`). The role names users read come from `ROLE_LABELS` in `src/lib/roles.ts`; sentences write the word out. The data-subject export, being machine-readable, keeps the code and puts the name beside it wherever it shows a role: the account and the invitations (`rolle`, `rolleBezeichnung`), and in the audit-log part whoever acted (`handelndePerson.rolle`, `rolleBezeichnung`) and the roles in a record's details (`role`, `roleBezeichnung`; also `targetRole` and a role change's `from` and `to`). Before, the audit-log part gave only the code. The export now uses "Schulbegleiter" both as the role's name and as the stand-in for another Schulbegleiter whose ID it hides; before, the stand-in was "Schulbegleitung".
+- **Why:** One role had two names on screen ("Owner" and "Hauptadmin"), and the UI is German.
+- **Status:** Built in [#565].
 
 ### Opening a closed invitation link with an account leads to the login page
 
@@ -673,9 +701,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 ### Fix the cause; npm overrides need an approval
 
 - **Date:** 2026-12-11
-- **Decision:** When the dependency audit fails, upgrade, replace or remove the package. An npm override is the last resort: it needs the developer's explicit yes, recorded with a reason, the advisories and a review date. The repository has no `.npmrc` and no `npm-shrinkwrap.json` at all. Replacing a library with our own code is also the developer's call, so ask first. The remaining `@prisma/config` override is approved until 2027-03-31, and should go in a separate pull request.
+- **Decision:** When the dependency audit fails, upgrade, replace or remove the package. An npm override is the last resort: it needs the developer's explicit yes, recorded with a reason, the advisories and a review date. The repository has no `.npmrc` and no `npm-shrinkwrap.json` at all. Replacing a library with our own code is also the developer's call, so ask first. The remaining `@prisma/config` override is approved until 2027-03-31, and should go in a separate pull request. On 2026-12-22 the developer approved a second one, until 2027-03-31: `domutils` exactly 4.1.2 under `htmlparser2`, for our email rendering (`@react-email/render`, through `html-to-text`). It goes once the `htmlparser2` that `html-to-text` uses accepts a fixed `domutils`. Each override's reason and removal condition are recorded in `.github/dependency-overrides.json`.
 - **Why:** An override hides a finding instead of removing the vulnerable code.
-- **Status:** Built in [#382] and [#383]. See [AGENTS.md], section 7.
+- **Status:** Built in [#382] and [#383]; the `domutils` override in [#568]. See [AGENTS.md], section 7.
 
 ### Every Server Action starts with its listed guard
 
@@ -789,6 +817,20 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Docs that drift from the code mislead the next person, or agent, who reads them.
 - **Status:** Built: [AGENTS.md], section 9, and `skills/review-pr`.
 
+### The user help is German only, for now
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** The user help in `docs/` is German only. The English part of its navigation, which listed 19 pages that were never written, is gone. German stays set as the site's language, so Mintlify's own texts ("Suchen…", "Auf dieser Seite") stay German.
+- **Why:** All users are German. The English navigation pointed at missing pages, so the broken-link check always failed and could not report real broken links.
+- **Status:** Built in [#560].
+
+### Dependabot updates the docs tooling monthly
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** Dependabot checks the Mintlify CLI in `docs/` for new versions once a month instead of every week. Security updates are tried right away, independent of this schedule, but they can only swap a package the CLI allows. When the CLI pins an exact version, only a new CLI release helps, and the monthly update is what picks it up.
+- **Why:** Mintlify releases very often, and each update pull request runs the full CI.
+- **Status:** Built in [#560].
+
 ### Reuse existing code instead of copying it
 
 - **Date:** 2026-12-20 (decided by the developer)
@@ -816,6 +858,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Decision:** Remove the unused child search: `child-search-combobox.tsx` and `searchAssignedChildrenAction`.
 - **Why:** Nothing uses it, and unused code still has to be kept tested and guarded (to confirm).
 - **Status:** Built in [#482].
+
+### The unreachable calendar forms go
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** Remove the two forms of the first calendar version that nothing in the app opens: `EventFormAssignment` ("Neue Zuweisung") and `EventFormAbsence` ("Krankheitstag eintragen"), with their tests. The week calendar's drag-to-create popover (`EventCreateForm`) only ever opened its Stundenplan form, so it keeps only that. Admins add a Zuweisung, a Vertretung or a sick day through the day's "+" menu, which stays as it is.
+- **Why:** Unreachable code still has to be kept tested and changed: [#566] changed and tested `EventFormAssignment` although no admin could open it.
+- **Status:** Built in [#567].
 
 [AGENTS.md]: ../AGENTS.md
 [ARCHITECTURE.md]: ARCHITECTURE.md
@@ -921,3 +970,10 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#546]: https://github.com/coding-for-change/lebenshilfe/pull/546
 [#547]: https://github.com/coding-for-change/lebenshilfe/pull/547
 [#548]: https://github.com/coding-for-change/lebenshilfe/pull/548
+[#560]: https://github.com/coding-for-change/lebenshilfe/pull/560
+[#563]: https://github.com/coding-for-change/lebenshilfe/pull/563
+[#564]: https://github.com/coding-for-change/lebenshilfe/pull/564
+[#565]: https://github.com/coding-for-change/lebenshilfe/pull/565
+[#566]: https://github.com/coding-for-change/lebenshilfe/pull/566
+[#567]: https://github.com/coding-for-change/lebenshilfe/pull/567
+[#568]: https://github.com/coding-for-change/lebenshilfe/pull/568

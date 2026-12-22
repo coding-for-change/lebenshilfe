@@ -843,7 +843,23 @@ describeDb("children: plan", () => {
       },
     );
 
-    it("refuses to hand a Vertretung to no one, and changes nothing", async () => {
+    it("asks for the substitute when a new Vertretung names none", async () => {
+      const { child } = await planFixture();
+      actAs(admin);
+
+      const result = await createVertretungAction({
+        childId: child.id,
+        substituteProfileId: "",
+        date: "2026-11-16",
+      });
+
+      expect(result).toEqual({
+        ok: false,
+        error: "Bitte den Vertreter wählen.",
+      });
+    });
+
+    it("refuses to hand a Vertretung to no one, asks for the substitute, and changes nothing", async () => {
       const { child } = await planFixture();
       actAs(admin);
       const before = await databaseSnapshot();
@@ -852,7 +868,10 @@ describeDb("children: plan", () => {
         substituteProfileId: "",
       });
 
-      expect(result.ok).toBe(false);
+      expect(result).toEqual({
+        ok: false,
+        error: "Bitte den Vertreter wählen.",
+      });
       expect(await databaseSnapshot()).toEqual(before);
     });
   });

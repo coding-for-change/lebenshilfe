@@ -74,8 +74,6 @@ type DragState = {
   endHour: number;
 } | null;
 
-export type EventKind = "schedule" | "assignment" | "absence";
-
 const LEGEND_ITEMS: { label: string; swatch: string }[] = [
   { label: "Stundenplan", swatch: "bg-sky-500" },
   { label: "Zuweisung", swatch: "bg-primary/70" },
@@ -544,13 +542,10 @@ export function KinderWeekCalendar({
                         onPointerDownOutside={(e) => e.stopPropagation()}
                       >
                         <EventCreateForm
-                          kind="schedule"
                           childId={childId}
-                          weekStart={weekStart}
                           weekday={dragSelection.weekday}
                           startHour={dragSelection.startHour}
                           endHour={dragSelection.endHour}
-                          schoolAssistantOptions={schoolAssistantOptions}
                           onSaved={() => {
                             setCreateOpen(false);
                             setDrag(null);

@@ -85,7 +85,7 @@ export function AdminUserActions({ user, currentUser, ownerCount }: Props) {
     setBusy(true);
     try {
       await runAction(promoteUserToOwnerAction(user.id));
-      toast.success(`${user.name} ist jetzt Owner.`);
+      toast.success(`${user.name} ist jetzt Hauptadmin.`);
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Beförderung fehlgeschlagen.",
@@ -158,7 +158,7 @@ export function AdminUserActions({ user, currentUser, ownerCount }: Props) {
               }}
             >
               <ArrowUpCircle />
-              Zum Owner befördern
+              Zum Hauptadmin befördern
             </DropdownMenuItem>
           ) : null}
           {showPromote && (showUnlockTwoFactor || showResetTwoFactor) ? (
@@ -201,7 +201,7 @@ export function AdminUserActions({ user, currentUser, ownerCount }: Props) {
               }}
             >
               <Trash2 />
-              {isLastOwner ? "Entfernen (letzter Owner)" : "Entfernen"}
+              {isLastOwner ? "Entfernen (letzter Hauptadmin)" : "Entfernen"}
             </DropdownMenuItem>
           ) : null}
         </DropdownMenuContent>
@@ -210,11 +210,11 @@ export function AdminUserActions({ user, currentUser, ownerCount }: Props) {
       <ConfirmDialog
         open={confirmPromote}
         onOpenChange={setConfirmPromote}
-        title="Zum Owner befördern?"
+        title="Zum Hauptadmin befördern?"
         description={
           <>
-            <strong>{user.name}</strong> erhält volle Owner-Rechte und kann
-            andere Owner ernennen oder entfernen.
+            <strong>{user.name}</strong> erhält volle Hauptadmin-Rechte und kann
+            andere Hauptadmins ernennen oder entfernen.
           </>
         }
         confirmLabel="Befördern"

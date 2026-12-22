@@ -11,6 +11,7 @@ import {
   canUnlockTwoFactor,
   isAdmin,
   isOwner,
+  ROLE_LABELS,
   type RoleLike,
 } from "./roles";
 
@@ -56,5 +57,13 @@ describe("roles", () => {
     }
     // Nobody demotes a Hauptadmin, not even another one.
     expect(canDemoteOwner()).toBe(false);
+  });
+
+  it("names every role as users read it: OWNER is the Hauptadmin", () => {
+    expect(ROLE_LABELS).toEqual({
+      [SB]: "Schulbegleiter",
+      [ADMIN]: "Admin",
+      [OWNER]: "Hauptadmin",
+    });
   });
 });

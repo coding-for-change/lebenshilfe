@@ -29,9 +29,10 @@ export type SchoolAssistantOption = {
   name: string;
   /**
    * The profile has no account yet: its invitation is open. Only the
-   * Historie's new entry reads it, and offers the person disabled, since
-   * nobody could confirm the entry (decided 2026-12-22). The Zuweisung and
-   * the Vertretung keep them selectable. Set by the children page.
+   * Historie's new entry reads it (`disableInvited`), and offers the person
+   * disabled, since nobody could confirm the entry (decided 2026-12-22). The
+   * Zuweisung and the Vertretung keep them selectable. Set by the children
+   * page.
    */
   invitationOpen?: boolean;
 };
@@ -40,8 +41,32 @@ type Props = {
   id?: string;
   options: SchoolAssistantOption[];
   value: string | null;
+  /**
+   * Called on every choice: a click on a name, or Enter on the highlighted
+   * one. Closing the list without one (Escape, a click outside) calls
+   * nothing.
+   */
   onChange: (id: string | null) => void;
   placeholder?: string;
+  /**
+   * The field must name someone. A choice of the person already chosen keeps
+   * them, and is still reported, instead of clearing the field; the list
+   * opens on them, so Enter confirms them. Without it, choosing the person
+   * already chosen clears the field.
+   */
+  required?: boolean;
+  /**
+   * Offer a Schulbegleiter whose invitation is open, as
+   * "<name> (Einladung offen)", but disabled: by pointer and keyboard alike.
+   */
+  disableInvited?: boolean;
+  /**
+   * The field sits in a modal dialog. The list is modal too, as a select's
+   * is: it keeps the focus and takes the scroll lock, so it scrolls by mouse
+   * wheel and touch (the dialog's lock would swallow them otherwise). A
+   * click outside only closes it.
+   */
+  modal?: boolean;
 };
 
 export function SchoolAssistantCombobox({
@@ -49,7 +74,10 @@ export function SchoolAssistantCombobox({
   options,
   value,
   onChange,
-  placeholder = "Wählen…",
+  placeholder = "Schulbegleiter wählen…",
+  required = false,
+  disableInvited = false,
+  modal = false,
 }: Props) {
   const [open, setOpen] = useState(false);
   const selected = useMemo(
@@ -61,6 +89,7 @@ export function SchoolAssistantCombobox({
     <Popover
       open={open}
       onOpenChange={setOpen}
+      modal={modal}
     >
       <PopoverTrigger asChild>
         <Button
@@ -69,6 +98,7 @@ export function SchoolAssistantCombobox({
           variant="outline"
           role="combobox"
           aria-expanded={open}
+          aria-required={required || undefined}
           size="sm"
           className="h-8 w-full justify-between font-normal"
           disabled={options.length === 0}
@@ -87,29 +117,36 @@ export function SchoolAssistantCombobox({
         className="w-[--radix-popover-trigger-width] p-0"
         align="start"
       >
-        <Command>
+        <Command defaultValue={required ? selected?.name : undefined}>
           <CommandInput placeholder="Suchen…" />
           <CommandList>
             <CommandEmpty>Keine Treffer.</CommandEmpty>
             <CommandGroup>
-              {options.map((o) => (
-                <CommandItem
-                  key={o.id}
-                  value={o.name}
-                  onSelect={() => {
-                    onChange(o.id === value ? null : o.id);
-                    setOpen(false);
-                  }}
-                >
-                  <Check
-                    className={cn(
-                      "mr-2 size-4",
-                      value === o.id ? "opacity-100" : "opacity-0",
-                    )}
-                  />
-                  {o.name}
-                </CommandItem>
-              ))}
+              {options.map((o) => {
+                const invited = disableInvited && o.invitationOpen;
+                return (
+                  <CommandItem
+                    key={o.id}
+                    value={o.name}
+                    disabled={invited}
+                    onSelect={() => {
+                      // The person already chosen again: a required field
+                      // keeps them, another one clears.
+                      const clears = !required && o.id === value;
+                      onChange(clears ? null : o.id);
+                      setOpen(false);
+                    }}
+                  >
+                    <Check
+                      className={cn(
+                        "mr-2 size-4",
+                        value === o.id ? "opacity-100" : "opacity-0",
+                      )}
+                    />
+                    {invited ? `${o.name} (Einladung offen)` : o.name}
+                  </CommandItem>
+                );
+              })}
             </CommandGroup>
           </CommandList>
         </Command>

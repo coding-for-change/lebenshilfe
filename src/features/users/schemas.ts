@@ -22,7 +22,7 @@ export const InviteAdminUserSchema = z.object({
     .email("Ungültige E-Mail-Adresse.")
     .max(SHORT_TEXT_MAX_LENGTH, tooLong("Die E-Mail-Adresse")),
   role: z.enum(Role).refine((r) => r === Role.ADMIN || r === Role.OWNER, {
-    message: "Rolle muss ADMIN oder OWNER sein.",
+    message: "Rolle muss Admin oder Hauptadmin sein.",
   }),
 });
 

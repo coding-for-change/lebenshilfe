@@ -61,7 +61,7 @@ import {
   setScheduleDay,
   deleteScheduleDay,
   findChildDayStatus,
-  listWorkEventsForChildInRange,
+  listCalendarEntriesForChildInRange,
   listChildCovererAccounts,
   listChildrenPlanForProfile,
   updateChild,
@@ -1149,8 +1149,13 @@ export const ChildrenFacade = {
     return { corrections, originals };
   },
 
-  async listWorkEventsForChildInRange(childId: string, from: Date, to: Date) {
-    return listWorkEventsForChildInRange(childId, from, to);
+  /** Work and indirect entries of a child's calendar in a range. */
+  async listCalendarEntriesForChildInRange(
+    childId: string,
+    from: Date,
+    to: Date,
+  ) {
+    return listCalendarEntriesForChildInRange(childId, from, to);
   },
 
   /**

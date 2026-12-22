@@ -48,6 +48,7 @@ function entry(
     startTime,
     endTime,
     userId: "u-anna",
+    kind: "work",
     userName: "Anna",
     signed: true,
     note: null,
@@ -388,12 +389,47 @@ describe("buildChildDay", () => {
             end: "15:00",
             userId: "u-anna",
             userName: "Anna",
+            indirect: false,
             signed: true,
             note: "Elterngespräch",
           },
         ],
       },
     ]);
+  });
+
+  it("shows an indirect entry outside the Stundenplan as a box of its own, like time recorded there", () => {
+    const d = day({
+      entries: [
+        entry("14:00", "15:00", {
+          kind: "indirect",
+          note: "Gespräch mit der Lehrerin",
+        }),
+      ],
+    });
+
+    expect(d.extraBoxes).toMatchObject([
+      {
+        start: "14:00",
+        end: "15:00",
+        entries: [{ indirect: true, note: "Gespräch mit der Lehrerin" }],
+      },
+    ]);
+  });
+
+  it("counts an indirect entry inside the Zuweisung like a work entry, keeping its reason", () => {
+    const d = day({
+      entries: [
+        entry("08:00", "12:00", { kind: "indirect", note: "Elterngespräch" }),
+      ],
+    });
+
+    expect(fills(d)).toEqual(["planEntry 08:00-12:00"]);
+    expect(d.planBoxes[0].entries).toMatchObject([
+      { indirect: true, note: "Elterngespräch" },
+    ]);
+    expect(d.planBoxes[0].people[0].missing).toEqual([]);
+    expect(d.planBoxes[0].alert).toBe(false);
   });
 
   it("ignores entries without times", () => {

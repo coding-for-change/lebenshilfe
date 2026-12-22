@@ -267,6 +267,8 @@ export type EntryLike = Span & {
   userName?: string;
   signed: boolean;
   note: string | null;
+  /** An indirect service (child calendar): labelled, its note is the reason. */
+  indirect?: boolean;
 };
 
 export function EntryConfirmation({ signed }: { signed: boolean }) {
@@ -298,7 +300,7 @@ export function EntryList({ entries }: { entries: EntryLike[] }) {
               <span className="font-medium">{e.userName}</span>
             ) : null}
             <span className="tabular-nums">
-              Eintrag {e.start}–{e.end}
+              {e.indirect ? "Indirekte Leistung" : "Eintrag"} {e.start}–{e.end}
             </span>
             <span className="ml-auto">
               <EntryConfirmation signed={e.signed} />
@@ -306,7 +308,9 @@ export function EntryList({ entries }: { entries: EntryLike[] }) {
           </div>
           {e.note ? (
             <p className="mt-0.5 rounded bg-muted px-2 py-1 whitespace-pre-wrap">
-              <span className="font-medium">Begründung: </span>
+              <span className="font-medium">
+                {e.indirect ? "Grund: " : "Begründung: "}
+              </span>
               {e.note}
             </p>
           ) : null}
@@ -384,6 +388,8 @@ export function EntryOnlyBox({
   /** A red "!" instead of the "+1:00" chip (child calendar). */
   alertOnly?: boolean;
 }) {
+  const allIndirect =
+    entries.length > 0 && entries.every((e) => e.indirect === true);
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -411,7 +417,9 @@ export function EntryOnlyBox({
               />
             )}
             <span className="truncate font-medium">{label}</span>
-            <span className="text-[10px]">Ohne Stundenplan</span>
+            <span className="text-[10px]">
+              {allIndirect ? "Indirekte Leistung" : "Ohne Stundenplan"}
+            </span>
           </span>
         </button>
       </PopoverTrigger>
@@ -422,7 +430,9 @@ export function EntryOnlyBox({
       >
         <div className="flex flex-col gap-2 text-sm">
           <div className="text-xs font-medium text-red-600 dark:text-red-400">
-            Eintrag ohne Stundenplan (Überstunden)
+            {allIndirect
+              ? "Indirekte Leistung außerhalb des Stundenplans"
+              : "Eintrag ohne Stundenplan (Überstunden)"}
           </div>
           <EntryList entries={entries} />
         </div>

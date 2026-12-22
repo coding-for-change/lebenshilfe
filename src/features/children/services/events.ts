@@ -591,7 +591,11 @@ export async function takeBackCorrectionRows(
   return { restored, correction };
 }
 
-export async function listWorkEventsForChildInRange(
+/**
+ * The entries of a child's calendar in a range (inclusive): work and
+ * indirect entries that are not deleted, by date.
+ */
+export async function listCalendarEntriesForChildInRange(
   childId: string,
   from: Date,
   to: Date,
@@ -599,7 +603,7 @@ export async function listWorkEventsForChildInRange(
   return prisma.event.findMany({
     where: {
       childId,
-      type: EventType.WORK,
+      type: { in: [EventType.WORK, EventType.INDIRECT] },
       date: { gte: from, lte: to },
       deleted: false,
     },

@@ -168,6 +168,7 @@ function einsatz(
     startTime,
     endTime,
     userId: `user-${userName}`,
+    kind: "work",
     userName,
     signed: true,
     note: null,
@@ -1188,6 +1189,35 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
       await screen.findByText(/^Ohne Eintrag von Testperson Zwei:/),
     ).toHaveTextContent("Ohne Eintrag von Testperson Zwei: 08:00–12:00 Uhr");
     expect(screen.queryByText(/^Ohne Eintrag von Testperson Eins/)).toBeNull();
+  });
+
+  it("shows an indirect entry outside the Stundenplan like overtime, named as indirect with its reason", async () => {
+    const { user, desktop, mobile } = renderCalendar(WEEK_OF_19_OCT, {
+      workEvents: [
+        {
+          ...einsatz("2026-10-20", "13:00", "14:00"),
+          kind: "indirect",
+          note: "Gespräch mit der Lehrerin",
+        },
+      ],
+    });
+
+    const tuesday = within(desktopColumn(desktop, 1));
+    const box = (await tuesday.findByText("13:00–14:00")).closest("button")!;
+    expect(within(box).getByRole("img", { name: "Abweichung" })).toBeVisible();
+    expect(box).toHaveTextContent("Indirekte Leistung");
+    await user.click(box);
+    expect(
+      await screen.findByText("Indirekte Leistung außerhalb des Stundenplans"),
+    ).toBeVisible();
+    expect(screen.getByText("Gespräch mit der Lehrerin")).toBeVisible();
+    expect(screen.getByText("Grund:")).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    await user.click(mobile.getByRole("button", { name: /^Di\d/ }));
+    expect(
+      mobile.getByText("Indirekte Leistung 13:00–14:00", { exact: false }),
+    ).toBeInTheDocument();
   });
 
   it('marks time recorded outside the Stundenplan by a red "!" instead of hours', async () => {

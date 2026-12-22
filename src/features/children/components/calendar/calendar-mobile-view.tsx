@@ -446,8 +446,9 @@ export function CalendarMobileView({
           <ul className="flex flex-col gap-2">
             {childDay.extraBoxes.map((x) => (
               <li key={x.key}>
-                <div className="text-xs font-medium tabular-nums">
+                <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
                   {x.start}–{x.end}
+                  <DeviationAlert />
                 </div>
                 <EntryList entries={x.entries} />
               </li>

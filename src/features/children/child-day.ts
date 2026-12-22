@@ -27,6 +27,8 @@ export type EntryView = Span & {
   id: string;
   userId: string;
   userName: string;
+  /** An indirect service: counts like a work entry, its reason is shown. */
+  indirect: boolean;
   /** Signed by the Schulbegleiter (own entry or confirmed). */
   signed: boolean;
   note: string | null;
@@ -112,6 +114,7 @@ export function buildChildDay(input: Input): ChildDay {
             end: e.endTime,
             userId: e.userId,
             userName: e.userName,
+            indirect: e.kind === "indirect",
             signed: e.signed,
             note: e.note,
           },

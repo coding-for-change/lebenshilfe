@@ -96,13 +96,18 @@ test("a sick day the admin enters waits for the Schulbegleiter's signature, then
   await expect(sb.getByText("Änderungen bestätigt.")).toBeVisible();
   await expect(signing).toBeHidden();
 
-  // Signed, the month can be handed over.
+  // Signed, the month can be handed over. The dialog's form is there first:
+  // no alert in a dialog that is still opening would prove nothing.
   await sb.getByRole("button", { name: "An Lehrkraft übergeben" }).click();
+  const supervisor = handover.getByLabel("Name Lehrkraft");
+  await expect(supervisor).toBeVisible();
   await expect(handover.getByRole("alert")).toHaveCount(0);
-  await handover.getByLabel("Name Lehrkraft").fill("Frau Meier");
-  await handover
-    .getByRole("button", { name: "Weiter zur Unterschrift" })
-    .click();
+  await supervisor.fill("Frau Meier");
+  const toSignature = handover.getByRole("button", {
+    name: "Weiter zur Unterschrift",
+  });
+  await expect(toSignature).toBeEnabled();
+  await toSignature.click();
   await signDialog(sb, monthName);
   await expect(sb.getByText("Monat freigegeben.")).toBeVisible();
 

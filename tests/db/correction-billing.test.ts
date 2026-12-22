@@ -282,7 +282,12 @@ describeDb("admin corrections: what the export bills", () => {
       endTime: "07:00",
     });
 
-    expect([created.ok, corrected.ok]).toEqual([false, false]);
+    // Refused for its times, not for another reason, such as a field the
+    // action does not take (the person is `profileId`, not `userId`).
+    expect([created, corrected]).toEqual([
+      { ok: false, error: "Ende muss nach Start liegen." },
+      { ok: false, error: "Ende muss nach Start liegen." },
+    ]);
     expect(await prisma.event.count()).toBe(1);
   });
 

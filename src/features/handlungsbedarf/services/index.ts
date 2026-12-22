@@ -19,13 +19,41 @@ export async function findSickEventsInRange(from: Date, to: Date) {
   });
 }
 
-export async function findAssignmentsByUserIds(userIds: string[]) {
+/**
+ * The Zuweisungen of the given Schulbegleiter, each with its child and the
+ * holidays of the plan of the child's school that touch [from, to]: on such a
+ * day the child needs no Vertretung (#437). A child without a school, or a
+ * school without a plan, has no holidays.
+ */
+export async function findAssignmentsByUserIds(
+  userIds: string[],
+  from: Date,
+  to: Date,
+) {
   if (userIds.length === 0) return [];
   const rows = await prisma.childAssignment.findMany({
     where: { profile: { userId: { in: userIds } } },
     select: {
       weekday: true,
-      child: { select: { id: true, firstName: true, lastName: true } },
+      child: {
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          school: {
+            select: {
+              holidayPlan: {
+                select: {
+                  holidays: {
+                    where: { startDate: { lte: to }, endDate: { gte: from } },
+                    select: { startDate: true, endDate: true },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
       profile: { select: { userId: true } },
     },
   });

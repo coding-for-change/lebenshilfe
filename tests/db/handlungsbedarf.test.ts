@@ -48,7 +48,9 @@ import {
 //
 // Krankheitsfälle (listKrankheitFlags):
 // - SB_SICK_NO_SUBSTITUTE: a Schulbegleiter is sick and a child they are
-//   assigned to that weekday has no Vertretung that day;
+//   assigned to that weekday has no Vertretung that day, but needs someone:
+//   not on a holiday of its school, and not absent itself (tested in
+//   handlungsbedarf-sick-false-alarms.test.ts);
 // - SUBSTITUTE_ALSO_SICK: the Vertretung's substitute is sick that day;
 // - CHILD_ABSENT_BUT_WORK_BOOKED: a child is absent, but work is booked;
 // - CHILD_ABSENT_INFO: a child is absent, nothing booked.

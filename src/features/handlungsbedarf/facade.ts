@@ -173,7 +173,7 @@ export const HandlungsbedarfFacade = {
 
     const sickUserIds = Array.from(new Set(sickEvents.map((e) => e.userId)));
     const [assignments, conflictingWork] = await Promise.all([
-      findAssignmentsByUserIds(sickUserIds),
+      findAssignmentsByUserIds(sickUserIds, f, t),
       findWorkEventsForChildrenOnDates(
         absences.map((a) => ({ childId: a.childId, date: a.date })),
       ),
@@ -181,6 +181,11 @@ export const HandlungsbedarfFacade = {
 
     const coverageKey = new Set(
       vertretungen.map((v) => `${v.childId}|${isoDate(v.date)}`),
+    );
+    // A child reported sick that day needs no Vertretung (#437); its
+    // absence is an item of its own below.
+    const absentKey = new Set(
+      absences.map((a) => `${a.childId}|${isoDate(a.date)}`),
     );
 
     const assignmentsByUser = new Map<string, typeof assignments>();
@@ -201,12 +206,17 @@ export const HandlungsbedarfFacade = {
       // One flag per child and sick Schulbegleiter: their several blocks with
       // the child that weekday (e.g. morning and afternoon) are one item.
       // Another Schulbegleiter of the child that day is no cover (only a
-      // Vertretung is), and their own sick day is an item of its own.
+      // Vertretung is), and their own sick day is an item of its own. A child
+      // who needs nobody that day needs no cover either (#437): it is absent,
+      // or its school is on holiday (today's school, as for the Zuweisungen).
       const seen = new Set<string>();
       for (const a of dayAssignments) {
         if (seen.has(a.child.id)) continue;
         seen.add(a.child.id);
-        if (coverageKey.has(`${a.child.id}|${isoDate(ev.date)}`)) continue;
+        const key = `${a.child.id}|${isoDate(ev.date)}`;
+        if (coverageKey.has(key) || absentKey.has(key)) continue;
+        const holidays = a.child.school?.holidayPlan?.holidays ?? [];
+        if (isInHoliday(ev.date, holidays)) continue;
         sbSickFlags.push({
           kind: "SB_SICK_NO_SUBSTITUTE",
           date: isoDate(ev.date),

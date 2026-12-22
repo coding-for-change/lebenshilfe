@@ -1,10 +1,17 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
+import { toast } from "sonner";
 import { useDetailEditor } from "@/components/use-detail-editor";
 import { updateSchoolAssistantAction } from "../actions";
-import type { UpdateSchoolAssistantInput } from "../schemas";
+import {
+  lacksZvNote,
+  parseWeeklyHours,
+  WEEKLY_HOURS_INVALID,
+  ZV_NOTE_REQUIRED,
+  type UpdateSchoolAssistantInput,
+} from "../schemas";
 import type { SerializedProfile } from "../serialize";
 import type { WizardWorkshopRow, WorkshopOption } from "./wizard-types";
 
@@ -45,11 +52,30 @@ function fromProfile(
   };
 }
 
-function parseHours(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (trimmed === "") return null;
-  const n = Number.parseFloat(trimmed.replace(",", "."));
-  return Number.isFinite(n) ? n : null;
+/** The messages for fields the form can't save as they are. */
+export type DetailFormErrors = {
+  weeklyHours?: string;
+  zvNeuNote?: string;
+};
+
+/**
+ * What keeps the form from being saved, the same rules the server checks:
+ * hours that are not a number (#436), and "ZV neu nach Bescheid" without a
+ * note (#434). The ZV rule counts only when the switch or the note changed,
+ * as on the server.
+ */
+function validate(base: DetailFormState, next: DetailFormState) {
+  const errors: DetailFormErrors = {};
+  if (parseWeeklyHours(next.weeklyHours) === undefined) {
+    errors.weeklyHours = WEEKLY_HOURS_INVALID;
+  }
+  const zvChanged =
+    next.zvNeuNachBescheid !== base.zvNeuNachBescheid ||
+    next.zvNeuNote.trim() !== base.zvNeuNote.trim();
+  if (zvChanged && lacksZvNote(next.zvNeuNachBescheid, next.zvNeuNote)) {
+    errors.zvNeuNote = ZV_NOTE_REQUIRED;
+  }
+  return errors;
 }
 
 function workshopsEqual(a: WizardWorkshopRow[], b: WizardWorkshopRow[]) {
@@ -74,9 +100,12 @@ function diff(
   if (next.leosOne !== base.leosOne) patch.leosOne = next.leosOne;
   if (next.outlook !== base.outlook) patch.outlook = next.outlook;
 
-  const baseHours = parseHours(base.weeklyHours);
-  const nextHours = parseHours(next.weeklyHours);
-  if (baseHours !== nextHours) patch.weeklyHours = nextHours;
+  // Hours that are not a number are never sent; validate() refuses them.
+  const baseHours = parseWeeklyHours(base.weeklyHours);
+  const nextHours = parseWeeklyHours(next.weeklyHours);
+  if (nextHours !== undefined && baseHours !== nextHours) {
+    patch.weeklyHours = nextHours;
+  }
 
   if (next.zvNeuNachBescheid !== base.zvNeuNachBescheid) {
     patch.zvNeuNachBescheid = next.zvNeuNachBescheid;
@@ -109,7 +138,7 @@ export function useSchoolAssistantEditor(
     [workshops],
   );
 
-  return useDetailEditor({
+  const editor = useDetailEditor({
     entity: profile,
     entityKey: profile?.id,
     toForm,
@@ -119,4 +148,26 @@ export function useSchoolAssistantEditor(
       await runAction(updateSchoolAssistantAction(profile.id, patch));
     },
   });
+
+  // The fields show their messages once a save was refused, for this profile.
+  const [refusedFor, setRefusedFor] = useState<string | null>(null);
+  const errors =
+    editor.form && profile ? validate(toForm(profile), editor.form) : {};
+  const firstError = errors.weeklyHours ?? errors.zvNeuNote;
+
+  return {
+    ...editor,
+    // Text the form can't save still counts as a change: "Speichern" stays
+    // enabled and says what is wrong, and closing the sheet asks first.
+    dirty: editor.dirty || firstError !== undefined,
+    errors: refusedFor !== null && refusedFor === profile?.id ? errors : {},
+    async save(): Promise<boolean> {
+      if (firstError !== undefined && profile) {
+        setRefusedFor(profile.id);
+        toast.error(firstError);
+        return false;
+      }
+      return editor.save();
+    },
+  };
 }

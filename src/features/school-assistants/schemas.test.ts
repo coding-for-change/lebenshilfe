@@ -1,8 +1,57 @@
 import { describe, expect, it } from "vitest";
 import {
   DELETION_CONFIRMATION_PHRASE,
+  lacksZvNote,
   matchesDeletionConfirmation,
+  parseWeeklyHours,
 } from "./schemas";
+
+describe("parseWeeklyHours", () => {
+  it.each([
+    ["", null],
+    ["   ", null],
+    ["20", 20],
+    [" 20 ", 20],
+    ["0", 0],
+    ["12,5", 12.5],
+    ["7.25", 7.25],
+    ["168", 168],
+  ])("reads %j as %j", (typed, hours) => {
+    expect(parseWeeklyHours(typed)).toBe(hours);
+  });
+
+  // Text that is not a number of hours is neither the number it starts with
+  // nor "no hours" (#436).
+  it.each([
+    "12abc",
+    "abc",
+    "1.2.3",
+    "12,5h",
+    "12,5,0",
+    "1e3",
+    "-4",
+    "12,",
+    ",5",
+    "Infinity",
+    "1 2",
+  ])("reads %j as not a number", (typed) => {
+    expect(parseWeeklyHours(typed)).toBeUndefined();
+  });
+});
+
+describe("lacksZvNote", () => {
+  it.each([
+    [true, null, true],
+    [true, undefined, true],
+    [true, "", true],
+    [true, "   ", true],
+    [true, "Bescheid kommt im Januar", false],
+    [false, null, false],
+    [false, "", false],
+  ])("ZV %j with the note %j: %j", (active, note, lacks) => {
+    expect(lacksZvNote(active, note)).toBe(lacks);
+  });
+});
 
 describe("matchesDeletionConfirmation", () => {
   it("accepts the phrase as shown", () => {

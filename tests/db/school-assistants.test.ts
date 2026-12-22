@@ -102,22 +102,24 @@ async function fixture() {
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
+const WORKSHOP_GONE =
+  "Ein ausgewählter Workshop wurde nicht gefunden. Bitte die Ansicht neu laden.";
+
 /**
- * Expects the action to refuse: with a thrown error or with `{ ok: false }`.
- * A workshop that no longer exists ends in a thrown error today, which the
- * admin sees as the generic error; #449 is about answering such cases with a
- * message instead. Either way nothing may be saved.
+ * The id of a workshop that no longer exists: one another admin deleted
+ * while the form was open (#449), or an id that never was a workshop.
  */
-async function expectRefused(result: Promise<ActionResult<unknown>>) {
-  const outcome: unknown = await result.catch((error: unknown) => error);
-  expect(outcome).toSatisfy(
-    (value) =>
-      value instanceof Error ||
-      (typeof value === "object" &&
-        value !== null &&
-        (value as { ok?: unknown }).ok === false),
-  );
-}
+const GONE_WORKSHOPS: [string, () => Promise<string>][] = [
+  [
+    "a workshop deleted meanwhile",
+    async () => {
+      const gone = await createWorkshop({ name: "Gebärden" });
+      await prisma.workshop.delete({ where: { id: gone.id } });
+      return gone.id;
+    },
+  ],
+  ["an unknown workshop", async () => "no-such-workshop"],
+];
 
 const ACTIONS: {
   name: string;
@@ -518,23 +520,29 @@ describeDb("Schulbegleiter create and edit", () => {
       });
     });
 
-    it("creates and sends nothing when a chosen workshop does not exist", async () => {
-      actAs(admin);
-      const before = await databaseSnapshot();
+    it.each(GONE_WORKSHOPS)(
+      "creates and sends nothing with %s, and says so",
+      async (_what, goneWorkshopId) => {
+        const workshop = await createWorkshop({ name: "Erste Hilfe" });
+        const goneId = await goneWorkshopId();
+        actAs(admin);
+        const before = await databaseSnapshot();
 
-      await expectRefused(
-        createSchoolAssistantAction(
-          wizardInput({
-            workshops: [
-              { workshopId: "no-such-workshop", attendedOn: "2026-10-05" },
-            ],
-          }),
-        ),
-      );
+        expect(
+          await createSchoolAssistantAction(
+            wizardInput({
+              workshops: [
+                { workshopId: workshop.id, attendedOn: "2026-10-05" },
+                { workshopId: goneId, attendedOn: "2026-10-06" },
+              ],
+            }),
+          ),
+        ).toEqual({ ok: false, error: WORKSHOP_GONE });
 
-      expect(await databaseSnapshot()).toEqual(before);
-      expect(sendMail).not.toHaveBeenCalled();
-    });
+        expect(await databaseSnapshot()).toEqual(before);
+        expect(sendMail).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe("editing a Schulbegleiter", () => {
@@ -712,22 +720,27 @@ describeDb("Schulbegleiter create and edit", () => {
       expect((await storedProfile(f.profile.id)).attendances).toEqual([]);
     });
 
-    it("changes nothing when the new workshop set cannot be saved", async () => {
-      const f = await fixture();
-      actAs(admin);
-      const before = await databaseSnapshot();
+    it.each(GONE_WORKSHOPS)(
+      "changes nothing with %s, and says so",
+      async (_what, goneWorkshopId) => {
+        const f = await fixture();
+        const goneId = await goneWorkshopId();
+        actAs(admin);
+        const before = await databaseSnapshot();
 
-      await expectRefused(
-        updateSchoolAssistantAction(f.profile.id, {
-          name: "Erika Neuname",
-          workshops: [
-            { workshopId: "no-such-workshop", attendedOn: "2026-11-03" },
-          ],
-        }),
-      );
+        expect(
+          await updateSchoolAssistantAction(f.profile.id, {
+            name: "Erika Neuname",
+            workshops: [
+              { workshopId: f.workshop.id, attendedOn: "2026-10-05" },
+              { workshopId: goneId, attendedOn: "2026-11-03" },
+            ],
+          }),
+        ).toEqual({ ok: false, error: WORKSHOP_GONE });
 
-      expect(await databaseSnapshot()).toEqual(before);
-    });
+        expect(await databaseSnapshot()).toEqual(before);
+      },
+    );
 
     it("keeps the email, which links the profile to its invitation and account", async () => {
       const f = await fixture();

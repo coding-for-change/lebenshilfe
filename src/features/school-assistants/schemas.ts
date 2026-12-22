@@ -52,18 +52,53 @@ const stammdatenSchema = z.object({
     .max(SHORT_TEXT_MAX_LENGTH, tooLong("Die E-Mail-Adresse")),
 });
 
+export const ZV_NOTE_REQUIRED =
+  "Notiz erforderlich, wenn ZV neu nach Bescheid aktiv ist.";
+
+/** Whether "ZV neu nach Bescheid" with this note breaks the rule above. */
+export function lacksZvNote(
+  zvNeuNachBescheid: boolean,
+  zvNeuNote: string | null | undefined,
+): boolean {
+  return zvNeuNachBescheid && !zvNeuNote?.trim();
+}
+
 const sharedRefinement = (
   val: { zvNeuNachBescheid: boolean; zvNeuNote?: string | null },
   ctx: z.RefinementCtx,
 ) => {
-  if (val.zvNeuNachBescheid && !val.zvNeuNote?.trim()) {
+  if (lacksZvNote(val.zvNeuNachBescheid, val.zvNeuNote)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["zvNeuNote"],
-      message: "Notiz erforderlich, wenn ZV neu nach Bescheid aktiv ist.",
+      message: ZV_NOTE_REQUIRED,
     });
   }
 };
+
+// ---------------------------------------------------------------------------
+// The weekly hours as typed
+// ---------------------------------------------------------------------------
+
+export const WEEKLY_HOURS_INVALID =
+  "Die Stunden pro Woche müssen eine Zahl sein, z. B. 20 oder 12,5.";
+
+/** Whole hours, or hours with a decimal comma or point: "20", "12,5", "7.25". */
+const WEEKLY_HOURS_PATTERN = /^\d+(?:[.,]\d+)?$/;
+
+/**
+ * The weekly hours an admin typed into the wizard or the detail sheet: null
+ * for an empty field (no hours), the number for "20", "12,5" or "7.25", and
+ * undefined for anything else ("12abc", "1.2.3", "abc"). Undefined is never
+ * saved, neither as the number the text starts with nor as "no hours" (#436):
+ * the forms refuse it with WEEKLY_HOURS_INVALID.
+ */
+export function parseWeeklyHours(raw: string): number | null | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  if (!WEEKLY_HOURS_PATTERN.test(trimmed)) return undefined;
+  return Number(trimmed.replace(",", "."));
+}
 
 export const CreateSchulbegleiterSchema = stammdatenSchema
   .merge(profileFieldsCreateSchema)

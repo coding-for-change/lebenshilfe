@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { currentMonthInBerlin } from "@/lib/dates";
 import type { SerializedProfile } from "../serialize";
@@ -13,11 +14,19 @@ vi.mock("@/features/children/actions", () => ({
   deleteWorkEventAsAdminAction: vi.fn(),
   takeBackCorrectionAsAdminAction: vi.fn(),
 }));
-vi.mock("../actions", () => ({ updateSchoolAssistantAction: vi.fn() }));
+const updateSchoolAssistant = vi.hoisted(() => vi.fn());
+vi.mock("../actions", () => ({
+  updateSchoolAssistantAction: updateSchoolAssistant,
+}));
 vi.mock("@/features/data-subject-export", () => ({
   DataSubjectExportButton: () => null,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const WEEKLY_HOURS_INVALID =
+  "Die Stunden pro Woche müssen eine Zahl sein, z. B. 20 oder 12,5.";
+const ZV_NOTE_REQUIRED =
+  "Notiz erforderlich, wenn ZV neu nach Bescheid aktiv ist.";
 
 import { SchoolAssistantDetailSheet } from "./school-assistant-detail-sheet";
 
@@ -72,6 +81,38 @@ describe("SchoolAssistantDetailSheet", () => {
     );
     // Outside the profile's form: its buttons don't save the profile.
     expect(sickDays.closest("form")).toBeNull();
+  });
+
+  // #436: a number field hands over an empty value for text it can't read,
+  // which cleared the stored hours. Text that is not a number is refused.
+  it("keeps the hours and says why when the text is not a number", async () => {
+    const user = userEvent.setup();
+    renderSheet({ ...PROFILE, weeklyHours: 20 });
+    const hours = screen.getByLabelText("Stunden / Woche");
+
+    await user.clear(hours);
+    await user.type(hours, "2o");
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(updateSchoolAssistant).not.toHaveBeenCalled();
+    expect(hours).toHaveValue("2o");
+    expect(hours).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText(WEEKLY_HOURS_INVALID)).toBeInTheDocument();
+  });
+
+  it("asks for the note when ZV neu nach Bescheid is turned on without one", async () => {
+    const user = userEvent.setup();
+    renderSheet(PROFILE);
+
+    await user.click(screen.getByLabelText(/ZV neu nach Bescheid/));
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(updateSchoolAssistant).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Notiz")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(screen.getByText(ZV_NOTE_REQUIRED)).toBeInTheDocument();
   });
 
   it("shows no sick days without a profile", () => {

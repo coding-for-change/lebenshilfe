@@ -9,6 +9,10 @@ on:
 env:
   LOG_PRETTY: "true"
 
+# Each job gets a token that can only read the repository contents, and nothing else.
+permissions:
+  contents: read
+
 jobs:
   dependency-audit:
     name: Dependency Vulnerability Audit

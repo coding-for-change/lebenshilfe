@@ -55,19 +55,20 @@ Laufzeit-Secrets liegen in infra-v2.
 
 ## Daten bleiben erhalten
 
-Bei jedem Containerstart, also bei jedem Deploy und jedem Neustart, laufen nur
-die Migrationen (`prisma migrate deploy`), dann startet der Server. Kein Schritt
-legt Daten an, ändert sie oder löscht sie: Konten, Kinder, Einträge, alles
-bleibt genau so, wie es ist. Nur Migrationen ändern das Schema, wie in der
-Produktion.
+Bei jedem Containerstart, also bei jedem Deploy und jedem Neustart, laufen die
+Migrationen (`prisma migrate deploy`), dann der Platzhalter
+`scripts/seed-demo.ts` (er schreibt nichts, siehe unten), dann startet der
+Server. Kein Schritt legt Daten an, ändert sie oder löscht sie: Konten, Kinder,
+Einträge, alles bleibt genau so, wie es ist. Nur Migrationen ändern das Schema,
+wie in der Produktion.
 
-Es gibt kein Zurücksetzen: keinen Schalter in der App und kein Skript im Image,
-das die Datenbank leert oder neu füllt. Konten entstehen nur über die Einladung
+Es gibt kein Zurücksetzen: weder einen Schalter in der App noch einen Schritt im
+Start, der die Datenbank leert oder neu füllt. Konten entstehen nur über die Einladung
 eines Admins der Instanz (*Benutzerverwaltung → Einladen*). Admin- und
 Leitungskonten brauchen 2FA (`src/lib/auth-guards.ts`).
 
-Der Beispieldatensatz der früheren Demo liegt nur noch auf einem anderen
-Branch, nicht auf dem Demo-Branch.
+Der Beispieldatensatz der früheren Demo liegt nur noch auf anderen Branches
+(`demo-seed-pools`, `demo-infra-v2`), nicht auf dem Demo-Branch.
 
 ## Der Platzhalter `scripts/seed-demo.ts`
 

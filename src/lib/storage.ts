@@ -65,21 +65,25 @@ export async function downloadObject(key: string): Promise<Buffer> {
   return Buffer.from(bytes);
 }
 
+/** An object in storage: its key, and when it was last written. */
+export type StoredObject = { key: string; lastModified: Date | null };
+
 /**
- * Lists the keys of every object under a folder, page by page. The prefix
- * must name a folder at least two levels deep and end with "/" (for example
+ * Lists every object under a folder, page by page, with the time it was last
+ * written (null if the store does not say). The prefix must name a folder at
+ * least two levels deep and end with "/" (for example
  * `signatures/events/<userId>/`): an empty or top-level prefix would list,
  * and a caller might then delete, the whole bucket, and one without the
  * trailing "/" would also match sibling folders (`.../abc` matches
  * `.../abcd/`). Throws when storage is not configured or a request fails.
  */
-export async function listObjectKeys(prefix: string): Promise<string[]> {
+export async function listObjects(prefix: string): Promise<StoredObject[]> {
   if (!/^[^/]+\/(?:[^/]+\/)+$/.test(prefix)) {
     throw new Error(`Ungültiger Speicherpfad zum Auflisten: "${prefix}"`);
   }
   const client = getClient();
   const bucketName = getBucketName();
-  const keys: string[] = [];
+  const objects: StoredObject[] = [];
   let continuationToken: string | undefined;
   do {
     const page = await client.send(
@@ -90,13 +94,23 @@ export async function listObjectKeys(prefix: string): Promise<string[]> {
       }),
     );
     for (const object of page.Contents ?? []) {
-      if (object.Key) keys.push(object.Key);
+      if (object.Key) {
+        objects.push({
+          key: object.Key,
+          lastModified: object.LastModified ?? null,
+        });
+      }
     }
     continuationToken = page.IsTruncated
       ? page.NextContinuationToken
       : undefined;
   } while (continuationToken);
-  return keys;
+  return objects;
+}
+
+/** The keys of every object under a folder; see listObjects for the prefix. */
+export async function listObjectKeys(prefix: string): Promise<string[]> {
+  return (await listObjects(prefix)).map((object) => object.key);
 }
 
 // How many single-object deletes run at once in deleteObjects.

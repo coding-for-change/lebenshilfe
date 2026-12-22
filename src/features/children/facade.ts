@@ -86,8 +86,8 @@ import {
   restoreWorkEventAsAdmin,
   findChildForDataExport,
   listEntriesForChildDataExport,
-  countSignatureKeyReferences,
   deleteSignatureFile,
+  isSignatureKeyInUse,
   recordReplacedSignatureDeleted,
   findEventById,
   listEntryVersions,
@@ -204,7 +204,7 @@ async function deleteReplacedSignatureImage(
   key: string,
 ) {
   try {
-    if ((await countSignatureKeyReferences(key)) > 0) return;
+    if (await isSignatureKeyInUse(key)) return;
     const { deleted, failed, firstError } = await deleteSignatureFile(key);
     if (failed.length > 0) {
       logger.error(

@@ -515,7 +515,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-22
 - **Decision:** Users read "Hauptadmin" for the `OWNER` role everywhere: the Benutzerverwaltung's badges, role choice, search, menu, questions and messages, the errors the server shows, the invitation email, the data-subject export and the user help. Before, the Benutzerverwaltung said "Owner" in some places and the login page "Inhaber". The code, the database and the guards keep `OWNER` (`requireOwner`). The role names users read come from `ROLE_LABELS` in `src/lib/roles.ts`; sentences write the word out.
 - **Why:** One role had two names on screen ("Owner" and "Hauptadmin"), and the UI is German.
-- **Status:** Built in [#TBD].
+- **Status:** Built in [#565].
 
 ### Opening a closed invitation link with an account leads to the login page
 
@@ -943,3 +943,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#547]: https://github.com/coding-for-change/lebenshilfe/pull/547
 [#548]: https://github.com/coding-for-change/lebenshilfe/pull/548
 [#560]: https://github.com/coding-for-change/lebenshilfe/pull/560
+[#565]: https://github.com/coding-for-change/lebenshilfe/pull/565

@@ -81,8 +81,13 @@ export async function createAbsenceIfNone(data: {
   }
 }
 
-export async function deleteAbsenceById(id: string) {
-  await prisma.childAbsence.delete({ where: { id } });
+/**
+ * Deletes the sick day `id`. False when there is none, for example when
+ * another admin deleted it meanwhile; nothing is deleted then.
+ */
+export async function deleteAbsenceById(id: string): Promise<boolean> {
+  const { count } = await prisma.childAbsence.deleteMany({ where: { id } });
+  return count > 0;
 }
 
 /** Runs `fn` in one transaction (an admin's change of a sick day's note). */

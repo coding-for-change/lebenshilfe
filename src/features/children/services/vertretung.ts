@@ -34,13 +34,16 @@ export async function listVertretungenForUserAsSubstitute(
   });
 }
 
-export async function createVertretungBlocks(data: {
-  childId: string;
-  substituteProfileId: string;
-  date: Date;
-  timeBlocks: { startTime: string; endTime: string }[];
-}) {
-  await prisma.childVertretung.createMany({
+export async function createVertretungBlocks(
+  data: {
+    childId: string;
+    substituteProfileId: string;
+    date: Date;
+    timeBlocks: { startTime: string; endTime: string }[];
+  },
+  db: Db = prisma,
+) {
+  await db.childVertretung.createMany({
     data: data.timeBlocks.map((block) => ({
       childId: data.childId,
       substituteProfileId: data.substituteProfileId,
@@ -55,8 +58,9 @@ export async function updateVertretungSubstituteForDate(
   childId: string,
   date: Date,
   substituteProfileId: string,
+  db: Db = prisma,
 ) {
-  await prisma.childVertretung.updateMany({
+  await db.childVertretung.updateMany({
     where: { childId, date },
     data: { substituteProfileId },
   });

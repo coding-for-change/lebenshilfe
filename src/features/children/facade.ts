@@ -60,6 +60,9 @@ import {
   findChildById,
   getAssignmentCoverage,
   getVertretungCoverage,
+  lockAssignment,
+  lockProfileForPlan,
+  runInPlanTransaction,
   listAbsencesForChild,
   listAbsencesForChildrenInRange,
   listAssignmentsForChild,
@@ -577,6 +580,34 @@ const ABSENCE_NOTE_CHANGED_SINCE =
 const SCHEDULE_NOT_FOUND =
   "Stundenplan-Eintrag nicht gefunden. Bitte die Ansicht neu laden.";
 
+const ASSIGNMENT_NOT_FOUND =
+  "Zuweisung nicht gefunden. Bitte die Ansicht neu laden.";
+
+// The Schulbegleiter picked for a Zuweisung or Vertretung was deleted since
+// the calendar was loaded (#449).
+const PLANNED_PERSON_NOT_FOUND =
+  "Der ausgewählte Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden.";
+
+/**
+ * Refuses a Zuweisung or Vertretung for a child or Schulbegleiter that is
+ * gone, for example deleted by another admin while the calendar was open
+ * (#449). Runs in the transaction that writes it, after the child's lock
+ * (runInChildTransaction), and locks the person's row for reading
+ * (lockProfileForPlan): neither can be deleted before the write commits.
+ */
+async function assertChildAndPersonExist(
+  tx: Db,
+  childId: string,
+  profileId: string,
+) {
+  if (!(await childExists(childId, tx))) {
+    throw new UserError(CHILD_NOT_FOUND);
+  }
+  if (!(await lockProfileForPlan(profileId, tx))) {
+    throw new UserError(PLANNED_PERSON_NOT_FOUND);
+  }
+}
+
 /**
  * Copies the child's Stundenplan of each of `weekdays` into its Vertretungen
  * on that weekday dated `from` or later (today in Berlin by default), for
@@ -683,19 +714,39 @@ export const ChildrenFacade = {
 
   async createAssignment(input: AssignmentInput) {
     const parsed = AssignmentSchema.parse(input);
+    const created = await runInChildTransaction(parsed.childId, async (tx) => {
+      await assertChildAndPersonExist(tx, parsed.childId, parsed.profileId);
+      return createAssignment(parsed, tx);
+    });
     logBusinessEvent("CHILD_ASSIGNED", {
       childId: parsed.childId,
       profileId: parsed.profileId,
     });
-    return createAssignment(parsed);
+    return created;
   },
 
+  // A Zuweisung or a Schulbegleiter deleted meanwhile is refused (#449). The
+  // person is locked before the Zuweisung, as their deletion locks them
+  // before deleting their Zuweisungen.
   async updateAssignment(id: string, input: Partial<AssignmentInput>) {
-    return updateAssignment(id, input);
+    return runInPlanTransaction(async (tx) => {
+      if (
+        input.profileId !== undefined &&
+        !(await lockProfileForPlan(input.profileId, tx))
+      ) {
+        throw new UserError(PLANNED_PERSON_NOT_FOUND);
+      }
+      if (!(await lockAssignment(id, tx))) {
+        throw new UserError(ASSIGNMENT_NOT_FOUND);
+      }
+      return updateAssignment(id, input, tx);
+    });
   },
 
   async deleteAssignment(id: string) {
-    await deleteAssignmentById(id);
+    if (!(await deleteAssignmentById(id))) {
+      throw new UserError(ASSIGNMENT_NOT_FOUND);
+    }
   },
 
   async listSchedules(childId: string) {
@@ -785,7 +836,9 @@ export const ChildrenFacade = {
   },
 
   async deleteAbsence(id: string) {
-    await deleteAbsenceById(id);
+    if (!(await deleteAbsenceById(id))) {
+      throw new UserError(ABSENCE_NOT_FOUND);
+    }
   },
 
   /**
@@ -839,33 +892,53 @@ export const ChildrenFacade = {
     // Mon=0..Sun=6, matching Schedule.weekday convention.
     const weekday = (date.getUTCDay() + 6) % 7;
 
-    // Copy each Stundenplan block for this child+weekday exactly as-is.
-    // The Schedule (Stundenplan) is the source of truth for WHEN the
-    // Schulbegleiter works — the Zuweisung only records WHO.
-    const dayBlocks = await listScheduleBlocksForChildWeekday(
-      parsed.childId,
-      weekday,
-    );
+    await runInChildTransaction(parsed.childId, async (tx) => {
+      await assertChildAndPersonExist(
+        tx,
+        parsed.childId,
+        parsed.substituteProfileId,
+      );
 
-    await createVertretungBlocks({
-      childId: parsed.childId,
-      substituteProfileId: parsed.substituteProfileId,
-      date,
-      timeBlocks: vertretungTimeBlocks(dayBlocks),
+      // Copy each Stundenplan block for this child+weekday exactly as-is.
+      // The Schedule (Stundenplan) is the source of truth for WHEN the
+      // Schulbegleiter works — the Zuweisung only records WHO.
+      const dayBlocks = await listScheduleBlocksForChildWeekday(
+        parsed.childId,
+        weekday,
+        tx,
+      );
+
+      await createVertretungBlocks(
+        {
+          childId: parsed.childId,
+          substituteProfileId: parsed.substituteProfileId,
+          date,
+          timeBlocks: vertretungTimeBlocks(dayBlocks),
+        },
+        tx,
+      );
     });
   },
 
+  // A substitute deleted meanwhile is refused (#449).
   async updateVertretung(
     childId: string,
     date: string,
     input: UpdateVertretungInput,
   ) {
     const parsed = UpdateVertretungSchema.parse(input);
-    await updateVertretungSubstituteForDate(
-      childId,
-      parseValidIsoDate(date),
-      parsed.substituteProfileId,
-    );
+    const day = parseValidIsoDate(date);
+    await runInPlanTransaction(async (tx) => {
+      if (!(await lockProfileForPlan(parsed.substituteProfileId, tx))) {
+        throw new UserError(PLANNED_PERSON_NOT_FOUND);
+      }
+      await updateVertretungSubstituteForDate(
+        childId,
+        day,
+        parsed.substituteProfileId,
+        tx,
+      );
+    });
   },
 
   async deleteVertretung(childId: string, date: string) {

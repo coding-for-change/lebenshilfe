@@ -1,4 +1,4 @@
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { InvitationFacade } from "@/features/invitations/facade";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import { UserFacade } from "@/features/users/facade";

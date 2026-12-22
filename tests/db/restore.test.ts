@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects } from "@/lib/storage";
 import { logger } from "@/lib/logger";
-import { EventType, Role } from "@/generated/prisma";
+import { EventType, Role } from "@/generated/prisma/client";
 import {
   confirmWorkEventsAction,
   createEventAction,

@@ -11,7 +11,7 @@ import {
 } from "@/lib/dates";
 import { WeekGrid } from "./week-grid";
 import { ChildrenFilter, type ChildOption } from "./children-filter";
-import type { Event, Schedule } from "@/generated/prisma";
+import type { Event, Schedule } from "@/generated/prisma/browser";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
 import type { AssignmentsByWeekday } from "../weekday";
 

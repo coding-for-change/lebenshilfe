@@ -25,7 +25,7 @@ import {
   formatMinutes,
   weekdayIndex,
 } from "@/lib/dates";
-import type { Event } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma/browser";
 import type { VertretungDay } from "./timesheet-shell";
 import { hasTimesToCheck, ownTotals } from "./own-totals";
 import { TimesToCheckBadge } from "./times-to-check-badge";

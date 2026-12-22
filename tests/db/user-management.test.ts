@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/mail";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import {
   inviteAdminUserAction,
   promoteUserToOwnerAction,

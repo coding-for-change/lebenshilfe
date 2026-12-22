@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Role, SchulbegleiterStatus } from "@/generated/prisma";
+import { Role, SchulbegleiterStatus } from "@/generated/prisma/client";
 import {
   CreateSchulbegleiterSchema,
   DELETION_CONFIRMATION_MISMATCH,

@@ -60,10 +60,18 @@ Developer documentation: [`AGENTS.md`](AGENTS.md) (how to work on this repositor
 
 ```bash
 npm install
+npx prisma generate
 ```
 
-This also generates the Prisma client into `src/generated/prisma`. Run
-`npx prisma generate` again whenever `prisma/schema.prisma` changes.
+The second command generates the Prisma client into `src/generated/prisma` (since Prisma
+7, installing no longer does). Run it again whenever `prisma/schema.prisma` changes;
+`npm run db:migrate` and `npm run db:push` run it for you.
+
+The Prisma CLI does not read `.env` files: the npm scripts pass the variables in. For a
+command of your own, do the same, e.g. `npx dotenv -e .env -- prisma studio`. Its
+settings are in `prisma.config.ts`; the app's database client is in `src/lib/prisma.ts`. Both read
+`DATABASE_URL` with the rules in `src/lib/database-url.ts`, so `prisma migrate deploy` refuses a URL
+that the app would refuse.
 
 ### 2. Configure environment variables
 
@@ -121,7 +129,7 @@ it to an empty stub for the scripts only.
 >
 > ```bash
 > docker compose up -d --wait db mailpit
-> npx dotenv -e .env -- prisma migrate reset --force --skip-seed
+> npx dotenv -e .env -- prisma migrate reset --force
 > BETTER_AUTH_URL=http://localhost:3000 npx dotenv -e .env -- npx tsx --tsconfig tsconfig.scripts.json scripts/seed.ts
 > ```
 >
@@ -196,8 +204,12 @@ Without Docker and without `TEST_DATABASE_URL` the run **fails** and says so: th
 tests never skip. To use a database of your own instead (as CI does), set
 `TEST_DATABASE_URL`; then nothing starts. Its name must end in `_test` or start with
 `test_` (any other name is refused), it needs the migrations, and its user must be able to
-read `performance_schema` (the lock tests watch lock waits there) and to create and drop
-the workers' databases next to it. A database you keep running also saves the container
+read `performance_schema` (the lock tests watch lock waits there), to create and drop
+the workers' databases next to it, and to create users and run `FLUSH PRIVILEGES` (the
+reconnect test, `tests/db/reconnect.test.ts`, signs in as a user of its own after the
+server forgot its password, as after a restart, and the TLS test,
+`tests/db/database-tls.test.ts`, as users of its own with and without TLS). Its server
+must offer TLS, as MySQL 8 does by default with a certificate it makes itself. A database you keep running also saves the container
 start of every run. With the `db` container running
 (`docker compose up -d --wait db`):
 

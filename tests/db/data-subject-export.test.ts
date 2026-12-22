@@ -3,7 +3,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { downloadObject } from "@/lib/storage";
-import { PendingVertretungStatus, Role } from "@/generated/prisma";
+import { PendingVertretungStatus, Role } from "@/generated/prisma/client";
 import {
   exportChildDataAction,
   exportPersonDataAction,

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { EventType } from "@/generated/prisma";
+import { EventType } from "@/generated/prisma/browser";
 import { isWeekend, parseIsoDate } from "@/lib/dates";
 import { entryVersionSchema } from "@/lib/entry-version";
 import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";

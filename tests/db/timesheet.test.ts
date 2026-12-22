@@ -15,7 +15,7 @@ import {
   cancelChildSickAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { actAs, type TestUser } from "../session";
 import { NON_BERLIN_TIME_ZONES, runInTimeZone } from "../time-zone";
 import {

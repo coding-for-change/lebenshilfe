@@ -1,7 +1,7 @@
 import { isValidElement, type ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { LOGIN_NOTICE } from "@/lib/login-notices";
 import { getOnboardingStateUseCase } from "@/use-cases/get-onboarding-state";
 import { InvitationFacade } from "@/features/invitations/facade";

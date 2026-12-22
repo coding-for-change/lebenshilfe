@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import {
   getSession,
   hasPendingTwoFactor,

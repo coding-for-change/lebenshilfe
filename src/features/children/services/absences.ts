@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma, type Db } from "@/lib/prisma";
-import type { ChildAbsence } from "@/generated/prisma";
+import type { ChildAbsence } from "@/generated/prisma/client";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { formatIsoDateUtc } from "@/lib/utils";
 
@@ -46,20 +46,25 @@ const CHILD_DATE_INDEX = "child_absence_childId_date_key";
 /**
  * Whether `error` is the database refusing a second sick day for the same
  * child and date: Prisma's code P2002, on the (childId, date) index when the
- * error names one (on MySQL its `meta.target` is the index name). Read from
- * the code, not with `instanceof`: in `next dev` the error can come from
- * another copy of the generated client than the one this file would import.
- * Without a target it can only be that index: the table's only other unique
- * key is its generated id.
+ * error names one. Prisma 7 names it in
+ * `meta.driverAdapterError.cause.constraint.index`, as MySQL reports it
+ * (tests/db/prisma-errors.test.ts). Read from the code, not with
+ * `instanceof`: in `next dev` the error can come from another copy of the
+ * generated client than the one this file would import. Without an index it
+ * can only be that one: the table's only other unique key is its generated
+ * id.
  */
 function isDuplicateChildDate(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
   const { code, meta } = error as {
     code?: unknown;
-    meta?: { target?: unknown };
+    meta?: {
+      driverAdapterError?: { cause?: { constraint?: { index?: unknown } } };
+    };
   };
   if (code !== "P2002") return false;
-  return meta?.target === undefined || meta.target === CHILD_DATE_INDEX;
+  const index = meta?.driverAdapterError?.cause?.constraint?.index;
+  return index === undefined || index === CHILD_DATE_INDEX;
 }
 
 /**

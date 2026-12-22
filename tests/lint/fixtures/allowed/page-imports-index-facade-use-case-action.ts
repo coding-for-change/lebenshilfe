@@ -9,7 +9,7 @@ import * as schoolActions from "@/features/schools/actions";
 import * as schoolSchemas from "@/features/schools/schemas";
 import * as assignedChildren from "@/use-cases/get-assigned-children";
 import * as authGuards from "@/lib/auth-guards";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import * as button from "@/components/ui/button";
 
 export {

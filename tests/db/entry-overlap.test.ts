@@ -6,7 +6,7 @@ import {
   PendingVertretungStatus,
   Role,
   type Prisma,
-} from "@/generated/prisma";
+} from "@/generated/prisma/client";
 import {
   confirmWorkEventsAction,
   createEventAction,

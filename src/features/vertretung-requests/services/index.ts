@@ -7,7 +7,7 @@ import {
   PendingVertretungStatus,
   type Event,
   type PendingVertretungRequest,
-} from "@/generated/prisma";
+} from "@/generated/prisma/client";
 import { UserError } from "@/lib/action-result";
 import {
   entryAudit,

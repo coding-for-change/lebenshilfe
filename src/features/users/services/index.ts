@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { randomUUID } from "crypto";
 import { UserError } from "@/lib/action-result";
 import { recordAudit, type AuditActor } from "@/lib/audit";

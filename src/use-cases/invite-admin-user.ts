@@ -6,7 +6,7 @@ import {
   InviteAdminUserSchema,
   type InviteAdminUserInput,
 } from "@/features/users/schemas";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { logBusinessEvent } from "@/lib/logger";
 import { UserError } from "@/lib/action-result";
 import { auditActor } from "@/lib/audit";

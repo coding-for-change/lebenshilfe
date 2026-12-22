@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EventType, Role, type Prisma } from "@/generated/prisma";
+import { EventType, Role, type Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   restoreWorkEventAsAdminAction,

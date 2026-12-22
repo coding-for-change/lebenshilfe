@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma, type Db } from "@/lib/prisma";
-import { EventType, type Prisma } from "@/generated/prisma";
+import { EventType, type Prisma } from "@/generated/prisma/client";
 
 export type PoolWithRelations = Prisma.PoolGetPayload<{
   include: {

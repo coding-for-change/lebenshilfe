@@ -44,8 +44,19 @@ const REDACT_PATHS = [
   "*.signatureKey",
   "*.supervisorSignatureKey",
   "*.failedObjectKeys",
-  "err.meta",
-  "error.meta",
+  // A Prisma error's details from the database. Prisma 7 puts MySQL's own
+  // message into meta.driverAdapterError.cause.originalMessage, and it quotes
+  // the refused value: "Duplicate entry 'sam@example.test' for key ...". Its
+  // code and name (err.code, err.type) stay.
+  "meta",
+  "*.meta",
+  "*.*.meta",
+  "driverAdapterError",
+  "*.driverAdapterError",
+  "*.*.driverAdapterError",
+  "originalMessage",
+  "*.originalMessage",
+  "*.*.originalMessage",
 ];
 
 export const logger = pino({

@@ -1,6 +1,9 @@
 import "server-only";
 
-import { PendingVertretungStatus, type Prisma } from "@/generated/prisma";
+import {
+  PendingVertretungStatus,
+  type Prisma,
+} from "@/generated/prisma/client";
 
 // The hand-over of a month to the teacher ("an die Lehrkraft übergeben")
 // waits until every request the Schulbegleiter sent for a day in that month

@@ -1,4 +1,4 @@
-import type { Event } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma/browser";
 import { billedMinutes } from "@/lib/billed-minutes";
 import { spanMinutes } from "@/lib/dates";
 

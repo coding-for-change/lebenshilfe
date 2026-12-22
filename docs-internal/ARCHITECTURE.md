@@ -97,6 +97,12 @@ The Hauptadmin can download a machine-readable copy of everything the app holds 
 - **Audit.** Every export writes `DATA_SUBJECT_EXPORT_GENERATED` with the subject, the counts per section and the SHA-256 and size of the ZIP, before the file is returned. No content.
 - **Download.** Like the Kostenträger export: base64 in the action result, saved in the browser with `downloadFile` (`src/lib/download-file.ts`).
 
+## Server logs (`src/lib/logger.ts`)
+
+- **No personal data.** Before a line is written, pino removes the fields listed in `REDACT_PATHS`: names, emails, notes, addresses, passwords, tokens, signature images and their storage keys.
+- **Errors by name and code.** Code that logs an error passes it as `err`, or only its name and code (`errorFields`), never its message, which can hold the call's arguments. A Prisma error's details from the database (`meta`, `driverAdapterError`, `originalMessage`) are removed wherever the error sits in the line: Prisma 7 puts MySQL's own message there, and it quotes the refused value, for a duplicate email the email. `serverAction` logs a value too long for its column with the model and the column only.
+- **Query values stay out of the database driver's errors.** By default the `mariadb` driver adds a failed query's values to its error, after the SQL text; the connection settings in `src/lib/database-url.ts` turn that off (`logParam: false`), so the error names the SQL text alone.
+
 ## What lint enforces
 
 `npm run lint` checks the layers with `eslint-plugin-boundaries` (`eslint.config.mjs`), plus a second check on the import text (`no-restricted-imports`). `tests/lint/boundaries.test.ts` proves each rule with a fixture. In plain words:
@@ -109,8 +115,9 @@ The Hauptadmin can download a machine-readable copy of everything the app holds 
 - **Components and pages.** A feature component reaches another feature only through that feature's `index.ts` or `actions.ts`. It must not use another feature's facade, not even through that feature's `index.ts`. Lint blocks the direct import (`@/features/<x>/facade`), and an `index.ts` may not export its facade. Pages may import any feature's facade directly. Components are held to more than the presentation rule above because client components run in the browser, and a facade is server code.
 - **`src/lib`** imports no feature and no use case.
 - **Tests.** `*.test.*` files and the helpers in `tests/` may import any layer. App code may not import them.
-- **`server-only` (checked by `next build`, not by lint).** Facades, services and the server-side `src/lib` modules start with `import "server-only"`, so `next build` fails when browser code imports them, directly or through another module.
+- **`server-only` (checked by `next build`, not by lint).** Facades, services and the server-side `src/lib` modules start with `import "server-only"`, so `next build` fails when browser code imports them, directly or through another module. One exception: `src/lib/database-url.ts`, which `prisma.config.ts` also loads in the Prisma CLI, outside Next.js, where `server-only` throws. It imports only Node's own modules (and types), because the Docker image copies it alone for `prisma migrate deploy`; `tests/unit/prisma-config.test.ts` checks both that and the image's copy.
 - **Unknown files.** A file under `src/` outside every layer, or an `@/` import that does not resolve, fails lint.
+- **The generated Prisma client.** Only `src/lib/prisma.ts` creates a `PrismaClient`; lint blocks the import of `PrismaClient` everywhere else. Server code imports enums and types from `@/generated/prisma/client`. Code that is also loaded in the browser (client components, `schemas.ts`, shared components and helpers, `src/lib/roles.ts`) imports them from `@/generated/prisma/browser`, which holds no database client. Lint does not check which of the two a file uses.
 
 Open exceptions, allowed for now:
 

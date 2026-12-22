@@ -48,7 +48,7 @@ import {
 } from "@/lib/dates";
 import { useBerlinToday } from "@/hooks/use-berlin-today";
 import type { ChildOption } from "./children-filter";
-import type { ChildAbsence, Event, Schedule } from "@/generated/prisma";
+import type { ChildAbsence, Event, Schedule } from "@/generated/prisma/browser";
 import type { AssignmentsByWeekday } from "../weekday";
 
 type EventWithChild = Event & {

@@ -1,7 +1,10 @@
 import "server-only";
 
 import { prisma, type Db } from "@/lib/prisma";
-import { PendingVertretungStatus, type Prisma } from "@/generated/prisma";
+import {
+  PendingVertretungStatus,
+  type Prisma,
+} from "@/generated/prisma/client";
 
 export type ChildWithRelations = Prisma.ChildGetPayload<{
   include: {

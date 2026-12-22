@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hashPassword, symmetricDecrypt } from "better-auth/crypto";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { INVITE_TOKEN_HEADER } from "@/lib/invite-token";
 import { asText, auditRecords, describeDb, resetDatabase } from "./helpers";
 

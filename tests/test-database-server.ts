@@ -9,7 +9,8 @@
 // crashes, and the server is thrown away after the run. The local throwaway
 // container starts with these settings and more (SPEED_FLAGS in
 // tests/test-database-container.ts).
-import { PrismaClient, type Prisma } from "@/generated/prisma";
+import type { Prisma } from "@/generated/prisma/client";
+import { createPrismaClient } from "@/lib/prisma";
 import { isTestDatabaseName, workerDatabaseUrl } from "./test-database";
 
 /** Runs one SQL statement on the test database's server. */
@@ -23,8 +24,11 @@ export const SPEED_SETTINGS =
  * of TEST_DATABASE_URL may not change them (SET GLOBAL needs the
  * SYSTEM_VARIABLES_ADMIN privilege), or the statement fails for any other
  * reason, it logs one line and the run goes on. Tells whether they were
- * applied. (Prisma reports a refused SET GLOBAL as "Server has closed the
- * connection.")
+ * applied. (Prisma 6 reported a refused SET GLOBAL as "Server has closed the
+ * connection." With Prisma 7, the MariaDB driver 3.5.4 that its adapter pins
+ * ends the whole process instead when the server refuses this statement for
+ * lack of the privilege; mariadb 3.5.6 fixes that. CI signs in as root, which
+ * has the privilege.)
  */
 export async function speedUpServer(
   execute: Execute,
@@ -231,9 +235,12 @@ export async function dropDatabase(url: string, execute: Execute) {
   await execute(`DROP DATABASE IF EXISTS \`${databaseName(url)}\``);
 }
 
-/** Opens a Prisma client for the database at `url` (Open). */
+/**
+ * Opens a Prisma client for the database at `url` (Open), with the app's
+ * connection settings (createPrismaClient() in src/lib/prisma.ts).
+ */
 export const openDatabase: Open = (url) => {
-  const client = new PrismaClient({ datasourceUrl: url });
+  const client = createPrismaClient(url);
   const connection = (db: Prisma.TransactionClient): Connection => ({
     execute: (sql) => db.$executeRawUnsafe(sql),
     query: (sql) => db.$queryRawUnsafe<Record<string, unknown>[]>(sql),

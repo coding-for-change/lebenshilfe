@@ -12,7 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { SchulbegleiterStatus } from "@/generated/prisma";
+import { SchulbegleiterStatus } from "@/generated/prisma/browser";
 import { resendSchoolAssistantInvitationAction } from "../actions";
 import { DeleteSchoolAssistantDialog } from "./delete-school-assistant-dialog";
 

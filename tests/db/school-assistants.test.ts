@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/mail";
-import { Role, SchulbegleiterStatus } from "@/generated/prisma";
+import { Role, SchulbegleiterStatus } from "@/generated/prisma/client";
 import type { ActionResult } from "@/lib/action-result";
 import {
   createSchoolAssistantAction,

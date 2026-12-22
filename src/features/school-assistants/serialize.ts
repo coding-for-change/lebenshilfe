@@ -1,4 +1,4 @@
-import type { SchulbegleiterStatus } from "@/generated/prisma";
+import type { SchulbegleiterStatus } from "@/generated/prisma/browser";
 import type { IsoDate } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 import type { ProfileWithAttendances } from "./services";

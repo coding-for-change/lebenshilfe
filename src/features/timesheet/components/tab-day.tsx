@@ -34,7 +34,7 @@ import {
   deleteOwnVertretungAction,
   deleteOwnVertretungRequestAction,
 } from "@/features/vertretung-requests/actions";
-import type { Event, Schedule } from "@/generated/prisma";
+import type { Event, Schedule } from "@/generated/prisma/browser";
 import type { ChildOption } from "./children-filter";
 import type {
   ChildAbsenceItem,

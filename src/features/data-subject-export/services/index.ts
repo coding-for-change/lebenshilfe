@@ -3,7 +3,7 @@ import "server-only";
 import { prisma } from "@/lib/prisma";
 import { downloadObject } from "@/lib/storage";
 import { recordAudit, type AuditEntry } from "@/lib/audit";
-import type { Prisma } from "@/generated/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import type { AuditRecordSource } from "../schemas";
 
 const auditSelect = {

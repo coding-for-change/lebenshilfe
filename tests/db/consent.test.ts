@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { setMapsConsentAction } from "@/features/consent/actions";
 import { ConsentFacade } from "@/features/consent/facade";
 import { ConsentType } from "@/features/consent/schemas";

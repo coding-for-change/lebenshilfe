@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { confirmWorkEventsAction } from "@/features/timesheet/actions";
 import { CONFIRMATION_OUTDATED } from "@/features/timesheet/entries-awaiting-confirmation";
 import { updateWorkEventAsAdminAction } from "@/features/children/actions";

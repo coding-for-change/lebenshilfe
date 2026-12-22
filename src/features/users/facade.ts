@@ -15,7 +15,7 @@ import {
   unlockUserTwoFactor,
   findAccountForDataExport,
 } from "./services";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { UserError } from "@/lib/action-result";
 import type { AuditActor } from "@/lib/audit";
 

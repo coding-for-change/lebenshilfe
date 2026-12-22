@@ -10,10 +10,10 @@ import { E2E_APP_ENV_NAMES } from "../../playwright.app-env";
 // This test fails as soon as the app reads a variable the list lacks.
 //
 // What counts as "read by the app":
-// - every process.env.NAME and process.env["NAME"] in src/ (tests aside) and
-//   next.config.ts; any other use of process.env fails the test, because it
-//   cannot tell which variable is read;
-// - every env("NAME") in prisma/schema.prisma;
+// - every process.env.NAME and process.env["NAME"] in src/ (tests aside),
+//   next.config.ts and prisma.config.ts (the Prisma CLI's settings, read by
+//   prisma migrate deploy in the run); any other use of process.env fails
+//   the test, because it cannot tell which variable is read;
 // - the variables the libraries read that change what the run does
 //   (LIBRARY_VARIABLES below). They are found by reading the libraries, so
 //   check this list when one of them is upgraded.
@@ -37,7 +37,6 @@ const PROCESS_ENV = /process\.env\b/g;
 const NAMED_READ = new RegExp(
   String.raw`^process\.env(?:\.(${NAME})|\[\s*(["'\`])(${NAME})\2\s*\])`,
 );
-const PRISMA_ENV = new RegExp(String.raw`env\(\s*"(${NAME})"\s*\)`, "g");
 
 type Read = { name: string; where: string };
 
@@ -59,7 +58,10 @@ function envReads(path: string, source: string) {
   return { reads, unnamed };
 }
 
-/** The app's source files that git knows of: src/ without tests, next.config.ts. */
+/**
+ * The app's source files that git knows of: src/ without tests,
+ * next.config.ts and prisma.config.ts.
+ */
 function appSourceFiles() {
   return execFileSync(
     "git",
@@ -70,7 +72,8 @@ function appSourceFiles() {
     .filter(
       (path) =>
         (/^src\/.*\.[cm]?[jt]sx?$/.test(path) && !/\.test\./.test(path)) ||
-        path === "next.config.ts",
+        path === "next.config.ts" ||
+        path === "prisma.config.ts",
     );
 }
 
@@ -81,10 +84,6 @@ function readByApp() {
     const found = envReads(path, readFileSync(path, "utf8"));
     reads.push(...found.reads);
     unnamed.push(...found.unnamed);
-  }
-  const schema = "prisma/schema.prisma";
-  for (const [, name] of readFileSync(schema, "utf8").matchAll(PRISMA_ENV)) {
-    reads.push({ name, where: schema });
   }
   for (const [name, why] of Object.entries(LIBRARY_VARIABLES)) {
     reads.push({ name, where: why });
@@ -121,7 +120,10 @@ describe("the end-to-end environment", () => {
     const names = reads.map(({ name }) => name);
     expect(names).toContain("S3_ENDPOINT"); // src/lib/storage.ts
     expect(names).toContain("NEXT_PUBLIC_APP_URL"); // next.config.ts
-    expect(names).toContain("DATABASE_URL"); // prisma/schema.prisma
+    expect(names).toContain("DATABASE_URL"); // src/lib/prisma.ts
+    expect(
+      reads.filter(({ where }) => where.startsWith("prisma.config.ts:")),
+    ).toEqual([{ name: "DATABASE_URL", where: expect.any(String) }]);
   });
 });
 

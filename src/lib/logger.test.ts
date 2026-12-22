@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import pino from "pino";
 import { errorFields, logger } from "@/lib/logger";
+import { duplicateKeyError } from "../../tests/prisma-errors";
 
 // The real server logger: its output is caught where it is written, after
 // redaction. tests/setup.ts sets the level to "silent", so the tests raise it.
@@ -54,6 +55,57 @@ describe("logger redaction", () => {
       profileId: "profile-1",
       entry: {},
       msg: "something failed",
+    });
+  });
+
+  // Prisma 7 puts MySQL's own message into meta, and it quotes the refused
+  // value: "Duplicate entry 'sam@example.test' for key 'user.user_email_key'"
+  // (tests/db/prisma-errors.test.ts).
+  it("removes the database's details of a Prisma error, wherever it is logged", () => {
+    const error = duplicateKeyError({
+      modelName: "User",
+      table: "user",
+      index: "user_email_key",
+      value: "sam@example.test",
+    });
+    const meta = error.meta as { driverAdapterError: Error };
+    const { driverAdapterError } = meta;
+
+    for (const fields of [
+      { err: error },
+      { error },
+      { meta },
+      { driverAdapterError },
+      { err: driverAdapterError },
+      { cause: driverAdapterError.cause },
+      { failure: { cause: error } },
+      { failure: { meta } },
+      { failure: { driverAdapterError } },
+    ]) {
+      lines = [];
+      logger.error(fields, "a write failed");
+
+      expect(logged().msg).toBe("a write failed");
+      expect(lines[0]).not.toContain("sam@example.test");
+    }
+  });
+
+  it("keeps a Prisma error's name and code", () => {
+    logger.error(
+      {
+        err: duplicateKeyError({
+          modelName: "User",
+          table: "user",
+          index: "user_email_key",
+          value: "sam@example.test",
+        }),
+      },
+      "a write failed",
+    );
+
+    expect(logged().err).toMatchObject({
+      type: "PrismaClientKnownRequestError",
+      code: "P2002",
     });
   });
 

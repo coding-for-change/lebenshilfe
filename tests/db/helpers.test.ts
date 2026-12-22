@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { INVITE_TOKEN_HEADER } from "@/lib/invite-token";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { getOnboardingStateUseCase } from "@/use-cases/get-onboarding-state";
 import {
   assign,

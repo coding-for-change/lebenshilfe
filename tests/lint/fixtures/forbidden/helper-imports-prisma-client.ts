@@ -4,4 +4,5 @@
 // A subpath of the generated client is caught too.
 import { PrismaClient } from "@/generated/prisma/client";
 
-export const db = new PrismaClient();
+export const db = (options: ConstructorParameters<typeof PrismaClient>[0]) =>
+  new PrismaClient(options);

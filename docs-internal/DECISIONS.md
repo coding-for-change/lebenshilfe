@@ -691,6 +691,29 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** An override hides a finding instead of removing the vulnerable code.
 - **Status:** Built in [#382] and [#383]. See [AGENTS.md], section 7.
 
+### Prisma 7
+
+- **Date:** 2026-12-21 (decided by the developer, "route A"); TLS 2026-12-22
+- **Decision:** Upgrade to Prisma 7.10 now, take the 7.11 minor update when it is released (and delete the `@prisma/config` override then), and Prisma 8 once its MySQL support is stable. The app connects through Prisma's MariaDB driver adapter (`src/lib/prisma.ts`), the CLI reads `prisma.config.ts`. Server code imports the generated client from `@/generated/prisma/client`, code that also runs in the browser from `@/generated/prisma/browser`. The connections behave as with Prisma 6:
+  - **TLS** comes from `DATABASE_URL`, whose parameters keep the meaning they had for Prisma 6. Without a parameter there is no TLS. `?sslaccept=accept_invalid_certs` uses TLS without checking the database's certificate. `?sslaccept=strict` uses TLS and checks the certificate: it must be signed by a CA that Node trusts, or with `&sslcert=/absolute/path/ca.pem` by that CA, and be valid for the host in the URL, which is checked while the connection is set up. Which form a deployment uses is the infrastructure's decision. The app refuses to start on any other parameter, and on forms Prisma 6 accepted without a word: another `sslaccept` value, `sslcert` without `sslaccept=strict` (Prisma 6 then checked nothing and ignored the file), and a relative `sslcert` path. The rules are in `src/lib/database-url.ts`, and `prisma.config.ts` applies them too: the Prisma CLI itself still reads Prisma 6's parameters, so without that the image's start command (`prisma migrate deploy && node server.js`) would apply the migrations and start a server whose every request fails. With it, the start stops at the migrations with the app's message.
+  - **After a MySQL restart** the driver may fetch the server's public key to sign in again (`allowPublicKeyRetrieval`), but only without TLS. Over TLS the password goes through the encrypted connection and the key is never needed.
+  - **The pool** opens connections when needed and closes them after 300 s unused; opening one may take 5 s.
+  - **User name, password and database name** are read as Prisma 6 read them, and as the Prisma CLI still does, so the migrations and the app sign in with the same account to the same database: `%XX` in the user name or password is decoded, a `%` that starts no `%XX` stays a `%`, and the database name is taken as written.
+- **Why:** Prisma 6 gets no more updates, security fixes included. A `DATABASE_URL` that worked with Prisma 6 must connect the same way with Prisma 7, with TLS where it asks for TLS; the forms were compared with Prisma 6.19 against a MySQL 8.4-compatible server. Refusing the forms the app cannot honour keeps a typo from turning TLS off or dropping the certificate check unnoticed. Without the public key the app never reconnected after a MySQL restart; this was checked with real restarts of MySQL 8.0 and of a MySQL 8.4-compatible server. `tests/db/reconnect.test.ts` and `tests/db/database-tls.test.ts` keep both behaviours.
+- **Status:** Built in [#562], with an npm override for `mysql2` (Prisma 7.10 pins a version with a high advisory; only Prisma Studio loads it) and without the `deepmerge-ts` part of the `@prisma/config` override, which 7.10 no longer needs (`.github/dependency-overrides.json`). See [#543].
+
+### The database driver stays at the version Prisma's adapter pins
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** The app uses the `mariadb` driver at the version that `@prisma/adapter-mariadb` pins, 3.5.4 with Prisma 7.10, without an npm override. It takes a newer driver only when a Prisma release raises the pin. Never pin 3.5.5: it introduced a fault in the connection the driver opens to cancel a running query, which 3.5.6 fixed. Look at this decision again when:
+  - the database becomes a MariaDB server;
+  - a proxy sits between the app and the database, for example MySQL Router or ProxySQL;
+  - our code uses the driver directly: `batch()`, text-protocol queries with values (also the adapter's `useTextProtocol` option), `escape()`, or the driver's own JSON parsing;
+  - the database uses a character set other than utf8mb4;
+  - a Prisma release raises the pin.
+- **Why:** The newer releases 3.5.5 and 3.5.6 fix bugs that our use does not reach. Prisma's adapter never lets the driver parse JSON (it sets `jsonStrings: true` and `autoJsonMap: false`), never calls `batch()`, and sends every value as a parameter of a prepared statement, of plain types only. MySQL 8 sends only collations that 3.5.4 knows, and our tables use utf8mb4. An override would run the adapter with a driver version Prisma has not tested.
+- **Status:** Built in [#562].
+
 ### Every Server Action starts with its listed guard
 
 - **Date:** 2026-12-19
@@ -945,10 +968,12 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#533]: https://github.com/coding-for-change/lebenshilfe/pull/533
 [#535]: https://github.com/coding-for-change/lebenshilfe/pull/535
 [#541]: https://github.com/coding-for-change/lebenshilfe/pull/541
+[#543]: https://github.com/coding-for-change/lebenshilfe/issues/543
 [#544]: https://github.com/coding-for-change/lebenshilfe/pull/544
 [#546]: https://github.com/coding-for-change/lebenshilfe/pull/546
 [#547]: https://github.com/coding-for-change/lebenshilfe/pull/547
 [#548]: https://github.com/coding-for-change/lebenshilfe/pull/548
 [#560]: https://github.com/coding-for-change/lebenshilfe/pull/560
+[#562]: https://github.com/coding-for-change/lebenshilfe/pull/562
 [#564]: https://github.com/coding-for-change/lebenshilfe/pull/564
 [#566]: https://github.com/coding-for-change/lebenshilfe/pull/566

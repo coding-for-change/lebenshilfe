@@ -8,7 +8,7 @@ import {
   isSameUtcDay,
   startOfWeekUtc,
 } from "@/lib/dates";
-import type { Event } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma/browser";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
 
 type Props = {

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma, withTransaction, type Db } from "@/lib/prisma";
-import { EventType, type Event, type Prisma } from "@/generated/prisma";
+import { EventType, type Event, type Prisma } from "@/generated/prisma/client";
 import { UserError } from "@/lib/action-result";
 import { updatedAtOf } from "@/lib/entry-version";
 import { deleteObjects } from "@/lib/storage";

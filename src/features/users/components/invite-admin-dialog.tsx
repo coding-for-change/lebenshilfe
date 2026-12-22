@@ -22,7 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/browser";
 import { canInviteAsRole } from "@/lib/roles";
 import { inviteAdminUserAction } from "../actions";
 import { InviteAdminUserSchema, type InviteAdminUserInput } from "../schemas";

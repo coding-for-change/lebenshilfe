@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { EventType, PendingRequestKind } from "@/generated/prisma";
+import { EventType, PendingRequestKind } from "@/generated/prisma/client";
 import type { TestUser } from "../session";
 import {
   createChild,

@@ -12,8 +12,8 @@
 // e2e/) type-checks that test.
 
 export const E2E_APP_ENV_NAMES = [
-  // Read by src/, next.config.ts and prisma/schema.prisma (the unit test
-  // finds these).
+  // Read by src/, next.config.ts and prisma.config.ts (the unit test finds
+  // these).
   "NODE_ENV",
   "DATABASE_URL",
   "NEXT_PUBLIC_APP_URL",

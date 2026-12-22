@@ -181,7 +181,7 @@ describe("classifyImport", () => {
   it.for([
     ["@/lib/auth-guards"],
     ["@/lib/utils"],
-    ["@/generated/prisma"],
+    ["@/generated/prisma/client"],
     ["@/features"],
     ["react"],
     ["node:fs"],

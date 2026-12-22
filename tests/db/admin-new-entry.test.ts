@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { EventType, Role } from "@/generated/prisma";
+import { EventType, Role } from "@/generated/prisma/client";
 import { createWorkEventAsAdminAction } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {

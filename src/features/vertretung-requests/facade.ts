@@ -55,7 +55,7 @@ import {
 import {
   PendingRequestKind,
   PendingVertretungStatus,
-} from "@/generated/prisma";
+} from "@/generated/prisma/client";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";

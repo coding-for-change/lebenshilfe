@@ -9,7 +9,7 @@ import {
   type MockInstance,
 } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { Prisma, Role } from "@/generated/prisma";
+import { Prisma, Role } from "@/generated/prisma/client";
 import LandingPage from "@/app/page";
 import { ChildrenFacade } from "@/features/children/facade";
 import { TimesheetFacade } from "@/features/timesheet/facade";

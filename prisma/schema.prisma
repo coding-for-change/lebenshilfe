@@ -1,11 +1,17 @@
+// Server code imports the client from @/generated/prisma/client, browser code
+// (client components) enums and types from @/generated/prisma/browser.
+// CommonJS, because Playwright and tsx load the scripts and e2e helpers that
+// import it as CommonJS (package.json has no "type": "module").
 generator client {
-  provider = "prisma-client-js"
-  output   = "../src/generated/prisma"
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
 }
 
+// The database URL is in prisma.config.ts (the CLI) and src/lib/prisma.ts
+// (the app's driver adapter).
 datasource db {
   provider = "mysql"
-  url      = env("DATABASE_URL")
 }
 
 enum Role {

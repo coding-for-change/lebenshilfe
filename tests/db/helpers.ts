@@ -7,7 +7,7 @@ import {
   SchulbegleiterStatus,
   type Prisma,
   type PrismaClient,
-} from "@/generated/prisma";
+} from "@/generated/prisma/client";
 import type { ActionResult } from "@/lib/action-result";
 import { auditActor, entryAudit, entryChanges, recordAudit } from "@/lib/audit";
 import { entryVersion } from "@/lib/entry-version";

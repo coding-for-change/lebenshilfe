@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { Event, Prisma } from "@/generated/prisma";
+import type { Event, Prisma } from "@/generated/prisma/client";
 
 /**
  * Audit log (issue #81): who signed in, and who created, changed, deleted,

@@ -2,6 +2,7 @@
 // The server-only marker is an installed package, so the boundaries plugin
 // sees it as external, not as an unknown local file.
 import "server-only";
-import { PrismaClient } from "@/generated/prisma";
+import { PrismaMariaDb } from "@prisma/adapter-mariadb";
+import { PrismaClient } from "@/generated/prisma/client";
 
-export const prisma = new PrismaClient();
+export const prisma = new PrismaClient({ adapter: new PrismaMariaDb({}) });

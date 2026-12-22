@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { entryVersion } from "@/lib/entry-version";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { confirmWorkEventsAction } from "@/features/timesheet/actions";
 import { CONFIRMATION_OUTDATED } from "@/features/timesheet/entries-awaiting-confirmation";
 import { TimesheetFacade } from "@/features/timesheet/facade";

@@ -796,6 +796,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** All users are German. The English navigation pointed at missing pages, so the broken-link check always failed and could not report real broken links.
 - **Status:** Built in [#TBD].
 
+### Dependabot updates the docs tooling monthly
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** Dependabot checks the Mintlify CLI in `docs/` for new versions once a month instead of every week. Security updates still come right away: they do not follow this schedule.
+- **Why:** Mintlify releases very often, and each update pull request runs the full CI.
+- **Status:** Built in [#TBD].
+
 ### Reuse existing code instead of copying it
 
 - **Date:** 2026-12-20 (decided by the developer)

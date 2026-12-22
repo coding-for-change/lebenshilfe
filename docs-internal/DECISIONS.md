@@ -348,6 +348,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** It is tied to their profile, so they see it once they accept.
 - **Status:** Kept as is (it already works).
 
+### The person field of a new Zuweisung or Vertretung starts empty
+
+- **Date:** 2026-12-22
+- **Decision:** In a child's calendar, the Schulbegleiter field of "Neue Zuweisung" and the Vertreter field of "Vertretung eintragen" start empty ("Schulbegleiter wählen…", "Wer vertritt?"). The list's order doesn't change: newest Schulbegleiter first, as `listProfiles()` returns them, so the person preselected before was the most recently added one. "Anlegen" without a choice saves nothing and says "Bitte Schulbegleiter wählen." or "Bitte den Vertreter wählen.". Editing an existing Vertretung still opens with its substitute. Clicking the chosen person in the field deselects them; "Speichern" with the field empty then sends nothing and says "Bitte den Vertreter wählen." too. The server refuses a Vertretung without a substitute, new or changed, with the same words.
+- **Why:** The field showed the first name in the list, so an admin who saved without looking planned that person by accident. An emptied field in "Vertretung bearbeiten" was sent as is, and the admin saw the validator's generic message instead of what was missing.
+- **Status:** Built in [#566].
+
 ### Admins get their own period lock
 
 - **Date:** 2026-12-11
@@ -477,6 +484,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** Two kinds of "Weitere Fälle" replace "more hours booked than the Stundenplan has" (the day's total against the Stundenplan's, 30 minutes tolerated). "Einsatz außerhalb des Stundenplans" is one item per entry of direct work for a child (a Vertretung included; indirect hours and pool work are not checked) with time outside the child's Stundenplan blocks of that weekday. There is no tolerance: one minute counts. Time between two blocks is outside (08:00–15:00 with blocks 08:00–12:00 and 13:00–15:00: 60 minutes). A day without any block, and a public or school holiday of the child's school, is outside in full. The item names the Schulbegleiter, the child, the day with its weekday, the booked time, the minutes outside and the plan of that day: "Anna Schmidt · 07:45–10:00 · 15 Min. außerhalb (aktueller Plan 08:00–12:00)", "(aktuell kein Stundenplan)" or ", schulfrei (Herbstferien)". It compares with the Stundenplan as it is today, also for earlier days, because the Stundenplan keeps no history yet ([#516], [#521] would change that); "aktueller Plan" says so. The child's school, and so its holidays, are today's too. "Zwei Schulbegleiter gleichzeitig beim Kind" is one item per pair of different Schulbegleiter and day whose direct work for the same child overlaps (touching ends don't count), with both names and the time they shared ("Anna Schmidt und Ben Kurz · gleichzeitig 09:00–10:00"); three at once are three pairs. Both follow the chosen period. There is no "Geprüft" button yet ([#423]). To confirm: both read every live entry, each once (a deleted, withdrawn or replaced version is not live), signed or not, so an admin's correction the Schulbegleiter has not confirmed yet counts. To confirm: an entry without a real span (no times, an end not after its start, a time that doesn't exist or lacks its leading zero, such as "8:00", [#399]) lasts no time, as the export bills it, so it is never outside the plan nor at the same time as another. To confirm: the day runs from 00:00 to 24:00, so 23:00–00:00 is such an entry, not a night shift. To confirm: a Vertretung is compared with the Stundenplan only, not with the times planned for the Vertretung (they are copied from the Stundenplan).
 - **Why:** The Einsatznachweis shows the raw times, so work at the wrong time of day, or a quarter hour every day, must not hide behind a daily total and its tolerance; unsigned entries are included so a problem shows before the entry is billed (to confirm).
 - **Status:** Built in [#541] for [#423], on top of [#535]. No longer shown anywhere: one Schulbegleiter's own overlapping entries for a child stored before [#478] (the export bills them once), and entries without a real span (billed 0 h); the old check could flag both.
+
+### Work on a child's sick day is called "Arbeitszeit"
+
+- **Date:** 2026-12-22
+- **Decision:** The Krankheitsfälle item for work booked on a day the child is reported sick calls the entry "Arbeitszeit", as the data-subject export calls a work entry: the badge "Arbeitszeit trotz Krankheit", "… hat Arbeitszeit gebucht." for an entry without times, the button "Arbeitszeit löschen", the question "Arbeitszeit von … wirklich löschen?" and the message "Arbeitszeit gelöscht.". The name of the entry type in the database (WORK) never shows. Each live entry is its own item, so the button deletes exactly that entry; two items with the same name, day and times are two stored entries: either one person's entry stored twice, which only data from before the overlap rule ([#412], built in [#478]) can have, or two people or two children with the same name. The delete question names the Schulbegleiter, the child, the day with its weekday and the times, so an admin sees which of two similar items they delete: "Arbeitszeit von Anna Schmidt bei Mia Beispiel am Mo 14.12.2026, 08:00–12:00 wirklich löschen?" (no times for an entry without both); the items themselves stay as they are, and old duplicate entries are not cleaned up.
+- **Why:** The page showed the database's name "WORK" to admins, who read German.
+- **Status:** Built in [#564].
 
 ### What becomes an open item
 
@@ -949,3 +963,5 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#548]: https://github.com/coding-for-change/lebenshilfe/pull/548
 [#560]: https://github.com/coding-for-change/lebenshilfe/pull/560
 [#562]: https://github.com/coding-for-change/lebenshilfe/pull/562
+[#564]: https://github.com/coding-for-change/lebenshilfe/pull/564
+[#566]: https://github.com/coding-for-change/lebenshilfe/pull/566

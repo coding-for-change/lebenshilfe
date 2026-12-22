@@ -1,11 +1,23 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventType, Role, type Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import {
+  restoreWorkEventAsAdminAction,
+  takeBackCorrectionAsAdminAction,
+  updateWorkEventAsAdminAction,
+} from "@/features/children/actions";
 import { parsePeriodParams } from "@/features/handlungsbedarf";
 import { HandlungsbedarfFacade } from "@/features/handlungsbedarf/facade";
 import type { ProblemFlag } from "@/features/handlungsbedarf/schemas";
+import {
+  confirmWorkEventsAction,
+  createEventAction,
+  deleteEventAction,
+} from "@/features/timesheet/actions";
+import { actAs } from "../session";
 import { describeInEachTimeZone } from "../time-zone";
 import {
+  SIGNATURE,
   assign,
   createAbsence,
   createChild,
@@ -20,7 +32,10 @@ import {
   createVertretung,
   dateOnly,
   describeDb,
+  ok,
   resetDatabase,
+  shownEntries,
+  shownVersion,
   signedEntry,
 } from "./helpers";
 
@@ -450,6 +465,212 @@ describeDb("Handlungsbedarf", () => {
           absenceNote: null,
         },
       ]);
+    });
+  });
+
+  // Work on a child's sick day is one item per live entry, so "Arbeitszeit
+  // löschen" deletes exactly that entry. None of the other rows an entry or a
+  // sick day can come with makes a second item: earlier versions of the
+  // entry, a second sick report, several Zuweisungen, a Vertretung, or the
+  // way the period is given. Two items for the same Schulbegleiter, child,
+  // day and time are two entries stored, which the app refuses since the
+  // overlap rule (#412).
+  describe("CHILD_ABSENT_BUT_WORK_BOOKED: each live entry once", () => {
+    afterEach(() => {
+      actAs(null);
+    });
+
+    /** Each item of work on a sick day: day, entry, person and times. */
+    async function workOnSickDays(
+      period: Parameters<typeof HandlungsbedarfFacade.listKrankheitFlags>[0],
+    ) {
+      return ofKind(
+        await HandlungsbedarfFacade.listKrankheitFlags(period),
+        "CHILD_ABSENT_BUT_WORK_BOOKED",
+      ).map((f) => [
+        f.date,
+        f.workEventId,
+        f.workUserName,
+        f.workStart,
+        f.workEnd,
+      ]);
+    }
+
+    /** The Schulbegleiter records and signs Mia's Monday, 08:00–13:00. */
+    function recordMonday(childId: string) {
+      return createEventAction({
+        type: "WORK",
+        date: MON,
+        childIds: [childId],
+        startTime: "08:00",
+        endTime: "13:00",
+        signaturePngBase64: SIGNATURE,
+      });
+    }
+
+    it("lists an entry once through its versions: corrected, taken back, restored, confirmed, withdrawn", async () => {
+      const admin = await createUser(Role.ADMIN);
+      const sb = await namedAssistant("Cem Demir");
+      const mia = await child("Mia", "Beispiel");
+      await assign(mia.id, sb.profile.id, 0);
+      await createAbsence(mia.id, { date: MON });
+
+      actAs(sb.user);
+      ok(await recordMonday(mia.id));
+      const original = await prisma.event.findFirstOrThrow({
+        where: { userId: sb.user.id },
+      });
+      expect(await workOnSickDays(WEEK)).toEqual([
+        [MON, original.id, "Cem Demir", "08:00", "13:00"],
+      ]);
+
+      // The admin corrects the signed entry: an unsigned correction
+      // replaces it.
+      actAs(admin);
+      ok(
+        await updateWorkEventAsAdminAction(original.id, {
+          version: await shownVersion(original.id),
+          endTime: "12:00",
+        }),
+      );
+      const correction = await prisma.event.findFirstOrThrow({
+        where: { replacesEventId: original.id },
+      });
+      expect(await workOnSickDays(WEEK)).toEqual([
+        [MON, correction.id, "Cem Demir", "08:00", "12:00"],
+      ]);
+
+      // "Korrektur zurücknehmen": the signed original is back, alone.
+      ok(await takeBackCorrectionAsAdminAction(correction.id));
+      expect(await workOnSickDays(WEEK)).toEqual([
+        [MON, original.id, "Cem Demir", "08:00", "13:00"],
+      ]);
+
+      // Another correction, then the admin restores the original from the
+      // history, which withdraws the correction.
+      ok(
+        await updateWorkEventAsAdminAction(original.id, {
+          version: await shownVersion(original.id),
+          startTime: "09:00",
+        }),
+      );
+      const second = await prisma.event.findFirstOrThrow({
+        where: { replacesEventId: original.id, deleted: false },
+      });
+      expect(await workOnSickDays(WEEK)).toEqual([
+        [MON, second.id, "Cem Demir", "09:00", "13:00"],
+      ]);
+      ok(await restoreWorkEventAsAdminAction(original.id));
+      expect(await workOnSickDays(WEEK)).toEqual([
+        [MON, original.id, "Cem Demir", "08:00", "13:00"],
+      ]);
+
+      // The Schulbegleiter signs the restored entry again; its old
+      // signature stays on the row as the previous one.
+      actAs(sb.user);
+      ok(
+        await confirmWorkEventsAction({
+          entries: await shownEntries([original.id]),
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
+      expect(
+        await prisma.event.findUniqueOrThrow({
+          where: { id: original.id },
+          select: { previousSignatureKey: true },
+        }),
+      ).toEqual({ previousSignatureKey: original.signatureKey });
+      expect(await workOnSickDays(WEEK)).toEqual([
+        [MON, original.id, "Cem Demir", "08:00", "13:00"],
+      ]);
+
+      // Withdrawn: nothing is booked, the sick day is only an information.
+      ok(await deleteEventAction(original.id));
+      expect(await workOnSickDays(WEEK)).toEqual([]);
+      expect(
+        summary(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)),
+      ).toEqual([["CHILD_ABSENT_INFO", MON, "Mia Beispiel"]]);
+    });
+
+    it("stores a form sent twice once, so its work shows once", async () => {
+      const sb = await namedAssistant("Cem Demir");
+      const mia = await child("Mia", "Beispiel");
+      await assign(mia.id, sb.profile.id, 0);
+      await createAbsence(mia.id, { date: MON });
+
+      actAs(sb.user);
+      ok(await recordMonday(mia.id));
+      expect(await recordMonday(mia.id)).toEqual({
+        ok: false,
+        error:
+          "Für diese Zeit haben Sie bei diesem Kind bereits einen Eintrag (08:00–13:00).",
+      });
+
+      expect(await workOnSickDays(WEEK)).toEqual([
+        [MON, expect.any(String), "Cem Demir", "08:00", "13:00"],
+      ]);
+    });
+
+    it("lists an entry once with several Zuweisungen, a Vertretung and a refused second sick report, however the period is given", async () => {
+      const sb = await namedAssistant("Cem Demir");
+      const other = await namedAssistant("Dana Engel");
+      const mia = await child("Mia", "Beispiel");
+      // Cem is with Mia twice on Mondays, morning and late morning; Dana
+      // once, and she is planned as a Vertretung for Mia that Monday too.
+      await assign(mia.id, sb.profile.id, 0, {
+        startTime: "08:00",
+        endTime: "10:00",
+      });
+      await assign(mia.id, sb.profile.id, 0, {
+        startTime: "10:00",
+        endTime: "13:00",
+      });
+      await assign(mia.id, other.profile.id, 0);
+      await createVertretung(mia.id, other.profile.id, { date: MON });
+      await createAbsence(mia.id, { date: MON, note: "Fieber" });
+      // A child has one sick report per day: the database refuses a second.
+      await expect(createAbsence(mia.id, { date: MON })).rejects.toThrow(
+        /Unique constraint/,
+      );
+      const entry = await work(sb.user.id, mia.id, MON, "08:00", "13:00");
+
+      const oneDay = { from: MON, to: MON } as const;
+      for (const period of [
+        WEEK,
+        TWO_WEEKS,
+        oneDay,
+        {
+          from: new Date("2026-11-02T23:30:00.000Z"),
+          to: new Date("2026-11-02T00:30:00.000Z"),
+        },
+        await HandlungsbedarfFacade.resolvePeriod(
+          parsePeriodParams({ period: "all" }),
+          new Date("2026-11-03T10:00:00.000Z"),
+        ),
+      ]) {
+        expect(await workOnSickDays(period)).toEqual([
+          [MON, entry.id, "Cem Demir", "08:00", "13:00"],
+        ]);
+      }
+    });
+
+    it("lists two stored entries of the same time as two items, each with its own entry, as data from before the overlap rule can have", async () => {
+      const sb = await namedAssistant("Cem Demir");
+      const mia = await child("Mia", "Beispiel");
+      await createAbsence(mia.id, { date: MON });
+      // A form sent twice before #412 stored the same work twice.
+      const first = await work(sb.user.id, mia.id, MON, "08:00", "13:00");
+      const second = await work(sb.user.id, mia.id, MON, "08:00", "13:00");
+
+      expect(
+        (await workOnSickDays(WEEK)).sort((a, b) =>
+          String(a[1]).localeCompare(String(b[1])),
+        ),
+      ).toEqual(
+        [first.id, second.id]
+          .sort()
+          .map((id) => [MON, id, "Cem Demir", "08:00", "13:00"]),
+      );
     });
   });
 

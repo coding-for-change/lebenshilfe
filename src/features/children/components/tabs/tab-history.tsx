@@ -61,7 +61,10 @@ import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
   child: SerializedChild;
-  /** Every Schulbegleiter, by profile id (SchoolAssistantOption). */
+  /**
+   * Every Schulbegleiter, by profile id (SchoolAssistantOption); those whose
+   * invitation is open are offered disabled.
+   */
   schoolAssistantOptions: SchoolAssistantOption[];
 };
 
@@ -823,12 +826,19 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                       <SelectValue placeholder="Bitte wählen..." />
                     </SelectTrigger>
                     <SelectContent>
+                      {/* A Schulbegleiter whose invitation is open has no
+                          account, so nobody could confirm the entry: shown,
+                          but not selectable (decided 2026-12-22). The server
+                          refuses them too. */}
                       {schoolAssistantOptions.map((opt) => (
                         <SelectItem
                           key={opt.id}
                           value={opt.id}
+                          disabled={opt.invitationOpen}
                         >
-                          {opt.name}
+                          {opt.invitationOpen
+                            ? `${opt.name} (Einladung offen)`
+                            : opt.name}
                         </SelectItem>
                       ))}
                     </SelectContent>

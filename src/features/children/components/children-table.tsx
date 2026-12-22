@@ -28,11 +28,7 @@ import {
   type ChildDeletion,
 } from "../schemas";
 import type { SerializedChild } from "../serialize";
-
-type SchoolAssistantOption = {
-  id: string;
-  name: string;
-};
+import type { SchoolAssistantOption } from "./calendar/school-assistant-combobox";
 
 type Props = {
   data: SerializedChild[];

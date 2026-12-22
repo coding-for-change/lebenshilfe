@@ -26,13 +26,14 @@ vi.mock("sonner", () => ({
 }));
 
 import { EventFormAssignment } from "./event-form-assignment";
+import type { SchoolAssistantOption } from "./school-assistant-combobox";
 
-const SCHOOL_ASSISTANTS = [
+const SCHOOL_ASSISTANTS: SchoolAssistantOption[] = [
   { id: "profile-1", name: "Testperson Eins" },
   { id: "profile-2", name: "Testperson Zwei" },
 ];
 
-function renderForm() {
+function renderForm(schoolAssistantOptions = SCHOOL_ASSISTANTS) {
   const onSaved = vi.fn();
   const user = userEvent.setup();
   render(
@@ -41,7 +42,7 @@ function renderForm() {
       weekday={2}
       startHour={8}
       endHour={12.5}
-      schoolAssistantOptions={SCHOOL_ASSISTANTS}
+      schoolAssistantOptions={schoolAssistantOptions}
       subtitle="Mi · 08:00 – 12:30"
       onSaved={onSaved}
       onCancel={() => {}}
@@ -86,5 +87,26 @@ describe("EventFormAssignment", () => {
     });
     expect(toast.success).toHaveBeenCalledWith("Zuweisung gespeichert.");
     expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  // Decided 2026-12-22: only the Historie's new entry offers a Schulbegleiter
+  // whose invitation is open disabled; a Zuweisung can be planned for them.
+  it("lets the admin pick a Schulbegleiter whose invitation is open", async () => {
+    const { user } = renderForm([
+      ...SCHOOL_ASSISTANTS,
+      { id: "profile-3", name: "Testperson Drei", invitationOpen: true },
+    ]);
+
+    await user.click(screen.getByRole("combobox"));
+    const invited = await screen.findByRole("option", {
+      name: "Testperson Drei",
+    });
+    expect(invited).not.toHaveAttribute("aria-disabled", "true");
+    await user.click(invited);
+    await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+    expect(createAssignment).toHaveBeenCalledWith(
+      expect.objectContaining({ profileId: "profile-3" }),
+    );
   });
 });

@@ -47,10 +47,12 @@ export default async function ChildrenPage({
       }))}
       // Every Schulbegleiter by profile id, also before their invitation is
       // accepted (SchoolAssistantOption): the Zuweisung, the Vertretung and
-      // the Historie's new entry send it as a profile id.
+      // the Historie's new entry send it as a profile id. Without an account
+      // the server refuses a new entry, so the Historie offers them disabled.
       schoolAssistantOptions={schoolAssistants.map((p) => ({
         id: p.id,
         name: p.name,
+        invitationOpen: p.userId === null,
       }))}
       schoolOptions={schools.map((s) => ({ id: s.id, name: s.name }))}
       // Data-subject export (Art. 15/20 DSGVO): Hauptadmin only.

@@ -221,6 +221,26 @@ export async function addSchulbegleiter(person: {
 }
 
 /**
+ * A Schulbegleiter whose invitation is still open: a profile without an
+ * account, as the Schulbegleiter wizard leaves them until they sign up. The
+ * invitation itself is left out, since no test opens it. Returns the
+ * profile.
+ */
+export async function addInvitedSchulbegleiter(person: {
+  name: string;
+  email: string;
+}) {
+  return prisma.schoolAssistantProfile.create({
+    data: {
+      userId: null,
+      email: person.email,
+      name: person.name,
+      status: SchulbegleiterStatus.INVITATION_PENDING,
+    },
+  });
+}
+
+/**
  * An admin (role ADMIN) who has not set up two-factor authentication yet, as
  * an accepted invitation leaves them. Returns the user.
  */

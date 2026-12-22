@@ -38,6 +38,15 @@ export const SECOND_SCHULBEGLEITER = {
 } as const;
 
 /**
+ * A Schulbegleiter whose invitation is still open: a profile, but no account
+ * yet (seed.ts, addInvitedSchulbegleiter).
+ */
+export const INVITED_SCHULBEGLEITER = {
+  name: "Luca Eingeladen",
+  email: "eingeladene-schulbegleitung@example.test",
+} as const;
+
+/**
  * An admin (role ADMIN) who has not set up two-factor authentication yet
  * (seed.ts, addAdminWithoutTwoFactor).
  */

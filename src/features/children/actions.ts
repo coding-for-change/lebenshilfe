@@ -76,9 +76,9 @@ function revalidateSchedule() {
 export const changeAssignmentAction = serverAction(
   async (input: AssignmentChangeInput) => {
     await requireAdmin();
-    await ChildrenFacade.changeAssignment(input);
+    const { trimmed, effective } = await ChildrenFacade.changeAssignment(input);
     revalidateSchedule();
-    return { success: true as const };
+    return { success: true as const, trimmed, effective };
   },
 );
 
@@ -301,6 +301,8 @@ export const listChildWeekEntriesAction = serverAction(
         date: e.date.toISOString().slice(0, 10),
         startTime: e.startTime,
         endTime: e.endTime,
+        userId: e.userId,
+        kind: e.type === "INDIRECT" ? ("indirect" as const) : ("work" as const),
         userName: e.user.name,
         signed: e.signatureKey !== null,
         note: e.note,

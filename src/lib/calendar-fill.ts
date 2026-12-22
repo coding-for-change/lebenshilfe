@@ -120,6 +120,19 @@ export function fillPlanBlock(
   ].sort((x, y) => x.start.localeCompare(y.start));
 }
 
+/**
+ * Planned time already over (before `pastUntil`, minutes since midnight)
+ * that no entry covers.
+ */
+export function missingEntrySpans(
+  planned: Span[],
+  entries: Span[],
+  pastUntil: number,
+): Span[] {
+  const past = intersect(planned.map(iv), [[0, pastUntil]]);
+  return spans(subtract(past, entries.map(iv)));
+}
+
 /** Intersection of two span lists, as connected spans. */
 export function intersectSpans(a: Span[], b: Span[]): Span[] {
   return spans(intersect(a.map(iv), b.map(iv)));

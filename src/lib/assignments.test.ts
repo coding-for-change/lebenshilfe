@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   coverDay,
   effectiveSpans,
+  fitToSchedule,
   groupVertretungen,
   isWholeDay,
   resolveAssignmentRange,
@@ -161,6 +162,52 @@ describe("effectiveSpans", () => {
       effectiveSpans([span("08:00", "10:00"), span("09:00", "11:00")], null),
     ).toEqual([span("08:00", "11:00")]);
     expect(effectiveSpans([WHOLE_DAY], null)).toEqual([]);
+  });
+});
+
+describe("fitToSchedule", () => {
+  const schedule = { blocks: [span("08:00", "10:00"), span("10:30", "13:00")] };
+
+  it("names windows outside the Stundenplan and those reaching beyond it", () => {
+    expect(
+      fitToSchedule(
+        [
+          span("08:00", "10:00"),
+          span("09:00", "11:00"),
+          span("14:00", "15:00"),
+          WHOLE_DAY,
+        ],
+        schedule,
+      ),
+    ).toEqual({
+      outside: [span("14:00", "15:00")],
+      trimmed: [span("09:00", "11:00")],
+      effective: schedule.blocks,
+    });
+  });
+
+  it("counts a window over a break as reaching beyond the Stundenplan", () => {
+    expect(fitToSchedule([span("09:00", "11:00")], schedule).trimmed).toEqual([
+      span("09:00", "11:00"),
+    ]);
+  });
+
+  it("finds every window outside on a day without school, except the whole day", () => {
+    expect(
+      fitToSchedule([span("08:00", "12:00"), WHOLE_DAY], { blocks: [] }),
+    ).toEqual({
+      outside: [span("08:00", "12:00")],
+      trimmed: [],
+      effective: [],
+    });
+  });
+
+  it("checks nothing without any Stundenplan", () => {
+    expect(fitToSchedule([span("14:00", "15:00")], null)).toEqual({
+      outside: [],
+      trimmed: [],
+      effective: [span("14:00", "15:00")],
+    });
   });
 });
 

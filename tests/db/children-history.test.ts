@@ -127,7 +127,7 @@ describeDb("children: entry history", () => {
       outcome: async (f, data) => {
         expect(
           (data as { entries: { id: string }[] }).entries.map((e) => e.id),
-        ).toEqual([f.work.id]);
+        ).toEqual([f.work.id, f.indirect.id]);
       },
     },
   ]);
@@ -260,8 +260,13 @@ describeDb("children: entry history", () => {
       expect(ids(november)).toEqual([nov1.id]);
     });
 
-    it("lists the work of one week, Monday to Sunday, without deleted or indirect entries", async () => {
-      const { sb, child, work } = await historyFixture();
+    it("lists the work and indirect entries of one week, Monday to Sunday, without deleted ones", async () => {
+      const {
+        sb,
+        child,
+        work,
+        indirect: fixtureIndirect,
+      } = await historyFixture();
       const { user: substitute } = await createSchoolAssistant();
       const entry = (data: Parameters<typeof createEntry>[0]) =>
         createEntry({ childId: child.id, ...data });
@@ -274,10 +279,19 @@ describeDb("children: entry history", () => {
       });
       const sunday = await entry({ userId: sb.id, date: "2026-11-08" });
       await entry({ userId: sb.id, date: "2026-11-09" });
-      await entry({
+      const indirect = await entry({
         userId: sb.id,
         date: "2026-11-06",
         type: EventType.INDIRECT,
+        startTime: "13:00",
+        endTime: "14:00",
+        note: "Gespräch mit der Lehrerin",
+      });
+      await entry({
+        userId: sb.id,
+        date: "2026-11-07",
+        type: EventType.INDIRECT,
+        deleted: true,
       });
       actAs(admin);
 
@@ -289,25 +303,54 @@ describeDb("children: entry history", () => {
           date: "2026-11-02",
           startTime: "08:00",
           endTime: "12:00",
+          userId: sb.id,
+          kind: "work",
           userName: sb.name,
           signed: true,
           // Shown as the Begründung in the calendar's popover.
           note: "Ausflug",
         },
         {
+          id: fixtureIndirect.id,
+          date: "2026-11-03",
+          startTime: "13:00",
+          endTime: "14:00",
+          userId: sb.id,
+          kind: "indirect",
+          userName: sb.name,
+          signed: false,
+          note: null,
+        },
+        {
           id: thursday.id,
           date: "2026-11-05",
           startTime: "09:00",
           endTime: "11:00",
+          userId: substitute.id,
+          kind: "work",
           userName: substitute.name,
           signed: false,
           note: null,
+        },
+        {
+          id: indirect.id,
+          date: "2026-11-06",
+          startTime: "13:00",
+          endTime: "14:00",
+          userId: sb.id,
+          kind: "indirect",
+          userName: sb.name,
+          signed: false,
+          // Shown as the Grund of the indirect service.
+          note: "Gespräch mit der Lehrerin",
         },
         {
           id: sunday.id,
           date: "2026-11-08",
           startTime: "08:00",
           endTime: "12:00",
+          userId: sb.id,
+          kind: "work",
           userName: sb.name,
           signed: false,
           note: null,

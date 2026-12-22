@@ -1,6 +1,8 @@
 import {
   entryOnlyRanges,
   fillPlanBlock,
+  intersectSpans,
+  missingEntrySpans,
   overlaps,
   type DayTint as CalendarTint,
   type Fill,
@@ -23,7 +25,10 @@ import type {
 
 export type EntryView = Span & {
   id: string;
+  userId: string;
   userName: string;
+  /** An indirect service: counts like a work entry, its reason is shown. */
+  indirect: boolean;
   /** Signed by the Schulbegleiter (own entry or confirmed). */
   signed: boolean;
   note: string | null;
@@ -31,14 +36,38 @@ export type EntryView = Span & {
 
 export type Coverer = { name: string; vertretung: boolean };
 
+/**
+ * Someone with a Zuweisung or Vertretung in a block, for the block's
+ * details: their time within the block, and why they are not there (a
+ * Vertretung replaces them, or they are sick).
+ */
+export type BlockPerson = {
+  name: string;
+  vertretung: boolean;
+  spans: Span[];
+  out: "vertreten" | "krank" | null;
+  /** Their time already over without an entry of their own (only for
+   *  someone there, with an account). */
+  missing: Span[];
+};
+
 export type PlanBox = Span & {
   /** The Stundenplan block; the box (start–end) may be longer when
    *  Überstunden directly before/after it are joined in. */
   block: DayBlock;
   /** Who covers the block; empty = no Zuweisung (also: SB sick, no Vertretung). */
   coverers: Coverer[];
+  /** Everyone with time in the block, in order: assigned, then substitutes. */
+  people: BlockPerson[];
   fills: Fill[];
+  /** The block's time without Zuweisung and without an entry, on any
+   *  date (shown as "!", the colour stays). */
+  unassigned: Span[];
   entries: EntryView[];
+  /** Something off, shown as "!": time over without an entry, time
+   *  recorded outside the Stundenplan, someone there without an entry of
+   *  their own, or time without Zuweisung. */
+  alert: boolean;
 };
 
 export type ExtraBox = Span & { key: string; entries: EntryView[] };
@@ -86,7 +115,9 @@ export function buildChildDay(input: Input): ChildDay {
             id: e.id,
             start: e.startTime,
             end: e.endTime,
+            userId: e.userId,
             userName: e.userName,
+            indirect: e.kind === "indirect",
             signed: e.signed,
             note: e.note,
           },
@@ -130,12 +161,81 @@ export function buildChildDay(input: Input): ChildDay {
       ).values(),
     ];
     const blockEntries = entries.filter((e) => overlaps(e, span));
+    const fills = fillPlanBlock(span, inBlock, blockEntries, input.pastUntil);
+
+    const people = new Map<string, BlockPerson>();
+    const accounts = new Map<string, string | null>();
+    const addPerson = (
+      key: string,
+      userId: string | null,
+      name: string,
+      vertretung: boolean,
+      window: Span,
+      out: BlockPerson["out"],
+    ) => {
+      const within = intersectSpans([window], [span]);
+      if (within.length === 0) return;
+      const person = people.get(key) ?? {
+        name,
+        vertretung,
+        spans: [],
+        out,
+        missing: [],
+      };
+      person.spans.push(...within);
+      people.set(key, person);
+      accounts.set(key, userId);
+    };
+    for (const a of input.assignments) {
+      addPerson(
+        `a|${a.profileId}`,
+        a.userId,
+        a.userName,
+        false,
+        { start: a.startTime, end: a.endTime },
+        isReplaced(a.profileId)
+          ? "vertreten"
+          : isSick(a.userId)
+            ? "krank"
+            : null,
+      );
+    }
+    for (const v of input.vertretungen) {
+      addPerson(
+        `v|${v.substituteProfileId}`,
+        v.substituteUserId,
+        v.substituteUserName,
+        true,
+        { start: v.startTime, end: v.endTime },
+        isSick(v.substituteUserId) ? "krank" : null,
+      );
+    }
+
     return {
       ...span,
       block,
       coverers,
-      fills: fillPlanBlock(span, inBlock, blockEntries, input.pastUntil),
+      people: [...people.entries()].map(([key, p]) => {
+        const userId = accounts.get(key) ?? null;
+        const ownEntries = blockEntries.filter((e) => e.userId === userId);
+        return {
+          ...p,
+          spans: p.spans.sort((x, y) => x.start.localeCompare(y.start)),
+          // Someone who is there and can record: what of their time is
+          // over without an entry of their own, even if someone else's
+          // entry fills the block.
+          missing:
+            p.out === null && userId !== null
+              ? missingEntrySpans(p.spans, ownEntries, input.pastUntil)
+              : [],
+        };
+      }),
+      fills,
+      unassigned: fills
+        .filter((f) => f.kind === "planUnassigned")
+        .map((f) => ({ start: f.start, end: f.end })),
       entries: blockEntries,
+      alert: false,
     };
   });
 
@@ -170,6 +270,15 @@ export function buildChildDay(input: Input): ChildDay {
     });
   }
 
+  for (const box of planBoxes) {
+    box.alert =
+      box.fills.some(
+        (f) => f.kind === "planMissing" || f.kind === "entryOnly",
+      ) ||
+      box.people.some((p) => p.missing.length > 0) ||
+      box.unassigned.length > 0;
+  }
+
   const sickCoverers = [
     ...new Set([
       ...input.assignments
@@ -181,10 +290,11 @@ export function buildChildDay(input: Input): ChildDay {
     ]),
   ];
 
-  const tint: DayTint = input.absent
-    ? "sick"
-    : input.holiday
-      ? "holiday"
+  // In the holidays a sick day does not matter: nothing is planned anyway.
+  const tint: DayTint = input.holiday
+    ? "holiday"
+    : input.absent
+      ? "sick"
       : input.vertretungen.length > 0
         ? "vertretung"
         : null;

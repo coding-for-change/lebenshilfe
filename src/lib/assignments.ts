@@ -117,6 +117,37 @@ export function vertretungSpans(
   return unionSpans(windows);
 }
 
+/**
+ * How Zuweisung windows fit the child's Stundenplan of a date (`schedule`,
+ * null = no Stundenplan at all, nothing to check against):
+ * - `outside`: windows with no time in the Stundenplan (refused);
+ * - `trimmed`: windows that reach beyond it (only their part inside counts);
+ * - `effective`: the time they cover (see `effectiveSpans`).
+ * The whole-day window always fits.
+ */
+export function fitToSchedule(
+  windows: Span[],
+  schedule: { blocks: Span[] } | null,
+): { outside: Span[]; trimmed: Span[]; effective: Span[] } {
+  const effective = effectiveSpans(windows, schedule);
+  if (!schedule) return { outside: [], trimmed: [], effective };
+  const outside: Span[] = [];
+  const trimmed: Span[] = [];
+  for (const w of windows) {
+    if (isWholeDay(w)) continue;
+    const inside = intersectSpans([w], schedule.blocks);
+    if (inside.length === 0) outside.push(w);
+    else if (
+      inside.length > 1 ||
+      inside[0].start !== w.start ||
+      inside[0].end !== w.end
+    ) {
+      trimmed.push(w);
+    }
+  }
+  return { outside, trimmed, effective };
+}
+
 /** A Vertretung of a child on one date (its rows, grouped). */
 export type CoverVertretung = {
   /** Who is replaced; null = everyone (older data). */

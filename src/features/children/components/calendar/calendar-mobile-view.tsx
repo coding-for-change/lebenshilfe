@@ -28,13 +28,14 @@ import {
   type PlanVersion,
 } from "@/lib/schedule";
 import { DayQuickAddSection } from "./day-quick-add";
+import { PersonMissingLines, UnassignedLine } from "./plan-block-box";
 import { buildChildDay } from "../../child-day";
 import { assignmentsOn } from "../../assignments-on";
-import { minutesOf, pastUntilFor } from "@/lib/calendar-fill";
+import { pastUntilFor } from "@/lib/calendar-fill";
 import {
   DayNumber,
-  DeviationChips,
-  DeviationLines,
+  DeviationAlert,
+  FillDeviationLines,
   ENTRY_ONLY_FRAME,
   EntryList,
   FILL_CLASSES,
@@ -297,23 +298,26 @@ export function CalendarMobileView({
         {DAY_LABELS_DE[selectedWeekday]}, {dayMonthLabel(selectedIso)}
       </div>
 
-      {/* Whole-day items: assignments, substitutions, sick days. */}
-      <section className="rounded-lg border p-3">
-        <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          Ganztägig
-        </h4>
-        <DayQuickAddSection
-          isoDate={selectedIso}
-          childId={childId}
-          assignments={dayAssignments}
-          absence={dayAbsence}
-          vertretungen={dayVertretungen}
-          daySchedules={daySchedules}
-          sickUserIds={sickByDate.get(selectedIso)}
-          schoolAssistantOptions={schoolAssistantOptions}
-          onChanged={onChanged}
-        />
-      </section>
+      {/* Whole-day items: assignments, substitutions, sick days. None in
+          the holidays: nothing is planned then. */}
+      {dayHolidayEntry ? null : (
+        <section className="rounded-lg border p-3">
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Ganztägig
+          </h4>
+          <DayQuickAddSection
+            isoDate={selectedIso}
+            childId={childId}
+            assignments={dayAssignments}
+            absence={dayAbsence}
+            vertretungen={dayVertretungen}
+            daySchedules={daySchedules}
+            sickUserIds={sickByDate.get(selectedIso)}
+            schoolAssistantOptions={schoolAssistantOptions}
+            onChanged={onChanged}
+          />
+        </section>
+      )}
 
       {/* Why nothing is planned / Vertretung: tinted like the desktop column. */}
       {childDay.tint ? (
@@ -374,7 +378,6 @@ export function CalendarMobileView({
           <ul className="flex flex-col gap-2">
             {daySchedules.map((s) => {
               const box = planBoxById.get(s.id);
-              const names = box?.coverers.map((c) => c.name).join(", ");
               return (
                 <li key={s.id}>
                   <button
@@ -407,30 +410,18 @@ export function CalendarMobileView({
                           <span className="font-medium tabular-nums">
                             {s.startTime}–{s.endTime}
                           </span>
-                          {box ? (
-                            <DeviationChips
-                              minus={minutesOf(box.fills, "planMissing")}
-                              over={minutesOf(box.fills, "entryOnly")}
-                            />
-                          ) : null}
+                          {box?.alert ? <DeviationAlert /> : null}
                         </span>
                         <Pencil className="size-4 text-muted-foreground" />
                       </span>
-                      <span className="text-xs">
-                        {!box
-                          ? "Kein Einsatz geplant"
-                          : names
-                            ? box.coverers.some((c) => c.vertretung)
-                              ? `Vertretung: ${names}`
-                              : names
-                            : "Keine Zuweisung"}
-                      </span>
-                      {box ? (
-                        <DeviationLines
-                          planned={[{ start: s.startTime, end: s.endTime }]}
-                          entries={box.entries}
-                        />
+                      {!box ? (
+                        <span className="text-xs">Kein Einsatz geplant</span>
+                      ) : box.coverers.length === 0 ? (
+                        <span className="text-xs">Keine Zuweisung</span>
                       ) : null}
+                      {box ? <FillDeviationLines fills={box.fills} /> : null}
+                      {box ? <PersonMissingLines people={box.people} /> : null}
+                      {box ? <UnassignedLine spans={box.unassigned} /> : null}
                       {box ? <EntryList entries={box.entries} /> : null}
                     </span>
                   </button>
@@ -456,8 +447,9 @@ export function CalendarMobileView({
           <ul className="flex flex-col gap-2">
             {childDay.extraBoxes.map((x) => (
               <li key={x.key}>
-                <div className="text-xs font-medium tabular-nums">
+                <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
                   {x.start}–{x.end}
+                  <DeviationAlert />
                 </div>
                 <EntryList entries={x.entries} />
               </li>

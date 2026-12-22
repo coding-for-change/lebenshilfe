@@ -39,7 +39,6 @@ import {
   CalendarLegend,
   DayNumber,
   NowLine,
-  TotalsLine,
   EntryOnlyBox,
   TINT_COLUMN,
   TINT_HEADER,
@@ -47,7 +46,7 @@ import {
 import { PlanBlockBox } from "./plan-block-box";
 import { buildChildDay, type ExtraBox, type PlanBox } from "../../child-day";
 import { assignmentsOn } from "../../assignments-on";
-import { minutesOf, pastUntilFor, toMin } from "@/lib/calendar-fill";
+import { pastUntilFor } from "@/lib/calendar-fill";
 import { DayQuickAddSection } from "./day-quick-add";
 import { CalendarMobileView } from "./calendar-mobile-view";
 import { WeeklyPlanDialog } from "./weekly-plan-dialog";
@@ -72,33 +71,6 @@ const NO_EDIT_MESSAGE = {
   sick: "Kind krank – der Stundenplan ist an diesem Tag nicht änderbar.",
   holiday: "Ferien – der Stundenplan ist an diesem Tag nicht änderbar.",
 } as const;
-
-/** Planned / recorded / Minus / Über minutes of a day of the child calendar. */
-function dayTotals(view: ReturnType<typeof buildChildDay>) {
-  const fills = view.planBoxes.flatMap((p) => p.fills);
-  const extra = view.extraBoxes.reduce(
-    (m, x) => m + toMin(x.end) - toMin(x.start),
-    0,
-  );
-  return {
-    planned: view.planBoxes.reduce(
-      (m, p) => m + toMin(p.block.endTime) - toMin(p.block.startTime),
-      0,
-    ),
-    recorded:
-      minutesOf(fills, "planEntry") + minutesOf(fills, "entryOnly") + extra,
-    minus: minutesOf(fills, "planMissing"),
-    over: minutesOf(fills, "entryOnly") + extra,
-  };
-}
-
-/** "Anna" / "Anna, Ben" / "Vertretung: Ben" / null = keine. */
-function coverersLabel(plan: PlanBox): string | null {
-  if (plan.coverers.length === 0) return null;
-  const names = plan.coverers.map((c) => c.name).join(", ");
-  if (plan.coverers.some((c) => c.vertretung)) return `Vertretung: ${names}`;
-  return names;
-}
 
 type SchoolAssistantOption = { id: string; name: string };
 
@@ -329,10 +301,8 @@ export function KinderWeekCalendar({
             label: "",
           })),
         ];
-        const totals = dayTotals(view);
         return {
           view,
-          totals,
           items: packEvents(events).map((ev) => ({
             ev,
             plan: planById.get(ev.id) as PlanBox | undefined,
@@ -525,13 +495,15 @@ export function KinderWeekCalendar({
                       {dayHoliday.name ?? "Schulferien"}
                     </div>
                   ) : null}
-                  {dayPlan.source === "day" ? (
+                  {/* A changed day is reset from a block's details; a day
+                      changed to no school has no block, so it is here. */}
+                  {dayPlan.source === "day" && dayPlan.blocks.length === 0 ? (
                     <div className="flex w-full items-center justify-between gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-1 py-0.5 text-[10px] text-sky-900 dark:text-sky-200">
                       <span
                         className="truncate font-medium"
                         title="Der Stundenplan wurde nur für diesen Tag geändert."
                       >
-                        Nur dieser Tag
+                        Kein Unterricht · nur dieser Tag
                       </span>
                       <button
                         type="button"
@@ -543,13 +515,6 @@ export function KinderWeekCalendar({
                       </button>
                     </div>
                   ) : null}
-                  {dayViews[weekday].totals.minus > 0 ||
-                  dayViews[weekday].totals.over > 0 ? (
-                    <TotalsLine
-                      compact
-                      {...dayViews[weekday].totals}
-                    />
-                  ) : null}
                   {dayViews[weekday].view.sickCoverers.map((name) => (
                     <div
                       key={name}
@@ -559,17 +524,19 @@ export function KinderWeekCalendar({
                       {name} krank
                     </div>
                   ))}
-                  <DayQuickAddSection
-                    isoDate={isoDate}
-                    childId={childId}
-                    assignments={dayAssignments}
-                    absence={dayAbsence}
-                    vertretungen={dayVertretungen}
-                    daySchedules={daySchedules}
-                    sickUserIds={sickByDate.get(isoDate)}
-                    schoolAssistantOptions={schoolAssistantOptions}
-                    onChanged={onChanged}
-                  />
+                  {dayHoliday ? null : (
+                    <DayQuickAddSection
+                      isoDate={isoDate}
+                      childId={childId}
+                      assignments={dayAssignments}
+                      absence={dayAbsence}
+                      vertretungen={dayVertretungen}
+                      daySchedules={daySchedules}
+                      sickUserIds={sickByDate.get(isoDate)}
+                      schoolAssistantOptions={schoolAssistantOptions}
+                      onChanged={onChanged}
+                    />
+                  )}
                 </div>
               );
             })}
@@ -632,7 +599,11 @@ export function KinderWeekCalendar({
                         blockStart={plan.block.startTime}
                         blockEnd={plan.block.endTime}
                         fills={plan.fills}
-                        coverersLabel={coverersLabel(plan)}
+                        people={plan.people}
+                        unassigned={plan.unassigned}
+                        alert={plan.alert}
+                        dayChanged={dayPlans[weekday].source === "day"}
+                        onResetDay={() => resetDay(weekday)}
                         vertretung={plan.coverers.some((c) => c.vertretung)}
                         entries={plan.entries}
                         onMove={(s, e) => handleMoveBlock(ev, s, e)}
@@ -648,6 +619,7 @@ export function KinderWeekCalendar({
                         label={[
                           ...new Set(extra.entries.map((e) => e.userName)),
                         ].join(", ")}
+                        alertOnly
                       />
                     ) : null,
                   )}

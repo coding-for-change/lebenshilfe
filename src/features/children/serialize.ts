@@ -60,6 +60,14 @@ export type SerializedWorkEvent = {
   date: string; // YYYY-MM-DD
   startTime: string | null;
   endTime: string | null;
+  /** The account the entry is for (matches Zuweisungen and Vertretungen). */
+  userId: string;
+  /**
+   * "indirect": an indirect service (Lehrergespräch, …). Shown like time
+   * outside the Stundenplan until indirect entries get approved; inside a
+   * Zuweisung it counts like a work entry.
+   */
+  kind: "work" | "indirect";
   userName: string;
   /** Signed by the Schulbegleiter; false = entered by the Verwaltung. */
   signed: boolean;

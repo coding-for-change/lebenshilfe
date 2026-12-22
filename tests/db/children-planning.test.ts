@@ -360,27 +360,29 @@ describeDb("children: plan", () => {
   describe("assignments", () => {
     it("lets a Schulbegleiter book for the child on a date they are assigned, and no longer once it is removed", async () => {
       const { child, other } = await planFixture();
+      // A Monday the child is at school 08:00-12:00.
+      const DAY = "2026-11-16";
       actAs(admin);
-      expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(false);
+      expect(await mayBook(other.user.id, child.id, DAY)).toBe(false);
       const setWednesday = (blocks: { startTime: string; endTime: string }[]) =>
         changeAssignmentAction({
           childId: child.id,
           profileId: other.profile.id,
-          date: WEDNESDAY,
+          date: DAY,
           scope: "day",
           blocks,
         });
 
       ok(await setWednesday([{ startTime: "10:00", endTime: "12:00" }]));
 
-      expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(true);
+      expect(await mayBook(other.user.id, child.id, DAY)).toBe(true);
       // Only on that date.
       expect(await mayBook(other.user.id, child.id, TUESDAY)).toBe(false);
-      expect(await mayBook(other.user.id, child.id, "2026-11-11")).toBe(false);
+      expect(await mayBook(other.user.id, child.id, "2026-11-23")).toBe(false);
 
       ok(await setWednesday([]));
 
-      expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(false);
+      expect(await mayBook(other.user.id, child.id, DAY)).toBe(false);
     });
 
     it("lets a Schulbegleiter book by the Zuweisung of the date: versions and one-day changes", async () => {
@@ -545,12 +547,12 @@ describeDb("children: plan", () => {
     it("replaces the date's own change with “Ab diesem Datum”, and keeps the changes of other dates", async () => {
       const { change, on } = await fixture();
       ok(await change(MONDAY_23, "day", [["11:00", "12:00"]]));
-      ok(await change(MONDAY_30, "day", [["07:00", "08:00"]]));
+      ok(await change(MONDAY_30, "day", [["08:00", "09:00"]]));
 
       ok(await change(MONDAY_23, "from", [["09:00", "10:00"]]));
 
       expect(await on(MONDAY_23)).toEqual([["09:00", "10:00"]]);
-      expect(await on(MONDAY_30)).toEqual([["07:00", "08:00"]]);
+      expect(await on(MONDAY_30)).toEqual([["08:00", "09:00"]]);
       expect(await on("2026-12-07")).toEqual([["09:00", "10:00"]]);
     });
 
@@ -592,6 +594,115 @@ describeDb("children: plan", () => {
       expect(await zuweisungOn(child.id, other.profile.id, MONDAY_30)).toEqual([
         ["10:00", "14:00"],
       ]);
+    });
+
+    it("saves a window reaching beyond the Stundenplan, and says what counts", async () => {
+      const { child, profile } = await fixture();
+      actAs(admin);
+
+      const result = ok(
+        await changeAssignmentAction({
+          childId: child.id,
+          profileId: profile.id,
+          date: MONDAY_23,
+          scope: "day",
+          blocks: [{ startTime: "07:00", endTime: "09:00" }],
+        }),
+      );
+
+      expect(result).toEqual({
+        success: true,
+        trimmed: true,
+        effective: [{ start: "08:00", end: "09:00" }],
+      });
+      expect(await zuweisungOn(child.id, profile.id, MONDAY_23)).toEqual([
+        ["07:00", "09:00"],
+      ]);
+    });
+
+    it.each<[string, string, "day" | "from", [string, string][], RegExp]>([
+      [
+        "a window outside the Stundenplan of the date",
+        MONDAY_23,
+        "day",
+        [["13:00", "14:00"]],
+        /13:00–14:00 liegt außerhalb des Stundenplans an diesem Tag \(Stundenplan 08:00–12:00\)/,
+      ],
+      [
+        "a window on a day without school",
+        WEDNESDAY_25,
+        "day",
+        [["08:00", "12:00"]],
+        /laut Stundenplan ist dann kein Unterricht/,
+      ],
+      [
+        "a window outside the weekly Stundenplan of the weekday from a date on",
+        MONDAY_30,
+        "from",
+        [
+          ["08:00", "09:00"],
+          ["14:00", "15:00"],
+        ],
+        /14:00–15:00 liegt außerhalb des Stundenplans an diesem Wochentag/,
+      ],
+    ])(
+      "refuses %s, and stores nothing",
+      async (_why, date, scope, blocks, message) => {
+        const { change } = await fixture();
+        const before = await databaseSnapshot();
+
+        const result = await change(date, scope, blocks);
+
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error).toMatch(message);
+        expect(await databaseSnapshot()).toEqual(before);
+      },
+    );
+
+    it.each<["day" | "from"]>([["day"], ["from"]])(
+      "refuses any Zuweisung on a holiday (%s), and stores nothing",
+      async (scope) => {
+        const { change, child } = await fixture();
+        const plan = await createHolidayPlan({
+          holidays: [
+            { name: "Herbstferien", startDate: MONDAY_23, endDate: MONDAY_23 },
+          ],
+        });
+        const school = await createSchool({ holidayPlanId: plan.id });
+        await prisma.child.update({
+          where: { id: child.id },
+          data: { schoolId: school.id },
+        });
+        const before = await databaseSnapshot();
+
+        const result = await change(MONDAY_23, scope, [["00:00", "23:59"]]);
+
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error).toBe(
+            "Ferien – an diesem Tag ist keine Zuweisung möglich.",
+          );
+        }
+        expect(await databaseSnapshot()).toEqual(before);
+        // The day after the holidays can be changed.
+        ok(await change(MONDAY_30, scope, [["00:00", "23:59"]]));
+      },
+    );
+
+    it("lets every window through for a child without any Stundenplan, and the whole day always", async () => {
+      const { change, on, child } = await fixture();
+
+      // „Ganzer Tag“ fits even a day without school.
+      ok(await change(WEDNESDAY_25, "day", [["00:00", "23:59"]]));
+      expect(await on(WEDNESDAY_25)).toEqual([["00:00", "23:59"]]);
+
+      await prisma.schedulePlan.deleteMany({ where: { childId: child.id } });
+      await prisma.scheduleDay.deleteMany({ where: { childId: child.id } });
+
+      expect(
+        ok(await change(MONDAY_23, "day", [["14:00", "15:00"]])),
+      ).toMatchObject({ trimmed: false });
+      expect(await on(MONDAY_23)).toEqual([["14:00", "15:00"]]);
     });
 
     it("brings back the weekly Zuweisung when a date's change is reset", async () => {

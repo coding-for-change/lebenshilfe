@@ -32,7 +32,7 @@ import {
   type SchoolAssistantOption,
 } from "./school-assistant-combobox";
 import { AssignmentForm, assignmentTimeLabel } from "./assignment-form";
-import { vertretungSpans } from "@/lib/assignments";
+import { fitToSchedule, vertretungSpans } from "@/lib/assignments";
 
 /** One Vertretung of the day: whom it replaces, who covers, and when. */
 type DayVertretung = {
@@ -157,6 +157,18 @@ export function DayQuickAddSection({
   ];
   const canReplace = assignedOnDay.some((a) => !a.replaced);
 
+  // A window with no time in the day's Stundenplan covers nothing: its
+  // chip is greyed out (a day without any Stundenplan is not checked).
+  const dayBlocks = daySchedules.map((b) => ({
+    start: b.startTime,
+    end: b.endTime,
+  }));
+  const isOutside = (a: SerializedAssignment) =>
+    dayBlocks.length > 0 &&
+    fitToSchedule([{ start: a.startTime, end: a.endTime }], {
+      blocks: dayBlocks,
+    }).outside.length > 0;
+
   return (
     <div className="flex w-full min-w-0 flex-col items-stretch gap-1">
       {absence ? (
@@ -175,6 +187,7 @@ export function DayQuickAddSection({
           dayAssignments={assignments}
           schoolAssistantOptions={schoolAssistantOptions}
           strikethrough={isReplaced(a.profileId)}
+          outsideSchedule={isOutside(a)}
           onChanged={onChanged}
         />
       ))}
@@ -298,6 +311,7 @@ function AssignmentChip({
   dayAssignments,
   schoolAssistantOptions,
   strikethrough,
+  outsideSchedule,
   onChanged,
 }: {
   assignment: SerializedAssignment;
@@ -306,6 +320,8 @@ function AssignmentChip({
   dayAssignments: SerializedAssignment[];
   schoolAssistantOptions: SchoolAssistantOption[];
   strikethrough: boolean;
+  /** No time in the day's Stundenplan: shown, but covers nothing. */
+  outsideSchedule: boolean;
   onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -314,10 +330,27 @@ function AssignmentChip({
     times === "Ganzer Tag"
       ? assignment.userName
       : `${assignment.userName} ${times}`;
-  const title =
-    assignment.source === "day"
-      ? `${assignment.userName}, ${times} – nur an diesem Tag`
-      : `${assignment.userName}, ${times}`;
+  const title = [
+    `${assignment.userName}, ${times}`,
+    assignment.source === "day" ? "nur an diesem Tag" : null,
+    outsideSchedule ? "außerhalb des Stundenplans" : null,
+  ]
+    .filter(Boolean)
+    .join(" – ");
+  const chipClass = cn(
+    "flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-left text-[10px] leading-tight",
+    strikethrough || outsideSchedule
+      ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
+      : "bg-primary/15 text-foreground border-primary/30",
+    assignment.source === "day" && "border-dashed",
+  );
+  const labelEl = (
+    <span
+      className={cn("min-w-0 flex-1 truncate", strikethrough && "line-through")}
+    >
+      {label}
+    </span>
+  );
 
   return (
     <Popover
@@ -328,22 +361,9 @@ function AssignmentChip({
         <button
           type="button"
           title={title}
-          className={cn(
-            "flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-left text-[10px] leading-tight",
-            strikethrough
-              ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
-              : "bg-primary/15 text-foreground border-primary/30",
-            assignment.source === "day" && "border-dashed",
-          )}
+          className={chipClass}
         >
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate",
-              strikethrough && "line-through",
-            )}
-          >
-            {label}
-          </span>
+          {labelEl}
         </button>
       </PopoverTrigger>
       <PopoverContent

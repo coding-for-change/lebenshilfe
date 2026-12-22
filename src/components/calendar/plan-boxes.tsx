@@ -24,6 +24,7 @@ import {
   START_HOUR,
   type PositionedEvent,
 } from "./week-utils";
+import { FIT_PART, useHideClipped } from "./fit-content";
 
 // The building blocks shared by the admin calendars of a child
 // (features/children) and of a Schulbegleiter (features/school-assistants):
@@ -128,13 +129,17 @@ export function CalendarLegend({
 export function DeviationChips({
   minus,
   over,
+  ...rest
 }: {
   minus: number;
   over: number;
-}) {
+} & Partial<typeof FIT_PART>) {
   if (minus === 0 && over === 0) return null;
   return (
-    <span className="flex flex-wrap gap-0.5">
+    <span
+      {...rest}
+      className="flex flex-wrap gap-0.5"
+    >
       {minus > 0 ? (
         <span className="rounded bg-red-600 px-1 text-[10px] font-semibold text-white tabular-nums">
           −{formatMinutes(minus)}
@@ -146,6 +151,52 @@ export function DeviationChips({
         </span>
       ) : null}
     </span>
+  );
+}
+
+/**
+ * The red "!" of a box with something off (child calendar): the details
+ * are in its popover. In a narrow box it stays when the time has to go.
+ */
+export function DeviationAlert({
+  className,
+  ...fit
+}: { className?: string } & Partial<typeof FIT_PART>) {
+  return (
+    <span
+      {...fit}
+      role="img"
+      aria-label="Abweichung"
+      title="Abweichung – Details beim Anklicken"
+      className={cn(
+        "grid size-4 shrink-0 place-items-center rounded-full bg-red-600 text-[10px] font-bold leading-none text-white",
+        className,
+      )}
+    >
+      !
+    </span>
+  );
+}
+
+/**
+ * The red line of a box's details for time recorded outside the
+ * Stundenplan: "Nicht geplant: 12:00–13:00 Uhr (1:00 h)". Planned time
+ * without an entry is named per Schulbegleiter instead ("Ohne Eintrag von
+ * …", child calendar).
+ */
+export function FillDeviationLines({ fills }: { fills: Fill[] }) {
+  const unplanned = fills
+    .filter((f) => f.kind === "entryOnly")
+    .map((f) => ({ start: f.start, end: f.end }));
+  if (unplanned.length === 0) return null;
+  return (
+    <div className="text-xs font-medium text-red-600 dark:text-red-400">
+      Nicht geplant:{" "}
+      <span className="tabular-nums">
+        {unplanned.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr (
+        {formatDuration(unplanned)})
+      </span>
+    </div>
   );
 }
 
@@ -228,6 +279,8 @@ export type EntryLike = Span & {
   userName?: string;
   signed: boolean;
   note: string | null;
+  /** An indirect service (child calendar): labelled, its note is the reason. */
+  indirect?: boolean;
 };
 
 export function EntryConfirmation({ signed }: { signed: boolean }) {
@@ -259,7 +312,7 @@ export function EntryList({ entries }: { entries: EntryLike[] }) {
               <span className="font-medium">{e.userName}</span>
             ) : null}
             <span className="tabular-nums">
-              Eintrag {e.start}–{e.end}
+              {e.indirect ? "Indirekte Leistung" : "Eintrag"} {e.start}–{e.end}
             </span>
             <span className="ml-auto">
               <EntryConfirmation signed={e.signed} />
@@ -267,7 +320,9 @@ export function EntryList({ entries }: { entries: EntryLike[] }) {
           </div>
           {e.note ? (
             <p className="mt-0.5 rounded bg-muted px-2 py-1 whitespace-pre-wrap">
-              <span className="font-medium">Begründung: </span>
+              <span className="font-medium">
+                {e.indirect ? "Grund: " : "Begründung: "}
+              </span>
               {e.note}
             </p>
           ) : null}
@@ -334,6 +389,7 @@ export function EntryOnlyBox({
   end,
   entries,
   label,
+  alertOnly = false,
 }: {
   ev: PositionedEvent;
   start: string;
@@ -341,14 +397,22 @@ export function EntryOnlyBox({
   entries: EntryLike[];
   /** Person (child calendar) or child (Schulbegleiter calendar). */
   label: string;
+  /** A red "!" instead of the "+1:00" chip (child calendar). */
+  alertOnly?: boolean;
 }) {
+  const allIndirect =
+    entries.length > 0 && entries.every((e) => e.indirect === true);
+  const kind = allIndirect ? "Indirekte Leistung" : "Ohne Stundenplan";
+  const boxRef = useHideClipped<HTMLButtonElement>();
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
+          ref={boxRef}
           type="button"
+          aria-label={`${kind} ${start}–${end}, ${label}`}
           className={cn(
-            "absolute z-10 overflow-hidden rounded text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "absolute z-10 flex flex-col overflow-hidden rounded text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             FILL_CLASSES.entryOnly,
             ENTRY_ONLY_FRAME,
           )}
@@ -356,15 +420,39 @@ export function EntryOnlyBox({
           onPointerDown={(e) => e.stopPropagation()}
         >
           <span className="flex flex-col gap-0.5 px-1.5 py-1">
-            <span className="font-semibold tabular-nums">
-              {start}–{end}
+            <span className="flex items-center justify-between gap-1">
+              <span
+                {...FIT_PART}
+                className="min-w-0 overflow-hidden font-semibold whitespace-nowrap tabular-nums"
+              >
+                {start}–{end}
+              </span>
+              {alertOnly ? (
+                <DeviationAlert
+                  {...FIT_PART}
+                  className="ml-auto"
+                />
+              ) : null}
             </span>
-            <DeviationChips
-              minus={0}
-              over={toMin(end) - toMin(start)}
-            />
-            <span className="truncate font-medium">{label}</span>
-            <span className="text-[10px]">Ohne Stundenplan</span>
+            {alertOnly ? null : (
+              <DeviationChips
+                {...FIT_PART}
+                minus={0}
+                over={toMin(end) - toMin(start)}
+              />
+            )}
+            <span
+              {...FIT_PART}
+              className="font-medium whitespace-nowrap"
+            >
+              {label}
+            </span>
+            <span
+              {...FIT_PART}
+              className="text-[10px] whitespace-nowrap"
+            >
+              {kind}
+            </span>
           </span>
         </button>
       </PopoverTrigger>
@@ -375,7 +463,9 @@ export function EntryOnlyBox({
       >
         <div className="flex flex-col gap-2 text-sm">
           <div className="text-xs font-medium text-red-600 dark:text-red-400">
-            Eintrag ohne Stundenplan (Überstunden)
+            {allIndirect
+              ? "Indirekte Leistung außerhalb des Stundenplans"
+              : "Eintrag ohne Stundenplan (Überstunden)"}
           </div>
           <EntryList entries={entries} />
         </div>

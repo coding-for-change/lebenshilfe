@@ -61,7 +61,7 @@ import {
   setScheduleDay,
   deleteScheduleDay,
   findChildDayStatus,
-  listWorkEventsForChildInRange,
+  listCalendarEntriesForChildInRange,
   listChildCovererAccounts,
   listChildrenPlanForProfile,
   updateChild,
@@ -104,6 +104,7 @@ import {
   type DayOverride,
 } from "@/lib/schedule";
 import {
+  fitToSchedule,
   resolveAssignmentRange,
   resolveAssignmentsOn,
   vertretungSpans,
@@ -479,8 +480,16 @@ export const ChildrenFacade = {
    *   like the weekly Stundenplan: that would rewrite weeks already worked.
    * Dates changed for one day keep their own Zuweisung, except the date
    * itself.
+   *
+   * Windows are checked against the child's Stundenplan: of the date
+   * ("day"), or of that weekday in the weekly plan in effect then ("from").
+   * A window with no time in it is refused; one reaching beyond it is saved,
+   * and only its part inside counts (`trimmed` says so). "Ganzer Tag"
+   * always fits; without any Stundenplan nothing is checked.
    */
-  async changeAssignment(input: AssignmentChangeInput) {
+  async changeAssignment(
+    input: AssignmentChangeInput,
+  ): Promise<{ trimmed: boolean; effective: Span[] }> {
     const parsed = AssignmentChangeSchema.parse(input);
     const { childId, profileId, date } = parsed;
     logBusinessEvent("CHILD_ASSIGNED", {
@@ -494,15 +503,56 @@ export const ChildrenFacade = {
       startTime,
       endTime,
     }));
-    if (parsed.scope === "day") {
-      await setAssignmentDay({ childId, profileId, date, blocks });
-      await syncVertretungen(childId, { dates: [date] });
-      return;
-    }
-    if (date < todayIsoBerlin()) {
+    if (parsed.scope === "from" && date < todayIsoBerlin()) {
       throw new UserError(
         "„Ab diesem Datum“ darf nicht in der Vergangenheit liegen – einen vergangenen Tag ändern Sie mit „Nur dieser Tag“.",
       );
+    }
+    // Nothing is planned in the school holidays: no Zuweisung either.
+    if ((await findChildDayStatus(childId, date)).holidays.length > 0) {
+      throw new UserError(
+        "Ferien – an diesem Tag ist keine Zuweisung möglich.",
+      );
+    }
+
+    const [schedule] = await loadScheduleSources([childId], {
+      from: isoToDate(date),
+      to: isoToDate(date),
+    });
+    const toSpans = (list: { startTime: string; endTime: string }[]) =>
+      list.map((b) => ({ start: b.startTime, end: b.endTime }));
+    let reference: { blocks: Span[] } | null;
+    if (parsed.scope === "day") {
+      const day = resolveDay(schedule.versions, schedule.days, date);
+      reference = hasStundenplan(day) ? { blocks: toSpans(day.blocks) } : null;
+    } else {
+      const plan = planForDate(schedule.versions, date);
+      const weekday = weekdayOfIso(date);
+      reference = plan
+        ? { blocks: toSpans(plan.blocks.filter((b) => b.weekday === weekday)) }
+        : null;
+    }
+    const fit = fitToSchedule(toSpans(blocks), reference);
+    if (fit.outside.length > 0) {
+      const times = fit.outside.map((w) => `${w.start}–${w.end}`).join(", ");
+      const where =
+        parsed.scope === "day" ? "an diesem Tag" : "an diesem Wochentag";
+      const plan = reference?.blocks.length
+        ? `(Stundenplan ${reference.blocks.map((b) => `${b.start}–${b.end}`).join(", ")})`
+        : "– laut Stundenplan ist dann kein Unterricht";
+      throw new UserError(
+        `Die Zeit ${times} liegt außerhalb des Stundenplans ${where} ${plan}.`,
+      );
+    }
+    const result = {
+      trimmed: fit.trimmed.length > 0,
+      effective: fit.effective,
+    };
+
+    if (parsed.scope === "day") {
+      await setAssignmentDay({ childId, profileId, date, blocks });
+      await syncVertretungen(childId, { dates: [date] });
+      return result;
     }
     const [source] = await loadAssignmentSources({
       childIds: [childId],
@@ -523,6 +573,7 @@ export const ChildrenFacade = {
       blocks: [...otherDays, ...blocks.map((b) => ({ ...b, weekday }))],
     });
     await syncVertretungen(childId, { from: date });
+    return result;
   },
 
   /** Drops a date's own Zuweisung: the weekly version applies again. */
@@ -1098,8 +1149,13 @@ export const ChildrenFacade = {
     return { corrections, originals };
   },
 
-  async listWorkEventsForChildInRange(childId: string, from: Date, to: Date) {
-    return listWorkEventsForChildInRange(childId, from, to);
+  /** Work and indirect entries of a child's calendar in a range. */
+  async listCalendarEntriesForChildInRange(
+    childId: string,
+    from: Date,
+    to: Date,
+  ) {
+    return listCalendarEntriesForChildInRange(childId, from, to);
   },
 
   /**

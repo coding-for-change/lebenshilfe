@@ -86,7 +86,7 @@ const actions = vi.hoisted(() => ({
 }));
 vi.mock("../../actions", () => actions);
 vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 
 import { DayQuickAddSection } from "./day-quick-add";
@@ -318,6 +318,71 @@ describe("DayQuickAddSection", () => {
           ],
         }),
       );
+    });
+
+    it("says when the server cut the times down to the Stundenplan", async () => {
+      actions.changeAssignmentAction.mockResolvedValueOnce({
+        ok: true,
+        data: {
+          success: true,
+          trimmed: true,
+          effective: [{ start: "08:00", end: "09:00" }],
+        },
+      } as Ok);
+      const { user } = renderDay();
+
+      await choose(user, "Zuweisung");
+      const form = await assignmentForm("Neue Zuweisung");
+      await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
+      fireEvent.change(form.getByLabelText("Von"), {
+        target: { value: "07:00" },
+      });
+      fireEvent.change(form.getByLabelText("Bis"), {
+        target: { value: "09:00" },
+      });
+      await user.click(form.getByRole("button", { name: "Anlegen" }));
+
+      await waitFor(() =>
+        expect(toast.info).toHaveBeenCalledWith(
+          "Zuweisung auf den Stundenplan gekürzt.",
+          { description: "Gilt 08:00–09:00." },
+        ),
+      );
+      expect(toast.success).toHaveBeenCalledTimes(1);
+    });
+
+    it("says nothing more when nothing was cut", async () => {
+      const { user } = renderDay();
+
+      await choose(user, "Zuweisung");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+      expect(toast.info).not.toHaveBeenCalled();
+    });
+
+    it("greys out a window with no time in the day's Stundenplan", () => {
+      renderDay({
+        assignments: [
+          slot("a1", "profile-1", "Testperson Eins", "14:00", "15:00"),
+          slot("a2", "profile-2", "Testperson Zwei", "08:00", "10:00"),
+        ],
+        daySchedules: [
+          { id: "s1", weekday: WEEKDAY, startTime: "08:00", endTime: "12:00" },
+        ],
+      });
+
+      const outside = screen.getByRole("button", {
+        name: "Testperson Eins 14:00–15:00",
+      });
+      expect(outside).toHaveAttribute(
+        "title",
+        "Testperson Eins, 14:00–15:00 – außerhalb des Stundenplans",
+      );
+      expect(outside).toHaveClass("text-muted-foreground/60");
+      expect(
+        screen.getByRole("button", { name: "Testperson Zwei 08:00–10:00" }),
+      ).not.toHaveClass("text-muted-foreground/60");
     });
 
     it("offers “Ab diesem Datum” only from today on", async () => {

@@ -51,6 +51,7 @@ import {
   VERTRETUNG_MARK,
   slotStyle,
 } from "@/components/calendar/plan-boxes";
+import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import { getSchoolAssistantWeekAction } from "../../actions";
 import { minutesOf, toMin } from "@/lib/calendar-fill";
 import type { SerializedSchoolAssistantWeek } from "../../serialize";
@@ -292,13 +293,16 @@ function SbPlanBlock({
   box: SbPlanBox;
   ev: CalendarEvent & { col: number; cols: number };
 }) {
+  const boxRef = useHideClipped<HTMLButtonElement>();
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
+          ref={boxRef}
           type="button"
+          aria-label={`Stundenplan ${box.start}–${box.end}, ${box.childName}`}
           className={cn(
-            "absolute z-10 overflow-hidden rounded bg-background text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "absolute z-10 flex flex-col overflow-hidden rounded bg-background text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             PLAN_FRAME,
             box.vertretung && VERTRETUNG_MARK,
           )}
@@ -310,18 +314,28 @@ function SbPlanBlock({
             fills={box.fills}
           />
           <span className="relative flex flex-col items-start gap-0.5 px-1.5 py-1">
-            <span className="rounded bg-background/85 px-1 font-semibold tabular-nums">
+            <span
+              {...FIT_PART}
+              className="rounded bg-background/85 px-1 font-semibold whitespace-nowrap tabular-nums"
+            >
               {box.start}–{box.end}
             </span>
             <DeviationChips
+              {...FIT_PART}
               minus={minutesOf(box.fills, "planMissing")}
               over={minutesOf(box.fills, "entryOnly")}
             />
-            <span className="max-w-full truncate rounded bg-background/85 px-1 font-medium">
+            <span
+              {...FIT_PART}
+              className="max-w-full rounded bg-background/85 px-1 font-medium whitespace-nowrap"
+            >
               {box.childName}
             </span>
             {box.schoolName ? (
-              <span className="max-w-full truncate rounded bg-background/85 px-1 text-[10px]">
+              <span
+                {...FIT_PART}
+                className="max-w-full rounded bg-background/85 px-1 text-[10px] whitespace-nowrap"
+              >
                 {box.schoolName}
               </span>
             ) : null}

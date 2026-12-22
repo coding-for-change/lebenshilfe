@@ -47,6 +47,8 @@ function entry(
     date: DATE,
     startTime,
     endTime,
+    userId: "u-anna",
+    kind: "work",
     userName: "Anna",
     signed: true,
     note: null,
@@ -199,6 +201,183 @@ describe("buildChildDay", () => {
     ]);
   });
 
+  it("lists everyone with time in the block, with why they are not there", () => {
+    const d = day({
+      blocks: [{ id: "b1", startTime: "08:00", endTime: "13:00" }],
+      assignments: [
+        { ...anna, startTime: "07:00", endTime: "10:00" },
+        { ...anna, id: "a-anna-2", startTime: "11:00", endTime: "12:00" },
+        {
+          ...anna,
+          id: "a-carl",
+          profileId: "p-carl",
+          userId: "u-carl",
+          userName: "Carl",
+          startTime: "10:00",
+          endTime: "13:00",
+        },
+        {
+          ...anna,
+          id: "a-dora",
+          profileId: "p-dora",
+          userId: "u-dora",
+          userName: "Dora",
+          startTime: "14:00",
+          endTime: "15:00",
+        },
+      ],
+      vertretungen: [
+        {
+          ...benVertretung,
+          replacedProfileId: "p-carl",
+          replacedUserName: "Carl",
+          startTime: "10:00",
+          endTime: "13:00",
+        },
+      ],
+      sickUserIds: new Set(["u-anna"]),
+    });
+
+    // Dora's time lies outside the block.
+    expect(d.planBoxes[0].people).toEqual([
+      {
+        name: "Anna",
+        vertretung: false,
+        spans: [
+          { start: "08:00", end: "10:00" },
+          { start: "11:00", end: "12:00" },
+        ],
+        out: "krank",
+        missing: [],
+      },
+      {
+        name: "Carl",
+        vertretung: false,
+        spans: [{ start: "10:00", end: "13:00" }],
+        out: "vertreten",
+        missing: [],
+      },
+      {
+        name: "Ben",
+        vertretung: true,
+        spans: [{ start: "10:00", end: "13:00" }],
+        out: null,
+        // The day is over and Ben recorded nothing.
+        missing: [{ start: "10:00", end: "13:00" }],
+      },
+    ]);
+  });
+
+  it.each([
+    ["an open block on a later day", { pastUntil: 0 }, false],
+    [
+      "a block without Zuweisung on a later day",
+      { pastUntil: 0, assignments: [] },
+      true,
+    ],
+    ["a block fully recorded", { entries: [entry("08:00", "12:00")] }, false],
+    ["a past block without an entry", {}, true],
+    ["a past block not assigned", { assignments: [] }, true],
+    [
+      "a past block not assigned but recorded",
+      { assignments: [], entries: [entry("08:00", "12:00")] },
+      false,
+    ],
+    [
+      "a block with time recorded right after it",
+      { entries: [entry("08:00", "13:00")] },
+      true,
+    ],
+  ] satisfies [string, Partial<Parameters<typeof day>[0]>, boolean][])(
+    "marks %s as alert: %s",
+    (_why, overrides, alert) => {
+      expect(day(overrides).planBoxes[0].alert).toBe(alert);
+    },
+  );
+
+  it("names the time without Zuweisung on any date, keeping its colour", () => {
+    const later = day({
+      assignments: [{ ...anna, startTime: "08:00", endTime: "10:00" }],
+      pastUntil: 0,
+    });
+    expect(later.planBoxes[0].unassigned).toEqual([
+      { start: "10:00", end: "12:00" },
+    ]);
+    expect(fills(later)).toEqual([
+      "planAssigned 08:00-10:00",
+      "planUnassigned 10:00-12:00",
+    ]);
+
+    // Over or not: the same, except where an entry fills the time.
+    expect(
+      day({ assignments: [], entries: [entry("08:00", "09:00")] }).planBoxes[0],
+    ).toMatchObject({
+      unassigned: [{ start: "09:00", end: "12:00" }],
+      alert: true,
+    });
+  });
+
+  it("counts time of a sick Schulbegleiter without Vertretung as without Zuweisung", () => {
+    const d = day({ sickUserIds: new Set(["u-anna"]), pastUntil: 0 });
+    expect(d.planBoxes[0]).toMatchObject({
+      unassigned: [{ start: "08:00", end: "12:00" }],
+      alert: true,
+    });
+  });
+
+  it("warns about a Schulbegleiter without an entry even when another one's entry fills the block", () => {
+    const carl: SerializedAssignment = {
+      ...anna,
+      id: "a-carl",
+      profileId: "p-carl",
+      userId: "u-carl",
+      userName: "Carl",
+    };
+    const d = day({
+      assignments: [anna, carl],
+      entries: [entry("08:00", "12:00")],
+      pastUntil: 10 * 60,
+    });
+
+    // Anna's entry covers the whole block …
+    expect(fills(d)).toEqual(["planEntry 08:00-12:00"]);
+    // … but Carl's time until now has no entry of his.
+    expect(d.planBoxes[0].people.map((p) => [p.name, p.missing])).toEqual([
+      ["Anna", []],
+      ["Carl", [{ start: "08:00", end: "10:00" }]],
+    ]);
+    expect(d.planBoxes[0].alert).toBe(true);
+  });
+
+  it("does not warn about someone replaced, sick, or without an account", () => {
+    const d = day({
+      assignments: [
+        {
+          ...anna,
+          id: "a-p",
+          profileId: "p-pending",
+          userId: null,
+          userName: "Neu",
+        },
+        {
+          ...anna,
+          id: "a-s",
+          profileId: "p-sick",
+          userId: "u-sick",
+          userName: "Krank",
+        },
+        anna,
+      ],
+      entries: [entry("08:00", "12:00")],
+      sickUserIds: new Set(["u-sick"]),
+    });
+
+    expect(d.planBoxes[0].people.every((p) => p.missing.length === 0)).toBe(
+      true,
+    );
+    expect(d.planBoxes[0].alert).toBe(false);
+  });
+
   it("drops a sick Schulbegleiter, and names them in the day head", () => {
     const d = day({ sickUserIds: new Set(["u-anna"]) });
     expect(d.planBoxes[0].coverers).toEqual([]);
@@ -248,13 +427,49 @@ describe("buildChildDay", () => {
             id: "e-14:00",
             start: "14:00",
             end: "15:00",
+            userId: "u-anna",
             userName: "Anna",
+            indirect: false,
             signed: true,
             note: "Elterngespräch",
           },
         ],
       },
     ]);
+  });
+
+  it("shows an indirect entry outside the Stundenplan as a box of its own, like time recorded there", () => {
+    const d = day({
+      entries: [
+        entry("14:00", "15:00", {
+          kind: "indirect",
+          note: "Gespräch mit der Lehrerin",
+        }),
+      ],
+    });
+
+    expect(d.extraBoxes).toMatchObject([
+      {
+        start: "14:00",
+        end: "15:00",
+        entries: [{ indirect: true, note: "Gespräch mit der Lehrerin" }],
+      },
+    ]);
+  });
+
+  it("counts an indirect entry inside the Zuweisung like a work entry, keeping its reason", () => {
+    const d = day({
+      entries: [
+        entry("08:00", "12:00", { kind: "indirect", note: "Elterngespräch" }),
+      ],
+    });
+
+    expect(fills(d)).toEqual(["planEntry 08:00-12:00"]);
+    expect(d.planBoxes[0].entries).toMatchObject([
+      { indirect: true, note: "Elterngespräch" },
+    ]);
+    expect(d.planBoxes[0].people[0].missing).toEqual([]);
+    expect(d.planBoxes[0].alert).toBe(false);
   });
 
   it("ignores entries without times", () => {
@@ -266,6 +481,12 @@ describe("buildChildDay", () => {
   it.each([
     ["the child is sick", { absent: true }, "sick"],
     ["it is a school holiday", { holiday: true }, "holiday"],
+    // A sick day does not matter in the holidays.
+    [
+      "the child is sick in the holidays",
+      { absent: true, holiday: true },
+      "holiday",
+    ],
   ] as const)(
     "plans nothing when %s: the column is tinted, only entries show",
     (_, flags, tint) => {

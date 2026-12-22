@@ -263,6 +263,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** The list held profile ids and the entry took account ids, so no new entry could be saved (a database error, found by the browser tests of [#547]). Every admin screen now picks a Schulbegleiter by profile, and the server finds the account.
 - **Status:** Built in [#548].
 
+### An admin's new entry starts with the planned Schulbegleiter
+
+- **Date:** 2026-12-22 (asked for by the developer; the rule proposed to them; that a past day follows the current plan, that a pool child gets no preselection, and that only a click or Enter on a name is a choice, decided by the developer on 2026-12-22)
+- **Decision:** "Eintrag" in the child's Historie, the only admin form that creates a work entry for a child, starts with the Schulbegleiter the child's plan names for the entry's day. (1) A Vertretung for the child on that day: its substitute, in place of the Zuweisungen, as the calendar shows it. (2) Otherwise the person of the child's Zuweisungen on that day's weekday, taken from the calendar date, not the device's clock. (3) Only when that is exactly one person: with several (a morning and an afternoon with different people, two substitutes) the list starts empty. (4) With no valid date, or nobody planned that day, the child's only Schulbegleiter across all its Zuweisungen, if it has exactly one. (5) When the admin changes the date, the person follows it until the admin chooses one in the list; a person chosen stays when the date changes. A choice is a click on a name, or Enter on the highlighted one, also on the person already shown. Opening the list and closing it without a choice (Escape, a click outside; Tab does not leave the open list) is none, and the person still follows the date. The list is the searchable Schulbegleiter picker of the calendar (`SchoolAssistantCombobox`), set to `required` (a choice of the person shown keeps them instead of clearing the field, and the list opens on them), `disableInvited` and `modal` (it scrolls by mouse wheel and touch inside the dialog). An edit keeps the entry's own person, as before. (6) Only a person the list lets the admin pick: someone whose invitation is open is not preselected, and nobody is in their place. The times are not filled in, as before. The rule reads the Zuweisungen and Vertretungen the children page already loads for the child; nothing new goes to the browser. It does not look at the Schulbegleiter's own sick days, so on a day the assigned person is sick and no Vertretung is planned, the list still starts with them. For a past day, too, it reads the child's current Zuweisungen and Vertretungen, not the plan as it was then (Zuweisungen keep no history), so after a change of Schulbegleiter it may name the new person; the help tells the admin to check the person for an earlier day. Nor does it count a pool's Schulbegleiter, since a pool has several: a pool child's Zuweisungen are not kept on the child, so its list starts empty unless the child has Zuweisungen or Vertretungen of its own.
+- **Why:** The list started empty, and the admin had to pick the same person for almost every entry.
+- **Status:** Built in [#563].
+
 ### Admins enter and correct a Schulbegleiter's own sick day; the Schulbegleiter signs it
 
 - **Date:** 2026-12-21 (decided by the developer, also that the Schulbegleiter's own second report is refused and that the own sick report's form says the admins can see its note)
@@ -957,6 +964,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#547]: https://github.com/coding-for-change/lebenshilfe/pull/547
 [#548]: https://github.com/coding-for-change/lebenshilfe/pull/548
 [#560]: https://github.com/coding-for-change/lebenshilfe/pull/560
+[#563]: https://github.com/coding-for-change/lebenshilfe/pull/563
 [#564]: https://github.com/coding-for-change/lebenshilfe/pull/564
 [#565]: https://github.com/coding-for-change/lebenshilfe/pull/565
 [#566]: https://github.com/coding-for-change/lebenshilfe/pull/566

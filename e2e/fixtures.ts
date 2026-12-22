@@ -147,19 +147,23 @@ export async function openChildHistory(page: Page) {
 /**
  * Opens "Eintrag" in the child's Historie and fills in a new entry for the
  * Schulbegleiter named `person` (as the list "Mitarbeiter" names them), from
- * `startTime` to `endTime`. The date stays as the dialog starts it, on the
- * browser's date: a test sets the browser's clock to its day first
- * (page.clock.setFixedTime). Returns the dialog, not saved yet.
+ * `startTime` to `endTime`. Without a `person`, the entry keeps the one the
+ * dialog starts with: the person the child's plan names for the day. The
+ * date stays as the dialog starts it, on the browser's date: a test sets the
+ * browser's clock to its day first (page.clock.setFixedTime). Returns the
+ * dialog, not saved yet.
  */
 export async function fillNewHistoryEntry(
   page: Page,
   child: Locator,
-  entry: { person: string; startTime: string; endTime: string },
+  entry: { person?: string; startTime: string; endTime: string },
 ) {
   await child.getByRole("button", { name: "Eintrag", exact: true }).click();
   const add = page.getByRole("dialog", { name: "Neuen Eintrag hinzufügen" });
-  await add.getByLabel("Mitarbeiter").click();
-  await page.getByRole("option", { name: entry.person }).click();
+  if (entry.person) {
+    await add.getByLabel("Mitarbeiter").click();
+    await page.getByRole("option", { name: entry.person }).click();
+  }
   await add.getByLabel("Von").fill(entry.startTime);
   await add.getByLabel("Bis").fill(entry.endTime);
   return add;

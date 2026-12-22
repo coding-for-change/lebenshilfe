@@ -1,12 +1,10 @@
 name: Deploy Demo
 
 # The public demo (Hamburg branding), on infra-v2 (role `lebenshilfe_demo`: blue/green behind
-# Caddy, its own MySQL database, a RustFS S3 sidecar, the demo seed on every start). Build the
-# demo image, push it to the registry of infra-v2, then start the deploy in infra-v2 and wait
-# for it, like deploy.yml does for production.
-#
-# Until DNS points at the new server, a deploy lands on the rehearsal address
-# demo-lebenshilfe-new.codingforchange.com.
+# Caddy, its own MySQL database, a RustFS S3 sidecar; each start only applies migrations and
+# seeds nothing, see docs-internal/DEMO.md). Build the demo image, push it to the registry of
+# infra-v2, then start the deploy in infra-v2 and wait for it, like deploy.yml does for
+# production.
 #
 # Deploys on every push to the demo branch. The demo lives on this branch only (main deploys
 # production), and GitHub only offers "Run workflow" for workflows that exist on the default

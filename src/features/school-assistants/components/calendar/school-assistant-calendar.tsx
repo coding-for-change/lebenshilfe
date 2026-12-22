@@ -302,7 +302,7 @@ function SbPlanBlock({
           type="button"
           aria-label={`Stundenplan ${box.start}–${box.end}, ${box.childName}`}
           className={cn(
-            "absolute z-10 overflow-hidden rounded bg-background text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "absolute z-10 flex flex-col overflow-hidden rounded bg-background text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             PLAN_FRAME,
             box.vertretung && VERTRETUNG_MARK,
           )}

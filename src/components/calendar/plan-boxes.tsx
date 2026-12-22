@@ -155,17 +155,23 @@ export function DeviationChips({
 }
 
 /**
- * The red "!" of a box whose time is over with something off (child
- * calendar): the details are in its popover.
+ * The red "!" of a box with something off (child calendar): the details
+ * are in its popover. In a narrow box it stays when the time has to go.
  */
-export function DeviationAlert(props: Partial<typeof FIT_PART>) {
+export function DeviationAlert({
+  className,
+  ...fit
+}: { className?: string } & Partial<typeof FIT_PART>) {
   return (
     <span
-      {...props}
+      {...fit}
       role="img"
       aria-label="Abweichung"
       title="Abweichung – Details beim Anklicken"
-      className="grid size-4 shrink-0 place-items-center rounded-full bg-red-600 text-[10px] font-bold leading-none text-white"
+      className={cn(
+        "grid size-4 shrink-0 place-items-center rounded-full bg-red-600 text-[10px] font-bold leading-none text-white",
+        className,
+      )}
     >
       !
     </span>
@@ -406,7 +412,7 @@ export function EntryOnlyBox({
           type="button"
           aria-label={`${kind} ${start}–${end}, ${label}`}
           className={cn(
-            "absolute z-10 overflow-hidden rounded text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "absolute z-10 flex flex-col overflow-hidden rounded text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             FILL_CLASSES.entryOnly,
             ENTRY_ONLY_FRAME,
           )}
@@ -417,11 +423,16 @@ export function EntryOnlyBox({
             <span className="flex items-center justify-between gap-1">
               <span
                 {...FIT_PART}
-                className="font-semibold whitespace-nowrap tabular-nums"
+                className="min-w-0 overflow-hidden font-semibold whitespace-nowrap tabular-nums"
               >
                 {start}–{end}
               </span>
-              {alertOnly ? <DeviationAlert {...FIT_PART} /> : null}
+              {alertOnly ? (
+                <DeviationAlert
+                  {...FIT_PART}
+                  className="ml-auto"
+                />
+              ) : null}
             </span>
             {alertOnly ? null : (
               <DeviationChips

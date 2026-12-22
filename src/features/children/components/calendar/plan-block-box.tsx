@@ -142,7 +142,7 @@ export function PlanBlockBox({
           ref={boxRef}
           type="button"
           className={cn(
-            "absolute z-10 cursor-grab overflow-hidden rounded bg-background text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "absolute z-10 flex cursor-grab flex-col overflow-hidden rounded bg-background text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             PLAN_FRAME,
             vertretung && VERTRETUNG_MARK,
             dragOffset !== null && "cursor-grabbing ring-2 ring-primary",
@@ -160,11 +160,16 @@ export function PlanBlockBox({
           <span className="relative flex items-start justify-between gap-1 px-1.5 py-1">
             <span
               {...FIT_PART}
-              className="rounded bg-background/85 px-1 font-semibold whitespace-nowrap tabular-nums"
+              className="min-w-0 overflow-hidden rounded bg-background/85 px-1 font-semibold whitespace-nowrap tabular-nums"
             >
               {start}–{end}
             </span>
-            {alert ? <DeviationAlert {...FIT_PART} /> : null}
+            {alert ? (
+              <DeviationAlert
+                {...FIT_PART}
+                className="ml-auto"
+              />
+            ) : null}
           </span>
         </button>
       </PopoverAnchor>

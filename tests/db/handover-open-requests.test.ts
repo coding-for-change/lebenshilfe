@@ -36,6 +36,7 @@ import {
   ok,
   resetDatabase,
   whileHeld,
+  asShown,
 } from "./helpers";
 
 // The hand-over of a month waits for the month's open requests (F11, decided
@@ -160,7 +161,9 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
       actAs(sb);
       const before = await databaseSnapshot();
 
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error: ONE_OPEN,
       });
@@ -174,7 +177,9 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
       await sendIndirect(sb, "2026-11-03");
       actAs(sb);
 
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error: openRequests(2),
       });
@@ -187,7 +192,9 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
       await sendVertretung(sb);
       actAs(sb);
 
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error: `${ONE_CORRECTION} ${ONE_OPEN}`,
       });
@@ -240,7 +247,9 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
           ? (await sendVertretung(sb, "2026-11-27")).id
           : await sendIndirect(sb, "2026-11-27");
       actAs(sb);
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error: ONE_OPEN,
       });
@@ -248,7 +257,7 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
       actAs(admin);
       ok(await decide(id));
       actAs(sb);
-      ok(await submitMonthlyReportAction(november));
+      ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
 
       expect(
         await prisma.monthlyReport.findMany({
@@ -280,7 +289,7 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
         ),
       );
 
-      ok(await submitMonthlyReportAction(november));
+      ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
 
       expect(await prisma.monthlyReport.count()).toBe(1);
     });
@@ -297,7 +306,9 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
           await sendIndirect(sb, "2026-11-30");
           actAs(sb);
 
-          expect(await submitMonthlyReportAction(november)).toEqual({
+          expect(
+            await submitMonthlyReportAction(await asShown(sb.id, november)),
+          ).toEqual({
             ok: false,
             error: openRequests(2),
           });
@@ -309,7 +320,7 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
           await sendIndirect(sb, "2026-12-01");
           actAs(sb);
 
-          ok(await submitMonthlyReportAction(november));
+          ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
 
           expect(await prisma.monthlyReport.count()).toBe(1);
         });
@@ -335,7 +346,7 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
             },
           });
         },
-        () => submitMonthlyReportAction(november),
+        async () => submitMonthlyReportAction(await asShown(sb.id, november)),
       );
 
       expect(outcome).toBe("waiting");
@@ -364,7 +375,7 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
             },
           });
         },
-        () => submitMonthlyReportAction(november),
+        async () => submitMonthlyReportAction(await asShown(sb.id, november)),
       );
 
       expect(outcome).toBe("waiting");

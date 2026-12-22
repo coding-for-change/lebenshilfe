@@ -80,13 +80,27 @@ export async function getSchedulesForChildren(childIds: string[]) {
   });
 }
 
+/**
+ * The user's live entries from `start` up to `endExclusive`: the entries the
+ * start page loads, and the hand-over dialog counts for a month. The
+ * hand-over compares the month's with what the dialog counted
+ * (listEntryVersionsInMonth), so both use this one condition.
+ */
+function liveEntriesBetween(userId: string, start: Date, endExclusive: Date) {
+  return {
+    userId,
+    deleted: false,
+    date: { gte: start, lt: endExclusive },
+  } satisfies Prisma.EventWhereInput;
+}
+
 export async function getEventsForUserInRange(
   userId: string,
   start: Date,
   endExclusive: Date,
 ) {
   return prisma.event.findMany({
-    where: { userId, deleted: false, date: { gte: start, lt: endExclusive } },
+    where: liveEntriesBetween(userId, start, endExclusive),
     include: {
       child: { select: { id: true, firstName: true, lastName: true } },
     },
@@ -171,6 +185,27 @@ export async function getEventsForUserInMonth(
   const start = new Date(Date.UTC(year, month - 1, 1));
   const end = new Date(Date.UTC(year, month, 1));
   return getEventsForUserInRange(userId, start, end);
+}
+
+/**
+ * The user's live entries of the month, each with its id and `updatedAt`
+ * (its version, src/lib/entry-version.ts): what the hand-over compares with
+ * the entries its dialog counted (#524).
+ */
+export async function listEntryVersionsInMonth(
+  userId: string,
+  year: number,
+  month: number,
+  db: Db = prisma,
+) {
+  return db.event.findMany({
+    where: liveEntriesBetween(
+      userId,
+      new Date(Date.UTC(year, month - 1, 1)),
+      new Date(Date.UTC(year, month, 1)),
+    ),
+    select: { id: true, updatedAt: true },
+  });
 }
 
 /** The transaction client the facade hands back to these services. */

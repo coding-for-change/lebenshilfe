@@ -19,7 +19,7 @@ type Props = {
   events: Array<
     Pick<
       Event,
-      "id" | "date" | "type" | "startTime" | "endTime" | "childId"
+      "id" | "date" | "type" | "startTime" | "endTime" | "childId" | "updatedAt"
     > & {
       child: { firstName: string; lastName: string } | null;
     }

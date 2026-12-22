@@ -867,6 +867,41 @@ export async function shownEntries(ids: string[]) {
   return entries;
 }
 
+/**
+ * The user's live entries of the month as the hand-over dialog counts and
+ * sends them (#524): each with its version now (shownVersion). Put it into
+ * the hand-over's input right before the hand-over.
+ */
+export async function shownMonth(userId: string, year: number, month: number) {
+  const entries = await prisma.event.findMany({
+    where: {
+      userId,
+      deleted: false,
+      date: {
+        gte: new Date(Date.UTC(year, month - 1, 1)),
+        lt: new Date(Date.UTC(year, month, 1)),
+      },
+    },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  return shownEntries(entries.map((entry) => entry.id));
+}
+
+/**
+ * The hand-over's input with the month's entries as the dialog shows and
+ * sends them (shownMonth): a hand-over of the month as it is now.
+ */
+export async function asShown<T extends { year: number; month: number }>(
+  userId: string,
+  input: T,
+) {
+  return {
+    ...input,
+    entries: await shownMonth(userId, input.year, input.month),
+  };
+}
+
 export async function auditRecords(where: Prisma.AuditLogWhereInput = {}) {
   return prisma.auditLog.findMany({ where, orderBy: { id: "asc" } });
 }

@@ -330,6 +330,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** A handed-over month should not change behind the teacher's signature ([#526]). The order keeps the lock from adding a deadlock (like [#527]).
 - **Status:** Built in #TBD.
 
+### The teacher signs the month as the hand-over dialog showed it
+
+- **Date:** 2026-12-22
+- **Decision:** The hand-over sends the month's entries the dialog counted, each with its version (its `updatedAt`), as a confirmation does ([#503]). The server hands the month over only while the month's live entries are exactly those, each unchanged: none added, withdrawn, deleted or changed since the page loaded them. It checks before the signature image is uploaded, and again under the hand-over lock, so an entry saved at that moment is caught too, even when the total stays the same (an entry withdrawn and recorded again with the same times). Otherwise nothing is signed, the image is deleted again, and the dialog closes with "Die Einträge dieses Monats haben sich geändert, seit die Freigabe geöffnet wurde. Es wurde nichts unterschrieben. Bitte öffnen Sie die Freigabe erneut und prüfen Sie die neue Summe."; the page loads the month again, so the dialog, opened again, shows the new total.
+- **Why:** A signature must only cover what the person signing saw ([#491], [#524]). The total alone could stay the same while the entries behind it changed.
+- **Status:** Built in #TBD.
+
 ### Confirming an admin's correction works in a handed-over month
 
 - **Date:** 2026-12-18
@@ -993,6 +1000,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#519]: https://github.com/coding-for-change/lebenshilfe/pull/519
 [#520]: https://github.com/coding-for-change/lebenshilfe/pull/520
 [#521]: https://github.com/coding-for-change/lebenshilfe/pull/521
+[#524]: https://github.com/coding-for-change/lebenshilfe/issues/524
 [#526]: https://github.com/coding-for-change/lebenshilfe/issues/526
 [#527]: https://github.com/coding-for-change/lebenshilfe/issues/527
 [#533]: https://github.com/coding-for-change/lebenshilfe/pull/533

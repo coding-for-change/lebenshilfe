@@ -13,6 +13,7 @@ import {
 } from "../../../../tests/setup-dom";
 import type { VertretungDay } from "./timesheet-shell";
 import { HandoverDialog } from "./handover-dialog";
+import { HANDOVER_OUTDATED } from "../handover-as-shown";
 
 // The hand-over: the teacher checks the Schulbegleiter's month on the phone and
 // signs it, which locks the month. The real signature dialog is used, so the
@@ -22,11 +23,20 @@ vi.mock("../actions", () => ({
   submitMonthlyReportAction: submitMonthlyReport,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+// The page's entries are loaded again with router.refresh().
+const refresh = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), refresh, replace: vi.fn() }),
+}));
 
 type MonthEvent = Pick<
   Event,
-  "id" | "date" | "type" | "startTime" | "endTime" | "childId"
+  "id" | "date" | "type" | "startTime" | "endTime" | "childId" | "updatedAt"
 > & { child: { firstName: string; lastName: string } | null };
+
+/** When each test entry was last written: its version is this, as ISO. */
+const UPDATED_AT = new Date("2026-12-01T09:15:00.123Z");
 
 const LINA = { firstName: "Lina", lastName: "Beispielkind" };
 const MIA = { firstName: "Mia", lastName: "Vertretungskind" };
@@ -52,6 +62,7 @@ function entry(
     endTime: times?.[1] ?? null,
     childId,
     child: childId ? CHILDREN[childId] : null,
+    updatedAt: UPDATED_AT,
   };
 }
 
@@ -346,11 +357,16 @@ describe("HandoverDialog: the month the teacher signs", () => {
       ).toBeVisible(),
     );
     expect(submitMonthlyReport).toHaveBeenCalledTimes(1);
+    // With the entries the teacher saw, each in its version (#524).
     expect(submitMonthlyReport).toHaveBeenCalledWith({
       year: 2026,
       month: 11,
       supervisorName: "Frau Muster",
       signaturePngBase64: CANVAS_PNG_DATA_URL,
+      entries: ["e1", "e2", "e3", "e4", "e5", "e6"].map((id) => ({
+        id,
+        version: "2026-12-01T09:15:00.123Z",
+      })),
     });
     expect(
       screen.getByText("6 Einträge wurden von Frau Muster unterschrieben."),
@@ -387,6 +403,34 @@ describe("HandoverDialog: the month the teacher signs", () => {
     // The teacher can sign again; the month's overview stays behind it.
     expect(signatureDialog()).toBeVisible();
     expect(onOpenChange).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("closes and loads the month again when an entry changed since it was shown, so the teacher checks the new total", async () => {
+    submitMonthlyReport.mockResolvedValue({
+      ok: false,
+      error: HANDOVER_OUTDATED,
+    });
+    const user = userEvent.setup();
+    const { onOpenChange } = renderDialog();
+    await user.type(screen.getByLabelText("Name Lehrkraft"), "Frau Muster");
+    await user.click(
+      screen.getByRole("button", { name: "Weiter zur Unterschrift" }),
+    );
+    await drawSignature();
+    await user.click(
+      within(signatureDialog()).getByRole("button", { name: "Bestätigen" }),
+    );
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(HANDOVER_OUTDATED),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("dialog", { name: "November 2026" }),
+    ).not.toBeInTheDocument();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it("forgets the teacher's name when it is cancelled", async () => {

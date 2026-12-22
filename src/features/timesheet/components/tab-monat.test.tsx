@@ -6,6 +6,12 @@ import { TabMonat } from "./tab-monat";
 // The hand-over dialog calls this Server Action; the button tests never open
 // the dialog, so it only needs to exist.
 vi.mock("../actions", () => ({ submitMonthlyReportAction: vi.fn() }));
+// The hand-over dialog loads the page again with router.refresh() when the
+// month changed since it was shown (#524).
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+}));
 
 const NOVEMBER = new Date("2026-11-01T00:00:00.000Z");
 

@@ -37,6 +37,7 @@ import {
   findHolidayOfPool,
   findOverlappingEntries,
   listAllEntriesForDataExport,
+  listEntryVersionsInMonth,
   listMonthlyReportsForDataExport,
   listRemovedSignaturesForDataExport,
   listMonthlyReportsForUser,
@@ -60,6 +61,11 @@ import {
   entriesAwaitingConfirmationMessage,
 } from "./entries-awaiting-confirmation";
 import { openRequestsMessage } from "./open-requests";
+import {
+  HANDOVER_OUTDATED,
+  isMonthAsShown,
+  type ShownMonthEntry,
+} from "./handover-as-shown";
 import {
   overlapRefusal,
   placeOfSlot,
@@ -172,6 +178,25 @@ async function assertNothingOpenInMonth(
   }
   if (openRequests > 0) reasons.push(openRequestsMessage(openRequests));
   if (reasons.length > 0) throw new UserError(reasons.join(" "));
+}
+
+/**
+ * Refuses the hand-over when the month's live entries are no longer the ones
+ * the dialog counted, each in the version it showed (#524): one was added,
+ * withdrawn, deleted or changed since. The teacher signs only the month as
+ * it was shown, even when a change leaves the total as it was.
+ */
+async function assertMonthAsShown(
+  userId: string,
+  year: number,
+  month: number,
+  shown: ShownMonthEntry[],
+  db?: Db,
+) {
+  const stored = await listEntryVersionsInMonth(userId, year, month, db);
+  if (!isMonthAsShown(stored, shown)) {
+    throw new UserError(HANDOVER_OUTDATED);
+  }
 }
 
 /**
@@ -489,12 +514,14 @@ export const TimesheetFacade = {
     // The teacher signs the month's total. An admin's correction, or an entry
     // an admin added or restored, is billed only once the Schulbegleiter
     // confirms it (#466), and a request becomes an entry only once an admin
-    // assigns it (F11). So the hand-over waits for both. Checked before the
-    // signature is uploaded, so a refused hand-over stores nothing.
+    // assigns it (F11). So the hand-over waits for both. And the total must
+    // be the one the dialog showed (#524). Checked before the signature is
+    // uploaded, so a refused hand-over stores nothing.
     if (await findMonthlyReport(userId, year, month)) {
       throw new UserError(MONTH_ALREADY_HANDED_OVER);
     }
     await assertNothingOpenInMonth(userId, year, month);
+    await assertMonthAsShown(userId, year, month, parsed.entries);
     // Every attempt gets a key of its own. Two hand-overs sent at once both
     // upload before either takes the lock: with one key per month, the image
     // of the one refused below would be the saved report's, and the later
@@ -504,11 +531,12 @@ export const TimesheetFacade = {
     await uploadSignature(key, parsed.signaturePngBase64);
     logBusinessEvent("MONTHLY_REPORT_SUBMITTED", { userId, year, month });
     // Checked again under the Schulbegleiter's hand-over lock, which every
-    // submission of a request takes too (src/lib/month-handover.ts): a
-    // request sent at this moment is either in the count, or is refused
-    // because the month is handed over. Refused there, the image signs
-    // nothing and is deleted again, after the transaction, so no storage
-    // call holds the lock; after any other error it is kept.
+    // submission of a request and every own entry takes too
+    // (src/lib/month-handover.ts): a request or an own entry sent at this
+    // moment is either in what is checked here, or is refused because the
+    // month is handed over. Refused there, the image signs nothing and is
+    // deleted again, after the transaction, so no storage call holds the
+    // lock; after any other error it is kept.
     return writeSignedOrDeleteSignature(key, "MonthlyReport", () =>
       runInHandOverTransaction(userId, async (tx) => {
         // Another hand-over of the month got there first (sent twice).
@@ -516,6 +544,7 @@ export const TimesheetFacade = {
           throw new UserError(MONTH_ALREADY_HANDED_OVER);
         }
         await assertNothingOpenInMonth(userId, year, month, tx);
+        await assertMonthAsShown(userId, year, month, parsed.entries, tx);
         return insertMonthlyReport(
           {
             userId,

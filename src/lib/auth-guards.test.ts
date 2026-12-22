@@ -145,7 +145,7 @@ describe("auth guards", () => {
     async (role) => {
       signedIn(role, true);
       expect(await redirectOf(requireOwner)).toEqual(
-        LOGIN("Inhaber-Rechte erforderlich."),
+        LOGIN("Hauptadmin-Rechte erforderlich."),
       );
     },
   );

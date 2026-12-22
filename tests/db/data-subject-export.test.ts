@@ -392,7 +392,11 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
           selbstBetroffen: false,
           inExportEnthalten: true,
         },
-        handelndePerson: { selbst: false, rolle: "ADMIN" },
+        handelndePerson: {
+          selbst: false,
+          rolle: "ADMIN",
+          rolleBezeichnung: "Admin",
+        },
         details: {
           format: "csv",
           scope: "combined",
@@ -449,7 +453,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     expect(created?.details).toEqual({
       entry: expect.objectContaining({
         childId: child.id,
-        userId: "Schulbegleitung",
+        userId: "Schulbegleiter",
       }),
     });
     const exported = records.find(
@@ -457,7 +461,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     );
     expect(exported?.details).toMatchObject({
       format: "csv",
-      schulbegleiterUserIds: ["Schulbegleitung"],
+      schulbegleiterUserIds: ["Schulbegleiter"],
     });
   });
 
@@ -492,7 +496,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     ).find((r) => r.aktion === "ENTRY_UPDATED");
     expect(moved?.details).toEqual({
       mode: "in-place",
-      changes: { userId: { from: sb.user.id, to: "Schulbegleitung" } },
+      changes: { userId: { from: sb.user.id, to: "Schulbegleiter" } },
       changedWithoutContent: [],
     });
   });

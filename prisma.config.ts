@@ -5,9 +5,9 @@ import { defineConfig } from "prisma/config";
 //
 // The CLI does not read .env files: pass DATABASE_URL in the environment, as
 // the npm scripts do (`dotenv -e .env -- prisma ...`), CI and the Docker image
-// too. It is read with process.env rather than Prisma's env() helper, which
-// throws when the variable is missing: `prisma generate` needs no database
-// and runs without one (CI, the Docker build).
+// too. The URL is read directly, not with Prisma's env() helper, which throws
+// when the variable is missing: `prisma generate` needs no database and runs
+// without one (CI, the Docker build).
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {

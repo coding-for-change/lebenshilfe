@@ -21,7 +21,7 @@ function getClient(): S3Client {
   // Fixed texts, so the server's output writes them (SafeMessageError).
   if (!endpoint || !accessKeyId || !secretAccessKey || !bucket) {
     throw new SafeMessageError(
-      "Hetzner S3 storage not configured. Set S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY.",
+      "S3 storage not configured. Set S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY.",
     );
   }
   cachedClient = new S3Client({

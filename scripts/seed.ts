@@ -1,7 +1,11 @@
 import { auth } from "../src/lib/auth";
 import { INVITE_TOKEN_HEADER } from "../src/lib/invite-token";
 import { prisma } from "../src/lib/prisma";
-import { EventType, Role, SchulbegleiterStatus } from "../src/generated/prisma";
+import {
+  EventType,
+  Role,
+  SchulbegleiterStatus,
+} from "../src/generated/prisma/client";
 
 type SeedUser = {
   email: string;

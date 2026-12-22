@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/browser";
 
 // A device set to New York time. Set before the table loads, as the date
 // formatters are created when their module loads.

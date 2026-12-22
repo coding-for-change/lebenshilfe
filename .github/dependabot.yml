@@ -15,6 +15,13 @@ updates:
       prefix: "chore(deps)"
       prefix-development: "chore(deps-dev)"
     groups:
+      # The Prisma CLI, its client and its driver adapter must have the same
+      # version, so every update of them comes as one PR, a major one too. A
+      # dependency joins the first group that matches it.
+      prisma:
+        patterns:
+          - "prisma"
+          - "@prisma/*"
       # Batch low-risk patch/minor bumps into a single PR to cut review noise.
       minor-and-patch:
         update-types:

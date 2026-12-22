@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Event } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma/client";
 import {
   entryMinutes,
   hasTimesToCheck,

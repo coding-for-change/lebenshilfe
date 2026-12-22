@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const create = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({ prisma: { childAbsence: { create } } }));
 
-import { Prisma } from "@/generated/prisma";
+import { Prisma } from "@/generated/prisma/client";
 import { createAbsenceIfNone } from "./absences";
 
 const DATA = {

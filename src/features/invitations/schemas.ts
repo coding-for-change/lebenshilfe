@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/browser";
 import { SHORT_TEXT_MAX_LENGTH, tooLong } from "@/lib/text-limits";
 
 export const RoleSchema = z.nativeEnum(Role);

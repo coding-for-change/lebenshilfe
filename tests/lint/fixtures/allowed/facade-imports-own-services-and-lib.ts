@@ -10,7 +10,7 @@ import * as utils from "@/lib/utils";
 import * as actionResult from "@/lib/action-result";
 import * as storage from "@/lib/storage";
 import * as childMatching from "@/lib/child-matching";
-import type { Prisma } from "@/generated/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 
 export type { Prisma };
 export {

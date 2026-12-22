@@ -11,7 +11,7 @@ import {
   isoWeek,
   startOfWeekUtc,
 } from "@/lib/dates";
-import type { Event } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma/browser";
 
 type Props = {
   selectedDate: Date;

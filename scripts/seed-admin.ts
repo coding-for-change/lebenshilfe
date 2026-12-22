@@ -6,7 +6,7 @@
 import { auth } from "../src/lib/auth";
 import { INVITE_TOKEN_HEADER } from "../src/lib/invite-token";
 import { prisma } from "../src/lib/prisma";
-import { Role } from "../src/generated/prisma";
+import { Role } from "../src/generated/prisma/client";
 
 async function seed() {
   const email = "admin@lebenshilfe.de";

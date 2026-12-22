@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma, type Db } from "@/lib/prisma";
-import type { ChildAbsence } from "@/generated/prisma";
+import type { ChildAbsence } from "@/generated/prisma/client";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { formatIsoDateUtc } from "@/lib/utils";
 

@@ -19,7 +19,7 @@ vi.mock("@/features/school-assistants/facade", () => ({
   SchoolAssistantsFacade: { getByEmail: vi.fn() },
 }));
 
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { InvitationFacade } from "@/features/invitations/facade";
 import { UserFacade } from "@/features/users/facade";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";

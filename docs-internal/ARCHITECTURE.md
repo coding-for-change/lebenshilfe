@@ -111,6 +111,7 @@ The Hauptadmin can download a machine-readable copy of everything the app holds 
 - **Tests.** `*.test.*` files and the helpers in `tests/` may import any layer. App code may not import them.
 - **`server-only` (checked by `next build`, not by lint).** Facades, services and the server-side `src/lib` modules start with `import "server-only"`, so `next build` fails when browser code imports them, directly or through another module.
 - **Unknown files.** A file under `src/` outside every layer, or an `@/` import that does not resolve, fails lint.
+- **The generated Prisma client.** Only `src/lib/prisma.ts` creates a `PrismaClient`; lint blocks the import of `PrismaClient` everywhere else. Server code imports enums and types from `@/generated/prisma/client`. Code that is also loaded in the browser (client components, `schemas.ts`, shared components and helpers, `src/lib/roles.ts`) imports them from `@/generated/prisma/browser`, which holds no database client. Lint does not check which of the two a file uses.
 
 Open exceptions, allowed for now:
 

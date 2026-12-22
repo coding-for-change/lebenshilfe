@@ -1,6 +1,6 @@
 import "server-only";
 
-import { EventType, type Prisma } from "@/generated/prisma";
+import { EventType, type Prisma } from "@/generated/prisma/client";
 
 // The rule of #412 (decided 2026-12-19): one Schulbegleiter has at most one
 // live entry for a child at any time. Every way an entry is made or brought

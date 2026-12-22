@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { EventType, Role } from "@/generated/prisma";
+import { EventType, Role } from "@/generated/prisma/client";
 import type { ActionResult } from "@/lib/action-result";
 import {
   createPoolAction,

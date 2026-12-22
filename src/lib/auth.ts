@@ -4,7 +4,7 @@ import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { createElement } from "react";
 import { prisma } from "./prisma";
-import { Role, SchulbegleiterStatus } from "@/generated/prisma";
+import { Role, SchulbegleiterStatus } from "@/generated/prisma/client";
 import { sendMail } from "./mail";
 import { renderEmail } from "./email/render";
 import { ResetPasswordEmail } from "./email/templates/reset-password-email";

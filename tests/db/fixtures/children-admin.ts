@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { revalidatePath } from "next/cache";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import type { ActionResult } from "@/lib/action-result";
 import { actAs, type TestUser } from "../../session";
 import { createUser, databaseSnapshot, ok } from "../helpers";

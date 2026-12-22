@@ -2,7 +2,7 @@ import { requireAdmin } from "@/lib/auth-guards";
 import { InvitationFacade } from "@/features/invitations/facade";
 import { UserManagementTable } from "@/features/users";
 import { UserFacade } from "@/features/users/facade";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 
 export default async function UserManagementPage() {
   const currentUser = await requireAdmin();

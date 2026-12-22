@@ -2,7 +2,7 @@ import "server-only";
 
 import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { createAuthMiddleware, getIP, isAPIError } from "better-auth/api";
-import type { Prisma } from "@/generated/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { errorFields, logger } from "./logger";
 import { auditLogRow, recordAudit, type AuditEntry } from "./audit";
 

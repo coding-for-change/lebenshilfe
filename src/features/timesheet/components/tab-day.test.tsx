@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
-import type { Event, Schedule } from "@/generated/prisma";
+import type { Event, Schedule } from "@/generated/prisma/browser";
 import {
   NON_BERLIN_TIME_ZONES,
   runInTimeZone,

@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import PoolsPage from "@/app/admin/pools/page";
 import type { PoolsTable } from "@/features/pools";
 import { actAs } from "../session";

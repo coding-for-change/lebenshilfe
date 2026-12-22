@@ -1,4 +1,4 @@
-import type { Event } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma/browser";
 
 /**
  * An admin's correction that waits for the Schulbegleiter: it replaced one of

@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
-import { EventType, Role, type Prisma } from "@/generated/prisma";
+import { EventType, Role, type Prisma } from "@/generated/prisma/client";
 import {
   confirmWorkEventsAction,
   createEventAction,

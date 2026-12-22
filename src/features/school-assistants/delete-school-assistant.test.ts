@@ -32,7 +32,7 @@ vi.mock("./services", async (importOriginal) => {
   };
 });
 
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { InvitationFacade } from "@/features/invitations/facade";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import { runAction } from "@/lib/run-action";

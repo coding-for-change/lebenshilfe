@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { EventType, Role, type Prisma } from "@/generated/prisma";
+import { EventType, Role, type Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { parsePeriodParams } from "@/features/handlungsbedarf";
 import { HandlungsbedarfFacade } from "@/features/handlungsbedarf/facade";

@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import { CalendarGrid } from "./calendar-grid";
 import { HandoverDialog } from "./handover-dialog";
 import { MONTHS_LONG, isMonthOverInBerlin, isSameUtcDay } from "@/lib/dates";
-import type { Event } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma/browser";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
 
 type Props = {

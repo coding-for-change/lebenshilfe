@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@/generated/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 
 export type AssignmentWithProfile = Prisma.ChildAssignmentGetPayload<{
   include: { profile: true };

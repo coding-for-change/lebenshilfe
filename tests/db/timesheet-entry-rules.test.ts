@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { unstable_rethrow } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
 import {
   confirmWorkEventsAction,

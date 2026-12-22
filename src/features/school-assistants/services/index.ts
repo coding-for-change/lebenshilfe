@@ -7,7 +7,7 @@ import {
   Role,
   SchulbegleiterStatus,
   PendingVertretungStatus,
-} from "@/generated/prisma";
+} from "@/generated/prisma/client";
 import { recordAudit, type AuditActor, type AuditDetails } from "@/lib/audit";
 
 export type ProfileWithAttendances = Prisma.SchoolAssistantProfileGetPayload<{

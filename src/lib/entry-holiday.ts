@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { Prisma } from "@/generated/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { holidayRefusal } from "./school-holiday";
 import { formatIsoDateUtc } from "./utils";
 

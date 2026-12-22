@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma, type Db } from "@/lib/prisma";
-import type { Prisma } from "@/generated/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { recordAudit, type AuditActor, type AuditEntry } from "@/lib/audit";
 
 export type SchoolWithRelations = Prisma.SchoolGetPayload<{

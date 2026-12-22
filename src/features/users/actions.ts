@@ -3,7 +3,7 @@
 import { serverAction } from "@/lib/server-action";
 
 import { revalidatePath } from "next/cache";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { requireAdmin, requireOwner } from "@/lib/auth-guards";
 import { UserError } from "@/lib/action-result";
 import { auditActor } from "@/lib/audit";

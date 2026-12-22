@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { uploadSignaturePng } from "@/lib/storage";
-import { PendingRequestKind, Role } from "@/generated/prisma";
+import { PendingRequestKind, Role } from "@/generated/prisma/client";
 import {
   createEventAction,
   createIndirectEventByNameAction,

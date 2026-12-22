@@ -5,7 +5,7 @@ import {
   PendingRequestKind,
   PendingVertretungStatus,
   Role,
-} from "@/generated/prisma";
+} from "@/generated/prisma/client";
 import {
   createVertretungRequestAction,
   deleteOwnVertretungAction,

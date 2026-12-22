@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { EventType, PendingVertretungStatus, Role } from "@/generated/prisma";
+import {
+  EventType,
+  PendingVertretungStatus,
+  Role,
+} from "@/generated/prisma/client";
 import { deleteChildAction } from "@/features/children/actions";
 import { ChildrenFacade } from "@/features/children/facade";
 import {

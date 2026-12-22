@@ -6,7 +6,11 @@ import {
   listObjectKeys,
   uploadSignaturePng,
 } from "@/lib/storage";
-import { EventType, PendingVertretungStatus, Role } from "@/generated/prisma";
+import {
+  EventType,
+  PendingVertretungStatus,
+  Role,
+} from "@/generated/prisma/client";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import { ChildrenFacade } from "@/features/children/facade";
 import { TimesheetFacade } from "@/features/timesheet/facade";

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/mail";
 import { uploadSignaturePng } from "@/lib/storage";
-import { EventType, Role } from "@/generated/prisma";
+import { EventType, Role } from "@/generated/prisma/client";
 import {
   createEventAction,
   createIndirectEventByNameAction,

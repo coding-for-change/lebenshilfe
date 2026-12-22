@@ -9,7 +9,7 @@ import {
   timeToMinutes,
   weekdayIndex,
 } from "@/lib/dates";
-import type { Event, Schedule } from "@/generated/prisma";
+import type { Event, Schedule } from "@/generated/prisma/browser";
 import type { ChildOption } from "./children-filter";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
 import { childIdsForDate } from "../weekday";

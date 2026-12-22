@@ -1,4 +1,4 @@
-import { SchulbegleiterStatus } from "@/generated/prisma";
+import { SchulbegleiterStatus } from "@/generated/prisma/browser";
 import { cn } from "@/lib/utils";
 
 const STYLES: Record<SchulbegleiterStatus, string> = {

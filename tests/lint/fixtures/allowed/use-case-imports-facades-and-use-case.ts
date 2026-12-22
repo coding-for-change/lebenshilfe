@@ -9,7 +9,7 @@ import * as timesheetSchemas from "@/features/timesheet/schemas";
 import * as otherUseCase from "@/use-cases/create-timesheet-event";
 import * as authGuards from "@/lib/auth-guards";
 import * as childMatching from "@/lib/child-matching";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 
 export {
   usersFacade,

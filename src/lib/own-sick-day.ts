@@ -1,6 +1,6 @@
 import "server-only";
 
-import { EventType, type Prisma } from "@/generated/prisma";
+import { EventType, type Prisma } from "@/generated/prisma/client";
 import { lockHandOver } from "./month-handover";
 
 // One own sick day per Schulbegleiter and date (decided 2026-12-21): a person

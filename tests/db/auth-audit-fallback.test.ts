@@ -6,7 +6,7 @@ import { auth } from "@/lib/auth";
 import { recordAudit } from "@/lib/audit";
 import { logger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
-import { Prisma, Role } from "@/generated/prisma";
+import { Prisma, Role } from "@/generated/prisma/client";
 import { describeDb, resetDatabase } from "./helpers";
 
 // When a sign-in event cannot be written to the audit log, the sign-in goes

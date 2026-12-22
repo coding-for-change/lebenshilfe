@@ -5,7 +5,7 @@ import { hashPassword } from "better-auth/crypto";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
-import { Prisma, Role } from "@/generated/prisma";
+import { Prisma, Role } from "@/generated/prisma/client";
 import { INVITE_TOKEN_HEADER } from "@/lib/invite-token";
 import { inviteAdminUserAction } from "@/features/users/actions";
 import { actAs } from "../session";

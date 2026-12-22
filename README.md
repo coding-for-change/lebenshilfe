@@ -60,10 +60,17 @@ Developer documentation: [`AGENTS.md`](AGENTS.md) (how to work on this repositor
 
 ```bash
 npm install
+npx prisma generate
 ```
 
-This also generates the Prisma client into `src/generated/prisma`. Run
-`npx prisma generate` again whenever `prisma/schema.prisma` changes.
+The second command generates the Prisma client into `src/generated/prisma` (since Prisma
+7, installing no longer does). Run it again whenever `prisma/schema.prisma` changes;
+`npm run db:migrate` and `npm run db:push` run it for you.
+
+The Prisma CLI does not read `.env` files: the npm scripts pass the variables in. For a
+command of your own, do the same, e.g. `npx dotenv -e .env -- prisma studio`. Its
+settings are in `prisma.config.ts`; the app's database connection is set up in
+`src/lib/prisma.ts`.
 
 ### 2. Configure environment variables
 
@@ -121,7 +128,7 @@ it to an empty stub for the scripts only.
 >
 > ```bash
 > docker compose up -d --wait db mailpit
-> npx dotenv -e .env -- prisma migrate reset --force --skip-seed
+> npx dotenv -e .env -- prisma migrate reset --force
 > BETTER_AUTH_URL=http://localhost:3000 npx dotenv -e .env -- npx tsx --tsconfig tsconfig.scripts.json scripts/seed.ts
 > ```
 >

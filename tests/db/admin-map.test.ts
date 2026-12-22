@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
-import { Role, type Prisma } from "@/generated/prisma";
+import { Role, type Prisma } from "@/generated/prisma/client";
 import { getMapDataForDate } from "@/app/admin/map/actions";
 import { actAs, type TestUser } from "../session";
 import { describeInEachTimeZone } from "../time-zone";

@@ -6,7 +6,7 @@ import {
   EventType,
   PendingRequestKind,
   PendingVertretungStatus,
-} from "@/generated/prisma";
+} from "@/generated/prisma/client";
 import {
   assign,
   createChild,

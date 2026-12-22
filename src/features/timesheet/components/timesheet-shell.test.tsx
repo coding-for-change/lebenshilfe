@@ -10,7 +10,7 @@ import {
   vi,
 } from "vitest";
 import type { ComponentProps } from "react";
-import type { Event } from "@/generated/prisma";
+import type { Event } from "@/generated/prisma/browser";
 import { todayIsoBerlin } from "@/lib/dates";
 import { emptyAssignmentsByWeekday } from "../weekday";
 import type { ChildAbsenceItem } from "./timesheet-shell";

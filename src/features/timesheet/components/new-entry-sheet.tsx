@@ -27,7 +27,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
-import { EventType, type Event, type Schedule } from "@/generated/prisma";
+import {
+  EventType,
+  type Event,
+  type Schedule,
+} from "@/generated/prisma/browser";
 import { SignaturePadDialog } from "./signature-pad-dialog";
 import {
   createEventAction,

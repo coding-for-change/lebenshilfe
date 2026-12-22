@@ -38,7 +38,7 @@ import {
 } from "./schemas";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
-import { EventType, type Event } from "@/generated/prisma";
+import { EventType, type Event } from "@/generated/prisma/client";
 import {
   createAssignment,
   createChild,

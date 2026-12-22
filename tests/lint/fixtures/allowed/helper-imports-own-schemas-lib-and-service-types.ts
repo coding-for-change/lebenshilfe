@@ -7,7 +7,7 @@ import * as schemas from "@/features/schools/schemas";
 import * as serialize from "@/features/schools/serialize";
 import * as utils from "@/lib/utils";
 import * as dates from "@/lib/dates";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/browser";
 
 export type { SchoolWithRelations };
 export { schemas, serialize, utils, dates, Role };

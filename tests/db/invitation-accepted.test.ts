@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { INVITE_TOKEN_HEADER } from "@/lib/invite-token";
 import { describeDb, resetDatabase } from "./helpers";
 

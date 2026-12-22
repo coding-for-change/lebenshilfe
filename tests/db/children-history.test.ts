@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Role, EventType } from "@/generated/prisma";
+import { Role, EventType } from "@/generated/prisma/client";
 import { downloadObject } from "@/lib/storage";
 import { entryVersion } from "@/lib/entry-version";
 import {

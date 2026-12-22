@@ -13,7 +13,7 @@ import {
   processNewInvitation,
   getAllInvitations as fetchAllInvitations,
 } from "./services";
-import type { Role } from "@/generated/prisma";
+import type { Role } from "@/generated/prisma/client";
 import { UserError } from "@/lib/action-result";
 import type { AuditActor } from "@/lib/audit";
 

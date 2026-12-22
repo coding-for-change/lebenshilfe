@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { PendingRequestKind, Role } from "@/generated/prisma";
+import { PendingRequestKind, Role } from "@/generated/prisma/client";
 import {
   createSickDayAsAdminAction,
   createWorkEventAsAdminAction,

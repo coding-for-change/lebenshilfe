@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
-import { Role, type Prisma } from "@/generated/prisma";
+import { Role, type Prisma } from "@/generated/prisma/client";
 import {
   createEventAction,
   createPoolWorkEventAction,

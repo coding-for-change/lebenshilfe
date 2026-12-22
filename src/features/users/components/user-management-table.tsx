@@ -14,7 +14,7 @@ import {
 import { PageSection } from "@/components/page-section";
 import { RecordCard } from "@/components/record-card";
 import { SearchableTable } from "@/components/searchable-table";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/browser";
 import { formatDateInBerlin, getInitials } from "@/lib/utils";
 import { AdminUserActions } from "./admin-user-actions";
 import { InvitationActions } from "./invitation-actions";

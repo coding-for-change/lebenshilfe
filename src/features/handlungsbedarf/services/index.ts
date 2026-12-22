@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
-import { EventType } from "@/generated/prisma";
+import { EventType } from "@/generated/prisma/client";
 
 export async function findSickEventsInRange(from: Date, to: Date) {
   return prisma.event.findMany({

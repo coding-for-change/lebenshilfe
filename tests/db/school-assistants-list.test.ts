@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/client";
 import { updateSchoolAssistantAction } from "@/features/school-assistants/actions";
 import {
   SchoolAssistantsTable,

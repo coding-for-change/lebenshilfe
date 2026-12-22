@@ -2,7 +2,7 @@ import "server-only";
 
 import { prisma, withTransaction, type Db } from "@/lib/prisma";
 import { uploadSignaturePng } from "@/lib/storage";
-import { EventType, type Prisma } from "@/generated/prisma";
+import { EventType, type Prisma } from "@/generated/prisma/client";
 import { entryAudit, recordAudit, type AuditActor } from "@/lib/audit";
 import { UserError } from "@/lib/action-result";
 import { updatedAtOf } from "@/lib/entry-version";

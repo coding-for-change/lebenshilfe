@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import pino from "pino";
-import { Prisma } from "@/generated/prisma";
+import { Prisma } from "@/generated/prisma/client";
 
 // Sign-in events are written after Better Auth's own writes. When the audit
 // record cannot be written, the sign-in (or sign-out, or password reset) must

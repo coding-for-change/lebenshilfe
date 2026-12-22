@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma, type Db } from "@/lib/prisma";
-import type { HolidayPlanEntry, Prisma } from "@/generated/prisma";
+import type { HolidayPlanEntry, Prisma } from "@/generated/prisma/client";
 import {
   auditChanges,
   recordAudit,

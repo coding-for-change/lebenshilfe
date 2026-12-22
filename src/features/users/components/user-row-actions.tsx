@@ -13,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { Role } from "@/generated/prisma";
+import { Role } from "@/generated/prisma/browser";
 import { canPromoteToOwner, canRemoveTarget } from "@/lib/roles";
 import {
   cancelAdminInvitationAction,

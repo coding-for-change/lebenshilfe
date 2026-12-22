@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
-import type { Role } from "@/generated/prisma";
+import type { Role } from "@/generated/prisma/client";
 import { randomBytes } from "crypto";
 import { createElement } from "react";
 import { sendMail } from "@/lib/mail";

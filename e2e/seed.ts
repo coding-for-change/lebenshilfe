@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { hashPassword, symmetricEncrypt } from "better-auth/crypto";
 import { ChildrenFacade } from "@/features/children/facade";
-import { EventType, Role, SchulbegleiterStatus } from "@/generated/prisma";
+import {
+  EventType,
+  Role,
+  SchulbegleiterStatus,
+} from "@/generated/prisma/client";
 import { auth } from "@/lib/auth";
 import { entryVersion } from "@/lib/entry-version";
 import { prisma } from "@/lib/prisma";

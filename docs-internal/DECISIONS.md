@@ -552,6 +552,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Not recorded.
 - **Status:** Built in [#533].
 
+### An invitation mail names a replaced link only when that link still worked
+
+- **Date:** 2026-12-22
+- **Decision:** A new or resent invitation closes every earlier unused link for the same email, as before. Its mail says "Diese Einladung ersetzt frühere Einladungen – ältere Links funktionieren nicht mehr." only when one of those links still worked, and the audit record's `replacesEarlier` says the same. A link that had expired or was withdrawn is closed without that sentence. Changed 2026-12-22: a resend always said it, and a new invitation said it after an expired or withdrawn link too ([#490]).
+- **Why:** The mail should not tell the person that a link they could no longer use has stopped working.
+- **Status:** Built in #TBD.
+
 ## 8. Data protection
 
 ### Data-subject export for the Hauptadmin
@@ -942,6 +949,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#483]: https://github.com/coding-for-change/lebenshilfe/issues/483
 [#485]: https://github.com/coding-for-change/lebenshilfe/pull/485
 [#488]: https://github.com/coding-for-change/lebenshilfe/pull/488
+[#490]: https://github.com/coding-for-change/lebenshilfe/issues/490
 [#491]: https://github.com/coding-for-change/lebenshilfe/issues/491
 [#492]: https://github.com/coding-for-change/lebenshilfe/pull/492
 [#493]: https://github.com/coding-for-change/lebenshilfe/pull/493

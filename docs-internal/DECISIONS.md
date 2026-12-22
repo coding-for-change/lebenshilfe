@@ -284,6 +284,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** The kept image shows that the entry was once signed. The signed proof for billing is the exported document the organisation keeps.
 - **Status:** Built in [#380]. Whether every such image must be kept for the retention of billing records is open in [#75].
 
+### A failed save keeps the signature image unless we refused it
+
+- **Date:** 2026-12-22 (approved by the developer)
+- **Decision:** When a signed save fails after its signature image was uploaded, the image is deleted again only when the app refused the save itself (a `UserError`, so nothing was saved). After any other error, such as a transaction timeout or a connection lost during the commit, the image is kept, and the server log names the kind of row and the error's code, never the key. Every hand-over's image gets a key of its own, so a refused hand-over never deletes the image of one that was saved. Nothing cleans up automatically: `scripts/list-unused-signatures.ts` lists the images no row uses, read-only; deleting them is a separate decision.
+- **Why:** After such an error the row may have been saved after all, and the image is its proof for billing. An image kept by mistake costs a few kilobytes; deleting a used one destroys that proof.
+- **Status:** Built in [#573].
+
 ### An open form keeps its date after midnight
 
 - **Date:** 2026-12-18
@@ -468,6 +475,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** Instance-wide settings get a menu item "Einstellungen" in the "Admin" section of the admin menu, below "Benutzerverwaltung". Mechanisms that differ per organisation, such as the lock through the hand-over to the teacher, are switched with per-organisation feature flags instead.
 - **Why:** One home for the settings admins change; per-organisation behaviour is set per deployment.
 - **Status:** Planned in [#371] and [#370].
+
+### A child's first and last name hold at most 100 characters
+
+- **Date:** 2026-12-22
+- **Decision:** A child's first and last name keep their limit of 100 characters, in the wizard, the "Allgemeines" tab and on the server. A longer name is refused with a German message that names the field and the limit ("Der Vorname ist zu lang (höchstens 100 Zeichen)."), worded like the 191-character limits ("Names and notes hold at most 191 characters"). Whether a child's name should also allow 191 characters, like the other names, is to confirm.
+- **Why:** The limit was there already; only its message was Zod's English default.
+- **Status:** Built in [#572] ([#442]).
 
 ## 6. Handlungsbedarf and email notifications
 
@@ -933,6 +947,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
 [#432]: https://github.com/coding-for-change/lebenshilfe/issues/432
 [#435]: https://github.com/coding-for-change/lebenshilfe/issues/435
+[#442]: https://github.com/coding-for-change/lebenshilfe/issues/442
 [#444]: https://github.com/coding-for-change/lebenshilfe/issues/444
 [#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
 [#452]: https://github.com/coding-for-change/lebenshilfe/issues/452
@@ -993,3 +1008,5 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#566]: https://github.com/coding-for-change/lebenshilfe/pull/566
 [#567]: https://github.com/coding-for-change/lebenshilfe/pull/567
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568
+[#572]: https://github.com/coding-for-change/lebenshilfe/pull/572
+[#573]: https://github.com/coding-for-change/lebenshilfe/pull/573

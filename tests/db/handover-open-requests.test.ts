@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
@@ -60,9 +61,17 @@ const november = {
   supervisorName: "Lehrkraft",
   signaturePngBase64: SIGNATURE,
 };
-/** The key of the teacher's signature of the Schulbegleiter's November. */
+/**
+ * A key of the teacher's signature of the Schulbegleiter's November: each
+ * hand-over gets one of its own.
+ */
 const novemberKey = (userId: string) =>
-  `signatures/monthly/${userId}/2026-11.png`;
+  `signatures/monthly/${userId}/2026-11-${randomUUID()}.png`;
+/** Whether `key` is a key the app gives the Schulbegleiter's November. */
+const isNovemberKey = (userId: string, key: string) =>
+  new RegExp(`^signatures/monthly/${userId}/2026-11-[0-9a-f-]{36}\\.png$`).test(
+    key,
+  );
 
 const ONE_OPEN =
   "Für diesen Monat ist noch 1 Antrag offen, den die Verwaltung zuordnen muss. Bitte warten Sie, bis er zugeordnet ist.";
@@ -332,12 +341,15 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
       expect(outcome).toBe("waiting");
       expect(result).toEqual({ ok: false, error: ONE_OPEN });
       expect(await prisma.monthlyReport.count()).toBe(0);
-      expect(uploadedKeys()).toEqual([novemberKey(sb.id)]);
-      expect(deletedKeys()).toEqual([novemberKey(sb.id)]);
+      const [key] = uploadedKeys();
+      expect(uploadedKeys()).toEqual([key]);
+      expect(isNovemberKey(sb.id, key)).toBe(true);
+      expect(deletedKeys()).toEqual([key]);
     });
 
-    it("waits for a hand-over of the same month at that moment, refuses, and keeps that report's image", async () => {
+    it("waits for a hand-over of the same month at that moment, refuses, deletes its own image and keeps that report's", async () => {
       actAs(sb);
+      const reportKey = novemberKey(sb.id);
 
       const { outcome, result } = await whileHeld(
         async (tx: Prisma.TransactionClient) => {
@@ -348,7 +360,7 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
               year: 2026,
               month: 11,
               supervisorName: "Lehrkraft",
-              supervisorSignatureKey: novemberKey(sb.id),
+              supervisorSignatureKey: reportKey,
             },
           });
         },
@@ -360,9 +372,16 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
         ok: false,
         error: "Monat bereits freigegeben.",
       });
-      expect(await prisma.monthlyReport.count()).toBe(1);
-      // Both use the month's key: the image is the report's, so it stays.
-      expect(deleteObjects).not.toHaveBeenCalled();
+      expect(
+        await prisma.monthlyReport.findMany({
+          select: { supervisorSignatureKey: true },
+        }),
+      ).toEqual([{ supervisorSignatureKey: reportKey }]);
+      // Each hand-over has a key of its own: the refused one's image signs
+      // nothing and goes, the report's stays.
+      const [key] = uploadedKeys();
+      expect(key).not.toBe(reportKey);
+      expect(deletedKeys()).toEqual([key]);
     });
   });
 

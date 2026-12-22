@@ -210,6 +210,16 @@ describeDb("children: master data", () => {
       ["a blank first name", { firstName: "  " }, "Vorname fehlt."],
       ["a blank last name", { lastName: "" }, "Nachname fehlt."],
       [
+        "a first name longer than 100 characters",
+        { firstName: "L".repeat(101) },
+        "Der Vorname ist zu lang (höchstens 100 Zeichen).",
+      ],
+      [
+        "a last name longer than 100 characters",
+        { lastName: "M".repeat(101) },
+        "Der Nachname ist zu lang (höchstens 100 Zeichen).",
+      ],
+      [
         "negative approved hours",
         { approvedDirectHours: -1 },
         "Stunden dürfen nicht negativ sein.",
@@ -362,6 +372,12 @@ describeDb("children: master data", () => {
       expect(await updateChildAction(child.id, { firstName: " " })).toEqual({
         ok: false,
         error: "Vorname fehlt.",
+      });
+      expect(
+        await updateChildAction(child.id, { lastName: "N".repeat(101) }),
+      ).toEqual({
+        ok: false,
+        error: "Der Nachname ist zu lang (höchstens 100 Zeichen).",
       });
       expect(
         await updateChildAction(child.id, { approvedDirectHours: -5 }),

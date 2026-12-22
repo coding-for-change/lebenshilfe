@@ -51,6 +51,7 @@ import {
   takeBackCorrectionAsAdminAction,
 } from "../../actions";
 import { restoreQuestion } from "../../restore-question";
+import { plannedSchoolAssistant } from "../../planned-assistant";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
 import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
@@ -287,15 +288,22 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<WorkEvent | null>(null);
-  // `profileId`: a new entry's Schulbegleiter, picked from
-  // schoolAssistantOptions. An edit keeps the entry's own person.
   const [formData, setFormData] = useState({
-    profileId: "",
     date: "",
     startTime: "",
     endTime: "",
     note: "",
   });
+  // A new entry's Schulbegleiter, as the admin picked them from
+  // schoolAssistantOptions; null until they pick one by hand. Until then the
+  // entry is for the person the child's plan names for its date, and follows
+  // the date when it changes (plannedSchoolAssistant). A pick by hand stays.
+  // An edit keeps the entry's own person.
+  const [pickedProfileId, setPickedProfileId] = useState<string | null>(null);
+  const profileId =
+    pickedProfileId ??
+    plannedSchoolAssistant(child, formData.date, schoolAssistantOptions) ??
+    "";
   const [isPending, startTransition] = useTransition();
   const [exportOpen, setExportOpen] = useState(false);
 
@@ -375,8 +383,8 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
 
   const handleOpenAdd = () => {
     setEditingEvent(null);
+    setPickedProfileId(null);
     setFormData({
-      profileId: "",
       date: todayIsoBerlin(),
       startTime: "",
       endTime: "",
@@ -387,9 +395,8 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
 
   const handleOpenEdit = (e: WorkEvent) => {
     setEditingEvent(e);
+    // No person: an edit keeps the entry's Schulbegleiter.
     setFormData({
-      // Not sent: an edit keeps the entry's Schulbegleiter.
-      profileId: "",
       date: e.date,
       startTime: e.startTime ?? "",
       endTime: e.endTime ?? "",
@@ -504,11 +511,11 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
           toast.success("Eintrag aktualisiert.");
           reload();
         } else {
-          if (!formData.profileId) throw new Error("Benutzer auswählen.");
+          if (!profileId) throw new Error("Benutzer auswählen.");
           await runAction(
             createWorkEventAsAdminAction({
               childId: child.id,
-              profileId: formData.profileId,
+              profileId,
               date: formData.date,
               startTime: formData.startTime,
               endTime: formData.endTime,
@@ -816,10 +823,19 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                   </>
                 ) : (
                   <Select
-                    value={formData.profileId}
-                    onValueChange={(v) =>
-                      setFormData((p) => ({ ...p, profileId: v }))
-                    }
+                    value={profileId}
+                    onValueChange={setPickedProfileId}
+                    // Closing the list keeps the person it shows, as picked
+                    // by hand: the list reports no change when the admin
+                    // picks the person already shown. With nobody shown, the
+                    // person still follows the date.
+                    onOpenChange={(open) => {
+                      if (!open) {
+                        setPickedProfileId(
+                          (picked) => picked ?? (profileId || null),
+                        );
+                      }
+                    }}
                     required
                   >
                     <SelectTrigger id="entry-person">

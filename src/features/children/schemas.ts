@@ -98,9 +98,20 @@ const kindFieldsCreateSchema = kindFieldsSchema.extend({
   schweigepflichtsentbindung: z.boolean().default(false),
 });
 
+/** The most characters a child's first or last name may have (#442). */
+const CHILD_NAME_MAX_LENGTH = 100;
+
 const stammdatenSchema = z.object({
-  firstName: z.string().trim().min(1, "Vorname fehlt.").max(100),
-  lastName: z.string().trim().min(1, "Nachname fehlt.").max(100),
+  firstName: z
+    .string()
+    .trim()
+    .min(1, "Vorname fehlt.")
+    .max(CHILD_NAME_MAX_LENGTH, tooLong("Der Vorname", CHILD_NAME_MAX_LENGTH)),
+  lastName: z
+    .string()
+    .trim()
+    .min(1, "Nachname fehlt.")
+    .max(CHILD_NAME_MAX_LENGTH, tooLong("Der Nachname", CHILD_NAME_MAX_LENGTH)),
 });
 
 export const BasicInfoStepSchema = stammdatenSchema;
@@ -235,12 +246,18 @@ export const EMPTY_CHILD_FORM: ChildWizardFormState = {
   kostentraegerId: null,
 };
 
-/** Parses a raw hours input string to a number, or null when empty/invalid. */
+/**
+ * Reads an approved-hours field: an empty field is "no hours" (null), and a
+ * number is returned as typed. A negative number stays negative, so the
+ * schema refuses it with its message ("Stunden dürfen nicht negativ sein.")
+ * instead of saving "no hours" in its place (#443). Text that is no number
+ * can't come from the number field, which passes an empty value for it.
+ */
 export function parseHoursInput(raw: string): number | null {
   const trimmed = raw.trim();
   if (trimmed === "") return null;
   const value = Number(trimmed);
-  return Number.isFinite(value) && value >= 0 ? value : null;
+  return Number.isFinite(value) ? value : null;
 }
 
 /** An entry's note, which the admin's dialog calls "Hinweis" (#401). */

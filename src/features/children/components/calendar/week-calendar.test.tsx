@@ -918,6 +918,85 @@ describeInEachTimeZone("KinderWeekCalendar, a drag the browser cancels", () => {
   });
 });
 
+// What a browser sends around a drop and jsdom does not: the block holds the
+// pointer capture from the press to the release, and right after the
+// pointerup handler the browser sends lostpointercapture (W3C Pointer Events,
+// "Implicit release of pointer capture"). That lostpointercapture is no
+// cancel: the drop is saved, once. And once dropped, the block no longer
+// follows the pointer.
+describeInEachTimeZone(
+  "KinderWeekCalendar, a drop with the events a browser sends",
+  () => {
+    describe.each([
+      ["a Stundenplan block", [] as SerializedWorkEvent[]],
+      [
+        "a Stundenplan block with an Einsatz",
+        [einsatz("2026-10-19", "08:00", "12:00")],
+      ],
+    ])("%s", (_name, workEvents) => {
+      /** The calendar with the Monday block 08:00–12:00, once it shows. */
+      async function renderMondayBlock() {
+        const view = renderCalendar(WEEK_OF_19_OCT, {
+          schedules: [schedule(0, "08:00", "12:00")],
+          workEvents,
+        });
+        if (workEvents.length > 0) {
+          await within(desktopColumn(view.desktop, 0)).findByText(
+            "Testperson Eins",
+          );
+        }
+        return { ...view, block: desktopBlock(view.desktop, "08:00–12:00") };
+      }
+
+      it("saves the drop once and lets go of the pointer, though lostpointercapture follows the pointerup", async () => {
+        const { block, onChanged } = await renderMondayBlock();
+        // jsdom never reports a capture as held. Here the block holds it, as
+        // in a browser, so every release the drag makes is seen.
+        vi.spyOn(block, "hasPointerCapture").mockReturnValue(true);
+        const release = vi
+          .spyOn(block, "releasePointerCapture")
+          .mockImplementation(() => {});
+
+        fireEvent.pointerDown(block, { ...MOUSE, clientY: 200 });
+        fireEvent.pointerMove(block, { ...MOUSE, clientY: 200 + HOUR_HEIGHT });
+        fireEvent.pointerUp(block, MOUSE);
+        fireEvent.lostPointerCapture(block, MOUSE);
+
+        expect(actions.updateScheduleAction).toHaveBeenCalledTimes(1);
+        expect(actions.updateScheduleAction).toHaveBeenCalledWith(
+          "schedule-0",
+          { weekday: 0, startTime: "09:00", endTime: "13:00" },
+        );
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(release).toHaveBeenCalledWith(MOUSE.pointerId);
+        await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+        expect(toast.success).toHaveBeenCalledWith("Verschoben.");
+      });
+
+      it("no longer follows the mouse once it is dropped", async () => {
+        const { block, onChanged } = await renderMondayBlock();
+        const top = block.style.top;
+
+        drag(block, [200, 200 + HOUR_HEIGHT]);
+        await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+        // Until the calendar has the moved Stundenplan, the block stays where
+        // it was.
+        expect(block.style.top).toBe(top);
+
+        // The mouse moves on over the block, with no button down.
+        fireEvent.pointerMove(block, {
+          ...MOUSE,
+          clientY: 200 + 3 * HOUR_HEIGHT,
+        });
+
+        expect(block.style.top).toBe(top);
+        expect(block).not.toHaveClass("cursor-grabbing");
+        expect(actions.updateScheduleAction).toHaveBeenCalledTimes(1);
+      });
+    });
+  },
+);
+
 describeInEachTimeZone(
   "KinderWeekCalendar, dates around a change of summer time",
   () => {

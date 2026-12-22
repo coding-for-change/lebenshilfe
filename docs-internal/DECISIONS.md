@@ -580,6 +580,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** The mail should not tell the person that a link they could no longer use has stopped working.
 - **Status:** Built in [#582].
 
+### A new Schulbegleiter stays saved when the invitation mail fails
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** Creating a Schulbegleiter saves the profile, then sends the invitation. When the mail can't be sent (mail server down, address refused), the profile stays. The admin reads „<Name> wurde gespeichert, aber die Einladung konnte nicht gesendet werden. Bitte „Einladung erneut senden“ nutzen.“ instead of the generic error, and the list shows the new person. „Einladung erneut senden“ then sends a new link, which replaces the one that never went out. The server log gets the error's name and code, never the address or the provider's message; with Resend, the code is Resend's name for the error, such as `validation_error`. The business log records `USER_INVITED` only for a mail that went out. The audit log keeps its `USER_INVITED` record either way: it is written in one transaction with the invitation row, before the mail, and says that the invitation was created, which is true. Nothing in the audit log shows yet that the mail failed. Creating the same person again still answers „Ein Schulbegleiter mit dieser E-Mail existiert bereits.“: the other option, a second „Erstellen“ that only sends the invitation, was not chosen.
+- **Why:** Honest and simpler: it reuses the resend that exists, where the generic error suggested that nothing was saved.
+- **Status:** Built in [#583] ([#435]).
+
 ## 8. Data protection
 
 ### Data-subject export for the Hauptadmin
@@ -637,6 +644,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Decision:** The admin map keeps using Google Maps. An OpenStreetMap-based alternative is only a potential option, not planned.
 - **Why:** Not recorded yet.
 - **Status:** Kept as is; the alternative is described in [#460].
+
+### A Google Maps consent and its withdrawal at the same moment count as "not granted"
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** The newest Google Maps decision counts. When two decisions share the newest millisecond (a double click, two open tabs) and one of them is a withdrawal, the answer is "not granted", whichever of the two was recorded first. Two grants at the same moment count as granted, and a decision one millisecond later counts as usual. No new column or migration: on a tie, the query sorts a withdrawal first.
+- **Why:** A withdrawal must work as easily as the consent was given (Art. 7(3) DSGVO), so it is never ignored. A grant lost to a tie needs one more click.
+- **Status:** Built in [#583] ([#444]).
 
 ## 9. Development rules
 
@@ -946,7 +960,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#424]: https://github.com/coding-for-change/lebenshilfe/issues/424
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
 [#432]: https://github.com/coding-for-change/lebenshilfe/issues/432
+[#435]: https://github.com/coding-for-change/lebenshilfe/issues/435
 [#442]: https://github.com/coding-for-change/lebenshilfe/issues/442
+[#444]: https://github.com/coding-for-change/lebenshilfe/issues/444
 [#449]: https://github.com/coding-for-change/lebenshilfe/issues/449
 [#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
 [#452]: https://github.com/coding-for-change/lebenshilfe/issues/452
@@ -1012,3 +1028,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#572]: https://github.com/coding-for-change/lebenshilfe/pull/572
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
 [#582]: https://github.com/coding-for-change/lebenshilfe/pull/582
+[#583]: https://github.com/coding-for-change/lebenshilfe/pull/583

@@ -2,11 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/mail";
-import { EventType, Role, SchulbegleiterStatus } from "@/generated/prisma";
+import { Role, SchulbegleiterStatus } from "@/generated/prisma";
 import type { ActionResult } from "@/lib/action-result";
 import {
   createSchoolAssistantAction,
-  listWorkEventsForUserAction,
   updateSchoolAssistantAction,
 } from "@/features/school-assistants/actions";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
@@ -159,24 +158,6 @@ const ACTIONS: {
       // the Schulbegleiter's name, which an edit may change.
       expect(revalidatePath).toHaveBeenCalledWith("/admin/school-assistants");
       expect(revalidatePath).toHaveBeenCalledWith("/admin/children");
-    },
-  },
-  {
-    name: "listWorkEventsForUserAction",
-    call: (f) => listWorkEventsForUserAction(f.user.id),
-    outcome: async (f, data) => {
-      expect(data).toEqual([
-        {
-          id: f.entry.id,
-          date: "2026-11-02",
-          startTime: "08:00",
-          endTime: "12:00",
-          note: null,
-          childName: "Mia Beispiel",
-          childId: f.child.id,
-          deleted: false,
-        },
-      ]);
     },
   },
 ];
@@ -813,43 +794,6 @@ describeDb("Schulbegleiter create and edit", () => {
       ).toEqual({ ok: false, error: "Schulbegleiter nicht gefunden." });
 
       expect(await databaseSnapshot()).toEqual(before);
-    });
-  });
-
-  describe("listing an account's work entries", () => {
-    it("lists only that account's work entries, newest first, with the child's name", async () => {
-      const f = await fixture();
-      const other = await createSchoolAssistant();
-      const later = await createEntry({
-        userId: f.user.id,
-        date: "2026-11-09",
-        startTime: "09:00",
-        endTime: "11:30",
-      });
-      await createEntry({
-        userId: f.user.id,
-        childId: f.child.id,
-        type: EventType.INDIRECT,
-        date: "2026-11-10",
-      });
-      await createEntry({
-        userId: f.user.id,
-        type: EventType.SICK,
-        date: "2026-11-11",
-      });
-      await createEntry({
-        userId: other.user.id,
-        childId: f.child.id,
-        date: "2026-11-12",
-      });
-      actAs(admin);
-
-      const listed = ok(await listWorkEventsForUserAction(f.user.id));
-
-      expect(listed.map((e) => [e.id, e.date, e.childName])).toEqual([
-        [later.id, "2026-11-09", "Unbekannt"],
-        [f.entry.id, "2026-11-02", "Mia Beispiel"],
-      ]);
     });
   });
 });

@@ -70,7 +70,6 @@
     "createSchoolAssistantAction": "requireAdmin",
     "deleteSchoolAssistantAction": "requireAdmin",
     "getSchoolAssistantDeletionSummaryAction": "requireAdmin",
-    "listWorkEventsForUserAction": "requireAdmin",
     "resendSchoolAssistantInvitationAction": "requireAdmin",
     "updateSchoolAssistantAction": "requireAdmin"
   },

@@ -25,8 +25,7 @@ import { createTimesheetEvent } from "./create-timesheet-event";
 import type { AuditActor } from "@/lib/audit";
 
 export type CreateIndirectByNameResult =
-  | { status: "CREATED" }
-  | { status: "QUEUED"; requestId: string };
+  { status: "CREATED" } | { status: "QUEUED"; requestId: string };
 
 export async function createIndirectEventByName(
   actor: AuditActor,

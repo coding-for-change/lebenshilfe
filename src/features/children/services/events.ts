@@ -698,8 +698,7 @@ export async function listOpenCorrectionsOf(ids: string[]) {
  * zurücknehmen"), or the Schulbegleiter rejected it ("Ablehnen", #414).
  */
 export type CorrectionWithdrawal =
-  | "correction-taken-back"
-  | "correction-rejected";
+  "correction-taken-back" | "correction-rejected";
 
 /**
  * Soft-deletes a correction and brings back the entry it replaced, with its

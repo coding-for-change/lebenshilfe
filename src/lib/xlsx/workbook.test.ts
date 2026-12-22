@@ -719,7 +719,7 @@ describe("determinism", () => {
         );
         const stamps: [number, number][] = [];
         // Walk the local file headers (fflate writes sizes into them).
-        for (let offset = 0; view.getUint32(offset, true) === 0x04034b50; ) {
+        for (let offset = 0; view.getUint32(offset, true) === 0x04034b50;) {
           stamps.push([
             view.getUint16(offset + 10, true),
             view.getUint16(offset + 12, true),

@@ -76,9 +76,7 @@ function holidayAudit(
 
 function planAudit(
   action:
-    | "HOLIDAY_PLAN_CREATED"
-    | "HOLIDAY_PLAN_UPDATED"
-    | "HOLIDAY_PLAN_DELETED",
+    "HOLIDAY_PLAN_CREATED" | "HOLIDAY_PLAN_UPDATED" | "HOLIDAY_PLAN_DELETED",
   actor: AuditActor,
   planId: string,
   details: AuditDetails,

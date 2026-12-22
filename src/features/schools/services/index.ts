@@ -56,15 +56,13 @@ function holidayPlanAudits(
 ): AuditEntry[] {
   return changes
     .filter(({ from, to }) => from !== to)
-    .map(
-      ({ schoolId, from, to }): AuditEntry => ({
-        actor,
-        action: "SCHOOL_HOLIDAY_PLAN_CHANGED",
-        objectType: "School",
-        objectId: schoolId,
-        details: { changes: { holidayPlanId: { from, to } } },
-      }),
-    );
+    .map(({ schoolId, from, to }): AuditEntry => ({
+      actor,
+      action: "SCHOOL_HOLIDAY_PLAN_CHANGED",
+      objectType: "School",
+      objectId: schoolId,
+      details: { changes: { holidayPlanId: { from, to } } },
+    }));
 }
 
 /**

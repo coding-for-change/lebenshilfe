@@ -18,11 +18,7 @@ export type PlaceDetails = {
 };
 
 export type SuggestionStatus =
-  | "idle"
-  | "loading"
-  | "OK"
-  | "NO_RESULTS"
-  | "ERROR";
+  "idle" | "loading" | "OK" | "NO_RESULTS" | "ERROR";
 
 export function usePlaceSuggestions(opts: {
   ready: boolean;

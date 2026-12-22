@@ -14,10 +14,7 @@ import {
  * readers that do not calculate.
  */
 export type CellValue =
-  | string
-  | number
-  | null
-  | { formula: string; result?: number };
+  string | number | null | { formula: string; result?: number };
 
 type Cell = { value: CellValue; style: number };
 type Range = { top: number; left: number; bottom: number; right: number };

@@ -44,8 +44,7 @@ export const TO_PARAM = "to";
 
 /** What the URL asks for: a preset, or a period of its own. */
 export type PeriodChoice =
-  | { preset: PeriodPreset }
-  | { preset: null; from: IsoDate; to: IsoDate };
+  { preset: PeriodPreset } | { preset: null; from: IsoDate; to: IsoDate };
 
 /**
  * The days shown, both ends included, as calendar dates; `preset` is null for

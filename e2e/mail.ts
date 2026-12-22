@@ -103,7 +103,7 @@ function converse(socket: Socket) {
 
   socket.on("data", (chunk: string) => {
     pending += chunk;
-    for (let end = pending.indexOf("\r\n"); end !== -1; ) {
+    for (let end = pending.indexOf("\r\n"); end !== -1;) {
       onLine(pending.slice(0, end));
       pending = pending.slice(end + 2);
       end = pending.indexOf("\r\n");

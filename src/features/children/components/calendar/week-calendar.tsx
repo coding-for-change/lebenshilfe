@@ -495,13 +495,15 @@ export function KinderWeekCalendar({
                       {dayHoliday.name ?? "Schulferien"}
                     </div>
                   ) : null}
-                  {dayPlan.source === "day" ? (
+                  {/* A changed day is reset from a block's details; a day
+                      changed to no school has no block, so it is here. */}
+                  {dayPlan.source === "day" && dayPlan.blocks.length === 0 ? (
                     <div className="flex w-full items-center justify-between gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-1 py-0.5 text-[10px] text-sky-900 dark:text-sky-200">
                       <span
                         className="truncate font-medium"
                         title="Der Stundenplan wurde nur für diesen Tag geändert."
                       >
-                        Nur dieser Tag
+                        Kein Unterricht · nur dieser Tag
                       </span>
                       <button
                         type="button"
@@ -597,6 +599,8 @@ export function KinderWeekCalendar({
                         fills={plan.fills}
                         people={plan.people}
                         alert={plan.alert}
+                        dayChanged={dayPlans[weekday].source === "day"}
+                        onResetDay={() => resetDay(weekday)}
                         vertretung={plan.coverers.some((c) => c.vertretung)}
                         entries={plan.entries}
                         onMove={(s, e) => handleMoveBlock(ev, s, e)}

@@ -45,6 +45,8 @@ export function PlanBlockBox({
   fills,
   people,
   alert,
+  dayChanged,
+  onResetDay,
   vertretung,
   entries,
   onMove,
@@ -62,6 +64,10 @@ export function PlanBlockBox({
   people: BlockPerson[];
   /** Time over with something off: shows the red "!". */
   alert: boolean;
+  /** The date has its own Stundenplan (changed for this day only). */
+  dayChanged: boolean;
+  /** Back to the weekly Stundenplan for this date. */
+  onResetDay: () => void;
   vertretung: boolean;
   entries: (EntryLike & { userName: string })[];
   onMove: (newStartHour: number, newEndHour: number) => void | Promise<void>;
@@ -162,8 +168,23 @@ export function PlanBlockBox({
         <div className="flex flex-col gap-2 text-sm">
           <div>
             <div className="text-xs text-muted-foreground">Stundenplan</div>
-            <div className="font-medium tabular-nums">
-              {blockStart}–{blockEnd}
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium tabular-nums">
+                {blockStart}–{blockEnd}
+              </span>
+              {dayChanged ? (
+                <button
+                  type="button"
+                  className="text-xs font-medium text-sky-900 underline-offset-2 hover:underline dark:text-sky-200"
+                  title="Der Stundenplan wurde nur für diesen Tag geändert – wieder den Wochenstundenplan verwenden"
+                  onClick={() => {
+                    setOpen(false);
+                    onResetDay();
+                  }}
+                >
+                  Zurücksetzen
+                </button>
+              ) : null}
             </div>
           </div>
           <BlockPeople people={people} />

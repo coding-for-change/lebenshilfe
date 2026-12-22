@@ -216,6 +216,11 @@ function renderCalendar(
     vertretungen?: SerializedVertretung[];
     holidays?: SerializedSchoolHoliday[];
     workEvents?: SerializedWorkEvent[];
+    /** Dates with a Stundenplan of their own. */
+    scheduleDays?: {
+      date: string;
+      blocks: { id: string; startTime: string; endTime: string }[];
+    }[];
   } = {},
 ) {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
@@ -235,7 +240,7 @@ function renderCalendar(
           ? [{ id: "plan-1", validFrom: "2000-01-01", blocks: data.schedules }]
           : []
       }
-      scheduleDays={[]}
+      scheduleDays={data.scheduleDays ?? []}
       assignmentSources={asSources(data.assignments ?? [])}
       absences={data.absences ?? []}
       holidays={data.holidays ?? []}
@@ -1129,6 +1134,65 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     ).toBeVisible();
     expect(block).toHaveTextContent("Ohne Eintrag: 09:00–10:00 Uhr (1:00 h)");
     expect(within(block).queryByText("Testperson Eins")).toBeNull();
+  });
+});
+
+// A date changed for one day is reset from the details of one of its
+// blocks; a date changed to no school has no block, so its head offers it.
+describeInEachTimeZone("KinderWeekCalendar, resetting a changed day", () => {
+  it("offers „Zurücksetzen“ in a block's details, not in the day head", async () => {
+    const { user, desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
+      schedules: [schedule(0, "08:00", "12:00"), schedule(1, "08:00", "12:00")],
+      scheduleDays: [
+        {
+          date: "2026-10-19",
+          blocks: [{ id: "day-1", startTime: "09:00", endTime: "11:00" }],
+        },
+      ],
+    });
+
+    expect(desktopDay(desktop, "Mo").queryByText(/Nur dieser Tag/)).toBeNull();
+    await user.click(
+      within(desktopColumn(desktop, 0)).getByRole("button", {
+        name: /^Stundenplan/,
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Zurücksetzen" }),
+    );
+
+    expect(actions.resetDayScheduleAction).toHaveBeenCalledWith(
+      CHILD_ID,
+      "2026-10-19",
+    );
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+
+    // Tuesday follows the weekly plan: nothing to reset there.
+    await user.click(
+      within(desktopColumn(desktop, 1)).getByRole("button", {
+        name: /^Stundenplan/,
+      }),
+    );
+    expect(
+      await screen.findByText("Block an diesem Tag entfernen"),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Zurücksetzen" })).toBeNull();
+  });
+
+  it("offers it in the day head of a day changed to no school", async () => {
+    const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, {
+      schedules: [schedule(0, "08:00", "12:00")],
+      scheduleDays: [{ date: "2026-10-19", blocks: [] }],
+    });
+
+    const head = desktopDay(desktop, "Mo");
+    expect(head.getByText("Kein Unterricht · nur dieser Tag")).toBeVisible();
+    await user.click(head.getByRole("button", { name: "Zurücksetzen" }));
+
+    expect(actions.resetDayScheduleAction).toHaveBeenCalledWith(
+      CHILD_ID,
+      "2026-10-19",
+    );
   });
 });
 

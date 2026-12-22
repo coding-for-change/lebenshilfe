@@ -17,9 +17,15 @@
  */
 export const SHORT_TEXT_MAX_LENGTH = 191;
 
-/** The message for a value over the limit: tooLong("Der Name"). */
-export function tooLong(subject: string): string {
-  return `${subject} ist zu lang (höchstens ${SHORT_TEXT_MAX_LENGTH} Zeichen).`;
+/**
+ * The message for a value over the limit: tooLong("Der Name"). A field with
+ * a lower limit names it: tooLong("Der Vorname", 100).
+ */
+export function tooLong(
+  subject: string,
+  max: number = SHORT_TEXT_MAX_LENGTH,
+): string {
+  return `${subject} ist zu lang (höchstens ${max} Zeichen).`;
 }
 
 /** The message for a note on a time entry that is over the limit. */

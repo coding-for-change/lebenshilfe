@@ -469,6 +469,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** One home for the settings admins change; per-organisation behaviour is set per deployment.
 - **Status:** Planned in [#371] and [#370].
 
+### A child's first and last name hold at most 100 characters
+
+- **Date:** 2026-12-22
+- **Decision:** A child's first and last name keep their limit of 100 characters, in the wizard, the "Allgemeines" tab and on the server. A longer name is refused with a German message that names the field and the limit ("Der Vorname ist zu lang (höchstens 100 Zeichen)."), worded like the 191-character limits ("Names and notes hold at most 191 characters"). Whether a child's name should also allow 191 characters, like the other names, is to confirm.
+- **Why:** The limit was there already; only its message was Zod's English default.
+- **Status:** Built in [#572] ([#442]).
+
 ## 6. Handlungsbedarf and email notifications
 
 ### Handlungsbedarf has a period view and a list of open items
@@ -925,6 +932,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#424]: https://github.com/coding-for-change/lebenshilfe/issues/424
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
 [#432]: https://github.com/coding-for-change/lebenshilfe/issues/432
+[#442]: https://github.com/coding-for-change/lebenshilfe/issues/442
 [#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
 [#452]: https://github.com/coding-for-change/lebenshilfe/issues/452
 [#453]: https://github.com/coding-for-change/lebenshilfe/issues/453
@@ -985,3 +993,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#567]: https://github.com/coding-for-change/lebenshilfe/pull/567
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568
 [#570]: https://github.com/coding-for-change/lebenshilfe/pull/570
+[#572]: https://github.com/coding-for-change/lebenshilfe/pull/572

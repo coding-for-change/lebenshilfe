@@ -28,6 +28,24 @@ updates:
           - "minor"
           - "patch"
 
+  # The Mintlify docs preview CLI (docs/package.json). It has a lockfile of its
+  # own that the CI audit gate does not cover, so it needs its own update PRs.
+  - package-ecosystem: "npm"
+    directory: "/docs"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "documentation"
+    commit-message:
+      prefix: "chore(docs-deps)"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "docker"
     directory: "/"
     schedule:

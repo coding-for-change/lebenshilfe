@@ -270,6 +270,11 @@ describe("buildChildDay", () => {
 
   it.each([
     ["an open block on a later day", { pastUntil: 0 }, false],
+    [
+      "a block without Zuweisung on a later day",
+      { pastUntil: 0, assignments: [] },
+      true,
+    ],
     ["a block fully recorded", { entries: [entry("08:00", "12:00")] }, false],
     ["a past block without an entry", {}, true],
     ["a past block not assigned", { assignments: [] }, false],
@@ -284,6 +289,37 @@ describe("buildChildDay", () => {
       expect(day(overrides).planBoxes[0].alert).toBe(alert);
     },
   );
+
+  it("names the time still ahead without Zuweisung, keeping its colour", () => {
+    const later = day({
+      assignments: [{ ...anna, startTime: "08:00", endTime: "10:00" }],
+      pastUntil: 0,
+    });
+    expect(later.planBoxes[0].unassigned).toEqual([
+      { start: "10:00", end: "12:00" },
+    ]);
+    expect(fills(later)).toEqual([
+      "planAssigned 08:00-10:00",
+      "planUnassigned 10:00-12:00",
+    ]);
+
+    // Today at 11:00 only 11:00–12:00 is still ahead; a past day has none.
+    expect(
+      day({ assignments: [], pastUntil: 11 * 60 }).planBoxes[0],
+    ).toMatchObject({
+      unassigned: [{ start: "11:00", end: "12:00" }],
+      alert: true,
+    });
+    expect(day({ assignments: [] }).planBoxes[0].unassigned).toEqual([]);
+  });
+
+  it("counts time of a sick Schulbegleiter without Vertretung as without Zuweisung", () => {
+    const d = day({ sickUserIds: new Set(["u-anna"]), pastUntil: 0 });
+    expect(d.planBoxes[0]).toMatchObject({
+      unassigned: [{ start: "08:00", end: "12:00" }],
+      alert: true,
+    });
+  });
 
   it("warns about a Schulbegleiter without an entry even when another one's entry fills the block", () => {
     const carl: SerializedAssignment = {

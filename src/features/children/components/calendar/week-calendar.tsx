@@ -600,6 +600,7 @@ export function KinderWeekCalendar({
                         blockEnd={plan.block.endTime}
                         fills={plan.fills}
                         people={plan.people}
+                        unassigned={plan.unassigned}
                         alert={plan.alert}
                         dayChanged={dayPlans[weekday].source === "day"}
                         onResetDay={() => resetDay(weekday)}

@@ -9,7 +9,7 @@ import {
   PopoverContent,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { toMin, type Fill } from "@/lib/calendar-fill";
+import { toMin, type Fill, type Span } from "@/lib/calendar-fill";
 import {
   END_HOUR,
   HOUR_HEIGHT,
@@ -45,6 +45,7 @@ export function PlanBlockBox({
   blockEnd,
   fills,
   people,
+  unassigned,
   alert,
   dayChanged,
   onResetDay,
@@ -63,6 +64,8 @@ export function PlanBlockBox({
   fills: Fill[];
   /** Everyone with time in the block (see BlockPerson). */
   people: BlockPerson[];
+  /** Time still ahead without Zuweisung (see PlanBox.unassigned). */
+  unassigned: Span[];
   /** Time over with something off: shows the red "!". */
   alert: boolean;
   /** The date has its own Stundenplan (changed for this day only). */
@@ -196,6 +199,7 @@ export function PlanBlockBox({
           <BlockPeople people={people} />
           <FillDeviationLines fills={fills} />
           <PersonMissingLines people={people} />
+          <UnassignedLine spans={unassigned} />
           {entries.length > 0 ? (
             <div className="border-t pt-2">
               <EntryList entries={entries} />
@@ -276,6 +280,22 @@ export function PersonMissingLines({ people }: { people: BlockPerson[] }) {
           </span>
         </div>
       ))}
+    </div>
+  );
+}
+
+/**
+ * "Ohne Zuweisung: 10:00–12:00 Uhr" for the block's time still ahead that
+ * nobody is assigned to yet.
+ */
+export function UnassignedLine({ spans }: { spans: Span[] }) {
+  if (spans.length === 0) return null;
+  return (
+    <div className="text-xs font-medium text-red-600 dark:text-red-400">
+      Ohne Zuweisung:{" "}
+      <span className="tabular-nums">
+        {spans.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr
+      </span>
     </div>
   );
 }

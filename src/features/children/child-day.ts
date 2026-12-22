@@ -3,6 +3,7 @@ import {
   fillPlanBlock,
   intersectSpans,
   missingEntrySpans,
+  spansAhead,
   overlaps,
   type DayTint as CalendarTint,
   type Fill,
@@ -60,10 +61,13 @@ export type PlanBox = Span & {
   /** Everyone with time in the block, in order: assigned, then substitutes. */
   people: BlockPerson[];
   fills: Fill[];
+  /** The block's time without Zuweisung that is not over yet: someone
+   *  still has to be assigned (shown as "!", the colour stays). */
+  unassigned: Span[];
   entries: EntryView[];
-  /** Time over with something off: planned time without an entry, time
-   *  recorded outside the Stundenplan, or someone there without an entry
-   *  of their own (shown as "!"). */
+  /** Something off, shown as "!": time over without an entry, time
+   *  recorded outside the Stundenplan, someone there without an entry of
+   *  their own, or time still ahead without Zuweisung. */
   alert: boolean;
 };
 
@@ -158,6 +162,7 @@ export function buildChildDay(input: Input): ChildDay {
       ).values(),
     ];
     const blockEntries = entries.filter((e) => overlaps(e, span));
+    const fills = fillPlanBlock(span, inBlock, blockEntries, input.pastUntil);
 
     const people = new Map<string, BlockPerson>();
     const accounts = new Map<string, string | null>();
@@ -226,7 +231,11 @@ export function buildChildDay(input: Input): ChildDay {
               : [],
         };
       }),
-      fills: fillPlanBlock(span, inBlock, blockEntries, input.pastUntil),
+      fills,
+      unassigned: spansAhead(
+        fills.filter((f) => f.kind === "planUnassigned"),
+        input.pastUntil,
+      ),
       entries: blockEntries,
       alert: false,
     };
@@ -267,7 +276,9 @@ export function buildChildDay(input: Input): ChildDay {
     box.alert =
       box.fills.some(
         (f) => f.kind === "planMissing" || f.kind === "entryOnly",
-      ) || box.people.some((p) => p.missing.length > 0);
+      ) ||
+      box.people.some((p) => p.missing.length > 0) ||
+      box.unassigned.length > 0;
   }
 
   const sickCoverers = [

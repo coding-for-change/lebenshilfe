@@ -1191,6 +1191,32 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     expect(screen.queryByText(/^Ohne Eintrag von Testperson Eins/)).toBeNull();
   });
 
+  it('marks a block still to come without Zuweisung by a red "!", in its usual colour', async () => {
+    const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, {
+      // Friday 23 October, nobody assigned.
+      schedules: [schedule(4, "08:00", "12:00")],
+    });
+
+    const friday = within(desktopColumn(desktop, 4)).getByRole("button", {
+      name: /^Stundenplan/,
+    });
+    await waitFor(() =>
+      expect(friday).toHaveAccessibleName(
+        "Stundenplan 08:00–12:00, Abweichung",
+      ),
+    );
+    expect(
+      within(friday).getByRole("img", { name: "Abweichung" }),
+    ).toBeVisible();
+    expect(friday.querySelector(".bg-sky-500\\/15")).not.toBeNull();
+    await user.click(friday);
+
+    expect(await screen.findByText(/^Ohne Zuweisung:/)).toHaveTextContent(
+      "Ohne Zuweisung: 08:00–12:00 Uhr",
+    );
+    expect(screen.getByText("Keine Zuweisung")).toBeInTheDocument();
+  });
+
   it("shows an indirect entry outside the Stundenplan like overtime, named as indirect with its reason", async () => {
     const { user, desktop, mobile } = renderCalendar(WEEK_OF_19_OCT, {
       workEvents: [

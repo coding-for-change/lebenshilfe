@@ -14,6 +14,16 @@ updates:
     commit-message:
       prefix: "chore(deps)"
       prefix-development: "chore(deps-dev)"
+    ignore:
+      # 16.5 brings 27 react-hooks lint findings to fix first (#538).
+      - dependency-name: "eslint-config-next"
+        versions: [">=16.5.0"]
+      # 10.4 breaks `next build` with LOG_PRETTY=true until the upstream fix is released (#539).
+      - dependency-name: "pino"
+        versions: [">=10.4.0"]
+      # typescript-eslint refuses TypeScript 7, and three check scripts use the old TypeScript API (#571).
+      - dependency-name: "typescript"
+        versions: [">=7.0.0"]
     groups:
       # Batch low-risk patch/minor bumps into a single PR to cut review noise.
       minor-and-patch:

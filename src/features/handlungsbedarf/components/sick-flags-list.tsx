@@ -26,7 +26,8 @@ import {
   SchoolAssistantCombobox,
   type SchoolAssistantOption,
 } from "@/features/children";
-import type { ProblemFlag } from "../schemas";
+import type { ChildAbsentWorkBookedFlag, ProblemFlag } from "../schemas";
+import { formatDay, formatDayWithWeekday } from "./flag-dates";
 import { FlagGroups, splitByToday } from "./flag-groups";
 
 /**
@@ -50,11 +51,6 @@ type Props = {
   /** Today's Berlin date (YYYY-MM-DD): a flag before it is told in the past. */
   today: string;
 };
-
-function formatGermanDate(iso: string): string {
-  const [y, m, d] = iso.split("-");
-  return `${d}.${m}.${y}`;
-}
 
 export function SickFlagsList({ flags, schoolAssistantOptions, today }: Props) {
   if (flags.length === 0) {
@@ -108,7 +104,7 @@ function FlagRow({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-medium">{flag.childName}</span>
             <span className="text-xs text-muted-foreground tabular-nums">
-              {formatGermanDate(flag.date)}
+              {formatDay(flag.date)}
             </span>
             <SeverityBadge kind={flag.kind} />
           </div>
@@ -162,7 +158,7 @@ function SeverityBadge({ kind }: { kind: KrankheitFlag["kind"] }) {
           }
         : kind === "CHILD_ABSENT_BUT_WORK_BOOKED"
           ? {
-              label: "WORK trotz Krankheit",
+              label: "Arbeitszeit trotz Krankheit",
               classes:
                 "bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-500/30",
             }
@@ -215,7 +211,7 @@ function FlagHint({ flag, past }: { flag: KrankheitFlag; past: boolean }) {
           aber <strong>{flag.workUserName}</strong> hat{" "}
           {flag.workStart && flag.workEnd
             ? `${flag.workStart}–${flag.workEnd}`
-            : "WORK"}{" "}
+            : "Arbeitszeit"}{" "}
           gebucht.
           {flag.absenceNote ? (
             <> Notiz: &bdquo;{flag.absenceNote}&ldquo;.</>
@@ -254,7 +250,7 @@ function QuickAction({
     );
   }
   if (flag.kind === "CHILD_ABSENT_BUT_WORK_BOOKED") {
-    return <DeleteWorkQuickAction workEventId={flag.workEventId} />;
+    return <DeleteWorkQuickAction flag={flag} />;
   }
   return null;
 }
@@ -342,15 +338,27 @@ function VertretungQuickAction({
   );
 }
 
-function DeleteWorkQuickAction({ workEventId }: { workEventId: string }) {
+/**
+ * "Arbeitszeit von Anna Schmidt bei Mia Beispiel am Mo 14.12.2026,
+ * 08:00–12:00 wirklich löschen?": whose entry, the child, the day and the
+ * time, so an admin sees which of two similar items they delete. Without both
+ * times it names none, as the item then says "Arbeitszeit".
+ */
+function deleteQuestion(flag: ChildAbsentWorkBookedFlag): string {
+  const time =
+    flag.workStart && flag.workEnd ? `, ${flag.workStart}–${flag.workEnd}` : "";
+  return `Arbeitszeit von ${flag.workUserName} bei ${flag.childName} am ${formatDayWithWeekday(flag.date)}${time} wirklich löschen?`;
+}
+
+function DeleteWorkQuickAction({ flag }: { flag: ChildAbsentWorkBookedFlag }) {
   const [pending, startTransition] = useTransition();
 
   const handleDelete = () => {
-    if (!confirm("WORK-Eintrag wirklich löschen?")) return;
+    if (!confirm(deleteQuestion(flag))) return;
     startTransition(async () => {
       try {
-        await runAction(deleteWorkEventAsAdminAction(workEventId));
-        toast.success("WORK-Eintrag gelöscht.");
+        await runAction(deleteWorkEventAsAdminAction(flag.workEventId));
+        toast.success("Arbeitszeit gelöscht.");
       } catch (err) {
         toast.error(
           err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
@@ -367,7 +375,7 @@ function DeleteWorkQuickAction({ workEventId }: { workEventId: string }) {
       onClick={handleDelete}
       disabled={pending}
     >
-      <Stethoscope className="size-3.5" /> WORK löschen
+      <Stethoscope className="size-3.5" /> Arbeitszeit löschen
     </Button>
   );
 }

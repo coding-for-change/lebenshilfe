@@ -22,6 +22,7 @@ import {
   saveAbsenceAction,
   updateVertretungAction,
 } from "../../actions";
+import { SUBSTITUTE_REQUIRED } from "../../schemas";
 import type {
   SerializedAbsence,
   SerializedAssignment,
@@ -306,6 +307,11 @@ function VertretungChip({
   }, [open, initialSubstituteProfileId]);
 
   async function handleSave() {
+    // The field can be emptied: clicking the chosen person again deselects it.
+    if (!substituteProfileId) {
+      setError(SUBSTITUTE_REQUIRED);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -424,9 +430,8 @@ function DayAssignmentForm({
   onSaved: () => void;
   onBack: () => void;
 }) {
-  const [profileId, setProfileId] = useState(
-    schoolAssistantOptions[0]?.id ?? "",
-  );
+  // Starts empty, so nobody is assigned just for being first in the list.
+  const [profileId, setProfileId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -467,7 +472,6 @@ function DayAssignmentForm({
         options={schoolAssistantOptions}
         value={profileId || null}
         onChange={(id) => setProfileId(id ?? "")}
-        placeholder="Schulbegleiter…"
       />
       {error ? <div className="text-xs text-destructive">{error}</div> : null}
       <div className="flex justify-end gap-2 pt-1">
@@ -517,15 +521,15 @@ function DayVertretungForm({
           .join(", ")
       : "00:00–23:59";
 
-  const [substituteProfileId, setSubstituteProfileId] = useState(
-    schoolAssistantOptions[0]?.id ?? "",
-  );
+  // Starts empty, so nobody is booked as substitute just for being first in
+  // the list.
+  const [substituteProfileId, setSubstituteProfileId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function handleSave() {
     if (!substituteProfileId) {
-      setError("Bitte den Vertreter wählen.");
+      setError(SUBSTITUTE_REQUIRED);
       return;
     }
     setBusy(true);

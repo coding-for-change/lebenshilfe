@@ -49,7 +49,7 @@ export function SchoolAssistantCombobox({
   options,
   value,
   onChange,
-  placeholder = "Wählen…",
+  placeholder = "Schulbegleiter wählen…",
 }: Props) {
   const [open, setOpen] = useState(false);
   const selected = useMemo(

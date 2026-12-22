@@ -3,7 +3,6 @@ import {
   fillPlanBlock,
   intersectSpans,
   missingEntrySpans,
-  spansAhead,
   overlaps,
   type DayTint as CalendarTint,
   type Fill,
@@ -61,13 +60,13 @@ export type PlanBox = Span & {
   /** Everyone with time in the block, in order: assigned, then substitutes. */
   people: BlockPerson[];
   fills: Fill[];
-  /** The block's time without Zuweisung that is not over yet: someone
-   *  still has to be assigned (shown as "!", the colour stays). */
+  /** The block's time without Zuweisung and without an entry, on any
+   *  date (shown as "!", the colour stays). */
   unassigned: Span[];
   entries: EntryView[];
   /** Something off, shown as "!": time over without an entry, time
    *  recorded outside the Stundenplan, someone there without an entry of
-   *  their own, or time still ahead without Zuweisung. */
+   *  their own, or time without Zuweisung. */
   alert: boolean;
 };
 
@@ -232,10 +231,9 @@ export function buildChildDay(input: Input): ChildDay {
         };
       }),
       fills,
-      unassigned: spansAhead(
-        fills.filter((f) => f.kind === "planUnassigned"),
-        input.pastUntil,
-      ),
+      unassigned: fills
+        .filter((f) => f.kind === "planUnassigned")
+        .map((f) => ({ start: f.start, end: f.end })),
       entries: blockEntries,
       alert: false,
     };

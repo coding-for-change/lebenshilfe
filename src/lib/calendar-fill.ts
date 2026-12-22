@@ -133,14 +133,6 @@ export function missingEntrySpans(
   return spans(subtract(past, entries.map(iv)));
 }
 
-/**
- * The part of the spans not over yet (from `pastUntil`, minutes since
- * midnight, on): all of them on a future day, none on a past one.
- */
-export function spansAhead(list: Span[], pastUntil: number): Span[] {
-  return spans(intersect(list.map(iv), [[pastUntil, 24 * 60]]));
-}
-
 /** Intersection of two span lists, as connected spans. */
 export function intersectSpans(a: Span[], b: Span[]): Span[] {
   return spans(intersect(a.map(iv), b.map(iv)));

@@ -4,7 +4,6 @@ import {
   entryOnlyRanges,
   fillPlanBlock,
   missingEntrySpans,
-  spansAhead,
   formatMinutes,
   minutesOf,
   overlaps,
@@ -256,22 +255,5 @@ describe("missingEntrySpans", () => {
         24 * 60,
       ),
     ).toEqual([]);
-  });
-});
-
-describe("spansAhead", () => {
-  const span = (start: string, end: string) => ({ start, end });
-  const list = [span("08:00", "10:00"), span("11:00", "13:00")];
-
-  it("is all of the spans on a later day and none on an earlier one", () => {
-    expect(spansAhead(list, 0)).toEqual(list);
-    expect(spansAhead(list, 24 * 60)).toEqual([]);
-  });
-
-  it("is the part from now on today", () => {
-    expect(spansAhead(list, 9 * 60)).toEqual([
-      span("09:00", "10:00"),
-      span("11:00", "13:00"),
-    ]);
   });
 });

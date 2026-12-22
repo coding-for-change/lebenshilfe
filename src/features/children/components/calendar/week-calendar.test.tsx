@@ -1158,6 +1158,10 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
       details.getByText(/^Ohne Eintrag von Testperson Eins:/),
     ).toHaveTextContent("Ohne Eintrag von Testperson Eins: 08:00–10:00 Uhr");
     expect(details.queryByText(/^Ohne Eintrag:/)).toBeNull();
+    // Nobody is assigned after 10:00.
+    expect(details.getByText(/^Ohne Zuweisung:/)).toHaveTextContent(
+      "Ohne Zuweisung: 10:00–12:00 Uhr",
+    );
   });
 
   it("warns about a second Schulbegleiter without an entry, though the first one's entry fills the block", async () => {
@@ -1191,11 +1195,20 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     expect(screen.queryByText(/^Ohne Eintrag von Testperson Eins/)).toBeNull();
   });
 
-  it('marks a block still to come without Zuweisung by a red "!", in its usual colour', async () => {
+  it('marks a block without Zuweisung by a red "!", in its usual colour, past or to come', async () => {
     const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, {
-      // Friday 23 October, nobody assigned.
-      schedules: [schedule(4, "08:00", "12:00")],
+      // Monday 19 (over) and Friday 23 October, nobody assigned.
+      schedules: [schedule(0, "08:00", "12:00"), schedule(4, "08:00", "12:00")],
     });
+
+    const monday = within(desktopColumn(desktop, 0)).getByRole("button", {
+      name: /^Stundenplan/,
+    });
+    await waitFor(() =>
+      expect(monday).toHaveAccessibleName(
+        "Stundenplan 08:00–12:00, Abweichung",
+      ),
+    );
 
     const friday = within(desktopColumn(desktop, 4)).getByRole("button", {
       name: /^Stundenplan/,

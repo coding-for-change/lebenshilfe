@@ -32,7 +32,7 @@ import type { BlockPerson } from "../../child-day";
 
 /**
  * A Stundenplan block of the child calendar: filled by Zuweisung and entries,
- * with a red "!" when its time is over with something off. Who is there is
+ * with a red "!" when something is off (see PlanBox.alert). Who is there is
  * named in the day head, so the block shows only its time; click shows who
  * covers when, what is off, the entries, and lets the block be removed for
  * this date. Drag moves the block on this date only.
@@ -64,9 +64,9 @@ export function PlanBlockBox({
   fills: Fill[];
   /** Everyone with time in the block (see BlockPerson). */
   people: BlockPerson[];
-  /** Time still ahead without Zuweisung (see PlanBox.unassigned). */
+  /** Time without Zuweisung (see PlanBox.unassigned). */
   unassigned: Span[];
-  /** Time over with something off: shows the red "!". */
+  /** Something off (see PlanBox.alert): shows the red "!". */
   alert: boolean;
   /** The date has its own Stundenplan (changed for this day only). */
   dayChanged: boolean;
@@ -285,8 +285,8 @@ export function PersonMissingLines({ people }: { people: BlockPerson[] }) {
 }
 
 /**
- * "Ohne Zuweisung: 10:00–12:00 Uhr" for the block's time still ahead that
- * nobody is assigned to yet.
+ * "Ohne Zuweisung: 10:00–12:00 Uhr" for the block's time nobody is
+ * assigned to (and no entry fills), past or still to come.
  */
 export function UnassignedLine({ spans }: { spans: Span[] }) {
   if (spans.length === 0) return null;

@@ -409,9 +409,9 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 ### Cost bearers and schools in use can't be deleted
 
 - **Date:** 2026-12-19 (first decided 2026-12-18)
-- **Decision:** Deleting a school or cost bearer that is still in use is refused. A cost bearer that children still use is refused with the number of children ("Dieser Kostenträger ist noch 3 Kindern zugeordnet."), a school that children still attend the same way, and a school or cost bearer that a pool still uses with a message that names the pool. Changed 2026-12-19: a school that children attend was only proposed.
-- **Why:** The children would silently drop out of that cost bearer's export, and the pool case failed with a generic error.
-- **Status:** Planned in [#417].
+- **Decision:** Deleting a school or cost bearer that is still in use is refused. A cost bearer that children still use is refused with the number of children ("Dieser Kostenträger ist noch 3 Kindern zugeordnet."), a school that children still attend the same way, and a school or cost bearer that a pool still uses with a message that names the pool. The schools page says so before the admin confirms. A school or cost bearer that is already gone is refused too ("Schule nicht gefunden.", "Kostenträger nicht gefunden."), and so is a new or changed pool whose school or cost bearer was deleted meanwhile. Changed 2026-12-19: a school that children attend was only proposed.
+- **Why:** The children would silently drop out of that cost bearer's export, or lose their school and its holiday plan, and the pool case failed with a generic error.
+- **Status:** Built in the fix of [#417].
 
 ### Moving someone out of another pool gives a warning
 

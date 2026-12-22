@@ -263,6 +263,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** The list held profile ids and the entry took account ids, so no new entry could be saved (a database error, found by the browser tests of [#547]). Every admin screen now picks a Schulbegleiter by profile, and the server finds the account.
 - **Status:** Built in [#548].
 
+### An admin's new entry starts with the planned Schulbegleiter
+
+- **Date:** 2026-12-22 (asked for by the developer; the rule proposed to them)
+- **Decision:** "Eintrag" in the child's Historie, the only admin form that creates a work entry for a child, starts with the Schulbegleiter the child's plan names for the entry's day. (1) A Vertretung for the child on that day: its substitute, in place of the Zuweisungen, as the calendar shows it. (2) Otherwise the person of the child's Zuweisungen on that day's weekday, taken from the calendar date, not the device's clock. (3) Only when that is exactly one person: with several (a morning and an afternoon with different people, two substitutes) the list starts empty. (4) With no valid date, or nobody planned that day, the child's only Schulbegleiter across all its Zuweisungen, if it has exactly one. (5) When the admin changes the date, the person follows it until the admin picks one in the list; a person picked by hand stays. Closing the list counts as picking the person it shows, if it shows one, because the list reports no change when the person already shown is picked again. An edit keeps the entry's own person, as before. (6) Only a person the list lets the admin pick: someone whose invitation is open is not preselected, and nobody is in their place. The times are not filled in, as before. The rule reads the Zuweisungen and Vertretungen the children page already loads for the child; nothing new goes to the browser. It does not look at the Schulbegleiter's own sick days, so on a day the assigned person is sick and no Vertretung is planned, the list still starts with them. Nor does it count a pool's Schulbegleiter: a pool child's Zuweisungen are not kept on the child, so its list starts empty unless the child has Zuweisungen of its own.
+- **Why:** The list started empty, and the admin had to pick the same person for almost every entry.
+- **Status:** Built in [#TBD].
+
 ### Admins enter and correct a Schulbegleiter's own sick day; the Schulbegleiter signs it
 
 - **Date:** 2026-12-21 (decided by the developer, also that the Schulbegleiter's own second report is refused and that the own sick report's form says the admins can see its note)

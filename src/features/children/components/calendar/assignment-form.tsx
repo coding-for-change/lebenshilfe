@@ -117,7 +117,7 @@ export function AssignmentForm({
     setBusy(true);
     setError(null);
     try {
-      await runAction(
+      const { trimmed, effective } = await runAction(
         changeAssignmentAction({
           childId,
           profileId,
@@ -132,6 +132,14 @@ export function AssignmentForm({
             ? `Nur am ${dateLabel} – andere Tage bleiben unverändert.`
             : `Jeden ${weekday} ab ${dateLabel}.`,
       });
+      if (trimmed) {
+        // Only the part within the Stundenplan counts.
+        toast.info("Zuweisung auf den Stundenplan gekürzt.", {
+          description: `Gilt ${effective
+            .map((s) => `${s.start}–${s.end}`)
+            .join(", ")}.`,
+        });
+      }
       onSaved();
     } catch (err) {
       setError(

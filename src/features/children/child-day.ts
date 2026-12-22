@@ -248,10 +248,11 @@ export function buildChildDay(input: Input): ChildDay {
     ]),
   ];
 
-  const tint: DayTint = input.absent
-    ? "sick"
-    : input.holiday
-      ? "holiday"
+  // In the holidays a sick day does not matter: nothing is planned anyway.
+  const tint: DayTint = input.holiday
+    ? "holiday"
+    : input.absent
+      ? "sick"
       : input.vertretungen.length > 0
         ? "vertretung"
         : null;

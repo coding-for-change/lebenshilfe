@@ -346,6 +346,12 @@ describe("buildChildDay", () => {
   it.each([
     ["the child is sick", { absent: true }, "sick"],
     ["it is a school holiday", { holiday: true }, "holiday"],
+    // A sick day does not matter in the holidays.
+    [
+      "the child is sick in the holidays",
+      { absent: true, holiday: true },
+      "holiday",
+    ],
   ] as const)(
     "plans nothing when %s: the column is tinted, only entries show",
     (_, flags, tint) => {

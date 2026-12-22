@@ -531,6 +531,43 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     expect(actions.deleteAbsenceAction).toHaveBeenCalledWith("absence-1");
   });
 
+  it("shows no chips and no „+“ on a holiday, a sick day of the child included", async () => {
+    const { user, desktop, mobile } = renderCalendar("2026-10-21T08:00:00Z", {
+      assignments: [MONDAY_ZUWEISUNG],
+      absences: [{ id: "absence-1", date: "2026-10-26", note: null }],
+      vertretungen: [vertretung("2026-10-26")],
+      holidays: [
+        {
+          id: "holiday-1",
+          name: "Herbstferien",
+          startDate: "2026-10-26",
+          endDate: "2026-10-26",
+        },
+      ],
+    });
+    await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
+
+    const monday = desktopDay(desktop, "Mo");
+    expect(monday.getByText("Herbstferien")).toBeVisible();
+    expect(monday.queryByRole("button", { name: ADD })).toBeNull();
+    for (const label of ["Testperson Eins", "Testperson Zwei", "Krank"]) {
+      expect(monday.queryByText(label)).toBeNull();
+    }
+    // The day after has them again.
+    expect(
+      desktopDay(desktop, "Di").getByRole("button", { name: ADD }),
+    ).toBeVisible();
+
+    // The phone shows the same week.
+    await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+    expect(mobile.getByText("Montag, 26.10.")).toBeVisible();
+    expect(mobile.queryByText("Ganztägig")).toBeNull();
+    expect(mobile.queryByRole("button", { name: ADD })).toBeNull();
+    expect(
+      mobile.getByText(/Herbstferien – kein Einsatz geplant/),
+    ).toBeVisible();
+  });
+
   it("changes and deletes the Vertretung of the Mo column on that Monday", async () => {
     const { user, desktop } = renderCalendar("2026-10-21T08:00:00Z", {
       vertretungen: [vertretung("2026-10-26")],

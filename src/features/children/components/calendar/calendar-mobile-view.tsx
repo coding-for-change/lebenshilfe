@@ -297,23 +297,26 @@ export function CalendarMobileView({
         {DAY_LABELS_DE[selectedWeekday]}, {dayMonthLabel(selectedIso)}
       </div>
 
-      {/* Whole-day items: assignments, substitutions, sick days. */}
-      <section className="rounded-lg border p-3">
-        <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          Ganztägig
-        </h4>
-        <DayQuickAddSection
-          isoDate={selectedIso}
-          childId={childId}
-          assignments={dayAssignments}
-          absence={dayAbsence}
-          vertretungen={dayVertretungen}
-          daySchedules={daySchedules}
-          sickUserIds={sickByDate.get(selectedIso)}
-          schoolAssistantOptions={schoolAssistantOptions}
-          onChanged={onChanged}
-        />
-      </section>
+      {/* Whole-day items: assignments, substitutions, sick days. None in
+          the holidays: nothing is planned then. */}
+      {dayHolidayEntry ? null : (
+        <section className="rounded-lg border p-3">
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Ganztägig
+          </h4>
+          <DayQuickAddSection
+            isoDate={selectedIso}
+            childId={childId}
+            assignments={dayAssignments}
+            absence={dayAbsence}
+            vertretungen={dayVertretungen}
+            daySchedules={daySchedules}
+            sickUserIds={sickByDate.get(selectedIso)}
+            schoolAssistantOptions={schoolAssistantOptions}
+            onChanged={onChanged}
+          />
+        </section>
+      )}
 
       {/* Why nothing is planned / Vertretung: tinted like the desktop column. */}
       {childDay.tint ? (

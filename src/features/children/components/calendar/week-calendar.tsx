@@ -524,17 +524,19 @@ export function KinderWeekCalendar({
                       {name} krank
                     </div>
                   ))}
-                  <DayQuickAddSection
-                    isoDate={isoDate}
-                    childId={childId}
-                    assignments={dayAssignments}
-                    absence={dayAbsence}
-                    vertretungen={dayVertretungen}
-                    daySchedules={daySchedules}
-                    sickUserIds={sickByDate.get(isoDate)}
-                    schoolAssistantOptions={schoolAssistantOptions}
-                    onChanged={onChanged}
-                  />
+                  {dayHoliday ? null : (
+                    <DayQuickAddSection
+                      isoDate={isoDate}
+                      childId={childId}
+                      assignments={dayAssignments}
+                      absence={dayAbsence}
+                      vertretungen={dayVertretungen}
+                      daySchedules={daySchedules}
+                      sickUserIds={sickByDate.get(isoDate)}
+                      schoolAssistantOptions={schoolAssistantOptions}
+                      onChanged={onChanged}
+                    />
+                  )}
                 </div>
               );
             })}

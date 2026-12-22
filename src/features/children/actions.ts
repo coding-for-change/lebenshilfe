@@ -76,9 +76,9 @@ function revalidateSchedule() {
 export const changeAssignmentAction = serverAction(
   async (input: AssignmentChangeInput) => {
     await requireAdmin();
-    await ChildrenFacade.changeAssignment(input);
+    const { trimmed, effective } = await ChildrenFacade.changeAssignment(input);
     revalidateSchedule();
-    return { success: true as const };
+    return { success: true as const, trimmed, effective };
   },
 );
 

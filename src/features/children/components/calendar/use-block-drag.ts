@@ -24,6 +24,9 @@ import {
  * - A press without a drag is a click: `onClick`.
  * - A drag the browser cancels (`pointercancel`, or the pointer capture lost
  *   before the release) is neither: the block goes back and nothing is saved.
+ * - Only a primary pointer (the mouse, the first finger on the screen) starts
+ *   a drag, and the drag follows only that pointer. A second finger or a palm
+ *   on the block during a drag neither moves nor saves it.
  */
 export function useBlockDrag(
   span: HourSpan,
@@ -37,6 +40,7 @@ export function useBlockDrag(
   const shownEnd = clampHours(span.endHour);
 
   function startDrag(e: React.PointerEvent<HTMLElement>) {
+    if (!e.isPrimary) return;
     const target = e.currentTarget;
     const { pointerId } = e;
     target.setPointerCapture(pointerId);
@@ -46,7 +50,9 @@ export function useBlockDrag(
     const minOffset = START_HOUR - shownStart;
     const maxOffset = END_HOUR - shownEnd;
 
+    // Every listener ignores the events of other pointers.
     const onPointerMove = (mv: PointerEvent) => {
+      if (mv.pointerId !== pointerId) return;
       const dy = mv.clientY - startY;
       if (Math.abs(dy) > 4) dragged = true;
       const raw = snapHours(dy / HOUR_HEIGHT);
@@ -61,14 +67,18 @@ export function useBlockDrag(
       // the drop. releasePointerCapture() below sends no event itself.
       target.removeEventListener("pointermove", onPointerMove);
       target.removeEventListener("pointerup", onPointerUp);
-      target.removeEventListener("pointercancel", end);
-      target.removeEventListener("lostpointercapture", end);
+      target.removeEventListener("pointercancel", onCancel);
+      target.removeEventListener("lostpointercapture", onCancel);
       if (target.hasPointerCapture(pointerId)) {
         target.releasePointerCapture(pointerId);
       }
       setDragOffset(null);
     };
-    function onPointerUp() {
+    function onCancel(ev: PointerEvent) {
+      if (ev.pointerId === pointerId) end();
+    }
+    function onPointerUp(up: PointerEvent) {
+      if (up.pointerId !== pointerId) return;
       end();
       if (dragged && offset !== 0) {
         void onMove(span.startHour + offset, span.endHour + offset);
@@ -78,8 +88,8 @@ export function useBlockDrag(
     }
     target.addEventListener("pointermove", onPointerMove);
     target.addEventListener("pointerup", onPointerUp);
-    target.addEventListener("pointercancel", end);
-    target.addEventListener("lostpointercapture", end);
+    target.addEventListener("pointercancel", onCancel);
+    target.addEventListener("lostpointercapture", onCancel);
   }
 
   return {

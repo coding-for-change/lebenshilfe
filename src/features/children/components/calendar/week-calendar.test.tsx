@@ -254,8 +254,10 @@ function desktopBlock(desktop: View, times: string) {
   });
 }
 
-// jsdom captures only pointer 1, the mouse (tests/setup-dom.ts).
-const MOUSE = { pointerId: 1, button: 0 };
+// jsdom captures only pointer 1, the mouse (tests/setup-dom.ts). A mouse is
+// always a primary pointer; jsdom's events are not unless told so, and a
+// block's drag starts only for a primary pointer.
+const MOUSE = { pointerId: 1, button: 0, isPrimary: true };
 
 /**
  * Presses the mouse on `element` at the height `ys[0]` (px from the top of
@@ -993,6 +995,90 @@ describeInEachTimeZone(
         expect(block).not.toHaveClass("cursor-grabbing");
         expect(actions.updateScheduleAction).toHaveBeenCalledTimes(1);
       });
+    });
+  },
+);
+
+// Two fingers on one block during a drag, or a finger and a palm the tablet
+// does not reject. Only the finger that started the drag moves the block.
+// Before the fix the drag followed both fingers' events, and the second
+// finger started a drag of its own: lifting it saved the block where neither
+// finger had put it, and lifting the first saved it a second time.
+describeInEachTimeZone(
+  "KinderWeekCalendar, a second finger on a block during a drag",
+  () => {
+    // On a touch screen the first finger down is the primary pointer.
+    const FIRST = { pointerId: 1, pointerType: "touch", isPrimary: true };
+    const SECOND = { pointerId: 2, pointerType: "touch", isPrimary: false };
+
+    describe.each([
+      ["a Stundenplan block", [] as SerializedWorkEvent[]],
+      [
+        "a Stundenplan block with an Einsatz",
+        [einsatz("2026-10-19", "08:00", "12:00")],
+      ],
+    ])("%s", (_name, workEvents) => {
+      it.each([
+        ["lifted", (block: HTMLElement) => fireEvent.pointerUp(block, SECOND)],
+        [
+          "cancelled by the device, as a rejected palm",
+          (block: HTMLElement) => fireEvent.pointerCancel(block, SECOND),
+        ],
+      ])(
+        "neither moves nor saves the block when the second finger moves and is %s, and the first finger's drop is saved once",
+        async (_end, endSecond) => {
+          const { desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
+            schedules: [schedule(0, "08:00", "12:00")],
+            workEvents,
+          });
+          if (workEvents.length > 0) {
+            await within(desktopColumn(desktop, 0)).findByText(
+              "Testperson Eins",
+            );
+          }
+          const block = desktopBlock(desktop, "08:00–12:00");
+          // jsdom captures only pointer 1. On a touch screen the block can
+          // capture every finger.
+          vi.spyOn(block, "setPointerCapture").mockImplementation(() => {});
+
+          fireEvent.pointerDown(block, { ...FIRST, clientY: 200 });
+          fireEvent.pointerMove(block, {
+            ...FIRST,
+            clientY: 200 + HOUR_HEIGHT,
+          });
+          const draggedTop = block.style.top;
+
+          fireEvent.pointerDown(block, { ...SECOND, clientY: 300 });
+          fireEvent.pointerMove(block, {
+            ...SECOND,
+            clientY: 300 + 3 * HOUR_HEIGHT,
+          });
+          expect(block.style.top).toBe(draggedTop);
+          endSecond(block);
+          // The browser lets go of the second finger's capture after it.
+          fireEvent.lostPointerCapture(block, SECOND);
+
+          expect(actions.updateScheduleAction).not.toHaveBeenCalled();
+          expect(block.style.top).toBe(draggedTop);
+          expect(block).toHaveClass("cursor-grabbing");
+
+          // The first finger drags on, one more hour, and lifts.
+          fireEvent.pointerMove(block, {
+            ...FIRST,
+            clientY: 200 + 2 * HOUR_HEIGHT,
+          });
+          fireEvent.pointerUp(block, FIRST);
+          fireEvent.lostPointerCapture(block, FIRST);
+
+          expect(actions.updateScheduleAction).toHaveBeenCalledTimes(1);
+          expect(actions.updateScheduleAction).toHaveBeenCalledWith(
+            "schedule-0",
+            { weekday: 0, startTime: "10:00", endTime: "14:00" },
+          );
+          await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+          expect(screen.queryByRole("button", { name: "Löschen" })).toBeNull();
+        },
+      );
     });
   },
 );

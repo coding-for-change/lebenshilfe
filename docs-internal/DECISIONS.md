@@ -353,7 +353,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-22
 - **Decision:** In a child's calendar, the Schulbegleiter field of "Neue Zuweisung" and the Vertreter field of "Vertretung eintragen" start empty ("Schulbegleiter wählen…", "Wer vertritt?"). The list stays alphabetical. "Anlegen" without a choice saves nothing and says "Bitte Schulbegleiter wählen." or "Bitte den Vertreter wählen.". Editing an existing Vertretung still opens with its substitute.
 - **Why:** The field showed the first name in the list, so an admin who saved without looking planned that person by accident.
-- **Status:** Built in [#TBD].
+- **Status:** Built in [#566].
 
 ### Admins get their own period lock
 
@@ -943,3 +943,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#547]: https://github.com/coding-for-change/lebenshilfe/pull/547
 [#548]: https://github.com/coding-for-change/lebenshilfe/pull/548
 [#560]: https://github.com/coding-for-change/lebenshilfe/pull/560
+[#566]: https://github.com/coding-for-change/lebenshilfe/pull/566

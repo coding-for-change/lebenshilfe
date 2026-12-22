@@ -1,5 +1,5 @@
 {
-  "$comment": "Every entry of \"overrides\" in package.json must be listed here with exactly the same value, a reason, the advisories it addresses, when it can go, and a review date. scripts/check-dependency-policy.mjs enforces this in CI and fails once a review date has passed. An override is the last resort: read \"Dependency overrides and the audit gate\" in AGENTS.md first.",
+  "$comment": "The npm overrides in force now, one record per entry of \"overrides\" in package.json, with exactly the same value. Write each record short: what it pins, why that is needed and safe, the advisories, when it goes, and a review date. scripts/check-dependency-policy.mjs fails on a record without its override and once a review date has passed; scripts/check-advisories.mjs fails on an override that is no longer needed. So a record leaves with its override, and git keeps the history. An override is the last resort: read \"Dependency overrides and the audit gate\" in AGENTS.md first.",
   "overrides": {
     "@prisma/config": {
       "value": {

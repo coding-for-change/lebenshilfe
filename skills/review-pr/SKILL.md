@@ -65,7 +65,7 @@ List problems that existed before this PR separately, under "Pre-existing".
 - Layers: no service or database call from pages, actions or use cases; no auth in facades; a use case only for two or more features (section 2).
 - Dates: the Berlin date for "today", calendar dates at UTC midnight, nothing before 1900, and time-dependent tests in several time zones (sections 3 and 5).
 - A bug fix comes with a test that fails on the old code.
-- No `.skip`, `.only`, `.fails` or `.todo`, no coverage ignore hints, no weakened gate, no new npm override, no weaker guard entry (sections 5, 7 and 8).
+- No `.skip`, `.only`, `.fails` or `.todo`, no coverage ignore hints, no weakened gate, no new npm override or accepted advisory without the developer's yes, no weaker guard entry (sections 5, 7 and 8).
 - Public repo: no partner names, no personal data, and no security details in the diff, the PR text or the commits (section 10).
 
 **Docs check.** Are `DECISIONS.md` and the current-state docs (`ARCHITECTURE.md`, the user help in `docs/`, `README.md`, the generated dependency diagram) updated for this change (AGENTS.md, section 9)? A missing update for a behaviour change is a 🟡. It becomes a 🟠 when the docs now say something false.

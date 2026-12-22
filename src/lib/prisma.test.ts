@@ -1,16 +1,32 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkServerIdentity, type PeerCertificate } from "node:tls";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectionSettings, createPrismaClient } from "@/lib/prisma";
 
 // The connection settings of the driver adapter (Prisma 7), from DATABASE_URL.
-// tests/db/reconnect.test.ts checks them against a real MySQL.
+// tests/db/reconnect.test.ts and tests/db/database-tls.test.ts check them
+// against a real MySQL.
 
 /** The settings every connection gets, whatever the URL (see prisma.ts). */
 const POOL = {
-  allowPublicKeyRetrieval: true,
   connectTimeout: 5_000,
   minimumIdle: 0,
   idleTimeout: 300,
 };
+
+const URL_WITHOUT_TLS = "mysql://app:secret@db/lebenshilfe";
+
+/** The error that connectionSettings() throws for `url`. */
+function errorOf(url: string): Error {
+  try {
+    connectionSettings(url);
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error("connectionSettings() accepted the URL.");
+}
 
 describe("connectionSettings", () => {
   it("reads host, port, user, password and database from the URL", () => {
@@ -22,6 +38,7 @@ describe("connectionSettings", () => {
       user: "app",
       password: "secret",
       database: "lebenshilfe",
+      allowPublicKeyRetrieval: true,
       ...POOL,
     });
   });
@@ -50,23 +67,6 @@ describe("connectionSettings", () => {
     ).toMatchObject({ user: "unused", password: "", port: 1 });
   });
 
-  it("lets the driver fetch the server's public key, which a sign-in after a MySQL restart needs", () => {
-    expect(
-      connectionSettings("mysql://app:secret@db/lebenshilfe")
-        .allowPublicKeyRetrieval,
-    ).toBe(true);
-  });
-
-  it("refuses query parameters, which Prisma 6 read and the adapter would ignore", () => {
-    expect(() =>
-      connectionSettings(
-        "mysql://app:secret@db/lebenshilfe?connection_limit=5&sslaccept=strict",
-      ),
-    ).toThrow(
-      "DATABASE_URL must not have query parameters, found: connection_limit, sslaccept.",
-    );
-  });
-
   it("refuses another protocol", () => {
     expect(() =>
       connectionSettings("postgresql://app:secret@db/lebenshilfe"),
@@ -91,20 +91,201 @@ describe("connectionSettings", () => {
     );
   });
 
-  it("never repeats the password in its errors", () => {
+  describe("TLS, read from the URL's parameters as Prisma 6 read them", () => {
+    let folder: string;
+    let caFile: string;
+
+    beforeAll(() => {
+      folder = mkdtempSync(join(tmpdir(), "prisma-tls-test-"));
+      caFile = join(folder, "ca.pem");
+      writeFileSync(caFile, "-----BEGIN CERTIFICATE-----\nmade up\n");
+    });
+
+    afterAll(() => {
+      rmSync(folder, { recursive: true, force: true });
+    });
+
+    it("connects without TLS when the URL has no parameter, as Prisma 6 did, and may fetch the server's public key", () => {
+      const settings = connectionSettings(URL_WITHOUT_TLS);
+      expect(settings.ssl).toBeUndefined();
+      // A sign-in after a MySQL restart needs the key without TLS
+      // (tests/db/reconnect.test.ts).
+      expect(settings.allowPublicKeyRetrieval).toBe(true);
+    });
+
+    it("sslaccept=accept_invalid_certs: TLS without checking the server's certificate, as with Prisma 6", () => {
+      expect(
+        connectionSettings(`${URL_WITHOUT_TLS}?sslaccept=accept_invalid_certs`),
+      ).toEqual({
+        host: "db",
+        port: 3306,
+        user: "app",
+        password: "secret",
+        database: "lebenshilfe",
+        ssl: { rejectUnauthorized: false },
+        allowPublicKeyRetrieval: false,
+        ...POOL,
+      });
+    });
+
+    it("sslaccept=strict: TLS, and the certificate must be valid for the host and signed by a CA that Node trusts", () => {
+      expect(
+        connectionSettings(`${URL_WITHOUT_TLS}?sslaccept=strict`),
+      ).toMatchObject({
+        ssl: { rejectUnauthorized: true },
+        allowPublicKeyRetrieval: false,
+      });
+      expect(
+        connectionSettings(`${URL_WITHOUT_TLS}?sslaccept=strict`).ssl,
+      ).not.toHaveProperty("ca");
+    });
+
+    it("sslaccept=strict with sslcert: the certificate must be signed by the CA in that file", () => {
+      for (const query of [
+        `sslaccept=strict&sslcert=${encodeURIComponent(caFile)}`,
+        `sslcert=${caFile}&sslaccept=strict`,
+      ]) {
+        expect(connectionSettings(`${URL_WITHOUT_TLS}?${query}`)).toMatchObject(
+          {
+            ssl: {
+              rejectUnauthorized: true,
+              ca: "-----BEGIN CERTIFICATE-----\nmade up\n",
+            },
+            allowPublicKeyRetrieval: false,
+          },
+        );
+      }
+    });
+
+    it("with strict, checks the certificate against the host in the URL, not the name Node would check while TLS is set up", () => {
+      const ssl = connectionSettings(
+        "mysql://app:secret@db.internal/lebenshilfe?sslaccept=strict",
+      ).ssl as { checkServerIdentity: typeof checkServerIdentity };
+      const forHost = (altNames: string) =>
+        ({
+          subject: { CN: "database" },
+          subjectaltname: altNames,
+        }) as PeerCertificate;
+
+      // Node passes "localhost" (the driver's socket does not name its host).
+      expect(
+        ssl.checkServerIdentity("localhost", forHost("DNS:db.internal")),
+      ).toBeUndefined();
+      expect(
+        ssl.checkServerIdentity("localhost", forHost("DNS:localhost")),
+      ).toBeInstanceOf(Error);
+      expect(
+        ssl.checkServerIdentity("db.internal", forHost("DNS:other.internal")),
+      ).toBeInstanceOf(Error);
+
+      const byAddress = connectionSettings(
+        "mysql://app:secret@10.0.0.5/lebenshilfe?sslaccept=strict",
+      ).ssl as { checkServerIdentity: typeof checkServerIdentity };
+      expect(
+        byAddress.checkServerIdentity(
+          "localhost",
+          forHost("IP Address:10.0.0.5"),
+        ),
+      ).toBeUndefined();
+      expect(
+        byAddress.checkServerIdentity(
+          "localhost",
+          forHost("IP Address:10.0.0.6, DNS:localhost"),
+        ),
+      ).toBeInstanceOf(Error);
+    });
+
+    it("never fetches the server's public key over TLS: the password goes through the encrypted connection", () => {
+      for (const query of [
+        "sslaccept=accept_invalid_certs",
+        "sslaccept=strict",
+        `sslaccept=strict&sslcert=${caFile}`,
+      ]) {
+        expect(
+          connectionSettings(`${URL_WITHOUT_TLS}?${query}`)
+            .allowPublicKeyRetrieval,
+        ).toBe(false);
+      }
+    });
+
+    it("refuses another sslaccept value, which Prisma 6 took as TLS without the check", () => {
+      for (const value of ["", "Strict", "true", "verify_ca"]) {
+        expect(() =>
+          connectionSettings(`${URL_WITHOUT_TLS}?sslaccept=${value}`),
+        ).toThrow(
+          "DATABASE_URL: sslaccept must be strict or accept_invalid_certs.",
+        );
+      }
+    });
+
+    it("refuses sslcert without sslaccept=strict, where Prisma 6 ignored the file and checked nothing", () => {
+      for (const query of [
+        `sslcert=${caFile}`,
+        `sslaccept=accept_invalid_certs&sslcert=${caFile}`,
+      ]) {
+        expect(() => connectionSettings(`${URL_WITHOUT_TLS}?${query}`)).toThrow(
+          "DATABASE_URL: sslcert needs sslaccept=strict",
+        );
+      }
+    });
+
+    it("refuses a relative or empty sslcert path (Prisma 6 read a relative one relative to prisma/)", () => {
+      for (const path of ["certs/ca.pem", "./ca.pem", ""]) {
+        expect(() =>
+          connectionSettings(
+            `${URL_WITHOUT_TLS}?sslaccept=strict&sslcert=${path}`,
+          ),
+        ).toThrow("DATABASE_URL: sslcert must be an absolute path.");
+      }
+    });
+
+    it("refuses an sslcert file it cannot read", () => {
+      expect(() =>
+        connectionSettings(
+          `${URL_WITHOUT_TLS}?sslaccept=strict&sslcert=${join(folder, "missing.pem")}`,
+        ),
+      ).toThrow(
+        "DATABASE_URL: the file that sslcert names cannot be read (ENOENT).",
+      );
+    });
+
+    it("refuses a parameter given twice", () => {
+      expect(() =>
+        connectionSettings(
+          `${URL_WITHOUT_TLS}?sslaccept=strict&sslaccept=accept_invalid_certs`,
+        ),
+      ).toThrow("DATABASE_URL names sslaccept more than once.");
+    });
+  });
+
+  it("refuses the other parameters, which Prisma 6 read and the adapter would ignore", () => {
+    expect(() =>
+      connectionSettings(
+        `${URL_WITHOUT_TLS}?connection_limit=5&sslaccept=strict&socket=/tmp/x&sslidentity=/x.p12&sslpassword=pw&ssl=true`,
+      ),
+    ).toThrow(
+      "DATABASE_URL has query parameters that the app does not read: connection_limit, socket, sslidentity, sslpassword, ssl. It reads only sslaccept and sslcert (TLS); the other connection settings are in src/lib/prisma.ts.",
+    );
+  });
+
+  it("never repeats the password or the values of the URL in its errors", () => {
     for (const url of [
       "mysql://app:s3cr3t-pw@db/lebenshilfe?ssl=true",
+      "mysql://app:s3cr3t-pw@db/lebenshilfe?sslaccept=s3cr3t-pw",
+      "mysql://app:s3cr3t-pw@db/lebenshilfe?sslaccept=strict&sslcert=/s3cr3t-pw/ca.pem",
+      "mysql://app:s3cr3t-pw@db/lebenshilfe?sslaccept=strict&sslcert=s3cr3t-pw",
+      "mysql://app:s3cr3t-pw@db/lebenshilfe?sslcert=/s3cr3t-pw",
+      "mysql://app:s3cr3t-pw@db/lebenshilfe?s3cr3t-pw=1",
+      "mysql://app:s3cr3t-pw@db/lebenshilfe?S3cr3t%20pw=1",
       "postgresql://app:s3cr3t-pw@db/lebenshilfe",
       "mysql://app:s3cr3t-pw@db/",
       "mysql//app:s3cr3t-pw@db/lebenshilfe",
     ]) {
-      expect(() => connectionSettings(url)).toThrow();
-      try {
-        connectionSettings(url);
-      } catch (error) {
-        expect((error as Error).message).not.toContain("s3cr3t-pw");
-      }
+      expect(errorOf(url).message.toLowerCase()).not.toContain("s3cr3t");
     }
+    // A password of digits with an unencoded "?" puts its end in the query.
+    const message = errorOf("mysql://app:4711?0815@db/lebenshilfe").message;
+    expect(message).not.toContain("0815");
   });
 });
 
@@ -119,6 +300,8 @@ describe("createPrismaClient", () => {
   it("refuses a DATABASE_URL it cannot use when it is created", () => {
     expect(() =>
       createPrismaClient("mysql://app:secret@db/lebenshilfe?socket=/tmp/x"),
-    ).toThrow("DATABASE_URL must not have query parameters, found: socket.");
+    ).toThrow(
+      "DATABASE_URL has query parameters that the app does not read: socket.",
+    );
   });
 });

@@ -10,7 +10,7 @@ import { describeDb } from "./helpers";
 // that cache (so does FLUSH PRIVILEGES). Then a connection without TLS has to
 // encrypt the password with the server's RSA public key. Prisma 7's driver
 // refuses that unless allowed to fetch the key (allowPublicKeyRetrieval in
-// src/lib/prisma.ts): after a database restart the app never got a connection
+// src/lib/database-url.ts): after a database restart the app never got a connection
 // again ("RSA public key is not available client side"), until something
 // else happened to sign in as the same user. In these tests that bug shows as
 // a timeout: the pool keeps trying until its acquireTimeout (10 s), longer

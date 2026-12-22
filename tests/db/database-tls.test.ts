@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { createConnection } from "mariadb";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { connectionSettings, createPrismaClient, prisma } from "@/lib/prisma";
+import { connectionSettings } from "@/lib/database-url";
+import { createPrismaClient, prisma } from "@/lib/prisma";
 import { describeDb } from "./helpers";
 
 // TLS between the app and MySQL, as DATABASE_URL asks for it
-// (connectionSettings() in src/lib/prisma.ts).
+// (connectionSettings() in src/lib/database-url.ts).
 //
 // With Prisma 6, ?sslaccept=accept_invalid_certs meant TLS without checking
 // the server's certificate, ?sslaccept=strict TLS with the check, and no
@@ -15,7 +16,7 @@ import { describeDb } from "./helpers";
 // Node trusts signed its certificate. A certificate that the check accepts
 // (sslaccept=strict with sslcert) needs a server with a certificate of our
 // own; that, and the check of the host name, were tried by hand against
-// Percona Server 8.4, and src/lib/prisma.test.ts checks the settings.
+// Percona Server 8.4, and src/lib/database-url.test.ts checks the settings.
 //
 // The tests sign in as users of their own, so they can make a user that the
 // server lets in only over TLS (REQUIRE SSL), as a server with

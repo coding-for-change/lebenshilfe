@@ -69,8 +69,9 @@ The second command generates the Prisma client into `src/generated/prisma` (sinc
 
 The Prisma CLI does not read `.env` files: the npm scripts pass the variables in. For a
 command of your own, do the same, e.g. `npx dotenv -e .env -- prisma studio`. Its
-settings are in `prisma.config.ts`; the app's database connection is set up in
-`src/lib/prisma.ts`.
+settings are in `prisma.config.ts`; the app's database client is in `src/lib/prisma.ts`. Both read
+`DATABASE_URL` with the rules in `src/lib/database-url.ts`, so `prisma migrate deploy` refuses a URL
+that the app would refuse.
 
 ### 2. Configure environment variables
 

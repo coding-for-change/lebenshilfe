@@ -59,10 +59,12 @@ COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/public ./public
 # Copy required files for Prisma migrations and seeding. The Prisma CLI
 # (prisma migrate deploy below) reads the schema and migrations path and the
-# database URL from prisma.config.ts.
+# database URL from prisma.config.ts, which checks the URL with the app's
+# rules in src/lib/database-url.ts.
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
+COPY --from=builder /app/src/lib/database-url.ts ./src/lib/database-url.ts
 COPY --from=builder /app/scripts ./scripts
 
 USER nextjs

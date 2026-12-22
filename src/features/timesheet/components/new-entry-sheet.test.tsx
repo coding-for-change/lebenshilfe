@@ -1919,6 +1919,110 @@ describe("NewEntrySheet: the quarter-hour hint of a planned Vertretung's blocks"
     expect(screen.queryByText(/genehmigt · Abrechnung/)).toBeNull();
     expect(screen.queryByText("(ohne ¼-Std.)")).toBeNull();
   });
+
+  // The quarter hours go by each child's own day: another child's Vertretung
+  // on the same day takes none of them, as in the export.
+  it("gives each child's single block both quarter hours on a day with two children", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        block("mia-block", "08:00", "10:00"),
+        {
+          ...block("ben-block", "11:00", "12:00"),
+          childId: "ben",
+          childName: "Ben Vertretungskind",
+        },
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    await user.click(screen.getByRole("button", { name: /08:00–10:00/ }));
+    expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+      "Mia Vertretungskind",
+    );
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Vor- & Nachviertelstunde genehmigt · Abrechnung 07:45–10:15.",
+    );
+
+    await user.click(screen.getByRole("button", { name: /11:00–12:00/ }));
+    expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+      "Ben Vertretungskind",
+    );
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Vor- & Nachviertelstunde genehmigt · Abrechnung 10:45–12:15.",
+    );
+    expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(2);
+  });
+
+  // Only the date's blocks count. The page also holds the child's Vertretungen
+  // on other days, here one a week later from 07:30 to 12:30.
+  it("leaves out the child's Vertretung on another day", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        block("this-tuesday", "08:00", "12:00"),
+        { ...block("next-tuesday", "07:30", "12:30"), date: "2026-12-08" },
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+    expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:00");
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Vor- & Nachviertelstunde genehmigt · Abrechnung 07:45–12:15.",
+    );
+    expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(2);
+  });
+
+  it("gives no hint for a child whose quarter hours are both off", async () => {
+    save.lookupVertretungPrefill.mockResolvedValue({
+      ok: true,
+      data: {
+        matched: true,
+        startTime: "08:00",
+        endTime: "12:00",
+        vorviertelstunde: false,
+        nachviertelstunde: false,
+      },
+    });
+    const noQuarterHours = (
+      id: string,
+      startTime: string,
+      endTime: string,
+    ) => ({
+      ...block(id, startTime, endTime),
+      vorviertelstunde: false,
+      nachviertelstunde: false,
+    });
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        noQuarterHours("block-1", "08:00", "10:00"),
+        noQuarterHours("block-2", "11:00", "12:00"),
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+    expect(screen.queryByText(/genehmigt · Abrechnung/)).toBeNull();
+    expect(screen.queryByText("(ohne ¼-Std.)")).toBeNull();
+    await waitFor(() =>
+      expect(save.lookupVertretungPrefill).toHaveBeenCalledWith({
+        name: "Mia Vertretungskind",
+        date: TUESDAY,
+      }),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(screen.queryByText(/genehmigt · Abrechnung/)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /11:00–12:00/ }));
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
+    expect(screen.queryByText(/genehmigt · Abrechnung/)).toBeNull();
+    expect(screen.queryByText("(ohne ¼-Std.)")).toBeNull();
+  });
 });
 
 // The Stundenplan fills in the time of direct work. The quarter hours are shown
@@ -2027,6 +2131,32 @@ describe.each(NON_BERLIN_TIME_ZONES)(
       expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
       expect(screen.queryByText(/genehmigt · Abrechnung/)).toBeNull();
       expect(screen.queryByText("(ohne ¼-Std.)")).toBeNull();
+    });
+
+    // Each child's quarter hours go by that child's own day: another child's
+    // later block that day doesn't take this child's quarter hour after.
+    it("gives a child's block the quarter hours of that child's own day, with two children that day", () => {
+      const OTHER: ChildOption = {
+        ...QUARTERS,
+        id: "child-2",
+        firstName: "Ben",
+      };
+      const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+        assignedChildren: [QUARTERS, OTHER],
+        assignmentsByWeekday: { ...SCHOOL_DAYS, tue: [CHILD.id, OTHER.id] },
+        schedules: [
+          block("lina-tue", 1, "08:00", "11:00"),
+          { ...block("ben-tue", 1, "11:30", "14:00"), childId: OTHER.id },
+        ],
+      });
+      sheet.openOn(TUESDAY);
+
+      expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+      expect(screen.getByLabelText(/^Ende/)).toHaveValue("11:00");
+      expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+        "Vor- & Nachviertelstunde genehmigt · Abrechnung 07:45–11:15.",
+      );
+      expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(2);
     });
   },
 );

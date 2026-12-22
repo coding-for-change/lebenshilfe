@@ -23,11 +23,16 @@ const PROTOCOL = `protokoll
   Einträge aus dem Änderungsprotokoll (Audit-Log): wer wann welchen
   Datensatz angelegt, geändert, gelöscht, bestätigt oder exportiert hat,
   und Anmeldungen. "aktion" ist der Code des Vorgangs (z. B. ENTRY_UPDATED =
-  Eintrag geändert, SIGN_IN_SUCCEEDED = Anmeldung). "details" enthält je
-  Vorgang ausgewählte strukturierte Angaben (z. B. Datum, Uhrzeiten, Art,
-  Zeitraum); Freitexte wie Notizen sind im Protokoll nie gespeichert.
-  Kommt in diesen Angaben eine andere Person vor, steht dort ihre Rolle
-  ("Schulbegleitung" bzw. "Kind"), nicht ihre Kennung.`;
+  Eintrag geändert, SIGN_IN_SUCCEEDED = Anmeldung). "handelndePerson" gibt
+  die Rolle der handelnden Person an, als Code ("rolle", z. B. OWNER) und
+  mit Bezeichnung ("rolleBezeichnung", z. B. "Hauptadmin"); ist keine Rolle
+  gespeichert, sind beide null. "details" enthält je Vorgang ausgewählte
+  strukturierte Angaben (z. B. Datum, Uhrzeiten, Art, Zeitraum); Freitexte
+  wie Notizen sind im Protokoll nie gespeichert. Die Rolle eines
+  Benutzerkontos steht dort ebenfalls mit Code und Bezeichnung (z. B.
+  "role" und "roleBezeichnung"). Kommt in diesen Angaben eine andere Person
+  vor, steht dort ihre Rolle ("Schulbegleitung" bzw. "Kind"), nicht ihre
+  Kennung.`;
 
 const NOT_INCLUDED = `- Daten, die bereits gelöscht wurden und nicht mehr gespeichert sind.
 - Technische Server-Protokolle und Datensicherungen.

@@ -392,7 +392,11 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
           selbstBetroffen: false,
           inExportEnthalten: true,
         },
-        handelndePerson: { selbst: false, rolle: "ADMIN" },
+        handelndePerson: {
+          selbst: false,
+          rolle: "ADMIN",
+          rolleBezeichnung: "Admin",
+        },
         details: {
           format: "csv",
           scope: "combined",

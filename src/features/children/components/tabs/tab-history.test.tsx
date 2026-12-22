@@ -710,7 +710,7 @@ describe("TabHistory: a new entry starts with the planned Schulbegleiter", () =>
   });
 
   it("opens with nobody when several people are planned that day, and saves nothing until one is picked", async () => {
-    const { user, add } = await openAdd(WED);
+    const { add } = await openAdd(WED);
 
     expect(person(add)).toHaveTextContent("Bitte wählen...");
     fireEvent.change(within(add).getByLabelText("Von"), {

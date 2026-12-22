@@ -25,12 +25,17 @@ import { lockChildren, lockPool } from "./entry-overlap";
 // and its undo (vertretung-requests). So an entry saved at the moment of the
 // hand-over is either in the month the teacher signs, or refused.
 //
-// The order of the locks: the entry's child (or children) or pool first, then
-// this row (runInOwnEntryTransaction). An admin's write of a child's entry or
-// of pool work takes the child's or the pool's lock too, and reaches this row
-// later, through the foreign-key check of the entry it inserts; taking this
-// row first would make the two wait for each other in a circle. No
-// transaction takes a child's or a pool's lock after this row.
+// The order of the locks is the app's: pool or child, then the
+// Schulbegleiter's profile, then this row, then entries
+// (runInOwnEntryTransaction). An admin's write of a child's entry or of pool
+// work takes the child's or the pool's lock too, and reaches this row later,
+// through the foreign-key check of the entry it inserts; taking this row
+// first would make the two wait for each other in a circle. The profile comes
+// before this row: deleting a Schulbegleiter and saving their profile with a
+// name lock the profile, then this row, and an own Vertretung that creates
+// blocks reaches the profile through their foreign-key check; with the
+// profile after this row, the two would wait for each other in a circle. No
+// transaction takes a child's, pool's or profile's lock after this row.
 
 type Db = Prisma.TransactionClient;
 
@@ -76,12 +81,31 @@ export type OwnEntryPlace =
   | { nowhere: true };
 
 /**
+ * Takes a shared lock on the Schulbegleiter's profile row until the
+ * transaction ends (SELECT … FOR SHARE), the lock the foreign-key check of a
+ * Vertretung block takes. Shared: an admin's assignment of a Vertretung takes
+ * the same through its blocks, and the two don't wait for each other; a
+ * deletion or a change of the profile, which lock it exclusively, wait.
+ *
+ * It reads `status`, a column outside the `userId` index: InnoDB then locks
+ * the row itself, which those writers and the foreign-key check lock. A
+ * query the index alone answers (`SELECT id`) would lock only the index
+ * entry, and wait for none of them.
+ */
+export async function lockOwnProfile(tx: Db, userId: string) {
+  await tx.$queryRaw`
+    SELECT id, status FROM school_assistant_profile
+    WHERE userId = ${userId} FOR SHARE`;
+}
+
+/**
  * Runs `fn` in one transaction that locks the entry's place first, the
  * children (lockChildren) or the pool (lockPool), as every write of such an
- * entry does, and then the Schulbegleiter's hand-over lock (lockHandOver).
- * For the Schulbegleiter's own entries: `fn` checks there that the month is
- * not handed over. Both locks come before any read, so what `fn` reads is
- * what was committed once both were held.
+ * entry does, then the Schulbegleiter's profile (lockOwnProfile), and then
+ * their hand-over lock (lockHandOver), in the app's order (above). For the
+ * Schulbegleiter's own entries: `fn` checks there that the month is not
+ * handed over. The locks come before any read, so what `fn` reads is what
+ * was committed once they were held.
  */
 export function runInOwnEntryTransaction<T>(
   client: TransactionStarter,
@@ -92,6 +116,7 @@ export function runInOwnEntryTransaction<T>(
   return client.$transaction(async (tx) => {
     if ("childIds" in place) await lockChildren(tx, place.childIds);
     else if ("poolId" in place) await lockPool(tx, place.poolId);
+    await lockOwnProfile(tx, userId);
     await lockHandOver(tx, userId);
     return fn(tx);
   });

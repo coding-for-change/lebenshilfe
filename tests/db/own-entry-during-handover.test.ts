@@ -22,6 +22,7 @@ import {
   createChild,
   createPool,
   createSchoolAssistant,
+  createVertretung,
   databaseSnapshot,
   dateOnly,
   describeDb,
@@ -96,7 +97,11 @@ describeDb("an own entry saved while its month is being handed over", () => {
   const deletedKeys = () =>
     vi.mocked(deleteObjects).mock.calls.flatMap(([keys]) => keys);
 
-  describe.each<{ what: string; save: () => Promise<unknown> }>([
+  describe.each<{
+    what: string;
+    setUp?: () => Promise<unknown>;
+    save: () => Promise<unknown>;
+  }>([
     {
       what: "a work entry",
       save: () =>
@@ -165,8 +170,22 @@ describeDb("an own entry saved while its month is being handed over", () => {
           signaturePngBase64: SIGNATURE,
         }),
     },
-  ])("$what", ({ save }) => {
+    {
+      // Only the work entry is written then, next to the admin's blocks.
+      what: "a Vertretung by the child's name whose blocks an admin already set up",
+      setUp: () => createVertretung(child.id, profileId, { date: MONDAY }),
+      save: () =>
+        createVertretungRequestAction({
+          childNameText: "Lina Beispielkind",
+          date: MONDAY,
+          startTime: "08:00",
+          endTime: "12:00",
+          signaturePngBase64: SIGNATURE,
+        }),
+    },
+  ])("$what", ({ setUp, save }) => {
     it("waits for the hand-over, then is refused, writes nothing and keeps no image", async () => {
+      await setUp?.();
       actAs(sb);
       const before = await allButReports();
 
@@ -356,4 +375,144 @@ describeDb("an own entry saved while its month is being handed over", () => {
       { startTime: "10:00", signatureKey: null },
     ]);
   });
+
+  // A withdrawal locks the entry's child before the person's row too. An
+  // admin's edit of the same signed entry locks the child, claims the entry
+  // (its row), then inserts the correction, whose foreign-key check reads the
+  // person's row (ChildrenFacade.updateWorkEventAsAdmin). A withdrawal that
+  // took the person's row first would wait for the entry's row while holding
+  // it: a deadlock. With the child first, it waits for the edit, then finds
+  // the entry withdrawn by the correction.
+  it("withdrawing an own entry while an admin edits it waits for the edit, without a deadlock", async () => {
+    const entry = await signedEntry({
+      userId: sb.id,
+      childId: child.id,
+      date: MONDAY,
+    });
+    actAs(sb);
+    // The admin's edit has locked the child and claimed the entry.
+    const admin = await holdLocks(async (tx) => {
+      await lockChildren(tx, [child.id]);
+      await tx.event.updateMany({
+        where: { id: entry.id, deleted: false },
+        data: { deleted: true },
+      });
+    });
+    let finished = false;
+    const withdrawing = deleteEventAction(entry.id);
+    const settled = withdrawing.then(
+      () => (finished = true),
+      () => (finished = true),
+    );
+
+    try {
+      expect(
+        await admin.waitedForBy(1, { done: () => finished, settled }),
+      ).toBe(true);
+      // The correction: its foreign-key check reads the person's row.
+      await admin.run((tx) =>
+        tx.event.create({
+          data: {
+            userId: sb.id,
+            childId: child.id,
+            type: EventType.WORK,
+            date: dateOnly(MONDAY),
+            startTime: "08:00",
+            endTime: "11:00",
+            replacesEventId: entry.id,
+          },
+        }),
+      );
+    } finally {
+      await admin.release();
+    }
+
+    expect(await withdrawing).toEqual({
+      ok: false,
+      error: "Eintrag nicht gefunden.",
+    });
+    expect(
+      await prisma.event.findMany({
+        where: { deleted: false },
+        select: { endTime: true, replacesEventId: true },
+      }),
+    ).toEqual([{ endTime: "11:00", replacesEventId: entry.id }]);
+  });
+
+  // An own Vertretung by the child's name creates the Vertretung's blocks,
+  // whose foreign-key check reads the Schulbegleiter's profile. Deleting the
+  // Schulbegleiter, and an admin saving their profile with a name, lock the
+  // profile, then the person's row (lockProfileForDeletion,
+  // updateProfilePartial). So the own write takes the profile before the
+  // person's row as well; with the profile after it, the two would wait for
+  // each other in a circle, and one of them would fail.
+  describe.each<{
+    what: string;
+    lockProfile: (tx: Prisma.TransactionClient) => Promise<unknown>;
+    lockUser: (tx: Prisma.TransactionClient) => Promise<unknown>;
+  }>([
+    {
+      what: "deleting that Schulbegleiter",
+      lockProfile: (tx) =>
+        tx.$queryRaw`SELECT userId FROM school_assistant_profile WHERE id = ${profileId} FOR UPDATE`,
+      lockUser: (tx) =>
+        tx.$queryRaw`SELECT id FROM \`user\` WHERE id = ${sb.id} FOR UPDATE`,
+    },
+    {
+      what: "an admin saving their name",
+      lockProfile: (tx) =>
+        tx.schoolAssistantProfile.update({
+          where: { id: profileId },
+          data: { name: "Testperson Neu" },
+        }),
+      lockUser: (tx) =>
+        tx.user.update({
+          where: { id: sb.id },
+          data: { name: "Testperson Neu" },
+        }),
+    },
+  ])(
+    "an own Vertretung that creates blocks, and $what at the same moment",
+    ({ lockProfile, lockUser }) => {
+      it("both go through, without a deadlock", async () => {
+        actAs(sb);
+        const admin = await holdLocks(lockProfile);
+        let finished = false;
+        const saving = createVertretungRequestAction({
+          childNameText: "Lina Beispielkind",
+          date: MONDAY,
+          startTime: "08:00",
+          endTime: "12:00",
+          signaturePngBase64: SIGNATURE,
+        });
+        const settled = saving.then(
+          () => (finished = true),
+          () => (finished = true),
+        );
+
+        try {
+          // The Vertretung waits for the profile.
+          expect(
+            await admin.waitedForBy(1, { done: () => finished, settled }),
+          ).toBe(true);
+          // The admin's side goes on to the person's row.
+          await admin.run(lockUser);
+        } finally {
+          await admin.release();
+        }
+
+        ok(await saving);
+        expect(
+          await prisma.childVertretung.findMany({
+            select: { childId: true, date: true },
+          }),
+        ).toEqual([{ childId: child.id, date: dateOnly(MONDAY) }]);
+        expect(
+          await prisma.event.findMany({
+            select: { userId: true, signatureKey: true },
+          }),
+        ).toEqual([{ userId: sb.id, signatureKey: expect.any(String) }]);
+      });
+    },
+  );
 });

@@ -15,14 +15,32 @@ z.config(z.locales.de());
 export const VALUE_TOO_LONG_ERROR = "Eine Eingabe ist zu lang.";
 
 /**
- * Whether `error` is Prisma's "value too long for the column" (code P2000).
- * Read from the code, not with `instanceof`: in `next dev` the error can come
- * from another copy of the generated client (see children/services/absences.ts).
+ * Where a value was too long, when `error` is Prisma's "value too long for
+ * the column" (code P2000): the model and the column, as Prisma 7 names them
+ * (tests/db/prisma-errors.test.ts), and nothing else of the error. Read from
+ * the code, not with `instanceof`: in `next dev` the error can come from
+ * another copy of the generated client (see children/services/absences.ts).
  */
-function valueTooLongMeta(error: unknown): { meta: unknown } | null {
+function valueTooLong(
+  error: unknown,
+): { modelName: string | null; column: string | null } | null {
   if (typeof error !== "object" || error === null) return null;
-  const { code, meta } = error as { code?: unknown; meta?: unknown };
-  return code === "P2000" ? { meta } : null;
+  const { code, meta } = error as {
+    code?: unknown;
+    meta?: {
+      modelName?: unknown;
+      driverAdapterError?: { cause?: { column?: unknown } };
+    };
+  };
+  if (code !== "P2000") return null;
+  return {
+    modelName: textOrNull(meta?.modelName),
+    column: textOrNull(meta?.driverAdapterError?.cause?.column),
+  };
+}
+
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
 }
 
 /**
@@ -31,8 +49,8 @@ function valueTooLongMeta(error: unknown): { meta: unknown } | null {
  * - UserError → `{ ok: false, error }` with its message, for the user.
  * - ZodError → `{ ok: false, error }` with the first validation message.
  * - A value too long for its database column → `{ ok: false, error }` with
- *   a general message, logged with the column (never the value): a safety net
- *   for a limit missing from a schema.
+ *   a general message, logged with the model and the column (never the
+ *   value): a safety net for a limit missing from a schema.
  * - redirect()/notFound() (e.g. from requireAdmin) → rethrown, so Next.js
  *   still performs them.
  * - Anything else → rethrown unchanged. Next.js logs it and the client gets
@@ -58,7 +76,7 @@ export function serverAction<Args extends unknown[], T>(
           error: error.issues[0]?.message ?? "Die Eingaben sind ungültig.",
         };
       }
-      const tooLong = valueTooLongMeta(error);
+      const tooLong = valueTooLong(error);
       if (tooLong) {
         logger.error(
           tooLong,

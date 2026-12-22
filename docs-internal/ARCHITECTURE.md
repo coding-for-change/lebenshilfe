@@ -97,6 +97,11 @@ The Hauptadmin can download a machine-readable copy of everything the app holds 
 - **Audit.** Every export writes `DATA_SUBJECT_EXPORT_GENERATED` with the subject, the counts per section and the SHA-256 and size of the ZIP, before the file is returned. No content.
 - **Download.** Like the Kostenträger export: base64 in the action result, saved in the browser with `downloadFile` (`src/lib/download-file.ts`).
 
+## Server logs (`src/lib/logger.ts`)
+
+- **No personal data.** Before a line is written, pino removes the fields listed in `REDACT_PATHS`: names, emails, notes, addresses, passwords, tokens, signature images and their storage keys.
+- **Errors by name and code.** Code that logs an error passes it as `err`, or only its name and code (`errorFields`), never its message, which can hold the call's arguments. A Prisma error's details from the database (`meta`, `driverAdapterError`, `originalMessage`) are removed wherever the error sits in the line: Prisma 7 puts MySQL's own message there, and it quotes the refused value, for a duplicate email the email. `serverAction` logs a value too long for its column with the model and the column only.
+
 ## What lint enforces
 
 `npm run lint` checks the layers with `eslint-plugin-boundaries` (`eslint.config.mjs`), plus a second check on the import text (`no-restricted-imports`). `tests/lint/boundaries.test.ts` proves each rule with a fixture. In plain words:

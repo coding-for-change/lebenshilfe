@@ -5,6 +5,7 @@ import { UserError } from "./action-result";
 import { logger } from "./logger";
 import { GENERIC_ACTION_ERROR, runAction } from "./run-action";
 import { serverAction, VALUE_TOO_LONG_ERROR } from "./server-action";
+import { valueTooLongError } from "../../tests/prisma-errors";
 
 // The two ends of every Server Action call: serverAction() on the server
 // turns expected failures into { ok: false } with a message for the user, and
@@ -82,20 +83,15 @@ describe("serverAction", () => {
 
   // A safety net for a limit missing from a schema (#401): the database
   // refuses a value longer than its column (Prisma's code P2000). The user
-  // gets a message instead of the generic error; the log names the column,
-  // never the value.
+  // gets a message instead of the generic error; the log names the model and
+  // the column, nothing else of the error, so never a value.
   it("returns a message for a value too long for its database column, and logs the column", async () => {
     const logged = vi.spyOn(logger, "error").mockImplementation(() => {});
-    const value = "Mia ".repeat(60);
+    // The error as MySQL gives it (tests/db/prisma-errors.test.ts), with a
+    // value added that a future driver might report.
     const tooLong = Object.assign(
-      new Error(
-        "The provided value for the column is too long for the column's type. Column: note",
-      ),
-      {
-        code: "P2000",
-        meta: { modelName: "Event", column_name: "note" },
-        value,
-      },
+      valueTooLongError({ modelName: "Event", column: "note" }),
+      { value: "Mia ".repeat(60) },
     );
     const action = serverAction(async () => {
       throw tooLong;
@@ -107,10 +103,38 @@ describe("serverAction", () => {
     });
     expect(VALUE_TOO_LONG_ERROR).toBe("Eine Eingabe ist zu lang.");
     expect(logged).toHaveBeenCalledWith(
-      { meta: { modelName: "Event", column_name: "note" } },
+      { modelName: "Event", column: "note" },
       "[serverAction] a value was too long for its database column",
     );
     expect(JSON.stringify(logged.mock.calls)).not.toContain("Mia");
+    logged.mockRestore();
+  });
+
+  it("logs null for a model or column that the error does not name as text", async () => {
+    const logged = vi.spyOn(logger, "error").mockImplementation(() => {});
+    for (const tooLong of [
+      { code: "P2000" },
+      {
+        code: "P2000",
+        meta: {
+          modelName: { name: "Mia" },
+          driverAdapterError: { cause: { column: ["Mia"] } },
+        },
+      },
+    ]) {
+      const action = serverAction(async () => {
+        throw tooLong;
+      });
+
+      await expect(action()).resolves.toEqual({
+        ok: false,
+        error: VALUE_TOO_LONG_ERROR,
+      });
+    }
+    expect(logged.mock.calls.map(([fields]) => fields)).toEqual([
+      { modelName: null, column: null },
+      { modelName: null, column: null },
+    ]);
     logged.mockRestore();
   });
 

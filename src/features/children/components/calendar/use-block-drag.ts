@@ -5,6 +5,7 @@ import {
   END_HOUR,
   HOUR_HEIGHT,
   START_HOUR,
+  clampHours,
   snapHours,
   type HourSpan,
 } from "./week-utils";
@@ -13,6 +14,9 @@ import {
  * Where a block of the desktop week grid is drawn, and its drag-to-move. Used
  * by EventBlock and ScheduleEinsatzBlock alike.
  *
+ * - `span` holds the block's own hours. The grid shows START_HOUR–END_HOUR
+ *   and draws a block that reaches outside cut at the edge, but a move shifts
+ *   the block's own hours, so it keeps its length.
  * - A press that moves more than 4px before the release is a drag. It snaps
  *   to quarter hours and stops where the drawn block would leave the grid. On
  *   release, `onMove` gets the moved hours; a drag back to where it started
@@ -29,6 +33,9 @@ export function useBlockDrag(
   // Offset in hours while a drag is in progress, null otherwise.
   const [dragOffset, setDragOffset] = useState<number | null>(null);
 
+  const shownStart = clampHours(span.startHour);
+  const shownEnd = clampHours(span.endHour);
+
   function startDrag(e: React.PointerEvent<HTMLElement>) {
     const target = e.currentTarget;
     const { pointerId } = e;
@@ -36,8 +43,8 @@ export function useBlockDrag(
     const startY = e.clientY;
     let dragged = false;
     let offset = 0;
-    const minOffset = START_HOUR - span.startHour;
-    const maxOffset = END_HOUR - span.endHour;
+    const minOffset = START_HOUR - shownStart;
+    const maxOffset = END_HOUR - shownEnd;
 
     const onPointerMove = (mv: PointerEvent) => {
       const dy = mv.clientY - startY;
@@ -74,9 +81,9 @@ export function useBlockDrag(
 
   return {
     /** Px from the top of the grid, following a drag in progress. */
-    top: (span.startHour - START_HOUR + (dragOffset ?? 0)) * HOUR_HEIGHT,
-    /** Px; at least 20. */
-    height: Math.max(20, (span.endHour - span.startHour) * HOUR_HEIGHT),
+    top: (shownStart - START_HOUR + (dragOffset ?? 0)) * HOUR_HEIGHT,
+    /** Px; at least 20, also for a block that lies wholly outside the grid. */
+    height: Math.max(20, (shownEnd - shownStart) * HOUR_HEIGHT),
     dragging: dragOffset !== null,
     startDrag,
   };

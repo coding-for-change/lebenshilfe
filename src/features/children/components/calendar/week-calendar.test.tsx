@@ -1212,6 +1212,134 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
   });
 });
 
+// The grid shows 06:00–21:00 and cuts a Stundenplan block that starts earlier
+// or ends later at its edge. Moving such a block must still move the times
+// the child has, keeping the block's length, not the cut ones. It moves no
+// further outside than it is: the drawn block stays inside the grid.
+describeInEachTimeZone(
+  "KinderWeekCalendar, moving a block that reaches outside 06:00–21:00",
+  () => {
+    describe.each([
+      ["a Stundenplan block", false],
+      ["a Stundenplan block with an Einsatz", true],
+    ])("%s", (_name, withEinsatz) => {
+      async function renderMondayBlock(startTime: string, endTime: string) {
+        const { desktop } = renderCalendar(WEEK_OF_19_OCT, {
+          schedules: [schedule(0, startTime, endTime)],
+          workEvents: withEinsatz
+            ? [einsatz("2026-10-19", startTime, endTime)]
+            : [],
+        });
+        if (withEinsatz) {
+          await within(desktopColumn(desktop, 0)).findByText("Testperson Eins");
+        }
+        return desktopBlock(desktop, `${startTime}–${endTime}`);
+      }
+
+      it.each([
+        [
+          "starts before 06:00",
+          "05:30",
+          "08:00",
+          HOUR_HEIGHT,
+          "06:30",
+          "09:00",
+        ],
+        ["ends after 21:00", "19:00", "22:00", -HOUR_HEIGHT, "18:00", "21:00"],
+        [
+          "lies wholly before 06:00",
+          "04:00",
+          "05:30",
+          HOUR_HEIGHT,
+          "05:00",
+          "06:30",
+        ],
+      ])(
+        "keeps the length of a block that %s",
+        async (_case, startTime, endTime, dy, newStart, newEnd) => {
+          const block = await renderMondayBlock(startTime, endTime);
+
+          drag(block, [400, 400 + dy]);
+
+          expect(actions.updateScheduleAction).toHaveBeenCalledTimes(1);
+          expect(actions.updateScheduleAction).toHaveBeenCalledWith(
+            "schedule-0",
+            { weekday: 0, startTime: newStart, endTime: newEnd },
+          );
+        },
+      );
+
+      it.each([
+        ["starts before 06:00", "05:30", "08:00", "3px"],
+        ["ends after 21:00", "19:00", "22:00", `${13 * HOUR_HEIGHT + 3}px`],
+      ])(
+        "draws a block that %s cut at the edge of the grid",
+        async (_case, startTime, endTime, top) => {
+          const block = await renderMondayBlock(startTime, endTime);
+
+          // Two hours inside the grid, less the gap of 3px above and below.
+          expect(block.style.top).toBe(top);
+          expect(block.style.height).toBe(`${2 * HOUR_HEIGHT - 6}px`);
+        },
+      );
+
+      it.each([
+        ["starts before 06:00, dragged up", "05:30", "08:00", -HOUR_HEIGHT],
+        ["ends after 21:00, dragged down", "19:00", "22:00", HOUR_HEIGHT],
+      ])(
+        "saves nothing for a block that %s",
+        async (_case, startTime, endTime, dy) => {
+          const block = await renderMondayBlock(startTime, endTime);
+
+          drag(block, [400, 400 + dy]);
+
+          expect(actions.updateScheduleAction).not.toHaveBeenCalled();
+        },
+      );
+    });
+  },
+);
+
+// The desktop grid checks an Einsatz against the Stundenplan's own hours, as
+// the phone does, not against a block cut at 06:00 or 21:00.
+describeInEachTimeZone(
+  "KinderWeekCalendar, an Einsatz in a block that reaches outside 06:00–21:00",
+  () => {
+    async function openMonday(start: string, end: string) {
+      const rendered = renderCalendar(WEEK_OF_19_OCT, {
+        schedules: [schedule(0, "05:00", "08:00")],
+        workEvents: [einsatz("2026-10-19", start, end)],
+      });
+      await rendered.desktop.findByText("Testperson Eins");
+      await rendered.user.click(
+        rendered.mobile.getByRole("button", { name: /^Mo\d/ }),
+      );
+      return rendered;
+    }
+
+    it("does not mark an Einsatz inside the block, before 06:00 too, on the desktop and on the phone", async () => {
+      const { desktop, mobile } = await openMonday("05:30", "07:30");
+
+      const column = within(desktopColumn(desktop, 0));
+      expect(column.getByText("05:30–07:30")).not.toHaveClass("text-red-700");
+      expect(desktopBlock(desktop, "05:00–08:00")).not.toHaveClass(
+        "bg-red-500/15",
+      );
+      expect(mobile.getByText("Testperson Eins")).toBeInTheDocument();
+      expect(mobile.queryByText("außerhalb")).toBeNull();
+    });
+
+    it("marks an Einsatz that starts before the block, on the desktop and on the phone", async () => {
+      const { desktop, mobile } = await openMonday("04:30", "07:30");
+
+      const column = within(desktopColumn(desktop, 0));
+      expect(column.getByText("04:30–07:30")).toHaveClass("text-red-700");
+      expect(desktopBlock(desktop, "05:00–08:00")).toHaveClass("bg-red-500/15");
+      expect(mobile.getAllByText("außerhalb")).toHaveLength(1);
+    });
+  },
+);
+
 describeInEachTimeZone(
   "KinderWeekCalendar, an Einsatz against a split Stundenplan",
   () => {

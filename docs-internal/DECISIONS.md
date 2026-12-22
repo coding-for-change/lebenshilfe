@@ -780,14 +780,14 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-18
 - **Decision:** The hardening stack was merged in an agreed order: each pull request only with green CI and an independent review with no red or orange (blocking) findings left, and with CI on main green before the next merge. This covered only that stack. Deploys were paused during the merge, with one deploy at the end, so that [#380] and [#387] reach production together.
 - **Why:** Each merge would otherwise have been a production deploy with migrations and visible changes.
-- **Status:** The stack was merged on 2026-12-19 and has been deployed since. Deploys still happen only together with the developer; between them the Deploy workflow stays disabled.
+- **Status:** The stack was merged on 2026-12-19 and has been deployed since. Deploys still happen only together with the developer; since [#570] the Deploy workflow enforces that (see "Production deploys only from main").
 
 ### Production deploys only from main
 
 - **Date:** 2026-12-22
-- **Decision:** The developer decided that the Deploy workflow builds and deploys only from `main`: on a push to `main`, or when started by hand on `main`. Started by hand on any other branch or on a tag, its first job fails with "Production deploys run only from main." and nothing is built, pushed or deployed. The deploy job runs in the protected GitHub environment `production`, whose branch rule allows only `main`. That environment can also require the developer's approval before each deploy; whether it does is set in the repository settings and decided separately.
-- **Why:** The workflow could be started by hand from any branch, and deploys had been started from feature branches before, which can put untested code live.
-- **Status:** Built (`.github/workflows/deploy.yml`, checked by `tests/unit/deploy-workflow.test.ts`) in [#570]. The `production` environment is set up in the repository settings.
+- **Decision:** The developer decided four rules for production deploys. They are started by hand only (Actions, Deploy, "Run workflow"): a merge into `main` never deploys by itself. They run only from `main`: started on any other branch or on a tag, the workflow's first job fails with "Production deploys run only from main." and nothing is built, pushed or deployed. They run only when CI passed on that commit: the first job waits for the check "All required CI passed" of `ci.yml` on it and goes on only when it succeeded; when CI failed, was cancelled or has not passed within 30 minutes, the run stops with "CI has not passed for …". And every deploy waits for the developer's approval in the protected GitHub environment `production`, whose branch rule allows only `main` and which admins can't bypass. So the approval request appears only once CI is green and the image is built.
+- **Why:** The workflow could be started by hand from any branch, and deploys had been started from feature branches before, which can put untested code live; now only code that passed CI goes live, and only together with the developer.
+- **Status:** Built (`.github/workflows/deploy.yml`, checked by `tests/unit/deploy-workflow.test.ts`) in [#570]. The `production` environment is set up in the repository settings: branch rule `main`, the developer as required reviewer, no bypass for admins.
 
 ### Reviews and merging
 

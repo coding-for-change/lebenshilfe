@@ -193,4 +193,8 @@ export const appEnv: Record<E2eAppEnvName, string> = {
   LOG_PRETTY: "false",
   NEXT_PUBLIC_LOG_LEVEL: "warn",
   NEXT_TELEMETRY_DISABLED: "1",
+
+  // The default branding (src/lib/branding.ts), as on main: the specs check
+  // its texts. Only the demo image is built with the demo preset.
+  NEXT_PUBLIC_ORG: "",
 };

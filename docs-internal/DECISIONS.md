@@ -531,6 +531,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 
 Who may call which Server Action is listed in `scripts/action-guards.json` (section 9 and [AGENTS.md], section 8). The data-subject export is for the Hauptadmin only (section 8).
 
+### The main admin role is called "Hauptadmin"
+
+- **Date:** 2026-12-22
+- **Decision:** Users read "Hauptadmin" for the `OWNER` role everywhere: the Benutzerverwaltung's badges, role choice, search, menu, questions and messages, the errors the server shows, the invitation email, the data-subject export and the user help. Before, the Benutzerverwaltung said "Owner" in some places and the login page "Inhaber". The code, the database and the guards keep `OWNER` (`requireOwner`). The role names users read come from `ROLE_LABELS` in `src/lib/roles.ts`; sentences write the word out. The data-subject export, being machine-readable, keeps the code and puts the name beside it wherever it shows a role: the account and the invitations (`rolle`, `rolleBezeichnung`), and in the audit-log part whoever acted (`handelndePerson.rolle`, `rolleBezeichnung`) and the roles in a record's details (`role`, `roleBezeichnung`; also `targetRole` and a role change's `from` and `to`). Before, the audit-log part gave only the code. The export now uses "Schulbegleiter" both as the role's name and as the stand-in for another Schulbegleiter whose ID it hides; before, the stand-in was "Schulbegleitung".
+- **Why:** One role had two names on screen ("Owner" and "Hauptadmin"), and the UI is German.
+- **Status:** Built in [#565].
+
 ### Opening a closed invitation link with an account leads to the login page
 
 - **Date:** 2026-12-18
@@ -959,5 +966,6 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#560]: https://github.com/coding-for-change/lebenshilfe/pull/560
 [#563]: https://github.com/coding-for-change/lebenshilfe/pull/563
 [#564]: https://github.com/coding-for-change/lebenshilfe/pull/564
+[#565]: https://github.com/coding-for-change/lebenshilfe/pull/565
 [#566]: https://github.com/coding-for-change/lebenshilfe/pull/566
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568

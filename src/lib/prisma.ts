@@ -13,6 +13,18 @@ export type ConnectionSettings = Exclude<
  * How the app's connections behave, the same as with Prisma 6 (before the
  * driver adapter):
  *
+ * - allowPublicKeyRetrieval: MySQL 8 signs users in with
+ *   caching_sha2_password. Its fast sign-in only works while the server has
+ *   the password in its cache; after a restart (or FLUSH PRIVILEGES) the
+ *   cache is empty, and without TLS the driver has to encrypt the password
+ *   with the server's RSA public key. Without this option the driver refuses
+ *   ("RSA public key is not available client side"), so after a database
+ *   restart the app never got a connection again until something else signed
+ *   in with the same user. With it, the driver asks the server for the key,
+ *   as Prisma 6 did. Taking the key from the server trusts the network
+ *   between the app and the database, as before; TLS with a checked
+ *   certificate would not need that (see docs-internal/DECISIONS.md,
+ *   "Prisma 7").
  * - connectTimeout: 5 s to open a connection (the driver's default is 1 s;
  *   Prisma 6 waited 5 s).
  * - minimumIdle and idleTimeout: connections are opened when needed and
@@ -22,6 +34,7 @@ export type ConnectionSettings = Exclude<
  *   default) and waits up to 10 s for a free one (acquireTimeout).
  */
 const POOL_SETTINGS = {
+  allowPublicKeyRetrieval: true,
   connectTimeout: 5_000,
   minimumIdle: 0,
   idleTimeout: 300,

@@ -6,6 +6,7 @@ import { connectionSettings, createPrismaClient } from "@/lib/prisma";
 
 /** The settings every connection gets, whatever the URL (see prisma.ts). */
 const POOL = {
+  allowPublicKeyRetrieval: true,
   connectTimeout: 5_000,
   minimumIdle: 0,
   idleTimeout: 300,
@@ -47,6 +48,13 @@ describe("connectionSettings", () => {
     expect(
       connectionSettings("mysql://unused@127.0.0.1:1/unused_test"),
     ).toMatchObject({ user: "unused", password: "", port: 1 });
+  });
+
+  it("lets the driver fetch the server's public key, which a sign-in after a MySQL restart needs", () => {
+    expect(
+      connectionSettings("mysql://app:secret@db/lebenshilfe")
+        .allowPublicKeyRetrieval,
+    ).toBe(true);
   });
 
   it("refuses query parameters, which Prisma 6 read and the adapter would ignore", () => {

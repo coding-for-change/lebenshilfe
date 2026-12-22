@@ -203,8 +203,10 @@ Without Docker and without `TEST_DATABASE_URL` the run **fails** and says so: th
 tests never skip. To use a database of your own instead (as CI does), set
 `TEST_DATABASE_URL`; then nothing starts. Its name must end in `_test` or start with
 `test_` (any other name is refused), it needs the migrations, and its user must be able to
-read `performance_schema` (the lock tests watch lock waits there) and to create and drop
-the workers' databases next to it. A database you keep running also saves the container
+read `performance_schema` (the lock tests watch lock waits there), to create and drop
+the workers' databases next to it, and to create users and run `FLUSH PRIVILEGES` (the
+reconnect test, `tests/db/reconnect.test.ts`, signs in as a user of its own after the
+server forgot its password, as after a restart). A database you keep running also saves the container
 start of every run. With the `db` container running
 (`docker compose up -d --wait db`):
 

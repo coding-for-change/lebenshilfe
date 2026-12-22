@@ -50,10 +50,43 @@ describe("connectionSettings", () => {
     );
   });
 
-  it("decodes percent-encoded user names, passwords and database names", () => {
+  // User name, password and database name are read as Prisma 6 read them, and
+  // as the Prisma CLI (prisma migrate deploy) still does: the migrations and
+  // the app must reach the same database with the same account.
+  it("decodes percent-encoded user names and passwords", () => {
     expect(
-      connectionSettings("mysql://a%40b:p%40ss%2Fw%3Ard@db/my%2Ddb"),
-    ).toMatchObject({ user: "a@b", password: "p@ss/w:rd", database: "my-db" });
+      connectionSettings("mysql://a%40b:p%40ss%2Fw%3Ard@db/lebenshilfe"),
+    ).toMatchObject({ user: "a@b", password: "p@ss/w:rd" });
+    expect(
+      connectionSettings("mysql://app:%C3%A9t%C3%A9@db/lebenshilfe").password,
+    ).toBe("été");
+  });
+
+  it("keeps a % that does not start a %XX", () => {
+    expect(
+      connectionSettings("mysql://u%x:ab%zz@db/lebenshilfe"),
+    ).toMatchObject({ user: "u%x", password: "ab%zz" });
+    expect(connectionSettings("mysql://app:a%b%@db/lebenshilfe").password).toBe(
+      "a%b%",
+    );
+    expect(
+      connectionSettings("mysql://app:50%25%2B@db/lebenshilfe").password,
+    ).toBe("50%+");
+  });
+
+  it("takes a user name or password as written when its %XX are not UTF-8", () => {
+    expect(
+      connectionSettings("mysql://u%FF:a%FFb@db/lebenshilfe"),
+    ).toMatchObject({ user: "u%FF", password: "a%FFb" });
+  });
+
+  it("takes the database name as written, without decoding it", () => {
+    expect(connectionSettings("mysql://app:secret@db/my%2Ddb").database).toBe(
+      "my%2Ddb",
+    );
+    expect(connectionSettings("mysql://app:secret@db/d%zz").database).toBe(
+      "d%zz",
+    );
   });
 
   it("takes an IPv6 address without its brackets", () => {

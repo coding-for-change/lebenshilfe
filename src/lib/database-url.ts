@@ -151,6 +151,22 @@ function shownName(name: string): string {
 }
 
 /**
+ * A user name or password from the URL, decoded as Prisma 6 did and as the
+ * Prisma CLI (prisma migrate deploy) still does; both were tried against
+ * MySQL. Each %XX stands for its byte, a % without two hex digits after it is
+ * a plain %, and text whose bytes are not UTF-8 is taken as written.
+ * decodeURIComponent alone throws on the last two ("URI malformed"), which
+ * would have stopped every request.
+ */
+function decodeUserInfo(text: string): string {
+  try {
+    return decodeURIComponent(text.replace(/%(?![0-9A-Fa-f]{2})/g, "%25"));
+  } catch {
+    return text;
+  }
+}
+
+/**
  * The connection settings for the database at `url`, a
  * mysql://user:password@host:port/database URL (DATABASE_URL), with the TLS
  * parameters of tlsSettings(). Throws on anything else, without repeating the
@@ -172,7 +188,9 @@ export function connectionSettings(url: string): ConnectionSettings {
       `DATABASE_URL must start with mysql://, not ${parsed.protocol}//.`,
     );
   }
-  const database = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
+  // The database name as written, not decoded: the Prisma CLI reads it so, as
+  // Prisma 6 did, and the migrations and the app must reach the same database.
+  const database = parsed.pathname.replace(/^\//, "");
   if (!parsed.hostname || !database || database.includes("/")) {
     throw new Error(
       "DATABASE_URL needs a host and a database: mysql://user:password@host:port/database.",
@@ -198,8 +216,8 @@ export function connectionSettings(url: string): ConnectionSettings {
   return {
     host,
     port: parsed.port ? Number(parsed.port) : 3306,
-    user: decodeURIComponent(parsed.username),
-    password: decodeURIComponent(parsed.password),
+    user: decodeUserInfo(parsed.username),
+    password: decodeUserInfo(parsed.password),
     database,
     ...tlsSettings(parsed.searchParams, host),
     ...POOL_SETTINGS,

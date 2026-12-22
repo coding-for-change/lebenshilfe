@@ -474,7 +474,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-22
 - **Decision:** A child's first and last name keep their limit of 100 characters, in the wizard, the "Allgemeines" tab and on the server. A longer name is refused with a German message that names the field and the limit ("Der Vorname ist zu lang (höchstens 100 Zeichen)."), worded like the 191-character limits ("Names and notes hold at most 191 characters"). Whether a child's name should also allow 191 characters, like the other names, is to confirm.
 - **Why:** The limit was there already; only its message was Zod's English default.
-- **Status:** Built in #TBD ([#442]).
+- **Status:** Built in [#572] ([#442]).
 
 ## 6. Handlungsbedarf and email notifications
 
@@ -985,3 +985,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#566]: https://github.com/coding-for-change/lebenshilfe/pull/566
 [#567]: https://github.com/coding-for-change/lebenshilfe/pull/567
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568
+[#572]: https://github.com/coding-for-change/lebenshilfe/pull/572

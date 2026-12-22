@@ -92,11 +92,14 @@ async function writeOpenRequest(
   data: Parameters<typeof createPendingVertretungRequest>[0],
 ) {
   const { substituteUserId, date, signatureKey } = data;
-  return writeSignedOrDeleteSignature(signatureKey, substituteUserId, () =>
-    runInHandOverTransaction(substituteUserId, async (tx) => {
-      await assertSubmissionMonthOpen(substituteUserId, date, tx);
-      return createPendingVertretungRequest(data, actor, tx);
-    }),
+  return writeSignedOrDeleteSignature(
+    signatureKey,
+    "PendingVertretungRequest",
+    () =>
+      runInHandOverTransaction(substituteUserId, async (tx) => {
+        await assertSubmissionMonthOpen(substituteUserId, date, tx);
+        return createPendingVertretungRequest(data, actor, tx);
+      }),
   );
 }
 
@@ -250,7 +253,7 @@ export const VertretungRequestsFacade = {
         substituteUserId,
       });
       if (existingVertretung) {
-        await writeSignedOrDeleteSignature(signatureKey, substituteUserId, () =>
+        await writeSignedOrDeleteSignature(signatureKey, "Event", () =>
           runInChildTransaction(match.childId, async (tx) => {
             await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
             await insertVertretungWorkEvent(
@@ -285,7 +288,7 @@ export const VertretungRequestsFacade = {
           : [{ startTime: parsed.startTime, endTime: parsed.endTime }];
 
       // A refused write leaves no image that signs nothing (#412).
-      return writeSignedOrDeleteSignature(signatureKey, substituteUserId, () =>
+      return writeSignedOrDeleteSignature(signatureKey, "Event", () =>
         runInChildTransaction(match.childId, async (tx) => {
           await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
           await insertChildVertretungBlocks(

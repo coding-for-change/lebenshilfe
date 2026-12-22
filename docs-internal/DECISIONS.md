@@ -284,6 +284,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** The kept image shows that the entry was once signed. The signed proof for billing is the exported document the organisation keeps.
 - **Status:** Built in [#380]. Whether every such image must be kept for the retention of billing records is open in [#75].
 
+### A failed save keeps the signature image unless we refused it
+
+- **Date:** 2026-12-22 (approved by the developer)
+- **Decision:** When a signed save fails after its signature image was uploaded, the image is deleted again only when the app refused the save itself (a `UserError`, so nothing was saved). After any other error, such as a transaction timeout or a connection lost during the commit, the image is kept, and the server log names the kind of row and the error's code, never the key. Every hand-over's image gets a key of its own, so a refused hand-over never deletes the image of one that was saved. Nothing cleans up automatically: `scripts/list-unused-signatures.ts` lists the images no row uses, read-only; deleting them is a separate decision.
+- **Why:** After such an error the row may have been saved after all, and the image is its proof for billing. An image kept by mistake costs a few kilobytes; deleting a used one destroys that proof.
+- **Status:** Built in this pull request (number to add once it is opened).
+
 ### An open form keeps its date after midnight
 
 - **Date:** 2026-12-18

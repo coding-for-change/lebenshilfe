@@ -1,0 +1,4 @@
+{
+  "$comment": "Advisories accepted for now: a high or critical advisory listed here passes the audit gate (scripts/check-advisories.mjs) for the packages named, new or existing. One entry per GHSA id, written short: \"package\" or \"packages\", \"reason\" (why it does not hurt us), \"approvedBy\" (\"@login\" of who said yes), \"approvedOn\", and \"expires\" (YYYY-MM-DD, at most 90 days after approvedOn). The check fails on an entry that is malformed, expired or no longer needed, so an entry leaves with its fix or its expiry: this file lists only what is accepted now, and git keeps the history. An acceptance is the developer's decision: read \"Dependency overrides and the audit gate\" in AGENTS.md first.",
+  "advisories": {}
+}

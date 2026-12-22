@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { duplicateKeyError, errorData } from "../../../../tests/prisma-errors";
 
 // Which errors of the insert createAbsenceIfNone takes for "the child already
-// has a sick day on that date" (#416), against a stubbed client. The real
-// database refusing a second sick day is tested in
+// has a sick day on that date" (#416), against a stubbed client, with the
+// errors a real MySQL gives through Prisma 7 (tests/prisma-errors.ts). The
+// real database refusing a second sick day is tested in
 // tests/db/child-view-sick-reports.test.ts.
 const create = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({ prisma: { childAbsence: { create } } }));
 
-import { Prisma } from "@/generated/prisma/client";
 import { createAbsenceIfNone } from "./absences";
 
 const DATA = {
@@ -16,7 +17,16 @@ const DATA = {
   note: "Fieber",
   createdByUserId: "user-1",
 };
-const CHILD_DATE_INDEX = "child_absence_childId_date_key";
+
+/** MySQL refusing a second row on `index` of child_absence. */
+function duplicateOn(index: string) {
+  return duplicateKeyError({
+    modelName: "ChildAbsence",
+    table: "child_absence",
+    index,
+    value: "child-1-2026-11-02",
+  });
+}
 
 describe("createAbsenceIfNone", () => {
   beforeEach(() => {
@@ -36,19 +46,15 @@ describe("createAbsenceIfNone", () => {
   it.each<[string, unknown]>([
     [
       "Prisma's error for the (childId, date) index",
-      new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
-        code: "P2002",
-        clientVersion: "test",
-        meta: { modelName: "ChildAbsence", target: CHILD_DATE_INDEX },
-      }),
+      duplicateOn("child_absence_childId_date_key"),
     ],
     // In `next dev` the error can come from another copy of the generated
     // client, so it is not an instance of this copy's error class.
     [
       "the same error from another copy of the client",
-      { code: "P2002", meta: { target: CHILD_DATE_INDEX } },
+      errorData(duplicateOn("child_absence_childId_date_key")),
     ],
-    ["the code without a target", { code: "P2002", meta: {} }],
+    ["the code without an index", { code: "P2002", meta: {} }],
     ["the code without meta", { code: "P2002" }],
   ])("returns null for %s", async (_, error) => {
     create.mockRejectedValueOnce(error);
@@ -57,13 +63,22 @@ describe("createAbsenceIfNone", () => {
   });
 
   it.each<[string, unknown]>([
+    ["a duplicate on another unique index", duplicateOn("PRIMARY")],
     [
-      "a duplicate on another unique index",
-      { code: "P2002", meta: { target: "PRIMARY" } },
+      "the same from another copy of the client",
+      errorData(duplicateOn("PRIMARY")),
     ],
     [
       "another Prisma error (an unknown child)",
-      { code: "P2003", meta: { field_name: "childId" } },
+      {
+        code: "P2003",
+        meta: {
+          modelName: "ChildAbsence",
+          driverAdapterError: {
+            cause: { constraint: { fields: ["childId"] } },
+          },
+        },
+      },
     ],
     ["an error without a code", new Error("Connection lost")],
     ["a thrown value that is not an object", "Connection lost"],

@@ -314,8 +314,10 @@ page answers. It starts a throwaway MySQL and S3 server (RustFS) in Docker, with
 data in memory, waits until their health checks pass, and removes them afterwards.
 Every setting the app reads is overridden with a test value from `e2e/env.ts`, so your
 `.env` does not apply. Mail goes to a small SMTP catcher that the run starts on this
-machine (`e2e/mail.ts`), where the tests read it (the reset link), so no mail leaves
-the machine. The password-reset tests make the app ask Have I Been Pwned about the new
+machine (`e2e/mail.ts`), where the tests read it (the reset link, the invitation link),
+so no mail leaves the machine. It refuses the first mail of a test to an address that
+starts with `refuse-first-mail-`, for the test of an invitation mail that can't be sent.
+The password-reset tests make the app ask Have I Been Pwned about the new
 password, as in production. A unit test
 (`tests/unit/e2e-env.test.ts`) fails when the app starts reading a variable that is
 not listed there. Every test empties the database and seeds its own data

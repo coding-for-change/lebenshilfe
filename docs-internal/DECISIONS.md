@@ -789,6 +789,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Docs that drift from the code mislead the next person, or agent, who reads them.
 - **Status:** Built: [AGENTS.md], section 9, and `skills/review-pr`.
 
+### The user help is German only, for now
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** The user help in `docs/` is German only. The English part of its navigation, which listed 19 pages that were never written, is gone. German stays set as the site's language, so Mintlify's own texts ("Suche", "Auf dieser Seite") stay German.
+- **Why:** All users are German. The English navigation pointed at missing pages, so the broken-link check always failed and could not report real broken links.
+- **Status:** Built in [#TBD].
+
 ### Reuse existing code instead of copying it
 
 - **Date:** 2026-12-20 (decided by the developer)

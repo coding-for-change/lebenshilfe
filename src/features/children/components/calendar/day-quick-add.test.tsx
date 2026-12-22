@@ -181,6 +181,38 @@ describe("DayQuickAddSection", () => {
       );
     });
 
+    // Decided 2026-12-22: the Schulbegleiter field starts empty, so nobody is
+    // assigned just for being first in the list.
+    it("starts with no Schulbegleiter picked, refuses to save until one is chosen, then saves the choice", async () => {
+      const { user, onChanged } = renderDay();
+
+      await choose(user, "Zuweisung");
+      const field = screen.getByRole("combobox");
+      expect(field).toHaveTextContent("Schulbegleiter wählen…");
+      expect(field).not.toHaveTextContent("Testperson Eins");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      expect(
+        screen.getByText("Bitte Schulbegleiter wählen."),
+      ).toBeInTheDocument();
+      expect(actions.createAssignmentAction).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+
+      await pick(user, "Testperson Eins");
+      expect(field).toHaveTextContent("Testperson Eins");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      expect(actions.createAssignmentAction).toHaveBeenCalledTimes(1);
+      expect(actions.createAssignmentAction).toHaveBeenCalledWith({
+        childId: CHILD_ID,
+        profileId: "profile-1",
+        weekday: WEEKDAY,
+        startTime: "00:00",
+        endTime: "23:59",
+      });
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    });
+
     it("asks only for the Schulbegleiter, with no Tandem checkbox (#453)", async () => {
       const { user } = renderDay();
 
@@ -216,6 +248,7 @@ describe("DayQuickAddSection", () => {
       });
 
       await choose(user, "Zuweisung");
+      await pick(user, "Testperson Zwei");
       await user.click(screen.getByRole("button", { name: "Anlegen" }));
 
       expect(
@@ -263,6 +296,36 @@ describe("DayQuickAddSection", () => {
       expect(toast.success).toHaveBeenCalledWith("Vertretung gespeichert.");
     });
 
+    // Decided 2026-12-22: the Vertreter field starts empty, so nobody is booked
+    // as substitute just for being first in the list.
+    it("starts with no substitute picked, refuses to save until one is chosen, then saves the choice", async () => {
+      const { user, onChanged } = renderDay();
+
+      await choose(user, "Vertretung");
+      const field = screen.getByRole("combobox");
+      expect(field).toHaveTextContent("Wer vertritt?");
+      expect(field).not.toHaveTextContent("Testperson Eins");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      expect(
+        screen.getByText("Bitte den Vertreter wählen."),
+      ).toBeInTheDocument();
+      expect(actions.createVertretungAction).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+
+      await pick(user, "Testperson Eins");
+      expect(field).toHaveTextContent("Testperson Eins");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      expect(actions.createVertretungAction).toHaveBeenCalledTimes(1);
+      expect(actions.createVertretungAction).toHaveBeenCalledWith({
+        childId: CHILD_ID,
+        substituteProfileId: "profile-1",
+        date: DATE,
+      });
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    });
+
     it("says the whole day is booked when the day has no Stundenplan", async () => {
       const { user } = renderDay();
 
@@ -294,6 +357,7 @@ describe("DayQuickAddSection", () => {
       });
 
       await choose(user, "Vertretung");
+      await pick(user, "Testperson Zwei");
       await user.click(screen.getByRole("button", { name: "Anlegen" }));
 
       expect(
@@ -335,6 +399,42 @@ describe("DayQuickAddSection", () => {
       expect(
         screen.getByText("Zeit: 08:00–10:00, 11:00–13:00 (laut Stundenplan)"),
       ).toBeInTheDocument();
+      await pick(user, "Testperson Eins");
+      await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+      expect(actions.updateVertretungAction).toHaveBeenCalledTimes(1);
+      expect(actions.updateVertretungAction).toHaveBeenCalledWith(
+        CHILD_ID,
+        DATE,
+        { substituteProfileId: "profile-1" },
+      );
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Vertretung aktualisiert.");
+    });
+
+    // Clicking the chosen person in the field deselects them, so the field of
+    // an existing Vertretung can be emptied.
+    it("asks for the substitute when the admin empties the field, sends nothing, then saves the new choice", async () => {
+      const { user, onChanged } = renderDay({
+        vertretungen: [vertretungBlock("08:00", "12:00")],
+      });
+
+      await user.click(screen.getByRole("button", { name: "Testperson Zwei" }));
+      await screen.findByText("Vertretung bearbeiten");
+      const field = screen.getByRole("combobox");
+      expect(field).toHaveTextContent("Testperson Zwei");
+      await pick(user, "Testperson Zwei");
+      expect(field).toHaveTextContent("Wer vertritt?");
+      await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+      expect(
+        screen.getByText("Bitte den Vertreter wählen."),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Vertretung bearbeiten")).toBeInTheDocument();
+      expect(actions.updateVertretungAction).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+
       await pick(user, "Testperson Eins");
       await user.click(screen.getByRole("button", { name: "Speichern" }));
 

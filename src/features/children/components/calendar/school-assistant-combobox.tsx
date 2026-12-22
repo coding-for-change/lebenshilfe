@@ -74,7 +74,7 @@ export function SchoolAssistantCombobox({
   options,
   value,
   onChange,
-  placeholder = "Wählen…",
+  placeholder = "Schulbegleiter wählen…",
   required = false,
   disableInvited = false,
   modal = false,

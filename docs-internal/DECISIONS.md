@@ -355,6 +355,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** It is tied to their profile, so they see it once they accept.
 - **Status:** Kept as is (it already works).
 
+### The person field of a new Zuweisung or Vertretung starts empty
+
+- **Date:** 2026-12-22
+- **Decision:** In a child's calendar, the Schulbegleiter field of "Neue Zuweisung" and the Vertreter field of "Vertretung eintragen" start empty ("Schulbegleiter wählen…", "Wer vertritt?"). The list's order doesn't change: newest Schulbegleiter first, as `listProfiles()` returns them, so the person preselected before was the most recently added one. "Anlegen" without a choice saves nothing and says "Bitte Schulbegleiter wählen." or "Bitte den Vertreter wählen.". Editing an existing Vertretung still opens with its substitute. Clicking the chosen person in the field deselects them; "Speichern" with the field empty then sends nothing and says "Bitte den Vertreter wählen." too. The server refuses a Vertretung without a substitute, new or changed, with the same words.
+- **Why:** The field showed the first name in the list, so an admin who saved without looking planned that person by accident. An emptied field in "Vertretung bearbeiten" was sent as is, and the admin saw the validator's generic message instead of what was missing.
+- **Status:** Built in [#566].
+
 ### Admins get their own period lock
 
 - **Date:** 2026-12-11
@@ -952,3 +959,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#560]: https://github.com/coding-for-change/lebenshilfe/pull/560
 [#563]: https://github.com/coding-for-change/lebenshilfe/pull/563
 [#564]: https://github.com/coding-for-change/lebenshilfe/pull/564
+[#566]: https://github.com/coding-for-change/lebenshilfe/pull/566

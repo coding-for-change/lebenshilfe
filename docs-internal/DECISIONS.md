@@ -395,7 +395,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-22 (that the map shows the substitute instead of the regular Schulbegleiter, confirmed by the developer)
 - **Decision:** The admin map ("Karte") shows the plan of the day chosen. A child whose school is off that day (a public or school holiday of the school's holiday plan, both ends included) is not on the map, also with a Vertretung planned for that day, since direct work is refused on such a day. On a day with a Vertretung for the child, the map shows its substitute in place of the Schulbegleiter of the Zuweisungen, as the child's calendar and the preselection of an admin's new entry do; a child covered only by a Vertretung that day is on the map too. The school's card names each Schulbegleiter of a child once, although a Vertretung has one row per Stundenplan block. Absent children stay hidden, as before. In Handlungsbedarf, "Schulbegleiter krank, keine Vertretung" ("Vertretung fehlt") leaves out a child who needs nobody that day: its school is off (today's school and its plan, as for the Zuweisungen), or the child is reported sick itself, whose absence still shows as "Info".
 - **Why:** Admins planned on wrong information: a child shown on its holidays, the substitute missing from the map, and requests for a substitute nobody needed ([#437], [#439], [#440]).
-- **Status:** Built in #TBD.
+- **Status:** Built in [#581].
 
 ## 5. Master data
 
@@ -987,3 +987,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#566]: https://github.com/coding-for-change/lebenshilfe/pull/566
 [#567]: https://github.com/coding-for-change/lebenshilfe/pull/567
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568
+[#581]: https://github.com/coding-for-change/lebenshilfe/pull/581

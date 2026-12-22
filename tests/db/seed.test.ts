@@ -1,44 +1,70 @@
+import { execFile } from "node:child_process";
+import { resolve } from "node:path";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { verifyPassword } from "better-auth/crypto";
 import { prisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma";
-import { SEED_SKIPPED, seedDemo } from "../../scripts/seed/demo";
-import { SeedRefusal } from "../../scripts/seed/engine";
-import { DEV_PASSWORD } from "../../scripts/seed/dataset-muenchen";
 import {
+  assign,
+  createChild,
+  createEntry,
   createInvitation,
   createSchool,
+  createSchoolAssistant,
   createUser,
   databaseSnapshot,
   describeDb,
   resetDatabase,
 } from "./helpers";
 
-// The seeds in scripts/. The demo seed runs on every start of the demo's
-// container (scripts/seed-demo.ts): it may write only into a completely empty
-// database, and must leave a database with any data exactly as it is. The
-// development seed (scripts/seed.ts) replaces its own rows and can run again.
+// The seed scripts in scripts/. The demo instance runs without a seed: its
+// start command still runs scripts/seed-demo.ts before the server, and that
+// script must write nothing, whatever the database holds, and let the server
+// start. The development seed (scripts/seed.ts) replaces its own rows and can
+// run again.
 
-const PASSWORD = "ein-langes-demo-passwort-nur-fuer-tests";
-const DEMO_ENV = { ALLOW_DEMO_SEED: "true", DEMO_ACCOUNT_PASSWORD: PASSWORD };
-const DEMO_DOMAIN = "@demo.codingforchange.com";
+const NO_DEMO_SEED = "No demo seed on this instance; the start continues.";
+const DEV_PASSWORD = "Lebenshilfe-Dev-2026!";
+const TSX = resolve("node_modules/.bin/tsx");
+const run = promisify(execFile);
 
-/** The tables that hold a row, with their row counts. */
-async function filledTables() {
-  return Object.fromEntries(
-    Object.entries(await databaseSnapshot())
-      .filter(([, rows]) => rows.length > 0)
-      .map(([table, rows]) => [table, rows.length]),
-  );
+/**
+ * Runs scripts/seed-demo.ts in a process of its own, the way the demo's start
+ * command does (`ALLOW_DEMO_SEED=true RATE_LIMIT_ENABLED=false npx -y tsx
+ * scripts/seed-demo.ts`, with the image's TSX_TSCONFIG_PATH), against this
+ * test file's database unless `env` names another. The environment also holds
+ * the password the old demo seed read, which must change nothing.
+ */
+async function startCommandStep(env: Record<string, string> = {}) {
+  try {
+    const { stdout } = await run(TSX, ["scripts/seed-demo.ts"], {
+      env: {
+        ...process.env,
+        ALLOW_DEMO_SEED: "true",
+        RATE_LIMIT_ENABLED: "false",
+        TSX_TSCONFIG_PATH: "tsconfig.scripts.json",
+        DEMO_ACCOUNT_PASSWORD: "ein-langes-passwort-aus-der-alten-demo",
+        ...env,
+      },
+    });
+    return { exitCode: 0, stdout };
+  } catch (err) {
+    const { code, stdout } = err as { code: number; stdout: string };
+    return { exitCode: code, stdout };
+  }
 }
 
-/** Whether `password` is the password of the account with this email. */
-async function hasPassword(email: string, password: string) {
-  const account = await prisma.account.findFirstOrThrow({
-    where: { user: { email } },
-    select: { password: true },
-  });
-  return verifyPassword({ hash: account.password!, password });
+/** The data people put into the demo: accounts, an invitation, a child with an entry. */
+async function someonesData() {
+  await createUser(Role.OWNER);
+  await createUser(Role.ADMIN);
+  await createInvitation({ role: Role.ADMIN });
+  const { user, profile } = await createSchoolAssistant();
+  const school = await createSchool();
+  const child = await createChild({ schoolId: school.id });
+  await assign(child.id, profile.id);
+  await createEntry({ userId: user.id, childId: child.id });
 }
 
 let exitCode: typeof process.exitCode;
@@ -54,7 +80,8 @@ beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation((...args) => {
     logged.push(args.join(" "));
   });
-  // Better Auth's leaked-password check calls out at every sign-up.
+  // The leaked-password check at every sign-up of the development seed calls
+  // out; the demo's script must call out to nothing.
   vi.spyOn(globalThis, "fetch").mockImplementation(
     async () => new Response(""),
   );
@@ -63,171 +90,84 @@ beforeEach(async () => {
 afterEach(() => {
   process.exitCode = exitCode;
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
   vi.resetModules();
 });
 
-describeDb("demo seed", () => {
-  it("seeds an empty database, with the password from DEMO_ACCOUNT_PASSWORD", async () => {
-    await seedDemo(DEMO_ENV);
-
-    const accounts = await prisma.user.findMany({
-      where: { email: { endsWith: DEMO_DOMAIN } },
-      select: { email: true, role: true },
-    });
-    expect(accounts.map((a) => a.role).sort()).toEqual([
-      Role.ADMIN,
-      Role.OWNER,
-      Role.SCHOOL_ASSISTANT,
-      Role.SCHOOL_ASSISTANT,
-      Role.SCHOOL_ASSISTANT,
-      Role.SCHOOL_ASSISTANT,
-    ]);
-    for (const { email } of accounts) {
-      expect(await hasPassword(email, PASSWORD)).toBe(true);
-    }
-    const filled = await filledTables();
-    expect(filled.child).toBe(6);
-    expect(filled.school).toBe(5);
-    expect(filled.event).toBeGreaterThan(0);
-    expect(logged).not.toContain(SEED_SKIPPED);
-    // The password is a secret: the log lists the accounts without it.
-    expect(logged.join("\n")).toContain(`leitung${DEMO_DOMAIN}`);
-    expect(logged.join("\n")).not.toContain(PASSWORD);
-  });
-
+describeDb("the demo's start step (scripts/seed-demo.ts)", () => {
   it.each([
-    {
-      table: "invitation",
-      add: () => createInvitation({ role: Role.ADMIN }),
-    },
-    {
-      table: "audit_log",
-      add: () => prisma.auditLog.create({ data: { action: "USER_INVITED" } }),
-    },
-    { table: "school", add: () => createSchool() },
-    { table: "user", add: () => createUser(Role.SCHOOL_ASSISTANT) },
-    {
-      table: "rate_limit",
-      add: () =>
-        prisma.rateLimit.create({
-          data: { key: "203.0.113.9/sign-in/email", count: 1 },
-        }),
-    },
-  ])("changes nothing when only $table has a row", async ({ table, add }) => {
-    await add();
-    expect(await filledTables()).toEqual({ [table]: 1 });
-    const before = await databaseSnapshot();
-
-    await seedDemo(DEMO_ENV);
-
-    expect(await databaseSnapshot()).toEqual(before);
-    expect(logged).toEqual([SEED_SKIPPED]);
-  });
-
-  it("changes nothing without a password when the database has data, as in the live demo", async () => {
-    const owner = await createUser(Role.OWNER);
-    const before = await databaseSnapshot();
-
-    await seedDemo({ ALLOW_DEMO_SEED: "true" });
-
-    expect(await databaseSnapshot()).toEqual(before);
-    expect(await prisma.user.findMany({ select: { id: true } })).toEqual([
-      { id: owner.id },
-    ]);
-    expect(logged).toEqual([SEED_SKIPPED]);
-  });
-
-  it.each([
-    { case: "without DEMO_ACCOUNT_PASSWORD", password: undefined },
-    { case: "with an empty DEMO_ACCOUNT_PASSWORD", password: "" },
-    { case: "with a password shorter than 12", password: "zu-kurz-123" },
-    { case: "with a password longer than 128", password: "x".repeat(129) },
+    { database: "an empty database", fill: async () => {} },
+    { database: "a database with people's data", fill: someonesData },
   ])(
-    "refuses an empty database $case and writes nothing",
-    async ({ password }) => {
-      const seeding = seedDemo({
-        ALLOW_DEMO_SEED: "true",
-        DEMO_ACCOUNT_PASSWORD: password,
-      });
+    "writes nothing to $database and exits with 0, so the server starts",
+    async ({ fill }) => {
+      await fill();
+      const before = await databaseSnapshot();
 
-      await expect(seeding).rejects.toThrow(SeedRefusal);
-      await expect(seeding).rejects.toThrow(
-        "Refusing to seed the empty demo database: set DEMO_ACCOUNT_PASSWORD to the demo accounts' password (12 to 128 characters). Nothing was written.",
-      );
-      expect(await filledTables()).toEqual({});
+      const { exitCode, stdout } = await startCommandStep();
+
+      expect(exitCode).toBe(0);
+      expect(stdout).toBe(`${NO_DEMO_SEED}\n`);
+      expect(await databaseSnapshot()).toEqual(before);
     },
   );
 
-  it("refuses without ALLOW_DEMO_SEED=true and writes nothing", async () => {
-    await expect(seedDemo({ DEMO_ACCOUNT_PASSWORD: PASSWORD })).rejects.toThrow(
-      "Refusing to seed: set ALLOW_DEMO_SEED=true to confirm this is the demo database.",
-    );
-    expect(await filledTables()).toEqual({});
+  it("does not connect to the database at all: it exits with 0 even when there is none", async () => {
+    const { exitCode, stdout } = await startCommandStep({
+      DATABASE_URL: "mysql://nobody@127.0.0.1:1/unused_test",
+    });
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe(`${NO_DEMO_SEED}\n`);
   });
 
-  it("says that the database is no longer empty when seeding fails halfway", async () => {
-    // The leaked-password check finds the password (the range API lists the
-    // rest of its SHA-1 hash): the first sign-up fails after its invitation
-    // is written.
-    const sha1 = await crypto.subtle.digest(
-      "SHA-1",
-      new TextEncoder().encode(PASSWORD),
-    );
-    const hex = Buffer.from(sha1).toString("hex").toUpperCase();
-    vi.mocked(globalThis.fetch).mockImplementation(
-      async () => new Response(`${hex.slice(5)}:42`),
-    );
-
-    await expect(seedDemo(DEMO_ENV)).rejects.toThrow(
-      "The demo seed failed after it started writing. The database is no longer empty, so the next start skips the seed: empty it again before the next try.",
-    );
-    expect(await filledTables()).toEqual({ invitation: 1 });
-  });
-});
-
-describeDb("the demo's start script (scripts/seed-demo.ts)", () => {
-  it("skips a database with data and exits with 0, so the server starts", async () => {
-    vi.stubEnv("ALLOW_DEMO_SEED", "true");
-    vi.stubEnv("DEMO_ACCOUNT_PASSWORD", undefined);
-    await createUser(Role.ADMIN);
+  it("logs only its one line and calls out to nothing", async () => {
+    await someonesData();
     const before = await databaseSnapshot();
 
-    const { done } = await import("../../scripts/seed-demo");
-    await done;
+    await import("../../scripts/seed-demo");
 
+    expect(logged).toEqual([NO_DEMO_SEED]);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
     expect(process.exitCode ?? 0).toBe(0);
     expect(await databaseSnapshot()).toEqual(before);
-    expect(logged).toEqual([SEED_SKIPPED]);
-  });
-
-  it("refuses an empty database without the password with exit code 1 and the reason", async () => {
-    vi.stubEnv("ALLOW_DEMO_SEED", "true");
-    vi.stubEnv("DEMO_ACCOUNT_PASSWORD", undefined);
-
-    const { done } = await import("../../scripts/seed-demo");
-    await done;
-
-    expect(process.exitCode).toBe(1);
-    expect(logged).toEqual([
-      "Refusing to seed the empty demo database: set DEMO_ACCOUNT_PASSWORD to the demo accounts' password (12 to 128 characters). Nothing was written.",
-    ]);
-    expect(await filledTables()).toEqual({});
   });
 });
 
 describeDb("development seed (scripts/seed.ts)", () => {
-  it("seeds its accounts with the development password, and can run again", async () => {
-    const first = await import("../../scripts/seed");
-    await first.done;
-    const afterFirst = await filledTables();
-
+  /** Runs the seed as `npm run db:seed` does, and waits until it is done. */
+  async function seed() {
+    const done = new Promise<void>((resolveDone) => {
+      vi.spyOn(prisma, "$disconnect").mockImplementation(async () => {
+        resolveDone();
+      });
+    });
     vi.resetModules();
-    const second = await import("../../scripts/seed");
-    await second.done;
+    await import("../../scripts/seed");
+    await done;
+  }
+
+  /** The tables that hold a row, with their row counts. */
+  async function filledTables() {
+    return Object.fromEntries(
+      Object.entries(await databaseSnapshot())
+        .filter(([, rows]) => rows.length > 0)
+        .map(([table, rows]) => [table, rows.length]),
+    );
+  }
+
+  it("seeds its accounts with the development password, and can run again", async () => {
+    await seed();
+    const afterFirst = await filledTables();
+    await seed();
 
     expect(process.exitCode ?? 0).toBe(0);
-    expect(await hasPassword("owner@lebenshilfe.de", DEV_PASSWORD)).toBe(true);
+    const account = await prisma.account.findFirstOrThrow({
+      where: { user: { email: "owner@lebenshilfe.de" } },
+      select: { password: true },
+    });
+    expect(
+      await verifyPassword({ hash: account.password!, password: DEV_PASSWORD }),
+    ).toBe(true);
     expect(await prisma.user.count()).toBe(5);
     // The second run replaced its rows: the same tables and counts, except
     // the audit records of the sign-ups, which only ever grow.

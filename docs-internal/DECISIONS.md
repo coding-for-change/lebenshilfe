@@ -850,7 +850,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-22 (decided by the developer)
 - **Decision:** Remove the two forms of the first calendar version that nothing in the app opens: `EventFormAssignment` ("Neue Zuweisung") and `EventFormAbsence` ("Krankheitstag eintragen"), with their tests. The week calendar's drag-to-create popover (`EventCreateForm`) only ever opened its Stundenplan form, so it keeps only that. Admins add a Zuweisung, a Vertretung or a sick day through the day's "+" menu, which stays as it is.
 - **Why:** Unreachable code still has to be kept tested and changed: [#566] changed and tested `EventFormAssignment` although no admin could open it.
-- **Status:** Built in [#TBD].
+- **Status:** Built in [#567].
 
 [AGENTS.md]: ../AGENTS.md
 [ARCHITECTURE.md]: ARCHITECTURE.md
@@ -959,3 +959,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#560]: https://github.com/coding-for-change/lebenshilfe/pull/560
 [#564]: https://github.com/coding-for-change/lebenshilfe/pull/564
 [#566]: https://github.com/coding-for-change/lebenshilfe/pull/566
+[#567]: https://github.com/coding-for-change/lebenshilfe/pull/567

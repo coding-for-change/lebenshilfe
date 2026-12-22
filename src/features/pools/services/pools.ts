@@ -32,19 +32,54 @@ export async function findPoolById(id: string) {
   return prisma.pool.findUnique({ where: { id }, include: poolInclude });
 }
 
-export async function createPool(data: {
-  name: string;
-  schoolId: string;
-  kostentraegerId: string;
-}) {
-  return prisma.pool.create({ data });
+export async function createPool(
+  data: { name: string; schoolId: string; kostentraegerId: string },
+  tx: Db,
+) {
+  return tx.pool.create({ data });
 }
 
 export async function updatePool(
   id: string,
   data: { name?: string; schoolId?: string; kostentraegerId?: string },
+  tx: Db,
 ) {
-  return prisma.pool.update({ where: { id }, data });
+  return tx.pool.update({ where: { id }, data });
+}
+
+/**
+ * Runs `fn` in one database transaction: the locks and checks of a pool's
+ * school and cost bearer, then the save (see `PoolsFacade.create` and
+ * `update`).
+ */
+export async function runInPoolSaveTransaction<T>(fn: (tx: Db) => Promise<T>) {
+  return prisma.$transaction(fn);
+}
+
+/**
+ * Which of the school and the cost bearer a pool is about to be saved with
+ * no longer exists, or null when both do; an id left out is not checked.
+ * Locks each row it finds until the transaction ends (SELECT … FOR SHARE),
+ * the school first: deleting that school or cost bearer at the same moment
+ * waits until the pool is saved, then sees the pool and refuses (#417). One
+ * deleted before is not found, so the save is refused instead of failing on
+ * the pool's foreign key.
+ */
+export async function findMissingSchoolOrCostBearer(
+  tx: Db,
+  ids: { schoolId?: string; kostentraegerId?: string },
+): Promise<"school" | "costBearer" | null> {
+  if (ids.schoolId !== undefined) {
+    const schools = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM school WHERE id = ${ids.schoolId} FOR SHARE`;
+    if (schools.length === 0) return "school";
+  }
+  if (ids.kostentraegerId !== undefined) {
+    const costBearers = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM kostentraeger WHERE id = ${ids.kostentraegerId} FOR SHARE`;
+    if (costBearers.length === 0) return "costBearer";
+  }
+  return null;
 }
 
 export async function deletePoolById(id: string, db: Db = prisma) {

@@ -284,6 +284,8 @@ describe("the wait for CI in the Deploy workflow", () => {
       ["--noprofile", "--norc", "-eo", "pipefail", "-c", wait.run],
       {
         encoding: "utf8",
+        // A broken deadline must fail the test, not hang the job.
+        timeout: 10_000,
         env: {
           ...process.env,
           PATH: `${dir}${path.delimiter}${process.env.PATH}`,

@@ -97,6 +97,13 @@ The Hauptadmin can download a machine-readable copy of everything the app holds 
 - **Audit.** Every export writes `DATA_SUBJECT_EXPORT_GENERATED` with the subject, the counts per section and the SHA-256 and size of the ZIP, before the file is returned. No content.
 - **Download.** Like the Kostenträger export: base64 in the action result, saved in the browser with `downloadFile` (`src/lib/download-file.ts`).
 
+## Server logs (`src/lib/logger.ts`)
+
+- **No personal data.** Before a line is written, pino removes the fields listed in `REDACT_PATHS`: names, emails, notes, addresses, passwords, tokens, signature images and their storage keys.
+- **Errors by name and code.** An error logged under `err` or `error` is written as its name and code only (`errorFields`), under the field names of pino's own serializer, for example `"err": { "type": "PrismaClientKnownRequestError", "code": "P2002" }`: never its message, stack, cause or other fields. They can hold personal data: a mail server's refusal names the recipient (in the message, `response` and `rejected`), a `PrismaClientValidationError` prints the call's arguments, an S3 error the object key. The code is Prisma's, a Node or nodemailer code (`ECONNREFUSED`, `EENVELOPE`), or Resend's error name (`validation_error`), which `sendMail` passes on as the code. A line that logs an error without a message of its own (`logger.error(error)`) gets "error logged without a message", never the error's.
+- **How to log an error:** `logger.error({ err: error, eventId }, "[children] what failed")`, with IDs and counts next to it. Never put an error, or its message, into the message text or into a field of another name.
+- **In the browser** the logger writes to the browser's console only, on the person's own device; the redaction and the serializers apply on the server.
+
 ## What lint enforces
 
 `npm run lint` checks the layers with `eslint-plugin-boundaries` (`eslint.config.mjs`), plus a second check on the import text (`no-restricted-imports`). `tests/lint/boundaries.test.ts` proves each rule with a fixture. In plain words:

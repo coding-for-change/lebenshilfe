@@ -89,8 +89,10 @@ describe("validateWizardStep", () => {
       ).toEqual({ approvedDirectHours: "Stundenzahl ist zu groß." });
     });
 
-    // A minus sign can be typed into the number field; its min="0" only
-    // marks it. A negative value is refused, not saved as "no hours" (#443).
+    // A minus sign can be typed into the number field. The browser's own
+    // check (min="0") stops "Weiter" and "Speichern", but not every save path:
+    // the leave dialog's "Speichern" skips it. A negative value is refused
+    // here, not saved as "no hours" (#443).
     it.each(["approvedDirectHours", "approvedIndirectHours"] as const)(
       "refuses a negative %s under the field",
       (field) => {

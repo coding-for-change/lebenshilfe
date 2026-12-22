@@ -77,9 +77,27 @@ function errorLine(result) {
   return line || `(${result.status}, no error message)`;
 }
 
-/** Text for a cell of a Markdown table: on one line, with no column break. */
+/** Text on one line: each line break, with the blanks around it, a space. */
+function oneLine(text) {
+  return text.replace(/\s*\n\s*/g, " ");
+}
+
+/**
+ * Text for Markdown outside a code span, such as a cell of a Markdown table:
+ * on one line, with no column break. Backslashes are escaped first, so a
+ * backslash in the text shows as one and never takes the escape off a pipe.
+ */
 function cell(text) {
-  return text.replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|");
+  return oneLine(text).replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
+}
+
+/**
+ * A code span for a list item (never a table cell): the text on one line,
+ * with backticks made quotes so they cannot end the span. Nothing else is
+ * special in a code span, so backslashes and pipes show as they are.
+ */
+function codeSpan(text) {
+  return `\`${oneLine(text).replace(/`/g, "'")}\``;
 }
 
 /** How each attempt of a test ended, such as "failed, passed". */
@@ -125,7 +143,7 @@ export function summarize(tests, status, { missing = [] } = {}) {
         `- **${cell(name)}**: failed ${failed.length} time(s), passed on retry ${passedOn}.`,
         ...failed.map(
           (result) =>
-            `  - Attempt ${result.retry + 1}: \`${cell(errorLine(result)).replace(/`/g, "'")}\``,
+            `  - Attempt ${result.retry + 1}: ${codeSpan(errorLine(result))}`,
         ),
       );
       errors.push({
@@ -157,7 +175,7 @@ export function summarize(tests, status, { missing = [] } = {}) {
       "",
       "These spec files produced no test in this run, so their flows went untested. A spec file left out (testIgnore, testMatch, grep, shard) fails the job.",
       "",
-      ...missing.map((spec) => `- \`${cell(spec)}\``),
+      ...missing.map((spec) => `- ${codeSpan(spec)}`),
       "",
     );
     for (const spec of missing) {

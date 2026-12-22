@@ -587,7 +587,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-22
 - **Decision:** The server logger writes an error as its name, its code and the frames of its stack (for example `PrismaClientKnownRequestError`, `P2002`, `at createUser (…)`), wherever code logs it under `err` or `error`: never its message, cause or other fields. Only stack lines shaped like a frame are kept, at most 20, without an email address. A line that logs an error without a message of its own gets a fixed one, never the error's. Better Auth's own log lines go through the same logger, with its level, its message only when it is words only, and the error among its arguments; never its other arguments.
 - **Why:** An error's text can hold personal data: a mail server's refusal names the recipient, Prisma prints the call's arguments, a storage error the object key. In the logger, the rule covers every call, also future ones. The stack frames are kept so that a line still says where it failed; the message is not, also where the stack repeats it.
-- **Status:** Built in [#TBD].
+- **Status:** Built in [#574].
 
 ### The admin "Kinder" page loads only what it shows
 
@@ -984,3 +984,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#566]: https://github.com/coding-for-change/lebenshilfe/pull/566
 [#567]: https://github.com/coding-for-change/lebenshilfe/pull/567
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568
+[#574]: https://github.com/coding-for-change/lebenshilfe/pull/574

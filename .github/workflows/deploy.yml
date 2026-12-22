@@ -6,8 +6,8 @@ name: Deploy
 #
 # Production deploys are started by hand only, never by a merge: Actions -> Deploy ->
 # Run workflow, on main. A run started on any other branch or on a tag fails in its first
-# job and builds and deploys nothing. That job also waits for CI on the commit (ci.yml's
-# check "All required CI passed") and goes on only when it passed. The deploy job runs in
+# job and builds and deploys nothing. That job also waits for the CI run (ci.yml) of the
+# push to main for that commit and goes on only when it passed. The deploy job runs in
 # the GitHub environment `production` (repository settings): its branch rule allows only
 # main, and it waits for the developer's approval before anything goes live. So the
 # approval request appears only once CI is green and the image is built.
@@ -51,7 +51,7 @@ jobs:
     timeout-minutes: 35
     permissions:
       contents: read
-      checks: read
+      actions: read
     steps:
       - name: Refuse any branch or tag but main
         if: github.ref != 'refs/heads/main'
@@ -59,15 +59,15 @@ jobs:
           echo "::error::Production deploys run only from main. This run is on $GITHUB_REF."
           exit 1
 
-      # CHECK is the `name:` of the all-required job in ci.yml, which needs every CI job;
-      # tests/unit/deploy-workflow.test.ts fails when the two differ. Of several check
-      # runs of that name (a CI run started again), the newest counts. Before the
-      # all-required job starts, its check run does not exist yet, so a missing one is
-      # waited for like a queued one.
+      # Waits for the run of CI_WORKFLOW that the push of this commit to main started; a
+      # pull request's CI on the same commit doesn't count. The run's status and
+      # conclusion cover all its jobs, and show its newest attempt: a CI run started again
+      # is in progress again. Of several such runs, the newest counts. A run that doesn't
+      # exist yet is waited for like a queued one.
       - name: Wait for CI on this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          CHECK: All required CI passed
+          CI_WORKFLOW: ci.yml
           SHA: ${{ github.sha }}
           POLL_SECONDS: 30
           WAIT_SECONDS: 1800
@@ -75,10 +75,10 @@ jobs:
           set -euo pipefail
           deadline=$(($(date +%s) + WAIT_SECONDS))
           while :; do
-            state=$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs" \
-                -f check_name="$CHECK" -f filter=all -F per_page=100 \
-              | jq -r --arg name "$CHECK" '
-                  [.check_runs[] | select(.name == $name and .app.slug == "github-actions")]
+            state=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$CI_WORKFLOW/runs" \
+                -f event=push -f branch=main -f head_sha="$SHA" -F per_page=100 \
+              | jq -r --arg sha "$SHA" '
+                  [.workflow_runs[] | select(.event == "push" and .head_branch == "main" and .head_sha == $sha)]
                   | max_by(.id) // {status: "missing"}
                   | if .status == "completed" then .conclusion else .status end')
             case "$state" in
@@ -93,7 +93,7 @@ jobs:
                 ;;
             esac
             if [ "$state" = missing ]; then
-              state="no \"$CHECK\" check yet"
+              state="no $CI_WORKFLOW run of the push to main yet"
             fi
             if [ "$(date +%s)" -ge "$deadline" ]; then
               echo "::error::CI has not passed for $SHA: still $state after $((WAIT_SECONDS / 60)) minutes. Fix main or wait for CI, then start the deploy again."

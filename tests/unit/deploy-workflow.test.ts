@@ -17,26 +17,25 @@ import { blocksOf } from "../../scripts/check-dependency-policy.mjs";
 // passed on the commit. A manual start can pick any branch or tag, so:
 // - the workflow has no trigger but `workflow_dispatch`;
 // - its first job, gate, fails with a clear message outside main, then waits
-//   for ci.yml's all-required check on the commit and goes on only when it
-//   passed;
+//   for the CI run of the push to main for the commit and goes on only when it
+//   passed; nothing lets the run go on past a failure of that job;
 // - every other job needs that job, directly or through another job, and
 //   checks the ref itself as well;
 // - the deploy job runs in the protected `production` environment, whose
-//   branch rule and required approval live in the repository settings.
+//   branch rule and required approval live in the repository settings;
+// - deploys from main queue one at a time, and a refused run stays out of
+//   that queue.
 // The workflows are read line by line with the helper the dependency policy
 // uses for ci.yml, so the lines below must keep exactly this form. The wait
 // for CI runs here as GitHub runs it, with a stand-in for `gh`.
 
-const ROOT = path.resolve(import.meta.dirname, "../..");
-const DEPLOY = readFileSync(
-  path.join(ROOT, ".github/workflows/deploy.yml"),
-  "utf8",
-);
-const CI = readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
+const WORKFLOWS = path.resolve(import.meta.dirname, "../../.github/workflows");
+const DEPLOY = readFileSync(path.join(WORKFLOWS, "deploy.yml"), "utf8");
 const GATE = "gate";
 const WAIT_STEP = "Wait for CI on this commit";
 const ON_MAIN = "    if: github.ref == 'refs/heads/main'";
 const OFF_MAIN = "        if: github.ref != 'refs/heads/main'";
+const REFUSAL = "::error::Production deploys run only from main.";
 
 /** The workflow's jobs by id, each with its lines. */
 function jobsOf(workflow: string): Map<string, string[]> {
@@ -79,12 +78,17 @@ function significant(lines: string[] = []): string[] {
   );
 }
 
-/** A job's `key:` block, such as its permissions. */
-function jobBlock(lines: string[], key: string): string[] {
-  return significant(blocksOf(lines.join("\n"), key, 4)[0]?.lines);
+/** A `key:` block at `indent` spaces, its blank lines and comments left out. */
+function blockOf(lines: string[] | string, key: string, indent: number) {
+  const text = typeof lines === "string" ? lines : lines.join("\n");
+  return significant(blocksOf(text, key, indent)[0]?.lines);
 }
 
-/** A step of a job, by name: its `env:` values and its `run:` script. */
+/**
+ * A step of a job, by name: its `env:` values and its `run:` script. The
+ * script ends at the first line indented less than its own lines, so a
+ * comment above the next step is not part of it.
+ */
 function stepOf(lines: string[], name: string) {
   const start = lines.indexOf(`      - name: ${name}`);
   const end = lines.findIndex(
@@ -92,33 +96,26 @@ function stepOf(lines: string[], name: string) {
   );
   const step = start < 0 ? [] : lines.slice(start, end < 0 ? undefined : end);
   const env: Record<string, string> = {};
-  for (const line of blocksOf(step.join("\n"), "env", 8)[0]?.lines ?? []) {
+  for (const line of blockOf(step, "env", 8)) {
     const match = /^ {10}([A-Z_]+): (.*)$/.exec(line);
     if (match) env[match[1]] = match[2];
   }
-  const runLines: string[] =
-    blocksOf(step.join("\n"), "run", 8)[0]?.lines ?? [];
-  const run = runLines
-    .slice(1)
-    .map((line) => line.slice(10))
-    .join("\n");
-  return { env, run };
-}
-
-/** The `name:` of ci.yml's all-required job, the check that needs every job. */
-function allRequiredName(): string | undefined {
-  const job = jobsOf(CI).get("all-required") ?? [];
-  return job
-    .find((line) => line.startsWith("    name: "))
-    ?.slice("    name: ".length);
+  const runAt = step.findIndex((line) => line.startsWith("        run:"));
+  const script: string[] = [];
+  for (const line of runAt < 0 ? [] : step.slice(runAt + 1)) {
+    if (line.trim() !== "" && !line.startsWith(" ".repeat(10))) break;
+    script.push(line.slice(10));
+  }
+  return { env, run: script.join("\n").trimEnd() };
 }
 
 const jobs = jobsOf(DEPLOY);
+const gate = jobs.get(GATE) ?? [];
+const wait = stepOf(gate, WAIT_STEP);
 
 describe("the Deploy workflow", () => {
   it("is started by hand only", () => {
-    const [on] = blocksOf(DEPLOY, "on", 0);
-    expect(significant(on?.lines)).toEqual(["on:", "  workflow_dispatch:"]);
+    expect(blockOf(DEPLOY, "on", 0)).toEqual(["on:", "  workflow_dispatch:"]);
   });
 
   it("has the gate job, a build job and a deploy job", () => {
@@ -128,52 +125,60 @@ describe("the Deploy workflow", () => {
   });
 
   it("fails its first job with a clear message outside main", () => {
-    const gate = jobs.get(GATE) ?? [];
     expect(needsOf(gate)).toEqual([]);
-    const step = gate.findIndex((line) => line === OFF_MAIN);
-    expect(step).toBeGreaterThan(-1);
-    const rest = gate.slice(step).join("\n");
-    expect(rest).toContain("::error::Production deploys run only from main.");
-    expect(rest).toMatch(/^\s+exit 1$/m);
+    expect(gate).toContain(OFF_MAIN);
+    expect(stepOf(gate, "Refuse any branch or tag but main").run).toBe(
+      [`echo "${REFUSAL} This run is on $GITHUB_REF."`, "exit 1"].join("\n"),
+    );
   });
 
-  it("waits in its first job for ci.yml's all-required check on the commit", () => {
-    const name = allRequiredName();
-    // Not a fixed text: renaming the job in both files together stays fine.
-    expect(name, "the name: of ci.yml's all-required job").toMatch(/\S/);
-    const { env, run } = stepOf(jobs.get(GATE) ?? [], WAIT_STEP);
-    expect(env).toMatchObject({
-      CHECK: name,
+  it("stops the run when its first job fails", () => {
+    const refusal = gate.findIndex((line) => line.includes(REFUSAL));
+    expect(gate.slice(refusal + 1, refusal + 2)).toEqual(["          exit 1"]);
+    expect(gate.filter((line) => /^\s+continue-on-error:/.test(line))).toEqual(
+      [],
+    );
+    // Only the refusal is conditional: the wait for CI runs on every run that
+    // gets past it.
+    expect(gate.filter((line) => /^\s+if:/.test(line))).toEqual([OFF_MAIN]);
+  });
+
+  it("waits in its first job for the CI run of the push to main", () => {
+    expect(wait.env).toMatchObject({
       SHA: "${{ github.sha }}",
       GH_TOKEN: "${{ github.token }}",
     });
-    expect(run).toContain("/check-runs");
+    expect(wait.run).toContain("/actions/workflows/$CI_WORKFLOW/runs");
+    // CI_WORKFLOW names a workflow in this repository that runs on every
+    // push to main, so every commit on main gets a run to wait for.
+    const ci = path.join(WORKFLOWS, wait.env.CI_WORKFLOW ?? "");
+    expect(existsSync(ci), `${ci} exists`).toBe(true);
+    const on = blockOf(readFileSync(ci, "utf8"), "on", 0);
+    expect(blockOf(on, "push", 2)).toEqual(["  push:", "    branches: [main]"]);
   });
 
   it("gives its first job time to end the wait with its own message", () => {
-    const gate = jobs.get(GATE) ?? [];
     const timeout = gate.find((line) =>
       line.startsWith("    timeout-minutes: "),
     );
-    const { env } = stepOf(gate, WAIT_STEP);
-    expect(Number(env.WAIT_SECONDS)).toBeGreaterThan(0);
+    expect(Number(wait.env.WAIT_SECONDS)).toBeGreaterThan(0);
     expect(Number(timeout?.split(": ")[1]) * 60).toBeGreaterThan(
-      Number(env.WAIT_SECONDS) + Number(env.POLL_SECONDS),
+      Number(wait.env.WAIT_SECONDS) + Number(wait.env.POLL_SECONDS),
     );
   });
 
-  it("lets only its first job read checks, and everything else only the contents", () => {
-    expect(jobBlock(jobs.get(GATE) ?? [], "permissions")).toEqual([
+  it("lets only its first job read Actions runs, and everything else only the contents", () => {
+    expect(blockOf(gate, "permissions", 4)).toEqual([
       "    permissions:",
       "      contents: read",
-      "      checks: read",
+      "      actions: read",
     ]);
-    expect(significant(blocksOf(DEPLOY, "permissions", 0)[0]?.lines)).toEqual([
+    expect(blockOf(DEPLOY, "permissions", 0)).toEqual([
       "permissions:",
       "  contents: read",
     ]);
     for (const [id, lines] of jobs) {
-      if (id !== GATE) expect(jobBlock(lines, "permissions")).toEqual([]);
+      if (id !== GATE) expect(blockOf(lines, "permissions", 4)).toEqual([]);
     }
   });
 
@@ -189,12 +194,21 @@ describe("the Deploy workflow", () => {
   it("deploys in the protected production environment", () => {
     expect(jobs.get("deploy")).toContain("    environment: production");
   });
+
+  it("deploys from main one at a time, and keeps refused runs out of that queue", () => {
+    expect(blockOf(DEPLOY, "concurrency", 0)).toEqual([
+      "concurrency:",
+      "  group: ${{ github.ref == 'refs/heads/main' && 'deploy-production' || format('deploy-refused-{0}', github.ref) }}",
+      "  cancel-in-progress: false",
+    ]);
+  });
 });
 
 describe("the wait for CI in the Deploy workflow", () => {
   const SHA = "0123abcd";
   const REPOSITORY = "example/app";
-  const CHECK = allRequiredName();
+  const CI_WORKFLOW = wait.env.CI_WORKFLOW;
+  const MISSING = `no ${CI_WORKFLOW} run of the push to main yet`;
   let dir: string;
 
   beforeEach(() => {
@@ -204,12 +218,15 @@ describe("the wait for CI in the Deploy workflow", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  type CheckRun = {
+  /** A workflow run as the API lists it; by default CI of the push to main. */
+  type WorkflowRun = {
     id: number;
     status: string;
-    conclusion?: string | null;
-    name?: string;
-    app?: string;
+    conclusion?: string;
+    event?: string;
+    head_branch?: string;
+    head_sha?: string;
+    run_attempt?: number;
   };
 
   /**
@@ -218,25 +235,26 @@ describe("the wait for CI in the Deploy workflow", () => {
    * once they run out), or fails when that response is "error".
    */
   function runWait(
-    responses: (CheckRun[] | "error")[],
+    responses: (WorkflowRun[] | "error")[],
     { waitSeconds = 60 } = {},
   ) {
-    const { env, run } = stepOf(jobs.get(GATE) ?? [], WAIT_STEP);
-    expect(run, `the gate job has a step "${WAIT_STEP}"`).toContain(
-      "/check-runs",
+    expect(wait.run, `the gate job has a step "${WAIT_STEP}"`).toContain(
+      "/runs",
     );
+    rmSync(path.join(dir, "calls"), { force: true });
     responses.forEach((response, index) => {
       const body =
         response === "error"
           ? "error"
           : JSON.stringify({
               total_count: response.length,
-              check_runs: response.map((checkRun) => ({
-                id: checkRun.id,
-                name: checkRun.name ?? env.CHECK,
-                status: checkRun.status,
-                conclusion: checkRun.conclusion ?? null,
-                app: { slug: checkRun.app ?? "github-actions" },
+              workflow_runs: response.map((run) => ({
+                event: "push",
+                head_branch: "main",
+                head_sha: SHA,
+                run_attempt: 1,
+                conclusion: null,
+                ...run,
               })),
             });
       writeFileSync(path.join(dir, `response-${index + 1}`), body);
@@ -263,14 +281,14 @@ describe("the wait for CI in the Deploy workflow", () => {
     chmodSync(gh, 0o755);
     const result = spawnSync(
       "bash",
-      ["--noprofile", "--norc", "-eo", "pipefail", "-c", run],
+      ["--noprofile", "--norc", "-eo", "pipefail", "-c", wait.run],
       {
         encoding: "utf8",
         env: {
           ...process.env,
           PATH: `${dir}${path.delimiter}${process.env.PATH}`,
           GITHUB_REPOSITORY: REPOSITORY,
-          CHECK: env.CHECK,
+          CI_WORKFLOW,
           SHA,
           POLL_SECONDS: "0",
           WAIT_SECONDS: String(waitSeconds),
@@ -288,24 +306,25 @@ describe("the wait for CI in the Deploy workflow", () => {
     };
   }
 
-  it("asks GitHub for the check runs of that name on the commit", () => {
+  it("asks GitHub for the CI runs of the push of the commit to main", () => {
     const { calls } = runWait([
       [{ id: 1, status: "completed", conclusion: "success" }],
     ]);
     expect(calls).toEqual([
-      `api -X GET repos/${REPOSITORY}/commits/${SHA}/check-runs -f check_name=${CHECK} -f filter=all -F per_page=100`,
+      `api -X GET repos/${REPOSITORY}/actions/workflows/${CI_WORKFLOW}/runs -f event=push -f branch=main -f head_sha=${SHA} -F per_page=100`,
     ]);
   });
 
   it("goes on when CI passed", () => {
-    const { status, output } = runWait([
+    const { status, output, calls } = runWait([
       [{ id: 1, status: "completed", conclusion: "success" }],
     ]);
     expect(status).toBe(0);
+    expect(calls).toHaveLength(1);
     expect(output).toContain(`CI passed for ${SHA}.`);
   });
 
-  it("waits while the check is missing, queued or in progress", () => {
+  it("waits while there is no run yet, or it is queued or in progress", () => {
     const { status, output, calls } = runWait([
       [],
       [{ id: 1, status: "queued" }],
@@ -314,28 +333,43 @@ describe("the wait for CI in the Deploy workflow", () => {
     ]);
     expect(status).toBe(0);
     expect(calls).toHaveLength(4);
-    expect(output).toContain(`CI on ${SHA}: no "${CHECK}" check yet.`);
+    expect(output).toContain(`CI on ${SHA}: ${MISSING}.`);
     expect(output).toContain(`CI on ${SHA}: queued.`);
     expect(output).toContain(`CI on ${SHA}: in_progress.`);
     expect(output).toContain(`CI passed for ${SHA}.`);
   });
 
-  it.each(["failure", "cancelled", "skipped", "timed_out", "neutral"])(
-    "fails at once when CI ended with %s",
-    (conclusion) => {
-      const { status, output, calls } = runWait([
-        [{ id: 1, status: "completed", conclusion }],
-      ]);
-      expect(status).toBe(1);
-      expect(calls).toHaveLength(1);
-      expect(output).toContain(
-        `::error::CI has not passed for ${SHA}: ${conclusion}. Fix main or wait for CI, then start the deploy again.`,
-      );
-      expect(output).not.toContain("CI passed");
-    },
-  );
+  it.each([
+    "failure",
+    "cancelled",
+    "skipped",
+    "timed_out",
+    "neutral",
+    "startup_failure",
+  ])("fails at once when CI ended with %s", (conclusion) => {
+    const { status, output, calls } = runWait([
+      [{ id: 1, status: "completed", conclusion }],
+    ]);
+    expect(status).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(output).toContain(
+      `::error::CI has not passed for ${SHA}: ${conclusion}. Fix main or wait for CI, then start the deploy again.`,
+    );
+    expect(output).not.toContain("CI passed");
+  });
 
-  it("counts only the newest check run of that name", () => {
+  it("waits for CI started again after a failure, and goes on when it passed", () => {
+    const { status, output, calls } = runWait([
+      [{ id: 1, status: "in_progress", run_attempt: 2 }],
+      [{ id: 1, status: "completed", conclusion: "success", run_attempt: 2 }],
+    ]);
+    expect(status).toBe(0);
+    expect(calls).toHaveLength(2);
+    expect(output).toContain(`CI on ${SHA}: in_progress.`);
+    expect(output).toContain(`CI passed for ${SHA}.`);
+  });
+
+  it("counts only the newest run", () => {
     const failedAgain = runWait([
       [
         { id: 7, status: "completed", conclusion: "failure" },
@@ -343,7 +377,6 @@ describe("the wait for CI in the Deploy workflow", () => {
       ],
     ]);
     expect(failedAgain.status).toBe(1);
-    rmSync(path.join(dir, "calls"));
     const passedAgain = runWait([
       [
         { id: 5, status: "completed", conclusion: "failure" },
@@ -353,20 +386,49 @@ describe("the wait for CI in the Deploy workflow", () => {
     expect(passedAgain.status).toBe(0);
   });
 
-  it("ignores check runs of another name or from another app", () => {
+  it("ignores the CI of a pull request on the same commit", () => {
+    // A pull request from main into another branch: its CI runs on the same
+    // commit and the same head branch, but tests main merged into that branch.
+    const pullRequest = { event: "pull_request", head_branch: "main" };
+    const passedInPullRequestOnly = runWait(
+      [[{ id: 9, status: "completed", conclusion: "success", ...pullRequest }]],
+      { waitSeconds: 0 },
+    );
+    expect(passedInPullRequestOnly.status).toBe(1);
+    expect(passedInPullRequestOnly.output).toContain(
+      `::error::CI has not passed for ${SHA}: still ${MISSING} after 0 minutes.`,
+    );
+    const failedInPullRequestLater = runWait([
+      [
+        { id: 9, status: "completed", conclusion: "failure", ...pullRequest },
+        { id: 5, status: "completed", conclusion: "success" },
+      ],
+    ]);
+    expect(failedInPullRequestLater.status).toBe(0);
+  });
+
+  it("ignores runs of another branch or another commit", () => {
     const { status, output } = runWait(
       [
         [
-          { id: 8, status: "completed", conclusion: "success", name: "Tests" },
-          { id: 9, status: "completed", conclusion: "success", app: "other" },
+          {
+            id: 8,
+            status: "completed",
+            conclusion: "success",
+            head_sha: "f00",
+          },
+          {
+            id: 9,
+            status: "completed",
+            conclusion: "success",
+            head_branch: "x",
+          },
         ],
       ],
       { waitSeconds: 0 },
     );
     expect(status).toBe(1);
-    expect(output).toContain(
-      `::error::CI has not passed for ${SHA}: still no "${CHECK}" check yet after 0 minutes.`,
-    );
+    expect(output).toContain(`still ${MISSING} after 0 minutes.`);
   });
 
   it("fails when CI is still running at the end of the wait", () => {

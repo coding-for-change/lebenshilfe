@@ -1,0 +1,83 @@
+"use client";
+
+import { useState } from "react";
+import {
+  END_HOUR,
+  HOUR_HEIGHT,
+  START_HOUR,
+  snapHours,
+  type HourSpan,
+} from "./week-utils";
+
+/**
+ * Where a block of the desktop week grid is drawn, and its drag-to-move. Used
+ * by EventBlock and ScheduleEinsatzBlock alike.
+ *
+ * - A press that moves more than 4px before the release is a drag. It snaps
+ *   to quarter hours and stops where the drawn block would leave the grid. On
+ *   release, `onMove` gets the moved hours; a drag back to where it started
+ *   saves nothing.
+ * - A press without a drag is a click: `onClick`.
+ * - A drag the browser cancels (`pointercancel`, or the pointer capture lost
+ *   before the release) is neither: the block goes back and nothing is saved.
+ */
+export function useBlockDrag(
+  span: HourSpan,
+  onMove: (newStartHour: number, newEndHour: number) => void | Promise<void>,
+  onClick: () => void,
+) {
+  // Offset in hours while a drag is in progress, null otherwise.
+  const [dragOffset, setDragOffset] = useState<number | null>(null);
+
+  function startDrag(e: React.PointerEvent<HTMLElement>) {
+    const target = e.currentTarget;
+    const { pointerId } = e;
+    target.setPointerCapture(pointerId);
+    const startY = e.clientY;
+    let dragged = false;
+    let offset = 0;
+    const minOffset = START_HOUR - span.startHour;
+    const maxOffset = END_HOUR - span.endHour;
+
+    const onPointerMove = (mv: PointerEvent) => {
+      const dy = mv.clientY - startY;
+      if (Math.abs(dy) > 4) dragged = true;
+      const raw = snapHours(dy / HOUR_HEIGHT);
+      offset = Math.max(minOffset, Math.min(maxOffset, raw));
+      setDragOffset(offset);
+    };
+    const end = () => {
+      // The listeners go first: releasing the capture can fire
+      // lostpointercapture, which must not cancel a release.
+      target.removeEventListener("pointermove", onPointerMove);
+      target.removeEventListener("pointerup", onPointerUp);
+      target.removeEventListener("pointercancel", end);
+      target.removeEventListener("lostpointercapture", end);
+      if (target.hasPointerCapture(pointerId)) {
+        target.releasePointerCapture(pointerId);
+      }
+      setDragOffset(null);
+    };
+    function onPointerUp() {
+      end();
+      if (dragged && offset !== 0) {
+        void onMove(span.startHour + offset, span.endHour + offset);
+      } else if (!dragged) {
+        onClick();
+      }
+    }
+    target.addEventListener("pointermove", onPointerMove);
+    target.addEventListener("pointerup", onPointerUp);
+    target.addEventListener("pointercancel", end);
+    target.addEventListener("lostpointercapture", end);
+  }
+
+  return {
+    /** Px from the top of the grid, following a drag in progress. */
+    top: (span.startHour - START_HOUR + (dragOffset ?? 0)) * HOUR_HEIGHT,
+    /** Px; at least 20. */
+    height: Math.max(20, (span.endHour - span.startHour) * HOUR_HEIGHT),
+    dragging: dragOffset !== null,
+    startDrag,
+  };
+}

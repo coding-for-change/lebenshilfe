@@ -862,6 +862,62 @@ describeInEachTimeZone(
   },
 );
 
+// A drag the browser cancels (pointercancel: a system gesture, a palm on a
+// tablet, the app losing the pointer; or the pointer capture lost before the
+// release) is not a drop. The block goes back to where it was and nothing is
+// saved, like a drag that is dragged back. Nor is it a click.
+describeInEachTimeZone("KinderWeekCalendar, a drag the browser cancels", () => {
+  describe.each([
+    ["a Stundenplan block", [] as SerializedWorkEvent[]],
+    [
+      "a Stundenplan block with an Einsatz",
+      [einsatz("2026-10-19", "08:00", "12:00")],
+    ],
+  ])("%s", (_name, workEvents) => {
+    it.each([
+      ["pointercancel", fireEvent.pointerCancel],
+      ["lostpointercapture", fireEvent.lostPointerCapture],
+    ])(
+      "goes back and saves nothing on %s, and the next drag moves it once",
+      async (_event, cancel) => {
+        const { desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
+          schedules: [schedule(0, "08:00", "12:00")],
+          workEvents,
+        });
+        if (workEvents.length > 0) {
+          await within(desktopColumn(desktop, 0)).findByText("Testperson Eins");
+        }
+        const block = desktopBlock(desktop, "08:00–12:00");
+        const top = block.style.top;
+
+        fireEvent.pointerDown(block, { ...MOUSE, clientY: 200 });
+        fireEvent.pointerMove(block, { ...MOUSE, clientY: 200 + HOUR_HEIGHT });
+        cancel(block, MOUSE);
+
+        expect(actions.updateScheduleAction).not.toHaveBeenCalled();
+        expect(onChanged).not.toHaveBeenCalled();
+        expect(toast.success).not.toHaveBeenCalled();
+        expect(block.style.top).toBe(top);
+
+        // A press the browser cancels is no click: no delete popover.
+        fireEvent.pointerDown(block, { ...MOUSE, clientY: 200 });
+        cancel(block, MOUSE);
+        expect(screen.queryByRole("button", { name: "Löschen" })).toBeNull();
+
+        // Nothing of the cancelled drags is left over: the next drag saves
+        // its own move, once.
+        drag(block, [200, 200 + 2 * HOUR_HEIGHT]);
+        expect(actions.updateScheduleAction).toHaveBeenCalledTimes(1);
+        expect(actions.updateScheduleAction).toHaveBeenCalledWith(
+          "schedule-0",
+          { weekday: 0, startTime: "10:00", endTime: "14:00" },
+        );
+        expect(actions.deleteScheduleAction).not.toHaveBeenCalled();
+      },
+    );
+  });
+});
+
 describeInEachTimeZone(
   "KinderWeekCalendar, dates around a change of summer time",
   () => {

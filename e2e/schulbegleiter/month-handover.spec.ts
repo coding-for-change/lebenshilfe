@@ -87,13 +87,18 @@ test("the month is handed over once the correction is signed, and is locked then
     staleEntry.getByRole("button", { name: "Löschen" }),
   ).toBeVisible();
 
-  // Now the teacher signs the month.
+  // Now the teacher signs the month. The dialog's form is there first: no
+  // alert in a dialog that is still opening would prove nothing.
   await handOver.click();
+  const supervisor = handover.getByLabel("Name Lehrkraft");
+  await expect(supervisor).toBeVisible();
   await expect(handover.getByRole("alert")).toHaveCount(0);
-  await handover.getByLabel("Name Lehrkraft").fill("Frau Meier");
-  await handover
-    .getByRole("button", { name: "Weiter zur Unterschrift" })
-    .click();
+  await supervisor.fill("Frau Meier");
+  const toSignature = handover.getByRole("button", {
+    name: "Weiter zur Unterschrift",
+  });
+  await expect(toSignature).toBeEnabled();
+  await toSignature.click();
   await signDialog(page, month);
   await expect(page.getByText("Monat freigegeben.")).toBeVisible();
   const done = page.getByRole("dialog", { name: "Monat freigegeben" });

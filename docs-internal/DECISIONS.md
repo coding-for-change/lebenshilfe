@@ -610,6 +610,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Not recorded yet.
 - **Status:** Kept as is; the alternative is described in [#460].
 
+### A Google Maps consent and its withdrawal at the same moment count as "not granted"
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** The newest Google Maps decision counts. When two decisions share the newest millisecond (a double click, two open tabs) and one of them is a withdrawal, the answer is "not granted", whichever of the two was recorded first. Two grants at the same moment count as granted, and a decision one millisecond later counts as usual. No new column or migration: on a tie, the query sorts a withdrawal first.
+- **Why:** A withdrawal must work as easily as the consent was given (Art. 7(3) DSGVO), so it is never ignored. A grant lost to a tie needs one more click.
+- **Status:** Built in #TBD ([#444]).
+
 ## 9. Development rules
 
 [AGENTS.md] spells out the rules and how CI enforces them. These entries record what was decided, and why.
@@ -918,6 +925,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#424]: https://github.com/coding-for-change/lebenshilfe/issues/424
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
 [#432]: https://github.com/coding-for-change/lebenshilfe/issues/432
+[#444]: https://github.com/coding-for-change/lebenshilfe/issues/444
 [#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
 [#452]: https://github.com/coding-for-change/lebenshilfe/issues/452
 [#453]: https://github.com/coding-for-change/lebenshilfe/issues/453

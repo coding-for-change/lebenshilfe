@@ -351,7 +351,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 ### The person field of a new Zuweisung or Vertretung starts empty
 
 - **Date:** 2026-12-22
-- **Decision:** In a child's calendar, the Schulbegleiter field of "Neue Zuweisung" and the Vertreter field of "Vertretung eintragen" start empty ("Schulbegleiter wählen…", "Wer vertritt?"). The list stays alphabetical. "Anlegen" without a choice saves nothing and says "Bitte Schulbegleiter wählen." or "Bitte den Vertreter wählen.". Editing an existing Vertretung still opens with its substitute.
+- **Decision:** In a child's calendar, the Schulbegleiter field of "Neue Zuweisung" and the Vertreter field of "Vertretung eintragen" start empty ("Schulbegleiter wählen…", "Wer vertritt?"). The list's order doesn't change: newest Schulbegleiter first, as `listProfiles()` returns them, so the person preselected before was the most recently added one. "Anlegen" without a choice saves nothing and says "Bitte Schulbegleiter wählen." or "Bitte den Vertreter wählen.". Editing an existing Vertretung still opens with its substitute.
 - **Why:** The field showed the first name in the list, so an admin who saved without looking planned that person by accident.
 - **Status:** Built in [#566].
 

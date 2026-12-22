@@ -328,14 +328,14 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-22
 - **Decision:** An own entry the Schulbegleiter adds or withdraws at the moment their month is handed over, say from an old tab on another device, is either in the month the teacher signs, or refused with the month lock's message ("Der Monat wurde bereits an die Lehrkraft übergeben und ist gesperrt."). That holds for work, indirect, pool and sick entries, withdrawing one, a Vertretung with a matched name and its undo. Each write locks the entry's child or pool first, as every write of such an entry does, then the person's user row (the hand-over's lock), and checks the month there. The hand-over lock comes second, not first: an admin's new entry for the same child takes the child's lock first and reaches the person's row afterwards, so the other order would let the two block each other, and one of them would fail.
 - **Why:** A handed-over month should not change behind the teacher's signature ([#526]). The order keeps the lock from adding a deadlock (like [#527]).
-- **Status:** Built in #TBD.
+- **Status:** Built in [#586].
 
 ### The teacher signs the month as the hand-over dialog showed it
 
 - **Date:** 2026-12-22
 - **Decision:** The hand-over sends the month's entries the dialog counted, each with its version (its `updatedAt`), as a confirmation does ([#503]). The server hands the month over only while the month's live entries are exactly those, each unchanged: none added, withdrawn, deleted or changed since the page loaded them. It checks before the signature image is uploaded, and again under the hand-over lock, so an entry saved at that moment is caught too, even when the total stays the same (an entry withdrawn and recorded again with the same times). Otherwise nothing is signed, the image is deleted again, and the dialog closes with "Die Einträge dieses Monats haben sich geändert, seit die Freigabe geöffnet wurde. Es wurde nichts unterschrieben. Bitte öffnen Sie die Freigabe erneut und prüfen Sie die neue Summe."; the page loads the month again, so the dialog, opened again, shows the new total.
 - **Why:** A signature must only cover what the person signing saw ([#491], [#524]). The total alone could stay the same while the entries behind it changed.
-- **Status:** Built in #TBD.
+- **Status:** Built in [#586].
 
 ### Confirming an admin's correction works in a handed-over month
 
@@ -416,7 +416,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-22
 - **Decision:** An admin assigns a Vertretung request only as a Vertretung, and an indirect-service request only as indirect service. The Vertretung's assignment refuses an indirect-service request ("Antrag ist keine Vertretung.") and changes nothing, as the indirect service's assignment already refused a Vertretung request ("Antrag ist keine indirekte Leistung.").
 - **Why:** Assigned as a Vertretung, an indirect-service request became direct work with Vertretung blocks (which give the Schulbegleiter the child's calendar for that day) and lost its note ([#463]).
-- **Status:** Built in #TBD.
+- **Status:** Built in [#586].
 
 ## 5. Master data
 
@@ -1019,3 +1019,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568
 [#572]: https://github.com/coding-for-change/lebenshilfe/pull/572
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
+[#586]: https://github.com/coding-for-change/lebenshilfe/pull/586

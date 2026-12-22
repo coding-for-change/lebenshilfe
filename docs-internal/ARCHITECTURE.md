@@ -101,6 +101,7 @@ The Hauptadmin can download a machine-readable copy of everything the app holds 
 
 - **No personal data.** Before a line is written, pino removes the fields listed in `REDACT_PATHS`: names, emails, notes, addresses, passwords, tokens, signature images and their storage keys.
 - **Errors by name and code.** Code that logs an error passes it as `err`, or only its name and code (`errorFields`), never its message, which can hold the call's arguments. A Prisma error's details from the database (`meta`, `driverAdapterError`, `originalMessage`) are removed wherever the error sits in the line: Prisma 7 puts MySQL's own message there, and it quotes the refused value, for a duplicate email the email. `serverAction` logs a value too long for its column with the model and the column only.
+- **Query values stay out of the database driver's errors.** By default the `mariadb` driver adds a failed query's values to its error, after the SQL text; the connection settings in `src/lib/database-url.ts` turn that off (`logParam: false`), so the error names the SQL text alone.
 
 ## What lint enforces
 

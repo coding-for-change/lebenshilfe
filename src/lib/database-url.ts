@@ -39,6 +39,17 @@ const POOL_SETTINGS = {
   idleTimeout: 300,
 } satisfies ConnectionSettings;
 
+/**
+ * Query values stay out of the driver's errors. By default (logParam true,
+ * though the driver's types say false) the driver adds a failed query's
+ * values to its error, after the SQL text: to the message and to the `sql`
+ * field. The values can be health data about children, and errors end up in
+ * logs. With logParam false the error names the SQL text alone.
+ */
+const ERROR_SETTINGS = {
+  logParam: false,
+} satisfies ConnectionSettings;
+
 /** The query parameters of DATABASE_URL that the app reads. */
 const TLS_PARAMETERS = ["sslaccept", "sslcert"];
 
@@ -222,5 +233,6 @@ export function connectionSettings(url: string): ConnectionSettings {
     database,
     ...tlsSettings(parsed.searchParams, host),
     ...POOL_SETTINGS,
+    ...ERROR_SETTINGS,
   };
 }

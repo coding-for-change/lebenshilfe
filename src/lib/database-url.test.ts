@@ -11,10 +11,11 @@ import { connectionSettings } from "@/lib/database-url";
 // function (tests/unit/prisma-config.test.ts).
 
 /** The settings every connection gets, whatever the URL (see database-url.ts). */
-const POOL = {
+const ALWAYS = {
   connectTimeout: 5_000,
   minimumIdle: 0,
   idleTimeout: 300,
+  logParam: false,
 };
 
 const URL_WITHOUT_TLS = "mysql://app:secret@db/lebenshilfe";
@@ -40,7 +41,7 @@ describe("connectionSettings", () => {
       password: "secret",
       database: "lebenshilfe",
       allowPublicKeyRetrieval: true,
-      ...POOL,
+      ...ALWAYS,
     });
   });
 
@@ -167,7 +168,7 @@ describe("connectionSettings", () => {
         database: "lebenshilfe",
         ssl: { rejectUnauthorized: false },
         allowPublicKeyRetrieval: false,
-        ...POOL,
+        ...ALWAYS,
       });
     });
 
@@ -309,6 +310,18 @@ describe("connectionSettings", () => {
     ).toThrow(
       "DATABASE_URL has query parameters that the app does not read: connection_limit, socket, sslidentity, sslpassword, ssl. It reads only sslaccept and sslcert (TLS); the other connection settings are in src/lib/database-url.ts.",
     );
+  });
+
+  // By default the driver adds a failed query's values to its error, and they
+  // can be health data about children (tests/db/driver-errors.test.ts).
+  it("keeps query values out of the driver's errors, with or without TLS", () => {
+    for (const url of [
+      URL_WITHOUT_TLS,
+      `${URL_WITHOUT_TLS}?sslaccept=accept_invalid_certs`,
+      `${URL_WITHOUT_TLS}?sslaccept=strict`,
+    ]) {
+      expect(connectionSettings(url).logParam).toBe(false);
+    }
   });
 
   it("never repeats the password or the values of the URL in its errors", () => {

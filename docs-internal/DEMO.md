@@ -97,6 +97,11 @@ Nur bewusst und nur durch die Infrastruktur, nie durch einen Deploy:
    infra-v2), 12 bis 128 Zeichen wie jedes Passwort der App.
 3. Deployen oder den Container neu starten. Der Seed füllt die leere Datenbank.
 
+Zwischen Schritt 1 und 3 darf nichts in die Datenbank schreiben. Schon ein
+fehlgeschlagener Login auf der noch laufenden Demo (ein Zähler des
+Rate-Limits, ein Eintrag im Audit-Log) macht sie wieder „nicht leer“, und der
+Seed überspringt sie. Am sichersten die Demo dafür stoppen.
+
 Fehlt das Passwort oder ist es zu kurz oder zu lang, verweigert der Seed eine
 leere Datenbank mit einer klaren Meldung, schreibt nichts, und der Container
 startet nicht. Bricht der Seed mittendrin ab (etwa weil der Passwort-Check von

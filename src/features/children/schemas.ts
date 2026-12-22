@@ -246,12 +246,18 @@ export const EMPTY_CHILD_FORM: ChildWizardFormState = {
   kostentraegerId: null,
 };
 
-/** Parses a raw hours input string to a number, or null when empty/invalid. */
+/**
+ * Reads an approved-hours field: an empty field is "no hours" (null), and a
+ * number is returned as typed. A negative number stays negative, so the
+ * schema refuses it with its message ("Stunden dürfen nicht negativ sein.")
+ * instead of saving "no hours" in its place (#443). Text that is no number
+ * can't come from the number field, which passes an empty value for it.
+ */
 export function parseHoursInput(raw: string): number | null {
   const trimmed = raw.trim();
   if (trimmed === "") return null;
   const value = Number(trimmed);
-  return Number.isFinite(value) && value >= 0 ? value : null;
+  return Number.isFinite(value) ? value : null;
 }
 
 /** An entry's note, which the admin's dialog calls "Hinweis" (#401). */

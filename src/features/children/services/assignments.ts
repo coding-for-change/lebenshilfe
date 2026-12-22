@@ -1,6 +1,6 @@
 import "server-only";
 
-import { prisma } from "@/lib/prisma";
+import { prisma, withTransaction, type Db } from "@/lib/prisma";
 import { formatIsoDateUtc } from "@/lib/utils";
 import type { AssignmentSource } from "@/lib/assignments";
 
@@ -13,15 +13,18 @@ const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
  * it); earlier versions, and so past weeks, stay untouched. No blocks = no
  * longer assigned from then on.
  */
-export async function saveAssignmentPlanVersion(data: {
-  childId: string;
-  profileId: string;
-  validFrom: string;
-  blocks: { weekday: number; startTime: string; endTime: string }[];
-}) {
+export async function saveAssignmentPlanVersion(
+  data: {
+    childId: string;
+    profileId: string;
+    validFrom: string;
+    blocks: { weekday: number; startTime: string; endTime: string }[];
+  },
+  db?: Db,
+) {
   const { childId, profileId } = data;
   const validFrom = isoToDate(data.validFrom);
-  return prisma.$transaction(async (tx) => {
+  return withTransaction(db, async (tx) => {
     await tx.assignmentPlan.deleteMany({
       where: { childId, profileId, validFrom: { gte: validFrom } },
     });
@@ -34,12 +37,10 @@ export async function saveAssignmentPlanVersion(data: {
         profileId,
         validFrom,
         blocks: {
-          // Tandem is no longer set (the column stays for older data).
           create: data.blocks.map((b) => ({
             ...b,
             childId,
             profileId,
-            tandem: false,
           })),
         },
       },
@@ -67,15 +68,18 @@ export async function listAssignmentPlanVersionsFrom(
  * Replaces one Schulbegleiter's Zuweisung with a child on one date (no
  * blocks = not there that day).
  */
-export async function setAssignmentDay(data: {
-  childId: string;
-  profileId: string;
-  date: string;
-  blocks: { startTime: string; endTime: string }[];
-}) {
+export async function setAssignmentDay(
+  data: {
+    childId: string;
+    profileId: string;
+    date: string;
+    blocks: { startTime: string; endTime: string }[];
+  },
+  db?: Db,
+) {
   const { childId, profileId } = data;
   const date = isoToDate(data.date);
-  return prisma.$transaction(async (tx) => {
+  return withTransaction(db, async (tx) => {
     const day = await tx.assignmentDay.upsert({
       where: { childId_profileId_date: { childId, profileId, date } },
       create: { childId, profileId, date },
@@ -96,8 +100,9 @@ export async function deleteAssignmentDay(
   childId: string,
   profileId: string,
   dateIso: string,
+  db: Db = prisma,
 ) {
-  await prisma.assignmentDay.deleteMany({
+  await db.assignmentDay.deleteMany({
     where: { childId, profileId, date: isoToDate(dateIso) },
   });
 }
@@ -117,6 +122,7 @@ export type AssignmentSourceWithProfile = AssignmentSource & {
 export async function loadAssignmentSources(
   where: { childIds?: string[]; profileId?: string; userId?: string },
   range?: { from: Date; to: Date },
+  db: Db = prisma,
 ): Promise<AssignmentSourceWithProfile[]> {
   if (where.childIds?.length === 0) return [];
   const scope = {
@@ -125,7 +131,7 @@ export async function loadAssignmentSources(
     ...(where.userId ? { profile: { userId: where.userId } } : {}),
   };
   const [plans, days] = await Promise.all([
-    prisma.assignmentPlan.findMany({
+    db.assignmentPlan.findMany({
       where: {
         ...scope,
         ...(range ? { validFrom: { lte: range.to } } : {}),
@@ -136,7 +142,7 @@ export async function loadAssignmentSources(
       },
       orderBy: { validFrom: "asc" },
     }),
-    prisma.assignmentDay.findMany({
+    db.assignmentDay.findMany({
       where: {
         ...scope,
         ...(range ? { date: { gte: range.from, lte: range.to } } : {}),

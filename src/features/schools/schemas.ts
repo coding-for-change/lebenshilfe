@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { SHORT_TEXT_MAX_LENGTH, tooLong } from "@/lib/text-limits";
 
-const optionalString = (max: number) =>
+const optionalString = (max: number, message: string) =>
   z
     .string()
     .trim()
-    .max(max, "Eingabe ist zu lang.")
+    .max(max, message)
     .transform((v) => (v === "" ? null : v))
     .nullable()
     .optional();
@@ -13,9 +14,18 @@ const optionalString = (max: number) =>
 // and the holiday plan are optional. Kept WITHOUT `.default()` so `.partial()`
 // (update) can't inject values for untouched columns.
 export const SchoolFieldsSchema = z.object({
-  name: z.string().trim().min(1, "Schulname fehlt.").max(200),
-  address: optionalString(2000),
-  placeId: z.string().trim().max(300).nullable().optional(),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Schulname fehlt.")
+    .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Schulname")),
+  address: optionalString(SHORT_TEXT_MAX_LENGTH, tooLong("Die Schuladresse")),
+  placeId: z
+    .string()
+    .trim()
+    .max(SHORT_TEXT_MAX_LENGTH, tooLong("Die Google-Place-ID"))
+    .nullable()
+    .optional(),
   lat: z.number().nullable().optional(),
   lng: z.number().nullable().optional(),
   holidayPlanId: z.string().min(1).nullable().optional(),

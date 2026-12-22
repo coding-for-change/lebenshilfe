@@ -1,13 +1,20 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import fontkit from "@pdf-lib/fontkit";
 import {
   PDFDocument,
-  StandardFonts,
   rgb,
   type PDFFont,
   type PDFImage,
   type PDFPage,
 } from "pdf-lib";
 import { formatHoursDe } from "../format";
-import type { ExportDocument, ExportMonth } from "../schemas";
+import type {
+  ExportDay,
+  ExportDocument,
+  ExportMonth,
+  MissingSignature,
+} from "../schemas";
 
 const PAGE_WIDTH = 595.28; // A4 portrait
 const PAGE_HEIGHT = 841.89;
@@ -45,19 +52,55 @@ const WEEKEND = rgb(0.95, 0.95, 0.95);
 const HEADER_BG = rgb(0.85, 0.85, 0.85);
 const TEXT = rgb(0.1, 0.1, 0.1);
 
-/** Maps text into the WinAnsi range that pdf-lib's standard fonts support. */
+/** Space between two signatures in one cell. */
+const SIGNATURE_GAP = 2;
+
+/**
+ * Noto Sans, regular and bold (SIL Open Font License 1.1, see fonts/OFL.txt).
+ * It has the letters of the Latin, Greek and Cyrillic alphabets, so names and
+ * notes print as stored (#413); pdf-lib's standard fonts know only the
+ * Western European ones. A letter of another script prints as an empty box.
+ * Read through `process.cwd()`, which Next.js's file tracing follows into the
+ * standalone build; next.config.ts also names the files.
+ */
+async function readFonts(): Promise<[Buffer, Buffer]> {
+  return Promise.all([
+    readFile(
+      join(
+        process.cwd(),
+        "src/features/kostentraeger-export/render/fonts/NotoSans-Regular.ttf",
+      ),
+    ),
+    readFile(
+      join(
+        process.cwd(),
+        "src/features/kostentraeger-export/render/fonts/NotoSans-Bold.ttf",
+      ),
+    ),
+  ]);
+}
+
+/**
+ * Text for one line of a cell: line breaks and tabs become one space, and
+ * control and format characters, which print nothing, are dropped. A letter
+ * stored as base letter and separate accent ("u" and a diaeresis) becomes the
+ * one letter ("ü"): pdf-lib places no accents, so drawn apart the accent
+ * would land on the next letter. Every other character prints as stored.
+ */
 function pdfText(value: string): string {
   return value
-    .replace(/[‐-―−]/g, "-")
-    .replace(/[‘’‚‛′]/g, "'")
-    .replace(/[“”„‟]/g, '"')
-    .replace(/…/g, "...")
+    .normalize("NFC")
     .replace(/\s+/g, " ")
-    .replace(/[^ -~¡-ÿ]/g, "")
+    .replace(/[\p{Cc}\p{Cf}]/gu, "")
     .trim();
 }
 
-/** Truncates text with an ellipsis so it fits within `maxWidth`. */
+/**
+ * Truncates text with "..." so it fits within `maxWidth`: the longest start
+ * of the text that fits, at least one character. A binary search, as every
+ * measurement lays out the text in the embedded font, and a day's notes can
+ * be long (all of the day's entries, joined).
+ */
 function fit(
   text: string,
   font: PDFFont,
@@ -65,14 +108,19 @@ function fit(
   maxWidth: number,
 ): string {
   if (font.widthOfTextAtSize(text, size) <= maxWidth) return text;
-  let truncated = text;
-  while (
-    truncated.length > 1 &&
-    font.widthOfTextAtSize(`${truncated}...`, size) > maxWidth
-  ) {
-    truncated = truncated.slice(0, -1);
+  let fits = 1;
+  let tooLong = text.length;
+  while (tooLong - fits > 1) {
+    const length = Math.floor((fits + tooLong) / 2);
+    if (
+      font.widthOfTextAtSize(`${text.slice(0, length)}...`, size) <= maxWidth
+    ) {
+      fits = length;
+    } else {
+      tooLong = length;
+    }
   }
-  return `${truncated}...`;
+  return `${text.slice(0, fits)}...`;
 }
 
 function drawCell(
@@ -108,27 +156,66 @@ function drawCell(
   });
 }
 
-/** Draws a signature image scaled to fit inside the cell box, centred. */
-function drawSignature(
+/**
+ * Draws a day's signatures side by side in the cell box (#413). Each gets an
+ * equal share of the cell's width, and is scaled down to fit its share and
+ * the row's height, centred in it. One signature fills the whole cell.
+ */
+function drawSignatures(
   page: PDFPage,
-  image: PDFImage,
+  images: PDFImage[],
   x: number,
   y: number,
   cellWidth: number,
 ): void {
-  const scale = Math.min(
-    (cellWidth - 6) / image.width,
-    (ROW_HEIGHT - 4) / image.height,
-    1,
-  );
-  const width = image.width * scale;
-  const height = image.height * scale;
-  page.drawImage(image, {
-    x: x + (cellWidth - width) / 2,
-    y: y + (ROW_HEIGHT - height) / 2,
-    width,
-    height,
+  const share =
+    (cellWidth - 6 - SIGNATURE_GAP * (images.length - 1)) / images.length;
+  images.forEach((image, index) => {
+    const scale = Math.min(
+      share / image.width,
+      (ROW_HEIGHT - 4) / image.height,
+      1,
+    );
+    const width = image.width * scale;
+    const height = image.height * scale;
+    const shareX = x + 3 + index * (share + SIGNATURE_GAP);
+    page.drawImage(image, {
+      x: shareX + (share - width) / 2,
+      y: y + (ROW_HEIGHT - height) / 2,
+      width,
+      height,
+    });
   });
+}
+
+/** The signatures of a PDF: the images it can draw, and what it can't. */
+type SignatureColumn = {
+  images: Map<string, PDFImage>;
+  /** Filled while the pages are drawn. */
+  missing: MissingSignature[];
+};
+
+/**
+ * The images of a day's signatures that can be drawn. The others go into
+ * `missing`, so the admin is told (#94).
+ */
+function daySignatureImages(
+  day: ExportDay,
+  signatures: SignatureColumn,
+): PDFImage[] {
+  const images: PDFImage[] = [];
+  for (const signature of day.signatures) {
+    const image = signatures.images.get(signature.key);
+    if (image) {
+      images.push(image);
+    } else {
+      signatures.missing.push({
+        date: day.iso,
+        schulbegleiterName: signature.schulbegleiterName,
+      });
+    }
+  }
+  return images;
 }
 
 function drawMonthPage(
@@ -137,9 +224,9 @@ function drawMonthPage(
   month: ExportMonth,
   font: PDFFont,
   bold: PDFFont,
-  columns: Column[],
-  signatures: Map<string, PDFImage>,
+  signatures: SignatureColumn | null,
 ): void {
+  const columns = signatures ? COLUMNS_WITH_SIGNATURE : COLUMNS;
   const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
   let cursorY = PAGE_HEIGHT - MARGIN;
 
@@ -218,9 +305,13 @@ function drawMonthPage(
     });
   };
 
-  const signatureColumn = columns.length === 7 ? columns[6] : null;
+  const signatureWidth = COLUMNS_WITH_SIGNATURE[6].width;
   const signatureX =
-    MARGIN + columns.slice(0, 6).reduce((sum, column) => sum + column.width, 0);
+    MARGIN +
+    COLUMNS_WITH_SIGNATURE.slice(0, 6).reduce(
+      (sum, column) => sum + column.width,
+      0,
+    );
 
   for (const day of month.days) {
     drawRow(
@@ -236,11 +327,14 @@ function drawMonthPage(
       font,
       day.isWeekend ? WEEKEND : undefined,
     );
-    if (signatureColumn && day.signatureKey) {
-      const image = signatures.get(day.signatureKey);
-      if (image) {
-        drawSignature(page, image, signatureX, rowY, signatureColumn.width);
-      }
+    if (signatures) {
+      drawSignatures(
+        page,
+        daySignatureImages(day, signatures),
+        signatureX,
+        rowY,
+        signatureWidth,
+      );
     }
   }
 
@@ -287,31 +381,68 @@ function drawMonthPage(
 }
 
 /**
+ * Embeds the signature images the document draws, and no others: a sheet of
+ * "Pro Schulbegleiter" holds only its Schulbegleiter's signatures. An image
+ * that was not downloaded, or is not a readable PNG, is left out; the pages
+ * report it as missing.
+ */
+async function embedSignatureImages(
+  pdf: PDFDocument,
+  doc: ExportDocument,
+  downloaded: Map<string, Buffer>,
+): Promise<Map<string, PDFImage>> {
+  const images = new Map<string, PDFImage>();
+  for (const month of doc.months) {
+    for (const day of month.days) {
+      for (const { key } of day.signatures) {
+        const bytes = downloaded.get(key);
+        if (images.has(key) || !bytes) continue;
+        try {
+          images.set(key, await pdf.embedPng(bytes));
+        } catch {
+          // Not a readable image: the export goes on without it (#94).
+        }
+      }
+    }
+  }
+  return images;
+}
+
+/** A rendered PDF, and the signatures it should show but doesn't. */
+export type RenderedPdf = {
+  bytes: Buffer;
+  missingSignatures: MissingSignature[];
+};
+
+/**
  * Renders the Einsatznachweis as a PDF, one page per month. When `signatures`
- * is provided, an extra "Unterschrift" column shows each day's signature.
+ * (the downloaded images, by key) is provided, an extra "Unterschrift"
+ * column shows each day's signatures, and `missingSignatures` lists those
+ * that could not be drawn.
  */
 export async function renderPdf(
   doc: ExportDocument,
   signatures?: Map<string, Buffer>,
-): Promise<Buffer> {
+): Promise<RenderedPdf> {
   const pdf = await PDFDocument.create();
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  pdf.registerFontkit(fontkit);
+  const [regular, boldBytes] = await readFonts();
+  // Subsets: only the letters the file prints are embedded, a few KB instead
+  // of the fonts' 620 KB each. The files are Noto's hinted build: fontkit
+  // writes a broken subset of the unhinted one, whose letters then print as
+  // nothing (tests/pdf.ts checks every letter's outline).
+  const font = await pdf.embedFont(regular, { subset: true });
+  const bold = await pdf.embedFont(boldBytes, { subset: true });
 
-  const embedded = new Map<string, PDFImage>();
-  if (signatures) {
-    for (const [key, bytes] of signatures) {
-      try {
-        embedded.set(key, await pdf.embedPng(bytes));
-      } catch {
-        // Skip an unreadable signature rather than failing the whole export.
-      }
-    }
-  }
-  const columns = signatures ? COLUMNS_WITH_SIGNATURE : COLUMNS;
+  const signatureColumn: SignatureColumn | null = signatures
+    ? { images: await embedSignatureImages(pdf, doc, signatures), missing: [] }
+    : null;
 
   for (const month of doc.months) {
-    drawMonthPage(pdf, doc, month, font, bold, columns, embedded);
+    drawMonthPage(pdf, doc, month, font, bold, signatureColumn);
   }
-  return Buffer.from(await pdf.save());
+  return {
+    bytes: Buffer.from(await pdf.save()),
+    missingSignatures: signatureColumn?.missing ?? [],
+  };
 }

@@ -8,7 +8,7 @@ import boundariesPlugin from "eslint-plugin-boundaries";
 const rootDir = import.meta.dirname;
 
 // ---------------------------------------------------------------------------
-// Architecture boundaries (AGENTS.md §2–3, issue #98)
+// Architecture boundaries (AGENTS.md §2, issue #98)
 //
 // eslint-plugin-boundaries v7: element descriptors only match folders, so
 // single-file layers (facade.ts, actions.ts, schemas.ts, index.ts) are
@@ -453,6 +453,9 @@ const eslintConfig = defineConfig([
     // Lint fixtures: tests/lint/*.test.ts lints them as if they were in src/
     // (deliberately broken imports, device-local time).
     "tests/lint/fixtures/**",
+    // Playwright output (npm run test:e2e).
+    "test-results/**",
+    "playwright-report/**",
   ]),
   eslintConfigPrettier,
   {

@@ -19,6 +19,7 @@ import {
   decide,
   EditMismatch,
   entriesOf,
+  findingOf,
   guardSection,
   isGuarded,
   LEVELS,
@@ -36,6 +37,7 @@ import {
 import {
   getopt,
   parseShell,
+  promptText,
   ShellSyntaxError,
   simpleCommands,
 } from "./dependency-guard.mjs";
@@ -178,7 +180,10 @@ function expectAsked(call, what, read = readFile, committed = null) {
     hookEventName: "PreToolUse",
     permissionDecision: "ask",
   });
-  expect(answer.permissionDecisionReason).toContain(`this call ${what}`);
+  expect(answer.additionalContext).toContain(`this call ${what}`);
+  expect(answer.permissionDecisionReason).toMatch(
+    /^[A-Z].*\. Approve only if Claude has explained this change in the chat first\.$/,
+  );
   // ... and denied where no one would be asked.
   const denied = hook(
     call,
@@ -188,6 +193,21 @@ function expectAsked(call, what, read = readFile, committed = null) {
   )?.hookSpecificOutput;
   expect(denied.permissionDecision).toBe("deny");
   expect(denied.permissionDecisionReason).toContain(`this call ${what}`);
+  return answer.permissionDecisionReason;
+}
+
+/**
+ * Asserts a shell command is refused in every mode, as one that writes
+ * `target` itself, and told to use the Edit tool.
+ */
+function expectRefused(call, target, how = "from the shell") {
+  for (const mode of ["default", "auto", "bypassPermissions"]) {
+    expect(hook(call, mode)?.hookSpecificOutput).toEqual({
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: `Refused by the Server Action guard hook (.claude/hooks/action-guards-guard.mjs): this call writes ${target} ${how}. Change this file with the Edit tool, so the developer sees a short, readable diff.`,
+    });
+  }
 }
 
 const expectAllowed = (call, read = readFile, committed = null) => {
@@ -204,19 +224,17 @@ describe("permission modes", () => {
   );
 
   it.each([["default"], ["plan"], ["auto"], [undefined]])(
-    "asks the user in %s mode, with the risks",
+    "asks the user in %s mode, in plain words with the risk",
     (mode) => {
       const answer = hook(call, mode);
       expect(Object.keys(answer)).toEqual(["hookSpecificOutput"]);
       expect(answer.hookSpecificOutput).toEqual({
         hookEventName: "PreToolUse",
         permissionDecision: "ask",
-        permissionDecisionReason: expect.stringMatching(
-          /^Server Action guards: this call loosens "deleteChildAction" under "src\/features\/children\/actions\.ts" from requireAdmin to requireAuth in scripts\/action-guards\.json\. A weaker entry .* lets more people call a Server Action.*See AGENTS\.md, section 8\.$/,
-        ),
-        additionalContext: expect.stringContaining(
-          "If you have not explained it in the chat yet, do it now",
-        ),
+        permissionDecisionReason:
+          "Changes the guard of the Server Action `deleteChildAction` (requireAdmin to requireAuth) in scripts/action-guards.json. More people could then call the action, and it may read or change other people's data, including data about children. Approve only if Claude has explained this change in the chat first.",
+        additionalContext:
+          'The guard asked because this call loosens "deleteChildAction" under "src/features/children/actions.ts" from requireAdmin to requireAuth in scripts/action-guards.json. If you have not explained it in the chat yet, do it now: which action gets weaker, who can call it then, why, and the risks (AGENTS.md, section 8). Record only an approval the user gave, with their GitHub login.',
       });
     },
   );
@@ -243,15 +261,56 @@ describe("permission modes", () => {
     },
   );
 
-  it("respond() puts what the call does into the answer", () => {
-    expect(respond("plan", "does x").hookSpecificOutput).toMatchObject({
+  it("respond() asks in plain words, and tells Claude what the call does", () => {
+    const finding = {
+      decision: "ask",
+      why: "does x",
+      say: { text: "Does x." },
+      risk: "X is risky.",
+      context: "Explain x.",
+    };
+    expect(respond("plan", finding).hookSpecificOutput).toEqual({
+      hookEventName: "PreToolUse",
       permissionDecision: "ask",
-      permissionDecisionReason: expect.stringContaining("this call does x."),
+      permissionDecisionReason:
+        "Does x. X is risky. Approve only if Claude has explained this change in the chat first.",
+      additionalContext: "Explain x.",
     });
-    expect(respond("dontAsk", "does x").hookSpecificOutput).toMatchObject({
+    expect(respond("dontAsk", finding).hookSpecificOutput).toMatchObject({
       permissionDecision: "deny",
       permissionDecisionReason: expect.stringContaining("this call does x."),
     });
+  });
+
+  it("says one finding as the dependency guard's promptText() does", () => {
+    for (const each of [
+      call,
+      bash("git checkout -- scripts/action-guards.json"),
+      bash("git stash pop && cat AGENTS.md"),
+      bash("touch AGENTS.md"),
+    ]) {
+      const finding = findingOf(
+        { ...each, cwd: ROOT, permission_mode: "default" },
+        { readFile, readCommitted: () => null },
+      );
+      expect(
+        respond("default", finding).hookSpecificOutput.permissionDecisionReason,
+      ).toBe(promptText([finding]));
+    }
+  });
+
+  it("names every action that gets weaker, and an approval record with its own risk", () => {
+    expect(
+      expectAsked(
+        tableWrite({
+          deleteChildAction: "requireAuth",
+          listChildrenAction: { public: "the landing page needs it" },
+        }),
+        'loosens "deleteChildAction" under "src/features/children/actions.ts" from requireAdmin to requireAuth, loosens "listChildrenAction"',
+      ),
+    ).toMatch(
+      /^Changes the guard of the Server Action `deleteChildAction` \(requireAdmin to requireAuth\) and the guard of the Server Action `listChildrenAction` \(requireAuth to public\) in scripts\/action-guards\.json\. More people/,
+    );
   });
 });
 
@@ -444,7 +503,12 @@ describe("the table", () => {
     expect([...entriesOf(TABLE).entries()].slice(0, 2)).toEqual([
       [
         '"deleteChildAction" under "src/features/children/actions.ts"',
-        { value: "requireAdmin", level: "requireAdmin", approval: undefined },
+        {
+          value: "requireAdmin",
+          level: "requireAdmin",
+          approval: undefined,
+          action: "deleteChildAction",
+        },
       ],
       [
         '"listChildrenAction" under "src/features/children/actions.ts"',
@@ -452,6 +516,7 @@ describe("the table", () => {
           value: { guard: "requireAuth", approval: APPROVAL },
           level: "requireAuth",
           approval: APPROVAL,
+          action: "listChildrenAction",
         },
       ],
     ]);
@@ -772,18 +837,20 @@ describe("Bash", () => {
     it("lets a call without a command through", () => {
       expectAllowed({ tool_name: "Bash", tool_input: {} });
       expect(commandChange("")).toBeNull();
-      expect(commandChange("rm AGENTS.md")).toBe(
-        "may change AGENTS.md from the shell, where the guard cannot see what changes",
-      );
+      expect(commandChange("rm AGENTS.md")).toMatchObject({
+        decision: "deny",
+        why: "writes AGENTS.md from the shell",
+      });
     });
   });
 
   describe("writes to guarded files, however they are spelled", () => {
+    // A command that writes a guarded file itself is refused: the change
+    // belongs in an Edit, whose diff the user sees.
     it.each([
       ["echo '{}' > scripts/action-guards.json", "scripts/action-guards.json"],
       ["printf x >> AGENTS.md", "AGENTS.md"],
       ["cat > .claude/settings.json <<'EOF'\n{}\nEOF", ".claude/settings.json"],
-      ["cd .claude && echo '{}' > settings.json", "settings.json"],
       [
         "sed -i '' 's/requireAdmin/requireAuth/' scripts/action-guards.json",
         "scripts/action-guards.json",
@@ -791,10 +858,6 @@ describe("Bash", () => {
       [
         "sed -i.bak s/a/b/ scripts/action-guards.json",
         "scripts/action-guards.json",
-      ],
-      [
-        "cd scripts && perl -pi -e 's/a/b/' action-guards.json",
-        "action-guards.json",
       ],
       [
         "jq '.x = 1' scripts/action-guards.json | sponge scripts/action-guards.json",
@@ -817,27 +880,92 @@ describe("Bash", () => {
       ["rsync -a /tmp/old/ scripts", "scripts"],
       [
         "dd if=/tmp/t.json of=scripts/action-guards.json",
-        "of=scripts/action-guards.json",
+        "scripts/action-guards.json",
       ],
+      ["eval 'echo x > AGENTS.md'", "AGENTS.md"],
+      ["sudo -u root tee AGENTS.md < /tmp/a", "AGENTS.md"],
+      [
+        "ls scripts/action-guards.json | xargs sed -i s/a/b/",
+        "scripts/action-guards.json",
+      ],
+      [
+        "find scripts -name action-guards.json -exec sed -i s/a/b/ {} +",
+        "action-guards.json",
+      ],
+      ["awk -i inplace '{print}' AGENTS.md", "AGENTS.md"],
+      ["yq -i '.jobs' .github/workflows/ci.yml", ".github/workflows/ci.yml"],
+      ["cp /tmp/x scripts/action-guards.*", "scripts/action-guards.*"],
+      [
+        "patch scripts/action-guards.json < /tmp/x.diff",
+        "scripts/action-guards.json",
+      ],
+      ["git show HEAD:AGENTS.md > AGENTS.md", "AGENTS.md"],
+    ])("refuses %j", (command, target) => {
+      expectRefused(bash(command), target);
+    });
+
+    // After a folder change on the line (cd, a shell) the name may be another
+    // file: the guard asks, and refuses only what it is sure of.
+    it.each([
+      ["cd .claude && echo '{}' > settings.json", "settings.json"],
+      [
+        "cd scripts && perl -pi -e 's/a/b/' action-guards.json",
+        "action-guards.json",
+      ],
+      [
+        "bash -c 'echo x > scripts/action-guards.json'",
+        "scripts/action-guards.json",
+      ],
+    ])("asks about %j", (command, target) => {
+      expectAsked(bash(command), `may change ${target} from the shell`);
+    });
+
+    it.each([
+      [
+        "node -e \"require('fs').writeFileSync('scripts/action-guards.json', '{}')\"",
+      ],
+      [
+        "python3 - <<'EOF'\nopen('scripts/action-guards.json', 'w').write('{}')\nEOF",
+      ],
+    ])("refuses inline code that writes a guarded file: %j", (command) => {
+      expectRefused(
+        bash(command),
+        "scripts/action-guards.json",
+        "with inline code",
+      );
+    });
+
+    // A variable the line sets to plain text is that text.
+    it.each([
+      ['F=scripts/action-guards.json; echo x > "$F"'],
+      ['F=scripts/action-guards.json; cp /tmp/x "$F"'],
+      ['export F=scripts/action-guards.json; sed -i s/a/b/ "${F}"'],
+    ])("refuses %j", (command) => {
+      expectRefused(bash(command), "scripts/action-guards.json");
+    });
+
+    it("refuses an awk program that prints into a guarded file", () => {
+      expectRefused(
+        bash("awk '{print > \"AGENTS.md\"}' /tmp/a"),
+        "AGENTS.md",
+        "with inline code",
+      );
+    });
+
+    // What git changes on the way, commands it does not know to only read,
+    // and writes it cannot follow ask.
+    it.each([
       [
         "git checkout origin/main -- scripts/action-guards.json",
         "scripts/action-guards.json",
       ],
       ["git checkout origin/main -- .", "."],
-      ["git -C /repo restore --source=HEAD~3 scripts", "scripts"],
+      ["git -C /repo restore --source=HEAD~3 scripts", "/repo/scripts"],
       [
         "git rm .claude/hooks/action-guards-guard.mjs",
         ".claude/hooks/action-guards-guard.mjs",
       ],
       ["git stash pop && git diff scripts/action-guards.json", "git stash"],
-      [
-        "node -e \"require('fs').writeFileSync('scripts/action-guards.json', '{}')\"",
-        "action-guards.json",
-      ],
-      [
-        "python3 - <<'EOF'\nopen('scripts/action-guards.json', 'w').write('{}')\nEOF",
-        "action-guards.json",
-      ],
       [
         "python3 tools/rewrite.py scripts/action-guards.json",
         "scripts/action-guards.json",
@@ -855,30 +983,19 @@ describe("Bash", () => {
         "bash tools/rewrite.sh scripts/action-guards.json",
         "scripts/action-guards.json",
       ],
-      [
-        "bash -c 'echo x > scripts/action-guards.json'",
-        "scripts/action-guards.json",
-      ],
-      ["eval 'echo x > AGENTS.md'", "AGENTS.md"],
-      ["sudo -u root tee AGENTS.md < /tmp/a", "AGENTS.md"],
-      [
-        "ls scripts/action-guards.json | xargs sed -i s/a/b/",
-        "scripts/action-guards.json",
-      ],
-      [
-        "find scripts -name action-guards.json -exec sed -i s/a/b/ {} +",
-        "action-guards.json",
-      ],
       ["find . -name '*.json' -delete", "."],
-      ['F=scripts/action-guards.json; echo x > "$F"', "$F"],
-      ['F=scripts/action-guards.json; cp /tmp/x "$F"', "$F"],
       // A value that expands at run time and only shows the file's name.
-      ['F="${D}action-guards.json"; cp /tmp/x "$F"', "$F"],
-      ['F="${D}AGENTS.md" sh -c \'cp /tmp/x "$F"\'', "$F"],
-      ["awk -i inplace '{print}' AGENTS.md", "AGENTS.md"],
-      ["awk '{print > \"AGENTS.md\"}' /tmp/a", "AGENTS.md"],
-      ["yq -i '.jobs' .github/workflows/ci.yml", ".github/workflows/ci.yml"],
-      ["cp /tmp/x scripts/action-guards.*", "scripts/action-guards.*"],
+      ['F="${D}action-guards.json"; cp /tmp/x "$F"', "action-guards.json"],
+      ['F="${D}AGENTS.md" sh -c \'cp /tmp/x "$F"\'', "AGENTS.md"],
+      // A loop's variable, a function's argument.
+      [
+        'for f in a.json scripts/action-guards.json; do cp /tmp/x "$f"; done',
+        "scripts/action-guards.json",
+      ],
+      [
+        'w() { cp /tmp/x "$1"; }; w scripts/action-guards.json',
+        "scripts/action-guards.json",
+      ],
       [
         "patch -p1 <<'EOF'\n--- a/scripts/action-guards.json\nEOF",
         "action-guards.json",
@@ -891,10 +1008,167 @@ describe("Bash", () => {
       );
     });
 
+    it.each([
+      [
+        "git checkout origin/main -- scripts/action-guards.json",
+        "May change the Server Action guards in scripts/action-guards.json, through git, which shows no diff. More people could then call the action, and it may read or change other people's data, including data about children.",
+      ],
+      [
+        "git stash pop && git diff scripts/action-guards.json",
+        "May change the Server Action guards in scripts/action-guards.json, through git, which shows no diff. More people could then call the action, and it may read or change other people's data, including data about children.",
+      ],
+      [
+        'F="${D}action-guards.json"; cp /tmp/x "$F"',
+        "May change the Server Action guards in action-guards.json, through the shell, which shows no diff. More people could then call the action, and it may read or change other people's data, including data about children.",
+      ],
+      [
+        "git checkout origin/main -- .",
+        "May change the Server Action guard files in this folder, through git, which shows no diff. A weaker Server Action guard lets more people call an action, which may reach data about children.",
+      ],
+      [
+        "git checkout -- .github/workflows/ci.yml",
+        "May change how CI runs the Server Action guard check in .github/workflows/ci.yml, through git, which shows no diff. Without that check, a weaker guard can merge unnoticed.",
+      ],
+      [
+        "touch .claude/settings.json",
+        "May create an empty .claude/settings.json where it is missing, or else only change its time stamp (touch).",
+      ],
+      [
+        "git rm scripts/check-action-guards.mjs",
+        "May change the Server Action guard check in scripts/check-action-guards.mjs, through git, which shows no diff. A weaker check lets a weaker guard merge unnoticed.",
+      ],
+      [
+        "git rm .claude/hooks/action-guards-guard.mjs",
+        "May change the Server Action guard hook in .claude/hooks/action-guards-guard.mjs, through git, which shows no diff. A weaker guard stops asking before such changes.",
+      ],
+    ])("says in plain words what %j may change", (command, text) => {
+      expect(
+        hook(bash(command))?.hookSpecificOutput.permissionDecisionReason,
+      ).toBe(
+        `${text} Approve only if Claude has explained this change in the chat first.`,
+      );
+    });
+
     it("asks when it cannot read a command that names a guarded file", () => {
       expectAsked(
         bash("echo 'x > scripts/action-guards.json"),
         "may change action-guards.json from the shell, where the guard cannot see what changes, and the guard could not read the command (unterminated ' quote)",
+      );
+    });
+  });
+
+  // A script given a guarded file passes when its code shows that it writes
+  // none of what it is given; one the guard cannot read asks, as before.
+  describe("scripts given a guarded file", () => {
+    let top;
+    const at = (cwd, command) =>
+      decide(
+        { session_id: "s", cwd, permission_mode: "default", ...bash(command) },
+        { readFile, readCommitted: () => null },
+      )?.hookSpecificOutput.permissionDecision;
+    afterEach(() => top && rmSync(top, { recursive: true, force: true }));
+
+    it("reads the code of the script", () => {
+      top = mkdtempSync(join(tmpdir(), "scripts-"));
+      writeFileSync(
+        join(top, "reads.mjs"),
+        "import fs from 'node:fs';\nconsole.log(fs.readFileSync(process.argv[2], 'utf8'));\n",
+      );
+      writeFileSync(
+        join(top, "writes.mjs"),
+        "import fs from 'node:fs';\nfs.writeFileSync(process.argv[2], '{}');\n",
+      );
+      writeFileSync(join(top, "big.py"), `# ${"x".repeat(300 * 1024)}\n`);
+      const table = "scripts/action-guards.json";
+      expect(at(ROOT, `node ${top}/reads.mjs ${table}`)).toBeUndefined();
+      expect(at(ROOT, `cd ${top} && node reads.mjs /repo/${table}`)).toBe(
+        undefined,
+      );
+      expect(at(ROOT, `node ${top}/writes.mjs ${table}`)).toBe("ask");
+      expect(at(ROOT, `python3 ${top}/big.py ${table}`)).toBe("ask");
+      expect(at(ROOT, `node ${top}/missing.mjs ${table}`)).toBe("ask");
+      // After a cd the guard cannot follow, the script may be another.
+      expect(at(ROOT, `cd x; cd ${top}; node reads.mjs ${table}`)).toBe("ask");
+      expect(at(undefined, `node reads.mjs ${table}`)).toBe("ask");
+      // Written by a heredoc on the same line.
+      expect(
+        at(
+          ROOT,
+          `cat > ${top}/new.mjs <<'EOF'\nconsole.log(process.argv[2]);\nEOF\nnode ${top}/new.mjs ${table}`,
+        ),
+      ).toBeUndefined();
+      // The repository's own checks and hooks only read: those that exist
+      // in a checkout, not a name alone (review of #523).
+      const repo = join(top, "repo");
+      mkdirSync(join(repo, ".git"), { recursive: true });
+      mkdirSync(join(repo, "scripts"));
+      mkdirSync(join(repo, ".claude", "hooks"), { recursive: true });
+      writeFileSync(join(repo, "scripts", "check-x.mjs"), "save(x);\n");
+      writeFileSync(
+        join(repo, ".claude", "hooks", "x-guard.mjs"),
+        "fs.writeFileSync(x);\n",
+      );
+      expect(at(repo, `node scripts/check-x.mjs ${table}`)).toBeUndefined();
+      expect(
+        at(repo, `node .claude/hooks/x-guard.mjs ${table}`),
+      ).toBeUndefined();
+      expect(at(repo, `node scripts/check-y.mjs ${table}`)).toBe("ask");
+      expect(at(ROOT, `node scripts/check-action-guards.mjs ${table}`)).toBe(
+        "ask",
+      );
+      // Code that may write through a call the reader does not know.
+      for (const [name, code] of [
+        [
+          "helper.mjs",
+          "import { save } from './save.mjs';\nsave(process.argv[2]);\n",
+        ],
+        ["dump.py", "import json, sys\njson.dump({}, open_for(sys.argv[1]))\n"],
+        ["inplace.py", "import fileinput\nfileinput.input(inplace=True)\n"],
+        [
+          "shadow.mjs",
+          "let f = '/tmp/x';\nfunction fix(f) { fs.writeFileSync(f, '{}'); }\n",
+        ],
+      ]) {
+        writeFileSync(join(top, name), code);
+        const run = name.endsWith(".py") ? "python3" : "node";
+        expect(at(ROOT, `${run} ${top}/${name} ${table}`)).toBe("ask");
+      }
+      // A python module next to the script is local code too.
+      writeFileSync(join(top, "helpers.py"), "def go(p): pass\n");
+      writeFileSync(
+        join(top, "uses.py"),
+        "import sys, helpers\nhelpers.go(sys.argv[1])\n",
+      );
+      expect(at(ROOT, `python3 ${top}/uses.py ${table}`)).toBe("ask");
+      writeFileSync(
+        join(top, "reads.py"),
+        "import sys\nprint(open(sys.argv[1]).read())\n",
+      );
+      expect(at(ROOT, `python3 ${top}/reads.py ${table}`)).toBeUndefined();
+    });
+
+    it("reads inline code that npx or deno runs", () => {
+      expectAsked(
+        bash(
+          `npx tsx -e "require('fs').writeFileSync(process.argv[1], '')" AGENTS.md`,
+        ),
+        "may change AGENTS.md from the shell",
+      );
+      expectRefused(
+        bash(`deno eval "Deno.writeTextFileSync('AGENTS.md', '')"`),
+        "AGENTS.md",
+        "with inline code",
+      );
+      expectAllowed(
+        bash(
+          `npx tsx -e "require('fs').writeFileSync('/tmp/x.md', 'AGENTS.md')"`,
+        ),
+      );
+      expectAsked(
+        bash(
+          "npx tsx - AGENTS.md <<'EOF'\nrequire('fs').writeFileSync(process.argv[2], x)\nEOF",
+        ),
+        "may change AGENTS.md from the shell",
       );
     });
   });
@@ -981,9 +1255,14 @@ describe("without the shell reader", () => {
         "runs a shell command, and the guard could not load its shell reader from .claude/hooks/dependency-guard.mjs (",
       );
       expect(
-        hook(bash(command))?.hookSpecificOutput.permissionDecisionReason,
+        hook(bash(command))?.hookSpecificOutput.additionalContext,
       ).toContain(
         "so it cannot tell what the command changes. Fix that file (merge-conflict markers, a syntax error) with Edit or Write, which the guard still checks",
+      );
+      expect(
+        hook(bash(command))?.hookSpecificOutput.permissionDecisionReason,
+      ).toMatch(
+        /^May change the Server Action guard files: the guard could not load its shell reader \(\.claude\/hooks\/dependency-guard\.mjs: .*\), so it cannot tell what this command changes\. A weaker Server Action guard/,
       );
     },
   );
@@ -1202,30 +1481,70 @@ describe("contentAfter", () => {
 });
 
 describe("main", () => {
-  it("writes the answer to a call that needs one, and nothing otherwise", () => {
+  it("writes the answer to a call that needs one, and nothing otherwise", async () => {
     const out = [];
     const run = (input) =>
       main({
         readStdin: () => input,
         write: (text) => out.push(text),
         readFile,
+        others: {},
       });
-    run(
+    await run(
       JSON.stringify({
         permission_mode: "default",
         ...bash("touch AGENTS.md"),
       }),
     );
-    run(JSON.stringify(bash("ls")));
-    run("not json");
+    await run(JSON.stringify(bash("ls")));
+    await run("not json");
     expect(out).toHaveLength(1);
     expect(JSON.parse(out[0]).hookSpecificOutput.permissionDecision).toBe(
       "ask",
     );
   });
 
-  it("throws on input that is not an object, so the call is blocked", () => {
-    expect(() => main({ readStdin: () => "null", write: () => {} })).toThrow();
+  it("rejects input that is not an object, so the call is blocked", async () => {
+    await expect(
+      main({ readStdin: () => "null", write: () => {} }),
+    ).rejects.toThrow();
+  });
+
+  // One prompt for the guards that ask about the same call (speak()).
+  it("stays silent when an earlier guard asks, and asks alone without the shell reader", async () => {
+    const out = [];
+    const call = JSON.stringify({
+      permission_mode: "default",
+      ...bash("git checkout -- AGENTS.md"),
+    });
+    await main({
+      readStdin: () => call,
+      write: (text) => out.push(text),
+      readFile,
+      others: {
+        dependency: () => ({ decision: "ask" }),
+        quality: () => null,
+      },
+    });
+    expect(out).toEqual([]);
+    await load({ guard: new URL("./no-such-reader.mjs", import.meta.url) });
+    try {
+      await main({
+        readStdin: () => call,
+        write: (text) => out.push(text),
+        readFile,
+        others: {
+          dependency: () => ({ decision: "ask" }),
+          quality: () => null,
+        },
+      });
+    } finally {
+      await load();
+    }
+    expect(out).toHaveLength(1);
+    expect(JSON.parse(out[0]).hookSpecificOutput.permissionDecision).toBe(
+      "ask",
+    );
   });
 
   it("runs as a hook: reads stdin and answers on stdout", () => {

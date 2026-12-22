@@ -1,63 +1,44 @@
 "use client";
 
 import { DAY_LABELS_DE, hoursToTime } from "@/components/calendar/week-utils";
-import type { EventKind } from "./week-calendar";
 import { EventFormSchedule } from "./event-form-schedule";
-import { EventFormAbsence } from "./event-form-absence";
 
 type Props = {
-  kind: EventKind;
   childId: string;
-  weekStart: Date;
   weekday: number;
   startHour: number;
   endHour: number;
-  /** For kind "schedule": the date and its current Stundenplan blocks. */
-  scheduleDate?: string;
-  scheduleDayBlocks?: { startTime: string; endTime: string }[];
+  /** The date the block is added to, and its current Stundenplan blocks. */
+  scheduleDate: string;
+  scheduleDayBlocks: { startTime: string; endTime: string }[];
   onSaved: () => void;
   onCancel: () => void;
 };
 
+// The form of a new Stundenplan block, which dragging in an empty part of a
+// day column of the week calendar opens.
 // Inline form rendered inside a Popover. State is initialised from the drag
 // selection on first mount; the parent remounts (via a fresh `key`) when a
 // new drag completes, so we don't need internal reset logic.
 export function EventCreateForm({
-  kind,
   childId,
-  weekStart,
   weekday,
   startHour,
   endHour,
   scheduleDate,
-  scheduleDayBlocks = [],
+  scheduleDayBlocks,
   onSaved,
   onCancel,
 }: Props) {
-  const subtitle =
-    kind === "absence"
-      ? `${DAY_LABELS_DE[weekday]} · Ganzer Tag`
-      : `${DAY_LABELS_DE[weekday]} · ${hoursToTime(startHour)} – ${hoursToTime(endHour)}`;
+  const subtitle = `${DAY_LABELS_DE[weekday]} · ${hoursToTime(startHour)} – ${hoursToTime(endHour)}`;
 
-  if (kind === "schedule" && scheduleDate) {
-    return (
-      <EventFormSchedule
-        childId={childId}
-        date={scheduleDate}
-        dayBlocks={scheduleDayBlocks}
-        startHour={startHour}
-        endHour={endHour}
-        subtitle={subtitle}
-        onSaved={onSaved}
-        onCancel={onCancel}
-      />
-    );
-  }
   return (
-    <EventFormAbsence
+    <EventFormSchedule
       childId={childId}
-      weekStart={weekStart}
-      weekday={weekday}
+      date={scheduleDate}
+      dayBlocks={scheduleDayBlocks}
+      startHour={startHour}
+      endHour={endHour}
       subtitle={subtitle}
       onSaved={onSaved}
       onCancel={onCancel}

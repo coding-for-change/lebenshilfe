@@ -3,7 +3,11 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { uploadSignaturePng } from "@/lib/storage";
 import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
-import { exactMatchChild } from "@/lib/child-matching";
+import {
+  countExactMatches,
+  exactMatchChildren,
+  type ChildMatchResult,
+} from "@/lib/child-matching";
 import {
   CreateIndirectPendingRequestSchema,
   CreateVertretungRequestSchema,
@@ -27,6 +31,7 @@ import {
   deletePendingVertretungRequestById,
   findExistingVertretungForSubstitute,
   findHandedOverMonths,
+  findHolidayOfChild,
   findOverlappingEntries,
   findRequestById,
   findVertretungEntryVersions,
@@ -43,6 +48,7 @@ import {
   rejectRequest,
   resolveRequest,
   runInChildTransaction,
+  runInHandOverTransaction,
   runInTransaction,
   softDeleteVertretungWorkEvents,
   type Db,
@@ -164,17 +170,78 @@ async function vertretungToBook(
     blocks: spans.map((s) => ({ startTime: s.start, endTime: s.end })),
   };
 }
+import { entryHolidayRefusal } from "@/lib/entry-holiday";
 
 /**
  * Refuses a submission for a day in a month the Schulbegleiter has handed
  * over to the teacher, as for an own entry (TimesheetFacade.createEvent).
- * Called before the signature is uploaded, so a refusal stores nothing.
+ * Called before the signature is uploaded, so a refusal stores nothing. A
+ * request for the admin's queue is checked again where it is written, under
+ * the Schulbegleiter's hand-over lock (writeOpenRequest).
  */
-async function assertSubmissionMonthOpen(userId: string, date: Date) {
-  const [handedOver] = await findHandedOverMonths(userId, [
-    { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 },
-  ]);
+async function assertSubmissionMonthOpen(userId: string, date: Date, db?: Db) {
+  const [handedOver] = await findHandedOverMonths(
+    userId,
+    [{ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 }],
+    db,
+  );
   assertMonthNotLocked(handedOver);
+}
+
+/**
+ * Stores a request for the admin's queue, signed with the image the
+ * Schulbegleiter just uploaded. The hand-over of the request's month waits
+ * until it is decided (F11), so it is written under the Schulbegleiter's
+ * hand-over lock, after checking once more that the month is not handed
+ * over (src/lib/month-handover.ts): a hand-over at the same moment either
+ * counts this request and is refused, or was first, and this is refused.
+ * A refused request keeps no image that signs nothing.
+ */
+async function writeOpenRequest(
+  actor: AuditActor,
+  data: Parameters<typeof createPendingVertretungRequest>[0],
+) {
+  const { substituteUserId, date, signatureKey } = data;
+  return writeSignedOrDeleteSignature(
+    signatureKey,
+    "PendingVertretungRequest",
+    () =>
+      runInHandOverTransaction(substituteUserId, async (tx) => {
+        await assertSubmissionMonthOpen(substituteUserId, date, tx);
+        return createPendingVertretungRequest(data, actor, tx);
+      }),
+  );
+}
+
+/**
+ * Refuses to assign a request whose day lies in a month the Schulbegleiter
+ * has handed over to the teacher: the entry it would create is signed, so it
+ * would be billed without being in the total the teacher signed. The
+ * hand-over waits for open requests (F11), so this is a safety net, for
+ * requests sent before that rule. Run it in the transaction that assigns, after the
+ * claim, so the claim rolls back. A hand-over can't slip in after this check:
+ * while the claim is not committed, the hand-over still counts the request as
+ * open and is refused.
+ */
+async function assertRequestMonthNotHandedOver(
+  request: { substituteUserId: string; date: Date },
+  db: Db,
+) {
+  const [handedOver] = await findHandedOverMonths(
+    request.substituteUserId,
+    [
+      {
+        year: request.date.getUTCFullYear(),
+        month: request.date.getUTCMonth() + 1,
+      },
+    ],
+    db,
+  );
+  if (handedOver) {
+    throw new UserError(
+      `Der Monat wurde bereits an die Lehrkraft übergeben (${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year}). Der Antrag kann deshalb nicht mehr zugeordnet, nur noch abgelehnt werden.`,
+    );
+  }
 }
 
 /**
@@ -189,7 +256,59 @@ async function assertNoOverlappingEntry(
   db?: Db,
 ) {
   const [existing] = await findOverlappingEntries(slot, db);
-  if (existing) throw new UserError(overlapRefusal(existing, to));
+  if (existing) throw new UserError(overlapRefusal(existing, to, "child"));
+}
+
+/**
+ * Refuses a Vertretung's work entry on a day the child's school is off, a
+ * public or school holiday of its holiday plan (#424), naming the day: to the
+ * Schulbegleiter when the typed name matched the child, to the admin who
+ * assigns a request to it.
+ */
+async function assertNoSchoolHoliday(childId: string, date: Date, db?: Db) {
+  const holiday = await findHolidayOfChild(childId, date, db);
+  if (holiday) throw new UserError(entryHolidayRefusal(date, holiday));
+}
+
+/**
+ * The child a Vertretung's typed name stands for: the one child the name
+ * matches exactly. When it matches several, the one of them the
+ * Schulbegleiter has a Vertretung planned for on that day, at a time that
+ * overlaps the entered one when there is one, if there is exactly one such
+ * child: the entry form offers a planned Vertretung by the child's name.
+ * Otherwise null, and the request goes to the admin's queue (#400).
+ */
+async function matchVertretungChild(
+  nameText: string,
+  substituteUserId: string,
+  date: Date,
+  times?: { startTime: string; endTime: string },
+): Promise<ChildMatchResult | null> {
+  const matches = await exactMatchChildren(nameText);
+  if (matches.length < 2) return matches[0] ?? null;
+  const planned = await Promise.all(
+    matches.map((m) =>
+      findExistingVertretungForSubstitute({
+        childId: m.childId,
+        date,
+        substituteUserId,
+        overlapping: times,
+      }),
+    ),
+  );
+  const plannedMatches = matches.filter((_, i) => planned[i]);
+  return plannedMatches.length === 1 ? plannedMatches[0] : null;
+}
+
+/**
+ * Adds to each open request how many children its typed name matches
+ * exactly. The admin's queue shows a hint when that is two or more (#400).
+ */
+async function withMatchingChildCount<T extends { childNameText: string }>(
+  requests: T[],
+) {
+  const counts = await countExactMatches(requests.map((r) => r.childNameText));
+  return requests.map((r, i) => ({ ...r, matchingChildCount: counts[i] }));
 }
 
 // Every write records who did it (the actor, passed down from the action) in
@@ -205,11 +324,19 @@ export const VertretungRequestsFacade = {
     // Vertretung becomes the Schulbegleiter's own signed entry.
     await assertSubmissionMonthOpen(substituteUserId, date);
 
-    const match = await exactMatchChild(parsed.childNameText);
-    // A matched child gets the entry right away, so the Schulbegleiter must
-    // not have that time for the child already (#412). Checked before the
-    // signature is stored, so a refused Vertretung stores nothing, and again
-    // under the child's lock when the entry is written.
+    const match = await matchVertretungChild(
+      parsed.childNameText,
+      substituteUserId,
+      date,
+      { startTime: parsed.startTime, endTime: parsed.endTime },
+    );
+    // A matched child gets the entry right away: not on a day the child's
+    // school is off (#424), and not at a time the Schulbegleiter has for the
+    // child already (#412). Checked before the signature is stored, so a
+    // refused Vertretung stores nothing; the overlap again under the child's
+    // lock when the entry is written. A name that goes to the admin's queue
+    // names no child yet; the admin's decision checks the day (resolve).
+    if (match) await assertNoSchoolHoliday(match.childId, date);
     const slot = match && {
       userId: substituteUserId,
       childId: match.childId,
@@ -236,7 +363,7 @@ export const VertretungRequestsFacade = {
         substituteUserId,
       });
       if (existingVertretung) {
-        await writeSignedOrDeleteSignature(signatureKey, substituteUserId, () =>
+        await writeSignedOrDeleteSignature(signatureKey, "Event", () =>
           runInChildTransaction(match.childId, async (tx) => {
             await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
             await insertVertretungWorkEvent(
@@ -267,7 +394,7 @@ export const VertretungRequestsFacade = {
       );
 
       // A refused write leaves no image that signs nothing (#412).
-      return writeSignedOrDeleteSignature(signatureKey, substituteUserId, () =>
+      return writeSignedOrDeleteSignature(signatureKey, "Event", () =>
         runInChildTransaction(match.childId, async (tx) => {
           await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
           await insertChildVertretungBlocks(
@@ -316,36 +443,34 @@ export const VertretungRequestsFacade = {
       );
     }
 
-    // No exact match — goes to admin queue.
-    return createPendingVertretungRequest(
-      {
-        substituteUserId,
-        childNameText: parsed.childNameText,
-        date,
-        startTime: parsed.startTime,
-        endTime: parsed.endTime,
-        signatureKey,
-        matchedChildId: null,
-        matchConfidence: null,
-        status: PendingVertretungStatus.PENDING,
-      },
-      actor,
-    );
+    // No child, or more than one, matches the name — goes to admin queue.
+    return writeOpenRequest(actor, {
+      substituteUserId,
+      childNameText: parsed.childNameText,
+      date,
+      startTime: parsed.startTime,
+      endTime: parsed.endTime,
+      signatureKey,
+      matchedChildId: null,
+      matchConfidence: null,
+      status: PendingVertretungStatus.PENDING,
+    });
   },
 
   // Reuses the same exact-match rule that auto-assigns on submit, so prefill and
   // submission never diverge. `matched: false` leaks nothing about the roster.
   async lookupPrefill(
+    substituteUserId: string,
     input: VertretungPrefillLookupInput,
   ): Promise<VertretungPrefillResult> {
     const parsed = VertretungPrefillLookupSchema.parse(input);
     const name = parsed.name.trim();
     if (name.length < 2) return { matched: false };
 
-    const match = await exactMatchChild(name);
+    const date = parseIsoDate(parsed.date);
+    const match = await matchVertretungChild(name, substituteUserId, date);
     if (!match) return { matched: false };
 
-    const date = parseIsoDate(parsed.date);
     const blocks = await scheduleBlocksOn(match.childId, date);
 
     let startTime: string | null = null;
@@ -363,17 +488,20 @@ export const VertretungRequestsFacade = {
       );
     }
 
+    // The form shows the day as off before anything is signed (#424).
+    const holiday = await findHolidayOfChild(match.childId, date);
     return {
       matched: true,
       startTime,
       endTime,
       vorviertelstunde: match.vorviertelstunde,
       nachviertelstunde: match.nachviertelstunde,
+      ...(holiday && { schoolOff: entryHolidayRefusal(date, holiday) }),
     };
   },
 
   async listPending() {
-    return listPendingRequests();
+    return withMatchingChildCount(await listPendingRequests());
   },
 
   async countPending() {
@@ -405,8 +533,11 @@ export const VertretungRequestsFacade = {
       // Resolving first claims the request (only a PENDING one), so a second,
       // concurrent decision rolls back before it writes anything.
       const resolved = await resolveRequest(id, parsed.childId, actor, tx);
-      // The entry must not give the Schulbegleiter a second one for the
-      // child at that time (#412); refusing rolls the claim back.
+      await assertRequestMonthNotHandedOver(request, tx);
+      // The entry is direct work: not on a day the child's school is off
+      // (#424). Nor may it give the Schulbegleiter a second one for the
+      // child at that time (#412). Refusing rolls the claim back.
+      await assertNoSchoolHoliday(parsed.childId, date, tx);
       await assertNoOverlappingEntry(
         {
           userId: request.substituteUserId,
@@ -530,7 +661,7 @@ export const VertretungRequestsFacade = {
       );
       if (handedOver) {
         throw new UserError(
-          `Die Vertretung kann nicht mehr gelöscht werden: Der ${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year} wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wende dich an die Verwaltung.`,
+          `Die Vertretung kann nicht mehr gelöscht werden: Der ${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year} wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wenden Sie sich an die Verwaltung.`,
         );
       }
       await softDeleteVertretungWorkEvents(entries, requestId, actor, tx);
@@ -572,26 +703,25 @@ export const VertretungRequestsFacade = {
     const signatureKey = `signatures/indirect-requests/${substituteUserId}/${randomUUID()}.png`;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
 
-    return createPendingVertretungRequest(
-      {
-        kind: PendingRequestKind.INDIRECT,
-        substituteUserId,
-        childNameText: parsed.childNameText,
-        date,
-        startTime: parsed.startTime,
-        endTime: parsed.endTime,
-        signatureKey,
-        note: parsed.note,
-        matchedChildId: null,
-        matchConfidence: null,
-        status: PendingVertretungStatus.PENDING,
-      },
-      actor,
-    );
+    return writeOpenRequest(actor, {
+      kind: PendingRequestKind.INDIRECT,
+      substituteUserId,
+      childNameText: parsed.childNameText,
+      date,
+      startTime: parsed.startTime,
+      endTime: parsed.endTime,
+      signatureKey,
+      note: parsed.note,
+      matchedChildId: null,
+      matchConfidence: null,
+      status: PendingVertretungStatus.PENDING,
+    });
   },
 
   async listPendingIndirect() {
-    return listPendingRequests(PendingRequestKind.INDIRECT);
+    return withMatchingChildCount(
+      await listPendingRequests(PendingRequestKind.INDIRECT),
+    );
   },
 
   async countPendingIndirect() {
@@ -625,6 +755,7 @@ export const VertretungRequestsFacade = {
     const note = request.note;
     return runInChildTransaction(parsed.childId, async (tx) => {
       const resolved = await resolveRequest(id, parsed.childId, actor, tx);
+      await assertRequestMonthNotHandedOver(request, tx);
       // As in resolve(): refusing rolls the claim back (#412).
       await assertNoOverlappingEntry(
         {

@@ -20,6 +20,8 @@ import {
   runInChildrenTransaction,
   type EntrySlot,
 } from "@/lib/entry-overlap";
+import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
+import { runInHandOverTransaction as runInHandOverLock } from "@/lib/month-handover";
 
 /** The transaction client the facade hands back to these services. */
 export type { Db };
@@ -42,11 +44,35 @@ export function runInChildTransaction<T>(
 }
 
 /**
+ * Runs several of the writes below as one transaction whose first statement
+ * takes the Schulbegleiter's hand-over lock, which the hand-over of a month
+ * takes too (src/lib/month-handover.ts, F11).
+ */
+export function runInHandOverTransaction<T>(
+  userId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInHandOverLock(prisma, userId, fn);
+}
+
+/**
  * The person's live work and indirect entries for the child on the day that
  * overlap the slot's time, earliest first (src/lib/entry-overlap.ts).
  */
 export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
   return findEntriesOverlapping(db, slot);
+}
+
+/**
+ * The holiday of the plan of the child's school that covers the day, or null
+ * (src/lib/entry-holiday.ts, #424).
+ */
+export async function findHolidayOfChild(
+  childId: string,
+  date: Date,
+  db: Db = prisma,
+) {
+  return findChildHoliday(db, childId, date);
 }
 
 type RequestAuditAction = "CREATED" | "RESOLVED" | "REJECTED" | "WITHDRAWN";
@@ -281,6 +307,8 @@ export async function findExistingVertretungForSubstitute(args: {
   childId: string;
   date: Date;
   substituteUserId: string;
+  // When given, only a block that overlaps this time counts.
+  overlapping?: { startTime: string; endTime: string };
 }) {
   // ChildVertretung is keyed by SchoolAssistantProfile; the caller passes the
   // logged-in Schulbegleiter's User id, which we reach via the profile relation.
@@ -289,6 +317,10 @@ export async function findExistingVertretungForSubstitute(args: {
       childId: args.childId,
       date: args.date,
       substituteProfile: { userId: args.substituteUserId },
+      ...(args.overlapping && {
+        startTime: { lt: args.overlapping.endTime },
+        endTime: { gt: args.overlapping.startTime },
+      }),
     },
     select: { id: true },
   });
@@ -430,8 +462,9 @@ export async function insertVertretungWorkEvent(
 // id (Event.requestId): the entry created from the request, and every admin
 // correction of it, however often it was corrected, restored or confirmed.
 // Returns the ones that are still active, which is what the undo withdraws.
-// Versions that an admin moved to another Schulbegleiter carry the id too,
-// but are theirs now and stay.
+// Versions that an admin moved to another Schulbegleiter (refused since
+// 2026-12-21; old data still has them) carry the id too, but are theirs now
+// and stay.
 export async function findVertretungEntryVersions(
   args: { userId: string; requestId: string },
   db: Db = prisma,

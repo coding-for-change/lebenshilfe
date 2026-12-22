@@ -79,7 +79,6 @@ export async function findChildForDataExport(childId: string) {
               weekday: true,
               startTime: true,
               endTime: true,
-              tandem: true,
               createdAt: true,
             },
             orderBy: [{ weekday: "asc" }, { startTime: "asc" }],

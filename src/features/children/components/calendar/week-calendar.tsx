@@ -96,8 +96,6 @@ type DragState = {
   endHour: number;
 } | null;
 
-export type EventKind = "schedule" | "absence";
-
 const HOURS = Array.from(
   { length: END_HOUR - START_HOUR + 1 },
   (_, i) => START_HOUR + i,
@@ -665,9 +663,7 @@ export function KinderWeekCalendar({
                         onPointerDownOutside={(e) => e.stopPropagation()}
                       >
                         <EventCreateForm
-                          kind="schedule"
                           childId={childId}
-                          weekStart={weekStart}
                           scheduleDate={dayPlans[dragSelection.weekday].date}
                           scheduleDayBlocks={
                             dayPlans[dragSelection.weekday].blocks
@@ -695,7 +691,7 @@ export function KinderWeekCalendar({
         </div>
 
         <p className="text-xs text-muted-foreground">
-          Tipp: Klicke und ziehe in der Wochenansicht, um für{" "}
+          Tipp: Klicken und ziehen Sie in der Wochenansicht, um für{" "}
           <strong>{childLabel}</strong> an einem Tag einen Block hinzuzufügen.
           Änderungen im Kalender gelten nur für diesen Tag; den Stundenplan für
           alle Wochen ändern Sie unter „Wochenstundenplan“.

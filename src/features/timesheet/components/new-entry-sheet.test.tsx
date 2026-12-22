@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -28,6 +29,10 @@ import { assignedOnWeekdays } from "../../../../tests/assigned-dates";
 import { type AssignedChildIdsByDate } from "../weekday";
 import type { ChildOption } from "./children-filter";
 import { NewEntrySheet } from "./new-entry-sheet";
+import type {
+  ChildSchoolHolidayItem,
+  PoolSchoolHolidayItem,
+} from "./timesheet-shell";
 
 // The Server Actions the form calls (through runAction), replaced by mocks the
 // tests control. The date field tests never save; the saving tests set what
@@ -97,7 +102,7 @@ vi.mock("./signature-pad-dialog", () => ({
 }));
 
 const FUTURE_DATE_ERROR =
-  "Für einen Tag in der Zukunft kannst du nur Krankmeldungen eintragen.";
+  "Für einen Tag in der Zukunft können Sie nur Krankmeldungen eintragen.";
 
 /** Opens the form at `now` (UTC) with `defaultDate` preselected, as the shell does. */
 function openForm(now: string, defaultDate: string) {
@@ -310,16 +315,20 @@ type SheetData = Pick<
   | "substituteOn"
   | "events"
   | "inPool"
+  | "childSchoolHolidays"
+  | "poolSchoolHolidays"
 >;
 
 /**
  * Mounts the sheet closed, as the time recording does: it stays mounted and
- * keeps its state between openings. `now` is UTC. Without `data`, the child
- * is assigned on school days and has no Stundenplan.
+ * keeps its state between openings. `now` is UTC. Without `initialData`, the
+ * child is assigned on school days and has no Stundenplan.
  */
-function mountSheet(now: string, data: Partial<SheetData> = {}) {
+function mountSheet(now: string, initialData: Partial<SheetData> = {}) {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
   const onOpenChange = vi.fn();
+  let data = initialData;
+  let isOpen = false;
   const sheet = (open: boolean, defaultDate: string) => (
     <NewEntrySheet
       open={open}
@@ -340,11 +349,18 @@ function mountSheet(now: string, data: Partial<SheetData> = {}) {
     /** Picks `iso` in the main view and taps "Eintrag hinzufügen". */
     openOn(iso: string) {
       current = iso;
+      isOpen = true;
       view.rerender(sheet(true, iso));
       return screen.getByLabelText("Datum");
     },
     close() {
+      isOpen = false;
       view.rerender(sheet(false, current));
+    },
+    /** The page loads its data again, as after a save: `next` replaces those parts. */
+    reload(next: Partial<SheetData>) {
+      data = { ...data, ...next };
+      view.rerender(sheet(isOpen, current));
     },
   };
 }
@@ -828,7 +844,7 @@ describe.each(["UTC", "America/New_York"])(
 const TUESDAY_1000_BERLIN = "2026-12-01T09:00:00.000Z";
 const TUESDAY = "2026-12-01";
 const GENERIC_ACTION_ERROR =
-  "Etwas ist schiefgelaufen. Bitte versuche es erneut. Wenn der Fehler bleibt, wende dich an den Support.";
+  "Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut. Wenn der Fehler bleibt, wenden Sie sich an den Support.";
 
 const TOM: ChildOption = {
   id: "child-2",
@@ -1167,20 +1183,181 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     });
   });
 
-  it("does not offer a planned Vertretung that already has an entry that day", async () => {
+  type Entry = NonNullable<SheetData["events"]>[number];
+  /** The Schulbegleiter's entry for Mia on Tuesday. */
+  const miaEntry = (
+    startTime: string | null,
+    endTime: string | null,
+    more: Partial<Entry> = {},
+  ): Entry => ({
+    id: `entry-${startTime}`,
+    type: "WORK",
+    date: day(TUESDAY),
+    childId: "mia",
+    startTime,
+    endTime,
+    ...more,
+  });
+  /** The times of the blocks of Mia's Vertretung the form offers. */
+  const offeredMiaBlocks = () =>
+    screen
+      .queryAllByRole("button", { name: /Mia Vertretungskind/ })
+      .map((b) => b.textContent?.match(/\d\d:\d\d–\d\d:\d\d/)?.[0]);
+
+  // A Vertretung with two blocks is recorded as two entries, one per block
+  // (#469): the form offers each block until it has an entry.
+  it("offers a planned Vertretung's other block once one block has an entry, and saves it", async () => {
+    save.lookupVertretungPrefill.mockResolvedValue({
+      ok: true,
+      data: {
+        // The Stundenplan's day, not the planned block.
+        matched: true,
+        startTime: "07:30",
+        endTime: "12:00",
+        vorviertelstunde: true,
+        nachviertelstunde: false,
+      },
+    });
     const user = userEvent.setup();
     const sheet = mountSheet(TUESDAY_1000_BERLIN, {
       substituteOn: miaBlocks(TUESDAY),
-      events: [
-        {
-          id: "entered",
-          type: "WORK",
-          date: day(TUESDAY),
-          childId: "mia",
-          startTime: "08:00",
-          endTime: "10:00",
-        },
-      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    expect(offeredMiaBlocks()).toEqual(["08:00–10:00", "11:00–12:00"]);
+    await sign(user);
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createVertretungRequest).toHaveBeenLastCalledWith(
+      expect.objectContaining({ startTime: "08:00", endTime: "10:00" }),
+    );
+
+    // The form closes, and the page loads the new entry.
+    sheet.close();
+    sheet.reload({ events: [miaEntry("08:00", "10:00")] });
+    save.lookupVertretungPrefill.mockClear();
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(offeredMiaBlocks()).toEqual(["11:00–12:00"]);
+    expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+      "Mia Vertretungskind",
+    );
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
+    expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:00");
+    // The lookup of the filled-in name must not move the block.
+    await waitFor(() =>
+      expect(save.lookupVertretungPrefill).toHaveBeenCalledWith({
+        name: "Mia Vertretungskind",
+        date: TUESDAY,
+      }),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
+    expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:00");
+    await sign(user);
+
+    await waitFor(() =>
+      expect(save.createVertretungRequest).toHaveBeenCalledTimes(2),
+    );
+    expect(save.createVertretungRequest).toHaveBeenLastCalledWith({
+      childNameText: "Mia Vertretungskind",
+      date: TUESDAY,
+      startTime: "11:00",
+      endTime: "12:00",
+      signaturePngBase64: SIGNATURE_PNG,
+    });
+  });
+
+  it("fills in the planned Vertretung again on a form closed on Vertretung and opened again", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: miaBlocks(TUESDAY),
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+    sheet.close();
+
+    // It opens on "Direkt", as every time.
+    sheet.openOn(TUESDAY);
+    expect(screen.queryByLabelText("Name des Kindes")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+      "Mia Vertretungskind",
+    );
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+    expect(screen.getByLabelText(/^Ende/)).toHaveValue("10:00");
+  });
+
+  // Start and End are shared by every kind of work, and "Direkt" fills in its
+  // own times (here the fallback 08:00–17:00).
+  it("keeps a Vertretung's block when the Schulbegleiter looks at another kind of work and comes back", async () => {
+    save.lookupVertretungPrefill.mockResolvedValue({
+      ok: true,
+      data: {
+        // The Stundenplan's day, not the planned block.
+        matched: true,
+        startTime: "07:30",
+        endTime: "12:00",
+        vorviertelstunde: true,
+        nachviertelstunde: false,
+      },
+    });
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: miaBlocks(TUESDAY),
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+    await user.click(screen.getByRole("button", { name: "Direkt" }));
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+    expect(screen.getByLabelText(/^Ende/)).toHaveValue("17:00");
+
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+      "Mia Vertretungskind",
+    );
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+    expect(screen.getByLabelText(/^Ende/)).toHaveValue("10:00");
+
+    // A block picked by hand comes back too, and the lookup of the name
+    // doesn't move it.
+    await user.click(screen.getByRole("button", { name: /11:00–12:00/ }));
+    await user.click(screen.getByRole("button", { name: "Indirekt" }));
+    setTime("Start", "14:00");
+    setTime("Ende", "15:00");
+    save.lookupVertretungPrefill.mockClear();
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
+    expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:00");
+    await waitFor(() =>
+      expect(save.lookupVertretungPrefill).toHaveBeenCalledWith({
+        name: "Mia Vertretungskind",
+        date: TUESDAY,
+      }),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
+    expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:00");
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createVertretungRequest).toHaveBeenCalledWith({
+      childNameText: "Mia Vertretungskind",
+      date: TUESDAY,
+      startTime: "11:00",
+      endTime: "12:00",
+      signaturePngBase64: SIGNATURE_PNG,
+    });
+  });
+
+  it("does not offer a planned Vertretung once each of its blocks has an entry that day", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: miaBlocks(TUESDAY),
+      events: [miaEntry("08:00", "10:00"), miaEntry("11:00", "12:00")],
     });
     sheet.openOn(TUESDAY);
     await user.click(screen.getByRole("button", { name: "Vertretung" }));
@@ -1191,6 +1368,67 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     ).toBeNull();
   });
 
+  it("offers a block again whose entry was withdrawn", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: miaBlocks(TUESDAY),
+      events: [miaEntry("08:00", "10:00", { deleted: true })],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(offeredMiaBlocks()).toEqual(["08:00–10:00", "11:00–12:00"]);
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+    expect(screen.getByLabelText(/^Ende/)).toHaveValue("10:00");
+  });
+
+  // An entry takes every block its time overlaps, as the server's check of
+  // overlapping entries counts it (#478): it would refuse that block anyway.
+  it.each<[string, Entry, string[]]>([
+    [
+      "an entry for part of a block",
+      miaEntry("08:00", "09:30"),
+      ["11:00–12:00"],
+    ],
+    [
+      "an entry at times a little off the plan",
+      miaEntry("08:10", "09:50"),
+      ["11:00–12:00"],
+    ],
+    ["an entry across the break", miaEntry("09:30", "11:30"), []],
+    [
+      "an entry that only touches the blocks",
+      miaEntry("10:00", "11:00"),
+      ["08:00–10:00", "11:00–12:00"],
+    ],
+    ["an entry without times", miaEntry(null, null), []],
+    [
+      "indirect hours for the child",
+      miaEntry("11:30", "12:30", { type: "INDIRECT" }),
+      ["08:00–10:00"],
+    ],
+    [
+      "an entry for another child",
+      miaEntry("08:00", "10:00", { childId: CHILD.id }),
+      ["08:00–10:00", "11:00–12:00"],
+    ],
+    [
+      "an entry on another day",
+      miaEntry("08:00", "10:00", { date: day("2026-11-30") }),
+      ["08:00–10:00", "11:00–12:00"],
+    ],
+  ])("after %s, offers the blocks it leaves open", async (_, entry, open) => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: miaBlocks(TUESDAY),
+      events: [entry],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(offeredMiaBlocks()).toEqual(open);
+  });
+
   it("signs and saves the Schulbegleiter's own sick day, with a note", async () => {
     const user = userEvent.setup();
     const sheet = mountSheet(TUESDAY_1000_BERLIN);
@@ -1199,6 +1437,15 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     await user.click(
       screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
     );
+    // At most 191 characters, like every other note (decided 2026-12-21).
+    expect(screen.getByLabelText("Notiz (optional)")).toHaveAttribute(
+      "maxLength",
+      "191",
+    );
+    // Admins see it in the Schulbegleiter's sick days (decided 2026-12-21).
+    expect(
+      screen.getByLabelText("Notiz (optional)"),
+    ).toHaveAccessibleDescription("Die Verwaltung kann diese Notiz sehen.");
     await user.type(screen.getByLabelText("Notiz (optional)"), "Arzttermin");
     await user.click(saveButton());
 
@@ -1219,6 +1466,26 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     expect(toast.success).toHaveBeenCalledWith("Krankheit gespeichert");
   });
 
+  it("says that the admins see the note only on the own sick report, not on work or indirect hours", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    const hint = () =>
+      screen.queryByText("Die Verwaltung kann diese Notiz sehen.");
+
+    await user.click(screen.getByRole("button", { name: "Direkt" }));
+    expect(screen.getByLabelText("Notiz (optional)")).toBeVisible();
+    expect(hint()).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Indirekt" }));
+    expect(screen.getByLabelText("Notiz (Pflicht)")).toBeVisible();
+    expect(hint()).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Krank" }));
+    await user.click(
+      screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
+    );
+    expect(hint()).toBeVisible();
+  });
+
   it("reports the day's child sick without a signature, and can go back", async () => {
     const user = userEvent.setup();
     const sheet = mountSheet(TUESDAY_1000_BERLIN);
@@ -1226,6 +1493,10 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     await user.click(screen.getByRole("button", { name: "Krank" }));
     await user.click(screen.getByRole("button", { name: "Lina Beispielkind" }));
     await user.type(screen.getByLabelText("Notiz (optional)"), "Fieber");
+    // Only the own sick report says that the admins see its note.
+    expect(
+      screen.queryByText("Die Verwaltung kann diese Notiz sehen."),
+    ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Zurück" }));
     expect(screen.getByText("Wer ist krank?")).toBeVisible();
@@ -1560,3 +1831,231 @@ describe.each(NON_BERLIN_TIME_ZONES)(
     });
   },
 );
+
+// No direct work on a day the child's school is off (#424): a public or
+// school holiday of the plan of the child's school. The form shows the child
+// as off, so nobody fills in and signs an entry the server refuses anyway.
+// Indirect service stays possible.
+describe("NewEntrySheet on a day the child's school is off", () => {
+  const OFF = "Am 1. Dezember ist schulfrei (Pädagogischer Tag).";
+  const dayOff = (childId: string): ChildSchoolHolidayItem => ({
+    childId,
+    name: "Pädagogischer Tag",
+    startDate: "2026-12-01",
+    endDate: "2026-12-01",
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    save.createEvent.mockResolvedValue({
+      ok: true,
+      data: { createdCount: 1, signatureKey: "k" },
+    });
+    save.createIndirectEventByName.mockResolvedValue({
+      ok: true,
+      data: { status: "CREATED" },
+    });
+    save.lookupVertretungPrefill.mockResolvedValue({
+      ok: true,
+      data: { matched: false },
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("shows the day's only child as off and takes no direct work for it", () => {
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      childSchoolHolidays: [dayOff(CHILD.id)],
+    });
+
+    sheet.openOn(TUESDAY);
+
+    expect(screen.getByText(OFF)).toBeVisible();
+    expect(screen.getByText("Kind:").parentElement).toHaveTextContent(
+      "Kind: Lina Beispielkind",
+    );
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it("takes direct work again on the day before", () => {
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      childSchoolHolidays: [dayOff(CHILD.id)],
+    });
+
+    sheet.openOn("2026-11-30");
+
+    expect(screen.queryByText(/ist schulfrei/)).toBeNull();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it("shows another child as off, and saves direct work for the child with school", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      assignedChildren: [CHILD, TOM],
+      assignedChildIdsByDate: { [TUESDAY]: [CHILD.id, TOM.id] },
+      childSchoolHolidays: [dayOff(TOM.id)],
+    });
+    sheet.openOn(TUESDAY);
+
+    const tom = screen.getByRole("checkbox", { name: /Tom Testkind/ });
+    expect(tom).toBeDisabled();
+    expect(tom.closest("label")).toHaveTextContent(
+      "Tom Testkindschulfrei (Pädagogischer Tag)",
+    );
+    expect(saveButton()).toBeDisabled();
+    await user.click(
+      screen.getByRole("checkbox", { name: "Lina Beispielkind" }),
+    );
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ childIds: [CHILD.id] }),
+    );
+  });
+
+  it("still takes indirect service for the child", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      childSchoolHolidays: [dayOff(CHILD.id)],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Indirekt" }));
+    await user.type(screen.getByLabelText("Notiz (Pflicht)"), "Förderplan");
+
+    expect(screen.queryByText(OFF)).toBeNull();
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createIndirectEventByName).toHaveBeenCalledWith(
+      expect.objectContaining({
+        childNameText: "Lina Beispielkind",
+        date: TUESDAY,
+      }),
+    );
+  });
+
+  it("shows a typed Vertretung's child as off and takes no Vertretung for it", async () => {
+    save.lookupVertretungPrefill.mockResolvedValue({
+      ok: true,
+      data: {
+        matched: true,
+        startTime: "08:00",
+        endTime: "12:00",
+        vorviertelstunde: false,
+        nachviertelstunde: false,
+        schoolOff: OFF,
+      },
+    });
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    await user.type(screen.getByLabelText("Name des Kindes"), "Max Muster");
+
+    expect(await screen.findByText(OFF)).toBeVisible();
+    expect(saveButton()).toBeDisabled();
+
+    // Another name, whose child has school that day.
+    save.lookupVertretungPrefill.mockResolvedValue({
+      ok: true,
+      data: { matched: false },
+    });
+    await user.clear(screen.getByLabelText("Name des Kindes"));
+    await user.type(screen.getByLabelText("Name des Kindes"), "Ida Neu");
+
+    await waitFor(() => expect(screen.queryByText(OFF)).toBeNull());
+    expect(saveButton()).toBeEnabled();
+  });
+});
+
+// Pool work follows the plan of the pool's school, as direct work for a child
+// follows the plan of the child's school (decided 2026-12-21). The form shows
+// the day as off before anything is signed; the server refuses it too.
+describe("NewEntrySheet for pool work on a day the pool's school is off", () => {
+  const OFF = "Am 1. Dezember ist schulfrei (Pädagogischer Tag).";
+  const DAY_OFF: PoolSchoolHolidayItem = {
+    name: "Pädagogischer Tag",
+    startDate: "2026-12-01",
+    endDate: "2026-12-01",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    save.createPoolWorkEvent.mockResolvedValue({
+      ok: true,
+      data: { createdCount: 1, signatureKey: "k" },
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("says that the day is off and takes no pool work", () => {
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      inPool: true,
+      poolSchoolHolidays: [DAY_OFF],
+    });
+
+    sheet.openOn(TUESDAY);
+
+    expect(screen.getByText(OFF)).toBeVisible();
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it("takes pool work on the day before", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      inPool: true,
+      poolSchoolHolidays: [DAY_OFF],
+    });
+    sheet.openOn("2026-11-30");
+
+    expect(screen.queryByText(/ist schulfrei/)).toBeNull();
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createPoolWorkEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ date: "2026-11-30" }),
+    );
+  });
+
+  it("still takes the Schulbegleiter's own sick day", async () => {
+    save.createEvent.mockResolvedValue({
+      ok: true,
+      data: { createdCount: 1, signatureKey: "k" },
+    });
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      inPool: true,
+      poolSchoolHolidays: [DAY_OFF],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Krank" }));
+    await user.click(
+      screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
+    );
+
+    expect(screen.queryByText(OFF)).toBeNull();
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "SICK", date: TUESDAY }),
+    );
+  });
+
+  it("leaves a Schulbegleiter outside a pool alone", () => {
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      poolSchoolHolidays: [DAY_OFF],
+    });
+
+    sheet.openOn(TUESDAY);
+
+    expect(screen.queryByText(OFF)).toBeNull();
+    expect(saveButton()).toBeEnabled();
+  });
+});

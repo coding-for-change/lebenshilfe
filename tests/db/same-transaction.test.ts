@@ -2,10 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { PendingRequestKind, Role } from "@/generated/prisma";
 import {
+  createSickDayAsAdminAction,
   createWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
   takeBackCorrectionAsAdminAction,
+  updateAbsenceNoteAction,
+  updateSickDayAsAdminAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
 import {
@@ -35,20 +38,38 @@ import {
   unlockUserTwoFactorAction,
 } from "@/features/users/actions";
 import { deleteSchoolAssistantAction } from "@/features/school-assistants/actions";
+import {
+  addHolidayEntryAction,
+  createHolidayPlanAction,
+  deleteHolidayEntryAction,
+  deleteHolidayPlanAction,
+  updateHolidayEntryAction,
+  updateHolidayPlanAction,
+} from "@/features/holiday-plans/actions";
+import {
+  assignHolidayPlanAction,
+  createSchoolAction,
+  updateSchoolAction,
+} from "@/features/schools/actions";
 import { DELETION_CONFIRMATION_PHRASE } from "@/features/school-assistants/schemas";
 import type { ActionResult } from "@/lib/action-result";
 import { actAs } from "../session";
 import {
   SIGNATURE,
   assign,
+  createAbsence,
   createChild,
   createEntry,
+  createHolidayPlan,
+  createSchool,
   createSchoolAssistant,
   createUser,
   databaseSnapshot,
   describeDb,
   ok,
   resetDatabase,
+  shownVersion,
+  shownEntries,
 } from "./helpers";
 
 // The audit record is written in the transaction of the change: the change
@@ -158,13 +179,13 @@ const changes: Change[] = [
   {
     name: "admin creates an entry",
     arrange: async () => {
-      const { user: sb } = await createSchoolAssistant();
+      const { profile } = await createSchoolAssistant();
       const child = await createChild();
       await signedInAdmin();
       return () =>
         createWorkEventAsAdminAction({
           childId: child.id,
-          userId: sb.id,
+          profileId: profile.id,
           date: MONDAY,
           startTime: "08:00",
           endTime: "12:00",
@@ -181,7 +202,9 @@ const changes: Change[] = [
         signatureKey: "sig.png",
       });
       await signedInAdmin();
-      return () => updateWorkEventAsAdminAction(entry.id, { endTime: "13:00" });
+      const version = await shownVersion(entry.id);
+      return () =>
+        updateWorkEventAsAdminAction(entry.id, { version, endTime: "13:00" });
     },
   },
   {
@@ -193,7 +216,39 @@ const changes: Change[] = [
         childId: (await createChild()).id,
       });
       await signedInAdmin();
-      return () => updateWorkEventAsAdminAction(entry.id, { endTime: "13:00" });
+      const version = await shownVersion(entry.id);
+      return () =>
+        updateWorkEventAsAdminAction(entry.id, { version, endTime: "13:00" });
+    },
+  },
+  // A Schulbegleiter's own sick day, by an admin (decided 2026-12-21)
+  {
+    name: "admin enters a Schulbegleiter's sick day",
+    arrange: async () => {
+      const { profile } = await createSchoolAssistant();
+      await signedInAdmin();
+      return () =>
+        createSickDayAsAdminAction({ profileId: profile.id, date: MONDAY });
+    },
+  },
+  {
+    name: "admin corrects a signed sick day",
+    arrange: async () => {
+      const { user: sb } = await createSchoolAssistant();
+      const sickDay = await createEntry({
+        userId: sb.id,
+        type: "SICK",
+        startTime: null,
+        endTime: null,
+        signatureKey: "sig.png",
+      });
+      await signedInAdmin();
+      const version = await shownVersion(sickDay.id);
+      return () =>
+        updateSickDayAsAdminAction(sickDay.id, {
+          version,
+          date: "2026-11-03",
+        });
     },
   },
   {
@@ -218,7 +273,12 @@ const changes: Change[] = [
         signatureKey: "sig.png",
       });
       await signedInAdmin();
-      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(original.id, {
+          version: await shownVersion(original.id),
+          endTime: "13:00",
+        }),
+      );
       return () => restoreWorkEventAsAdminAction(original.id);
     },
   },
@@ -232,7 +292,12 @@ const changes: Change[] = [
         signatureKey: "sig.png",
       });
       await signedInAdmin();
-      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(original.id, {
+          version: await shownVersion(original.id),
+          endTime: "13:00",
+        }),
+      );
       const correction = await prisma.event.findFirstOrThrow({
         where: { replacesEventId: original.id },
       });
@@ -338,11 +403,9 @@ const changes: Change[] = [
           ).id,
         );
       }
+      const entries = await shownEntries(ids);
       return () =>
-        confirmWorkEventsAction({
-          eventIds: ids,
-          signaturePngBase64: SIGNATURE,
-        });
+        confirmWorkEventsAction({ entries, signaturePngBase64: SIGNATURE });
     },
   },
   {
@@ -590,6 +653,124 @@ const changes: Change[] = [
     // SIGNATURE_FILES_DELETED follows after the commit, on purpose.
     recordsInTransaction: 1,
   },
+  // Holiday plans (#424)
+  {
+    name: "admin creates a holiday plan with holidays",
+    arrange: async () => {
+      await signedInAdmin();
+      return () =>
+        createHolidayPlanAction({
+          name: "Ferienplan West",
+          entries: [{ startDate: "2027-07-01", endDate: "2027-08-11" }],
+        });
+    },
+  },
+  {
+    name: "admin renames a holiday plan",
+    arrange: async () => {
+      const plan = await createHolidayPlan({ name: "Ferienplan Nord" });
+      await signedInAdmin();
+      return () => updateHolidayPlanAction(plan.id, { name: "Ferienplan Ost" });
+    },
+  },
+  {
+    name: "admin deletes a holiday plan with its holidays",
+    arrange: async () => {
+      const plan = await createHolidayPlan({
+        holidays: [{ startDate: "2027-07-01", endDate: "2027-08-11" }],
+      });
+      await signedInAdmin();
+      return () => deleteHolidayPlanAction(plan.id);
+    },
+  },
+  {
+    name: "admin adds a holiday",
+    arrange: async () => {
+      const plan = await createHolidayPlan();
+      await signedInAdmin();
+      return () =>
+        addHolidayEntryAction({
+          planId: plan.id,
+          startDate: "2026-11-18",
+          endDate: "2026-11-18",
+        });
+    },
+  },
+  {
+    name: "admin changes a holiday",
+    arrange: async () => {
+      const plan = await createHolidayPlan({
+        holidays: [{ startDate: "2026-10-19", endDate: "2026-10-30" }],
+      });
+      await signedInAdmin();
+      return () =>
+        updateHolidayEntryAction(plan.holidays[0].id, {
+          startDate: "2026-10-12",
+          endDate: "2026-10-30",
+        });
+    },
+  },
+  {
+    name: "admin deletes a holiday",
+    arrange: async () => {
+      const plan = await createHolidayPlan({
+        holidays: [{ startDate: "2026-10-19", endDate: "2026-10-30" }],
+      });
+      await signedInAdmin();
+      return () => deleteHolidayEntryAction(plan.holidays[0].id);
+    },
+  },
+  // A school's holiday plan (decided 2026-12-21)
+  {
+    name: "admin assigns a holiday plan to schools",
+    arrange: async () => {
+      const plan = await createHolidayPlan();
+      const first = await createSchool();
+      const second = await createSchool({
+        holidayPlanId: (await createHolidayPlan()).id,
+      });
+      await signedInAdmin();
+      return () =>
+        assignHolidayPlanAction({
+          schoolIds: [first.id, second.id],
+          holidayPlanId: plan.id,
+        });
+    },
+  },
+  {
+    name: "admin removes a school's holiday plan in its details",
+    arrange: async () => {
+      const school = await createSchool({
+        holidayPlanId: (await createHolidayPlan()).id,
+      });
+      await signedInAdmin();
+      return () => updateSchoolAction(school.id, { holidayPlanId: null });
+    },
+  },
+  {
+    name: "admin creates a school with a holiday plan",
+    arrange: async () => {
+      const plan = await createHolidayPlan();
+      await signedInAdmin();
+      return () =>
+        createSchoolAction({ name: "Schule am Hang", holidayPlanId: plan.id });
+    },
+  },
+  // A child's sick-day note (decided 2026-12-21)
+  {
+    name: "admin changes the note of a child's sick day",
+    arrange: async () => {
+      const absence = await createAbsence((await createChild()).id, {
+        note: "Fieber",
+      });
+      await signedInAdmin();
+      return () =>
+        updateAbsenceNoteAction(absence.id, {
+          version: absence.updatedAt.toISOString(),
+          note: "Arzttermin",
+        });
+    },
+  },
 ];
 
 describeDb("audit log: same transaction as the change", () => {
@@ -600,7 +781,7 @@ describeDb("audit log: same transaction as the change", () => {
 
   describe("fails closed when the record cannot be written", () => {
     it("creates no entry without its audit record", async () => {
-      const { user: sb } = await createSchoolAssistant();
+      const { profile } = await createSchoolAssistant();
       const child = await createChild();
       await signedInAdmin();
       failAudit("before");
@@ -608,7 +789,7 @@ describeDb("audit log: same transaction as the change", () => {
       await expect(
         createWorkEventAsAdminAction({
           childId: child.id,
-          userId: sb.id,
+          profileId: profile.id,
           date: MONDAY,
           startTime: "08:00",
           endTime: "12:00",

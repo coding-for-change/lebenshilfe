@@ -1,19 +1,18 @@
 ---
 title: "Benutzerverwaltung"
-description: "Admin- und Owner-Konten einladen, befördern und entfernen"
+description: "Admin- und Hauptadmin-Konten einladen, befördern und entfernen"
 ---
 
 import { VideoPlaceholder } from "/snippets/loom.mdx";
 
 <Info>
-  Dieser Bereich ist **Administrator:innen und Owner:innen** vorbehalten. Bestimmte
-  Aktionen – etwa das Befördern oder Entfernen von **Owner:innen** – können nur **Owner**
-  ausführen.
+  Dieser Bereich ist **Admins und Hauptadmins** vorbehalten. Bestimmte Aktionen – etwa
+  das Befördern oder Entfernen von **Hauptadmins** – können nur **Hauptadmins** ausführen.
 </Info>
 
 In der
 [**Benutzerverwaltung**](https://lebenshilfe.codingforchange.com/admin/user-management)
-verwalten Sie die Konten der Verwaltung selbst: Sie laden neue Admins oder Owner ein,
+verwalten Sie die Konten der Verwaltung selbst: Sie laden neue Admins oder Hauptadmins ein,
 befördern Personen oder entziehen den Zugang.
 
 <Frame caption="Die Benutzerverwaltung">
@@ -29,7 +28,8 @@ befördern Personen oder entziehen den Zugang.
   </Step>
   <Step title="Daten eingeben">
     Tragen Sie **Name**, **E-Mail** und **Rolle** ein. Als Rolle wählen Sie **Admin** oder –
-    falls Sie Owner sind – **Owner**.
+    falls Sie Hauptadmin sind – **Hauptadmin**. Prüfen Sie den Namen genau: Die eingeladene Person
+    erhält ihn bei der Registrierung und kann ihn dort nicht ändern.
   </Step>
   <Step title="Einladung senden">
     Klicken Sie auf **Einladung senden**. Es erscheint „Einladung an {`{E-Mail}`} gesendet."
@@ -37,8 +37,8 @@ befördern Personen oder entziehen den Zugang.
 </Steps>
 
 <Note>
-  Zur Erinnerung: „Admins verwalten den Bereich, können aber keine Owner ernennen." „Owner
-  können andere Owner ernennen oder entfernen."
+  Zur Erinnerung: „Admins verwalten den Bereich, können aber keine Hauptadmins ernennen."
+  „Hauptadmins können andere Hauptadmins ernennen oder entfernen."
 </Note>
 
 <VideoPlaceholder title="Einen neuen Admin einladen" />
@@ -47,22 +47,24 @@ befördern Personen oder entziehen den Zugang.
 
 Für noch nicht eingerichtete Konten stehen über das Aktionsmenü zur Verfügung:
 
-- **Einladung erneut senden** – verschickt einen neuen Link mit derselben Rolle. Der
-  Link aus früheren E-Mails funktioniert danach nicht mehr.
+- **Einladung erneut senden** – verschickt einen neuen Link mit derselben Rolle und
+  demselben Namen. Der Link aus früheren E-Mails funktioniert danach nicht mehr.
 - **Einladung widerrufen** – macht die Einladung ungültig (Abfrage **Einladung
   widerrufen?**). Eine neue Einladung kann jederzeit verschickt werden.
 
-Pro E-Mail-Adresse gilt immer nur die neueste Einladung. Gibt es für die Adresse noch
-einen offenen Schulbegleiter-Eintrag, löschen Sie diesen zuerst unter
-**Schulbegleiter** – sonst lässt sich kein Admin einladen.
+Pro E-Mail-Adresse gilt immer nur die neueste Einladung. Haben Sie sich beim Namen
+vertippt, laden Sie die Person einfach noch einmal mit dem richtigen Namen ein: Die
+neue Einladung ersetzt die alte. Gibt es für die Adresse noch einen offenen
+Schulbegleiter-Eintrag, löschen Sie diesen zuerst unter **Schulbegleiter** – sonst
+lässt sich kein Admin einladen.
 
 ## Benutzer befördern oder entfernen
 
 <AccordionGroup>
-  <Accordion title="Zum Owner befördern (nur Owner)">
-    Über **Zum Owner befördern** erhält eine Person volle Owner-Rechte. Die Abfrage **Zum
-    Owner befördern?** bestätigen Sie mit **Befördern**. Danach erscheint
-    „{`{Name}`} ist jetzt Owner."
+  <Accordion title="Zum Hauptadmin befördern (nur Hauptadmin)">
+    Über **Zum Hauptadmin befördern** erhält eine Person volle Hauptadmin-Rechte. Die
+    Abfrage **Zum Hauptadmin befördern?** bestätigen Sie mit **Befördern**. Danach erscheint
+    „{`{Name}`} ist jetzt Hauptadmin."
   </Accordion>
   <Accordion title="Benutzer entfernen">
     Über **Entfernen** entziehen Sie einer Person den Zugang. Die Abfrage **Benutzer
@@ -72,7 +74,7 @@ einen offenen Schulbegleiter-Eintrag, löschen Sie diesen zuerst unter
 </AccordionGroup>
 
 <Warning>
-  Die/der **letzte Owner** kann nicht entfernt werden – so bleibt immer mindestens eine
-  Person mit voller Berechtigung erhalten. Die Aktion ist dann deaktiviert („Entfernen
-  (letzter Owner)").
+  Die/der **letzte Hauptadmin** kann nicht entfernt werden – so bleibt immer mindestens
+  eine Person mit voller Berechtigung erhalten. Die Aktion ist dann deaktiviert („Entfernen
+  (letzter Hauptadmin)").
 </Warning>

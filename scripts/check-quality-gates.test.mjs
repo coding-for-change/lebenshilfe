@@ -19,9 +19,29 @@ import { ADDED_STEP_RULE } from "./check-dependency-policy.mjs";
 import {
   AGGREGATOR_CANONICAL,
   aggregatorDifference,
+  approvalTemplate,
+  approvedDifference,
   baseCanonicalCopies,
+  berlinDay,
   CANONICAL_JOBS,
   canonicalViolations,
+  CI_JOB_CHANGES,
+  FROZEN_KEYS,
+  jobChangeApprovals,
+  jobChangeProblems,
+  NEUTRAL_CHANGE_RULE,
+  NO_ROUTE,
+  E2E_JOB_CANONICAL,
+  e2eCodeViolations,
+  e2eConfigViolations,
+  e2eJobViolations,
+  e2eScriptViolations,
+  E2E_SETTINGS,
+  E2E_SETTINGS_RULE,
+  E2E_REPORTER,
+  e2eCodeTimeout,
+  PLAYWRIGHT_CONFIG,
+  playwrightConfigViolations,
   aggregatorViolations,
   allows,
   applyExceptions,
@@ -129,6 +149,13 @@ const TEST_JOB = TESTS_JOB_CANONICAL.replace(
     "      # The lines a pull request changes.   \n      - name: Check coverage of changed lines\n",
   );
 
+// The e2e job as ci.yml has it: its canonical copy, with comments and blank
+// lines, which do not count.
+const E2E_TEST_JOB = E2E_JOB_CANONICAL.replace(
+  "    steps:\n",
+  "\n    # Builds the app and runs the browser tests.\n    steps:\n",
+).replaceAll("\n      - name: ", "\n\n      - name: ");
+
 const CI = `name: CI
 
 on:
@@ -142,11 +169,13 @@ jobs:
 
 ${TEST_JOB}
 
+${E2E_TEST_JOB}
+
   # Required by branch protection.
   all-required:
     name: All required CI passed
     if: always()
-    needs: [lint, test]
+    needs: [lint, test, e2e]
     runs-on: ubuntu-latest
 
     steps:
@@ -162,6 +191,24 @@ ${TEST_JOB}
             exit 1
           fi
           echo "Every required job succeeded."
+`;
+
+// A new browser test: a spec file below e2e/ that the Playwright projects run.
+// The repository's own Playwright config: its settings pass rule 9.
+const PLAYWRIGHT = readFileSync(join(REPO, "playwright.config.ts"), "utf8");
+/** "line N" of the first line of `text` that holds `needle`. */
+const lineOf = (text, needle) => {
+  expect(text).toContain(needle);
+  return `line ${text.slice(0, text.indexOf(needle)).split("\n").length}`;
+};
+
+const SPEC_PATH = "e2e/admin/new-flow.spec.ts";
+const SPEC = `import { expect, test } from "@playwright/test";
+
+test("shows the sign-in page", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.getByRole("button", { name: "Anmelden" })).toBeVisible();
+});
 `;
 
 const PACKAGE_JSON = JSON.stringify({
@@ -217,6 +264,9 @@ function check({
   canonical,
   baseCanonical,
   baseName = "main",
+  jobChanges,
+  baseJobChanges,
+  day,
 } = {}) {
   const readFile = (path) => files[path] ?? null;
   const changes = new Map(
@@ -255,6 +305,9 @@ function check({
     canonical,
     baseCanonical,
     baseName,
+    jobChanges,
+    baseJobChanges,
+    day,
   });
 }
 
@@ -319,6 +372,11 @@ describe("hasSkip", () => {
     ['it["skip"]("x", () => {});'],
     ["describeDb.skip('x', () => {});"],
     ["const dbTest = it; dbTest.only('x', () => {});"],
+    // The database tests' old skip (describeDb before it failed instead).
+    [
+      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
+    ],
+    ["const itDb = it.runIf(process.env.TEST_DATABASE_URL);"],
   ])("finds %s", (line) => {
     expect(code(line)).toBe(true);
   });
@@ -330,10 +388,6 @@ describe("hasSkip", () => {
     ["// it.only for debugging"],
     ["findMany({ skip: 10 });"],
     ["benefit(1); exit(0);"],
-    [
-      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);",
-    ],
-    ["const itDb = it.runIf(process.env.TEST_DATABASE_URL);"],
     // Properties of other objects (final review of #392): only what is read
     // from a test function counts.
     ["expect(page.skip).toBe(20);"],
@@ -503,7 +557,7 @@ describe("workflow helpers", () => {
   const jobs = workflowJobs(CI);
 
   it("lists the jobs and their steps", () => {
-    expect([...jobs.keys()]).toEqual(["lint", "test", "all-required"]);
+    expect([...jobs.keys()]).toEqual(["lint", "test", "e2e", "all-required"]);
     const steps = jobSteps(jobs.get("test"));
     expect(steps.map((step) => step.get("name"))).toEqual([
       "Checkout repository",
@@ -532,7 +586,7 @@ describe("workflow helpers", () => {
   });
 
   it("reads needs as an inline list, one id or a block list", () => {
-    expect(jobNeeds(jobs.get("all-required"))).toEqual(["lint", "test"]);
+    expect(jobNeeds(jobs.get("all-required"))).toEqual(["lint", "test", "e2e"]);
     expect(jobNeeds(["    needs: lint"])).toEqual(["lint"]);
     expect(
       jobNeeds(["    needs:", "      - lint", "      - test", "    steps:"]),
@@ -562,9 +616,11 @@ describe("the fixtures", () => {
 
   it("include the repository's own workflow", () => {
     const ci = readFileSync(join(REPO, ".github/workflows/ci.yml"), "utf8");
-    expect([...testsJobViolations(ci), ...aggregatorViolations(ci)]).toEqual(
-      [],
-    );
+    expect([
+      ...testsJobViolations(ci),
+      ...aggregatorViolations(ci),
+      ...e2eJobViolations(ci),
+    ]).toEqual([]);
   });
 });
 
@@ -825,6 +881,12 @@ describe("the test job", () => {
       definition,
       key("tests-job", "TEST_DATABASE_URL"),
     ]);
+    const missing = check({
+      head: { ci: replace(CI, DATABASE_URL, "      OTHER: x\n") },
+    }).violations.find((found) => found.target === "TEST_DATABASE_URL");
+    expect(missing?.message).toBe(
+      '.github/workflows/ci.yml: the "test" job must set TEST_DATABASE_URL in its env: in CI the database tests use the job\'s MySQL service, and without it the run fails.',
+    );
   });
 
   it("must run npm run test:coverage, unconditionally", () => {
@@ -975,13 +1037,24 @@ describe("the test job", () => {
             "          path: coverage/\n          retention-days: 1\n",
           ),
       ],
-    ])("refuses %s", (_, change) => {
+    ])("refuses %s", (what, change) => {
       const result = check({ head: { ci: change(CI) } });
       expect(keys(result)).toContain(definition);
-      expect(
-        result.violations.find((v) => v.target === "definition").message,
-      ).toMatch(
-        /^\.github\/workflows\/ci\.yml: the "test" job differs from its canonical copy in scripts\/check-quality-gates\.mjs: expected .*, found .*\. Any other key or value \(such as a shell other than `shell: bash`, working-directory:, defaults: or env:\), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ\. What only makes the job stricter \(a higher --min, up to 100, and steps added after the last one that only run a command\) needs the same change to the canonical copy\. Anything else has no route, not even with a person's yes: no exception can allow it, and it needs a deliberate change to how this check compares, approved by the code owner\.$/,
+      const { message } = result.violations.find(
+        (v) => v.target === "definition",
+      );
+      expect(message).toMatch(
+        /^\.github\/workflows\/ci\.yml: the "test" job differs from its canonical copy in scripts\/check-quality-gates\.mjs: expected .*, found .*\. Any other key or value \(such as a shell other than `shell: bash`, working-directory:, defaults: or env:\), step or order of steps could switch the tests or the gates off; only comments, blank lines and the versions of actions may differ\. What only makes the job stricter \(a higher --min, up to 100, and steps added after the last one that only run a command\) needs the same change to the canonical copy\. /,
+      );
+      expect(message).toContain(
+        `copy. ${NEUTRAL_CHANGE_RULE} Anything else has no route, not even with a person's yes: no exception can allow it, and it needs a deliberate change to how this check compares, approved by the code owner. `,
+      );
+      // Of these, only another value of a line that does not decide whether
+      // or how a step runs has a route: an approval.
+      expect(message).toMatch(
+        what === "another services image"
+          ? / A person may approve this change: record it in \.github\/ci-job-changes\.json \(\{ "job": "test", "change": \{ "from": "image: mysql:8\.0@sha256:[0-9a-f]+", "to": "image: mysql:8\.0" \}, .*\}\), and make the same change in the job and its canonical copy\.$/
+          : / This change has no route( \(expected .*, found .*\))?: [^.]+\.$/,
       );
     });
 
@@ -1188,10 +1261,16 @@ describe("the shell of the steps that run the checks", () => {
         "    name: All required CI passed\n",
         `    name: All required CI passed\n    defaults:\n      run:\n        ${NO_OP}\n`,
       ),
+    'the "e2e" job': (text) =>
+      replace(
+        text,
+        "    name: E2E\n",
+        `    name: E2E\n    defaults:\n      run:\n        ${NO_OP}\n`,
+      ),
   };
   /** The steps of the frozen jobs that run a command, as [job, step]. */
   const runSteps = (text) =>
-    ["test", "all-required"].flatMap((job) =>
+    ["test", "e2e", "all-required"].flatMap((job) =>
       jobSteps(workflowJobs(text).get(job))
         .filter((step) => step.get("run") !== undefined)
         .map((step) => [job, step]),
@@ -1213,20 +1292,29 @@ describe("the shell of the steps that run the checks", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("is bash, named on every step of the test and all-required jobs that runs a command", () => {
+  it("is bash, named on every step of the test, e2e and all-required jobs that runs a command", () => {
     const steps = runSteps(ci);
     expect(steps.map(([, step]) => step.get("name"))).toEqual([
       "Install dependencies",
       "Generate Prisma Client",
       "Apply migrations to the test database",
       "Run tests with coverage",
-      ...CHECKS,
+      ...CHECKS.slice(0, 2),
+      "Install dependencies",
+      "Generate Prisma Client",
+      "Install Chromium and its system dependencies",
+      "Build the app and run the E2E tests",
+      CHECKS[2],
     ]);
     for (const [job, step] of steps) {
       expect(step.get("shell")).toBe("bash");
       expect(githubShell(ci, job, step)).toBe(GITHUB_BASH);
     }
-    for (const canonical of [TESTS_JOB_CANONICAL, AGGREGATOR_CANONICAL]) {
+    for (const canonical of [
+      TESTS_JOB_CANONICAL,
+      AGGREGATOR_CANONICAL,
+      E2E_JOB_CANONICAL,
+    ]) {
       const steps = jobSteps(canonical.split("\n").slice(1)).filter(
         (step) => step.get("run") !== undefined,
       );
@@ -1382,6 +1470,7 @@ describe("the changed-lines gate", () => {
     expect(STRICTER).toEqual({
       test: { stricter: [STRICTER_MIN], steps: true },
       "all-required": { stricter: [], steps: true },
+      e2e: { stricter: [], steps: true },
     });
   });
 
@@ -1472,11 +1561,14 @@ describe("the all-required job", () => {
     expect(result.violations[0].message).toBe(
       '.github/workflows/ci.yml: the "docs" job is missing from the needs of "all-required", so it can fail without blocking the merge.',
     );
-    expect(ci("needs: [lint, test]", "needs: [test]")).toEqual([
+    expect(ci("needs: [lint, test, e2e]", "needs: [test, e2e]")).toEqual([
       key("required-jobs", "lint"),
     ]);
     expect(
-      ci("needs: [lint, test]", "needs:\n      - lint\n      - test"),
+      ci(
+        "needs: [lint, test, e2e]",
+        "needs:\n      - lint\n      - test\n      - e2e",
+      ),
     ).toEqual([]);
   });
 
@@ -1561,8 +1653,8 @@ describe("the all-required job", () => {
   it("may list its needs in any form, and have comments", () => {
     expect(
       ci(
-        "    needs: [lint, test]\n",
-        "    # Every job.\n    needs: [test, lint]   \n",
+        "    needs: [lint, test, e2e]\n",
+        "    # Every job.\n    needs: [e2e, test, lint]   \n",
       ),
     ).toEqual([]);
   });
@@ -1575,7 +1667,7 @@ describe("the all-required job", () => {
     expect(aggregatorViolations(commented)).toEqual([]);
     expect(
       aggregatorViolations(
-        replace(commented, "needs: [lint, test]", "needs: [test]"),
+        replace(commented, "needs: [lint, test, e2e]", "needs: [test, e2e]"),
       ),
     ).toEqual([
       expect.objectContaining({ rule: "required-jobs", target: "lint" }),
@@ -1636,6 +1728,463 @@ describe("the all-required job", () => {
 // passed before, and a later pull request could undo them unnoticed. A job
 // added to the needs needs no change to the canonical copy, which stands for
 // every job there.
+describe("the e2e job", () => {
+  const ci = (from, to) => keys(check({ head: { ci: replace(CI, from, to) } }));
+  const definition = key("e2e-job", "definition");
+  const E2E_STEP = "        run: npm run test:e2e\n        shell: bash\n";
+  const LAST = "          retention-days: 14\n";
+  const STEP =
+    "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n";
+
+  it("passes as its canonical copy, with comments and blank lines", () => {
+    expect(e2eJobViolations(CI)).toEqual([]);
+  });
+
+  it("must be there, once", () => {
+    const targets = (text) =>
+      e2eJobViolations(text).map((found) => found.target);
+    expect(targets(replace(CI, "  e2e:\n", "  browser:\n"))).toEqual([
+      "missing",
+    ]);
+    expect(targets(`${CI}\n${E2E_TEST_JOB}\n`)).toEqual(["duplicate"]);
+  });
+
+  // Each line is the first that is refused, and no exception can allow it.
+  it.each([
+    [
+      "continue-on-error on the job",
+      "    name: E2E\n",
+      "    name: E2E\n    continue-on-error: true\n",
+      ["continue-on-error"],
+    ],
+    [
+      "an if: on the job",
+      "    name: E2E\n",
+      "    name: E2E\n    if: github.event_name == 'push'\n",
+      ["if"],
+    ],
+    [
+      "continue-on-error on the test step",
+      E2E_STEP,
+      `${E2E_STEP}        continue-on-error: true\n`,
+      ["npm run test:e2e continue-on-error"],
+    ],
+    [
+      "an if: on the test step",
+      E2E_STEP,
+      `${E2E_STEP}        if: false\n`,
+      ["npm run test:e2e if"],
+    ],
+    [
+      "more retries on the command line",
+      "        run: npm run test:e2e\n",
+      "        run: npm run test:e2e -- --retries=5\n",
+      ["npm run test:e2e"],
+    ],
+    [
+      "no shell on the test step",
+      E2E_STEP,
+      "        run: npm run test:e2e\n",
+      [],
+    ],
+    [
+      "a longer time limit",
+      "    timeout-minutes: 15\n",
+      "    timeout-minutes: 60\n",
+      [],
+    ],
+    [
+      "another database",
+      "E2E_DATABASE_URL: mysql://",
+      "E2E_DATABASE_URL: mysqlx://",
+      [],
+    ],
+  ])("fails: %s", (_, from, to, targets) => {
+    expect(ci(from, to)).toEqual([
+      definition,
+      ...targets.map((target) => key("e2e-job", target)),
+    ]);
+    const entry = { rule: "e2e-job", target: "definition" };
+    const result = check({
+      head: { ci: replace(CI, from, to) },
+      exceptions: file(exception(entry)),
+    });
+    expect(result.allowed).toBe(0);
+    expect(result.problems).toEqual([
+      `${EXCEPTIONS}: exception 1 ${exceptionKey(entry)}: no exception is possible for this rule. ${FROZEN_JOB_RULE}`,
+    ]);
+  });
+
+  it("fails without the step that runs the browser tests", () => {
+    expect(
+      ci(
+        "      - name: Build the app and run the E2E tests\n        timeout-minutes: 10\n        run: npm run test:e2e\n        shell: bash\n",
+        "",
+      ),
+    ).toEqual([definition, key("e2e-job", "npm run test:e2e")]);
+  });
+
+  it("passes a check step added after the last one, with the canonical copy", () => {
+    const text = replace(CI, LAST, `${LAST}${STEP}`);
+    expect(ci(LAST, `${LAST}${STEP}`)).toEqual([key("canonical-copy", "e2e")]);
+    const canonical = {
+      ...CANONICAL_JOBS,
+      e2e: `${E2E_JOB_CANONICAL}\n${STEP.replace(/\n$/, "")}`,
+    };
+    expect(
+      check({ head: { ci: text }, canonical, baseCanonical: CANONICAL_JOBS }),
+    ).toEqual({ violations: [], problems: [], allowed: 0 });
+    // The base branch's copy compares with its older canonical copy.
+    expect(keys(check({ head: { ci: text }, exact: false }))).toEqual([]);
+  });
+
+  it("needs no change for a new spec file, which passes every rule", () => {
+    expect(
+      check({
+        files: { [SPEC_PATH]: SPEC },
+        changed: { [SPEC_PATH]: true },
+        baseCanonical: CANONICAL_JOBS,
+      }),
+    ).toEqual({ violations: [], problems: [], allowed: 0 });
+  });
+});
+
+describe("the browser tests' settings", () => {
+  const targets = (config) =>
+    e2eConfigViolations(config).map((found) => found.target);
+  const changed = (from, to) => replace(PLAYWRIGHT, from, to);
+  const RETRIES = "retries: isCI ? <0 to 2> : 0,";
+
+  it("pass as the repository has them", () => {
+    expect(E2E_SETTINGS).toHaveLength(11);
+    expect(targets(PLAYWRIGHT)).toEqual([]);
+    const packageJson = readFileSync(join(REPO, "package.json"), "utf8");
+    expect(e2eScriptViolations(packageJson, packageJson)).toEqual([]);
+    const files = execFileSync("git", ["ls-files", "e2e"], {
+      cwd: REPO,
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter(Boolean);
+    expect(files.length).toBeGreaterThan(0);
+    expect(
+      e2eCodeViolations(files, (path) =>
+        readFileSync(join(REPO, path), "utf8"),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["fewer retries", "retries: isCI ? 2 : 0", "retries: isCI ? 1 : 0"],
+    [
+      "the flaky rule also locally",
+      "failOnFlakyTests: isCI,",
+      "failOnFlakyTests: true,",
+    ],
+    ["a shorter test limit", "  timeout: 60_000,", "  timeout: 30_000,"],
+    [
+      "a shorter expect limit",
+      "expect: { timeout: 10_000 }",
+      "expect: { timeout: 5_000 }",
+    ],
+    ["a shorter run limit", "isCI ? 9 * 60_000 : 0", "isCI ? 5 * 60_000 : 0"],
+    [
+      "a shorter action limit",
+      "actionTimeout: 15_000",
+      "actionTimeout: 10_000",
+    ],
+    [
+      "a comment that names a setting",
+      "  // One database for the whole run",
+      "  // retries: isCI ? 5 : 0, one database for the whole run",
+    ],
+  ])("pass: %s", (_, from, to) => {
+    expect(targets(changed(from, to))).toEqual([]);
+  });
+
+  // `needle`: the line that is refused (null for none); `missing`: the
+  // forms that are then missing or twice there.
+  it.each([
+    [
+      "more retries",
+      "retries: isCI ? 2 : 0",
+      "retries: isCI ? 3 : 0",
+      "retries: isCI ? 3",
+      [],
+    ],
+    [
+      "retries from a variable",
+      "retries: isCI ? 2 : 0",
+      "retries: RETRIES",
+      "retries: RETRIES",
+      [RETRIES],
+    ],
+    [
+      "retries in a project",
+      '      use: { ...devices["Pixel 7"] },\n',
+      '      use: { ...devices["Pixel 7"] },\n      retries: 5,\n',
+      "      retries: 5,",
+      [],
+    ],
+    [
+      "the flaky rule off",
+      "failOnFlakyTests: isCI,",
+      "failOnFlakyTests: false,",
+      "failOnFlakyTests: false",
+      ["failOnFlakyTests: isCI,"],
+    ],
+    [
+      "the flaky rule gone",
+      "  failOnFlakyTests: isCI,\n",
+      "",
+      null,
+      ["failOnFlakyTests: isCI,"],
+    ],
+    [
+      "isCI that is never true",
+      "const isCI = !!process.env.CI;",
+      "const isCI = false;",
+      "const isCI = false;",
+      ["const isCI = !!process.env.CI;"],
+    ],
+    [
+      "a longer test limit",
+      "  timeout: 60_000,",
+      "  timeout: 120_000,",
+      "  timeout: 120_000,",
+      [],
+    ],
+    [
+      "no test limit",
+      "  timeout: 60_000,",
+      "  timeout: 0,",
+      "  timeout: 0,",
+      [],
+    ],
+    [
+      "a longer expect limit",
+      "expect: { timeout: 10_000 }",
+      "expect: { timeout: 20_000 }",
+      "expect: { timeout: 20_000 }",
+      [],
+    ],
+    [
+      "a second, longer expect limit",
+      "  expect: { timeout: 10_000 },\n",
+      "  expect: { timeout: 10_000 },\n  expect: { timeout: 60_000 },\n",
+      "expect: { timeout: 60_000 }",
+      ["expect: { timeout: <1 to 10_000> },"],
+    ],
+    [
+      "a longer run limit",
+      "isCI ? 9 * 60_000 : 0",
+      "isCI ? 20 * 60_000 : 0",
+      "isCI ? 20 * 60_000",
+      [],
+    ],
+    [
+      "no navigation limit",
+      "navigationTimeout: 30_000",
+      "navigationTimeout: 0",
+      "navigationTimeout: 0",
+      [],
+    ],
+  ])("fail: %s", (_, from, to, needle, missing) => {
+    const text = changed(from, to);
+    expect(targets(text)).toEqual([
+      ...(needle === null ? [] : [lineOf(text, needle)]),
+      ...missing,
+    ]);
+  });
+
+  // Every browser test runs: no line leaves tests out, and the summary
+  // reporter, which fails a run with a skipped test or a spec file that
+  // produced no test, stays in the reporter list once.
+  it.each([
+    ["testIgnore", '  testIgnore: "**/record-work.spec.ts",\n', true, []],
+    ["grep", "  grep: /access/,\n", true, []],
+    ["grepInvert", "  grepInvert: /export/,\n", true, []],
+    ["shard", "  shard: { total: 2, current: 1 },\n", true, []],
+    ["a shorthand testIgnore", "  testIgnore,\n", true, []],
+    [
+      "a second reporter list",
+      '  reporter: [\n    ["list"],\n  ],\n',
+      false,
+      ["reporter: ["],
+    ],
+  ])("fail: %s in the config", (_, line, refusedLine, missing) => {
+    const text = changed(
+      "  forbidOnly: true,\n",
+      `  forbidOnly: true,\n${line}`,
+    );
+    expect(targets(text)).toEqual([
+      ...(refusedLine ? [lineOf(text, line.trimEnd())] : []),
+      ...missing,
+    ]);
+  });
+
+  it("fail: a project that runs other specs", () => {
+    const text = changed(
+      "testMatch: E2E_TEST_MATCH,",
+      'testMatch: "**/access.spec.ts",',
+    );
+    expect(targets(text)).toEqual([lineOf(text, "testMatch: ")]);
+  });
+
+  it("fail: the summary reporter gone, or there twice", () => {
+    const line = `${E2E_REPORTER}\n`;
+    expect(targets(changed(line, ""))).toEqual(["summary reporter"]);
+    expect(targets(changed(line, `${line}${line}`))).toEqual([
+      "summary reporter",
+    ]);
+    expect(
+      e2eConfigViolations(changed(line, "")).map((found) => found.message),
+    ).toEqual([
+      `playwright.config.ts: the summary reporter line \`${E2E_REPORTER.trim()}\` is there 0 times; it must be in the reporter list once, as it fails a run with a skipped test or a spec file that produced no test.`,
+    ]);
+  });
+
+  it("let code below e2e/ set a shorter time limit than the config's expect limit", () => {
+    expect(e2eCodeTimeout(PLAYWRIGHT)).toBe(10_000);
+    expect(e2eCodeTimeout(null)).toBe(10_000);
+    const tighter = changed(
+      "expect: { timeout: 10_000 }",
+      "expect: { timeout: 5_000 }",
+    );
+    expect(e2eCodeTimeout(tighter)).toBe(5_000);
+    const path = "e2e/admin/flow.spec.ts";
+    const text = 'await page.goto("/", { timeout: 8_000 });\n';
+    expect(e2eCodeViolations([path], () => text)).toEqual([]);
+    expect(
+      e2eCodeViolations([path], () => text, { maxTimeout: 5_000 }).map(
+        (found) => found.target,
+      ),
+    ).toEqual([`${path}:1`]);
+    // Through checkQualityGates(), with the config's expect limit.
+    const result = check({
+      head: { playwrightConfig: tighter },
+      files: { [path]: text },
+    });
+    expect(keys(result)).toEqual([key("e2e-settings", `${path}:1`)]);
+  });
+
+  it("fail when playwright.config.ts goes", () => {
+    expect(
+      playwrightConfigViolations(PLAYWRIGHT, null).map((found) => found.target),
+    ).toEqual([PLAYWRIGHT_CONFIG]);
+    expect(playwrightConfigViolations(null, null)).toEqual([]);
+    expect(playwrightConfigViolations(null, PLAYWRIGHT)).toEqual([]);
+  });
+
+  it("hold the test:e2e script to `playwright test`", () => {
+    const packageJson = (script) =>
+      JSON.stringify({
+        scripts: script === undefined ? {} : { "test:e2e": script },
+      });
+    expect(e2eScriptViolations(packageJson(), packageJson())).toEqual([]);
+    expect(
+      e2eScriptViolations(packageJson(), packageJson("playwright test")),
+    ).toEqual([]);
+    expect(
+      e2eScriptViolations(
+        packageJson("playwright test"),
+        packageJson("playwright test --retries=3"),
+      ).map((found) => found.message),
+    ).toEqual([
+      'package.json: the "test:e2e" script is `playwright test --retries=3`; it must be exactly `playwright test`, so the browser tests run with the retries and time limits of playwright.config.ts (a flag such as --retries would override them).',
+    ]);
+    expect(
+      e2eScriptViolations(packageJson("playwright test"), packageJson()).map(
+        (found) => found.target,
+      ),
+    ).toEqual(["test:e2e"]);
+    // A package.json that is gone or can't be read has no script.
+    expect(
+      e2eScriptViolations(packageJson("playwright test"), null).map(
+        (found) => found.target,
+      ),
+    ).toEqual(["test:e2e"]);
+    expect(e2eScriptViolations("{", "{")).toEqual([]);
+  });
+
+  it.each([
+    "test.describe.configure({ retries: 3 });",
+    "test.describe.configure({ timeout: 120_000 });",
+    "test.setTimeout(120_000);",
+    "testInfo.setTimeout(0);",
+    "test.slow();",
+    "test.fixme();",
+    "test.fail();",
+    'test["fixme"]();',
+    'await expect(page.getByRole("button")).toBeVisible({ timeout: 30_000 });',
+    "test.use({ actionTimeout: 0 });",
+    "test.skip();",
+    'test["skip"]();',
+    "testInfo.skip(true);",
+    "const retries = 3; test.describe.configure({ retries });",
+    "test.describe.configure({ timeout });",
+    'await expect(page.getByRole("button")).toBeVisible({ timeout: 20_000 });',
+    'await page.goto("/", { timeout: 0 });',
+    'await page.goto("/", { timeout: LONG });',
+    "export const options = { testIgnore: /export/ };",
+    "export const options = { testIgnore };",
+    "export const options = { testMatch: /access/ };",
+    "export const options = { grep: /access/ };",
+    "export const options = { grepInvert: /export/ };",
+    "export const options = { shard: { total: 2, current: 1 } };",
+  ])("refuse in code below e2e/: %s", (line) => {
+    const path = "e2e/admin/flow.spec.ts";
+    const text = `import { expect, test } from "@playwright/test";\n\n${line}\n`;
+    // The same line outside e2e/ is not a browser test.
+    const found = e2eCodeViolations([path, "src/lib/a.ts"], (file) =>
+      file === path ? text : `${line}\n`,
+    );
+    expect(found.map((entry) => entry.target)).toEqual([`${path}:3`]);
+  });
+
+  it("let the rest of e2e/ through: a global setTimeout, comments, strings and shorter time limits", () => {
+    const text = [
+      "await new Promise((resolve) => setTimeout(resolve, 500));",
+      "// test.slow() would hide it",
+      'const flag = "timeout: 5";',
+      'await expect(page.getByRole("button")).toBeVisible({ timeout: 2_000 });',
+      'await page.goto("/", { timeout: 10_000 });',
+      "",
+    ].join("\n");
+    expect(e2eCodeViolations(["e2e/global-setup.ts"], () => text)).toEqual([]);
+    // A file that is gone has nothing to check.
+    expect(e2eCodeViolations(["e2e/gone.spec.ts"], () => null)).toEqual([]);
+  });
+
+  it("have no exception, through checkQualityGates()", () => {
+    const path = "e2e/admin/flow.spec.ts";
+    const config = changed("retries: isCI ? 2 : 0", "retries: isCI ? 3 : 0");
+    const entry = { rule: "e2e-settings", target: `${path}:1` };
+    const result = check({
+      head: {
+        playwrightConfig: config,
+        packageJson: JSON.stringify({
+          scripts: {
+            ...JSON.parse(PACKAGE_JSON).scripts,
+            "test:e2e": "playwright test --retries=3",
+          },
+        }),
+      },
+      files: { [path]: "test.slow();\n" },
+      exceptions: file(exception(entry)),
+    });
+    expect(keys(result)).toEqual([
+      key("e2e-settings", lineOf(config, "retries: isCI ? 3")),
+      key("e2e-settings", "test:e2e"),
+      key("e2e-settings", `${path}:1`),
+    ]);
+    expect(result.allowed).toBe(0);
+    expect(result.problems).toEqual([
+      `${EXCEPTIONS}: exception 1 ${exceptionKey(entry)}: no exception is possible for this rule. ${E2E_SETTINGS_RULE}`,
+    ]);
+  });
+});
+
 describe("stricter changes to the frozen jobs", () => {
   const ci = (text) => keys(check({ head: { ci: text } }));
   const definition = key("tests-job", "definition");
@@ -1699,7 +2248,7 @@ describe("stricter changes to the frozen jobs", () => {
 
   it("pass: a job added to the needs, with the job, and no change to the canonical copy", () => {
     const text = replace(
-      replace(CI, "needs: [lint, test]", "needs: [lint, test, docs]"),
+      replace(CI, "needs: [lint, test, e2e]", "needs: [lint, test, e2e, docs]"),
       "  test:\n",
       "  docs:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run docs\n\n  test:\n",
     );
@@ -1707,9 +2256,9 @@ describe("stricter changes to the frozen jobs", () => {
   });
 
   it("fail: a job taken out of the needs", () => {
-    expect(ci(replace(CI, "needs: [lint, test]", "needs: [lint]"))).toEqual([
-      key("required-jobs", "test"),
-    ]);
+    expect(
+      ci(replace(CI, "needs: [lint, test, e2e]", "needs: [lint, e2e]")),
+    ).toEqual([key("required-jobs", "test")]);
   });
 
   // Each line is the first that is refused.
@@ -1810,8 +2359,11 @@ describe("the canonical copies against the base branch's", () => {
     test: `${TESTS_JOB_CANONICAL.replace("--min 80", "--min 85")}\n${STEP}`,
     "all-required": `${AGGREGATOR_CANONICAL}\n${STEP}`,
   };
-  const floor = (id, expected, found, reason) =>
-    `scripts/check-quality-gates.mjs: the canonical copy of the "${id}" job is neither the same as on main nor only stricter: expected ${expected === null ? "no more lines" : `\`${expected}\``}, found ${found === null ? "nothing" : `\`${found}\``}${reason === undefined ? "" : ` (${reason})`}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (a higher --min, up to 100, and steps added after the last one that only run a command). Any other change to it fails here, and no exception can allow it; it needs a deliberate change to this comparison, approved by the code owner.`;
+  /** The message for a canonical copy that got weaker; `why`: why it has no route. */
+  const floor = (id, expected, found, reason, why) =>
+    `scripts/check-quality-gates.mjs: the canonical copy of the "${id}" job is neither the same as on main nor only stricter: expected ${expected === null ? "no more lines" : `\`${expected}\``}, found ${found === null ? "nothing" : `\`${found}\``}${reason === undefined ? "" : ` (${reason})`}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (a higher --min, up to 100, and steps added after the last one that only run a command), or change one line of the test or e2e job with a person's approval recorded in .github/ci-job-changes.json. Any other change to it fails here, and no exception can allow it; it needs a deliberate change to this comparison, approved by the code owner. This change has no route: ${why}.`;
+  const AGGREGATOR_NO_ROUTE =
+    'the "all-required" job decides whether every required job passed, so no approval can change it';
   const messages = (base, own) =>
     canonicalViolations(base, "main", own).map((found) => found.message);
 
@@ -1821,14 +2373,48 @@ describe("the canonical copies against the base branch's", () => {
     expect(canonicalViolations(undefined, "main", {})).toEqual([]);
   });
 
+  it("leave out the e2e job while the base's copy predates its freeze, and hold it once the base has one", () => {
+    const before = {
+      test: TESTS_JOB_CANONICAL,
+      "all-required": AGGREGATOR_CANONICAL,
+    };
+    expect(canonicalViolations(before, "main")).toEqual([]);
+    const stricter = {
+      ...CANONICAL_JOBS,
+      e2e: `${E2E_JOB_CANONICAL}\n${STEP}`,
+    };
+    expect(messages(stricter, stricter)).toEqual([]);
+    expect(messages(stricter, CANONICAL_JOBS)).toEqual([
+      floor(
+        "e2e",
+        "- name: Check licenses",
+        null,
+        undefined,
+        NO_ROUTE.addedOrRemoved,
+      ),
+    ]);
+  });
+
   it("fail when a later pull request removes a step an earlier one added, also from the canonical copy", () => {
     const removed = {
       test: STRICTER_BASE.test.replace(`\n${STEP}`, ""),
       "all-required": AGGREGATOR_CANONICAL,
     };
     expect(messages(STRICTER_BASE, removed)).toEqual([
-      floor("test", "- name: Check licenses", null),
-      floor("all-required", "- name: Check licenses", null),
+      floor(
+        "test",
+        "- name: Check licenses",
+        null,
+        undefined,
+        NO_ROUTE.addedOrRemoved,
+      ),
+      floor(
+        "all-required",
+        "- name: Check licenses",
+        null,
+        undefined,
+        AGGREGATOR_NO_ROUTE,
+      ),
     ]);
   });
 
@@ -1843,6 +2429,7 @@ describe("the canonical copies against the base branch's", () => {
         'run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 85',
         'run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80',
         "--min may only stay 85 or go up, to at most 100",
+        NO_ROUTE.frozenKey("run"),
       ),
     ]);
   });
@@ -1938,6 +2525,1058 @@ describe("the canonical copies against the base branch's", () => {
   });
 });
 
+// Rule 4, the route for a neutral change: a person's approval of one line,
+// recorded in .github/ci-job-changes.json in the pull request that makes it.
+describe("neutral changes to the frozen jobs, with a person's approval", () => {
+  const DIGEST = /mysql:8\.0@sha256:[0-9a-f]+/;
+  const OLD_IMAGE = `image: ${TESTS_JOB_CANONICAL.match(DIGEST)[0]}`;
+  const NEW_IMAGE = `image: mysql:8.4@sha256:${"ab".repeat(32)}`;
+  /** `text` with its first MySQL image (in CI the test job's) replaced. */
+  const mysql84 = (text) => {
+    expect(text).toMatch(DIGEST);
+    return text.replace(DIGEST, NEW_IMAGE.slice("image: ".length));
+  };
+  /** An approval that passes every rule: the line `from` of `job` replaced by `to`. */
+  const approval = (job, from, to, patch = {}) => ({
+    job,
+    change: { from, to },
+    reason: "Production runs MySQL 8.4, so the database tests should too.",
+    approvedBy: "@code-owner",
+    approvedOn: day(-1),
+    ...patch,
+  });
+  const IMAGE_APPROVAL = approval("test", OLD_IMAGE, NEW_IMAGE);
+  /** An approvals file with `entries`. */
+  const approvals = (...entries) => ({ $comment: "x", changes: entries });
+  /** CANONICAL_JOBS with the canonical copy of the job `id` changed by `change`. */
+  const withJob = (id, change) => ({
+    ...CANONICAL_JOBS,
+    [id]: change(CANONICAL_JOBS[id]),
+  });
+  /** This branch's copy: ci.yml changed by `change`, the canonical copies `canonical`, against the base's. */
+  const own = (change, canonical, options = {}) =>
+    check({
+      head: { ci: change(CI) },
+      canonical,
+      baseCanonical: CANONICAL_JOBS,
+      ...options,
+    });
+  /** The base branch's copy: ci.yml changed by `change`, against its own canonical copies. */
+  const baseCopy = (change, options = {}) =>
+    check({ head: { ci: change(CI) }, exact: false, ...options });
+  const PASS = { violations: [], problems: [], allowed: 0 };
+  /** How the check names an entry in its problems. */
+  const label = (entry, index = 1) =>
+    `${CI_JOB_CHANGES}: change ${index} ${JSON.stringify({ job: entry.job, from: entry.change?.from, to: entry.change?.to })}`;
+  const unused = (entry, index = 1) =>
+    `${label(entry, index)} approves no change: no line of the "${entry.job}" job differs from the base branch's canonical copy in exactly this way. "from" and "to" must be the lines this check prints (expected and found), and an approval is for the pull request that makes the change.`;
+
+  it("pass: another MySQL image, approved, on this branch's copy and on the base branch's", () => {
+    const jobChanges = approvals(IMAGE_APPROVAL);
+    const approved = { ...PASS, approvedChanges: 1 };
+    expect(own(mysql84, withJob("test", mysql84), { jobChanges })).toEqual(
+      approved,
+    );
+    expect(baseCopy(mysql84, { jobChanges })).toEqual(approved);
+    expect(formatResult(approved, { base: "main", testReport: {} })).toEqual([
+      "Quality gates: nothing weakened against main; 1 line of a frozen job changed with the approval in .github/ci-job-changes.json; no test was skipped.",
+    ]);
+  });
+
+  it("pass: another Node version in the e2e job and a renamed step in the test job, with one entry each", () => {
+    const node24 = (text) =>
+      replace(text, 'node-version: "22"', 'node-version: "24"');
+    const rename = (text) =>
+      replace(
+        text,
+        "- name: Run tests with coverage",
+        "- name: Run the tests with coverage",
+      );
+    const ci = rename(replace(CI, E2E_TEST_JOB, node24(E2E_TEST_JOB)));
+    const canonical = {
+      ...CANONICAL_JOBS,
+      test: rename(TESTS_JOB_CANONICAL),
+      e2e: node24(E2E_JOB_CANONICAL),
+    };
+    const entries = [
+      approval("e2e", 'node-version: "22"', 'node-version: "24"', {
+        reason: "Node 24 is the long-term support release the app runs on.",
+      }),
+      approval(
+        "test",
+        "- name: Run tests with coverage",
+        "- name: Run the tests with coverage",
+        { reason: "The new name reads better in the list of checks." },
+      ),
+    ];
+    const both = approvals(...entries);
+    const ownCopy = (jobChanges) =>
+      check({
+        head: { ci },
+        canonical,
+        baseCanonical: CANONICAL_JOBS,
+        jobChanges,
+      });
+    const theirs = (jobChanges) =>
+      check({ head: { ci }, exact: false, jobChanges });
+    expect(ownCopy(both)).toEqual({ ...PASS, approvedChanges: 2 });
+    expect(theirs(both)).toEqual({ ...PASS, approvedChanges: 2 });
+    expect(
+      formatResult({ ...PASS, approvedChanges: 2 }, { base: "main" }),
+    ).toEqual([
+      "Quality gates: nothing weakened against main; 2 lines of a frozen job changed with the approval in .github/ci-job-changes.json.",
+    ]);
+    // An entry approves one line: without the second, the rename fails.
+    const one = approvals(entries[0]);
+    expect(keys(ownCopy(one))).toEqual([key("canonical-copy", "test")]);
+    expect(keys(theirs(one))).toEqual([key("tests-job", "definition")]);
+    // Without any, each job names the entries it needs.
+    const [test, e2e] = ownCopy(null).violations.map((found) => found.message);
+    expect(test).toContain(
+      ` A person may approve this change: record it in ${CI_JOB_CHANGES} (${approvalTemplate("test", "- name: Run tests with coverage", "- name: Run the tests with coverage")}), and make the same change in the job and its canonical copy.`,
+    );
+    expect(e2e).toContain(
+      approvalTemplate("e2e", 'node-version: "22"', 'node-version: "24"'),
+    );
+  });
+
+  it("fail: a neutral change without an approval, and name the entry that would allow it", () => {
+    const template = approvalTemplate("test", OLD_IMAGE, NEW_IMAGE);
+    const hint = ` A person may approve this change: record it in ${CI_JOB_CHANGES} (${template}), and make the same change in the job and its canonical copy.`;
+    const mine = own(mysql84, withJob("test", mysql84));
+    expect(keys(mine)).toEqual([key("canonical-copy", "test")]);
+    expect(mine.violations[0].message).toContain(
+      `expected \`${OLD_IMAGE}\`, found \`${NEW_IMAGE}\`. `,
+    );
+    expect(mine.violations[0].message.endsWith(hint)).toBe(true);
+    const theirs = baseCopy(mysql84);
+    expect(keys(theirs)).toEqual([key("tests-job", "definition")]);
+    expect(theirs.violations[0].message.endsWith(hint)).toBe(true);
+    // Two lines: one entry each.
+    const twice = (text) =>
+      mysql84(replace(text, 'node-version: "22"', 'node-version: "24"'));
+    expect(baseCopy(twice).violations[0].message).toContain(
+      ` A person may approve these changes: record each line in ${CI_JOB_CHANGES} (${approvalTemplate("test", OLD_IMAGE, NEW_IMAGE)}, ${approvalTemplate("test", 'node-version: "22"', 'node-version: "24"')}), and make`,
+    );
+  });
+
+  it("fail: an approved change in the job without the same change to its canonical copy", () => {
+    const result = own(mysql84, CANONICAL_JOBS, {
+      jobChanges: approvals(IMAGE_APPROVAL),
+    });
+    expect(keys(result)).toEqual([key("tests-job", "definition")]);
+    expect(result.problems).toEqual([unused(IMAGE_APPROVAL)]);
+  });
+
+  it.each([
+    [
+      "the old line with its indentation",
+      { change: { from: `        ${OLD_IMAGE}`, to: NEW_IMAGE } },
+    ],
+    [
+      "another new line",
+      { change: { from: OLD_IMAGE, to: "image: mysql:8.4" } },
+    ],
+    ["the lines swapped", { change: { from: NEW_IMAGE, to: OLD_IMAGE } }],
+    ["another job", { job: "e2e" }],
+  ])(
+    "fail: an entry that does not match the change exactly: %s",
+    (_, patch) => {
+      const entry = { ...IMAGE_APPROVAL, ...patch };
+      const jobChanges = approvals(entry);
+      for (const result of [
+        own(mysql84, withJob("test", mysql84), { jobChanges }),
+        baseCopy(mysql84, { jobChanges }),
+      ]) {
+        expect(result.violations).toHaveLength(1);
+        expect(result.problems).toContain(unused(entry));
+        expect(result.approvedChanges).toBeUndefined();
+      }
+    },
+  );
+
+  it("fail: one entry for the same line changed in two jobs", () => {
+    const both = (text) =>
+      text.replaceAll(
+        new RegExp(DIGEST.source, "g"),
+        NEW_IMAGE.slice("image: ".length),
+      );
+    const canonical = {
+      ...CANONICAL_JOBS,
+      test: both(TESTS_JOB_CANONICAL),
+      e2e: both(E2E_JOB_CANONICAL),
+    };
+    const run = (jobChanges, exact) =>
+      check({
+        head: { ci: both(CI) },
+        ...(exact === false
+          ? { exact }
+          : { canonical, baseCanonical: CANONICAL_JOBS }),
+        jobChanges,
+      });
+    const one = approvals(IMAGE_APPROVAL);
+    expect(keys(run(one))).toEqual([key("canonical-copy", "e2e")]);
+    expect(keys(run(one, false))).toEqual([key("e2e-job", "definition")]);
+    const two = approvals(IMAGE_APPROVAL, { ...IMAGE_APPROVAL, job: "e2e" });
+    expect(run(two)).toEqual({ ...PASS, approvedChanges: 2 });
+    expect(run(two, false)).toEqual({ ...PASS, approvedChanges: 2 });
+  });
+
+  it("fail: an entry whose change is not there", () => {
+    expect(
+      check({
+        baseCanonical: CANONICAL_JOBS,
+        jobChanges: approvals(IMAGE_APPROVAL),
+      }),
+    ).toEqual({ ...PASS, problems: [unused(IMAGE_APPROVAL)] });
+  });
+
+  it("fail: an entry merged before does not approve the change again", () => {
+    const result = own(mysql84, withJob("test", mysql84), {
+      jobChanges: approvals(IMAGE_APPROVAL),
+      baseJobChanges: approvals(IMAGE_APPROVAL),
+    });
+    expect(keys(result)).toEqual([key("canonical-copy", "test")]);
+    expect(result.approvedChanges).toBeUndefined();
+  });
+
+  describe("after a pull request with an approved change", () => {
+    // The base has the new image in the job and its canonical copy, and the
+    // approval.
+    const BASE_JOBS = withJob("test", mysql84);
+    const NEWER_IMAGE = `image: mysql:8.4@sha256:${"cd".repeat(32)}`;
+    const newer = (text) =>
+      replace(
+        text,
+        NEW_IMAGE.slice("image: ".length),
+        NEWER_IMAGE.slice("image: ".length),
+      );
+    const NEXT = approval("test", NEW_IMAGE, NEWER_IMAGE);
+    /** A later pull request: ci.yml and the canonical copies changed by `change`. */
+    const later = (jobChanges, change = (text) => text, exact = true) =>
+      check({
+        base: { ci: mysql84(CI) },
+        head: { ci: change(mysql84(CI)) },
+        ...(exact
+          ? {
+              canonical: { ...BASE_JOBS, test: change(BASE_JOBS.test) },
+              baseCanonical: BASE_JOBS,
+            }
+          : { exact, canonical: BASE_JOBS }),
+        jobChanges,
+        baseJobChanges: approvals(IMAGE_APPROVAL),
+      });
+    const gone = `${CI_JOB_CHANGES}: the approval ${JSON.stringify({ job: "test", from: OLD_IMAGE, to: NEW_IMAGE })} of the base branch is gone or changed, while the "test" job still has \`${NEW_IMAGE}\`. Keep it as it was: it records who approved that change, and why.`;
+
+    it.each([true, false])(
+      "pass while the record stays (exact: %s)",
+      (exact) => {
+        expect(later(approvals(IMAGE_APPROVAL), undefined, exact)).toEqual(
+          PASS,
+        );
+      },
+    );
+
+    it.each([true, false])(
+      "fail when the record goes or changes while the job keeps its line (exact: %s)",
+      (exact) => {
+        expect(later(approvals(), undefined, exact).problems).toEqual([gone]);
+        expect(later(null, undefined, exact).problems).toEqual([gone]);
+        const changed = { ...IMAGE_APPROVAL, approvedBy: "@someone-else" };
+        expect(later(approvals(changed), undefined, exact).problems).toEqual([
+          unused(changed),
+          gone,
+        ]);
+      },
+    );
+
+    it.each([true, false])(
+      "need the record removed with the next change of the line (exact: %s)",
+      (exact) => {
+        expect(later(approvals(IMAGE_APPROVAL, NEXT), newer, exact)).toEqual({
+          ...PASS,
+          problems: [
+            `${label(IMAGE_APPROVAL)} no longer applies: the "test" job no longer has \`${NEW_IMAGE}\`. Remove it in the pull request that replaces that line.`,
+          ],
+          approvedChanges: 1,
+        });
+        expect(later(approvals(NEXT), newer, exact)).toEqual({
+          ...PASS,
+          approvedChanges: 1,
+        });
+        // Undone with the old record: that approves nothing.
+        const undo = (text) =>
+          replace(
+            text,
+            NEW_IMAGE.slice("image: ".length),
+            OLD_IMAGE.slice("image: ".length),
+          );
+        const undone = later(approvals(IMAGE_APPROVAL), undo, exact);
+        expect(keys(undone)).toEqual([
+          exact
+            ? key("canonical-copy", "test")
+            : key("tests-job", "definition"),
+        ]);
+      },
+    );
+  });
+
+  // A record names its line by its text: a new line that the job has on
+  // another line too, or had before the change, has no route, so that the
+  // check always knows which line a record is for (review, row 23).
+  describe("a new line that the job has on another line", () => {
+    const JOB_LIMIT = "    timeout-minutes: 15\n";
+    const STEP_LIMIT = "        timeout-minutes: 10\n";
+    /** The e2e job's own time limit set to `minutes`. */
+    const jobLimit = (minutes) => (text) =>
+      replace(text, JOB_LIMIT, `    timeout-minutes: ${minutes}\n`);
+    /** The time limit of its browser-test step set to `minutes`. */
+    const stepLimit = (minutes) => (text) =>
+      replace(text, STEP_LIMIT, `        timeout-minutes: ${minutes}\n`);
+    const limit = (from, to) =>
+      approval("e2e", `timeout-minutes: ${from}`, `timeout-minutes: ${to}`);
+    const why = ` This change has no route: ${NO_ROUTE.elsewhere}.`;
+
+    it("fail: the job's time limit set to the one its step has (review, row 23)", () => {
+      const change = jobLimit(10);
+      const entry = limit(15, 10);
+      const jobChanges = approvals(entry);
+      const mine = own(change, withJob("e2e", change), { jobChanges });
+      expect(keys(mine)).toEqual([key("canonical-copy", "e2e")]);
+      expect(mine.violations[0].message).toContain(
+        "expected `timeout-minutes: 15`, found `timeout-minutes: 10`. ",
+      );
+      expect(mine.violations[0].message.endsWith(why)).toBe(true);
+      expect(mine.problems).toEqual([unused(entry)]);
+      const theirs = baseCopy(change, { jobChanges });
+      expect(keys(theirs)).toEqual([key("e2e-job", "definition")]);
+      expect(theirs.violations[0].message.endsWith(why)).toBe(true);
+      expect(theirs.approvedChanges).toBeUndefined();
+      // Without an entry it names no entry: none could allow it.
+      const plain = own(change, withJob("e2e", change)).violations[0].message;
+      expect(plain.endsWith(why)).toBe(true);
+    });
+
+    it("fail: the step's time limit set to the job's; pass: set to one the job does not have", () => {
+      const same = stepLimit(15);
+      const mine = own(same, withJob("e2e", same), {
+        jobChanges: approvals(limit(10, 15)),
+      });
+      expect(keys(mine)).toEqual([key("canonical-copy", "e2e")]);
+      expect(mine.violations[0].message.endsWith(why)).toBe(true);
+      const other = stepLimit(12);
+      const jobChanges = approvals(limit(10, 12));
+      const approved = { ...PASS, approvedChanges: 1 };
+      expect(own(other, withJob("e2e", other), { jobChanges })).toEqual(
+        approved,
+      );
+      expect(baseCopy(other, { jobChanges })).toEqual(approved);
+    });
+
+    it("fail: a line set to what another line had before the change", () => {
+      // The job now has `timeout-minutes: 10` once, but the base had it on
+      // the step's line: a record could not say which of them it is for.
+      const change = (text) => stepLimit(12)(jobLimit(10)(text));
+      const entries = [limit(15, 10), limit(10, 12)];
+      const jobChanges = approvals(...entries);
+      const mine = own(change, withJob("e2e", change), { jobChanges });
+      expect(keys(mine)).toEqual([key("canonical-copy", "e2e")]);
+      expect(mine.violations[0].message).toContain(
+        "expected `timeout-minutes: 15`, found `timeout-minutes: 10`. ",
+      );
+      expect(mine.violations[0].message.endsWith(why)).toBe(true);
+      expect(mine.problems).toEqual([
+        unused(entries[0]),
+        unused(entries[1], 2),
+      ]);
+      const theirs = baseCopy(change, { jobChanges });
+      expect(keys(theirs)).toEqual([key("e2e-job", "definition")]);
+      expect(theirs.violations[0].message.endsWith(why)).toBe(true);
+    });
+
+    it("fail: two lines set to the same new text, one entry each", () => {
+      const change = (text) => stepLimit(12)(jobLimit(12)(text));
+      const entries = [limit(15, 12), limit(10, 12)];
+      const jobChanges = approvals(...entries);
+      const mine = own(change, withJob("e2e", change), { jobChanges });
+      expect(keys(mine)).toEqual([key("canonical-copy", "e2e")]);
+      expect(mine.violations[0].message.endsWith(why)).toBe(true);
+      expect(mine.problems).toEqual([
+        unused(entries[0]),
+        unused(entries[1], 2),
+      ]);
+      const theirs = baseCopy(change, { jobChanges });
+      expect(keys(theirs)).toEqual([key("e2e-job", "definition")]);
+      expect(theirs.violations[0].message.endsWith(why)).toBe(true);
+    });
+
+    it.each([true, false])(
+      "pass: a line set back with its record removed; fail: the record kept (exact: %s)",
+      (exact) => {
+        // An earlier pull request set the job's limit to 20, with E.
+        const E = limit(15, 20);
+        const BASE_JOBS = withJob("e2e", jobLimit(20));
+        const back = (...entries) =>
+          check({
+            base: { ci: jobLimit(20)(CI) },
+            head: { ci: CI },
+            ...(exact
+              ? { canonical: CANONICAL_JOBS, baseCanonical: BASE_JOBS }
+              : { exact, canonical: BASE_JOBS }),
+            jobChanges: approvals(...entries),
+            baseJobChanges: approvals(E),
+          });
+        expect(back(limit(20, 15))).toEqual({ ...PASS, approvedChanges: 1 });
+        expect(back(E, limit(20, 15))).toEqual({
+          ...PASS,
+          problems: [
+            `${label(E)} no longer applies: the "e2e" job no longer has \`timeout-minutes: 20\`. Remove it in the pull request that replaces that line.`,
+          ],
+          approvedChanges: 1,
+        });
+      },
+    );
+
+    it.each([true, false])(
+      "pass: the review's mirror, which changes the step's line, keeps the record of the job's line (exact: %s)",
+      (exact) => {
+        // A base that a record of the job's 10 and the step's own 10 share,
+        // as before this rule: the step's line set to 15 leaves the job's
+        // line, so its record stays.
+        const E = limit(15, 10);
+        const BASE_JOBS = withJob("e2e", jobLimit(10));
+        const mirror = (...entries) =>
+          check({
+            base: { ci: jobLimit(10)(CI) },
+            head: { ci: stepLimit(15)(jobLimit(10)(CI)) },
+            ...(exact
+              ? {
+                  canonical: withJob("e2e", (text) =>
+                    stepLimit(15)(jobLimit(10)(text)),
+                  ),
+                  baseCanonical: BASE_JOBS,
+                }
+              : { exact, canonical: BASE_JOBS }),
+            jobChanges: approvals(...entries),
+            baseJobChanges: approvals(E),
+          });
+        expect(mirror(E, limit(10, 15))).toEqual({
+          ...PASS,
+          approvedChanges: 1,
+        });
+        expect(mirror(limit(10, 15)).problems).toEqual([
+          `${CI_JOB_CHANGES}: the approval ${JSON.stringify({ job: "e2e", from: "timeout-minutes: 15", to: "timeout-minutes: 10" })} of the base branch is gone or changed, while the "e2e" job still has \`timeout-minutes: 10\`. Keep it as it was: it records who approved that change, and why.`,
+        ]);
+      },
+    );
+  });
+
+  const MIN_LINE =
+    'run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80';
+  const PR_IF =
+    "if: ${{ !cancelled() && github.event_name == 'pull_request' }}";
+  // NEL (U+0085): a line break for YAML parsers of the libyaml family, but
+  // not for this check, which splits lines at \n only.
+  const NEL = String.fromCharCode(0x85);
+  const TAB = String.fromCharCode(0x09);
+  const VERTICAL_TAB = String.fromCharCode(0x0b);
+  const CHANGED_LINES_NAME = "- name: Check coverage of changed lines";
+  const E2E_TESTS_NAME = "- name: Build the app and run the E2E tests";
+  const HIDDEN_KEEP_GOING = `${CHANGED_LINES_NAME}${NEL}        continue-on-error: true`;
+  const HIDDEN_NEVER = `${E2E_TESTS_NAME}${NEL}        if: ` + "${{ false }}";
+
+  // An approval cannot cover a weakening, nor any change but another value
+  // of one line: [what, job, change of ci.yml and the canonical copy, the
+  // entry's change, why the entry has no route (null when the entry alone
+  // cannot tell), why the line has none].
+  it.each([
+    [
+      "a gate step's name that hides `continue-on-error: true` after a NEL",
+      "test",
+      (text) => replace(text, CHANGED_LINES_NAME, HIDDEN_KEEP_GOING),
+      { from: CHANGED_LINES_NAME, to: HIDDEN_KEEP_GOING },
+      NO_ROUTE.notOneValue,
+      NO_ROUTE.notOneValue,
+    ],
+    [
+      "the browser-test step's name that hides `if: ${{ false }}` after a NEL",
+      "e2e",
+      (text) => replace(text, E2E_TESTS_NAME, HIDDEN_NEVER),
+      { from: E2E_TESTS_NAME, to: HIDDEN_NEVER },
+      NO_ROUTE.notOneValue,
+      NO_ROUTE.notOneValue,
+    ],
+    [
+      "a lower --min",
+      "test",
+      (text) => replace(text, "--min 80", "--min 75"),
+      { from: MIN_LINE, to: MIN_LINE.replace("--min 80", "--min 75") },
+      NO_ROUTE.frozenKey("run"),
+      NO_ROUTE.frozenKey("run"),
+    ],
+    [
+      "another shell for the tests",
+      "test",
+      (text) =>
+        replace(
+          text,
+          "run: npm run test:coverage\n        shell: bash",
+          'run: npm run test:coverage\n        shell: "true {0}"',
+        ),
+      { from: "shell: bash", to: 'shell: "true {0}"' },
+      NO_ROUTE.frozenKey("shell"),
+      NO_ROUTE.frozenKey("shell"),
+    ],
+    [
+      "`continue-on-error:` in place of a line",
+      "test",
+      (text) =>
+        replace(
+          text,
+          "run: npm run test:coverage\n        shell: bash",
+          "run: npm run test:coverage\n        continue-on-error: true",
+        ),
+      { from: "shell: bash", to: "continue-on-error: true" },
+      NO_ROUTE.keyOrPlace,
+      NO_ROUTE.keyOrPlace,
+    ],
+    [
+      "another condition for a gate",
+      "test",
+      (text) => replace(text, PR_IF, "if: ${{ false }}"),
+      { from: PR_IF, to: "if: ${{ false }}" },
+      NO_ROUTE.frozenKey("if"),
+      NO_ROUTE.frozenKey("if"),
+    ],
+    [
+      "another action",
+      "test",
+      (text) =>
+        replace(text, "uses: actions/checkout@v7", "uses: someone/checkout@v7"),
+      {
+        from: "uses: actions/checkout@<version>",
+        to: "uses: someone/checkout@<version>",
+      },
+      NO_ROUTE.frozenKey("uses"),
+      NO_ROUTE.frozenKey("uses"),
+    ],
+    [
+      "a line inside a block",
+      "test",
+      (text) => replace(text, "--health-retries=20", "--health-retries=200"),
+      { from: "--health-retries=20", to: "--health-retries=200" },
+      NO_ROUTE.notKeyValue,
+      NO_ROUTE.block,
+    ],
+    [
+      "a value turned into a block",
+      "test",
+      (text) =>
+        replace(text, "path: coverage/", "path: |\n            coverage/"),
+      { from: "path: coverage/", to: "path: |" },
+      NO_ROUTE.opensBlock,
+      NO_ROUTE.opensBlock,
+    ],
+    [
+      "a value turned into a block, with a comment",
+      "test",
+      (text) =>
+        replace(
+          text,
+          "path: coverage/",
+          "path: | # the report\n            coverage/",
+        ),
+      { from: "path: coverage/", to: "path: | # the report" },
+      NO_ROUTE.opensBlock,
+      NO_ROUTE.opensBlock,
+    ],
+    [
+      "a value turned into a block, with an indentation indicator",
+      "test",
+      (text) =>
+        replace(text, "path: coverage/", "path: |2\n            coverage/"),
+      { from: "path: coverage/", to: "path: |2" },
+      NO_ROUTE.opensBlock,
+      NO_ROUTE.opensBlock,
+    ],
+    [
+      "an alias, whose value another job holds",
+      "test",
+      (text) =>
+        replace(
+          text,
+          "name: Tests\n    runs-on: ubuntu-latest",
+          "name: Tests\n    runs-on: *runner",
+        ),
+      { from: "runs-on: ubuntu-latest", to: "runs-on: *runner" },
+      NO_ROUTE.notOneValue,
+      NO_ROUTE.notOneValue,
+    ],
+    [
+      "a value for a key with lines below it",
+      "test",
+      (text) =>
+        replace(
+          text,
+          "with:\n          fetch-depth: 0",
+          "with: {}\n          fetch-depth: 0",
+        ),
+      { from: "with:", to: "with: {}" },
+      NO_ROUTE.notOneValue,
+      NO_ROUTE.notOneValue,
+    ],
+    [
+      "a plain value for a key with lines below it",
+      "test",
+      (text) =>
+        replace(
+          text,
+          "with:\n          fetch-depth: 0",
+          "with: defaults\n          fetch-depth: 0",
+        ),
+      { from: "with:", to: "with: defaults" },
+      NO_ROUTE.notOneValue,
+      NO_ROUTE.notOneValue,
+    ],
+    [
+      "a value taken away",
+      "e2e",
+      (text) =>
+        replace(text, "    timeout-minutes: 15\n", "    timeout-minutes:\n"),
+      { from: "timeout-minutes: 15", to: "timeout-minutes:" },
+      NO_ROUTE.notOneValue,
+      NO_ROUTE.notOneValue,
+    ],
+    [
+      "a step's line at another indentation",
+      "e2e",
+      (text) =>
+        replace(
+          text,
+          "        timeout-minutes: 10\n",
+          "    timeout-minutes: 20\n",
+        ),
+      { from: "timeout-minutes: 10", to: "timeout-minutes: 20" },
+      null,
+      NO_ROUTE.keyOrPlace,
+    ],
+    [
+      "a step's first line without its `- `",
+      "test",
+      (text) =>
+        replace(
+          text,
+          "      - name: Run tests with coverage",
+          "      name: Run the tests with coverage",
+        ),
+      {
+        from: "- name: Run tests with coverage",
+        to: "name: Run the tests with coverage",
+      },
+      NO_ROUTE.keyOrPlace,
+      NO_ROUTE.keyOrPlace,
+    ],
+  ])(
+    "fail: an approval for %s, which has no route",
+    (_, id, change, entryChange, entryWhy, lineWhy) => {
+      const entry = approval(id, entryChange.from, entryChange.to);
+      const jobChanges = approvals(entry);
+      const mine = own(change, withJob(id, change), { jobChanges });
+      expect(keys(mine)).toContain(key("canonical-copy", id));
+      expect(
+        mine.violations.find((found) => found.rule === "canonical-copy")
+          .message,
+      ).toContain(` This change has no route: ${lineWhy}.`);
+      expect(mine.problems).toEqual([
+        ...(entryWhy === null
+          ? []
+          : [
+              `${label(entry)}: no approval can allow this change: ${entryWhy}.`,
+            ]),
+        unused(entry),
+      ]);
+      const theirs = baseCopy(change, { jobChanges });
+      const definition = theirs.violations.find(
+        (found) => found.target === "definition",
+      );
+      expect(definition.message).toMatch(
+        new RegExp(
+          ` This change has no route( \\(expected .*, found .*\\))?: ${lineWhy.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.$`,
+        ),
+      );
+      expect(theirs.approvedChanges).toBeUndefined();
+    },
+  );
+
+  it("fail: two step names that share a quote, which could merge the steps between them", () => {
+    // Parsers of the libyaml family close the quote opened in the first name
+    // at the end of the second, so the step that runs the browser tests
+    // would become part of one long name.
+    const BUILD = "- name: Build the app and run the E2E tests";
+    const UPLOAD = "- name: Upload the Playwright report and traces";
+    const OPENED = BUILD.replace("name: ", 'name: "');
+    const CLOSED = `${UPLOAD}"`;
+    const quoted = (text) =>
+      replace(replace(text, BUILD, OPENED), UPLOAD, CLOSED);
+    const entries = [
+      approval("e2e", BUILD, OPENED),
+      approval("e2e", UPLOAD, CLOSED),
+    ];
+    const jobChanges = approvals(...entries);
+    const why = ` This change has no route: ${NO_ROUTE.notOneValue}.`;
+    const mine = own(quoted, withJob("e2e", quoted), { jobChanges });
+    expect(keys(mine)).toEqual([key("canonical-copy", "e2e")]);
+    expect(mine.violations[0].message).toContain(
+      `expected \`${BUILD}\`, found \`${OPENED}\`. `,
+    );
+    expect(mine.violations[0].message.endsWith(why)).toBe(true);
+    expect(mine.problems).toEqual([
+      `${label(entries[0])}: no approval can allow this change: ${NO_ROUTE.notOneValue}.`,
+      unused(entries[0]),
+      unused(entries[1], 2),
+    ]);
+    const theirs = baseCopy(quoted, { jobChanges });
+    expect(keys(theirs)).toEqual([key("e2e-job", "definition")]);
+    expect(theirs.violations[0].message.endsWith(why)).toBe(true);
+    expect(theirs.approvedChanges).toBeUndefined();
+  });
+
+  // `runs-on:` of the test job with another value, and its entry.
+  const RUNS_ON = "name: Tests\n    runs-on: ubuntu-latest";
+  const runsOn = (value) => (text) =>
+    replace(text, RUNS_ON, `name: Tests\n    runs-on: ${value}`);
+  const runsOnApproval = (value) =>
+    approval("test", "runs-on: ubuntu-latest", `runs-on: ${value}`);
+
+  it.each([
+    ["an alias", "*runner"],
+    ["an alias after more spaces", " *runner"],
+    ["an anchor", "&runner ubuntu-24.04"],
+    ["a tag", "!!str ubuntu-24.04"],
+    ["a flow mapping", "{ group: linux }"],
+    ["a flow sequence", "[self-hosted, linux]"],
+    ["a double quote that does not close", '"ubuntu-24.04'],
+    ["a single quote that does not close", "'ubuntu-24.04"],
+    ["a double quote that closes before the end", '"ubuntu"-24.04'],
+    ["an escaped double quote at the end", '"ubuntu-24.04\\"'],
+    ["a single quote that closes before the end", "'ubuntu'-24.04"],
+    ["a comment only", "# ubuntu-24.04"],
+    ["a list item", "- ubuntu-24.04"],
+    ["a key", "? ubuntu-24.04"],
+    ["a reserved character", "@ubuntu-24.04"],
+    ["a directive", "%ubuntu-24.04"],
+    ["a flow separator", ",ubuntu-24.04"],
+    ["a NEL, a line break for YAML", `ubuntu-24.04${NEL}    if: false`],
+    ["a tab", `ubuntu${TAB}24.04`],
+    ["another control character", `ubuntu${VERTICAL_TAB}24.04`],
+  ])(
+    "fail: an approved value that YAML could read as more than one value: %s",
+    (_, value) => {
+      const entry = runsOnApproval(value);
+      const jobChanges = approvals(entry);
+      const change = runsOn(value);
+      const why = ` This change has no route: ${NO_ROUTE.notOneValue}.`;
+      const mine = own(change, withJob("test", change), { jobChanges });
+      expect(keys(mine)).toEqual([key("canonical-copy", "test")]);
+      expect(mine.violations[0].message.endsWith(why)).toBe(true);
+      expect(mine.problems).toEqual([
+        `${label(entry)}: no approval can allow this change: ${NO_ROUTE.notOneValue}.`,
+        unused(entry),
+      ]);
+      const theirs = baseCopy(change, { jobChanges });
+      expect(keys(theirs)).toEqual([key("tests-job", "definition")]);
+      expect(theirs.violations[0].message.endsWith(why)).toBe(true);
+    },
+  );
+
+  it.each([
+    "ubuntu-24.04",
+    '"ubuntu-24.04"',
+    "'ubuntu-24.04'",
+    '"ubuntu \\"24.04\\""',
+    "'ubuntu ''24.04'''",
+    "${{ vars.RUNNER }}",
+  ])("pass: an approved value that YAML reads as one value: %s", (value) => {
+    const jobChanges = approvals(runsOnApproval(value));
+    const change = runsOn(value);
+    const approved = { ...PASS, approvedChanges: 1 };
+    expect(own(change, withJob("test", change), { jobChanges })).toEqual(
+      approved,
+    );
+    expect(baseCopy(change, { jobChanges })).toEqual(approved);
+  });
+
+  it.each(["| # a comment", "|2", ">-2", " |"])(
+    "fail: a line inside a block opened with `%s`",
+    (opener) => {
+      const canonical = [
+        "  test:",
+        "    steps:",
+        "      - name: Say hello",
+        "        uses: actions/github-script@v8",
+        "        with:",
+        `          script: ${opener}`,
+        "            name: hello",
+      ].join("\n");
+      const lines = [
+        ...canonical.split("\n").slice(1, -1),
+        "            name: goodbye",
+      ];
+      const named = jobChangeApprovals(
+        approvals(approval("test", "name: hello", "name: goodbye")),
+      );
+      expect(approvedDifference("test", lines, canonical, named)).toEqual({
+        expected: "name: hello",
+        found: "name: goodbye",
+        route: { why: NO_ROUTE.block },
+      });
+      expect(named.used.size).toBe(0);
+    },
+  );
+
+  it("fail: a step removed, whatever the entries say", () => {
+    // An entry can only replace a line, and the first line of the next step,
+    // which would stand for the removed one, was in the job before the
+    // change (as that step's first line), so it has no route either.
+    const generate = (text) =>
+      replace(
+        text,
+        text.slice(
+          text.indexOf("      - name: Generate Prisma Client"),
+          text.indexOf("      - name: Apply migrations"),
+        ),
+        "",
+      );
+    const entry = approval(
+      "test",
+      "- name: Generate Prisma Client",
+      "- name: Apply migrations to the test database",
+    );
+    const name =
+      "expected `- name: Generate Prisma Client`, found `- name: Apply migrations to the test database`. ";
+    const why = ` This change has no route: ${NO_ROUTE.elsewhere}.`;
+    const jobChanges = approvals(entry);
+    const mine = own(generate, withJob("test", generate), { jobChanges });
+    expect(keys(mine)).toEqual([key("canonical-copy", "test")]);
+    expect(mine.violations[0].message).toContain(name);
+    expect(mine.violations[0].message.endsWith(why)).toBe(true);
+    expect(mine.problems).toEqual([unused(entry)]);
+    const theirs = baseCopy(generate, { jobChanges });
+    expect(keys(theirs)).toEqual([key("tests-job", "definition")]);
+    expect(theirs.violations[0].message).toContain(name);
+    expect(theirs.violations[0].message.endsWith(why)).toBe(true);
+    // Without the entry, the same: no entry could allow it.
+    const plain = own(generate, withJob("test", generate)).violations[0]
+      .message;
+    expect(plain).toContain(name);
+    expect(plain.endsWith(why)).toBe(true);
+    // The last step, which no entry can name.
+    const upload = (text) => {
+      const start = text.indexOf("      - name: Upload coverage report");
+      const end =
+        text.indexOf("path: coverage/", start) + "path: coverage/".length;
+      return `${text.slice(0, start)}${text.slice(end).replace(/^\n/, "")}`;
+    };
+    const last = own(upload, withJob("test", upload));
+    expect(keys(last)).toEqual([key("canonical-copy", "test")]);
+    expect(last.violations[0].message).toContain(
+      ` This change has no route: ${NO_ROUTE.addedOrRemoved}.`,
+    );
+  });
+
+  it("fail: an approval for the all-required job, which has no route", () => {
+    const change = (text) =>
+      text.replace(/(needs: .*\n {4}runs-on: )ubuntu-latest/, "$1ubuntu-24.04");
+    expect(change(CI)).not.toBe(CI);
+    const entry = approval(
+      "all-required",
+      "runs-on: ubuntu-latest",
+      "runs-on: ubuntu-24.04",
+    );
+    const jobChanges = approvals(entry);
+    const mine = own(change, withJob("all-required", change), { jobChanges });
+    expect(keys(mine)).toEqual([key("canonical-copy", "all-required")]);
+    expect(mine.violations[0].message).toContain(
+      ' This change has no route: the "all-required" job decides whether every required job passed, so no approval can change it.',
+    );
+    expect(mine.problems).toEqual([
+      `${label(entry)}: the "all-required" job decides whether every required job passed, so no approval can change it.`,
+      unused(entry),
+    ]);
+    expect(keys(baseCopy(change, { jobChanges }))).toEqual([
+      key("required-jobs", "definition"),
+    ]);
+  });
+
+  it("name the first line that has no route, also after one that has", () => {
+    const change = (text) =>
+      replace(
+        replace(
+          text,
+          "- name: Generate Prisma Client",
+          "- name: Generate the Prisma Client",
+        ),
+        "run: npx prisma generate",
+        "run: npx prisma generate --no-hints",
+      );
+    const lines = change(TESTS_JOB_CANONICAL).split("\n").slice(1);
+    const RUN = {
+      expected: "run: npx prisma generate",
+      found: "run: npx prisma generate --no-hints",
+    };
+    expect(
+      approvedDifference(
+        "test",
+        lines,
+        TESTS_JOB_CANONICAL,
+        null,
+        STRICTER.test,
+      ),
+    ).toEqual({
+      expected: "- name: Generate Prisma Client",
+      found: "- name: Generate the Prisma Client",
+      route: { why: NO_ROUTE.frozenKey("run"), line: RUN },
+    });
+    expect(baseCopy(change).violations[0].message).toContain(
+      ` This change has no route (expected \`${RUN.expected}\`, found \`${RUN.found}\`): ${NO_ROUTE.frozenKey("run")}.`,
+    );
+    // With the name approved, the run: line is the difference.
+    const named = jobChangeApprovals(
+      approvals(
+        approval(
+          "test",
+          "- name: Generate Prisma Client",
+          "- name: Generate the Prisma Client",
+        ),
+      ),
+    );
+    expect(
+      approvedDifference(
+        "test",
+        lines,
+        TESTS_JOB_CANONICAL,
+        named,
+        STRICTER.test,
+      ),
+    ).toEqual({ ...RUN, route: { why: NO_ROUTE.frozenKey("run") } });
+    expect([...named.used]).toEqual([0]);
+    expect(FROZEN_KEYS).toEqual([
+      "run",
+      "shell",
+      "if",
+      "continue-on-error",
+      "uses",
+      "needs",
+    ]);
+  });
+
+  it("leave the stricter changes as they were: no entry needed, also next to an approved one", () => {
+    const stricter = (text) => replace(text, "--min 80", "--min 90");
+    expect(own(stricter, withJob("test", stricter))).toEqual(PASS);
+    expect(baseCopy(stricter)).toEqual(PASS);
+    const both = (text) => mysql84(stricter(text));
+    const jobChanges = approvals(IMAGE_APPROVAL);
+    expect(own(both, withJob("test", both), { jobChanges })).toEqual({
+      ...PASS,
+      approvedChanges: 1,
+    });
+    expect(baseCopy(both, { jobChanges })).toEqual({
+      ...PASS,
+      approvedChanges: 1,
+    });
+  });
+
+  describe("check their entries like the other approvals", () => {
+    const problemsOf = (patch, options = {}) =>
+      own(mysql84, withJob("test", mysql84), {
+        jobChanges: approvals({ ...IMAGE_APPROVAL, ...patch }),
+        ...options,
+      }).problems;
+    const of = (patch) => `${label({ ...IMAGE_APPROVAL, ...patch })}: `;
+
+    it.each([
+      [
+        { reason: "too short" },
+        '"reason" must explain it in at least a sentence.',
+      ],
+      [
+        { reason: undefined },
+        '"reason" must explain it in at least a sentence.',
+      ],
+      [
+        { approvedBy: "code-owner" },
+        '"approvedBy" must be the GitHub login of the person who approved it, as "@login".',
+      ],
+      [
+        { approvedBy: "@-x" },
+        '"approvedBy" must be the GitHub login of the person who approved it, as "@login".',
+      ],
+      [
+        { approvedOn: "2026-02-30" },
+        '"approvedOn" must be the day of the approval (YYYY-MM-DD).',
+      ],
+      [
+        { approvedOn: undefined },
+        '"approvedOn" must be the day of the approval (YYYY-MM-DD).',
+      ],
+      [
+        { approvedOn: day(1) },
+        `"approvedOn" is ${day(1)}, after today (${day(0)}).`,
+      ],
+    ])("%j", (patch, problem) => {
+      expect(problemsOf(patch)).toEqual([`${of(patch)}${problem}`]);
+    });
+
+    it("date them by the day in Berlin", () => {
+      expect(berlinDay(new Date("2026-12-20T23:30:00Z"))).toBe("2026-12-21");
+      expect(berlinDay(new Date("2026-06-15T21:59:00Z"))).toBe("2026-06-15");
+      // Approved today in Berlin, while it is still yesterday in UTC.
+      expect(problemsOf({ approvedOn: day(1) }, { day: day(1) })).toEqual([]);
+    });
+
+    it("job and change", () => {
+      expect(problemsOf({ job: "lint" })).toEqual([
+        `${of({ job: "lint" })}"job" must be "test" or "e2e", a frozen job whose lines an approval may change.`,
+        unused({ ...IMAGE_APPROVAL, job: "lint" }),
+      ]);
+      const malformed =
+        '"change" must have "from" and "to", each a line of the job as this check prints it (without its indentation), and they must differ.';
+      for (const change of [
+        undefined,
+        "image: mysql:8.4",
+        { from: OLD_IMAGE },
+        { from: OLD_IMAGE, to: OLD_IMAGE },
+        { from: OLD_IMAGE, to: `${NEW_IMAGE}\n` },
+      ]) {
+        const entry = { ...IMAGE_APPROVAL, change };
+        expect([change, problemsOf({ change })]).toEqual([
+          change,
+          [`${label(entry)}: ${malformed}`, unused(entry)],
+        ]);
+      }
+    });
+
+    it("the file's shape", () => {
+      expect(check({ jobChanges: { changes: {} } }).problems).toEqual([
+        `${CI_JOB_CHANGES}: "changes" must be a list.`,
+      ]);
+      expect(check({ jobChanges: approvals("x") }).problems).toEqual([
+        `${CI_JOB_CHANGES}: change 1 must be an object.`,
+      ]);
+      expect(check({ jobChanges: {} }).problems).toEqual([
+        `${CI_JOB_CHANGES}: "changes" must be a list.`,
+      ]);
+      expect(check({ jobChanges: approvals() })).toEqual(PASS);
+    });
+
+    it("find no problem without a file", () => {
+      expect(
+        jobChangeProblems(jobChangeApprovals(null), { ci: CI, day: day(0) }),
+      ).toEqual([]);
+    });
+  });
+});
+
 describe("added lines", () => {
   const TEST = 'it("works", () => {\n  expect(1).toBe(1);\n});\n';
 
@@ -1987,16 +3626,19 @@ describe("added lines", () => {
     );
   });
 
-  it("let the describeDb skip through, without an exception", () => {
+  it("refuse the database tests' old skip too", () => {
+    const line =
+      "export const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);";
     const files = {
-      "tests/db/helpers.ts":
-        'import { describe } from "vitest";\nexport const describeDb = describe.skipIf(!process.env.TEST_DATABASE_URL);\n',
+      "tests/db/helpers.ts": `import { describe } from "vitest";\n${line}\n`,
     };
-    expect(check({ files, changed: { "tests/db/helpers.ts": true } })).toEqual({
-      violations: [],
-      problems: [],
-      allowed: 0,
-    });
+    const result = check({ files, changed: { "tests/db/helpers.ts": true } });
+    expect(keys(result)).toEqual([
+      key("test-skip", "tests/db/helpers.ts", line),
+    ]);
+    expect(result.violations[0].message).toBe(
+      `tests/db/helpers.ts:2: this skips or focuses tests, so tests stop running: ${line} ${SKIP_RULE}`,
+    );
   });
 
   it("let normal tests and skip words in strings or outside test files through", () => {
@@ -2100,7 +3742,7 @@ describe("skipped tests", () => {
     ],
   });
 
-  it("fail while TEST_DATABASE_URL is set", () => {
+  it("fail, with or without TEST_DATABASE_URL", () => {
     const result = check({
       testReport: report(
         ["a works", "passed"],
@@ -2115,26 +3757,38 @@ describe("skipped tests", () => {
       key("skipped-test", "tests/db/a.test.ts", "a later"),
     ]);
     expect(result.violations[0].message).toBe(
-      'tests/db/a.test.ts: "a db" was skipped, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.',
+      'tests/db/a.test.ts: "a db" was skipped; every test must run, and no exception can allow a skipped one.',
     );
+    // The database tests never skip, so a skipped test fails also when the
+    // check cannot see a test database.
+    expect(
+      skippedTestViolations(report(["a db", "skipped"]), { repoRoot: "/repo" }),
+    ).toEqual([
+      expect.objectContaining({
+        rule: "skipped-test",
+        target: "tests/db/a.test.ts",
+      }),
+    ]);
   });
 
   // Code review of #392: an empty TEST_DATABASE_URL at the gate step made it
   // report "not checked" and pass, while the database tests were skipped.
-  it("cannot be checked without TEST_DATABASE_URL, which fails", () => {
+  // Now the skipped tests are reported either way.
+  it("fail without TEST_DATABASE_URL too, which fails on its own", () => {
     for (const databaseUrl of [undefined, ""]) {
       const result = check({
         testReport: report(["a db", "skipped"]),
         databaseUrl,
       });
-      expect(keys(result)).toEqual([key("test-database", "TEST_DATABASE_URL")]);
+      expect(keys(result)).toEqual([
+        key("test-database", "TEST_DATABASE_URL"),
+        key("skipped-test", "tests/db/a.test.ts", "a db"),
+      ]);
       expect(result.violations[0].message).toBe(
         "TEST_DATABASE_URL is not set where this check runs, so it cannot tell whether the database tests ran. In CI the test job's env sets it for every step.",
       );
     }
-    expect(
-      skippedTestViolations({}, { repoRoot: "/repo", databaseUrl: "x" }),
-    ).toEqual([]);
+    expect(skippedTestViolations({}, { repoRoot: "/repo" })).toEqual([]);
     // Without a report (a local run) nothing is checked at run time.
     expect(check({}).violations).toEqual([]);
   });
@@ -2198,25 +3852,23 @@ describe("tests marked fails, skipped, focused or to do at run time", () => {
     ]);
   });
 
-  it("fail for a test skipped, focused or to do, also without a test database outside tests/db/", () => {
-    for (const url of [databaseUrl, undefined]) {
-      const found = testModeViolations(
-        modes(["a"], ["b", "skip"], ["c", "todo"], ["d", "only"]),
-        report("a", "b", "c", "d"),
-        { repoRoot: "/repo", databaseUrl: url },
-      );
-      expect(found.map(exceptionKey)).toEqual([
-        key("test-mode", "src/lib/a.test.ts", "b"),
-        key("test-mode", "src/lib/a.test.ts", "c"),
-        key("test-mode", "src/lib/a.test.ts", "d"),
-      ]);
-      expect(found[0].message).toBe(
-        `src/lib/a.test.ts: "b" has the mode "skip", so it did not run. ${TEST_MODE_RULE}`,
-      );
-    }
+  it("fail for a test skipped, focused or to do", () => {
+    const found = testModeViolations(
+      modes(["a"], ["b", "skip"], ["c", "todo"], ["d", "only"]),
+      report("a", "b", "c", "d"),
+      { repoRoot: "/repo" },
+    );
+    expect(found.map(exceptionKey)).toEqual([
+      key("test-mode", "src/lib/a.test.ts", "b"),
+      key("test-mode", "src/lib/a.test.ts", "c"),
+      key("test-mode", "src/lib/a.test.ts", "d"),
+    ]);
+    expect(found[0].message).toBe(
+      `src/lib/a.test.ts: "b" has the mode "skip", so it did not run. ${TEST_MODE_RULE}`,
+    );
   });
 
-  it("let describeDb skip the database tests, only without a test database", () => {
+  it("fail for skipped database tests, also without a test database", () => {
     const db = "/repo/tests/db/a.test.ts";
     const dbModes = modes(
       ["a db", "skip", false, db],
@@ -2237,12 +3889,6 @@ describe("tests marked fails, skipped, focused or to do at run time", () => {
       testModeViolations(dbModes, dbReport, { repoRoot: "/repo" }).map(
         exceptionKey,
       ),
-    ).toEqual([key("test-mode", "tests/db/a.test.ts", "a later")]);
-    expect(
-      testModeViolations(dbModes, dbReport, {
-        repoRoot: "/repo",
-        databaseUrl,
-      }).map(exceptionKey),
     ).toEqual([
       key("test-mode", "tests/db/a.test.ts", "a db"),
       key("test-mode", "tests/db/a.test.ts", "a later"),
@@ -2338,6 +3984,7 @@ describe("test files that did not run", () => {
       "tests/**/*.test.ts",
       "scripts/**/*.test.{ts,mjs}",
       ".claude/hooks/**/*.test.{ts,mjs}",
+      "tests/db/**/*.test.ts",
       "src/**/*.test.tsx",
       "tests/**/*.test.tsx",
     ]);
@@ -2910,7 +4557,7 @@ describe("exceptions", () => {
       expect(result.problems).toEqual([refused(1, testsJob)]);
     });
 
-    it("a neutral change (another MySQL image), with an entry: it has no route yet", () => {
+    it("a neutral change (another MySQL image), with an entry: its route is an approval, not an exception", () => {
       const result = check({
         head: { ci: mysql84(CI) },
         exceptions: file(exception(testsJob)),
@@ -2918,7 +4565,7 @@ describe("exceptions", () => {
       expect(keys(result)).toEqual([key("tests-job", "definition")]);
       expect(result.problems).toEqual([refused(1, testsJob)]);
       expect(FROZEN_JOB_RULE).toContain(
-        "A neutral change, such as a new digest of the MySQL image or another Node version, has no route yet",
+        "A neutral change to one line of the test or e2e job, such as a new digest of the MySQL image or another Node version, needs a person's approval recorded in .github/ci-job-changes.json, not an exception.",
       );
     });
 
@@ -2937,7 +4584,7 @@ describe("exceptions", () => {
       const ifLine =
         "        if: ${{ !cancelled() && github.event_name == 'pull_request' }}\n";
       const head = replace(
-        replace(CI, "needs: [lint, test]", "needs: [test]"),
+        replace(CI, "needs: [lint, test, e2e]", "needs: [test, e2e]"),
         `${ifLine}        env:\n          BASE_REF: \${{ github.base_ref }}\n        run: node scripts/check-quality-gates.mjs`,
         `        env:\n          BASE_REF: \${{ github.base_ref }}\n        run: node scripts/check-quality-gates.mjs`,
       );
@@ -3085,17 +4732,14 @@ describe("formatResult", () => {
       "Quality gates: nothing weakened against origin/main.",
     ]);
     expect(
-      formatResult(
-        { ...pass, allowed: 2 },
-        { base: "main", testReport: {}, databaseUrl: "x" },
-      ),
+      formatResult({ ...pass, allowed: 2 }, { base: "main", testReport: {} }),
     ).toEqual([
       "Quality gates: nothing weakened against main (2 by exceptions); no test was skipped.",
     ]);
     expect(
       formatResult({ ...pass, allowed: 1 }, { base: "main", testReport: {} }),
     ).toEqual([
-      "Quality gates: nothing weakened against main (1 by exception); skipped tests not checked (TEST_DATABASE_URL is not set).",
+      "Quality gates: nothing weakened against main (1 by exception); no test was skipped.",
     ]);
   });
 
@@ -3297,6 +4941,43 @@ describe("main", () => {
     ]);
   });
 
+  it("fails a branch that leaves a browser test out", async () => {
+    write(
+      "playwright.config.ts",
+      replace(
+        PLAYWRIGHT,
+        "  forbidOnly: true,\n",
+        '  forbidOnly: true,\n  testIgnore: "**/record-work.spec.ts",\n',
+      ),
+    );
+    expect(await run(["--base", "main"])).toBe(1);
+    expect(err.join("\n")).toContain(
+      "leaves browser tests out of the run (testIgnore, grep, grepInvert, shard)",
+    );
+  });
+
+  it("fails a branch that gives the browser tests more retries", async () => {
+    write(
+      "playwright.config.ts",
+      replace(PLAYWRIGHT, "retries: isCI ? 2 : 0", "retries: isCI ? 3 : 0"),
+    );
+    expect(await run(["--base", "main"])).toBe(1);
+    expect(err.join("\n")).toContain(
+      "playwright.config.ts: `retries: isCI ? 3 : 0,`",
+    );
+  });
+
+  it("passes a branch that only adds a browser-test spec file", async () => {
+    write(SPEC_PATH, SPEC);
+    git("add", ".");
+    git("commit", "-q", "-m", "a new browser test");
+    expect(await run(["--base", "main"])).toBe(0);
+    expect(out).toEqual([
+      NOT_COMPARED,
+      "Quality gates: nothing weakened against main.",
+    ]);
+  });
+
   it("sees new, untracked files", async () => {
     write("src/lib/b.test.ts", 'it.only("x", () => {});\n');
     expect(await run(["--base", "main"])).toBe(1);
@@ -3346,7 +5027,7 @@ describe("main", () => {
       ),
     ).toBe(1);
     expect(err).toContain(
-      '  - src/lib/a.test.ts: "a" was skipped, although TEST_DATABASE_URL was set; in CI every test must run, and no exception can allow a skipped one.',
+      '  - src/lib/a.test.ts: "a" was skipped; every test must run, and no exception can allow a skipped one.',
     );
     err = [];
     expect(
@@ -3934,6 +5615,124 @@ describe("main", () => {
         expect(result.stderr).toContain(
           "Quality gates: the copy of scripts/check-quality-gates.mjs on main fails (exit 1):",
         );
+        // Both copies name the approval that would allow it.
+        expect(
+          result.stderr.split(
+            `A person may approve this change: record it in ${CI_JOB_CHANGES} ({ "job": "test", "change": { "from": "image: mysql:8.0@sha256:`,
+          ),
+        ).toHaveLength(3);
+      });
+
+      describe("a neutral change with a person's approval", () => {
+        const DIGEST = /mysql:8\.0@sha256:[0-9a-f]+/;
+        const NEW = `mysql:8.4@sha256:${"ab".repeat(32)}`;
+        // The real copy's canonical test job comes first, as in CI.
+        const ENTRY = {
+          job: "test",
+          change: {
+            from: `image: ${real("check-quality-gates.mjs").match(DIGEST)[0]}`,
+            to: `image: ${NEW}`,
+          },
+          reason:
+            "Production runs MySQL 8.4, so the database tests should too.",
+          approvedBy: "@code-owner",
+          approvedOn: "2026-06-01",
+        };
+        const approvalsFile = (...entries) =>
+          `${JSON.stringify({ $comment: "x", changes: entries }, null, 2)}\n`;
+        /** This check with the test job's MySQL image changed in its canonical copy. */
+        const changedScript = () =>
+          real("check-quality-gates.mjs").replace(DIGEST, NEW);
+        const PASSED =
+          "Quality gates: nothing weakened against main; 1 line of a frozen job changed with the approval in .github/ci-job-changes.json; no test was skipped.";
+
+        it("passes on both copies once the base's copy has the route", () => {
+          commitBaseCopies(
+            real("check-quality-gates.mjs"),
+            real("check-changed-coverage.mjs"),
+          );
+          write("scripts/check-quality-gates.mjs", changedScript());
+          write(".github/workflows/ci.yml", CI.replace(DIGEST, NEW));
+          write(CI_JOB_CHANGES, approvalsFile(ENTRY));
+          const result = command();
+          expect(result.stderr).toBe("");
+          expect(result.status).toBe(0);
+          // This branch's copy, and the base's, each with the approval.
+          expect(
+            result.stdout.split("\n").filter((line) => line === PASSED),
+          ).toHaveLength(2);
+          expect(result.stdout).toContain(
+            "Quality gates: the copy of scripts/check-quality-gates.mjs on main passes:",
+          );
+        });
+
+        describe("after it is merged", () => {
+          beforeEach(() => {
+            git("checkout", "-q", "main");
+            write("scripts/check-quality-gates.mjs", changedScript());
+            write(
+              "scripts/check-changed-coverage.mjs",
+              real("check-changed-coverage.mjs"),
+            );
+            write(
+              "scripts/check-dependency-policy.mjs",
+              real("check-dependency-policy.mjs"),
+            );
+            write(".github/workflows/ci.yml", CI.replace(DIGEST, NEW));
+            write(CI_JOB_CHANGES, approvalsFile(ENTRY));
+            git("add", ".");
+            git("commit", "-q", "-m", "pull request B: MySQL 8.4, approved");
+            git("checkout", "-q", "feature");
+            git("merge", "-q", "main");
+            // A later change to this check, so that the base's copy runs.
+            write(
+              "scripts/check-quality-gates.mjs",
+              `${changedScript()}// changed\n`,
+            );
+          });
+
+          it("passes the next pull request, which keeps the record", () => {
+            const result = command();
+            expect(result).toMatchObject({ status: 0, stderr: "" });
+            expect(result.stdout).not.toContain("approval in");
+          });
+
+          it("fails a later pull request that drops the record while the job keeps the line, on both copies", () => {
+            write(CI_JOB_CHANGES, approvalsFile());
+            const result = command();
+            expect(result.status).toBe(1);
+            expect(
+              result.stderr
+                .split("\n")
+                .filter((line) =>
+                  line.includes(
+                    `of the base branch is gone or changed, while the "test" job still has \`image: ${NEW}\``,
+                  ),
+                ),
+            ).toHaveLength(2);
+          });
+
+          it("fails a later pull request that undoes the change with the old record, on both copies", () => {
+            write(
+              "scripts/check-quality-gates.mjs",
+              `${real("check-quality-gates.mjs")}// changed\n`,
+            );
+            write(".github/workflows/ci.yml", CI);
+            const result = command();
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain(
+              `the canonical copy of the "test" job is neither the same as on main nor only stricter: expected \`image: ${NEW}\``,
+            );
+            expect(result.stderr).toContain(
+              `the "test" job differs from its canonical copy in scripts/check-quality-gates.mjs: expected \`image: ${NEW}\``,
+            );
+            expect(
+              result.stderr
+                .split("\n")
+                .filter((line) => line.includes("no longer applies")),
+            ).toHaveLength(2);
+          });
+        });
       });
 
       it("fails a lower --min on both copies", () => {
@@ -4056,6 +5855,57 @@ describe("main", () => {
     write(EXCEPTIONS, "{");
     expect(await run(["--base", "main"])).toBe(2);
     expect(err.join("\n")).toContain(`${EXCEPTIONS} is not valid JSON`);
+  });
+
+  it("reads the approvals of neutral changes now and on the base, and stops when one is broken", async () => {
+    const entry = {
+      job: "test",
+      change: { from: "name: Tests", to: "name: Unit tests" },
+      reason: "The checks list should say which tests these are.",
+      approvedBy: "@code-owner",
+      approvedOn: "2026-06-01",
+    };
+    const label = `${CI_JOB_CHANGES}: change 1 ${JSON.stringify({ job: "test", from: "name: Tests", to: "name: Unit tests" })}`;
+    // An entry the base does not have, for a change there is not: it fails.
+    write(CI_JOB_CHANGES, JSON.stringify({ changes: [entry] }));
+    expect(await run(["--base", "main"])).toBe(1);
+    expect(err).toContain(
+      `  - ${label} approves no change: no line of the "test" job differs from the base branch's canonical copy in exactly this way. "from" and "to" must be the lines this check prints (expected and found), and an approval is for the pull request that makes the change.`,
+    );
+    // The base has it: a record of an earlier pull request, kept while the
+    // job has its line (here it has not, so it fails too).
+    git("add", ".");
+    git("commit", "-q", "-m", "an approval");
+    git("checkout", "-q", "main");
+    git("merge", "-q", "feature");
+    git("checkout", "-q", "feature");
+    err = [];
+    expect(await run(["--base", "main"])).toBe(1);
+    expect(err).toContain(
+      `  - ${label} no longer applies: the "test" job no longer has \`name: Unit tests\`. Remove it in the pull request that replaces that line.`,
+    );
+    write(CI_JOB_CHANGES, "{");
+    err = [];
+    expect(await run(["--base", "main"])).toBe(2);
+    expect(err).toEqual([
+      `${CI_JOB_CHANGES} is not valid JSON: ${(() => {
+        try {
+          JSON.parse("{");
+        } catch (e) {
+          return e.message;
+        }
+      })()}`,
+    ]);
+    git("commit", "-q", "-am", "a broken file");
+    git("checkout", "-q", "main");
+    git("merge", "-q", "feature");
+    git("checkout", "-q", "feature");
+    write(CI_JOB_CHANGES, JSON.stringify({ changes: [] }));
+    err = [];
+    expect(await run(["--base", "main"])).toBe(2);
+    expect(err.join("\n")).toContain(
+      `${CI_JOB_CHANGES} on main is not valid JSON`,
+    );
   });
 
   it("runs as a command", () => {

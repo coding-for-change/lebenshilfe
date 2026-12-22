@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { DataSubjectExportButton } from "@/features/data-subject-export";
 import { SchoolAssistantCalendar } from "./calendar/school-assistant-calendar";
 import type { SerializedProfile } from "../serialize";
+import { SchoolAssistantSickDays } from "./school-assistant-sick-days";
 import { StatusBadge } from "./status-badge";
 import {
   useSchoolAssistantEditor,
@@ -149,6 +150,15 @@ export function SchoolAssistantDetailSheet({
               </TabsContent>
             </div>
           </Tabs>
+        ) : null}
+        {/* Outside the form: its buttons save the sick days on their own,
+            not the profile. */}
+        {profile ? (
+          <SchoolAssistantSickDays
+            key={`sick-days-${profile.id}`}
+            profileId={profile.id}
+            name={profile.name}
+          />
         ) : null}
       </DetailSheet>
 

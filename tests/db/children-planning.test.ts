@@ -58,11 +58,14 @@ import { formatIsoDateUtc } from "@/lib/utils";
 //   copied into the Vertretungen of the dates it changes.
 //
 // Not here:
-// - the Schulbegleiter's own sick reports (L5);
+// - the Schulbegleiter's own sick reports (L5), and a second sick day for
+//   the same child and date, which is refused (#416): both in
+//   child-view-sick-reports.test.ts;
 // - undoing a Vertretung the Schulbegleiter entered themselves (#387);
-// - which Vertretungen a Stundenplan change should rewrite, duplicate
-//   Vertretungen, and the unchecked fields of an assignment or Stundenplan
-//   update: known bugs, their tests ship with the fixes;
+// - which Vertretungen a Stundenplan change rewrites, and that it commits
+//   with the change (#432): children-stundenplan-vertretungen.test.ts;
+// - duplicate Vertretungen, and the unchecked fields of an assignment or
+//   Stundenplan update: known bugs, their tests ship with the fixes;
 // - audit records: none of these actions writes one yet (AU1, #81);
 // - who entered an admin's sick day: whether the admin is recorded is open
 //   (#81), so the tests leave `createdByUserId` alone.
@@ -1163,7 +1166,9 @@ describeDb("children: plan", () => {
           ]);
         });
 
-        it("keeps the Vertretung of a date that now has no school", async () => {
+        // As decided for #432: the substitute keeps the day, with the
+        // whole-day block a new Vertretung gets on a day without school.
+        it("keeps the Vertretung of a date that now has no school, for the whole day", async () => {
           const { child, sub } = await upcomingFixture();
           actAs(admin);
 
@@ -1176,7 +1181,7 @@ describeDb("children: plan", () => {
           );
 
           expect(await vertretungBlocks(child.id, MONDAY_23)).toEqual([
-            [sub, "08:00", "12:00"],
+            [sub, "00:00", "23:59"],
           ]);
         });
 
@@ -1494,7 +1499,23 @@ describeDb("children: plan", () => {
       },
     );
 
-    it("refuses to hand a Vertretung to no one, and changes nothing", async () => {
+    it("asks for the substitute when a new Vertretung names none", async () => {
+      const { child } = await planFixture();
+      actAs(admin);
+
+      const result = await createVertretungAction({
+        childId: child.id,
+        substituteProfileId: "",
+        date: "2026-11-16",
+      });
+
+      expect(result).toEqual({
+        ok: false,
+        error: "Bitte den Vertreter wählen.",
+      });
+    });
+
+    it("refuses to hand a Vertretung to no one, asks for the substitute, and changes nothing", async () => {
       const { child } = await planFixture();
       actAs(admin);
       const before = await databaseSnapshot();
@@ -1503,7 +1524,10 @@ describeDb("children: plan", () => {
         substituteProfileId: "",
       });
 
-      expect(result.ok).toBe(false);
+      expect(result).toEqual({
+        ok: false,
+        error: "Bitte den Vertreter wählen.",
+      });
       expect(await databaseSnapshot()).toEqual(before);
     });
   });

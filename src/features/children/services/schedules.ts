@@ -1,6 +1,6 @@
 import "server-only";
 
-import { prisma } from "@/lib/prisma";
+import { prisma, withTransaction, type Db } from "@/lib/prisma";
 import { formatIsoDateUtc } from "@/lib/utils";
 import type { DayOverride, PlanVersion } from "@/lib/schedule";
 
@@ -19,17 +19,18 @@ export type ScheduleSource = {
 export async function loadScheduleSources(
   childIds: string[],
   range?: { from: Date; to: Date },
+  db: Db = prisma,
 ): Promise<ScheduleSource[]> {
   if (childIds.length === 0) return [];
   const [plans, days] = await Promise.all([
-    prisma.schedulePlan.findMany({
+    db.schedulePlan.findMany({
       where: { childId: { in: childIds } },
       include: {
         blocks: { orderBy: [{ weekday: "asc" }, { startTime: "asc" }] },
       },
       orderBy: { validFrom: "asc" },
     }),
-    prisma.scheduleDay.findMany({
+    db.scheduleDay.findMany({
       where: {
         childId: { in: childIds },
         ...(range ? { date: { gte: range.from, lte: range.to } } : {}),
@@ -70,13 +71,16 @@ export async function loadScheduleSources(
  * after that date are replaced (the new plan applies from then on); earlier
  * versions — and so past weeks — stay untouched.
  */
-export async function savePlanVersion(data: {
-  childId: string;
-  validFrom: string;
-  blocks: { weekday: number; startTime: string; endTime: string }[];
-}) {
+export async function savePlanVersion(
+  data: {
+    childId: string;
+    validFrom: string;
+    blocks: { weekday: number; startTime: string; endTime: string }[];
+  },
+  db?: Db,
+) {
   const validFrom = isoToDate(data.validFrom);
-  return prisma.$transaction(async (tx) => {
+  return withTransaction(db, async (tx) => {
     await tx.schedulePlan.deleteMany({
       where: { childId: data.childId, validFrom: { gte: validFrom } },
     });
@@ -101,13 +105,16 @@ export async function listPlanVersionsFrom(childId: string, dateIso: string) {
 }
 
 /** Replaces the Stundenplan of one date (no blocks = no school that day). */
-export async function setScheduleDay(data: {
-  childId: string;
-  date: string;
-  blocks: { startTime: string; endTime: string }[];
-}) {
+export async function setScheduleDay(
+  data: {
+    childId: string;
+    date: string;
+    blocks: { startTime: string; endTime: string }[];
+  },
+  db?: Db,
+) {
   const date = isoToDate(data.date);
-  return prisma.$transaction(async (tx) => {
+  return withTransaction(db, async (tx) => {
     const day = await tx.scheduleDay.upsert({
       where: { childId_date: { childId: data.childId, date } },
       create: { childId: data.childId, date },
@@ -124,8 +131,12 @@ export async function setScheduleDay(data: {
 }
 
 /** Removes a date's override: the weekly plan applies again. */
-export async function deleteScheduleDay(childId: string, dateIso: string) {
-  await prisma.scheduleDay.deleteMany({
+export async function deleteScheduleDay(
+  childId: string,
+  dateIso: string,
+  db: Db = prisma,
+) {
+  await db.scheduleDay.deleteMany({
     where: { childId, date: isoToDate(dateIso) },
   });
 }

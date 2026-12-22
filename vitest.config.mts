@@ -10,15 +10,19 @@ import TestModesReporter from "./scripts/test-modes-reporter.mjs";
 // - src/**/*.test.tsx: React component tests, run in jsdom; tests/**/*.test.tsx
 //   for the DOM test setup itself.
 // - tests/unit: unit tests that span features.
-// - tests/db: tests against a real MySQL, only when TEST_DATABASE_URL points
-//   at a test database (see tests/test-database.ts); skipped otherwise, but in
-//   CI the run fails without it.
+// - tests/db: tests against a real MySQL, in the project "db". In CI the test
+//   job sets TEST_DATABASE_URL (see tests/test-database.ts). Locally, without
+//   it, the project's global setup (tests/db/global-setup.ts) starts a
+//   throwaway MySQL in Docker for the run, and only when the run has files
+//   below tests/db/; without Docker the run fails. They never skip.
 // A file named like a test that no project below runs fails the run
 // (tests/unit/test-files.test.ts).
 //
-// Origin: alias, setupFiles and fileParallelism come from vitest.config.mts on
-// feat/data-subject-export (#381). The node/jsdom projects and the coverage
-// section are new here.
+// Origin: alias and setupFiles come from vitest.config.mts on
+// feat/data-subject-export (#381), and so did `fileParallelism: false`, which
+// #546 removed: test files run in parallel, each Vitest worker with a
+// database of its own. The node/jsdom projects and the coverage section are
+// new here.
 export default defineConfig({
   resolve: {
     alias: {
@@ -39,13 +43,10 @@ export default defineConfig({
     // Vitest's default reporters, plus a JSON report of every test and the
     // mode of every test (coverage/test-modes.json). In CI,
     // scripts/check-quality-gates.mjs reads both to fail the build when a test
-    // was skipped although the test database was there, or is marked `fails`,
-    // skipped, focused or to do in any spelling.
+    // was skipped, or is marked `fails`, skipped, focused or to do in any
+    // spelling.
     reporters: [...configDefaults.reporters, "json", new TestModesReporter()],
     outputFile: { json: "./coverage/test-report.json" },
-    // The database tests share one database and empty it before each test,
-    // so test files run one after another.
-    fileParallelism: false,
     projects: [
       {
         extends: true,
@@ -58,6 +59,20 @@ export default defineConfig({
             "scripts/**/*.test.{ts,mjs}",
             ".claude/hooks/**/*.test.{ts,mjs}",
           ],
+          // The database tests run in the project "db" below.
+          exclude: [...configDefaults.exclude, "tests/db/**"],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "db",
+          environment: "node",
+          include: ["tests/db/**/*.test.ts"],
+          // Starts a throwaway MySQL when TEST_DATABASE_URL is not set. Vitest
+          // runs a project's global setup only when the run has files of that
+          // project, so a run of other test files starts nothing.
+          globalSetup: ["./tests/db/global-setup.ts"],
         },
       },
       {
@@ -81,18 +96,16 @@ export default defineConfig({
       // A floor for the whole codebase. These may only be raised, never
       // lowered. Raise them when coverage grows. New code is held to 80% of
       // its changed lines by scripts/check-changed-coverage.mjs, which keeps
-      // the totals going up. The floor sits below the coverage of a run
-      // without TEST_DATABASE_URL (the database tests skip), so it holds in
-      // local runs too.
-      // Last measured on test/raise-coverage-floor, from main at fe872d8:
-      // with the test database statements 73.59%, branches 70.11%,
-      // functions 67.3%, lines 73.99%; without it statements 56.84%,
-      // branches 58.25%, functions 47.7%, lines 56.88%.
+      // the totals going up. Every run includes the database tests, locally
+      // too (the project "db" starts its own MySQL). The floor sits about one
+      // point below a full run, and only goes up. Last measured on main at
+      // a17a5ce (2026-12-20): statements 78.69%, branches 75.38%,
+      // functions 73.21%, lines 79.16%.
       thresholds: {
-        statements: 55,
-        branches: 50,
-        functions: 45,
-        lines: 55,
+        statements: 77,
+        branches: 74,
+        functions: 72,
+        lines: 78,
       },
     },
   },

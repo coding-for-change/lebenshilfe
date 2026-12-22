@@ -1,6 +1,6 @@
 import "server-only";
 
-import { prisma } from "@/lib/prisma";
+import { prisma, withTransaction, type Db } from "@/lib/prisma";
 
 const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
@@ -93,8 +93,9 @@ export async function deleteVertretungByChildAndDate(
 export async function listVertretungRowsForSync(
   childId: string,
   scope: { dates: string[] } | { from: string },
+  db: Db = prisma,
 ) {
-  return prisma.childVertretung.findMany({
+  return db.childVertretung.findMany({
     where: {
       childId,
       ...("dates" in scope
@@ -123,15 +124,16 @@ export async function replaceVertretungBlocks(
     startTime: string;
     endTime: string;
   }[],
+  db?: Db,
 ) {
-  await prisma.$transaction([
-    prisma.childVertretung.deleteMany({
+  await withTransaction(db, async (tx) => {
+    await tx.childVertretung.deleteMany({
       where: { childId, date: { in: dates } },
-    }),
-    prisma.childVertretung.createMany({
+    });
+    await tx.childVertretung.createMany({
       data: rows.map((r) => ({ childId, ...r })),
-    }),
-  ]);
+    });
+  });
 }
 
 export async function getVertretungCoverage(

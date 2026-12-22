@@ -149,6 +149,14 @@ model Verification {
 model Invitation {
   id        String   @id @default(cuid())
   email     String
+  // The name the admin entered for a new Admin or Hauptadmin. Sign-up takes it
+  // instead of the name in the request (src/lib/auth.ts). Null for
+  // Schulbegleiter invitations, whose name is in SchoolAssistantProfile, and
+  // for admin invitations sent before the name was stored: there the person
+  // types their name at sign-up. Cleared when the invitation is used, closed
+  // by a newer one or withdrawn. One whose 7 days ran out keeps it until the
+  // next invitation or sign-up for its email.
+  name      String?
   token     String   @unique
   role      Role     @default(SCHOOL_ASSISTANT)
   expiresAt DateTime
@@ -253,12 +261,15 @@ model ChildAssignment {
   planId    String
   childId   String
   profileId String
-  weekday   Int                    @default(0)
-  startTime String                 @default("08:00")
-  endTime   String                 @default("14:00")
-  tandem    Boolean                @default(false)
-  createdAt DateTime               @default(now())
-  plan      AssignmentPlan         @relation(fields: [planId], references: [id], onDelete: Cascade)
+  weekday   Int            @default(0)
+  startTime String         @default("08:00")
+  endTime   String         @default("14:00")
+  // The database still has the column `tandem` (unused since #453, NOT NULL
+  // DEFAULT false). The migration drop_child_assignment_tandem on branch
+  // chore/453-drop-tandem-column drops it after the next deploy. Until then
+  // `prisma migrate dev` proposes dropping it: don't create that migration.
+  createdAt DateTime       @default(now())
+  plan      AssignmentPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
   child     Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
   profile   SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
@@ -375,6 +386,10 @@ model ChildAbsence {
   note            String?  @db.Text
   createdByUserId String?
   createdAt       DateTime @default(now())
+  // The version an admin's "Notiz bearbeiten" dialog sends back, so a dialog
+  // opened before another change of the note can't overwrite it. Rows stored
+  // before the column existed got the time of the migration.
+  updatedAt       DateTime @default(now()) @updatedAt
   child           Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
   createdByUser   User?    @relation("ChildAbsenceCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
 

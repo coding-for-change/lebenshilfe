@@ -22,6 +22,7 @@ import {
   DETAIL_RULES,
   assembleChildExport,
   assemblePersonExport,
+  childAuditRecords,
   entriesWithOwnRemovedSignature,
   exportedAuditDetails,
   personAuditRecords,
@@ -169,7 +170,6 @@ function personSource(): PersonExportSource {
               weekday: 0,
               startTime: "08:00",
               endTime: "12:00",
-              tandem: false,
               createdAt: t("2026-01-10T10:00:00.000Z"),
             },
           ],
@@ -298,6 +298,7 @@ function personSource(): PersonExportSource {
     invitations: [
       {
         email: "sam@example.test",
+        name: null,
         role: "SCHOOL_ASSISTANT",
         createdAt: t("2026-01-04T10:00:00.000Z"),
         expiresAt: t("2026-01-11T10:00:00.000Z"),
@@ -424,7 +425,6 @@ function childSource(): ChildExportSource {
               weekday: 0,
               startTime: "08:00",
               endTime: "12:00",
-              tandem: false,
               createdAt: t("2026-01-10T10:00:00.000Z"),
             },
           ],
@@ -654,6 +654,7 @@ describe("person export: data.json", () => {
     expect(data.einladungen).toEqual([
       {
         email: "sam@example.test",
+        name: null,
         rolle: "SCHOOL_ASSISTANT",
         rolleBezeichnung: "Schulbegleiter",
         angelegtAm: "2026-01-04T10:00:00.000Z",
@@ -662,6 +663,47 @@ describe("person export: data.json", () => {
       },
     ]);
     expect(data.uebersicht.einladungen).toBe(1);
+  });
+
+  // An Admin or Hauptadmin invitation stores the name the admin entered for
+  // the person: their data too.
+  it("lists the name the admin entered on an admin invitation", () => {
+    const source = personSource();
+    source.invitations = [
+      {
+        email: "sam@example.test",
+        name: "Sam Beispiel",
+        role: "ADMIN",
+        createdAt: t("2026-01-04T10:00:00.000Z"),
+        expiresAt: t("2026-01-11T10:00:00.000Z"),
+        isUsed: false,
+      },
+    ];
+
+    expect(personJson(source).einladungen).toEqual([
+      expect.objectContaining({ name: "Sam Beispiel", rolle: "ADMIN" }),
+    ]);
+  });
+
+  // The file names the role as the app does: OWNER is "Hauptadmin".
+  it("names an account's and an invitation's role as the app shows it", () => {
+    const source = personSource();
+    source.account = { ...source.account!, role: "OWNER" };
+    source.invitations = [
+      { ...source.invitations[0], role: "ADMIN" },
+      { ...source.invitations[0], role: "OWNER" },
+    ];
+
+    const data = personJson(source);
+
+    expect(data.konto).toMatchObject({
+      rolle: "OWNER",
+      rolleBezeichnung: "Hauptadmin",
+    });
+    expect(data.einladungen.map((i) => [i.rolle, i.rolleBezeichnung])).toEqual([
+      ["ADMIN", "Admin"],
+      ["OWNER", "Hauptadmin"],
+    ]);
   });
 
   it("names the supervisor of a monthly report but leaves out their signature", () => {
@@ -794,7 +836,6 @@ describe("person export: data.json", () => {
             wochentag: "Montag",
             beginn: "08:00",
             ende: "12:00",
-            tandem: false,
             angelegtAm: "2026-01-10T10:00:00.000Z",
           },
         ],
@@ -869,7 +910,7 @@ describe("person export: data.json", () => {
       mode: "in-place",
       changes: {
         endTime: { from: "12:00", to: "12:30" },
-        userId: { from: USER_ID, to: "Schulbegleitung" },
+        userId: { from: USER_ID, to: "Schulbegleiter" },
       },
       changedWithoutContent: ["note"],
     });
@@ -886,7 +927,11 @@ describe("person export: data.json", () => {
         selbstBetroffen: false,
         inExportEnthalten: true,
       },
-      handelndePerson: { selbst: false, rolle: "ADMIN" },
+      handelndePerson: {
+        selbst: false,
+        rolle: "ADMIN",
+        rolleBezeichnung: "Admin",
+      },
       objektTyp: "Child",
       details: {
         format: "pdf",
@@ -920,10 +965,74 @@ describe("person export: data.json", () => {
         selbstBetroffen: false,
         inExportEnthalten: false,
       },
-      handelndePerson: { selbst: true, rolle: "ADMIN" },
+      handelndePerson: {
+        selbst: true,
+        rolle: "ADMIN",
+        rolleBezeichnung: "Admin",
+      },
       objektTyp: "Event",
       ipAdresse: null,
       browser: null,
+    });
+  });
+
+  // Each record gives the role's code and, beside it, the name the app shows
+  // (OWNER is "Hauptadmin"), as the account and the invitations do.
+  it("names the role of whoever acted as the app shows it, and none where the record stores no role", () => {
+    const source = personSource();
+    source.auditRecords = [
+      audit({
+        action: "SIGN_IN_SUCCEEDED",
+        actorUserId: USER_ID,
+        actorRole: "SCHOOL_ASSISTANT",
+        subjectUserId: USER_ID,
+      }),
+      audit({
+        action: "TWO_FACTOR_RESET",
+        actorUserId: ADMIN_ID,
+        actorRole: "ADMIN",
+        subjectUserId: USER_ID,
+      }),
+      audit({
+        action: "USER_ROLE_CHANGED",
+        actorUserId: OWNER.userId,
+        actorRole: OWNER.role,
+        subjectUserId: USER_ID,
+      }),
+      audit({ action: "SIGN_OUT", subjectUserId: USER_ID }),
+    ];
+
+    expect(personJson(source).protokoll.map((r) => r.handelndePerson)).toEqual([
+      {
+        selbst: true,
+        rolle: "SCHOOL_ASSISTANT",
+        rolleBezeichnung: "Schulbegleiter",
+      },
+      { selbst: false, rolle: "ADMIN", rolleBezeichnung: "Admin" },
+      { selbst: false, rolle: "OWNER", rolleBezeichnung: "Hauptadmin" },
+      { selbst: false, rolle: null, rolleBezeichnung: null },
+    ]);
+  });
+
+  it("names a role in the details of a record about the person beside its code", () => {
+    const source = personSource();
+    source.auditRecords = [
+      audit({
+        action: "USER_ROLE_CHANGED",
+        actorUserId: OWNER.userId,
+        actorRole: OWNER.role,
+        objectType: "User",
+        objectId: USER_ID,
+        subjectUserId: USER_ID,
+        details: { from: "ADMIN", to: "OWNER" },
+      }),
+    ];
+
+    expect(personJson(source).protokoll[0]).toHaveProperty("details", {
+      from: "ADMIN",
+      fromBezeichnung: "Admin",
+      to: "OWNER",
+      toBezeichnung: "Hauptadmin",
     });
   });
 });
@@ -1073,8 +1182,26 @@ describe("child export: data.json", () => {
     expect(JSON.stringify(data.protokoll)).not.toContain(ADMIN_ID);
     expect(data.protokoll[0]).toMatchObject({
       aktion: "ENTRY_UPDATED",
-      handelndePerson: { rolle: "ADMIN" },
+      handelndePerson: { rolle: "ADMIN", rolleBezeichnung: "Admin" },
     });
+  });
+
+  // The audit log stores the role as text. A code the app does not know (any
+  // more) is shown as it is, like every other "...Bezeichnung"; so is one that
+  // is the name of a built-in property of every JS object.
+  it("names the role of whoever acted as the app shows it, a code it does not know as it is, and none where there is none", () => {
+    const records = ["OWNER", null, "FORMER_ROLE", "toString"].map(
+      (actorRole) => audit({ action: "CHILD_ABSENCE_NOTE_UPDATED", actorRole }),
+    );
+
+    expect(
+      childAuditRecords(records, "child-mia").map((r) => r.handelndePerson),
+    ).toEqual([
+      { rolle: "OWNER", rolleBezeichnung: "Hauptadmin" },
+      { rolle: null, rolleBezeichnung: null },
+      { rolle: "FORMER_ROLE", rolleBezeichnung: "FORMER_ROLE" },
+      { rolle: "toString", rolleBezeichnung: "toString" },
+    ]);
   });
 
   it("names the staff and other children in the records' details by role only, and keeps the child's own ID", () => {
@@ -1089,7 +1216,7 @@ describe("child export: data.json", () => {
     expect(details[0]).toEqual({
       mode: "in-place",
       changes: {
-        userId: { from: "Schulbegleitung", to: "Schulbegleitung" },
+        userId: { from: "Schulbegleiter", to: "Schulbegleiter" },
       },
       changedWithoutContent: ["note"],
     });
@@ -1101,7 +1228,7 @@ describe("child export: data.json", () => {
         endTime: "12:00",
         childId: "child-mia",
         poolId: null,
-        userId: "Schulbegleitung",
+        userId: "Schulbegleiter",
         hasNote: true,
         signed: true,
         replacesEventId: null,
@@ -1113,7 +1240,7 @@ describe("child export: data.json", () => {
     expect(details[3]).toMatchObject({
       format: "pdf",
       entryCount: 7,
-      schulbegleiterUserIds: ["Schulbegleitung", "Schulbegleitung"],
+      schulbegleiterUserIds: ["Schulbegleiter", "Schulbegleiter"],
       files: [{ sha256: "abc", sizeBytes: 1 }],
     });
   });
@@ -1182,6 +1309,11 @@ describe("DataSubjectExportFacade: ZIP", () => {
       "Bilder von beim Wiederherstellen entfernten Unterschriften",
     );
     expect(readme).toContain("Nicht jede Notiz stammt von der Person selbst.");
+    // A role in the audit records comes with its name.
+    expect(readme).toContain('("rolleBezeichnung", z. B. "Hauptadmin")');
+    // Another person in a record's details is named as data.json names them.
+    expect(readme).toContain('("Schulbegleiter" bzw. "Kind")');
+    expect(readme).not.toContain('"Schulbegleitung"');
   });
 
   it("records the export with subject, counts and the SHA-256 of the ZIP, no content", async () => {
@@ -1298,6 +1430,10 @@ describe("DataSubjectExportFacade: ZIP", () => {
     expect(result.file.filename).toMatch(
       /^Datenauskunft_Kind_Mia_Muster_\d{4}-\d{2}-\d{2}\.zip$/,
     );
+    // Another person in a record's details is named as data.json names them.
+    const readme = strFromU8(zip["LIESMICH.txt"]);
+    expect(readme).toContain('"Schulbegleiter" statt ihrer Kennung');
+    expect(readme).not.toContain('"Schulbegleitung"');
     expect(services.downloadSignatureFiles).not.toHaveBeenCalled();
     const [entry] = vi.mocked(services.insertExportAuditRecord).mock.calls[0];
     expect(entry).toMatchObject({
@@ -1461,6 +1597,93 @@ describe("exportedAuditDetails", () => {
     expect(exportedAuditDetails("SIGN_OUT", null, own)).toBeNull();
   });
 
+  // A role keeps its code, and the name the app shows goes beside it, in the
+  // field's name with "Bezeichnung" appended.
+  it.each([
+    [
+      "INVITATION_ACCEPTED",
+      { role: "SCHOOL_ASSISTANT" },
+      { role: "SCHOOL_ASSISTANT", roleBezeichnung: "Schulbegleiter" },
+    ],
+    [
+      "USER_INVITED",
+      { role: "OWNER", replacesEarlier: false },
+      { role: "OWNER", roleBezeichnung: "Hauptadmin", replacesEarlier: false },
+    ],
+    [
+      "INVITATION_RESENT",
+      { role: "ADMIN", replacesEarlier: true },
+      { role: "ADMIN", roleBezeichnung: "Admin", replacesEarlier: true },
+    ],
+    [
+      "INVITATION_CANCELLED",
+      { role: "OWNER" },
+      { role: "OWNER", roleBezeichnung: "Hauptadmin" },
+    ],
+    [
+      "USER_REMOVED",
+      { role: "ADMIN" },
+      { role: "ADMIN", roleBezeichnung: "Admin" },
+    ],
+    [
+      "TWO_FACTOR_RESET",
+      { targetRole: "OWNER", wasEnabled: true, removedEnrollments: 1 },
+      {
+        targetRole: "OWNER",
+        targetRoleBezeichnung: "Hauptadmin",
+        wasEnabled: true,
+        removedEnrollments: 1,
+      },
+    ],
+    [
+      "USER_ROLE_CHANGED",
+      { from: "ADMIN", to: "OWNER" },
+      {
+        from: "ADMIN",
+        fromBezeichnung: "Admin",
+        to: "OWNER",
+        toBezeichnung: "Hauptadmin",
+      },
+    ],
+  ])(
+    "names the role in %s's details beside its code",
+    (action, details, expected) => {
+      expect(exportedAuditDetails(action, details, own)).toEqual(expected);
+    },
+  );
+
+  it("keeps an empty role empty, shows a code it does not know as it is, leaves out a role that is no plain value, and takes no name from the record", () => {
+    expect(
+      exportedAuditDetails("INVITATION_ACCEPTED", { role: null }, own),
+    ).toEqual({ role: null, roleBezeichnung: null });
+    expect(
+      exportedAuditDetails("USER_REMOVED", { role: "FORMER_ROLE" }, own),
+    ).toEqual({ role: "FORMER_ROLE", roleBezeichnung: "FORMER_ROLE" });
+    expect(
+      exportedAuditDetails("USER_REMOVED", { role: { code: "ADMIN" } }, own),
+    ).toEqual({});
+    expect(
+      exportedAuditDetails(
+        "USER_REMOVED",
+        { role: "ADMIN", roleBezeichnung: "Chefin" },
+        own,
+      ),
+    ).toEqual({ role: "ADMIN", roleBezeichnung: "Admin" });
+    // A rule applies to each element of a list; so does the name.
+    expect(
+      exportedAuditDetails(
+        "USER_ROLE_CHANGED",
+        { from: ["ADMIN", null, { code: "OWNER" }], to: "OWNER" },
+        own,
+      ),
+    ).toEqual({
+      from: ["ADMIN", null],
+      fromBezeichnung: ["Admin", null],
+      to: "OWNER",
+      toBezeichnung: "Hauptadmin",
+    });
+  });
+
   it("replaces another profile's ID with the role", () => {
     expect(
       exportedAuditDetails(
@@ -1468,7 +1691,49 @@ describe("exportedAuditDetails", () => {
         { profileId: "profile-other" },
         own,
       ),
-    ).toEqual({ profileId: "Schulbegleitung" });
+    ).toEqual({ profileId: "Schulbegleiter" });
+  });
+
+  it("calls another Schulbegleiter by the same word it shows as the role's name", () => {
+    // One word for one role: the name beside the code SCHOOL_ASSISTANT and
+    // what stands in for another Schulbegleiter's user or profile ID.
+    const roleName = exportedAuditDetails(
+      "USER_INVITED",
+      { role: "SCHOOL_ASSISTANT" },
+      own,
+    )?.roleBezeichnung;
+    expect(roleName).toBe("Schulbegleiter");
+    expect(
+      exportedAuditDetails(
+        "ENTRY_CREATED",
+        { entry: { userId: OTHER_SB_ID } },
+        own,
+      ),
+    ).toEqual({ entry: { userId: roleName } });
+    expect(
+      exportedAuditDetails(
+        "DATA_SUBJECT_EXPORT_GENERATED",
+        { profileId: "profile-other" },
+        own,
+      ),
+    ).toEqual({ profileId: roleName });
+  });
+
+  it("shows an admin's change of a sick-day note with its date and whether there was and is a note, never a note", () => {
+    const details = {
+      date: "2026-11-02",
+      hadNote: true,
+      hasNote: false,
+      changedWithoutContent: ["note"],
+    };
+    expect(
+      exportedAuditDetails(
+        "CHILD_ABSENCE_NOTE_UPDATED",
+        // Never written by the app; must stay out if it ever is.
+        { ...details, note: "Fieber" },
+        { userId: null, profileId: null, childId: "child-1" },
+      ),
+    ).toEqual(details);
   });
 });
 

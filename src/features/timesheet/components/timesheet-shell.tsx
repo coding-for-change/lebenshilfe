@@ -38,6 +38,7 @@ import { TabMonat } from "./tab-monat";
 import { SettingsDialog } from "./settings-dialog";
 import { ConfirmChangesDialog } from "./confirm-changes-dialog";
 import { isOpenCorrection } from "../open-correction";
+import { entryVersion } from "@/lib/entry-version";
 import {
   hourInBerlin,
   isSameUtcDay,
@@ -60,6 +61,14 @@ export type ChildAbsenceItem = Pick<ChildAbsence, "childId" | "note"> & {
   id: string;
   date: string;
   createdByUserId: string | null;
+};
+
+// A holiday of the plan of the school of the Schulbegleiter's pool: on such a
+// day the entry form takes no pool work.
+export type PoolSchoolHolidayItem = {
+  name: string | null;
+  startDate: IsoDate;
+  endDate: IsoDate;
 };
 
 // A school holiday range mapped onto an assigned child (its school is closed).
@@ -130,6 +139,8 @@ type Props = {
   pendingIndirectRequests?: PendingIndirectRequestItem[];
   /** When true, the SB belongs to a pool: simplified entry form, no child selection. */
   inPool?: boolean;
+  /** The holidays of the plan of the pool's school (only for a SB in a pool). */
+  poolSchoolHolidays?: PoolSchoolHolidayItem[];
 };
 
 const NAV_ITEMS: Array<{
@@ -173,6 +184,7 @@ export function SchoolAssistantApp({
   pendingVertretungRequests = [],
   pendingIndirectRequests = [],
   inPool = false,
+  poolSchoolHolidays,
 }: Props) {
   // The Berlin date, not the UTC one: from midnight to 1:00 (2:00 in summer
   // time) UTC still has yesterday. It moves on to the new day on a page that
@@ -216,6 +228,16 @@ export function SchoolAssistantApp({
   const lockedMonths = useMemo(
     () => new Set(lockedMonthKeys),
     [lockedMonthKeys],
+  );
+
+  // The requests the admins have still to decide, of both kinds: the
+  // hand-over of their month waits for them (F11).
+  const openRequests = useMemo(
+    () => [
+      ...pendingVertretungRequests.filter((r) => r.status === "PENDING"),
+      ...pendingIndirectRequests,
+    ],
+    [pendingVertretungRequests, pendingIndirectRequests],
   );
 
   const openNewEntry = () => {
@@ -294,6 +316,7 @@ export function SchoolAssistantApp({
             substituteOn={substituteOn}
             entriesAwaitingConfirmation={awaitingConfirmation}
             onReviewCorrections={() => setConfirmDismissed(false)}
+            openRequests={openRequests}
           />
         );
     }
@@ -460,6 +483,8 @@ export function SchoolAssistantApp({
           substituteOn={substituteOn}
           events={events}
           inPool={inPool}
+          childSchoolHolidays={childSchoolHolidays}
+          poolSchoolHolidays={poolSchoolHolidays}
         />
 
         <SettingsDialog
@@ -475,6 +500,7 @@ export function SchoolAssistantApp({
           onConfirmed={() => setConfirmDismissed(true)}
           events={awaitingConfirmation.map((e) => ({
             id: e.id,
+            version: entryVersion(e),
             date: e.date,
             startTime: e.startTime,
             endTime: e.endTime,

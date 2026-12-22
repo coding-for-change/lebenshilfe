@@ -2,6 +2,7 @@
 import { runAction } from "@/lib/run-action";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 
@@ -83,7 +84,7 @@ export function TwoFactorSetup() {
     const result = await authClient.twoFactor.verifyTotp({ code });
     if (result.error) {
       setErrorMsg(
-        "Der Code ist ungültig. Prüfe die Uhrzeit deines Geräts und versuche es erneut.",
+        "Der Code ist ungültig. Prüfen Sie die Uhrzeit Ihres Geräts und versuchen Sie es erneut.",
       );
       setStatus("error");
       return;
@@ -125,11 +126,11 @@ export function TwoFactorSetup() {
         </CardTitle>
         <CardDescription className="text-sm">
           {step === "password" &&
-            "Für Administrator-Konten ist ein zweiter Faktor erforderlich. Bestätige zunächst dein Passwort."}
+            "Für Administrator-Konten ist ein zweiter Faktor erforderlich. Bestätigen Sie zunächst Ihr Passwort."}
           {step === "verify" &&
-            "Scanne den QR-Code mit einer Authenticator-App (z. B. Google Authenticator, Aegis) und gib den angezeigten Code ein."}
+            "Scannen Sie den QR-Code mit einer Authenticator-App (z. B. Google Authenticator, Aegis) und geben Sie den angezeigten Code ein."}
           {step === "backup" &&
-            "Bewahre diese Wiederherstellungscodes sicher auf. Jeder Code funktioniert genau einmal."}
+            "Bewahren Sie diese Wiederherstellungscodes sicher auf. Jeder Code funktioniert genau einmal."}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -137,7 +138,15 @@ export function TwoFactorSetup() {
           <form onSubmit={handleEnable}>
             <FieldGroup className="gap-6">
               <Field>
-                <FieldLabel htmlFor="password">Passwort</FieldLabel>
+                <div className="flex items-center">
+                  <FieldLabel htmlFor="password">Passwort</FieldLabel>
+                  <Link
+                    href="/forgot-password"
+                    className="ml-auto text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  >
+                    Passwort vergessen?
+                  </Link>
+                </div>
                 <Input
                   id="password"
                   type="password"
@@ -178,7 +187,7 @@ export function TwoFactorSetup() {
                 />
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  QR-Code konnte nicht erzeugt werden – nutze den Schlüssel
+                  QR-Code konnte nicht erzeugt werden – nutzen Sie den Schlüssel
                   unten.
                 </p>
               )}

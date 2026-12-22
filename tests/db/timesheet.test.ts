@@ -10,6 +10,7 @@ import {
   submitMonthlyReportAction,
 } from "@/features/timesheet/actions";
 import { softDeleteEventById } from "@/features/timesheet/services";
+import { CONFIRMATION_OUTDATED } from "@/features/timesheet/entries-awaiting-confirmation";
 import {
   cancelChildSickAction,
   updateWorkEventAsAdminAction,
@@ -32,6 +33,8 @@ import {
   ok,
   resetDatabase,
   signedEntry,
+  shownVersion,
+  shownEntries,
 } from "./helpers";
 
 // A Schulbegleiter's own entries (sick days, indirect service, pool work) and
@@ -327,7 +330,7 @@ describeDb("timesheet entries", () => {
       actAs(sb);
       expect(await createPoolWorkEventAction(poolWork)).toEqual({
         ok: false,
-        error: "Du bist keinem Pool zugewiesen.",
+        error: "Sie sind keinem Pool zugewiesen.",
       });
 
       await joinPool(profileId);
@@ -442,7 +445,9 @@ describeDb("timesheet entries", () => {
   );
 
   describe("confirming entries and handing over a month", () => {
-    it("signs only the Schulbegleiter's own unsigned entries", async () => {
+    // #491: one signature covers every listed entry, so it is given only
+    // when every one of them is the Schulbegleiter's own unsigned entry.
+    it("signs only the Schulbegleiter's own unsigned entries, and nothing when another is listed", async () => {
       const mine = await createEntry({ userId: sb.id, childId: child.id });
       const alreadySigned = await createEntry({
         userId: sb.id,
@@ -455,9 +460,19 @@ describeDb("timesheet entries", () => {
       });
       actAs(sb);
 
+      for (const notToConfirm of [alreadySigned, othersEntry]) {
+        expect(
+          await confirmWorkEventsAction({
+            entries: await shownEntries([mine.id, notToConfirm.id]),
+            signaturePngBase64: SIGNATURE,
+          }),
+        ).toEqual({ ok: false, error: CONFIRMATION_OUTDATED });
+      }
+      expect(await auditRecords()).toEqual([]);
+
       const result = ok(
         await confirmWorkEventsAction({
-          eventIds: [mine.id, alreadySigned.id, othersEntry.id],
+          entries: await shownEntries([mine.id]),
           signaturePngBase64: SIGNATURE,
         }),
       );
@@ -479,6 +494,8 @@ describeDb("timesheet entries", () => {
           r.actorUserId,
         ]),
       ).toEqual([["ENTRY_SIGNED", mine.id, sb.id]]);
+      // The refused confirmations uploaded no image.
+      expect(uploadSignaturePng).toHaveBeenCalledTimes(1);
     });
 
     it("refuses anonymous callers", async () => {
@@ -487,7 +504,7 @@ describeDb("timesheet entries", () => {
 
       await expect(
         confirmWorkEventsAction({
-          eventIds: [entry.id],
+          entries: await shownEntries([entry.id]),
           signaturePngBase64: SIGNATURE,
         }),
       ).rejects.toThrow("not signed in");
@@ -619,7 +636,12 @@ describeDb("timesheet entries", () => {
     async function openCorrection(userId: string, date = MONDAY) {
       const entry = await signedEntry({ userId, childId: child.id, date });
       actAs(admin);
-      ok(await updateWorkEventAsAdminAction(entry.id, { endTime: "11:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(entry.id, {
+          version: await shownVersion(entry.id),
+          endTime: "11:00",
+        }),
+      );
       return prisma.event.findFirstOrThrow({
         where: { replacesEventId: entry.id },
       });
@@ -662,7 +684,7 @@ describeDb("timesheet entries", () => {
       actAs(sb);
       ok(
         await confirmWorkEventsAction({
-          eventIds: [correction.id],
+          entries: await shownEntries([correction.id]),
           signaturePngBase64: SIGNATURE,
         }),
       );

@@ -1,4 +1,5 @@
 import type { AuditAction } from "@/lib/audit";
+import { ROLE_LABELS } from "@/lib/roles";
 import type {
   AccountSource,
   AuditRecordSource,
@@ -31,12 +32,6 @@ const WEEKDAYS = [
   "Sonntag",
 ];
 
-const ROLES: Record<string, string> = {
-  SCHOOL_ASSISTANT: "Schulbegleiter",
-  ADMIN: "Admin",
-  OWNER: "Hauptadmin",
-};
-
 const PROFILE_STATUS: Record<string, string> = {
   INVITATION_PENDING: "eingeladen",
   ACCEPTED: "Einladung angenommen",
@@ -59,8 +54,20 @@ const REQUEST_STATUS: Record<string, string> = {
   REJECTED: "abgelehnt",
 };
 
+// A code without a name stays as it is. Own keys only: the audit log stores
+// roles as text, and a code such as "toString" must not find a built-in
+// property of the object.
 function label(labels: Record<string, string>, code: string): string {
-  return labels[code] ?? code;
+  return Object.hasOwn(labels, code) ? labels[code] : code;
+}
+
+/**
+ * The name users read for a role code (`ROLE_LABELS`: OWNER is "Hauptadmin"),
+ * beside the code wherever the export shows a role. null where there is no
+ * role: an audit record without one, or a value that is no text.
+ */
+function roleName(role: unknown): string | null {
+  return typeof role === "string" ? label(ROLE_LABELS, role) : null;
 }
 
 /** `@db.Date` values: YYYY-MM-DD. */
@@ -89,7 +96,6 @@ function versionTimes(
     weekday: number;
     startTime: string;
     endTime: string;
-    tandem?: boolean;
     createdAt: Date;
   }[],
 ) {
@@ -97,7 +103,6 @@ function versionTimes(
     wochentag: weekday(block.weekday),
     beginn: block.startTime,
     ende: block.endTime,
-    ...(block.tandem === undefined ? {} : { tandem: block.tandem }),
     angelegtAm: instant(block.createdAt),
   }));
 }
@@ -228,8 +233,14 @@ function pick(details: unknown, keys: string[]): Record<string, unknown> {
 // - "counts": an object of numbers only.
 // - "schulbegleitung", "profil", "kind": the user ID of a Schulbegleiter, the
 //   ID of a Schulbegleiter profile, the ID of a child. The subject's own ID
-//   stays; anyone else's is replaced with their role, so the export names no
-//   other person by ID.
+//   stays; anyone else's is replaced with their role ("Schulbegleiter",
+//   "Kind"), so the export names no other person by ID.
+// - "rolle": a role code (OWNER, ADMIN, SCHOOL_ASSISTANT), copied like
+//   "value". Beside it goes the name users read (roleName), in a field named
+//   after it with "Bezeichnung" appended: `role` gets `roleBezeichnung`. The
+//   name comes from the code, never from the record. No other field of the
+//   same object may be listed under that name, or one would overwrite the
+//   other.
 // - an object: a nested object, with a rule per field.
 // A rule applies to each element of a list.
 type DetailRule =
@@ -238,6 +249,7 @@ type DetailRule =
   | "schulbegleitung"
   | "profil"
   | "kind"
+  | "rolle"
   | { [field: string]: DetailRule };
 
 /** The subject of an export: whose IDs stay. */
@@ -247,7 +259,9 @@ type OwnIds = {
   childId: string | null;
 };
 
-const SCHULBEGLEITUNG = "Schulbegleitung";
+// What stands in for another person's ID. Another Schulbegleiter gets the
+// role's name, the same word the export shows beside the role's code.
+const SCHULBEGLEITER = ROLE_LABELS.SCHOOL_ASSISTANT;
 const KIND = "Kind";
 
 const fromTo = (rule: DetailRule): DetailRule => ({ from: rule, to: rule });
@@ -317,10 +331,49 @@ const EXPORT_RECORD = {
   files: FILE,
 } satisfies DetailRule;
 
-const ROLE: DetailRule = { role: "value" };
+const ROLE: DetailRule = { role: "rolle" };
 
 // For actions whose records have no details today.
 const NO_DETAILS: DetailRule = {};
+
+// Holiday plans and holidays (#424), and the plan a school follows (decided
+// 2026-12-21). Their records are about no person, so a person's export never
+// carries their details (personAuditRecords); listed all the same, with
+// values only: dates, counts, IDs of plans and holidays.
+const HOLIDAY: DetailRule = {
+  planId: "value",
+  startDate: "value",
+  endDate: "value",
+  hasName: "value",
+};
+
+const HOLIDAY_RECORD: DetailRule = {
+  holiday: HOLIDAY,
+  reason: "value",
+  planId: "value",
+  changes: { startDate: fromTo("value"), endDate: fromTo("value") },
+  changedWithoutContent: "value",
+};
+
+const HOLIDAY_PLAN_RECORD: DetailRule = {
+  holidayCount: "value",
+  changedWithoutContent: "value",
+};
+
+// A school's plan before and after: IDs of plans, or null for none.
+const SCHOOL_HOLIDAY_PLAN_RECORD: DetailRule = {
+  changes: { holidayPlanId: fromTo("value") },
+};
+
+// An admin's change of a child's sick-day note (decided 2026-12-21): the
+// sick day's date, and whether it had and has a note; never the note itself.
+// The record names the child, so it is in the child's export.
+const CHILD_ABSENCE_NOTE_RECORD: DetailRule = {
+  date: "value",
+  hadNote: "value",
+  hasNote: "value",
+  changedWithoutContent: "value",
+};
 
 export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
   SIGN_IN_SUCCEEDED: { method: "value", secondFactor: "value" },
@@ -332,7 +385,7 @@ export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
   TWO_FACTOR_ENABLED: NO_DETAILS,
   TWO_FACTOR_DISABLED: NO_DETAILS,
   TWO_FACTOR_RESET: {
-    targetRole: "value",
+    targetRole: "rolle",
     wasEnabled: "value",
     removedEnrollments: "value",
   },
@@ -364,10 +417,10 @@ export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
     counts: "counts",
     file: FILE,
   },
-  USER_INVITED: { role: "value", replacesEarlier: "value" },
-  INVITATION_RESENT: { role: "value", replacesEarlier: "value" },
+  USER_INVITED: { role: "rolle", replacesEarlier: "value" },
+  INVITATION_RESENT: { role: "rolle", replacesEarlier: "value" },
   INVITATION_CANCELLED: ROLE,
-  USER_ROLE_CHANGED: { from: "value", to: "value" },
+  USER_ROLE_CHANGED: { from: "rolle", to: "rolle" },
   USER_REMOVED: ROLE,
   SCHOOL_ASSISTANT_DELETED: {
     account: "value",
@@ -392,6 +445,14 @@ export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
     deleted: "value",
     failed: "value",
   },
+  HOLIDAY_PLAN_CREATED: HOLIDAY_PLAN_RECORD,
+  HOLIDAY_PLAN_UPDATED: HOLIDAY_PLAN_RECORD,
+  HOLIDAY_PLAN_DELETED: HOLIDAY_PLAN_RECORD,
+  HOLIDAY_CREATED: HOLIDAY_RECORD,
+  HOLIDAY_UPDATED: HOLIDAY_RECORD,
+  HOLIDAY_DELETED: HOLIDAY_RECORD,
+  SCHOOL_HOLIDAY_PLAN_CHANGED: SCHOOL_HOLIDAY_PLAN_RECORD,
+  CHILD_ABSENCE_NOTE_UPDATED: CHILD_ABSENCE_NOTE_RECORD,
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -421,6 +482,7 @@ function applyRule(value: unknown, rule: DetailRule, own: OwnIds): unknown {
   }
   switch (rule) {
     case "value":
+    case "rolle":
       return isScalar(value) ? value : undefined;
     case "counts":
       return isPlainObject(value)
@@ -429,9 +491,9 @@ function applyRule(value: unknown, rule: DetailRule, own: OwnIds): unknown {
           )
         : undefined;
     case "schulbegleitung":
-      return ownOrRole(value, own.userId, SCHULBEGLEITUNG);
+      return ownOrRole(value, own.userId, SCHULBEGLEITER);
     case "profil":
-      return ownOrRole(value, own.profileId, SCHULBEGLEITUNG);
+      return ownOrRole(value, own.profileId, SCHULBEGLEITER);
     case "kind":
       return ownOrRole(value, own.childId, KIND);
     default: {
@@ -440,7 +502,13 @@ function applyRule(value: unknown, rule: DetailRule, own: OwnIds): unknown {
       for (const [field, fieldRule] of Object.entries(rule)) {
         if (!(field in value)) continue;
         const copied = applyRule(value[field], fieldRule, own);
-        if (copied !== undefined) out[field] = copied;
+        if (copied === undefined) continue;
+        out[field] = copied;
+        if (fieldRule === "rolle") {
+          out[`${field}Bezeichnung`] = Array.isArray(copied)
+            ? copied.map(roleName)
+            : roleName(copied);
+        }
       }
       return out;
     }
@@ -449,8 +517,9 @@ function applyRule(value: unknown, rule: DetailRule, own: OwnIds): unknown {
 
 /**
  * The `details` of an audit record as an export shows them: only the fields
- * listed for its action (DETAIL_RULES), and other people's IDs replaced with
- * their role ("Schulbegleitung", "Kind"). null when the record has none; an
+ * listed for its action (DETAIL_RULES), other people's IDs replaced with
+ * their role ("Schulbegleiter", "Kind"), and each role code with its name
+ * beside it ("Hauptadmin"). null when the record has none; an
  * empty object for an action without listed fields.
  */
 export function exportedAuditDetails(
@@ -493,6 +562,7 @@ export function personAuditRecords(
       handelndePerson: {
         selbst: selbstHandelnd,
         rolle: record.actorRole,
+        rolleBezeichnung: roleName(record.actorRole),
       },
       objektTyp: record.objectType,
     };
@@ -537,7 +607,10 @@ export function childAuditRecords(
   return records.map((record) => ({
     zeitpunkt: instant(record.createdAt),
     aktion: record.action,
-    handelndePerson: { rolle: record.actorRole },
+    handelndePerson: {
+      rolle: record.actorRole,
+      rolleBezeichnung: roleName(record.actorRole),
+    },
     objektTyp: record.objectType,
     objektId: record.objectId,
     details: exportedAuditDetails(record.action, record.details, {
@@ -597,7 +670,7 @@ export function assemblePersonExport(
         name: account.name,
         email: account.email,
         rolle: account.role,
-        rolleBezeichnung: label(ROLES, account.role),
+        rolleBezeichnung: label(ROLE_LABELS, account.role),
         emailBestaetigt: account.emailVerified,
         zweiFaktorAnmeldungAktiv: account.twoFactorEnabled,
         gesperrt: account.banned ?? false,
@@ -637,8 +710,9 @@ export function assemblePersonExport(
 
   const einladungen = source.invitations.map((invitation) => ({
     email: invitation.email,
+    name: invitation.name,
     rolle: invitation.role,
-    rolleBezeichnung: label(ROLES, invitation.role),
+    rolleBezeichnung: label(ROLE_LABELS, invitation.role),
     angelegtAm: instant(invitation.createdAt),
     gueltigBis: instant(invitation.expiresAt),
     angenommen: invitation.isUsed,

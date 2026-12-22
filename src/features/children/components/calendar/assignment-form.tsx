@@ -62,9 +62,7 @@ export function AssignmentForm({
   onCancel,
 }: Props) {
   const ids = useId();
-  const [profileId, setProfileId] = useState(
-    editing?.profileId ?? schoolAssistantOptions[0]?.id ?? "",
-  );
+  const [profileId, setProfileId] = useState(editing?.profileId ?? "");
   const [wholeDay, setWholeDay] = useState(editing ? isWhole(editing) : true);
   const [start, setStart] = useState(
     editing && !isWhole(editing) ? editing.startTime : "08:00",

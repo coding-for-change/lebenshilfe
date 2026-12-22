@@ -1,18 +1,146 @@
 ---
 title: "Handlungsbedarf"
-description: "Offene Vertretungs-Anträge einem Kind zuordnen oder ablehnen"
+description: "Krankheitsfälle und weitere Fälle eines Zeitraums prüfen, offene Vertretungs-Anträge zuordnen oder ablehnen"
 ---
 
 import { VideoPlaceholder } from "/snippets/loom.mdx";
 
 Unter [**Handlungsbedarf**](https://lebenshilfe.codingforchange.com/admin/handlungsbedarf)
 sammeln sich „Vertretungs-Anträge, die noch einem Kind zugeordnet werden müssen." Diese
-entstehen, wenn eine Schulbegleitung eine Vertretung mit einem Namen erfasst, der nicht
-**exakt** zu einem Kind passt.
+entstehen, wenn eine Schulbegleitung eine Vertretung mit einem Namen erfasst, der sich
+nicht **eindeutig** einem Kind zuordnen lässt.
 
 <Frame caption="Offene Vertretungs-Anträge im Handlungsbedarf">
   <img src="/images/admin/handlungsbedarf.png" alt="Handlungsbedarf" />
 </Frame>
+
+## Zeitraum wählen
+
+Oben auf der Seite stehen die **Krankheitsfälle** (zum Beispiel ein kranker Schulbegleiter
+ohne Vertretung oder gebuchte Arbeit an einem Krankheitstag des Kindes) und die **Weiteren
+Fälle** (zum Beispiel ein Stundenplan-Block ohne Schulbegleiter oder ein Einsatz außerhalb des
+Stundenplans). Beide Listen zeigen die Fälle eines Zeitraums. Ohne eigene
+Wahl sind das die letzten und die nächsten 7 Tage, heute eingeschlossen: am 21.12.2026 also
+die Tage vom 14.12.2026 bis zum 28.12.2026. Über den Listen steht der gezeigte Zeitraum,
+zum Beispiel „Zeitraum: 14.12.2026 – 28.12.2026".
+
+<Steps>
+  <Step title="Auswahl öffnen">
+    Klicken Sie neben dem Zeitraum auf die Schaltfläche mit der aktuellen Auswahl, zum
+    Beispiel **Letzte und nächste 7 Tage**.
+  </Step>
+  <Step title="Vorauswahl oder eigener Zeitraum">
+    Klicken Sie auf eine Vorauswahl; die Seite zeigt den Zeitraum sofort. Für einen eigenen
+    Zeitraum klicken Sie im Kalender zuerst auf den ersten und dann auf den letzten Tag und
+    anschließend auf **Übernehmen**. Klicken Sie als zweiten Tag einen früheren Tag an, wird
+    dieser zum ersten Tag. Über die Auswahlfelder für Monat und Jahr springen Sie schnell in
+    andere Monate.
+  </Step>
+</Steps>
+
+| Vorauswahl                    | Gezeigte Tage                                          |
+| ----------------------------- | ------------------------------------------------------ |
+| **Letzte und nächste 7 Tage** | 7 Tage vor heute bis 7 Tage nach heute (Standard)      |
+| **Letzte 30 Tage**            | 30 Tage vor heute bis heute                            |
+| **Nächste 30 Tage**           | heute bis 30 Tage nach heute                           |
+| **Letzte 365 Tage**           | 365 Tage vor heute bis heute                           |
+| **Nächste 365 Tage**          | heute bis 365 Tage nach heute                          |
+| **Gesamter Zeitraum**         | vom ersten bis zum letzten Tag mit Daten (siehe unten) |
+
+**Gesamter Zeitraum** reicht vom frühesten bis zum spätesten Tag, an dem Einträge,
+Krankmeldungen oder Vertretungen vorliegen, und, wenn es Stundenplan-Blöcke gibt, bis 365
+Tage im Voraus – mindestens aber über die letzten und die nächsten 7 Tage.
+
+Enthält der Zeitraum vergangene Tage, stehen in jeder Liste oben die Fälle von heute und
+den kommenden Tagen („Heute und demnächst") und darunter die vergangenen („Vergangene
+Tage", die jüngsten zuerst). Fälle an vergangenen Tagen sind in der Vergangenheitsform
+beschrieben, zum Beispiel „Schulbegleiter … war krank — keine Vertretung eingetragen." Für
+vergangene Tage nimmt die Seite dabei die heutigen Zuweisungen, um zu wissen, welche Kinder
+der kranke Schulbegleiter betreut hätte: Frühere Zuweisungen speichert die App nicht.
+
+Während die Seite einen neuen Zeitraum lädt, steht auf der Schaltfläche „Lädt…".
+
+<Note>
+  Der gewählte Zeitraum steht in der Adresse der Seite. Beim Neuladen, mit der Zurück-Taste
+  des Browsers und über einen weitergegebenen Link bleibt er erhalten. Eine Vorauswahl zählt
+  dabei immer ab dem Tag, an dem die Seite geöffnet wird: „Letzte 30 Tage" zeigt morgen
+  einen Tag später als heute.
+</Note>
+
+Nicht vom Zeitraum abhängig sind die offenen **Vertretungs-Anträge** und **Indirekten
+Leistungen** (unten auf der Seite) sowie eine fehlende Schweigepflichtsentbindung: Sie
+erscheinen immer, bis sie erledigt sind.
+
+Einen Stundenplan-Block ohne Schulbegleiter zeigt die Seite einmal je Block, mit seinen
+offenen Terminen im Zeitraum: bis zu drei mit Datum, zum Beispiel „Stundenplan montags
+08:00–12:00: kein Schulbegleiter zugewiesen und keine Vertretung eingetragen, am 21.12.2026
+und 28.12.2026.", mehr als Anzahl mit dem ersten und dem letzten Termin, zum Beispiel „53
+Termine im Zeitraum, vom 21.12.2026 bis 20.12.2027." Termine mit Vertretung und Ferientage
+zählen nicht mit. Geprüft werden nur heute und die kommenden Tage, höchstens 365 Tage im
+Voraus, nie vergangene Tage: Die heutigen Zuweisungen sagen nichts darüber, wer an einem
+vergangenen Tag eingeteilt war. Reicht der gewählte Zeitraum in die Vergangenheit oder
+365 Tage voraus, steht das über den weiteren Fällen.
+
+## Arbeitszeit an einem Krankheitstag des Kindes
+
+Ist ein Kind für einen Tag krank gemeldet und hat eine Schulbegleitung an diesem Tag trotzdem
+Arbeitszeit bei dem Kind gebucht, steht unter den Krankheitsfällen ein Fall mit dem Hinweis
+**Arbeitszeit trotz Krankheit**, zum Beispiel „Kind war krank gemeldet, aber Anna Schmidt hat
+08:00–12:00 gebucht." Jeder gebuchte Eintrag ist ein eigener Fall: Hat eine Schulbegleitung an
+dem Tag zwei Einträge bei dem Kind, stehen dort zwei Fälle. Zwei gleiche Fälle (derselbe Name,
+dieselben Zeiten) sind meist dieselbe Arbeitszeit, zweimal gespeichert. Das kann nur bei älteren
+Einträgen vorkommen: Heute speichert die App keinen zweiten Eintrag derselben Schulbegleitung
+bei demselben Kind zur selben Zeit. Es können aber auch zwei Personen oder zwei Kinder mit
+gleichem Namen sein. Prüfen Sie das in der **Historie** des Kindes, bevor Sie löschen: Dort
+sehen Sie auch, welcher der beiden Einträge unterschrieben ist.
+
+Ist die Arbeitszeit zu Unrecht gebucht, löschen Sie sie direkt im Fall über **Arbeitszeit
+löschen**. Die App fragt vorher nach und nennt dabei die Schulbegleitung, das Kind, den Tag und
+die Zeit des Eintrags, zum Beispiel „Arbeitszeit von Anna Schmidt bei Mia Beispiel am
+Mo 14.12.2026, 08:00–12:00 wirklich löschen?" So sehen Sie, welchen von zwei ähnlichen Fällen
+Sie löschen. Danach meldet die App „Arbeitszeit gelöscht." Der Eintrag wird in der **Historie**
+des Kindes als gelöscht angezeigt und lässt sich dort wiederherstellen, ohne Unterschrift
+(siehe [Kinder](/admin/kinder)).
+
+## Einsatz außerhalb des Stundenplans
+
+Unter den weiteren Fällen steht jeder Einsatz einer Schulbegleitung bei einem Kind, der ganz
+oder teilweise außerhalb des Stundenplans des Kindes an diesem Wochentag liegt, auch eine
+Vertretung. Schon eine Minute zählt: Der Einsatznachweis zeigt die gebuchten Zeiten genau so,
+wie sie eingetragen sind. Der Fall nennt das Kind, den Tag mit Wochentag, die Schulbegleitung,
+die gebuchte Zeit, die Minuten außerhalb und den Stundenplan dieses Tages, zum Beispiel:
+
+„Anna Schmidt · 07:45–10:00 · 15 Min. außerhalb (aktueller Plan 08:00–12:00)"
+
+- Die Zeit zwischen zwei Blöcken zählt als außerhalb: Ein Einsatz von 08:00 bis 15:00 bei den
+  Blöcken 08:00–12:00 und 13:00–15:00 liegt 1 Std. außerhalb.
+- Hat das Kind an dem Wochentag keinen Block, zählt der ganze Einsatz: „(aktuell kein
+  Stundenplan)".
+- An einem Feiertag oder in den Ferien laut Ferienplan der Schule des Kindes zählt der ganze
+  Einsatz, und der Fall nennt den freien Tag, zum Beispiel „schulfrei (Herbstferien)".
+- Verglichen wird mit dem Stundenplan, wie er heute ist („aktueller Plan"), auch für frühere
+  Tage. Ändern Sie den Stundenplan eines Kindes, gilt die Prüfung also auch rückwirkend mit
+  dem neuen Plan. Ebenso gelten die heutige Schule des Kindes und deren Ferienplan: Hat ein
+  Kind die Schule gewechselt, zählen auch für frühere Tage die Ferien der neuen Schule.
+- Geprüft wird jeder Einsatz, der nicht gelöscht ist, auch einer, den die Schulbegleitung
+  noch nicht bestätigt hat (zum Beispiel nach Ihrer Korrektur). Indirekte Leistungen und
+  Einsätze im Pool werden nicht geprüft.
+
+## Zwei Schulbegleiter gleichzeitig beim Kind
+
+Überschneiden sich die Einsätze von zwei Schulbegleitungen beim selben Kind, steht unter den
+weiteren Fällen je Paar und Tag ein Fall mit beiden Namen und der gemeinsamen Zeit, zum
+Beispiel „Anna Schmidt und Ben Kurz · gleichzeitig 09:00–10:00". Einsätze, die direkt
+aneinander anschließen (08:00–10:00 und 10:00–12:00), überschneiden sich nicht.
+
+Zwei Schulbegleitungen gleichzeitig beim Kind sind erlaubt. Der Fall zeigt sie Ihnen, damit
+Sie prüfen können, ob beide tatsächlich gleichzeitig beim Kind waren.
+
+<Note>
+  Beide Fälle bleiben sichtbar, solange ihr Tag im gewählten Zeitraum liegt. Ist ein Eintrag
+  oder der Stundenplan falsch, korrigieren Sie ihn; dann verschwindet der Fall. Stimmt alles,
+  ist nichts weiter zu tun. Ein Abhaken als „geprüft" gibt es noch nicht.
+</Note>
 
 ## Einen Antrag zuordnen
 
@@ -22,15 +150,34 @@ Die Tabelle zeigt pro Antrag die Spalten **Schulbegleiter**, **Eingegebener Name
 <Steps>
   <Step title="Kind auswählen">
     Klicken Sie in der Zeile auf **Kind wählen…** und tippen Sie den Vor- oder Nachnamen,
-    bis das richtige Kind erscheint.
+    bis das richtige Kind erscheint. Unter jedem Namen stehen die Schule und die
+    Schulbegleitungen aus den Einsätzen des Kindes, so unterscheiden Sie Kinder mit gleichem
+    Namen. Passt der eingegebene Name auf mehrere Kinder, steht in der Zeile zum Beispiel
+    „Name passt auf 2 Kinder."
   </Step>
   <Step title="Zuordnen">
     Klicken Sie auf **Zuordnen**. Es erscheint „Zuordnung gespeichert." – der Eintrag der
-    Schulbegleitung ist nun dem Kind zugeordnet.
+    Schulbegleitung ist nun dem Kind zugeordnet. Hat das Kind an dem Tag keine Schule (ein
+    Ferien- oder Feiertag laut Ferienplan seiner Schule), wird die Vertretung nicht
+    zugeordnet, zum Beispiel „Am 3. Oktober ist schulfrei (Tag der Deutschen Einheit)." Der
+    Antrag bleibt offen; passt er zu keinem anderen Kind, lehnen Sie ihn ab.
   </Step>
 </Steps>
 
 <VideoPlaceholder title="Vertretungs-Antrag zuordnen" />
+
+## Anträge und die Übergabe des Monats
+
+Solange ein Vertretungs- oder Indirekt-Antrag offen ist, kann die Schulbegleitung den
+Monat, in dem sein Tag liegt, nicht an die Lehrkraft übergeben. Die Lehrkraft unterschreibt
+die Summe des Monats, und ein zugeordneter Antrag wird zu einem unterschriebenen Eintrag an
+seinem Tag. Bearbeiten Sie offene Anträge daher zügig, besonders zum Monatsende.
+
+Liegt der Tag eines Antrags in einem Monat, den die Schulbegleitung schon übergeben hat (bei
+älteren Anträgen möglich), lässt er sich nicht mehr zuordnen: „Der Monat wurde bereits an
+die Lehrkraft übergeben (November 2026). Der Antrag kann deshalb nicht mehr zugeordnet, nur
+noch abgelehnt werden." Lehnen Sie ihn dann ab und klären Sie die Stunden mit der
+Schulbegleitung.
 
 ## Einen Antrag ablehnen
 

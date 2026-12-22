@@ -4,6 +4,7 @@ import {
   intersectSpans,
   missingEntrySpans,
   overlaps,
+  toMin,
   type DayTint as CalendarTint,
   type Fill,
   type Span,
@@ -126,6 +127,7 @@ export function buildChildDay(input: Input): ChildDay {
   );
 
   const blocks = noWorkPlanned ? [] : input.blocks;
+  const home = homeBlocks(entries, blocks);
   const planBoxes: PlanBox[] = blocks.map((block) => {
     const span = { start: block.startTime, end: block.endTime };
     // A Vertretung replaces the Schulbegleiter it names (an older one
@@ -234,7 +236,8 @@ export function buildChildDay(input: Input): ChildDay {
       unassigned: fills
         .filter((f) => f.kind === "planUnassigned")
         .map((f) => ({ start: f.start, end: f.end })),
-      entries: blockEntries,
+      // Listed under its home block only; it still fills every block.
+      entries: blockEntries.filter((e) => home.get(e.id) === block.id),
       alert: false,
     };
   });
@@ -256,8 +259,9 @@ export function buildChildDay(input: Input): ChildDay {
         ...touching.fills,
         { ...range, kind: "entryOnly" as const },
       ].sort((a, b) => a.start.localeCompare(b.start));
+      // An entry listed under a block already stays there.
       for (const e of rangeEntries) {
-        if (!touching.entries.some((x) => x.id === e.id)) {
+        if (!home.has(e.id) && !touching.entries.some((x) => x.id === e.id)) {
           touching.entries.push(e);
         }
       }
@@ -300,4 +304,37 @@ export function buildChildDay(input: Input): ChildDay {
         : null;
 
   return { tint, planBoxes, extraBoxes, sickCoverers };
+}
+
+/**
+ * The block each entry is listed under: the one it overlaps most (ties: the
+ * earlier block), so an entry across two blocks is listed once. An entry
+ * overlapping no block has none: it is a box of its own, or joins the block
+ * its time touches.
+ */
+function homeBlocks(entries: EntryView[], blocks: DayBlock[]) {
+  const home = new Map<string, string>();
+  for (const e of entries) {
+    let best: { block: DayBlock; minutes: number } | null = null;
+    for (const block of blocks) {
+      const minutes =
+        Math.min(toMin(e.end), toMin(block.endTime)) -
+        Math.max(toMin(e.start), toMin(block.startTime));
+      if (minutes <= 0) continue;
+      const earlier =
+        best !== null &&
+        (block.startTime < best.block.startTime ||
+          (block.startTime === best.block.startTime &&
+            block.endTime < best.block.endTime));
+      if (
+        best === null ||
+        minutes > best.minutes ||
+        (minutes === best.minutes && earlier)
+      ) {
+        best = { block, minutes };
+      }
+    }
+    if (best) home.set(e.id, best.block.id);
+  }
+  return home;
 }

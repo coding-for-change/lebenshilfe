@@ -1,11 +1,13 @@
 export type {
   AbsenceInput,
   AssignmentChangeInput,
+  ChildDeletion,
   CreateChildInput,
   DayScheduleInput,
   WeeklyPlanInput,
   UpdateChildInput,
 } from "./schemas";
+export { DELETE_CHILD_PARAM, linkedDeleteChildId } from "./schemas";
 export {
   serializeChild,
   type SerializedAbsence,

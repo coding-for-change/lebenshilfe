@@ -1,32 +1,67 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  askAnswer,
   auditJobKept,
+  codeLanguage,
+  codeWrites,
   commandChange,
   contentAfter,
   decide,
+  dynamicFile,
   EditMismatch,
+  expandLine,
+  EXPLAINED,
   fileChange,
+  findingOf,
+  findingsOf,
+  functionNames,
   getopt,
+  gitChanged,
+  GUARD_ORDER,
   isAuditSetting,
+  isReadOnly,
+  joinAnd,
+  judgeCode,
   lf,
   loadPolicy,
   main,
+  namedFile,
   NPMRC_AUDIT_KEYS,
+  OTHERS,
   otherTopLevel,
+  outsideCheckouts,
   overridesOf,
   parseShell,
   pathMatcher,
   POLICY,
   policySection,
+  promptText,
   readCurrent,
+  readLine,
+  refuse,
   respond,
+  run,
+  runGit,
+  scanCode,
   ShellSyntaxError,
+  shownPath,
+  shownWord,
   simpleCommands,
+  speak,
+  USE_EDIT,
   writesOf,
   yamlBlock,
 } from "./dependency-guard.mjs";
@@ -144,8 +179,9 @@ const packageWith = (patch) =>
   JSON.stringify({ ...JSON.parse(PACKAGE_JSON), ...patch }, null, 2);
 
 /**
- * Asserts the call is asked about (default mode) and the reason names it;
- * `read` reads the files (default: the fixtures above).
+ * Asserts the call is asked about (default mode), in a plain prompt, and that
+ * Claude learns why; `read` reads the files (default: the fixtures above).
+ * Returns the prompt.
  */
 function expectAsked(call, what, read = readFile) {
   const answer = hook(call, "default", read)?.hookSpecificOutput;
@@ -153,11 +189,30 @@ function expectAsked(call, what, read = readFile) {
     hookEventName: "PreToolUse",
     permissionDecision: "ask",
   });
-  expect(answer.permissionDecisionReason).toContain(`this call ${what}`);
+  expect(answer.additionalContext).toContain(`this call ${what}`);
+  expect(answer.permissionDecisionReason).toMatch(
+    /^[A-Z].*\. Approve only if Claude has explained this change in the chat first\.$/,
+  );
   // ... and denied where no one would be asked.
   const denied = hook(call, "acceptEdits", read)?.hookSpecificOutput;
   expect(denied.permissionDecision).toBe("deny");
   expect(denied.permissionDecisionReason).toContain(`this call ${what}`);
+  return answer.permissionDecisionReason;
+}
+
+/**
+ * Asserts a shell command is refused in every mode, as one that writes
+ * `target` itself, and told to use the Edit tool.
+ */
+function expectRefused(call, target, how = "from the shell") {
+  for (const mode of ["default", "auto", "bypassPermissions"]) {
+    const answer = hook(call, mode)?.hookSpecificOutput;
+    expect(answer).toEqual({
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: `Refused by the dependency policy guard (.claude/hooks/dependency-guard.mjs): this call writes ${target} ${how}. Change this file with the Edit tool, so the developer sees a short, readable diff.`,
+    });
+  }
 }
 
 const expectAllowed = (call) => {
@@ -171,19 +226,17 @@ describe("permission modes", () => {
   const call = bash("npm audit fix --force");
 
   it.each([["default"], ["plan"], ["auto"], [undefined]])(
-    "asks the user in %s mode, with the risks",
+    "asks the user in %s mode, in plain words with the risk",
     (mode) => {
       const answer = hook(call, mode);
       expect(Object.keys(answer)).toEqual(["hookSpecificOutput"]);
       expect(answer.hookSpecificOutput).toEqual({
         hookEventName: "PreToolUse",
         permissionDecision: "ask",
-        permissionDecisionReason: expect.stringMatching(
-          /^Dependency policy: this call runs `npm audit fix --force`.*An npm override forces a package version.*See AGENTS\.md, section 7\.$/,
-        ),
-        additionalContext: expect.stringContaining(
-          "If you have not explained it in the chat yet, do it now",
-        ),
+        permissionDecisionReason:
+          "Runs npm audit fix --force. It installs breaking upgrades or downgrades without review (for exceljs it proposed going back to 1.7.0). Approve only if Claude has explained this change in the chat first.",
+        additionalContext:
+          "The guard asked because this call runs `npm audit fix --force`, which installs breaking upgrades or downgrades (for exceljs it proposed going back to 1.7.0). If you have not explained it in the chat yet, do it now: what changes, which advisory it addresses, why no real fix is possible, and the risks (AGENTS.md, section 7).",
       });
     },
   );
@@ -210,15 +263,37 @@ describe("permission modes", () => {
     },
   );
 
-  it("respond() puts what the call does into the answer", () => {
-    expect(respond("plan", "does x").hookSpecificOutput).toMatchObject({
+  it("respond() asks in plain words, and tells Claude what the call does", () => {
+    const finding = {
+      decision: "ask",
+      why: "does x",
+      say: { text: "Does x." },
+      risk: "X is risky.",
+      context: "Explain x.",
+    };
+    expect(respond("plan", finding).hookSpecificOutput).toEqual({
+      hookEventName: "PreToolUse",
       permissionDecision: "ask",
-      permissionDecisionReason: expect.stringContaining("this call does x."),
+      permissionDecisionReason:
+        "Does x. X is risky. Approve only if Claude has explained this change in the chat first.",
+      additionalContext: "Explain x.",
     });
-    expect(respond("dontAsk", "does x").hookSpecificOutput).toMatchObject({
+    expect(respond("dontAsk", finding).hookSpecificOutput).toMatchObject({
       permissionDecision: "deny",
       permissionDecisionReason: expect.stringContaining("this call does x."),
     });
+  });
+
+  it("respond() refuses a deny finding in every mode", () => {
+    const finding = refuse("package.json");
+    for (const mode of ["default", "dontAsk", undefined]) {
+      expect(respond(mode, finding).hookSpecificOutput).toEqual({
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason:
+          "Refused by the dependency policy guard (.claude/hooks/dependency-guard.mjs): this call writes package.json from the shell. Change this file with the Edit tool, so the developer sees a short, readable diff.",
+      });
+    }
   });
 });
 
@@ -855,14 +930,17 @@ describe("other guarded files", () => {
       ["cp /tmp/x.json npm-shrinkwrap.json", "npm-shrinkwrap.json"],
       ["mv package-lock.json npm-shrinkwrap.json", "npm-shrinkwrap.json"],
       ["cat lock.json > NPM-SHRINKWRAP.JSON", "NPM-SHRINKWRAP.JSON"],
-      [
-        "node -e \"require('fs').writeFileSync('npm-shrinkwrap.json', '{}')\"",
+    ])("refuses `%s`", (command, file) => {
+      expectRefused(bash(command), file);
+    });
+
+    it("refuses inline code that writes one", () => {
+      expectRefused(
+        bash(
+          "node -e \"require('fs').writeFileSync('npm-shrinkwrap.json', '{}')\"",
+        ),
         "npm-shrinkwrap.json",
-      ],
-    ])("asks before `%s`", (command, file) => {
-      expectAsked(
-        bash(command),
-        `may change ${file} from the shell, where the guard cannot see what changes`,
+        "with inline code",
       );
     });
 
@@ -971,6 +1049,8 @@ describe("Bash", () => {
     expectAsked(bash(command), what);
   });
 
+  // A shell command that writes a guarded file itself is refused: the change
+  // belongs in an Edit, whose diff the user sees.
   it.each([
     ["sed -i '' 's/3.22.4/3.23.0/' package.json", "package.json"],
     ["sed --in-place 's/a/b/' .npmrc", ".npmrc"],
@@ -996,22 +1076,33 @@ describe("Bash", () => {
     ],
     ["echo audit=false >> .npmrc", ".npmrc"],
     ['echo x > "AGENTS.md"', "AGENTS.md"],
+    ["patch package.json < fix.diff", "package.json"],
+  ])("refuses `%s`", (command, file) => {
+    expectRefused(bash(command), file);
+  });
+
+  it.each([
+    [`node -e "require('fs').writeFileSync('package.json', '{}')"`],
+    [`python3 -c "open('package.json','w').write('{}')"`],
+  ])("refuses inline code that writes a guarded file: `%s`", (command) => {
+    expectRefused(bash(command), "package.json", "with inline code");
+  });
+
+  // git changes files on the way; that still asks, as before.
+  it.each([
     ["git checkout HEAD~1 -- package.json", "package.json"],
     ["git restore .github/workflows/ci.yml", ".github/workflows/ci.yml"],
     ["git apply fix.patch && cat package.json", "package.json"],
     ["git stash pop && cat package.json", "package.json"],
     ["git stash apply && cat .npmrc", ".npmrc"],
     ["git cherry-pick abc && cat package.json", "package.json"],
-    [
-      `node -e "require('fs').writeFileSync('package.json', '{}')"`,
-      "package.json",
-    ],
-    [`python3 -c "open('package.json','w').write('{}')"`, "package.json"],
   ])("asks before `%s`", (command, file) => {
-    expectAsked(
-      bash(command),
-      `may change ${file} from the shell, where the guard cannot see what changes`,
-    );
+    expect(
+      expectAsked(
+        bash(command),
+        `may change ${file} from the shell, where the guard cannot see what changes`,
+      ),
+    ).toMatch(/^May change .* in .*, through git, which shows no diff\. /);
   });
 
   it.each([
@@ -1071,9 +1162,8 @@ describe("Bash", () => {
       ["npm rm lodash && git add package.json package-lock.json"],
       ["rm -rf node_modules && npm ci && git diff --stat package.json"],
       ["git checkout main && cat package.json"],
-      ["git checkout -- ."],
       ["git switch main && git pull && cat .npmrc"],
-      ["cp package.json /tmp/package.json.bak"],
+      ["cp package.json backup/package.json.bak"],
       ["cp .github/workflows/ci.yml /tmp/ci.yml"],
       ["mv /tmp/foo.txt ."],
       ["rm -rf .claude/worktrees/agent-1234"],
@@ -1094,6 +1184,8 @@ describe("Bash", () => {
       ["ls | xargs wc -l"],
       ["git log -p -- package.json | head"],
       ['echo "$(cat package.json)"'],
+      // The file written is y.txt, wherever $OUT is; AGENTS.md is only read.
+      ['grep x AGENTS.md > "$OUT/y.txt"'],
     ])("lets `%s` through", (command) => {
       expectAllowed(bash(command));
     });
@@ -1105,7 +1197,6 @@ describe("Bash", () => {
     it.each([
       ["sed -i '' s/a/b/ \"package.json\"", "package.json"],
       ["sed -Ei.bak -e s/a/b/ .npmrc", ".npmrc"],
-      ["cd .github/workflows && sed -i '' 's/high/low/' ci.yml", "ci.yml"],
       ["sed -i s/high/low/ .github/workflows/*.yml", ".github/workflows/*.yml"],
       ["sed -i s/a/b/ *.json", "*.json"],
       [
@@ -1134,10 +1225,6 @@ describe("Bash", () => {
       // macOS opens .NPMRC as .npmrc.
       ["echo offline=true > .NPMRC", ".NPMRC"],
       ["cp /tmp/x docs/.Npmrc", "docs/.Npmrc"],
-      [
-        "node -e \"require('fs').writeFileSync('.NPMRC', 'offline=true')\"",
-        ".NPMRC",
-      ],
       ["cp -r /tmp/backup/.claude .", "./.claude"],
       ["mv package.json /tmp/x", "package.json"],
       ["mv .claude /tmp/claude-off", ".claude"],
@@ -1152,41 +1239,95 @@ describe("Bash", () => {
       ["xargs -i rm {} < /tmp/list package.json", "package.json"],
       ["rm -rf .github/workflows", ".github/workflows"],
       ["rm -rf scripts/*", "scripts/*"],
-      ["git rm -r scripts", "scripts"],
-      ["git mv AGENTS.md docs/AGENTS.md", "docs/AGENTS.md"],
-      ["git checkout HEAD~3 -- .", "."],
-      ["git checkout main .", "."],
-      ["git restore --source=HEAD~2 .", "."],
-      ["git checkout -- package.json", "package.json"],
       ["echo omit=dev >> .npmrc", ".npmrc"],
       ["printf 'x' 2>/dev/null 1> AGENTS.md", "AGENTS.md"],
       ["cat > .npmrc <<'EOF'\nomit=dev\nEOF", ".npmrc"],
       ["> .npmrc", ".npmrc"],
       ["echo package.json | xargs sed -i s/a/b/", "package.json"],
       ["find . -name package.json -exec sed -i s/a/b/ {} \;", "package.json"],
-      ["find . -name .npmrc -delete", ".npmrc"],
-      ['bash -c "sed -i s/a/b/ package.json"', "package.json"],
-      ["sudo -u root sh -lc 'rm .npmrc'", ".npmrc"],
       ["env FOO=1 timeout 10 sed -i s/a/b/ AGENTS.md", "AGENTS.md"],
       ["eval 'rm .npmrc'", ".npmrc"],
       ['echo "$(rm package.json)"', "package.json"],
       ["cat <<EOF\n$(rm .npmrc)\nEOF", ".npmrc"],
       ["diff <(sed -i s/a/b/ AGENTS.md) /dev/null", "AGENTS.md"],
-      ["bash <<'EOF'\nsed -i s/a/b/ package.json\nEOF", "package.json"],
       ["if true; then rm .npmrc; fi", ".npmrc"],
-      ["(cd /tmp && true) && rm .npmrc", ".npmrc"],
+      // Backticks inside double quotes run, also in a PR body.
+      ['gh pr edit 1 --body "Stops `rm .npmrc`."', ".npmrc"],
+      // The tricky cases of the plain prompts (#418 follow-up).
+      ["cat a > AGENTS.md", "AGENTS.md"],
+      ["git show HEAD:AGENTS.md > AGENTS.md", "AGENTS.md"],
+      ["git status; sed -i '' s/a/b/ AGENTS.md", "AGENTS.md"],
+      ["git status && cat a > package.json", "package.json"],
+      ['echo "$(sed -i s/a/b/ AGENTS.md)"', "AGENTS.md"],
+      ["grep x AGENTS.md | tee AGENTS.md", "AGENTS.md"],
+      // A git command that changes it on the way does not excuse the write.
+      ["git checkout -- AGENTS.md && sed -i s/a/b/ AGENTS.md", "AGENTS.md"],
+      // A variable the line sets to plain text is that text.
       ['f=package.json; sed -i s/a/b/ "$f"', "package.json"],
+      [
+        'D=.github; echo x >> "${D}/dependency-overrides.json"',
+        ".github/dependency-overrides.json",
+      ],
+    ])("refuses `%s`", (command, file) => {
+      expectRefused(bash(command), file);
+    });
+
+    // A folder change on the line (cd, a shell) or a variable may make the
+    // name another file: the guard asks, and refuses only what it is sure of.
+    it.each([
+      ["cd .github/workflows && sed -i '' 's/high/low/' ci.yml", "ci.yml"],
+      ['bash -c "sed -i s/a/b/ package.json"', "package.json"],
+      ["sudo -u root sh -lc 'rm .npmrc'", ".npmrc"],
+      ["bash <<'EOF'\nsed -i s/a/b/ package.json\nEOF", "package.json"],
+      ["(cd /tmp && true) && rm .npmrc", ".npmrc"],
       ['sed -i s/a/b/ "$HOME/repo/package.json"', "$HOME/repo/package.json"],
+    ])("asks about `%s`", (command, file) => {
+      expectAsked(bash(command), `may change ${file} from the shell`);
+    });
+
+    it.each([
+      [
+        "node -e \"require('fs').writeFileSync('.NPMRC', 'offline=true')\"",
+        ".NPMRC",
+      ],
       [
         "node <<'EOF'\nrequire('fs').writeFileSync('package.json', '{}')\nEOF",
         "package.json",
       ],
+      [
+        "python3 - <<'EOF'\nopen('package.json', 'w').write('{}')\nEOF",
+        "package.json",
+      ],
       ["awk '{print > \"package.json\"}' x", "package.json"],
       ["perl -e 'open(F, \">.npmrc\")'", ".npmrc"],
+    ])(
+      "refuses inline code that writes a guarded file: `%s`",
+      (command, file) => {
+        expectRefused(bash(command), file, "with inline code");
+      },
+    );
+
+    // What git changes on the way, and writes the guard cannot follow, ask.
+    it.each([
+      ["git rm -r scripts", "scripts"],
+      ["git mv AGENTS.md docs/AGENTS.md", "docs/AGENTS.md"],
+      ["git checkout HEAD~3 -- .", "."],
+      // Where git cannot be asked (here: no repository), a folder restored
+      // from the index asks too, as the action guard did on main.
+      ["git checkout -- .", "."],
+      ["git -C .github checkout -- .", ".github/."],
+      ["git checkout main .", "."],
+      ["git restore --source=HEAD~2 .", "."],
+      ["git checkout -- package.json", "package.json"],
       ["git stash pop && cat package.json", "package.json"],
+      ["find . -name .npmrc -delete", ".npmrc"],
+      [
+        'for f in a.md package.json; do sed -i s/a/b/ "$f"; done',
+        "package.json",
+      ],
+      ['f=$(git ls-files package.json); sed -i s/a/b/ "$f"', "package.json"],
       ["patch -p1 < fix.diff && cat package.json", "package.json"],
-      // Backticks inside double quotes run, also in a PR body.
-      ['gh pr edit 1 --body "Stops `rm .npmrc`."', ".npmrc"],
+      ['grep x AGENTS.md > "$(dirname x)/AGENTS.md"', "$(dirname x)/AGENTS.md"],
     ])("asks before `%s`", (command, file) => {
       expectAsked(
         bash(command),
@@ -1441,7 +1582,8 @@ describe("simpleCommands and writesOf", () => {
     expect(writes("ruby -i -pe 'x' f")).toEqual(["x", "f"]);
     expect(writes("yq --from-file x.yq -i f")).toEqual(["f"]);
     expect(writes("yq '.a' f")).toEqual([]);
-    expect(writes("git -C repo -c a=b restore -- f")).toEqual(["f"]);
+    // With -C, the path is in that folder.
+    expect(writes("git -C repo -c a=b restore -- f")).toEqual(["repo/f"]);
     expect(writes("git checkout -b x origin/y")).toEqual(["origin/y"]);
     expect(writes("git am < x.mbox")).toEqual(["git am"]);
     expect(writes("git stash list")).toEqual([]);
@@ -1627,8 +1769,11 @@ describe("failing safe", () => {
       { readFile: broken },
     );
     expect(answer.hookSpecificOutput.permissionDecision).toBe("ask");
-    expect(answer.hookSpecificOutput.permissionDecisionReason).toContain(
+    expect(answer.hookSpecificOutput.additionalContext).toContain(
       "this call touches a guarded file, and the guard could not check it (disk on fire)",
+    );
+    expect(answer.hookSpecificOutput.permissionDecisionReason).toBe(
+      "May change package.json, and the dependency guard could not check how (disk on fire). A weaker audit lets packages with known vulnerabilities merge unnoticed. Approve only if Claude has explained this change in the chat first.",
     );
     const denied = decide(
       { ...call, permission_mode: "dontAsk" },
@@ -1843,6 +1988,257 @@ describe("fileChange and commandChange", () => {
   });
 });
 
+// --- The plain prompts --------------------------------------------------------
+
+describe("promptText", () => {
+  const finding = (part, file, risk, how) => ({
+    decision: "ask",
+    say: { verb: "Changes", part, file, how },
+    risk,
+    context: `Explain ${part}.`,
+  });
+
+  it("says what changes, then the risk, then that Claude must have explained it", () => {
+    expect(
+      promptText([finding("the npm overrides", "package.json", "Risky.")]),
+    ).toBe(`Changes the npm overrides in package.json. Risky. ${EXPLAINED}`);
+    expect(promptText([{ say: { text: "Runs x." }, risk: "Risky." }])).toBe(
+      `Runs x. Risky. ${EXPLAINED}`,
+    );
+  });
+
+  it("joins the parts of one file, and says each risk once", () => {
+    expect(
+      promptText([
+        finding("a", "AGENTS.md", "Rules."),
+        finding("b", "AGENTS.md", "Rules."),
+        finding("c", "AGENTS.md", "Rules."),
+        finding("a", "AGENTS.md", "Rules."),
+        finding("d", "package.json", "Overrides."),
+        finding("e", "AGENTS.md", "Rules.", ", through git"),
+      ]),
+    ).toBe(
+      `Changes a, b and c in AGENTS.md. Changes d in package.json. Changes e in AGENTS.md, through git. Rules. Overrides. ${EXPLAINED}`,
+    );
+  });
+
+  it("joins words like a sentence", () => {
+    expect(joinAnd([])).toBe("");
+    expect(joinAnd(["a"])).toBe("a");
+    expect(joinAnd(["a", "b"])).toBe("a and b");
+    expect(joinAnd(["a", "b", "c"])).toBe("a, b and c");
+  });
+
+  it("asks once for several findings, with each context for Claude", () => {
+    expect(
+      askAnswer([
+        finding("a", "AGENTS.md", "Rules."),
+        finding("b", "AGENTS.md", "Rules."),
+      ]).hookSpecificOutput,
+    ).toEqual({
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+      permissionDecisionReason: `Changes a and b in AGENTS.md. Rules. ${EXPLAINED}`,
+      additionalContext: "Explain a.\nExplain b.",
+    });
+  });
+
+  it("tells Claude to use the Edit tool for a refused shell write", () => {
+    expect(refuse("AGENTS.md", "with inline code")).toEqual({
+      decision: "deny",
+      why: "writes AGENTS.md with inline code",
+      refusal: USE_EDIT,
+    });
+  });
+});
+
+describe("speak", () => {
+  const asks = { decision: "ask", say: { text: "x" }, risk: "r", context: "c" };
+  const own = { mine: true };
+
+  it("runs the guards in the order of .claude/settings.json", () => {
+    expect(GUARD_ORDER).toEqual(["dependency", "quality", "action"]);
+  });
+
+  it("lets the first guard that asks speak for all, and silences the others", () => {
+    const all = { dependency: asks, quality: null, action: asks };
+    expect(speak("dependency", all, own).hookSpecificOutput).toMatchObject({
+      permissionDecision: "ask",
+      additionalContext: "c",
+    });
+    expect(speak("action", all, own)).toBeNull();
+  });
+
+  it("speaks alone when no other guard asks", () => {
+    expect(
+      speak("quality", { dependency: null, quality: asks, action: null }, own),
+    ).toBe(own);
+    // A refusal wins over every ask anyway.
+    expect(
+      speak(
+        "quality",
+        { dependency: refuse("x"), quality: asks, action: null },
+        own,
+      ),
+    ).toBe(own);
+  });
+
+  it("never relies on an earlier guard whose finding it could not work out", () => {
+    expect(
+      speak(
+        "action",
+        { dependency: undefined, quality: null, action: asks },
+        own,
+      ),
+    ).toBe(own);
+    // A later one that cannot be worked out speaks for itself.
+    expect(
+      speak(
+        "dependency",
+        { dependency: asks, quality: undefined, action: null },
+        own,
+      ),
+    ).toBe(own);
+  });
+});
+
+describe("findingOf", () => {
+  it("is null for tools that change no file", () => {
+    expect(findingOf({ tool_name: "Read", tool_input: {} })).toBeNull();
+  });
+
+  it("is the finding of a shell write that is refused", () => {
+    expect(isReadOnly("cat package.json")).toBe(true);
+    expect(findingOf(bash("cp /tmp/x package.json"))).toEqual(
+      refuse("package.json"),
+    );
+  });
+});
+
+describe("the files as the user reads them", () => {
+  it("shows a path relative to the session's directory", () => {
+    expect(shownPath("/repo/a/package.json", "/repo")).toBe("a/package.json");
+    expect(shownPath("/repo/a/package.json", "/repo/")).toBe("a/package.json");
+    expect(shownPath("/other/package.json", "/repo")).toBe(
+      "/other/package.json",
+    );
+    expect(shownPath("/repo/package.json", undefined)).toBe(
+      "/repo/package.json",
+    );
+  });
+
+  it("shows the current folder in words", () => {
+    expect(shownWord(".")).toBe("this folder");
+    expect(shownWord("./")).toBe("this folder");
+    expect(shownWord("")).toBe("this folder");
+    expect(shownWord("scripts")).toBe("scripts");
+  });
+
+  it("names the one guarded file a word names, or none", () => {
+    const files = ["AGENTS.md", ".github/workflows/ci.yml"];
+    expect(namedFile("docs/AGENTS.md", files, () => true)).toBe("AGENTS.md");
+    expect(namedFile("/x/.github/workflows/ci.yml", files, () => true)).toBe(
+      ".github/workflows/ci.yml",
+    );
+    expect(namedFile("*", files, () => true)).toBeNull();
+    expect(namedFile("README.md", files, () => true)).toBeNull();
+  });
+
+  it("names what a shell command may change in plain words", () => {
+    const said = (command) =>
+      decide({ ...bash(command), permission_mode: "default" })
+        ?.hookSpecificOutput.permissionDecisionReason;
+    expect(said("git checkout -- docs/.Npmrc")).toBe(
+      `May change npm's settings in docs/.Npmrc, through git, which shows no diff. Settings in an .npmrc can make the audit pass with vulnerable packages, so the repository must not have one. ${EXPLAINED}`,
+    );
+    expect(said("git checkout -- npm-shrinkwrap.json")).toBe(
+      `May change a second npm lockfile in npm-shrinkwrap.json, through git, which shows no diff. npm would then audit other versions than the ones the Docker image installs, so the repository must not have one. ${EXPLAINED}`,
+    );
+    expect(said("cd .claude && git checkout -- settings.json")).toBe(
+      `May change the hook settings in settings.json, through git, which shows no diff. A change there can switch the guard hooks off. ${EXPLAINED}`,
+    );
+    expect(said("git restore .github/dependency-overrides.json")).toMatch(
+      /^May change the approvals of npm overrides in \.github\/dependency-overrides\.json, through git, which shows no diff\. An approval there lets an npm override pass CI\./,
+    );
+    expect(said("git checkout -- scripts/check-dependency-policy.mjs")).toMatch(
+      /^May change the dependency policy check in scripts\/check-dependency-policy\.mjs, through git/,
+    );
+    expect(said("git checkout -- .claude/hooks/dependency-guard.mjs")).toMatch(
+      /^May change the dependency guard in \.claude\/hooks\/dependency-guard\.mjs, through git, which shows no diff\. A weaker guard stops asking before such changes\./,
+    );
+    expect(said("git checkout -- .github/workflows/ci.yml")).toMatch(
+      /^May change the dependency-audit job in \.github\/workflows\/ci\.yml, through git, which shows no diff\. A weaker audit lets packages with known vulnerabilities merge unnoticed\./,
+    );
+    expect(said("git checkout main -- .")).toMatch(
+      /^May change the dependency policy files in this folder, through git/,
+    );
+    expect(said("sed -i 's/a/b/ package.json")).toBe(
+      `May change the npm overrides in package.json, through a command the guard cannot read. An override forces a package version that its parent package was never tested with, and it can hide a known vulnerability. ${EXPLAINED}`,
+    );
+    expect(said('for f in AGENTS.md; do sed -i s/a/b/ "$f"; done')).toBe(
+      `May change the npm override and audit rules (section 7) in AGENTS.md, through the shell, which shows no diff. Weaker rules there let agents skip these checks without asking. ${EXPLAINED}`,
+    );
+  });
+
+  it("names what an Edit changes in plain words", () => {
+    const said = (call) =>
+      hook(call)?.hookSpecificOutput.permissionDecisionReason;
+    expect(said(write("new/.npmrc", "x=1\n"))).toBe(
+      `Creates or changes new/.npmrc, an npm settings file. Settings in an .npmrc can make the audit pass with vulnerable packages, so the repository must not have one. ${EXPLAINED}`,
+    );
+    expect(said(write("npm-shrinkwrap.json", "{}"))).toMatch(
+      /^Creates or changes npm-shrinkwrap\.json, a second npm lockfile\. npm would then audit/,
+    );
+    expect(said(write("package.json", "{ nope"))).toMatch(
+      /^Makes package\.json invalid JSON, so the guard cannot check its npm overrides\. An override forces/,
+    );
+    expect(
+      said(edit("package.json", '"effect": "3.22.4"', '"effect": "3.23.0"')),
+    ).toBe(
+      `Changes the npm overrides (overrides.@prisma/config) in package.json. An override forces a package version that its parent package was never tested with, and it can hide a known vulnerability. ${EXPLAINED}`,
+    );
+    expect(
+      said(edit(".github/dependency-overrides.json", "{}", '{"x":1}')),
+    ).toMatch(
+      /^Changes the approvals of npm overrides in \.github\/dependency-overrides\.json\./,
+    );
+    expect(
+      said(edit("scripts/check-dependency-policy.mjs", "check", "x")),
+    ).toMatch(
+      /^Changes the dependency policy check in scripts\/check-dependency-policy\.mjs\. A weaker check lets unapproved overrides or a weaker audit pass CI\./,
+    );
+    expect(
+      said(edit(".claude/hooks/dependency-guard.mjs", "guard", "x")),
+    ).toMatch(
+      /^Changes the dependency guard in \.claude\/hooks\/dependency-guard\.mjs\. A weaker guard stops asking/,
+    );
+    expect(said(edit(".claude/settings.json", "{}", '{"a":1}'))).toMatch(
+      /^Changes the hook settings in \.claude\/settings\.json\. A change there can switch the guard hooks off\./,
+    );
+    expect(
+      said(
+        edit(
+          ".github/workflows/ci.yml",
+          "--audit-level=high",
+          "--audit-level=critical",
+        ),
+      ),
+    ).toMatch(
+      /^Changes the dependency-audit job in \.github\/workflows\/ci\.yml\. A weaker audit/,
+    );
+    expect(
+      said(edit(".github/workflows/ci.yml", "    branches: [main]\n", "")),
+    ).toMatch(
+      /^Changes the workflow's trigger or top-level settings in \.github\/workflows\/ci\.yml\./,
+    );
+    expect(
+      said(edit("AGENTS.md", "- run `npm audit fix --force`", "- run x")),
+    ).toBe(
+      `Changes the npm override and audit rules (section 7) in AGENTS.md. Weaker rules there let agents skip these checks without asking. ${EXPLAINED}`,
+    );
+  });
+});
+
 describe("readCurrent", () => {
   it("reads a file, and is empty for a missing one", () => {
     expect(readCurrent(HOOK)).toContain("PreToolUse");
@@ -1853,36 +2249,39 @@ describe("readCurrent", () => {
 // --- The command line ------------------------------------------------------
 
 describe("main", () => {
-  const run = (stdin) => {
+  const runMain = async (stdin, others = {}) => {
     const written = [];
-    main({
+    await main({
       readStdin: () => stdin,
       write: (text) => written.push(text),
       readFile,
+      others,
     });
     return written;
   };
 
-  it("writes the answer as one JSON object", () => {
-    const [text, ...rest] = run(JSON.stringify(bash("npm audit fix --force")));
+  it("writes the answer as one JSON object", async () => {
+    const [text, ...rest] = await runMain(
+      JSON.stringify(bash("npm audit fix --force")),
+    );
     expect(rest).toEqual([]);
     expect(JSON.parse(text).hookSpecificOutput.permissionDecision).toBe("ask");
   });
 
-  it("writes nothing for a call it lets through", () => {
-    expect(run(JSON.stringify(bash("npm ci")))).toEqual([]);
+  it("writes nothing for a call it lets through", async () => {
+    expect(await runMain(JSON.stringify(bash("npm ci")))).toEqual([]);
   });
 
   it.each([["not json"], [""], ["[]"], ["5"], ['"x"']])(
     "writes nothing for the input %j",
-    (stdin) => {
-      expect(run(stdin)).toEqual([]);
+    async (stdin) => {
+      expect(await runMain(stdin)).toEqual([]);
     },
   );
 
-  it("writes nothing when stdin cannot be read", () => {
+  it("writes nothing when stdin cannot be read", async () => {
     const written = [];
-    main({
+    await main({
       readStdin: () => {
         throw new Error("EAGAIN");
       },
@@ -1891,8 +2290,113 @@ describe("main", () => {
     expect(written).toEqual([]);
   });
 
-  it("throws on null, so the hook fails and the call is blocked", () => {
-    expect(() => run("null")).toThrow(TypeError);
+  it("rejects on null, so the hook fails and the call is blocked", async () => {
+    await expect(runMain("null")).rejects.toThrow(TypeError);
+  });
+
+  it("run() turns a failure into exit code 1 and an error on stderr", async () => {
+    const errors = [];
+    const log = console.error;
+    console.error = (error) => errors.push(error);
+    try {
+      await run(() => Promise.reject(new TypeError("null input")));
+    } finally {
+      console.error = log;
+    }
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+    expect(String(errors[0])).toContain("TypeError: null input");
+  });
+
+  // When the other guards ask about the same call, one prompt says it all.
+  describe("with the other guards", () => {
+    const qualityAsks = {
+      decision: "ask",
+      why: "changes the test gates",
+      say: {
+        verb: "May change",
+        part: "the test-gate rules (section 7)",
+        file: "AGENTS.md",
+        how: ", through git, which shows no diff",
+      },
+      risk: "Weaker rules there let agents skip these checks without asking.",
+      context: "Explain the test gates.",
+    };
+    const revert = JSON.stringify({
+      ...bash("git checkout -- AGENTS.md"),
+      permission_mode: "default",
+    });
+
+    it("asks once for every guard that asks, in one text", async () => {
+      const [text, ...rest] = await runMain(revert, {
+        quality: () => qualityAsks,
+        action: () => null,
+      });
+      expect(rest).toEqual([]);
+      expect(JSON.parse(text).hookSpecificOutput).toEqual({
+        hookEventName: "PreToolUse",
+        permissionDecision: "ask",
+        permissionDecisionReason:
+          "May change the npm override and audit rules (section 7) and the test-gate rules (section 7) in AGENTS.md, through git, which shows no diff. Weaker rules there let agents skip these checks without asking. Approve only if Claude has explained this change in the chat first.",
+        additionalContext: expect.stringMatching(
+          /^The guard asked because this call may change AGENTS\.md .*\nExplain the test gates\.$/s,
+        ),
+      });
+    });
+
+    it("asks alone when no other guard asks, or one cannot tell", async () => {
+      const alone = await runMain(revert, {
+        quality: () => null,
+        action: () => {
+          throw new Error("broken");
+        },
+      });
+      expect(
+        JSON.parse(alone[0]).hookSpecificOutput.permissionDecisionReason,
+      ).toBe(
+        "May change the npm override and audit rules (section 7) in AGENTS.md, through git, which shows no diff. Weaker rules there let agents skip these checks without asking. Approve only if Claude has explained this change in the chat first.",
+      );
+    });
+
+    it("does not ask the others where no one is asked, or for a refusal", async () => {
+      const others = {
+        quality: () => {
+          throw new Error("must not be asked");
+        },
+      };
+      const denied = await runMain(
+        JSON.stringify({
+          ...bash("git checkout -- AGENTS.md"),
+          permission_mode: "dontAsk",
+        }),
+        others,
+      );
+      expect(JSON.parse(denied[0]).hookSpecificOutput.permissionDecision).toBe(
+        "deny",
+      );
+      const refused = await runMain(
+        JSON.stringify(bash("sed -i s/a/b/ AGENTS.md")),
+        others,
+      );
+      expect(JSON.parse(refused[0]).hookSpecificOutput.permissionDecision).toBe(
+        "deny",
+      );
+    });
+
+    it("loads the other guards from their files next to it", async () => {
+      expect(Object.keys(OTHERS)).toEqual(["quality", "action"]);
+      const found = await findingsOf(
+        {
+          ...OTHERS,
+          missing: new URL("./no-such-guard.mjs", import.meta.url),
+        },
+        { ...bash("sed -i s/a/b/ AGENTS.md"), cwd: ROOT },
+        { readFile },
+      );
+      expect(found.quality).toMatchObject({ decision: "deny" });
+      expect(found.action).toMatchObject({ decision: "deny" });
+      expect(found).toHaveProperty("missing", undefined);
+    });
   });
 });
 
@@ -1966,5 +2470,404 @@ describe("command line", () => {
       },
     );
     expect(result).toMatchObject({ status: 0, stdout: "", stderr: "" });
+  });
+});
+
+// --- Reading inline code -----------------------------------------------------
+
+describe("inline code", () => {
+  // The paths a piece of code writes, "?" for one the guard cannot work out,
+  // and "!" when it runs other commands; null when it writes nothing.
+  const written = (code, lang) => {
+    const found = codeWrites(code, lang);
+    return found === null
+      ? null
+      : [
+          ...found.targets.map(({ text }) => text),
+          ...(found.unresolved ? ["?"] : []),
+          ...(found.commands ? ["!"] : []),
+        ];
+  };
+
+  it("names the language of an interpreter", () => {
+    expect(
+      ["node", "python3", "perl", "ruby", "php", "gawk", "deno"].map(
+        codeLanguage,
+      ),
+    ).toEqual(["js", "py", "perl", "ruby", "php", "awk", "js"]);
+  });
+
+  it("finds strings outside comments", () => {
+    expect(
+      scanCode(
+        "x = 'a' # it's a 'b'\ny = \"\"\"c\nd\"\"\" + f'{e}'",
+        "py",
+      ).literals.map(({ text, prefix }) => `${prefix}${text}`),
+    ).toEqual(["a", "c\nd", "f{e}"]);
+    expect(
+      scanCode("a('x\\'y') // it's\n/* 'z' */ b(`t${u}`)", "js").literals.map(
+        ({ text }) => text,
+      ),
+    ).toEqual(["x\\'y", "t${u}"]);
+    // $# is Perl's last index, not a comment.
+    expect(
+      scanCode("print $#a, 'p' # 'q'", "perl").literals.map(({ text }) => text),
+    ).toEqual(["p"]);
+  });
+
+  it.each([
+    // JavaScript
+    ["require('fs').writeFileSync('a.md', 'see AGENTS.md')", "js", ["a.md"]],
+    ["const p = '/tmp/b.md'; fs.appendFileSync(p, x)", "js", ["/tmp/b.md"]],
+    [
+      "fs.writeFileSync(path.join('scripts', 'x.json'), y)",
+      "js",
+      ["scripts/x.json"],
+    ],
+    ["fs.writeFileSync(`${dir}/AGENTS.md`, y)", "js", ["$/AGENTS.md"]],
+    ["fs.renameSync('a', 'b')", "js", ["a", "b"]],
+    ["fs.copyFileSync('a', 'b')", "js", ["b"]],
+    ["fs.openSync('a', 'w')", "js", ["a"]],
+    ["fs.openSync('a', 'r'); fs.openSync('b')", "js", null],
+    ["fs.writeFileSync(process.argv[1], x)", "js", ["?"]],
+    ["fs.writeFileSync(join(process.cwd(), 'a'), x)", "js", ["./a"]],
+    ["fs.writeFileSync(p, x); let p = 'a'; p += 'b'", "js", ["?"]],
+    ["require('child_process').execSync('ls')", "js", ["!"]],
+    ["const { exec } = require('node:child_process'); exec('ls')", "js", ["!"]],
+    ["console.log(/a/.exec('b'))", "js", null],
+    ["process.stdout.write(fs.readFileSync('AGENTS.md'))", "js", null],
+    // Python
+    ["open('a', 'w').write(s)", "py", ["a"]],
+    ["open('a', mode='a').write(s)", "py", ["a"]],
+    ["print(open('a').read())", "py", null],
+    ["p = 'a'\nwith open(p, m) as f: f.write(s)", "py", ["a"]],
+    ["from pathlib import Path\nPath('a').write_text(s)", "py", ["a"]],
+    ["(Path('a') / 'b').write_bytes(s)", "py", ["a/b"]],
+    ["root = Path('/r')\n(root / 'c').touch()", "py", ["/r/c"]],
+    ["os.remove(os.path.join('a', '/b'))", "py", ["/b"]],
+    ["shutil.copy('a', 'b'); shutil.move('c', 'd')", "py", ["b", "c", "d"]],
+    ["shutil.rmtree('a'); os.rename('b', 'c')", "py", ["a", "b", "c"]],
+    ["Path('a').rename('b')", "py", ["a", "b"]],
+    ["s = s.replace('a', 'b')", "py", null],
+    ["open('a' + '.md', 'w')", "py", ["a.md"]],
+    ["open(os.getcwd(), 'w')", "py", ["."]],
+    ["open(f'{d}/AGENTS.md', 'w')", "py", ["$/AGENTS.md"]],
+    ["def f(p):\n  open(p, 'w')", "py", ["?"]],
+    ["print(a > b)", "py", ["?"]],
+    ["import subprocess\nsubprocess.run(['ls'])", "py", ["!"]],
+    // Perl and Ruby
+    ["open(my $f, '>', 'a')", "perl", ["a"]],
+    ["open my $f, '>>', $p or die", "perl", ["?"]],
+    ["open(F, '>b'); open(G, '<c'); open(H, 'd')", "perl", ["b"]],
+    // A mode the guard cannot read counts as one that writes.
+    ["open(F, $mode, 'a')", "perl", ["a"]],
+    ["unlink 'a', 'b'; rename('c', 'd')", "perl", ["a", "b", "c", "d"]],
+    ['my $d = "/x"; open(F, ">$d/AGENTS.md")', "perl", ["$/AGENTS.md"]],
+    ["my $o = `ls`", "perl", ["!"]],
+    ["File.write('a', s); FileUtils.mv('b', 'c')", "ruby", ["a", "b", "c"]],
+    ["File.open('a', 'w')", "ruby", ["a"]],
+    // PHP and awk
+    ["file_put_contents('a', $s); copy('b', 'c')", "php", ["a", "c"]],
+    ["$f = fopen('a', 'w')", "php", ["a"]],
+    ['{print > "a"}', "awk", ["a"]],
+    ["{print >> out}", "awk", ["?"]],
+    ['{system("ls")}', "awk", ["!"]],
+  ])("reads what `%s` (%s) writes", (code, lang, expected) => {
+    expect(written(code, lang)).toEqual(expected);
+  });
+
+  it("judges the files code writes like a shell write", () => {
+    const guarded = (w) => /(^|\/)AGENTS\.md$/.test(w.text);
+    const names = /AGENTS\.md/;
+    const judged = (code, lang = "py", given = []) =>
+      judgeCode({ code, lang, given }, ROOT, guarded, names);
+    expect(judged("print(1)")).toBeNull();
+    expect(judged("open('AGENTS.md', 'w')")).toMatchObject({
+      refuse: "AGENTS.md",
+    });
+    // A file named by its name only: asked about, shown as written.
+    expect(judged("open(f'{d}/AGENTS.md', 'w')")).toMatchObject({
+      ask: "{d}/AGENTS.md",
+    });
+    // Text about AGENTS.md written elsewhere.
+    expect(
+      judged("open('/tmp/body.md', 'w').write('AGENTS.md, section 8')"),
+    ).toMatchObject({ targets: [{ text: "/tmp/body.md" }] });
+    // Where it writes is unknown: a path it names, or is given, may be it.
+    expect(
+      judged("open(sys.argv[1], 'w').write(open('AGENTS.md').read())"),
+    ).toMatchObject({ ask: "AGENTS.md" });
+    expect(
+      judged("open(sys.argv[1], 'w').write('AGENTS.md, section 8')"),
+    ).not.toHaveProperty("ask");
+    expect(
+      judged("open(sys.argv[1], 'w')", "py", [
+        { text: "AGENTS.md", dynamic: false, quoted: false },
+      ]),
+    ).toMatchObject({ ask: "AGENTS.md" });
+    // Given a file in a folder in no checkout: only one that exists, and is
+    // a folder, is surely outside.
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "judge-code-")));
+    try {
+      writeFileSync(join(top, "file"), "x\n");
+      const given = (path) =>
+        judged("open(sys.argv[1], 'w')", "py", [
+          { text: path, dynamic: false, quoted: false },
+        ]);
+      expect(given(`${top}/AGENTS.md`)).not.toHaveProperty("ask");
+      expect(given(`${top}/no-such-folder/AGENTS.md`)).toMatchObject({
+        ask: `${top}/no-such-folder/AGENTS.md`,
+      });
+      expect(given(`${top}/file/AGENTS.md`)).toMatchObject({
+        ask: `${top}/file/AGENTS.md`,
+      });
+    } finally {
+      rmSync(top, { recursive: true, force: true });
+    }
+    // Other commands: any text that names it.
+    expect(
+      judged("import os\nos.system('sed -i s/a/b/ AGENTS.md')"),
+    ).toMatchObject({ ask: "AGENTS.md" });
+    expect(judged("open(p, 'w'); x = '>'")).not.toHaveProperty("ask");
+    // Through a name, which a parameter or a loop may also bind: what the
+    // code names as a path counts too (review of #523).
+    expect(
+      judged(
+        "p = '/tmp/x'\nfor p in ['AGENTS.md']:\n    open(p, 'w').write('x')",
+      ),
+    ).toMatchObject({ viaName: true, ask: "AGENTS.md" });
+    expect(
+      judged(
+        "p = 'notes.md'\nopen(p, 'w').write('About AGENTS.md, section 8')",
+      ),
+    ).toMatchObject({
+      viaName: true,
+      paths: expect.arrayContaining(["notes.md"]),
+    });
+    expect(judged("p = 'notes.md'")).toBeNull();
+  });
+});
+
+// --- A whole command line ------------------------------------------------------
+
+describe("a command line", () => {
+  it("expands the variables it sets to plain text", () => {
+    const { commands, values, loops } = expandLine(
+      simpleCommands(
+        'S=/tmp/s; export T="$S/t" U=$(pwd); read R; for f in a "$S"; do echo "${T}/x" > "$S/$f" "$R" $V; done; G=*.md',
+      ),
+    );
+    expect(values).toEqual(
+      new Map([
+        ["S", "/tmp/s"],
+        ["T", "/tmp/s/t"],
+        ["U", null],
+        ["R", null],
+        ["f", null],
+        ["G", null],
+      ]),
+    );
+    expect(loops.get("f").map((w) => w.text)).toEqual(["a", "/tmp/s"]);
+    const echo = commands.find((c) => c.name === "echo");
+    expect(echo.args.map((w) => [w.text, w.dynamic])).toEqual([
+      ["/tmp/s/t/x", false],
+      ["$R", true],
+      ["$V", true],
+    ]);
+    expect(echo.redirects[0].target).toMatchObject({
+      text: "/tmp/s/$f",
+      dynamic: true,
+    });
+  });
+
+  it("knows the functions it defines, outside heredocs", () => {
+    expect(
+      [...functionNames("f() { x; }; function g { y; }; h () ( z )")].sort(),
+    ).toEqual(["f", "g", "h"]);
+    expect([
+      ...readLine("python3 - <<'EOF'\nprint()\nEOF\nk(){ :; }", "/repo")
+        .functions,
+    ]).toEqual(["k"]);
+  });
+
+  it("reads a cd at the start of the line only into a plain folder that exists", () => {
+    const top = realpathSync(tmpdir());
+    const base = (source, cwd = "/repo") => {
+      const { commands, line } = readLine(source, cwd);
+      return line(commands.at(-1)).base;
+    };
+    expect(base(`cd ${top} && echo x > y`)).toBe(top);
+    expect(base(`export D=${top}; cd "$D"; echo x > y`)).toBe(top);
+    expect(base(`cd ${top}; echo x > y`, null)).toBeNull();
+    for (const source of [
+      "cd - && echo x > y",
+      "cd ~other && echo x > y",
+      `cd ${top}/* && echo x > y`,
+      `cd -P ${top} && echo x > y`,
+      `cd ${top}/no-such-folder && echo x > y`,
+      "cd no-such-folder && echo x > y",
+    ]) {
+      expect(base(source)).toBeNull();
+    }
+    const home = process.env.HOME;
+    try {
+      process.env.HOME = top;
+      expect(base("cd ~ && echo x > y")).toBe(top);
+    } finally {
+      process.env.HOME = home;
+    }
+  });
+
+  it("says what a word that expands may stand for", () => {
+    const names = /AGENTS\.md|package\.json/;
+    const matches = (w) => names.test(w.text) && !w.dynamic;
+    const stands = (source) => {
+      const read = readLine(source, "/repo");
+      const target = read.commands.flatMap((c) => c.redirects).at(-1).target;
+      return dynamicFile(target, read, matches, names);
+    };
+    expect(stands("for f in a AGENTS.md; do echo > $f; done")).toBe(
+      "AGENTS.md",
+    );
+    expect(stands("for f in a b; do echo > $f; done")).toBeNull();
+    expect(
+      stands("for f in $(ls *.json); do echo > $f; done; cat package.json"),
+    ).toBe("package.json");
+    expect(stands('cat package.json > "$1"')).toBe("package.json");
+    expect(stands('cat package.json > "$(dirname x)/y"')).toBe("package.json");
+    expect(stands('F=$(ls); cat package.json > "$F"')).toBe("package.json");
+    expect(stands('cat package.json > "$OUT/y"')).toBeNull();
+    // Set for one command, as sh -c sees it.
+    expect(stands("G=1 F=AGENTS.md sh -c 'echo > \"$F\"'")).toBe("AGENTS.md");
+    expect(stands('F="$D/AGENTS.md" sh -c \'echo > "$F"\'')).toBe("AGENTS.md");
+    expect(stands("F=x sh -c 'echo > \"$F\"'")).toBeNull();
+  });
+
+  it("reads what git checkout and git restore would write", () => {
+    const diff = (source) =>
+      writesOf(simpleCommands(source)[0]).map(({ gitDiff, target }) => [
+        gitDiff ?? null,
+        target.text,
+      ]);
+    expect(diff("git checkout HEAD -- .")).toEqual([[["HEAD"], "."]]);
+    expect(diff("git checkout main x y")).toEqual([
+      [["main"], "x"],
+      [["main"], "y"],
+    ]);
+    expect(diff("git checkout -- .")).toEqual([[[], "."]]);
+    expect(diff("git restore x")).toEqual([[[], "x"]]);
+    expect(diff("git restore --source=HEAD~1 x")).toEqual([[["HEAD~1"], "x"]]);
+    expect(diff("git restore --staged x")).toEqual([
+      [["--cached", "HEAD"], "x"],
+    ]);
+    expect(diff("git restore -S -W -s v1 x")).toEqual([[["v1"], "x"]]);
+    // git -C: the paths are in that folder, and git can be asked there.
+    expect(diff("git -C d checkout -- x")).toEqual([[[], "d/x"]]);
+    expect(diff("git -C /w -C d --no-pager restore /x")).toEqual([[[], "/x"]]);
+    expect(diff("git -C /w -C d restore x")).toEqual([[[], "/w/d/x"]]);
+    expect(diff("git -C $D restore x")[0][1]).toBe("$D/x");
+    for (const source of [
+      "git --work-tree=w checkout -- x",
+      "git -c core.worktree=w restore x",
+      "git checkout --ours -- x",
+      "git checkout a b -- x",
+      "git checkout $REF -- x",
+      "git restore --source=$REF x",
+    ]) {
+      expect(diff(source).every(([gitDiff]) => gitDiff === null)).toBe(true);
+    }
+  });
+
+  it("asks git which files a checkout would write", () => {
+    const calls = [];
+    const fake = (out) => (dir, args) => {
+      calls.push([dir, ...args]);
+      return out;
+    };
+    const write = { gitDiff: ["HEAD"] };
+    const elsewhere = { resolved: true, checkout: "/w", word: { text: "." } };
+    expect(gitChanged(write, elsewhere, "/repo", fake("a\nb/c\n"))).toEqual([
+      "a",
+      "b/c",
+    ]);
+    expect(calls.at(-1)).toEqual([
+      "/w",
+      "diff",
+      "--name-only",
+      "--no-renames",
+      "HEAD",
+      "--",
+      ".",
+    ]);
+    expect(gitChanged(write, elsewhere, "/repo", fake(null))).toBeNull();
+    expect(gitChanged({}, elsewhere, "/repo", fake(""))).toBeNull();
+    expect(gitChanged(write, elsewhere, undefined, fake(""))).toBeNull();
+    // A plain path needs a real checkout around the session's folder.
+    expect(
+      gitChanged(write, { word: { text: "x" } }, "/repo", fake("")),
+    ).toBeNull();
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "git-changed-")));
+    try {
+      mkdirSync(join(top, ".git"));
+      mkdirSync(join(top, "sub"));
+      const here = join(top, "sub");
+      expect(
+        gitChanged(write, { word: { text: "../.." } }, here, fake("")),
+      ).toBeNull();
+      expect(
+        gitChanged(write, { word: { text: "x" } }, here, fake("")),
+      ).toEqual([]);
+      expect(calls.at(-1)).toEqual([
+        top,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "HEAD",
+        "--",
+        "sub/x",
+      ]);
+      // The fake .git is no repository: git fails, and says nothing.
+      expect(runGit(top, ["status"])).toBeNull();
+    } finally {
+      rmSync(top, { recursive: true, force: true });
+    }
+  });
+
+  describe("files the Edit and Write tools change outside every checkout", () => {
+    let top;
+    beforeEach(() => {
+      top = realpathSync(mkdtempSync(join(tmpdir(), "outside-")));
+      mkdirSync(join(top, "repo", ".git"), { recursive: true });
+      mkdirSync(join(top, "notes"));
+      writeFileSync(join(top, "notes", "AGENTS.md"), "x\n");
+    });
+    afterEach(() => rmSync(top, { recursive: true, force: true }));
+
+    it("counts only files in no checkout", () => {
+      const repo = join(top, "repo");
+      expect(outsideCheckouts(join(top, "notes", "AGENTS.md"), repo)).toBe(
+        true,
+      );
+      expect(outsideCheckouts(join(top, "notes", "new.json"), repo)).toBe(true);
+      expect(outsideCheckouts(join(repo, "AGENTS.md"), repo)).toBe(false);
+      expect(outsideCheckouts(join(top, "notes", ".npmrc"), repo)).toBe(false);
+      expect(
+        outsideCheckouts(join(top, "notes", ".claude", "settings.json"), repo),
+      ).toBe(false);
+      expect(outsideCheckouts("notes/AGENTS.md", repo)).toBe(false);
+      expect(outsideCheckouts(join(top, "notes", "AGENTS.md"))).toBe(false);
+      // The session's own folder, also without a .git (the test fixtures).
+      expect(outsideCheckouts(`${ROOT}/AGENTS.md`, ROOT)).toBe(false);
+    });
+
+    it("lets a Write of such a file through", () => {
+      expectAllowed({
+        ...write("x", "# Draft\n"),
+        tool_input: {
+          file_path: join(top, "notes", "AGENTS.md"),
+          content: "### DEPENDENCY OVERRIDES AND THE AUDIT GATE\n\nNone.\n",
+        },
+      });
+    });
   });
 });

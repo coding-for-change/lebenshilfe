@@ -28,8 +28,10 @@ import type { Event, Prisma } from "@/generated/prisma";
  *   data-subject export (`DETAIL_RULES` in
  *   src/features/data-subject-export/assemble.ts): which of its fields the
  *   person may see, and which hold someone else's ID. Until then the export
- *   leaves the field out. A unit test checks that every action has a rule;
- *   it cannot check the fields.
+ *   leaves the field out. A field that holds a role code is listed as
+ *   "rolle", not "value", so the export names the role beside the code. A
+ *   unit test checks that every action has a rule; it cannot check the
+ *   fields.
  *
  * The actor comes from the session in the Server Action (requireAuth /
  * requireAdmin) and is passed down through the facade to the service, so the
@@ -89,6 +91,22 @@ export const AUDIT_ACTIONS = [
   "USER_REMOVED",
   "SCHOOL_ASSISTANT_DELETED",
   "SIGNATURE_FILES_DELETED",
+  // Holiday plans and their holidays: they decide on which days direct work
+  // can be recorded and billed (#424). Dates with their values; the names
+  // only as present or changed (free text, see the rules above).
+  "HOLIDAY_PLAN_CREATED",
+  "HOLIDAY_PLAN_UPDATED",
+  "HOLIDAY_PLAN_DELETED",
+  "HOLIDAY_CREATED",
+  "HOLIDAY_UPDATED",
+  "HOLIDAY_DELETED",
+  // A school's holiday plan assigned, switched or removed (decided
+  // 2026-12-21): the plan's IDs before and after, never its name.
+  "SCHOOL_HOLIDAY_PLAN_CHANGED",
+  // An admin changed the note of a child's sick day (decided 2026-12-21):
+  // its date, and the note only as changed and present, never its text
+  // (health data, see the rules above).
+  "CHILD_ABSENCE_NOTE_UPDATED",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -102,7 +120,11 @@ export type AuditObjectType =
   | "SchoolAssistantProfile"
   | "Session"
   | "Child"
-  | "Pool";
+  | "Pool"
+  | "HolidayPlan"
+  | "HolidayPlanEntry"
+  | "School"
+  | "ChildAbsence";
 
 export type AuditDetails = Prisma.InputJsonObject;
 
@@ -133,6 +155,27 @@ function clip(value: string | null | undefined, max: number): string | null {
 }
 
 /**
+ * The row an entry becomes in the audit log, with IP address and browser
+ * clipped to their columns. Sign-in events log it when it cannot be written
+ * (src/lib/auth-audit.ts).
+ */
+export function auditLogRow(entry: AuditEntry, createdAt: Date) {
+  return {
+    createdAt,
+    actorUserId: entry.actor?.userId ?? null,
+    actorRole: entry.actor?.role ?? null,
+    action: entry.action,
+    objectType: entry.objectType ?? null,
+    objectId: entry.objectId ?? null,
+    childId: entry.childId ?? null,
+    subjectUserId: entry.subjectUserId ?? null,
+    ipAddress: clip(entry.ipAddress, MAX_IP),
+    userAgent: clip(entry.userAgent, MAX_USER_AGENT),
+    details: entry.details,
+  };
+}
+
+/**
  * Writes audit records with the caller's transaction client, so they commit
  * together with the change they describe. Records of one call keep their order.
  */
@@ -145,19 +188,7 @@ export async function recordAudit(
   // Server time in UTC (Prisma stores DateTime as UTC).
   const createdAt = new Date();
   await db.auditLog.createMany({
-    data: list.map((entry) => ({
-      createdAt,
-      actorUserId: entry.actor?.userId ?? null,
-      actorRole: entry.actor?.role ?? null,
-      action: entry.action,
-      objectType: entry.objectType ?? null,
-      objectId: entry.objectId ?? null,
-      childId: entry.childId ?? null,
-      subjectUserId: entry.subjectUserId ?? null,
-      ipAddress: clip(entry.ipAddress, MAX_IP),
-      userAgent: clip(entry.userAgent, MAX_USER_AGENT),
-      details: entry.details,
-    })),
+    data: list.map((entry) => auditLogRow(entry, createdAt)),
   });
 }
 

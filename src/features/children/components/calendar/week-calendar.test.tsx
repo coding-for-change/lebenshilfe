@@ -282,13 +282,23 @@ function mobileStrip(mobile: View) {
   );
 }
 
+/**
+ * Adds an entry from a day's "+" menu. A Zuweisung or Vertretung needs the
+ * person: their field starts empty (decided 2026-12-22).
+ */
 async function addFromMenu(
   user: ReturnType<typeof userEvent.setup>,
   addButton: HTMLElement,
-  kind: "Zuweisung" | "Vertretung" | "Krankheit",
+  ...[kind, person]:
+    | [kind: "Zuweisung" | "Vertretung", person: string]
+    | [kind: "Krankheit"]
 ) {
   await user.click(addButton);
   await user.click(await screen.findByRole("button", { name: kind }));
+  if (person) {
+    await user.click(screen.getByRole("combobox"));
+    await user.click(await screen.findByRole("option", { name: person }));
+  }
   await user.click(screen.getByRole("button", { name: "Anlegen" }));
 }
 
@@ -446,6 +456,7 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       user,
       desktopDay(desktop, "Mo").getByRole("button", { name: ADD }),
       "Vertretung",
+      "Testperson Zwei",
     );
 
     expect(actions.createVertretungAction).toHaveBeenCalledTimes(1);
@@ -494,7 +505,14 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
 
   it("shows Vertretungen, sick days and holidays under their own weekday", async () => {
     const { user, desktop } = renderCalendar("2026-10-21T08:00:00Z", {
-      absences: [{ id: "absence-1", date: "2026-10-27", note: null }],
+      absences: [
+        {
+          id: "absence-1",
+          version: "2026-10-01T08:00:00.000Z",
+          date: "2026-10-27",
+          note: null,
+        },
+      ],
       vertretungen: [vertretung("2026-10-26")],
       holidays: [
         {
@@ -528,15 +546,36 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       "Herbstferien · bis 01.11.2026",
     );
 
-    // A sick day is deleted by its id.
-    await user.click(days[1].getByRole("button", { name: "Entfernen" }));
+    // A sick day is deleted by its id, after a question. Its buttons name
+    // the day of their column.
+    expect(
+      days[1].getByRole("button", {
+        name: "Krank – Notiz bearbeiten (Dienstag, 27.10.)",
+      }),
+    ).toBeInTheDocument();
+    await user.click(
+      days[1].getByRole("button", {
+        name: "Krankheitstag löschen (Dienstag, 27.10.)",
+      }),
+    );
+    const question = await screen.findByRole("dialog", {
+      name: "Krankheitstag löschen?",
+    });
+    await user.click(within(question).getByRole("button", { name: "Löschen" }));
     expect(actions.deleteAbsenceAction).toHaveBeenCalledWith("absence-1");
   });
 
   it("shows no chips and no „+“ on a holiday, a sick day of the child included", async () => {
     const { user, desktop, mobile } = renderCalendar("2026-10-21T08:00:00Z", {
       assignments: [MONDAY_ZUWEISUNG],
-      absences: [{ id: "absence-1", date: "2026-10-26", note: null }],
+      absences: [
+        {
+          id: "absence-1",
+          version: "2026-10-01T08:00:00.000Z",
+          date: "2026-10-26",
+          note: null,
+        },
+      ],
       vertretungen: [vertretung("2026-10-26")],
       holidays: [
         {
@@ -655,6 +694,7 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       user,
       mobile.getByRole("button", { name: ADD }),
       "Vertretung",
+      "Testperson Zwei",
     );
 
     expect(actions.createVertretungAction).toHaveBeenCalledWith({
@@ -975,7 +1015,14 @@ describeInEachTimeZone(
 
     it("changes nothing on a day the child is sick, and says why", async () => {
       const { desktop } = renderCalendar(WEEK_OF_19_OCT, {
-        absences: [{ id: "absence-1", date: "2026-10-20", note: null }],
+        absences: [
+          {
+            id: "absence-1",
+            version: "2026-10-01T08:00:00.000Z",
+            date: "2026-10-20",
+            note: null,
+          },
+        ],
       });
 
       drag(desktopColumn(desktop, 1), [2 * HOUR_HEIGHT, 4 * HOUR_HEIGHT]);
@@ -1230,6 +1277,31 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     expect(screen.getByText("Keine Zuweisung")).toBeInTheDocument();
   });
 
+  // Taken over from main's tests of the calendar before the redesign.
+  it("marks an entry through the break of a split Stundenplan once, and lists it once, on the desktop and on the phone", async () => {
+    const { user, desktop, mobile } = renderCalendar(WEEK_OF_19_OCT, {
+      // Thursday 22 October: 08:00–10:00 and 11:00–13:00.
+      schedules: [
+        { ...schedule(3, "08:00", "10:00"), id: "schedule-3-a" },
+        { ...schedule(3, "11:00", "13:00"), id: "schedule-3-b" },
+      ],
+      assignments: [
+        { ...MONDAY_ZUWEISUNG, id: "assignment-thursday", weekday: 3 },
+      ],
+      workEvents: [einsatz("2026-10-22", "08:00", "13:00")],
+    });
+
+    const thursday = within(desktopColumn(desktop, 3));
+    await waitFor(() =>
+      expect(thursday.getAllByRole("img", { name: "Abweichung" })).toHaveLength(
+        1,
+      ),
+    );
+    await user.click(mobile.getByRole("button", { name: /^Do\d/ }));
+    expect(mobile.getAllByText("Eintrag 08:00–13:00")).toHaveLength(1);
+    expect(mobile.getAllByRole("img", { name: "Abweichung" })).toHaveLength(1);
+  });
+
   it("shows an indirect entry outside the Stundenplan like overtime, named as indirect with its reason", async () => {
     const { user, desktop, mobile } = renderCalendar(WEEK_OF_19_OCT, {
       workEvents: [
@@ -1467,6 +1539,7 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
       user,
       mobile.getByRole("button", { name: ADD }),
       "Zuweisung",
+      "Testperson Eins",
     );
 
     expect(actions.changeAssignmentAction).toHaveBeenCalledTimes(1);
@@ -1485,7 +1558,14 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
 
   it("removes a sick day and a Zuweisung of the picked day by touch", async () => {
     const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
-      absences: [{ id: "absence-1", date: "2026-10-19", note: null }],
+      absences: [
+        {
+          id: "absence-1",
+          version: "2026-10-01T08:00:00.000Z",
+          date: "2026-10-19",
+          note: null,
+        },
+      ],
       assignments: [
         {
           id: "assignment-1",
@@ -1501,11 +1581,17 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     });
 
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
-    const chip = (label: string) =>
-      within(mobile.getByText(label).parentElement!).getByRole("button", {
-        name: "Entfernen",
-      });
-    await user.click(chip("Krank"));
+    // A sick day asks first.
+    await user.click(
+      mobile.getByRole("button", {
+        name: "Krankheitstag löschen (Montag, 19.10.)",
+      }),
+    );
+    await user.click(
+      within(
+        await screen.findByRole("dialog", { name: "Krankheitstag löschen?" }),
+      ).getByRole("button", { name: "Löschen" }),
+    );
     expect(actions.deleteAbsenceAction).toHaveBeenCalledWith("absence-1");
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Krankheitstag entfernt."),

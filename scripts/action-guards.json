@@ -9,6 +9,7 @@
     "cancelChildSickAction": "requireAuth",
     "changeAssignmentAction": "requireAdmin",
     "createChildAction": "requireAdmin",
+    "createSickDayAsAdminAction": "requireAdmin",
     "createVertretungAction": "requireAdmin",
     "createWorkEventAsAdminAction": "requireAdmin",
     "deleteAbsenceAction": "requireAdmin",
@@ -18,6 +19,7 @@
     "listAssignmentVersionsFromAction": "requireAdmin",
     "listChildWeekEntriesAction": "requireAdmin",
     "listPlanVersionsFromAction": "requireAdmin",
+    "listSickDaysForSchoolAssistantAction": "requireAdmin",
     "listWorkEventsForChildAction": "requireAdmin",
     "previewRestoreWorkEventAsAdminAction": "requireAdmin",
     "reportChildSickAction": "requireAuth",
@@ -28,7 +30,9 @@
     "saveWeeklyPlanAction": "requireAdmin",
     "setDayScheduleAction": "requireAdmin",
     "takeBackCorrectionAsAdminAction": "requireAdmin",
+    "updateAbsenceNoteAction": "requireAdmin",
     "updateChildAction": "requireAdmin",
+    "updateSickDayAsAdminAction": "requireAdmin",
     "updateVertretungAction": "requireAdmin",
     "updateWorkEventAsAdminAction": "requireAdmin"
   },
@@ -68,7 +72,6 @@
     "deleteSchoolAssistantAction": "requireAdmin",
     "getSchoolAssistantDeletionSummaryAction": "requireAdmin",
     "getSchoolAssistantWeekAction": "requireAdmin",
-    "listWorkEventsForUserAction": "requireAdmin",
     "resendSchoolAssistantInvitationAction": "requireAdmin",
     "updateSchoolAssistantAction": "requireAdmin"
   },

@@ -28,7 +28,6 @@ import {
   runInTransaction,
   signatureFolderPrefixes,
   updateProfilePartial,
-  listWorkEventsForUser,
 } from "./services";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import { UserError } from "@/lib/action-result";
@@ -319,10 +318,6 @@ export const SchoolAssistantsFacade = {
 
   async linkUserToProfile(userId: string, email: string) {
     return linkUserToProfileByEmail(userId, email);
-  },
-
-  async listWorkEventsForUser(userId: string) {
-    return listWorkEventsForUser(userId);
   },
 
   /**

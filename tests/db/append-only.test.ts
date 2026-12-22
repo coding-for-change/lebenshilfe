@@ -82,7 +82,7 @@ describeDb("audit log: append-only in the database", () => {
     ok(
       await createWorkEventAsAdminAction({
         childId: child.id,
-        userId: sb.id,
+        profileId: profile.id,
         date: "2026-11-03",
         startTime: "08:00",
         endTime: "12:00",

@@ -498,4 +498,75 @@ describe("buildChildDay", () => {
       ]);
     },
   );
+
+  // An entry against a split Stundenplan (taken over from main's calendar
+  // tests): marked once where its time lies outside the blocks, and listed
+  // under one block only, the one it overlaps most. The day is still to come,
+  // so open time without an entry is no deviation.
+  describe("an entry against a split Stundenplan", () => {
+    const split = [
+      { id: "b1", startTime: "08:00", endTime: "10:00" },
+      { id: "b2", startTime: "11:00", endTime: "13:00" },
+    ];
+    const onSplit = (start: string, end: string, blocks = split) =>
+      day({ blocks, entries: [entry(start, end)], pastUntil: 0 });
+    const listed = (d: ReturnType<typeof day>) => [
+      ...d.planBoxes.map((p) => `${p.block.id}: ${p.entries.length}`),
+      ...d.extraBoxes.map((x) => `extra: ${x.entries.length}`),
+    ];
+    const alerts = (d: ReturnType<typeof day>) =>
+      d.planBoxes.map((p) => p.alert);
+
+    it.each([
+      ["the first block", "08:00", "10:00", ["b1: 1", "b2: 0"]],
+      ["the second block", "11:00", "13:00", ["b1: 0", "b2: 1"]],
+    ])("does not mark an entry that is exactly %s", (_, start, end, list) => {
+      const d = onSplit(start, end);
+      expect(alerts(d)).toEqual([false, false]);
+      expect(listed(d)).toEqual(list);
+    });
+
+    it("marks an entry through the break once, and lists it once", () => {
+      const d = onSplit("08:00", "13:00");
+      expect(alerts(d)).toEqual([true, false]);
+      expect(listed(d)).toEqual(["b1: 1", "b2: 0"]);
+      expect(fills(d)).toContain("entryOnly 10:00-11:00");
+    });
+
+    it("marks an entry that starts before the first block once", () => {
+      const d = onSplit("07:30", "10:00");
+      expect(alerts(d)).toEqual([true, false]);
+      expect(d.planBoxes[0].start).toBe("07:30");
+      expect(listed(d)).toEqual(["b1: 1", "b2: 0"]);
+    });
+
+    it("marks an entry lying entirely in the break once, as a box of its own", () => {
+      const d = onSplit("10:15", "10:45");
+      expect(alerts(d)).toEqual([false, false]);
+      expect(listed(d)).toEqual(["b1: 0", "b2: 0", "extra: 1"]);
+    });
+
+    it("lists an entry under the block it overlaps most", () => {
+      // 30 minutes in the first block, 90 in the second.
+      const d = onSplit("09:30", "12:30");
+      expect(listed(d)).toEqual(["b1: 0", "b2: 1"]);
+      expect(alerts(d)).toEqual([true, false]);
+    });
+
+    it("does not mark an entry across two touching blocks, and lists it under the earlier one", () => {
+      const d = onSplit("09:00", "11:00", [
+        { id: "b1", startTime: "08:00", endTime: "10:00" },
+        { id: "b2", startTime: "10:00", endTime: "12:00" },
+      ]);
+      expect(alerts(d)).toEqual([false, false]);
+      expect(listed(d)).toEqual(["b1: 1", "b2: 0"]);
+    });
+
+    it("still marks an entry outside the only block of a day", () => {
+      const d = onSplit("07:00", "12:00", [
+        { id: "b1", startTime: "08:00", endTime: "12:00" },
+      ]);
+      expect(alerts(d)).toEqual([true]);
+    });
+  });
 });

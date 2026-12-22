@@ -15,7 +15,7 @@ const FORMATS = `Formate
   (z. B. art "WORK" = "Arbeitszeit").
 - "id", "objektId", "ersetztEintrag" und IDs in "details" sind interne
   Kennungen der Anwendung. Kennungen anderer Personen sind nicht enthalten:
-  In "details" steht an ihrer Stelle die Rolle ("Schulbegleitung" bzw.
+  In "details" steht an ihrer Stelle die Rolle ("Schulbegleiter" bzw.
   "Kind").
 - Leere Werte stehen als null.`;
 
@@ -23,11 +23,16 @@ const PROTOCOL = `protokoll
   Einträge aus dem Änderungsprotokoll (Audit-Log): wer wann welchen
   Datensatz angelegt, geändert, gelöscht, bestätigt oder exportiert hat,
   und Anmeldungen. "aktion" ist der Code des Vorgangs (z. B. ENTRY_UPDATED =
-  Eintrag geändert, SIGN_IN_SUCCEEDED = Anmeldung). "details" enthält je
-  Vorgang ausgewählte strukturierte Angaben (z. B. Datum, Uhrzeiten, Art,
-  Zeitraum); Freitexte wie Notizen sind im Protokoll nie gespeichert.
-  Kommt in diesen Angaben eine andere Person vor, steht dort ihre Rolle
-  ("Schulbegleitung" bzw. "Kind"), nicht ihre Kennung.`;
+  Eintrag geändert, SIGN_IN_SUCCEEDED = Anmeldung). "handelndePerson" gibt
+  die Rolle der handelnden Person an, als Code ("rolle", z. B. OWNER) und
+  mit Bezeichnung ("rolleBezeichnung", z. B. "Hauptadmin"); ist keine Rolle
+  gespeichert, sind beide null. "details" enthält je Vorgang ausgewählte
+  strukturierte Angaben (z. B. Datum, Uhrzeiten, Art, Zeitraum); Freitexte
+  wie Notizen sind im Protokoll nie gespeichert. Die Rolle eines
+  Benutzerkontos steht dort ebenfalls mit Code und Bezeichnung (z. B.
+  "role" und "roleBezeichnung"). Kommt in diesen Angaben eine andere Person
+  vor, steht dort ihre Rolle ("Schulbegleiter" bzw. "Kind"), nicht ihre
+  Kennung.`;
 
 const NOT_INCLUDED = `- Daten, die bereits gelöscht wurden und nicht mehr gespeichert sind.
 - Technische Server-Protokolle und Datensicherungen.
@@ -93,8 +98,11 @@ abgelaufeneSitzungen
   denselben Angaben.
 einladungen
   Einladungen, die an die E-Mail-Adresse der Person verschickt wurden:
-  Rolle, verschickt am ("angelegtAm"), gültig bis, ob sie angenommen wurde.
-  Der Schlüssel aus dem Einladungslink ist nicht enthalten.
+  Name (bei offenen Einladungen als Admin oder Hauptadmin der Name, den die
+  Verwaltung eingetragen hat; angenommene, ersetzte und widerrufene
+  Einladungen speichern ihn nicht mehr, dann null), Rolle, verschickt am
+  ("angelegtAm"), gültig bis, ob sie angenommen wurde. Der Schlüssel aus dem
+  Einladungslink ist nicht enthalten.
 schulbegleiterProfil
   Profil als Schulbegleiterin / Schulbegleiter: Status, Stunden pro Woche,
   Leos One, Outlook, ZV neu nach Bescheid mit Notiz, Einführungstag, Pool.
@@ -276,7 +284,7 @@ Daten anderer Personen (Art. 15 Abs. 4 DSGVO)
   Kindes.
 - Protokoll: Wer gehandelt hat, ist nur mit der Rolle angegeben, nicht mit
   Name oder Kennung. Auch in den Angaben eines Vorgangs stehen andere
-  Personen nur mit ihrer Rolle: "Schulbegleitung" statt ihrer Kennung,
+  Personen nur mit ihrer Rolle: "Schulbegleiter" statt ihrer Kennung,
   "Kind" für ein anderes Kind.
 - Anträge, deren eingegebener Name keinem Kind zugeordnet wurde, sind nicht
   enthalten, weil sie nicht sicher diesem Kind zugeordnet werden können.

@@ -204,7 +204,7 @@ describeDb("audit log: users", () => {
 
       expect(await removeAdminUserAction(admin.id)).toEqual({
         ok: false,
-        error: "Du kannst dich nicht selbst entfernen.",
+        error: "Sie können sich nicht selbst entfernen.",
       });
       expect(await removeAdminUserAction(sbUser.id)).toEqual({
         ok: false,

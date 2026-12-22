@@ -375,11 +375,15 @@ export function minutesToTime(minutes: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
-export function formatDuration(startTime: string, endTime: string): string {
-  const mins = timeToMinutes(endTime) - timeToMinutes(startTime);
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
+/** A number of minutes as the app shows a length: "4h", "4h 30m", "0h 45m". */
+export function formatMinutes(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+export function formatDuration(startTime: string, endTime: string): string {
+  return formatMinutes(timeToMinutes(endTime) - timeToMinutes(startTime));
 }
 
 export function relativeLabel(date: Date, today: Date): string {

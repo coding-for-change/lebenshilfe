@@ -22,9 +22,13 @@ export type SerializedPool = {
   assistants: SerializedPoolAssistant[];
   childCount: number;
   assistantCount: number;
+  /** Minutes of signed work on the pool, which become unbillable when it is deleted. */
+  signedMinutes: number;
 };
 
-export function serializePool(p: PoolWithRelations): SerializedPool {
+export function serializePool(
+  p: PoolWithRelations & { signedMinutes: number },
+): SerializedPool {
   return {
     id: p.id,
     name: p.name,
@@ -43,5 +47,6 @@ export function serializePool(p: PoolWithRelations): SerializedPool {
     })),
     childCount: p._count.children,
     assistantCount: p._count.assistants,
+    signedMinutes: p.signedMinutes,
   };
 }

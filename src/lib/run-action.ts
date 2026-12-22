@@ -5,7 +5,7 @@ import { isServerActionNotFoundError } from "./deployment-skew";
 // Shown for every failure the server did not explain (bugs, database or network
 // errors). In production their real message never reaches the browser anyway.
 export const GENERIC_ACTION_ERROR =
-  "Etwas ist schiefgelaufen. Bitte versuche es erneut. Wenn der Fehler bleibt, wende dich an den Support.";
+  "Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut. Wenn der Fehler bleibt, wenden Sie sich an den Support.";
 
 /**
  * Calls a Server Action wrapped with serverAction() and returns its data, or

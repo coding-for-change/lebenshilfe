@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { EventType } from "@/generated/prisma";
 import { isWeekend, parseIsoDate } from "@/lib/dates";
+import { entryVersionSchema } from "@/lib/entry-version";
 import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";
 import {
   END_NOT_AFTER_START_ERROR,
@@ -8,6 +9,11 @@ import {
   endsAfterStart,
   startTimeSchema,
 } from "@/lib/time-schema";
+import {
+  NOTE_TOO_LONG,
+  SHORT_TEXT_MAX_LENGTH,
+  tooLong,
+} from "@/lib/text-limits";
 
 const INVALID_TIME_ERROR = "Ungültige Zeit.";
 
@@ -19,6 +25,12 @@ const signatureSchema = z
     "Ungültige Signatur.",
   );
 
+/** The child's name as the Schulbegleiter types it. */
+const childNameTextSchema = z
+  .string()
+  .min(2, "Name muss mindestens 2 Zeichen haben.")
+  .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name des Kindes"));
+
 export const CreateEventSchema = z
   .object({
     type: z.nativeEnum(EventType),
@@ -26,7 +38,9 @@ export const CreateEventSchema = z
     childIds: z.array(z.string().min(1)).default([]),
     startTime: startTimeSchema(INVALID_TIME_ERROR).optional(),
     endTime: endTimeSchema(INVALID_TIME_ERROR).optional(),
-    note: z.string().max(2000).optional(),
+    // Every note the Schulbegleiter writes on an entry, the one on their own
+    // sick day included (decided 2026-12-21; it took 2,000 before).
+    note: z.string().max(SHORT_TEXT_MAX_LENGTH, NOTE_TOO_LONG).optional(),
     signaturePngBase64: signatureSchema,
   })
   .superRefine((val, ctx) => {
@@ -108,7 +122,11 @@ export type CreateEventInput = z.infer<typeof CreateEventSchema>;
 export const SubmitMonthlyReportSchema = z.object({
   year: yearSchema,
   month: z.number().int().min(1).max(12),
-  supervisorName: z.string().trim().min(1, "Name fehlt.").max(200),
+  supervisorName: z
+    .string()
+    .trim()
+    .min(1, "Name fehlt.")
+    .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name")),
   signaturePngBase64: signatureSchema,
 });
 
@@ -117,9 +135,13 @@ export type SubmitMonthlyReportInput = z.infer<
 >;
 
 // A Schulbegleiter confirms admin-created/edited work entries by re-signing
-// them. One signature applies to all listed (still-unconfirmed) entries.
+// them. One signature applies to all listed (still-unconfirmed) entries. Each
+// comes with the version the dialog showed (entryVersion): the signature
+// covers only what the Schulbegleiter saw (#491).
 export const ConfirmWorkEventsSchema = z.object({
-  eventIds: z.array(z.string().min(1)).min(1, "Keine Einträge ausgewählt."),
+  entries: z
+    .array(z.object({ id: z.string().min(1), version: entryVersionSchema }))
+    .min(1, "Keine Einträge ausgewählt."),
   signaturePngBase64: signatureSchema,
 });
 
@@ -130,7 +152,7 @@ export type ConfirmWorkEventsInput = z.infer<typeof ConfirmWorkEventsSchema>;
 // exact match and rejects if no child is found.
 export const CreateIndirectByNameSchema = z
   .object({
-    childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
+    childNameText: childNameTextSchema,
     date: isoDateSchema,
     startTime: startTimeSchema(INVALID_TIME_ERROR),
     endTime: endTimeSchema(INVALID_TIME_ERROR),
@@ -138,7 +160,7 @@ export const CreateIndirectByNameSchema = z
       .string()
       .trim()
       .min(1, "Notiz ist Pflicht (mind. 1 Zeichen).")
-      .max(2000),
+      .max(SHORT_TEXT_MAX_LENGTH, NOTE_TOO_LONG),
     signaturePngBase64: signatureSchema,
   })
   .refine((v) => endsAfterStart(v.startTime, v.endTime), {
@@ -157,7 +179,7 @@ export const CreatePoolWorkEventSchema = z
     date: isoDateSchema,
     startTime: startTimeSchema(INVALID_TIME_ERROR),
     endTime: endTimeSchema(INVALID_TIME_ERROR),
-    note: z.string().max(2000).optional(),
+    note: z.string().max(SHORT_TEXT_MAX_LENGTH, NOTE_TOO_LONG).optional(),
     signaturePngBase64: signatureSchema,
   })
   .superRefine((val, ctx) => {

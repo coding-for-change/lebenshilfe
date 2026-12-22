@@ -13,6 +13,8 @@ import type { SchoolInput } from "@/features/schools/schemas";
 import { serializeSchool } from "@/features/schools/serialize";
 import { actAs, type TestUser } from "../session";
 import {
+  asText,
+  auditRecords,
   createChild,
   createHolidayPlan,
   createPool,
@@ -170,15 +172,13 @@ describeDb("schools", () => {
     });
   });
 
-  // The address input allows 2,000 characters, but the column holds only
-  // 191, so addresses between the two fail in the database (#401). This case
-  // checks only the input limit.
+  // The address column holds 191 characters, and so does the input (#401).
   it.each<[string, SchoolInput, string]>([
     ["a blank name", { name: "  " }, "Schulname fehlt."],
     [
-      "a 2,001-character address, over the input limit",
-      { name: "Schule", address: "x".repeat(2001) },
-      "Eingabe ist zu lang.",
+      "a 192-character address, over the column's limit",
+      { name: "Schule", address: "x".repeat(192) },
+      "Die Schuladresse ist zu lang (höchstens 191 Zeichen).",
     ],
   ])("refuses to create a school with %s", async (_why, input, message) => {
     actAs(admin);
@@ -374,6 +374,134 @@ describeDb("schools", () => {
     ).toEqual({ ok: false, error: "Keine Schule ausgewählt." });
   });
 
-  // AU1 (#81): schools write no audit record today. The tests for it come
-  // with #81.
+  // A school's holiday plan decides on which days direct work for its
+  // children, and pool work for its pools, can be recorded and billed. So
+  // assigning, switching and removing it is recorded (decided 2026-12-21):
+  // who, when, and the plan's ID before and after, never the plan's name.
+  // The other changes of a school are not recorded yet (AU1, #81).
+  describe("the audit record of a school's holiday plan", () => {
+    /** The records written, without their ids and times. */
+    async function records() {
+      return (await auditRecords()).map((r) => ({
+        actorUserId: r.actorUserId,
+        actorRole: r.actorRole,
+        action: r.action,
+        objectType: r.objectType,
+        objectId: r.objectId,
+        childId: r.childId,
+        subjectUserId: r.subjectUserId,
+        details: r.details,
+      }));
+    }
+
+    const planChanged = (
+      schoolId: string,
+      from: string | null,
+      to: string | null,
+    ) => ({
+      actorUserId: admin.id,
+      actorRole: "ADMIN",
+      action: "SCHOOL_HOLIDAY_PLAN_CHANGED",
+      objectType: "School",
+      objectId: schoolId,
+      childId: null,
+      subjectUserId: null,
+      details: { changes: { holidayPlanId: { from, to } } },
+    });
+
+    it("records each school whose plan the assignment assigns, switches or removes, and none whose plan stays", async () => {
+      const nord = await createHolidayPlan({ name: "Ferienplan Nord" });
+      const sued = await createHolidayPlan({ name: "Ferienplan Süd" });
+      const none = await createSchool();
+      const onNord = await createSchool({ holidayPlanId: nord.id });
+      const onSued = await createSchool({ holidayPlanId: sued.id });
+      actAs(admin);
+
+      ok(
+        await assignHolidayPlanAction({
+          schoolIds: [none.id, onNord.id, onSued.id],
+          holidayPlanId: nord.id,
+        }),
+      );
+      ok(
+        await assignHolidayPlanAction({
+          schoolIds: [onSued.id],
+          holidayPlanId: null,
+        }),
+      );
+
+      expect(await records()).toEqual([
+        planChanged(none.id, null, nord.id),
+        planChanged(onSued.id, sued.id, nord.id),
+        planChanged(onSued.id, nord.id, null),
+      ]);
+      // Plan names are free text.
+      expect(asText(await auditRecords())).not.toContain("Ferienplan");
+    });
+
+    it("records the plan a new school starts with, and nothing for a new school without one", async () => {
+      const plan = await createHolidayPlan();
+      actAs(admin);
+
+      const { school } = ok(
+        await createSchoolAction({
+          name: "Schule am Hang",
+          holidayPlanId: plan.id,
+        }),
+      );
+      ok(await createSchoolAction({ name: "Schule ohne Plan" }));
+
+      expect(await records()).toEqual([planChanged(school.id, null, plan.id)]);
+    });
+
+    it("records a plan changed or removed in the school's details, and nothing for a change that keeps it", async () => {
+      const nord = await createHolidayPlan();
+      const sued = await createHolidayPlan();
+      const school = await createSchool({ holidayPlanId: nord.id });
+      actAs(admin);
+
+      ok(await updateSchoolAction(school.id, { name: "Schule am Wald" }));
+      ok(await updateSchoolAction(school.id, { holidayPlanId: nord.id }));
+      ok(await updateSchoolAction(school.id, { holidayPlanId: sued.id }));
+      ok(await updateSchoolAction(school.id, { holidayPlanId: null }));
+      ok(await updateSchoolAction(school.id, { holidayPlanId: null }));
+      ok(await updateSchoolAction(school.id, { holidayPlanId: nord.id }));
+
+      expect(await records()).toEqual([
+        planChanged(school.id, nord.id, sued.id),
+        planChanged(school.id, sued.id, null),
+        planChanged(school.id, null, nord.id),
+      ]);
+    });
+
+    it("records nothing for a change that is refused", async () => {
+      const plan = await createHolidayPlan();
+      const school = await createSchool();
+      actAs(admin);
+
+      expect(
+        await updateSchoolAction(school.id, {
+          name: "",
+          holidayPlanId: plan.id,
+        }),
+      ).toEqual({ ok: false, error: "Schulname fehlt." });
+      expect(
+        await updateSchoolAction("no-such-school", { holidayPlanId: plan.id }),
+      ).toEqual({ ok: false, error: "Schule nicht gefunden." });
+      expect(
+        await assignHolidayPlanAction({
+          schoolIds: [],
+          holidayPlanId: plan.id,
+        }),
+      ).toEqual({ ok: false, error: "Keine Schule ausgewählt." });
+      ok(
+        await assignHolidayPlanAction({
+          schoolIds: ["no-such-school"],
+          holidayPlanId: plan.id,
+        }),
+      );
+
+      expect(await records()).toEqual([]);
+    });
+  });
 });

@@ -83,6 +83,13 @@ const actions = vi.hoisted(() => ({
       }) => Promise<Ok>
     >(),
   deleteAbsenceAction: vi.fn<(id: string) => Promise<Ok>>(),
+  updateAbsenceNoteAction:
+    vi.fn<
+      (
+        id: string,
+        input: { version: string; note: string | null },
+      ) => Promise<Ok>
+    >(),
 }));
 vi.mock("../../actions", () => actions);
 vi.mock("sonner", () => ({
@@ -90,6 +97,7 @@ vi.mock("sonner", () => ({
 }));
 
 import { DayQuickAddSection } from "./day-quick-add";
+import type { SchoolAssistantOption } from "./school-assistant-combobox";
 
 const CHILD_ID = "child-1";
 // Thursday 22 Oct 2026; "today" is the day before unless a test says so.
@@ -97,11 +105,17 @@ const DATE = "2026-10-22";
 const WEEKDAY = 3;
 const TODAY = "2026-10-21T08:00:00Z";
 const ADD = "Zuweisung, Vertretung oder Krankheit hinzufügen";
-const SCHOOL_ASSISTANTS = [
+const SCHOOL_ASSISTANTS: SchoolAssistantOption[] = [
   { id: "profile-1", name: "Testperson Eins" },
   { id: "profile-2", name: "Testperson Zwei" },
   { id: "profile-3", name: "Testperson Drei" },
 ];
+/** A Schulbegleiter whose invitation is open: a profile, no account yet. */
+const INVITED: SchoolAssistantOption = {
+  id: "profile-3",
+  name: "Testperson Drei",
+  invitationOpen: true,
+};
 
 function renderDay(
   data: {
@@ -110,25 +124,28 @@ function renderDay(
     vertretungen?: SerializedVertretung[];
     daySchedules?: SerializedSchedule[];
     sickUserIds?: Set<string>;
-    schoolAssistantOptions?: { id: string; name: string }[];
+    schoolAssistantOptions?: SchoolAssistantOption[];
   } = {},
 ) {
   const onChanged = vi.fn();
   const user = userEvent.setup();
-  render(
+  const day = (absence: SerializedAbsence | null) => (
     <DayQuickAddSection
       isoDate={DATE}
       childId={CHILD_ID}
       assignments={data.assignments ?? []}
-      absence={data.absence ?? null}
+      absence={absence}
       vertretungen={data.vertretungen ?? []}
       daySchedules={data.daySchedules ?? []}
       sickUserIds={data.sickUserIds}
       schoolAssistantOptions={data.schoolAssistantOptions ?? SCHOOL_ASSISTANTS}
       onChanged={onChanged}
-    />,
+    />
   );
-  return { user, onChanged };
+  const { rerender } = render(day(data.absence ?? null));
+  /** The calendar after it loaded the day again, with this sick day. */
+  const reload = (absence: SerializedAbsence | null) => rerender(day(absence));
+  return { user, onChanged, reload };
 }
 
 /** Opens the "+" menu and picks a kind of entry. */
@@ -247,6 +264,60 @@ describe("DayQuickAddSection", () => {
       );
     });
 
+    // Decided on main 2026-12-22: the Schulbegleiter field starts empty, so
+    // nobody is assigned just for being first in the list.
+    it("starts with no Schulbegleiter picked, refuses to save until one is chosen, then saves the choice", async () => {
+      const { user, onChanged } = renderDay();
+
+      await choose(user, "Zuweisung");
+      const form = await assignmentForm("Neue Zuweisung");
+      const field = form.getByRole("combobox");
+      expect(field).not.toHaveTextContent("Testperson");
+      await user.click(form.getByRole("button", { name: "Anlegen" }));
+
+      expect(
+        form.getByText("Bitte Schulbegleiter wählen."),
+      ).toBeInTheDocument();
+      expect(actions.changeAssignmentAction).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+
+      await pick(user, "Testperson Eins");
+      expect(field).toHaveTextContent("Testperson Eins");
+      await user.click(form.getByRole("button", { name: "Anlegen" }));
+
+      expect(actions.changeAssignmentAction).toHaveBeenCalledWith({
+        childId: CHILD_ID,
+        profileId: "profile-1",
+        date: DATE,
+        scope: "day",
+        blocks: [{ startTime: "00:00", endTime: "23:59" }],
+      });
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    });
+
+    // Decided on main 2026-12-22: only the Historie's new entry offers a
+    // Schulbegleiter whose invitation is open disabled; a Zuweisung can be
+    // planned for them.
+    it("lets the admin pick a Schulbegleiter whose invitation is open, and assigns them", async () => {
+      const { user, onChanged } = renderDay({
+        schoolAssistantOptions: [...SCHOOL_ASSISTANTS.slice(0, 2), INVITED],
+      });
+
+      await choose(user, "Zuweisung");
+      await user.click(screen.getByRole("combobox"));
+      const invited = await screen.findByRole("option", {
+        name: "Testperson Drei",
+      });
+      expect(invited).not.toHaveAttribute("aria-disabled", "true");
+      await user.click(invited);
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      expect(actions.changeAssignmentAction).toHaveBeenCalledWith(
+        expect.objectContaining({ profileId: "profile-3" }),
+      );
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    });
+
     it("assigns with times from the date on, warning about the later Zuweisung it replaces", async () => {
       actions.listAssignmentVersionsFromAction.mockResolvedValue({
         ok: true,
@@ -302,6 +373,7 @@ describe("DayQuickAddSection", () => {
       });
 
       await choose(user, "Zuweisung");
+      await pick(user, "Testperson Eins");
       const form = await assignmentForm("Neue Zuweisung");
       await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
       fireEvent.change(form.getByLabelText("Von"), {
@@ -332,6 +404,7 @@ describe("DayQuickAddSection", () => {
       const { user } = renderDay();
 
       await choose(user, "Zuweisung");
+      await pick(user, "Testperson Eins");
       const form = await assignmentForm("Neue Zuweisung");
       await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
       fireEvent.change(form.getByLabelText("Von"), {
@@ -355,6 +428,7 @@ describe("DayQuickAddSection", () => {
       const { user } = renderDay();
 
       await choose(user, "Zuweisung");
+      await pick(user, "Testperson Eins");
       await user.click(screen.getByRole("button", { name: "Anlegen" }));
 
       await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
@@ -423,6 +497,7 @@ describe("DayQuickAddSection", () => {
       });
 
       await choose(user, "Zuweisung");
+      await pick(user, "Testperson Zwei");
       await user.click(screen.getByRole("button", { name: "Anlegen" }));
 
       expect(
@@ -627,6 +702,60 @@ describe("DayQuickAddSection", () => {
       expect(toast.success).toHaveBeenCalledWith("Vertretung gespeichert.");
     });
 
+    // Decided on main 2026-12-22: the Vertreter field starts empty, so nobody
+    // is booked as substitute just for being first in the list.
+    it("starts with no substitute picked, refuses to save until one is chosen, then saves the choice", async () => {
+      const { user, onChanged } = renderDay({ assignments: assigned });
+
+      await choose(user, "Vertretung");
+      const field = screen.getByRole("combobox");
+      expect(field).not.toHaveTextContent("Testperson");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      expect(
+        screen.getByText("Bitte den Vertreter wählen."),
+      ).toBeInTheDocument();
+      expect(actions.createVertretungAction).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+
+      await pick(user, "Testperson Zwei");
+      expect(field).toHaveTextContent("Testperson Zwei");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      expect(actions.createVertretungAction).toHaveBeenCalledWith({
+        childId: CHILD_ID,
+        substituteProfileId: "profile-2",
+        replacedProfileId: "profile-1",
+        date: DATE,
+      });
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    });
+
+    // Decided on main 2026-12-22: a Vertretung can be planned for a
+    // Schulbegleiter whose invitation is open.
+    it("lets the admin pick a substitute whose invitation is open, and books them", async () => {
+      const invited = { ...INVITED, id: "profile-4", name: "Testperson Vier" };
+      const { user, onChanged } = renderDay({
+        assignments: assigned,
+        schoolAssistantOptions: [...SCHOOL_ASSISTANTS, invited],
+      });
+
+      await choose(user, "Vertretung");
+      await user.click(screen.getByRole("combobox"));
+      const option = await screen.findByRole("option", {
+        name: "Testperson Vier",
+      });
+      expect(option).not.toHaveAttribute("aria-disabled", "true");
+      await user.click(option);
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      expect(actions.createVertretungAction).toHaveBeenCalledWith(
+        expect.objectContaining({ substituteProfileId: "profile-4" }),
+      );
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Vertretung gespeichert.");
+    });
+
     it("picks a sick Schulbegleiter first and marks them, and never offers them as their own substitute", async () => {
       const { user } = renderDay({
         assignments: withAccounts,
@@ -726,6 +855,7 @@ describe("DayQuickAddSection", () => {
       });
 
       await choose(user, "Vertretung");
+      await pick(user, "Testperson Zwei");
       await user.click(screen.getByRole("button", { name: "Anlegen" }));
 
       expect(
@@ -785,6 +915,43 @@ describe("DayQuickAddSection", () => {
         DATE,
         { substituteProfileId: "profile-3" },
         "profile-1",
+      );
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Vertretung aktualisiert.");
+    });
+
+    // Clicking the chosen person in the field deselects them, so the field of
+    // an existing Vertretung can be emptied.
+    it("asks for the substitute when the admin empties the field, sends nothing, then saves the new choice", async () => {
+      const { user, onChanged } = renderDay({
+        vertretungen: [vertretungBlock("08:00", "12:00")],
+      });
+
+      await user.click(screen.getByRole("button", { name: "Testperson Zwei" }));
+      await screen.findByText("Vertretung bearbeiten");
+      const field = screen.getByRole("combobox");
+      expect(field).toHaveTextContent("Testperson Zwei");
+      await pick(user, "Testperson Zwei");
+      expect(field).toHaveTextContent("Wer vertritt?");
+      await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+      expect(
+        screen.getByText("Bitte den Vertreter wählen."),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Vertretung bearbeiten")).toBeInTheDocument();
+      expect(actions.updateVertretungAction).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+
+      await pick(user, "Testperson Eins");
+      await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+      expect(actions.updateVertretungAction).toHaveBeenCalledTimes(1);
+      expect(actions.updateVertretungAction).toHaveBeenCalledWith(
+        CHILD_ID,
+        DATE,
+        { substituteProfileId: "profile-1" },
+        null,
       );
       await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
       expect(toast.success).toHaveBeenCalledWith("Vertretung aktualisiert.");
@@ -878,6 +1045,258 @@ describe("DayQuickAddSection", () => {
     });
   });
 
+  // The day's sick day (decided 2026-12-21): its "Krank" label opens
+  // "Notiz bearbeiten", which sends the note with the version the calendar
+  // showed, so the server can refuse a save after someone else's change
+  // (tests/db/child-absence-note.test.ts). Its delete button is a separate
+  // control and asks first. Both name the day: the week shows up to seven.
+  describe("sick day: note and delete", () => {
+    const VERSION = "2026-10-22T06:30:00.000Z";
+    const sickDay: SerializedAbsence = {
+      id: "absence-1",
+      version: VERSION,
+      date: DATE,
+      note: "Fieber",
+    };
+    const EDIT = "Krank – Notiz bearbeiten (Donnerstag, 22.10.)";
+    const DELETE = "Krankheitstag löschen (Donnerstag, 22.10.)";
+    const CHANGED_SINCE =
+      "Die Notiz wurde inzwischen geändert. Bitte die Ansicht neu laden.";
+
+    async function openNote(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole("button", { name: EDIT }));
+      return screen.findByRole("dialog", { name: "Notiz bearbeiten" });
+    }
+
+    it("opens the note from the Krank label, and names both buttons with the day", async () => {
+      const { user } = renderDay({ absence: sickDay });
+
+      const label = screen.getByRole("button", { name: EDIT });
+      expect(label).toHaveTextContent("Krank");
+      expect(screen.getByRole("button", { name: DELETE })).toBeInTheDocument();
+      // Two separate controls, not one inside the other.
+      expect(label).not.toContainElement(
+        screen.getByRole("button", { name: DELETE }),
+      );
+
+      const dialog = await openNote(user);
+      expect(
+        within(dialog).getByText("Krankheitstag am 22.10.2026"),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue("Fieber");
+      expect(actions.deleteAbsenceAction).not.toHaveBeenCalled();
+    });
+
+    it("saves the changed note, trimmed, with the version it showed", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+
+      const dialog = await openNote(user);
+      const note = within(dialog).getByLabelText("Notiz");
+      await user.clear(note);
+      await user.type(note, "  Arzttermin  ");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Speichern" }),
+      );
+
+      expect(actions.updateAbsenceNoteAction).toHaveBeenCalledWith(
+        "absence-1",
+        { version: VERSION, note: "Arzttermin" },
+      );
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Notiz gespeichert.");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("clears the note when the text is removed", async () => {
+      const { user } = renderDay({ absence: sickDay });
+
+      const dialog = await openNote(user);
+      await user.clear(within(dialog).getByLabelText("Notiz"));
+      await user.type(within(dialog).getByLabelText("Notiz"), "   ");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Speichern" }),
+      );
+
+      expect(actions.updateAbsenceNoteAction).toHaveBeenCalledWith(
+        "absence-1",
+        { version: VERSION, note: null },
+      );
+    });
+
+    it("keeps the dialog open with the server's refusal and loads the calendar again", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+      actions.updateAbsenceNoteAction.mockResolvedValueOnce({
+        ok: false,
+        error: CHANGED_SINCE,
+      });
+
+      const dialog = await openNote(user);
+      await user.type(within(dialog).getByLabelText("Notiz"), ", Husten");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Speichern" }),
+      );
+
+      expect(
+        await within(dialog).findByText(CHANGED_SINCE),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue(
+        "Fieber, Husten",
+      );
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it("never saves the open text over the newer note the calendar loaded, and shows that note when opened again", async () => {
+      const { user, reload } = renderDay({ absence: sickDay });
+      actions.updateAbsenceNoteAction.mockResolvedValue({
+        ok: false,
+        error: CHANGED_SINCE,
+      });
+      const save = (dialog: HTMLElement) =>
+        user.click(within(dialog).getByRole("button", { name: "Speichern" }));
+
+      let dialog = await openNote(user);
+      await user.type(within(dialog).getByLabelText("Notiz"), ", Husten");
+      await save(dialog);
+      await within(dialog).findByText(CHANGED_SINCE);
+      // The calendar has loaded the newer note.
+      const newer = {
+        ...sickDay,
+        version: "2026-10-22T07:00:00.000Z",
+        note: "Arzttermin",
+      };
+      reload(newer);
+      await save(dialog);
+
+      // Both saves send the version the dialog opened with.
+      expect(
+        actions.updateAbsenceNoteAction.mock.calls.map(([, input]) => input),
+      ).toEqual([
+        { version: VERSION, note: "Fieber, Husten" },
+        { version: VERSION, note: "Fieber, Husten" },
+      ]);
+
+      await user.click(
+        within(dialog).getByRole("button", { name: "Abbrechen" }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      dialog = await openNote(user);
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue("Arzttermin");
+    });
+
+    it("saves nothing when cancelled, and starts again from the stored note", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+
+      let dialog = await openNote(user);
+      await user.type(within(dialog).getByLabelText("Notiz"), " und Husten");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Abbrechen" }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      dialog = await openNote(user);
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue("Fieber");
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      expect(actions.updateAbsenceNoteAction).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+    });
+
+    it("opens with an empty note for a sick day without one", async () => {
+      const { user } = renderDay({ absence: { ...sickDay, note: null } });
+
+      const dialog = await openNote(user);
+
+      expect(within(dialog).getByLabelText("Notiz")).toHaveValue("");
+    });
+
+    it("asks before deleting the sick day, and deletes it by its id once confirmed", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+
+      await user.click(screen.getByRole("button", { name: DELETE }));
+      const question = await screen.findByRole("dialog", {
+        name: "Krankheitstag löschen?",
+      });
+      expect(question).toHaveTextContent(
+        "Der Krankheitstag am Donnerstag, 22.10. wird mit seiner Notiz gelöscht.",
+      );
+      expect(actions.deleteAbsenceAction).not.toHaveBeenCalled();
+
+      await user.click(
+        within(question).getByRole("button", { name: "Löschen" }),
+      );
+
+      expect(actions.deleteAbsenceAction).toHaveBeenCalledWith("absence-1");
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Krankheitstag entfernt.");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("deletes nothing when the question is cancelled", async () => {
+      const { user, onChanged } = renderDay({
+        absence: { ...sickDay, note: null },
+      });
+
+      await user.click(screen.getByRole("button", { name: DELETE }));
+      const question = await screen.findByRole("dialog", {
+        name: "Krankheitstag löschen?",
+      });
+      expect(question).toHaveTextContent(
+        "Der Krankheitstag am Donnerstag, 22.10. wird gelöscht.",
+      );
+      await user.click(
+        within(question).getByRole("button", { name: "Abbrechen" }),
+      );
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(actions.deleteAbsenceAction).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+    });
+
+    it("shows the server's refusal to delete, keeps the question open and reports no change", async () => {
+      const { user, onChanged } = renderDay({ absence: sickDay });
+      actions.deleteAbsenceAction.mockResolvedValueOnce({
+        ok: false,
+        error: "Schon gelöscht.",
+      });
+
+      await user.click(screen.getByRole("button", { name: DELETE }));
+      const question = await screen.findByRole("dialog", {
+        name: "Krankheitstag löschen?",
+      });
+      await user.click(
+        within(question).getByRole("button", { name: "Löschen" }),
+      );
+
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith("Schon gelöscht."),
+      );
+      expect(question).toBeInTheDocument();
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+    });
+
+    it("is not offered on a Zuweisung", async () => {
+      const assignment: SerializedAssignment = {
+        id: "assignment-1",
+        profileId: "profile-1",
+        userId: null,
+        userName: "Testperson Eins",
+        weekday: WEEKDAY,
+        startTime: "00:00",
+        endTime: "23:59",
+        source: "plan",
+      };
+      renderDay({ assignments: [assignment] });
+
+      expect(screen.getByText("Testperson Eins")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Notiz bearbeiten/ }),
+      ).toBeNull();
+    });
+  });
+
   it("saves nothing when the admin goes back or closes the menu, and opens it again at the choice", async () => {
     const { user, onChanged } = renderDay({
       assignments: [
@@ -923,18 +1342,12 @@ describe("DayQuickAddSection", () => {
     };
     const absence: SerializedAbsence = {
       id: "absence-1",
+      version: "2026-10-01T08:00:00.000Z",
       date: DATE,
       note: null,
     };
 
     it.each([
-      [
-        "a sick day, by its id",
-        "Krank",
-        () =>
-          expect(actions.deleteAbsenceAction).toHaveBeenCalledWith("absence-1"),
-        "Krankheitstag entfernt.",
-      ],
       [
         "a Vertretung, by child, date and whom it replaces",
         "Testperson Zwei",
@@ -967,7 +1380,6 @@ describe("DayQuickAddSection", () => {
     });
 
     it.each([
-      ["a sick day", "Krank", actions.deleteAbsenceAction],
       ["a Vertretung", "Testperson Zwei", actions.deleteVertretungAction],
     ])(
       "shows the server's refusal to remove %s and reports no change",

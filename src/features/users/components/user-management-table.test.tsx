@@ -181,4 +181,34 @@ describe("UserManagementTable on a device set to New York time", () => {
       screen.getByText("Keine Admins oder Einladungen gefunden."),
     ).toBeInTheDocument();
   });
+
+  // "Hauptadmin" contains "admin", so the search can't pick out the plain
+  // Admins any more. The page lists only Admins and Hauptadmins; the
+  // Schulbegleiter row shows that the search still leaves out a role whose
+  // name lacks the word.
+  it('finds both Admins and Hauptadmins by "admin", and no Schulbegleiter', async () => {
+    const user = userEvent.setup();
+    const schulbegleiter = {
+      ...admin,
+      id: "user-3",
+      name: "Testperson Drei",
+      email: "drei@example.test",
+      role: Role.SCHOOL_ASSISTANT,
+    };
+    render(
+      <UserManagementTable
+        users={[hauptadmin, admin, schulbegleiter]}
+        invitations={[]}
+        ownerCount={1}
+        currentUser={{ id: hauptadmin.id, role: Role.OWNER }}
+      />,
+    );
+    expect(screen.getAllByText("Testperson Drei")).toHaveLength(2);
+
+    await user.type(screen.getByRole("searchbox"), "admin");
+
+    expect(screen.getAllByText("Testperson Zwei (Sie)")).toHaveLength(2);
+    expect(screen.getAllByText("Testperson Eins")).toHaveLength(2);
+    expect(screen.queryByText("Testperson Drei")).toBeNull();
+  });
 });

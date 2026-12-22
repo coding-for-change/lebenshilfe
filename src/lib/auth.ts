@@ -106,8 +106,8 @@ const advanced = {
   // over http (incl. dev:local on a LAN IP), where a Secure cookie is rejected.
   useSecureCookies: process.env.NODE_ENV === "production",
   // Rate limits are per client IP, read from X-Forwarded-For (Better Auth's
-  // default). That is trustworthy only because Caddy, our only ingress,
-  // replaces any client-sent X-Forwarded-For with the real peer address
+  // default). That is trustworthy only because the reverse proxy, our only
+  // ingress, replaces any client-sent X-Forwarded-For with the real peer address
   // (verified: a forged header is ignored). If a CDN or load balancer is ever
   // put in front, set advanced.ipAddress.trustedProxies to its ranges, or all
   // clients end up in one shared "no-trusted-ip" bucket. The audit log reads

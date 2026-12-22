@@ -28,7 +28,7 @@ function getClient(): S3Client {
     endpoint,
     credentials: { accessKeyId, secretAccessKey },
     forcePathStyle: true,
-    region: "auto", //r2 does not need region defined
+    region: "auto", // the S3 storage needs no region
   });
   return cachedClient;
 }

@@ -96,8 +96,15 @@ type FixedText<T extends string> =
  *
  * Only for fixed texts, such as start-up and configuration errors. Never for a
  * message built from values (a key, an ID, an address, the user's input),
- * however harmless they look: the type refuses a template string or a
- * variable, and that must not be worked around with a cast.
+ * however harmless they look. The type refuses a value of type `string`: a
+ * variable, a template string or a concatenation with a value in it.
+ *
+ * What it still accepts, and must not be used for data: a value whose type
+ * is a literal or a union of literals (`flag ? "a" : "b"`, an enum value), a
+ * cast to a literal type, and an explicit type argument (`<"x">`) with an
+ * `any` value. And the message can be changed after the error is made
+ * (`error.message = …`, as some code does to add context when it rethrows);
+ * the changed text is written too. Don't change it.
  */
 export class SafeMessageError<T extends string = string> extends Error {
   constructor(message: FixedText<T>) {
@@ -282,20 +289,33 @@ const MAX_WALK_DEPTH = 12;
 // graph (a request, a socket); past this many, an object is "[Object]".
 const MAX_WALK_OBJECTS = 2000;
 
-type WalkState = { path: object[]; objects: number };
+// What an object past MAX_WALK_OBJECTS is written as. Unlike pino's
+// "[Object]" for an object deeper than its depth limit, it says why.
+export const TOO_MANY_OBJECTS = "[too many objects]";
+
+type WalkState = {
+  path: object[];
+  objects: number;
+  // For JSON (the log): JSON writes what an object's toJSON returns, and a
+  // Map or Set as {}. Otherwise for the console, whose util.inspect shows an
+  // object's own fields and a Map's or Set's entries.
+  json: boolean;
+};
 
 /**
- * `value` with every error in it, up to MAX_WALK_DEPTH deep, replaced by
- * serializeError's safe form: in plain objects and arrays, in the entries
- * of a Map or Set, and in the own fields of a class instance. What holds an
- * error is copied: an array or Map or Set as one of its kind, an object as a
- * plain object of its own fields. What holds none is kept as it is, and so
- * are values that hold no fields (a Date, a Buffer). A reference back to an
- * object that contains it becomes "[Circular]", a field that cannot be read
- * "[unreadable]". Never throws.
+ * `value` as the console shows it, with every error in it, up to
+ * MAX_WALK_DEPTH deep, replaced by serializeError's safe form: in plain
+ * objects and arrays, in the entries of a Map or Set, and in the own fields
+ * of a class instance. What holds an error is copied: an array or Map or Set
+ * as one of its kind, an object as a plain object of its own fields, which
+ * util.inspect shows with the class's name (`Object [Holder] { … }`). What
+ * holds none is kept as it is, and so are values that hold no fields (a
+ * Date, a Buffer). A reference back to an object that contains it becomes
+ * "[Circular]", a field that cannot be read "[unreadable]", an object past
+ * the first MAX_WALK_OBJECTS TOO_MANY_OBJECTS. Never throws.
  */
 export function withSafeErrors(value: unknown): unknown {
-  return walk(value, 0, { path: [], objects: 0 });
+  return walk(value, 0, { path: [], objects: 0, json: false });
 }
 
 function walk(value: unknown, depth: number, state: WalkState): unknown {
@@ -308,9 +328,8 @@ function walk(value: unknown, depth: number, state: WalkState): unknown {
     return "[unreadable]";
   }
   if (state.path.includes(value)) return "[Circular]";
-  if (depth >= MAX_WALK_DEPTH || state.objects >= MAX_WALK_OBJECTS) {
-    return "[Object]";
-  }
+  if (depth >= MAX_WALK_DEPTH) return "[Object]";
+  if (state.objects >= MAX_WALK_OBJECTS) return TOO_MANY_OBJECTS;
   state.objects += 1;
   state.path.push(value);
   try {
@@ -329,6 +348,21 @@ function walkInside(value: object, depth: number, state: WalkState): unknown {
   if (Array.isArray(value)) {
     const items = value.map(safe);
     return items.some((item, index) => item !== value[index]) ? items : value;
+  }
+  if (state.json) {
+    // JSON writes what toJSON returns, so that is what is made safe: the
+    // fields toJSON leaves out stay out. A toJSON that throws makes the
+    // object "[unreadable]" (walk's catch).
+    const { toJSON } = value as { toJSON?: unknown };
+    if (typeof toJSON === "function") {
+      const json: unknown = toJSON.call(value, "");
+      if (json !== value) {
+        const safeJson = safe(json);
+        return safeJson === json ? value : safeJson;
+      }
+    }
+    // JSON writes a Map or Set as {}, whatever it holds.
+    if (value instanceof Map || value instanceof Set) return value;
   }
   if (value instanceof Map) {
     const entries = [...value].map(([key, item]) => [
@@ -359,6 +393,11 @@ function walkInside(value: object, depth: number, state: WalkState): unknown {
     return value;
   }
   const copy: Record<string, unknown> = {};
+  const className = classNameOf(value);
+  if (className !== undefined) {
+    // util.inspect then shows `Object [Holder] { … }`; JSON leaves it out.
+    Object.defineProperty(copy, Symbol.toStringTag, { value: className });
+  }
   fields.forEach(([key], index) => {
     // defineProperty: a field named "__proto__" stays a field.
     Object.defineProperty(copy, key, {
@@ -369,6 +408,16 @@ function walkInside(value: object, depth: number, state: WalkState): unknown {
     });
   });
   return copy;
+}
+
+// The name of an instance's class, when it is one and an identifier.
+function classNameOf(value: object): string | undefined {
+  const prototype = Object.getPrototypeOf(value) as {
+    constructor?: { name?: unknown };
+  } | null;
+  if (prototype === null || prototype === Object.prototype) return undefined;
+  const name = prototype.constructor?.name;
+  return typeof name === "string" && IDENTIFIER.test(name) ? name : undefined;
 }
 
 // Objects whose fields or entries the walk reads. Not binary data, whose
@@ -395,7 +444,7 @@ function holdsFields(value: object): boolean {
 export function safeLogObject(
   object: Record<string, unknown>,
 ): Record<string, unknown> {
-  const state: WalkState = { path: [object], objects: 1 };
+  const state: WalkState = { path: [object], objects: 1, json: true };
   const safe: Record<string, unknown> = {};
   for (const key of Object.keys(object)) {
     const value = object[key];

@@ -416,6 +416,43 @@ describe("errors anywhere in a line", () => {
     expect(nested.holders).toEqual([{ inner: { deeper: SAFE_REFUSAL } }]);
   });
 
+  it("writes what an object's toJSON returns, with the error in it made safe, never the fields it hides", () => {
+    // A library object that writes itself: toJSON leaves out a field.
+    class Hidden {
+      constructor(
+        readonly err: unknown,
+        readonly secretNote = "Diagnose: Sam Beispiel",
+      ) {}
+      toJSON(): unknown {
+        return { id: 1 };
+      }
+    }
+    class Shown extends Hidden {
+      toJSON() {
+        return { id: 2, err: this.err };
+      }
+    }
+    class Broken extends Hidden {
+      toJSON(): never {
+        throw new Error("sam@example.test");
+      }
+    }
+
+    logger.error({ h: new Hidden(refusal()) }, "hidden");
+    logger.error({ h: new Shown(refusal()) }, "shown");
+    logger.error({ h: new Broken(refusal()) }, "broken");
+
+    for (const line of lines) {
+      expectNoPersonalData(line);
+      expect(line).not.toContain("Diagnose");
+    }
+    expect(log.parsed().map((line) => line.h)).toEqual([
+      { id: 1 },
+      { id: 2, err: SAFE_REFUSAL },
+      "[unreadable]",
+    ]);
+  });
+
   it("keeps the message of a line that starts with null or undefined", () => {
     logger.error(null, "with null");
     logger.error(undefined, "with undefined");

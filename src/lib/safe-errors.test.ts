@@ -2,6 +2,7 @@ import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   SafeMessageError,
+  TOO_MANY_OBJECTS,
   errorText,
   safeMessageOf,
   serializeError,
@@ -75,9 +76,17 @@ describe("withSafeErrors in a Map, a Set and a class instance", () => {
     expect(inspect(safe, { depth: null })).not.toContain("testperson");
     expect(safe.byKey).toBeInstanceOf(Map);
     expect(safe.all).toBeInstanceOf(Set);
-    expect(safe.holder).toEqual({
+    expect({ ...(safe.holder as object) }).toEqual({
       inner: [expect.objectContaining({ type: "Error" })],
     });
+  });
+
+  it("shows a copied class instance with its class's name", () => {
+    const safe = withSafeErrors(new Holder(new Error(ADDRESS)));
+
+    expect(Object.prototype.toString.call(safe)).toBe("[object Holder]");
+    expect(inspect(safe)).toMatch(/^Object \[Holder\] \{/);
+    expect(JSON.stringify(safe)).toMatch(/^\{"inner":\{"type":"Error"/);
   });
 
   it("keeps what holds no error as it is, also binary data and dates", () => {
@@ -129,7 +138,8 @@ describe("withSafeErrors in a Map, a Set and a class instance", () => {
     expect(inspect(safeMany, { maxArrayLength: null })).not.toContain(
       "testperson",
     );
-    expect(safeMany.at(-1)).toBe("[Object]");
+    expect(safeMany.at(-1)).toBe(TOO_MANY_OBJECTS);
+    expect(TOO_MANY_OBJECTS).toBe("[too many objects]");
   });
 });
 
@@ -182,6 +192,12 @@ describe("serializeError", () => {
     expect(
       withDigest(`NEXT_REDIRECT;replace;/${ADDRESS};307;`),
     ).not.toHaveProperty("digest");
+    // Without an address: refused for the ";" and "/" alone.
+    expect(
+      withDigest("NEXT_REDIRECT;replace;/kinder/abc;307;"),
+    ).not.toHaveProperty("digest");
+    expect(withDigest("kinder/abc")).not.toHaveProperty("digest");
+    expect(withDigest("a;b")).not.toHaveProperty("digest");
     expect(withDigest("x".repeat(41))).not.toHaveProperty("digest");
     expect(withDigest(2866506665)).not.toHaveProperty("digest");
     expect(

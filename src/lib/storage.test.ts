@@ -274,6 +274,43 @@ describe("listObjectKeys", () => {
   });
 });
 
+describe("listObjects", () => {
+  const FOLDER = "signatures/monthly/user-1/";
+
+  it("lists every object under the folder with when it was last written, page after page", async () => {
+    const { listObjects } = await loadStorage();
+    const written = new Date("2026-11-30T09:15:00Z");
+    s3.send
+      .mockResolvedValueOnce({
+        Contents: [{ Key: `${FOLDER}2026-10.png`, LastModified: written }],
+        IsTruncated: true,
+        NextContinuationToken: "page-2",
+      })
+      // A store that does not say when, and an entry without a key.
+      .mockResolvedValueOnce({
+        Contents: [{ Key: `${FOLDER}2026-11.png` }, { LastModified: written }],
+        IsTruncated: false,
+      });
+
+    await expect(listObjects(FOLDER)).resolves.toEqual([
+      { key: `${FOLDER}2026-10.png`, lastModified: written },
+      { key: `${FOLDER}2026-11.png`, lastModified: null },
+    ]);
+    expect(
+      s3.send.mock.calls.map(([command]) => command.input.ContinuationToken),
+    ).toEqual([undefined, "page-2"]);
+  });
+
+  it("refuses a top-level folder, as listObjectKeys does", async () => {
+    const { listObjects } = await loadStorage();
+
+    await expect(listObjects("signatures/")).rejects.toThrow(
+      "Ungültiger Speicherpfad",
+    );
+    expect(s3.send).not.toHaveBeenCalled();
+  });
+});
+
 // The first bytes of a PNG file: its 8-byte signature and the start of the
 // IHDR chunk.
 const PNG = Buffer.from([

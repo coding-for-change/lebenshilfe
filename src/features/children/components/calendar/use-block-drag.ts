@@ -54,8 +54,11 @@ export function useBlockDrag(
       setDragOffset(offset);
     };
     const end = () => {
-      // The listeners go first: releasing the capture can fire
-      // lostpointercapture, which must not cancel a release.
+      // On a drop this runs inside the pointerup handler, and the listeners
+      // must be gone when that handler returns: right after it, the browser
+      // releases the capture itself and sends lostpointercapture (W3C Pointer
+      // Events, "Implicit release of pointer capture"), which must not cancel
+      // the drop. releasePointerCapture() below sends no event itself.
       target.removeEventListener("pointermove", onPointerMove);
       target.removeEventListener("pointerup", onPointerUp);
       target.removeEventListener("pointercancel", end);

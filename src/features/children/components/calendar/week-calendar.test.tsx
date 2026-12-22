@@ -1096,7 +1096,12 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     // Testperson Eins is assigned 08:00–10:00 on Mondays and all of
     // Thursday; on Monday Testperson Zwei recorded 08:00–09:00 only.
     assignments: [
-      { ...MONDAY_ZUWEISUNG, startTime: "08:00", endTime: "10:00" },
+      {
+        ...MONDAY_ZUWEISUNG,
+        userId: "user-Testperson Eins",
+        startTime: "08:00",
+        endTime: "10:00",
+      },
       { ...MONDAY_ZUWEISUNG, id: "assignment-thursday", weekday: 3 },
     ],
     workEvents: [
@@ -1147,9 +1152,11 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     );
     expect(details.getByText("Testperson Eins")).toBeInTheDocument();
     expect(details.getByText("08:00–10:00")).toBeInTheDocument();
-    expect(details.getByText(/^Ohne Eintrag:/)).toHaveTextContent(
-      "Ohne Eintrag: 09:00–10:00 Uhr (1:00 h)",
-    );
+    // Named per Schulbegleiter, not once more for the block.
+    expect(
+      details.getByText(/^Ohne Eintrag von Testperson Eins:/),
+    ).toHaveTextContent("Ohne Eintrag von Testperson Eins: 08:00–10:00 Uhr");
+    expect(details.queryByText(/^Ohne Eintrag:/)).toBeNull();
   });
 
   it("warns about a second Schulbegleiter without an entry, though the first one's entry fills the block", async () => {
@@ -1201,7 +1208,10 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     expect(
       within(block).getByRole("img", { name: "Abweichung" }),
     ).toBeVisible();
-    expect(block).toHaveTextContent("Ohne Eintrag: 09:00–10:00 Uhr (1:00 h)");
+    expect(block).toHaveTextContent(
+      "Ohne Eintrag von Testperson Eins: 08:00–10:00 Uhr",
+    );
+    expect(block).not.toHaveTextContent("Ohne Eintrag:");
     expect(within(block).queryByText("Testperson Eins")).toBeNull();
   });
 });

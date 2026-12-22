@@ -167,31 +167,23 @@ export function DeviationAlert() {
 }
 
 /**
- * The red lines of a box's details, from its fills: "Ohne Eintrag:
- * 10:00–11:00 Uhr (1:00 h)" for planned time that is over without an entry,
- * "Nicht geplant: …" for time recorded outside the Stundenplan.
+ * The red line of a box's details for time recorded outside the
+ * Stundenplan: "Nicht geplant: 12:00–13:00 Uhr (1:00 h)". Planned time
+ * without an entry is named per Schulbegleiter instead ("Ohne Eintrag von
+ * …", child calendar).
  */
 export function FillDeviationLines({ fills }: { fills: Fill[] }) {
-  const of = (kind: FillKind) =>
-    fills
-      .filter((f) => f.kind === kind)
-      .map((f) => ({ start: f.start, end: f.end }));
-  const missing = of("planMissing");
-  const unplanned = of("entryOnly");
-  const line = (label: string, list: Span[]) => (
-    <div className="text-xs font-medium text-red-600 dark:text-red-400">
-      {label}:{" "}
-      <span className="tabular-nums">
-        {list.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr (
-        {formatDuration(list)})
-      </span>
-    </div>
-  );
-  if (missing.length === 0 && unplanned.length === 0) return null;
+  const unplanned = fills
+    .filter((f) => f.kind === "entryOnly")
+    .map((f) => ({ start: f.start, end: f.end }));
+  if (unplanned.length === 0) return null;
   return (
-    <div className="flex flex-col gap-0.5">
-      {missing.length > 0 ? line("Ohne Eintrag", missing) : null}
-      {unplanned.length > 0 ? line("Nicht geplant", unplanned) : null}
+    <div className="text-xs font-medium text-red-600 dark:text-red-400">
+      Nicht geplant:{" "}
+      <span className="tabular-nums">
+        {unplanned.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr (
+        {formatDuration(unplanned)})
+      </span>
     </div>
   );
 }

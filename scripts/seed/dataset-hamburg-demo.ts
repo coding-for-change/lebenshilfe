@@ -1,8 +1,10 @@
 import { EventType, Role } from "../../src/generated/prisma";
 import type { SeedDataset } from "./types";
 
-// Public demo dataset (demo-lebenshilfe.codingforchange.com). Everything here is
-// invented; no real child, family or employee appears in it.
+// Public demo dataset, seeded only into an empty demo database
+// (scripts/seed/demo.ts). Everything here is invented; no real child, family or
+// employee appears in it. The accounts' password is not here: it comes from the
+// DEMO_ACCOUNT_PASSWORD secret.
 //
 // It differs from the development dataset on purpose. Munich's data exists to
 // break things — half-filled records, missing Schweigepflichtsentbindungen,
@@ -16,7 +18,6 @@ import type { SeedDataset } from "./types";
 // control. Do not use a real Lebenshilfe domain here: the demo runs with a live
 // Resend key, so anything the app sends would reach a real inbox.
 
-const PASSWORD = "Demo-Hamburg-2026!";
 const AT = "@demo.codingforchange.com";
 
 const NELE = `nele.carstens${AT}`;
@@ -60,37 +61,31 @@ export const hamburgDemoDataset: SeedDataset = {
   users: [
     {
       email: `leitung${AT}`,
-      password: PASSWORD,
       name: "Katrin Hansen",
       role: Role.OWNER,
     },
     {
       email: `koordination${AT}`,
-      password: PASSWORD,
       name: "Sven Dittmer",
       role: Role.ADMIN,
     },
     {
       email: NELE,
-      password: PASSWORD,
       name: "Nele Carstens",
       role: Role.SCHOOL_ASSISTANT,
     },
     {
       email: JANNIK,
-      password: PASSWORD,
       name: "Jannik Rohde",
       role: Role.SCHOOL_ASSISTANT,
     },
     {
       email: SOPHIE,
-      password: PASSWORD,
       name: "Sophie Lindner",
       role: Role.SCHOOL_ASSISTANT,
     },
     {
       email: TOBIAS,
-      password: PASSWORD,
       name: "Tobias Mahnke",
       role: Role.SCHOOL_ASSISTANT,
     },

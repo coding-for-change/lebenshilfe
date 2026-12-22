@@ -9,9 +9,9 @@ import { EventType, Role } from "../../src/generated/prisma";
 // today and the same dataset seeded in six months both produce "last week" and
 // "yesterday", which is what keeps a long-running demo looking current.
 
+/** An account. All accounts of a seed run share one password (insertDataset). */
 export type SeedUser = {
   email: string;
-  password: string;
   name: string;
   role: Role;
 };

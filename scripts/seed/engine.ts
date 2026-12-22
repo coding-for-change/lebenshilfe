@@ -9,9 +9,11 @@ import {
 import type { SeedDataset, SeedUser } from "./types";
 
 // Inserts a SeedDataset. Everything that used to be hardcoded in scripts/seed.ts
-// lives here; the datasets carry only content. Re-running is safe: wipe() removes
-// exactly the rows this dataset owns (matched by its own ids and emails) and
-// leaves anything else — notably a real person invited into the demo — alone.
+// lives here; the datasets carry only content. It only inserts: it deletes
+// nothing and changes only rows it has just created. The development seed
+// (scripts/seed.ts) removes its dataset's earlier rows itself before it calls
+// insertDataset(); the demo seed (scripts/seed/demo.ts) runs only into an
+// empty database.
 
 const TODAY = (() => {
   const d = new Date();
@@ -45,8 +47,7 @@ function nthWeekdayBefore(n: number): Date {
 // password is hashed the same way a real registration hashes it — and so the
 // invitation-required hook in src/lib/auth.ts is exercised instead of bypassed.
 // That hook is why each user needs a throwaway invitation first.
-async function createUserViaAuth(user: SeedUser) {
-  await prisma.invitation.deleteMany({ where: { email: user.email } });
+async function createUserViaAuth(user: SeedUser, password: string) {
   await prisma.invitation.create({
     data: {
       email: user.email,
@@ -58,10 +59,8 @@ async function createUserViaAuth(user: SeedUser) {
   });
 
   if (user.role === Role.SCHOOL_ASSISTANT) {
-    await prisma.schoolAssistantProfile.upsert({
-      where: { email: user.email },
-      update: { name: user.name },
-      create: {
+    await prisma.schoolAssistantProfile.create({
+      data: {
         email: user.email,
         name: user.name,
         status: SchulbegleiterStatus.INVITATION_PENDING,
@@ -78,7 +77,7 @@ async function createUserViaAuth(user: SeedUser) {
     },
     body: JSON.stringify({
       email: user.email,
-      password: user.password,
+      password,
       name: user.name,
     }),
   });
@@ -97,60 +96,6 @@ async function createUserViaAuth(user: SeedUser) {
   });
 }
 
-async function wipe(d: SeedDataset) {
-  console.log("Wiping previous seed data…");
-  const emails = [...d.users.map((u) => u.email), d.pendingInvitation.email];
-  const childIds = d.children.map((c) => c.id);
-  const workshopIds = d.workshops.map((w) => w.id);
-
-  await prisma.event.deleteMany({ where: { user: { email: { in: emails } } } });
-  await prisma.monthlyReport.deleteMany({
-    where: { user: { email: { in: emails } } },
-  });
-  await prisma.childAssignment.deleteMany({
-    where: { profile: { email: { in: emails } } },
-  });
-  await prisma.childAbsence.deleteMany({
-    where: { childId: { in: childIds } },
-  });
-  await prisma.childVertretung.deleteMany({
-    where: { childId: { in: childIds } },
-  });
-  await prisma.schedule.deleteMany({ where: { childId: { in: childIds } } });
-  await prisma.child.deleteMany({ where: { id: { in: childIds } } });
-  // Pools point at a school and a Kostenträger without a cascade, and demo users create
-  // pools on the dataset's schools: without this the school delete below fails (P2003) and
-  // the container never starts. Children, events and profiles in such a pool lose the
-  // reference by themselves (onDelete: SetNull).
-  await prisma.pool.deleteMany({
-    where: {
-      OR: [
-        { schoolId: { in: d.schools.map((s) => s.id) } },
-        { kostentraegerId: { in: d.kostentraeger.map((k) => k.id) } },
-      ],
-    },
-  });
-  await prisma.school.deleteMany({
-    where: { id: { in: d.schools.map((s) => s.id) } },
-  });
-  // HolidayPlanEntry rows cascade when their plan is removed.
-  await prisma.holidayPlan.deleteMany({
-    where: { id: { in: d.holidayPlans.map((p) => p.id) } },
-  });
-  await prisma.kostentraeger.deleteMany({
-    where: { id: { in: d.kostentraeger.map((k) => k.id) } },
-  });
-  await prisma.workshopAttendance.deleteMany({
-    where: { workshop: { id: { in: workshopIds } } },
-  });
-  await prisma.workshop.deleteMany({ where: { id: { in: workshopIds } } });
-  await prisma.schoolAssistantProfile.deleteMany({
-    where: { email: { in: emails } },
-  });
-  await prisma.invitation.deleteMany({ where: { email: { in: emails } } });
-  await prisma.user.deleteMany({ where: { email: { in: emails } } });
-}
-
 /** Maps Schulbegleiter email → SchoolAssistantProfile id. */
 async function profileIdsByEmail(emails: string[]) {
   const profiles = await prisma.schoolAssistantProfile.findMany({
@@ -160,13 +105,19 @@ async function profileIdsByEmail(emails: string[]) {
   return Object.fromEntries(profiles.map((p) => [p.email, p.id]));
 }
 
-export async function runSeed(d: SeedDataset) {
-  await wipe(d);
-
+/**
+ * Inserts the dataset. Every account gets `password`. The summary at the end
+ * lists the accounts, and their password only with `showPassword` (the
+ * development seed; the demo's password is a secret).
+ */
+export async function insertDataset(
+  d: SeedDataset,
+  { password, showPassword }: { password: string; showPassword: boolean },
+) {
   console.log(`Creating users via Better Auth (${d.label})…`);
   for (const u of d.users) {
     console.log(`  • ${u.role.padEnd(18)} ${u.email}`);
-    await createUserViaAuth(u);
+    await createUserViaAuth(u, password);
   }
 
   const created = await prisma.user.findMany({
@@ -430,7 +381,11 @@ export async function runSeed(d: SeedDataset) {
 
   console.log(`\n=========== SEED COMPLETE (${d.label}) ===========`);
   for (const u of d.users) {
-    console.log(`${u.role.padEnd(18)} ${u.email.padEnd(38)} pw: ${u.password}`);
+    console.log(
+      showPassword
+        ? `${u.role.padEnd(18)} ${u.email.padEnd(38)} pw: ${password}`
+        : `${u.role.padEnd(18)} ${u.email}`,
+    );
   }
   console.log(
     `PENDING (no login)  ${d.pendingInvitation.email.padEnd(38)} (invitation only)`,
@@ -440,11 +395,18 @@ export async function runSeed(d: SeedDataset) {
   );
 }
 
-export async function seedMain(dataset: SeedDataset) {
+/** A seed that refuses to run, with a message for whoever reads the log. */
+export class SeedRefusal extends Error {}
+
+/**
+ * Runs a seed script's work and disconnects. A failure sets exit code 1: a
+ * refusal prints its message, any other error its stack.
+ */
+export async function runSeedScript(work: () => Promise<void>) {
   try {
-    await runSeed(dataset);
+    await work();
   } catch (err) {
-    console.error(err);
+    console.error(err instanceof SeedRefusal ? err.message : err);
     process.exitCode = 1;
   } finally {
     await prisma.$disconnect();

@@ -1,7 +1,8 @@
 # Demo-Instanz (Lebenshilfe Demo-Anwendung)
 
-Öffentliche Schau-Umgebung unter **https://demo-lebenshilfe.codingforchange.com**.
-Gleiche Codebasis wie die Produktion, anderes Branding, erfundene Daten.
+Öffentliche Schau-Umgebung. Gleiche Codebasis wie die Produktion, anderes
+Branding, erfundene Beispieldaten. Die Adresse steht in infra-v2 (Rolle
+`lebenshilfe_demo`), nicht hier.
 
 ## Warum kein eigenes Repo
 
@@ -14,6 +15,7 @@ gepflegt werden. Stattdessen trägt eine Codebasis mehrere Mandanten:
 | Welches Preset    | Build-Argument `NEXT_PUBLIC_ORG`                 |
 | Daten             | `scripts/seed/dataset-*.ts`                      |
 | Einfügelogik      | `scripts/seed/engine.ts` (für alle dieselbe)     |
+| Demo-Seed         | `scripts/seed-demo.ts`, `scripts/seed/demo.ts`   |
 | Deployment        | `.github/workflows/deploy-demo.yml`              |
 
 Eine weitere Lebenshilfe kostet damit: ein Preset, ein Logo in `public/`,
@@ -53,34 +55,57 @@ Build-Argumente kommen aus `.config/secrets.yml` (Repo-Secret
 Wert im Vault von infra-v2 sein) und `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`. Alle
 Laufzeit-Secrets liegen in infra-v2.
 
-## Zugangsdaten
+## Daten bleiben erhalten
 
-Werden bei jedem Seed-Lauf ins Container-Log geschrieben (Grafana/Loki:
-`{job="app", app="lebenshilfe-demo"}`). Passwort für alle Demo-Konten: `Demo-Hamburg-2026!`
+Der Startbefehl in infra-v2 führt bei jedem Containerstart, also bei jedem Deploy
+und jedem Neustart, erst `prisma migrate deploy` aus, dann
+`ALLOW_DEMO_SEED=true … npx -y tsx scripts/seed-demo.ts`, dann den Server.
 
-| Rolle            | Konto                                   |
-| ---------------- | --------------------------------------- |
-| Leitung (OWNER)  | `leitung@demo.codingforchange.com`      |
-| Koordination     | `koordination@demo.codingforchange.com` |
-| Schulbegleitung  | `nele.carstens@demo.codingforchange.com` u. a. |
+Der Seed schreibt **nur in eine vollständig leere Datenbank**. Sobald irgendeine
+Tabelle der App eine Zeile hat (alle Tabellen außer `_prisma_migrations`; die
+Liste kommt aus der Datenbank selbst), ändert er nichts, schreibt
+`Demo database already has data; seed skipped.` ins Log und endet mit Code 0,
+damit der Server startet. Deploys und Neustarts lassen die Daten der Demo also
+genau so, wie sie sind: Konten, Kinder, Einträge, alles. Nur Migrationen ändern
+das Schema.
+
+Es gibt keinen Schalter, der eine Datenbank mit Daten löscht oder zurücksetzt.
+
+## Konten
+
+Die Beispielkonten des Seeds (Leitung, Koordination, Schulbegleitungen) wurden am
+2026-12-22 in der laufenden Demo gelöscht; ihre Zugangsdaten gelten nicht mehr.
+Wer die Demo zeigen will, wird von einem Admin der Demo eingeladen
+(*Benutzerverwaltung → Einladen*). Die Mail geht über Resend von
+`info@codingforchange.com` raus.
+
+Ein neuer Seed legt die Beispielkonten wieder an, mit dem Passwort aus dem Secret
+`DEMO_ACCOUNT_PASSWORD` (siehe unten). Das Passwort steht nirgends im Repo und
+nicht im Log; der Seed schreibt nur die E-Mail-Adressen der Konten ins Log.
 
 **Admin- und Leitungskonten brauchen 2FA** (`src/lib/auth-guards.ts`). Beim
 ersten Login führt die App durch die Einrichtung mit einer Authenticator-App.
-Wer nur klicken möchte, nimmt ein Schulbegleitungs-Konto — dort entfällt das.
 
-## Daten zurücksetzen
+## Demo neu aufsetzen
 
-Der Seed läuft bei jedem Containerstart, also bei jedem Deploy, bevor der neue
-Slot Traffic bekommt.
+Nur bewusst und nur durch die Infrastruktur, nie durch einen Deploy:
 
-`wipe()` in `scripts/seed/engine.ts` löscht nur Zeilen, die der Datensatz selbst
-besitzt (eigene IDs, eigene E-Mail-Adressen). Ein echter Mensch, der in die Demo
-eingeladen wurde, behält sein Konto über den Reset hinweg.
+1. Die Datenbank `lebenshilfe_demo` vollständig leeren (alle Tabellen der App;
+   die Migrationshistorie darf bleiben). Danach gehen alle Daten der Demo
+   verloren, auch die eingeladener Personen.
+2. `DEMO_ACCOUNT_PASSWORD` in die Umgebung des Demo-Containers setzen (Vault von
+   infra-v2), 12 bis 128 Zeichen wie jedes Passwort der App.
+3. Deployen oder den Container neu starten. Der Seed füllt die leere Datenbank.
 
-## Jemanden einladen
+Fehlt das Passwort oder ist es zu kurz oder zu lang, verweigert der Seed eine
+leere Datenbank mit einer klaren Meldung, schreibt nichts, und der Container
+startet nicht. Bricht der Seed mittendrin ab (etwa weil der Passwort-Check von
+Better Auth das Passwort als geleakt ablehnt), ist die Datenbank nicht mehr
+leer: Vor dem nächsten Versuch wieder Schritt 1, sonst überspringt der nächste
+Start den Seed und die Demo bleibt halb gefüllt.
 
-Als Admin in der Demo über *Benutzerverwaltung → Einladen*. Die Mail geht über
-Resend von `info@codingforchange.com` raus.
+Ohne `ALLOW_DEMO_SEED=true` verweigert der Seed immer, damit eine leere
+Datenbank einer echten Instanz nie die Demo-Konten bekommt.
 
 ## Was hier nicht hingehört
 
@@ -90,8 +115,7 @@ Resend von `info@codingforchange.com` raus.
   `demo.codingforchange.com`, einer Domain, die uns gehört. Die Instanz läuft mit
   einem echten Resend-Key; eine Adresse `@lebenshilfe.de` würde Post an die
   Bundesvereinigung schicken.
-- **Produktions-Secrets.** Siehe oben.
+- **Produktions-Secrets und Passwörter.** Siehe oben.
 
-Die Demo ist öffentlich erreichbar und die Zugangsdaten stehen in diesem
-Dokument — wer die URL kennt, kommt rein. Deshalb `robots.txt: Disallow` und
+Die Demo ist öffentlich erreichbar. Deshalb `robots.txt: Disallow` und
 `noindex` (siehe `src/app/robots.ts`), und deshalb nur erfundene Daten.

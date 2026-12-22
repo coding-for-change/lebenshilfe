@@ -7,7 +7,8 @@ import type { SeedDataset } from "./types";
 // exercise the UI, not to look tidy. The demo dataset
 // (dataset-hamburg-demo.ts) makes the opposite trade.
 
-const PASSWORD = "Lebenshilfe-Dev-2026!";
+/** The password of every account of the development seed. */
+export const DEV_PASSWORD = "Lebenshilfe-Dev-2026!";
 
 const ANNA = "anna.schmidt@lebenshilfe.de";
 const BEN = "ben.weber@lebenshilfe.de";
@@ -29,31 +30,26 @@ export const muenchenDataset: SeedDataset = {
   users: [
     {
       email: "owner@lebenshilfe.de",
-      password: PASSWORD,
       name: "Olivia Owner",
       role: Role.OWNER,
     },
     {
       email: "admin@lebenshilfe.de",
-      password: PASSWORD,
       name: "System Admin",
       role: Role.ADMIN,
     },
     {
       email: ANNA,
-      password: PASSWORD,
       name: "Anna Schmidt",
       role: Role.SCHOOL_ASSISTANT,
     },
     {
       email: BEN,
-      password: PASSWORD,
       name: "Ben Weber",
       role: Role.SCHOOL_ASSISTANT,
     },
     {
       email: CLARA,
-      password: PASSWORD,
       name: "Clara Becker",
       role: Role.SCHOOL_ASSISTANT,
     },

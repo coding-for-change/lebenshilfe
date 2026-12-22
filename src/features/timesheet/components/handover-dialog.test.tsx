@@ -13,7 +13,7 @@ import {
 } from "../../../../tests/setup-dom";
 import type { VertretungDay } from "./timesheet-shell";
 import { HandoverDialog } from "./handover-dialog";
-import { HANDOVER_OUTDATED } from "../handover-as-shown";
+import { HANDOVER_OUTDATED, HANDOVER_TOO_FAR_BACK } from "../handover-as-shown";
 
 // The hand-over: the teacher checks the Schulbegleiter's month on the phone and
 // signs it, which locks the month. The real signature dialog is used, so the
@@ -293,6 +293,30 @@ describe("HandoverDialog: the month the teacher signs", () => {
     expect(total("Direkt")).toBe("0h");
   });
 
+  it("says one entry and one sick day in the singular, up to the end", async () => {
+    submitMonthlyReport.mockResolvedValue({ ok: true, data: undefined });
+    const user = userEvent.setup();
+    const sickDay = [entry("e5", "2026-11-05", "SICK", null)];
+    renderDialog({ events: sickDay });
+    await user.type(screen.getByLabelText("Name Lehrkraft"), "Frau Muster");
+    await user.click(
+      screen.getByRole("button", { name: "Weiter zur Unterschrift" }),
+    );
+
+    expect(signatureDialog()).toHaveAccessibleDescription(
+      "1 Eintrag · 0h Arbeit · 1 Krankentag",
+    );
+    await drawSignature();
+    await user.click(
+      within(signatureDialog()).getByRole("button", { name: "Bestätigen" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("1 Eintrag wurde von Frau Muster unterschrieben."),
+      ).toBeVisible(),
+    );
+  });
+
   it("lists every day of the month, with what was recorded on it", () => {
     renderDialog();
 
@@ -406,32 +430,44 @@ describe("HandoverDialog: the month the teacher signs", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it("closes and loads the month again when an entry changed since it was shown, so the teacher checks the new total", async () => {
-    submitMonthlyReport.mockResolvedValue({
-      ok: false,
-      error: HANDOVER_OUTDATED,
-    });
-    const user = userEvent.setup();
-    const { onOpenChange } = renderDialog();
-    await user.type(screen.getByLabelText("Name Lehrkraft"), "Frau Muster");
-    await user.click(
-      screen.getByRole("button", { name: "Weiter zur Unterschrift" }),
-    );
-    await drawSignature();
-    await user.click(
-      within(signatureDialog()).getByRole("button", { name: "Bestätigen" }),
-    );
+  // The server refuses a month whose entries are not the ones the page
+  // loaded (#524), and names a month too far back for the page as such.
+  it.each([
+    ["an entry changed since the page loaded it", HANDOVER_OUTDATED],
+    ["the month is too far back for the page", HANDOVER_TOO_FAR_BACK],
+  ])(
+    "closes and loads the month again when %s, and keeps the teacher's name",
+    async (_, error) => {
+      submitMonthlyReport.mockResolvedValue({ ok: false, error });
+      const user = userEvent.setup();
+      const dialog = renderDialog();
+      await user.type(screen.getByLabelText("Name Lehrkraft"), "Frau Muster");
+      await user.click(
+        screen.getByRole("button", { name: "Weiter zur Unterschrift" }),
+      );
+      await drawSignature();
+      await user.click(
+        within(signatureDialog()).getByRole("button", { name: "Bestätigen" }),
+      );
 
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(HANDOVER_OUTDATED),
-    );
-    expect(toast.success).not.toHaveBeenCalled();
-    expect(
-      screen.queryByRole("dialog", { name: "November 2026" }),
-    ).not.toBeInTheDocument();
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(refresh).toHaveBeenCalledTimes(1);
-  });
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(error));
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(
+        screen.queryByRole("dialog", { name: "November 2026" }),
+      ).not.toBeInTheDocument();
+      expect(dialog.onOpenChange).toHaveBeenCalledWith(false);
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      // Opened again: the teacher signs anew, under the name typed before.
+      dialog.reopen();
+      expect(screen.getByLabelText("Name Lehrkraft")).toHaveValue(
+        "Frau Muster",
+      );
+      expect(
+        screen.getByRole("button", { name: "Weiter zur Unterschrift" }),
+      ).toBeEnabled();
+    },
+  );
 
   it("forgets the teacher's name when it is cancelled", async () => {
     const user = userEvent.setup();

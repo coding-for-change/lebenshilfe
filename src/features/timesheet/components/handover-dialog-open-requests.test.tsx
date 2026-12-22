@@ -110,6 +110,7 @@ describe("the hand-over dialog with open requests (F11)", () => {
           onViewDateChange={() => {}}
           onSelectDay={() => {}}
           events={[]}
+          loadedFrom={new Date("2026-06-01T00:00:00.000Z")}
           lockedMonths={new Set()}
           openRequests={[
             { date: "2026-10-31" },

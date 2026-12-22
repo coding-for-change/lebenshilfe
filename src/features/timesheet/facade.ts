@@ -50,7 +50,11 @@ import {
   softDeleteEventById,
   uploadSignature,
 } from "./services";
-import { isMonthOverInBerlin, parseIsoDate } from "@/lib/dates";
+import {
+  isMonthOverInBerlin,
+  parseIsoDate,
+  todayBerlinUtcMidnight,
+} from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
@@ -63,9 +67,11 @@ import {
 import { openRequestsMessage } from "./open-requests";
 import {
   HANDOVER_OUTDATED,
+  HANDOVER_TOO_FAR_BACK,
   isMonthAsShown,
   type ShownMonthEntry,
 } from "./handover-as-shown";
+import { isMonthBeforeLoaded, loadedRange } from "./loaded-range";
 import {
   overlapRefusal,
   placeOfSlot,
@@ -184,7 +190,9 @@ async function assertNothingOpenInMonth(
  * Refuses the hand-over when the month's live entries are no longer the ones
  * the dialog counted, each in the version it showed (#524): one was added,
  * withdrawn, deleted or changed since. The teacher signs only the month as
- * it was shown, even when a change leaves the total as it was.
+ * it was shown, even when a change leaves the total as it was. For a month
+ * before the range the start page loads, the dialog can't have shown its
+ * entries, and the refusal says so instead.
  */
 async function assertMonthAsShown(
   userId: string,
@@ -195,7 +203,12 @@ async function assertMonthAsShown(
 ) {
   const stored = await listEntryVersionsInMonth(userId, year, month, db);
   if (!isMonthAsShown(stored, shown)) {
-    throw new UserError(HANDOVER_OUTDATED);
+    const { start } = loadedRange(todayBerlinUtcMidnight());
+    throw new UserError(
+      isMonthBeforeLoaded(year, month, start)
+        ? HANDOVER_TOO_FAR_BACK
+        : HANDOVER_OUTDATED,
+    );
   }
 }
 

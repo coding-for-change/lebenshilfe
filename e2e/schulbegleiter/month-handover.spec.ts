@@ -210,13 +210,13 @@ test("the teacher's signature is refused when an entry changed after the hand-ov
   const userId = seeded.schulbegleiter.id;
   expect(await prisma.monthlyReport.count({ where: { userId } })).toBe(0);
 
-  // Opened again, it shows the month as it is now, and the teacher signs
-  // that.
+  // Opened again, it shows the month as it is now, still with the teacher's
+  // name, and the teacher signs that.
   await handOver.click();
-  await handover.getByLabel("Name Lehrkraft").fill("Frau Meier");
+  await expect(handover.getByLabel("Name Lehrkraft")).toHaveValue("Frau Meier");
   await toSignature.click();
   await expect(signing).toHaveAccessibleDescription(
-    "1 Einträge · 4h 30m Arbeit · 0 Krankentage",
+    "1 Eintrag · 4h 30m Arbeit · 0 Krankentage",
   );
   await signDialog(page, month);
   await expect(page.getByText("Monat freigegeben.")).toBeVisible();

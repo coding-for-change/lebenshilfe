@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
 import { lockChildren } from "@/lib/entry-overlap";
@@ -11,7 +11,10 @@ import {
   submitMonthlyReportAction,
 } from "@/features/timesheet/actions";
 import { deleteWorkEventAsAdminAction } from "@/features/children/actions";
-import { HANDOVER_OUTDATED } from "@/features/timesheet/handover-as-shown";
+import {
+  HANDOVER_OUTDATED,
+  HANDOVER_TOO_FAR_BACK,
+} from "@/features/timesheet/handover-as-shown";
 import { actAs, type TestUser } from "../session";
 import { describeInEachTimeZone } from "../time-zone";
 import {
@@ -250,6 +253,50 @@ describeDb("the hand-over signs the month as it was shown (#524)", () => {
           entries: all.filter((entry) => entry.id !== last.id),
         }),
       ).toEqual(OUTDATED);
+    });
+  });
+
+  // The start page loads the entries from the first day of the month six
+  // months back (loadedRange). At 00:30 on 1 December in Berlin that is
+  // 1 June, while UTC still has 30 November. The dialog of an older month
+  // shows none of its entries, so a hand-over of it is refused, and the
+  // refusal says why rather than that something changed.
+  describeInEachTimeZone("for a month too far back for the page", () => {
+    beforeEach(async () => {
+      await signedEntry({
+        userId: sb.id,
+        childId: child.id,
+        date: "2026-05-04",
+      });
+      await signedEntry({
+        userId: sb.id,
+        childId: child.id,
+        date: "2026-06-01",
+      });
+      vi.useFakeTimers({
+        toFake: ["Date"],
+        now: new Date("2026-11-30T23:30:00.000Z"),
+      });
+      actAs(sb);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("refuses May, before the page's first day, as too far back", async () => {
+      expect(
+        await submitMonthlyReportAction({ ...november, month: 5, entries: [] }),
+      ).toEqual({ ok: false, error: HANDOVER_TOO_FAR_BACK });
+      expect(await prisma.monthlyReport.count()).toBe(0);
+      expect(uploadSignaturePng).not.toHaveBeenCalled();
+    });
+
+    it("refuses June, the page's first month, as changed", async () => {
+      expect(
+        await submitMonthlyReportAction({ ...november, month: 6, entries: [] }),
+      ).toEqual(OUTDATED);
+      expect(await prisma.monthlyReport.count()).toBe(0);
     });
   });
 });

@@ -20,7 +20,7 @@ import { SignaturePadDialog } from "./signature-pad-dialog";
 import { submitMonthlyReportAction } from "../actions";
 import { entriesAwaitingConfirmationMessage } from "../entries-awaiting-confirmation";
 import { openRequestsMessage } from "../open-requests";
-import { HANDOVER_OUTDATED } from "../handover-as-shown";
+import { HANDOVER_OUTDATED, HANDOVER_TOO_FAR_BACK } from "../handover-as-shown";
 import { entryVersion } from "@/lib/entry-version";
 import {
   MONTHS_LONG,
@@ -165,12 +165,15 @@ export function HandoverDialog({
       const message =
         e instanceof Error ? e.message : "Freigabe fehlgeschlagen.";
       toast.error(message);
-      if (message === HANDOVER_OUTDATED) {
-        // An entry of the month changed after the page loaded it, and nothing
+      if (message === HANDOVER_OUTDATED || message === HANDOVER_TOO_FAR_BACK) {
+        // The month's entries are not the ones the page loaded, and nothing
         // was signed. The dialog closes and the page loads the month again,
-        // so the teacher checks the new total when it is opened again.
+        // so the teacher checks the new total when it is opened again (or
+        // the month view says it is too far back). The signature goes, as it
+        // must cover the new total; the teacher's name stays.
         setSigOpen(false);
-        handleOpenChange(false);
+        setStage("intro");
+        onOpenChange(false);
         router.refresh();
       }
     } finally {
@@ -369,8 +372,9 @@ export function HandoverDialog({
                 {MONTHS_LONG[month - 1]} {year} freigegeben
               </p>
               <p className="text-sm text-muted-foreground">
-                {totals.count} Einträge wurden von {supervisorName}{" "}
-                unterschrieben.
+                {totals.count}{" "}
+                {totals.count === 1 ? "Eintrag wurde" : "Einträge wurden"} von{" "}
+                {supervisorName} unterschrieben.
               </p>
               <Button onClick={() => handleOpenChange(false)}>Fertig</Button>
             </div>
@@ -382,7 +386,7 @@ export function HandoverDialog({
         open={sigOpen}
         onOpenChange={setSigOpen}
         title={`${MONTHS_LONG[month - 1]} ${year}`}
-        subtitle={`${totals.count} Einträge · ${totals.hours} Arbeit · ${totals.sickDays} Krankentage`}
+        subtitle={`${totals.count} ${totals.count === 1 ? "Eintrag" : "Einträge"} · ${totals.hours} Arbeit · ${totals.sickDays} ${totals.sickDays === 1 ? "Krankentag" : "Krankentage"}`}
         signerLabel={`${supervisorName || "Lehrkraft"} (Lehrkraft)`}
         onConfirm={submit}
         submitting={submitting}

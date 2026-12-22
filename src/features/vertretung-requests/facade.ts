@@ -48,7 +48,7 @@ import {
   resolveRequest,
   runInChildTransaction,
   runInHandOverTransaction,
-  runInTransaction,
+  runInOwnEntryTransaction,
   softDeleteVertretungWorkEvents,
   type Db,
 } from "./services";
@@ -65,9 +65,11 @@ import { entryHolidayRefusal } from "@/lib/entry-holiday";
 /**
  * Refuses a submission for a day in a month the Schulbegleiter has handed
  * over to the teacher, as for an own entry (TimesheetFacade.createEvent).
- * Called before the signature is uploaded, so a refusal stores nothing. A
- * request for the admin's queue is checked again where it is written, under
- * the Schulbegleiter's hand-over lock (writeOpenRequest).
+ * Called before the signature is uploaded, so a refusal stores nothing, and
+ * again where the submission is written, under the Schulbegleiter's
+ * hand-over lock: a request for the admin's queue (writeOpenRequest), and a
+ * Vertretung with a matched name, after the child's lock
+ * (runInOwnEntryTransaction, #526).
  */
 async function assertSubmissionMonthOpen(userId: string, date: Date, db?: Db) {
   const [handedOver] = await findHandedOverMonths(
@@ -254,21 +256,26 @@ export const VertretungRequestsFacade = {
       });
       if (existingVertretung) {
         await writeSignedOrDeleteSignature(signatureKey, "Event", () =>
-          runInChildTransaction(match.childId, async (tx) => {
-            await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
-            await insertVertretungWorkEvent(
-              {
-                childId: match.childId,
-                userId: substituteUserId,
-                date,
-                startTime: parsed.startTime,
-                endTime: parsed.endTime,
-                signatureKey,
-              },
-              actor,
-              tx,
-            );
-          }),
+          runInOwnEntryTransaction(
+            substituteUserId,
+            match.childId,
+            async (tx) => {
+              await assertSubmissionMonthOpen(substituteUserId, date, tx);
+              await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
+              await insertVertretungWorkEvent(
+                {
+                  childId: match.childId,
+                  userId: substituteUserId,
+                  date,
+                  startTime: parsed.startTime,
+                  endTime: parsed.endTime,
+                  signatureKey,
+                },
+                actor,
+                tx,
+              );
+            },
+          ),
         );
         return null;
       }
@@ -289,50 +296,55 @@ export const VertretungRequestsFacade = {
 
       // A refused write leaves no image that signs nothing (#412).
       return writeSignedOrDeleteSignature(signatureKey, "Event", () =>
-        runInChildTransaction(match.childId, async (tx) => {
-          await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
-          await insertChildVertretungBlocks(
-            {
-              childId: match.childId,
-              substituteUserId,
-              date,
-              blocks: timeBlocks,
-            },
-            tx,
-          );
+        runInOwnEntryTransaction(
+          substituteUserId,
+          match.childId,
+          async (tx) => {
+            await assertSubmissionMonthOpen(substituteUserId, date, tx);
+            await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
+            await insertChildVertretungBlocks(
+              {
+                childId: match.childId,
+                substituteUserId,
+                date,
+                blocks: timeBlocks,
+              },
+              tx,
+            );
 
-          const request = await createPendingVertretungRequest(
-            {
-              substituteUserId,
-              childNameText: parsed.childNameText,
-              date,
-              startTime: parsed.startTime,
-              endTime: parsed.endTime,
-              signatureKey,
-              matchedChildId: match.childId,
-              matchConfidence: null,
-              status: PendingVertretungStatus.RESOLVED,
-            },
-            actor,
-            tx,
-          );
+            const request = await createPendingVertretungRequest(
+              {
+                substituteUserId,
+                childNameText: parsed.childNameText,
+                date,
+                startTime: parsed.startTime,
+                endTime: parsed.endTime,
+                signatureKey,
+                matchedChildId: match.childId,
+                matchConfidence: null,
+                status: PendingVertretungStatus.RESOLVED,
+              },
+              actor,
+              tx,
+            );
 
-          await insertVertretungWorkEvent(
-            {
-              childId: match.childId,
-              userId: substituteUserId,
-              date,
-              startTime: parsed.startTime,
-              endTime: parsed.endTime,
-              signatureKey,
-              requestId: request.id,
-            },
-            actor,
-            tx,
-          );
+            await insertVertretungWorkEvent(
+              {
+                childId: match.childId,
+                userId: substituteUserId,
+                date,
+                startTime: parsed.startTime,
+                endTime: parsed.endTime,
+                signatureKey,
+                requestId: request.id,
+              },
+              actor,
+              tx,
+            );
 
-          return request;
-        }),
+            return request;
+          },
+        ),
       );
     }
 
@@ -534,7 +546,11 @@ export const VertretungRequestsFacade = {
     }
 
     const childId = request.resolvedChildId ?? request.matchedChildId;
-    await runInTransaction(async (tx) => {
+    // Under the child's lock, as every change of the child's entries, and
+    // then the hand-over lock, so a hand-over at the same moment either
+    // counts the entries as they were, or was first, and the undo is refused
+    // below (#526).
+    await runInOwnEntryTransaction(userId, childId, async (tx) => {
       // The entries are found by their link to the request, so this needs no
       // child: it also finds them after the child was deleted.
       const entries = await findVertretungEntryVersions(

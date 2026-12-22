@@ -699,6 +699,12 @@ export interface HeldLocks {
     count: number,
     stop?: { done: () => boolean; settled: Promise<unknown> },
   ): Promise<boolean>;
+  /**
+   * Runs `fn` in the held transaction, while it still holds the locks: the
+   * next step of a writer whose first lock is held, for example the insert
+   * that follows an admin's child lock.
+   */
+  run<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T>;
   /** Commits the transaction, which releases the locks. */
   release(): Promise<void>;
 }
@@ -724,8 +730,10 @@ export async function holdLocks(
   const released = new Promise<void>((resolve) => (release = resolve));
   let held!: (thread: bigint) => void;
   const holding = new Promise<bigint>((resolve) => (held = resolve));
+  let heldTx!: Prisma.TransactionClient;
   const holder = prisma.$transaction(
     async (tx) => {
+      heldTx = tx;
       await hold(tx);
       const [{ thread }] = await tx.$queryRaw<{ thread: bigint }[]>`
         SELECT PS_CURRENT_THREAD_ID() AS thread`;
@@ -767,6 +775,9 @@ export async function holdLocks(
         );
         await (stop ? Promise.race([pause, stop.settled]) : pause);
       }
+    },
+    run(fn) {
+      return fn(heldTx);
     },
     async release() {
       release();

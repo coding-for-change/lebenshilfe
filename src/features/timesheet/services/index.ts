@@ -9,8 +9,6 @@ import { updatedAtOf } from "@/lib/entry-version";
 import { CONFIRMATION_OUTDATED } from "../entries-awaiting-confirmation";
 import {
   findOverlappingEntries as findEntriesOverlapping,
-  runInChildrenTransaction,
-  runInPoolTransaction as runInPoolTransactionWith,
   type EntrySlot,
 } from "@/lib/entry-overlap";
 import {
@@ -20,10 +18,11 @@ import {
 import {
   countOpenRequestsInMonth as countOpenRequests,
   runInHandOverTransaction as runInHandOverLock,
+  runInOwnEntryTransaction as runInOwnEntryLocks,
+  type OwnEntryPlace,
 } from "@/lib/month-handover";
 import {
   findOtherLiveSickDay as findOtherSickDay,
-  lockOwnSickDays,
   type SickDaySlot,
 } from "@/lib/own-sick-day";
 import {
@@ -177,28 +176,23 @@ export async function getEventsForUserInMonth(
 /** The transaction client the facade hands back to these services. */
 export type { Db };
 
-/**
- * Runs `fn` in one transaction whose first statements lock the children, as
- * every write of a child's entries that checks the others does (#412,
- * runInChildrenTransaction).
- */
-export async function runInChildTransaction<T>(
-  childIds: string[],
-  fn: (tx: Db) => Promise<T>,
-): Promise<T> {
-  return runInChildrenTransaction(prisma, childIds, fn);
-}
+/** Where an own entry is, for its locks (runInOwnEntryTransaction). */
+export type { OwnEntryPlace };
 
 /**
- * Runs `fn` in one transaction whose first statement locks the pool, as
- * every write of pool work that checks the others does (decided 2026-12-21,
- * src/lib/entry-overlap.ts).
+ * Runs `fn` in one transaction whose first statements lock the place of one
+ * of the Schulbegleiter's own entries, its children or its pool, as every
+ * write of such an entry that checks the others does (#412), and then the
+ * Schulbegleiter's hand-over lock, under which `fn` checks that the month is
+ * not handed over (#526, src/lib/month-handover.ts). For an own sick day the
+ * hand-over lock is its own lock too (src/lib/own-sick-day.ts).
  */
-export async function runInPoolTransaction<T>(
-  poolId: string,
+export async function runInOwnEntryTransaction<T>(
+  userId: string,
+  place: OwnEntryPlace,
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
-  return runInPoolTransactionWith(prisma, poolId, fn);
+  return runInOwnEntryLocks(prisma, userId, place, fn);
 }
 
 /**
@@ -211,21 +205,6 @@ export async function runInHandOverTransaction<T>(
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
   return runInHandOverLock(prisma, userId, fn);
-}
-
-/**
- * Runs `fn` in one transaction whose first statement locks the person's sick
- * days (src/lib/own-sick-day.ts): a new own sick day, checked for another on
- * the same day.
- */
-export async function runInSickDayTransaction<T>(
-  userId: string,
-  fn: (tx: Db) => Promise<T>,
-): Promise<T> {
-  return prisma.$transaction(async (tx) => {
-    await lockOwnSickDays(tx, userId);
-    return fn(tx);
-  });
 }
 
 /**
@@ -545,8 +524,9 @@ export async function softDeleteEventById(
   id: string,
   actor: AuditActor,
   signatureKey: string | null,
+  db?: Db,
 ) {
-  return prisma.$transaction(async (tx) => {
+  return withTransaction(db, async (tx) => {
     const { count } = await tx.event.updateMany({
       where: { id, deleted: false, signatureKey },
       data: { deleted: true },

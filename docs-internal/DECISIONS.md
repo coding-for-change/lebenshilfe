@@ -685,7 +685,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
   - **After a MySQL restart** the driver may fetch the server's public key to sign in again (`allowPublicKeyRetrieval`), but only without TLS. Over TLS the password goes through the encrypted connection and the key is never needed.
   - **The pool** opens connections when needed and closes them after 300 s unused; opening one may take 5 s.
 - **Why:** Prisma 6 gets no more updates, security fixes included. A `DATABASE_URL` that worked with Prisma 6 must connect the same way with Prisma 7, with TLS where it asks for TLS; the forms were compared with Prisma 6.19 against Percona Server 8.4. Refusing the forms the app cannot honour keeps a typo from turning TLS off or dropping the certificate check unnoticed. Without the public key the app never reconnected after a MySQL restart; this was checked with real restarts of MySQL 8.0 and Percona 8.4. `tests/db/reconnect.test.ts` and `tests/db/database-tls.test.ts` keep both behaviours.
-- **Status:** Built in [#TBD], with an npm override for `mysql2` (Prisma 7.10 pins a version with a high advisory; only Prisma Studio loads it) and without the `deepmerge-ts` part of the `@prisma/config` override, which 7.10 no longer needs (`.github/dependency-overrides.json`). See [#543].
+- **Status:** Built in [#562], with an npm override for `mysql2` (Prisma 7.10 pins a version with a high advisory; only Prisma Studio loads it) and without the `deepmerge-ts` part of the `@prisma/config` override, which 7.10 no longer needs (`.github/dependency-overrides.json`). See [#543].
 
 ### Every Server Action starts with its listed guard
 
@@ -947,3 +947,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#547]: https://github.com/coding-for-change/lebenshilfe/pull/547
 [#548]: https://github.com/coding-for-change/lebenshilfe/pull/548
 [#560]: https://github.com/coding-for-change/lebenshilfe/pull/560
+[#562]: https://github.com/coding-for-change/lebenshilfe/pull/562

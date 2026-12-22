@@ -571,7 +571,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-22 (decided by the developer)
 - **Decision:** Creating a Schulbegleiter saves the profile, then sends the invitation. When the mail can't be sent (mail server down, address refused), the profile stays. The admin reads „<Name> wurde gespeichert, aber die Einladung konnte nicht gesendet werden. Bitte „Einladung erneut senden“ nutzen.“ instead of the generic error, and the list shows the new person. „Einladung erneut senden“ then sends a new link, which replaces the one that never went out. The server log gets the error's name and code, never the address or the provider's message. Creating the same person again still answers „Ein Schulbegleiter mit dieser E-Mail existiert bereits.“: the other option, a second „Erstellen“ that only sends the invitation, was not chosen.
 - **Why:** Honest and simpler: it reuses the resend that exists, where the generic error suggested that nothing was saved.
-- **Status:** Built in #TBD ([#435]).
+- **Status:** Built in [#583] ([#435]).
 
 ## 8. Data protection
 
@@ -636,7 +636,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-22 (decided by the developer)
 - **Decision:** The newest Google Maps decision counts. When two decisions share the newest millisecond (a double click, two open tabs) and one of them is a withdrawal, the answer is "not granted", whichever of the two was recorded first. Two grants at the same moment count as granted, and a decision one millisecond later counts as usual. No new column or migration: on a tie, the query sorts a withdrawal first.
 - **Why:** A withdrawal must work as easily as the consent was given (Art. 7(3) DSGVO), so it is never ignored. A grant lost to a tie needs one more click.
-- **Status:** Built in #TBD ([#444]).
+- **Status:** Built in [#583] ([#444]).
 
 ## 9. Development rules
 
@@ -1010,3 +1010,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568
 [#572]: https://github.com/coding-for-change/lebenshilfe/pull/572
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
+[#583]: https://github.com/coding-for-change/lebenshilfe/pull/583

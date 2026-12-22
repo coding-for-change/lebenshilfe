@@ -75,6 +75,22 @@ jobs:
       - name: Build Docker image
         run: docker build -t lebenshilfe:ci .
 
+      # The runtime image carries no package manager (DECISIONS.md, "The
+      # runtime image carries no package manager"): fails when the built image
+      # has one, for example after a new base image.
+      - name: Check that the image has no package manager
+        run: |
+          docker run --rm --entrypoint sh lebenshilfe:ci -c '
+            found=""
+            for tool in npm npx corepack yarn yarnpkg pnpm pnpx; do
+              if command -v "$tool"; then found="$found $tool"; fi
+            done
+            if [ -n "$found" ]; then
+              echo "::error::The image has a package manager:$found"
+              exit 1
+            fi
+            echo "No package manager in the image."'
+
   test:
     name: Tests
     runs-on: ubuntu-latest

@@ -383,9 +383,11 @@ export async function legacyMoveToAnotherPerson(
 
 /**
  * A handed-over month (MonthlyReport): it locks the user's entries in that
- * month. Defaults: November 2026, supervisor "Lehrkraft", the signature key
- * the app uses (signatures/monthly/<userId>/<yyyy>-<mm>.png). One per user and
- * month (unique).
+ * month. Defaults: November 2026, supervisor "Lehrkraft", a signature key in
+ * the app's folder (signatures/monthly/<userId>/<yyyy>-<mm>.png, the key the
+ * app used before each hand-over got a key of its own,
+ * signatures/monthly/<userId>/<yyyy>-<mm>-<uuid>.png). One per user and month
+ * (unique).
  */
 export async function createMonthlyReport(
   userId: string,

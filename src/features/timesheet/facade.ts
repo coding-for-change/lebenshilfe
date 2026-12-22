@@ -281,7 +281,7 @@ export const TimesheetFacade = {
       await uploadSignature(signatureKey, parsed.signaturePngBase64);
       const events = await writeSignedOrDeleteSignature(
         signatureKey,
-        userId,
+        "Event",
         () =>
           runInChildTransaction(parsed.childIds, async (tx) => {
             await assertNoOverlappingEntry(slots, tx);
@@ -309,7 +309,7 @@ export const TimesheetFacade = {
       const eventId = randomUUID();
       const signatureKey = `signatures/events/${userId}/${eventId}.png`;
       await uploadSignature(signatureKey, parsed.signaturePngBase64);
-      await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+      await writeSignedOrDeleteSignature(signatureKey, "Event", () =>
         runInChildTransaction([childId], async (tx) => {
           await assertNoOverlappingEntry(slots, tx);
           await insertIndirectEvent(
@@ -334,7 +334,7 @@ export const TimesheetFacade = {
     const eventId = randomUUID();
     const signatureKey = `signatures/events/${userId}/${eventId}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+    await writeSignedOrDeleteSignature(signatureKey, "Event", () =>
       runInSickDayTransaction(userId, async (tx) => {
         await assertNoOtherSickDay(userId, date, tx);
         await insertSickEvent(
@@ -387,7 +387,7 @@ export const TimesheetFacade = {
     const eventId = randomUUID();
     const signatureKey = `signatures/events/${userId}/${eventId}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+    await writeSignedOrDeleteSignature(signatureKey, "Event", () =>
       runInPoolTransaction(poolId, async (tx) => {
         await assertNoOverlappingEntry(slots, tx);
         await insertPoolWorkEvent(
@@ -462,22 +462,26 @@ export const TimesheetFacade = {
       throw new UserError(MONTH_ALREADY_HANDED_OVER);
     }
     await assertNothingOpenInMonth(userId, year, month);
+    // Every attempt gets a key of its own. Two hand-overs sent at once both
+    // upload before either takes the lock: with one key per month, the image
+    // of the one refused below would be the saved report's, and the later
+    // upload would overwrite the drawing that report was signed with.
     const mm = String(month).padStart(2, "0");
-    const key = `signatures/monthly/${userId}/${year}-${mm}.png`;
+    const key = `signatures/monthly/${userId}/${year}-${mm}-${randomUUID()}.png`;
     await uploadSignature(key, parsed.signaturePngBase64);
     logBusinessEvent("MONTHLY_REPORT_SUBMITTED", { userId, year, month });
     // Checked again under the Schulbegleiter's hand-over lock, which every
     // submission of a request takes too (src/lib/month-handover.ts): a
     // request sent at this moment is either in the count, or is refused
-    // because the month is handed over.
-    return runInHandOverTransaction(userId, async (tx) => {
-      // Another hand-over of the month got there first (sent twice). The
-      // image under this month's key is that report's: it stays.
-      if (await findMonthlyReport(userId, year, month, tx)) {
-        throw new UserError(MONTH_ALREADY_HANDED_OVER);
-      }
-      // Refused now, the image signs nothing and is deleted again.
-      return writeSignedOrDeleteSignature(key, userId, async () => {
+    // because the month is handed over. Refused there, the image signs
+    // nothing and is deleted again, after the transaction, so no storage
+    // call holds the lock; after any other error it is kept.
+    return writeSignedOrDeleteSignature(key, "MonthlyReport", () =>
+      runInHandOverTransaction(userId, async (tx) => {
+        // Another hand-over of the month got there first (sent twice).
+        if (await findMonthlyReport(userId, year, month, tx)) {
+          throw new UserError(MONTH_ALREADY_HANDED_OVER);
+        }
         await assertNothingOpenInMonth(userId, year, month, tx);
         return insertMonthlyReport(
           {
@@ -490,8 +494,8 @@ export const TimesheetFacade = {
           actor,
           tx,
         );
-      });
-    });
+      }),
+    );
   },
 
   // The Schulbegleiter confirms admin-created/edited entries with a fresh
@@ -516,7 +520,7 @@ export const TimesheetFacade = {
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
     const { count } = await writeSignedOrDeleteSignature(
       signatureKey,
-      userId,
+      "Event",
       () => signWorkEvents(userId, parsed.entries, signatureKey, actor),
     );
     return { confirmedCount: count };

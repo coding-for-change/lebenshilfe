@@ -162,7 +162,7 @@ function SeverityBadge({ kind }: { kind: KrankheitFlag["kind"] }) {
           }
         : kind === "CHILD_ABSENT_BUT_WORK_BOOKED"
           ? {
-              label: "WORK trotz Krankheit",
+              label: "Arbeitszeit trotz Krankheit",
               classes:
                 "bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-500/30",
             }
@@ -215,7 +215,7 @@ function FlagHint({ flag, past }: { flag: KrankheitFlag; past: boolean }) {
           aber <strong>{flag.workUserName}</strong> hat{" "}
           {flag.workStart && flag.workEnd
             ? `${flag.workStart}–${flag.workEnd}`
-            : "WORK"}{" "}
+            : "Arbeitszeit"}{" "}
           gebucht.
           {flag.absenceNote ? (
             <> Notiz: &bdquo;{flag.absenceNote}&ldquo;.</>
@@ -346,11 +346,11 @@ function DeleteWorkQuickAction({ workEventId }: { workEventId: string }) {
   const [pending, startTransition] = useTransition();
 
   const handleDelete = () => {
-    if (!confirm("WORK-Eintrag wirklich löschen?")) return;
+    if (!confirm("Arbeitszeit wirklich löschen?")) return;
     startTransition(async () => {
       try {
         await runAction(deleteWorkEventAsAdminAction(workEventId));
-        toast.success("WORK-Eintrag gelöscht.");
+        toast.success("Arbeitszeit gelöscht.");
       } catch (err) {
         toast.error(
           err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
@@ -367,7 +367,7 @@ function DeleteWorkQuickAction({ workEventId }: { workEventId: string }) {
       onClick={handleDelete}
       disabled={pending}
     >
-      <Stethoscope className="size-3.5" /> WORK löschen
+      <Stethoscope className="size-3.5" /> Arbeitszeit löschen
     </Button>
   );
 }

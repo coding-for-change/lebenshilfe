@@ -201,7 +201,7 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
   function workOnSickDay(
     date: string,
     times: { workStart: string | null; workEnd: string | null },
-  ): SickFlag {
+  ): Extract<SickFlag, { kind: "CHILD_ABSENT_BUT_WORK_BOOKED" }> {
     return {
       kind: "CHILD_ABSENT_BUT_WORK_BOOKED",
       date,
@@ -271,13 +271,79 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
       screen.getByRole("button", { name: "Arbeitszeit löschen" }),
     );
 
-    expect(ask).toHaveBeenCalledWith("Arbeitszeit wirklich löschen?");
+    expect(ask).toHaveBeenCalledWith(
+      "Arbeitszeit von Cem Demir bei Mia Beispiel am Mo 21.12.2026, 08:00–12:00 wirklich löschen?",
+    );
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Arbeitszeit gelöscht."),
     );
     expect(remove).toHaveBeenCalledWith("e1");
     expect(toast.error).not.toHaveBeenCalled();
   });
+
+  // Decided 2026-12-22: the question names whose entry it is, the child, the
+  // day and the time, so an admin sees which of two similar items they
+  // delete. The items themselves stay as they are.
+  it("asks about the entry of the item clicked: Schulbegleiter, child, day and time", async () => {
+    const user = userEvent.setup();
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const friday = "2026-12-18";
+    render(
+      <SickFlagsList
+        flags={[
+          workOnSickDay(friday, { workStart: "08:00", workEnd: "12:00" }),
+          {
+            ...workOnSickDay(friday, { workStart: "13:00", workEnd: "15:30" }),
+            workEventId: "e2",
+            workUserId: "u4",
+            workUserName: "Dora Engel",
+            childId: "c2",
+            childName: "Leo Probe",
+          },
+        ]}
+        schoolAssistantOptions={[]}
+        today={TODAY}
+      />,
+    );
+
+    const [, second] = screen.getAllByRole("listitem");
+    await user.click(
+      within(second).getByRole("button", { name: "Arbeitszeit löschen" }),
+    );
+
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledWith(
+      "Arbeitszeit von Dora Engel bei Leo Probe am Fr 18.12.2026, 13:00–15:30 wirklich löschen?",
+    );
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no times", { workStart: null, workEnd: null }],
+    ["no end", { workStart: "08:00", workEnd: null }],
+  ])(
+    "asks without times for an entry with %s, as its item says Arbeitszeit",
+    async (_, times) => {
+      const user = userEvent.setup();
+      const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+      render(
+        <SickFlagsList
+          flags={[workOnSickDay(TODAY, times)]}
+          schoolAssistantOptions={[]}
+          today={TODAY}
+        />,
+      );
+
+      await user.click(
+        screen.getByRole("button", { name: "Arbeitszeit löschen" }),
+      );
+
+      expect(ask).toHaveBeenCalledWith(
+        "Arbeitszeit von Cem Demir bei Mia Beispiel am Mo 21.12.2026 wirklich löschen?",
+      );
+      expect(remove).not.toHaveBeenCalled();
+    },
+  );
 
   it("deletes nothing when the admin says no, and shows a refusal", async () => {
     const user = userEvent.setup();

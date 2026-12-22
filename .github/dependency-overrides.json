@@ -11,6 +11,22 @@
       "added": "2026-11-23, commit 4a98679",
       "removeWhen": "A Prisma release whose @prisma/config depends on effect above 3.22.0 and deepmerge-ts 8.0.0 or later; upgrade Prisma and delete the override.",
       "reviewBy": "2027-03-31"
+    },
+    "htmlparser2": {
+      "value": {
+        "domutils": "4.1.2"
+      },
+      "reason": "@react-email/render 2.0.7 uses html-to-text 9.0.5, whose htmlparser2 8.0.2 pins domutils ^3.0.1; every domutils up to 4.0.2 has these advisories, fixed in 4.1.0. There is no 3.x fix, and no html-to-text release uses an htmlparser2 that accepts domutils 4: the newest, 10.0.1 (used by the newest @react-email/render, 2.3.2), needs htmlparser2 ^10, which pins domutils ^3.2.2. The override is scoped to htmlparser2, the only package that pins the old range. Our only use is render(element, { plainText: true }) in src/lib/email/render.ts, on our own email templates; html-to-text calls only htmlparser2's parseDocument, so htmlparser2 loads domutils for its own exports but never calls it on that path.",
+      "advisories": [
+        "GHSA-42h4-gpjh-8xhf",
+        "GHSA-pvqx-4ghw-x6gp",
+        "GHSA-qx47-vpjg-465w",
+        "GHSA-f3vc-4w2g-4762",
+        "GHSA-5pwf-qwq7-cwxj"
+      ],
+      "added": "2026-12-22, commit 00843e9",
+      "removeWhen": "Once the htmlparser2 that html-to-text (via @react-email/render) depends on accepts domutils 4.1.0 or later, npm installs a fixed domutils without this override: update @react-email/render, then delete the override and this record.",
+      "reviewBy": "2027-03-31"
     }
   }
 }

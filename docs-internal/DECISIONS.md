@@ -702,6 +702,18 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Prisma 6 gets no more updates, security fixes included. A `DATABASE_URL` that worked with Prisma 6 must connect the same way with Prisma 7, with TLS where it asks for TLS; the forms were compared with Prisma 6.19 against a MySQL 8.4-compatible server. Refusing the forms the app cannot honour keeps a typo from turning TLS off or dropping the certificate check unnoticed. Without the public key the app never reconnected after a MySQL restart; this was checked with real restarts of MySQL 8.0 and of a MySQL 8.4-compatible server. `tests/db/reconnect.test.ts` and `tests/db/database-tls.test.ts` keep both behaviours.
 - **Status:** Built in [#562], with an npm override for `mysql2` (Prisma 7.10 pins a version with a high advisory; only Prisma Studio loads it) and without the `deepmerge-ts` part of the `@prisma/config` override, which 7.10 no longer needs (`.github/dependency-overrides.json`). See [#543].
 
+### The database driver stays at the version Prisma's adapter pins
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** The app uses the `mariadb` driver at the version that `@prisma/adapter-mariadb` pins, 3.5.4 with Prisma 7.10, without an npm override. It takes a newer driver only when a Prisma release raises the pin. Never pin 3.5.5: it introduced a fault in the connection the driver opens to cancel a running query, which 3.5.6 fixed. Look at this decision again when:
+  - the database becomes a MariaDB server;
+  - a proxy sits between the app and the database, for example MySQL Router or ProxySQL;
+  - our code uses the driver directly: `batch()`, text-protocol queries with values (also the adapter's `useTextProtocol` option), `escape()`, or the driver's own JSON parsing;
+  - the database uses a character set other than utf8mb4;
+  - a Prisma release raises the pin.
+- **Why:** The newer releases 3.5.5 and 3.5.6 fix bugs that our use does not reach. Prisma's adapter never lets the driver parse JSON (it sets `jsonStrings: true` and `autoJsonMap: false`), never calls `batch()`, and sends every value as a parameter of a prepared statement, of plain types only. MySQL 8 sends only collations that 3.5.4 knows, and our tables use utf8mb4. An override would run the adapter with a driver version Prisma has not tested.
+- **Status:** Built in [#562].
+
 ### Every Server Action starts with its listed guard
 
 - **Date:** 2026-12-19

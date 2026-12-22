@@ -4,6 +4,7 @@ import { EventType, Role } from "@/generated/prisma";
 import { createWorkEventAsAdminAction } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
+  assign,
   auditRecords,
   createChild,
   createInvitedSchoolAssistant,
@@ -70,6 +71,26 @@ describeDb("an admin's new entry names the Schulbegleiter by profile", () => {
       objectId: saved.id,
       subjectUserId: sb.id,
     });
+  });
+
+  // Decided by the developer on 2026-12-22: an admin may add an entry for any
+  // Schulbegleiter, assigned to the child or not.
+  it("saves the entry for a Schulbegleiter who is not assigned to the child", async () => {
+    // Another Schulbegleiter has the child's Zuweisung on that Monday; the
+    // one picked has neither a Zuweisung nor a Vertretung for the child.
+    const other = await createSchoolAssistant();
+    await assign(childId, other.profile.id, 0);
+
+    expect(ok(await createWorkEventAsAdminAction(entry(profileId)))).toEqual({
+      success: true,
+    });
+
+    expect(
+      await prisma.event.findMany({
+        where: { childId },
+        select: { userId: true, type: true, signatureKey: true },
+      }),
+    ).toEqual([{ userId: sb.id, type: EventType.WORK, signatureKey: null }]);
   });
 
   it("refuses a Schulbegleiter whose invitation is still open, and saves nothing", async () => {

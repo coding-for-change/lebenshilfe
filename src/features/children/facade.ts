@@ -929,7 +929,9 @@ export const ChildrenFacade = {
    * (WorkEventSchema). It is stored for the profile's account, unsigned, and
    * waits for their confirmation. Refused with a message when the profile
    * has no account (its invitation is open) or the id is no profile's, for
-   * example an account's id: nothing is saved.
+   * example an account's id: nothing is saved. The person need not be
+   * assigned to the child (decided 2026-12-22): unlike the Schulbegleiter's
+   * own entry, no Zuweisung or Vertretung is checked.
    */
   async createWorkEventAsAdmin(actor: AuditActor, input: WorkEventInput) {
     const { profileId, ...parsed } = WorkEventSchema.parse(input);

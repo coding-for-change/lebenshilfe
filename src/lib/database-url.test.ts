@@ -74,6 +74,15 @@ describe("connectionSettings", () => {
     ).toBe("50%+");
   });
 
+  // Such a % is read as %25, so the %XX around it still decode, as with
+  // Prisma 6 and the Prisma CLI. decodeURIComponent alone throws on the whole
+  // text, which would then be taken as written.
+  it("decodes the %XX next to a % that does not start one", () => {
+    expect(
+      connectionSettings("mysql://%C3%A9%zz:%C3%A9%zz@db/lebenshilfe"),
+    ).toMatchObject({ user: "é%zz", password: "é%zz" });
+  });
+
   it("takes a user name or password as written when its %XX are not UTF-8", () => {
     expect(
       connectionSettings("mysql://u%FF:a%FFb@db/lebenshilfe"),

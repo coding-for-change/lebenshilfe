@@ -27,6 +27,7 @@ import {
   slotStyle,
   type EntryLike,
 } from "@/components/calendar/plan-boxes";
+import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import type { BlockPerson } from "../../child-day";
 
 /**
@@ -76,6 +77,7 @@ export function PlanBlockBox({
   const [open, setOpen] = useState(false);
   const [dragOffset, setDragOffset] = useState<number | null>(null);
   const justDragged = useRef(false);
+  const boxRef = useHideClipped<HTMLButtonElement>();
 
   // Opens on click (after the browser moved focus to this button), never on
   // pointerdown — otherwise that focus change would close the popover again.
@@ -134,6 +136,7 @@ export function PlanBlockBox({
     >
       <PopoverAnchor asChild>
         <button
+          ref={boxRef}
           type="button"
           className={cn(
             "absolute z-10 cursor-grab overflow-hidden rounded bg-background text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -152,10 +155,13 @@ export function PlanBlockBox({
             fills={fills}
           />
           <span className="relative flex items-start justify-between gap-1 px-1.5 py-1">
-            <span className="rounded bg-background/85 px-1 font-semibold tabular-nums">
+            <span
+              {...FIT_PART}
+              className="rounded bg-background/85 px-1 font-semibold whitespace-nowrap tabular-nums"
+            >
               {start}–{end}
             </span>
-            {alert ? <DeviationAlert /> : null}
+            {alert ? <DeviationAlert {...FIT_PART} /> : null}
           </span>
         </button>
       </PopoverAnchor>

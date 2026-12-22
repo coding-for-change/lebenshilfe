@@ -24,6 +24,7 @@ import {
   START_HOUR,
   type PositionedEvent,
 } from "./week-utils";
+import { FIT_PART, useHideClipped } from "./fit-content";
 
 // The building blocks shared by the admin calendars of a child
 // (features/children) and of a Schulbegleiter (features/school-assistants):
@@ -128,13 +129,17 @@ export function CalendarLegend({
 export function DeviationChips({
   minus,
   over,
+  ...rest
 }: {
   minus: number;
   over: number;
-}) {
+} & Partial<typeof FIT_PART>) {
   if (minus === 0 && over === 0) return null;
   return (
-    <span className="flex flex-wrap gap-0.5">
+    <span
+      {...rest}
+      className="flex flex-wrap gap-0.5"
+    >
       {minus > 0 ? (
         <span className="rounded bg-red-600 px-1 text-[10px] font-semibold text-white tabular-nums">
           −{formatMinutes(minus)}
@@ -153,9 +158,10 @@ export function DeviationChips({
  * The red "!" of a box whose time is over with something off (child
  * calendar): the details are in its popover.
  */
-export function DeviationAlert() {
+export function DeviationAlert(props: Partial<typeof FIT_PART>) {
   return (
     <span
+      {...props}
       role="img"
       aria-label="Abweichung"
       title="Abweichung – Details beim Anklicken"
@@ -390,11 +396,15 @@ export function EntryOnlyBox({
 }) {
   const allIndirect =
     entries.length > 0 && entries.every((e) => e.indirect === true);
+  const kind = allIndirect ? "Indirekte Leistung" : "Ohne Stundenplan";
+  const boxRef = useHideClipped<HTMLButtonElement>();
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
+          ref={boxRef}
           type="button"
+          aria-label={`${kind} ${start}–${end}, ${label}`}
           className={cn(
             "absolute z-10 overflow-hidden rounded text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             FILL_CLASSES.entryOnly,
@@ -405,20 +415,32 @@ export function EntryOnlyBox({
         >
           <span className="flex flex-col gap-0.5 px-1.5 py-1">
             <span className="flex items-center justify-between gap-1">
-              <span className="font-semibold tabular-nums">
+              <span
+                {...FIT_PART}
+                className="font-semibold whitespace-nowrap tabular-nums"
+              >
                 {start}–{end}
               </span>
-              {alertOnly ? <DeviationAlert /> : null}
+              {alertOnly ? <DeviationAlert {...FIT_PART} /> : null}
             </span>
             {alertOnly ? null : (
               <DeviationChips
+                {...FIT_PART}
                 minus={0}
                 over={toMin(end) - toMin(start)}
               />
             )}
-            <span className="truncate font-medium">{label}</span>
-            <span className="text-[10px]">
-              {allIndirect ? "Indirekte Leistung" : "Ohne Stundenplan"}
+            <span
+              {...FIT_PART}
+              className="truncate font-medium"
+            >
+              {label}
+            </span>
+            <span
+              {...FIT_PART}
+              className="text-[10px] whitespace-nowrap"
+            >
+              {kind}
             </span>
           </span>
         </button>

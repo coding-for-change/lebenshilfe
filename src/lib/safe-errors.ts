@@ -1,0 +1,308 @@
+// What the server's output may say about an error: its name, code, a few
+// numbers and the frames of its stack, never its message or its other fields.
+// An error's text can hold personal data: an SMTP refusal names the recipient
+// ("550 5.1.1 <name@example.org>", and nodemailer's `rejected` list), a
+// PrismaClientValidationError prints the call's arguments, an S3 error the
+// object key. Used by the server logger (src/lib/logger.ts) and the console
+// guard (src/lib/console-guard.ts). No "server-only": the logger also runs in
+// the browser, where none of this is applied.
+
+// A class name or an error code, nothing that could be data.
+const IDENTIFIER = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+/**
+ * What a log line says about an error: its name and code, e.g.
+ * PrismaClientKnownRequestError and P2025, never the error itself. Its message
+ * can hold personal data: a PrismaClientValidationError prints the arguments
+ * of the call, and other libraries quote the data they failed on. The code is
+ * Prisma's `code` (P2…), the `errorCode` of a Prisma initialization error
+ * (P1001: database not reachable), a Node code such as ECONNREFUSED, or a mail
+ * provider's code (nodemailer's EENVELOPE, Resend's validation_error).
+ *
+ * A name or code that does not look like an identifier is logged as
+ * "unexpected", so no library can put data into these fields. It never
+ * throws: it runs in catch blocks whose callers must go on (a sign-in whose
+ * record failed), so an error whose fields cannot be read gives "unreadable".
+ */
+export function errorFields(error: unknown): {
+  errorName: string;
+  errorCode: string | null;
+} {
+  if (typeof error !== "object" || error === null) {
+    return { errorName: typeof error, errorCode: null };
+  }
+  try {
+    const { name, code, errorCode } = error as Record<string, unknown>;
+    const found = [code, errorCode].find(
+      (value) => typeof value === "string" || typeof value === "number",
+    );
+    return {
+      errorName: typeof name === "string" ? identifier(name) : "unknown",
+      errorCode: found === undefined ? null : identifier(String(found)),
+    };
+  } catch {
+    // A getter or Proxy that throws on read.
+    return { errorName: "unreadable", errorCode: null };
+  }
+}
+
+function identifier(value: string): string {
+  return IDENTIFIER.test(value) ? value : "unexpected";
+}
+
+/** An error as the server's output writes it. */
+export type SafeError = {
+  /** The error's name (errorFields). */
+  type: string;
+  /** Its code (errorFields). */
+  code: string | null;
+  /** The class it was made with, when that says more than its name. */
+  class?: string;
+  /** An SMTP reply code (nodemailer): 550 refused, 4xx try again. */
+  responseCode?: number;
+  /** An HTTP status, as a mail or HTTP library reports it. */
+  statusCode?: number;
+  /** An AWS SDK error's HTTP status (`$metadata.httpStatusCode`). */
+  httpStatusCode?: number;
+  /** The frames of its stack (stackFrames); never for a cause. */
+  stack?: string;
+  /** The error it was caused by, the same way, without frames. */
+  cause?: SafeError;
+};
+
+// Errors already made safe, so that doing it twice changes nothing: the
+// logger's formatter makes them safe first, then its serializers see them.
+const SAFE = new WeakSet<object>();
+// How many causes deep the chain is followed.
+const MAX_CAUSE_DEPTH = 3;
+
+/**
+ * An error as the server's output writes it (SafeError): name, code, class,
+ * status numbers, the frames of its stack and its causes, each the same way.
+ * Never its message or its other fields. Any value can be passed: a thrown
+ * string gives `{ type: "string", code: null }`. Never throws.
+ */
+export function serializeError(error: unknown): SafeError {
+  if (typeof error === "object" && error !== null && SAFE.has(error)) {
+    return error as SafeError;
+  }
+  const safe = safeError(error, 0);
+  SAFE.add(safe);
+  return safe;
+}
+
+function safeError(error: unknown, depth: number): SafeError {
+  const { errorName, errorCode } = errorFields(error);
+  const safe: SafeError = { type: errorName, code: errorCode };
+  if (typeof error !== "object" || error === null) return safe;
+  try {
+    const fields = error as Record<string, unknown>;
+    const className = constructorName(fields);
+    if (className !== undefined && className !== errorName) {
+      safe.class = className;
+    }
+    const responseCode = statusNumber(fields.responseCode);
+    if (responseCode !== undefined) safe.responseCode = responseCode;
+    const statusCode = statusNumber(fields.statusCode);
+    if (statusCode !== undefined) safe.statusCode = statusCode;
+    const metadata = fields.$metadata;
+    if (typeof metadata === "object" && metadata !== null) {
+      const httpStatusCode = statusNumber(
+        (metadata as Record<string, unknown>).httpStatusCode,
+      );
+      if (httpStatusCode !== undefined) safe.httpStatusCode = httpStatusCode;
+    }
+    if (depth === 0) {
+      const stack = stackFrames(error);
+      if (stack !== undefined) safe.stack = stack;
+    }
+    const cause = fields.cause;
+    if (depth < MAX_CAUSE_DEPTH && cause !== undefined && cause !== null) {
+      safe.cause = safeError(cause, depth + 1);
+    }
+  } catch {
+    // A getter or Proxy that throws on read: keep what was read so far.
+  }
+  return safe;
+}
+
+// The name of the class an error was made with, when it is an identifier and
+// says more than a plain object's or a plain Error's.
+function constructorName(fields: Record<string, unknown>): string | undefined {
+  const made = fields.constructor;
+  if (typeof made !== "function") return undefined;
+  const { name } = made as { name?: unknown };
+  if (typeof name !== "string" || name === "Object" || name === "Error") {
+    return undefined;
+  }
+  return IDENTIFIER.test(name) ? name : undefined;
+}
+
+// A whole number of at most three digits, like an SMTP or HTTP status.
+function statusNumber(value: unknown): number | undefined {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 999
+    ? value
+    : undefined;
+}
+
+// A stack line that names a place in the code: "at fn (file.js:1:2)",
+// "at file.js:1:2", "at new Promise (<anonymous>)", "at async Promise.all
+// (index 0)". Anything else, such as a line of a message that spans several
+// lines, is not a frame.
+const STACK_FRAME =
+  /^\s*at \S.*(?::\d+:\d+\)?|\((?:<anonymous>|native|index \d+)\))$/;
+// Text that looks like an email address, in a line shaped like a frame. A
+// package path such as node_modules/@prisma/client does not match.
+const EMAIL_LIKE = /[^\s@/(]+@[^\s@/]+\.[A-Za-z]{2,}/;
+const MAX_STACK_FRAMES = 20;
+// Longer lines are not frames, and the patterns above need not read them.
+const MAX_FRAME_LENGTH = 500;
+
+/**
+ * The frames of an error's stack, at most MAX_STACK_FRAMES, one per line.
+ * The stack starts with the error's name and message, and a message can span
+ * several lines (a PrismaClientValidationError prints the call's arguments):
+ * only lines shaped like a frame, without an email address and at most
+ * MAX_FRAME_LENGTH long, are kept.
+ * Undefined when there is no stack or no frame. Never throws, like
+ * errorFields.
+ */
+function stackFrames(error: object): string | undefined {
+  try {
+    const { stack } = error as { stack?: unknown };
+    if (typeof stack !== "string") return undefined;
+    const frames = stack
+      .split("\n")
+      .filter(
+        (line) =>
+          line.length <= MAX_FRAME_LENGTH &&
+          STACK_FRAME.test(line) &&
+          !EMAIL_LIKE.test(line),
+      )
+      .slice(0, MAX_STACK_FRAMES);
+    return frames.length > 0 ? frames.join("\n") : undefined;
+  } catch {
+    // A getter or Proxy that throws on read.
+    return undefined;
+  }
+}
+
+/**
+ * Whether a value is an error: an Error, also one from another realm, or an
+ * object with a stack text. A value whose fields cannot be read counts as
+ * one, so it is written as "unreadable" and nothing else.
+ */
+export function isErrorLike(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  if (value instanceof Error) return true;
+  try {
+    return (
+      Object.prototype.toString.call(value) === "[object Error]" ||
+      typeof (value as { stack?: unknown }).stack === "string"
+    );
+  } catch {
+    return true;
+  }
+}
+
+// How deep withSafeErrors looks for errors: deeper than pino writes an object
+// (its depthLimit, 5 per field; deeper it writes "[Object]"), so every error
+// pino would write is found. Deeper, the copy says "[Object]" too.
+const MAX_WALK_DEPTH = 12;
+
+/**
+ * A copy of `value` in which every error, at any place up to MAX_WALK_DEPTH
+ * deep, also in arrays, is replaced by serializeError's safe form. Plain
+ * objects and arrays are copied; other objects (a Date, a Buffer) and values
+ * are kept as they are. A reference back to an object that contains it
+ * becomes "[Circular]". Never throws.
+ */
+export function withSafeErrors(value: unknown): unknown {
+  return walk(value, 0, []);
+}
+
+function walk(value: unknown, depth: number, path: object[]): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  if (isErrorLike(value)) return serializeError(value);
+  if (path.includes(value)) return "[Circular]";
+  if (depth >= MAX_WALK_DEPTH) return "[Object]";
+  try {
+    if (Array.isArray(value)) {
+      path.push(value);
+      const copy = value.map((item) => walk(item, depth + 1, path));
+      path.pop();
+      return copy;
+    }
+    if (!isPlainObject(value)) return value;
+    path.push(value);
+    const copy: Record<string, unknown> = {};
+    for (const key of Object.keys(value)) {
+      copy[key] = walk(
+        (value as Record<string, unknown>)[key],
+        depth + 1,
+        path,
+      );
+    }
+    path.pop();
+    return copy;
+  } catch {
+    // A getter that throws on read.
+    path.length = depth;
+    return "[unreadable]";
+  }
+}
+
+function isPlainObject(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/**
+ * A log object made safe: every error in it as serializeError writes it (see
+ * withSafeErrors), and the values under the keys `err` and `error` as errors,
+ * whatever they are (a thrown string too). For pino's `formatters.log` and
+ * `formatters.bindings`.
+ */
+export function safeLogObject(
+  object: Record<string, unknown>,
+): Record<string, unknown> {
+  const safe: Record<string, unknown> = {};
+  for (const key of Object.keys(object)) {
+    const value = object[key];
+    safe[key] =
+      (key === "err" || key === "error") && value !== undefined
+        ? serializeError(value)
+        : walk(value, 1, [object]);
+  }
+  return safe;
+}
+
+/**
+ * An error as one line of text and its frames, for output that is not JSON
+ * (the console): "Error [EENVELOPE] (SMTP 550)", then the frames, then
+ * "caused by …" for each cause.
+ */
+export function errorText(error: unknown): string {
+  const safe = serializeError(error);
+  const lines = [headline(safe)];
+  if (safe.stack !== undefined) lines.push(safe.stack);
+  for (let cause = safe.cause; cause !== undefined; cause = cause.cause) {
+    lines.push(`  caused by ${headline(cause)}`);
+  }
+  return lines.join("\n");
+}
+
+function headline(safe: SafeError): string {
+  const parts = [safe.type];
+  if (safe.class !== undefined) parts.push(`(${safe.class})`);
+  if (safe.code !== null) parts.push(`[${safe.code}]`);
+  if (safe.responseCode !== undefined) parts.push(`SMTP ${safe.responseCode}`);
+  if (safe.statusCode !== undefined) parts.push(`status ${safe.statusCode}`);
+  if (safe.httpStatusCode !== undefined) {
+    parts.push(`HTTP ${safe.httpStatusCode}`);
+  }
+  return parts.join(" ");
+}

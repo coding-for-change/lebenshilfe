@@ -6,6 +6,7 @@ import {
   ERROR_WITHOUT_MESSAGE,
   errorFields,
   logBetterAuth,
+  logBusinessEvent,
   logger,
   type BetterAuthLogLevel,
 } from "@/lib/logger";
@@ -74,7 +75,11 @@ function expectNoPersonalData(line: string) {
  * An error as a line holds it: name and code, and the frames of its stack
  * down to this test file, where the error was made.
  */
-function withFrames(fields: { type: string; code: string | null }) {
+function withFrames(fields: {
+  type: string;
+  code: string | null;
+  [field: string]: unknown;
+}) {
   return {
     ...fields,
     stack: expect.stringMatching(/^\s*at .*logger\.test\.ts:\d+:\d+/),
@@ -154,14 +159,18 @@ describe("errors in the server log", () => {
     [
       "a mail server's refusal of the recipient",
       smtpRefusal,
-      { type: "Error", code: "EENVELOPE" },
+      { type: "Error", code: "EENVELOPE", responseCode: 550 },
     ],
     [
       "a mail Resend refused",
       resendRefusal,
       { type: "Error", code: "validation_error" },
     ],
-    ["a plain error with a cause", plainError, { type: "Error", code: null }],
+    [
+      "a plain error with a cause",
+      plainError,
+      { type: "Error", code: null, cause: { type: "Error", code: null } },
+    ],
   ])(
     "writes %s under err or error as its name, code and frames only",
     (_, makeError, expected) => {
@@ -275,11 +284,19 @@ describe("errors in the server log", () => {
     expect(log.parsed()).toEqual([
       expect.objectContaining({
         msg: ERROR_WITHOUT_MESSAGE,
-        err: withFrames({ type: "Error", code: "EENVELOPE" }),
+        err: withFrames({
+          type: "Error",
+          code: "EENVELOPE",
+          responseCode: 550,
+        }),
       }),
       expect.objectContaining({
         msg: ERROR_WITHOUT_MESSAGE,
-        err: withFrames({ type: "Error", code: null }),
+        err: withFrames({
+          type: "Error",
+          code: null,
+          cause: { type: "Error", code: null },
+        }),
       }),
       expect.objectContaining({
         msg: "the reset mail failed",
@@ -296,6 +313,187 @@ describe("errors in the server log", () => {
       expect.objectContaining({ msg: "counts only", failedFiles: 2 }),
       expect.objectContaining({ msg: "plain text" }),
     ]);
+  });
+});
+
+describe("errors anywhere in a line", () => {
+  // nodemailer's refusal: its message and own fields name the recipient.
+  const refusal = () =>
+    Object.assign(new Error("550 5.1.1 <sam@example.test>: rejected"), {
+      code: "EENVELOPE",
+      response: "550 5.1.1 <sam@example.test>: rejected",
+      responseCode: 550,
+      rejected: ["sam@example.test"],
+    });
+  const SAFE_REFUSAL = withFrames({
+    type: "Error",
+    code: "EENVELOPE",
+    responseCode: 550,
+  });
+
+  it("writes an error under any key, nested, in an array and in child bindings like one under err", () => {
+    const withToJson = Object.assign(refusal(), {
+      toJSON: () => ({ to: "sam@example.test" }),
+    });
+
+    logger.warn({ e: refusal() });
+    logger.info({ cause: refusal() }, "m");
+    logger.error({ data: { err: refusal() } }, "m");
+    logger.error({ errors: [refusal(), { inner: refusal() }] }, "m");
+    logger.child({ e: refusal() }).error("m");
+    logBusinessEvent("USER_INVITED", { cause: refusal() });
+    logger.error({ e: withToJson }, "m");
+
+    expect(lines).toHaveLength(7);
+    for (const line of lines) expectNoPersonalData(line);
+    const [e, cause, nested, inArray, child, business, toJson] = log.parsed();
+    expect(e.e).toEqual(SAFE_REFUSAL);
+    expect(cause.cause).toEqual(SAFE_REFUSAL);
+    expect(nested.data).toEqual({ err: SAFE_REFUSAL });
+    expect(inArray.errors).toEqual([SAFE_REFUSAL, { inner: SAFE_REFUSAL }]);
+    expect(child.e).toEqual(SAFE_REFUSAL);
+    expect(business).toMatchObject({ event: "USER_INVITED" });
+    expect(business.cause).toEqual(SAFE_REFUSAL);
+    expect(toJson.e).toEqual(SAFE_REFUSAL);
+  });
+
+  it("finds an error at any depth pino writes, and survives a cycle", () => {
+    for (let depth = 1; depth <= 14; depth++) {
+      let nested: Record<string, unknown> = { err: refusal() };
+      for (let level = 1; level < depth; level++) nested = { level: nested };
+      logger.error(nested, `depth ${depth}`);
+    }
+    const cyclic: Record<string, unknown> = { e: refusal() };
+    cyclic.self = cyclic;
+    logger.error({ cyclic }, "cycle");
+
+    expect(lines).toHaveLength(15);
+    for (const line of lines) expectNoPersonalData(line);
+    expect(log.parsed().at(-1)).toMatchObject({
+      cyclic: { e: SAFE_REFUSAL, self: "[Circular]" },
+    });
+  });
+
+  it("keeps values that are not errors, and an object whose field cannot be read becomes unreadable", () => {
+    const unreadable = {
+      get secret(): string {
+        throw new Error("getter");
+      },
+    };
+    logger.info(
+      {
+        at: new Date("2026-12-22T10:00:00.000Z"),
+        counts: [1, 2],
+        nested: { ok: true },
+        broken: { inner: unreadable },
+      },
+      "m",
+    );
+
+    expect(logged()).toMatchObject({
+      at: "2026-12-22T10:00:00.000Z",
+      counts: [1, 2],
+      nested: { ok: true },
+      broken: { inner: "[unreadable]" },
+    });
+  });
+
+  it("never writes the values of a message's placeholders", () => {
+    logger.error("text %s", refusal());
+    logger.error("text %o", refusal());
+    logger.error("text %j", refusal());
+    logger.error(refusal(), "m %s", "sam@example.test");
+    logger.info({ count: 2 }, "counted %d", 2);
+
+    for (const line of lines) expectNoPersonalData(line);
+    expect(log.parsed().map((line) => line.msg)).toEqual([
+      "text %s",
+      "text %o",
+      "text %j",
+      "m %s",
+      "counted %d",
+    ]);
+  });
+});
+
+describe("the safe form of an error", () => {
+  it("adds the class it was made with, status numbers and its causes, never their messages", () => {
+    class SomeLibError extends Error {}
+    const s3 = Object.assign(new Error("No such key signatures/u-1/a.png"), {
+      name: "NoSuchKey",
+      $metadata: { httpStatusCode: 404, requestId: "sam@example.test" },
+    });
+    const http = Object.assign(new SomeLibError("for sam@example.test"), {
+      statusCode: 422,
+      cause: Object.assign(new Error("Sam Beispiel"), {
+        code: "ESOCKET",
+        cause: { name: "SqlError", code: 1205, message: "sam@example.test" },
+      }),
+    });
+
+    logger.error({ err: s3 }, "storage");
+    logger.error({ err: http }, "http");
+
+    for (const line of lines) {
+      expectNoPersonalData(line);
+      expect(line).not.toContain("signatures/");
+    }
+    const [storage, library] = log.parsed();
+    expect(storage.err).toEqual(
+      withFrames({
+        type: "NoSuchKey",
+        code: null,
+        httpStatusCode: 404,
+      }),
+    );
+    expect(library.err).toEqual(
+      withFrames({
+        type: "Error",
+        code: null,
+        class: "SomeLibError",
+        statusCode: 422,
+        cause: {
+          type: "Error",
+          code: "ESOCKET",
+          cause: { type: "SqlError", code: "1205" },
+        },
+      }),
+    );
+  });
+
+  it("follows a cause chain three causes deep, also when it runs in a circle", () => {
+    const first = new Error("first sam@example.test") as Error & {
+      cause?: unknown;
+    };
+    const second = new Error("second", { cause: first });
+    first.cause = second;
+
+    logger.error({ err: first }, "circle");
+
+    expectNoPersonalData(lines[0]);
+    const plain = { type: "Error", code: null };
+    expect(logged().err).toEqual(
+      withFrames({
+        ...plain,
+        cause: { ...plain, cause: { ...plain, cause: plain } },
+      }),
+    );
+  });
+
+  it("keeps only whole numbers up to three digits as status numbers", () => {
+    logger.error(
+      {
+        err: Object.assign(new Error("x"), {
+          responseCode: "550 sam@example.test",
+          statusCode: 4.5,
+          $metadata: { httpStatusCode: 12345 },
+        }),
+      },
+      "m",
+    );
+
+    expectNoPersonalData(lines[0]);
+    expect(logged().err).toEqual(withFrames({ type: "Error", code: null }));
   });
 });
 
@@ -352,7 +550,10 @@ describe("Better Auth's log lines", () => {
       "testperson@example.org",
     );
     logBetterAuth("warn", "Rate limited for 203.0.113.7");
+    logBetterAuth("warn", "Rate limited for 2001:db8::7");
     logBetterAuth("warn", 'Field "email" was refused');
+    // MySQL quotes the refused value in single quotes.
+    logBetterAuth("error", "Unknown column 'Sam' in where clause");
     logBetterAuth("warn", "x".repeat(301));
     logBetterAuth("warn", undefined as unknown as string);
 
@@ -363,14 +564,62 @@ describe("Better Auth's log lines", () => {
       ["warn", `[better-auth] ${BETTER_AUTH_MESSAGE_WITHHELD}`],
       ["warn", `[better-auth] ${BETTER_AUTH_MESSAGE_WITHHELD}`],
       ["warn", `[better-auth] ${BETTER_AUTH_MESSAGE_WITHHELD}`],
+      ["error", `[better-auth] ${BETTER_AUTH_MESSAGE_WITHHELD}`],
+      ["warn", `[better-auth] ${BETTER_AUTH_MESSAGE_WITHHELD}`],
       ["warn", `[better-auth] ${BETTER_AUTH_MESSAGE_WITHHELD}`],
     ]);
     for (const line of lines) {
       expect(line).not.toContain("testperson");
       expect(line).not.toContain("example.org");
       expect(line).not.toContain("203.0.113.7");
+      expect(line).not.toContain("2001:db8");
+      expect(line).not.toContain("Sam");
     }
     for (const line of parsed) expect(line).not.toHaveProperty("err");
+  });
+
+  it("keeps a fixed text with digits or line breaks, and leaves out commands in backticks", () => {
+    // Better Auth's start-up warnings (create-context.mjs, secret-utils.mjs).
+    logBetterAuth(
+      "warn",
+      "[better-auth] Warning: your BETTER_AUTH_SECRET should be at least 32 characters long for adequate security. Generate one with `npx auth secret` or `openssl rand -base64 32`.",
+    );
+    logBetterAuth(
+      "warn",
+      "[better-auth] Warning: the current secret (version 2) should be at least 32 characters long for adequate security.",
+    );
+    logBetterAuth(
+      "error",
+      "Better auth was unable to query your database.\nError: ",
+      new Error("connect ECONNREFUSED for sam@example.test"),
+    );
+
+    for (const line of lines) expectNoPersonalData(line);
+    expect(log.parsed().map((line) => line.msg)).toEqual([
+      "[better-auth] Warning: your BETTER_AUTH_SECRET should be at least 32 characters long for adequate security. Generate one with … or ….",
+      "[better-auth] Warning: the current secret (version 2) should be at least 32 characters long for adequate security.",
+      "[better-auth] Better auth was unable to query your database. Error:",
+    ]);
+    expect(log.parsed()[2].err).toEqual(
+      withFrames({ type: "Error", code: null }),
+    );
+  });
+
+  it("writes an error passed as the message as the line's error", () => {
+    // api/routes/session.mjs: ctx.context.logger.error(e)
+    logBetterAuth(
+      "error",
+      Object.assign(new Error("session for sam@example.test"), {
+        code: "P2025",
+      }) as unknown as string,
+    );
+
+    expectNoPersonalData(lines[0]);
+    expect(logged()).toMatchObject({
+      level: "error",
+      msg: `[better-auth] ${BETTER_AUTH_MESSAGE_WITHHELD}`,
+      err: withFrames({ type: "Error", code: "P2025" }),
+    });
   });
 
   it("finds the error among the arguments, and writes a level it does not know as info", () => {

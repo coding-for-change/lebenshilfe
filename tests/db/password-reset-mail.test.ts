@@ -64,7 +64,12 @@ describeDb("password-reset mail", () => {
     expect(log.parsed()).toContainEqual(
       expect.objectContaining({
         msg: RESET_MAIL_FAILED,
-        err: { type: "Error", code: "EENVELOPE", stack: FRAMES },
+        err: {
+          type: "Error",
+          code: "EENVELOPE",
+          responseCode: 550,
+          stack: FRAMES,
+        },
       }),
     );
   });

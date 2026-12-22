@@ -592,8 +592,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 ### Server logs write errors without their messages
 
 - **Date:** 2026-12-22
-- **Decision:** The server logger writes an error as its name, its code and the frames of its stack (for example `PrismaClientKnownRequestError`, `P2002`, `at createUser (…)`), wherever code logs it under `err` or `error`: never its message, cause or other fields. Only stack lines shaped like a frame are kept, at most 20, without an email address. A line that logs an error without a message of its own gets a fixed one, never the error's. Better Auth's own log lines go through the same logger, with its level, its message only when it is words only, and the error among its arguments; never its other arguments.
-- **Why:** An error's text can hold personal data: a mail server's refusal names the recipient, Prisma prints the call's arguments, a storage error the object key. In the logger, the rule covers every call, also future ones. The stack frames are kept so that a line still says where it failed; the message is not, also where the stack repeats it.
+- **Decision:** The server writes an error as its name, its code and the frames of its stack (for example `PrismaClientKnownRequestError`, `P2002`, `at createUser (…)`), plus its class, status numbers (SMTP, HTTP) and its causes the same way: never its message or its other fields.
+  - In the logger this holds for every error in a line, under any key, nested in objects and arrays, and in a child logger's bindings. Only stack lines shaped like a frame are kept, at most 20, without an email address. A line that logs an error without a message of its own gets a fixed one, never the error's, and values for placeholders in a message are dropped.
+  - Better Auth's own log lines go through the same logger, with its level, its message only when it is words only, and its error; never its other arguments.
+  - On the production server the console is guarded too, because Next.js and better-call print unhandled errors there, past the logger: an error is printed the same way, and where text next to it repeats its message, the message is withheld.
+  - Business events carry IDs, counts and kinds that say nothing about a person: the event for a new timesheet entry no longer records the entry's type, which said "SICK" for a sick day.
+- **Why:** An error's text can hold personal data: a mail server's refusal names the recipient, Prisma prints the call's arguments, a storage error the object key. In the logger and the console guard, the rule covers every call, also future ones. The stack frames, codes and status numbers are kept so that a line still says where and why it failed; the message is not, also where the stack repeats it.
+- **Open:** text printed to the console without an error next to it is printed as it is, and the console is not guarded in development (see ARCHITECTURE, "Server logs").
 - **Status:** Built in [#574].
 
 ### The admin "Kinder" page loads only what it shows

@@ -121,6 +121,9 @@ export const auth = betterAuth({
   // Better Auth's own log lines go through the server logger, without their
   // free arguments (logBetterAuth): its console logger would print an error
   // with its message, which can quote the email of a sign-up.
+  // Don't set `level`: Better Auth's default ("warn") keeps its info lines out,
+  // such as "Sign-up attempt for existing email: …", and an explicit level
+  // also logs the message of every refused auth request.
   logger: { log: logBetterAuth },
   // Better Auth endpoints this app never calls. Profiles are not self-service
   // here (names and roles are managed by admins in the app), so the update

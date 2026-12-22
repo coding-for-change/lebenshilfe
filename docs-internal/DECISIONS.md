@@ -198,7 +198,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-19
 - **Decision:** If the child is already reported sick for that day, a second report is refused politely ("Das Kind ist für diesen Tag bereits krankgemeldet."). The first report and its note stay unchanged.
 - **Why:** A second report used to overwrite the first report's note.
-- **Status:** Built in [#492] ([#416]), for the Schulbegleiter's report and for the admin's "Krankheitstag eintragen" in the child's calendar alike. The messages say "krank gemeldet", with a second sentence for each role.
+- **Status:** Built in [#492] ([#416]), for the Schulbegleiter's report and for the admin's sick day in the child's calendar (the day's "+" menu, "Krankheit") alike. The messages say "krank gemeldet", with a second sentence for each role.
 
 ### Admins can edit the note of a child's sick day
 
@@ -859,6 +859,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Nothing uses it, and unused code still has to be kept tested and guarded (to confirm).
 - **Status:** Built in [#482].
 
+### The unreachable calendar forms go
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** Remove the two forms of the first calendar version that nothing in the app opens: `EventFormAssignment` ("Neue Zuweisung") and `EventFormAbsence` ("Krankheitstag eintragen"), with their tests. The week calendar's drag-to-create popover (`EventCreateForm`) only ever opened its Stundenplan form, so it keeps only that. Admins add a Zuweisung, a Vertretung or a sick day through the day's "+" menu, which stays as it is.
+- **Why:** Unreachable code still has to be kept tested and changed: [#566] changed and tested `EventFormAssignment` although no admin could open it.
+- **Status:** Built in [#567].
+
 [AGENTS.md]: ../AGENTS.md
 [ARCHITECTURE.md]: ARCHITECTURE.md
 [#47]: https://github.com/coding-for-change/lebenshilfe/pull/47
@@ -968,4 +975,5 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#564]: https://github.com/coding-for-change/lebenshilfe/pull/564
 [#565]: https://github.com/coding-for-change/lebenshilfe/pull/565
 [#566]: https://github.com/coding-for-change/lebenshilfe/pull/566
+[#567]: https://github.com/coding-for-change/lebenshilfe/pull/567
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568

@@ -73,16 +73,23 @@ vi.mock("sonner", () => ({
 }));
 
 import { DayQuickAddSection } from "./day-quick-add";
+import type { SchoolAssistantOption } from "./school-assistant-combobox";
 
 const CHILD_ID = "child-1";
 // Thursday 22 Oct 2026.
 const DATE = "2026-10-22";
 const WEEKDAY = 3;
 const ADD = "Zuweisung, Vertretung oder Krankheit hinzufügen";
-const SCHOOL_ASSISTANTS = [
+const SCHOOL_ASSISTANTS: SchoolAssistantOption[] = [
   { id: "profile-1", name: "Testperson Eins" },
   { id: "profile-2", name: "Testperson Zwei" },
 ];
+/** A Schulbegleiter whose invitation is open: a profile, no account yet. */
+const INVITED: SchoolAssistantOption = {
+  id: "profile-3",
+  name: "Testperson Drei",
+  invitationOpen: true,
+};
 
 function renderDay(
   data: {
@@ -90,7 +97,7 @@ function renderDay(
     absence?: SerializedAbsence | null;
     vertretungen?: SerializedVertretung[];
     daySchedules?: SerializedSchedule[];
-    schoolAssistantOptions?: { id: string; name: string }[];
+    schoolAssistantOptions?: SchoolAssistantOption[];
   } = {},
 ) {
   const onChanged = vi.fn();
@@ -213,6 +220,35 @@ describe("DayQuickAddSection", () => {
       await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     });
 
+    // Decided 2026-12-22: only the Historie's new entry offers a Schulbegleiter
+    // whose invitation is open disabled; a Zuweisung can be planned for them.
+    it("lets the admin pick a Schulbegleiter whose invitation is open, and assigns them", async () => {
+      const { user, onChanged } = renderDay({
+        schoolAssistantOptions: [...SCHOOL_ASSISTANTS, INVITED],
+      });
+
+      await choose(user, "Zuweisung");
+      await user.click(screen.getByRole("combobox"));
+      const invited = await screen.findByRole("option", {
+        name: "Testperson Drei",
+      });
+      expect(invited).not.toHaveAttribute("aria-disabled", "true");
+      await user.click(invited);
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Drei");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      expect(actions.createAssignmentAction).toHaveBeenCalledTimes(1);
+      expect(actions.createAssignmentAction).toHaveBeenCalledWith({
+        childId: CHILD_ID,
+        profileId: "profile-3",
+        weekday: WEEKDAY,
+        startTime: "00:00",
+        endTime: "23:59",
+      });
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Zuweisung gespeichert.");
+    });
+
     it("asks only for the Schulbegleiter, with no Tandem checkbox (#453)", async () => {
       const { user } = renderDay();
 
@@ -324,6 +360,33 @@ describe("DayQuickAddSection", () => {
         date: DATE,
       });
       await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    });
+
+    // Decided 2026-12-22: only the Historie's new entry offers a Schulbegleiter
+    // whose invitation is open disabled; a Vertretung can be planned for them.
+    it("lets the admin pick a substitute whose invitation is open, and books them", async () => {
+      const { user, onChanged } = renderDay({
+        schoolAssistantOptions: [...SCHOOL_ASSISTANTS, INVITED],
+      });
+
+      await choose(user, "Vertretung");
+      await user.click(screen.getByRole("combobox"));
+      const invited = await screen.findByRole("option", {
+        name: "Testperson Drei",
+      });
+      expect(invited).not.toHaveAttribute("aria-disabled", "true");
+      await user.click(invited);
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Drei");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      expect(actions.createVertretungAction).toHaveBeenCalledTimes(1);
+      expect(actions.createVertretungAction).toHaveBeenCalledWith({
+        childId: CHILD_ID,
+        substituteProfileId: "profile-3",
+        date: DATE,
+      });
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Vertretung gespeichert.");
     });
 
     it("says the whole day is booked when the day has no Stundenplan", async () => {

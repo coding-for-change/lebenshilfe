@@ -1,10 +1,10 @@
 # Base images are pinned by digest for supply-chain integrity (audit finding F-18).
-# The sha256 below is the multi-arch index digest of node:22-alpine, so the build
+# The sha256 below is the multi-arch index digest of node:26-alpine, so the build
 # still resolves the correct per-architecture image while the tag stays immutable.
 #
 # Update cadence: Dependabot (docker ecosystem, see .github/dependabot.yml) opens a
 # PR weekly to bump these digests. To update manually, run:
-#   docker buildx imagetools inspect node:22-alpine --format '{{.Manifest.Digest}}'
+#   docker buildx imagetools inspect node:26-alpine --format '{{.Manifest.Digest}}'
 # and replace the sha256 on all three FROM lines below.
 
 # ---- Dependencies ----

@@ -330,6 +330,36 @@ describeDb("workshops", () => {
       expect(revalidatePath).not.toHaveBeenCalled();
     });
 
+    // Another admin, or the same admin in another tab, deleted it while this
+    // page was open (#449).
+    it("says so when the workshop was deleted meanwhile, and changes nothing", async () => {
+      const f = await workshopsFixture();
+      await prisma.workshop.delete({ where: { id: f.autism.id } });
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      expect(await deleteWorkshopAction(f.autism.id)).toEqual({
+        ok: false,
+        error: "Workshop nicht gefunden.",
+      });
+
+      expect(await databaseSnapshot()).toEqual(before);
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
+
+    // The database itself refuses, whichever way a delete comes (#445): an
+    // attendance is never deleted together with its workshop.
+    it("is refused by the database too while someone has attended it", async () => {
+      const f = await workshopsFixture();
+      const before = await databaseSnapshot();
+
+      await expect(
+        prisma.workshop.delete({ where: { id: f.firstAid.id } }),
+      ).rejects.toMatchObject({ code: "P2003" });
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+
     it("deletes it once its last attendance is gone", async () => {
       const f = await workshopsFixture();
       // The Schulbegleiter's attendance is removed (in the profile editor).

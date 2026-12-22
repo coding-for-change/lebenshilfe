@@ -411,6 +411,12 @@ export const VertretungRequestsFacade = {
 
     const request = await findRequestById(id);
     if (!request) throw new UserError("Antrag nicht gefunden.");
+    // An indirect-service request is assigned with resolveIndirect: as a
+    // Vertretung it would become direct work with Vertretung blocks, and lose
+    // its note (#463).
+    if (request.kind !== PendingRequestKind.VERTRETUNG) {
+      throw new UserError("Antrag ist keine Vertretung.");
+    }
     if (request.status !== PendingVertretungStatus.PENDING) {
       throw new UserError("Dieser Antrag wurde bereits bearbeitet.");
     }

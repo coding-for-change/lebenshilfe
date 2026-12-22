@@ -709,10 +709,25 @@ describe("TabHistory: a new entry starts with the planned Schulbegleiter", () =>
     expect(person(add)).toHaveTextContent(CEM.name);
   });
 
-  it("opens with nobody when several people are planned that day", async () => {
-    const { add } = await openAdd(WED);
+  it("opens with nobody when several people are planned that day, and saves nothing until one is picked", async () => {
+    const { user, add } = await openAdd(WED);
 
     expect(person(add)).toHaveTextContent("Bitte wählen...");
+    fireEvent.change(within(add).getByLabelText("Von"), {
+      target: { value: "08:00" },
+    });
+    fireEvent.change(within(add).getByLabelText("Bis"), {
+      target: { value: "12:00" },
+    });
+    fireEvent.submit(
+      within(add).getByRole("button", { name: "Speichern" }).closest("form")!,
+    );
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Benutzer auswählen."),
+    );
+    expect(createEntry).not.toHaveBeenCalled();
+    expect(add).toBeVisible();
   });
 
   it("opens with nobody when the planned person's invitation is open", async () => {

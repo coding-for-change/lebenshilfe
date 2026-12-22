@@ -13,7 +13,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { deleteHolidayPlanAction } from "../actions";
+import { holidayPlanInUseError } from "../schemas";
 import type { SerializedHolidayPlan } from "../serialize";
 
 type Props = {
@@ -67,21 +76,44 @@ export function HolidayPlanRowActions({ plan, onOpenDetails }: Props) {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title="Ferienplan löschen?"
-        description={`"${plan.name}" wird gelöscht. ${
-          plan.schoolCount > 0
-            ? `Die Zuweisung wird bei ${plan.schoolCount} ${
-                plan.schoolCount === 1 ? "Schule" : "Schulen"
-              } entfernt.`
-            : ""
-        }`}
-        confirmLabel="Löschen"
-        variant="destructive"
-        onConfirm={handleDelete}
-      />
+      {plan.schoolCount > 0 ? (
+        // A plan that schools still use is not deleted (#424): its holidays
+        // decide on which days their children can have direct work. The
+        // server refuses it too, also when a school got the plan since the
+        // page loaded.
+        <Dialog
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Ferienplan kann nicht gelöscht werden</DialogTitle>
+              <DialogDescription>
+                {holidayPlanInUseError(plan.schoolCount)}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setConfirmOpen(false)}
+              >
+                Schließen
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : (
+        <ConfirmDialog
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+          title="Ferienplan löschen?"
+          description={`„${plan.name}“ wird mit seinen Ferien gelöscht.`}
+          confirmLabel="Löschen"
+          variant="destructive"
+          onConfirm={handleDelete}
+        />
+      )}
     </>
   );
 }

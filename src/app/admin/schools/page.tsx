@@ -1,13 +1,8 @@
 import { requireAdmin } from "@/lib/auth-guards";
-import {
-  SchoolsFacade,
-  SchoolsTable,
-  serializeSchool,
-} from "@/features/schools";
-import {
-  HolidayPlansFacade,
-  serializeHolidayPlan,
-} from "@/features/holiday-plans";
+import { SchoolsTable, serializeSchool } from "@/features/schools";
+import { SchoolsFacade } from "@/features/schools/facade";
+import { serializeHolidayPlan } from "@/features/holiday-plans";
+import { HolidayPlansFacade } from "@/features/holiday-plans/facade";
 
 export default async function SchoolsPage() {
   // Every admin page checks access itself. The admin layout's check is not

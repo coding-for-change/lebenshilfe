@@ -1,0 +1,1009 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import type { Event, Schedule } from "@/generated/prisma";
+import {
+  NON_BERLIN_TIME_ZONES,
+  runInTimeZone,
+} from "../../../../tests/time-zone";
+import { emptyAssignmentsByWeekday } from "../weekday";
+import type { ChildOption } from "./children-filter";
+import type {
+  ChildAbsenceItem,
+  ChildSchoolHolidayItem,
+  PendingIndirectRequestItem,
+  PendingVertretungRequestItem,
+  VertretungDay,
+} from "./timesheet-shell";
+import { TabDay } from "./tab-day";
+
+// The Schulbegleiter's day: what was recorded, and the buttons that take an
+// entry, a request, a Vertretung or a child's sick report back. The Server
+// Actions are mocks that return an ActionResult like the real ones.
+const actions = vi.hoisted(() => ({
+  deleteEvent: vi.fn(),
+  rejectCorrection: vi.fn(),
+  cancelChildSick: vi.fn(),
+  deleteOwnVertretung: vi.fn(),
+  deleteOwnVertretungRequest: vi.fn(),
+}));
+vi.mock("../actions", () => ({
+  deleteEventAction: actions.deleteEvent,
+  rejectCorrectionAction: actions.rejectCorrection,
+}));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+}));
+vi.mock("@/features/children/actions", () => ({
+  cancelChildSickAction: actions.cancelChildSick,
+}));
+vi.mock("@/features/vertretung-requests/actions", () => ({
+  deleteOwnVertretungAction: actions.deleteOwnVertretung,
+  deleteOwnVertretungRequestAction: actions.deleteOwnVertretungRequest,
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const USER_ID = "user-1";
+const LINA: ChildOption = {
+  id: "lina",
+  firstName: "Lina",
+  lastName: "Beispielkind",
+  vorviertelstunde: true,
+  nachviertelstunde: true,
+};
+const TOM: ChildOption = {
+  id: "tom",
+  firstName: "Tom",
+  lastName: "Testkind",
+  vorviertelstunde: false,
+  nachviertelstunde: false,
+};
+
+// Monday 2 November 2026.
+const MONDAY = "2026-11-02";
+const LOCKED_MESSAGE =
+  "Der Monat wurde bereits an die Lehrkraft übergeben und ist gesperrt.";
+
+type DayEvent = Event & {
+  child: { firstName: string; lastName: string } | null;
+};
+
+function entry(
+  id: string,
+  {
+    date = MONDAY,
+    type = "WORK",
+    times = ["08:00", "12:00"],
+    child = LINA,
+    signatureKey = `signatures/events/${USER_ID}/${id}.png`,
+    note = null,
+  }: {
+    date?: string;
+    type?: "WORK" | "INDIRECT" | "SICK";
+    times?: [string, string] | null;
+    child?: ChildOption | null;
+    signatureKey?: string | null;
+    note?: string | null;
+  } = {},
+): DayEvent {
+  return {
+    id,
+    childId: child?.id ?? null,
+    poolId: null,
+    userId: USER_ID,
+    type,
+    date: new Date(`${date}T00:00:00.000Z`),
+    startTime: times?.[0] ?? null,
+    endTime: times?.[1] ?? null,
+    note,
+    signatureKey,
+    previousSignatureKey: null,
+    deleted: false,
+    replacesEventId: null,
+    requestId: null,
+    createdAt: new Date("2026-11-02T12:00:00.000Z"),
+    updatedAt: new Date("2026-11-02T12:00:00.000Z"),
+    child: child && { firstName: child.firstName, lastName: child.lastName },
+  };
+}
+
+function renderDay({
+  date = MONDAY,
+  events = [] as DayEvent[],
+  lockedMonths = [] as string[],
+  childAbsences = [] as ChildAbsenceItem[],
+  substituteOn = [] as VertretungDay[],
+  pendingVertretungRequests = [] as PendingVertretungRequestItem[],
+  pendingIndirectRequests = [] as PendingIndirectRequestItem[],
+  schedules = [] as Schedule[],
+  childSchoolHolidays = [] as ChildSchoolHolidayItem[],
+  assignmentsByWeekday = emptyAssignmentsByWeekday(),
+} = {}) {
+  const onRequestNewEntry = vi.fn();
+  const day = new Date(`${date}T00:00:00.000Z`);
+  render(
+    <TabDay
+      currentUserId={USER_ID}
+      selectedDate={day}
+      today={day}
+      onSelectDate={() => {}}
+      onRequestNewEntry={onRequestNewEntry}
+      events={events}
+      lockedMonths={new Set(lockedMonths)}
+      assignedChildren={[LINA, TOM]}
+      childAbsences={childAbsences}
+      schedules={schedules}
+      childSchoolHolidays={childSchoolHolidays}
+      assignmentsByWeekday={assignmentsByWeekday}
+      substituteOn={substituteOn}
+      pendingVertretungRequests={pendingVertretungRequests}
+      pendingIndirectRequests={pendingIndirectRequests}
+    />,
+  );
+  return { onRequestNewEntry };
+}
+
+/** The card that shows `text`. */
+function card(text: string | RegExp) {
+  const cards = screen
+    .getAllByText(text)
+    .map((el) => el.closest<HTMLElement>('[data-slot="card"]'))
+    .filter((el): el is HTMLElement => el !== null);
+  expect(cards).toHaveLength(1);
+  return cards[0];
+}
+
+const deleteButtons = () =>
+  screen.queryAllByRole("button", { name: "Löschen" });
+
+/** The day's total, shown next to the day's heading. */
+function dayTotal() {
+  return screen.getByRole("heading", { level: 1 }).parentElement
+    ?.nextElementSibling?.textContent;
+}
+
+/** A Server Action call that stays pending until `settle` is called. */
+function pending(action: ReturnType<typeof vi.fn>) {
+  let settle: (result: unknown) => void = () => {};
+  action.mockReturnValue(new Promise((resolve) => (settle = resolve)));
+  return (result: unknown) => settle(result);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  const done = { ok: true, data: { success: true } };
+  actions.deleteEvent.mockResolvedValue(done);
+  actions.cancelChildSick.mockResolvedValue(done);
+  actions.deleteOwnVertretung.mockResolvedValue(done);
+  actions.deleteOwnVertretungRequest.mockResolvedValue(done);
+});
+
+describe("TabDay: the day's entries", () => {
+  it("shows each entry with its times, its duration and the day's total", () => {
+    renderDay({
+      events: [
+        entry("morning", { times: ["08:00", "11:00"] }),
+        entry("afternoon", { times: ["12:00", "14:30"] }),
+        entry("indirect", {
+          type: "INDIRECT",
+          times: ["15:00", "15:45"],
+          note: "Elterngespräch",
+        }),
+      ],
+    });
+
+    expect(
+      screen.getByRole("heading", { name: "Montag, 2. November" }),
+    ).toBeVisible();
+    expect(screen.getByText("Heute", { selector: "p" })).toBeVisible();
+    // 3h + 2h 30m + 45m
+    expect(screen.getByText("6h 15m")).toBeVisible();
+    expect(card("08:00–11:00")).toHaveTextContent(
+      "Lina Beispielkind08:00–11:003hSigniert",
+    );
+    expect(card("15:00–15:45")).toHaveTextContent(
+      "Indirekt — Lina Beispielkind15:00–15:450h 45mSigniert",
+    );
+    expect(card("15:00–15:45")).toHaveTextContent("Elterngespräch");
+  });
+
+  it("shows the quarter hours only on the child's earliest start and latest end, and only on direct work", () => {
+    renderDay({
+      events: [
+        entry("morning", { times: ["08:00", "11:00"] }),
+        entry("afternoon", { times: ["12:00", "14:30"] }),
+        entry("indirect", { type: "INDIRECT", times: ["07:00", "16:00"] }),
+      ],
+    });
+
+    expect(card("08:00–11:00")).toHaveTextContent(
+      "inkl. Vorviertelstunde · ab 07:45",
+    );
+    expect(card("08:00–11:00")).not.toHaveTextContent("Nachviertelstunde");
+    expect(card("12:00–14:30")).toHaveTextContent(
+      "inkl. Nachviertelstunde · bis 14:45",
+    );
+    expect(card("12:00–14:30")).not.toHaveTextContent("Vorviertelstunde");
+    expect(card("07:00–16:00")).not.toHaveTextContent("inkl.");
+  });
+
+  it("counts time with two children at once once in the day's total", () => {
+    renderDay({
+      events: [
+        entry("lina", { times: ["08:00", "12:00"] }),
+        entry("tom", { child: TOM, times: ["08:00", "12:00"] }),
+        entry("tom-later", { child: TOM, times: ["13:00", "14:30"] }),
+      ],
+    });
+
+    // 08:00–12:00 once, plus 1h 30m: not 9h 30m.
+    expect(
+      screen.getByText("5h 30m", { selector: "[data-slot='badge']" }),
+    ).toBeVisible();
+    expect(screen.queryByText("9h 30m")).not.toBeInTheDocument();
+  });
+
+  it("counts partly shared time once in the day's total", () => {
+    renderDay({
+      events: [
+        entry("lina", { times: ["08:00", "12:00"] }),
+        entry("tom", { child: TOM, times: ["10:00", "14:00"] }),
+      ],
+    });
+
+    // 08:00–14:00, not 4h + 4h.
+    expect(
+      screen.getByText("6h", { selector: "[data-slot='badge']" }),
+    ).toBeVisible();
+    expect(screen.queryByText("8h")).not.toBeInTheDocument();
+  });
+
+  it("counts indirect hours for two children at the same time once in the day's total", () => {
+    renderDay({
+      events: [
+        entry("lina", { type: "INDIRECT", times: ["14:00", "15:00"] }),
+        entry("tom", {
+          type: "INDIRECT",
+          child: TOM,
+          times: ["14:00", "15:00"],
+        }),
+      ],
+    });
+
+    // 14:00–15:00 once: not 2h.
+    expect(dayTotal()).toBe("1h");
+  });
+
+  it("counts indirect hours at the time of direct work for another child in the day's total, as well as the direct work", () => {
+    renderDay({
+      events: [
+        entry("tom", { child: TOM, times: ["08:00", "12:00"] }),
+        entry("lina", { type: "INDIRECT", times: ["11:00", "12:00"] }),
+      ],
+    });
+
+    // 4h direct plus 1h indirect.
+    expect(dayTotal()).toBe("5h");
+  });
+
+  it("counts a Vertretung at the time of the own direct work once in the day's total", () => {
+    const mia: ChildOption = {
+      id: "mia",
+      firstName: "Mia",
+      lastName: "Vertretungskind",
+      vorviertelstunde: false,
+      nachviertelstunde: false,
+    };
+    renderDay({
+      events: [
+        entry("lina", { times: ["08:00", "10:00"] }),
+        entry("mia", { child: mia, times: ["08:15", "12:00"] }),
+      ],
+      substituteOn: [
+        {
+          id: "block",
+          date: MONDAY,
+          childId: "mia",
+          childName: "Mia Vertretungskind",
+          startTime: "08:15",
+          endTime: "12:00",
+          vorviertelstunde: false,
+          nachviertelstunde: false,
+          sbRequestId: null,
+        },
+      ],
+    });
+
+    // 08:00–12:00: not 2h + 3h 45m.
+    expect(dayTotal()).toBe("4h");
+  });
+
+  it("asks to check the times of an entry stored as ending before it starts, and counts it as 0 h", () => {
+    renderDay({
+      events: [
+        entry("lina", { times: ["08:00", "10:00"] }),
+        entry("tom", { child: TOM, times: ["10:30", "12:00"] }),
+        entry("stored", { child: TOM, times: ["12:00", "09:30"] }),
+      ],
+    });
+
+    expect(card("12:00–09:30")).toHaveTextContent(
+      "Tom Testkind12:00–09:30Zeiten prüfenSigniert",
+    );
+    expect(card("12:00–09:30")).not.toHaveTextContent(/-\d+h/);
+    // 2h + 1h 30m; the stored entry takes nothing off.
+    expect(
+      screen.getByText("3h 30m", { selector: "[data-slot='badge']" }),
+    ).toBeVisible();
+    expect(card("08:00–10:00")).not.toHaveTextContent("Zeiten prüfen");
+  });
+
+  it("gives an entry with impossible times no quarter hour, and leaves the child's latest end to the real entry", () => {
+    renderDay({
+      events: [
+        entry("real", { times: ["08:00", "12:00"] }),
+        entry("stored", { times: ["14:00", "13:00"] }),
+      ],
+    });
+
+    expect(card("08:00–12:00")).toHaveTextContent(
+      "inkl. Vor- & Nachviertelstunde · 07:45–12:15",
+    );
+    expect(card("14:00–13:00")).toHaveTextContent("Zeiten prüfen");
+    expect(card("14:00–13:00")).not.toHaveTextContent("inkl.");
+  });
+
+  it("marks an entry an admin made or corrected as awaiting the Schulbegleiter's confirmation", () => {
+    renderDay({
+      events: [
+        entry("signed", { times: ["08:00", "11:00"] }),
+        entry("correction", { times: ["12:00", "13:00"], signatureKey: null }),
+      ],
+    });
+
+    expect(card("08:00–11:00")).toHaveTextContent("Signiert");
+    expect(card("08:00–11:00")).not.toHaveTextContent("Bestätigung ausstehend");
+    expect(card("12:00–13:00")).toHaveTextContent("Bestätigung ausstehend");
+    expect(card("12:00–13:00")).not.toHaveTextContent("Signiert");
+  });
+
+  it("marks entries signed together for several children", () => {
+    const shared = `signatures/events/${USER_ID}/shared.png`;
+    renderDay({
+      events: [
+        entry("lina", { signatureKey: shared }),
+        entry("tom", { child: TOM, signatureKey: shared }),
+        entry("alone", { child: TOM, times: ["13:00", "14:00"] }),
+      ],
+    });
+
+    const [lina, tom] = screen
+      .getAllByText("08:00–12:00")
+      .map((el) => el.closest<HTMLElement>('[data-slot="card"]')!);
+    expect(lina).toHaveTextContent("Mehrere Kinder");
+    expect(tom).toHaveTextContent("Mehrere Kinder");
+    expect(card("13:00–14:00")).not.toHaveTextContent("Mehrere Kinder");
+  });
+
+  it("offers to add an entry on an empty day", async () => {
+    const user = userEvent.setup();
+    const { onRequestNewEntry } = renderDay();
+
+    expect(screen.getByText("Keine Einträge")).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: "Eintrag hinzufügen" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Neuer Eintrag" }));
+
+    expect(onRequestNewEntry).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("TabDay: withdrawing an entry", () => {
+  it("withdraws the Schulbegleiter's signed entry", async () => {
+    const user = userEvent.setup();
+    renderDay({
+      events: [
+        entry("morning", { times: ["08:00", "11:00"] }),
+        entry("afternoon", { times: ["12:00", "14:30"] }),
+      ],
+    });
+    const settle = pending(actions.deleteEvent);
+    const withdraw = within(card("12:00–14:30")).getByRole("button", {
+      name: "Löschen",
+    });
+
+    await user.click(withdraw);
+
+    // Only once, however often it is tapped while the request runs.
+    expect(withdraw).toBeDisabled();
+    expect(actions.deleteEvent).toHaveBeenCalledTimes(1);
+    expect(actions.deleteEvent).toHaveBeenCalledWith("afternoon");
+    settle({ ok: true, data: { success: true } });
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht."),
+    );
+    expect(withdraw).toBeEnabled();
+  });
+
+  it("withdraws the Schulbegleiter's own sick day", async () => {
+    const user = userEvent.setup();
+    renderDay({
+      events: [
+        entry("sick", {
+          type: "SICK",
+          times: null,
+          child: null,
+          note: "Arzttermin",
+        }),
+      ],
+    });
+
+    expect(card("Krank · ganztägig")).toHaveTextContent("Arzttermin");
+    await user.click(
+      within(card("Krank · ganztägig")).getByRole("button", {
+        name: "Löschen",
+      }),
+    );
+
+    expect(actions.deleteEvent).toHaveBeenCalledWith("sick");
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht."),
+    );
+  });
+
+  // An own sick day an admin entered or changed counts once the
+  // Schulbegleiter signs it (decided 2026-12-21).
+  it("marks a sick day an admin entered as waiting, and lets the Schulbegleiter withdraw it", async () => {
+    const user = userEvent.setup();
+    renderDay({
+      events: [
+        entry("sick", {
+          type: "SICK",
+          times: null,
+          child: null,
+          signatureKey: null,
+        }),
+      ],
+    });
+
+    expect(card("Krank · ganztägig")).toHaveTextContent(
+      "Bestätigung ausstehend",
+    );
+    await user.click(
+      within(card("Krank · ganztägig")).getByRole("button", {
+        name: "Löschen",
+      }),
+    );
+    expect(actions.deleteEvent).toHaveBeenCalledWith("sick");
+  });
+
+  it("offers Ablehnen instead of Löschen on an admin's change of a signed sick day, also in a handed-over month", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    actions.rejectCorrection.mockResolvedValue({ ok: true, data: undefined });
+    renderDay({
+      events: [
+        {
+          ...entry("sick-correction", {
+            type: "SICK",
+            times: null,
+            child: null,
+            signatureKey: null,
+          }),
+          replacesEventId: "sick-original",
+        },
+      ],
+      lockedMonths: ["2026-11"],
+    });
+
+    const sick = card("Krank · ganztägig");
+    expect(sick).toHaveTextContent("Bestätigung ausstehend");
+    expect(
+      within(sick).queryByRole("button", { name: "Löschen" }),
+    ).not.toBeInTheDocument();
+    await user.click(within(sick).getByRole("button", { name: "Ablehnen" }));
+
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("Korrektur ablehnen?"),
+    );
+    expect(actions.rejectCorrection).toHaveBeenCalledWith("sick-correction");
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Korrektur abgelehnt. Ihr ursprünglicher Eintrag gilt wieder.",
+      ),
+    );
+    vi.mocked(window.confirm).mockRestore();
+  });
+
+  it("shows no Bestätigung ausstehend on the Schulbegleiter's own, signed sick day", () => {
+    renderDay({
+      events: [entry("sick", { type: "SICK", times: null, child: null })],
+    });
+
+    expect(card("Krank · ganztägig")).not.toHaveTextContent(
+      "Bestätigung ausstehend",
+    );
+  });
+
+  it("shows the server's message when withdrawing is refused", async () => {
+    actions.deleteEvent.mockResolvedValue({ ok: false, error: LOCKED_MESSAGE });
+    const user = userEvent.setup();
+    renderDay({ events: [entry("morning")] });
+
+    await user.click(screen.getByRole("button", { name: "Löschen" }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(LOCKED_MESSAGE),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Löschen" })).toBeEnabled();
+  });
+});
+
+describe("TabDay: Vertretungen and requests", () => {
+  const MIA_BLOCKS: VertretungDay[] = [
+    {
+      id: "block-2",
+      date: MONDAY,
+      childId: "mia",
+      childName: "Mia Vertretungskind",
+      startTime: "11:00",
+      endTime: "12:00",
+      vorviertelstunde: true,
+      nachviertelstunde: false,
+      sbRequestId: "request-1",
+    },
+    {
+      id: "block-1",
+      date: MONDAY,
+      childId: "mia",
+      childName: "Mia Vertretungskind",
+      startTime: "08:00",
+      endTime: "10:00",
+      vorviertelstunde: true,
+      nachviertelstunde: false,
+      sbRequestId: "request-1",
+    },
+  ];
+
+  it("undoes the Vertretung the Schulbegleiter submitted, as a whole", async () => {
+    const user = userEvent.setup();
+    renderDay({ substituteOn: MIA_BLOCKS });
+    const vertretung = card("Mia Vertretungskind");
+
+    expect(vertretung).toHaveTextContent(
+      "VertretungMia Vertretungskind08:00–10:00, 11:00–12:00inkl. Vorviertelstunde · ab 07:45",
+    );
+    await user.click(
+      within(vertretung).getByRole("button", { name: "Löschen" }),
+    );
+
+    expect(actions.deleteOwnVertretung).toHaveBeenCalledTimes(1);
+    expect(actions.deleteOwnVertretung).toHaveBeenCalledWith("request-1");
+    expect(actions.deleteEvent).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Vertretung gelöscht."),
+    );
+  });
+
+  it("offers no undo for a Vertretung an admin planned", () => {
+    renderDay({
+      substituteOn: MIA_BLOCKS.map((b) => ({ ...b, sbRequestId: null })),
+    });
+
+    expect(card("Mia Vertretungskind")).toHaveTextContent("08:00–10:00");
+    expect(deleteButtons()).toHaveLength(0);
+  });
+
+  it("shows the server's message when undoing a Vertretung is refused", async () => {
+    actions.deleteOwnVertretung.mockResolvedValue({
+      ok: false,
+      error: LOCKED_MESSAGE,
+    });
+    const user = userEvent.setup();
+    renderDay({ substituteOn: MIA_BLOCKS });
+
+    await user.click(screen.getByRole("button", { name: "Löschen" }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(LOCKED_MESSAGE),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("withdraws a Vertretung request that no child was matched to yet", async () => {
+    const user = userEvent.setup();
+    renderDay({
+      pendingVertretungRequests: [
+        {
+          id: "vertretung-request",
+          date: MONDAY,
+          childNameText: "Max Muster",
+          startTime: "08:00",
+          endTime: "12:00",
+          status: "PENDING",
+        },
+        // Resolved: it became a Vertretung and is shown as one.
+        {
+          id: "resolved-request",
+          date: MONDAY,
+          childNameText: "Erik Erledigt",
+          startTime: "13:00",
+          endTime: "14:00",
+          status: "RESOLVED",
+        },
+      ],
+    });
+
+    expect(screen.queryByText("Erik Erledigt")).not.toBeInTheDocument();
+    const request = card("Max Muster");
+    expect(request).toHaveTextContent("VertretungMax Muster08:00–12:00");
+    expect(request).toHaveTextContent("Noch keinem Kind zugeordnet");
+    // The hand-over of the month waits for it (F11).
+    expect(request).toHaveTextContent(
+      "Bitte löschen Sie ihn und erstellen Sie den Eintrag mit dem korrekten Namen neu, oder warten Sie, bis ein Admin ihn zuordnet. Bis dahin lässt sich der Monat nicht an die Lehrkraft übergeben.",
+    );
+    await user.click(within(request).getByRole("button", { name: "Löschen" }));
+
+    expect(actions.deleteOwnVertretungRequest).toHaveBeenCalledWith(
+      "vertretung-request",
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Antrag gelöscht."),
+    );
+  });
+
+  it("withdraws an indirect service that no child was matched to yet", async () => {
+    actions.deleteOwnVertretungRequest.mockResolvedValue({
+      ok: false,
+      error: "Antrag nicht gefunden.",
+    });
+    const user = userEvent.setup();
+    renderDay({
+      pendingIndirectRequests: [
+        {
+          id: "indirect-request",
+          date: MONDAY,
+          childNameText: "Max Muster",
+          startTime: "14:00",
+          endTime: "15:00",
+          note: "Elterngespräch",
+        },
+      ],
+    });
+    const request = card("Max Muster");
+
+    expect(request).toHaveTextContent(
+      "Indirekte LeistungMax Muster14:00–15:00Elterngespräch",
+    );
+    expect(request).toHaveTextContent("Noch keinem Kind zugeordnet");
+    await user.click(within(request).getByRole("button", { name: "Löschen" }));
+
+    expect(actions.deleteOwnVertretungRequest).toHaveBeenCalledWith(
+      "indirect-request",
+    );
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Antrag nicht gefunden."),
+    );
+  });
+});
+
+describe("TabDay: a child's sick report", () => {
+  const OWN: ChildAbsenceItem = {
+    id: "absence-own",
+    childId: LINA.id,
+    date: MONDAY,
+    note: null,
+    createdByUserId: USER_ID,
+  };
+  const COLLEAGUE: ChildAbsenceItem = {
+    id: "absence-colleague",
+    childId: TOM.id,
+    date: MONDAY,
+    note: null,
+    createdByUserId: "user-2",
+  };
+
+  it("takes back the Schulbegleiter's own report, by the report's id", async () => {
+    const user = userEvent.setup();
+    renderDay({ childAbsences: [OWN, COLLEAGUE] });
+
+    expect(
+      screen.getByText("2 zugewiesene Kinder sind krank gemeldet"),
+    ).toBeVisible();
+    const withdraw = screen.getAllByRole("button", { name: "Zurücknehmen" });
+    expect(withdraw).toHaveLength(1);
+    expect(withdraw[0].parentElement).toHaveTextContent("Lina Beispielkind");
+
+    await user.click(withdraw[0]);
+
+    expect(actions.cancelChildSick).toHaveBeenCalledTimes(1);
+    expect(actions.cancelChildSick).toHaveBeenCalledWith("absence-own");
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Krankmeldung zurückgenommen.",
+      ),
+    );
+  });
+
+  it("shows the server's message when the report can no longer be taken back", async () => {
+    actions.cancelChildSick.mockResolvedValue({
+      ok: false,
+      error: "Die Krankmeldung kann nicht mehr zurückgenommen werden.",
+    });
+    const user = userEvent.setup();
+    renderDay({ childAbsences: [{ ...OWN, note: "Fieber" }] });
+
+    expect(
+      screen.getByText("Lina Beispielkind ist krank gemeldet"),
+    ).toBeVisible();
+    expect(screen.getByText("Fieber")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Zurücknehmen" }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Die Krankmeldung kann nicht mehr zurückgenommen werden.",
+      ),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Zurücknehmen" })).toBeEnabled();
+  });
+});
+
+// A handed-over month is locked for the Schulbegleiter's own changes. The key
+// is the month without a leading zero, as the server lists them.
+describe.each([
+  ["November", MONDAY, "2026-11"],
+  ["February", "2027-02-01", "2027-2"],
+])("TabDay in a handed-over month (%s)", (_, date, monthKey) => {
+  const ownEntries = (day: string) => ({
+    date: day,
+    events: [
+      entry("work", { date: day }),
+      entry("sick", { date: day, type: "SICK", times: null, child: null }),
+    ],
+    substituteOn: [
+      {
+        id: "block",
+        date: day,
+        childId: "mia",
+        childName: "Mia Vertretungskind",
+        startTime: "13:00",
+        endTime: "14:00",
+        vorviertelstunde: false,
+        nachviertelstunde: false,
+        sbRequestId: "request-1",
+      },
+    ],
+  });
+
+  it("offers no withdrawing, no undo and no new entry", () => {
+    renderDay({ ...ownEntries(date), lockedMonths: [monthKey] });
+
+    expect(screen.getByText(/gesperrt/)).toBeVisible();
+    expect(screen.getByText("Krank · ganztägig")).toBeVisible();
+    expect(card("Mia Vertretungskind")).toBeVisible();
+    expect(deleteButtons()).toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "Neuer Eintrag" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("is not locked by another month's hand-over", () => {
+    renderDay({ ...ownEntries(date), lockedMonths: ["2026-10", "2027-1"] });
+
+    expect(screen.queryByText(/gesperrt/)).not.toBeInTheDocument();
+    // The entry, the sick day and the Vertretung.
+    expect(deleteButtons()).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "Neuer Eintrag" })).toBeVisible();
+  });
+});
+
+// The entries' dates and the Vertretungen are calendar dates (UTC midnight).
+// Read in the device's time zone, they would move to the evening before in Los
+// Angeles, or the Sunday entry would count for Monday on Kiritimati.
+describe.each(NON_BERLIN_TIME_ZONES)("TabDay on a device in %s", (timeZone) => {
+  runInTimeZone(timeZone);
+
+  const vertretung = (date: string, childName: string): VertretungDay => ({
+    id: `block-${date}`,
+    date,
+    childId: `child-${date}`,
+    childName,
+    startTime: "13:00",
+    endTime: "14:00",
+    vorviertelstunde: false,
+    nachviertelstunde: false,
+  });
+
+  it("shows only the selected day's entries, Vertretungen and sick reports", () => {
+    renderDay({
+      events: [
+        entry("sunday", { date: "2026-11-01", times: ["09:00", "10:00"] }),
+        entry("monday", { times: ["08:00", "11:00"] }),
+        entry("tuesday", { date: "2026-11-03", times: ["12:00", "13:00"] }),
+      ],
+      substituteOn: [
+        vertretung("2026-11-01", "Sonja Sonntagskind"),
+        vertretung(MONDAY, "Mia Vertretungskind"),
+        vertretung("2026-11-03", "Dana Dienstagskind"),
+      ],
+      childAbsences: [
+        {
+          id: "sun",
+          childId: TOM.id,
+          date: "2026-11-01",
+          note: null,
+          createdByUserId: USER_ID,
+        },
+        {
+          id: "tue",
+          childId: TOM.id,
+          date: "2026-11-03",
+          note: null,
+          createdByUserId: USER_ID,
+        },
+      ],
+    });
+
+    expect(card("Mia Vertretungskind")).toBeVisible();
+    expect(screen.queryByText("Sonja Sonntagskind")).not.toBeInTheDocument();
+    expect(screen.queryByText("Dana Dienstagskind")).not.toBeInTheDocument();
+    expect(screen.queryByText(/krank gemeldet/)).not.toBeInTheDocument();
+
+    expect(
+      screen.getByRole("heading", { name: "Montag, 2. November" }),
+    ).toBeVisible();
+    expect(screen.getByText("08:00–11:00")).toBeVisible();
+    expect(screen.queryByText("09:00–10:00")).not.toBeInTheDocument();
+    expect(screen.queryByText("12:00–13:00")).not.toBeInTheDocument();
+    // The entry's duration, and the day's total of only that entry.
+    expect(
+      screen.getAllByText("3h", { selector: "[data-slot='badge']" }),
+    ).toHaveLength(2);
+  });
+});
+
+// What the Schulbegleiter is planned for: the Stundenplan of the children they
+// cover that day. A school holiday replaces a child's Stundenplan. The weekday
+// is the calendar date's, also on devices in other time zones.
+describe.each(NON_BERLIN_TIME_ZONES)(
+  "TabDay: the day's Stundenplan and school holidays, on a device in %s",
+  (timeZone) => {
+    runInTimeZone(timeZone);
+
+    const block = (
+      id: string,
+      childId: string,
+      weekday: number,
+      startTime: string,
+      endTime: string,
+    ): Schedule => ({
+      id,
+      childId,
+      weekday,
+      startTime,
+      endTime,
+      createdAt: new Date("2026-08-01T00:00:00.000Z"),
+    });
+    const SCHEDULES = [
+      block("lina-afternoon", LINA.id, 0, "12:00", "14:00"),
+      block("lina-morning", LINA.id, 0, "08:00", "11:00"),
+      block("lina-tuesday", LINA.id, 1, "07:00", "09:00"),
+      block("tom-monday", TOM.id, 0, "09:00", "12:00"),
+    ];
+    // Lina is the Schulbegleiter's on Mondays, Tom only on Tuesdays.
+    const ASSIGNMENTS = {
+      ...emptyAssignmentsByWeekday(),
+      mon: [LINA.id],
+      tue: [LINA.id, TOM.id],
+    };
+    const stundenplan = () =>
+      card("Stundenplan der Kinder").querySelectorAll("li");
+
+    it("lists the Monday blocks of the children assigned on Mondays, with the quarter hours once per day", () => {
+      renderDay({ schedules: SCHEDULES, assignmentsByWeekday: ASSIGNMENTS });
+
+      const rows = Array.from(stundenplan()).map((li) => li.textContent);
+      expect(rows).toEqual([
+        "Lina Beispielkind08:00–11:00inkl. Vorviertelstunde · ab 07:45",
+        "Lina Beispielkind12:00–14:00inkl. Nachviertelstunde · bis 14:15",
+      ]);
+    });
+
+    it("shows a school holiday instead of the child's Stundenplan", () => {
+      renderDay({
+        schedules: SCHEDULES,
+        assignmentsByWeekday: { ...ASSIGNMENTS, mon: [LINA.id, TOM.id] },
+        childSchoolHolidays: [
+          {
+            childId: LINA.id,
+            name: "Herbstferien",
+            startDate: "2026-10-26",
+            endDate: "2026-10-31",
+          },
+          {
+            childId: LINA.id,
+            name: "Herbstferien",
+            startDate: "2026-10-26",
+            endDate: "2026-11-06",
+          },
+          // Over already.
+          {
+            childId: TOM.id,
+            name: "Brückentag",
+            startDate: "2026-10-30",
+            endDate: "2026-10-30",
+          },
+        ],
+      });
+
+      expect(card("Heute sind Schulferien")).toHaveTextContent(
+        "Heute sind SchulferienLina Beispielkind · Herbstferien · bis 06.11.2026",
+      );
+      const rows = Array.from(stundenplan()).map((li) => li.textContent);
+      expect(rows).toEqual(["Tom Testkind09:00–12:00"]);
+    });
+
+    it("lists every child on holiday", () => {
+      renderDay({
+        schedules: SCHEDULES,
+        assignmentsByWeekday: ASSIGNMENTS,
+        childSchoolHolidays: [
+          {
+            childId: TOM.id,
+            name: null,
+            startDate: MONDAY,
+            endDate: MONDAY,
+          },
+          {
+            childId: LINA.id,
+            name: "Herbstferien",
+            startDate: "2026-10-26",
+            endDate: "2026-11-06",
+          },
+        ],
+      });
+
+      const holidays = within(card("Heute sind Schulferien")).getAllByRole(
+        "listitem",
+      );
+      expect(holidays.map((li) => li.textContent)).toEqual([
+        "Lina Beispielkind · Herbstferien · bis 06.11.2026",
+        "Tom Testkind · bis 02.11.2026",
+      ]);
+      expect(
+        screen.queryByText("Stundenplan der Kinder"),
+      ).not.toBeInTheDocument();
+    });
+  },
+);
+
+// The end-to-end tests find the day's work entries by these roles (from the
+// branch of the Playwright smoke tests).
+describe("TabDay: the list of work entries the browser tests find", () => {
+  it("lists the day's work and indirect entries as the list Arbeitseinträge, one item each", () => {
+    renderDay({
+      events: [
+        entry("work"),
+        entry("indirect", { type: "INDIRECT", times: ["13:00", "14:00"] }),
+        entry("sick", { type: "SICK", times: null }),
+      ],
+    });
+
+    const list = screen.getByRole("list", { name: "Arbeitseinträge" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    // The sick day has a card of its own, outside the list.
+    expect(screen.getByText("Krank · ganztägig")).toBeInTheDocument();
+    expect(within(list).queryByText("Krank · ganztägig")).toBeNull();
+  });
+
+  it("shows no list of work entries on a day without any", () => {
+    renderDay();
+
+    expect(screen.queryByRole("list", { name: "Arbeitseinträge" })).toBeNull();
+  });
+});

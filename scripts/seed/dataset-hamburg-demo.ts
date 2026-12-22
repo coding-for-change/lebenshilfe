@@ -44,7 +44,6 @@ function assign(
   days: number[],
   startTime: string,
   endTime: string,
-  tandemOn?: number,
 ) {
   return days.map((weekday) => ({
     childId,
@@ -52,7 +51,6 @@ function assign(
     weekday,
     startTime,
     endTime,
-    tandem: weekday === tandemOn,
   }));
 }
 
@@ -331,10 +329,10 @@ export const hamburgDemoDataset: SeedDataset = {
 
   // Nele splits her week between Emilia and Henri; Jannik covers Jonas; Sophie
   // carries the two long school days (Leni, Finja); Tobias is new and part-time
-  // on Mats. Henri is tandem on two days — the only child begleitet im Tandem.
+  // on Mats.
   assignments: [
     ...assign(EMILIA, NELE, [0, 1, 2], "08:00", "13:00"),
-    ...assign(HENRI, NELE, [3, 4], "08:00", "13:00", 3),
+    ...assign(HENRI, NELE, [3, 4], "08:00", "13:00"),
     ...assign(JONAS, JANNIK, [0, 1, 2, 3, 4], "08:00", "13:00"),
     ...assign(LENI, SOPHIE, [0, 2, 4], "08:00", "14:00"),
     ...assign(FINJA, SOPHIE, [1, 3], "08:00", "15:00"),

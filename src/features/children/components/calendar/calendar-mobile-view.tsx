@@ -13,16 +13,24 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { MobileSheet } from "@/components/mobile-sheet";
-import { cn, formatIsoDateLocal } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import {
+  todayBerlinUtcMidnight,
+  todayIsoBerlin,
+  weekdayIndex,
+} from "@/lib/dates";
 import { DayQuickAddSection } from "./day-quick-add";
 import { TimeRangeFields } from "./event-form-shell";
 import {
   DAY_LABELS_DE,
   DAY_SHORT_DE,
-  addDays,
-  einsatzExceeds,
+  dayMonthLabel,
+  dayOfMonthLabel,
+  einsatzHomeBlock,
+  einsatzOutsideBlocks,
   germanWeekRangeLabel,
   parseTime,
+  weekIsoDates,
 } from "./week-utils";
 import {
   createScheduleAction,
@@ -41,6 +49,7 @@ type SchoolAssistantOption = { id: string; name: string };
 
 type Props = {
   childId: string;
+  /** Monday of the shown week, UTC midnight of its date (see week-utils.ts). */
   weekStart: Date;
   onPrevWeek: () => void;
   onNextWeek: () => void;
@@ -80,12 +89,13 @@ export function CalendarMobileView({
   schoolAssistantOptions,
   onChanged,
 }: Props) {
-  const todayIso = formatIsoDateLocal(new Date());
-  const [selectedWeekday, setSelectedWeekday] = useState<number>(() => {
-    // Default to today when the current week is shown.
-    const wd = (new Date().getDay() + 6) % 7;
-    return wd;
-  });
+  const todayIso = todayIsoBerlin();
+  // Default to today's weekday in Berlin (the calendar opens on today's week).
+  const [selectedWeekday, setSelectedWeekday] = useState<number>(() =>
+    weekdayIndex(todayBerlinUtcMidnight()),
+  );
+  // The dates of the days Mo … So; a day shows and saves exactly its date.
+  const weekDates = useMemo(() => weekIsoDates(weekStart), [weekStart]);
   const [scheduleSheet, setScheduleSheet] = useState<ScheduleSheetState>(null);
 
   const schedulesByWeekday = useMemo(() => {
@@ -111,32 +121,27 @@ export function CalendarMobileView({
 
   const absencesByWeekday = useMemo(() => {
     const map = new Map<number, SerializedAbsence>();
-    const isoFrom = formatIsoDateLocal(weekStart);
-    const isoTo = formatIsoDateLocal(addDays(weekStart, 6));
     for (const ab of absences) {
-      if (ab.date < isoFrom || ab.date > isoTo) continue;
-      const wd = (new Date(ab.date).getUTCDay() + 6) % 7;
-      map.set(wd, ab);
+      const wd = weekDates.indexOf(ab.date);
+      if (wd !== -1) map.set(wd, ab);
     }
     return map;
-  }, [absences, weekStart]);
+  }, [absences, weekDates]);
 
   const vertretungenByDate = useMemo(() => {
     const map = new Map<string, SerializedVertretung[]>();
-    const isoFrom = formatIsoDateLocal(weekStart);
-    const isoTo = formatIsoDateLocal(addDays(weekStart, 6));
     for (const v of vertretungen) {
-      if (v.date < isoFrom || v.date > isoTo) continue;
+      if (!weekDates.includes(v.date)) continue;
       if (!map.has(v.date)) map.set(v.date, []);
       map.get(v.date)!.push(v);
     }
     return map;
-  }, [vertretungen, weekStart]);
+  }, [vertretungen, weekDates]);
 
   const dayDots = useMemo(() => {
     const out: string[][] = [];
     for (let wd = 0; wd < 7; wd++) {
-      const iso = formatIsoDateLocal(addDays(weekStart, wd));
+      const iso = weekDates[wd];
       const dots: string[] = [];
       if (schedulesByWeekday.get(wd)?.length) dots.push("bg-sky-500");
       if (assignmentsByWeekday.get(wd)?.length) dots.push("bg-primary");
@@ -146,20 +151,23 @@ export function CalendarMobileView({
     }
     return out;
   }, [
-    weekStart,
+    weekDates,
     schedulesByWeekday,
     assignmentsByWeekday,
     vertretungenByDate,
     absencesByWeekday,
   ]);
 
-  const selectedDate = addDays(weekStart, selectedWeekday);
-  const selectedIso = formatIsoDateLocal(selectedDate);
+  const selectedIso = weekDates[selectedWeekday];
   const daySchedules = schedulesByWeekday.get(selectedWeekday) ?? [];
   const dayAssignments = assignmentsByWeekday.get(selectedWeekday) ?? [];
   const dayAbsence = absencesByWeekday.get(selectedWeekday) ?? null;
   const dayVertretungen = vertretungenByDate.get(selectedIso) ?? [];
   const dayEinsaetze = workEventsByDate.get(selectedIso) ?? [];
+  const scheduleSpans = daySchedules.map((s) => ({
+    startHour: parseTime(s.startTime),
+    endHour: parseTime(s.endTime),
+  }));
 
   return (
     <div className="flex flex-col gap-3">
@@ -198,8 +206,7 @@ export function CalendarMobileView({
       {/* Week strip */}
       <div className="grid grid-cols-7 gap-1">
         {DAY_SHORT_DE.map((label, wd) => {
-          const d = addDays(weekStart, wd);
-          const iso = formatIsoDateLocal(d);
+          const iso = weekDates[wd];
           const isSelected = wd === selectedWeekday;
           const isToday = iso === todayIso;
           return (
@@ -218,7 +225,7 @@ export function CalendarMobileView({
             >
               <span className="uppercase text-muted-foreground">{label}</span>
               <span className="text-sm font-medium">
-                {d.getDate().toString().padStart(2, "0")}
+                {dayOfMonthLabel(iso)}
               </span>
               <span className="flex h-1.5 items-center gap-0.5">
                 {dayDots[wd].map((c, i) => (
@@ -234,9 +241,7 @@ export function CalendarMobileView({
       </div>
 
       <div className="text-sm font-semibold">
-        {DAY_LABELS_DE[selectedWeekday]},{" "}
-        {selectedDate.getDate().toString().padStart(2, "0")}.
-        {(selectedDate.getMonth() + 1).toString().padStart(2, "0")}.
+        {DAY_LABELS_DE[selectedWeekday]}, {dayMonthLabel(selectedIso)}
       </div>
 
       {/* Whole-day items: assignments, substitutions, sick days. */}
@@ -246,7 +251,7 @@ export function CalendarMobileView({
         </h4>
         <DayQuickAddSection
           weekday={selectedWeekday}
-          date={selectedDate}
+          isoDate={selectedIso}
           childId={childId}
           assignments={dayAssignments}
           absence={dayAbsence}
@@ -277,63 +282,67 @@ export function CalendarMobileView({
           </p>
         ) : (
           <ul className="flex flex-col gap-2">
-            {daySchedules.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setScheduleSheet({ mode: "edit", schedule: s })
-                  }
-                  className="w-full rounded-md border border-sky-500/40 bg-sky-500/5 p-2 text-left transition-colors active:bg-sky-500/10"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 font-medium">
-                      <Clock className="size-4 text-sky-600" />
-                      <span className="tabular-nums">
-                        {s.startTime}–{s.endTime}
+            {daySchedules.map((s, scheduleIndex) => {
+              const blockEinsaetze = dayEinsaetze.filter(
+                (e) => einsatzHomeBlock(e, scheduleSpans) === scheduleIndex,
+              );
+              return (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setScheduleSheet({ mode: "edit", schedule: s })
+                    }
+                    className="w-full rounded-md border border-sky-500/40 bg-sky-500/5 p-2 text-left transition-colors active:bg-sky-500/10"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <Clock className="size-4 text-sky-600" />
+                        <span className="tabular-nums">
+                          {s.startTime}–{s.endTime}
+                        </span>
                       </span>
-                    </span>
-                    <Pencil className="size-4 text-muted-foreground" />
-                  </div>
-                  {dayEinsaetze.length > 0 ? (
-                    <div className="mt-1.5 flex flex-col gap-1 border-t border-sky-500/20 pt-1.5">
-                      {dayEinsaetze.map((e) => {
-                        const exceeds = einsatzExceeds(
-                          e,
-                          parseTime(s.startTime),
-                          parseTime(s.endTime),
-                        );
-                        return (
-                          <div
-                            key={e.id}
-                            className={cn(
-                              "flex items-center gap-1.5 text-xs",
-                              exceeds && "text-red-600 dark:text-red-400",
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "size-1.5 shrink-0 rounded-full",
-                                exceeds ? "bg-red-500" : "bg-sky-500",
-                              )}
-                            />
-                            <span className="font-medium">{e.userName}</span>
-                            <span className="tabular-nums">
-                              {e.startTime}–{e.endTime}
-                            </span>
-                            {exceeds ? (
-                              <span className="ml-auto font-medium">
-                                außerhalb
-                              </span>
-                            ) : null}
-                          </div>
-                        );
-                      })}
+                      <Pencil className="size-4 text-muted-foreground" />
                     </div>
-                  ) : null}
-                </button>
-              </li>
-            ))}
+                    {blockEinsaetze.length > 0 ? (
+                      <div className="mt-1.5 flex flex-col gap-1 border-t border-sky-500/20 pt-1.5">
+                        {blockEinsaetze.map((e) => {
+                          const exceeds = einsatzOutsideBlocks(
+                            e,
+                            scheduleSpans,
+                          );
+                          return (
+                            <div
+                              key={e.id}
+                              className={cn(
+                                "flex items-center gap-1.5 text-xs",
+                                exceeds && "text-red-600 dark:text-red-400",
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "size-1.5 shrink-0 rounded-full",
+                                  exceeds ? "bg-red-500" : "bg-sky-500",
+                                )}
+                              />
+                              <span className="font-medium">{e.userName}</span>
+                              <span className="tabular-nums">
+                                {e.startTime}–{e.endTime}
+                              </span>
+                              {exceeds ? (
+                                <span className="ml-auto font-medium">
+                                  außerhalb
+                                </span>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

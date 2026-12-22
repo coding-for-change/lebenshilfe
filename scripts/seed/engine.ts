@@ -247,7 +247,6 @@ export async function runSeed(d: SeedDataset) {
         weekday: a.weekday,
         startTime: a.startTime,
         endTime: a.endTime,
-        tandem: a.tandem,
       },
     });
   }

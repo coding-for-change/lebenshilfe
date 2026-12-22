@@ -90,14 +90,18 @@ export const muenchenDataset: SeedDataset = {
     },
   ],
 
-  // Offsets are relative to "today" so a reseed always lands a current closure
-  // (to exercise the "Heute sind Schulferien" banner) plus a future range.
+  // Offsets are relative to "today". Direct work is refused on a holiday of the
+  // child's school (#424), so only the Realschule's special plan has a closure
+  // over today (it shows the "Heute sind Schulferien" banner and the refusal for
+  // Paul); the standard plan of the other three schools keeps today a school
+  // day, so direct work can be entered for their children after a reseed. Both
+  // plans have future ranges.
   holidayPlans: [
     {
       id: "seed-plan-bayern",
       name: "Bayern Standard 2026/27",
       entries: [
-        { name: "Pfingstferien", startOffset: -2, endOffset: 9 },
+        { name: "Pfingstferien", startOffset: 21, endOffset: 32 },
         { name: "Sommerferien", startOffset: 60, endOffset: 100 },
       ],
     },
@@ -249,8 +253,7 @@ export const muenchenDataset: SeedDataset = {
   },
 
   // Anna splits her week: Lena Mon/Wed/Fri, Max Tue/Thu. Ben covers Mia and
-  // Clara covers Paul all five weekdays. One day per pair is tandem=true so the
-  // UI surfaces that variation.
+  // Clara covers Paul all five weekdays.
   assignments: [
     ...[0, 2, 4].map((weekday) => ({
       childId: LENA,
@@ -258,7 +261,6 @@ export const muenchenDataset: SeedDataset = {
       weekday,
       startTime: "08:00",
       endTime: "13:00",
-      tandem: weekday === 2,
     })),
     ...[1, 3].map((weekday) => ({
       childId: MAX,
@@ -266,7 +268,6 @@ export const muenchenDataset: SeedDataset = {
       weekday,
       startTime: "08:00",
       endTime: "12:30",
-      tandem: false,
     })),
     ...[0, 1, 2, 3, 4].map((weekday) => ({
       childId: MIA,
@@ -274,7 +275,6 @@ export const muenchenDataset: SeedDataset = {
       weekday,
       startTime: "09:00",
       endTime: "14:00",
-      tandem: weekday === 3,
     })),
     ...[0, 1, 2, 3, 4].map((weekday) => ({
       childId: PAUL,
@@ -282,7 +282,6 @@ export const muenchenDataset: SeedDataset = {
       weekday,
       startTime: "08:00",
       endTime: "13:00",
-      tandem: false,
     })),
   ],
 

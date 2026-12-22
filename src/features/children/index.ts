@@ -1,11 +1,12 @@
-export { ChildrenFacade } from "./facade";
 export type {
   AbsenceInput,
   AssignmentInput,
+  ChildDeletion,
   CreateChildInput,
   ScheduleInput,
   UpdateChildInput,
 } from "./schemas";
+export { DELETE_CHILD_PARAM, linkedDeleteChildId } from "./schemas";
 export {
   serializeChild,
   type SerializedAbsence,
@@ -16,3 +17,7 @@ export {
   type SerializedSchedule,
 } from "./serialize";
 export { ChildrenTable } from "./components/children-table";
+export {
+  SchoolAssistantCombobox,
+  type SchoolAssistantOption,
+} from "./components/calendar/school-assistant-combobox";

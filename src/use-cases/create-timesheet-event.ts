@@ -16,19 +16,24 @@
 import { ChildrenFacade } from "@/features/children/facade";
 import { TimesheetFacade } from "@/features/timesheet/facade";
 import type { CreateEventInput } from "@/features/timesheet/schemas";
-import { parseIsoDate } from "@/lib/dates";
+import { parseValidIsoDate } from "@/lib/iso-date";
+import type { AuditActor } from "@/lib/audit";
 
+// The actor is the Schulbegleiter writing their own entry.
 export async function createTimesheetEvent(
-  userId: string,
+  actor: AuditActor,
   input: CreateEventInput,
 ) {
+  const { userId } = actor;
   // Validate cross-feature access for WORK events before creating anything.
+  // The date has not been through the facade's schema yet, so it is checked
+  // here: an impossible date would roll over into another day.
   if (
     input.type === "WORK" &&
     Array.isArray(input.childIds) &&
     input.childIds.length > 0
   ) {
-    const date = parseIsoDate(input.date);
+    const date = parseValidIsoDate(input.date);
     await ChildrenFacade.assertChildrenAccessForUser(
       userId,
       input.childIds,
@@ -42,5 +47,5 @@ export async function createTimesheetEvent(
     if (childId) await ChildrenFacade.assertChildExists(childId);
   }
 
-  return TimesheetFacade.createEvent(userId, input);
+  return TimesheetFacade.createEvent(actor, input);
 }

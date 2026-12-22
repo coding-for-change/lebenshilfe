@@ -7,7 +7,7 @@ import { DeploymentUpdateNotice } from "@/components/deployment-update-notice";
 import { DemoBanner } from "@/components/demo-banner";
 import { getSession } from "@/lib/auth-guards";
 import { branding } from "@/lib/branding";
-import { ConsentFacade } from "@/features/consent";
+import { ConsentFacade } from "@/features/consent/facade";
 import { setMapsConsentAction } from "@/features/consent/actions";
 
 // The nonce-based CSP (src/proxy.ts) needs per-request rendering so Next can

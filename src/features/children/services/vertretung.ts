@@ -1,4 +1,7 @@
-import { prisma } from "@/lib/prisma";
+import "server-only";
+
+import { prisma, withTransaction, type Db } from "@/lib/prisma";
+import { weekdayIndex } from "@/lib/dates";
 
 export async function listVertretungenForChild(childId: string) {
   return prisma.childVertretung.findMany({
@@ -66,55 +69,58 @@ export async function deleteVertretungByChildAndDate(
   await prisma.childVertretung.deleteMany({ where: { childId, date } });
 }
 
-export async function syncVertretungBlocksForChildWeekday(
-  childId: string,
-  weekday: number,
+/**
+ * Gives every Vertretung of the child on `weekday` (Mon = 0), dated `from` or
+ * later, the time blocks `timeBlocks`: one row per substitute, date and
+ * block, so every substitute of a date keeps their Vertretung (#432).
+ * Vertretungen before `from` are left alone. Deleting the old rows and
+ * writing the new ones commit together, in the caller's transaction `db` if
+ * given.
+ */
+export async function replaceVertretungBlocksOnWeekday(
+  args: {
+    childId: string;
+    weekday: number;
+    from: Date;
+    timeBlocks: { startTime: string; endTime: string }[];
+  },
+  db?: Db,
 ) {
-  const schedules = await prisma.schedule.findMany({
-    where: { childId, weekday },
-    select: { startTime: true, endTime: true },
-    orderBy: { startTime: "asc" },
-  });
+  const { childId, weekday, from, timeBlocks } = args;
+  await withTransaction(db, async (tx) => {
+    const rows = (
+      await tx.childVertretung.findMany({
+        where: { childId, date: { gte: from } },
+        select: { id: true, date: true, substituteProfileId: true },
+      })
+    ).filter((row) => weekdayIndex(row.date) === weekday);
+    if (rows.length === 0) return;
 
-  if (schedules.length === 0) return;
-
-  const allRows = await prisma.childVertretung.findMany({
-    where: { childId },
-    select: { date: true, substituteProfileId: true },
-  });
-
-  const byDate = new Map<string, { date: Date; substituteProfileId: string }>();
-  for (const row of allRows) {
-    const wd = (row.date.getUTCDay() + 6) % 7;
-    if (wd !== weekday) continue;
-    const key = row.date.toISOString();
-    if (!byDate.has(key)) {
-      byDate.set(key, {
-        date: row.date,
-        substituteProfileId: row.substituteProfileId,
+    const covers = new Map<
+      string,
+      { date: Date; substituteProfileId: string }
+    >();
+    for (const { date, substituteProfileId } of rows) {
+      covers.set(`${date.toISOString()} ${substituteProfileId}`, {
+        date,
+        substituteProfileId,
       });
     }
-  }
 
-  if (byDate.size === 0) return;
-
-  const entries = Array.from(byDate.values());
-  const dates = entries.map((e) => e.date);
-
-  await prisma.childVertretung.deleteMany({
-    where: { childId, date: { in: dates } },
-  });
-
-  await prisma.childVertretung.createMany({
-    data: entries.flatMap((entry) =>
-      schedules.map((s) => ({
-        childId,
-        substituteProfileId: entry.substituteProfileId,
-        date: entry.date,
-        startTime: s.startTime,
-        endTime: s.endTime,
-      })),
-    ),
+    await tx.childVertretung.deleteMany({
+      where: { id: { in: rows.map((row) => row.id) } },
+    });
+    await tx.childVertretung.createMany({
+      data: [...covers.values()].flatMap((cover) =>
+        timeBlocks.map((block) => ({
+          childId,
+          substituteProfileId: cover.substituteProfileId,
+          date: cover.date,
+          startTime: block.startTime,
+          endTime: block.endTime,
+        })),
+      ),
+    });
   });
 }
 

@@ -1,6 +1,7 @@
 import { requireAdmin } from "@/lib/auth-guards";
 import { InvitationFacade } from "@/features/invitations/facade";
-import { UserFacade, UserManagementTable } from "@/features/users";
+import { UserManagementTable } from "@/features/users";
+import { UserFacade } from "@/features/users/facade";
 import { Role } from "@/generated/prisma";
 
 export default async function UserManagementPage() {
@@ -19,6 +20,7 @@ export default async function UserManagementPage() {
     .map((i) => ({
       id: i.id,
       email: i.email,
+      name: i.name,
       role: i.role,
       createdAt: i.createdAt.toISOString(),
     }));

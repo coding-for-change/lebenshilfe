@@ -1,0 +1,10 @@
+* @alretum
+
+# Who may call which Server Action. A change to the table can let every
+# Schulbegleiter run an admin action, so it always needs the code owner,
+# even if more owners are added to the line above. The last matching line
+# wins, so these stay at the end.
+/scripts/action-guards.json @alretum
+/scripts/check-action-guards.mjs @alretum
+/.claude/hooks/action-guards-guard.mjs @alretum
+/src/lib/auth-guards.ts @alretum

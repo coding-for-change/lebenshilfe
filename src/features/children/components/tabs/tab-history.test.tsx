@@ -1,0 +1,1258 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import type { ActionData, ActionResult } from "@/lib/action-result";
+import type { SerializedChild } from "../../serialize";
+import type { RestoreWithdrawal } from "../../restore-question";
+import type { UpdateWorkEventInput, WorkEventInput } from "../../schemas";
+import type { SchoolAssistantOption } from "../calendar/school-assistant-combobox";
+import {
+  NON_BERLIN_TIME_ZONES,
+  runInTimeZone,
+} from "../../../../../tests/time-zone";
+
+// The Server Actions the history calls (through runAction), replaced by mocks
+// the tests control. They return an ActionResult like the real ones.
+const listEvents = vi.hoisted(() => vi.fn());
+const restoreEntry = vi.hoisted(() =>
+  vi.fn<
+    (
+      id: string,
+      expected?: RestoreWithdrawal[],
+    ) => Promise<ActionResult<{ success: true }>>
+  >(),
+);
+// What a restore would withdraw (#396); nothing unless a test says so.
+const previewRestore = vi.hoisted(() =>
+  vi.fn<
+    (id: string) => Promise<
+      ActionResult<{
+        withdrawals: RestoreWithdrawal[];
+        handedOverMonth?: { year: number; month: number } | null;
+      }>
+    >
+  >(),
+);
+const takeBackCorrection = vi.hoisted(() =>
+  vi.fn<(id: string) => Promise<ActionResult<{ success: true }>>>(),
+);
+const updateEntry = vi.hoisted(() =>
+  vi.fn<
+    (
+      id: string,
+      input: UpdateWorkEventInput,
+    ) => Promise<ActionResult<{ success: true }>>
+  >(),
+);
+const createEntry = vi.hoisted(() =>
+  vi.fn<(input: WorkEventInput) => Promise<ActionResult<{ success: true }>>>(),
+);
+vi.mock("../../actions", () => ({
+  listWorkEventsForChildAction: listEvents,
+  createWorkEventAsAdminAction: createEntry,
+  updateWorkEventAsAdminAction: updateEntry,
+  deleteWorkEventAsAdminAction: vi.fn(),
+  previewRestoreWorkEventAsAdminAction: previewRestore,
+  restoreWorkEventAsAdminAction: restoreEntry,
+  takeBackCorrectionAsAdminAction: takeBackCorrection,
+}));
+// The export dialog has its own tests.
+vi.mock("@/features/kostentraeger-export", () => ({
+  CostBearerExportDialog: () => null,
+}));
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
+
+import { toast } from "sonner";
+import type { listWorkEventsForChildAction } from "../../actions";
+import { TabHistory } from "./tab-history";
+
+beforeAll(() => {
+  // jsdom lacks these; Radix Select uses them when a list opens.
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.releasePointerCapture ??= () => {};
+  Element.prototype.scrollIntoView ??= () => {};
+});
+
+type History = ActionData<typeof listWorkEventsForChildAction>;
+type HistoryEvent = History["events"][number];
+
+const child = {
+  id: "child-1",
+  firstName: "Mia",
+  lastName: "Beispiel",
+  vertretungen: [],
+} as unknown as SerializedChild;
+
+function deletedEntry(overrides: Partial<HistoryEvent>): HistoryEvent {
+  return {
+    id: "entry",
+    version: "2026-11-02T13:00:00.000Z",
+    date: "2026-11-02",
+    startTime: "08:00",
+    endTime: "12:00",
+    note: null,
+    type: "WORK",
+    userName: "Sam Muster",
+    userId: "sb-1",
+    deleted: true,
+    signed: false,
+    signatureBase64: null,
+    canTakeBackCorrection: false,
+    hasCorrectionToTakeBack: false,
+    correctionToTakeBackMonth: null,
+    ...overrides,
+  };
+}
+
+/** A live entry, e.g. an admin's correction waiting for its confirmation. */
+function liveEntry(overrides: Partial<HistoryEvent>): HistoryEvent {
+  return deletedEntry({ deleted: false, ...overrides });
+}
+
+function showHistory(
+  events: HistoryEvent[],
+  schoolAssistantOptions: SchoolAssistantOption[] = [],
+) {
+  listEvents.mockResolvedValue({
+    ok: true,
+    data: { year: 2026, month: 11, earliest: null, events },
+  });
+  render(
+    <TabHistory
+      child={child}
+      schoolAssistantOptions={schoolAssistantOptions}
+    />,
+  );
+}
+
+// #399: the month's summary counts like the export. An entry that ends
+// before it starts, or at an impossible time, counts no hours, never
+// negative or inflated ones.
+describe("TabHistory: the month's hours", () => {
+  it("counts an entry that is not a real span as 0 hours", async () => {
+    showHistory([
+      liveEntry({ id: "a", signed: true }),
+      liveEntry({
+        id: "b",
+        date: "2026-11-03",
+        startTime: "14:00",
+        endTime: "08:00",
+        signed: true,
+      }),
+      liveEntry({
+        id: "c",
+        date: "2026-11-04",
+        startTime: "08:00",
+        endTime: "25:00",
+        signed: true,
+      }),
+    ]);
+
+    // 08:00–12:00 = 4,00 h. 14:00–08:00 would be −6 h, 08:00–25:00 17 h.
+    expect(await screen.findByText("3 Einträge · 4,00 h")).toBeInTheDocument();
+  });
+});
+
+// An entry's note may hold line breaks: the Schulbegleiter writes it in a
+// textarea, and notes stored before #401 may be longer than an admin's change
+// may make them. The dialog shows the note in a textarea and sends it back as
+// it was unless the admin changes it, so a change of the time is not refused
+// as a changed, too long note, and an edited note keeps its line breaks.
+describe("TabHistory: editing an entry with a note", () => {
+  const LONG_NOTE = `Elterngespräch mit der Lehrkraft.\r\nAbsprache zum Förderplan.\n${"Ablauf der Woche besprochen. ".repeat(12)}`;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    updateEntry.mockResolvedValue({ ok: true, data: { success: true } });
+  });
+
+  async function openEdit(note: string) {
+    showHistory(
+      [liveEntry({ id: "entry", note, signed: true })],
+      [{ id: "sb-1", name: "Sam Muster" }],
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Eintrag bearbeiten" }),
+    );
+    return screen.getByLabelText("Hinweis (optional)");
+  }
+
+  it("sends a long note with line breaks back unchanged when only the time changes", async () => {
+    expect(LONG_NOTE.length).toBeGreaterThan(191);
+    await openEdit(LONG_NOTE);
+
+    fireEvent.change(screen.getByDisplayValue("12:00"), {
+      target: { value: "13:00" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Speichern" }));
+
+    await waitFor(() => expect(updateEntry).toHaveBeenCalledTimes(1));
+    const [id, input] = updateEntry.mock.calls[0];
+    expect(id).toBe("entry");
+    expect(input.endTime).toBe("13:00");
+    expect(input.note).toBe(LONG_NOTE);
+  });
+
+  it("shows the note in a textarea, which keeps its line breaks when the admin edits it", async () => {
+    // A text input would drop them (browsers strip line breaks from its
+    // value); jsdom does not, so the field's kind is checked as well.
+    const note = "Elterngespräch.\r\nAbsprache zum Förderplan.\nTermin folgt";
+    const field = await openEdit(note);
+    expect(field.tagName).toBe("TEXTAREA");
+
+    await userEvent.type(field, "!");
+    await userEvent.click(screen.getByRole("button", { name: "Speichern" }));
+
+    await waitFor(() => expect(updateEntry).toHaveBeenCalledTimes(1));
+    // A textarea may give \r\n back as \n; the breaks stay.
+    const lf = (text: string | null | undefined) =>
+      text?.replace(/\r\n/g, "\n");
+    expect(lf(updateEntry.mock.calls[0][1].note)).toBe(`${lf(note)}!`);
+  });
+
+  it("takes no more characters than the limit in the note", async () => {
+    const field = await openEdit("Kurz");
+
+    expect(field).toHaveAttribute("maxLength", "191");
+  });
+});
+
+describe("TabHistory: restoring a deleted entry", () => {
+  let confirmSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    restoreEntry.mockResolvedValue({ ok: true, data: { success: true } });
+    previewRestore.mockResolvedValue({ ok: true, data: { withdrawals: [] } });
+    confirmSpy = vi.spyOn(window, "confirm");
+  });
+  afterEach(() => {
+    confirmSpy.mockRestore();
+  });
+
+  it("says that a signed entry comes back without its signature, and restores it once confirmed", async () => {
+    confirmSpy.mockReturnValue(true);
+    showHistory([deletedEntry({ id: "signed-entry", signed: true })]);
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Wiederherstellen (ohne Unterschrift)",
+      }),
+    );
+
+    const question = confirmSpy.mock.calls[0][0] as string;
+    expect(question).toContain("Die Unterschrift wird dabei entfernt.");
+    expect(question).toContain(
+      "erst wieder abgerechnet, wenn Sam Muster ihn in der App neu bestätigt hat",
+    );
+    await waitFor(() =>
+      expect(restoreEntry).toHaveBeenCalledWith("signed-entry", []),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat.",
+      ),
+    );
+  });
+
+  it("restores nothing when the admin cancels", async () => {
+    confirmSpy.mockReturnValue(false);
+    showHistory([deletedEntry({ signed: true })]);
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Wiederherstellen (ohne Unterschrift)",
+      }),
+    );
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(restoreEntry).not.toHaveBeenCalled();
+  });
+
+  it("restores an unsigned entry without asking, and says it still needs the confirmation", async () => {
+    showHistory([deletedEntry({ id: "admin-entry", signed: false })]);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Wiederherstellen" }),
+    );
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(restoreEntry).toHaveBeenCalledWith("admin-entry", []),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat.",
+      ),
+    );
+  });
+
+  it("restores a signed sick day as it was: no warning, plain wording", async () => {
+    showHistory([
+      deletedEntry({
+        id: "sick-day",
+        type: "SICK",
+        startTime: null,
+        endTime: null,
+        signed: true,
+      }),
+    ]);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Wiederherstellen" }),
+    );
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(restoreEntry).toHaveBeenCalledWith("sick-day", []),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Eintrag wiederhergestellt."),
+    );
+  });
+
+  it("shows the server's refusal", async () => {
+    confirmSpy.mockReturnValue(true);
+    restoreEntry.mockResolvedValue({
+      ok: false,
+      error: "Dieser Eintrag ist nicht gelöscht.",
+    });
+    showHistory([deletedEntry({ signed: true })]);
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Wiederherstellen (ohne Unterschrift)",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Dieser Eintrag ist nicht gelöscht.",
+      ),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+// An admin's edit is saved only if the entry is still as the dialog showed
+// it: the Schulbegleiter may have withdrawn or confirmed it in the meantime,
+// or someone else changed it (updateWorkEventAsAdmin).
+describe("TabHistory: editing an entry", () => {
+  const SAM = { id: "sb-1", name: "Sam Muster" };
+  const SHOWN = "2026-11-02T13:00:00.123Z";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    updateEntry.mockResolvedValue({ ok: true, data: { success: true } });
+  });
+
+  async function editEndTime(endTime: string) {
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Eintrag bearbeiten" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Eintrag bearbeiten" });
+    // The entry's end time, 12:00.
+    const end = within(dialog).getByDisplayValue("12:00");
+    await user.clear(end);
+    await user.type(end, endTime);
+    await user.click(within(dialog).getByRole("button", { name: "Speichern" }));
+  }
+
+  it("sends the version of the entry the dialog showed", async () => {
+    showHistory([liveEntry({ id: "correction", version: SHOWN })], [SAM]);
+
+    await editEndTime("13:00");
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Eintrag aktualisiert."),
+    );
+    // No userId: an edit keeps the entry's Schulbegleiter.
+    expect(updateEntry).toHaveBeenCalledWith("correction", {
+      version: SHOWN,
+      date: "2026-11-02",
+      startTime: "08:00",
+      endTime: "13:00",
+      note: undefined,
+    });
+    expect(updateEntry.mock.calls[0][1]).not.toHaveProperty("userId");
+  });
+
+  // Decided 2026-12-21: an edit never gives the entry to another
+  // Schulbegleiter, who would have to confirm work they did not do. The
+  // dialog shows whose entry it is; only a new entry offers the choice.
+  it("shows the entry's Schulbegleiter without a choice, and a new entry still offers one", async () => {
+    const user = userEvent.setup();
+    const ALEX = { id: "sb-2", name: "Alex Anders" };
+    showHistory([liveEntry({ id: "correction" })], [SAM, ALEX]);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Eintrag bearbeiten" }),
+    );
+    const edit = screen.getByRole("dialog", { name: "Eintrag bearbeiten" });
+    expect(within(edit).queryByRole("combobox")).toBeNull();
+    const person = within(edit).getByLabelText("Mitarbeiter");
+    expect(person).toHaveValue("Sam Muster");
+    expect(person).toHaveAttribute("readonly");
+    expect(person).toHaveAccessibleDescription(
+      "Die Schulbegleitung eines Eintrags lässt sich nicht ändern. Ist es die falsche Person, löschen Sie den Eintrag und legen ihn für die richtige Person neu an.",
+    );
+    await user.click(within(edit).getByRole("button", { name: "Abbrechen" }));
+
+    await user.click(screen.getByRole("button", { name: "Eintrag" }));
+    const add = screen.getByRole("dialog", {
+      name: "Neuen Eintrag hinzufügen",
+    });
+    const choice = within(add).getByRole("combobox", { name: "Mitarbeiter" });
+    await user.click(choice);
+    await user.click(
+      await screen.findByRole("option", { name: "Alex Anders" }),
+    );
+    expect(choice).toHaveTextContent("Alex Anders");
+  });
+
+  it("shows the refusal when the entry changed since, and keeps the dialog open", async () => {
+    const changed =
+      "Der Eintrag wurde inzwischen zurückgezogen oder geändert. Bitte die Ansicht neu laden.";
+    updateEntry.mockResolvedValue({ ok: false, error: changed });
+    showHistory([liveEntry({ id: "correction", version: SHOWN })], [SAM]);
+
+    await editEndTime("14:00");
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(changed));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("dialog", { name: "Eintrag bearbeiten" }),
+    ).toBeVisible();
+  });
+});
+
+// "Eintrag": the "Mitarbeiter" list offers every Schulbegleiter by their
+// profile, as the children page passes them for the assignment form too (a
+// Schulbegleiter whose invitation is open has a profile, but no account yet).
+// The new entry names the person picked there as `profileId`; the server
+// finds their account (createWorkEventAsAdmin).
+describe("TabHistory: adding an entry", () => {
+  const SAM = { id: "profile-sam", name: "Sam Muster" };
+  const ALEX = { id: "profile-alex", name: "Alex Anders" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    createEntry.mockResolvedValue({ ok: true, data: { success: true } });
+  });
+
+  async function addEntry() {
+    const user = userEvent.setup();
+    showHistory([], [SAM, ALEX]);
+    await screen.findByText("Keine Einträge in diesem Zeitraum.");
+    await user.click(screen.getByRole("button", { name: "Eintrag" }));
+    const add = screen.getByRole("dialog", {
+      name: "Neuen Eintrag hinzufügen",
+    });
+    await user.click(
+      within(add).getByRole("combobox", { name: "Mitarbeiter" }),
+    );
+    await user.click(await screen.findByRole("option", { name: ALEX.name }));
+    fireEvent.change(within(add).getByLabelText("Datum"), {
+      target: { value: "2026-11-03" },
+    });
+    fireEvent.change(within(add).getByLabelText("Von"), {
+      target: { value: "14:00" },
+    });
+    fireEvent.change(within(add).getByLabelText("Bis"), {
+      target: { value: "15:00" },
+    });
+    await user.click(within(add).getByRole("button", { name: "Speichern" }));
+    return add;
+  }
+
+  it("sends the picked Schulbegleiter by their profile", async () => {
+    const add = await addEntry();
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Eintrag hinzugefügt."),
+    );
+    expect(createEntry).toHaveBeenCalledTimes(1);
+    expect(createEntry).toHaveBeenCalledWith({
+      childId: "child-1",
+      profileId: ALEX.id,
+      date: "2026-11-03",
+      startTime: "14:00",
+      endTime: "15:00",
+      note: undefined,
+    });
+    expect(createEntry.mock.calls[0][0]).not.toHaveProperty("userId");
+    await waitFor(() => expect(add).not.toBeInTheDocument());
+  });
+
+  it("shows the server's refusal and keeps the dialog open", async () => {
+    const refusal = "Schulbegleitung nicht gefunden oder Einladung noch offen.";
+    createEntry.mockResolvedValue({ ok: false, error: refusal });
+
+    const add = await addEntry();
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(refusal));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(add).toBeVisible();
+  });
+
+  // Decided 2026-12-22: a Schulbegleiter whose invitation is open (no
+  // account yet, so nobody could confirm the entry) is listed, greyed out
+  // with "(Einladung offen)", and can't be picked, by pointer or keyboard.
+  it("lists a Schulbegleiter whose invitation is open as disabled, and picks a registered one", async () => {
+    const PAT = { id: "profile-pat", name: "Pat Neu", invitationOpen: true };
+    const user = userEvent.setup();
+    showHistory([], [SAM, PAT, ALEX]);
+    await screen.findByText("Keine Einträge in diesem Zeitraum.");
+    await user.click(screen.getByRole("button", { name: "Eintrag" }));
+    const add = screen.getByRole("dialog", {
+      name: "Neuen Eintrag hinzufügen",
+    });
+    const person = within(add).getByRole("combobox", { name: "Mitarbeiter" });
+    await user.click(person);
+
+    const pending = await screen.findByRole("option", {
+      name: "Pat Neu (Einladung offen)",
+    });
+    expect(pending).toHaveAttribute("aria-disabled", "true");
+    for (const registered of [SAM, ALEX]) {
+      expect(
+        screen.getByRole("option", { name: registered.name }),
+      ).not.toHaveAttribute("aria-disabled");
+    }
+
+    // A click on them picks nobody.
+    await user.click(pending);
+    expect(person).toHaveTextContent("Bitte wählen...");
+
+    // The keyboard passes over them: Sam, then Alex.
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: SAM.name })).toHaveFocus(),
+    );
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: ALEX.name })).toHaveFocus(),
+    );
+    await user.keyboard("{Enter}");
+    expect(person).toHaveTextContent(ALEX.name);
+
+    fireEvent.change(within(add).getByLabelText("Datum"), {
+      target: { value: "2026-11-03" },
+    });
+    fireEvent.change(within(add).getByLabelText("Von"), {
+      target: { value: "14:00" },
+    });
+    fireEvent.change(within(add).getByLabelText("Bis"), {
+      target: { value: "15:00" },
+    });
+    await user.click(within(add).getByRole("button", { name: "Speichern" }));
+
+    await waitFor(() => expect(createEntry).toHaveBeenCalledTimes(1));
+    expect(createEntry.mock.calls[0][0]).toMatchObject({
+      profileId: ALEX.id,
+    });
+  });
+});
+
+/** Another live version of the entry, as the server reports it (#396). */
+function withdrawal(overrides: Partial<RestoreWithdrawal>): RestoreWithdrawal {
+  return {
+    id: "correction",
+    userName: "Sam Muster",
+    date: "2026-11-02",
+    startTime: "08:00",
+    endTime: "13:00",
+    confirmed: true,
+    isCorrection: true,
+    ...overrides,
+  };
+}
+
+// #396: a restore withdraws every other live version of the entry, even a
+// correction the Schulbegleiter already confirmed. The question names each
+// one, and what that means for the bill, before the admin confirms.
+describe("TabHistory: what a restore withdraws", () => {
+  let confirmSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    restoreEntry.mockResolvedValue({ ok: true, data: { success: true } });
+    confirmSpy = vi.spyOn(window, "confirm");
+  });
+  afterEach(() => {
+    confirmSpy.mockRestore();
+  });
+
+  async function restore(
+    entry: HistoryEvent,
+    withdrawals: RestoreWithdrawal[],
+    answer: boolean,
+  ) {
+    confirmSpy.mockReturnValue(answer);
+    previewRestore.mockResolvedValue({ ok: true, data: { withdrawals } });
+    showHistory([entry]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Wiederherstellen/ }),
+    );
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    expect(previewRestore).toHaveBeenCalledWith(entry.id);
+    return confirmSpy.mock.calls[0][0] as string;
+  }
+
+  it("warns that the month is handed over when the server says so", async () => {
+    confirmSpy.mockReturnValue(true);
+    previewRestore.mockResolvedValue({
+      ok: true,
+      data: { withdrawals: [], handedOverMonth: { year: 2026, month: 11 } },
+    });
+    showHistory([deletedEntry({ id: "original" })]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Wiederherstellen/ }),
+    );
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    expect(confirmSpy.mock.calls[0][0]).toBe(
+      "Eintrag wiederherstellen?\n\nDer November 2026 ist bereits an die Lehrkraft übergeben. Der wiederhergestellte Eintrag ist in der unterschriebenen Monatssumme nicht enthalten.",
+    );
+    // A warning only: confirming restores.
+    await waitFor(() => expect(restoreEntry).toHaveBeenCalled());
+  });
+
+  it("names a confirmed correction it withdraws, and that the original must be confirmed again", async () => {
+    const confirmed = withdrawal({ confirmed: true });
+
+    const question = await restore(
+      deletedEntry({ id: "original", signed: true }),
+      [confirmed],
+      true,
+    );
+
+    expect(question).toBe(
+      "Eintrag wiederherstellen?\n\n" +
+        "Die von Sam Muster bereits bestätigte Korrektur (08:00–13:00) wird zurückgenommen.\n\n" +
+        "Die Unterschrift des wiederhergestellten Eintrags wird entfernt.\n\n" +
+        "Sam Muster muss den wiederhergestellten Eintrag erneut bestätigen; bis dahin wird er nicht abgerechnet.",
+    );
+    // The restore gets what the admin was told, to refuse if it changed.
+    await waitFor(() =>
+      expect(restoreEntry).toHaveBeenCalledWith("original", [confirmed]),
+    );
+  });
+
+  it("names a correction not confirmed yet, and asks also for an unsigned entry", async () => {
+    // The admin restores a deleted correction; a later one is still open.
+    const open = withdrawal({
+      id: "later",
+      endTime: "14:00",
+      confirmed: false,
+    });
+
+    const question = await restore(
+      deletedEntry({ id: "first-correction", signed: false }),
+      [open],
+      true,
+    );
+
+    expect(question).toBe(
+      "Eintrag wiederherstellen?\n\n" +
+        "Die von Sam Muster noch nicht bestätigte Korrektur (08:00–14:00) wird zurückgenommen.\n\n" +
+        "Sam Muster muss den wiederhergestellten Eintrag bestätigen; bis dahin wird er nicht abgerechnet.",
+    );
+    await waitFor(() =>
+      expect(restoreEntry).toHaveBeenCalledWith("first-correction", [open]),
+    );
+  });
+
+  it("lists several versions, with the day when it is another one", async () => {
+    const question = await restore(
+      deletedEntry({ id: "first-correction", signed: false }),
+      [
+        withdrawal({
+          id: "original",
+          isCorrection: false,
+          endTime: "12:00",
+        }),
+        withdrawal({
+          id: "moved",
+          date: "2026-11-03",
+          userName: "Alex Beispiel",
+          confirmed: false,
+        }),
+      ],
+      true,
+    );
+
+    expect(question).toBe(
+      "Eintrag wiederherstellen?\n\n" +
+        "Dabei werden zurückgenommen:\n" +
+        "– der von Sam Muster signierte Eintrag (08:00–12:00)\n" +
+        "– die von Alex Beispiel noch nicht bestätigte Korrektur (03.11.2026, 08:00–13:00)\n\n" +
+        "Sam Muster muss den wiederhergestellten Eintrag bestätigen; bis dahin wird er nicht abgerechnet.",
+    );
+  });
+
+  it("restores nothing when the admin cancels", async () => {
+    await restore(deletedEntry({ signed: true }), [withdrawal({})], false);
+
+    expect(restoreEntry).not.toHaveBeenCalled();
+  });
+
+  it("keeps the old question when nothing else is withdrawn", async () => {
+    const question = await restore(deletedEntry({ signed: true }), [], true);
+
+    expect(question).toBe(
+      "Eintrag wiederherstellen?\n\nDie Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn Sam Muster ihn in der App neu bestätigt hat.",
+    );
+  });
+
+  it("restores nothing and shows why when the server cannot say what it would withdraw", async () => {
+    previewRestore.mockResolvedValue({
+      ok: false,
+      error: "Etwas ist schiefgelaufen.",
+    });
+    showHistory([deletedEntry({ signed: true })]);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Wiederherstellen/ }),
+    );
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Etwas ist schiefgelaufen."),
+    );
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(restoreEntry).not.toHaveBeenCalled();
+  });
+});
+
+describe("TabHistory: taking back a correction", () => {
+  let confirmSpy: ReturnType<typeof vi.spyOn>;
+  const TAKE_BACK = { name: "Korrektur zurücknehmen" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    takeBackCorrection.mockResolvedValue({ ok: true, data: { success: true } });
+    confirmSpy = vi.spyOn(window, "confirm");
+  });
+  afterEach(() => {
+    confirmSpy.mockRestore();
+  });
+
+  it("offers it only on a live correction that is not confirmed yet", async () => {
+    showHistory([
+      liveEntry({
+        id: "open-correction",
+        startTime: "09:00",
+        canTakeBackCorrection: true,
+      }),
+      // The server would not take these back: a confirmed correction, the
+      // deleted original, a plain admin entry.
+      liveEntry({
+        id: "confirmed-correction",
+        signed: true,
+        canTakeBackCorrection: true,
+      }),
+      deletedEntry({
+        id: "original",
+        signed: true,
+        canTakeBackCorrection: true,
+      }),
+      liveEntry({ id: "admin-entry", startTime: "13:00" }),
+    ]);
+
+    const buttons = await screen.findAllByRole("button", TAKE_BACK);
+    expect(buttons).toHaveLength(1);
+    // The one button sits in the row of the open correction.
+    expect(buttons[0].closest("li")).toHaveTextContent("09:00 – 12:00");
+    // The other cases keep the unsigned restore.
+    expect(
+      screen.getByRole("button", {
+        name: "Wiederherstellen (ohne Unterschrift)",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers no restore on an original whose correction can be taken back", async () => {
+    // The rows as the server sends them (see take-back-correction.test.ts):
+    // one original with an open correction, one whose correction the
+    // Schulbegleiter already confirmed.
+    showHistory([
+      deletedEntry({
+        id: "original-open",
+        signed: true,
+        hasCorrectionToTakeBack: true,
+      }),
+      liveEntry({
+        id: "open-correction",
+        endTime: "13:00",
+        canTakeBackCorrection: true,
+      }),
+      deletedEntry({
+        id: "original-confirmed",
+        date: "2026-11-03",
+        startTime: "07:00",
+        endTime: "11:00",
+        signed: true,
+      }),
+      liveEntry({
+        id: "confirmed-correction",
+        date: "2026-11-03",
+        startTime: "07:00",
+        endTime: "10:00",
+        signed: true,
+      }),
+    ]);
+
+    // The open correction is taken back on its own row.
+    expect(
+      (await screen.findByRole("button", TAKE_BACK)).closest("li"),
+    ).toHaveTextContent("08:00 – 13:00");
+    // Only the original of the confirmed correction can be restored.
+    const restores = screen.getAllByRole("button", {
+      name: /^Wiederherstellen/,
+    });
+    expect(restores).toHaveLength(1);
+    expect(restores[0]).toHaveAccessibleName(
+      "Wiederherstellen (ohne Unterschrift)",
+    );
+    expect(restores[0].closest("li")).toHaveTextContent("07:00 – 11:00");
+  });
+
+  it("points from an original to its correction in another month", async () => {
+    // The rows as the server sends them (see take-back-correction.test.ts).
+    showHistory([
+      // The admin moved the correction to October.
+      deletedEntry({
+        id: "moved",
+        signed: true,
+        hasCorrectionToTakeBack: true,
+        correctionToTakeBackMonth: { year: 2026, month: 10 },
+      }),
+      // A correction in the same month: the button is right there.
+      deletedEntry({
+        id: "same-month",
+        date: "2026-11-30",
+        startTime: "07:00",
+        signed: true,
+        hasCorrectionToTakeBack: true,
+        correctionToTakeBackMonth: { year: 2026, month: 11 },
+      }),
+      liveEntry({
+        id: "open-correction",
+        date: "2026-11-30",
+        startTime: "07:00",
+        endTime: "13:00",
+        canTakeBackCorrection: true,
+      }),
+      // November a year earlier is another month, too.
+      deletedEntry({
+        id: "moved-a-year",
+        date: "2026-11-01",
+        startTime: "09:00",
+        signed: true,
+        hasCorrectionToTakeBack: true,
+        correctionToTakeBackMonth: { year: 2025, month: 11 },
+      }),
+      // The Schulbegleiter confirmed the correction: nothing to take back.
+      deletedEntry({ id: "confirmed", startTime: "10:00", signed: true }),
+    ]);
+
+    const hints = await screen.findAllByRole("button", {
+      name: /dort zurücknehmen$/,
+    });
+    expect(hints.map((h) => h.textContent)).toEqual([
+      "Korrektur im Oktober 2026 – dort zurücknehmen",
+      "Korrektur im November 2025 – dort zurücknehmen",
+    ]);
+    expect(hints[0].closest("li")).toHaveTextContent("08:00 – 12:00");
+    expect(hints[1].closest("li")).toHaveTextContent("09:00 – 12:00");
+    // The same-month original has no hint and no restore: its correction is
+    // taken back right there. The confirmed one keeps its restore.
+    const sameMonth = screen.getByText("07:00 – 12:00").closest("li")!;
+    expect(within(sameMonth).queryByRole("button")).toBeNull();
+    expect(
+      screen.getByRole("button", TAKE_BACK).closest("li"),
+    ).toHaveTextContent("07:00 – 13:00");
+    const restores = screen.getAllByRole("button", {
+      name: /^Wiederherstellen/,
+    });
+    expect(restores).toHaveLength(1);
+    expect(restores[0].closest("li")).toHaveTextContent("10:00 – 12:00");
+  });
+
+  it("opens the month of the correction from the hint", async () => {
+    showHistory([
+      deletedEntry({
+        id: "moved",
+        signed: true,
+        hasCorrectionToTakeBack: true,
+        correctionToTakeBackMonth: { year: 2026, month: 10 },
+      }),
+    ]);
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Korrektur im Oktober 2026 – dort zurücknehmen",
+      }),
+    );
+
+    await waitFor(() => expect(listEvents).toHaveBeenCalledTimes(2));
+    expect(listEvents).toHaveBeenLastCalledWith("child-1", {
+      year: 2026,
+      month: 10,
+      order: "desc",
+    });
+  });
+
+  it("asks first, then takes the correction back", async () => {
+    confirmSpy.mockReturnValue(true);
+    showHistory([
+      liveEntry({ id: "open-correction", canTakeBackCorrection: true }),
+    ]);
+
+    await userEvent.click(await screen.findByRole("button", TAKE_BACK));
+
+    expect(confirmSpy.mock.calls[0][0]).toBe(
+      "Korrektur zurücknehmen?\n\nDie Korrektur wird zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder; Sam Muster muss nichts neu bestätigen.",
+    );
+    await waitFor(() =>
+      expect(takeBackCorrection).toHaveBeenCalledWith("open-correction"),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Korrektur zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder.",
+      ),
+    );
+    expect(restoreEntry).not.toHaveBeenCalled();
+    // The history is loaded again, to show the original as current.
+    await waitFor(() => expect(listEvents).toHaveBeenCalledTimes(2));
+  });
+
+  it("takes nothing back when the admin cancels", async () => {
+    confirmSpy.mockReturnValue(false);
+    showHistory([
+      liveEntry({ id: "open-correction", canTakeBackCorrection: true }),
+    ]);
+
+    await userEvent.click(await screen.findByRole("button", TAKE_BACK));
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(takeBackCorrection).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's refusal", async () => {
+    confirmSpy.mockReturnValue(true);
+    takeBackCorrection.mockResolvedValue({
+      ok: false,
+      error:
+        "Die Korrektur kann nicht zurückgenommen werden: Die Schulbegleitung hat sie schon bestätigt.",
+    });
+    showHistory([
+      liveEntry({ id: "open-correction", canTakeBackCorrection: true }),
+    ]);
+
+    await userEvent.click(await screen.findByRole("button", TAKE_BACK));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Die Korrektur kann nicht zurückgenommen werden: Die Schulbegleitung hat sie schon bestätigt.",
+      ),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Shows the history of a child without entries at `now` (UTC), loaded fresh
+ * at that time as when the page loads.
+ */
+async function showHistoryAt(now: string, year: number, month: number) {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
+  // Loaded fresh, so that it reads "today" at the faked time.
+  vi.resetModules();
+  const { TabHistory: FreshTabHistory } = await import("./tab-history");
+  listEvents.mockResolvedValue({
+    ok: true,
+    data: { year, month, earliest: null, events: [] },
+  });
+  const user = userEvent.setup();
+  render(
+    <FreshTabHistory
+      child={child}
+      schoolAssistantOptions={[{ id: "user-1", name: "Testperson Eins" }]}
+    />,
+  );
+  await screen.findByText("Keine Einträge in diesem Zeitraum.");
+  return user;
+}
+
+async function offeredMonths(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByLabelText("Zeitraum"));
+  const offered = screen
+    .getAllByRole("option")
+    .filter((option) => option.getAttribute("aria-disabled") !== "true")
+    .map((option) => option.textContent);
+  await user.keyboard("{Escape}");
+  return offered;
+}
+
+async function newEntryDate(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Eintrag" }));
+  // The date field has no accessible name.
+  return screen
+    .getByRole("dialog")
+    .querySelector<HTMLInputElement>('input[type="date"]')!.value;
+}
+
+describe("TabHistory: today is the Berlin date", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe("at 00:30 on 1 December in Berlin (23:30 UTC on 30 November)", () => {
+    const now = "2026-11-30T23:30:00.000Z";
+
+    it("starts a new entry on 1 December", async () => {
+      const user = await showHistoryAt(now, 2026, 12);
+
+      expect(await newEntryDate(user)).toBe("2026-12-01");
+    });
+
+    it("offers December, and nothing before it, for a child without entries", async () => {
+      const user = await showHistoryAt(now, 2026, 12);
+
+      expect(await offeredMonths(user)).toEqual(["Alle Monate", "Dezember"]);
+    });
+  });
+
+  describe("at 23:30 on 30 November in Berlin", () => {
+    const now = "2026-11-30T22:30:00.000Z";
+
+    it("starts a new entry on 30 November", async () => {
+      const user = await showHistoryAt(now, 2026, 11);
+
+      expect(await newEntryDate(user)).toBe("2026-11-30");
+    });
+
+    it("offers November, not yet December, for a child without entries", async () => {
+      const user = await showHistoryAt(now, 2026, 11);
+
+      expect(await offeredMonths(user)).toEqual(["Alle Monate", "November"]);
+    });
+  });
+
+  it("starts a new entry on 1 July at 00:30 in Berlin in summer time", async () => {
+    const user = await showHistoryAt("2026-06-30T22:30:00.000Z", 2026, 7);
+
+    expect(await newEntryDate(user)).toBe("2026-07-01");
+  });
+});
+
+describe("TabHistory on a device set to New York time", () => {
+  // Calendar dates are shown in UTC, so every device shows the same days.
+  beforeAll(() => {
+    vi.stubEnv("TZ", "America/New_York");
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const entry = (id: string, date: string) => ({
+    id,
+    date,
+    startTime: "08:00",
+    endTime: "12:00",
+    note: null,
+    type: "WORK",
+    userName: "Testperson Eins",
+    userId: "user-1",
+    deleted: false,
+    signed: false,
+    signatureBase64: null,
+  });
+
+  it("groups the entries by their month and shows their own dates", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T12:00Z") });
+    vi.resetModules();
+    const { TabHistory: FreshTabHistory } = await import("./tab-history");
+    listEvents.mockResolvedValue({
+      ok: true,
+      data: {
+        year: 2026,
+        month: null,
+        earliest: { year: 2026, month: 11 },
+        events: [
+          entry("event-2", "2026-12-01"),
+          entry("event-1", "2026-11-30"),
+        ],
+      },
+    });
+    render(
+      <FreshTabHistory
+        child={child}
+        schoolAssistantOptions={[{ id: "user-1", name: "Testperson Eins" }]}
+      />,
+    );
+
+    const months = await screen.findAllByRole("heading", { level: 4 });
+    expect(months.map((month) => month.textContent)).toEqual([
+      "Dezember 2026",
+      "November 2026",
+    ]);
+    expect(screen.getByText("Di., 01.12.")).toBeInTheDocument();
+    expect(screen.getByText("Mo., 30.11.")).toBeInTheDocument();
+  });
+});
+
+// The hint names the correction's month from its year and month alone. The
+// month formatter takes only a calendar date (UTC midnight), so the month must
+// not be built in the device's time zone: 1 October 00:00 in Berlin is still
+// 30 September in UTC.
+describe.each(["Europe/Berlin", ...NON_BERLIN_TIME_ZONES])(
+  "TabHistory: the correction hint on a device in %s",
+  (timeZone) => {
+    runInTimeZone(timeZone);
+
+    it("names the month of the correction", async () => {
+      showHistory([
+        deletedEntry({
+          id: "moved",
+          signed: true,
+          hasCorrectionToTakeBack: true,
+          correctionToTakeBackMonth: { year: 2026, month: 10 },
+        }),
+      ]);
+
+      expect(
+        await screen.findByRole("button", {
+          name: "Korrektur im Oktober 2026 – dort zurücknehmen",
+        }),
+      ).toBeInTheDocument();
+    });
+  },
+);
+
+// No direct work on a day the child's school is off (#424). The dialog says
+// so at the date before anything is saved: for a new entry, and for a work
+// entry moved to such a day. An entry that already lies on such a day can
+// still be corrected there, and indirect service can be moved onto it.
+describe("TabHistory: a day the child's school is off", () => {
+  const OFF = "Am 19. Oktober ist schulfrei (Herbstferien).";
+  const childWithHolidays = {
+    ...child,
+    school: {
+      id: "school-1",
+      name: "Schule am Deich",
+      address: null,
+      placeId: null,
+      lat: null,
+      lng: null,
+      holidays: [
+        {
+          name: "Herbstferien",
+          startDate: "2026-10-19",
+          endDate: "2026-10-30",
+        },
+      ],
+    },
+  } as unknown as SerializedChild;
+
+  function showWithHolidays(events: HistoryEvent[]) {
+    listEvents.mockResolvedValue({
+      ok: true,
+      data: { year: 2026, month: 11, earliest: null, events },
+    });
+    render(
+      <TabHistory
+        child={childWithHolidays}
+        schoolAssistantOptions={[{ id: "sb-1", name: "Sam Muster" }]}
+      />,
+    );
+  }
+
+  const dateField = () =>
+    screen
+      .getByRole("dialog")
+      .querySelector<HTMLInputElement>('input[type="date"]')!;
+  const saveButton = () =>
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Speichern",
+    });
+
+  function pickDate(value: string) {
+    fireEvent.change(dateField(), { target: { value } });
+  }
+
+  it("says that a new entry's day is off, and saves nothing", async () => {
+    const user = userEvent.setup();
+    showWithHolidays([]);
+    await screen.findByText("Keine Einträge in diesem Zeitraum.");
+    await user.click(screen.getByRole("button", { name: "Eintrag" }));
+
+    pickDate("2026-10-19");
+
+    expect(dateField()).toHaveAccessibleDescription(OFF);
+    expect(saveButton()).toBeDisabled();
+
+    pickDate("2026-11-02");
+
+    expect(screen.queryByText(OFF)).toBeNull();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it("says so for a work entry moved to such a day, not for one that lies there already", async () => {
+    const user = userEvent.setup();
+    showWithHolidays([
+      liveEntry({ id: "school-day", date: "2026-11-02", signed: true }),
+      liveEntry({ id: "holiday", date: "2026-10-20", signed: true }),
+    ]);
+    const [onSchoolDay, onHoliday] = await screen.findAllByRole("button", {
+      name: "Eintrag bearbeiten",
+    });
+
+    await user.click(onSchoolDay);
+    pickDate("2026-10-19");
+    expect(screen.getByText(OFF)).toBeVisible();
+    expect(saveButton()).toBeDisabled();
+    await user.keyboard("{Escape}");
+
+    await user.click(onHoliday);
+    expect(dateField()).toHaveValue("2026-10-20");
+    expect(screen.queryByText(/ist schulfrei/)).toBeNull();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it("lets indirect service move onto such a day", async () => {
+    const user = userEvent.setup();
+    showWithHolidays([
+      liveEntry({ id: "indirect", type: "INDIRECT", date: "2026-11-02" }),
+    ]);
+    await user.click(
+      await screen.findByRole("button", { name: "Eintrag bearbeiten" }),
+    );
+
+    pickDate("2026-10-19");
+
+    expect(screen.queryByText(OFF)).toBeNull();
+    expect(saveButton()).toBeEnabled();
+  });
+});

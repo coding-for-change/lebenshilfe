@@ -3,15 +3,17 @@
 import { serverAction } from "@/lib/server-action";
 
 import { requireAdmin } from "@/lib/auth-guards";
-import { parseIsoDate, weekdayIndex } from "@/lib/dates";
-import { ChildrenFacade, serializeChild } from "@/features/children";
+import { weekdayIndex } from "@/lib/dates";
+import { parseValidIsoDate } from "@/lib/iso-date";
+import { serializeChild } from "@/features/children";
+import { ChildrenFacade } from "@/features/children/facade";
 import type { MapChild, MapPayload, MapSchool } from "./types";
 
 export const getMapDataForDate = serverAction(
   async (date: string): Promise<MapPayload> => {
     await requireAdmin();
 
-    const parsed = parseIsoDate(date);
+    const parsed = parseValidIsoDate(date);
     const weekday = weekdayIndex(parsed);
 
     const childrenRaw = await ChildrenFacade.list();
@@ -46,7 +48,6 @@ export const getMapDataForDate = serverAction(
         assistants: dayAssignments.map((a) => ({
           profileId: a.profileId,
           name: a.userName,
-          tandem: a.tandem,
           startTime: a.startTime,
           endTime: a.endTime,
         })),

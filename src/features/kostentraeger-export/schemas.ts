@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { currentMonthInBerlin, type IsoDate } from "@/lib/dates";
+import { yearSchema } from "@/lib/iso-date-schema";
 
 const MonthMarkerSchema = z.object({
-  year: z.number().int().min(2000).max(3000),
+  year: yearSchema,
   month: z.number().int().min(1).max(12),
 });
 
@@ -37,9 +39,8 @@ export const ExportRequestSchema = z
       });
     }
 
-    const now = new Date();
-    const currentMonthIndex = now.getFullYear() * 12 + now.getMonth();
-    if (monthIndex(value.to) > currentMonthIndex) {
+    // The Berlin month, here in the browser and on the server alike.
+    if (monthIndex(value.to) > monthIndex(currentMonthInBerlin())) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["to"],
@@ -78,9 +79,8 @@ export const PoolExportRequestSchema = z
       });
     }
 
-    const now = new Date();
-    const currentMonthIndex = now.getFullYear() * 12 + now.getMonth();
-    if (monthIndex(value.to) > currentMonthIndex) {
+    // The Berlin month, here in the browser and on the server alike.
+    if (monthIndex(value.to) > monthIndex(currentMonthInBerlin())) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["to"],
@@ -104,9 +104,16 @@ export const SCOPE_OPTIONS: { value: ExportScope; label: string }[] = [
   { value: "per-assistant", label: "Pro Schulbegleiter (eine Datei je SB)" },
 ];
 
+/** A Schulbegleiter's signature in a day row of the PDF. */
+export type DaySignature = {
+  /** Storage key of the signature image. */
+  key: string;
+  schulbegleiterName: string;
+};
+
 /** A single calendar-day row of the Einsatznachweis table. */
 export type ExportDay = {
-  iso: string;
+  iso: IsoDate;
   dateLabel: string;
   weekday: string;
   isWeekend: boolean;
@@ -115,8 +122,12 @@ export type ExportDay = {
   hours: number;
   schulbegleiter: string;
   bemerkungen: string;
-  /** S3 key of the day's signature (first entry of the day), or null. */
-  signatureKey: string | null;
+  /**
+   * The day's signatures, one per Schulbegleiter (that of their first entry
+   * of the day), in the order the row lists them. A shared day shows each
+   * Schulbegleiter's signature (#413). Empty on a day without entries.
+   */
+  signatures: DaySignature[];
 };
 
 /** One month sheet of the Einsatznachweis. */
@@ -148,6 +159,16 @@ export type ExportDocument = {
   months: ExportMonth[];
 };
 
+/**
+ * A signature the PDF should show but doesn't: the image could not be
+ * downloaded or read. The export is still delivered (decided for #94), and
+ * the admin is told, to export again once the storage is reachable.
+ */
+export type MissingSignature = {
+  date: IsoDate;
+  schulbegleiterName: string;
+};
+
 /** A rendered, downloadable export file. */
 export type ExportFile = {
   filename: string;
@@ -160,11 +181,14 @@ export type ExportFile = {
  * yet: created or corrected by an admin, awaiting confirmation in the app.
  */
 export type UnsignedEntry = {
-  date: string; // YYYY-MM-DD
+  date: IsoDate;
   schulbegleiterName: string;
   startTime: string | null;
   endTime: string | null;
   type: "WORK" | "INDIRECT";
-  /** true: an admin corrected a signed entry; false: an admin created it. */
+  /**
+   * true: an admin corrected a signed entry; false: an admin created it, or
+   * restored a deleted entry (which comes back without a signature).
+   */
   isCorrection: boolean;
 };

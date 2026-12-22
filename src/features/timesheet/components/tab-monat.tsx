@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CalendarGrid } from "./calendar-grid";
 import { HandoverDialog } from "./handover-dialog";
-import { MONTHS_LONG, isSameUtcDay } from "@/lib/dates";
+import { MONTHS_LONG, isMonthOverInBerlin, isSameUtcDay } from "@/lib/dates";
 import type { Event } from "@/generated/prisma";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
 
@@ -27,6 +27,15 @@ type Props = {
   lockedMonths: Set<string>;
   childSchoolHolidays?: ChildSchoolHolidayItem[];
   substituteOn?: VertretungDay[];
+  /** The entries of any month that wait for the Schulbegleiter's confirmation. */
+  entriesAwaitingConfirmation?: Array<Pick<Event, "date">>;
+  /** Opens the confirmation of those entries. */
+  onReviewCorrections?: () => void;
+  /**
+   * The Schulbegleiter's requests the admins have still to decide, with their
+   * day (YYYY-MM-DD).
+   */
+  openRequests?: Array<{ date: string }>;
 };
 
 export function TabMonat({
@@ -39,6 +48,9 @@ export function TabMonat({
   lockedMonths,
   childSchoolHolidays = [],
   substituteOn = [],
+  entriesAwaitingConfirmation = [],
+  onReviewCorrections,
+  openRequests = [],
 }: Props) {
   const year = viewDate.getUTCFullYear();
   const month = viewDate.getUTCMonth() + 1;
@@ -54,6 +66,23 @@ export function TabMonat({
     [events, year, month],
   );
 
+  // The hand-over waits until these are confirmed (#466).
+  const awaitingConfirmationCount = useMemo(
+    () =>
+      entriesAwaitingConfirmation.filter(
+        (e) =>
+          e.date.getUTCFullYear() === year &&
+          e.date.getUTCMonth() + 1 === month,
+      ).length,
+    [entriesAwaitingConfirmation, year, month],
+  );
+
+  // The hand-over also waits until the admins have decided these (F11).
+  const openRequestCount = useMemo(() => {
+    const prefix = `${year}-${String(month).padStart(2, "0")}-`;
+    return openRequests.filter((r) => r.date.startsWith(prefix)).length;
+  }, [openRequests, year, month]);
+
   // Filter Vertretung days to the current month for the calendar.
   const monthSubstituteOn = useMemo(
     () =>
@@ -65,7 +94,7 @@ export function TabMonat({
   );
 
   const locked = lockedMonths.has(`${year}-${month}`);
-  const monthCompleted = new Date(Date.UTC(year, month, 1)) <= today;
+  const monthCompleted = isMonthOverInBerlin(year, month);
 
   return (
     <div className="space-y-4">
@@ -150,6 +179,9 @@ export function TabMonat({
         month={month}
         events={monthEvents}
         substituteOn={monthSubstituteOn}
+        awaitingConfirmationCount={awaitingConfirmationCount}
+        onReviewCorrections={onReviewCorrections}
+        openRequestCount={openRequestCount}
       />
     </div>
   );

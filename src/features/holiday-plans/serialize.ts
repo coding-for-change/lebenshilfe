@@ -1,11 +1,12 @@
+import type { IsoDate } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 import type { HolidayPlanWithRelations } from "./services";
 
 export type SerializedHolidayEntry = {
   id: string;
   name: string | null;
-  startDate: string; // YYYY-MM-DD
-  endDate: string; // YYYY-MM-DD
+  startDate: IsoDate;
+  endDate: IsoDate;
 };
 
 export type SerializedHolidayPlan = {
@@ -36,6 +37,6 @@ export type PlanHolidayRange = {
   id: string;
   planId: string;
   name: string | null;
-  startDate: string; // YYYY-MM-DD
-  endDate: string; // YYYY-MM-DD
+  startDate: IsoDate;
+  endDate: IsoDate;
 };

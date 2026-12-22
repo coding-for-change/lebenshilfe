@@ -1,23 +1,24 @@
-import { Workbook } from "exceljs";
-import type { Borders, Fill, Worksheet } from "exceljs";
+import {
+  Workbook,
+  type CellStyle,
+  type CellValue,
+  type Worksheet,
+} from "@/lib/xlsx";
 import type { ExportDocument, ExportMonth } from "../schemas";
 
-const HEADER_FILL: Fill = {
-  type: "pattern",
-  pattern: "solid",
-  fgColor: { argb: "FFD9D9D9" },
+const HEADER_FILL = "FFD9D9D9";
+const WEEKEND_FILL = "FFF2F2F2";
+const THIN_BORDER: CellStyle["border"] = {
+  top: "thin",
+  left: "thin",
+  bottom: "thin",
+  right: "thin",
 };
-const WEEKEND_FILL: Fill = {
-  type: "pattern",
-  pattern: "solid",
-  fgColor: { argb: "FFF2F2F2" },
-};
-const THIN_BORDER: Partial<Borders> = {
-  top: { style: "thin" },
-  left: { style: "thin" },
-  bottom: { style: "thin" },
-  right: { style: "thin" },
-};
+const BOLD: CellStyle = { font: { bold: true } };
+const HOURS: CellStyle = { numFmt: "0.00" };
+/** Column C labels the summary rows, column D holds the hours. */
+const LABEL_COLUMN = 3;
+const HOURS_COLUMN = 4;
 
 /** Excel sheet names: max 31 chars, no `[]:*?/\`, and must be unique. */
 function uniqueSheetName(used: Set<string>, label: string): string {
@@ -36,107 +37,127 @@ function uniqueSheetName(used: Set<string>, label: string): string {
   return name;
 }
 
+/**
+ * Writes one bordered row of the table, columns A–F: `values[i]` goes to
+ * column i + 1, styled by `styleOf(column)` plus the border.
+ */
+function writeTableRow(
+  worksheet: Worksheet,
+  row: number,
+  values: CellValue[],
+  styleOf: (column: number) => CellStyle = () => ({}),
+): void {
+  values.forEach((value, index) => {
+    const column = index + 1;
+    worksheet.setCell(row, column, value, {
+      ...styleOf(column),
+      border: THIN_BORDER,
+    });
+  });
+}
+
 function writeMonthSheet(
   worksheet: Worksheet,
   doc: ExportDocument,
   month: ExportMonth,
 ): void {
-  worksheet.columns = [
-    { width: 6 },
-    { width: 12 },
-    { width: 20 },
-    { width: 9 },
-    { width: 26 },
-    { width: 38 },
-  ];
+  [6, 12, 20, 9, 26, 38].forEach((width, index) =>
+    worksheet.setColumnWidth(index + 1, width),
+  );
 
-  worksheet.mergeCells("A1:B1");
-  const titleCell = worksheet.getCell("A1");
-  titleCell.value = "Einsatznachweis Schulbegleitung für:";
-  titleCell.font = { bold: true };
-  worksheet.mergeCells("C1:F1");
-  worksheet.getCell("C1").value = doc.subjectName;
+  worksheet.mergeCells(1, 1, 1, 2); // A1:B1
+  worksheet.setCell(1, 1, "Einsatznachweis Schulbegleitung für:", BOLD);
+  worksheet.mergeCells(1, 3, 1, 6); // C1:F1
+  worksheet.setCell(1, 3, doc.subjectName);
 
-  worksheet.getCell("A2").value = "Monat / Jahr:";
-  worksheet.getCell("A2").font = { bold: true };
-  worksheet.getCell("C2").value = month.label;
+  worksheet.setCell(2, 1, "Monat / Jahr:", BOLD);
+  worksheet.setCell(2, 3, month.label);
 
   if (doc.schulbegleiterName) {
-    worksheet.getCell("A3").value = "SchulbegleiterIn:";
-    worksheet.getCell("A3").font = { bold: true };
-    worksheet.getCell("C3").value = doc.schulbegleiterName;
+    worksheet.setCell(3, 1, "SchulbegleiterIn:", BOLD);
+    worksheet.setCell(3, 3, doc.schulbegleiterName);
   }
 
   const headerRowIndex = 5;
-  const headers = [
-    "Tag",
-    "Datum",
-    "Uhrzeit",
-    "Std.",
-    "SchulbegleiterIn",
-    "Bemerkungen",
-  ];
-  const headerRow = worksheet.getRow(headerRowIndex);
-  headers.forEach((label, index) => {
-    const cell = headerRow.getCell(index + 1);
-    cell.value = label;
-    cell.font = { bold: true };
-    cell.fill = HEADER_FILL;
-    cell.border = THIN_BORDER;
-    cell.alignment = { horizontal: "center" };
-  });
+  writeTableRow(
+    worksheet,
+    headerRowIndex,
+    ["Tag", "Datum", "Uhrzeit", "Std.", "SchulbegleiterIn", "Bemerkungen"],
+    () => ({
+      ...BOLD,
+      fill: HEADER_FILL,
+      alignment: { horizontal: "center" },
+    }),
+  );
 
   let rowIndex = headerRowIndex + 1;
   const firstDayRow = rowIndex;
   for (const day of month.days) {
-    const row = worksheet.getRow(rowIndex);
-    row.getCell(1).value = day.weekday;
-    row.getCell(2).value = day.dateLabel;
-    row.getCell(3).value = day.uhrzeit;
-    const hoursCell = row.getCell(4);
-    hoursCell.value = day.hours > 0 ? day.hours : null;
-    hoursCell.numFmt = "0.00";
-    row.getCell(5).value = day.schulbegleiter;
-    row.getCell(6).value = day.bemerkungen;
-    for (let column = 1; column <= 6; column += 1) {
-      const cell = row.getCell(column);
-      cell.border = THIN_BORDER;
-      if (day.isWeekend) cell.fill = WEEKEND_FILL;
-    }
+    const fill = day.isWeekend ? WEEKEND_FILL : undefined;
+    writeTableRow(
+      worksheet,
+      rowIndex,
+      [
+        day.weekday,
+        day.dateLabel,
+        day.uhrzeit,
+        day.hours > 0 ? day.hours : null,
+        day.schulbegleiter,
+        day.bemerkungen,
+      ],
+      (column) => ({ fill, ...(column === HOURS_COLUMN && HOURS) }),
+    );
     rowIndex += 1;
   }
-  const lastDayRow = rowIndex - 1;
+  // The "Indirekte Leistung" row is always written (empty without indirect
+  // hours), directly below the last day, so "Gesamt" can sum days and
+  // indirect hours as one range.
+  const indirectRow = rowIndex;
 
-  const indirectRow = worksheet.getRow(rowIndex);
-  indirectRow.getCell(3).value = "Indirekte Leistung";
-  const indirectCell = indirectRow.getCell(4);
-  indirectCell.value = month.indirectHours > 0 ? month.indirectHours : null;
-  indirectCell.numFmt = "0.00";
-  for (let column = 1; column <= 6; column += 1) {
-    indirectRow.getCell(column).border = THIN_BORDER;
-  }
+  writeTableRow(
+    worksheet,
+    rowIndex,
+    [
+      null,
+      null,
+      "Indirekte Leistung",
+      month.indirectHours > 0 ? month.indirectHours : null,
+      null,
+      null,
+    ],
+    (column) => (column === HOURS_COLUMN ? HOURS : {}),
+  );
   rowIndex += 1;
 
-  const totalRow = worksheet.getRow(rowIndex);
-  totalRow.getCell(3).value = "Gesamt:";
-  totalRow.getCell(3).font = { bold: true };
-  const totalCell = totalRow.getCell(4);
-  totalCell.value = {
-    formula: `SUM(D${firstDayRow}:D${lastDayRow})`,
-    result: month.totalHours,
-  };
-  totalCell.numFmt = "0.00";
-  totalCell.font = { bold: true };
-  for (let column = 1; column <= 6; column += 1) {
-    totalRow.getCell(column).border = THIN_BORDER;
-  }
+  writeTableRow(
+    worksheet,
+    rowIndex,
+    [
+      null,
+      null,
+      "Gesamt:",
+      {
+        formula: `SUM(D${firstDayRow}:D${indirectRow})`,
+        result: month.totalHours,
+      },
+      null,
+      null,
+    ],
+    (column) => ({
+      ...((column === LABEL_COLUMN || column === HOURS_COLUMN) && BOLD),
+      ...(column === HOURS_COLUMN && HOURS),
+    }),
+  );
   rowIndex += 2;
 
-  const confirmCell = worksheet.getCell(`A${rowIndex}`);
-  confirmCell.value = "Die Ausführung der Leistung wird bestätigt:";
-  confirmCell.font = { bold: true };
+  worksheet.setCell(
+    rowIndex,
+    1,
+    "Die Ausführung der Leistung wird bestätigt:",
+    BOLD,
+  );
   rowIndex += 2;
-  worksheet.getCell(`A${rowIndex}`).value = "Unterschrift Leitung:";
+  worksheet.setCell(rowIndex, 1, "Unterschrift Leitung:");
 }
 
 /** Renders the Einsatznachweis as an `.xlsx` workbook, one worksheet per month. */
@@ -149,8 +170,6 @@ export async function renderXlsx(doc: ExportDocument): Promise<Buffer> {
     );
     writeMonthSheet(worksheet, doc, month);
   }
-  const written = await workbook.xlsx.writeBuffer();
-  return Buffer.isBuffer(written)
-    ? written
-    : Buffer.from(written as unknown as ArrayBuffer);
+  const bytes = workbook.toXlsx();
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }

@@ -1,11 +1,21 @@
 import { z } from "zod";
 import { EventType } from "@/generated/prisma";
+import { isWeekend, parseIsoDate } from "@/lib/dates";
+import { entryVersionSchema } from "@/lib/entry-version";
+import { isoDateSchema, yearSchema } from "@/lib/iso-date-schema";
+import {
+  END_NOT_AFTER_START_ERROR,
+  endTimeSchema,
+  endsAfterStart,
+  startTimeSchema,
+} from "@/lib/time-schema";
+import {
+  NOTE_TOO_LONG,
+  SHORT_TEXT_MAX_LENGTH,
+  tooLong,
+} from "@/lib/text-limits";
 
-const timeStringSchema = z.string().regex(/^\d{2}:\d{2}$/, "Ungültige Zeit.");
-
-const dateStringSchema = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Ungültiges Datum.");
+const INVALID_TIME_ERROR = "Ungültige Zeit.";
 
 const signatureSchema = z
   .string()
@@ -15,20 +25,22 @@ const signatureSchema = z
     "Ungültige Signatur.",
   );
 
-function isWeekend(dateString: string) {
-  const d = new Date(`${dateString}T00:00:00`);
-  const dow = d.getDay();
-  return dow === 0 || dow === 6;
-}
+/** The child's name as the Schulbegleiter types it. */
+const childNameTextSchema = z
+  .string()
+  .min(2, "Name muss mindestens 2 Zeichen haben.")
+  .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name des Kindes"));
 
 export const CreateEventSchema = z
   .object({
     type: z.nativeEnum(EventType),
-    date: dateStringSchema,
+    date: isoDateSchema,
     childIds: z.array(z.string().min(1)).default([]),
-    startTime: timeStringSchema.optional(),
-    endTime: timeStringSchema.optional(),
-    note: z.string().max(2000).optional(),
+    startTime: startTimeSchema(INVALID_TIME_ERROR).optional(),
+    endTime: endTimeSchema(INVALID_TIME_ERROR).optional(),
+    // Every note the Schulbegleiter writes on an entry, the one on their own
+    // sick day included (decided 2026-12-21; it took 2,000 before).
+    note: z.string().max(SHORT_TEXT_MAX_LENGTH, NOTE_TOO_LONG).optional(),
     signaturePngBase64: signatureSchema,
   })
   .superRefine((val, ctx) => {
@@ -45,11 +57,15 @@ export const CreateEventSchema = z
           path: ["endTime"],
           message: "Endzeit fehlt.",
         });
-      if (val.startTime && val.endTime && !(val.endTime > val.startTime))
+      if (
+        val.startTime &&
+        val.endTime &&
+        !endsAfterStart(val.startTime, val.endTime)
+      )
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["endTime"],
-          message: "Ende muss nach Start liegen.",
+          message: END_NOT_AFTER_START_ERROR,
         });
     };
 
@@ -60,7 +76,7 @@ export const CreateEventSchema = z
           path: ["childIds"],
           message: "Mindestens ein Kind auswählen.",
         });
-      if (isWeekend(val.date))
+      if (isWeekend(parseIsoDate(val.date)))
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["date"],
@@ -104,9 +120,13 @@ export const CreateEventSchema = z
 export type CreateEventInput = z.infer<typeof CreateEventSchema>;
 
 export const SubmitMonthlyReportSchema = z.object({
-  year: z.number().int().min(2000).max(3000),
+  year: yearSchema,
   month: z.number().int().min(1).max(12),
-  supervisorName: z.string().trim().min(1, "Name fehlt.").max(200),
+  supervisorName: z
+    .string()
+    .trim()
+    .min(1, "Name fehlt.")
+    .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name")),
   signaturePngBase64: signatureSchema,
 });
 
@@ -115,9 +135,13 @@ export type SubmitMonthlyReportInput = z.infer<
 >;
 
 // A Schulbegleiter confirms admin-created/edited work entries by re-signing
-// them. One signature applies to all listed (still-unconfirmed) entries.
+// them. One signature applies to all listed (still-unconfirmed) entries. Each
+// comes with the version the dialog showed (entryVersion): the signature
+// covers only what the Schulbegleiter saw (#491).
 export const ConfirmWorkEventsSchema = z.object({
-  eventIds: z.array(z.string().min(1)).min(1, "Keine Einträge ausgewählt."),
+  entries: z
+    .array(z.object({ id: z.string().min(1), version: entryVersionSchema }))
+    .min(1, "Keine Einträge ausgewählt."),
   signaturePngBase64: signatureSchema,
 });
 
@@ -128,19 +152,19 @@ export type ConfirmWorkEventsInput = z.infer<typeof ConfirmWorkEventsSchema>;
 // exact match and rejects if no child is found.
 export const CreateIndirectByNameSchema = z
   .object({
-    childNameText: z.string().min(2, "Name muss mindestens 2 Zeichen haben."),
-    date: dateStringSchema,
-    startTime: timeStringSchema,
-    endTime: timeStringSchema,
+    childNameText: childNameTextSchema,
+    date: isoDateSchema,
+    startTime: startTimeSchema(INVALID_TIME_ERROR),
+    endTime: endTimeSchema(INVALID_TIME_ERROR),
     note: z
       .string()
       .trim()
       .min(1, "Notiz ist Pflicht (mind. 1 Zeichen).")
-      .max(2000),
+      .max(SHORT_TEXT_MAX_LENGTH, NOTE_TOO_LONG),
     signaturePngBase64: signatureSchema,
   })
-  .refine((v) => v.endTime > v.startTime, {
-    message: "Ende muss nach Start liegen.",
+  .refine((v) => endsAfterStart(v.startTime, v.endTime), {
+    message: END_NOT_AFTER_START_ERROR,
     path: ["endTime"],
   });
 
@@ -152,24 +176,24 @@ export type CreateIndirectByNameInput = z.infer<
 // child. No childId; one WORK Event is stored against the SB's pool.
 export const CreatePoolWorkEventSchema = z
   .object({
-    date: dateStringSchema,
-    startTime: timeStringSchema,
-    endTime: timeStringSchema,
-    note: z.string().max(2000).optional(),
+    date: isoDateSchema,
+    startTime: startTimeSchema(INVALID_TIME_ERROR),
+    endTime: endTimeSchema(INVALID_TIME_ERROR),
+    note: z.string().max(SHORT_TEXT_MAX_LENGTH, NOTE_TOO_LONG).optional(),
     signaturePngBase64: signatureSchema,
   })
   .superRefine((val, ctx) => {
-    if (isWeekend(val.date))
+    if (isWeekend(parseIsoDate(val.date)))
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["date"],
         message: "Reguläre Arbeit ist nur an Werktagen möglich.",
       });
-    if (!(val.endTime > val.startTime))
+    if (!endsAfterStart(val.startTime, val.endTime))
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["endTime"],
-        message: "Ende muss nach Start liegen.",
+        message: END_NOT_AFTER_START_ERROR,
       });
   });
 

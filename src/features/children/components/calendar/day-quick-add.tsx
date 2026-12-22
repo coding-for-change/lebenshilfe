@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Plus, Stethoscope, User, UserCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -18,7 +17,6 @@ import { cn } from "@/lib/utils";
 import {
   createAssignmentAction,
   createVertretungAction,
-  deleteAbsenceAction,
   deleteAssignmentAction,
   deleteVertretungAction,
   saveAbsenceAction,
@@ -30,15 +28,21 @@ import type {
   SerializedSchedule,
   SerializedVertretung,
 } from "../../serialize";
-import { formatIsoDateLocal } from "@/lib/utils";
 import {
   SchoolAssistantCombobox,
   type SchoolAssistantOption,
 } from "./school-assistant-combobox";
+import { SickDayChip } from "./sick-day-chip";
+import { DAY_LABELS_DE, dayMonthLabel } from "./week-utils";
 
 type Props = {
   weekday: number;
-  date: Date;
+  /**
+   * The day's calendar date, YYYY-MM-DD, as the calendar column shows it.
+   * Every Vertretung and sick day saved from here is saved on exactly this
+   * date.
+   */
+  isoDate: string;
   childId: string;
   assignments: SerializedAssignment[];
   absence: SerializedAbsence | null;
@@ -53,7 +57,7 @@ type Step = "choose" | "assignment" | "absence" | "vertretung";
 
 export function DayQuickAddSection({
   weekday,
-  date,
+  isoDate,
   childId,
   assignments,
   absence,
@@ -81,18 +85,6 @@ export function DayQuickAddSection({
     }
   }
 
-  async function handleDeleteAbsence(id: string) {
-    try {
-      await runAction(deleteAbsenceAction(id));
-      toast.success("Krankheitstag entfernt.");
-      onChanged();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
-      );
-    }
-  }
-
   async function handleDeleteVertretung(childId: string, date: string) {
     try {
       await runAction(deleteVertretungAction(childId, date));
@@ -110,21 +102,17 @@ export function DayQuickAddSection({
   return (
     <div className="flex w-full min-w-0 flex-col items-stretch gap-1">
       {absence ? (
-        <DayChip
-          variant="absence"
-          label="Krank"
-          title={absence.note ?? undefined}
-          onDelete={() => handleDeleteAbsence(absence.id)}
+        <SickDayChip
+          absence={absence}
+          dayLabel={`${DAY_LABELS_DE[weekday]}, ${dayMonthLabel(isoDate)}`}
+          onChanged={onChanged}
         />
       ) : null}
 
       {assignments.map((a) => (
-        <DayChip
+        <AssignmentChip
           key={a.id}
-          variant="assignment"
           label={a.userName}
-          title={a.tandem ? "Tandem" : undefined}
-          tandem={a.tandem}
           strikethrough={hasVertretung}
           onDelete={() => handleDeleteAssignment(a.id)}
         />
@@ -133,7 +121,7 @@ export function DayQuickAddSection({
       {vertretungen.length > 0 && (
         <VertretungChip
           childId={childId}
-          date={formatIsoDateLocal(date)}
+          date={isoDate}
           substituteProfileId={vertretungen[0].substituteProfileId}
           substituteUserName={vertretungen[0].substituteUserName}
           timeBlocks={vertretungen.map((v) => ({
@@ -141,9 +129,7 @@ export function DayQuickAddSection({
             endTime: v.endTime,
           }))}
           schoolAssistantOptions={schoolAssistantOptions}
-          onDelete={() =>
-            handleDeleteVertretung(childId, formatIsoDateLocal(date))
-          }
+          onDelete={() => handleDeleteVertretung(childId, isoDate)}
           onChanged={onChanged}
         />
       )}
@@ -216,7 +202,7 @@ export function DayQuickAddSection({
           ) : step === "vertretung" ? (
             <DayVertretungForm
               childId={childId}
-              date={date}
+              isoDate={isoDate}
               daySchedules={daySchedules}
               schoolAssistantOptions={schoolAssistantOptions}
               onSaved={() => {
@@ -229,7 +215,7 @@ export function DayQuickAddSection({
           ) : (
             <DayAbsenceForm
               childId={childId}
-              date={date}
+              isoDate={isoDate}
               onSaved={() => {
                 setPopoverOpen(false);
                 reset();
@@ -244,30 +230,23 @@ export function DayQuickAddSection({
   );
 }
 
-function DayChip({
-  variant,
+// The day's sick day has a chip of its own (SickDayChip).
+function AssignmentChip({
   label,
-  title,
-  tandem,
   strikethrough,
   onDelete,
 }: {
-  variant: "assignment" | "absence";
   label: string;
-  title?: string;
-  tandem?: boolean;
   strikethrough?: boolean;
   onDelete: () => void;
 }) {
   const styles = strikethrough
     ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
-    : variant === "assignment"
-      ? "bg-primary/15 text-foreground border-primary/30"
-      : "bg-red-500/15 text-red-900 dark:text-red-200 border-red-500/30";
+    : "bg-primary/15 text-foreground border-primary/30";
 
   return (
     <div
-      title={title ?? label}
+      title={label}
       className={cn(
         "group/chip flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] leading-tight",
         styles,
@@ -281,11 +260,6 @@ function DayChip({
       >
         {label}
       </span>
-      {tandem && !strikethrough ? (
-        <span className="shrink-0 rounded bg-primary px-1 py-px text-[9px] font-semibold text-primary-foreground">
-          T
-        </span>
-      ) : null}
       <button
         type="button"
         aria-label="Entfernen"
@@ -453,7 +427,6 @@ function DayAssignmentForm({
   const [profileId, setProfileId] = useState(
     schoolAssistantOptions[0]?.id ?? "",
   );
-  const [tandem, setTandem] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -474,7 +447,6 @@ function DayAssignmentForm({
           weekday,
           startTime: "00:00",
           endTime: "23:59",
-          tandem,
         }),
       );
       toast.success("Zuweisung gespeichert.");
@@ -497,13 +469,6 @@ function DayAssignmentForm({
         onChange={(id) => setProfileId(id ?? "")}
         placeholder="Schulbegleiter…"
       />
-      <label className="flex cursor-pointer items-center gap-2">
-        <Checkbox
-          checked={tandem}
-          onCheckedChange={(v) => setTandem(v === true)}
-        />
-        <span className="text-xs">Tandem</span>
-      </label>
       {error ? <div className="text-xs text-destructive">{error}</div> : null}
       <div className="flex justify-end gap-2 pt-1">
         <Button
@@ -530,14 +495,14 @@ function DayAssignmentForm({
 
 function DayVertretungForm({
   childId,
-  date,
+  isoDate,
   daySchedules,
   schoolAssistantOptions,
   onSaved,
   onBack,
 }: {
   childId: string;
-  date: Date;
+  isoDate: string;
   daySchedules: SerializedSchedule[];
   schoolAssistantOptions: SchoolAssistantOption[];
   onSaved: () => void;
@@ -570,7 +535,7 @@ function DayVertretungForm({
         createVertretungAction({
           childId,
           substituteProfileId,
-          date: formatIsoDateLocal(date),
+          date: isoDate,
         }),
       );
       toast.success("Vertretung gespeichert.");
@@ -628,12 +593,12 @@ function DayVertretungForm({
 
 function DayAbsenceForm({
   childId,
-  date,
+  isoDate,
   onSaved,
   onBack,
 }: {
   childId: string;
-  date: Date;
+  isoDate: string;
   onSaved: () => void;
   onBack: () => void;
 }) {
@@ -648,7 +613,7 @@ function DayAbsenceForm({
       await runAction(
         saveAbsenceAction({
           childId,
-          date: formatIsoDateLocal(date),
+          date: isoDate,
           note: note.trim() || null,
         }),
       );

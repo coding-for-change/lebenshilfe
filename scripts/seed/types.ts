@@ -95,7 +95,6 @@ export type SeedAssignment = {
   weekday: number;
   startTime: string;
   endTime: string;
-  tandem: boolean;
 };
 
 export type SeedVertretung = {

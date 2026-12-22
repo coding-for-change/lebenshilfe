@@ -3,8 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+  # Every pull request, whatever its base, so stacked PRs get CI too.
   pull_request:
-    branches: [main]
 
 env:
   LOG_PRETTY: "true"
@@ -15,20 +15,46 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # Full history, so the policy check can compare its canonical copy of
+      # this job with the base branch's (origin/$GITHUB_BASE_REF).
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: "22"
 
+      # Fails when an npm override is not approved in
+      # .github/dependency-overrides.json, when this job or the workflow's
+      # `on:` or `env:` differ from what the audit needs, when the workflow
+      # has another top-level key (such as `defaults:`), or when the
+      # repository contains an .npmrc. The script holds the canonical copy of
+      # this job: change both or neither. In a pull request that copy may
+      # only get stricter than the base branch's: a stricter --audit-level,
+      # and steps added after the last one that only run a command (run: and
+      # shell: bash). So a stricter job changes the copy too and becomes the
+      # floor. See "Dependency overrides and the audit gate" in AGENTS.md.
+      # Each step names its shell: a step's own `shell:` wins over any
+      # `defaults: run: shell:`, so a no-op shell there (such as
+      # `shell: "true {0}"`) cannot make this check pass without running.
+      - name: Check dependency overrides and the audit gate
+        run: node scripts/check-dependency-policy.mjs
+        shell: bash
+
       # Fails the build on any high/critical advisory in the committed lockfile.
       # Reads package-lock.json directly, so no install step is required.
+      # The flags win over any .npmrc or NPM_CONFIG_* variable: --include keeps
+      # dev, optional and peer dependencies in the audit (the production image
+      # ships them all), --offline=false makes it ask the registry, and
+      # --package-lock=true makes it check the locked versions.
       # Dependabot (see .github/dependabot.yml) opens patch PRs weekly to keep
       # dependencies ahead of this gate.
       - name: Audit dependencies (fail on high/critical)
-        run: npm audit --audit-level=high
+        run: npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true
+        shell: bash
 
   docker-build:
     name: Docker Image Build
@@ -45,13 +71,225 @@ jobs:
       - name: Build Docker image
         run: docker build -t lebenshilfe:ci .
 
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+
+    # The database tests (tests/db) run against a throwaway MySQL that matches
+    # docker-compose.yml. They empty its tables, so it is a test database only.
+    # (Service and env from the test job of feat/audit-log, #380.)
+    services:
+      mysql:
+        image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: lebenshilfe
+          MYSQL_DATABASE: lebenshilfe_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -plebenshilfe"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    env:
+      TEST_DATABASE_URL: mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test
+
+    # Each step that runs a command names its shell: a step's own `shell:`
+    # wins over any `defaults: run: shell:`, so a no-op shell there (such as
+    # `shell: "true {0}"`) cannot make the tests or the gates pass without
+    # running.
+    steps:
+      # Full history, so the changed-lines check can diff against the base.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+        shell: bash
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        shell: bash
+
+      - name: Apply migrations to the test database
+        run: npx prisma migrate deploy
+        shell: bash
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+
+      # Fails when a test fails or the coverage falls below the floor in
+      # vitest.config.mts.
+      - name: Run tests with coverage
+        run: npm run test:coverage
+        shell: bash
+
+      # At least 80% of what the lines a pull request adds or changes touch
+      # must be covered: for each line, the innermost statement or function
+      # around it and every branch around it; the same for each place where
+      # lines were deleted. A place between statements (a deletion, a comment)
+      # also needs the statement a test had to reach for it to have run. Also
+      # runs when the floor above failed, so the PR shows which lines need
+      # tests.
+      - name: Check coverage of changed lines
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/check-changed-coverage.mjs --base "origin/$BASE_REF" --min 80
+        shell: bash
+
+      # Fails when the pull request weakens a test gate: a lower coverage
+      # threshold or --min, a smaller coverage scope, a change to this job or
+      # the all-required job (both are frozen to a canonical copy in the
+      # script, which may only get stricter than the base branch's: a higher
+      # --min, steps added after the last one that only run a command; a job
+      # added to the needs needs no change there), another Vitest config,
+      # coverage ignore hints without an entry each, any .skip, .only, .fails
+      # or .todo, a test file renamed to a non-test name, a test that was
+      # skipped or a test file that did not run, or no TEST_DATABASE_URL here.
+      # It then runs the base branch's copies of itself and of the
+      # changed-lines gate, as a second opinion. A deliberate exception, where
+      # one is possible, needs an entry in .github/quality-gate-exceptions.json.
+      # See "Test coverage and the test gates" in AGENTS.md.
+      - name: Check that the test gates are not weakened
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/check-quality-gates.mjs --base "origin/$BASE_REF" --test-report coverage/test-report.json
+        shell: bash
+
+      - name: Upload coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage/
+
+  # End-to-end smoke tests (npm run test:e2e, see playwright.config.ts): a
+  # production build in Chromium against MySQL and an S3 server, both
+  # throwaway service containers with test values only. A required check (in
+  # the needs of all-required). A failed test runs again, at most twice, only
+  # for diagnosis; one that passes only on a retry is flaky, and a flaky test
+  # fails the job (failOnFlakyTests in playwright.config.ts). The job summary
+  # lists it with an error annotation (scripts/e2e-summary-reporter.mjs).
+  # The same reporter fails the job when a test was skipped or a spec file
+  # below e2e/ produced no test, so no browser test can quietly drop out.
+  # Frozen like the test job: scripts/check-quality-gates.mjs keeps its
+  # canonical copy, and only comments, blank lines, the versions of actions
+  # and steps added after the last one that only run a command may differ
+  # (with the same change there). Every step that runs a command names its
+  # shell. A new spec file needs no change here: the job runs every spec of
+  # the Playwright projects (playwright.projects.ts).
+  # A run takes about two minutes; the limits leave room for a slow machine.
+  e2e:
+    name: E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # GitHub starts the steps once both services report healthy.
+    services:
+      mysql:
+        image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: e2e-root-password
+          MYSQL_DATABASE: lebenshilfe_e2e
+        ports:
+          - 3306:3306
+        # Over TCP: while the image initialises, it runs a temporary server
+        # without networking and then restarts, and a ping over the socket
+        # (-h localhost) would already pass then.
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --protocol=tcp --user=root --password=e2e-root-password --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      # The same image as docker-compose.yml. Its credentials must match S3 in
+      # e2e/env.ts; global setup creates the bucket.
+      s3:
+        image: rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+        env:
+          RUSTFS_ACCESS_KEY: lebenshilfe-e2e
+          RUSTFS_SECRET_KEY: lebenshilfe-e2e-secret
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd="curl -f http://127.0.0.1:9000/health"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    # With these set, global setup uses the services instead of starting
+    # its own containers.
+    env:
+      E2E_DATABASE_URL: mysql://root:e2e-root-password@127.0.0.1:3306/lebenshilfe_e2e
+      E2E_S3_ENDPOINT: http://127.0.0.1:9000
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+        shell: bash
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        shell: bash
+
+      # Playwright's own install, so the browser is the build that the
+      # pinned @playwright/test (an exact version in package.json) was
+      # released with. Headless only, so the headless shell is enough.
+      - name: Install Chromium and its system dependencies
+        run: npx playwright install --with-deps --only-shell chromium
+        shell: bash
+
+      # Builds the app with the E2E environment, starts it, waits for its
+      # login page, applies the migrations and runs the tests (see
+      # playwright.config.ts). Its own time limit, so the upload below still
+      # runs when it hangs.
+      - name: Build the app and run the E2E tests
+        timeout-minutes: 10
+        run: npm run test:e2e
+        shell: bash
+
+      # Also after a run that failed: every attempt of a test that failed at
+      # least once keeps its trace (a flaky test's passing retry too), and
+      # every failed attempt its screenshot and video.
+      - name: Upload the Playwright report and traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
   lint-and-format:
     name: Lint, Format, and Build
     runs-on: ubuntu-latest
 
     steps:
+      # Full history, so the Server Action guard check can read the table at
+      # the merge base with the base branch (or with the commit before a push).
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -77,5 +315,41 @@ jobs:
       - name: Check that Server Actions are called through runAction
         run: node scripts/check-action-calls.mjs
 
+      # Also compares scripts/action-guards.json with its copy on the base: on
+      # a pull request the base branch, on a push to main the commit main
+      # pointed at before. An entry that lets more people call an action
+      # needs a person's approval recorded next to it (AGENTS.md, section 8).
+      - name: Check that every Server Action starts with the sign-in or role check listed for it
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: node scripts/check-action-guards.mjs --base "$BASE"
+
+      - name: Check the dependency graph is up to date
+        run: node scripts/generate-dependency-graph.mjs --check
+
       - name: Build Application
         run: npm run build
+
+  # The one check branch protection requires. It passes only when every job
+  # above passed: a failed, cancelled or skipped job fails it. Add every new
+  # job to `needs`.
+  all-required:
+    name: All required CI passed
+    if: always()
+    needs: [dependency-audit, docker-build, test, e2e, lint-and-format]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check that every job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        # Its own shell, so no `defaults:` can make this step a no-op.
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if ! echo "$NEEDS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null; then
+            echo "::error::Not every required job succeeded (see above)."
+            exit 1
+          fi
+          echo "Every required job succeeded."

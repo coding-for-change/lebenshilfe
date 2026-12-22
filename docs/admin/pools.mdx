@@ -27,17 +27,23 @@ Schritten durch das Anlegen:
 <Steps>
   <Step title="Stammdaten">
     Vergeben Sie einen **Namen**, wählen Sie die **Schule** und den **Kostenträger** des
-    Pools. Diese drei Felder sind verpflichtend.
+    Pools. Diese drei Felder sind verpflichtend. An den Ferien- und Feiertagen im
+    [Ferienplan](/admin/ferienplaene) der Schule lässt sich keine Pool-Arbeit erfassen.
   </Step>
   <Step title="Kinder">
     Fügen Sie die **Kinder** hinzu, die zum Pool gehören. Kinder, die auf eine andere
-    Schule eingetragen sind, werden mit dem Hinweis „Andere Schule" markiert.
+    Schule eingetragen sind, werden mit dem Hinweis „Andere Schule" markiert. Ist ein Kind
+    bereits in einem anderen Pool, nennt ein Hinweis diesen Pool (siehe
+    [Mitglieder pflegen](#mitglieder-pflegen)).
   </Step>
   <Step title="Schulbegleiter">
-    Fügen Sie die **Schulbegleitungen** hinzu, die im Pool eingesetzt sind.
+    Fügen Sie die **Schulbegleitungen** hinzu, die im Pool eingesetzt sind. Auch hier
+    nennt ein Hinweis den Pool, in dem eine Schulbegleitung bisher ist.
   </Step>
   <Step title="Übersicht">
-    Prüfen Sie die Zusammenfassung und klicken Sie auf **Pool anlegen**.
+    Prüfen Sie die Zusammenfassung. Sie nennt noch einmal alle Kinder und
+    Schulbegleitungen, die dabei ihren bisherigen Pool verlassen. Klicken Sie dann auf
+    **Anlegen**.
   </Step>
 </Steps>
 
@@ -49,6 +55,13 @@ Schritten durch das Anlegen:
 Stammdaten und passen die Listen der **Kinder** und **Schulbegleitungen** an. Stimmt die
 Schule eines Kindes nicht mit der Pool-Schule überein, weist ein Warnhinweis darauf hin –
 der Pool lässt sich trotzdem speichern.
+
+Jedes Kind und jede Schulbegleitung gehört zu höchstens einem Pool. Fügen Sie jemanden
+hinzu, der bereits in einem anderen Pool ist, nennt ein Hinweis diesen Pool, z. B. _Mia
+Kahn ist bereits im Pool „Nord“ und wird dort entfernt._ Beim Klick auf **Speichern**
+fragt die Abfrage **Pool-Wechsel bestätigen** noch einmal nach: Erst mit **Speichern** in
+dieser Abfrage wechseln die genannten Kinder und Schulbegleitungen in diesen Pool und
+verlassen ihren bisherigen. Mit **Abbrechen** bleibt alles, wie es ist.
 
 ## Pool-Einsatznachweis exportieren
 
@@ -68,8 +81,10 @@ Pool. Die Bedienung entspricht dem Einzel-Export pro Kind:
     - **Pro Schulbegleiter** – eine Datei je Schulbegleitung des Pools.
   </Step>
   <Step title="Unterschriften (nur PDF)">
-    Aktivieren Sie bei Bedarf **Unterschriften einbetten**, um je Tag die gespeicherte
-    Unterschrift in das PDF zu übernehmen.
+    Aktivieren Sie bei Bedarf **Unterschriften einbetten**, um je Tag die gespeicherten
+    Unterschriften in das PDF zu übernehmen. Lässt sich eine nicht laden, wird das PDF
+    trotzdem erstellt, und das Fenster nennt Datum und Schulbegleitung der fehlenden
+    Unterschriften.
   </Step>
   <Step title="Exportieren">
     Klicken Sie auf **Exportieren**. Es erscheint die Bestätigung und die Datei(en) werden
@@ -77,6 +92,10 @@ Pool. Die Bedienung entspricht dem Einzel-Export pro Kind:
     Einträge im gewählten Zeitraum.".
   </Step>
 </Steps>
+
+Eine Schulbegleitung kann im Pool dieselbe Zeit nur einmal erfassen: Ein zweiter
+Pool-Eintrag, der sich mit einem ihrer Pool-Einträge überschneidet, wird nicht gespeichert.
+Überschneidungen, die schon gespeichert sind, rechnet der Export nur einmal ab.
 
 <Tip>
   Den Einsatznachweis für ein einzelnes Kind erzeugen Sie weiterhin im Bereich
@@ -89,3 +108,12 @@ Pool. Die Bedienung entspricht dem Einzel-Export pro Kind:
 - **Details bearbeiten** öffnet den Pool zum Anpassen von Stammdaten und Mitgliedern.
 - **Löschen** entfernt den Pool. Die zugeordneten Kinder und Schulbegleitungen bleiben
   bestehen – nur die Pool-Zuordnung wird aufgehoben.
+  - Hat der Pool **unterschriebene Stunden**, nennt die Abfrage **Pool löschen?** ihre
+    Anzahl über alle Monate. Nach dem Löschen kann für diese Stunden **kein
+    Einsatznachweis mehr erstellt** werden. Bereits erstellte Einsatznachweise bleiben
+    gültig, und die Einträge bleiben gespeichert. Erstellen Sie fehlende
+    Pool-Einsatznachweise deshalb vor dem Löschen. Zum Bestätigen tippen Sie den
+    angezeigten Satz ab; erst dann lässt sich **Löschen** anklicken. Groß- und
+    Kleinschreibung, Kommas und Punkte spielen keine Rolle, „ae“, „oe“ und „ue“ gelten als
+    „ä“, „ö“ und „ü“.
+  - Ohne unterschriebene Stunden genügt ein Klick auf **Löschen**.

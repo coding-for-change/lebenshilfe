@@ -25,8 +25,9 @@ import {
 import {
   SchoolAssistantCombobox,
   type SchoolAssistantOption,
-} from "@/features/children/components/calendar/school-assistant-combobox";
+} from "@/features/children";
 import type { ProblemFlag } from "../schemas";
+import { FlagGroups, splitByToday } from "./flag-groups";
 
 /**
  * Krankheit-related subset of ProblemFlag — all four kinds carry a `date` and a
@@ -46,6 +47,8 @@ type KrankheitFlag = Extract<
 type Props = {
   flags: KrankheitFlag[];
   schoolAssistantOptions: SchoolAssistantOption[];
+  /** Today's Berlin date (YYYY-MM-DD): a flag before it is told in the past. */
+  today: string;
 };
 
 function formatGermanDate(iso: string): string {
@@ -53,38 +56,49 @@ function formatGermanDate(iso: string): string {
   return `${d}.${m}.${y}`;
 }
 
-export function SickFlagsList({ flags, schoolAssistantOptions }: Props) {
+export function SickFlagsList({ flags, schoolAssistantOptions, today }: Props) {
   if (flags.length === 0) {
     return (
       <p className="text-sm text-muted-foreground py-6 text-center">
-        Keine offenen Krankheitsfälle in den nächsten 7 Tagen.
+        Keine Krankheitsfälle im gewählten Zeitraum.
       </p>
     );
   }
 
+  // Today's and upcoming cases first: they can still be acted on.
+  const { current, past } = splitByToday(flags, today);
   return (
-    <ul className="divide-y">
-      {flags.map((flag, i) => (
-        <li
-          key={`${flag.kind}-${i}`}
-          className="p-3 sm:p-4"
-        >
-          <FlagRow
-            flag={flag}
-            schoolAssistantOptions={schoolAssistantOptions}
-          />
-        </li>
-      ))}
-    </ul>
+    <FlagGroups
+      current={current}
+      past={past}
+      renderList={(items) => (
+        <ul className="divide-y">
+          {items.map((flag, i) => (
+            <li
+              key={`${flag.kind}-${i}`}
+              className="p-3 sm:p-4"
+            >
+              <FlagRow
+                flag={flag}
+                schoolAssistantOptions={schoolAssistantOptions}
+                past={flag.date < today}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    />
   );
 }
 
 function FlagRow({
   flag,
   schoolAssistantOptions,
+  past,
 }: {
   flag: KrankheitFlag;
   schoolAssistantOptions: SchoolAssistantOption[];
+  past: boolean;
 }) {
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
@@ -99,7 +113,10 @@ function FlagRow({
             <SeverityBadge kind={flag.kind} />
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            <FlagHint flag={flag} />
+            <FlagHint
+              flag={flag}
+              past={past}
+            />
           </p>
         </div>
       </div>
@@ -166,10 +183,19 @@ function SeverityBadge({ kind }: { kind: KrankheitFlag["kind"] }) {
   );
 }
 
-function FlagHint({ flag }: { flag: KrankheitFlag }) {
+/**
+ * What happened, in the past tense for a day before today (`past`): the page
+ * also shows earlier days, where "ist krank" would read wrong.
+ */
+function FlagHint({ flag, past }: { flag: KrankheitFlag; past: boolean }) {
   switch (flag.kind) {
     case "SB_SICK_NO_SUBSTITUTE":
-      return (
+      return past ? (
+        <>
+          Schulbegleiter <strong>{flag.sbName}</strong> war krank — keine
+          Vertretung eingetragen.
+        </>
+      ) : (
         <>
           Schulbegleiter <strong>{flag.sbName}</strong> ist krank — noch keine
           Vertretung eingetragen.
@@ -179,14 +205,14 @@ function FlagHint({ flag }: { flag: KrankheitFlag }) {
       return (
         <>
           Vertretung durch <strong>{flag.substituteName}</strong>, der/die
-          selbst am gleichen Tag krank ist.
+          selbst am gleichen Tag krank {past ? "war" : "ist"}.
         </>
       );
     case "CHILD_ABSENT_BUT_WORK_BOOKED":
       return (
         <>
-          Kind ist als krank markiert, aber <strong>{flag.workUserName}</strong>{" "}
-          hat{" "}
+          {past ? "Kind war krank gemeldet" : "Kind ist als krank markiert"},
+          aber <strong>{flag.workUserName}</strong> hat{" "}
           {flag.workStart && flag.workEnd
             ? `${flag.workStart}–${flag.workEnd}`
             : "WORK"}{" "}
@@ -199,7 +225,7 @@ function FlagHint({ flag }: { flag: KrankheitFlag }) {
     case "CHILD_ABSENT_INFO":
       return (
         <>
-          Kind ist krank gemeldet.
+          Kind {past ? "war" : "ist"} krank gemeldet.
           {flag.absenceNote ? (
             <> Notiz: &bdquo;{flag.absenceNote}&ldquo;.</>
           ) : null}

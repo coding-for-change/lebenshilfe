@@ -1,24 +1,28 @@
 import { requireAdmin } from "@/lib/auth-guards";
-import { VertretungRequestsFacade } from "@/features/vertretung-requests";
-import { ChildrenFacade } from "@/features/children";
-import { SchoolAssistantsFacade } from "@/features/school-assistants";
-import { HandlungsbedarfFacade } from "@/features/handlungsbedarf";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
+import { ChildrenFacade } from "@/features/children/facade";
+import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import { HandlungsbedarfFacade } from "@/features/handlungsbedarf/facade";
 import { PendingRequestsTable } from "@/features/vertretung-requests/components/pending-requests-table";
 import { PendingIndirectRequestsTable } from "@/features/vertretung-requests/components/pending-indirect-requests-table";
 import { SickFlagsList } from "@/features/handlungsbedarf/components/sick-flags-list";
 import { OtherFlagsList } from "@/features/handlungsbedarf/components/other-flags-list";
+import { PeriodPicker } from "@/features/handlungsbedarf/components/period-picker";
+import { parsePeriodParams } from "@/features/handlungsbedarf";
 import { PageSection } from "@/components/page-section";
 
-const WINDOW_DAYS = 7;
-
-export default async function HandlungsbedarfPage() {
+export default async function HandlungsbedarfPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   await requireAdmin();
 
-  const now = new Date();
-  const from = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  // The period lives in the URL (?period=… or ?from=…&to=…); anything the
+  // page can't read shows the default, the last and the next 7 days.
+  const period = await HandlungsbedarfFacade.resolvePeriod(
+    parsePeriodParams(await searchParams),
   );
-  const to = new Date(from.getTime() + WINDOW_DAYS * 24 * 60 * 60 * 1000);
 
   const [
     rawRequests,
@@ -32,8 +36,8 @@ export default async function HandlungsbedarfPage() {
     VertretungRequestsFacade.listPendingIndirect(),
     ChildrenFacade.list(),
     SchoolAssistantsFacade.list(),
-    HandlungsbedarfFacade.listKrankheitFlags({ from, to }),
-    HandlungsbedarfFacade.listOtherFlags({ from, to }),
+    HandlungsbedarfFacade.listKrankheitFlags(period),
+    HandlungsbedarfFacade.listOtherFlags(period),
   ]);
 
   const requests = rawRequests.map((r) => ({
@@ -43,6 +47,7 @@ export default async function HandlungsbedarfPage() {
     startTime: r.startTime,
     endTime: r.endTime,
     substituteUser: r.substituteUser,
+    matchingChildCount: r.matchingChildCount,
   }));
 
   const indirectRequests = rawIndirectRequests.map((r) => ({
@@ -53,12 +58,17 @@ export default async function HandlungsbedarfPage() {
     endTime: r.endTime,
     note: r.note,
     substituteUser: r.substituteUser,
+    matchingChildCount: r.matchingChildCount,
   }));
 
+  // The picker tells children with the same name apart by their school and
+  // their regular Schulbegleiter.
   const childOptions = children.map((c) => ({
     id: c.id,
     firstName: c.firstName,
     lastName: c.lastName,
+    schoolName: c.school?.name ?? null,
+    assistantNames: c.assignments.map((a) => a.profile.name),
   }));
 
   // Vertretung is keyed by SchoolAssistantProfile, so the substitute picker
@@ -97,33 +107,48 @@ export default async function HandlungsbedarfPage() {
       {
         kind:
           | "SCHEDULE_BLOCK_UNASSIGNED"
-          | "BOOKED_HOURS_OVER_SCHEDULE"
+          | "WORK_OUTSIDE_SCHEDULE"
+          | "TWO_SCHULBEGLEITER_AT_ONCE"
           | "MISSING_SCHWEIGEPFLICHT";
       }
     > =>
       f.kind === "SCHEDULE_BLOCK_UNASSIGNED" ||
-      f.kind === "BOOKED_HOURS_OVER_SCHEDULE" ||
+      f.kind === "WORK_OUTSIDE_SCHEDULE" ||
+      f.kind === "TWO_SCHULBEGLEITER_AT_ONCE" ||
       f.kind === "MISSING_SCHWEIGEPFLICHT",
   );
 
   return (
-    <div className="space-y-8 p-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Handlungsbedarf</h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Übersicht über problematische Fälle der nächsten 7 Tage.
-        </p>
+    <div className="space-y-8 p-4 sm:p-6">
+      <div className="space-y-4">
+        <div>
+          <h1 className="text-2xl font-semibold">Handlungsbedarf</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Krankheitsfälle und weitere Fälle im gewählten Zeitraum. Offene
+            Anträge erscheinen unabhängig vom Zeitraum.
+          </p>
+        </div>
+        <PeriodPicker
+          period={{ preset: period.preset, from: period.from, to: period.to }}
+          today={period.today}
+        />
       </div>
 
       <PageSection title={`Krankheitsfälle (${krankheit.length})`}>
         <SickFlagsList
           flags={krankheit}
           schoolAssistantOptions={schoolAssistantOptions}
+          today={period.today}
         />
       </PageSection>
 
       <PageSection title={`Weitere Fälle (${weitere.length})`}>
-        <OtherFlagsList flags={weitere} />
+        <OtherFlagsList
+          flags={weitere}
+          periodFrom={period.from}
+          periodTo={period.to}
+          today={period.today}
+        />
       </PageSection>
 
       <PageSection title={`Vertretungs-Anträge (${requests.length})`}>

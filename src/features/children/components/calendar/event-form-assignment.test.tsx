@@ -89,6 +89,40 @@ describe("EventFormAssignment", () => {
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
+  // Decided 2026-12-22: the Schulbegleiter field starts empty, so nobody is
+  // assigned just for being first in the list.
+  it("starts with no Schulbegleiter picked, refuses to save until one is chosen, then saves the choice", async () => {
+    const { user, onSaved } = renderForm();
+
+    const field = screen.getByRole("combobox");
+    expect(field).toHaveTextContent("Schulbegleiter wählen…");
+    expect(field).not.toHaveTextContent("Testperson Eins");
+    await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+    expect(
+      screen.getByText("Bitte Schulbegleiter wählen."),
+    ).toBeInTheDocument();
+    expect(createAssignment).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+
+    await user.click(field);
+    await user.click(
+      await screen.findByRole("option", { name: "Testperson Eins" }),
+    );
+    expect(field).toHaveTextContent("Testperson Eins");
+    await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+    expect(createAssignment).toHaveBeenCalledTimes(1);
+    expect(createAssignment).toHaveBeenCalledWith({
+      childId: "child-1",
+      profileId: "profile-1",
+      weekday: 2,
+      startTime: "08:00",
+      endTime: "12:30",
+    });
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
   // Decided 2026-12-22: only the Historie's new entry offers a Schulbegleiter
   // whose invitation is open disabled; a Zuweisung can be planned for them.
   it("lets the admin pick a Schulbegleiter whose invitation is open", async () => {

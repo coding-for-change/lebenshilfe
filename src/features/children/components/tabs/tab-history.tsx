@@ -831,8 +831,9 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                 )}
               </div>
               <div className="flex flex-col gap-2">
-                <Label>Datum</Label>
+                <Label htmlFor="entry-date">Datum</Label>
                 <Input
+                  id="entry-date"
                   type="date"
                   required
                   value={formData.date}
@@ -855,8 +856,9 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="flex flex-col gap-2">
-                  <Label>Von</Label>
+                  <Label htmlFor="entry-start">Von</Label>
                   <Input
+                    id="entry-start"
                     type="time"
                     required
                     value={formData.startTime}
@@ -866,8 +868,9 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                   />
                 </div>
                 <div className="flex flex-col gap-2">
-                  <Label>Bis</Label>
+                  <Label htmlFor="entry-end">Bis</Label>
                   <Input
+                    id="entry-end"
                     type="time"
                     required
                     value={formData.endTime}

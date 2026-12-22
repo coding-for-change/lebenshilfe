@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { hashPassword, symmetricEncrypt } from "better-auth/crypto";
+import { ChildrenFacade } from "@/features/children/facade";
 import { EventType, Role, SchulbegleiterStatus } from "@/generated/prisma";
 import { auth } from "@/lib/auth";
+import { entryVersion } from "@/lib/entry-version";
 import { prisma } from "@/lib/prisma";
 import {
   CHILD,
@@ -152,23 +154,95 @@ export async function seed() {
 }
 
 /**
- * A work entry the Schulbegleiter recorded and signed on `date`
- * ("YYYY-MM-DD") during the school day, named the way the app names
- * signatures. No image is uploaded: the key points at nothing in S3. That is
- * enough for an export without embedded signatures (the dialog's default);
- * one with them would skip the missing image and leave the cell empty, so a
- * test of that needs to upload a PNG first.
+ * A work entry for the child that a Schulbegleiter recorded and signed on
+ * `date` ("YYYY-MM-DD"): by default the seeded Schulbegleiter, during the
+ * school day. Named the way the app names signatures. No image is uploaded:
+ * the key points at nothing in S3. That is enough for an export without
+ * embedded signatures (the dialog's default); one with them would skip the
+ * missing image and leave the cell empty, so a test of that needs to upload a
+ * PNG first.
  */
-export async function addSignedWorkEntry(seeded: Seeded, date: string) {
-  const userId = seeded.schulbegleiter.id;
+export async function addSignedWorkEntry(
+  seeded: Seeded,
+  date: string,
+  entry: { userId?: string; startTime?: string; endTime?: string } = {},
+) {
+  const userId = entry.userId ?? seeded.schulbegleiter.id;
   return prisma.event.create({
     data: {
       type: EventType.WORK,
       userId,
       childId: seeded.child.id,
       date: new Date(`${date}T00:00:00.000Z`),
-      ...SCHOOL_DAY,
+      startTime: entry.startTime ?? SCHOOL_DAY.startTime,
+      endTime: entry.endTime ?? SCHOOL_DAY.endTime,
       signatureKey: `signatures/events/${userId}/${randomUUID()}.png`,
     },
   });
+}
+
+/**
+ * The Hauptadmin's correction of a signed entry, made by the app's own code
+ * (the facade behind "Eintrag bearbeiten" in the child's Historie): the
+ * signed entry is replaced by an unsigned one that waits for the
+ * Schulbegleiter's confirmation. For a test whose subject is what follows;
+ * the screen itself is tested in e2e/admin/correction.spec.ts.
+ */
+export async function addAdminCorrection(
+  seeded: Seeded,
+  entry: { id: string; updatedAt: Date },
+  change: { startTime?: string; endTime?: string },
+) {
+  return ChildrenFacade.updateWorkEventAsAdmin(
+    { userId: seeded.hauptadmin.id, role: seeded.hauptadmin.role },
+    entry.id,
+    { version: entryVersion(entry), ...change },
+  );
+}
+
+/**
+ * A work entry the Hauptadmin adds for a Schulbegleiter, made by the app's
+ * own code (the facade behind "Eintrag" in the child's Historie): unsigned,
+ * it waits for the Schulbegleiter's confirmation and is not billed until
+ * then.
+ */
+export async function addAdminEntry(
+  seeded: Seeded,
+  entry: { userId: string; date: string; startTime: string; endTime: string },
+) {
+  return ChildrenFacade.createWorkEventAsAdmin(
+    { userId: seeded.hauptadmin.id, role: seeded.hauptadmin.role },
+    { childId: seeded.child.id, ...entry },
+  );
+}
+
+/**
+ * A Schulbegleiter with an account and a profile, but no assignment: the
+ * test adds what it needs. Returns the user.
+ */
+export async function addSchulbegleiter(person: {
+  name: string;
+  email: string;
+}) {
+  const user = await createUser(person, Role.SCHOOL_ASSISTANT, false);
+  await prisma.schoolAssistantProfile.create({
+    data: {
+      userId: user.id,
+      email: person.email,
+      name: person.name,
+      status: SchulbegleiterStatus.ACCEPTED,
+    },
+  });
+  return user;
+}
+
+/**
+ * An admin (role ADMIN) who has not set up two-factor authentication yet, as
+ * an accepted invitation leaves them. Returns the user.
+ */
+export async function addAdminWithoutTwoFactor(person: {
+  name: string;
+  email: string;
+}) {
+  return createUser(person, Role.ADMIN, false);
 }

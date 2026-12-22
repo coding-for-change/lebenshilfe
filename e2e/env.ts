@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import os from "node:os";
 import path from "node:path";
 import type { E2eAppEnvName } from "../playwright.app-env";
 
@@ -130,6 +131,18 @@ export const s3Endpoint =
   process.env.E2E_S3_ENDPOINT ?? `http://127.0.0.1:${localS3!.port}`;
 assertLocal(s3Endpoint, "The E2E S3 server");
 
+// ---- Mail ----
+
+/**
+ * The mail catcher (e2e/mail.ts): an SMTP server on this machine that global
+ * setup starts in the Playwright runner, locally and in CI alike. The app
+ * sends every mail to it, and it keeps each one as a file in mailDir, where
+ * the tests read them (the "Passwort vergessen" link). No mail leaves the
+ * machine.
+ */
+export const smtpPort = portFrom("E2E_SMTP_PORT");
+export const mailDir = path.join(os.tmpdir(), `lebenshilfe-e2e-mail-${runId}`);
+
 // ---- The app under test ----
 
 /**
@@ -165,11 +178,10 @@ export const appEnv: Record<E2eAppEnvName, string> = {
   S3_ACCESS_KEY_ID: S3.accessKeyId,
   S3_SECRET_ACCESS_KEY: S3.secretAccessKey,
 
-  // No flow sends mail. Port 1 on this machine has no server, so a mail the
-  // app tries anyway fails at once and never leaves the machine; without a
-  // Resend key the app never uses Resend.
+  // Every mail goes to the mail catcher on this machine (see smtpPort above);
+  // without a Resend key the app never uses Resend.
   SMTP_HOST: "127.0.0.1",
-  SMTP_PORT: "1",
+  SMTP_PORT: String(smtpPort),
   RESEND_API_KEY: "",
   EMAIL_FROM: "e2e@example.test",
   EMAIL_LOGO_URL: "",

@@ -1,4 +1,8 @@
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  GetObjectCommand,
+  ListObjectsV2Command,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import { S3, s3Endpoint } from "./env";
 
 /** A client for the run's S3 server. Call destroy() when done. */
@@ -12,6 +16,19 @@ export function createS3Client() {
       secretAccessKey: S3.secretAccessKey,
     },
   });
+}
+
+/** The keys of the objects in the run's bucket that start with `prefix`. */
+export async function listKeys(prefix: string): Promise<string[]> {
+  const s3 = createS3Client();
+  try {
+    const { Contents } = await s3.send(
+      new ListObjectsV2Command({ Bucket: S3.bucket, Prefix: prefix }),
+    );
+    return (Contents ?? []).map((object) => object.Key!).sort();
+  } finally {
+    s3.destroy();
+  }
 }
 
 /** The bytes of an object in the run's bucket; throws if there is none. */

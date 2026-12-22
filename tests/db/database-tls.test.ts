@@ -16,7 +16,8 @@ import { describeDb } from "./helpers";
 // Node trusts signed its certificate. A certificate that the check accepts
 // (sslaccept=strict with sslcert) needs a server with a certificate of our
 // own; that, and the check of the host name, were tried by hand against
-// Percona Server 8.4, and src/lib/database-url.test.ts checks the settings.
+// a MySQL 8.4-compatible server, and src/lib/database-url.test.ts checks the
+// settings.
 //
 // The tests sign in as users of their own, so they can make a user that the
 // server lets in only over TLS (REQUIRE SSL), as a server with

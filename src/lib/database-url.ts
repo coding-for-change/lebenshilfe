@@ -45,7 +45,8 @@ const TLS_PARAMETERS = ["sslaccept", "sslcert"];
 /**
  * Whether and how the connections use TLS, from DATABASE_URL's query
  * parameters, which mean what they meant to Prisma 6 (checked against Prisma
- * 6.19 and Percona Server 8.4; docs-internal/DECISIONS.md, "Prisma 7"):
+ * 6.19 and a MySQL 8.4-compatible server; docs-internal/DECISIONS.md, "Prisma
+ * 7"):
  *
  * - No parameter: no TLS, as with Prisma 6, which did not use TLS even when
  *   the server offered it.

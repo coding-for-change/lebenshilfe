@@ -206,7 +206,9 @@ tests never skip. To use a database of your own instead (as CI does), set
 read `performance_schema` (the lock tests watch lock waits there), to create and drop
 the workers' databases next to it, and to create users and run `FLUSH PRIVILEGES` (the
 reconnect test, `tests/db/reconnect.test.ts`, signs in as a user of its own after the
-server forgot its password, as after a restart). A database you keep running also saves the container
+server forgot its password, as after a restart, and the TLS test,
+`tests/db/database-tls.test.ts`, as users of its own with and without TLS). Its server
+must offer TLS, as MySQL 8 does by default with a certificate it makes itself. A database you keep running also saves the container
 start of every run. With the `db` container running
 (`docker compose up -d --wait db`):
 

@@ -1,3 +1,5 @@
+import "server-only";
+
 import { Heading, Section, Text } from "@react-email/components";
 import { BrandButton } from "@/lib/email/components/button";
 import { BrandLayout } from "@/lib/email/components/layout";

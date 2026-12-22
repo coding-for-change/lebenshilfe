@@ -1,8 +1,11 @@
 /**
  * Pure formatting helpers for the Einsatznachweis export.
  *
- * No runtime dependencies — safe to import from the server (facade, render)
- * and from client components (the export dialog) alike.
+ * Plain code only, no server modules — safe to import from the server
+ * (facade, render) and from client components (the export dialog) alike.
+ * Times of day are read by the app's one parser in src/lib/dates.ts, and
+ * the facade counts in minutes; no hours are rounded before they are shown
+ * (#411).
  */
 
 export const MONTHS_SHORT = [
@@ -48,44 +51,8 @@ export function weekdayShort(date: Date): string {
   return WEEKDAYS_SHORT[date.getUTCDay()];
 }
 
-export function isWeekend(date: Date): boolean {
-  const day = date.getUTCDay();
-  return day === 0 || day === 6;
-}
-
 export function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
-}
-
-/** Minutes since midnight for a "HH:MM" string; 0 if malformed. */
-export function hhmmToMinutes(value: string): number {
-  const match = /^(\d{2}):(\d{2})$/.exec(value);
-  if (!match) return 0;
-  return Number(match[1]) * 60 + Number(match[2]);
-}
-
-/** Hours between two "HH:MM" strings, rounded to two decimals. */
-export function durationHours(start: string, end: string): number {
-  const minutes = hhmmToMinutes(end) - hhmmToMinutes(start);
-  return roundHours(minutes / 60);
-}
-
-/**
- * Shifts a "HH:MM" time by `deltaMinutes`, clamped to a single day
- * [00:00, 23:59]. Used for the Vor-/Nachviertelstunde billing convention.
- */
-export function shiftTime(value: string, deltaMinutes: number): string {
-  const total = Math.max(
-    0,
-    Math.min(24 * 60 - 1, hhmmToMinutes(value) + deltaMinutes),
-  );
-  const hours = Math.floor(total / 60);
-  const minutes = total % 60;
-  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-}
-
-export function roundHours(value: number): number {
-  return Math.round(value * 100) / 100;
 }
 
 /** German decimal formatting, e.g. `1.5` -> `"1,50"`. */
@@ -93,17 +60,83 @@ export function formatHoursDe(value: number): string {
   return value.toFixed(2).replace(".", ",");
 }
 
-/** Strips characters that are unsafe in a file name. */
+/**
+ * Letters spelled out with more than their base letter, or with no accent to
+ * take off: the German ones, and those of other European names.
+ */
+const SPELLED_OUT: Record<string, string> = {
+  ä: "ae",
+  ö: "oe",
+  ü: "ue",
+  Ä: "Ae",
+  Ö: "Oe",
+  Ü: "Ue",
+  ß: "ss",
+  ẞ: "SS",
+  Æ: "AE",
+  æ: "ae",
+  Œ: "OE",
+  œ: "oe",
+  Ø: "O",
+  ø: "o",
+  Ł: "L",
+  ł: "l",
+  ı: "i",
+  Đ: "D",
+  đ: "d",
+  Ð: "D",
+  ð: "d",
+  Þ: "Th",
+  þ: "th",
+};
+
+/**
+ * A file name of ASCII letters, digits, ".", "-" and "_" only. The PDF prints
+ * every name as stored (#413), but the file names stay ASCII: the files go to
+ * cost bearers' mail and file systems, and Windows' built-in ZIP refuses a
+ * letter outside its code page. Letters are spelled out rather than dropped:
+ * "Müller" gives "Mueller", "Łucja Yılmaz" "Lucja_Yilmaz", "Dvořák" "Dvorak".
+ * What is left (other scripts, spaces, "/", control characters) becomes "_".
+ */
 export function sanitizeFileName(value: string): string {
-  return value
-    .replace(/ä/g, "ae")
-    .replace(/ö/g, "oe")
-    .replace(/ü/g, "ue")
-    .replace(/Ä/g, "Ae")
-    .replace(/Ö/g, "Oe")
-    .replace(/Ü/g, "Ue")
-    .replace(/ß/g, "ss")
-    .replace(/[^a-zA-Z0-9._-]+/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/^_+|_+$/g, "");
+  return (
+    value
+      // One character per letter: "ü" may be stored as "u" and a diaeresis.
+      .normalize("NFC")
+      .replace(/[^\p{ASCII}]/gu, (letter) => SPELLED_OUT[letter] ?? letter)
+      // Accented letters as their base letter: "ř" is "r" and a caron.
+      .normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .replace(/[^a-zA-Z0-9._-]+/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_+|_+$/g, "")
+  );
+}
+
+/**
+ * The file names of one export, each its own: a name that occurs again gets
+ * "_2", "_3", … before its extension (#413). Two Schulbegleiter with the same
+ * name would otherwise get the same file, and the browser keeps one. Names
+ * that differ only in case count as the same, as on Windows and macOS.
+ */
+export function uniqueFileNames(names: string[]): string[] {
+  const taken = new Set(names.map((name) => name.toLowerCase()));
+  const seen = new Set<string>();
+  return names.map((name) => {
+    if (!seen.has(name.toLowerCase())) {
+      seen.add(name.toLowerCase());
+      return name;
+    }
+    const dot = name.lastIndexOf(".");
+    const stem = dot > 0 ? name.slice(0, dot) : name;
+    const extension = dot > 0 ? name.slice(dot) : "";
+    let number = 2;
+    while (taken.has(`${stem}_${number}${extension}`.toLowerCase())) {
+      number += 1;
+    }
+    const unique = `${stem}_${number}${extension}`;
+    taken.add(unique.toLowerCase());
+    seen.add(unique.toLowerCase());
+    return unique;
+  });
 }

@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 
 // Appends a consent decision. The log is append-only: a withdrawal is a new row
@@ -22,4 +24,13 @@ export async function getLatestConsent(
     select: { granted: true },
   });
   return latest?.granted ?? false;
+}
+
+// Every consent decision of a user, oldest first (data-subject export).
+export async function listConsentEventsForUser(userId: string) {
+  return prisma.consentEvent.findMany({
+    where: { userId },
+    select: { type: true, granted: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+  });
 }

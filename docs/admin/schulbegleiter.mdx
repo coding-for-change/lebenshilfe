@@ -47,19 +47,125 @@ verwiesen.
 ## Bearbeiten und löschen
 
 - **Details bearbeiten** öffnet das Profil – hier passen Sie Stammdaten, Vertrag und
-  Workshops an und sehen die erfassten Arbeitszeiten.
-- **Löschen** entfernt die Schulbegleitung. Die Abfrage **Schulbegleiter löschen?** sagt,
-  was dabei verloren geht:
+  Workshops an, sehen die erfassten Arbeitszeiten und tragen Krankheitstage ein (siehe
+  unten).
+- **Löschen** entfernt die Schulbegleitung. Die Abfrage **Schulbegleiter löschen?** zählt
+  auf, was dabei gelöscht wird – mit den tatsächlichen Zahlen:
   - Hat die Person ihr Konto schon eingerichtet, werden auch ihr **Benutzerkonto**, alle
-    **Stundennachweise und Monatsberichte**, Kinder-Zuordnungen, Vertretungen und
-    Workshop-Teilnahmen unwiderruflich gelöscht.
+    **Einträge** (mit Zeitraum und Anzahl der unterschriebenen), **Monatsberichte**,
+    Anträge, Kinder-Zuordnungen, Vertretungen und Workshop-Teilnahmen unwiderruflich
+    gelöscht. Zum Bestätigen tippen Sie den angezeigten Satz ab; erst dann lässt sich
+    **Endgültig löschen** anklicken. Groß- und Kleinschreibung spielt keine Rolle, „ae“
+    und „oe“ gelten als „ä“ und „ö“.
+  - Mit dem Konto werden auch die **Unterschriften-Bilder** aus dem Dateispeicher
+    gelöscht: die Unterschriften unter ihren Einträgen und Anträgen, die alten
+    Unterschriften wiederhergestellter Einträge, die Unterschrift der Lehrkraft unter
+    ihren Monatsberichten und alle weiteren Bilder in den Ordnern
+    der Person – auch die von Einträgen und Vertretungen, die sie früher selbst
+    zurückgezogen hat. Nicht gefunden werden nur Unterschriften von Anträgen auf
+    Vertretung oder indirekte Leistung, die mit einer früheren Version der App
+    eingereicht und schon vor dem Löschen zurückgezogen wurden: Diese Dateien lassen
+    sich keiner Person zuordnen.
+  - Ist der Dateispeicher beim Löschen nicht erreichbar oder bricht der Server
+    mittendrin ab, bleibt die Löschung der Daten bestehen, aber Bilder bleiben im
+    Dateispeicher liegen. Die technische Betreuung muss sie dann von Hand entfernen:
+    Bilder in den Ordnern der Person findet sie über deren Benutzer-ID, ältere
+    Antrags-Unterschriften außerhalb dieser Ordner lassen sich nicht mehr zuordnen.
   - Ist die Einladung noch offen, wird sie zurückgezogen – der Link in der E-Mail
-    funktioniert danach nicht mehr.
+    funktioniert danach nicht mehr. Hier genügt ein Klick auf **Endgültig löschen**.
 
   Ein Konto, das inzwischen Admin- oder Hauptadmin-Rechte hat, bleibt beim Löschen des
-  Schulbegleiter-Eintrags erhalten.
+  Schulbegleiter-Eintrags erhalten, mit seinen Einträgen, Monatsberichten und
+  Unterschriften.
 
 <Tip>
   Eine Schulbegleitung kann ihre eigenen Stammdaten nicht selbst ändern – diese pflegen Sie
   als Verwaltung hier zentral.
 </Tip>
+
+## Krankheitstage eintragen und ändern
+
+Meldet sich eine Schulbegleitung bei Ihnen krank, etwa am Telefon, tragen Sie den
+Krankheitstag in ihrem Profil ein: **Details bearbeiten** öffnet es, unten stehen unter
+**Krankheitstage** die Krankheitstage eines Jahres. Mit den Pfeilen wechseln Sie das Jahr.
+
+<Steps>
+  <Step title="Krankheitstag eintragen">
+    Klicken Sie auf **Krankheitstag eintragen**, wählen Sie das **Datum** (auch im Voraus)
+    und schreiben Sie bei Bedarf einen **Hinweis** (höchstens 191 Zeichen). **Speichern**
+    trägt ihn ein.
+  </Step>
+  <Step title="Die Schulbegleitung bestätigt ihn">
+    Der Krankheitstag steht nun mit „Bestätigung ausstehend" in der Liste. Die
+    Schulbegleitung sieht ihn in der App unter **Änderungen bestätigen**, zum Beispiel als
+    „Krankheitstag am 3. November 2026 (von der Verwaltung eingetragen)", und bestätigt ihn
+    mit ihrer Unterschrift. Erst dann zählt er („Unterschrieben"); bis dahin lässt sich
+    ihr Monat nicht übergeben.
+  </Step>
+</Steps>
+
+- **Bearbeiten** ändert Datum und Hinweis. Ist der Krankheitstag schon unterschrieben,
+  wird die Änderung eine **Korrektur** („Korrektur · Bestätigung ausstehend"): Die
+  Schulbegleitung bestätigt sie mit ihrer Unterschrift oder lehnt sie ab, dann gilt der
+  bisherige Krankheitstag wieder. Solange sie nicht bestätigt hat, können Sie die
+  Korrektur mit **Korrektur zurücknehmen** verwerfen: Der bisherige, unterschriebene
+  Krankheitstag gilt dann wieder, ohne neue Unterschrift.
+- **Löschen** entfernt einen Krankheitstag nach einer Rückfrage. Eine Korrektur, die sich
+  nicht mehr zurücknehmen lässt (etwa weil für den ursprünglichen Tag inzwischen ein anderer
+  Krankheitstag eingetragen ist), lässt sich ebenfalls löschen; die Rückfrage sagt dann,
+  dass der ursprüngliche, unterschriebene Krankheitstag zurückgezogen bleibt.
+- Liegt das Datum in einem Monat, den die Schulbegleitung schon an die Lehrkraft übergeben
+  hat, warnt der Dialog: „Der November 2026 ist bereits an die Lehrkraft übergeben. Der
+  Krankheitstag ist in der unterschriebenen Monatssumme nicht enthalten." Speichern bleibt
+  möglich.
+- Pro Tag gibt es nur einen Krankheitstag. Ist die Schulbegleitung für den Tag schon krank
+  gemeldet, von ihr selbst oder von der Verwaltung, wird nichts gespeichert: „Die
+  Schulbegleitung ist für diesen Tag bereits krank gemeldet. Der vorhandene Krankheitstag
+  bleibt unverändert."
+- Solange die Einladung offen ist, lassen sich noch keine Krankheitstage eintragen.
+- Im Änderungsprotokoll steht, wer wann welchen Krankheitstag eingetragen oder geändert
+  hat, mit dem Datum vorher und nachher. Vom Hinweis steht dort nur, dass es einen gibt
+  oder dass er geändert wurde, nie sein Text.
+
+## Datenauskunft exportieren (nur Hauptadmin)
+
+Verlangt eine Schulbegleitung Auskunft über ihre Daten (Art. 15 DSGVO) oder eine Kopie zur
+Mitnahme (Art. 20 DSGVO), öffnen Sie ihr Profil über **Details bearbeiten** und wählen
+unten **Datenauskunft exportieren**. Nach der Bestätigung wird eine ZIP-Datei
+heruntergeladen – am Computer wie am Smartphone. Sie enthält:
+
+- **data.json** – die gespeicherten Daten maschinenlesbar: Konto (mit Anmeldeverfahren
+  und Stand der Zwei-Faktor-Anmeldung), Anmeldungen (auch abgelaufene, die noch
+  gespeichert sind), Einladungen, Einwilligungen, alle Einträge (auch gelöschte),
+  Monatsberichte, Anträge, Zuweisungen, Vertretungen, Workshops und die Einträge im
+  Änderungsprotokoll,
+- **LIESMICH.txt** – eine Beschreibung des Inhalts und dessen, was nicht enthalten ist,
+- **signaturen/** – die Unterschriften, die die Person selbst gezeichnet hat, auch die
+  alten Unterschriften von Einträgen, die Sie wiederhergestellt haben – auch wenn der
+  Eintrag früher einer anderen Schulbegleitung übertragen wurde (das ist heute nicht mehr
+  möglich).
+
+Passwörter, Zwei-Faktor-Schlüssel und Sitzungsschlüssel sind nie enthalten. Von der
+gegenzeichnenden Lehrkraft eines Monatsberichts steht nur der Name in der Datei, ihre
+Unterschrift nicht. Andere Personen stehen im Änderungsprotokoll nur mit ihrer Rolle.
+Die Notizen zu den Einträgen und Anträgen der Person sind vollständig enthalten; sie
+können Angaben über Kinder enthalten. Nicht jede Notiz stammt von der Person selbst: Die
+Verwaltung kann Notizen eintragen oder ändern, und ein übertragener Eintrag behält die
+Notiz der Schulbegleitung, die ihn erfasst hat. Nicht enthalten sind die Krankmeldungen für
+Kinder, die die Person eingetragen hat (sie stehen in der Auskunft über das Kind), und
+Unterschriften-Bilder, auf die kein Eintrag und kein Antrag mehr verweist – etwa die
+Unterschrift eines Antrags, den die Person zurückgezogen hat. Wer eine beim
+Wiederherstellen entfernte Unterschrift gezeichnet hat, liest die App aus dem
+Änderungsprotokoll: Das Bild steht nur in der Auskunft dieser Person, nie in der
+Auskunft der Schulbegleitung, der der Eintrag früher übertragen wurde. Jeder Export
+wird im Änderungsprotokoll vermerkt.
+
+Die Schaltfläche sehen nur Hauptadmins.
+
+<Warning>
+  Für eine bereits gelöschte Schulbegleitung ist keine Datenauskunft über die App möglich,
+  obwohl Einträge im Änderungsprotokoll zu ihr (z. B. Anmeldungen mit IP-Adresse und
+  Browser) gespeichert bleiben. Die Anfrage einer ehemaligen Schulbegleitung lässt sich
+  derzeit also nicht vollständig über die App beantworten; wenden Sie sich dafür an die
+  technische Betreuung.
+</Warning>

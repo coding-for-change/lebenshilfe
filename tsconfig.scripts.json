@@ -1,0 +1,14 @@
+// For the tsx scripts in scripts/: `npx tsx --tsconfig tsconfig.scripts.json
+// scripts/seed.ts`, and for the end-to-end tests (playwright.config.ts), whose
+// seed imports the app's server code. Same as tsconfig.json, except that
+// `server-only` resolves to an empty stub (see scripts/stubs/server-only.ts).
+// Next.js and tsc only read tsconfig.json.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"],
+      "server-only": ["./scripts/stubs/server-only.ts"]
+    }
+  }
+}

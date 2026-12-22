@@ -1,4 +1,21 @@
 // Shared helpers for the Kinder week calendar.
+//
+// The calendar works with German calendar dates, never with the device's
+// clock or time zone. Like every calendar date in the app, a day is the UTC
+// midnight of its date (`parseIsoDate`, `startOfWeekUtc` in src/lib/dates.ts),
+// "today" is today's date in Berlin, and day arithmetic counts calendar days
+// in UTC (`addDays`). A week is therefore always Monday to Sunday, also in a
+// week with a change of summer time, where the local clock has 167 or 169
+// hours. Labels format these dates with `timeZone: "UTC"`, so they show the
+// same date on every device.
+
+import {
+  addDays,
+  parseIsoDate,
+  startOfWeekUtc,
+  todayBerlinUtcMidnight,
+} from "@/lib/dates";
+import { formatIsoDateUtc } from "@/lib/utils";
 
 export const HOUR_HEIGHT = 48; // px
 export const START_HOUR = 6; // 06:00
@@ -14,19 +31,48 @@ export const DAY_LABELS_DE = [
 ] as const;
 export const DAY_SHORT_DE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"] as const;
 
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-
-export function startOfWeekMonday(d: Date): Date {
-  const date = new Date(d);
-  date.setHours(0, 0, 0, 0);
-  const dow = date.getDay(); // 0=Sun..6=Sat
-  const diff = dow === 0 ? -6 : 1 - dow;
-  date.setDate(date.getDate() + diff);
-  return date;
+/**
+ * Monday (UTC midnight) of the week that contains today's date in Berlin: the
+ * week the calendar opens with and returns to with "Heute".
+ */
+export function currentWeekStart(now: Date = new Date()): Date {
+  return startOfWeekUtc(todayBerlinUtcMidnight(now));
 }
 
-export function addDays(d: Date, n: number): Date {
-  return new Date(d.getTime() + n * MS_PER_DAY);
+/**
+ * The dates (YYYY-MM-DD) of the seven columns Mo … So of the week that starts
+ * on `weekStart`. Each column shows, and saves, exactly this date.
+ */
+export function weekIsoDates(weekStart: Date): string[] {
+  return DAY_SHORT_DE.map((_, weekday) =>
+    formatIsoDateUtc(addDays(weekStart, weekday)),
+  );
+}
+
+/**
+ * "26.10." for a calendar date (UTC midnight).
+ *
+ * The formatter is built on each call, not once when the module loads: a
+ * formatter keeps the time zone that was current when it was created. Built
+ * per call, it sees the device time zone that tests/time-zone.ts switches to,
+ * so the tests fail if `timeZone: "UTC"` goes missing, also on CI in UTC.
+ */
+function formatDayMonth(date: Date): string {
+  return new Intl.DateTimeFormat("de-DE", {
+    day: "2-digit",
+    month: "2-digit",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+/** "26" for 2026-10-26: the day of the month in a column head. */
+export function dayOfMonthLabel(isoDate: string): string {
+  return isoDate.slice(8, 10);
+}
+
+/** "26.10." for 2026-10-26. */
+export function dayMonthLabel(isoDate: string): string {
+  return formatDayMonth(parseIsoDate(isoDate));
 }
 
 // Convert "HH:MM" to fractional hours (e.g. "08:30" → 8.5).
@@ -68,20 +114,15 @@ export type CalendarEvent = {
   // Display fields
   label: string;
   sublabel?: string;
-  // Assignment-only
-  tandem?: boolean;
   // Event-only: distinguishes regular work from indirect
   // (Lehrergespräch/Workshop) entries so EventBlock can color them.
   eventKind?: EventKind;
 };
 
+/** "26.10. – 01.11." for the week that starts on Monday 2026-10-26. */
 export function germanWeekRangeLabel(weekStart: Date) {
   const end = addDays(weekStart, 6);
-  const fmt = new Intl.DateTimeFormat("de-DE", {
-    day: "2-digit",
-    month: "2-digit",
-  });
-  return `${fmt.format(weekStart)} – ${fmt.format(end)}`;
+  return `${formatDayMonth(weekStart)} – ${formatDayMonth(end)}`;
 }
 
 export type PositionedEvent = CalendarEvent & { col: number; cols: number };
@@ -91,21 +132,92 @@ export function parseTime(hhmm: string): number {
   return h + m / 60;
 }
 
+export type HourSpan = { startHour: number; endHour: number };
+
+const toMinutes = (hours: number) => Math.round(hours * 60);
+
 /**
- * Whether a logged Einsatz falls outside a scheduled window — the calendar's
- * coverage cross-check. Shared by the desktop grid block and the mobile day
- * view so both flag over-runs identically.
+ * How many minutes of the Einsatz lie inside the given span (0 when they do
+ * not overlap).
  */
-export function einsatzExceeds(
+function overlapMinutes(
+  einsatz: { startTime: string; endTime: string },
+  span: HourSpan,
+): number {
+  const start = Math.max(
+    toMinutes(parseTime(einsatz.startTime)),
+    toMinutes(span.startHour),
+  );
+  const end = Math.min(
+    toMinutes(parseTime(einsatz.endTime)),
+    toMinutes(span.endHour),
+  );
+  return Math.max(0, end - start);
+}
+
+/**
+ * Whether at least one minute of the Einsatz lies outside ALL of the day's
+ * Stundenplan blocks. An Einsatz that runs through the break between two
+ * blocks is outside; one that fits inside a single block never is. Blocks may
+ * overlap or touch. Without both times there is nothing to flag.
+ */
+export function einsatzOutsideBlocks(
   einsatz: { startTime: string | null; endTime: string | null },
-  scheduleStartHour: number,
-  scheduleEndHour: number,
+  blocks: HourSpan[],
 ): boolean {
   if (!einsatz.startTime || !einsatz.endTime) return false;
-  return (
-    parseTime(einsatz.startTime) < scheduleStartHour ||
-    parseTime(einsatz.endTime) > scheduleEndHour
+  const times = { startTime: einsatz.startTime, endTime: einsatz.endTime };
+  const total = Math.max(
+    0,
+    toMinutes(parseTime(times.endTime)) - toMinutes(parseTime(times.startTime)),
   );
+  // Merge the blocks first so overlapping ones are not counted twice.
+  const merged: HourSpan[] = [];
+  for (const b of [...blocks].sort((a, c) => a.startHour - c.startHour)) {
+    const last = merged[merged.length - 1];
+    if (last && b.startHour <= last.endHour) {
+      last.endHour = Math.max(last.endHour, b.endHour);
+    } else {
+      merged.push({ ...b });
+    }
+  }
+  const covered = merged.reduce((sum, b) => sum + overlapMinutes(times, b), 0);
+  return covered < total;
+}
+
+/**
+ * Index of the block an Einsatz is listed under: the block it overlaps most
+ * (ties: the earlier start, then the earlier end). An Einsatz overlapping no
+ * block goes under the earliest block of the day so it stays visible. Each
+ * Einsatz is listed under exactly one block. -1 without blocks.
+ */
+export function einsatzHomeBlock(
+  einsatz: { startTime: string | null; endTime: string | null },
+  blocks: HourSpan[],
+): number {
+  const times =
+    einsatz.startTime && einsatz.endTime
+      ? { startTime: einsatz.startTime, endTime: einsatz.endTime }
+      : null;
+  let home = -1;
+  let homeOverlap = -1;
+  blocks.forEach((b, i) => {
+    const overlap = times ? overlapMinutes(times, b) : 0;
+    const h = home === -1 ? null : blocks[home];
+    const earlier =
+      h !== null &&
+      (b.startHour < h.startHour ||
+        (b.startHour === h.startHour && b.endHour < h.endHour));
+    if (
+      h === null ||
+      overlap > homeOverlap ||
+      (overlap === homeOverlap && earlier)
+    ) {
+      home = i;
+      homeOverlap = overlap;
+    }
+  });
+  return home;
 }
 
 // Column-pack overlapping events per weekday, like Google/Outlook calendars.

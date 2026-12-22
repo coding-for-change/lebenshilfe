@@ -4,7 +4,9 @@ import { serverAction } from "@/lib/server-action";
 
 import { revalidatePath } from "next/cache";
 import { requireAuth } from "@/lib/auth-guards";
+import { auditActor } from "@/lib/audit";
 import { TimesheetFacade } from "./facade";
+import { ChildrenFacade } from "@/features/children/facade";
 import { createTimesheetEvent } from "@/use-cases/create-timesheet-event";
 import { createIndirectEventByName } from "@/use-cases/create-indirect-event-by-name";
 import type {
@@ -17,8 +19,8 @@ import type {
 
 export const createEventAction = serverAction(
   async (input: CreateEventInput) => {
-    const { id: userId } = await requireAuth();
-    const result = await createTimesheetEvent(userId, input);
+    const actor = auditActor(await requireAuth());
+    const result = await createTimesheetEvent(actor, input);
     revalidatePath("/");
     return result;
   },
@@ -26,8 +28,8 @@ export const createEventAction = serverAction(
 
 export const createPoolWorkEventAction = serverAction(
   async (input: CreatePoolWorkEventInput) => {
-    const { id: userId } = await requireAuth();
-    const result = await TimesheetFacade.createPoolWorkEvent(userId, input);
+    const actor = auditActor(await requireAuth());
+    const result = await TimesheetFacade.createPoolWorkEvent(actor, input);
     revalidatePath("/");
     return result;
   },
@@ -35,31 +37,40 @@ export const createPoolWorkEventAction = serverAction(
 
 export const createIndirectEventByNameAction = serverAction(
   async (input: CreateIndirectByNameInput) => {
-    const { id: userId } = await requireAuth();
-    const result = await createIndirectEventByName(userId, input);
+    const actor = auditActor(await requireAuth());
+    const result = await createIndirectEventByName(actor, input);
     revalidatePath("/");
     return result;
   },
 );
 
 export const deleteEventAction = serverAction(async (eventId: string) => {
-  const { id: userId } = await requireAuth();
-  await TimesheetFacade.deleteEvent(userId, eventId);
+  const actor = auditActor(await requireAuth());
+  await TimesheetFacade.deleteEvent(actor, eventId);
+  revalidatePath("/");
+});
+
+// "Ablehnen" (#414): the Schulbegleiter rejects an admin's correction of
+// their own signed entry instead of deleting it; the entry comes back with
+// their signature. The correction must be theirs (ChildrenFacade checks it).
+export const rejectCorrectionAction = serverAction(async (eventId: string) => {
+  const actor = auditActor(await requireAuth());
+  await ChildrenFacade.rejectCorrection(actor, eventId);
   revalidatePath("/");
 });
 
 export const submitMonthlyReportAction = serverAction(
   async (input: SubmitMonthlyReportInput) => {
-    const { id: userId } = await requireAuth();
-    await TimesheetFacade.submitMonthlyReport(userId, input);
+    const actor = auditActor(await requireAuth());
+    await TimesheetFacade.submitMonthlyReport(actor, input);
     revalidatePath("/");
   },
 );
 
 export const confirmWorkEventsAction = serverAction(
   async (input: ConfirmWorkEventsInput) => {
-    const { id: userId } = await requireAuth();
-    const result = await TimesheetFacade.confirmWorkEvents(userId, input);
+    const actor = auditActor(await requireAuth());
+    const result = await TimesheetFacade.confirmWorkEvents(actor, input);
     revalidatePath("/");
     return result;
   },

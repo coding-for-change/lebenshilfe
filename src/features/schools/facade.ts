@@ -1,3 +1,5 @@
+import "server-only";
+
 import {
   AssignHolidayPlanSchema,
   CreateSchoolSchema,
@@ -15,6 +17,7 @@ import {
   updateSchool,
 } from "./services";
 import { UserError } from "@/lib/action-result";
+import type { AuditActor } from "@/lib/audit";
 
 function schoolData(input: SchoolInput) {
   return {
@@ -36,12 +39,14 @@ export const SchoolsFacade = {
     return findSchoolById(id);
   },
 
-  async create(input: SchoolInput) {
+  // A change of a school's holiday plan is recorded in the audit log, in the
+  // transaction of the change (decided 2026-12-21; see the services).
+  async create(actor: AuditActor, input: SchoolInput) {
     const parsed = CreateSchoolSchema.parse(input);
-    return createSchool(schoolData(parsed));
+    return createSchool(schoolData(parsed), actor);
   },
 
-  async update(id: string, input: UpdateSchoolInput) {
+  async update(actor: AuditActor, id: string, input: UpdateSchoolInput) {
     const parsed = UpdateSchoolSchema.parse(input);
     const existing = await findSchoolById(id);
     if (!existing) throw new UserError("Schule nicht gefunden.");
@@ -56,7 +61,7 @@ export const SchoolsFacade = {
     if (parsed.holidayPlanId !== undefined) {
       data.holidayPlanId = parsed.holidayPlanId ?? null;
     }
-    return updateSchool(id, data);
+    return updateSchool(id, data, actor);
   },
 
   async delete(id: string) {
@@ -64,8 +69,8 @@ export const SchoolsFacade = {
   },
 
   // Batch (or single) assignment of a holiday plan to schools.
-  async assignHolidayPlan(input: AssignHolidayPlanInput) {
+  async assignHolidayPlan(actor: AuditActor, input: AssignHolidayPlanInput) {
     const parsed = AssignHolidayPlanSchema.parse(input);
-    return assignHolidayPlan(parsed.schoolIds, parsed.holidayPlanId);
+    return assignHolidayPlan(parsed.schoolIds, parsed.holidayPlanId, actor);
   },
 };

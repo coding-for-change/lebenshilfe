@@ -18,8 +18,8 @@ Vertretung**.
     Tippen Sie auf **Eintrag hinzufügen**, wählen Sie **Arbeit** und dann **Vertretung**.
   </Step>
   <Step title="Name des Kindes eingeben">
-    Geben Sie unter **Name des Kindes** den Vor- und Nachnamen ein. Stimmt der Name mit
-    einem Kind im System überein, werden **Start** und **Ende** automatisch aus dessen
+    Geben Sie unter **Name des Kindes** den Vor- und Nachnamen ein. Wird der Name eindeutig
+    einem Kind zugeordnet, werden **Start** und **Ende** automatisch aus dessen
     **Stundenplan** vorausgefüllt – und bei genehmigter Vor-/Nachviertelstunde erscheint
     der entsprechende Hinweis (siehe
     [Stunden erfassen](/schulbegleiter/stunden-erfassen#genehmigte-vor-und-nachviertelstunde)).
@@ -33,14 +33,21 @@ Vertretung**.
 Was danach passiert, hängt vom eingegebenen Namen ab:
 
 <CardGroup cols={2}>
-  <Card title="Exakte Übereinstimmung" icon="circle-check">
-    Stimmt der Name genau mit einem Kind überein, wird der Eintrag **sofort gespeichert**.
+  <Card title="Eindeutige Zuordnung" icon="circle-check">
+    Wird der Name eindeutig einem Kind zugeordnet, wird der Eintrag **sofort gespeichert**.
   </Card>
-  <Card title="Keine Übereinstimmung" icon="user-clock">
+  <Card title="Keine eindeutige Zuordnung" icon="user-clock">
     Andernfalls wird ein **Antrag** erstellt. Es erscheint „Vertretungs-Antrag eingereicht."
     Die Verwaltung ordnet den Antrag im **Handlungsbedarf** dem richtigen Kind zu.
   </Card>
 </CardGroup>
+
+<Note>
+  Hat das Kind an dem Tag keine Schule (ein Feiertag oder Schulferien laut Ferienplan seiner
+  Schule), lässt sich die Vertretung nicht speichern. Sobald der Name eindeutig erkannt ist,
+  zeigt das Formular zum Beispiel „Am 3. Oktober ist schulfrei (Tag der Deutschen
+  Einheit)."
+</Note>
 
 <Frame caption="Eine Vertretung erfassen">
   <img src="/images/schulbegleiter/vertretung.png" alt="Vertretung erfassen" />
@@ -61,6 +68,7 @@ bei denen Sie einspringen könnten. Eine Ihnen zugeteilte Vertretung, die Sie do
 übernehmen können, lässt sich ebenfalls wieder entfernen.
 
 <Tip>
-  Damit der Eintrag sofort gespeichert wird (statt als Antrag), achten Sie auf die **exakt
-  richtige Schreibweise** des Kindernamens (Vor- und Nachname).
+  Geben Sie Vor- und Nachnamen des Kindes **genau** ein. Wird der Name nicht eindeutig einem
+  Kind zugeordnet, ordnet die Verwaltung Ihren Antrag im **Handlungsbedarf** zu – Sie müssen
+  ihn nicht erneut senden.
 </Tip>

@@ -3,7 +3,6 @@ import { runAction } from "@/lib/run-action";
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
 import { createAssignmentAction } from "../../actions";
 import { hoursToTime } from "./week-utils";
@@ -37,7 +36,6 @@ export function EventFormAssignment({
   const [profileId, setProfileId] = useState<string>(
     schoolAssistantOptions[0]?.id ?? "",
   );
-  const [tandem, setTandem] = useState(false);
   const [start, setStart] = useState(hoursToTime(startHour));
   const [end, setEnd] = useState(hoursToTime(endHour));
   const [busy, setBusy] = useState(false);
@@ -58,7 +56,6 @@ export function EventFormAssignment({
           weekday,
           startTime: start,
           endTime: end,
-          tandem,
         }),
       );
       toast.success("Zuweisung gespeichert.");
@@ -103,18 +100,6 @@ export function EventFormAssignment({
           onChange={(id) => setProfileId(id ?? "")}
         />
       </Field>
-      <label className="flex cursor-pointer items-start gap-2">
-        <Checkbox
-          checked={tandem}
-          onCheckedChange={(v) => setTandem(v === true)}
-        />
-        <span className="text-xs leading-tight">
-          <span className="block font-medium">Tandem</span>
-          <span className="text-muted-foreground">
-            Zwei Schulbegleiter parallel.
-          </span>
-        </span>
-      </label>
     </EventFormShell>
   );
 }

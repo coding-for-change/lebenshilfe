@@ -1,20 +1,20 @@
 # Base images are pinned by digest for supply-chain integrity (audit finding F-18).
-# The sha256 below is the multi-arch index digest of node:22-alpine, so the build
+# The sha256 below is the multi-arch index digest of node:26-alpine, so the build
 # still resolves the correct per-architecture image while the tag stays immutable.
 #
 # Update cadence: Dependabot (docker ecosystem, see .github/dependabot.yml) opens a
 # PR weekly to bump these digests. To update manually, run:
-#   docker buildx imagetools inspect node:22-alpine --format '{{.Manifest.Digest}}'
+#   docker buildx imagetools inspect node:26-alpine --format '{{.Manifest.Digest}}'
 # and replace the sha256 on all three FROM lines below.
 
 # ---- Dependencies ----
-FROM node:26-alpine@sha256:e88a35be04478413b7c71c455cd9865de9b9360e1f43456be5951032d7ac1a66 AS deps
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
 # ---- Builder ----
-FROM node:26-alpine@sha256:e88a35be04478413b7c71c455cd9865de9b9360e1f43456be5951032d7ac1a66 AS builder
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -43,11 +43,17 @@ ENV NEXT_PUBLIC_ORG=$NEXT_PUBLIC_ORG
 RUN npm run build
 
 # ---- Runner ----
-FROM node:26-alpine@sha256:e88a35be04478413b7c71c455cd9865de9b9360e1f43456be5951032d7ac1a66 AS runner
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=3000
+# The demo seeds its database with the tsx scripts in scripts/ on every start.
+# They import server code that starts with `import "server-only"`, which throws
+# outside Next.js; tsconfig.scripts.json maps it to an empty stub. tsx reads
+# this variable, so every tsx call in the image uses that tsconfig without a
+# --tsconfig flag. The app itself does not run tsx and ignores it.
+ENV TSX_TSCONFIG_PATH=tsconfig.scripts.json
 
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs

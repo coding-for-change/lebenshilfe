@@ -1,3 +1,5 @@
+import "server-only";
+
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma";
 
@@ -27,7 +29,6 @@ export async function createAssignment(data: {
   weekday: number;
   startTime: string;
   endTime: string;
-  tandem: boolean;
 }) {
   return prisma.childAssignment.create({ data });
 }
@@ -39,7 +40,6 @@ export async function updateAssignment(
     weekday: number;
     startTime: string;
     endTime: string;
-    tandem: boolean;
   }>,
 ) {
   return prisma.childAssignment.update({ where: { id }, data });

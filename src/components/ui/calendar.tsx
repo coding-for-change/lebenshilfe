@@ -11,9 +11,27 @@ import {
   getDefaultClassNames,
   type DayButton,
 } from "react-day-picker";
+import { de } from "react-day-picker/locale";
 
+import { MONTHS_SHORT } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { Button, buttonVariants } from "@/components/ui/button";
+
+/**
+ * The shadcn calendar (react-day-picker), in German, weeks from Monday.
+ *
+ * It works with calendar dates as the rest of the app does: UTC midnight. The
+ * time zone is fixed to UTC, so the device's zone cannot move a day: the dates
+ * it gets (`selected`, `today`, `defaultMonth` …) and the ones it hands back
+ * (`onSelect`) are UTC midnight, and `parseIsoDate` / `formatIsoDateUtc`
+ * (src/lib/dates.ts, src/lib/utils.ts) turn them into `YYYY-MM-DD` and back.
+ * Its own "today" is the UTC date; pass `today` with the Berlin date
+ * (`parseIsoDate(todayIsoBerlin())`).
+ */
+/** Omit for each member of a union (DayPicker's props differ by `mode`). */
+type OmitEach<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
 
 function Calendar({
   className,
@@ -24,7 +42,7 @@ function Calendar({
   formatters,
   components,
   ...props
-}: React.ComponentProps<typeof DayPicker> & {
+}: OmitEach<React.ComponentProps<typeof DayPicker>, "timeZone" | "locale"> & {
   buttonVariant?: React.ComponentProps<typeof Button>["variant"];
 }) {
   const defaultClassNames = getDefaultClassNames();
@@ -32,16 +50,15 @@ function Calendar({
   return (
     <DayPicker
       showOutsideDays={showOutsideDays}
+      // Day cells are 44 px touch targets on phones (smaller only on a
+      // screen too narrow for seven of them) and 32 px from `sm` on.
       className={cn(
-        "group/calendar bg-background p-3 [--cell-size:--spacing(8)] [[data-slot=card-content]_&]:bg-transparent [[data-slot=popover-content]_&]:bg-transparent",
-        String.raw`rtl:**:[.rdp-button\_next>svg]:rotate-180`,
-        String.raw`rtl:**:[.rdp-button\_previous>svg]:rotate-180`,
+        "group/calendar bg-background p-3 [--cell-size:min(--spacing(11),calc((100vw_-_3rem)/7))] sm:[--cell-size:--spacing(8)] [[data-slot=card-content]_&]:bg-transparent [[data-slot=popover-content]_&]:bg-transparent",
         className,
       )}
       captionLayout={captionLayout}
       formatters={{
-        formatMonthDropdown: (date) =>
-          date.toLocaleString("default", { month: "short" }),
+        formatMonthDropdown: (date) => MONTHS_SHORT[date.getUTCMonth()],
         ...formatters,
       }}
       classNames={{
@@ -88,7 +105,7 @@ function Calendar({
             : "flex h-8 items-center gap-1 rounded-md pr-1 pl-2 text-sm [&>svg]:size-3.5 [&>svg]:text-muted-foreground",
           defaultClassNames.caption_label,
         ),
-        table: "w-full border-collapse",
+        month_grid: "w-full border-collapse",
         weekdays: cn("flex", defaultClassNames.weekdays),
         weekday: cn(
           "flex-1 rounded-md text-[0.8rem] font-normal text-muted-foreground select-none",
@@ -181,6 +198,8 @@ function Calendar({
         ...components,
       }}
       {...props}
+      locale={de}
+      timeZone="UTC"
     />
   );
 }
@@ -203,7 +222,8 @@ function CalendarDayButton({
       ref={ref}
       variant="ghost"
       size="icon"
-      data-day={day.date.toLocaleDateString()}
+      // The day as YYYY-MM-DD (UTC, like the calendar).
+      data-day={day.isoDate}
       data-selected-single={
         modifiers.selected &&
         !modifiers.range_start &&

@@ -15,7 +15,7 @@ import { PageSection } from "@/components/page-section";
 import { RecordCard } from "@/components/record-card";
 import { SearchableTable } from "@/components/searchable-table";
 import { Role } from "@/generated/prisma";
-import { formatDate, getInitials } from "@/lib/utils";
+import { formatDateInBerlin, getInitials } from "@/lib/utils";
 import { AdminUserActions } from "./admin-user-actions";
 import { InvitationActions } from "./invitation-actions";
 import { InviteAdminDialog } from "./invite-admin-dialog";
@@ -34,9 +34,18 @@ export type AdminUserRow = {
 export type AdminInvitationRow = {
   id: string;
   email: string;
+  // The name the admin entered: the invited person signs up with it, so the
+  // list shows it for checking. Null on an invitation sent before the name
+  // was stored.
+  name: string | null;
   role: Role;
   createdAt: string; // ISO
 };
+
+// What an open invitation is titled: the name it was sent with.
+function invitationTitle(invitation: AdminInvitationRow): string {
+  return invitation.name ?? "Ausstehende Einladung";
+}
 
 type CombinedRow =
   | { kind: "user"; key: string; data: AdminUserRow }
@@ -124,6 +133,7 @@ export function UserManagementTable({
                 );
               }
               return (
+                (row.data.name ?? "").toLowerCase().includes(q) ||
                 row.data.email.toLowerCase().includes(q) ||
                 row.data.role.toLowerCase().includes(q) ||
                 "eingeladen".includes(q)
@@ -143,9 +153,9 @@ export function UserManagementTable({
                   title={
                     row.kind === "user"
                       ? isSelf
-                        ? `${row.data.name} (du)`
+                        ? `${row.data.name} (Sie)`
                         : row.data.name
-                      : "Ausstehende Einladung"
+                      : invitationTitle(row.data)
                   }
                   subtitle={row.data.email}
                   badges={
@@ -166,7 +176,7 @@ export function UserManagementTable({
                       </>
                     )
                   }
-                  meta={`Hinzugefügt: ${formatDate(row.data.createdAt)}`}
+                  meta={`Hinzugefügt: ${formatDateInBerlin(row.data.createdAt)}`}
                   action={
                     row.kind === "user" ? (
                       <AdminUserActions
@@ -206,13 +216,15 @@ export function UserManagementTable({
                           {row.kind === "user" ? (
                             <NameCell
                               name={
-                                isSelf ? `${row.data.name} (du)` : row.data.name
+                                isSelf
+                                  ? `${row.data.name} (Sie)`
+                                  : row.data.name
                               }
                               email={row.data.email}
                             />
                           ) : (
                             <NameCell
-                              name="Ausstehende Einladung"
+                              name={invitationTitle(row.data)}
                               email={row.data.email}
                             />
                           )}
@@ -238,7 +250,7 @@ export function UserManagementTable({
                           )}
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground">
-                          {formatDate(row.data.createdAt)}
+                          {formatDateInBerlin(row.data.createdAt)}
                         </TableCell>
                         <TableCell className="text-right">
                           {row.kind === "user" ? (

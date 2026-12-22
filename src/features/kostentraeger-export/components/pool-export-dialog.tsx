@@ -1,6 +1,8 @@
 "use client";
 import { runAction } from "@/lib/run-action";
-import type { UnsignedEntry } from "../schemas";
+import { downloadFile } from "@/lib/download-file";
+import type { MissingSignature, UnsignedEntry } from "../schemas";
+import { MissingSignaturesWarning } from "./missing-signatures-warning";
 import { UnsignedEntriesWarning } from "./unsigned-entries-warning";
 
 import { useState } from "react";
@@ -19,12 +21,12 @@ import { Separator } from "@/components/ui/separator";
 import { MonthYearPicker } from "@/components/month-year-picker";
 import { FlagRow } from "@/components/flag-row";
 import { cn } from "@/lib/utils";
+import { currentMonthInBerlin } from "@/lib/dates";
 import { generatePoolExportAction } from "../actions";
 import {
   PoolExportRequestSchema,
   FORMAT_OPTIONS,
   SCOPE_OPTIONS,
-  type ExportFile,
   type ExportFormat,
   type ExportScope,
 } from "../schemas";
@@ -36,8 +38,6 @@ type Props = {
 
 type PeriodMode = "single" | "range";
 
-const NOW = new Date();
-
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
     <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -46,34 +46,26 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-function triggerDownload(file: ExportFile): void {
-  const binary = atob(file.base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  const url = URL.createObjectURL(new Blob([bytes], { type: file.mimeType }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = file.filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
-
 export function PoolExportDialog({ poolId, poolName }: Props) {
   const [mode, setMode] = useState<PeriodMode>("single");
-  const [fromMonth, setFromMonth] = useState(NOW.getMonth() + 1);
-  const [fromYear, setFromYear] = useState(NOW.getFullYear());
-  const [toMonth, setToMonth] = useState(NOW.getMonth() + 1);
-  const [toYear, setToYear] = useState(NOW.getFullYear());
+  // Starts on the current Berlin month, read when the dialog is mounted (not
+  // when the page loaded), the month the server's check allows at most.
+  const [initial] = useState(() => currentMonthInBerlin());
+  const [fromMonth, setFromMonth] = useState(initial.month);
+  const [fromYear, setFromYear] = useState(initial.year);
+  const [toMonth, setToMonth] = useState(initial.month);
+  const [toYear, setToYear] = useState(initial.year);
   const [scope, setScope] = useState<ExportScope>("combined");
   const [format, setFormat] = useState<ExportFormat>("pdf");
   const [embedSignatures, setEmbedSignatures] = useState(false);
   const [busy, setBusy] = useState(false);
   // Entries still waiting for a signature; set when the server held the export back.
   const [unsigned, setUnsigned] = useState<UnsignedEntry[] | null>(null);
+  // Signatures the downloaded PDF lacks; set after an export that could not
+  // load them all.
+  const [missingSignatures, setMissingSignatures] = useState<
+    MissingSignature[] | null
+  >(null);
 
   async function handleExport(exportWithoutUnsigned = false) {
     const from = { year: fromYear, month: fromMonth };
@@ -95,9 +87,11 @@ export function PoolExportDialog({ poolId, poolName }: Props) {
 
     setBusy(true);
     try {
-      const { files, unsigned: notSigned } = await runAction(
-        generatePoolExportAction(parsed.data),
-      );
+      const {
+        files,
+        unsigned: notSigned,
+        missingSignatures: missing,
+      } = await runAction(generatePoolExportAction(parsed.data));
       if (files.length === 0 && notSigned.length > 0) {
         setUnsigned(notSigned);
         return;
@@ -108,8 +102,12 @@ export function PoolExportDialog({ poolId, poolName }: Props) {
         return;
       }
       files.forEach((file, index) => {
-        window.setTimeout(() => triggerDownload(file), index * 350);
+        window.setTimeout(() => downloadFile(file), index * 350);
       });
+      if (missing.length > 0) {
+        setMissingSignatures(missing);
+        return;
+      }
       toast.success(
         files.length === 1
           ? "Einsatznachweis wurde erstellt."
@@ -122,6 +120,17 @@ export function PoolExportDialog({ poolId, poolName }: Props) {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (missingSignatures) {
+    return (
+      <div className="flex flex-col gap-4">
+        <MissingSignaturesWarning
+          entries={missingSignatures}
+          onDone={() => setMissingSignatures(null)}
+        />
+      </div>
+    );
   }
 
   if (unsigned) {
@@ -255,7 +264,7 @@ export function PoolExportDialog({ poolId, poolName }: Props) {
           <FlagRow
             id="pool-export-embed-signatures"
             label="Unterschriften einbetten"
-            description="Fügt je Tag die gespeicherte Unterschrift in das PDF ein."
+            description="Fügt je Tag die gespeicherten Unterschriften in das PDF ein."
             checked={embedSignatures}
             onChange={setEmbedSignatures}
           />

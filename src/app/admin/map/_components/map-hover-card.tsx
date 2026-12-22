@@ -39,11 +39,6 @@ export function MapHoverCard({ school }: { school: MapSchool }) {
                       className="text-xs text-foreground"
                     >
                       {a.name}
-                      {a.tandem ? (
-                        <span className="ml-1 text-muted-foreground">
-                          (Tandem)
-                        </span>
-                      ) : null}
                     </li>
                   ))}
                 </ul>

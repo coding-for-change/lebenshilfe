@@ -7,3 +7,10 @@ node_modules
 *.md
 docker-compose*.yml
 .DS_Store
+# End-to-end tests and their output: not part of the app image.
+# playwright.projects.ts and playwright.app-env.ts must stay: `npm run build`
+# type-checks tests/, and tests/unit imports them.
+e2e
+playwright.config.ts
+playwright-report
+test-results

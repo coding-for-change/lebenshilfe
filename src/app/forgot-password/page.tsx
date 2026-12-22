@@ -63,7 +63,8 @@ export default function ForgotPasswordPage() {
               Passwort vergessen
             </CardTitle>
             <CardDescription className="text-sm">
-              Gib deine E-Mail-Adresse ein und wir senden dir einen Reset-Link.
+              Geben Sie Ihre E-Mail-Adresse ein und wir senden Ihnen einen
+              Reset-Link.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -71,12 +72,12 @@ export default function ForgotPasswordPage() {
               <div className="space-y-4">
                 <div className="rounded-lg border border-green-200 bg-green-50 p-4 text-center dark:border-green-800 dark:bg-green-950/30">
                   <p className="text-sm font-medium text-green-700 dark:text-green-400">
-                    Falls diese E-Mail-Adresse bei uns registriert ist, hast du
-                    soeben einen Reset-Link erhalten.
+                    Falls diese E-Mail-Adresse bei uns registriert ist, haben
+                    Sie soeben einen Reset-Link erhalten.
                   </p>
                 </div>
                 <p className="text-center text-xs text-muted-foreground">
-                  Bitte überprüfe auch deinen Spam-Ordner.
+                  Bitte überprüfen Sie auch Ihren Spam-Ordner.
                 </p>
               </div>
             ) : (

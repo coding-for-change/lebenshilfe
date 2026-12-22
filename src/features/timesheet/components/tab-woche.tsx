@@ -2,7 +2,13 @@
 
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { addDays, isoWeek, MONTHS_SHORT, startOfWeekUtc } from "@/lib/dates";
+import {
+  addDays,
+  isoWeek,
+  isoWeekYear,
+  MONTHS_SHORT,
+  startOfWeekUtc,
+} from "@/lib/dates";
 import { WeekGrid } from "./week-grid";
 import { ChildrenFilter, type ChildOption } from "./children-filter";
 import type { Event, Schedule } from "@/generated/prisma";
@@ -54,7 +60,7 @@ export function TabWoche({
       <div className="flex items-center justify-between">
         <div>
           <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
-            KW {isoWeek(anchorDate)} · {anchorDate.getUTCFullYear()}
+            KW {isoWeek(anchorDate)} · {isoWeekYear(anchorDate)}
           </p>
           <h1 className="text-xl font-semibold">{rangeLabel}</h1>
         </div>

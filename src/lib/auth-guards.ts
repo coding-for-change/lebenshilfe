@@ -1,3 +1,5 @@
+import "server-only";
+
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "./auth";
@@ -37,7 +39,7 @@ function requireTwoFactorEnrolled(user: { twoFactorEnabled?: boolean | null }) {
 export async function requireAuth() {
   const session = await getSession();
   if (!session) {
-    redirect("/login?error=" + encodeURIComponent("Bitte melde dich an."));
+    redirect("/login?error=" + encodeURIComponent("Bitte melden Sie sich an."));
   }
   return session.user;
 }
@@ -45,7 +47,7 @@ export async function requireAuth() {
 export async function requireAdmin() {
   const session = await getSession();
   if (!session) {
-    redirect("/login?error=" + encodeURIComponent("Bitte melde dich an."));
+    redirect("/login?error=" + encodeURIComponent("Bitte melden Sie sich an."));
   }
   if (!isAdmin(session.user.role)) {
     redirect(
@@ -59,7 +61,7 @@ export async function requireAdmin() {
 export async function requireOwner() {
   const session = await getSession();
   if (!session) {
-    redirect("/login?error=" + encodeURIComponent("Bitte melde dich an."));
+    redirect("/login?error=" + encodeURIComponent("Bitte melden Sie sich an."));
   }
   if (!isOwner(session.user.role)) {
     redirect(

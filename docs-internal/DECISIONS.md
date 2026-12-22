@@ -1,0 +1,938 @@
+# Decision log
+
+The product and engineering decisions for this app, in one place, so that anyone can answer "what did we decide about X?" without reading the code.
+
+Read the entries for the area you are about to change before you change its behaviour. When a decision is made, add an entry.
+
+## 1. How to use this file
+
+- **Finding a topic.** Search for its word, in German where the app uses German ("auffüllen", "Handlungsbedarf", "Vertretung"), or for the issue or pull request number.
+- **One entry per decision.** Each entry has a short title and four lines:
+  - **Date:** when it was decided, as `YYYY-MM-DD` (`YYYY-MM` where only the month is known).
+  - **Decision:** what was decided, in plain words.
+  - **Why:** the reason, in one line.
+  - **Status:** "Built in #PR", "Planned in #issue", "Kept as is" (today's behaviour stays), "Open" (not decided yet) or "Proposed" (suggested, awaiting the developer's decision), with links.
+- **Planned** means the code does not do it yet. Check the linked issue before relying on it.
+- **"To confirm"** marks a detail the written sources don't settle. Ask the developer before relying on it.
+- **Adding an entry.** Put it in the right section, and link the issue or pull request where the decision was made.
+- **Changing a decision.** Update the entry and its date, and say in one line what it replaced ("Changed 2026-12-19: was …").
+- **Not in this file.** This repository is public. No security findings or their details, no names of partner organisations, no personal data and no live URL.
+- **Rules that already live elsewhere** are linked, not copied: [AGENTS.md] for agents and CI, [ARCHITECTURE.md] for the layers.
+
+## 2. Billing and export
+
+The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost bearer; the pool export bills pool work.
+
+### Only signed entries are billed
+
+- **Date:** 2026-11-23
+- **Decision:** The child and pool exports bill only entries the Schulbegleiter has signed. An entry an admin created or corrected stays unsigned until the Schulbegleiter confirms it ("Änderungen bestätigen"). The export dialog lists the unsigned entries of the period first.
+- **Why:** An admin's change is billed only once the Schulbegleiter has confirmed it.
+- **Status:** Built in [#341].
+
+### "Auffüllen" is off by default
+
+- **Date:** 2026-12-18
+- **Decision:** "Auffüllen" tops up a child's indirect hours to the approved hours. In the export dialog it starts switched off; the admin can switch it on.
+- **Why:** Topping up bills hours nobody recorded, so it should be the admin's conscious choice.
+- **Status:** Built in [#476].
+
+### "Auffüllen" splits shares in hundredths
+
+- **Date:** 2026-12-21 (first decided 2026-12-18)
+- **Decision:** In the "Pro Schulbegleiter" export, the top-up is split between the Schulbegleiter in whole hundredths of an hour, by the largest remainder method: each gets the whole hundredths of their exact share, and the hundredths left over go one each to the largest remainders. Equal remainders go by the sheet order (name, then account id). So, but for the rare case below, the shares the sheets print add up exactly to what the combined export prints: 10 h between three is 3,34 + 3,33 + 3,33, and 2 : 3 : 4 is 2,22 + 3,33 + 4,45. The weights stay as they were (logged indirect hours, else direct hours, else equal shares). When the approved hours are no more than what was logged, nothing is topped up and each sheet bills what its Schulbegleiter logged. Nobody bills less than they logged. A rare consequence of this simple rule, which gives the hundredths left over by remainder only: a share can round down below what its Schulbegleiter logged (only when that person's part of the top-up is under a hundredth of an hour). That sheet then prints and bills what was logged instead, so the sheets can bill up to 0,01 h per such person more than the combined export, and with four or more sheets their printed values can add up to 0,01 more (for example 22,58 against 22,57). Changed 2026-12-21: was exact shares with no rounding, which printed 3,33 + 3,33 + 3,33 = 9,99 against 10,00.
+- **Why:** The sheets print two decimals, so exact shares did not add up to the combined export on paper. Half hours (before 2026-12-18) made the sheets bill more than the approved hours.
+- **Status:** Exact shares built in [#476]; the hundredths in [#513].
+
+### "Auffüllen" also fills months without service
+
+- **Date:** 2026-12-19
+- **Decision:** When the admin switches "auffüllen" on, it also tops up months in which nothing was recorded.
+- **Why:** Switching it on is the admin's conscious choice.
+- **Status:** Kept as is: [#476], which closed [#410], left it unchanged, with its tests.
+
+### Totals are exact, counted in minutes
+
+- **Date:** 2026-12-19 (first decided 2026-12-18)
+- **Decision:** The export adds up minutes and converts them to hours once, so three 20-minute blocks bill 1,00 h. A day row is the exact sum of its blocks, and the month total is the exact sum of all minutes. The PDF shows day rows with two decimals and the exact total, with no extra note. The Excel cells hold the exact values, shown with two decimals, so Excel's sum matches the total.
+- **Why:** Rounding each block and each day made one hour bill 0,99 h and let a month drift by several minutes.
+- **Status:** Built in [#475].
+
+### The quarter hours exist only in the export
+
+- **Date:** 2026-06
+- **Decision:** Each child has two switches, "Vorviertelstunde" and "Nachviertelstunde". They add 15 minutes before the earliest start and after the latest end of the day's direct work: once per day, never per block. Only the Kostenträger export adds them. Entries, the history and the monthly hand-over show the raw times.
+- **Why:** The quarter hours are a billing convention towards the cost bearer, not time the Schulbegleiter records.
+- **Status:** Built in [#47].
+
+### The entry form shows the quarter hours but saves the raw time
+
+- **Date:** 2026-06
+- **Decision:** For a child with quarter hours, the Schulbegleiter's entry form shows the wider billed span as a hint. The saved entry keeps the time from the Stundenplan.
+- **Why:** The export stays the only place that adds the quarter hours, so nothing is billed twice.
+- **Status:** Built in [#62].
+
+### On a shared day, the quarter hours count once per child
+
+- **Date:** 2026-12-19
+- **Decision:** When several Schulbegleiter work with a child on one day, only the one who started first gets the Vorviertelstunde, and only the one who finished last gets the Nachviertelstunde. This holds in the "Pro Schulbegleiter" export too (option A).
+- **Why:** The per-Schulbegleiter files must bill exactly as much as the combined file.
+- **Status:** Built in [#477].
+
+### Overlapping entries of one Schulbegleiter for one child, or in one pool, are refused
+
+- **Date:** 2026-12-21 (first decided 2026-12-18)
+- **Decision:** A second entry of the same Schulbegleiter for the same child at an overlapping time is refused, on every way an entry is made or brought back, with the times of the entry already there ("Für diese Zeit haben Sie bei diesem Kind bereits einen Eintrag (08:00–12:00)."; to an admin, "Für diese Zeit hat die Schulbegleitung bei diesem Kind …"). Pool work follows the same rule within its pool: a second pool entry of the same Schulbegleiter in the same pool at an overlapping time is refused ("Für diese Zeit haben Sie in diesem Pool bereits einen Eintrag (08:00–12:00)."), on the Schulbegleiter's pool entry and on an admin's correction and restore of pool work. Entries that only touch (08:00–10:00 and 10:00–12:00), another Schulbegleiter's entries and withdrawn or deleted entries don't count, nor does pool work in another pool. A pool entry and an entry for a child at the same time are not checked against each other; that is not decided. Overlapping entries already stored are billed once, in the child's and in the pool's export. Changed 2026-12-21: pool work was not checked.
+- **Why:** A form sent twice was stored twice and billed twice. The pool export already billed such pool work once, but the data held it twice.
+- **Status:** Built in [#478], part of [#412]; pool work built in [#517]. "Korrektur zurücknehmen" already checked it (built in [#380]); it can't be used on pool work.
+
+### One Schulbegleiter with two children at the same time
+
+- **Date:** 2026-12-21 (first decided 2026-12-18)
+- **Decision:** The time counts once for the Schulbegleiter, and once for each child. In the Schulbegleiter's own totals (the day's total in the day view, the month's totals in the hand-over), time on the same day at the same time is merged across children: direct work (Vertretungen and pool work included) with direct work, and indirect hours with indirect hours. 08:00–12:00 for two children is 4 h; indirect hours 14:00–15:00 for Lina and 14:00–15:00 for Ben are 1 h. Indirect hours are not merged with direct work: direct work with Ben 08:00–12:00 and indirect hours for Lina 11:00–12:00 are 4 h + 1 h = 5 h. How "Direkt" and "Vertretung" show shared time: see the next entry. Both totals use the export's `billedMinutes` (`src/lib/billed-minutes.ts`); the bill doesn't change.
+- **Why:** The Schulbegleiter works that time once, but each child receives the service.
+- **Status:** "Once for each child": built in [#478], which allows both entries and bills them per child. "Once for the Schulbegleiter": built for [#483]. Indirect hours at the time of direct work for another child are to show in Handlungsbedarf ([#423], see "What becomes an open item").
+
+### "Direkt" and "Vertretung" each show their full time; the total counts it once
+
+- **Date:** 2026-12-21
+- **Decision:** In the hand-over, "Direkt" shows the Schulbegleiter's own direct work (pool work included) and "Vertretung" the Vertretungen, each with its full time; two Vertretungen at the same time count once. A Vertretung at the time of the own direct work counts under both, and once in the total ("Arbeit" at the signature, and the day's total). Example: Lina 08:00–10:00 and a Vertretung for Mia 08:15–12:00 are Direkt 2 h, Vertretung 3 h 45 min and 4 h in total (08:00–12:00). So the parts can add up to more than the total; the hand-over then says by how much: "Direkt und Vertretung überschneiden sich um 1h 45m; diese Zeit zählt in der Summe einmal."
+- **Why:** Each part shows the whole time of its kind, and the total counts the Schulbegleiter's time once; the total had added the parts (5 h 45 min in the example).
+- **Status:** Built for [#483].
+
+### Entries with impossible times count 0 h in the Schulbegleiter's totals
+
+- **Date:** 2026-12-21
+- **Decision:** An entry stored before [#399] that ends before it starts, or at a time that doesn't exist (12:00–08:00, 08:00–25:00), counts 0 h in the Schulbegleiter's day and hand-over totals, as the export bills it. Where the app would show its length (the day view, "Änderungen bestätigen") or lists it (the hand-over), it shows "Zeiten prüfen" instead of a negative length, and the day view gives it no quarter hour.
+- **Why:** The app and the bill must not disagree on old data, and "-2h -30m" was wrong as well as confusing.
+- **Status:** Built for [#483].
+
+### Two Schulbegleiter with one child at the same time are allowed
+
+- **Date:** 2026-12-19
+- **Decision:** Overlapping entries of two different Schulbegleiter for the same child stay allowed. They show in Handlungsbedarf until an admin signs them off ([#423]), also once the "Tandem" checkbox is gone ([#453]).
+- **Why:** Depending on the organisation, two people may supervise one child together.
+- **Status:** Kept: [#478] still allows them. They show in Handlungsbedarf for the chosen period ("Zwei Schulbegleiter gleichzeitig beim Kind", built in [#541]); signing them off is still planned in [#423]. How such days are billed is an open question for the partner organisation ([#453]).
+
+### No direct work on a public or school holiday
+
+- **Date:** 2026-12-19 (first decided 2026-12-18)
+- **Decision:** Direct work on a public holiday or a school holiday of the child's school is refused, for Schulbegleiter and admins, also when a correction moves an entry onto such a day. The message names the holiday. Public and school holidays are the same thing in the data: entries of the school's holiday plan. Pool work is refused the same way on a holiday of the pool's school (decided 2026-12-21, see "What the holiday check leaves alone").
+- **Why:** The child has no school that day.
+- **Status:** Built in the fix of [#424]: the Schulbegleiter's work entry, a Vertretung with a matched name and the admin's assignment of a Vertretung request, the admin's new entry and a correction that moves a work entry to another day. The entry forms show the day as off before anything is signed. Entries already stored on such days are not touched; direct work for a child on such a day shows in Handlungsbedarf as work outside the Stundenplan, "schulfrei (…)" (built in [#541]).
+
+### Indirect hours on a holiday, and direct work on a child's sick day, are allowed but flagged
+
+- **Date:** 2026-12-19
+- **Decision:** Indirect hours on a public or school holiday, and direct work recorded on a day the child is reported sick, are accepted. They show in Handlungsbedarf for an admin to check. Indirect hours on a child's sick day are not flagged. Changed 2026-12-19: was any work on a sick day.
+- **Why:** Flag rather than block where blocking adds friction (as with indirect hours for any child, section 6): plans and sick reports can be wrong or late, and the admin decides.
+- **Status:** Accepting them is built (the fix of [#424] refuses only direct work); the flags are planned in [#423].
+
+### No built-in list of public holidays
+
+- **Date:** 2026-12-19
+- **Decision:** The app ships no list of public holidays; admins enter them in the holiday plans. A school without a holiday plan gets a warning, on the school and in Handlungsbedarf.
+- **Why:** The holiday plans are the one source of work-free days (see "Public holidays go into the holiday plans").
+- **Status:** The warning on the school (schools list and school details) is built in the fix of [#424]; the one in Handlungsbedarf is planned in [#423].
+
+### What the holiday check leaves alone
+
+- **Date:** 2026-12-21 (decided by the developer)
+- **Decision:** The holiday check covers the ways new direct work is made or moved to another day. Pool work is checked like direct work for a child, against the holiday plan of the pool's school: the Schulbegleiter's pool entry and a correction that moves pool work to another day are refused with the same message, and the entry form shows the day as off before anything is signed; a pool whose school has no plan refuses nothing (B1). For children and pools alike, the check leaves a restore, taking back or rejecting a correction, and a correction that keeps the entry's day, so an entry stored before the rule can still be corrected; such entries show in Handlungsbedarf ([#423]) (B2). Of nested holidays, the message names the one that starts last, so the 3rd of October in the autumn holidays is named as the public holiday (B3). A Vertretung whose name matches no child is checked when the admin assigns it. Plan and holiday names are free text and go into the audit log only as present or changed. Changed 2026-12-21: pool work was left unchecked (proposed in the fix of [#424]).
+- **Why:** A pool's school has the same days off as its children. A restore or a take-back brings back what was stored before, and an entry on its own day must stay correctable.
+- **Status:** Decided. Built in the fix of [#424]; the check of pool work in [#511]. The Handlungsbedarf part is built for direct work for a child (work outside the Stundenplan, built in [#541]) and still planned for pool work ([#423]).
+
+### A signature that can't be loaded gives a warning
+
+- **Date:** 2026-12-19
+- **Decision:** If a signature image can't be loaded while an export is made, the export is still produced. The admin sees which entries are affected (Schulbegleiter, date) and can export again once storage is reachable.
+- **Why:** The export stays possible, and the admin knows what to redo.
+- **Status:** Built in [#506] (the fix of [#413], and the export part of [#94]): after the download, the export dialog lists the missing signatures.
+
+### A shared day shows every Schulbegleiter's signature
+
+- **Date:** 2026-12-21
+- **Decision:** In the PDF with signatures, a day with entries from several Schulbegleiter shows each one's signature (that of their first entry of the day) side by side in the day's Unterschrift cell, scaled down where they don't fit. The day keeps one row and one total.
+- **Why:** With only the first signature, the other Schulbegleiter's hours looked unsigned to the cost bearer.
+- **Status:** Built in [#506] (the fix of [#413]).
+
+### Names and notes print as stored; file names stay ASCII
+
+- **Date:** 2026-12-21
+- **Decision:** The PDF embeds a Unicode font (Noto Sans, SIL Open Font License), so names and notes print exactly as stored, including letters such as Ł, ı, ş, ğ, ć and ř; nothing is transliterated. A letter stored as base letter and separate accent is printed as the one letter. A character the font lacks (an emoji, Chinese) prints as an empty box. File names stay ASCII and spell such letters out ("Łucja Yılmaz" gives "Lucja_Yilmaz", as "Müller" gives "Mueller"). When two files of one export would get the same name (two Schulbegleiter with the same name), the second gets "_2", the third "_3", before the extension; namesakes are ordered by their account, so the same person keeps the plain name in every export. The CSV quotes a cell with a carriage return alone too, so every note reads back as stored.
+- **Why:** A misspelt name or a broken row can be a reason to return the bill. ASCII file names work in every mail program and ZIP tool (Windows' built-in ZIP refuses letters outside its code page), and the cost bearer reads the name in the file.
+- **Status:** Built in [#506] (the fix of [#413]).
+
+### Kept as they are for now
+
+- **Date:** 2026-12-18
+- **Decision:** These stay unchanged for now: pool billing (B14), weekend work, free-text notes in the cost bearer's file, and past pool hours that follow a pool's new school or cost bearer (M4, see [#417]).
+- **Why:** The developer was unsure and chose not to change them yet.
+- **Status:** Kept as is for now, not finally decided.
+
+## 3. Entries and corrections
+
+### Work only for today or earlier; sick reports also ahead
+
+- **Date:** 2026-12-11
+- **Decision:** Work (Direkt, Indirekt, Vertretung, pool work) can be recorded for today or an earlier day only. "Neuer Eintrag" keeps a future day the user picked, and saving refuses it with a message. Sick reports, the Schulbegleiter's own and a child's, may be for a future day, with no limit on how far ahead. Admins may create entries for future days. "Today" is the date in Berlin.
+- **Why:** Work is recorded after it happened. Sick reports are announcements, and admins plan Vertretungen from them.
+- **Status:** Built in [#362] ([#391]).
+
+### Dates from 1900 on
+
+- **Date:** 2026-12-19 (changed the same day: was 2020)
+- **Decision:** Every day date the app accepts lies in 1900 or later, and so does the year of a month (monthly report, history, exports). Days that don't exist ("2026-02-30") and typo years ("0202") are refused with "Ungültiges Datum.". The upper ends stay 9999-12-31 for a day and 3000 for a month's year. Production data needs no check for older dates.
+- **Why:** An Einführungstag or a workshop may lie decades back.
+- **Status:** Built in [#362].
+
+### Withdrawing a child's sick report
+
+- **Date:** 2026-12-19
+- **Decision:** A Schulbegleiter can take back a child's sick report up to and including the day of the absence. A report filed afterwards for a past day can still be taken back on the day it was made. Both days count by the Berlin clock. The Schulbegleiter's own sick report is withdrawn like any entry, until the month is handed over.
+- **Why:** A report filed on Monday for Wednesday could not be taken back on Tuesday.
+- **Status:** Built in [#362].
+
+### A second sick report for the same child and day is refused
+
+- **Date:** 2026-12-19
+- **Decision:** If the child is already reported sick for that day, a second report is refused politely ("Das Kind ist für diesen Tag bereits krankgemeldet."). The first report and its note stay unchanged.
+- **Why:** A second report used to overwrite the first report's note.
+- **Status:** Built in [#492] ([#416]), for the Schulbegleiter's report and for the admin's "Krankheitstag eintragen" in the child's calendar alike. The messages say "krank gemeldet", with a second sentence for each role.
+
+### Admins can edit the note of a child's sick day
+
+- **Date:** 2026-12-21 (decided by the developer)
+- **Decision:** In the child's calendar, an admin can change or clear the note of a child's sick day: the "Krank" label opens "Notiz bearbeiten", whoever reported the sick day. Schulbegleiter can't. The sick day stays the report of whoever made it, so a Schulbegleiter can still take back their report. The note keeps the limit of a sick report's note (2,000 characters) and is trimmed; saved empty, it is removed. The save applies only to the sick day as the dialog showed it: if the note was changed since, nothing is saved ("Die Notiz wurde inzwischen geändert. Bitte die Ansicht neu laden.") and the calendar loads the sick day again. Each change is written to the audit log in the same transaction: who, when, the sick day, its child and its date, and the note only as changed and as present before and after, never its text. A save that leaves the note as it is (apart from spaces around it) writes nothing and no record. Deleting a sick day in the calendar asks first ("Krankheitstag löschen?"), and its delete button is a separate, larger target, so a tap meant for the note can't delete it.
+- **Why:** Since a second report for the same day is refused ([#416]), an admin could change a note only by deleting the sick day and entering it anew, which took it away from the Schulbegleiter who reported it. The note can hold health data about the child, so the audit log keeps no text ("The audit log stores no free text", section 8).
+- **Status:** Built in [#519].
+
+### A restored entry comes back unsigned
+
+- **Date:** 2026-12-18
+- **Decision:** When an admin restores a deleted work or indirect entry ("Wiederherstellen (ohne Unterschrift)"), it comes back without a signature and is billed only after the Schulbegleiter confirms it. Sick days are restored with their signature.
+- **Why:** Otherwise an entry the Schulbegleiter withdrew and entered again was billed twice.
+- **Status:** Built in [#380].
+
+### A restore leaves one version of an entry live
+
+- **Date:** 2026-12-19
+- **Decision:** When an admin restores a version of an entry ("Wiederherstellen"), it becomes the only live version: every other version is withdrawn, also a confirmed correction (option A of [#396]). Before the admin confirms, the restore question names each version it withdraws. Changed 2026-12-21: when the restored entry's month is already handed over to the teacher, the question also says so („Der November 2026 ist bereits an die Lehrkraft übergeben. Der wiederhergestellte Eintrag ist in der unterschriebenen Monatssumme nicht enthalten."), also when it would not have asked otherwise. A warning only: the restore stays allowed.
+- **Why:** A restore could leave two versions live, and the export billed both once both were signed.
+- **Status:** Built in [#473].
+
+### Single entries are soft-deleted
+
+- **Date:** 2026-12-19
+- **Decision:** Deleting a single entry, by a Schulbegleiter or an admin, marks it as deleted instead of removing it. Admins see such entries struck through in the child's history and can restore them. Deleting a whole Schulbegleiter still removes their data (section 8).
+- **Why:** The audit log may not hold notes, so keeping the row is the only way to trace a deleted entry.
+- **Status:** Built in [#380].
+
+### "Korrektur zurücknehmen"
+
+- **Date:** 2026-12-19 (first decided 2026-12-18)
+- **Decision:** While the Schulbegleiter has not confirmed an admin's correction of a signed entry, the admin can take it back. The correction is withdrawn and the original comes back with its signature, so nobody signs again. The take-back is refused when the same Schulbegleiter already has another entry for that child that overlaps the original's time. Where a take-back is possible, the original offers no "Wiederherstellen". When the correction sits in another month, the original shows a hint that leads there.
+- **Why:** An admin can undo a mistaken correction without the Schulbegleiter signing again for nothing, and without billing the same time twice.
+- **Status:** Built in [#380].
+
+### The Schulbegleiter rejects an admin's correction ("Ablehnen")
+
+- **Date:** 2026-12-19 (changed the same day: was "the Schulbegleiter may delete it")
+- **Decision:** A Schulbegleiter no longer deletes an admin's unconfirmed correction. Next to "Bestätigen" they get "Ablehnen": the correction is withdrawn, and the original comes back live with their own signature. The admin who made the correction gets an email ([#374]) and a Handlungsbedarf item ([#423]). It also works in a handed-over month, and it uses the same overlap check as "Korrektur zurücknehmen". If they disagree with the original too, they handle their own entry under the normal rules. Changed 2026-12-21: when "Ablehnen" is refused, the reasons speak to the Schulbegleiter ("Sie haben die Korrektur bereits bestätigt.", "Die Korrektur wurde bereits zurückgenommen.", true whether the admin took it back or they rejected it already, e.g. by a double tap) and, where they cannot clear it up themselves, end with "Bitte wenden Sie sich an die Verwaltung." The reasons are checked in the order that fits them: an entry that is no correction is never "already confirmed". A refused "Ablehnen" also loads the "Änderungen bestätigen" list and the day view again, so a correction that can no longer be rejected disappears or shows its current state. The admin's "Korrektur zurücknehmen" keeps its wording.
+- **Why:** Deleting the correction left the original deleted as well, so the work dropped out of the bill.
+- **Status:** Built in [#472]; the email ([#374]) and the Handlungsbedarf item ([#423]) are still planned.
+
+### A confirmation and an admin's edit apply only to the entry as it was shown
+
+- **Date:** 2026-12-21 (decided by the developer)
+- **Decision:** "Änderungen bestätigen" sends each entry with the version it showed (its `updatedAt`), and so does an admin's edit dialog. A confirmation is all or nothing: if one of its entries changed since it was shown, nothing is signed, no signature image is kept, and the dialog loads the entries again. An admin's edit is refused when the entry changed since the dialog opened: the Schulbegleiter withdrew or confirmed it, or someone else edited it ("Bitte die Ansicht neu laden").
+- **Why:** A signature must only cover times the Schulbegleiter saw ([#491]), and the admin help already promised that an edit after a withdrawal or confirmation is not saved (finding F1 of the review of [#380]).
+- **Status:** Built in [#503].
+
+### An admin's edit keeps the entry's Schulbegleiter
+
+- **Date:** 2026-12-21 (decided by the developer)
+- **Decision:** An admin's edit of an entry ("Eintrag bearbeiten" in the child's history) can change its day, times and note, but never its Schulbegleiter. The dialog shows the person without a choice; the server refuses an edit that names another person ("Die Schulbegleitung eines Eintrags kann nicht geändert werden. …") and changes nothing. To fix an entry recorded for the wrong person, the admin deletes it and creates it anew for the right one. Corrections that gave an entry to someone else before this stay as they are, and so does the refusal when that person rejects one ("… hat einen Eintrag einer anderen Person geändert …").
+- **Why:** The correction would wait for the confirmation of a person who did not do the work, and they could not reject it.
+- **Status:** Built in [#512].
+
+### An admin's new entry names the Schulbegleiter by their profile
+
+- **Date:** 2026-12-21; that the person need not be assigned to the child, and how the list shows an open invitation, decided by the developer on 2026-12-22
+- **Decision:** "Eintrag" in the child's Historie lists every Schulbegleiter by their profile, as the Zuweisung and the Vertretung on the same page do. The new entry is saved for the account of the person picked, unsigned, and waits for their confirmation. An admin may add an entry for any Schulbegleiter, assigned to the child or not: neither a Zuweisung nor a Vertretung for the child is checked, as before. A Schulbegleiter whose invitation is open (no account yet, so nobody could confirm the entry) is listed greyed out with „(Einladung offen)“ and can't be picked, by pointer or keyboard; the page tells the dialog only that, as a yes or no per person. Only this list does so: the Zuweisung and the Vertretung keep them selectable. The server still refuses such a person and saves nothing: „Schulbegleitung nicht gefunden oder Einladung noch offen.“, as for an admin's sick day.
+- **Why:** The list held profile ids and the entry took account ids, so no new entry could be saved (a database error, found by the browser tests of [#547]). Every admin screen now picks a Schulbegleiter by profile, and the server finds the account.
+- **Status:** Built in [#548].
+
+### Admins enter and correct a Schulbegleiter's own sick day; the Schulbegleiter signs it
+
+- **Date:** 2026-12-21 (decided by the developer, also that the Schulbegleiter's own second report is refused and that the own sick report's form says the admins can see its note)
+- **Decision:** On the Schulbegleiter's page ("Krankheitstage"), an admin can enter the Schulbegleiter's own sick day (a day, also ahead, and an optional note of at most 191 characters) and change its day and note. It works like an admin's work entry: the sick day is stored unsigned and waits in the Schulbegleiter's "Änderungen bestätigen" ("Krankheitstag am 3. November 2026 (von der Verwaltung eingetragen)"), and the month can't be handed over until it is signed, so "Krank" counts it only signed. A sick day entered or moved into a month the Schulbegleiter has already handed over is allowed, with a warning, as for a restore ("Der November 2026 ist bereits an die Lehrkraft übergeben. Der Krankheitstag ist in der unterschriebenen Monatssumme nicht enthalten."). A change of a signed sick day is a correction: the signed original is withdrawn, the Schulbegleiter confirms the change by signing or rejects it ("Ablehnen" brings the original back), and the admin can take it back until it is confirmed ("Korrektur zurücknehmen"). The admin's list labels every unconfirmed correction as one; where it can't be taken back (say, the original's day has another sick day since), it can be deleted, and the question says that the original stays withdrawn. An unsigned sick day changes in place and still waits. A person has one live sick day per day: a second one is refused on every admin's way in, a new sick day, a correction and a restore, and on a take-back or rejection. The Schulbegleiter's own second report for a day is refused too ("Sie sind für diesen Tag bereits krank gemeldet. Sie müssen es nicht noch einmal melden."; when the day has an admin's sick day still to sign: "Die Verwaltung hat für diesen Tag bereits einen Krankheitstag eingetragen. Bitte bestätigen Sie ihn unter „Änderungen bestätigen“."); it had no such check before. Admins see the notes Schulbegleiter write on their own sick reports in this list, so the own sick report's form says so under its note field ("Die Verwaltung kann diese Notiz sehen."); the notes of work, indirect hours and a child's sick report have no such line. Every admin create and edit writes its audit record in the same transaction: who, when, the person and the entry, the day (before and after), and the note only as present or changed, never its text. Handlungsbedarf keeps reading a sick day as soon as it is stored, signed or not, since it plans Vertretungen, which shouldn't wait for the signature (to confirm).
+- **Why:** Admins need to record and correct sick days too, but a sick day counts only with the Schulbegleiter's signature, as work does; reusing the correction flow keeps one way to confirm, reject and take back.
+- **Status:** Built in [#520].
+
+### Old signature images after a restore
+
+- **Date:** 2026-12-19 (first decided 2026-12-18)
+- **Decision:** When a restore takes the signature off an entry, the image is kept and the entry points at it (`previousSignatureKey`). An entry keeps only the latest such image. When a second restore replaces it, the older image is deleted once no row points at it any more, with an audit record (Y5).
+- **Why:** The kept image shows that the entry was once signed. The signed proof for billing is the exported document the organisation keeps.
+- **Status:** Built in [#380]. Whether every such image must be kept for the retention of billing records is open in [#75].
+
+### An open form keeps its date after midnight
+
+- **Date:** 2026-12-18
+- **Decision:** An entry form left open over midnight keeps its date and everything typed. While its date is the day the form was opened on, a hint says that a new day has begun ("Inzwischen ist ein neuer Tag …"). Saving is not blocked.
+- **Why:** Nothing typed is lost, and the user notices the date before saving.
+- **Status:** Built in [#388].
+
+### Names and notes hold at most 191 characters
+
+- **Date:** 2026-12-21 (decided by the developer)
+- **Decision:** Names, e-mail addresses, a school's address and Place ID, and every note on an entry hold at most 191 characters. A longer value is refused with a message that names the field ("Die Notiz ist zu lang (höchstens 191 Zeichen)."), and the form fields stop at 191. This includes the note on the Schulbegleiter's own sick day, which took 2,000 characters before (C2). A longer note stored before the limit stays: an admin's change that sends it back unchanged is saved, and only a new or changed note must fit (C1). The fields capped at 191 in [#502] stay capped (C3). A child's sick report, a child's Bescheid and Bemerkung, a Schulbegleiter's ZV-Neu note, a cost bearer's address and a workshop's description keep their longer limits (to confirm).
+- **Why:** 191 characters is what a text column holds in the database; a longer value passed the form and then failed with the generic error. One limit for every note, so the form can tell the user before they sign.
+- **Status:** Built in [#502] ([#401]); the own sick day's note in [#511].
+
+### Open: draw the signature once, or every time
+
+- **Date:** 2026-12-19
+- **Decision:** Not decided yet: whether a Schulbegleiter draws their signature once and the app places it (or they confirm with a tap), or draws it for every entry as today.
+- **Why:** To discuss.
+- **Status:** Open, in [#471].
+
+## 4. Month lock and Vertretungen
+
+A month is locked once the Schulbegleiter hands it over to the teacher ("an die Lehrkraft übergeben"), that is, once a monthly report exists for it.
+
+### The month lock is for the Schulbegleiter's own changes
+
+- **Date:** 2026-12-19
+- **Decision:** In a handed-over month, the Schulbegleiter can't add or withdraw their own entries. An admin may still take back a correction there (Y2).
+- **Why:** The lock is meant for the Schulbegleiter's own actions.
+- **Status:** Built in [#380].
+
+### Confirming an admin's correction works in a handed-over month
+
+- **Date:** 2026-12-18
+- **Decision:** A Schulbegleiter may confirm an admin's correction even in a month already handed over (E7). "Ablehnen" will work there too.
+- **Why:** Only signed entries are billed. If confirming were refused, a correction made after the hand-over could never be signed, and that day would drop out of the bill.
+- **Status:** Kept as is ([#414]).
+
+### Taking back a Vertretung is refused in a handed-over month
+
+- **Date:** 2026-12-19
+- **Decision:** A Schulbegleiter can't undo their Vertretung once the month is handed over. Nothing changes when the Vertretung's day, or any entry the undo would withdraw, lies in a handed-over month of that Schulbegleiter.
+- **Why:** It is the same rule as for withdrawing a single entry.
+- **Status:** Built in [#387]. That either the Vertretung's own day or the month of one of its entries is enough was agreed on 2026-12-19.
+
+### No Vertretung or indirect hours into a handed-over month
+
+- **Date:** 2026-12-19
+- **Decision:** Once a month is handed over, every Vertretung and every submission of indirect hours for a day in that month is refused: one recorded at once, and one whose name goes to the admins' queue to be matched.
+- **Why:** It is the same rule as for the Schulbegleiter's own entries: a handed-over month stays as it was handed over (to confirm).
+- **Status:** Built in [#480].
+
+### No hand-over while entries await confirmation or requests are open
+
+- **Date:** 2026-12-21 (open requests, and that every entry awaiting confirmation counts: decided by the developer); first decided 2026-12-19
+- **Decision:** A Schulbegleiter can't hand over a month while something of it is still open:
+  - an entry of the month that awaits their confirmation: an admin's correction, or an entry an admin added or restored for them, as listed in "Änderungen bestätigen" (work, indirect hours, and since 2026-12-21 an own sick day an admin entered or changed);
+  - a Vertretung or indirect-service request they sent for a day of the month whose name an admin still has to match to a child. It counts until an admin assigns or declines it, or they withdraw it. The request's own day decides the month, and it is the month of the Schulbegleiter who sent it.
+
+  The server refuses the hand-over, also when a request is sent at the same moment (the hand-over and the request take the same lock), and the hand-over dialog names both before the teacher signs. As a safety net, an admin can't assign a request whose day lies in a month the Schulbegleiter has already handed over (sent before this rule); it can only be declined ("Der Monat wurde bereits an die Lehrkraft übergeben (November 2026). Der Antrag kann deshalb nicht mehr zugeordnet, nur noch abgelehnt werden.").
+- **Why:** The teacher signs the month's total. An entry awaiting confirmation is not signed yet, and a request becomes a signed entry on its day only once an admin assigns it; either would otherwise be billed without being in the total the teacher signed.
+- **Status:** Entries awaiting confirmation built in [#481] ([#466]); open requests and the safety net built in [#514]. Changed 2026-12-21: was "corrections they haven't confirmed yet", to confirm; [#481] already waited for every entry awaiting confirmation.
+
+### A Vertretung can be planned for someone who hasn't accepted their invitation
+
+- **Date:** 2026-12-19
+- **Decision:** An admin can plan a Vertretung for a Schulbegleiter whose invitation is still open.
+- **Why:** It is tied to their profile, so they see it once they accept.
+- **Status:** Kept as is (it already works).
+
+### Admins get their own period lock
+
+- **Date:** 2026-12-11
+- **Decision:** Admins can lock a period for Schulbegleiter, in addition to the lock through the hand-over to the teacher. Whether an organisation uses that hand-over at all will be switched with per-organisation feature flags.
+- **Why:** From partner feedback; and the hand-over to the teacher depends on the organisation.
+- **Status:** Planned in [#370].
+
+### Announcing a Vertretung ahead
+
+- **Date:** 2026-12-11
+- **Decision:** A Schulbegleiter should be able to announce a Vertretung ahead of time, so admins see it on the child. The signed work entry is made only once the day has come.
+- **Why:** Work is recorded after it happened, but a Vertretung is planned ahead.
+- **Status:** Planned in [#361]; its details are still open there.
+
+### A Stundenplan change reaches only upcoming Vertretungen
+
+- **Date:** 2026-12-21
+- **Decision:** A change to a child's Stundenplan is copied into the child's Vertretungen on that weekday from today on (the Berlin date). Earlier Vertretungen keep their times. Every substitute of a date keeps their Vertretung, with the new blocks. When a weekday has no block left, its upcoming Vertretungen get the whole-day block (00:00–23:59) that a new Vertretung gets when the child has no Stundenplan that day. The Stundenplan change and the copy are saved together or not at all.
+- **Why:** A past Vertretung shows what was planned for a day that has passed, and a substitute must not lose a day they cover.
+- **Status:** Built for [#432]. Asking from which date a change applies (today by default) is planned in [#495].
+
+### A Vertretung with several blocks is recorded block by block
+
+- **Date:** 2026-12-21
+- **Decision:** A Vertretung whose day has several blocks (08:00–10:00 and 11:00–13:00) is recorded as one entry per block. "Neuer Eintrag" offers each block until the Schulbegleiter has an entry for the child that day whose time overlaps it, and no longer offers the Vertretung once every block has one. An entry that covers only part of a block (08:00–09:30) takes the whole block, as does an entry whose times differ a little from the plan (08:10–09:50): the overlap check refuses the block at that time anyway ([#478]). Work and indirect entries count (indirect hours did not before), since the overlap check refuses a Vertretung at the time of either. Time that is really missing can still be typed in with the child's name. Withdrawn entries don't count.
+- **Why:** The form hid the whole Vertretung after the first entry, so the second block had to be typed in by hand.
+- **Status:** Built in the entry form in [#515], a follow-up of [#469] (split days in the child's calendar, fixed in [#500]).
+
+## 5. Master data
+
+### Deleting a pool with signed hours needs a typed sentence
+
+- **Date:** 2026-12-19 (first decided 2026-12-18)
+- **Decision:** Deleting a pool stays possible. If the pool has signed hours, the dialog names their exact number, and the admin must type "Ich bestätige, dass diese Stunden danach nicht mehr abgerechnet werden können." The sentence is matched as leniently as for deleting a Schulbegleiter, with the same shared matcher. Without signed hours the normal confirmation stays.
+- **Why:** The hours stay in the database but belong to no pool, so no export can bill them any more.
+- **Status:** Built in [#493] ([#397]).
+
+### Deleting a child shows what it affects and needs a typed sentence
+
+- **Date:** 2026-12-21
+- **Decision:** Deleting a child stays possible, and what it does to the data stays as it is: the child's Zuweisungen, Stundenplan, sick days and planned Vertretungen are deleted; its entries (signed or not, deleted ones too) and the requests assigned to it stay, without the child. Before the admin confirms, the dialog lists all of that with counts, and the signed and unsigned hours of each month that no Einsatznachweis can bill any more (signed hours as the export bills them, with the quarter hours, without "auffüllen"). If anything besides the child itself is stored, the admin types "Ich bestätige, dass das Kind gelöscht wird und seine Stunden danach nicht mehr abgerechnet werden können.", matched with the shared lenient matcher; the server counts again and checks the sentence in the same transaction. A child with nothing stored keeps the normal confirmation. Erasing the entries is [#74].
+- **Why:** Without the child, its signed hours can't be billed any more, and the old dialog named neither the entries nor the Vertretungen.
+- **Status:** Built in [#507], fixing [#422].
+
+### Cost bearers and schools in use can't be deleted
+
+- **Date:** 2026-12-19 (first decided 2026-12-18)
+- **Decision:** Deleting a school or cost bearer that is still in use is refused. A cost bearer that children still use is refused with the number of children ("Dieser Kostenträger ist noch 3 Kindern zugeordnet."), a school that children still attend the same way, and a school or cost bearer that a pool still uses with a message that names the pool. Changed 2026-12-19: a school that children attend was only proposed.
+- **Why:** The children would silently drop out of that cost bearer's export, and the pool case failed with a generic error.
+- **Status:** Planned in [#417].
+
+### Moving someone out of another pool gives a warning
+
+- **Date:** 2026-12-19 (first decided 2026-12-18)
+- **Decision:** Before saving a pool's children or Schulbegleiter, the form names everyone who will leave another pool ("… ist bereits im Pool … und wird dort entfernt."). Saving counts as the confirmation. Unknown IDs are refused. The existing warning for a child from another school stays.
+- **Why:** The other pool used to lose the child or Schulbegleiter silently, and its export changed without anyone being told.
+- **Status:** Planned in [#425].
+
+### Holiday plans in use can't be deleted, and their changes are audited
+
+- **Date:** 2026-12-21 (first decided 2026-12-19)
+- **Decision:** Deleting a holiday plan that schools still use is refused, with the number of schools. Creating, renaming and deleting a plan, and creating, changing and deleting a holiday, are written to the audit log. So is a school's plan being assigned, switched to another plan or removed (from plan A to B, A to none, none to A; also a new school's first plan): who, when, and the plan's ID before and after, never its name. A change that keeps the plan writes no record. Each record is written in the transaction of the change, so a failed record undoes it (B4, decided 2026-12-21).
+- **Why:** Holiday plans decide which days can be recorded and billed, and so does which plan a school follows.
+- **Status:** Built in the fix of [#424]; the school's plan in [#511].
+
+### Changing a holiday updates only the fields that are sent
+
+- **Date:** 2026-12-19
+- **Decision:** Changing a holiday in a holiday plan updates only the fields that are sent; the others keep their value, as for workshops.
+- **Why:** The same rule as for workshops, so a change can't clear a field it didn't send (to confirm).
+- **Status:** Built in [#494] ([#456]).
+
+### Public holidays go into the holiday plans
+
+- **Date:** 2026-12-11
+- **Decision:** Admins enter all work-free days, public holidays included, in the holiday plans. The menu item "Ferien" becomes "Ferien & Feiertage".
+- **Why:** The Sollstunden ([#368]) are calculated from these days, and the app has no other source of public holidays.
+- **Status:** Planned in [#373].
+
+### The "Tandem" checkbox goes
+
+- **Date:** 2026-12-19
+- **Decision:** Remove the "Tandem" checkbox on an assignment, and its database column.
+- **Why:** It is only a label: it changes nothing in billing, in overlap checks or anywhere else.
+- **Status:** Planned in [#453].
+
+### "Alle" in a child's history should mean the school year
+
+- **Date:** 2026-12-19
+- **Decision:** "Alle" in a child's history should show the current school year (August to July) instead of the calendar year.
+- **Why:** The school year is more useful to the people using the history.
+- **Status:** Planned in [#452]. The app stores no school year yet; where it comes from (a fixed rule, an organisation setting or the holiday plan) is open.
+
+### The Stundenplan belongs to the child
+
+- **Date:** 2026-12-11
+- **Decision:** While a Zuweisung links a child and a Schulbegleiter, admins can edit the child's Stundenplan from the child's view or from the Schulbegleiter's. Removing the Zuweisung removes it from the Schulbegleiter's view; it stays on the child. Admins also record a Schulbegleiter's sick report in the Schulbegleiter's view.
+- **Why:** Both views show the same records.
+- **Status:** The Stundenplan part is planned in [#363]. The sick report in the Schulbegleiter's view is built in [#520] (2026-12-21, see "Admins enter and correct a Schulbegleiter's own sick day").
+
+### Settings and feature flags
+
+- **Date:** 2026-12-11
+- **Decision:** Instance-wide settings get a menu item "Einstellungen" in the "Admin" section of the admin menu, below "Benutzerverwaltung". Mechanisms that differ per organisation, such as the lock through the hand-over to the teacher, are switched with per-organisation feature flags instead.
+- **Why:** One home for the settings admins change; per-organisation behaviour is set per deployment.
+- **Status:** Planned in [#371] and [#370].
+
+## 6. Handlungsbedarf and email notifications
+
+### Handlungsbedarf has a period view and a list of open items
+
+- **Date:** 2026-12-21 (first decided 2026-12-19)
+- **Decision:** The Krankheitsfälle and Weitere Fälle show a period, by default the last and the next 7 days (see "Handlungsbedarf shows a period of your choice"), for items such as a sick Schulbegleiter without a Vertretung. Items that need a person's look stay in a list of open items, however old, until an admin marks them handled (who, when) or the cause is gone. Changed 2026-12-21: was "next 7 days" (today plus the 6 days after it).
+- **Why:** Today's flags are worked out on every page load; looking only forward, older problems dropped out unseen, although work is only booked for today or earlier.
+- **Status:** The 7-day window was built in [#388], the period in [#535]; the open items are planned in [#423].
+
+### Handlungsbedarf shows a period of your choice
+
+- **Date:** 2026-12-21
+- **Decision:** By default the page shows the last and the next 7 days around today's Berlin date, today included (today−7 to today+7, 15 days), and says so ("Zeitraum: 14.12.2026 – 28.12.2026"). The admin picks another period with presets ("Letzte und nächste 7 Tage", "Letzte 30 Tage", "Nächste 30 Tage", "Letzte 365 Tage", "Nächste 365 Tage", "Gesamter Zeitraum"; "Letzte N Tage" is today−N to today, "Nächste N Tage" today to today+N) or any start and end day in a calendar. The period lives in the URL (`?period=<preset>` or `?from=YYYY-MM-DD&to=YYYY-MM-DD`), so reloading, going back and links keep it; a preset counts from the day the page loads. A URL the page can't read (an unknown preset, a missing or impossible day, a day before 1900) shows the default; a period that ends before it starts is turned around rather than refused, as the calendar does with a second day before the first. "Gesamter Zeitraum" runs from the first to the last day in the data that can become an item (live sick days and work for a child, a child's sick days, Vertretungen) and, when there are Stundenplan blocks, up to 365 days ahead, so it never shows less than "Nächste 365 Tage"; it covers at least the default. Every kind of item follows the period, told in the past tense for past days ("war krank"); each list shows today's and upcoming items first ("Heute und demnächst") and past ones below ("Vergangene Tage", the most recent first), since only the first can still be acted on. A sick Schulbegleiter without a Vertretung also shows for past days; the app keeps no history of Zuweisungen, so it uses today's to know which children they would have supported. A Stundenplan block without a Schulbegleiter is one item per block, not one per week: it names its open dates in the period (up to three by date, more as a count with the first and the last, e.g. "53 Termine im Zeitraum, vom 21.12.2026 bis 20.12.2027"); dates with a Vertretung and school holidays don't count. It is checked from today on only, never for past days (today's Zuweisungen say nothing about them), and at most 365 days ahead; the page says so when the period reaches past either end. Open Vertretungs-Anträge and Indirekte Leistungen, and a missing Schweigepflichtsentbindung, show whatever the period. Changed 2026-12-21 (in review): Stundenplan blocks were listed once per week from the day the block was entered, and past items came first.
+- **Why:** Work is booked for today or earlier, so past problems must be visible; a block repeats every week for ever, so without bounds a long period would list it thousands of times (with a year of data, 1900 to 9999 took 17.7 s and listed 2.1 million items before, 46 ms and 462 items after).
+- **Status:** Built in [#535].
+
+### Work outside the Stundenplan, and two Schulbegleiter at once
+
+- **Date:** 2026-12-21 (the details marked "to confirm" were chosen in [#541] and still need the developer's OK)
+- **Decision:** Two kinds of "Weitere Fälle" replace "more hours booked than the Stundenplan has" (the day's total against the Stundenplan's, 30 minutes tolerated). "Einsatz außerhalb des Stundenplans" is one item per entry of direct work for a child (a Vertretung included; indirect hours and pool work are not checked) with time outside the child's Stundenplan blocks of that weekday. There is no tolerance: one minute counts. Time between two blocks is outside (08:00–15:00 with blocks 08:00–12:00 and 13:00–15:00: 60 minutes). A day without any block, and a public or school holiday of the child's school, is outside in full. The item names the Schulbegleiter, the child, the day with its weekday, the booked time, the minutes outside and the plan of that day: "Anna Schmidt · 07:45–10:00 · 15 Min. außerhalb (aktueller Plan 08:00–12:00)", "(aktuell kein Stundenplan)" or ", schulfrei (Herbstferien)". It compares with the Stundenplan as it is today, also for earlier days, because the Stundenplan keeps no history yet ([#516], [#521] would change that); "aktueller Plan" says so. The child's school, and so its holidays, are today's too. "Zwei Schulbegleiter gleichzeitig beim Kind" is one item per pair of different Schulbegleiter and day whose direct work for the same child overlaps (touching ends don't count), with both names and the time they shared ("Anna Schmidt und Ben Kurz · gleichzeitig 09:00–10:00"); three at once are three pairs. Both follow the chosen period. There is no "Geprüft" button yet ([#423]). To confirm: both read every live entry, each once (a deleted, withdrawn or replaced version is not live), signed or not, so an admin's correction the Schulbegleiter has not confirmed yet counts. To confirm: an entry without a real span (no times, an end not after its start, a time that doesn't exist or lacks its leading zero, such as "8:00", [#399]) lasts no time, as the export bills it, so it is never outside the plan nor at the same time as another. To confirm: the day runs from 00:00 to 24:00, so 23:00–00:00 is such an entry, not a night shift. To confirm: a Vertretung is compared with the Stundenplan only, not with the times planned for the Vertretung (they are copied from the Stundenplan).
+- **Why:** The Einsatznachweis shows the raw times, so work at the wrong time of day, or a quarter hour every day, must not hide behind a daily total and its tolerance; unsigned entries are included so a problem shows before the entry is billed (to confirm).
+- **Status:** Built in [#541] for [#423], on top of [#535]. No longer shown anywhere: one Schulbegleiter's own overlapping entries for a child stored before [#478] (the export bills them once), and entries without a real span (billed 0 h); the old check could flag both.
+
+### What becomes an open item
+
+- **Date:** 2026-12-21 (first decided 2026-12-19)
+- **Decision:** Indirect hours for a child the Schulbegleiter neither supports nor covers by a Vertretung that day; indirect hours at the same time as the Schulbegleiter's direct work for another child (direct work with Ben 08:00–12:00, indirect hours for Lina 11:00–12:00); two Schulbegleiter with the same child at the same time; a correction the Schulbegleiter rejected; indirect hours on a public or school holiday; direct work on a day the child is reported sick (indirect hours that day are not flagged); a school without a holiday plan; Vertretungen a Schulbegleiter entered themselves, in two sections: those whose name isn't matched yet, and those matched but entered by the Schulbegleiter themselves (item 7 in [#423]); work outside the planned times (item 8).
+- **Why:** Each of these is allowed, but an admin should check it.
+- **Status:** Planned in [#423] (from [#412], [#414], [#424] and [#483]). Two Schulbegleiter with the same child at the same time, and work outside the planned times (item 8, also direct work on a holiday), show in the period view (see "Work outside the Stundenplan, and two Schulbegleiter at once"); keeping them as open items until an admin marks them handled is still planned. Open: whether indirect hours for two different children at the same time become an item too; the partner organisation is asked first. Changed 2026-12-21: added indirect hours at the time of direct work for another child.
+
+### Indirect hours for any child stay allowed
+
+- **Date:** 2026-12-18
+- **Decision:** A Schulbegleiter may record indirect hours for any child (E5). Hours for a child they neither support nor cover by a Vertretung show in Handlungsbedarf.
+- **Why:** Vertretungen often run through the Schulbegleiter themselves, and restricting it would add friction.
+- **Status:** Kept as is; the Handlungsbedarf item is planned in [#423].
+
+### Email notifications go only to the admin involved
+
+- **Date:** 2026-12-19
+- **Decision:** A notification email goes only to the admin involved, for example the admin whose correction was rejected: never to all admins, and never to a shared office address. Each admin can switch notification emails off for themselves. Events without one responsible admin show in Handlungsbedarf, not by email.
+- **Why:** It avoids notification noise and mass emails (for example on the demo, with many testers) and still reaches the person who has to act; everyone else sees the item in Handlungsbedarf.
+- **Status:** Planned in [#374]; the first event is a rejected correction ([#414]). Which other events send email is still open there.
+
+### The demo keeps sending real emails
+
+- **Date:** 2026-12-19
+- **Decision:** Emails can't be switched off on the demo.
+- **Why:** Testers invite admins and Schulbegleiter by email, and the recipient rule already limits a notification to the tester it concerns.
+- **Status:** Kept as is ([#374]).
+
+## 7. Permissions and sign-up
+
+Who may call which Server Action is listed in `scripts/action-guards.json` (section 9 and [AGENTS.md], section 8). The data-subject export is for the Hauptadmin only (section 8).
+
+### Opening a closed invitation link with an account leads to the login page
+
+- **Date:** 2026-12-18
+- **Decision:** Someone who already has an account and opens an invitation link that is no longer open is sent to the login page.
+- **Why:** Users got confused otherwise.
+- **Status:** Kept as is.
+
+### Sign-up uses the name the admin entered
+
+- **Date:** 2026-12-21 (first decided 2026-12-18)
+- **Decision:** When an invited person signs up, the account gets the name the admin entered for them (A2): for an Admin or Hauptadmin the name from the invite dialog, stored with the invitation and kept when it is resent; for a Schulbegleiter the name in their profile, read at sign-up, so a correction made before then counts. The sign-up form shows the name locked, and the server ignores any other name a request sends. An admin invitation sent before the name was stored has none: that person types their name, as before. Once an invitation is used, replaced by a newer one or withdrawn, it keeps no copy of the name.
+- **Why:** Not recorded.
+- **Status:** Built in [#533].
+
+## 8. Data protection
+
+### Data-subject export for the Hauptadmin
+
+- **Date:** 2026-12-19
+- **Decision:** The Hauptadmin can download a "Datenauskunft" for a Schulbegleiter or a child: a ZIP with a LIESMICH, the data as JSON and, for a person, the signatures they drew themselves. The LIESMICH says which data of other people is in the file. Erasure (Art. 17 DSGVO) is a separate step that waits for the retention periods.
+- **Why:** To answer access requests under Art. 15 and 20 DSGVO.
+- **Status:** Built in [#381] (part 1 of [#74]). Deleted Schulbegleiter and children can't be exported yet ([#419]).
+
+### Deleting a Schulbegleiter deletes their entries, on purpose
+
+- **Date:** 2026-12-11
+- **Decision:** Deleting a Schulbegleiter account also deletes all their entries, monthly reports and requests, and their signature images in storage. Don't replace it with "deactivate instead of delete". The deletion is recorded in the audit log, with counts.
+- **Why:** Data is kept only as long as it is needed.
+- **Status:** Built in [#378]; the audit record in [#380].
+
+### A typed sentence before a Schulbegleiter's login is deleted
+
+- **Date:** 2026-12-19 (first decided 2026-12-11)
+- **Decision:** The delete dialog shows real counts of what goes. When a login goes with the profile, the admin types "Ich bestätige, dass alle Einträge des Schulbegleiters mitgelöscht werden". Case, umlaut spellings (ae for ä), ss for ß, punctuation and extra spaces don't matter, and the server checks it too. Withdrawing an invitation that was never accepted needs only the normal confirmation.
+- **Why:** The deletion can't be undone, and the entries go with the login.
+- **Status:** Built in [#378] ([#377]). Pools follow the same pattern ([#397]).
+
+### The audit log stores no free text
+
+- **Date:** 2026-12-11
+- **Decision:** The audit log records that a note, an absence reason, a support need or a typed child name changed or exists, never its content. A failed sign-in with an unknown email stores no email.
+- **Why:** Free text can hold health data about children.
+- **Status:** Built in [#380] ([#81]). How long the log keeps its records, and whether it may keep sick-day dates and full IP addresses, is open in [#75].
+
+### The admin "Kinder" page loads only what it shows
+
+- **Date:** 2026-12-19
+- **Decision:** The admin "Kinder" page loads the sick days and other child data of the period it shows, not of every child for all time. A sick report's note is loaded only when it is opened.
+- **Why:** The browser should get only the data the admin is looking at.
+- **Status:** Planned in [#420].
+
+### Retention periods come from the Löschkonzept
+
+- **Date:** 2026-12-19
+- **Decision:** How long data is kept is set in the Löschkonzept with the data protection officer. Until then, erasure is not built, and withdrawn entries (with their notes) and audit records are kept with no end date.
+- **Why:** Statutory retention duties for billing records have to be weighed against deleting data that is no longer needed.
+- **Status:** Open in [#75].
+
+### Legal documents are templates kept outside this repository
+
+- **Date:** 2026-12-11
+- **Decision:** The legal documents (AVV, DSFA, VVT and the like) are templates with placeholders for many organisations, based on official sources. They are kept outside this repository.
+- **Why:** The software serves several organisations, and this repository is public.
+- **Status:** Built, outside this repository.
+
+### Google Maps stays
+
+- **Date:** 2026-12-19
+- **Decision:** The admin map keeps using Google Maps. An OpenStreetMap-based alternative is only a potential option, not planned.
+- **Why:** Not recorded yet.
+- **Status:** Kept as is; the alternative is described in [#460].
+
+## 9. Development rules
+
+[AGENTS.md] spells out the rules and how CI enforces them. These entries record what was decided, and why.
+
+### The app addresses users as "Sie"
+
+- **Date:** 2026-12-21 (decided by the developer)
+- **Decision:** Every text addresses users with "Sie", Schulbegleiter and admins alike: messages, dialogs, hints, emails and help. Impersonal admin messages ("Bitte die Ansicht neu laden.") stay impersonal.
+- **Why:** One form throughout. The help, the emails and the legal texts already used "Sie"; about 50 app texts still used "du".
+- **Status:** Built in [#509].
+
+### No `it.fails`: a bug's test ships with its fix
+
+- **Date:** 2026-12-19
+- **Decision:** Never use `it.fails`, `.todo` or any other "expected to fail" marker. A bug fix comes with a test that fails on the old code, in the same pull request, as an ordinary passing test. A pull request that only adds tests commits only passing tests; a test that shows a bug waits for its fix.
+- **Why:** A failing test on main documents a bug without fixing it, and in a public repository it advertises the bug.
+- **Status:** Built in [#392]: CI and the agent hook refuse it, with no exception. See [AGENTS.md], section 7.
+
+### At least 80% of changed lines are tested
+
+- **Date:** 2026-12-18
+- **Decision:** At least 80% of the lines a pull request changes must be covered by tests, UI components included. Only Next.js route files (pages, layouts), generated code, type declarations and tests are left out. The global coverage floor may only go up.
+- **Why:** No tests, no merge.
+- **Status:** Built in [#384].
+
+### The coverage floor follows the measured coverage
+
+- **Date:** 2026-12-19
+- **Decision:** The global coverage floor rises in steps. First to 55/50/45/55 (statements, branches, functions, lines). Next, local test runs start a throwaway MySQL in Docker by themselves and fail without Docker, instead of silently skipping the database tests. Then the floor rises to the full run's coverage, rounded down (73/70/67/73 when it was set). Changed lines stay held to 80%.
+- **Why:** A floor far below the real coverage lets coverage drop unnoticed, and only a run with the database tests measures the real coverage (to confirm).
+- **Status:** The first step is built in [#462], the local database and the floor of 73/70/67/73 in [#485]. [#488] raised the floor to 77/74/72/78, about one point below the coverage measured then.
+
+### Local test runs include the database tests
+
+- **Date:** 2026-12-19
+- **Decision:** Local test runs always include the database tests; there's no silent skip any more. Without Docker and without a test database of your own, the run fails.
+- **Why:** A local run that quietly skipped the database tests looked green while it tested less than CI (to confirm).
+- **Status:** Built in [#485]: without `TEST_DATABASE_URL`, a run with database tests starts a throwaway MySQL in Docker, with the same image as CI.
+
+### Test files run in parallel, each worker with a database of its own
+
+- **Date:** 2026-12-21 (decided by the developer)
+- **Decision:** Vitest runs the test files in parallel (`fileParallelism: false` is gone from `vitest.config.mts`). Each Vitest worker uses its own database on the test MySQL (`lebenshilfe_w<n>_test` next to `lebenshilfe_test`), which the database tests' global setup creates before the first test as a copy of the migrated test database (its tables and migration history, checked against the original), so no two test files empty the same tables.
+- **Why:** Run one after another, the suite took about 5 minutes in CI, most of it in the database tests.
+- **Status:** Built in [#546].
+
+### The changed-lines gate is strict
+
+- **Date:** 2026-12-18
+- **Decision:** For each changed or deleted line, the gate counts the innermost statement or function around it, and every branch around it; a branch counts only when all its paths ran. A test must have reached the place itself; calling the function is not enough.
+- **Why:** The coverage report can't always show that a test got past a check, and a visible false failure is safer than a silent false pass.
+- **Status:** Built in [#384]. Its limits: it can't see a changed rule in code that a test already reaches, a deleted statement with nothing around it, a changed import, or module-level constants such as Zod schemas; only tests that check behaviour catch those. And V8 counts blocks, not statements, so code after a call that threw can count as reached (see the next entry).
+
+### Coverage per statement with istanbul
+
+- **Date:** 2026-12-19
+- **Decision:** Switch the coverage measurement from V8 to istanbul (per statement), as its own pull request.
+- **Why:** V8 counts blocks, which leaves the gap described above.
+- **Status:** Planned; no issue yet.
+
+### Mutation testing on changed files
+
+- **Date:** 2026-12-19
+- **Decision:** Add mutation testing (for example Stryker) for the changed files of a pull request, after the hardening stack. How it fails CI is proposed in the issue.
+- **Why:** The coverage gate shows that a test reached the code, not that it would notice the code breaking.
+- **Status:** Planned in [#450].
+
+### Frozen CI jobs only get stricter
+
+- **Date:** 2026-12-19 (first built 2026-12-18)
+- **Decision:** The dependency audit job, the test job, the browser-test (`e2e`) job and the "All required CI passed" job must match canonical copies kept in their check scripts. A change that only makes a job stricter goes in one pull request, together with the same change to the canonical copy, and becomes the floor that later pull requests can't lower. The change to the canonical copy still needs a "yes" in the agent hook. "All required CI passed" is a required check on main.
+- **Why:** The gates only work if nobody can lower them quietly.
+- **Status:** Built in [#383] and [#392]; the `e2e` job in [#418]. See [AGENTS.md], section 7.
+
+### Neutral changes to a frozen job need a recorded approval
+
+- **Date:** 2026-12-20 (first decided 2026-12-19)
+- **Decision:** A change to a frozen CI job that is neither stricter nor weaker, such as another Node or MySQL version or a renamed step, goes through a recorded approval, the same way as npm overrides and loosened action guards. It is recorded in `.github/ci-job-changes.json`, one entry per changed line of the test or e2e job, with the reason, who approved it and the day, in the pull request that makes the change; the entry stays as the record for as long as the job has that line. A line added, removed or moved, a new line that the job has on another line too or had before the change (an entry names its line only by its text, so it must be the only one), the commands, shells, conditions and actions of the steps, a value that YAML could read as more than that line's value (no value, an alias such as `*runner`, or a quote that does not close on its line), and the "All required CI passed" job still have no route.
+- **Why:** Before, such a change had no route except changing how the check compares.
+- **Status:** Built in [#544]. The first use (MySQL 8.4 in CI) comes in its own pull request, after the route is merged and production's MySQL version is confirmed. See [AGENTS.md], section 7.
+
+### `skipIf` and `runIf` stay refused
+
+- **Date:** 2026-12-19
+- **Decision:** Tests may not be skipped or focused, also not with `skipIf` or `runIf`, and also not in `tests/db/`. Database tests never skip: locally they start their own MySQL (see "Local test runs include the database tests").
+- **Why:** A skipped test can't catch the bug it was written for.
+- **Status:** Built in [#392], with no exception route; since [#485], `describeDb` fails instead of skipping when there is no test database.
+
+### Fix the cause; npm overrides need an approval
+
+- **Date:** 2026-12-11
+- **Decision:** When the dependency audit fails, upgrade, replace or remove the package. An npm override is the last resort: it needs the developer's explicit yes, recorded with a reason, the advisories and a review date. The repository has no `.npmrc` and no `npm-shrinkwrap.json` at all. Replacing a library with our own code is also the developer's call, so ask first. The remaining `@prisma/config` override is approved until 2027-03-31, and should go in a separate pull request.
+- **Why:** An override hides a finding instead of removing the vulnerable code.
+- **Status:** Built in [#382] and [#383]. See [AGENTS.md], section 7.
+
+### Every Server Action starts with its listed guard
+
+- **Date:** 2026-12-19
+- **Decision:** Every Server Action starts with the sign-in or role check that `scripts/action-guards.json` lists for it, and the table is code-owned. Loosening an entry needs the developer's explicit yes, recorded next to the entry, with no review date. Also decided: the agent hook asks before any change to `src/lib/auth-guards.ts`.
+- **Why:** A browser can call every Server Action directly, and loosening one is a decision about who may do what.
+- **Status:** Built in [#393]; the hook for `auth-guards.ts` is planned, no issue yet. See [AGENTS.md], section 8.
+
+### "Today" is the date in Berlin
+
+- **Date:** 2026-12-18
+- **Decision:** "Today" and "this month" are the date in Berlin, on the server and in the browser alike. Calendar dates are read and formatted in UTC, points in time by the Berlin clock. Lint forbids device-local time in `src/`, with one documented exception: the ZIP timestamp, because a ZIP stores local time.
+- **Why:** The app used the UTC date or the device's clock, so just after midnight it still thought it was yesterday.
+- **Status:** Built in [#388], [#408] and [#409].
+
+### Date formatters throw on wrong input
+
+- **Date:** 2026-12-18
+- **Decision:** The shared calendar-date formatters accept only a calendar date and throw on anything else, in production too.
+- **Why:** A timestamp passed by mistake would otherwise show the wrong day without anyone noticing.
+- **Status:** Built in [#408].
+
+### The layer rules are enforced by lint
+
+- **Date:** 2026-12-18
+- **Decision:** Lint enforces the sensible layer rules of AGENTS.md for every file under `src/`. Allowed on purpose: types in a feature's `index.ts`, and Prisma types and enums in the UI. Where AGENTS.md claims an enforcement that doesn't exist, add the enforcement rather than delete the claim. Planned: a lint rule so that facades can't reach the session through `src/lib`.
+- **Why:** AGENTS.md called layer violations build-breaking, but lint checked almost nothing.
+- **Status:** Built in [#385]; the `src/lib` rule is planned, no issue yet. See [ARCHITECTURE.md], "What lint enforces".
+
+### Server code stays out of the browser
+
+- **Date:** 2026-12-18
+- **Decision:** Facades, services and the server-side `src/lib` modules start with `import "server-only"`. A feature's `index.ts` exports only what the browser may load (components, schemas, types); server code imports the facade from `facade.ts`.
+- **Why:** Feature indexes re-exported their facades, so database code ended up in browser JavaScript.
+- **Status:** Built in [#390]. It replaces an older AGENTS.md line ("index.ts exports only the facade and components"); the developer accepted that on 2026-12-19.
+
+### The dependency graph is generated
+
+- **Date:** 2026-12-18
+- **Decision:** The diagram of which use cases call which facades is generated from the code (`npm run docs:graph`), and CI fails when it is out of date.
+- **Why:** A hand-maintained diagram goes stale.
+- **Status:** Built in [#386].
+
+### No logic in pages
+
+- **Date:** 2026-12-18
+- **Decision:** Pages under `src/app/` only assemble the screen; their logic moves into tested facades and use cases. Until then, page and layout files stay outside the coverage gate; afterwards they move into it.
+- **Why:** Logic in a page is outside the coverage gate, so it can change without tests.
+- **Status:** Planned in [#420].
+
+### Browser tests where a flow changes
+
+- **Date:** 2026-12-19 (first decided 2026-12-18)
+- **Decision:** A pull request that adds or changes a core user flow adds or updates a Playwright test: recording and signing work, the hand-over, corrections, exports, user management and sign-in. Fast component tests cover everything else.
+- **Why:** End-to-end tests catch broken interplay (sign-in, server, database, storage) but are slow and costly to maintain; fast component tests cover the detailed screen behaviour.
+- **Status:** The first Playwright smoke tests are built in [#418].
+
+### Browser tests are a required check, and a flaky one fails
+
+- **Date:** 2026-12-19
+- **Decision:** The browser tests are a required check. Their `e2e` CI job is frozen like the test job: it may only get stricter. New browser tests can be added freely, with no change to the job. A test that passes only on a retry is flaky, and a flaky test fails the job: fix the cause, never raise the retries or the timeouts. The retries (at most two) stay, only to tell a flaky test from a broken one. The check holds the limits too: at most 2 retries in CI, time limits in `playwright.config.ts` that only go down, a `test:e2e` script that is exactly `playwright test`, and in code below `e2e/` no `retries`, `.setTimeout(`, `.skip(`, `.slow(`, `.fixme(` or `.fail(`, and a `timeout: N` only up to the config's expect limit. Every browser test runs: no `testIgnore`, `grep`, `grepInvert`, `shard` or other `testMatch`, and a skipped test or a spec file without a test fails the job.
+- **Why:** A browser test that sometimes fails is soon ignored, and then it catches nothing (to confirm).
+- **Status:** Built in [#418].
+
+### Browser tests read the app's mail from a catcher in the test run
+
+- **Date:** 2026-12-21
+- **Decision:** The browser tests read the mail the app sends, such as the link of "Passwort vergessen", from a small SMTP catcher that the Playwright global setup starts on the same machine, locally and in CI alike (`e2e/mail.ts`). The app sends to it with its own mail transport. There is no mail service in the `e2e` job, and no test reads the reset token from the database: it opens the link from the mail. The reset tests reach Have I Been Pwned through the app, as production does.
+- **Why:** The frozen `e2e` job has no route for a new service, and a token read from the database would skip the mail the person actually gets.
+- **Status:** Built in [#547].
+
+### Merge order and deploy for the hardening stack
+
+- **Date:** 2026-12-18
+- **Decision:** The hardening stack was merged in an agreed order: each pull request only with green CI and an independent review with no red or orange (blocking) findings left, and with CI on main green before the next merge. This covered only that stack. Deploys were paused during the merge, with one deploy at the end, so that [#380] and [#387] reach production together.
+- **Why:** Each merge would otherwise have been a production deploy with migrations and visible changes.
+- **Status:** The stack was merged on 2026-12-19. Deploys are still paused; the final deploy happens together with the developer.
+
+### Reviews and merging
+
+- **Date:** 2026-12-18
+- **Decision:** A reviewer is any team member other than the author. The developer, as code owner, may merge their own pull requests without a second human approval: an independent review agent and the developer's own review take its place. CI has no exceptions for anyone.
+- **Why:** GitHub never lets authors approve their own pull requests, and agents open pull requests under the developer's account.
+- **Status:** Built (branch rules on main).
+
+### The guards catch mistakes, not attackers
+
+- **Date:** 2026-12-18
+- **Decision:** The CI checks and the agent hooks are built against accidental mistakes and quiet shortcuts, not against a malicious insider. The hooks are a speed bump; CI is the gate.
+- **Why:** Everyone working on the repository is assumed to act in good faith.
+- **Status:** Built ([#383], [#392], [#393]).
+
+### Issues and labels
+
+- **Date:** 2026-12-11
+- **Decision:** Work is tracked in GitHub issues only. Every issue gets a priority label from P0 to P3; work that isn't code also gets `legal`, `ops`, `concept` or `documentation`. Ordinary bugs are public issues; security findings are not filed publicly. Open product questions for the partner organisation are collected with them outside GitHub, not as issues.
+- **Why:** The developer prefers GitHub; and a public issue about a security bug would advertise it before it is fixed.
+- **Status:** Built.
+
+### No partner names in public
+
+- **Date:** 2026-12-11
+- **Decision:** Never name a partner organisation in issues, pull requests, commits or files of this repository; write "from partner feedback" instead. The app's live URL may appear in the public user docs (decided 2026-12-19), but not here.
+- **Why:** The repository is public.
+- **Status:** Built.
+
+### The docs change in the same pull request as the code
+
+- **Date:** 2026-12-19
+- **Decision:** A pull request that makes or implements a decision records it in this file, and one that changes the current state updates the matching document: [ARCHITECTURE.md], the user help in `docs/`, or the README (the dependency graph is generated). If a reader of the docs would be surprised by the change, the docs are part of the change; docs that contradict the code are a bug. Security findings and anything specific to a partner organisation stay out of the repository. The review skill checks it: a missing update is a note, docs that now say something false should be fixed before merge.
+- **Why:** Docs that drift from the code mislead the next person, or agent, who reads them.
+- **Status:** Built: [AGENTS.md], section 9, and `skills/review-pr`.
+
+### The user help is German only, for now
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** The user help in `docs/` is German only. The English part of its navigation, which listed 19 pages that were never written, is gone. German stays set as the site's language, so Mintlify's own texts ("Suchen…", "Auf dieser Seite") stay German.
+- **Why:** All users are German. The English navigation pointed at missing pages, so the broken-link check always failed and could not report real broken links.
+- **Status:** Built in [#560].
+
+### Dependabot updates the docs tooling monthly
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** Dependabot checks the Mintlify CLI in `docs/` for new versions once a month instead of every week. Security updates are tried right away, independent of this schedule, but they can only swap a package the CLI allows. When the CLI pins an exact version, only a new CLI release helps, and the monthly update is what picks it up.
+- **Why:** Mintlify releases very often, and each update pull request runs the full CI.
+- **Status:** Built in [#560].
+
+### Reuse existing code instead of copying it
+
+- **Date:** 2026-12-20 (decided by the developer)
+- **Decision:** Before writing new code, look for what already exists (UI components, the helpers in `src/lib`, facades and services, the test helpers in `tests/`) and reuse it. If it almost fits, extend it or move it to a shared place rather than copying it. Logic found twice gets merged; when that is outside the task, the pull request lists the copies and they become a follow-up. In a review, a copy is a note; a copy that already behaves differently from the original should be fixed before merge.
+- **Why:** Copies drift apart: a bug fixed in one copy stays in the other.
+- **Status:** Built: [AGENTS.md], section 2 ("Reuse before you write"), and the skills `review-pr`, `fix-bug-with-test`, `write-tests-for-area` and `update-branch`.
+
+### AGENTS.md gets rewritten, section by section
+
+- **Date:** 2026-12-20 (first decided 2026-12-18)
+- **Decision:** AGENTS.md is rewritten section by section, each outline approved by the developer first. Skills go into `skills/`, with a table in AGENTS.md. The first section is "Working with the developer": the agent is a critical sparring partner, issues are often AI-generated and not the source of truth, and decisions are recorded in the pull request. Section 7 (the quality gates) is condensed to its rules and pointers to the check scripts, in the text the developer approved on 2026-12-20. Section 8 (the Server Action guards) stays word for word.
+- **Why:** To make development hard to get wrong. Sections 7 and 8 describe what the guard scripts and hooks enforce, so a rewording could drift from them.
+- **Status:** Built in [#455] and [#457]: AGENTS.md has its new sections, section 7 is condensed to its rules and pointers to the check scripts, and the skills `review-pr`, `fix-bug-with-test`, `update-branch` and `write-tests-for-area` are in `skills/`.
+
+### Open: detecting copied code in CI
+
+- **Date:** 2026-12-19
+- **Decision:** Not decided yet: whether CI should detect copy-pasted code.
+- **Why:** To discuss.
+- **Status:** Open, in [#459].
+
+### The unused child search goes
+
+- **Date:** 2026-12-19
+- **Decision:** Remove the unused child search: `child-search-combobox.tsx` and `searchAssignedChildrenAction`.
+- **Why:** Nothing uses it, and unused code still has to be kept tested and guarded (to confirm).
+- **Status:** Built in [#482].
+
+[AGENTS.md]: ../AGENTS.md
+[ARCHITECTURE.md]: ARCHITECTURE.md
+[#47]: https://github.com/coding-for-change/lebenshilfe/pull/47
+[#62]: https://github.com/coding-for-change/lebenshilfe/pull/62
+[#74]: https://github.com/coding-for-change/lebenshilfe/issues/74
+[#75]: https://github.com/coding-for-change/lebenshilfe/issues/75
+[#81]: https://github.com/coding-for-change/lebenshilfe/issues/81
+[#94]: https://github.com/coding-for-change/lebenshilfe/issues/94
+[#341]: https://github.com/coding-for-change/lebenshilfe/pull/341
+[#361]: https://github.com/coding-for-change/lebenshilfe/issues/361
+[#362]: https://github.com/coding-for-change/lebenshilfe/pull/362
+[#363]: https://github.com/coding-for-change/lebenshilfe/issues/363
+[#368]: https://github.com/coding-for-change/lebenshilfe/issues/368
+[#370]: https://github.com/coding-for-change/lebenshilfe/issues/370
+[#371]: https://github.com/coding-for-change/lebenshilfe/issues/371
+[#373]: https://github.com/coding-for-change/lebenshilfe/issues/373
+[#374]: https://github.com/coding-for-change/lebenshilfe/issues/374
+[#377]: https://github.com/coding-for-change/lebenshilfe/issues/377
+[#378]: https://github.com/coding-for-change/lebenshilfe/pull/378
+[#380]: https://github.com/coding-for-change/lebenshilfe/pull/380
+[#381]: https://github.com/coding-for-change/lebenshilfe/pull/381
+[#382]: https://github.com/coding-for-change/lebenshilfe/pull/382
+[#383]: https://github.com/coding-for-change/lebenshilfe/pull/383
+[#384]: https://github.com/coding-for-change/lebenshilfe/pull/384
+[#385]: https://github.com/coding-for-change/lebenshilfe/pull/385
+[#386]: https://github.com/coding-for-change/lebenshilfe/pull/386
+[#387]: https://github.com/coding-for-change/lebenshilfe/pull/387
+[#388]: https://github.com/coding-for-change/lebenshilfe/pull/388
+[#390]: https://github.com/coding-for-change/lebenshilfe/pull/390
+[#391]: https://github.com/coding-for-change/lebenshilfe/issues/391
+[#392]: https://github.com/coding-for-change/lebenshilfe/pull/392
+[#393]: https://github.com/coding-for-change/lebenshilfe/pull/393
+[#396]: https://github.com/coding-for-change/lebenshilfe/issues/396
+[#397]: https://github.com/coding-for-change/lebenshilfe/issues/397
+[#399]: https://github.com/coding-for-change/lebenshilfe/issues/399
+[#401]: https://github.com/coding-for-change/lebenshilfe/issues/401
+[#408]: https://github.com/coding-for-change/lebenshilfe/pull/408
+[#409]: https://github.com/coding-for-change/lebenshilfe/pull/409
+[#410]: https://github.com/coding-for-change/lebenshilfe/issues/410
+[#412]: https://github.com/coding-for-change/lebenshilfe/issues/412
+[#413]: https://github.com/coding-for-change/lebenshilfe/issues/413
+[#414]: https://github.com/coding-for-change/lebenshilfe/issues/414
+[#416]: https://github.com/coding-for-change/lebenshilfe/issues/416
+[#417]: https://github.com/coding-for-change/lebenshilfe/issues/417
+[#418]: https://github.com/coding-for-change/lebenshilfe/pull/418
+[#419]: https://github.com/coding-for-change/lebenshilfe/issues/419
+[#420]: https://github.com/coding-for-change/lebenshilfe/issues/420
+[#422]: https://github.com/coding-for-change/lebenshilfe/issues/422
+[#423]: https://github.com/coding-for-change/lebenshilfe/issues/423
+[#424]: https://github.com/coding-for-change/lebenshilfe/issues/424
+[#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
+[#432]: https://github.com/coding-for-change/lebenshilfe/issues/432
+[#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
+[#452]: https://github.com/coding-for-change/lebenshilfe/issues/452
+[#453]: https://github.com/coding-for-change/lebenshilfe/issues/453
+[#455]: https://github.com/coding-for-change/lebenshilfe/pull/455
+[#456]: https://github.com/coding-for-change/lebenshilfe/issues/456
+[#457]: https://github.com/coding-for-change/lebenshilfe/pull/457
+[#459]: https://github.com/coding-for-change/lebenshilfe/issues/459
+[#460]: https://github.com/coding-for-change/lebenshilfe/issues/460
+[#462]: https://github.com/coding-for-change/lebenshilfe/pull/462
+[#466]: https://github.com/coding-for-change/lebenshilfe/issues/466
+[#469]: https://github.com/coding-for-change/lebenshilfe/issues/469
+[#471]: https://github.com/coding-for-change/lebenshilfe/issues/471
+[#472]: https://github.com/coding-for-change/lebenshilfe/pull/472
+[#473]: https://github.com/coding-for-change/lebenshilfe/pull/473
+[#475]: https://github.com/coding-for-change/lebenshilfe/pull/475
+[#476]: https://github.com/coding-for-change/lebenshilfe/pull/476
+[#477]: https://github.com/coding-for-change/lebenshilfe/pull/477
+[#478]: https://github.com/coding-for-change/lebenshilfe/pull/478
+[#480]: https://github.com/coding-for-change/lebenshilfe/pull/480
+[#481]: https://github.com/coding-for-change/lebenshilfe/pull/481
+[#482]: https://github.com/coding-for-change/lebenshilfe/pull/482
+[#483]: https://github.com/coding-for-change/lebenshilfe/issues/483
+[#485]: https://github.com/coding-for-change/lebenshilfe/pull/485
+[#488]: https://github.com/coding-for-change/lebenshilfe/pull/488
+[#491]: https://github.com/coding-for-change/lebenshilfe/issues/491
+[#492]: https://github.com/coding-for-change/lebenshilfe/pull/492
+[#493]: https://github.com/coding-for-change/lebenshilfe/pull/493
+[#494]: https://github.com/coding-for-change/lebenshilfe/pull/494
+[#495]: https://github.com/coding-for-change/lebenshilfe/issues/495
+[#500]: https://github.com/coding-for-change/lebenshilfe/pull/500
+[#502]: https://github.com/coding-for-change/lebenshilfe/pull/502
+[#503]: https://github.com/coding-for-change/lebenshilfe/pull/503
+[#506]: https://github.com/coding-for-change/lebenshilfe/pull/506
+[#507]: https://github.com/coding-for-change/lebenshilfe/pull/507
+[#509]: https://github.com/coding-for-change/lebenshilfe/pull/509
+[#511]: https://github.com/coding-for-change/lebenshilfe/pull/511
+[#512]: https://github.com/coding-for-change/lebenshilfe/pull/512
+[#513]: https://github.com/coding-for-change/lebenshilfe/pull/513
+[#514]: https://github.com/coding-for-change/lebenshilfe/pull/514
+[#515]: https://github.com/coding-for-change/lebenshilfe/pull/515
+[#516]: https://github.com/coding-for-change/lebenshilfe/issues/516
+[#517]: https://github.com/coding-for-change/lebenshilfe/pull/517
+[#519]: https://github.com/coding-for-change/lebenshilfe/pull/519
+[#520]: https://github.com/coding-for-change/lebenshilfe/pull/520
+[#521]: https://github.com/coding-for-change/lebenshilfe/pull/521
+[#533]: https://github.com/coding-for-change/lebenshilfe/pull/533
+[#535]: https://github.com/coding-for-change/lebenshilfe/pull/535
+[#541]: https://github.com/coding-for-change/lebenshilfe/pull/541
+[#544]: https://github.com/coding-for-change/lebenshilfe/pull/544
+[#546]: https://github.com/coding-for-change/lebenshilfe/pull/546
+[#547]: https://github.com/coding-for-change/lebenshilfe/pull/547
+[#548]: https://github.com/coding-for-change/lebenshilfe/pull/548
+[#560]: https://github.com/coding-for-change/lebenshilfe/pull/560

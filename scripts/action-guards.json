@@ -1,0 +1,115 @@
+{
+  "src/app/2fa/setup/actions.ts": {
+    "prepareTwoFactorSetupAction": "requireAuth"
+  },
+  "src/app/admin/map/actions.ts": {
+    "getMapDataForDate": "requireAdmin"
+  },
+  "src/features/children/actions.ts": {
+    "cancelChildSickAction": "requireAuth",
+    "createAssignmentAction": "requireAdmin",
+    "createChildAction": "requireAdmin",
+    "createScheduleAction": "requireAdmin",
+    "createSickDayAsAdminAction": "requireAdmin",
+    "createVertretungAction": "requireAdmin",
+    "createWorkEventAsAdminAction": "requireAdmin",
+    "deleteAbsenceAction": "requireAdmin",
+    "deleteAssignmentAction": "requireAdmin",
+    "deleteChildAction": "requireAdmin",
+    "deleteScheduleAction": "requireAdmin",
+    "deleteVertretungAction": "requireAdmin",
+    "deleteWorkEventAsAdminAction": "requireAdmin",
+    "listSickDaysForSchoolAssistantAction": "requireAdmin",
+    "listWorkEventsForChildAction": "requireAdmin",
+    "listWorkEventsForChildInRangeAction": "requireAdmin",
+    "previewRestoreWorkEventAsAdminAction": "requireAdmin",
+    "reportChildSickAction": "requireAuth",
+    "restoreWorkEventAsAdminAction": "requireAdmin",
+    "saveAbsenceAction": "requireAdmin",
+    "takeBackCorrectionAsAdminAction": "requireAdmin",
+    "updateAbsenceNoteAction": "requireAdmin",
+    "updateAssignmentAction": "requireAdmin",
+    "updateChildAction": "requireAdmin",
+    "updateScheduleAction": "requireAdmin",
+    "updateSickDayAsAdminAction": "requireAdmin",
+    "updateVertretungAction": "requireAdmin",
+    "updateWorkEventAsAdminAction": "requireAdmin"
+  },
+  "src/features/consent/actions.ts": {
+    "setMapsConsentAction": "requireAuth"
+  },
+  "src/features/cost-bearers/actions.ts": {
+    "createCostBearerAction": "requireAdmin",
+    "deleteCostBearerAction": "requireAdmin",
+    "updateCostBearerAction": "requireAdmin"
+  },
+  "src/features/data-subject-export/actions.ts": {
+    "exportChildDataAction": "requireOwner",
+    "exportPersonDataAction": "requireOwner"
+  },
+  "src/features/holiday-plans/actions.ts": {
+    "addHolidayEntryAction": "requireAdmin",
+    "createHolidayPlanAction": "requireAdmin",
+    "deleteHolidayEntryAction": "requireAdmin",
+    "deleteHolidayPlanAction": "requireAdmin",
+    "updateHolidayEntryAction": "requireAdmin",
+    "updateHolidayPlanAction": "requireAdmin"
+  },
+  "src/features/kostentraeger-export/actions.ts": {
+    "generateCostBearerExportAction": "requireAdmin",
+    "generatePoolExportAction": "requireAdmin"
+  },
+  "src/features/pools/actions.ts": {
+    "createPoolAction": "requireAdmin",
+    "deletePoolAction": "requireAdmin",
+    "setPoolAssistantsAction": "requireAdmin",
+    "setPoolChildrenAction": "requireAdmin",
+    "updatePoolAction": "requireAdmin"
+  },
+  "src/features/school-assistants/actions.ts": {
+    "createSchoolAssistantAction": "requireAdmin",
+    "deleteSchoolAssistantAction": "requireAdmin",
+    "getSchoolAssistantDeletionSummaryAction": "requireAdmin",
+    "resendSchoolAssistantInvitationAction": "requireAdmin",
+    "updateSchoolAssistantAction": "requireAdmin"
+  },
+  "src/features/schools/actions.ts": {
+    "assignHolidayPlanAction": "requireAdmin",
+    "createSchoolAction": "requireAdmin",
+    "deleteSchoolAction": "requireAdmin",
+    "updateSchoolAction": "requireAdmin"
+  },
+  "src/features/timesheet/actions.ts": {
+    "confirmWorkEventsAction": "requireAuth",
+    "createEventAction": "requireAuth",
+    "createIndirectEventByNameAction": "requireAuth",
+    "createPoolWorkEventAction": "requireAuth",
+    "deleteEventAction": "requireAuth",
+    "rejectCorrectionAction": "requireAuth",
+    "submitMonthlyReportAction": "requireAuth"
+  },
+  "src/features/users/actions.ts": {
+    "cancelAdminInvitationAction": "requireAdmin",
+    "inviteAdminUserAction": "requireAdmin",
+    "promoteUserToOwnerAction": "requireOwner",
+    "removeAdminUserAction": "requireAdmin",
+    "resendAdminInvitationAction": "requireAdmin",
+    "resetUserTwoFactorAction": "requireAdmin",
+    "unlockUserTwoFactorAction": "requireAdmin"
+  },
+  "src/features/vertretung-requests/actions.ts": {
+    "createVertretungRequestAction": "requireAuth",
+    "deleteOwnVertretungAction": "requireAuth",
+    "deleteOwnVertretungRequestAction": "requireAuth",
+    "lookupVertretungPrefillAction": "requireAuth",
+    "rejectIndirectRequestAction": "requireAdmin",
+    "rejectVertretungRequestAction": "requireAdmin",
+    "resolveIndirectRequestAction": "requireAdmin",
+    "resolveVertretungRequestAction": "requireAdmin"
+  },
+  "src/features/workshops/actions.ts": {
+    "createWorkshopAction": "requireAdmin",
+    "deleteWorkshopAction": "requireAdmin",
+    "updateWorkshopAction": "requireAdmin"
+  }
+}

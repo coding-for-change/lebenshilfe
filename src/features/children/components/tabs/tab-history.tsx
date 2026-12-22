@@ -9,6 +9,7 @@ import {
   Mail,
   Plus,
   Pencil,
+  RotateCcw,
   Trash,
   Undo2,
 } from "lucide-react";
@@ -29,6 +30,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -44,14 +46,26 @@ import {
   createWorkEventAsAdminAction,
   updateWorkEventAsAdminAction,
   deleteWorkEventAsAdminAction,
+  previewRestoreWorkEventAsAdminAction,
   restoreWorkEventAsAdminAction,
+  takeBackCorrectionAsAdminAction,
 } from "../../actions";
+import { restoreQuestion } from "../../restore-question";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
+import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
+import type { SchoolAssistantOption } from "../calendar/school-assistant-combobox";
+import { isBilledEntryType } from "../../billed-entries";
+import { holidayOn, holidayRefusal } from "@/lib/school-holiday";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
   child: SerializedChild;
-  schoolAssistantOptions: { id: string; name: string }[];
+  /**
+   * Every Schulbegleiter, by profile id (SchoolAssistantOption); those whose
+   * invitation is open are offered disabled.
+   */
+  schoolAssistantOptions: SchoolAssistantOption[];
 };
 
 type HistoryResult = ActionData<typeof listWorkEventsForChildAction>;
@@ -60,26 +74,113 @@ type WorkEvent = HistoryResult["events"][number];
 function groupByMonth(events: WorkEvent[]) {
   const groups = new Map<string, { label: string; rows: WorkEvent[] }>();
   for (const e of events) {
-    const date = new Date(`${e.date}T00:00:00`);
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const key = e.date.slice(0, 7); // YYYY-MM
     if (!groups.has(key)) {
-      groups.set(key, { label: formatMonthYearLong(date), rows: [] });
+      groups.set(key, { label: formatMonthYearLong(e.date), rows: [] });
     }
     groups.get(key)!.rows.push(e);
   }
   return [...groups.entries()].map(([key, val]) => ({ key, ...val }));
 }
 
-function totalHours(events: WorkEvent[]) {
-  let mins = 0;
-  for (const e of events) {
-    if (!e.startTime || !e.endTime) continue;
-    const [h1, m1] = e.startTime.split(":").map(Number);
-    const [h2, m2] = e.endTime.split(":").map(Number);
-    mins += h2 * 60 + m2 - (h1 * 60 + m1);
-  }
+// An entry that is not a real span (it ends before it starts, or at an
+// impossible time like 25:00) counts 0 minutes, as in the export (#399).
+function minutesOf(e: WorkEvent) {
+  if (!e.startTime || !e.endTime) return 0;
+  return spanMinutes(e.startTime, e.endTime);
+}
+
+function formatHours(mins: number) {
   return (mins / 60).toFixed(2).replace(".", ",");
 }
+
+// Header summary for one month. Struck-through rows (deleted, or replaced by
+// an admin correction) stay visible for the audit trail but are not counted;
+// unsigned rows are counted but called out, since the export leaves them out
+// until the Schulbegleiter signs.
+function monthSummary(rows: WorkEvent[]) {
+  const current = rows.filter((r) => !r.deleted);
+  const unsignedMins = current
+    .filter((r) => !r.signed)
+    .reduce((sum, r) => sum + minutesOf(r), 0);
+  const total = `${current.length} ${current.length === 1 ? "Eintrag" : "Einträge"} · ${formatHours(current.reduce((sum, r) => sum + minutesOf(r), 0))} h`;
+  return unsignedMins > 0
+    ? `${total} · davon ${formatHours(unsignedMins)} h noch nicht unterschrieben`
+    : total;
+}
+
+// A restored billed entry (work, indirect) comes back without a signature;
+// a sick day keeps its own (see handleRestore).
+function losesSignatureOnRestore(e: WorkEvent) {
+  return e.signed && isBilledEntryType(e.type);
+}
+
+function restoreLabel(e: WorkEvent) {
+  return losesSignatureOnRestore(e)
+    ? "Wiederherstellen (ohne Unterschrift)"
+    : "Wiederherstellen";
+}
+
+// No restore on a signed original whose correction can be taken back:
+// "Korrektur zurücknehmen" on the correction brings it back with its
+// signature, while a restore would make the Schulbegleiter confirm it again
+// for nothing.
+function offersRestore(e: WorkEvent) {
+  return !e.hasCorrectionToTakeBack;
+}
+
+// The month of such an original's correction, when an admin moved it to
+// another month: "Korrektur zurücknehmen" is offered only there, so the
+// original points to it. In the original's own month the button is right
+// there, so null.
+function correctionInOtherMonth(e: WorkEvent) {
+  const at = e.correctionToTakeBackMonth;
+  if (!at) return null;
+  const [year, month] = e.date.split("-").map(Number);
+  return at.year === year && at.month === month ? null : at;
+}
+
+// "Oktober 2026", from the year and month alone, as a calendar date (UTC
+// midnight): the device's time zone cannot shift it into another month.
+function monthLabel({ year, month }: Period) {
+  return formatMonthYearLong(new Date(Date.UTC(year, month - 1, 1)));
+}
+
+// The hint on an original whose correction is in another month; it opens
+// that month.
+function CorrectionInOtherMonthHint({
+  entry,
+  onOpen,
+}: {
+  entry: WorkEvent;
+  onOpen: (month: Period) => void;
+}) {
+  const at = correctionInOtherMonth(entry);
+  if (!at) return null;
+  const label = monthLabel(at);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={() => onOpen(at)}
+          className="w-fit rounded bg-amber-500/15 px-1 py-0.5 text-left text-[10px] text-amber-700 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          {`Korrektur im ${label} – dort zurücknehmen`}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{`${label} anzeigen`}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+// An admin's correction the Schulbegleiter has not confirmed yet: live and
+// unsigned, and the server found its signed original to bring back.
+function canTakeBack(e: WorkEvent) {
+  return !e.deleted && !e.signed && e.canTakeBackCorrection;
+}
+
+const TAKE_BACK_LABEL = "Korrektur zurücknehmen";
 
 type Period = { year: number; month: number };
 // month null = "Alle" (the whole selected year)
@@ -186,8 +287,10 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<WorkEvent | null>(null);
+  // `profileId`: a new entry's Schulbegleiter, picked from
+  // schoolAssistantOptions. An edit keeps the entry's own person.
   const [formData, setFormData] = useState({
-    userId: "",
+    profileId: "",
     date: "",
     startTime: "",
     endTime: "",
@@ -265,19 +368,16 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     dispatch({ type: "SET_YEAR", year });
 
   // Selectable range floor: earliest month with data, or — for a child with no
-  // data yet — the current month, so it is always selectable.
-  const now = new Date();
-  const periodFloor = state.earliest ?? {
-    year: now.getFullYear(),
-    month: now.getMonth() + 1,
-  };
+  // data yet — the current Berlin month (as the server's default period), so
+  // it is always selectable.
+  const periodFloor = state.earliest ?? currentMonthInBerlin();
   const minYear = state.earliest?.year;
 
   const handleOpenAdd = () => {
     setEditingEvent(null);
     setFormData({
-      userId: "",
-      date: new Date().toISOString().slice(0, 10),
+      profileId: "",
+      date: todayIsoBerlin(),
       startTime: "",
       endTime: "",
       note: "",
@@ -288,7 +388,8 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   const handleOpenEdit = (e: WorkEvent) => {
     setEditingEvent(e);
     setFormData({
-      userId: e.userId ?? "",
+      // Not sent: an edit keeps the entry's Schulbegleiter.
+      profileId: "",
       date: e.date,
       startTime: e.startTime ?? "",
       endTime: e.endTime ?? "",
@@ -312,11 +413,26 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     });
   };
 
-  const handleRestore = (id: string) => {
+  // A restored work or indirect entry comes back without a signature. It is
+  // billed only once the Schulbegleiter confirms it again in the app, like an
+  // admin's correction. A sick day is never billed and keeps its signature.
+  // A restore also withdraws every other live version of the entry, even a
+  // confirmed correction (#396): the server says which first, the question
+  // names them, and the restore refuses if that changed in between.
+  const handleRestore = (e: WorkEvent) => {
     startTransition(async () => {
       try {
-        await runAction(restoreWorkEventAsAdminAction(id));
-        toast.success("Eintrag wiederhergestellt.");
+        const { withdrawals, handedOverMonth } = await runAction(
+          previewRestoreWorkEventAsAdminAction(e.id),
+        );
+        const question = restoreQuestion(e, withdrawals, handedOverMonth);
+        if (question && !confirm(question)) return;
+        await runAction(restoreWorkEventAsAdminAction(e.id, withdrawals));
+        toast.success(
+          isBilledEntryType(e.type)
+            ? "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat."
+            : "Eintrag wiederhergestellt.",
+        );
         reload();
       } catch (err) {
         toast.error(
@@ -326,26 +442,73 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     });
   };
 
+  // "Korrektur zurücknehmen": an admin's correction the Schulbegleiter has
+  // not confirmed yet is taken back, and the signed entry it replaced counts
+  // again with its signature, so nobody has to sign again. The server offers
+  // it only where that is safe (canTakeBackCorrection).
+  const handleTakeBack = (e: WorkEvent) => {
+    if (
+      !confirm(
+        `Korrektur zurücknehmen?\n\nDie Korrektur wird zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder; ${e.userName} muss nichts neu bestätigen.`,
+      )
+    ) {
+      return;
+    }
+    startTransition(async () => {
+      try {
+        await runAction(takeBackCorrectionAsAdminAction(e.id));
+        toast.success(
+          "Korrektur zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder.",
+        );
+        reload();
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Fehler beim Zurücknehmen.",
+        );
+      }
+    });
+  };
+
+  // Direct work on a day the child's school is off (a public or school
+  // holiday of its plan) is refused (#424): a new entry, or an entry moved
+  // to such a day. The form says so before anything is saved. An entry that
+  // already lies on such a day can still be corrected there.
+  const movesWork =
+    !editingEvent ||
+    (editingEvent.type === "WORK" && formData.date !== editingEvent.date);
+  const offDay = movesWork
+    ? holidayOn(child.school?.holidays ?? [], formData.date)
+    : null;
+  const schoolOff = offDay ? holidayRefusal(formData.date, offDay.name) : null;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (schoolOff) return;
     startTransition(async () => {
       try {
         if (editingEvent) {
+          // No userId: an edit keeps the entry's Schulbegleiter
+          // (updateWorkEventAsAdmin).
+          const { date, startTime, endTime, note } = formData;
           await runAction(
             updateWorkEventAsAdminAction(editingEvent.id, {
-              ...formData,
-              userId: formData.userId || undefined,
-              note: formData.note || undefined,
+              // The entry as this dialog showed it: the save is refused if
+              // it changed since.
+              version: editingEvent.version,
+              date,
+              startTime,
+              endTime,
+              note: note || undefined,
             }),
           );
           toast.success("Eintrag aktualisiert.");
           reload();
         } else {
-          if (!formData.userId) throw new Error("Benutzer auswählen.");
+          if (!formData.profileId) throw new Error("Benutzer auswählen.");
           await runAction(
             createWorkEventAsAdminAction({
               childId: child.id,
-              userId: formData.userId,
+              profileId: formData.profileId,
               date: formData.date,
               startTime: formData.startTime,
               endTime: formData.endTime,
@@ -466,9 +629,8 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                 >
                   <div className="flex items-baseline justify-between gap-2 border-b bg-muted/40 px-4 py-2">
                     <h4 className="text-sm font-medium">{label}</h4>
-                    <span className="text-xs text-muted-foreground">
-                      {rows.length} {rows.length === 1 ? "Eintrag" : "Einträge"}{" "}
-                      · {totalHours(rows)} h
+                    <span className="text-right text-xs text-muted-foreground">
+                      {monthSummary(rows)}
                     </span>
                   </div>
                   <ul className="divide-y">
@@ -527,33 +689,64 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                           {r.note && (
                             <span className="text-xs">Hinweis: {r.note}</span>
                           )}
+                          <CorrectionInOtherMonthHint
+                            entry={r}
+                            onOpen={(at) =>
+                              dispatch({ type: "JUMP_TO", ...at })
+                            }
+                          />
                         </span>
                         <span className="tabular-nums">
                           {r.startTime ?? "—"} – {r.endTime ?? "—"}
                         </span>
                         <div className="flex items-center gap-1">
                           {r.deleted ? (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                  onClick={() => handleRestore(r.id)}
-                                >
-                                  <Undo2 className="h-4 w-4" />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>Wiederherstellen</TooltipContent>
-                            </Tooltip>
+                            offersRestore(r) && (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                    onClick={() => handleRestore(r)}
+                                    aria-label={restoreLabel(r)}
+                                  >
+                                    <Undo2 className="h-4 w-4" />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  {restoreLabel(r)}
+                                </TooltipContent>
+                              </Tooltip>
+                            )
                           ) : (
                             <>
+                              {canTakeBack(r) && (
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                      onClick={() => handleTakeBack(r)}
+                                      aria-label={TAKE_BACK_LABEL}
+                                    >
+                                      <RotateCcw className="h-4 w-4" />
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    {TAKE_BACK_LABEL}
+                                  </TooltipContent>
+                                </Tooltip>
+                              )}
                               <Button
                                 type="button"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                aria-label="Eintrag bearbeiten"
                                 onClick={() => handleOpenEdit(r)}
                               >
                                 <Pencil className="h-4 w-4" />
@@ -601,44 +794,86 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
               className="flex flex-col gap-4"
             >
               <div className="flex flex-col gap-2">
-                <Label>Mitarbeiter</Label>
-                <Select
-                  value={formData.userId}
-                  onValueChange={(v) =>
-                    setFormData((p) => ({ ...p, userId: v }))
-                  }
-                  required
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Bitte wählen..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {schoolAssistantOptions.map((opt) => (
-                      <SelectItem
-                        key={opt.id}
-                        value={opt.id}
-                      >
-                        {opt.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label htmlFor="entry-person">Mitarbeiter</Label>
+                {/* An edit keeps the entry's Schulbegleiter: someone else
+                    would have to confirm work they did not do. */}
+                {editingEvent ? (
+                  <>
+                    <Input
+                      id="entry-person"
+                      readOnly
+                      value={editingEvent.userName}
+                      aria-describedby="entry-person-hint"
+                    />
+                    <p
+                      id="entry-person-hint"
+                      className="text-xs text-muted-foreground"
+                    >
+                      Die Schulbegleitung eines Eintrags lässt sich nicht
+                      ändern. Ist es die falsche Person, löschen Sie den Eintrag
+                      und legen ihn für die richtige Person neu an.
+                    </p>
+                  </>
+                ) : (
+                  <Select
+                    value={formData.profileId}
+                    onValueChange={(v) =>
+                      setFormData((p) => ({ ...p, profileId: v }))
+                    }
+                    required
+                  >
+                    <SelectTrigger id="entry-person">
+                      <SelectValue placeholder="Bitte wählen..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {/* A Schulbegleiter whose invitation is open has no
+                          account, so nobody could confirm the entry: shown,
+                          but not selectable (decided 2026-12-22). The server
+                          refuses them too. */}
+                      {schoolAssistantOptions.map((opt) => (
+                        <SelectItem
+                          key={opt.id}
+                          value={opt.id}
+                          disabled={opt.invitationOpen}
+                        >
+                          {opt.invitationOpen
+                            ? `${opt.name} (Einladung offen)`
+                            : opt.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
               </div>
               <div className="flex flex-col gap-2">
-                <Label>Datum</Label>
+                <Label htmlFor="entry-date">Datum</Label>
                 <Input
+                  id="entry-date"
                   type="date"
                   required
                   value={formData.date}
+                  aria-invalid={schoolOff ? true : undefined}
+                  aria-describedby={
+                    schoolOff ? "history-entry-school-off" : undefined
+                  }
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, date: e.target.value }))
                   }
                 />
+                {schoolOff && (
+                  <p
+                    id="history-entry-school-off"
+                    className="rounded-md border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                  >
+                    {schoolOff}
+                  </p>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="flex flex-col gap-2">
-                  <Label>Von</Label>
+                  <Label htmlFor="entry-start">Von</Label>
                   <Input
+                    id="entry-start"
                     type="time"
                     required
                     value={formData.startTime}
@@ -648,8 +883,9 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                   />
                 </div>
                 <div className="flex flex-col gap-2">
-                  <Label>Bis</Label>
+                  <Label htmlFor="entry-end">Bis</Label>
                   <Input
+                    id="entry-end"
                     type="time"
                     required
                     value={formData.endTime}
@@ -660,9 +896,15 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                 </div>
               </div>
               <div className="flex flex-col gap-2">
-                <Label>Hinweis (optional)</Label>
-                <Input
-                  type="text"
+                <Label htmlFor="entry-note">Hinweis (optional)</Label>
+                {/* A textarea, as in the Schulbegleiter's form: a text input
+                    would drop the note's line breaks. A longer note stored
+                    before the limit shows in full and can be saved unchanged
+                    (#401). */}
+                <Textarea
+                  id="entry-note"
+                  rows={3}
+                  maxLength={SHORT_TEXT_MAX_LENGTH}
                   value={formData.note}
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, note: e.target.value }))
@@ -680,7 +922,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                 </Button>
                 <Button
                   type="submit"
-                  disabled={isPending}
+                  disabled={isPending || Boolean(schoolOff)}
                 >
                   {isPending && (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />

@@ -1,21 +1,18 @@
-// Seeds the public demo instance (demo-lebenshilfe.codingforchange.com). Runs on
-// every container start: the compose template of infra-v2's role
-// `lebenshilfe_demo` runs it before the server (see docs-internal/DEMO.md).
+// No demo seed: the demo instance runs as a real instance, and its data stays
+// exactly as it is on every deploy and every restart (docs-internal/DEMO.md).
 //
-// Only the rows this dataset owns are replaced (see wipe() in seed/engine.ts),
-// so a real person invited into the demo keeps their account across resets.
-import { seedMain } from "./seed/engine";
-import { hamburgDemoDataset } from "./seed/dataset-hamburg-demo";
+// This file exists only because the demo's start command in infra-v2 (role
+// `lebenshilfe_demo`) still runs it between the migrations and the server:
+//
+//   npx prisma migrate deploy && ALLOW_DEMO_SEED=true RATE_LIMIT_ENABLED=false npx -y tsx scripts/seed-demo.ts && exec node server.js
+//
+// It opens no database connection and writes nothing, whatever the database
+// holds, an empty one included. It logs one line and exits with 0, so the
+// server starts. Delete it once the infra team has removed this step from the
+// start command.
 
-if (process.env.ALLOW_DEMO_SEED !== "true") {
-  // The demo dataset deletes and recreates its own rows. That is harmless on the
-  // demo instance and catastrophic if someone points this at production by
-  // mistake, so it refuses to run without an explicit opt-in that only the
-  // demo's compose template in infra-v2 sets.
-  console.error(
-    "Refusing to seed: set ALLOW_DEMO_SEED=true to confirm this is the demo database.",
-  );
-  process.exit(1);
-}
+/** The one line the script logs. */
+export const NO_DEMO_SEED =
+  "No demo seed on this instance; the start continues.";
 
-void seedMain(hamburgDemoDataset);
+console.log(NO_DEMO_SEED);

@@ -12,12 +12,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { SchulbegleiterStatus } from "@/generated/prisma";
-import {
-  deleteSchoolAssistantAction,
-  resendSchoolAssistantInvitationAction,
-} from "../actions";
+import { resendSchoolAssistantInvitationAction } from "../actions";
+import { DeleteSchoolAssistantDialog } from "./delete-school-assistant-dialog";
 
 type Props = {
   profileId: string;
@@ -49,18 +46,6 @@ export function SchoolAssistantRowActions({
       );
     } finally {
       setResending(false);
-    }
-  }
-
-  async function handleDelete() {
-    try {
-      await runAction(deleteSchoolAssistantAction(profileId));
-      toast.success(`${name} wurde entfernt.`);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Löschen fehlgeschlagen.",
-      );
-      throw error;
     }
   }
 
@@ -105,32 +90,11 @@ export function SchoolAssistantRowActions({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <ConfirmDialog
+      <DeleteSchoolAssistantDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title="Schulbegleiter löschen?"
-        description={
-          // Say what actually goes: for an accepted Schulbegleiter the login
-          // and every Stundennachweis are deleted with the entry (cascade).
-          status === SchulbegleiterStatus.ACCEPTED ? (
-            <>
-              <strong>{name}</strong> wird unwiderruflich gelöscht – mit
-              Benutzerkonto, allen Stundennachweisen und Monatsberichten,
-              Kinder-Zuordnungen, Vertretungen und Workshop-Teilnahmen. Eine
-              Anmeldung ist danach nicht mehr möglich.
-            </>
-          ) : (
-            <>
-              <strong>{name}</strong> wird mit allen Kinder-Zuordnungen und
-              Workshop-Teilnahmen entfernt. Die offene Einladung wird
-              zurückgezogen, der Link in der E-Mail funktioniert danach nicht
-              mehr.
-            </>
-          )
-        }
-        confirmLabel="Löschen"
-        variant="destructive"
-        onConfirm={handleDelete}
+        profileId={profileId}
+        name={name}
       />
     </>
   );

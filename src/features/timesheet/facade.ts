@@ -1,3 +1,5 @@
+import "server-only";
+
 import { randomUUID } from "crypto";
 import {
   ConfirmWorkEventsSchema,
@@ -10,12 +12,17 @@ import {
   type SubmitMonthlyReportInput,
 } from "./schemas";
 import { logBusinessEvent } from "@/lib/logger";
+import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
+import type { AuditActor } from "@/lib/audit";
 import {
-  deleteEventById,
+  countEntriesAwaitingConfirmation,
+  countEntriesAwaitingConfirmationInMonth,
+  countOpenRequestsInMonth,
   findEventById,
   findMonthlyReport,
   getAssignedChildren,
   getAssignmentsByWeekday,
+  getEntriesAwaitingConfirmation,
   getEventsForUserInMonth,
   getEventsForUserInRange,
   getSchedulesForChildren,
@@ -25,28 +32,132 @@ import {
   insertPoolWorkEvent,
   insertSickEvent,
   insertWorkEvents,
+  findHolidayOfChild,
+  findOtherLiveSickDay,
+  findHolidayOfPool,
+  findOverlappingEntries,
+  listAllEntriesForDataExport,
+  listMonthlyReportsForDataExport,
+  listRemovedSignaturesForDataExport,
   listMonthlyReportsForUser,
+  listPoolSchoolHolidays,
+  runInChildTransaction,
+  runInHandOverTransaction,
+  runInPoolTransaction,
+  runInSickDayTransaction,
   signWorkEvents,
+  type Db,
+  softDeleteEventById,
   uploadSignature,
 } from "./services";
-import { parseIsoDate } from "@/lib/dates";
+import { isMonthOverInBerlin, parseIsoDate } from "@/lib/dates";
+import { formatIsoDateUtc } from "@/lib/utils";
 import { UserError } from "@/lib/action-result";
+import { assertNotFutureDate } from "@/lib/future-date";
+import { assertMonthNotLocked } from "@/lib/month-lock";
+import { isOpenCorrection } from "./open-correction";
+import {
+  CONFIRMATION_OUTDATED,
+  entriesAwaitingConfirmationMessage,
+} from "./entries-awaiting-confirmation";
+import { openRequestsMessage } from "./open-requests";
+import {
+  overlapRefusal,
+  placeOfSlot,
+  type EntrySlot,
+} from "@/lib/entry-overlap";
+import { entryHolidayRefusal } from "@/lib/entry-holiday";
+import { sickDayTakenRefusal } from "@/lib/own-sick-day";
 
-function assertMonthNotLocked(
-  report: Awaited<ReturnType<typeof findMonthlyReport>>,
-) {
-  if (report) {
-    throw new UserError(
-      "Der Monat wurde bereits an die Lehrkraft übergeben und ist gesperrt.",
-    );
+/**
+ * Refuses a new entry when the Schulbegleiter already has an entry for one
+ * of the children at an overlapping time (#412), or pool work in the pool
+ * (decided 2026-12-21), naming its time. Checked once before the signature
+ * is stored, so a refused entry stores nothing, and again in the transaction
+ * that writes, after the lock of the children or the pool, so two saves at
+ * the same moment can't both pass.
+ */
+async function assertNoOverlappingEntry(slots: EntrySlot[], db?: Db) {
+  for (const slot of slots) {
+    const [existing] = await findOverlappingEntries(slot, db);
+    if (existing) {
+      throw new UserError(
+        overlapRefusal(existing, "schulbegleiter", placeOfSlot(slot)),
+      );
+    }
   }
 }
 
+/**
+ * Refuses a second own sick day for the same day (decided by the user on
+ * 2026-12-21), whoever entered the first: the Schulbegleiter, or an admin
+ * whose sick day still waits for their signature, which the refusal then
+ * points to. Checked once before the signature is stored, so a refused report
+ * stores nothing, and again in the transaction that writes, after the
+ * person's lock (src/lib/own-sick-day.ts).
+ */
+async function assertNoOtherSickDay(userId: string, date: Date, db?: Db) {
+  const existing = await findOtherLiveSickDay({ userId, date }, db);
+  if (existing) {
+    throw new UserError(sickDayTakenRefusal("schulbegleiter", existing));
+  }
+}
+
+/**
+ * Refuses direct work for a child on a day the child's school is off, a
+ * public or school holiday of its holiday plan (#424), naming the day.
+ * Checked with the month lock, before the signature is stored, so a refused
+ * entry stores nothing. Indirect service and sick days stay allowed.
+ */
+async function assertNoSchoolHoliday(childIds: string[], date: Date) {
+  for (const childId of childIds) {
+    const holiday = await findHolidayOfChild(childId, date);
+    if (holiday) throw new UserError(entryHolidayRefusal(date, holiday));
+  }
+}
+
+/**
+ * Refuses pool work on a day the pool's school is off, a public or school
+ * holiday of its holiday plan, like direct work for a child (decided
+ * 2026-12-21), naming the day. Checked with the month lock, before the
+ * signature is stored, so a refused entry stores nothing.
+ */
+async function assertNoPoolSchoolHoliday(poolId: string, date: Date) {
+  const holiday = await findHolidayOfPool(poolId, date);
+  if (holiday) throw new UserError(entryHolidayRefusal(date, holiday));
+}
+
+const MONTH_ALREADY_HANDED_OVER = "Monat bereits freigegeben.";
+
+/**
+ * Refuses the hand-over while something of the month still waits, naming
+ * all of it: entries awaiting the Schulbegleiter's confirmation (#466), and
+ * requests the admins have still to decide (F11). The teacher signs the
+ * month's total, and neither is in it yet.
+ */
+async function assertNothingOpenInMonth(
+  userId: string,
+  year: number,
+  month: number,
+  db?: Db,
+) {
+  const awaitingConfirmation = await countEntriesAwaitingConfirmationInMonth(
+    userId,
+    year,
+    month,
+    db,
+  );
+  const openRequests = await countOpenRequestsInMonth(userId, year, month, db);
+  const reasons: string[] = [];
+  if (awaitingConfirmation > 0) {
+    reasons.push(entriesAwaitingConfirmationMessage(awaitingConfirmation));
+  }
+  if (openRequests > 0) reasons.push(openRequestsMessage(openRequests));
+  if (reasons.length > 0) throw new UserError(reasons.join(" "));
+}
+
 function checkIsMonthFinished(year: number, month: number) {
-  const now = new Date();
-  const currentYear = now.getUTCFullYear();
-  const currentMonth = now.getUTCMonth() + 1;
-  if (year > currentYear || (year === currentYear && month >= currentMonth)) {
+  if (!isMonthOverInBerlin(year, month)) {
     throw new UserError(
       "Der Monat ist noch nicht abgeschlossen und kann erst nach Monatsende übergeben werden.",
     );
@@ -66,6 +177,20 @@ export const TimesheetFacade = {
     return getSchedulesForChildren(childIds);
   },
 
+  /**
+   * The holidays of the plan of the school of the Schulbegleiter's pool, with
+   * their days as YYYY-MM-DD: on them the entry form takes no pool work.
+   * None for someone in no pool, or a pool whose school has no plan.
+   */
+  async listPoolSchoolHolidays(userId: string) {
+    const holidays = await listPoolSchoolHolidays(userId);
+    return holidays.map((h) => ({
+      name: h.name,
+      startDate: formatIsoDateUtc(h.startDate),
+      endDate: formatIsoDateUtc(h.endDate),
+    }));
+  },
+
   async getEventsForWeek(userId: string, mondayUtc: Date) {
     const end = new Date(mondayUtc);
     end.setUTCDate(end.getUTCDate() + 7);
@@ -74,6 +199,13 @@ export const TimesheetFacade = {
 
   async getEventsInRange(userId: string, start: Date, endExclusive: Date) {
     return getEventsForUserInRange(userId, start, endExclusive);
+  },
+
+  // The entries the "Änderungen bestätigen" dialog asks the Schulbegleiter to
+  // confirm. Of any date, not only of the range the start page loads: see
+  // getEntriesAwaitingConfirmation.
+  async listEntriesAwaitingConfirmation(userId: string) {
+    return getEntriesAwaitingConfirmation(userId);
   },
 
   async getEventsForMonth(userId: string, year: number, month: number) {
@@ -93,9 +225,35 @@ export const TimesheetFacade = {
     return findMonthlyReport(userId, year, month);
   },
 
-  async createEvent(userId: string, input: CreateEventInput) {
+  /** All entries of a user, soft-deleted ones included (data-subject export). */
+  async listAllEntriesForDataExport(userId: string) {
+    return listAllEntriesForDataExport(userId);
+  },
+
+  /**
+   * A user's monthly reports with the supervisor's name, without the
+   * supervisor's signature (data-subject export).
+   */
+  async listMonthlyReportsForDataExport(userId: string) {
+    return listMonthlyReportsForDataExport(userId);
+  },
+
+  /**
+   * The kept image of the signature a restore took off each of the given
+   * entries, whoever they belong to now (data-subject export of the signer).
+   */
+  async listRemovedSignaturesForDataExport(eventIds: string[]) {
+    return listRemovedSignaturesForDataExport(eventIds);
+  },
+
+  // The actor is the Schulbegleiter writing their own entry.
+  async createEvent(actor: AuditActor, input: CreateEventInput) {
+    const { userId } = actor;
     logBusinessEvent("TIMESHEET_CREATED", { userId, type: input.type });
     const parsed = CreateEventSchema.parse(input);
+    // Work and indirect entries record what happened; only an own sick note
+    // may be filed ahead.
+    if (parsed.type !== "SICK") assertNotFutureDate(parsed.date);
     const date = parseIsoDate(parsed.date);
 
     const report = await findMonthlyReport(
@@ -105,56 +263,105 @@ export const TimesheetFacade = {
     );
     assertMonthNotLocked(report);
 
+    // Work and indirect entries: one slot per child, refused if one of them
+    // is taken (#412).
+    const slots = parsed.childIds.map((childId) => ({
+      userId,
+      childId,
+      date,
+      startTime: parsed.startTime!,
+      endTime: parsed.endTime!,
+    }));
+
     if (parsed.type === "WORK") {
+      await assertNoSchoolHoliday(parsed.childIds, date);
+      await assertNoOverlappingEntry(slots);
       const batchId = randomUUID();
       const signatureKey = `signatures/events/${userId}/${batchId}.png`;
       await uploadSignature(signatureKey, parsed.signaturePngBase64);
-      await insertWorkEvents({
-        userId,
-        childIds: parsed.childIds,
-        date,
-        startTime: parsed.startTime!,
-        endTime: parsed.endTime!,
-        note: parsed.note ?? null,
+      const events = await writeSignedOrDeleteSignature(
         signatureKey,
-      });
-      return { createdCount: parsed.childIds.length, signatureKey };
+        userId,
+        () =>
+          runInChildTransaction(parsed.childIds, async (tx) => {
+            await assertNoOverlappingEntry(slots, tx);
+            return insertWorkEvents(
+              {
+                userId,
+                childIds: parsed.childIds,
+                date,
+                startTime: parsed.startTime!,
+                endTime: parsed.endTime!,
+                note: parsed.note ?? null,
+                signatureKey,
+              },
+              actor,
+              tx,
+            );
+          }),
+      );
+      return { createdCount: events.length, signatureKey };
     }
 
     if (parsed.type === "INDIRECT") {
       const childId = parsed.childIds[0];
+      await assertNoOverlappingEntry(slots);
       const eventId = randomUUID();
       const signatureKey = `signatures/events/${userId}/${eventId}.png`;
       await uploadSignature(signatureKey, parsed.signaturePngBase64);
-      await insertIndirectEvent({
-        userId,
-        childId,
-        date,
-        startTime: parsed.startTime!,
-        endTime: parsed.endTime!,
-        note: parsed.note!,
-        signatureKey,
-      });
+      await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+        runInChildTransaction([childId], async (tx) => {
+          await assertNoOverlappingEntry(slots, tx);
+          await insertIndirectEvent(
+            {
+              userId,
+              childId,
+              date,
+              startTime: parsed.startTime!,
+              endTime: parsed.endTime!,
+              note: parsed.note!,
+              signatureKey,
+            },
+            actor,
+            tx,
+          );
+        }),
+      );
       return { createdCount: 1, signatureKey };
     }
 
+    await assertNoOtherSickDay(userId, date);
     const eventId = randomUUID();
     const signatureKey = `signatures/events/${userId}/${eventId}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    await insertSickEvent({
-      userId,
-      date,
-      note: parsed.note ?? null,
-      signatureKey,
-    });
+    await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+      runInSickDayTransaction(userId, async (tx) => {
+        await assertNoOtherSickDay(userId, date, tx);
+        await insertSickEvent(
+          {
+            userId,
+            date,
+            note: parsed.note ?? null,
+            signatureKey,
+          },
+          actor,
+          tx,
+        );
+      }),
+    );
     return { createdCount: 1, signatureKey };
   },
 
-  async createPoolWorkEvent(userId: string, input: CreatePoolWorkEventInput) {
+  async createPoolWorkEvent(
+    actor: AuditActor,
+    input: CreatePoolWorkEventInput,
+  ) {
+    const { userId } = actor;
     const parsed = CreatePoolWorkEventSchema.parse(input);
+    assertNotFutureDate(parsed.date);
     const poolId = await getUserPoolId(userId);
     if (!poolId) {
-      throw new UserError("Du bist keinem Pool zugewiesen.");
+      throw new UserError("Sie sind keinem Pool zugewiesen.");
     }
     const date = parseIsoDate(parsed.date);
 
@@ -164,19 +371,40 @@ export const TimesheetFacade = {
       date.getUTCMonth() + 1,
     );
     assertMonthNotLocked(report);
+    await assertNoPoolSchoolHoliday(poolId, date);
 
+    // One entry per person and pool at any time (decided 2026-12-21).
+    const slots: EntrySlot[] = [
+      {
+        userId,
+        poolId,
+        date,
+        startTime: parsed.startTime,
+        endTime: parsed.endTime,
+      },
+    ];
+    await assertNoOverlappingEntry(slots);
     const eventId = randomUUID();
     const signatureKey = `signatures/events/${userId}/${eventId}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    await insertPoolWorkEvent({
-      userId,
-      poolId,
-      date,
-      startTime: parsed.startTime,
-      endTime: parsed.endTime,
-      note: parsed.note ?? null,
-      signatureKey,
-    });
+    await writeSignedOrDeleteSignature(signatureKey, userId, () =>
+      runInPoolTransaction(poolId, async (tx) => {
+        await assertNoOverlappingEntry(slots, tx);
+        await insertPoolWorkEvent(
+          {
+            userId,
+            poolId,
+            date,
+            startTime: parsed.startTime,
+            endTime: parsed.endTime,
+            note: parsed.note ?? null,
+            signatureKey,
+          },
+          actor,
+          tx,
+        );
+      }),
+    );
     return { createdCount: 1, signatureKey };
   },
 
@@ -186,10 +414,22 @@ export const TimesheetFacade = {
   // (confirmWorkEvents). The Schulbegleiter can withdraw their own entry until
   // the month is handed over, but not touch an original an admin has already
   // replaced (deleted: true): that row is the trail of the correction.
-  async deleteEvent(userId: string, eventId: string) {
+  // Withdrawing is a soft delete: the entry leaves the Schulbegleiter's views
+  // and the export, but stays on record for the audit log (issue #81).
+  // An admin's correction they have not confirmed yet is not theirs to
+  // delete: the original it replaced would stay deleted, and the work would
+  // drop out of the bill. They confirm it, or reject it ("Ablehnen", #414),
+  // which brings their signed original back.
+  async deleteEvent(actor: AuditActor, eventId: string) {
+    const { userId } = actor;
     const event = await findEventById(eventId);
     if (!event || event.userId !== userId || event.deleted) {
       throw new UserError("Eintrag nicht gefunden.");
+    }
+    if (isOpenCorrection(event)) {
+      throw new UserError(
+        "Eine Korrektur der Verwaltung können Sie nicht löschen. Bitte bestätigen oder ablehnen.",
+      );
     }
     const report = await findMonthlyReport(
       userId,
@@ -197,46 +437,87 @@ export const TimesheetFacade = {
       event.date.getUTCMonth() + 1,
     );
     assertMonthNotLocked(report);
-    await deleteEventById(eventId);
+    // Claimed with the signature as read. A confirmed correction an admin
+    // deleted and restored in between comes back unsigned, open again, and
+    // is then left alone.
+    await softDeleteEventById(eventId, actor, event.signatureKey);
   },
 
-  async submitMonthlyReport(userId: string, input: SubmitMonthlyReportInput) {
+  async submitMonthlyReport(
+    actor: AuditActor,
+    input: SubmitMonthlyReportInput,
+  ) {
+    const { userId } = actor;
     const parsed = SubmitMonthlyReportSchema.parse(input);
 
-    checkIsMonthFinished(parsed.year, parsed.month);
+    const { year, month } = parsed;
+    checkIsMonthFinished(year, month);
 
-    const existing = await findMonthlyReport(userId, parsed.year, parsed.month);
-    if (existing) {
-      throw new UserError("Monat bereits freigegeben.");
+    // The teacher signs the month's total. An admin's correction, or an entry
+    // an admin added or restored, is billed only once the Schulbegleiter
+    // confirms it (#466), and a request becomes an entry only once an admin
+    // assigns it (F11). So the hand-over waits for both. Checked before the
+    // signature is uploaded, so a refused hand-over stores nothing.
+    if (await findMonthlyReport(userId, year, month)) {
+      throw new UserError(MONTH_ALREADY_HANDED_OVER);
     }
-    const key = `signatures/monthly/${userId}/${parsed.year}-${String(
-      parsed.month,
-    ).padStart(2, "0")}.png`;
+    await assertNothingOpenInMonth(userId, year, month);
+    const mm = String(month).padStart(2, "0");
+    const key = `signatures/monthly/${userId}/${year}-${mm}.png`;
     await uploadSignature(key, parsed.signaturePngBase64);
-    logBusinessEvent("MONTHLY_REPORT_SUBMITTED", {
-      userId,
-      year: parsed.year,
-      month: parsed.month,
-    });
-    return insertMonthlyReport({
-      userId,
-      year: parsed.year,
-      month: parsed.month,
-      supervisorName: parsed.supervisorName,
-      supervisorSignatureKey: key,
+    logBusinessEvent("MONTHLY_REPORT_SUBMITTED", { userId, year, month });
+    // Checked again under the Schulbegleiter's hand-over lock, which every
+    // submission of a request takes too (src/lib/month-handover.ts): a
+    // request sent at this moment is either in the count, or is refused
+    // because the month is handed over.
+    return runInHandOverTransaction(userId, async (tx) => {
+      // Another hand-over of the month got there first (sent twice). The
+      // image under this month's key is that report's: it stays.
+      if (await findMonthlyReport(userId, year, month, tx)) {
+        throw new UserError(MONTH_ALREADY_HANDED_OVER);
+      }
+      // Refused now, the image signs nothing and is deleted again.
+      return writeSignedOrDeleteSignature(key, userId, async () => {
+        await assertNothingOpenInMonth(userId, year, month, tx);
+        return insertMonthlyReport(
+          {
+            userId,
+            year,
+            month,
+            supervisorName: parsed.supervisorName,
+            supervisorSignatureKey: key,
+          },
+          actor,
+          tx,
+        );
+      });
     });
   },
 
   // The Schulbegleiter confirms admin-created/edited entries with a fresh
   // signature. One signature is stored and attached to every confirmed entry.
-  async confirmWorkEvents(userId: string, input: ConfirmWorkEventsInput) {
+  // It signs the entries only as the dialog showed them (#491): each comes
+  // with its version, and if one of them is no longer the caller's entry
+  // awaiting confirmation in that version (an admin changed, deleted or took
+  // it back, or it was confirmed elsewhere), nothing is confirmed. A
+  // signature is personal data, so no image is kept that signs nothing
+  // (#414): none is uploaded when the check fails before, and it is deleted
+  // again when an entry changed while it uploaded.
+  async confirmWorkEvents(actor: AuditActor, input: ConfirmWorkEventsInput) {
+    const { userId } = actor;
     const parsed = ConfirmWorkEventsSchema.parse(input);
+    if (
+      (await countEntriesAwaitingConfirmation(userId, parsed.entries)) !==
+      parsed.entries.length
+    ) {
+      throw new UserError(CONFIRMATION_OUTDATED);
+    }
     const signatureKey = `signatures/events/${userId}/confirm-${randomUUID()}.png`;
     await uploadSignature(signatureKey, parsed.signaturePngBase64);
-    const { count } = await signWorkEvents(
-      userId,
-      parsed.eventIds,
+    const { count } = await writeSignedOrDeleteSignature(
       signatureKey,
+      userId,
+      () => signWorkEvents(userId, parsed.entries, signatureKey, actor),
     );
     return { confirmedCount: count };
   },

@@ -29,14 +29,14 @@ function verifyErrorMessage(
     error.code === "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE" ||
     error.code === "INVALID_TWO_FACTOR_COOKIE"
   ) {
-    return "Zu viele Versuche oder die Anmeldung ist abgelaufen. Bitte melde dich erneut mit E-Mail und Passwort an.";
+    return "Zu viele Versuche oder die Anmeldung ist abgelaufen. Bitte melden Sie sich erneut mit E-Mail und Passwort an.";
   }
   if (error.status === 429) {
-    return "Zu viele Versuche in kurzer Zeit. Bitte warte einen Moment und versuche es dann erneut.";
+    return "Zu viele Versuche in kurzer Zeit. Bitte warten Sie einen Moment und versuchen Sie es dann erneut.";
   }
   return mode === "backup"
     ? "Dieser Wiederherstellungscode ist ungültig oder wurde bereits verwendet."
-    : "Der Code ist ungültig oder abgelaufen. Bitte versuche es erneut.";
+    : "Der Code ist ungültig oder abgelaufen. Bitte versuchen Sie es erneut.";
 }
 
 export function TwoFactorVerify() {
@@ -82,8 +82,8 @@ export function TwoFactorVerify() {
         </CardTitle>
         <CardDescription className="text-sm">
           {mode === "totp"
-            ? "Gib den 6-stelligen Code aus deiner Authenticator-App ein."
-            : "Gib einen deiner Wiederherstellungscodes ein."}
+            ? "Geben Sie den 6-stelligen Code aus Ihrer Authenticator-App ein."
+            : "Geben Sie einen Ihrer Wiederherstellungscodes ein."}
         </CardDescription>
       </CardHeader>
       <CardContent>

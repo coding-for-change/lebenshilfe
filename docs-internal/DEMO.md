@@ -1,23 +1,23 @@
 # Demo-Instanz (Lebenshilfe Demo-Anwendung)
 
-Öffentliche Schau-Umgebung unter **https://demo-lebenshilfe.codingforchange.com**.
-Gleiche Codebasis wie die Produktion, anderes Branding, erfundene Daten.
+Eine eigene Instanz der App: gleiche Codebasis wie die Produktion, anderes
+Branding, eigene Datenbank. Sie läuft **ohne Seed und ohne Beispieldaten**: was
+in ihr steht, haben Menschen über die App eingegeben. Die Adresse steht in
+infra-v2 (Rolle `lebenshilfe_demo`), nicht hier.
 
 ## Warum kein eigenes Repo
 
 Ein Fork würde ab dem ersten Tag auseinanderlaufen — jeder Bugfix müsste zweimal
 gepflegt werden. Stattdessen trägt eine Codebasis mehrere Mandanten:
 
-| Was               | Wo                                              |
-| ----------------- | ----------------------------------------------- |
-| Branding          | `src/lib/branding.ts` — ein Preset pro Instanz   |
-| Welches Preset    | Build-Argument `NEXT_PUBLIC_ORG`                 |
-| Daten             | `scripts/seed/dataset-*.ts`                      |
-| Einfügelogik      | `scripts/seed/engine.ts` (für alle dieselbe)     |
-| Deployment        | `.github/workflows/deploy-demo.yml`              |
+| Was            | Wo                                             |
+| -------------- | ---------------------------------------------- |
+| Branding       | `src/lib/branding.ts` — ein Preset pro Instanz |
+| Welches Preset | Build-Argument `NEXT_PUBLIC_ORG`               |
+| Deployment     | `.github/workflows/deploy-demo.yml`            |
 
-Eine weitere Lebenshilfe kostet damit: ein Preset, ein Logo in `public/`,
-optional ein Datensatz, ein Workflow. Keine Codeänderung an der App selbst.
+Eine weitere Lebenshilfe kostet damit: ein Preset, ein Logo in `public/`, ein
+Workflow. Keine Codeänderung an der App selbst.
 
 > `NEXT_PUBLIC_ORG` muss beim **Build** gesetzt sein. `NEXT_PUBLIC_*`-Werte
 > werden in das Client-Bundle einkompiliert; nur zur Laufzeit gesetzt, bliebe
@@ -53,45 +53,58 @@ Build-Argumente kommen aus `.config/secrets.yml` (Repo-Secret
 Wert im Vault von infra-v2 sein) und `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`. Alle
 Laufzeit-Secrets liegen in infra-v2.
 
-## Zugangsdaten
+## Daten bleiben erhalten
 
-Werden bei jedem Seed-Lauf ins Container-Log geschrieben (Grafana/Loki:
-`{job="app", app="lebenshilfe-demo"}`). Passwort für alle Demo-Konten: `Demo-Hamburg-2026!`
+Bei jedem Containerstart, also bei jedem Deploy und jedem Neustart, laufen die
+Migrationen (`prisma migrate deploy`), dann der Platzhalter
+`scripts/seed-demo.ts` (er schreibt nichts, siehe unten), dann startet der
+Server. Kein Schritt legt Daten an, ändert sie oder löscht sie: Konten, Kinder,
+Einträge, alles bleibt genau so, wie es ist. Nur Migrationen ändern das Schema,
+wie in der Produktion.
 
-| Rolle            | Konto                                   |
-| ---------------- | --------------------------------------- |
-| Leitung (OWNER)  | `leitung@demo.codingforchange.com`      |
-| Koordination     | `koordination@demo.codingforchange.com` |
-| Schulbegleitung  | `nele.carstens@demo.codingforchange.com` u. a. |
+Es gibt kein Zurücksetzen: weder einen Schalter in der App noch einen Schritt im
+Start, der die Datenbank leert oder neu füllt. Konten entstehen nur über die Einladung
+eines Admins der Instanz (*Benutzerverwaltung → Einladen*). Admin- und
+Leitungskonten brauchen 2FA (`src/lib/auth-guards.ts`).
 
-**Admin- und Leitungskonten brauchen 2FA** (`src/lib/auth-guards.ts`). Beim
-ersten Login führt die App durch die Einrichtung mit einer Authenticator-App.
-Wer nur klicken möchte, nimmt ein Schulbegleitungs-Konto — dort entfällt das.
+Der Beispieldatensatz der früheren Demo liegt nur noch auf anderen Branches
+(`demo-seed-pools`, `demo-infra-v2`), nicht auf dem Demo-Branch.
 
-## Daten zurücksetzen
+## Der Platzhalter `scripts/seed-demo.ts`
 
-Der Seed läuft bei jedem Containerstart, also bei jedem Deploy, bevor der neue
-Slot Traffic bekommt.
+Der Startbefehl der Demo in infra-v2 ruft noch einen Seed-Schritt auf:
 
-`wipe()` in `scripts/seed/engine.ts` löscht nur Zeilen, die der Datensatz selbst
-besitzt (eigene IDs, eigene E-Mail-Adressen). Ein echter Mensch, der in die Demo
-eingeladen wurde, behält sein Konto über den Reset hinweg.
+```sh
+npx prisma migrate deploy && ALLOW_DEMO_SEED=true RATE_LIMIT_ENABLED=false npx -y tsx scripts/seed-demo.ts && exec node server.js
+```
 
-## Jemanden einladen
+Damit dieser Befehl weiter funktioniert, gibt es `scripts/seed-demo.ts` noch,
+aber nur als Platzhalter: Er öffnet keine Verbindung zur Datenbank, schreibt
+nichts, schreibt die eine Zeile
+`No demo seed on this instance; the start continues.` ins Log und endet mit
+Code 0, damit der Server startet. Das gilt für jede Datenbank, auch eine leere.
+`tests/db/seed.test.ts` prüft das.
 
-Als Admin in der Demo über *Benutzerverwaltung → Einladen*. Die Mail geht über
-Resend von `info@codingforchange.com` raus.
+**Für das Infra-Team:** Den Seed-Schritt aus dem Startbefehl der Rolle
+`lebenshilfe_demo` entfernen, sodass er lautet:
+
+```sh
+npx prisma migrate deploy && exec node server.js
+```
+
+Die Variablen `ALLOW_DEMO_SEED` und `RATE_LIMIT_ENABLED=false` gelten nur für
+diesen Schritt und fallen mit ihm weg; der Server bleibt unverändert. Ein
+`DEMO_ACCOUNT_PASSWORD` in der Umgebung oder im Vault der Demo wird nicht mehr
+gelesen und kann weg. Danach in diesem Repo `scripts/seed-demo.ts`, seinen Test in
+`tests/db/seed.test.ts` und diesen Abschnitt löschen.
 
 ## Was hier nicht hingehört
 
-- **Echte Daten.** Kein echtes Kind, keine echte Familie, keine echten
-  Beschäftigten. Der Datensatz ist vollständig erfunden.
-- **Echte Maildomains.** Alle Demo-Konten liegen unter
-  `demo.codingforchange.com`, einer Domain, die uns gehört. Die Instanz läuft mit
-  einem echten Resend-Key; eine Adresse `@lebenshilfe.de` würde Post an die
-  Bundesvereinigung schicken.
-- **Produktions-Secrets.** Siehe oben.
+- **Produktions-Secrets und Passwörter.** Siehe oben.
+- **Echte Daten,** solange nicht ausdrücklich anders entschieden: Bisher galt,
+  dass in der Demo keine echten Kinder, Familien oder Beschäftigten stehen.
+  Dass sie jetzt als echte Instanz dient, ändert diese Regel nicht von selbst
+  (Gesundheitsdaten von Minderjährigen, Art. 9 DSGVO).
 
-Die Demo ist öffentlich erreichbar und die Zugangsdaten stehen in diesem
-Dokument — wer die URL kennt, kommt rein. Deshalb `robots.txt: Disallow` und
-`noindex` (siehe `src/app/robots.ts`), und deshalb nur erfundene Daten.
+Die Demo ist öffentlich erreichbar. Deshalb `robots.txt: Disallow` und
+`noindex` (siehe `src/app/robots.ts`).

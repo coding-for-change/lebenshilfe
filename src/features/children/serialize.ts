@@ -1,4 +1,6 @@
+import type { IsoDate } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
+import { entryVersion } from "@/lib/entry-version";
 import type { ChildWithRelations } from "./services";
 
 export type SerializedAssignment = {
@@ -8,7 +10,6 @@ export type SerializedAssignment = {
   weekday: number;
   startTime: string;
   endTime: string;
-  tandem: boolean;
 };
 
 export type SerializedSchedule = {
@@ -20,7 +21,12 @@ export type SerializedSchedule = {
 
 export type SerializedAbsence = {
   id: string;
-  date: string; // YYYY-MM-DD
+  /**
+   * What "Notiz bearbeiten" sends back, so a save after another change of
+   * the note is refused (ChildrenFacade.updateAbsenceNote).
+   */
+  version: string;
+  date: IsoDate;
   note: string | null;
 };
 
@@ -55,8 +61,8 @@ export type SerializedCostBearer = {
 export type SerializedSchoolHoliday = {
   id: string;
   name: string | null;
-  startDate: string; // YYYY-MM-DD
-  endDate: string; // YYYY-MM-DD
+  startDate: IsoDate;
+  endDate: IsoDate;
 };
 
 export type SerializedChildSchool = {
@@ -142,7 +148,6 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
       weekday: a.weekday,
       startTime: a.startTime,
       endTime: a.endTime,
-      tandem: a.tandem,
     })),
     schedules: c.schedules.map((s) => ({
       id: s.id,
@@ -152,6 +157,7 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
     })),
     absences: c.absences.map((a) => ({
       id: a.id,
+      version: entryVersion(a),
       date: formatIsoDateUtc(a.date),
       note: a.note,
     })),

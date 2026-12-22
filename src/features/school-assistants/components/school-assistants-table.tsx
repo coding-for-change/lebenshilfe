@@ -26,9 +26,15 @@ import type { SerializedProfile } from "../serialize";
 type Props = {
   profiles: SerializedProfile[];
   workshops: WorkshopOption[];
+  /** Show "Datenauskunft exportieren" (Hauptadmin only). */
+  canExportData?: boolean;
 };
 
-export function SchoolAssistantsTable({ profiles, workshops }: Props) {
+export function SchoolAssistantsTable({
+  profiles,
+  workshops,
+  canExportData = false,
+}: Props) {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [openProfileId, setOpenProfileId] = useState<string | null>(null);
 
@@ -192,6 +198,7 @@ export function SchoolAssistantsTable({ profiles, workshops }: Props) {
         open={!!openProfile}
         onOpenChange={(next) => !next && setOpenProfileId(null)}
         workshops={workshops}
+        canExportData={canExportData}
       />
     </>
   );

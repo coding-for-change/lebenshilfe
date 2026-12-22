@@ -12,7 +12,9 @@ import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
 import { FlagRow } from "@/components/flag-row";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { DataSubjectExportButton } from "@/features/data-subject-export";
 import type { SerializedProfile } from "../serialize";
+import { SchoolAssistantSickDays } from "./school-assistant-sick-days";
 import { StatusBadge } from "./status-badge";
 import {
   useSchoolAssistantEditor,
@@ -28,6 +30,8 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   workshops: WorkshopOption[];
+  /** Show "Datenauskunft exportieren" (Hauptadmin only). */
+  canExportData?: boolean;
 };
 
 export function SchoolAssistantDetailSheet({
@@ -35,6 +39,7 @@ export function SchoolAssistantDetailSheet({
   open,
   onOpenChange,
   workshops,
+  canExportData = false,
 }: Props) {
   const editor = useSchoolAssistantEditor(profile, workshops);
   const [askSave, setAskSave] = useState(false);
@@ -78,13 +83,22 @@ export function SchoolAssistantDetailSheet({
         }
         footer={
           profile ? (
-            <Button
-              type="submit"
-              form={FORM_ID}
-              disabled={!editor.dirty || editor.saving}
-            >
-              {editor.saving ? "Speichern…" : "Speichern"}
-            </Button>
+            <>
+              {canExportData ? (
+                <DataSubjectExportButton
+                  target={{ profileId: profile.id }}
+                  subjectName={profile.name}
+                  className="md:mr-auto"
+                />
+              ) : null}
+              <Button
+                type="submit"
+                form={FORM_ID}
+                disabled={!editor.dirty || editor.saving}
+              >
+                {editor.saving ? "Speichern…" : "Speichern"}
+              </Button>
+            </>
           ) : null
         }
       >
@@ -95,6 +109,15 @@ export function SchoolAssistantDetailSheet({
             update={editor.update}
             onSubmit={editor.save}
             workshops={workshops}
+          />
+        ) : null}
+        {/* Outside the form: its buttons save the sick days on their own,
+            not the profile. */}
+        {profile ? (
+          <SchoolAssistantSickDays
+            key={`sick-days-${profile.id}`}
+            profileId={profile.id}
+            name={profile.name}
           />
         ) : null}
       </DetailSheet>

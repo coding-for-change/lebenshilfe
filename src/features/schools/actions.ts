@@ -4,6 +4,7 @@ import { serverAction } from "@/lib/server-action";
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth-guards";
+import { auditActor } from "@/lib/audit";
 import { SchoolsFacade } from "./facade";
 import type {
   AssignHolidayPlanInput,
@@ -16,8 +17,8 @@ const CHILDREN_ROUTE = "/admin/children";
 const SB_ROUTE = "/"; // Schulbegleiter landing — holiday banner depends on this.
 
 export const createSchoolAction = serverAction(async (input: SchoolInput) => {
-  await requireAdmin();
-  const created = await SchoolsFacade.create(input);
+  const actor = auditActor(await requireAdmin());
+  const created = await SchoolsFacade.create(actor, input);
   revalidatePath(SCHOOLS_ROUTE);
   revalidatePath(CHILDREN_ROUTE);
   revalidatePath(SB_ROUTE);
@@ -30,8 +31,8 @@ export const createSchoolAction = serverAction(async (input: SchoolInput) => {
 
 export const updateSchoolAction = serverAction(
   async (id: string, input: UpdateSchoolInput) => {
-    await requireAdmin();
-    await SchoolsFacade.update(id, input);
+    const actor = auditActor(await requireAdmin());
+    await SchoolsFacade.update(actor, id, input);
     revalidatePath(SCHOOLS_ROUTE);
     revalidatePath(CHILDREN_ROUTE);
     revalidatePath(SB_ROUTE);
@@ -49,8 +50,8 @@ export const deleteSchoolAction = serverAction(async (id: string) => {
 
 export const assignHolidayPlanAction = serverAction(
   async (input: AssignHolidayPlanInput) => {
-    await requireAdmin();
-    await SchoolsFacade.assignHolidayPlan(input);
+    const actor = auditActor(await requireAdmin());
+    await SchoolsFacade.assignHolidayPlan(actor, input);
     revalidatePath(SCHOOLS_ROUTE);
     revalidatePath(SB_ROUTE);
     return { success: true as const };

@@ -412,6 +412,42 @@ describe("DayQuickAddSection", () => {
       expect(toast.success).toHaveBeenCalledWith("Vertretung aktualisiert.");
     });
 
+    // Clicking the chosen person in the field deselects them, so the field of
+    // an existing Vertretung can be emptied.
+    it("asks for the substitute when the admin empties the field, sends nothing, then saves the new choice", async () => {
+      const { user, onChanged } = renderDay({
+        vertretungen: [vertretungBlock("08:00", "12:00")],
+      });
+
+      await user.click(screen.getByRole("button", { name: "Testperson Zwei" }));
+      await screen.findByText("Vertretung bearbeiten");
+      const field = screen.getByRole("combobox");
+      expect(field).toHaveTextContent("Testperson Zwei");
+      await pick(user, "Testperson Zwei");
+      expect(field).toHaveTextContent("Wer vertritt?");
+      await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+      expect(
+        screen.getByText("Bitte den Vertreter wählen."),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Vertretung bearbeiten")).toBeInTheDocument();
+      expect(actions.updateVertretungAction).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+
+      await pick(user, "Testperson Eins");
+      await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+      expect(actions.updateVertretungAction).toHaveBeenCalledTimes(1);
+      expect(actions.updateVertretungAction).toHaveBeenCalledWith(
+        CHILD_ID,
+        DATE,
+        { substituteProfileId: "profile-1" },
+      );
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Vertretung aktualisiert.");
+    });
+
     it("keeps the Vertretung's popover open with the server's refusal", async () => {
       const { user, onChanged } = renderDay({
         vertretungen: [vertretungBlock("08:00", "12:00")],

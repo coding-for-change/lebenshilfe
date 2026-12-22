@@ -22,6 +22,7 @@ import {
   saveAbsenceAction,
   updateVertretungAction,
 } from "../../actions";
+import { SUBSTITUTE_REQUIRED } from "../../schemas";
 import type {
   SerializedAbsence,
   SerializedAssignment,
@@ -306,6 +307,11 @@ function VertretungChip({
   }, [open, initialSubstituteProfileId]);
 
   async function handleSave() {
+    // The field can be emptied: clicking the chosen person again deselects it.
+    if (!substituteProfileId) {
+      setError(SUBSTITUTE_REQUIRED);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -523,7 +529,7 @@ function DayVertretungForm({
 
   async function handleSave() {
     if (!substituteProfileId) {
-      setError("Bitte den Vertreter wählen.");
+      setError(SUBSTITUTE_REQUIRED);
       return;
     }
     setBusy(true);

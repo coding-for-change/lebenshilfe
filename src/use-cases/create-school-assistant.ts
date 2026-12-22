@@ -59,7 +59,9 @@ export async function createSchoolAssistantUseCase(
     );
     return { name: profile.name, invitationSent: false };
   }
-  // Who invited whom, by reference only (no email/PII).
+  // Who invited whom, by reference only (no email/PII). Only for a mail that
+  // went out; the audit record USER_INVITED is written with the invitation
+  // row, before the mail, so it stays when the mail fails.
   logBusinessEvent("USER_INVITED", {
     role: Role.SCHOOL_ASSISTANT,
     invitationId: invitation.id,

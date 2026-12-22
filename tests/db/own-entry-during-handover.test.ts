@@ -214,6 +214,26 @@ describeDb("an own entry saved while its month is being handed over", () => {
     expect(await allButReports()).toEqual(before);
   });
 
+  it("withdrawing an own sick day waits for the hand-over, then is refused, and the sick day stays", async () => {
+    const sickDay = await signedEntry({
+      userId: sb.id,
+      type: EventType.SICK,
+      startTime: null,
+      endTime: null,
+      date: MONDAY,
+    });
+    actAs(sb);
+    const before = await allButReports();
+
+    const { outcome, result } = await whileHeld(handOverNovember, () =>
+      deleteEventAction(sickDay.id),
+    );
+
+    expect(outcome).toBe("waiting");
+    expect(result).toEqual(LOCKED);
+    expect(await allButReports()).toEqual(before);
+  });
+
   it("undoing an own Vertretung waits for the hand-over, then is refused, and the Vertretung stays", async () => {
     actAs(sb);
     ok(

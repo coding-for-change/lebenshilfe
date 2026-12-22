@@ -814,7 +814,7 @@ describe("person export: data.json", () => {
       mode: "in-place",
       changes: {
         endTime: { from: "12:00", to: "12:30" },
-        userId: { from: USER_ID, to: "Schulbegleitung" },
+        userId: { from: USER_ID, to: "Schulbegleiter" },
       },
       changedWithoutContent: ["note"],
     });
@@ -1093,7 +1093,7 @@ describe("child export: data.json", () => {
     expect(details[0]).toEqual({
       mode: "in-place",
       changes: {
-        userId: { from: "Schulbegleitung", to: "Schulbegleitung" },
+        userId: { from: "Schulbegleiter", to: "Schulbegleiter" },
       },
       changedWithoutContent: ["note"],
     });
@@ -1105,7 +1105,7 @@ describe("child export: data.json", () => {
         endTime: "12:00",
         childId: "child-mia",
         poolId: null,
-        userId: "Schulbegleitung",
+        userId: "Schulbegleiter",
         hasNote: true,
         signed: true,
         replacesEventId: null,
@@ -1117,7 +1117,7 @@ describe("child export: data.json", () => {
     expect(details[3]).toMatchObject({
       format: "pdf",
       entryCount: 7,
-      schulbegleiterUserIds: ["Schulbegleitung", "Schulbegleitung"],
+      schulbegleiterUserIds: ["Schulbegleiter", "Schulbegleiter"],
       files: [{ sha256: "abc", sizeBytes: 1 }],
     });
   });
@@ -1188,6 +1188,9 @@ describe("DataSubjectExportFacade: ZIP", () => {
     expect(readme).toContain("Nicht jede Notiz stammt von der Person selbst.");
     // A role in the audit records comes with its name.
     expect(readme).toContain('("rolleBezeichnung", z. B. "Hauptadmin")');
+    // Another person in a record's details is named as data.json names them.
+    expect(readme).toContain('("Schulbegleiter" bzw. "Kind")');
+    expect(readme).not.toContain('"Schulbegleitung"');
   });
 
   it("records the export with subject, counts and the SHA-256 of the ZIP, no content", async () => {
@@ -1302,6 +1305,10 @@ describe("DataSubjectExportFacade: ZIP", () => {
     expect(result.file.filename).toMatch(
       /^Datenauskunft_Kind_Mia_Muster_\d{4}-\d{2}-\d{2}\.zip$/,
     );
+    // Another person in a record's details is named as data.json names them.
+    const readme = strFromU8(zip["LIESMICH.txt"]);
+    expect(readme).toContain('"Schulbegleiter" statt ihrer Kennung');
+    expect(readme).not.toContain('"Schulbegleitung"');
     expect(services.downloadSignatureFiles).not.toHaveBeenCalled();
     const [entry] = vi.mocked(services.insertExportAuditRecord).mock.calls[0];
     expect(entry).toMatchObject({
@@ -1559,7 +1566,32 @@ describe("exportedAuditDetails", () => {
         { profileId: "profile-other" },
         own,
       ),
-    ).toEqual({ profileId: "Schulbegleitung" });
+    ).toEqual({ profileId: "Schulbegleiter" });
+  });
+
+  it("calls another Schulbegleiter by the same word it shows as the role's name", () => {
+    // One word for one role: the name beside the code SCHOOL_ASSISTANT and
+    // what stands in for another Schulbegleiter's user or profile ID.
+    const roleName = exportedAuditDetails(
+      "USER_INVITED",
+      { role: "SCHOOL_ASSISTANT" },
+      own,
+    )?.roleBezeichnung;
+    expect(roleName).toBe("Schulbegleiter");
+    expect(
+      exportedAuditDetails(
+        "ENTRY_CREATED",
+        { entry: { userId: OTHER_SB_ID } },
+        own,
+      ),
+    ).toEqual({ entry: { userId: roleName } });
+    expect(
+      exportedAuditDetails(
+        "DATA_SUBJECT_EXPORT_GENERATED",
+        { profileId: "profile-other" },
+        own,
+      ),
+    ).toEqual({ profileId: roleName });
   });
 
   it("shows an admin's change of a sick-day note with its date and whether there was and is a note, never a note", () => {

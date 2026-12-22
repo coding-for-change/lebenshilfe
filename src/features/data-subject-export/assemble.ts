@@ -196,8 +196,8 @@ function pick(details: unknown, keys: string[]): Record<string, unknown> {
 // - "counts": an object of numbers only.
 // - "schulbegleitung", "profil", "kind": the user ID of a Schulbegleiter, the
 //   ID of a Schulbegleiter profile, the ID of a child. The subject's own ID
-//   stays; anyone else's is replaced with their role, so the export names no
-//   other person by ID.
+//   stays; anyone else's is replaced with their role ("Schulbegleiter",
+//   "Kind"), so the export names no other person by ID.
 // - "rolle": a role code (OWNER, ADMIN, SCHOOL_ASSISTANT), copied like
 //   "value". Beside it goes the name users read (roleName), in a field named
 //   after it with "Bezeichnung" appended: `role` gets `roleBezeichnung`. The
@@ -222,7 +222,9 @@ type OwnIds = {
   childId: string | null;
 };
 
-const SCHULBEGLEITUNG = "Schulbegleitung";
+// What stands in for another person's ID. Another Schulbegleiter gets the
+// role's name, the same word the export shows beside the role's code.
+const SCHULBEGLEITER = ROLE_LABELS.SCHOOL_ASSISTANT;
 const KIND = "Kind";
 
 const fromTo = (rule: DetailRule): DetailRule => ({ from: rule, to: rule });
@@ -452,9 +454,9 @@ function applyRule(value: unknown, rule: DetailRule, own: OwnIds): unknown {
           )
         : undefined;
     case "schulbegleitung":
-      return ownOrRole(value, own.userId, SCHULBEGLEITUNG);
+      return ownOrRole(value, own.userId, SCHULBEGLEITER);
     case "profil":
-      return ownOrRole(value, own.profileId, SCHULBEGLEITUNG);
+      return ownOrRole(value, own.profileId, SCHULBEGLEITER);
     case "kind":
       return ownOrRole(value, own.childId, KIND);
     default: {
@@ -479,7 +481,7 @@ function applyRule(value: unknown, rule: DetailRule, own: OwnIds): unknown {
 /**
  * The `details` of an audit record as an export shows them: only the fields
  * listed for its action (DETAIL_RULES), other people's IDs replaced with
- * their role ("Schulbegleitung", "Kind"), and each role code with its name
+ * their role ("Schulbegleiter", "Kind"), and each role code with its name
  * beside it ("Hauptadmin"). null when the record has none; an
  * empty object for an action without listed fields.
  */

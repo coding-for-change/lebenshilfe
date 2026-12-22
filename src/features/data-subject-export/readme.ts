@@ -15,7 +15,7 @@ const FORMATS = `Formate
   (z. B. art "WORK" = "Arbeitszeit").
 - "id", "objektId", "ersetztEintrag" und IDs in "details" sind interne
   Kennungen der Anwendung. Kennungen anderer Personen sind nicht enthalten:
-  In "details" steht an ihrer Stelle die Rolle ("Schulbegleitung" bzw.
+  In "details" steht an ihrer Stelle die Rolle ("Schulbegleiter" bzw.
   "Kind").
 - Leere Werte stehen als null.`;
 
@@ -31,7 +31,7 @@ const PROTOCOL = `protokoll
   wie Notizen sind im Protokoll nie gespeichert. Die Rolle eines
   Benutzerkontos steht dort ebenfalls mit Code und Bezeichnung (z. B.
   "role" und "roleBezeichnung"). Kommt in diesen Angaben eine andere Person
-  vor, steht dort ihre Rolle ("Schulbegleitung" bzw. "Kind"), nicht ihre
+  vor, steht dort ihre Rolle ("Schulbegleiter" bzw. "Kind"), nicht ihre
   Kennung.`;
 
 const NOT_INCLUDED = `- Daten, die bereits gelöscht wurden und nicht mehr gespeichert sind.
@@ -254,7 +254,7 @@ Daten anderer Personen (Art. 15 Abs. 4 DSGVO)
   Kindes.
 - Protokoll: Wer gehandelt hat, ist nur mit der Rolle angegeben, nicht mit
   Name oder Kennung. Auch in den Angaben eines Vorgangs stehen andere
-  Personen nur mit ihrer Rolle: "Schulbegleitung" statt ihrer Kennung,
+  Personen nur mit ihrer Rolle: "Schulbegleiter" statt ihrer Kennung,
   "Kind" für ein anderes Kind.
 - Anträge, deren eingegebener Name keinem Kind zugeordnet wurde, sind nicht
   enthalten, weil sie nicht sicher diesem Kind zugeordnet werden können.

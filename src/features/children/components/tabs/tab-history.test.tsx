@@ -5,7 +5,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, {
+  PointerEventsCheckLevel,
+} from "@testing-library/user-event";
 import {
   afterAll,
   afterEach,
@@ -536,22 +538,23 @@ describe("TabHistory: adding an entry", () => {
     for (const registered of [SAM, ALEX]) {
       expect(
         screen.getByRole("option", { name: registered.name }),
-      ).not.toHaveAttribute("aria-disabled");
+      ).not.toHaveAttribute("aria-disabled", "true");
     }
 
-    // A click on them picks nobody.
+    // A click on them picks nobody, and the list stays open.
     await user.click(pending);
+    expect(pending).toBeInTheDocument();
     expect(person).toHaveTextContent("Bitte wählen...");
 
-    // The keyboard passes over them: Sam, then Alex.
+    // The keyboard passes over them: Sam is highlighted first, then Alex.
+    const highlighted = () =>
+      screen
+        .getAllByRole("option")
+        .filter((option) => option.getAttribute("aria-selected") === "true")
+        .map((option) => option.textContent);
+    expect(highlighted()).toEqual([SAM.name]);
     await user.keyboard("{ArrowDown}");
-    await waitFor(() =>
-      expect(screen.getByRole("option", { name: SAM.name })).toHaveFocus(),
-    );
-    await user.keyboard("{ArrowDown}");
-    await waitFor(() =>
-      expect(screen.getByRole("option", { name: ALEX.name })).toHaveFocus(),
-    );
+    expect(highlighted()).toEqual([ALEX.name]);
     await user.keyboard("{Enter}");
     expect(person).toHaveTextContent(ALEX.name);
 
@@ -622,15 +625,20 @@ describe("TabHistory: a new entry starts with the planned Schulbegleiter", () =>
   });
 
   /**
-   * Opens "Eintrag" at noon in Berlin on `today` (a new entry starts on
-   * today's date) and returns the dialog.
+   * Opens "Eintrag" of `plan` (by default `plannedChild`) at noon in Berlin
+   * on `today` (a new entry starts on today's date) and returns the dialog.
    */
   async function openAdd(
     today: string,
     {
       offered = OFFERED,
       events = [],
-    }: { offered?: SchoolAssistantOption[]; events?: HistoryEvent[] } = {},
+      plan = plannedChild,
+    }: {
+      offered?: SchoolAssistantOption[];
+      events?: HistoryEvent[];
+      plan?: SerializedChild;
+    } = {},
   ) {
     vi.useFakeTimers({
       toFake: ["Date"],
@@ -643,7 +651,7 @@ describe("TabHistory: a new entry starts with the planned Schulbegleiter", () =>
     });
     render(
       <TabHistory
-        child={plannedChild}
+        child={plan}
         schoolAssistantOptions={offered}
       />,
     );
@@ -709,25 +717,42 @@ describe("TabHistory: a new entry starts with the planned Schulbegleiter", () =>
     expect(person(add)).toHaveTextContent(CEM.name);
   });
 
+  // The field is required, but no native control stands behind it: the
+  // form's own check refuses the save.
   it("opens with nobody when several people are planned that day, and saves nothing until one is picked", async () => {
-    const { add } = await openAdd(WED);
+    const { user, add } = await openAdd(WED);
 
     expect(person(add)).toHaveTextContent("Bitte wählen...");
+    expect(person(add)).toBeRequired();
     fireEvent.change(within(add).getByLabelText("Von"), {
       target: { value: "08:00" },
     });
     fireEvent.change(within(add).getByLabelText("Bis"), {
       target: { value: "12:00" },
     });
-    fireEvent.submit(
-      within(add).getByRole("button", { name: "Speichern" }).closest("form")!,
-    );
+    await user.click(within(add).getByRole("button", { name: "Speichern" }));
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith("Benutzer auswählen."),
     );
     expect(createEntry).not.toHaveBeenCalled();
     expect(add).toBeVisible();
+  });
+
+  // A pool's Schulbegleiter don't count, and its Zuweisungen are not kept on
+  // the child: a pool child without its own starts with nobody, on any day.
+  it("opens with nobody for a pool child without Zuweisungen of its own", async () => {
+    const poolChild = {
+      ...child,
+      pool: { id: "pool-1", name: "Pool Nord" },
+      assignments: [],
+      vertretungen: [],
+    } as unknown as SerializedChild;
+    const { add } = await openAdd(MON, { plan: poolChild });
+
+    expect(person(add)).toHaveTextContent("Bitte wählen...");
+    pickDate(add, TUE);
+    expect(person(add)).toHaveTextContent("Bitte wählen...");
   });
 
   it("opens with nobody when the planned person's invitation is open", async () => {
@@ -773,26 +798,114 @@ describe("TabHistory: a new entry starts with the planned Schulbegleiter", () =>
     });
   });
 
+  // A click on the person already shown is a choice too: they stay, and the
+  // field is not cleared.
   it("keeps the planned person when the admin picks them by hand", async () => {
     const { user, add } = await openAdd(MON);
 
     await pickPerson(user, add, ANNA.name);
+    expect(person(add)).toHaveTextContent(ANNA.name);
     pickDate(add, TUE);
 
     expect(person(add)).toHaveTextContent(ANNA.name);
   });
 
-  // The list reports no change when the person shown is picked again, so
-  // closing it counts as that pick.
-  it("keeps the person shown once the admin opened the list and closed it", async () => {
+  // Decided 2026-12-22: only a click or Enter on a name is a choice.
+  // Opening the list and closing it without one is none, so the person
+  // still follows the date.
+  it("still follows the date after the list was opened and closed with Escape", async () => {
     const { user, add } = await openAdd(MON);
 
     await user.click(person(add));
     await screen.findByRole("option", { name: BEN.name });
     await user.keyboard("{Escape}");
+    expect(screen.queryByRole("option")).toBeNull();
+    expect(person(add)).toHaveTextContent(ANNA.name);
     pickDate(add, TUE);
 
-    expect(person(add)).toHaveTextContent(ANNA.name);
+    expect(person(add)).toHaveTextContent(BEN.name);
+  });
+
+  it("still follows the date after the list was closed by a click outside it", async () => {
+    const { add } = await openAdd(MON);
+    // The open list blocks the pointer on the rest of the page, as a
+    // select's does: a click there only closes the list.
+    const user = userEvent.setup({
+      pointerEventsCheck: PointerEventsCheckLevel.Never,
+    });
+
+    await user.click(person(add));
+    await screen.findByRole("option", { name: BEN.name });
+    // The dialog is hidden from the accessibility tree while the list is
+    // open, so its title is found by its text.
+    await user.click(within(add).getByText("Neuen Eintrag hinzufügen"));
+    await waitFor(() => expect(screen.queryByRole("option")).toBeNull());
+    pickDate(add, TUE);
+
+    expect(person(add)).toHaveTextContent(BEN.name);
+  });
+
+  // The list keeps the focus while it is open, as a select's does: Tab
+  // neither chooses nor leaves it.
+  it("still follows the date after Tab and Escape in the open list", async () => {
+    const { user, add } = await openAdd(MON);
+
+    await user.click(person(add));
+    const search = await screen.findByPlaceholderText("Suchen…");
+    await user.tab();
+    expect(search).toHaveFocus();
+    await user.keyboard("{Escape}");
+    pickDate(add, TUE);
+
+    expect(person(add)).toHaveTextContent(BEN.name);
+  });
+
+  // The list opens on the person shown, not on the first name (Anna), so
+  // Enter confirms them.
+  it("keeps the person shown once the admin confirms them with Enter", async () => {
+    const { user, add } = await openAdd(TUE);
+
+    await user.click(person(add));
+    expect(
+      await screen.findByRole("option", { name: BEN.name, selected: true }),
+    ).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("option")).toBeNull();
+    expect(person(add)).toHaveTextContent(BEN.name);
+    pickDate(add, MON);
+
+    expect(person(add)).toHaveTextContent(BEN.name);
+  });
+
+  it("keeps another person the admin highlights and chooses with Enter", async () => {
+    const { user, add } = await openAdd(MON);
+
+    await user.click(person(add));
+    await screen.findByRole("option", { name: ANNA.name, selected: true });
+    // Anna, Ben, Cem: one down is Ben.
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(person(add)).toHaveTextContent(BEN.name);
+    pickDate(add, THU);
+
+    expect(person(add)).toHaveTextContent(BEN.name);
+    expect(await save(user, add)).toMatchObject({
+      profileId: BEN.id,
+      date: THU,
+    });
+  });
+
+  it("finds a person by name in the list's search", async () => {
+    const { user, add } = await openAdd(MON);
+
+    await user.click(person(add));
+    await user.type(await screen.findByPlaceholderText("Suchen…"), "cem");
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([CEM.name]);
+    await user.keyboard("{Enter}");
+    pickDate(add, TUE);
+
+    expect(person(add)).toHaveTextContent(CEM.name);
   });
 
   it("still follows the date after the list was closed with nobody shown", async () => {

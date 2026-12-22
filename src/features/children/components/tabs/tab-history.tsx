@@ -55,7 +55,10 @@ import { plannedSchoolAssistant } from "../../planned-assistant";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
 import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
-import type { SchoolAssistantOption } from "../calendar/school-assistant-combobox";
+import {
+  SchoolAssistantCombobox,
+  type SchoolAssistantOption,
+} from "../calendar/school-assistant-combobox";
 import { isBilledEntryType } from "../../billed-entries";
 import { holidayOn, holidayRefusal } from "@/lib/school-holiday";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
@@ -294,11 +297,14 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     endTime: "",
     note: "",
   });
-  // A new entry's Schulbegleiter, as the admin picked them from
-  // schoolAssistantOptions; null until they pick one by hand. Until then the
-  // entry is for the person the child's plan names for its date, and follows
-  // the date when it changes (plannedSchoolAssistant). A pick by hand stays.
-  // An edit keeps the entry's own person.
+  // A new entry's Schulbegleiter, as the admin chose them in the list
+  // "Mitarbeiter"; null until they choose one. Until then the entry is for
+  // the person the child's plan names for its date, and follows the date
+  // when it changes (plannedSchoolAssistant). A choice is a click on a name,
+  // or Enter on the highlighted one, also on the person already shown; it
+  // stays when the date changes. Opening the list and closing it without a
+  // choice (Escape, a click outside) is none. An edit keeps the entry's own
+  // person.
   const [pickedProfileId, setPickedProfileId] = useState<string | null>(null);
   const profileId =
     pickedProfileId ??
@@ -822,43 +828,20 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                     </p>
                   </>
                 ) : (
-                  <Select
-                    value={profileId}
-                    onValueChange={setPickedProfileId}
-                    // Closing the list keeps the person it shows, as picked
-                    // by hand: the list reports no change when the admin
-                    // picks the person already shown. With nobody shown, the
-                    // person still follows the date.
-                    onOpenChange={(open) => {
-                      if (!open) {
-                        setPickedProfileId(
-                          (picked) => picked ?? (profileId || null),
-                        );
-                      }
-                    }}
+                  // A Schulbegleiter whose invitation is open has no account,
+                  // so nobody could confirm the entry: listed, but not
+                  // selectable (decided 2026-12-22). The server refuses them
+                  // too. Saving without a person is refused in handleSubmit.
+                  <SchoolAssistantCombobox
+                    id="entry-person"
+                    options={schoolAssistantOptions}
+                    value={profileId || null}
+                    onChange={setPickedProfileId}
+                    placeholder="Bitte wählen..."
                     required
-                  >
-                    <SelectTrigger id="entry-person">
-                      <SelectValue placeholder="Bitte wählen..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {/* A Schulbegleiter whose invitation is open has no
-                          account, so nobody could confirm the entry: shown,
-                          but not selectable (decided 2026-12-22). The server
-                          refuses them too. */}
-                      {schoolAssistantOptions.map((opt) => (
-                        <SelectItem
-                          key={opt.id}
-                          value={opt.id}
-                          disabled={opt.invitationOpen}
-                        >
-                          {opt.invitationOpen
-                            ? `${opt.name} (Einladung offen)`
-                            : opt.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    disableInvited
+                    modal
+                  />
                 )}
               </div>
               <div className="flex flex-col gap-2">

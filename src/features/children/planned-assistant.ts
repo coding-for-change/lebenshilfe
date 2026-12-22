@@ -32,7 +32,8 @@ type OfferedPerson = { id: string; invitationOpen?: boolean };
  * 4. No valid date, or nobody planned that day: the child's only
  *    Schulbegleiter across all its Zuweisungen, if it has exactly one.
  * 5. (The form's part, TabHistory) The person follows the date until the
- *    admin picks one by hand; an edit keeps the entry's own person.
+ *    admin chooses one in the list: a click or Enter on a name, also on the
+ *    person shown. An edit keeps the entry's own person.
  * 6. Only a person the form offers and lets the admin pick (`offered`):
  *    nobody else, and nobody instead.
  *

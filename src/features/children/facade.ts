@@ -583,6 +583,9 @@ const SCHEDULE_NOT_FOUND =
 const ASSIGNMENT_NOT_FOUND =
   "Zuweisung nicht gefunden. Bitte die Ansicht neu laden.";
 
+const VERTRETUNG_NOT_FOUND =
+  "Vertretung nicht gefunden. Bitte die Ansicht neu laden.";
+
 // The Schulbegleiter picked for a Zuweisung or Vertretung was deleted since
 // the calendar was loaded (#449).
 const PLANNED_PERSON_NOT_FOUND =
@@ -920,7 +923,7 @@ export const ChildrenFacade = {
     });
   },
 
-  // A substitute deleted meanwhile is refused (#449).
+  // A Vertretung or a substitute deleted meanwhile is refused (#449).
   async updateVertretung(
     childId: string,
     date: string,
@@ -932,17 +935,22 @@ export const ChildrenFacade = {
       if (!(await lockProfileForPlan(parsed.substituteProfileId, tx))) {
         throw new UserError(PLANNED_PERSON_NOT_FOUND);
       }
-      await updateVertretungSubstituteForDate(
+      const updated = await updateVertretungSubstituteForDate(
         childId,
         day,
         parsed.substituteProfileId,
         tx,
       );
+      if (!updated) throw new UserError(VERTRETUNG_NOT_FOUND);
     });
   },
 
   async deleteVertretung(childId: string, date: string) {
-    await deleteVertretungByChildAndDate(childId, parseValidIsoDate(date));
+    const deleted = await deleteVertretungByChildAndDate(
+      childId,
+      parseValidIsoDate(date),
+    );
+    if (!deleted) throw new UserError(VERTRETUNG_NOT_FOUND);
   },
 
   async listVertretungenForUserAsSubstitute(

@@ -54,23 +54,35 @@ export async function createVertretungBlocks(
   });
 }
 
+/**
+ * Hands every block of the child's Vertretung on `date` to the substitute.
+ * False when the child has no Vertretung on that date (deleted meanwhile).
+ */
 export async function updateVertretungSubstituteForDate(
   childId: string,
   date: Date,
   substituteProfileId: string,
   db: Db = prisma,
-) {
-  await db.childVertretung.updateMany({
+): Promise<boolean> {
+  const { count } = await db.childVertretung.updateMany({
     where: { childId, date },
     data: { substituteProfileId },
   });
+  return count > 0;
 }
 
+/**
+ * Deletes every block of the child's Vertretung on `date`. False when there
+ * is none (deleted meanwhile); nothing is deleted then.
+ */
 export async function deleteVertretungByChildAndDate(
   childId: string,
   date: Date,
-) {
-  await prisma.childVertretung.deleteMany({ where: { childId, date } });
+): Promise<boolean> {
+  const { count } = await prisma.childVertretung.deleteMany({
+    where: { childId, date },
+  });
+  return count > 0;
 }
 
 /**

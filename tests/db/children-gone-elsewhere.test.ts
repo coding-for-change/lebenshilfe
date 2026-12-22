@@ -7,6 +7,7 @@ import {
   createVertretungAction,
   deleteAbsenceAction,
   deleteAssignmentAction,
+  deleteVertretungAction,
   updateAssignmentAction,
   updateVertretungAction,
 } from "@/features/children/actions";
@@ -19,15 +20,17 @@ import {
   createUser,
   createVertretung,
   databaseSnapshot,
+  dateOnly,
   describeDb,
+  ok,
   resetDatabase,
   whileHeld,
 } from "./helpers";
 
 // #449: an admin works on a page that is out of date. What they change was
 // deleted meanwhile, in another tab or by another admin: a Zuweisung, a sick
-// day, the Schulbegleiter they pick for a Zuweisung or Vertretung, or the
-// child itself. The action answers with a message and changes nothing, as
+// day, a Vertretung, the Schulbegleiter they pick for a Zuweisung or
+// Vertretung, or the child itself. The action answers with a message and changes nothing, as
 // the Stundenplan does (children-stundenplan-vertretungen.test.ts), instead
 // of failing on the database and showing the app's generic error.
 //
@@ -44,6 +47,8 @@ const ASSIGNMENT_GONE =
   "Zuweisung nicht gefunden. Bitte die Ansicht neu laden.";
 const SICK_DAY_GONE =
   "Krankheitstag nicht gefunden. Bitte die Ansicht neu laden.";
+const VERTRETUNG_GONE =
+  "Vertretung nicht gefunden. Bitte die Ansicht neu laden.";
 const PERSON_GONE =
   "Der ausgewählte Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden.";
 const CHILD_GONE = "Kind nicht gefunden.";
@@ -63,7 +68,20 @@ async function goneFixture() {
   await createVertretung(child.id, substitute.profile.id, {
     date: NEXT_MONDAY,
   });
-  return { child, assignment, absence, other: other.profile };
+  return {
+    child,
+    assignment,
+    absence,
+    substitute: substitute.profile,
+    other: other.profile,
+  };
+}
+
+/** Deletes the child's Vertretung on Monday 9 November, every block of it. */
+function removeVertretung(f: GoneFixture, db: Db) {
+  return db.childVertretung.deleteMany({
+    where: { childId: f.child.id, date: dateOnly(NEXT_MONDAY) },
+  });
 }
 
 type GoneFixture = Awaited<ReturnType<typeof goneFixture>>;
@@ -97,6 +115,21 @@ const GONE: {
     remove: (f, db) => db.childAbsence.delete({ where: { id: f.absence.id } }),
     call: (f) => deleteAbsenceAction(f.absence.id),
     error: SICK_DAY_GONE,
+  },
+  {
+    what: "changing a Vertretung that is gone",
+    remove: removeVertretung,
+    call: (f) =>
+      updateVertretungAction(f.child.id, NEXT_MONDAY, {
+        substituteProfileId: f.other.id,
+      }),
+    error: VERTRETUNG_GONE,
+  },
+  {
+    what: "deleting a Vertretung that is gone",
+    remove: removeVertretung,
+    call: (f) => deleteVertretungAction(f.child.id, NEXT_MONDAY),
+    error: VERTRETUNG_GONE,
   },
   {
     what: "a new Zuweisung for a Schulbegleiter who is gone",
@@ -212,5 +245,21 @@ describeDb("children: a record deleted elsewhere (#449)", () => {
         expect(result).toEqual({ ok: false, error });
       },
     );
+  });
+
+  // A Vertretung is found by what the change counts. A change that leaves
+  // it as it was still counts it as there.
+  it("keeps a Vertretung handed to the substitute it already has", async () => {
+    const f = await goneFixture();
+    actAs(admin);
+    const before = await databaseSnapshot();
+
+    ok(
+      await updateVertretungAction(f.child.id, NEXT_MONDAY, {
+        substituteProfileId: f.substitute.id,
+      }),
+    );
+
+    expect(await databaseSnapshot()).toEqual(before);
   });
 });

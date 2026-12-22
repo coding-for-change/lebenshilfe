@@ -201,7 +201,9 @@ function pick(details: unknown, keys: string[]): Record<string, unknown> {
 // - "rolle": a role code (OWNER, ADMIN, SCHOOL_ASSISTANT), copied like
 //   "value". Beside it goes the name users read (roleName), in a field named
 //   after it with "Bezeichnung" appended: `role` gets `roleBezeichnung`. The
-//   name comes from the code, never from the record.
+//   name comes from the code, never from the record. No other field of the
+//   same object may be listed under that name, or one would overwrite the
+//   other.
 // - an object: a nested object, with a rule per field.
 // A rule applies to each element of a list.
 type DetailRule =

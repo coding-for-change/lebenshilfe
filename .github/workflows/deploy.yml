@@ -30,9 +30,11 @@ env:
   # The Docker registry of the infrastructure, the same for every project
   REGISTRY: docker-registry.codingforchange.com
 
-# One run at a time, newer pushes wait instead of cancelling a deploy that is under way
+# One run at a time, newer pushes wait instead of cancelling a deploy that is under way.
+# A run outside main (which the main-only job refuses) gets its own group, so it can't
+# take the place of a deploy from main that is waiting in the queue.
 concurrency:
-  group: deploy-production
+  group: ${{ github.ref == 'refs/heads/main' && 'deploy-production' || format('deploy-refused-{0}', github.ref) }}
   cancel-in-progress: false
 
 permissions:

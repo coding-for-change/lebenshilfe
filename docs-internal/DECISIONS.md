@@ -780,7 +780,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-18
 - **Decision:** The hardening stack was merged in an agreed order: each pull request only with green CI and an independent review with no red or orange (blocking) findings left, and with CI on main green before the next merge. This covered only that stack. Deploys were paused during the merge, with one deploy at the end, so that [#380] and [#387] reach production together.
 - **Why:** Each merge would otherwise have been a production deploy with migrations and visible changes.
-- **Status:** The stack was merged on 2026-12-19. Deploys are still paused; the final deploy happens together with the developer.
+- **Status:** The stack was merged on 2026-12-19 and has been deployed since. Deploys still happen only together with the developer; between them the Deploy workflow stays disabled.
 
 ### Production deploys only from main
 

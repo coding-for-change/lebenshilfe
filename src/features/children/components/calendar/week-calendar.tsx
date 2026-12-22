@@ -126,13 +126,16 @@ export function KinderWeekCalendar({
   }, [workEvents]);
 
   // Hour grid is schedules only — assignments and absences are whole-day
-  // and live in the day-header chips, not the time grid.
+  // and live in the day-header chips, not the time grid. The events keep the
+  // Stundenplan's own hours, also outside 06:00–21:00. The blocks cut them at
+  // the edge of the grid only to draw them (useBlockDrag); a move and the
+  // check of the Einsätze use the real ones.
   const stacked = useMemo(() => {
     const stackable: CalendarEvent[] = schedules.map((s) => ({
       layer: "schedule",
       weekday: s.weekday,
-      startHour: clampHours(parseTime(s.startTime)),
-      endHour: clampHours(parseTime(s.endTime)),
+      startHour: parseTime(s.startTime),
+      endHour: parseTime(s.endTime),
       id: s.id,
       label: "Stundenplan",
       sublabel: `${s.startTime}–${s.endTime}`,

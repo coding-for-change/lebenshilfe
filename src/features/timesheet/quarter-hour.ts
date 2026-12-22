@@ -1,7 +1,35 @@
 import { match } from "ts-pattern";
-import { shiftTime } from "@/lib/dates";
+import { shiftTime, timeToMinutes } from "@/lib/dates";
 
 export type QuarterHourHint = { label: string; billed: string };
+
+/** Which quarter hours apply: before the start, after the end. */
+export type QuarterHours = { before: boolean; after: boolean };
+
+type TimeSpan = { startTime: string; endTime: string };
+
+/**
+ * The quarter hours that one block of a child's day gets. The export adds
+ * them once per day, never per block: the Vorviertelstunde before the day's
+ * earliest start, the Nachviertelstunde after its latest end. So an approved
+ * quarter hour goes only to a block that holds that end of the day.
+ * `dayBlocks` are all of the day's blocks, `block` among them.
+ */
+export function quarterHoursOfBlock(
+  approved: QuarterHours,
+  dayBlocks: readonly TimeSpan[],
+  block: TimeSpan,
+): QuarterHours {
+  const start = timeToMinutes(block.startTime);
+  const end = timeToMinutes(block.endTime);
+  return {
+    before:
+      approved.before &&
+      dayBlocks.every((b) => timeToMinutes(b.startTime) >= start),
+    after:
+      approved.after && dayBlocks.every((b) => timeToMinutes(b.endTime) <= end),
+  };
+}
 
 /**
  * Display-only Vor-/Nachviertelstunde hint: the label plus the billed span (the

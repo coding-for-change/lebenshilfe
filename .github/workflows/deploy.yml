@@ -4,8 +4,12 @@ name: Deploy
 # (starts the inactive blue/green slot, waits for the health check, switches Caddy). The server side (compose file, secrets, Caddy) lives in infra-v2,
 # role `lebenshilfe`.
 #
-# Until DNS points at the new server, a deploy lands on the rehearsal address
-# lebenshilfe-new.codingforchange.com. The old VPS (lebenshilfe.codingforchange.com)
+# Production deploys run only from main: on a push to main, or when started by hand on
+# main. A run started by hand on any other branch or on a tag fails in its first job and
+# builds and deploys nothing. The deploy job also runs in the GitHub environment
+# `production`, whose branch rule (in the repository settings) allows only main.
+#
+# The app's domain points at the infra-v2 server, so every deploy goes live. The old VPS
 # gets no new versions any more.
 #
 # Secrets:
@@ -35,8 +39,25 @@ permissions:
   contents: read
 
 jobs:
+  # Ends a run outside main visibly, before anything is built or pushed.
+  main-only:
+    name: Check that the run is on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Refuse any branch or tag but main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Production deploys run only from main. This run is on $GITHUB_REF."
+          exit 1
+
   build:
     name: Build and push the image
+    needs: main-only
+    # Checked here too, so no image is built from another branch even if the job above
+    # changes. This job stays outside the `production` environment: a required approval
+    # there would then be asked twice per deploy, and only the deploy job puts an image live.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Check out the code
@@ -71,6 +92,10 @@ jobs:
   deploy:
     name: Deploy
     needs: build
+    if: github.ref == 'refs/heads/main'
+    # Protected environment (repository settings): its branch rule allows only main, and it
+    # can require an approval before the deploy starts.
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The deploy runs in the private repo infra-v2 (workflow deploy-dispatch.yml): this job

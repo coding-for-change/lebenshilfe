@@ -782,6 +782,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Each merge would otherwise have been a production deploy with migrations and visible changes.
 - **Status:** The stack was merged on 2026-12-19. Deploys are still paused; the final deploy happens together with the developer.
 
+### Production deploys only from main
+
+- **Date:** 2026-12-22
+- **Decision:** The developer decided that the Deploy workflow builds and deploys only from `main`: on a push to `main`, or when started by hand on `main`. Started by hand on any other branch or on a tag, its first job fails with "Production deploys run only from main." and nothing is built, pushed or deployed. The deploy job runs in the protected GitHub environment `production`, whose branch rule allows only `main`. That environment can also require the developer's approval before each deploy; whether it does is set in the repository settings and decided separately.
+- **Why:** The workflow could be started by hand from any branch, and deploys had been started from feature branches before, which can put untested code live.
+- **Status:** Built (`.github/workflows/deploy.yml`, checked by `tests/unit/deploy-workflow.test.ts`). The `production` environment is set up in the repository settings.
+
 ### Reviews and merging
 
 - **Date:** 2026-12-18

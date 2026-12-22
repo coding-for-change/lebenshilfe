@@ -348,6 +348,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** It is tied to their profile, so they see it once they accept.
 - **Status:** Kept as is (it already works).
 
+### The person field of a new Zuweisung or Vertretung starts empty
+
+- **Date:** 2026-12-22
+- **Decision:** In a child's calendar, the Schulbegleiter field of "Neue Zuweisung" and the Vertreter field of "Vertretung eintragen" start empty ("Schulbegleiter wählen…", "Wer vertritt?"). The list stays alphabetical. "Anlegen" without a choice saves nothing and says "Bitte Schulbegleiter wählen." or "Bitte den Vertreter wählen.". Editing an existing Vertretung still opens with its substitute.
+- **Why:** The field showed the first name in the list, so an admin who saved without looking planned that person by accident.
+- **Status:** Built in [#TBD].
+
 ### Admins get their own period lock
 
 - **Date:** 2026-12-11

@@ -218,13 +218,23 @@ function mobileStrip(mobile: View) {
   );
 }
 
+/**
+ * Adds an entry from a day's "+" menu. A Zuweisung or Vertretung needs the
+ * person: their field starts empty (decided 2026-12-22).
+ */
 async function addFromMenu(
   user: ReturnType<typeof userEvent.setup>,
   addButton: HTMLElement,
-  kind: "Zuweisung" | "Vertretung" | "Krankheit",
+  ...[kind, person]:
+    | [kind: "Zuweisung" | "Vertretung", person: string]
+    | [kind: "Krankheit"]
 ) {
   await user.click(addButton);
   await user.click(await screen.findByRole("button", { name: kind }));
+  if (person) {
+    await user.click(screen.getByRole("combobox"));
+    await user.click(await screen.findByRole("option", { name: person }));
+  }
   await user.click(screen.getByRole("button", { name: "Anlegen" }));
 }
 
@@ -369,6 +379,7 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       user,
       desktopDay(desktop, "Mo").getByRole("button", { name: ADD }),
       "Vertretung",
+      "Testperson Eins",
     );
 
     expect(actions.createVertretungAction).toHaveBeenCalledTimes(1);
@@ -557,6 +568,7 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       user,
       mobile.getByRole("button", { name: ADD }),
       "Vertretung",
+      "Testperson Eins",
     );
 
     expect(actions.createVertretungAction).toHaveBeenCalledWith({
@@ -1075,6 +1087,7 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
       user,
       mobile.getByRole("button", { name: ADD }),
       "Zuweisung",
+      "Testperson Eins",
     );
 
     expect(actions.createAssignmentAction).toHaveBeenCalledTimes(1);

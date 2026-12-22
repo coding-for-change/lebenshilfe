@@ -33,9 +33,8 @@ export function EventFormAssignment({
   onSaved,
   onCancel,
 }: Props) {
-  const [profileId, setProfileId] = useState<string>(
-    schoolAssistantOptions[0]?.id ?? "",
-  );
+  // Starts empty, so nobody is assigned just for being first in the list.
+  const [profileId, setProfileId] = useState("");
   const [start, setStart] = useState(hoursToTime(startHour));
   const [end, setEnd] = useState(hoursToTime(endHour));
   const [busy, setBusy] = useState(false);

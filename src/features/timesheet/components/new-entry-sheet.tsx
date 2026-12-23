@@ -117,9 +117,12 @@ function plannedBlockQuarterHours(
 
 const NO_QUARTER_HOURS: QuarterHours = { before: false, after: false };
 
-// Empty lists for every render, so the memos that depend on them stay put.
+// Empty lists for every render, so the memos that depend on them stay put,
+// and with them what the form adjusts while rendering (the Stundenplan seed).
 const NO_HOLIDAYS: ChildSchoolHolidayItem[] = [];
 const NO_POOL_HOLIDAYS: PoolSchoolHolidayItem[] = [];
+const NO_VERTRETUNGEN: VertretungDay[] = [];
+const NO_EVENTS: EventLike[] = [];
 
 /**
  * The hint for a date that was today when the form opened, now that `todayIso`
@@ -175,8 +178,8 @@ export function NewEntrySheet({
   assignmentsByWeekday,
   currentUserName,
   schedules,
-  substituteOn = [],
-  events = [],
+  substituteOn = NO_VERTRETUNGEN,
+  events = NO_EVENTS,
   inPool = false,
   childSchoolHolidays = NO_HOLIDAYS,
   poolSchoolHolidays = NO_POOL_HOLIDAYS,
@@ -353,10 +356,29 @@ export function NewEntrySheet({
   // While that date is still the day the form opened on, a hint at the field
   // says it is no longer today. Another day the user picked gets no hint.
   const [openedOn, setOpenedOn] = useState(todayIso);
-  const [wasOpen, setWasOpen] = useState(open);
-  if (wasOpen !== open) {
-    setWasOpen(open);
-    if (open) setOpenedOn(todayIso);
+  // Each opening starts afresh, on `defaultDate`, and so does a new
+  // `defaultDate` while the form is open. Adjusted while rendering, when
+  // `open` or `defaultDate` changes (React's pattern for adjusting state when
+  // a prop changes), so the effects below that fill the form in already see
+  // the fresh form. Start/End are owned by the Stundenplan seed below and
+  // the child selection by the day's children, not reset here; the markers
+  // of what was filled in are reset in an effect below, as rendering must
+  // not write refs.
+  const [openedWith, setOpenedWith] = useState({ open, defaultDate });
+  if (openedWith.open !== open || openedWith.defaultDate !== defaultDate) {
+    setOpenedWith({ open, defaultDate });
+    if (open && !openedWith.open) setOpenedOn(todayIso);
+    if (open) {
+      setDate(formatIsoDateUtc(defaultDate));
+      setType(EventType.WORK);
+      setWorkVariant("OWN");
+      setSickTarget(null);
+      setSickChildId(null);
+      setNote("");
+      setVertretungChildName("");
+      setIndirectChildName("");
+      setPlannedBlock(null);
+    }
   }
   const dateHint =
     date === openedOn && todayIso > openedOn
@@ -366,8 +388,17 @@ export function NewEntrySheet({
   // Whenever the day's assigned children change (open, date change, or
   // the underlying data updates), preselect the only one if applicable
   // and otherwise clear any selections that are no longer valid for the day.
-  // A child whose school is off that day is never selected.
-  useEffect(() => {
+  // A child whose school is off that day is never selected. Adjusted while
+  // rendering, when the day's children change.
+  const [childrenChecked, setChildrenChecked] = useState({
+    dayAssignedChildren,
+    workableChildren,
+  });
+  if (
+    childrenChecked.dayAssignedChildren !== dayAssignedChildren ||
+    childrenChecked.workableChildren !== workableChildren
+  ) {
+    setChildrenChecked({ dayAssignedChildren, workableChildren });
     setChildIds((prev) => {
       const allowed = new Set(workableChildren.map((c) => c.id));
       const filtered = prev.filter((id) => allowed.has(id));
@@ -378,10 +409,20 @@ export function NewEntrySheet({
       ) {
         return [workableChildren[0].id];
       }
-      // The same selection keeps its state, so this effect settles.
+      // The same selection keeps its state.
       return filtered.length === prev.length ? prev : filtered;
     });
-  }, [dayAssignedChildren, workableChildren]);
+  }
+
+  // The markers of what was filled in start afresh with the form (see
+  // `openedWith` above). Before the effects that fill the form in, which read
+  // and set them.
+  useEffect(() => {
+    if (!open) return;
+    indirectAutoFilledRef.current = "";
+    vertretungFilledKeyRef.current = null;
+    vertretungTimesRef.current = null;
+  }, [open, defaultDate]);
 
   // For an indirect service, pre-fill the free-text name with the day's
   // assigned child so the SB usually only has to confirm it. Only a value we
@@ -614,43 +655,26 @@ export function NewEntrySheet({
     endTime,
   ]);
 
-  // Seed raw Start/End from the Stundenplan. Depends on `open` so reopening the
-  // same day re-applies the schedule instead of keeping the previous fallback.
-  useEffect(() => {
-    if (!open) return;
-    if (type !== EventType.WORK || workVariant !== "OWN") return;
-    if (dayScheduleTimes) {
-      setStartTime(dayScheduleTimes.start);
-      setEndTime(dayScheduleTimes.end);
-    } else {
-      setStartTime("08:00");
-      setEndTime("17:00");
+  // Seed raw Start/End from the Stundenplan on "Direkt", whenever the form
+  // opens, the kind of entry changes or the day's block changes. Depends on
+  // `open` so reopening the same day re-applies the schedule instead of
+  // keeping the previous fallback. Adjusted while rendering, when one of these
+  // changes, and on the first render (`null`).
+  const scheduleSeed = { open, type, workVariant, dayScheduleTimes };
+  const [seededFor, setSeededFor] = useState<typeof scheduleSeed | null>(null);
+  if (
+    seededFor === null ||
+    seededFor.open !== open ||
+    seededFor.type !== type ||
+    seededFor.workVariant !== workVariant ||
+    seededFor.dayScheduleTimes !== dayScheduleTimes
+  ) {
+    setSeededFor(scheduleSeed);
+    if (open && type === EventType.WORK && workVariant === "OWN") {
+      setStartTime(dayScheduleTimes?.start ?? "08:00");
+      setEndTime(dayScheduleTimes?.end ?? "17:00");
     }
-  }, [open, type, workVariant, dayScheduleTimes]);
-
-  // Each opening starts afresh. This effect comes after the effects that fill
-  // the form in: on the render that opens the form they still see the state
-  // of the last opening, so a form closed on "Vertretung" would fill in a
-  // Vertretung (and mark it as filled in) before this reset, and the
-  // Vertretung picked next would keep the wrong times. Running last, the
-  // reset undoes that.
-  useEffect(() => {
-    if (open) {
-      setDate(formatIsoDateUtc(defaultDate));
-      setType(EventType.WORK);
-      setWorkVariant("OWN");
-      setSickTarget(null);
-      setSickChildId(null);
-      setNote("");
-      setVertretungChildName("");
-      setIndirectChildName("");
-      setPlannedBlock(null);
-      indirectAutoFilledRef.current = "";
-      vertretungFilledKeyRef.current = null;
-      vertretungTimesRef.current = null;
-    }
-    // Start/End are owned by the Stundenplan effect above, not reset here.
-  }, [open, defaultDate]);
+  }
 
   const submitWithSignature = async (pngBase64: string) => {
     setSubmitting(true);

@@ -214,7 +214,7 @@ When the audit fails, upgrade, replace or remove the package. `dependency-guard.
 
 - Ask before you add or change an npm override or its record in `.github/dependency-overrides.json`.
 - Ask before you run `npm audit fix --force` or change npm's audit settings.
-- Ask before you add or change an accepted finding of the container image (under `"image"` in `.github/accepted-advisories.json`, see `scripts/check-image-scan.mjs`). Every build installs Alpine's current fixes, so a finding that waits for Alpine or a Node image never fails a pull request; once its deadline passes, the developer decides.
+- Ask before you add or change an accepted finding of the container image (under `"image"` in `.github/accepted-advisories.json`, see `scripts/check-image-scan.mjs`). Every build installs Alpine's current fixes, so a finding of the base image that waits for Alpine or a Node image never fails a pull request; once its deadline passes, the developer decides.
 - Never add an `.npmrc` or `npm-shrinkwrap.json`, in any folder, not even with a yes.
 
 ### TEST COVERAGE AND THE TEST GATES

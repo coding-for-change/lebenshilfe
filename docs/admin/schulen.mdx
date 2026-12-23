@@ -59,5 +59,14 @@ ausgewählt", und Sie weisen den Ferienplan in einem Schritt allen ausgewählten
 ## Bearbeiten und löschen
 
 - **Details bearbeiten** öffnet die Schule zum Anpassen von Name, Adresse und Ferienplan.
-- **Löschen** entfernt die Schule. Sind ihr Kinder zugeordnet, weist die Abfrage darauf hin,
-  dass bei diesen Kindern die Schulzuordnung entfernt wird.
+- **Löschen** entfernt eine Schule, die von keinem Kind besucht und von keinem Pool genutzt wird.
+
+<Warning>
+  Eine Schule, die noch Kinder besuchen oder die ein Pool nutzt, können Sie nicht löschen,
+  denn die Kinder verlören mit ihr ihren Ferienplan. Statt der Abfrage erscheint **Schule kann
+  nicht gelöscht werden** mit der Zahl der Kinder und den Namen der Pools, zum Beispiel
+  „Diese Schule wird noch von 2 Kindern besucht. Bitte zuerst den Kindern eine andere
+  Schule zuweisen." Weisen Sie den Kindern im Bereich [Kinder](/admin/kinder) zuerst eine andere
+  Schule zu, und ändern oder löschen Sie die Pools im Bereich [Pools](/admin/pools). Danach
+  lässt sich die Schule löschen.
+</Warning>

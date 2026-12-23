@@ -12,7 +12,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { CannotDeleteDialog } from "@/components/cannot-delete-dialog";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { deletionInUseError } from "@/lib/deletion-in-use";
 import { deleteSchoolAction } from "../actions";
 import type { SerializedSchool } from "../serialize";
 
@@ -23,6 +25,11 @@ type Props = {
 
 export function SchoolRowActions({ school, onOpenDetails }: Props) {
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const inUse = deletionInUseError(
+    "school",
+    school.childrenCount,
+    school.poolNames,
+  );
 
   async function handleDelete() {
     try {
@@ -67,21 +74,28 @@ export function SchoolRowActions({ school, onOpenDetails }: Props) {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title="Schule löschen?"
-        description={`„${school.name}“ wird gelöscht.${
-          school.childrenCount > 0
-            ? ` Bei ${school.childrenCount} ${
-                school.childrenCount === 1 ? "Kind" : "Kindern"
-              } wird die Schulzuordnung entfernt.`
-            : ""
-        }`}
-        confirmLabel="Löschen"
-        variant="destructive"
-        onConfirm={handleDelete}
-      />
+      {inUse ? (
+        // A school that children attend or a pool uses is not deleted
+        // (#417): the children would lose their holiday plan, and a pool
+        // can't be without a school. The server refuses it too, also when a
+        // child or pool got the school since the page loaded.
+        <CannotDeleteDialog
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+          title="Schule kann nicht gelöscht werden"
+          reason={inUse}
+        />
+      ) : (
+        <ConfirmDialog
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+          title="Schule löschen?"
+          description={`„${school.name}“ wird gelöscht.`}
+          confirmLabel="Löschen"
+          variant="destructive"
+          onConfirm={handleDelete}
+        />
+      )}
     </>
   );
 }

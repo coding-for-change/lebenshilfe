@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { Role } from "@/generated/prisma";
+import { Role, type Prisma } from "@/generated/prisma";
 import type { ActionResult } from "@/lib/action-result";
 import {
   assignHolidayPlanAction,
@@ -16,6 +16,7 @@ import {
   asText,
   auditRecords,
   createChild,
+  createCostBearer,
   createHolidayPlan,
   createPool,
   createSchool,
@@ -25,6 +26,7 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  whileHeld,
 } from "./helpers";
 
 // Schools (L6): name, Google Places address with coordinates, and the holiday
@@ -190,7 +192,7 @@ describeDb("schools", () => {
     expect(await prisma.school.count()).toBe(0);
   });
 
-  it("lists schools by name with their child count and holiday plan, as the schools page shows them", async () => {
+  it("lists schools by name with their child count, pools and holiday plan, as the schools page shows them", async () => {
     const plan = await createHolidayPlan({
       name: "Ferienplan Süd",
       holidays: [
@@ -216,6 +218,8 @@ describeDb("schools", () => {
     });
     await createChild({ schoolId: zeppelin.id });
     await createChild({ schoolId: zeppelin.id });
+    await createPool({ name: "Pool Süd", schoolId: zeppelin.id });
+    await createPool({ name: "Pool Nord", schoolId: zeppelin.id });
     const astrid = await createSchool({ name: "Astrid-Schule" });
 
     const schools = await SchoolsFacade.list();
@@ -229,6 +233,7 @@ describeDb("schools", () => {
         lat: null,
         lng: null,
         childrenCount: 0,
+        poolNames: [],
         holidayPlan: null,
       },
       {
@@ -239,6 +244,8 @@ describeDb("schools", () => {
         lat: 53.55,
         lng: 10.01,
         childrenCount: 2,
+        // By name: the page names them when it refuses to delete the school.
+        poolNames: ["Pool Nord", "Pool Süd"],
         holidayPlan: {
           id: plan.id,
           name: "Ferienplan Süd",
@@ -326,20 +333,131 @@ describeDb("schools", () => {
     expect(await databaseSnapshot()).toEqual(before);
   });
 
-  // M2 (#417): the pool's schoolId is ON DELETE RESTRICT, so the database
-  // refuses the delete. Today the facade does not catch that error, so the
-  // action throws and the admin sees only the generic error. No child
-  // attends this school, so only the pool rule applies.
-  it("keeps a school that a pool still uses, with its pool and children (#417)", async () => {
-    const { emptySchool, child } = await schoolFixture();
-    await createPool({ schoolId: emptySchool.id, childIds: [child.id] });
+  // Decided 2026-12-19: a school that children still attend cannot be
+  // deleted, like a cost bearer that children still use (#417). The message
+  // says how many children attend, for example "Diese Schule wird noch von
+  // 2 Kindern besucht.", and the children keep their school and its holiday
+  // plan.
+  it("refuses to delete a school that children still attend, says how many, and changes nothing (#417)", async () => {
+    const { school, plan } = await schoolFixture();
+    await prisma.school.update({
+      where: { id: school.id },
+      data: { holidayPlanId: plan.id },
+    });
+    await createChild({ schoolId: school.id });
     actAs(admin);
     const before = await databaseSnapshot();
 
-    await deleteSchoolAction(emptySchool.id).catch(() => undefined);
-
+    expect(await deleteSchoolAction(school.id)).toEqual({
+      ok: false,
+      error: expect.stringMatching(/\bvon 2 Kindern besucht\./),
+    });
     expect(await databaseSnapshot()).toEqual(before);
   });
+
+  // M2 (#417): a school that a pool still uses cannot be deleted, and the
+  // message names the pool. No child attends this school (the pool's child
+  // attends another one), so only the pool rule applies. The database would
+  // refuse it too, but with a generic error: the pool's schoolId is ON
+  // DELETE RESTRICT.
+  it("refuses to delete a school that a pool still uses, names the pool, and changes nothing (#417)", async () => {
+    const { emptySchool, child } = await schoolFixture();
+    const pool = await createPool({
+      name: "Pool Nord",
+      schoolId: emptySchool.id,
+      childIds: [child.id],
+    });
+    actAs(admin);
+    const before = await databaseSnapshot();
+
+    expect(await deleteSchoolAction(emptySchool.id)).toEqual({
+      ok: false,
+      error: expect.stringContaining(`„${pool.name}“`),
+    });
+    expect(await databaseSnapshot()).toEqual(before);
+  });
+
+  it("names both, when children attend the school and a pool uses it (#417)", async () => {
+    const { school } = await schoolFixture();
+    await createPool({ name: "Pool Nord", schoolId: school.id });
+    actAs(admin);
+
+    expect(await deleteSchoolAction(school.id)).toEqual({
+      ok: false,
+      error:
+        "Diese Schule wird noch von 1 Kind besucht. Außerdem wird sie noch vom Pool „Pool Nord“ verwendet. Bitte zuerst dem Kind eine andere Schule zuweisen und den Pool ändern oder löschen.",
+    });
+  });
+
+  // #417: two admins have the schools page open. One deletes a school; the
+  // other, whose page is out of date, deletes it too. The second delete says
+  // "Schule nicht gefunden.", as an update does in the same situation. No
+  // child attends this school, so the first delete goes through.
+  it("tells the admin that a school deleted in another tab is already gone (#417)", async () => {
+    const school = await createSchool();
+    actAs(admin);
+    ok(await deleteSchoolAction(school.id));
+
+    expect(await deleteSchoolAction(school.id)).toEqual({
+      ok: false,
+      error: "Schule nicht gefunden.",
+    });
+  });
+
+  // #417: the delete locks the school's row before it looks at what uses it.
+  // Here another admin is saving a child or a pool for the empty school at
+  // this moment (its foreign-key check holds the school's row). The delete
+  // waits for that save, then sees the child or pool and refuses. One that
+  // looked first would see nothing, then delete the school once the save is
+  // done: the child would lose its school, and the pool's save would fail.
+  it.each<
+    [
+      string,
+      (tx: Prisma.TransactionClient, schoolId: string) => Promise<unknown>,
+      string,
+    ]
+  >([
+    [
+      "a child",
+      (tx, schoolId) =>
+        tx.child.create({
+          data: { firstName: "Mia", lastName: "Muster", schoolId },
+        }),
+      "Diese Schule wird noch von 1 Kind besucht.",
+    ],
+    [
+      "a pool",
+      async (tx, schoolId) =>
+        tx.pool.create({
+          data: {
+            name: "Pool Nord",
+            schoolId,
+            kostentraegerId: (await createCostBearer()).id,
+          },
+        }),
+      "Diese Schule wird noch vom Pool „Pool Nord“ verwendet.",
+    ],
+  ])(
+    "waits for %s saved for the school at that moment, then refuses the delete (#417)",
+    async (_, save, refusal) => {
+      const { emptySchool } = await schoolFixture();
+      actAs(admin);
+
+      const { outcome, result } = await whileHeld(
+        (tx) => save(tx, emptySchool.id),
+        () => deleteSchoolAction(emptySchool.id),
+      );
+
+      expect(outcome).toBe("waiting");
+      expect(result).toEqual({
+        ok: false,
+        error: expect.stringContaining(refusal),
+      });
+      expect(await prisma.school.count({ where: { id: emptySchool.id } })).toBe(
+        1,
+      );
+    },
+  );
 
   it("assigns a holiday plan to several schools at once, removes it with null, and needs a school", async () => {
     const plan = await createHolidayPlan();

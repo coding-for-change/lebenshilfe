@@ -513,7 +513,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 ### Weekly hours: a number with at most two decimals
 
 - **Date:** 2026-12-23 (first decided 2026-12-22)
-- **Decision:** A Schulbegleiter's weekly hours, in the wizard and the detail sheet, are a number with a decimal comma or point and at most two decimals ("20", "12,5", "7.25"); comma and point both separate the decimals. An empty field means no hours. Anything else is refused, and the stored hours stay: more than two decimals with "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.", text that is not such a number with "Die Stunden pro Woche müssen eine Zahl sein, z. B. 20 oder 12,5.".
+- **Decision:** A Schulbegleiter's weekly hours, in the wizard and the detail sheet, are a number with a decimal comma or point and at most two decimals ("20", "12,5", "7.25"); comma and point both separate the decimals. An empty field means no hours. Anything else is refused, and the stored hours stay: more than two decimals with "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.", by the form and the server; text that is not a number with "Die Stunden pro Woche müssen eine Zahl sein, z. B. 20 oder 12,5.", by the form. The limit stays 168 hours ("Maximal 168 Stunden pro Woche."), also for a number such as "1000" (decided by the developer, 2026-12-23).
 - **Why:** Text that was not a number was saved as the number it started with, or as no hours; and the column keeps two decimals, so a third was rounded without a word ("7,125" saved as 7,13).
 - **Status:** Built in [#578] ([#436]).
 

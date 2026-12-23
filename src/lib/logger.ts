@@ -13,7 +13,8 @@ const isBrowser = typeof window !== "undefined";
 // Defense-in-depth: strip these PII/secret field names from server logs (sent
 // to the log collector) even if a future call site passes them. Targeted
 // names, not a blanket "name", so useful non-PII keys like err.name survive.
-const REDACT_PATHS = [
+// Exported for the tests, which compare the server logger with plain pino.
+export const REDACT_PATHS = [
   "email",
   "firstName",
   "lastName",
@@ -69,7 +70,7 @@ export const logger = pino({
       }
     : {
         redact: { paths: REDACT_PATHS, remove: true },
-        // Every error in a line, under any key and up to pino's depth limit,
+        // Every error in a line, under any key and up to 12 levels deep,
         // and the values under `err` and `error` whatever they are, are
         // written as serializeError's safe form (src/lib/safe-errors.ts):
         // name, code, a few numbers and the stack's frames, never the

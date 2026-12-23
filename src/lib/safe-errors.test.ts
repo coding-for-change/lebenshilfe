@@ -7,6 +7,7 @@ import {
   safeMessageOf,
   serializeError,
   withSafeErrors,
+  withSafeErrorsAsJson,
 } from "@/lib/safe-errors";
 
 // The safe form of an error, as the server logger and the console guard write
@@ -28,16 +29,41 @@ describe("withSafeErrors", () => {
     expect(inspect(tooDeep, { depth: null })).toContain("'[Object]'");
   });
 
-  it("writes a repeated object twice and only a cycle as [Circular]", () => {
+  it("keeps a cycle without an error as it is, and writes a cycle in a copy as [Circular]", () => {
     const shared = { id: "a" };
     const cyclic: unknown[] = [shared, shared];
     cyclic.push(cyclic);
 
+    // util.inspect and JSON mark the cycle themselves.
+    expect(withSafeErrors(cyclic)).toBe(cyclic);
+    expect(withSafeErrorsAsJson(cyclic)).toBe(cyclic);
+
+    cyclic.push(new Error(ADDRESS));
     expect(withSafeErrors(cyclic)).toEqual([
       { id: "a" },
       { id: "a" },
       "[Circular]",
+      expect.objectContaining({ type: "Error" }),
     ]);
+  });
+
+  it("never lets a copy lead back to the original through a cycle", () => {
+    // `inner` holds no error, only a way back to `outer`, which does.
+    const outer: Record<string, unknown> = {
+      e: new Error(ADDRESS),
+      inner: {},
+    };
+    (outer.inner as Record<string, unknown>).back = outer;
+
+    const safe = withSafeErrors(outer);
+    const safeJson = withSafeErrorsAsJson(outer);
+
+    expect(inspect(safe, { depth: null })).not.toContain("testperson");
+    expect(safe).toEqual({
+      e: expect.objectContaining({ type: "Error" }),
+      inner: { back: "[Circular]" },
+    });
+    expect(safeJson).toEqual(safe);
   });
 
   it("keeps values that are not plain objects or arrays as they are", () => {
@@ -104,6 +130,41 @@ describe("withSafeErrors in a Map, a Set and a class instance", () => {
       at,
       holder,
     });
+  });
+
+  it("finds an error under a symbol key, and in the fields set on an array, a Map, a Set or a function", () => {
+    const note = Symbol("note");
+    const list = Object.assign([1], { extra: new Error(ADDRESS) });
+    const map = Object.assign(new Map([["k", 1]]), {
+      extra: new Error(ADDRESS),
+    });
+    const set = Object.assign(new Set([1]), { extra: new Error(ADDRESS) });
+    const task = Object.assign(function task() {}, {
+      extra: new Error(ADDRESS),
+    });
+
+    const safe = withSafeErrors({
+      [note]: new Error(ADDRESS),
+      list,
+      map,
+      set,
+      task,
+    }) as {
+      [note]: unknown;
+      list: unknown[];
+      map: Map<unknown, unknown>;
+      set: Set<unknown>;
+      task: unknown;
+    };
+
+    expect(inspect(safe, { depth: null })).not.toContain("testperson");
+    expect(safe[note]).toMatchObject({ type: "Error" });
+    expect([...safe.list]).toEqual([1]);
+    expect([...safe.map]).toEqual([["k", 1]]);
+    expect([...safe.set]).toEqual([1]);
+    for (const copy of [safe.list, safe.map, safe.set, safe.task]) {
+      expect(copy).toMatchObject({ extra: { type: "Error" } });
+    }
   });
 
   it("keeps a field named __proto__ a field of the copy", () => {

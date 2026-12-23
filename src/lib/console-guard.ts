@@ -4,6 +4,7 @@ import {
   safeMessageOf,
   serializeError,
   withSafeErrors,
+  withSafeErrorsAsJson,
 } from "./safe-errors";
 
 // The console methods that print what they are given. Next.js prints an
@@ -84,6 +85,9 @@ function safeValue(value: unknown): unknown {
  *   numbers, its frames, and its causes;
  * - in an object, array, Map, Set or class instance, every error is
  *   replaced in the logger's safe form (withSafeErrors);
+ * - a value that the format string prints with %j, which uses
+ *   JSON.stringify, is made safe the way JSON writes it
+ *   (withSafeErrorsAsJson), as in the log;
  * - text is printed as it is, but where it repeats the message of an error
  *   (or of one of its causes) passed in the same call, the message becomes
  *   MESSAGE_WITHHELD, unless it is a SafeMessageError's fixed text. Text
@@ -94,11 +98,33 @@ export function safeConsoleArgs(args: unknown[]): unknown[] {
   const messages = args
     .filter(isErrorLike)
     .flatMap((error) => errorMessages(error as object));
-  return args.map((arg) => {
+  const json = jsonArgs(args, messages);
+  return args.map((arg, index) => {
     if (typeof arg === "string") return withheld(arg, messages);
+    if (json.has(index)) return withSafeErrorsAsJson(arg);
     if (isErrorLike(arg)) return errorText(arg);
     return withSafeErrors(arg);
   });
+}
+
+// The arguments that util.format writes with JSON.stringify: those that a %j
+// in the format string (the first argument, when it is text) takes. As in
+// util.format, every %s, %d, %i, %f, %j, %o, %O and %c takes the next
+// argument while there is one, and %% takes none.
+function jsonArgs(args: unknown[], messages: string[]): Set<number> {
+  const taken = new Set<number>();
+  if (typeof args[0] !== "string") return taken;
+  const format = withheld(args[0], messages);
+  let arg = 0;
+  for (let index = 0; index < format.length - 1; index++) {
+    if (format[index] !== "%") continue;
+    index += 1;
+    if (arg + 1 < args.length && "sdifjoOc".includes(format[index])) {
+      arg += 1;
+      if (format[index] === "j") taken.add(arg);
+    }
+  }
+  return taken;
 }
 
 // The messages of an error and its causes, longest first, so that a message

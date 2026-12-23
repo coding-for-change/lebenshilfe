@@ -281,131 +281,271 @@ export function isErrorLike(value: unknown): boolean {
   }
 }
 
-// How deep withSafeErrors looks for errors: deeper than pino writes an object
-// (its depthLimit, 5 per field; deeper it writes "[Object]"), so every error
-// pino would write is found. Deeper, the copy says "[Object]" too.
+// How deep the walk looks for errors. Pino writes a field with
+// JSON.stringify, every level of it; only for a value with a cycle does it
+// fall back to a writer that stops at 5 levels. Deeper than this, the copy
+// says "[Object]", so an error there is not written at all.
 const MAX_WALK_DEPTH = 12;
 // How many objects one walk looks into. A class instance can hold a large
-// graph (a request, a socket); past this many, an object is "[Object]".
+// graph (a request, a socket); past this many, an object is
+// TOO_MANY_OBJECTS.
 const MAX_WALK_OBJECTS = 2000;
 
 // What an object past MAX_WALK_OBJECTS is written as. Unlike pino's
 // "[Object]" for an object deeper than its depth limit, it says why.
 export const TOO_MANY_OBJECTS = "[too many objects]";
+const CIRCULAR = "[Circular]";
+const UNREADABLE = "[unreadable]";
 
 type WalkState = {
+  // The objects the walk is in, as the cycle checks of JSON.stringify and
+  // util.inspect see them.
   path: object[];
   objects: number;
-  // For JSON (the log): JSON writes what an object's toJSON returns, and a
-  // Map or Set as {}. Otherwise for the console, whose util.inspect shows an
-  // object's own fields and a Map's or Set's entries.
-  json: boolean;
+  // A reference back to an object on the path: the first pass keeps it and
+  // notes it, the second writes it as CIRCULAR (see settle).
+  markCycles: boolean;
+  sawCycle: boolean;
 };
 
 /**
- * `value` as the console shows it, with every error in it, up to
- * MAX_WALK_DEPTH deep, replaced by serializeError's safe form: in plain
- * objects and arrays, in the entries of a Map or Set, and in the own fields
- * of a class instance. What holds an error is copied: an array or Map or Set
- * as one of its kind, an object as a plain object of its own fields, which
- * util.inspect shows with the class's name (`Object [Holder] { … }`). What
- * holds none is kept as it is, and so are values that hold no fields (a
- * Date, a Buffer). A reference back to an object that contains it becomes
- * "[Circular]", a field that cannot be read "[unreadable]", an object past
- * the first MAX_WALK_OBJECTS TOO_MANY_OBJECTS. Never throws.
+ * Runs a walk over `value`, the whole of it, in up to two passes. The first
+ * keeps a reference back to an object on the path as it is. When that
+ * changed nothing, `value` is written as it is, and JSON or util.inspect
+ * mark its cycles themselves. When it changed something and met such a
+ * reference, the copy could lead back to an original that still holds the
+ * error, so the second pass writes every such reference as CIRCULAR.
  */
-export function withSafeErrors(value: unknown): unknown {
-  return walk(value, 0, { path: [], objects: 0, json: false });
+function settle<T>(value: T, walkAll: (state: WalkState) => T): T {
+  const first = { path: [], objects: 0, markCycles: false, sawCycle: false };
+  const result = walkAll(first);
+  if (result === value || !first.sawCycle) return result;
+  return walkAll({ path: [], objects: 0, markCycles: true, sawCycle: false });
 }
 
-function walk(value: unknown, depth: number, state: WalkState): unknown {
-  if (typeof value !== "object" || value === null) return value;
-  if (isErrorLike(value)) return serializeError(value);
-  try {
-    if (!holdsFields(value)) return value;
-  } catch {
-    // A Proxy that throws when asked for its prototype.
-    return "[unreadable]";
+// The checks before the walk goes into an object: a cycle, the depth and
+// the count. `inside` returns the object itself when nothing in it changed,
+// else a copy.
+function enter(
+  object: object,
+  depth: number,
+  state: WalkState,
+  inside: () => unknown,
+): unknown {
+  if (state.path.includes(object)) {
+    if (state.markCycles) return CIRCULAR;
+    state.sawCycle = true;
+    return object;
   }
-  if (state.path.includes(value)) return "[Circular]";
   if (depth >= MAX_WALK_DEPTH) return "[Object]";
   if (state.objects >= MAX_WALK_OBJECTS) return TOO_MANY_OBJECTS;
   state.objects += 1;
-  state.path.push(value);
+  state.path.push(object);
   try {
-    return walkInside(value, depth + 1, state);
+    return inside();
   } catch {
-    // A getter or Proxy that throws on read.
-    return "[unreadable]";
+    // A getter, toJSON or Proxy that throws.
+    return UNREADABLE;
   } finally {
     state.path.pop();
   }
 }
 
-// The value itself when nothing in it changed, else a copy.
-function walkInside(value: object, depth: number, state: WalkState): unknown {
-  const safe = (item: unknown) => walk(item, depth, state);
-  if (Array.isArray(value)) {
-    const items = value.map(safe);
-    return items.some((item, index) => item !== value[index]) ? items : value;
-  }
-  if (state.json) {
-    // JSON writes what toJSON returns, so that is what is made safe: the
-    // fields toJSON leaves out stay out. A toJSON that throws makes the
-    // object "[unreadable]" (walk's catch).
-    const { toJSON } = value as { toJSON?: unknown };
-    if (typeof toJSON === "function") {
-      const json: unknown = toJSON.call(value, "");
-      if (json !== value) {
-        const safeJson = safe(json);
-        return safeJson === json ? value : safeJson;
-      }
+// Objects and functions: a function can have fields and a toJSON too.
+function isObject(value: unknown): value is object {
+  return (
+    (typeof value === "object" && value !== null) || typeof value === "function"
+  );
+}
+
+// defineProperty: a field named "__proto__" stays a field.
+function define(target: object, key: PropertyKey, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+/**
+ * `value` as the console shows it (util.inspect), with every error in it, up
+ * to MAX_WALK_DEPTH deep, replaced by serializeError's safe form. It reads
+ * what util.inspect shows: the own enumerable fields of every object, with
+ * symbol keys (also those set on an array, a Map, a Set or a function), the
+ * items of an array, and the entries of a Map or Set. It ignores toJSON, as
+ * util.inspect does. What holds an error is copied: an array, Map or Set as
+ * one of its kind, anything else as a plain object of its own fields, which
+ * util.inspect shows with the class's name (`Object [Holder] { … }`). What
+ * holds none is kept as it is, and so is binary data (a Buffer, a typed
+ * array), whose every byte is a field. In a copy, a reference back to an
+ * object that contains it becomes "[Circular]"; a field that cannot be read
+ * makes its object "[unreadable]"; an object past the first MAX_WALK_OBJECTS
+ * becomes TOO_MANY_OBJECTS. Never throws.
+ */
+export function withSafeErrors(value: unknown): unknown {
+  return settle(value, (state) => walkInspect(value, 0, state));
+}
+
+/**
+ * `value` as JSON.stringify writes it, with every error in it replaced by
+ * serializeError's safe form (see walkJson). For a value that the console
+ * prints with %j; the log uses safeLogObject. Never throws.
+ */
+export function withSafeErrorsAsJson(value: unknown): unknown {
+  return settle(value, (state) => walkJson(value, "", 0, state));
+}
+
+function walkInspect(value: unknown, depth: number, state: WalkState): unknown {
+  if (!isObject(value)) return value;
+  if (isErrorLike(value)) return serializeError(value);
+  return enter(value, depth, state, () =>
+    inspectInside(value, depth + 1, state),
+  );
+}
+
+function inspectInside(
+  value: object,
+  depth: number,
+  state: WalkState,
+): unknown {
+  // Binary data: every byte is a field ("What is not covered").
+  if (ArrayBuffer.isView(value) && !(value instanceof DataView)) return value;
+  let changed = false;
+  const safe = (item: unknown) => {
+    const safeItem = walkInspect(item, depth, state);
+    if (safeItem !== item) changed = true;
+    return safeItem;
+  };
+  const isArray = Array.isArray(value);
+  const entries =
+    value instanceof Map
+      ? [...value].map(([key, item]): [unknown, unknown] => [
+          safe(key),
+          safe(item),
+        ])
+      : undefined;
+  const items =
+    value instanceof Set
+      ? [...value].map(safe)
+      : isArray
+        ? arrayItems(value, safe)
+        : undefined;
+  const keys = Reflect.ownKeys(value).filter(
+    (key) =>
+      Object.prototype.propertyIsEnumerable.call(value, key) &&
+      !(isArray && isArrayIndex(key)),
+  );
+  const fields = keys.map((key) =>
+    safe((value as Record<PropertyKey, unknown>)[key]),
+  );
+  if (!changed) return value;
+  let copy: object;
+  if (entries !== undefined) copy = new Map(entries);
+  else if (value instanceof Set) copy = new Set(items);
+  else if (items !== undefined) copy = items;
+  else {
+    copy = {};
+    const className = classNameOf(value);
+    if (className !== undefined) {
+      // util.inspect then shows `Object [Holder] { … }`; JSON leaves it out.
+      Object.defineProperty(copy, Symbol.toStringTag, { value: className });
     }
-    // JSON writes a Map or Set as {}, whatever it holds.
-    if (value instanceof Map || value instanceof Set) return value;
   }
-  if (value instanceof Map) {
-    const entries = [...value].map(([key, item]) => [
-      key,
-      item,
-      safe(key),
-      safe(item),
-    ]);
-    return entries.some(
-      ([key, item, safeKey, safeItem]) => safeKey !== key || safeItem !== item,
-    )
-      ? new Map(entries.map(([, , safeKey, safeItem]) => [safeKey, safeItem]))
-      : value;
+  keys.forEach((key, index) => define(copy, key, fields[index]));
+  return copy;
+}
+
+// An array's items, with its holes kept as holes.
+function arrayItems(
+  array: unknown[],
+  safe: (item: unknown) => unknown,
+): unknown[] {
+  const items = new Array<unknown>(array.length);
+  for (let index = 0; index < array.length; index++) {
+    if (Object.prototype.hasOwnProperty.call(array, index)) {
+      items[index] = safe(array[index]);
+    }
   }
-  if (value instanceof Set) {
-    const items = [...value];
-    const safeItems = items.map(safe);
-    return safeItems.some((item, index) => item !== items[index])
-      ? new Set(safeItems)
-      : value;
+  return items;
+}
+
+function isArrayIndex(key: PropertyKey): boolean {
+  return (
+    typeof key === "string" &&
+    String(Number(key) >>> 0) === key &&
+    key !== "4294967295"
+  );
+}
+
+/**
+ * `value`, the field `key` of an object, as JSON.stringify writes it, with
+ * every error in it replaced by serializeError's safe form. It follows the
+ * spec's SerializeJSONProperty step by step:
+ * - an object's toJSON, when it has one, is called once, with the key;
+ * - what it returns is written as it is: its own toJSON is not called
+ *   again, but that of every value in it is, when JSON reaches it;
+ * - an array is written by its items, any other object by its own
+ *   enumerable string-keyed fields: a class instance's, and a Map's or Set's
+ *   (never their entries).
+ * An error is replaced before its toJSON, which can write its message. What
+ * holds no error is kept as it is, and JSON calls its toJSON again when it
+ * writes it; what holds one becomes a plain copy, without toJSON.
+ */
+function walkJson(
+  value: unknown,
+  key: string,
+  depth: number,
+  state: WalkState,
+): unknown {
+  if (!isObject(value)) return value;
+  if (isErrorLike(value)) return serializeError(value);
+  let json: unknown;
+  try {
+    const { toJSON } = value as { toJSON?: unknown };
+    json =
+      typeof toJSON === "function"
+        ? (toJSON as (key: string) => unknown).call(value, key)
+        : value;
+  } catch {
+    return UNREADABLE;
   }
-  const fields = Object.keys(value).map((key): [string, unknown] => [
-    key,
-    (value as Record<string, unknown>)[key],
-  ]);
-  const safeFields = fields.map(([, item]) => safe(item));
-  if (safeFields.every((item, index) => item === fields[index][1])) {
-    return value;
-  }
-  const copy: Record<string, unknown> = {};
-  const className = classNameOf(value);
-  if (className !== undefined) {
-    // util.inspect then shows `Object [Holder] { … }`; JSON leaves it out.
-    Object.defineProperty(copy, Symbol.toStringTag, { value: className });
-  }
-  fields.forEach(([key], index) => {
-    // defineProperty: a field named "__proto__" stays a field.
-    Object.defineProperty(copy, key, {
-      value: safeFields[index],
-      enumerable: true,
-      writable: true,
-      configurable: true,
+  // A value written as text or a number, or a function, which JSON leaves
+  // out.
+  if (typeof json !== "object" || json === null) return value;
+  if (json !== value && isErrorLike(json)) return serializeError(json);
+  const safe = enter(json, depth, state, () =>
+    jsonInside(json, depth + 1, state),
+  );
+  return safe === json ? value : safe;
+}
+
+function jsonInside(json: object, depth: number, state: WalkState): unknown {
+  if (Array.isArray(json)) {
+    let changed = false;
+    const items = Array.from({ length: json.length }, (_, index) => {
+      const item: unknown = json[index];
+      const safeItem = walkJson(item, String(index), depth, state);
+      if (safeItem !== item) changed = true;
+      return safeItem;
     });
+    return changed ? items : json;
+  }
+  const keys = Object.keys(json);
+  const fields = keys.map((key) => (json as Record<string, unknown>)[key]);
+  const safeFields = keys.map((key, index) =>
+    walkJson(fields[index], key, depth, state),
+  );
+  if (safeFields.every((item, index) => item === fields[index])) return json;
+  // Without a prototype: pino's redaction copies it field by field (see
+  // asRedactionCopy), and a field named "__proto__" stays a field.
+  const copy = Object.create(null) as object;
+  keys.forEach((key, index) => {
+    const item = safeFields[index];
+    // JSON leaves these out. A function named toJSON left in the copy would
+    // be called on it.
+    if (typeof item === "function" || typeof item === "symbol") return;
+    if (item !== undefined) define(copy, key, item);
   });
   return copy;
 }
@@ -420,40 +560,71 @@ function classNameOf(value: object): string | undefined {
   return typeof name === "string" && IDENTIFIER.test(name) ? name : undefined;
 }
 
-// Objects whose fields or entries the walk reads. Not binary data, whose
-// every byte is a field, and not objects whose state lives outside their
-// fields (a Date, a RegExp, a Promise), which a copy would break.
-function holdsFields(value: object): boolean {
-  return !(
-    ArrayBuffer.isView(value) ||
-    value instanceof ArrayBuffer ||
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof Promise ||
-    value instanceof WeakMap ||
-    value instanceof WeakSet
-  );
+/**
+ * A field of a line as the server logger's redaction writes it. With paths
+ * like "*.email" (REDACT_PATHS in src/lib/logger.ts), pino writes each field
+ * of a line from a shallow copy made by assignment (@pinojs/redact). In that
+ * copy, a field named "__proto__" becomes the copy's prototype, so JSON
+ * writes the copy without that field, and with the toJSON it inherits from
+ * it, if any. Other values are written as they are.
+ */
+function asRedactionCopy(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  if (Array.isArray(value) || value instanceof Date) return value;
+  if (!Object.prototype.hasOwnProperty.call(value, "__proto__")) return value;
+  const copy = Object.create(
+    Object.getPrototypeOf(value) as object | null,
+  ) as Record<string, unknown>;
+  for (const key in value) {
+    if (Object.prototype.hasOwnProperty.call(value, key)) {
+      copy[key] = (value as Record<string, unknown>)[key];
+    }
+  }
+  return copy;
 }
 
 /**
- * A log object made safe: every error in it as serializeError writes it (see
- * withSafeErrors), and the values under the keys `err` and `error` as errors,
- * whatever they are (a thrown string too). For pino's `formatters.log`, and
- * a child logger's bindings.
+ * A log object made safe: every error in it as serializeError writes it,
+ * found the way JSON.stringify reads each field (see walkJson), and the
+ * values under the keys `err` and `error` as errors, whatever they are (a
+ * thrown string too). For pino's `formatters.log`, and a child logger's
+ * bindings. The object itself when nothing in it changed.
  */
 export function safeLogObject(
   object: Record<string, unknown>,
 ): Record<string, unknown> {
-  const state: WalkState = { path: [object], objects: 1, json: true };
-  const safe: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    const value = object[key];
-    safe[key] =
-      (key === "err" || key === "error") && value !== undefined
-        ? serializeError(value)
-        : walk(value, 1, state);
+  return settle(object, (state) => {
+    state.path.push(object);
+    state.objects = 1;
+    let changed = false;
+    const safe: Record<string, unknown> = {};
+    for (const key of Object.keys(object)) {
+      const value = object[key];
+      const safeValue =
+        (key === "err" || key === "error") && value !== undefined
+          ? serializeError(value)
+          : walkLogField(value, state);
+      if (safeValue !== value) changed = true;
+      define(safe, key, safeValue);
+    }
+    return changed ? safe : object;
+  });
+}
+
+// A field of a line: read as pino's redaction and JSON write it. The value
+// itself when nothing in that changed.
+function walkLogField(value: unknown, state: WalkState): unknown {
+  let written: unknown;
+  try {
+    written = asRedactionCopy(value);
+  } catch {
+    // A getter or Proxy that throws.
+    return UNREADABLE;
   }
-  return safe;
+  // Pino writes each field with JSON.stringify(value), so a toJSON gets ""
+  // as its key.
+  const safe = walkJson(written, "", 1, state);
+  return safe === written ? value : safe;
 }
 
 /**

@@ -136,6 +136,22 @@ describe("a guarded Node.js console", () => {
     expect(output()).toContain("Trace: Error [EENVELOPE]");
   });
 
+  it("prints no address from a symbol key, a field set on a Map, or a value printed with %j", () => {
+    const { node, output } = nodeConsole();
+    // %j prints what toJSON returns, which util.inspect never shows.
+    const writesItself = { toJSON: () => ({ inner: refusal() }) };
+
+    node.log({ [Symbol("note")]: refusal() });
+    node.log(Object.assign(new Map([["k", 1]]), { extra: refusal() }));
+    node.log("entry %j and %o", { e: writesItself }, { e: writesItself });
+    node.assert(false, "%j", [writesItself]);
+
+    expect(output()).not.toContain("testperson");
+    expect(output()).toContain("Symbol(note): {");
+    expect(output()).toContain('entry {"e":{"inner":{"type":"Error"');
+    expect(output()).toContain('Assertion failed: [{"inner":{"type":"Error"');
+  });
+
   it("keeps console.assert silent when its condition holds", () => {
     const { node, output } = nodeConsole();
 

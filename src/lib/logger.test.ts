@@ -416,28 +416,35 @@ describe("errors anywhere in a line", () => {
     expect(nested.holders).toEqual([{ inner: { deeper: SAFE_REFUSAL } }]);
   });
 
-  it("writes what an object's toJSON returns, with the error in it made safe, never the fields it hides", () => {
-    // A library object that writes itself: toJSON leaves out a field.
-    class Hidden {
-      constructor(
-        readonly err: unknown,
-        readonly secretNote = "Diagnose: Sam Beispiel",
-      ) {}
-      toJSON(): unknown {
-        return { id: 1 };
-      }
+  // A library object that writes itself: toJSON leaves out a field.
+  class Hidden {
+    constructor(
+      readonly err: unknown,
+      readonly secretNote = "Diagnose: Sam Beispiel",
+    ) {}
+    toJSON(): unknown {
+      return { id: 1 };
     }
-    class Shown extends Hidden {
-      toJSON() {
-        return { id: 2, err: this.err };
-      }
+  }
+  class Shown extends Hidden {
+    toJSON() {
+      return { id: 2, err: this.err };
     }
-    class Broken extends Hidden {
-      toJSON(): never {
-        throw new Error("sam@example.test");
-      }
+  }
+  class Broken extends Hidden {
+    toJSON(): never {
+      throw new Error("sam@example.test");
     }
+  }
+  // An object that writes itself as the object it wraps.
+  class Outer {
+    constructor(readonly inner: unknown) {}
+    toJSON() {
+      return this.inner;
+    }
+  }
 
+  it("writes what an object's toJSON returns, with the error in it made safe, never the fields it hides", () => {
     logger.error({ h: new Hidden(refusal()) }, "hidden");
     logger.error({ h: new Shown(refusal()) }, "shown");
     logger.error({ h: new Broken(refusal()) }, "broken");
@@ -451,6 +458,80 @@ describe("errors anywhere in a line", () => {
       { id: 2, err: SAFE_REFUSAL },
       "[unreadable]",
     ]);
+  });
+
+  it("reads what toJSON returns as JSON does, without calling its own toJSON again", () => {
+    // What Outer's toJSON returns is written as it is: for a Hidden, its own
+    // fields, the error and the note (here no personal data). A value inside
+    // it is written by its own toJSON again: a Hidden in an array as
+    // { id: 1 }.
+    const outer = new Outer(new Hidden(refusal(), "note"));
+    const inArray = new Outer([new Hidden(refusal(), "note")]);
+    const twice = new Outer([new Outer(new Hidden(refusal(), "note"))]);
+    const asJson = (value: unknown) =>
+      JSON.parse(JSON.stringify(value)) as unknown;
+    expect(asJson(outer)).toMatchObject({ secretNote: "note" });
+    expect(asJson(inArray)).toEqual([{ id: 1 }]);
+
+    logger.error({ h: outer }, "outer");
+    logger.error({ h: inArray }, "in an array");
+    logger.error({ h: twice }, "twice");
+
+    for (const line of lines) expectNoPersonalData(line);
+    const written = { err: SAFE_REFUSAL, secretNote: "note" };
+    expect(log.parsed().map((line) => line.h)).toEqual([
+      written,
+      [{ id: 1 }],
+      [written],
+    ]);
+  });
+
+  it("reads a field named __proto__ as pino's redaction writes it", () => {
+    // The redaction copies each field of a line by assignment: the copy of
+    // `data` gets the Outer as its prototype, and with it Outer's toJSON.
+    class Hides {
+      toJSON() {
+        return { id: 1 };
+      }
+    }
+    const data = new Hides();
+    Object.defineProperty(data, "__proto__", {
+      value: new Outer({ inner: refusal() }),
+      enumerable: true,
+    });
+
+    logger.error({ data }, "proto");
+
+    expectNoPersonalData(lines[0]);
+    expect(logged().data).toEqual({ inner: SAFE_REFUSAL });
+  });
+
+  it("keeps a field named __proto__ in a copy, as JSON writes it", () => {
+    const parsed = JSON.parse(`{ "__proto__": { "kept": true } }`) as Record<
+      string,
+      unknown
+    >;
+    parsed.e = refusal();
+
+    logger.error({ data: { toJSON: () => parsed } }, "parsed");
+
+    expectNoPersonalData(lines[0]);
+    expect(lines[0]).toContain(`"data":{"__proto__":{"kept":true},"e":{`);
+  });
+
+  it("writes the fields set on a Map or Set as JSON does, never their entries", () => {
+    const map = Object.assign(new Map([["k", refusal()]]), {
+      extra: refusal(),
+    });
+    const set = Object.assign(new Set([refusal()]), { extra: refusal() });
+
+    logger.error({ map, set }, "fields");
+
+    expectNoPersonalData(lines[0]);
+    expect(logged()).toMatchObject({
+      map: { extra: SAFE_REFUSAL },
+      set: { extra: SAFE_REFUSAL },
+    });
   });
 
   it("keeps the message of a line that starts with null or undefined", () => {

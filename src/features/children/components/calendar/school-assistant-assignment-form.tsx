@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { toWindow } from "@/lib/assignments";
 import { overlaps, type Span } from "@/lib/calendar-fill";
 import { runAction } from "@/lib/run-action";
 import { weekdayOfIso } from "@/lib/schedule";
@@ -122,23 +123,23 @@ export function SchoolAssistantAssignmentForm({
           ) : null}
         </>
       }
-      notice={(window, scope) => {
+      notice={(windows, scope) => {
         if (!child) return null;
         // What the plan will say: this child with the time entered here.
         const planned = children.map((c) => {
           const day = scope === "day" ? c.day : c.week[weekday];
-          const entered = { start: window.startTime, end: window.endTime };
           return {
             id: c.id,
             name: c.name,
             lessons: day.lessons,
-            windows: c.id === childId ? [...others, entered] : day.windows,
+            windows: c.id === childId ? windows.map(toWindow) : day.windows,
           };
         });
         return <DoubleBookingHint planned={planned} />;
       }}
       isoDate={isoDate}
       others={others.map(toBlock)}
+      weekly={(child?.week[weekday].windows ?? []).map(toBlock)}
       editing={edited ? toBlock(edited) : undefined}
       suggested={
         lessons.length > 0

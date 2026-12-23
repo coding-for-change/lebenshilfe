@@ -121,6 +121,10 @@ const INVITED: SchoolAssistantOption = {
 function renderDay(
   data: {
     assignments?: SerializedAssignment[];
+    /** The weekly windows; left out, the day follows them. */
+    weeklyAssignments?: SerializedAssignment[];
+    /** Left out: the day has a Stundenplan when it has blocks. */
+    hasPlan?: boolean;
     absence?: SerializedAbsence | null;
     vertretungen?: SerializedVertretung[];
     daySchedules?: SerializedSchedule[];
@@ -135,6 +139,8 @@ function renderDay(
       isoDate={DATE}
       childId={CHILD_ID}
       assignments={data.assignments ?? []}
+      weeklyAssignments={data.weeklyAssignments ?? data.assignments ?? []}
+      hasPlan={data.hasPlan ?? (data.daySchedules ?? []).length > 0}
       absence={absence}
       vertretungen={data.vertretungen ?? []}
       daySchedules={data.daySchedules ?? []}
@@ -1497,6 +1503,113 @@ describe("DayQuickAddSection", () => {
         expect(toast.success).not.toHaveBeenCalled();
         expect(onChanged).not.toHaveBeenCalled();
       },
+    );
+  });
+});
+
+describe("a Zuweisung from a day that was changed on its own", () => {
+  const window = (
+    id: string,
+    startTime: string,
+    endTime: string,
+    source: "day" | "plan",
+  ): SerializedAssignment => ({
+    id,
+    profileId: "profile-1",
+    userId: null,
+    userName: "Testperson Eins",
+    weekday: WEEKDAY,
+    startTime,
+    endTime,
+    source,
+  });
+
+  async function fillInTimes(
+    user: ReturnType<typeof userEvent.setup>,
+    from: string,
+    to: string,
+  ) {
+    const whole = screen.getByRole("checkbox", { name: /Ganzer Tag/ });
+    if (whole.getAttribute("aria-checked") === "true") await user.click(whole);
+    fireEvent.change(screen.getByLabelText("Von"), { target: { value: from } });
+    fireEvent.change(screen.getByLabelText("Bis"), { target: { value: to } });
+  }
+
+  it("keeps the weekly times when one is added from the date on, and names them", async () => {
+    const { user } = renderDay({
+      assignments: [],
+      weeklyAssignments: [window("w1", "08:00", "10:00", "plan")],
+    });
+    await choose(user, "Zuweisung");
+    await pick(user, "Testperson Eins");
+    await fillInTimes(user, "10:00", "12:00");
+    await user.click(screen.getByRole("radio", { name: /Ab diesem Datum/ }));
+
+    expect(
+      screen.getByText(/weicht von der wöchentlichen Zuweisung ab/),
+    ).toHaveTextContent("gilt jeden Donnerstag: 08:00–10:00, 10:00–12:00.");
+    await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+    expect(actions.changeAssignmentAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: "from",
+        blocks: [
+          { startTime: "08:00", endTime: "10:00" },
+          { startTime: "10:00", endTime: "12:00" },
+        ],
+      }),
+    );
+  });
+
+  it("replaces only the weekly time the changed one stands for", async () => {
+    const { user } = renderDay({
+      assignments: [window("d1", "08:00", "09:00", "day")],
+      weeklyAssignments: [
+        window("w1", "08:00", "10:00", "plan"),
+        window("w2", "11:00", "12:00", "plan"),
+      ],
+    });
+    await user.click(screen.getByText("Testperson Eins 08:00–09:00"));
+    await user.click(
+      await screen.findByRole("radio", { name: /Ab diesem Datum/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(actions.changeAssignmentAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: "from",
+        blocks: [
+          { startTime: "11:00", endTime: "12:00" },
+          { startTime: "08:00", endTime: "09:00" },
+        ],
+      }),
+    );
+  });
+});
+
+describe("a day without lessons", () => {
+  it("greys out who is assigned", async () => {
+    renderDay({
+      hasPlan: true,
+      daySchedules: [],
+      assignments: [
+        {
+          id: "a1",
+          profileId: "profile-1",
+          userId: null,
+          userName: "Testperson Eins",
+          weekday: WEEKDAY,
+          startTime: "08:00",
+          endTime: "12:00",
+          source: "plan",
+        },
+      ],
+    });
+    expect(
+      screen.getByText("Testperson Eins 08:00–12:00").closest("[title]"),
+    ).toHaveAttribute(
+      "title",
+      expect.stringMatching(/außerhalb des Stundenplans/),
     );
   });
 });

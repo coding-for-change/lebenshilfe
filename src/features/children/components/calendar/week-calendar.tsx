@@ -46,12 +46,17 @@ import {
 } from "@/components/calendar/plan-boxes";
 import { PlanBlockBox } from "./plan-block-box";
 import { buildChildDay, type ExtraBox, type PlanBox } from "../../child-day";
-import { assignmentsOn } from "../../assignments-on";
+import { assignmentsOn, weeklyAssignmentsOn } from "../../assignments-on";
 import { pastUntilFor } from "@/lib/calendar-fill";
 import { DayQuickAddSection } from "./day-quick-add";
 import { CalendarMobileView } from "./calendar-mobile-view";
 import { WeeklyPlanDialog } from "./weekly-plan-dialog";
-import { resolveDay, type DayOverride, type PlanVersion } from "@/lib/schedule";
+import {
+  hasStundenplan,
+  resolveDay,
+  type DayOverride,
+  type PlanVersion,
+} from "@/lib/schedule";
 import {
   listChildWeekEntriesAction,
   resetDayScheduleAction,
@@ -72,6 +77,8 @@ const NO_EDIT_MESSAGE = {
   sick: "Kind krank – der Stundenplan ist an diesem Tag nicht änderbar.",
   holiday: "Ferien – der Stundenplan ist an diesem Tag nicht änderbar.",
 } as const;
+
+const NO_ENTRIES: SerializedChildWeekEntries = { entries: [], sick: [] };
 
 type SchoolAssistantOption = { id: string; name: string };
 
@@ -116,10 +123,11 @@ export function KinderWeekCalendar({
 }: Props) {
   // Monday of the shown week, UTC midnight of its date (see week-utils.ts).
   const [weekStart, setWeekStart] = useState<Date>(() => currentWeekStart());
-  const [week, setWeek] = useState<SerializedChildWeekEntries>({
-    entries: [],
-    sick: [],
-  });
+  // The entries loaded last, and for which week; null = they failed to load.
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    week: SerializedChildWeekEntries | null;
+  } | null>(null);
   const [drag, setDrag] = useState<DragState>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -129,11 +137,25 @@ export function KinderWeekCalendar({
   const weekDates = useMemo(() => weekIsoDates(weekStart), [weekStart]);
   const weekStartIso = weekDates[0];
 
+  // An answer for a week no longer shown is dropped: it may arrive last.
+  const weekKey = `${childId}|${weekStartIso}`;
   useEffect(() => {
+    let cancelled = false;
+    const show = (week: SerializedChildWeekEntries | null) => {
+      if (!cancelled) setLoaded({ key: `${childId}|${weekStartIso}`, week });
+    };
     runAction(listChildWeekEntriesAction(childId, weekStartIso))
-      .then(setWeek)
-      .catch(() => setWeek({ entries: [], sick: [] }));
+      .then(show)
+      .catch(() => show(null));
+    return () => {
+      cancelled = true;
+    };
   }, [childId, weekStartIso]);
+  const shown = loaded?.key === weekKey ? loaded : null;
+  const week = shown?.week ?? NO_ENTRIES;
+  // Until the entries are there, no time counts as missing one.
+  const entriesKnown = Boolean(shown?.week);
+  const loadFailed = shown !== null && shown.week === null;
 
   const workEventsByDate = useMemo(() => {
     const map = new Map<string, SerializedWorkEvent[]>();
@@ -285,7 +307,9 @@ export function KinderWeekCalendar({
           sickUserIds: sickByDate.get(plan.date) ?? new Set(),
           absent: absencesByWeekday.has(weekday),
           holiday: holidayByWeekday.has(weekday),
-          pastUntil: pastUntilFor(plan.date, todayIso, nowMin),
+          pastUntil: entriesKnown
+            ? pastUntilFor(plan.date, todayIso, nowMin)
+            : 0,
         });
         const planById = new Map(view.planBoxes.map((p) => [p.block.id, p]));
         const extraByKey = new Map(view.extraBoxes.map((x) => [x.key, x]));
@@ -324,6 +348,7 @@ export function KinderWeekCalendar({
       sickByDate,
       absencesByWeekday,
       holidayByWeekday,
+      entriesKnown,
       todayIso,
       nowMin,
     ],
@@ -414,6 +439,16 @@ export function KinderWeekCalendar({
 
   return (
     <>
+      {loadFailed ? (
+        <p
+          role="alert"
+          className="mb-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
+          Die Einträge dieser Woche konnten nicht geladen werden. Der Kalender
+          zeigt nur die Planung. Bitte die Ansicht neu laden.
+        </p>
+      ) : null}
+
       {/* Desktop: the 7-day drag-to-create grid. Hidden on phones, where the
           grid would be unreadable and drag fights page scroll. */}
       <div className="hidden flex-col gap-3 md:flex">
@@ -528,7 +563,12 @@ export function KinderWeekCalendar({
                       assignments={dayAssignments}
                       absence={dayAbsence}
                       vertretungen={dayVertretungen}
+                      weeklyAssignments={weeklyAssignmentsOn(
+                        assignmentSources,
+                        isoDate,
+                      )}
                       daySchedules={daySchedules}
+                      hasPlan={hasStundenplan(dayPlan)}
                       sickUserIds={sickByDate.get(isoDate)}
                       schoolAssistantOptions={schoolAssistantOptions}
                       onChanged={onChanged}
@@ -712,6 +752,7 @@ export function KinderWeekCalendar({
           absences={absences}
           vertretungen={vertretungen}
           workEventsByDate={workEventsByDate}
+          entriesKnown={entriesKnown}
           sickByDate={sickByDate}
           holidays={holidays}
           schoolAssistantOptions={schoolAssistantOptions}

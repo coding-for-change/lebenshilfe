@@ -23,6 +23,7 @@ import {
   weekdayIndex,
 } from "@/lib/dates";
 import {
+  hasStundenplan,
   resolveDay,
   type DayBlock,
   type DayOverride,
@@ -31,7 +32,7 @@ import {
 import { DayQuickAddSection } from "./day-quick-add";
 import { PersonMissingLines, UnassignedLine } from "./plan-block-box";
 import { buildChildDay } from "../../child-day";
-import { assignmentsOn } from "../../assignments-on";
+import { assignmentsOn, weeklyAssignmentsOn } from "../../assignments-on";
 import { pastUntilFor } from "@/lib/calendar-fill";
 import {
   DayNumber,
@@ -82,6 +83,8 @@ type Props = {
   absences: SerializedAbsence[];
   vertretungen: SerializedVertretung[];
   workEventsByDate: Map<string, SerializedWorkEvent[]>;
+  /** False until the week's entries are loaded: then none counts as missing. */
+  entriesKnown: boolean;
   /** Schulbegleiter reported sick per date. */
   sickByDate: Map<string, Set<string>>;
   holidays: SerializedSchoolHoliday[];
@@ -112,6 +115,7 @@ export function CalendarMobileView({
   absences,
   vertretungen,
   workEventsByDate,
+  entriesKnown,
   sickByDate,
   holidays,
   schoolAssistantOptions,
@@ -220,7 +224,9 @@ export function CalendarMobileView({
     sickUserIds: sickByDate.get(selectedIso) ?? new Set(),
     absent: dayAbsence !== null,
     holiday: dayHolidayEntry !== null,
-    pastUntil: pastUntilFor(selectedIso, todayIso, minutesInBerlin()),
+    pastUntil: entriesKnown
+      ? pastUntilFor(selectedIso, todayIso, minutesInBerlin())
+      : 0,
   });
   const planBoxById = new Map(childDay.planBoxes.map((p) => [p.block.id, p]));
 
@@ -313,7 +319,12 @@ export function CalendarMobileView({
             assignments={dayAssignments}
             absence={dayAbsence}
             vertretungen={dayVertretungen}
+            weeklyAssignments={weeklyAssignmentsOn(
+              assignmentSources,
+              selectedIso,
+            )}
             daySchedules={daySchedules}
+            hasPlan={hasStundenplan(dayPlan)}
             sickUserIds={sickByDate.get(selectedIso)}
             schoolAssistantOptions={schoolAssistantOptions}
             onChanged={onChanged}

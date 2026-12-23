@@ -7,6 +7,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { WEEKDAYS_LONG, parseIsoDate, todayIsoBerlin } from "@/lib/dates";
+import { toWindow, windowsOverlap } from "@/lib/assignments";
 import type { Span } from "@/lib/calendar-fill";
 import { weekdayOfIso } from "@/lib/schedule";
 import { formatDate } from "@/lib/utils";
@@ -26,8 +27,10 @@ import { TimeWindowFields, useTimeWindow } from "./time-window-fields";
 // A Zuweisung on one day of the child's calendar: who accompanies the child
 // and when, for this date only ("Nur dieser Tag") or for this weekday from
 // the date on ("Ab diesem Datum"). The server takes a Schulbegleiter's
-// complete windows of the date, so the form sends their other windows of the
-// day along with the one added, changed or removed here.
+// complete windows, so the form sends their other ones along with the one
+// added, changed or removed here: those of the day for a change of the day,
+// and the weekly ones for a change from the date on, also when the day itself
+// was changed.
 
 type Scope = "day" | "from";
 
@@ -51,11 +54,19 @@ const toBlock = (a: {
     ? { startTime: a.startTime, endTime: a.endTime }
     : { startTime: null, endTime: null };
 
+/** "08:00–10:00, 11:00–12:00", by start. */
+const timesLabel = (windows: Window[]) =>
+  windows.map(assignmentTimeLabel).sort().join(", ");
+
+const sameWindows = (a: Window[], b: Window[]) =>
+  timesLabel(a) === timesLabel(b);
+
 /** The form in the child's calendar: the admin picks the Schulbegleiter. */
 export function AssignmentForm({
   childId,
   isoDate,
   dayAssignments,
+  weeklyAssignments,
   schoolAssistantOptions,
   editing,
   onSaved,
@@ -66,6 +77,8 @@ export function AssignmentForm({
   isoDate: string;
   /** Every Zuweisung window of the child on this date. */
   dayAssignments: SerializedAssignment[];
+  /** The same without changes of this day (`weeklyAssignmentsOn`). */
+  weeklyAssignments: SerializedAssignment[];
   schoolAssistantOptions: SchoolAssistantOption[];
   /** The window to change; none = add one. */
   editing?: SerializedAssignment;
@@ -93,6 +106,9 @@ export function AssignmentForm({
       others={dayAssignments
         .filter((a) => a.profileId === profileId && a.id !== editing?.id)
         .map(toBlock)}
+      weekly={weeklyAssignments
+        .filter((a) => a.profileId === profileId)
+        .map(toBlock)}
       editing={editing ? toBlock(editing) : undefined}
       changedDay={editing?.source === "day"}
       onSaved={onSaved}
@@ -114,6 +130,7 @@ export function AssignmentEditor({
   notice,
   isoDate,
   others,
+  weekly,
   editing,
   suggested,
   changedDay,
@@ -126,12 +143,14 @@ export function AssignmentEditor({
   profileId: string;
   missing: string;
   picker?: ReactNode;
-  /** A hint about the time as it is entered. */
-  notice?: (window: Window, scope: Scope) => ReactNode;
+  /** A hint about their windows with the child as they are entered. */
+  notice?: (windows: Window[], scope: Scope) => ReactNode;
   /** The day's date, YYYY-MM-DD. */
   isoDate: string;
   /** The Schulbegleiter's other windows with the child on the date. */
   others: Window[];
+  /** All their weekly windows with the child on the date's weekday. */
+  weekly: Window[];
   /** The window to change; none = add one. */
   editing?: Window;
   /** The times offered when "Ganzer Tag" is turned off. */
@@ -152,6 +171,15 @@ export function AssignmentEditor({
   const [laterVersions, setLaterVersions] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // What stays next to the window entered here. From a date on, that is the
+  // weekly Zuweisung without the time this window stands for.
+  const keptWeekly = editing
+    ? weekly.filter((w) => !windowsOverlap(toWindow(w), toWindow(editing)))
+    : weekly;
+  const kept = scope === "day" ? others : keptWeekly;
+  const windows = [...kept, time.value];
+  const differs = !sameWindows(others, keptWeekly);
 
   const past = isoDate < todayIsoBerlin();
   const weekday = WEEKDAYS_LONG[weekdayOfIso(isoDate)];
@@ -283,7 +311,15 @@ export function AssignmentEditor({
         </p>
       ) : null}
 
-      {notice?.(time.value, scope)}
+      {scope === "from" && differs ? (
+        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-900 dark:text-amber-200">
+          Dieser Tag weicht von der wöchentlichen Zuweisung ab. Mit „
+          {editing ? "Speichern" : "Anlegen"}“ gilt jeden {weekday}:{" "}
+          {timesLabel(windows)}.
+        </p>
+      ) : null}
+
+      {notice?.(windows, scope)}
 
       {error ? <div className="text-xs text-destructive">{error}</div> : null}
 
@@ -305,7 +341,7 @@ export function AssignmentEditor({
             type="button"
             variant="destructive"
             size="sm"
-            onClick={() => save(others, "Zuweisung entfernt.")}
+            onClick={() => save(kept, "Zuweisung entfernt.")}
             disabled={busy}
           >
             Entfernen
@@ -324,9 +360,7 @@ export function AssignmentEditor({
         <Button
           type="button"
           size="sm"
-          onClick={() =>
-            save([...others, time.value], "Zuweisung gespeichert.")
-          }
+          onClick={() => save(windows, "Zuweisung gespeichert.")}
           disabled={busy}
         >
           {busy ? "Speichert…" : editing ? "Speichern" : "Anlegen"}

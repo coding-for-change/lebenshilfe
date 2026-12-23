@@ -69,10 +69,17 @@ type Props = {
   isoDate: string;
   childId: string;
   assignments: SerializedAssignment[];
+  /** The same without changes of this day (`weeklyAssignmentsOn`). */
+  weeklyAssignments: SerializedAssignment[];
   absence: SerializedAbsence | null;
   vertretungen: SerializedVertretung[];
   /** The day's Stundenplan blocks — used to preview Vertretung times. */
   daySchedules: SerializedSchedule[];
+  /**
+   * Whether the day has a Stundenplan (`hasStundenplan`). With one but no
+   * blocks there is no school that day; without one the times aren't known.
+   */
+  hasPlan: boolean;
   /** Accounts reported sick that day (marked on the chips and in the form). */
   sickUserIds?: Set<string>;
   schoolAssistantOptions: SchoolAssistantOption[];
@@ -85,9 +92,11 @@ export function DayQuickAddSection({
   isoDate,
   childId,
   assignments,
+  weeklyAssignments,
   absence,
   vertretungen,
   daySchedules,
+  hasPlan,
   sickUserIds,
   schoolAssistantOptions,
   onChanged,
@@ -112,15 +121,14 @@ export function DayQuickAddSection({
   }
 
   // Who is there when, by the rules every screen shares.
-  const schedule =
-    daySchedules.length > 0
-      ? {
-          blocks: daySchedules.map((b) => ({
-            start: b.startTime,
-            end: b.endTime,
-          })),
-        }
-      : null;
+  const schedule = hasPlan
+    ? {
+        blocks: daySchedules.map((b) => ({
+          start: b.startTime,
+          end: b.endTime,
+        })),
+      }
+    : null;
   const { coverers } = coverDay({
     schedule,
     slots: assignments.map((a) => ({
@@ -154,7 +162,8 @@ export function DayQuickAddSection({
   // A window with no time in the day's Stundenplan covers nothing: its
   // chip is greyed out (a day without any Stundenplan is not checked).
   const isOutside = (a: SerializedAssignment) =>
-    fitToSchedule([toWindow(a)], schedule).outside.length > 0;
+    schedule !== null &&
+    fitToSchedule([toWindow(a)], schedule).effective.length === 0;
 
   return (
     <div className="flex w-full min-w-0 flex-col items-stretch gap-1">
@@ -173,6 +182,7 @@ export function DayQuickAddSection({
           childId={childId}
           isoDate={isoDate}
           dayAssignments={assignments}
+          weeklyAssignments={weeklyAssignments}
           schoolAssistantOptions={schoolAssistantOptions}
           strikethrough={assignedCover(a.profileId).replaced}
           takenOver={assignedCover(a.profileId).takenOver}
@@ -252,6 +262,7 @@ export function DayQuickAddSection({
               childId={childId}
               isoDate={isoDate}
               dayAssignments={assignments}
+              weeklyAssignments={weeklyAssignments}
               schoolAssistantOptions={schoolAssistantOptions}
               onSaved={() => {
                 setPopoverOpen(false);
@@ -337,6 +348,7 @@ function AssignmentChip({
   childId,
   isoDate,
   dayAssignments,
+  weeklyAssignments,
   schoolAssistantOptions,
   strikethrough,
   takenOver,
@@ -348,6 +360,7 @@ function AssignmentChip({
   childId: string;
   isoDate: string;
   dayAssignments: SerializedAssignment[];
+  weeklyAssignments: SerializedAssignment[];
   schoolAssistantOptions: SchoolAssistantOption[];
   /** Nothing of their time is left: Vertretungen take it over. */
   strikethrough: boolean;
@@ -411,6 +424,7 @@ function AssignmentChip({
             childId={childId}
             isoDate={isoDate}
             dayAssignments={dayAssignments}
+            weeklyAssignments={weeklyAssignments}
             schoolAssistantOptions={schoolAssistantOptions}
             editing={assignment}
             onSaved={() => {

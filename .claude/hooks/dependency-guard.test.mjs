@@ -1675,6 +1675,20 @@ describe("pathMatcher", () => {
     expect(matches("[x")).toBe(false);
     expect(matches("{x")).toBe(false);
   });
+
+  // A bracket no RegExp can hold ([y-g]) used to throw, and the guard then
+  // asked about any line that named a guarded file (2026-12-22): a word of
+  // inline code, such as ["ci.yml", "check-quality-gates.mjs"], has one.
+  it("reads a bracket no RegExp can hold as text", () => {
+    expect(matches("[y-g]")).toBe(false);
+    expect(matches("[y-g]ackage.json")).toBe(false);
+    expect(
+      matches(
+        'for (const f of [".github/workflows/ci.yml", "scripts/check-quality-gates.mjs"]) x',
+      ),
+    ).toBe(false);
+    expect(matches("[o-p]ackage.json")).toBe(true);
+  });
 });
 
 describe("npm's audit settings", () => {
@@ -2589,6 +2603,17 @@ describe("inline code", () => {
     ['{print > "a"}', "awk", ["a"]],
     ["{print >> out}", "awk", ["?"]],
     ['{system("ls")}', "awk", ["!"]],
+    ['{print | "sort"}', "awk", ["!"]],
+    ['"date" | getline d', "awk", ["!"]],
+    // An awk regular expression is no pipe, comment or string, and || is
+    // no pipe (the false alarms of 2026-12-22).
+    ["/^on:/,/^(env|jobs):/", "awk", null],
+    ['$1 == "a" || $2 == "b"', "awk", null],
+    ['/^#/ {print > "a"}', "awk", ["a"]],
+    ['/"/ {print > "a"}', "awk", ["a"]],
+    // After a name, a number, ) or ++, / divides.
+    ['x++ / 2 {print > "a"} /3/', "awk", ["a"]],
+    ['{ n = NR / 2; print > "a"; m = NR / 3 }', "awk", ["a"]],
   ])("reads what `%s` (%s) writes", (code, lang, expected) => {
     expect(written(code, lang)).toEqual(expected);
   });

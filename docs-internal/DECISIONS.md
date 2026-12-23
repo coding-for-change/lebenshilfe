@@ -994,6 +994,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Everyone working on the repository is assumed to act in good faith.
 - **Status:** Built ([#383], [#392], [#393]).
 
+### The guards let commands that only read through
+
+- **Date:** 2026-12-23
+- **Decision:** The guard hooks ask only before a command that may change a protected file. A command that only reads passes, also when it names a protected file: awk with a regular expression such as `/^(env|jobs):/` or a `||`, grep or cat with braces (`--include=*.{ts,mjs}`), `git apply` with `--check`, `--stat`, `--numstat` or `--summary`, inline code that only reads, and `docker run` with every folder mounted read-only. A command whose writes the guards cannot follow still asks.
+- **Why:** Each question holds up the agent until the developer answers, and questions about reads teach everyone to approve without reading. The guards are a speed bump against accidents; CI stays the gate.
+- **Status:** Built.
+
 ### Issues and labels
 
 - **Date:** 2026-12-11

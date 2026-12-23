@@ -666,7 +666,22 @@ describe("the shell reader", () => {
       "dist/",
       "b",
     ]);
-    expect(targets("cat {a,b}")).toEqual(["brace expansion"]);
+    // Brace expansion hides words; they matter only to a command that an
+    // option makes write.
+    expect(targets("sort {a,b}")).toContain("brace expansion");
+    expect(targets("cat {a,b}")).toEqual([]);
+    expect(targets("grep -rn x --include=*.{ts,mjs} .")).toEqual([]);
+    // git apply that only reports writes nothing.
+    expect(targets("git apply x.diff")).toEqual(["git apply"]);
+    expect(targets("git apply --check x.diff")).toEqual([]);
+    expect(targets("git -C ../wt apply --numstat $P/x.diff")).toEqual([]);
+    expect(targets("git apply --stat --apply x.diff")).toEqual(["git apply"]);
+    expect(targets("git apply --check --ap x.diff")).toEqual(["git apply"]);
+    expect(targets("git apply --check --no-check x.diff")).toEqual([
+      "git apply",
+    ]);
+    expect(targets("git apply --check --bu=i x.diff")).toEqual(["git apply"]);
+    expect(targets("git apply --check $X")).toEqual(["git apply"]);
     // Long options that take a value consume it, -- too; unknown ones and
     // ambiguous starts make the reader unsure.
     expect(targets("sort --temporary-directory -- -o a x")).toEqual(["a"]);
@@ -2467,5 +2482,111 @@ describe("the review of #523: writes that must not pass", () => {
     ]);
     // Three guards; quadratic reading took about 2.4 s here, linear 0.1 s.
     expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
+// The false alarms of 2026-12-22: command lines that only read, which the
+// guards asked about. An awk | in a regular expression or a || read as a
+// pipe; braces in a grep or cat read as words that may hide an option
+// that writes; git apply that only reports read as one that applies; a
+// bracket no RegExp can hold ([y-g], a list in inline code) made a guard
+// throw; a container that mounts the checkout read-only read as one that
+// may write what it is given. Each now passes; the writes next to them
+// still ask or are refused.
+describe("the false alarms of 2026-12-22, and what still asks", () => {
+  it.each([
+    [
+      "awk '/^on:/,/^(env|jobs|permissions|concurrency):/' .github/workflows/ci.yml 2>/dev/null | head -20",
+    ],
+    ['awk \'$1 == "a" || $2 == "b"\' package.json'],
+    ["awk -F'|' '/^(a|b)/ {print $2}' scripts/action-guards.json"],
+    [
+      "grep -rln generated/prisma --include=*.{ts,tsx,mjs} src *.mjs *.json 2>/dev/null | wc -l",
+    ],
+    ["cat scripts/*.{mjs,json} | wc -l"],
+    ["git apply --check ../x.diff && echo ok; git status --short AGENTS.md"],
+    [
+      "git apply --numstat $P/x.patch | awk '{print $3}'; grep -n x vitest.config.mts",
+    ],
+    ["git -C ../wt apply --stat x.diff && cat AGENTS.md"],
+    [
+      'node -e \'for (const f of [".github/workflows/ci.yml", "scripts/check-quality-gates.mjs"]) console.log(require("fs").readFileSync(f, "utf8").length)\'',
+    ],
+    ["grep -E '[y-g]' AGENTS.md | sort -u | head"],
+    [
+      'docker run --rm -v "$PWD:/repo:ro" --workdir /repo rhysd/actionlint:1.7.7 -no-color .github/workflows/ci.yml 2>&1 | tail -40',
+    ],
+    [
+      "docker run --rm --mount type=bind,src=.,dst=/repo,readonly img lint scripts/action-guards.json",
+    ],
+  ])("lets `%s` through: it changes no guarded file", (command) => {
+    for (const mode of ["default", "bypassPermissions"]) {
+      expect(answers(bash(command), mode)).toEqual({
+        dependency: null,
+        quality: null,
+        action: null,
+      });
+    }
+  });
+
+  it.each([
+    // awk that writes, runs a command, or edits in place.
+    ["awk '/^(a|b)/ {print > \"package.json\"}' x"],
+    ["awk 'BEGIN { system(\"true\") }' AGENTS.md"],
+    ["awk '{print | \"sh\"}' package.json"],
+    ["awk '$1 || $2 {print | \"sh\"}' vitest.config.mts"],
+    ["awk '\"cat x\" | getline v; {print v}' AGENTS.md"],
+    ["awk 'x++ / 2 {print > \"AGENTS.md\"} /3/' y"],
+    ["awk -i inplace '/^(a|b)/' AGENTS.md"],
+    // sed and sort next to them.
+    ["sed -i '' 's/a/b/' package.json"],
+    ["sed -n '/(a|b)/w AGENTS.md' x"],
+    ["sort {-o,AGENTS.md} x"],
+    ['sed -e 1d {-i,""} AGENTS.md'],
+    ["grep -r x --include=*.{ts,mjs} . > AGENTS.md"],
+    ["grep -E '[y-g]' x > AGENTS.md"],
+    // git apply that applies, or may.
+    ["git apply x.diff; cat AGENTS.md"],
+    ["git apply --check --apply x.diff; cat AGENTS.md"],
+    ["git apply --stat --ap x.diff; cat AGENTS.md"],
+    ["git apply --check --no-check x.diff; cat AGENTS.md"],
+    ["git apply --check $X x.diff; cat AGENTS.md"],
+    ["git apply --check {--apply,x.diff}; cat AGENTS.md"],
+    // Containers that may write what they are given.
+    ['docker run --rm -v "$PWD:/repo" img fmt AGENTS.md'],
+    ['docker run --rm -v "$PWD:/repo:ro" -v "$PWD/out:/out" img x AGENTS.md'],
+    ["docker run --rm --volumes-from c img x AGENTS.md"],
+    ["docker run --rm --cidfile AGENTS.md img"],
+    ['docker run --rm -itv "$PWD:/repo" img x AGENTS.md'],
+    [
+      "docker run --rm --mount type=bind,src=.,dst=/repo img x scripts/action-guards.json",
+    ],
+    ["docker cp c:/x AGENTS.md"],
+  ])("still asks about or refuses `%s`", (command) => {
+    for (const mode of ["default", "bypassPermissions"]) {
+      const decisions = Object.values(answers(bash(command), mode)).map(
+        (answer) => answer?.permissionDecision,
+      );
+      expect(decisions.filter(Boolean)).not.toEqual([]);
+      if (mode === "bypassPermissions") {
+        expect(decisions.filter(Boolean).every((d) => d === "deny")).toBe(true);
+      }
+    }
+  });
+
+  // A / regular expression used to hide the awk program after it: a # in
+  // it read as a comment, a " as a string. These writes passed every guard.
+  it.each([
+    ["awk '/^#/ {print > \"package.json\"}' x", "package.json"],
+    ['awk \'/"/ {print > "AGENTS.md"}\' x', "AGENTS.md"],
+  ])("now refuses `%s`", async (command, target) => {
+    const out = await written(bash(command));
+    expect(out.length).toBeGreaterThan(0);
+    for (const [, answer] of out) {
+      expect(answer.permissionDecision).toBe("deny");
+      expect(answer.permissionDecisionReason).toContain(
+        `writes ${target} with inline code`,
+      );
+    }
   });
 });

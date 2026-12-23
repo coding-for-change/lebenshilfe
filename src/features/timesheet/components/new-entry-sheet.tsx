@@ -669,15 +669,25 @@ export function NewEntrySheet({
   // opens, the kind of entry changes or the day's block changes. Depends on
   // `open` so reopening the same day re-applies the schedule instead of
   // keeping the previous fallback. Adjusted while rendering, when one of these
-  // changes, and on the first render (`null`).
-  const scheduleSeed = { open, type, workVariant, dayScheduleTimes };
+  // changes, and on the first render (`null`). The block counts by its times,
+  // not as an object: when the page loads its data again (AutoRefresh, every
+  // minute and on coming back), the same block arrives as a new object, and
+  // the times the user typed stay.
+  const scheduleSeed = {
+    open,
+    type,
+    workVariant,
+    start: dayScheduleTimes?.start,
+    end: dayScheduleTimes?.end,
+  };
   const [seededFor, setSeededFor] = useState<typeof scheduleSeed | null>(null);
   if (
     seededFor === null ||
     seededFor.open !== open ||
     seededFor.type !== type ||
     seededFor.workVariant !== workVariant ||
-    seededFor.dayScheduleTimes !== dayScheduleTimes
+    seededFor.start !== scheduleSeed.start ||
+    seededFor.end !== scheduleSeed.end
   ) {
     setSeededFor(scheduleSeed);
     if (open && type === EventType.WORK && workVariant === "OWN") {

@@ -363,6 +363,15 @@ function mountSheet(now: string, initialData: Partial<SheetData> = {}) {
       data = { ...data, ...next };
       view.rerender(sheet(isOpen, current));
     },
+    /**
+     * The page loads its data again and nothing changed, as AutoRefresh does
+     * every minute and when the user comes back: the same values, as new
+     * objects.
+     */
+    refresh() {
+      data = structuredClone(data);
+      view.rerender(sheet(isOpen, current));
+    },
   };
 }
 
@@ -2401,6 +2410,73 @@ describe("NewEntrySheet: each opening, and each change of the day", () => {
     fireEvent.change(date, { target: { value: TUESDAY } });
     expect(lina()).toBeChecked();
     expect(tom()).not.toBeChecked();
+  });
+});
+
+// AutoRefresh loads the page's data again every minute while it is visible,
+// and when the Schulbegleiter comes back to it. The form gets the same data as
+// new objects, and keeps what was typed: a Start/End typed on "Direkt" must
+// not go back to the Stundenplan's times, or the wrong hours get signed.
+describe("NewEntrySheet: the page loads its data again", () => {
+  const block = (id: string, childId: string, start: string, end: string) => ({
+    id,
+    childId,
+    weekday: 1, // Tuesday (Mon = 0)
+    startTime: start,
+    endTime: end,
+    createdAt: new Date("2026-08-01T00:00:00.000Z"),
+  });
+  const start = () => screen.getByLabelText(/^Start/);
+  const end = () => screen.getByLabelText(/^Ende/);
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("keeps the times typed on Direkt", () => {
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      schedules: [block("lina-tue", CHILD.id, "08:00", "11:00")],
+      events: [],
+      substituteOn: [],
+    });
+    sheet.openOn(TUESDAY);
+    expect(start()).toHaveValue("08:00");
+    setTime("Start", "09:15");
+    setTime("Ende", "10:15");
+
+    sheet.refresh();
+
+    expect(start()).toHaveValue("09:15");
+    expect(end()).toHaveValue("10:15");
+  });
+
+  it("keeps the picked child, and the times typed for its block", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      assignedChildren: [CHILD, TOM],
+      assignmentsByWeekday: {
+        ...emptyAssignmentsByWeekday(),
+        tue: [CHILD.id, TOM.id],
+      },
+      schedules: [
+        block("lina-tue", CHILD.id, "08:00", "11:00"),
+        block("tom-tue", TOM.id, "12:00", "14:00"),
+      ],
+      events: [],
+      substituteOn: [],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("checkbox", { name: "Tom Testkind" }));
+    expect(start()).toHaveValue("12:00");
+    setTime("Start", "12:30");
+
+    sheet.refresh();
+
+    expect(
+      screen.getByRole("checkbox", { name: "Tom Testkind" }),
+    ).toBeChecked();
+    expect(start()).toHaveValue("12:30");
+    expect(end()).toHaveValue("14:00");
   });
 });
 

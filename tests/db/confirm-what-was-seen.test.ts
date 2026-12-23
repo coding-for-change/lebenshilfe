@@ -4,7 +4,10 @@ import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
 import { Role } from "@/generated/prisma";
 import { confirmWorkEventsAction } from "@/features/timesheet/actions";
 import { CONFIRMATION_OUTDATED } from "@/features/timesheet/entries-awaiting-confirmation";
-import { updateWorkEventAsAdminAction } from "@/features/children/actions";
+import {
+  createWorkEventAsAdminAction,
+  updateWorkEventAsAdminAction,
+} from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
   SIGNATURE,
@@ -37,6 +40,7 @@ const EDIT_CHANGED =
 describeDb("a save applies only to the entry as it was shown", () => {
   let admin: TestUser;
   let sb: TestUser;
+  let profileId: string;
   let childId: string;
 
   beforeEach(async () => {
@@ -45,6 +49,7 @@ describeDb("a save applies only to the entry as it was shown", () => {
     admin = await createUser(Role.ADMIN);
     const assistant = await createSchoolAssistant();
     sb = assistant.user;
+    profileId = assistant.profile.id;
     childId = (await createChild()).id;
     await assign(childId, assistant.profile.id, 0);
   });
@@ -167,6 +172,122 @@ describeDb("a save applies only to the entry as it was shown", () => {
         signatureKey: null,
       });
       expect(await auditRecords({ action: "ENTRY_SIGNED" })).toEqual([]);
+    });
+  });
+
+  // "Änderungen bestätigen" lists every entry awaiting the Schulbegleiter's
+  // confirmation, and the page loads them again while it is open
+  // (AutoRefresh). One signature covers the list as it was shown, so an
+  // entry an admin added after it was shown is not signed unseen: nothing is
+  // confirmed, and the Schulbegleiter checks the new list and signs again
+  // (DECISIONS.md, "A refresh never costs typed input").
+  describe("the Schulbegleiter's confirmation covers the whole list as shown", () => {
+    /** An admin adds an entry for the Schulbegleiter, on 4 November. */
+    async function adminAddsEntry() {
+      actAs(admin);
+      ok(
+        await createWorkEventAsAdminAction({
+          childId,
+          profileId,
+          date: "2026-11-04",
+          startTime: "14:00",
+          endTime: "15:00",
+        }),
+      );
+      return prisma.event.findFirstOrThrow({
+        where: { userId: sb.id, date: new Date("2026-11-04T00:00:00.000Z") },
+      });
+    }
+
+    it("confirms nothing, and stores no signature, when an admin added an entry after the list was shown; the new list is confirmed", async () => {
+      const corrected = await correction();
+      const shown = await shownEntries([corrected.id]);
+      const added = await adminAddsEntry();
+      const before = await databaseSnapshot();
+
+      expect(await confirm(shown)).toEqual({
+        ok: false,
+        error: CONFIRMATION_OUTDATED,
+      });
+
+      expect(await databaseSnapshot()).toEqual(before);
+      expect(uploadSignaturePng).not.toHaveBeenCalled();
+
+      // Loaded again, the list shows both, and one signature confirms both.
+      expect(
+        ok(await confirm(await shownEntries([corrected.id, added.id]))),
+      ).toEqual({ confirmedCount: 2 });
+      expect(
+        (await auditRecords({ action: "ENTRY_SIGNED" })).map((record) => [
+          record.objectId,
+          record.actorUserId,
+        ]),
+      ).toEqual([
+        [corrected.id, sb.id],
+        [added.id, sb.id],
+      ]);
+    });
+
+    it("confirms nothing, and deletes the signature again, when an admin adds an entry while the signature uploads", async () => {
+      const corrected = await correction();
+      const shown = await shownEntries([corrected.id]);
+      // The admin's new entry commits after the check before the upload,
+      // and before the entries are signed.
+      vi.mocked(uploadSignaturePng).mockImplementationOnce(async (key) => {
+        await createEntry({ userId: sb.id, childId, date: "2026-11-05" });
+        return key;
+      });
+
+      expect(await confirm(shown)).toEqual({
+        ok: false,
+        error: CONFIRMATION_OUTDATED,
+      });
+
+      const [[key]] = vi.mocked(uploadSignaturePng).mock.calls;
+      expect(vi.mocked(deleteObjects).mock.calls).toEqual([[[key]]]);
+      expect(await row(corrected.id)).toMatchObject({ signatureKey: null });
+      expect(await auditRecords({ action: "ENTRY_SIGNED" })).toEqual([]);
+    });
+
+    it("confirms a list of entries in any order", async () => {
+      const monday = await correction();
+      const tuesday = await correction("2026-11-03");
+
+      expect(
+        ok(await confirm(await shownEntries([tuesday.id, monday.id]))),
+      ).toEqual({ confirmedCount: 2 });
+      expect(await row(monday.id)).toMatchObject({
+        signatureKey: expect.stringMatching(
+          `^signatures/events/${sb.id}/confirm-`,
+        ),
+      });
+    });
+
+    it("is refused without a session, for an admin, and for another Schulbegleiter, and changes nothing", async () => {
+      const corrected = await correction();
+      const shown = await shownEntries([corrected.id]);
+      const other = (await createSchoolAssistant()).user;
+      const before = await databaseSnapshot();
+
+      actAs(null);
+      await expect(
+        confirmWorkEventsAction({
+          entries: shown,
+          signaturePngBase64: SIGNATURE,
+        }),
+      ).rejects.toThrow("not signed in");
+      for (const caller of [admin, other]) {
+        actAs(caller);
+        expect(
+          await confirmWorkEventsAction({
+            entries: shown,
+            signaturePngBase64: SIGNATURE,
+          }),
+        ).toEqual({ ok: false, error: CONFIRMATION_OUTDATED });
+      }
+
+      expect(await databaseSnapshot()).toEqual(before);
+      expect(uploadSignaturePng).not.toHaveBeenCalled();
     });
   });
 

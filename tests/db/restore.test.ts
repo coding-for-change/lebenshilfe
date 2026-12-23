@@ -31,6 +31,7 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  shownAwaitingConfirmation,
   shownVersion,
   shownEntries,
 } from "./helpers";
@@ -386,10 +387,12 @@ describeDb("restoring a deleted entry", () => {
     });
     actAs(admin);
     ok(await restoreWorkEventAsAdminAction(entry.id));
+    // The Schulbegleiter confirms what "Änderungen bestätigen" lists: the
+    // restored entry, and any other entry awaiting their confirmation.
     actAs(sb);
     ok(
       await confirmWorkEventsAction({
-        entries: await shownEntries([entry.id]),
+        entries: await shownAwaitingConfirmation(sb.id),
         signaturePngBase64: SIGNATURE,
       }),
     );

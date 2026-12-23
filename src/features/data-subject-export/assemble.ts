@@ -360,6 +360,7 @@ export const DETAIL_RULES: Record<AuditAction, DetailRule> = {
     removedEnrollments: "value",
   },
   TWO_FACTOR_UNLOCKED: NO_DETAILS,
+  TWO_FACTOR_BACKUP_CODES_CONFIRMED: NO_DETAILS,
   INVITATION_ACCEPTED: ROLE,
   ENTRY_CREATED: ENTRY_RECORD,
   ENTRY_UPDATED: ENTRY_RECORD,
@@ -646,6 +647,9 @@ export function assemblePersonExport(
         rolleBezeichnung: label(ROLE_LABELS, account.role),
         emailBestaetigt: account.emailVerified,
         zweiFaktorAnmeldungAktiv: account.twoFactorEnabled,
+        wiederherstellungscodesGespeichertAm: instant(
+          account.twoFactorBackupCodesConfirmedAt,
+        ),
         gesperrt: account.banned ?? false,
         sperrgrund: account.banReason,
         gesperrtBis: instant(account.banExpires),

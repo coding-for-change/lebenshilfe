@@ -5,6 +5,8 @@ export type TestUser = {
   email: string;
   role: string;
   twoFactorEnabled: boolean;
+  /** When the user confirmed that they saved their 2FA backup codes. */
+  twoFactorBackupCodesConfirmedAt?: Date | null;
 };
 
 export const testSession: { user: TestUser | null } = { user: null };

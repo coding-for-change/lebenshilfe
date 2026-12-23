@@ -84,7 +84,6 @@ export function HandoverDialog({
   const router = useRouter();
   const [stage, setStage] = useState<Stage>("intro");
   const [supervisorName, setSupervisorName] = useState("");
-  const [sigOpen, setSigOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -136,6 +135,32 @@ export function HandoverDialog({
 
   const waiting = awaitingConfirmationCount > 0 || openRequestCount > 0;
 
+  // The month as the dialog showed it when the teacher went on to sign: its
+  // entries, each with its version, and its totals; null while the signature
+  // pad is closed. The teacher signs exactly these (#524): the page may load
+  // its data again while the pad is open (AutoRefresh), and an entry that
+  // came in or changed then was not checked. The server refuses when the
+  // month's entries are no longer these, and the dialog loads it again.
+  const [signing, setSigning] = useState<{
+    entries: Array<{ id: string; version: string }>;
+    totals: typeof totals;
+  } | null>(null);
+  const sigOpen = signing !== null;
+  const setSigOpen = (next: boolean) => {
+    setSigning(
+      next
+        ? {
+            entries: events.map((e) => ({
+              id: e.id,
+              version: entryVersion(e),
+            })),
+            totals,
+          }
+        : null,
+    );
+  };
+  const signedTotals = signing?.totals ?? totals;
+
   const reset = () => {
     setStage("intro");
     setSupervisorName("");
@@ -147,6 +172,7 @@ export function HandoverDialog({
   };
 
   const submit = async (pngBase64: string) => {
+    if (!signing) return;
     setSubmitting(true);
     try {
       await runAction(
@@ -155,7 +181,7 @@ export function HandoverDialog({
           month,
           supervisorName: supervisorName.trim(),
           signaturePngBase64: pngBase64,
-          entries: events.map((e) => ({ id: e.id, version: entryVersion(e) })),
+          entries: signing.entries,
         }),
       );
       setSigOpen(false);
@@ -166,7 +192,7 @@ export function HandoverDialog({
         e instanceof Error ? e.message : "Freigabe fehlgeschlagen.";
       toast.error(message);
       if (message === HANDOVER_OUTDATED || message === HANDOVER_TOO_FAR_BACK) {
-        // The month's entries are not the ones the page loaded, and nothing
+        // The month's entries are not the ones the dialog showed, and nothing
         // was signed. The dialog closes and the page loads the month again,
         // so the teacher checks the new total when it is opened again (or
         // the month view says it is too far back). The signature goes, as it
@@ -386,7 +412,7 @@ export function HandoverDialog({
         open={sigOpen}
         onOpenChange={setSigOpen}
         title={`${MONTHS_LONG[month - 1]} ${year}`}
-        subtitle={`${totals.count} ${totals.count === 1 ? "Eintrag" : "Einträge"} · ${totals.hours} Arbeit · ${totals.sickDays} ${totals.sickDays === 1 ? "Krankentag" : "Krankentage"}`}
+        subtitle={`${signedTotals.count} ${signedTotals.count === 1 ? "Eintrag" : "Einträge"} · ${signedTotals.hours} Arbeit · ${signedTotals.sickDays} ${signedTotals.sickDays === 1 ? "Krankentag" : "Krankentage"}`}
         signerLabel={`${supervisorName || "Lehrkraft"} (Lehrkraft)`}
         onConfirm={submit}
         submitting={submitting}

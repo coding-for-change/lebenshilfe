@@ -15,7 +15,8 @@ import { NextResponse, type NextRequest } from "next/server";
 // privileged user cannot avoid:
 //   • the root page (src/app/page.tsx) redirects any admin/owner to /admin, and
 //   • the admin layout + requireAdmin()/requireOwner() (src/lib/auth-guards.ts)
-//     redirect to /2fa/setup whenever !twoFactorEnabled.
+//     redirect to /2fa/setup until 2FA is enabled and its backup codes are
+//     confirmed as saved (twoFactorBackupCodesConfirmedAt).
 // Those use `auth.api.getSession` — a direct in-process DB read, no network — so
 // they cannot blip the way the fetch did (the only failure mode is the DB being
 // down, which fails closed). Do NOT re-introduce a session fetch in this file.

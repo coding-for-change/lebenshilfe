@@ -1,13 +1,12 @@
-import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { hashPassword } from "better-auth/crypto";
 import { auth } from "@/lib/auth";
 import { recordAudit } from "@/lib/audit";
 import { logger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { Prisma, Role } from "@/generated/prisma";
 import { describeDb, resetDatabase } from "./helpers";
+import { PASSWORD, createAccount } from "./sign-in-helpers";
 
 // When a sign-in event cannot be written to the audit log, the sign-in goes
 // through as it would have, and the server log gets one line instead: a fixed
@@ -21,34 +20,9 @@ vi.mock("@/lib/audit", async (importOriginal) => ({
   recordAudit: vi.fn(),
 }));
 
-const PASSWORD = "ein-sehr-langes-test-passwort";
 const BROWSER = "Mozilla/5.0 (audit fallback test)";
 const MARKER = "MARKER-3c1e-validation-message";
 const FALLBACK = "[audit-fallback] could not record a sign-in event";
-
-async function createAccount() {
-  const id = randomUUID();
-  const email = `${id}@example.test`;
-  await prisma.user.create({
-    data: {
-      id,
-      email,
-      name: "Test",
-      role: Role.SCHOOL_ASSISTANT,
-      emailVerified: true,
-    },
-  });
-  await prisma.account.create({
-    data: {
-      id: randomUUID(),
-      accountId: id,
-      providerId: "credential",
-      userId: id,
-      password: await hashPassword(PASSWORD),
-    },
-  });
-  return { id, email };
-}
 
 function signIn(email: string, password = PASSWORD) {
   return auth.api.signInEmail({
@@ -77,7 +51,7 @@ describeDb("audit log: sign-in when the record cannot be written", () => {
 
   it("signs in, and logs the record with the error's name instead of the error", async () => {
     const logged = vi.spyOn(logger, "error").mockImplementation(() => {});
-    const account = await createAccount();
+    const account = await createAccount(Role.SCHOOL_ASSISTANT);
 
     const { response } = await signIn(account.email);
 
@@ -110,7 +84,7 @@ describeDb("audit log: sign-in when the record cannot be written", () => {
 
   it("refuses a wrong password as before, and logs the failed sign-in", async () => {
     const logged = vi.spyOn(logger, "error").mockImplementation(() => {});
-    const account = await createAccount();
+    const account = await createAccount(Role.SCHOOL_ASSISTANT);
 
     await expect(
       signIn(account.email, "falsches-passwort-123"),

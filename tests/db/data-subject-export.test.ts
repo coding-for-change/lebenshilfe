@@ -785,10 +785,14 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       ok(await exportPersonDataAction({ userId: admin.id })),
     );
     expect(paths).toEqual(["LIESMICH.txt", "data.json"]);
+    const { twoFactorBackupCodesConfirmedAt } =
+      await prisma.user.findUniqueOrThrow({ where: { id: admin.id } });
     expect(data.konto).toMatchObject({
       id: admin.id,
       rolle: "ADMIN",
       zweiFaktorAnmeldungAktiv: true,
+      wiederherstellungscodesGespeichertAm:
+        twoFactorBackupCodesConfirmedAt!.toISOString(),
     });
     expect(data.schulbegleiterProfil).toBeNull();
   });

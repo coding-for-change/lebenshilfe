@@ -285,6 +285,45 @@ describe("SchoolAssistantCalendar", () => {
     expect(desktop.queryByText(/^[+−]\d/)).not.toBeInTheDocument();
   });
 
+  it("plans no time on the Schulbegleiter's sick days, whether someone stands in or not", async () => {
+    // Sick on Monday (nobody stands in for Lena 08–12) and on Tuesday (a
+    // Vertretung takes over all of Lena's time). Only the Vertretung for Tom
+    // on Wednesday, 09–13, is planned. Monday's entry counts as recorded.
+    actions.getSchoolAssistantWeekAction.mockImplementation(
+      async (_profileId, weekStart) => {
+        const week = weekOf(weekStart);
+        const [lena, tom] = week.children;
+        return {
+          ok: true,
+          data: {
+            ...week,
+            children: [
+              {
+                ...lena,
+                days: [
+                  day("2026-11-16", "08:00", "12:00"),
+                  {
+                    date: "2026-11-17",
+                    planned: [],
+                    replaced: true,
+                    timeUnknown: false,
+                  },
+                ],
+                absenceDates: [],
+              },
+              tom,
+            ],
+            sickDates: ["2026-11-16", "2026-11-17"],
+          },
+        };
+      },
+    );
+    renderCalendar();
+
+    const totals = (await screen.findByText("Diese Woche:")).parentElement!;
+    expect(totals).toHaveTextContent("Geplant 4:00 h");
+  });
+
   it("greys out the Einsätze of the Schulbegleiter's sick day only, on the desktop and on the phone", async () => {
     actions.getSchoolAssistantWeekAction.mockImplementation(
       async (_profileId, weekStart) => ({

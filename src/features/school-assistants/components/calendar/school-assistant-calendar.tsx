@@ -247,18 +247,26 @@ export function SchoolAssistantCalendar({
   );
 }
 
-/** Minutes of a day: planned, recorded, Minus (missed), Über (extra). */
+/**
+ * Minutes of a day: planned, recorded, Minus (missed), Über (extra).
+ * Planned is the time the Schulbegleiter is expected to work: on their own
+ * sick day nothing, whether someone stands in or not (decided 2026-12-24).
+ * Their greyed-out blocks still show what the day would have been.
+ */
 function dayTotals(day: SbDay) {
+  const selfSick = day.tint === "sick";
   const fills = day.planBoxes.flatMap((b) => b.fills);
   const extra = day.extraBoxes.reduce(
     (m, x) => m + toMin(x.end) - toMin(x.start),
     0,
   );
   return {
-    planned: day.planBoxes.reduce(
-      (m, b) => m + toMin(b.plan.end) - toMin(b.plan.start),
-      0,
-    ),
+    planned: selfSick
+      ? 0
+      : day.planBoxes.reduce(
+          (m, b) => m + toMin(b.plan.end) - toMin(b.plan.start),
+          0,
+        ),
     recorded:
       minutesOf(fills, "planEntry") + minutesOf(fills, "entryOnly") + extra,
     minus: minutesOf(fills, "planMissing"),

@@ -962,6 +962,29 @@ describeDb("children: plan", () => {
       ]);
     });
 
+    it("leaves the weekdays it does not name as another admin saved them meanwhile", async () => {
+      const { child } = await planFixture();
+      actAs(admin);
+      ok(
+        await saveWeeklyPlanAction({
+          ...weeklyPlan(child.id, MONDAY_23, [[1, "08:00", "11:00"]]),
+          weekdays: [1],
+        }),
+      );
+
+      ok(
+        await saveWeeklyPlanAction({
+          ...weeklyPlan(child.id, MONDAY_23, [[0, "09:00", "12:00"]]),
+          weekdays: [0],
+        }),
+      );
+
+      expect(await planOn(child.id, MONDAY_23)).toEqual([["09:00", "12:00"]]);
+      expect(await planOn(child.id, "2026-11-24")).toEqual([
+        ["08:00", "11:00"],
+      ]);
+    });
+
     it("gives a child without a Stundenplan one for every weekday", async () => {
       const child = await createChild();
       actAs(admin);

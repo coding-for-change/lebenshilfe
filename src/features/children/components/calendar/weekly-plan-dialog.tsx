@@ -149,12 +149,17 @@ export function WeeklyPlanDialog({
             confirmed,
             childId,
             validFrom,
+            // Only what was edited here: another admin may have changed the
+            // other weekdays since the window opened.
+            weekdays: [...edited].sort(),
             blocks: days.flatMap((blocks, weekday) =>
-              blocks.map((b) => ({
-                weekday,
-                startTime: b.startTime,
-                endTime: b.endTime,
-              })),
+              edited.has(weekday)
+                ? blocks.map((b) => ({
+                    weekday,
+                    startTime: b.startTime,
+                    endTime: b.endTime,
+                  }))
+                : [],
             ),
           }),
         ),

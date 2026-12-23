@@ -150,26 +150,26 @@ describe("WeeklyPlanDialog", () => {
     expect(actions.saveWeeklyPlanAction).toHaveBeenCalledWith(
       expect.objectContaining({
         validFrom: "2027-02-01",
-        blocks: [
-          { weekday: 0, startTime: "07:30", endTime: "12:00" },
-          { weekday: 1, startTime: "10:00", endTime: "14:00" },
-        ],
+        blocks: [{ weekday: 0, startTime: "07:30", endTime: "12:00" }],
       }),
     );
   });
 
-  it("saves every block with its weekday from the chosen date on", async () => {
+  it("saves the weekdays edited here from the chosen date on, and no others", async () => {
     const { user, onSaved, onOpenChange } = renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Montag Beginn"), {
+      target: { value: "07:30" },
+    });
 
     await user.click(screen.getByRole("button", { name: "Speichern" }));
 
     expect(actions.saveWeeklyPlanAction).toHaveBeenCalledWith({
       childId: "child-1",
       validFrom: "2026-12-01",
-      blocks: [
-        { weekday: 0, startTime: "08:00", endTime: "12:00" },
-        { weekday: 1, startTime: "08:00", endTime: "13:00" },
-      ],
+      // Not the Tuesday: another admin may have changed it meanwhile.
+      weekdays: [0],
+      blocks: [{ weekday: 0, startTime: "07:30", endTime: "12:00" }],
     });
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(onOpenChange).toHaveBeenCalledWith(false);

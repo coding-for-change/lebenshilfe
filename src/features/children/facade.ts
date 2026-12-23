@@ -1347,7 +1347,7 @@ export const ChildrenFacade = {
    */
   async saveWeeklyPlan(input: WeeklyPlanInput) {
     const parsed = WeeklyPlanSchema.parse(input);
-    const { childId, validFrom, confirmed } = parsed;
+    const { childId, validFrom, weekdays, confirmed } = parsed;
     return changePlan(
       { childIds: [childId] },
       { from: validFrom },
@@ -1360,6 +1360,7 @@ export const ChildrenFacade = {
         );
         const first = !hasVersionOn(versions, validFrom);
         for (let weekday = 0; weekday < 7; weekday++) {
+          if (!first && weekdays && !weekdays.includes(weekday)) continue;
           const blocks = parsed.blocks
             .filter((b) => b.weekday === weekday)
             .map(({ startTime, endTime }) => ({ startTime, endTime }));

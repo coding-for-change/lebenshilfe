@@ -168,10 +168,14 @@ async function datedSchedulesWithHolidays(from: Date, to: Date) {
  * Zuweisung windows of every child on every date of the range (the version
  * in effect, or that Schulbegleiter's change of the date), with the
  * Schulbegleiter's account and the child's name. Optionally only of some
- * accounts. Resolution via the shared `@/lib/assignments`.
+ * accounts or profiles. Resolution via the shared `@/lib/assignments`.
  */
-async function datedAssignments(from: Date, to: Date, userIds?: string[]) {
-  const { plans, days } = await findAssignmentSourcesInRange(from, to, userIds);
+async function datedAssignments(
+  from: Date,
+  to: Date,
+  only?: { userIds: string[] } | { profileIds: string[] },
+) {
+  const { plans, days } = await findAssignmentSourcesInRange(from, to, only);
   type Row = (typeof plans)[number] | (typeof days)[number];
   const pairs = new Map<string, Row>();
   for (const row of [...plans, ...days]) {
@@ -303,7 +307,7 @@ export const HandlungsbedarfFacade = {
 
     const sickUserIds = Array.from(new Set(sickEvents.map((e) => e.userId)));
     const [slots, schedules, conflictingWork] = await Promise.all([
-      datedAssignments(f, t, sickUserIds),
+      datedAssignments(f, t, { userIds: sickUserIds }),
       datedSchedulesWithHolidays(f, t),
       findWorkEventsForChildrenOnDates(
         absences.map((a) => ({ childId: a.childId, date: a.date })),
@@ -450,9 +454,27 @@ export const HandlungsbedarfFacade = {
       sickEvents.map((e) => `${e.userId}|${isoDate(e.date)}`),
     );
     const substituteSickFlags: SubstituteAlsoSickFlag[] = [];
-    for (const v of vertretungen) {
-      if (!sickKey.has(`${v.substituteUserId}|${isoDate(v.date)}`)) continue;
+    const bySickSubstitute = vertretungen.filter((v) =>
+      sickKey.has(`${v.substituteUserId}|${isoDate(v.date)}`),
+    );
+    const replacedSlots = await datedAssignments(f, t, {
+      profileIds: [
+        ...new Set(bySickSubstitute.map((v) => v.replacedProfileId)),
+      ],
+    });
+    for (const v of bySickSubstitute) {
       if (needsNobody(v.childId, v.date, v.child.school)) continue;
+      // A Vertretung that covers nothing (any more), such as on a day whose
+      // lessons were removed, needs no other substitute.
+      const date = isoDate(v.date);
+      const covering = coverDay({
+        schedule: scheduleByChildDate.get(`${v.childId}|${date}`) ?? null,
+        slots: replacedSlots.filter(
+          (s) => s.childId === v.childId && s.date === date,
+        ),
+        vertretungen: [toCoverVertretung(v)],
+      }).coverers.find((c) => c.vertretung);
+      if (covering?.empty) continue;
       substituteSickFlags.push({
         kind: "SUBSTITUTE_ALSO_SICK",
         date: isoDate(v.date),

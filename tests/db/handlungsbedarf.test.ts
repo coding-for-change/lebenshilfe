@@ -540,6 +540,33 @@ describeDb("Handlungsbedarf", () => {
       ]);
     });
 
+    it("leaves out a Vertretung with nothing to cover, as on a day without lessons", async () => {
+      const regular = await createSchoolAssistant();
+      const substitute = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      await createSchedule(mia.id, { weekday: 0 });
+      await createSchedule(mia.id, { weekday: 1 });
+      await assign(mia.id, regular.profile.id, 0);
+      await assign(mia.id, regular.profile.id, 1);
+      for (const date of [MON, TUE]) {
+        await createVertretung(mia.id, substitute.profile.id, {
+          date,
+          replacedProfileId: regular.profile.id,
+          startTime: null,
+          endTime: null,
+        });
+        await sickDay(substitute.user.id, date);
+      }
+      // No lessons on the Monday any more.
+      await prisma.scheduleDay.create({
+        data: { childId: mia.id, date: dateOnly(MON) },
+      });
+
+      expect(
+        summary(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)),
+      ).toEqual([["SUBSTITUTE_ALSO_SICK", TUE, "Mia Beispiel"]]);
+    });
+
     it("flags each Vertretung once, and only when the sick day is live and on that day", async () => {
       const substitute = await createSchoolAssistant();
       const other = await createSchoolAssistant();

@@ -51,10 +51,15 @@ function schoolHolidaysIn(from: Date, to: Date) {
 export async function findAssignmentSourcesInRange(
   from: Date,
   to: Date,
-  userIds?: string[],
+  only?: { userIds: string[] } | { profileIds: string[] },
 ) {
-  if (userIds?.length === 0) return { plans: [], days: [] };
-  const ofUsers = userIds ? { profile: { userId: { in: userIds } } } : {};
+  const ids = only && ("userIds" in only ? only.userIds : only.profileIds);
+  if (ids?.length === 0) return { plans: [], days: [] };
+  const ofPeople = !only
+    ? {}
+    : "userIds" in only
+      ? { profile: { userId: { in: ids } } }
+      : { profileId: { in: ids } };
   const select = {
     childId: true,
     profileId: true,
@@ -69,7 +74,7 @@ export async function findAssignmentSourcesInRange(
   } satisfies Prisma.AssignmentPlanSelect;
   const [plans, days] = await Promise.all([
     prisma.assignmentPlan.findMany({
-      where: { ...ofUsers, validFrom: { lte: to } },
+      where: { ...ofPeople, validFrom: { lte: to } },
       select: {
         ...select,
         id: true,
@@ -79,7 +84,7 @@ export async function findAssignmentSourcesInRange(
       },
     }),
     prisma.assignmentDay.findMany({
-      where: { ...ofUsers, date: { gte: from, lte: to } },
+      where: { ...ofPeople, date: { gte: from, lte: to } },
       select: {
         ...select,
         date: true,

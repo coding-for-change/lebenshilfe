@@ -275,3 +275,30 @@ function serializeAssignmentSources(
   }
   return [...sources.values()];
 }
+
+/** A child's lessons on a day, and one Schulbegleiter's windows with it. */
+export type PlanningDay = {
+  lessons: { start: string; end: string }[];
+  /** Both times null = "Ganzer Tag". */
+  windows: { start: string | null; end: string | null }[];
+};
+
+/** A child an admin can plan a Schulbegleiter with, as of one date. */
+export type PlanningChild = {
+  id: string;
+  name: string;
+  /** The weekly plans in effect on the date, Mon = 0. */
+  week: PlanningDay[];
+  /** The date itself, with changes made for that day only. */
+  day: PlanningDay & {
+    /** The Schulbegleiter's Zuweisung was changed for that day only. */
+    changed: boolean;
+    holiday: boolean;
+  };
+};
+
+export type PlanningChildren = {
+  children: PlanningChild[];
+  /** The Schulbegleiter's Zuweisung versions that start after the date. */
+  later: { childId: string; weekday: number; validFrom: string }[];
+};

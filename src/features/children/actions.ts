@@ -14,6 +14,7 @@ import type {
   DayScheduleInput,
   DeleteChildInput,
   UpdateAbsenceNoteInput,
+  SchoolAssistantWeeklyPlanInput,
   WeeklyPlanInput,
   UpdateChildInput,
   UpdateVertretungInput,
@@ -117,6 +118,24 @@ export const resetAssignmentDayAction = serverAction(
       date,
       confirmed,
     );
+    if (result.success) revalidateSchedule();
+    return result;
+  },
+);
+
+/** The children a Schulbegleiter can be planned with, as of a date. */
+export const getPlanningChildrenAction = serverAction(
+  async (profileId: string, date: string) => {
+    await requireAdmin();
+    return ChildrenFacade.getPlanningChildren(profileId, date);
+  },
+);
+
+/** Saves a Schulbegleiter's weekly schedule, with several children at once. */
+export const saveSchoolAssistantWeeklyPlanAction = serverAction(
+  async (input: SchoolAssistantWeeklyPlanInput) => {
+    await requireAdmin();
+    const result = await ChildrenFacade.saveSchoolAssistantWeeklyPlan(input);
     if (result.success) revalidateSchedule();
     return result;
   },

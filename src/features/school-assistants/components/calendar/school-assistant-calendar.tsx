@@ -3,7 +3,14 @@ import { runAction } from "@/lib/run-action";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  ArrowUpRight,
+  CalendarCog,
+  ChevronLeft,
+  ChevronRight,
+  Pencil,
+  Plus,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -35,7 +42,6 @@ import {
 import {
   CalendarLegend,
   DayNumber,
-  DeviationChips,
   NowLine,
   DeviationLines,
   LEGEND_GROUPS,
@@ -53,6 +59,10 @@ import {
   slotStyle,
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
+import {
+  SchoolAssistantAssignmentForm,
+  SchoolAssistantWeeklyPlanDialog,
+} from "@/features/children";
 import { getSchoolAssistantWeekAction } from "../../actions";
 import { minutesOf, toMin } from "@/lib/calendar-fill";
 import type { SerializedSchoolAssistantWeek } from "../../serialize";
@@ -96,15 +106,28 @@ const NOTE_CLASSES: Record<SbNote["kind"], string> = {
   "time-unknown": "bg-muted text-muted-foreground",
 };
 
+/** Whose calendar it is, and what to do once a Zuweisung was saved. */
+type Planning = { profileId: string; onSaved: () => void };
+
 /**
- * Read-only Stundenplan of one Schulbegleiter for admins: their Einsätze
- * per week, derived from the children's Stundenplan, Zuweisungen and
- * Vertretungen, with their entries. Changes are made in the child calendar.
+ * Calendar of one Schulbegleiter for admins: their Einsätze per week, derived
+ * from the children's Stundenplan, Zuweisungen and Vertretungen, with their
+ * entries. Their Zuweisungen are changed here or in the child's calendar (the
+ * same records); Vertretungen, entries and Stundenpläne only there.
  */
-export function SchoolAssistantCalendar({ profileId }: { profileId: string }) {
+export function SchoolAssistantCalendar({
+  profileId,
+  name,
+}: {
+  profileId: string;
+  name: string;
+}) {
   // Monday of the shown week, UTC midnight of its date (see week-utils.ts).
   const [weekStart, setWeekStart] = useState(() => currentWeekStart());
   const weekIso = formatIsoDateUtc(weekStart);
+  // Counts up after a save: the week is loaded again.
+  const [version, setVersion] = useState(0);
+  const [editingWeek, setEditingWeek] = useState(false);
   const [result, setResult] = useState<{
     weekIso: string;
     data: SerializedSchoolAssistantWeek | null;
@@ -129,7 +152,7 @@ export function SchoolAssistantCalendar({ profileId }: { profileId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [profileId, weekIso]);
+  }, [profileId, weekIso, version]);
 
   const days = useMemo(() => {
     if (!result?.data) return null;
@@ -139,10 +162,14 @@ export function SchoolAssistantCalendar({ profileId }: { profileId: string }) {
     });
   }, [result]);
   const loading = result?.weekIso !== weekIso;
+  const planning: Planning = {
+    profileId,
+    onSaved: () => setVersion((v) => v + 1),
+  };
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Button
             variant="outline"
@@ -171,7 +198,23 @@ export function SchoolAssistantCalendar({ profileId }: { profileId: string }) {
         <span className="text-sm font-medium">
           {germanWeekRangeLabel(weekStart)}
         </span>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setEditingWeek(true)}
+        >
+          <CalendarCog />
+          Wochenplan
+        </Button>
       </div>
+      {editingWeek ? (
+        <SchoolAssistantWeeklyPlanDialog
+          profileId={profileId}
+          name={name}
+          onClose={() => setEditingWeek(false)}
+          onSaved={planning.onSaved}
+        />
+      ) : null}
       <CalendarLegend groups={SB_LEGEND} />
       {days ? <WeekTotals days={days} /> : null}
 
@@ -182,17 +225,23 @@ export function SchoolAssistantCalendar({ profileId }: { profileId: string }) {
       ) : (
         <div className={cn("transition-opacity", loading && "opacity-50")}>
           <div className="hidden md:block">
-            <DesktopWeek days={days} />
+            <DesktopWeek
+              days={days}
+              planning={planning}
+            />
           </div>
           <div className="md:hidden">
-            <MobileWeek days={days} />
+            <MobileWeek
+              days={days}
+              planning={planning}
+            />
           </div>
         </div>
       )}
 
       <p className="text-xs text-muted-foreground">
-        Nur lesend. Stundenplan, Zuweisungen und Vertretungen ändern Sie im
-        Kalender des jeweiligen Kindes.
+        Stundenplan und Vertretungen ändern Sie im Kalender des jeweiligen
+        Kindes.
       </p>
     </div>
   );
@@ -263,13 +312,72 @@ function ChildLink({ childId }: { childId: string }) {
       href={`/admin/children?childId=${childId}&tab=calendar`}
       className="inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-2 hover:underline"
     >
-      Im Kalender des Kindes ändern
+      Kalender des Kindes öffnen
       <ArrowUpRight className="size-3" />
     </Link>
   );
 }
 
-function PlanDetails({ box }: { box: SbPlanBox }) {
+/** "+" of a day: a new Zuweisung with a child that has lessons then. */
+function AddAssignment({ day, planning }: { day: SbDay; planning: Planning }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Zuweisung hinzufügen (${DAY_LABELS_DE[day.weekday]})`}
+          className="flex h-6 w-full items-center justify-center rounded-md border border-dashed border-muted-foreground/40 text-muted-foreground transition-colors hover:border-primary hover:bg-accent/50 hover:text-foreground"
+        >
+          <Plus className="size-3" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="center"
+        className="w-64 p-3"
+      >
+        <SchoolAssistantAssignmentForm
+          profileId={planning.profileId}
+          isoDate={day.date}
+          onSaved={() => {
+            setOpen(false);
+            planning.onSaved();
+          }}
+          onCancel={() => setOpen(false)}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A block's details; a Zuweisung (not a Vertretung) can be changed. */
+function PlanDetails({
+  box,
+  date,
+  planning,
+}: {
+  box: SbPlanBox;
+  date: string;
+  planning: Planning;
+}) {
+  const [editing, setEditing] = useState(false);
+  if (editing) {
+    return (
+      <SchoolAssistantAssignmentForm
+        profileId={planning.profileId}
+        isoDate={date}
+        editing={{ childId: box.childId, time: box.plan }}
+        onSaved={() => {
+          setEditing(false);
+          planning.onSaved();
+        }}
+        onCancel={() => setEditing(false)}
+      />
+    );
+  }
   return (
     <div className="flex flex-col gap-2 text-sm">
       <div>
@@ -294,6 +402,18 @@ function PlanDetails({ box }: { box: SbPlanBox }) {
           <EntryList entries={box.entries} />
         </div>
       ) : null}
+      {box.vertretung ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="self-start"
+          onClick={() => setEditing(true)}
+        >
+          <Pencil />
+          Zuweisung ändern
+        </Button>
+      )}
       <ChildLink childId={box.childId} />
     </div>
   );
@@ -301,9 +421,13 @@ function PlanDetails({ box }: { box: SbPlanBox }) {
 
 function SbPlanBlock({
   box,
+  date,
+  planning,
   ev,
 }: {
   box: SbPlanBox;
+  date: string;
+  planning: Planning;
   ev: CalendarEvent & { col: number; cols: number };
 }) {
   const boxRef = useHideClipped<HTMLButtonElement>();
@@ -335,11 +459,6 @@ function SbPlanBlock({
             >
               {box.start}–{box.end}
             </span>
-            <DeviationChips
-              {...FIT_PART}
-              minus={minutesOf(box.fills, "planMissing")}
-              over={minutesOf(box.fills, "entryOnly")}
-            />
             <span
               {...FIT_PART}
               className="max-w-full rounded bg-background/85 px-1 font-medium whitespace-nowrap"
@@ -361,13 +480,23 @@ function SbPlanBlock({
         className="w-72 p-3"
         align="start"
       >
-        <PlanDetails box={box} />
+        <PlanDetails
+          box={box}
+          date={date}
+          planning={planning}
+        />
       </PopoverContent>
     </Popover>
   );
 }
 
-function DesktopWeek({ days }: { days: SbDay[] }) {
+function DesktopWeek({
+  days,
+  planning,
+}: {
+  days: SbDay[];
+  planning: Planning;
+}) {
   const todayIso = todayIsoBerlin();
   return (
     <div className="overflow-hidden rounded-md border bg-card">
@@ -389,16 +518,11 @@ function DesktopWeek({ days }: { days: SbDay[] }) {
               isoDate={day.date}
               today={day.date === todayIso}
             />
-            {(() => {
-              const t = dayTotals(day);
-              return t.minus > 0 || t.over > 0 ? (
-                <TotalsLine
-                  compact
-                  {...t}
-                />
-              ) : null;
-            })()}
             <DayNotes notes={day.notes} />
+            <AddAssignment
+              day={day}
+              planning={planning}
+            />
           </div>
         ))}
       </div>
@@ -418,6 +542,7 @@ function DesktopWeek({ days }: { days: SbDay[] }) {
           <DayColumn
             key={day.date}
             day={day}
+            planning={planning}
           />
         ))}
       </div>
@@ -425,7 +550,7 @@ function DesktopWeek({ days }: { days: SbDay[] }) {
   );
 }
 
-function DayColumn({ day }: { day: SbDay }) {
+function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
   const items = useMemo(() => {
     const plans = new Map(day.planBoxes.map((b) => [b.key, b]));
     const extras = new Map(day.extraBoxes.map((b) => [b.key, b]));
@@ -461,6 +586,8 @@ function DayColumn({ day }: { day: SbDay }) {
           <SbPlanBlock
             key={plan.key}
             box={plan}
+            date={day.date}
+            planning={planning}
             ev={ev}
           />
         ) : extra ? (
@@ -478,7 +605,7 @@ function DayColumn({ day }: { day: SbDay }) {
   );
 }
 
-function MobileWeek({ days }: { days: SbDay[] }) {
+function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
   const todayIso = todayIsoBerlin();
   const [weekday, setWeekday] = useState(() =>
     weekdayIndex(todayBerlinUtcMidnight()),
@@ -567,7 +694,11 @@ function MobileWeek({ days }: { days: SbDay[] }) {
                 />
               </span>
               <div className="min-w-0 flex-1">
-                <PlanDetails box={box} />
+                <PlanDetails
+                  box={box}
+                  date={day.date}
+                  planning={planning}
+                />
               </div>
             </li>
           ))}
@@ -592,6 +723,11 @@ function MobileWeek({ days }: { days: SbDay[] }) {
           ))}
         </ul>
       )}
+      <AddAssignment
+        key={day.date}
+        day={day}
+        planning={planning}
+      />
     </div>
   );
 }

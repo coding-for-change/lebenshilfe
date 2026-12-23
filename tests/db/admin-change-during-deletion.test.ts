@@ -15,6 +15,7 @@ import { actAs, type TestUser } from "../session";
 import {
   createChild,
   createPool,
+  createSchedule,
   createSchoolAssistant,
   createUser,
   describeDb,
@@ -299,6 +300,7 @@ describeDb(
     // rows too. So the change takes the profile before it touches the rows.
     it("a change of their Zuweisung: the deletion goes through, and the change says the person is gone", async () => {
       const child = await createChild();
+      await createSchedule(child.id);
       const { profile } = await createSchoolAssistant();
       const { profile: stays } = await createSchoolAssistant();
       actAs(admin);

@@ -67,6 +67,8 @@ type Props = {
    * click outside only closes it.
    */
   modal?: boolean;
+  /** Said when there is nobody to pick. */
+  emptyText?: string;
 };
 
 export function SchoolAssistantCombobox({
@@ -78,6 +80,7 @@ export function SchoolAssistantCombobox({
   required = false,
   disableInvited = false,
   modal = false,
+  emptyText = "Keine Schulbegleiter.",
 }: Props) {
   const [open, setOpen] = useState(false);
   const selected = useMemo(
@@ -107,7 +110,7 @@ export function SchoolAssistantCombobox({
             {selected
               ? selected.name
               : options.length === 0
-                ? "Keine Schulbegleiter."
+                ? emptyText
                 : placeholder}
           </span>
           <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />

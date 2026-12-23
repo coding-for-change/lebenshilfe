@@ -131,6 +131,14 @@ export async function runInChildTransaction<T>(
   return runInChildrenTransaction(prisma, [childId], fn);
 }
 
+/** As runInChildTransaction, for a change of several children's plans. */
+export async function runInPlanTransaction<T>(
+  childIds: string[],
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInChildrenTransaction(prisma, childIds, fn);
+}
+
 /**
  * Runs `fn` in one transaction that first takes, in the app's order (pool,
  * child, profile, user, entries), the locks of the entry `id`: its child

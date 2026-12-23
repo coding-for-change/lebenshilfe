@@ -202,6 +202,29 @@ describe("the Deploy workflow", () => {
       "  cancel-in-progress: false",
     ]);
   });
+
+  // The stage production runs upgrades its Alpine packages (Dockerfile,
+  // `apk upgrade`). From the build cache, that layer would stay as it was
+  // until the next digest bump, so the build step leaves the cache out for
+  // that stage (DECISIONS.md, "The runner stage upgrades Alpine's packages at
+  // build time"). tests/unit/dockerfile.test.ts checks that the stage is
+  // called runner and runs the upgrade.
+  it("builds the stage production runs without cache", () => {
+    const build = jobs.get("build") ?? [];
+    const start = build.indexOf("      - name: Build and push");
+    const end = build.findIndex(
+      (line, index) => index > start && line.startsWith("      - "),
+    );
+    const step = start < 0 ? [] : build.slice(start, end < 0 ? undefined : end);
+    expect(
+      step.some((line) =>
+        line.startsWith("        uses: docker/build-push-action@"),
+      ),
+    ).toBe(true);
+    expect(blockOf(step, "with", 8)).toContain(
+      "          no-cache-filters: runner",
+    );
+  });
 });
 
 describe("the wait for CI in the Deploy workflow", () => {

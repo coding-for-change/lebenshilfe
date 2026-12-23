@@ -42,11 +42,24 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 
-# No package manager at runtime: the app needs only Node. The base image ships
-# npm and npx (no corepack, yarn or pnpm); nothing in this stage runs them, and
-# every package in the image is one more to keep patched. The deps and builder
-# stages above keep npm. CI ("Docker Image Build") fails if the built image has
-# a package manager again.
+# Alpine's security fixes (busybox, OpenSSL, ...) come out before the official
+# node image is rebuilt with them, and Dependabot's weekly digest bump only
+# follows that image. So the stage that production runs upgrades its Alpine
+# packages itself, as root, before anything else; the deps and builder stages
+# don't, since none of their OS packages reach this image. Every deploy
+# installs Alpine's current fixes: the deploy workflow builds this stage
+# without cache (`no-cache-filters: runner`), and CI's image build has no
+# cache at all. Dependabot still bumps the digest weekly. The Trivy scan of the
+# running image shows what is left (DECISIONS.md, "The runner stage upgrades
+# Alpine's packages at build time").
+RUN apk upgrade --no-cache
+
+# No JavaScript package manager at runtime: the app needs only Node. The base
+# image ships npm and npx (no corepack, yarn or pnpm); nothing in this stage
+# runs them, and every package in the image is one more to keep patched. The
+# deps and builder stages above keep npm. CI ("Docker Image Build") fails if
+# the built image has one again. Alpine's apk stays; removing it is a separate
+# decision.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 RUN addgroup --system --gid 1001 nodejs

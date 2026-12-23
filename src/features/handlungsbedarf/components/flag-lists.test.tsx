@@ -129,6 +129,35 @@ describe("SickFlagsList", () => {
     ]);
   });
 
+  it.each([
+    [
+      "a day before today",
+      "2026-12-18",
+      "Schulbegleiter Anna Adler war krank — nur teilweise vertreten, offen: 09:00–10:00 Uhr.",
+    ],
+    [
+      "today",
+      TODAY,
+      "Schulbegleiter Anna Adler ist krank — nur teilweise vertreten, noch offen: 09:00–10:00 Uhr.",
+    ],
+  ])(
+    "names the time still open on %s when a Vertretung covers a part",
+    (_, date, hint) => {
+      const [first] = sickFlags(date);
+      render(
+        <SickFlagsList
+          flags={[
+            { ...first, open: [{ start: "09:00", end: "10:00" }] } as SickFlag,
+          ]}
+          schoolAssistantOptions={[]}
+          today={TODAY}
+        />,
+      );
+
+      expect(hints()).toEqual([hint]);
+    },
+  );
+
   it("says when the period has none", () => {
     render(
       <SickFlagsList

@@ -187,6 +187,16 @@ function SeverityBadge({ kind }: { kind: KrankheitFlag["kind"] }) {
 function FlagHint({ flag, past }: { flag: KrankheitFlag; past: boolean }) {
   switch (flag.kind) {
     case "SB_SICK_NO_SUBSTITUTE":
+      // A Vertretung covers a part already: say what is still open.
+      if (flag.open) {
+        return (
+          <>
+            Schulbegleiter <strong>{flag.sbName}</strong> {past ? "war" : "ist"}{" "}
+            krank — nur teilweise vertreten, {past ? "offen" : "noch offen"}:{" "}
+            {flag.open.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr.
+          </>
+        );
+      }
       return past ? (
         <>
           Schulbegleiter <strong>{flag.sbName}</strong> war krank — keine

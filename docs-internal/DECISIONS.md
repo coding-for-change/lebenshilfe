@@ -1029,6 +1029,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Mintlify releases very often, and each update pull request runs the full CI.
 - **Status:** Built in [#560].
 
+### Dependabot never ignores a package
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** `.github/dependabot.yml` has no `ignore:` rules. An update known to break the build leaves the weekly `minor-and-patch` group through `exclude-patterns`, so Dependabot proposes it as a pull request of its own, which stays open until its issue is fixed; then its pattern goes. Today these are eslint-config-next 16.5 ([#538]) and pino 10.4 ([#539]). Major updates such as TypeScript 7 are never in the group.
+- **Why:** An ignore rule also stops security updates for the package, and the app can't afford to miss one. A separate pull request keeps the update visible without holding back the rest of the group.
+- **Status:** Built in the dependency update that replaces [#508].
+
 ### Reuse existing code instead of copying it
 
 - **Date:** 2026-12-20 (decided by the developer)
@@ -1172,6 +1179,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#503]: https://github.com/coding-for-change/lebenshilfe/pull/503
 [#506]: https://github.com/coding-for-change/lebenshilfe/pull/506
 [#507]: https://github.com/coding-for-change/lebenshilfe/pull/507
+[#508]: https://github.com/coding-for-change/lebenshilfe/pull/508
 [#509]: https://github.com/coding-for-change/lebenshilfe/pull/509
 [#511]: https://github.com/coding-for-change/lebenshilfe/pull/511
 [#512]: https://github.com/coding-for-change/lebenshilfe/pull/512
@@ -1188,6 +1196,8 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#527]: https://github.com/coding-for-change/lebenshilfe/issues/527
 [#533]: https://github.com/coding-for-change/lebenshilfe/pull/533
 [#535]: https://github.com/coding-for-change/lebenshilfe/pull/535
+[#538]: https://github.com/coding-for-change/lebenshilfe/issues/538
+[#539]: https://github.com/coding-for-change/lebenshilfe/issues/539
 [#541]: https://github.com/coding-for-change/lebenshilfe/pull/541
 [#544]: https://github.com/coding-for-change/lebenshilfe/pull/544
 [#546]: https://github.com/coding-for-change/lebenshilfe/pull/546

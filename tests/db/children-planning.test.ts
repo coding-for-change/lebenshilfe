@@ -328,6 +328,23 @@ describeDb("children: plan", () => {
       expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(false);
     });
 
+    it("keeps no Tandem flag: the migrated table has only the block's columns (#453)", async () => {
+      const columns = await prisma.$queryRaw<{ name: string }[]>`
+        SELECT COLUMN_NAME AS name
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'child_assignment'`;
+
+      expect(columns.map((c) => c.name).sort()).toEqual([
+        "childId",
+        "createdAt",
+        "endTime",
+        "id",
+        "profileId",
+        "startTime",
+        "weekday",
+      ]);
+    });
+
     it("changes the times of one block only", async () => {
       const { child, profile, assignment } = await planFixture();
       const wednesday = await assign(child.id, profile.id, 2);

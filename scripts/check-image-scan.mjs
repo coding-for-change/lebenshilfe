@@ -42,7 +42,10 @@
 //    a. With a fixed version: the build could not install the fix, because
 //       Alpine's mirror did not serve it yet. Alpine's security database,
 //       which Trivy reads, can be some hours ahead of its mirror; the next
-//       build installs it. A pull request only warns, whatever its age.
+//       build installs it. That holds because the Dockerfile pins no Alpine
+//       package and adds no repository (tests/unit/dockerfile.test.ts), and
+//       the image is built without cache (docker build --no-cache in the
+//       action). A pull request only warns, whatever its age.
 //       Elsewhere it warns until POLICY.grace days after its publication,
 //       then fails: if a new run still finds it, the fix does not reach the
 //       mirror, and the developer decides (an acceptance with an expiry).

@@ -901,7 +901,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-23
 - **Decision:** The Dockerfile's last stage, the image the server runs in, upgrades the Alpine packages of the digest-pinned `node:26-alpine` (`apk upgrade --no-cache`), as root, before anything else. The deps and builder stages don't, since none of their OS packages reach that image. Every deploy installs Alpine's current fixes: the Deploy workflow builds this stage without its build cache (`no-cache-filters: runner`) and keeps the cache for the other stages, and CI's image build has no cache at all. So a fix reaches production with the next deploy, which is started by hand (see "Production deploys only from main"). Dependabot still bumps the digest weekly, for a new Node release or base image. The trade-off: the build is less reproducible. The digest still fixes Node and the starting point, but two builds of the same commit can end up with different OS packages, depending on what Alpine had published by then, and an Alpine update arrives without a pull request of its own. apk itself stays in the image: "The runtime image carries no package manager" means npm, npx, yarn, pnpm and corepack, and removing apk is a separate decision. The Trivy scan of the running image shows what is left.
 - **Why:** Alpine publishes security fixes (busybox, OpenSSL) before the official node image is rebuilt with them, and Dependabot's weekly digest bump only follows that image: a scan found busybox fixes that Alpine had published and the newest `node:26-alpine` did not have yet.
-- **Status:** Built in #TBD.
+- **Status:** Built in [#613].
 
 ### Every Server Action starts with its listed guard
 
@@ -1226,3 +1226,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#595]: https://github.com/coding-for-change/lebenshilfe/pull/595
 [#596]: https://github.com/coding-for-change/lebenshilfe/pull/596
 [#599]: https://github.com/coding-for-change/lebenshilfe/pull/599
+[#613]: https://github.com/coding-for-change/lebenshilfe/pull/613

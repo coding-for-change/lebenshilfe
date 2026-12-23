@@ -573,6 +573,10 @@ function vertretungTimeBlocks(dayBlocks: TimeBlock[]): TimeBlock[] {
 
 const ABSENCE_NOT_FOUND =
   "Krankheitstag nicht gefunden. Bitte die Ansicht neu laden.";
+// The same, in the Schulbegleiter's words: their screen calls it a
+// Krankmeldung.
+const SICK_REPORT_NOT_FOUND =
+  "Krankmeldung nicht gefunden. Bitte die Ansicht neu laden.";
 // The dialog showed an older version: the note was changed since.
 const ABSENCE_NOTE_CHANGED_SINCE =
   "Die Notiz wurde inzwischen geändert. Bitte die Ansicht neu laden.";
@@ -592,6 +596,18 @@ const PLANNED_PERSON_NOT_FOUND =
   "Der ausgewählte Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden.";
 
 /**
+ * Refuses a write for a child that is gone, for example deleted by another
+ * admin while its page was open (#449). Call it after the child's lock
+ * (runInChildTransaction): the child can then not be deleted before the
+ * write commits, and a deletion that came first is seen here.
+ */
+async function assertChildStillExists(tx: Db, childId: string) {
+  if (!(await childExists(childId, tx))) {
+    throw new UserError(CHILD_NOT_FOUND);
+  }
+}
+
+/**
  * Refuses a Zuweisung or Vertretung for a child or Schulbegleiter that is
  * gone, for example deleted by another admin while the calendar was open
  * (#449). Runs in the transaction that writes it, after the child's lock
@@ -603,9 +619,7 @@ async function assertChildAndPersonExist(
   childId: string,
   profileId: string,
 ) {
-  if (!(await childExists(childId, tx))) {
-    throw new UserError(CHILD_NOT_FOUND);
-  }
+  await assertChildStillExists(tx, childId);
   if (!(await lockProfileForPlan(profileId, tx))) {
     throw new UserError(PLANNED_PERSON_NOT_FOUND);
   }
@@ -766,6 +780,7 @@ export const ChildrenFacade = {
   async createSchedule(input: ScheduleInput) {
     const parsed = ScheduleSchema.parse(input);
     return runInChildTransaction(parsed.childId, async (tx) => {
+      await assertChildStillExists(tx, parsed.childId);
       const created = await createSchedule(parsed, tx);
       await copyStundenplanIntoVertretungen(tx, created.childId, [
         created.weekday,
@@ -820,13 +835,21 @@ export const ChildrenFacade = {
   // (#416): it never changes the stored note or who made the report, so the
   // reporter can still withdraw it. Returns null then; the caller tells the
   // user, in their own words.
+  //
+  // A child deleted meanwhile is refused (#449), under the child's lock.
   async addAbsence(input: AbsenceInput, createdByUserId: string | null) {
     const parsed = AbsenceSchema.parse(input);
-    return createAbsenceIfNone({
-      childId: parsed.childId,
-      date: new Date(`${parsed.date}T00:00:00.000Z`),
-      note: parsed.note ?? null,
-      createdByUserId,
+    return runInChildTransaction(parsed.childId, async (tx) => {
+      await assertChildStillExists(tx, parsed.childId);
+      return createAbsenceIfNone(
+        {
+          childId: parsed.childId,
+          date: new Date(`${parsed.date}T00:00:00.000Z`),
+          note: parsed.note ?? null,
+          createdByUserId,
+        },
+        tx,
+      );
     });
   },
 
@@ -841,6 +864,18 @@ export const ChildrenFacade = {
   async deleteAbsence(id: string) {
     if (!(await deleteAbsenceById(id))) {
       throw new UserError(ABSENCE_NOT_FOUND);
+    }
+  },
+
+  /**
+   * Deletes a sick report that the Schulbegleiter withdraws
+   * (cancelChildSickAction, which checks first that it is theirs and not too
+   * late). Gone meanwhile, for example deleted by an admin at that moment, it
+   * is refused in the Schulbegleiter's words (#449).
+   */
+  async withdrawSickReport(id: string) {
+    if (!(await deleteAbsenceById(id))) {
+      throw new UserError(SICK_REPORT_NOT_FOUND);
     }
   },
 
@@ -923,7 +958,9 @@ export const ChildrenFacade = {
     });
   },
 
-  // A Vertretung or a substitute deleted meanwhile is refused (#449).
+  // A Vertretung or a substitute deleted meanwhile is refused (#449). Runs
+  // under the child's lock, like a Stundenplan change, which rewrites the
+  // child's Vertretungen from what it reads: so neither can undo the other.
   async updateVertretung(
     childId: string,
     date: string,
@@ -931,7 +968,7 @@ export const ChildrenFacade = {
   ) {
     const parsed = UpdateVertretungSchema.parse(input);
     const day = parseValidIsoDate(date);
-    await runInPlanTransaction(async (tx) => {
+    await runInChildTransaction(childId, async (tx) => {
       if (!(await lockProfileForPlan(parsed.substituteProfileId, tx))) {
         throw new UserError(PLANNED_PERSON_NOT_FOUND);
       }
@@ -945,12 +982,13 @@ export const ChildrenFacade = {
     });
   },
 
+  // Under the child's lock, like updateVertretung.
   async deleteVertretung(childId: string, date: string) {
-    const deleted = await deleteVertretungByChildAndDate(
-      childId,
-      parseValidIsoDate(date),
-    );
-    if (!deleted) throw new UserError(VERTRETUNG_NOT_FOUND);
+    const day = parseValidIsoDate(date);
+    await runInChildTransaction(childId, async (tx) => {
+      const deleted = await deleteVertretungByChildAndDate(childId, day, tx);
+      if (!deleted) throw new UserError(VERTRETUNG_NOT_FOUND);
+    });
   },
 
   async listVertretungenForUserAsSubstitute(
@@ -1020,6 +1058,7 @@ export const ChildrenFacade = {
     if (!userId) throw new UserError(SCHOOL_ASSISTANT_NOT_FOUND);
     const date = parseIsoDate(parsed.date);
     return runInChildTransaction(parsed.childId, async (tx) => {
+      await assertChildStillExists(tx, parsed.childId);
       await assertNoSchoolHoliday(tx, parsed.childId, date);
       await assertNoOverlappingEntry(tx, {
         userId,

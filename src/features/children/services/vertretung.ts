@@ -78,8 +78,9 @@ export async function updateVertretungSubstituteForDate(
 export async function deleteVertretungByChildAndDate(
   childId: string,
   date: Date,
+  db: Db = prisma,
 ): Promise<boolean> {
-  const { count } = await prisma.childVertretung.deleteMany({
+  const { count } = await db.childVertretung.deleteMany({
     where: { childId, date },
   });
   return count > 0;

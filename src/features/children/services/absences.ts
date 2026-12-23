@@ -65,16 +65,20 @@ function isDuplicateChildDate(error: unknown): boolean {
 /**
  * Stores a sick day, or returns null and changes nothing when the child
  * already has one on that date. The unique index on (childId, date) decides,
- * so two reports at the same moment can't both be stored.
+ * so two reports at the same moment can't both be stored. Runs in the
+ * caller's transaction `db` if given.
  */
-export async function createAbsenceIfNone(data: {
-  childId: string;
-  date: Date;
-  note: string | null;
-  createdByUserId: string | null;
-}) {
+export async function createAbsenceIfNone(
+  data: {
+    childId: string;
+    date: Date;
+    note: string | null;
+    createdByUserId: string | null;
+  },
+  db: Db = prisma,
+) {
   try {
-    return await prisma.childAbsence.create({ data });
+    return await db.childAbsence.create({ data });
   } catch (error) {
     if (isDuplicateChildDate(error)) return null;
     throw error;

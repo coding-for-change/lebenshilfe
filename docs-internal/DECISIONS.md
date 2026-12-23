@@ -496,6 +496,20 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** The app counted the attendances and deleted in two steps, so the cascade could take an attendance saved in between, silently. The database sees every write, so it also protects any later code path; a lock in the app's own delete would protect only that one.
 - **Status:** Built in the fix of [#445].
 
+### "ZV neu nach Bescheid" needs a note on edit too
+
+- **Date:** 2026-12-23 (first decided 2026-12-22)
+- **Decision:** Editing a Schulbegleiter refuses "ZV neu nach Bescheid" without a note, as creating one does ("Notiz erforderlich, wenn ZV neu nach Bescheid aktiv ist."): turning ZV on without a note, and emptying the note while ZV stays on. The detail sheet and the server both check it; the server checks against the stored profile under its lock, so two edits at the same moment can't leave ZV on without a note. A profile stored with ZV on and no note before this rule keeps it until ZV or the note changes: its other fields (name, hours, workshops) can still be changed. This follows the rule for notes stored before the 191-character limit (C1, "Names and notes hold at most 191 characters"): an old state stays until that field changes.
+- **Why:** The wizard required the note, but the detail sheet let an admin turn ZV on without one; an old profile without a note should not keep an admin from fixing its other fields.
+- **Status:** Built in [#578] ([#434]), confirmed by the developer (2026-12-23).
+
+### Weekly hours: a number with at most two decimals
+
+- **Date:** 2026-12-23 (first decided 2026-12-22)
+- **Decision:** A Schulbegleiter's weekly hours, in the wizard and the detail sheet, are a number with a decimal comma or point and at most two decimals ("20", "12,5", "7.25"); comma and point both separate the decimals. An empty field means no hours. Anything else is refused, and the stored hours stay: more than two decimals with "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.", text that is not such a number with "Die Stunden pro Woche müssen eine Zahl sein, z. B. 20 oder 12,5.".
+- **Why:** Text that was not a number was saved as the number it started with, or as no hours; and the column keeps two decimals, so a third was rounded without a word ("7,125" saved as 7,13).
+- **Status:** Built in [#578] ([#436]).
+
 ### "Alle" in a child's history should mean the school year
 
 - **Date:** 2026-12-19
@@ -1013,7 +1027,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#424]: https://github.com/coding-for-change/lebenshilfe/issues/424
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
 [#432]: https://github.com/coding-for-change/lebenshilfe/issues/432
+[#434]: https://github.com/coding-for-change/lebenshilfe/issues/434
 [#435]: https://github.com/coding-for-change/lebenshilfe/issues/435
+[#436]: https://github.com/coding-for-change/lebenshilfe/issues/436
 [#442]: https://github.com/coding-for-change/lebenshilfe/issues/442
 [#444]: https://github.com/coding-for-change/lebenshilfe/issues/444
 [#445]: https://github.com/coding-for-change/lebenshilfe/issues/445
@@ -1086,6 +1102,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#572]: https://github.com/coding-for-change/lebenshilfe/pull/572
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
 [#574]: https://github.com/coding-for-change/lebenshilfe/pull/574
+[#578]: https://github.com/coding-for-change/lebenshilfe/pull/578
 [#582]: https://github.com/coding-for-change/lebenshilfe/pull/582
 [#583]: https://github.com/coding-for-change/lebenshilfe/pull/583
 [#586]: https://github.com/coding-for-change/lebenshilfe/pull/586

@@ -15,7 +15,7 @@ import {
   type CoverVertretung,
   type TimeWindow,
 } from "@/lib/assignments";
-import { subtractSpans, type Span } from "@/lib/calendar-fill";
+import { spanMinutes, subtractSpans, type Span } from "@/lib/calendar-fill";
 import {
   findAssignmentSourcesInRange,
   findChildAbsencesInRange,
@@ -394,6 +394,12 @@ export const HandlungsbedarfFacade = {
           sbProfileId: w.profileId,
           childId: w.childId,
           childName: w.childName,
+          open:
+            left.length > 0 &&
+            (own.takenOver.length > 0 ||
+              spanMinutes(left) < spanMinutes(own.spans))
+              ? left
+              : null,
         });
       }
     }

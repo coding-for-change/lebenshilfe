@@ -246,6 +246,7 @@ describeDb("Handlungsbedarf", () => {
           sbProfileId: profile.id,
           childId: ben.id,
           childName: "Ben Muster",
+          open: null,
         },
         {
           kind: "SB_SICK_NO_SUBSTITUTE",
@@ -255,6 +256,7 @@ describeDb("Handlungsbedarf", () => {
           sbProfileId: profile.id,
           childId: mia.id,
           childName: "Mia Beispiel",
+          open: null,
         },
       ]);
     });
@@ -299,6 +301,10 @@ describeDb("Handlungsbedarf", () => {
       expect(await flagged()).toEqual([
         ["SB_SICK_NO_SUBSTITUTE", MON, "Mia Beispiel"],
       ]);
+      // What "Vertretung eintragen" then has to cover.
+      expect(
+        (await HandlungsbedarfFacade.listKrankheitFlags(WEEK))[0],
+      ).toMatchObject({ open: [{ start: "10:00", end: "12:00" }] });
 
       await createVertretung(mia.id, dan.profile.id, {
         date: MON,
@@ -482,6 +488,7 @@ describeDb("Handlungsbedarf", () => {
           sbProfileId: sick.profile.id,
           childId: mia.id,
           childName: "Mia Beispiel",
+          open: null,
         },
       ]);
     });

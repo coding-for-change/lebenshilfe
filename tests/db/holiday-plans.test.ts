@@ -26,6 +26,7 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  whileHeld,
 } from "./helpers";
 
 // Holiday plans (L13): reusable calendars of school holidays that admins
@@ -531,6 +532,51 @@ describeDb("holiday plans", () => {
       ).toEqual({ ok: false, error: END_BEFORE_START });
 
       expect(await databaseSnapshot()).toEqual(before);
+    });
+
+    // #449: the plan was deleted in another tab or by another admin.
+    it("says so when the plan no longer exists, and stores nothing", async () => {
+      const f = await plansFixture();
+      await prisma.holidayPlan.delete({ where: { id: f.unused.id } });
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      expect(
+        await addHolidayEntryAction({
+          planId: f.unused.id,
+          name: "Weihnachtsferien",
+          startDate: "2026-12-21",
+          endDate: "2027-01-02",
+        }),
+      ).toEqual({ ok: false, error: "Ferienplan nicht gefunden." });
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+
+    // A check that reads the plan without waiting would still see it, and
+    // the holiday would fail on the database.
+    it("says so when the plan is deleted at that moment, and stores nothing", async () => {
+      const f = await plansFixture();
+      actAs(admin);
+
+      const { outcome, result } = await whileHeld(
+        (tx) => tx.holidayPlan.delete({ where: { id: f.unused.id } }),
+        () =>
+          addHolidayEntryAction({
+            planId: f.unused.id,
+            name: "Weihnachtsferien",
+            startDate: "2026-12-21",
+            endDate: "2027-01-02",
+          }),
+      );
+
+      expect(outcome).toBe("waiting");
+      expect(result).toEqual({
+        ok: false,
+        error: "Ferienplan nicht gefunden.",
+      });
+      expect(await holidaysOf(f.unused.id)).toEqual([]);
+      expect(await auditRecords({ action: "HOLIDAY_CREATED" })).toEqual([]);
     });
   });
 

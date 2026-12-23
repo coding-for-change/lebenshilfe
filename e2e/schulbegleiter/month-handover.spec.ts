@@ -7,8 +7,9 @@ import {
 } from "@/lib/dates";
 import { prisma } from "@/lib/prisma";
 import { formatIsoDateUtc } from "@/lib/utils";
+import { HANDOVER_OUTDATED } from "@/features/timesheet/handover-as-shown";
 import { expect, openEarlierDay, signDialog, signIn, test } from "../fixtures";
-import { addAdminCorrection, addSignedWorkEntry } from "../seed";
+import { addAdminCorrection, addSignedWorkEntry, deleteAsAdmin } from "../seed";
 import { CHILD_NAME, SCHOOL_DAY, SCHULBEGLEITER } from "../test-data";
 
 // Phone: the hand-over of last month to the teacher (Monatsabschluss). While
@@ -17,7 +18,10 @@ import { CHILD_NAME, SCHOOL_DAY, SCHULBEGLEITER } from "../test-data";
 // teacher signs the month, and the month is locked: the day view offers no
 // new entry and no delete, and the server refuses both, also from a page
 // that was open before the hand-over. (A sick day the admin entered holds
-// the hand-over back the same way: e2e/admin/sick-day.spec.ts.)
+// the hand-over back the same way: e2e/admin/sick-day.spec.ts.) And the
+// teacher signs only the month as the dialog showed it: when an entry
+// changes while the dialog is open, the signature is refused, and the
+// dialog, opened again, shows the new total (#524).
 
 /** The first two weekdays of the month before today's (Berlin). */
 function firstWeekdaysOfLastMonth(): [string, string] {
@@ -154,6 +158,68 @@ test("the month is handed over once the correction is signed, and is locked then
       signatureKey: expect.any(String),
     },
   ]);
+  expect(
+    await prisma.monthlyReport.findMany({
+      where: { userId },
+      select: { year: true, month: true, supervisorName: true },
+    }),
+  ).toEqual([
+    {
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+      supervisorName: "Frau Meier",
+    },
+  ]);
+});
+
+test("the teacher's signature is refused when an entry changed after the hand-over opened, and the month is signed with its new total", async ({
+  page,
+  seeded,
+}) => {
+  const [workDay, nextWorkDay] = firstWeekdaysOfLastMonth();
+  const date = parseIsoDate(workDay);
+  const month = `${MONTHS_LONG[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+  // Two school days of 4h 30m each.
+  await addSignedWorkEntry(seeded, workDay);
+  const second = await addSignedWorkEntry(seeded, nextWorkDay);
+
+  await signIn(page, SCHULBEGLEITER.email);
+  await page.getByRole("button", { name: "Lehrer" }).click();
+  await page.getByRole("button", { name: "Vorheriger Monat" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(month);
+  const handOver = page.getByRole("button", { name: "An Lehrkraft übergeben" });
+  await handOver.click();
+  const handover = page.getByRole("dialog", { name: `Freigabe — ${month}` });
+  await handover.getByLabel("Name Lehrkraft").fill("Frau Meier");
+  const toSignature = handover.getByRole("button", {
+    name: "Weiter zur Unterschrift",
+  });
+  await toSignature.click();
+  const signing = page.getByRole("dialog", { name: month, exact: true });
+  await expect(signing).toHaveAccessibleDescription(
+    "2 Einträge · 9h Arbeit · 0 Krankentage",
+  );
+
+  // While the teacher signs, an admin deletes the second day's entry.
+  await deleteAsAdmin(seeded, second);
+  await signDialog(page, month);
+
+  // Nothing is signed; the dialog closes and asks to open it again.
+  await expect(page.getByText(HANDOVER_OUTDATED)).toBeVisible();
+  await expect(handover).toBeHidden();
+  const userId = seeded.schulbegleiter.id;
+  expect(await prisma.monthlyReport.count({ where: { userId } })).toBe(0);
+
+  // Opened again, it shows the month as it is now, still with the teacher's
+  // name, and the teacher signs that.
+  await handOver.click();
+  await expect(handover.getByLabel("Name Lehrkraft")).toHaveValue("Frau Meier");
+  await toSignature.click();
+  await expect(signing).toHaveAccessibleDescription(
+    "1 Eintrag · 4h 30m Arbeit · 0 Krankentage",
+  );
+  await signDialog(page, month);
+  await expect(page.getByText("Monat freigegeben.")).toBeVisible();
   expect(
     await prisma.monthlyReport.findMany({
       where: { userId },

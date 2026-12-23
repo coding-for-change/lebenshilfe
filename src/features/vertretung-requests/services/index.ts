@@ -21,15 +21,13 @@ import {
   type EntrySlot,
 } from "@/lib/entry-overlap";
 import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
-import { runInHandOverTransaction as runInHandOverLock } from "@/lib/month-handover";
+import {
+  runInHandOverTransaction as runInHandOverLock,
+  runInOwnEntryTransaction as runInOwnEntryLocks,
+} from "@/lib/month-handover";
 
 /** The transaction client the facade hands back to these services. */
 export type { Db };
-
-/** Runs several of the writes below as one transaction. */
-export function runInTransaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
-  return prisma.$transaction(fn);
-}
 
 /**
  * Runs several of the writes below as one transaction whose first statement
@@ -53,6 +51,26 @@ export function runInHandOverTransaction<T>(
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
   return runInHandOverLock(prisma, userId, fn);
+}
+
+/**
+ * Runs several of the writes below as one transaction that locks the child,
+ * when there is one, as every write of a child's entries does (#412), and
+ * then the Schulbegleiter's hand-over lock, under which the caller checks
+ * that the month is not handed over (#526, src/lib/month-handover.ts): the
+ * Schulbegleiter's own Vertretung, and its undo.
+ */
+export function runInOwnEntryTransaction<T>(
+  userId: string,
+  childId: string | null,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInOwnEntryLocks(
+    prisma,
+    userId,
+    childId ? { childIds: [childId] } : { nowhere: true },
+    fn,
+  );
 }
 
 /**

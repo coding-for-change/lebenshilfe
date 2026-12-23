@@ -74,21 +74,6 @@ export async function lockPool(tx: Db, poolId: string): Promise<boolean> {
 }
 
 /**
- * Runs `fn` in one transaction whose first statement locks the pool
- * (lockPool): a new pool entry, which has no row to start from yet.
- */
-export function runInPoolTransaction<T>(
-  client: TransactionStarter,
-  poolId: string,
-  fn: (tx: Db) => Promise<T>,
-): Promise<T> {
-  return client.$transaction(async (tx) => {
-    await lockPool(tx, poolId);
-    return fn(tx);
-  });
-}
-
-/**
  * The time an entry would take: whose, when, and where: for which child, or
  * in which pool.
  */

@@ -34,7 +34,11 @@ export async function sendMail({ to, subject, text, html, from }: MailOptions) {
     });
 
     if (error) {
-      throw new Error(`Resend Error: ${error.message}`);
+      // Resend's own name for the error (validation_error, …) as the code:
+      // logs carry the code, never the message, which can quote the address.
+      throw Object.assign(new Error(`Resend Error: ${error.message}`), {
+        code: error.name,
+      });
     }
     return data;
   } else {

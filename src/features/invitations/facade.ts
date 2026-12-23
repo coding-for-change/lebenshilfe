@@ -52,6 +52,8 @@ export const InvitationFacade = {
   // Resends with the role and name of the invitation being resent. (It used
   // to take the role of the newest invitation for the email, so a resend from
   // the Schulbegleiter list could go out as an Admin invite and vice versa.)
+  // Like a new invitation, its mail says that it replaces an earlier link
+  // only when a link that still worked was closed (#490).
   async regenerateAndSend(
     actor: AuditActor,
     email: string,
@@ -60,7 +62,6 @@ export const InvitationFacade = {
   ) {
     const parsed = CreateInvitationSchema.parse({ email, role, name });
     return processNewInvitation(parsed.email, parsed.role, parsed.name, {
-      replacesEarlier: true,
       actor,
       action: "INVITATION_RESENT",
     });

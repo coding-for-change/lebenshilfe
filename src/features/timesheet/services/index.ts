@@ -25,6 +25,7 @@ import {
   findOtherLiveSickDay as findOtherSickDay,
   type SickDaySlot,
 } from "@/lib/own-sick-day";
+import { insertSharedNameCheck as insertSharedNameMark } from "@/lib/shared-name-check";
 import {
   WEEKDAYS,
   emptyAssignmentsByWeekday,
@@ -469,6 +470,15 @@ export async function insertIndirectEvent(
     actor,
     db,
   );
+}
+
+/**
+ * Notes an entry for the admins' "Zu prüfen": another child has the name it
+ * was typed with (src/lib/shared-name-check.ts). In the transaction that
+ * writes the entry.
+ */
+export async function insertSharedNameCheck(eventId: string, db: Db) {
+  await insertSharedNameMark(db, eventId);
 }
 
 export async function getEventsForChildInRange(

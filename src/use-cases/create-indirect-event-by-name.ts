@@ -6,7 +6,10 @@
  *  - The name is that of exactly one child they already see that day: one
  *    with a Zuweisung, or with a Vertretung planned for them on the day
  *    (getAssignedChildrenForUser) → the INDIRECT event is created at once
- *    (createTimesheetEvent), as it always was.
+ *    (createTimesheetEvent), as it always was. When another child has the
+ *    name too, the admins get a note on the entry in "Zu prüfen"
+ *    (VertretungRequestsFacade.isNameShared); the Schulbegleiter gets the
+ *    same answer and sees the same entry either way.
  *  - Any other name → VertretungRequestsFacade.createIndirectRequest: the
  *    request goes to the admin's queue, or, when the name matches exactly one
  *    child, the INDIRECT event is created for it at once and the request
@@ -61,15 +64,23 @@ export async function createIndirectEventByName(
   );
 
   if (child) {
-    await createTimesheetEvent(actor, {
-      type: "INDIRECT",
-      date: parsed.date,
-      childIds: [child.id],
-      startTime: parsed.startTime,
-      endTime: parsed.endTime,
-      note: parsed.note,
-      signaturePngBase64: parsed.signaturePngBase64,
-    });
+    const sharedName = await VertretungRequestsFacade.isNameShared(
+      parsed.childNameText,
+      child.id,
+    );
+    await createTimesheetEvent(
+      actor,
+      {
+        type: "INDIRECT",
+        date: parsed.date,
+        childIds: [child.id],
+        startTime: parsed.startTime,
+        endTime: parsed.endTime,
+        note: parsed.note,
+        signaturePngBase64: parsed.signaturePngBase64,
+      },
+      { sharedName },
+    );
     return { status: "CREATED" };
   }
 

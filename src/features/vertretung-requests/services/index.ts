@@ -23,9 +23,11 @@ import {
 } from "@/lib/entry-overlap";
 import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
 import {
+  lockHandOver,
   runInHandOverTransaction as runInHandOverLock,
   runInOwnEntryTransaction as runInOwnEntryLocks,
 } from "@/lib/month-handover";
+import { insertSharedNameCheck as insertSharedNameMark } from "@/lib/shared-name-check";
 
 /** The transaction client the facade hands back to these services. */
 export type { Db };
@@ -366,25 +368,119 @@ export async function listRequestsAwaitingCheck() {
 }
 
 /**
- * An admin's check of requests matched on submission: each one still
- * waiting is marked as checked and recorded; the others are left alone.
- * Returns how many were checked.
+ * Every entry with a shared-name note that waits for an admin's check
+ * (SharedNameCheck), by date, with who saved it and the child it was saved
+ * on (null when the child was deleted since). An entry that is no longer
+ * live (withdrawn, deleted, or replaced by an admin's correction) is left
+ * out. Only what "Zu prüfen" shows.
  */
-export async function markRequestsChecked(ids: string[], actor: AuditActor) {
+export async function listSharedNameChecks() {
+  const marks = await prisma.sharedNameCheck.findMany({
+    where: { event: { deleted: false } },
+    select: {
+      id: true,
+      event: {
+        select: {
+          type: true,
+          date: true,
+          startTime: true,
+          endTime: true,
+          note: true,
+          childId: true,
+          user: { select: { name: true } },
+        },
+      },
+    },
+    orderBy: [{ event: { date: "asc" } }, { createdAt: "asc" }],
+  });
+  const children = await listChildrenToCheck(
+    marks.flatMap((m) => m.event.childId ?? []),
+  );
+  return marks.map((m) => ({
+    ...m,
+    child: (m.event.childId && children.get(m.event.childId)) || null,
+  }));
+}
+
+/**
+ * Notes an entry for "Zu prüfen": another child has the name it was typed
+ * with (src/lib/shared-name-check.ts). In the caller's transaction, the one
+ * that writes the entry.
+ */
+export async function insertSharedNameCheck(eventId: string, db: Db) {
+  await insertSharedNameMark(db, eventId);
+}
+
+/** The fields of an entry its audit record holds (entryAudit). */
+const AUDITED_EVENT = {
+  id: true,
+  type: true,
+  date: true,
+  startTime: true,
+  endTime: true,
+  childId: true,
+  poolId: true,
+  userId: true,
+  signatureKey: true,
+  note: true,
+  replacesEventId: true,
+} satisfies Prisma.EventSelect;
+
+/**
+ * An admin's check in "Zu prüfen": each request matched on submission that
+ * still waits is marked as checked, and each shared-name note of a live
+ * entry is deleted; each is recorded. The others are left alone. Returns how
+ * many were checked.
+ *
+ * The transaction first locks the hand-over row of every Schulbegleiter
+ * involved (lockHandOver, by primary key, in a fixed order), whose ids are
+ * read before it: every write of their entries and requests takes that row
+ * before those rows (src/lib/month-handover.ts), and so does deleting them,
+ * whose cascade reaches both the requests and the notes.
+ */
+export async function markChecked(
+  items: { requestIds: string[]; sharedNameIds: string[] },
+  actor: AuditActor,
+) {
+  const { requestIds, sharedNameIds } = items;
+  const [owners, markOwners] = await Promise.all([
+    prisma.pendingVertretungRequest.findMany({
+      where: { id: { in: requestIds } },
+      select: { substituteUserId: true },
+    }),
+    prisma.sharedNameCheck.findMany({
+      where: { id: { in: sharedNameIds } },
+      select: { event: { select: { userId: true } } },
+    }),
+  ]);
+  const userIds = [
+    ...new Set([
+      ...owners.map((r) => r.substituteUserId),
+      ...markOwners.map((m) => m.event.userId),
+    ]),
+  ].sort();
   return prisma.$transaction(async (tx) => {
+    for (const userId of userIds) await lockHandOver(tx, userId);
     const requests = await tx.pendingVertretungRequest.findMany({
-      where: { id: { in: ids }, awaitingAdminCheck: true },
+      where: { id: { in: requestIds }, awaitingAdminCheck: true },
     });
-    if (requests.length === 0) return 0;
-    const { count } = await tx.pendingVertretungRequest.updateMany({
+    const marks = await tx.sharedNameCheck.findMany({
+      where: { id: { in: sharedNameIds }, event: { deleted: false } },
+      select: { id: true, event: { select: AUDITED_EVENT } },
+    });
+    if (requests.length + marks.length === 0) return 0;
+    const { count: checked } = await tx.pendingVertretungRequest.updateMany({
       where: {
         id: { in: requests.map((r) => r.id) },
         awaitingAdminCheck: true,
       },
       data: { awaitingAdminCheck: false },
     });
+    const { count: deleted } = await tx.sharedNameCheck.deleteMany({
+      where: { id: { in: marks.map((m) => m.id) } },
+    });
     // Another admin's check at the same moment: only one of them records it.
-    if (count !== requests.length) {
+    if (checked !== requests.length || deleted !== marks.length) {
       throw new UserError(
         "Diese Einträge wurden gerade geprüft oder zurückgezogen. Bitte laden Sie die Seite neu.",
       );
@@ -395,7 +491,11 @@ export async function markRequestsChecked(ids: string[], actor: AuditActor) {
         awaitingAdminCheck: false,
       });
     }
-    return requests.length;
+    await recordAudit(
+      tx,
+      marks.map((m) => entryAudit("ENTRY_SHARED_NAME_CHECKED", actor, m.event)),
+    );
+    return requests.length + marks.length;
   });
 }
 

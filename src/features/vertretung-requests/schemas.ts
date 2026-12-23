@@ -78,15 +78,22 @@ export type ResolveIndirectRequestInput = z.infer<
   typeof ResolveIndirectRequestSchema
 >;
 
-/** The requests matched on submission that an admin marks as checked. */
-export const MarkRequestsCheckedSchema = z.object({
-  ids: z
-    .array(z.string().min(1))
-    .min(1, "Keine Einträge ausgewählt.")
-    .max(500, "Bitte höchstens 500 Einträge auf einmal prüfen."),
-});
+const idsToCheck = z
+  .array(z.string().min(1))
+  .max(500, "Bitte höchstens 500 Einträge auf einmal prüfen.")
+  .default([]);
 
-export type MarkRequestsCheckedInput = z.infer<
+/**
+ * What an admin marks as checked in "Zu prüfen": requests matched on
+ * submission (`ids`) and shared-name notes (`sharedNameIds`), at least one.
+ */
+export const MarkRequestsCheckedSchema = z
+  .object({ ids: idsToCheck, sharedNameIds: idsToCheck })
+  .refine((v) => v.ids.length + v.sharedNameIds.length > 0, {
+    message: "Keine Einträge ausgewählt.",
+  });
+
+export type MarkRequestsCheckedInput = z.input<
   typeof MarkRequestsCheckedSchema
 >;
 

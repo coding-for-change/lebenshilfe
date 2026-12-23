@@ -68,6 +68,9 @@ export const AUDIT_ACTIONS = [
   "ENTRY_DELETED",
   "ENTRY_RESTORED",
   "ENTRY_SIGNED",
+  // An admin checked an entry saved by a typed name that another child has
+  // too ("Zu prüfen", decided 2026-12-23).
+  "ENTRY_SHARED_NAME_CHECKED",
   "VERTRETUNG_REQUEST_CREATED",
   "VERTRETUNG_REQUEST_RESOLVED",
   "VERTRETUNG_REQUEST_REJECTED",
@@ -292,6 +295,7 @@ export function entryAudit(
     | "ENTRY_DELETED"
     | "ENTRY_RESTORED"
     | "ENTRY_SIGNED"
+    | "ENTRY_SHARED_NAME_CHECKED"
   >,
   actor: AuditActor | null,
   event: AuditedEvent,

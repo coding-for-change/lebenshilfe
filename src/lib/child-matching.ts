@@ -11,6 +11,13 @@ async function loadChildren() {
   });
 }
 
+/** The ids of every child the typed name matches exactly. */
+export async function childIdsNamed(nameText: string): Promise<string[]> {
+  return (await loadChildren())
+    .filter((child) => isChildNamed(child, nameText))
+    .map((child) => child.id);
+}
+
 /**
  * The one child the typed name matches exactly. A name that matches no child,
  * or two or more children, gives null: it does not say which child is meant,
@@ -21,10 +28,8 @@ async function loadChildren() {
 export async function exactMatchChild(
   nameText: string,
 ): Promise<ChildMatchResult | null> {
-  const matches = (await loadChildren()).filter((child) =>
-    isChildNamed(child, nameText),
-  );
-  return matches.length === 1 ? { childId: matches[0].id } : null;
+  const ids = await childIdsNamed(nameText);
+  return ids.length === 1 ? { childId: ids[0] } : null;
 }
 
 /** How many children each typed name matches exactly, in the same order. */

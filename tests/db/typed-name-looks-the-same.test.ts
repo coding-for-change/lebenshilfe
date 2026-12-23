@@ -13,6 +13,7 @@ import {
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import {
   createIndirectEventByNameAction,
+  deleteEventAction,
   submitMonthlyReportAction,
 } from "@/features/timesheet/actions";
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
@@ -556,6 +557,7 @@ describeDb(
         expect(toCheck).toEqual([
           {
             id: expect.any(String),
+            reason: "match",
             kind: "VERTRETUNG",
             date: new Date(`${MONDAY}T00:00:00.000Z`),
             startTime: "08:00",
@@ -566,6 +568,7 @@ describeDb(
           },
           {
             id: expect.any(String),
+            reason: "match",
             kind: "INDIRECT",
             date: new Date(`${MONDAY}T00:00:00.000Z`),
             startTime: "13:00",
@@ -758,6 +761,302 @@ describeDb(
         });
 
         expect(await databaseSnapshot()).toEqual(before);
+      });
+    });
+
+    // A name of a child the Schulbegleiter supports that another child has
+    // too: saved at once on their own child, exactly as a name no other child
+    // has; the admins get a note in "Zu prüfen" (decided 2026-12-23). Until
+    // then such a name went to the admins' queue.
+    describe("a name of the Schulbegleiter's own child that another child has too", () => {
+      const SHARED = { firstName: "Kian", lastName: "Zweifach" };
+      const SINGLE = { firstName: "Lio", lastName: "Einzeln" };
+      const nameOf = (c: { firstName: string; lastName: string }) =>
+        `${c.firstName} ${c.lastName}`;
+      let ownShared: Awaited<ReturnType<typeof createChild>>;
+      let twin: Awaited<ReturnType<typeof createChild>>;
+
+      beforeEach(async () => {
+        // The same Zuweisung and Stundenplan for each Schulbegleiter's own
+        // child; only the twin, a child of neither, has a name in common.
+        ownShared = await createChild(SHARED);
+        const ownSingle = await createChild(SINGLE);
+        twin = await createChild(SHARED);
+        const otherProfile =
+          await prisma.schoolAssistantProfile.findUniqueOrThrow({
+            where: { userId: other.id },
+          });
+        for (const [own, profileId] of [
+          [ownShared, sbProfileId],
+          [ownSingle, otherProfile.id],
+        ] as const) {
+          await assign(own.id, profileId);
+          await createSchedule(own.id, {
+            startTime: "08:00",
+            endTime: "12:00",
+          });
+        }
+      });
+
+      /**
+       * The start page with everything that differs between two
+       * Schulbegleiter replaced: who they are, their child's name, ids,
+       * signature keys and the times rows were written.
+       */
+      async function ownChildPage(
+        user: TestUser,
+        own: { firstName: string; lastName: string },
+      ) {
+        actAs(user);
+        const { currentUser, ...view } = (await LandingPage()).props as View;
+        expect(currentUser.id).toBe(user.id);
+        const text = JSON.stringify(view)
+          .split(nameOf(own))
+          .join("<name>")
+          .split(own.firstName)
+          .join("<first>")
+          .split(own.lastName)
+          .join("<last>")
+          .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<uuid>")
+          .replace(/c[0-9a-z]{24}/g, "<id>")
+          .replace(/"(createdAt|updatedAt)":"[^"]+"/g, '"$1":"<time>"');
+        return JSON.parse(text) as Record<string, unknown>;
+      }
+
+      async function sharedNameChecks() {
+        return prisma.sharedNameCheck.findMany({
+          select: { event: { select: { type: true, childId: true } } },
+        });
+      }
+
+      it.each([
+        {
+          kind: "a Vertretung",
+          send: (name: string) =>
+            createVertretungRequestAction(vertretung(name)),
+          answer: { ok: true, data: { status: "CREATED" } },
+          type: "WORK",
+        },
+        {
+          kind: "indirect service",
+          send: (name: string) =>
+            createIndirectEventByNameAction(indirect(name)),
+          answer: { ok: true, data: { status: "CREATED" } },
+          type: "INDIRECT",
+        },
+      ])(
+        "saves $kind on the own child at once, shows and hands it over exactly as for a name no other child has",
+        async ({ send, answer, type }) => {
+          actAs(sb);
+          expect(await send(nameOf(SHARED))).toEqual(answer);
+          actAs(other);
+          expect(await send(nameOf(SINGLE))).toEqual(answer);
+
+          const shared = await ownChildPage(sb, SHARED);
+          const single = await ownChildPage(other, SINGLE);
+          expect(shared).toEqual(single);
+          expect(shared.events).toEqual([
+            expect.objectContaining({ type, childId: "<id>" }),
+          ]);
+          expect(shared.pendingIndirectRequests).toEqual([]);
+          expect(
+            (shared.pendingVertretungRequests as { status: string }[]).map(
+              (r) => r.status,
+            ),
+          ).toEqual(type === "WORK" ? ["RESOLVED"] : []);
+
+          // The admins get a note on the entry, on the own child.
+          expect(await sharedNameChecks()).toEqual([
+            { event: { type, childId: ownShared.id } },
+          ]);
+          // The hand-over doesn't wait for it.
+          for (const user of [sb, other]) {
+            actAs(user);
+            ok(
+              await submitMonthlyReportAction(await asShown(user.id, november)),
+            );
+          }
+          expect(await prisma.monthlyReport.count()).toBe(2);
+        },
+      );
+
+      it('lists the note in "Zu prüfen" with the own child, its school and Schulbegleitung', async () => {
+        actAs(sb);
+        ok(await createIndirectEventByNameAction(indirect(nameOf(SHARED))));
+
+        expect(await VertretungRequestsFacade.listAwaitingCheck()).toEqual([
+          {
+            id: expect.any(String),
+            reason: "sharedName",
+            kind: "INDIRECT",
+            date: new Date(`${MONDAY}T00:00:00.000Z`),
+            startTime: "13:00",
+            endTime: "14:00",
+            note: NOTE,
+            substituteUserName: sb.name,
+            child: {
+              id: ownShared.id,
+              ...SHARED,
+              schoolName: null,
+              assistantNames: [
+                (
+                  await prisma.schoolAssistantProfile.findUniqueOrThrow({
+                    where: { id: sbProfileId },
+                  })
+                ).name,
+              ],
+            },
+          },
+        ]);
+        // The open queue stays empty.
+        expect(await VertretungRequestsFacade.listPendingIndirect()).toEqual(
+          [],
+        );
+      });
+
+      it("writes no note for the twin's own Schulbegleiter, nor for a name no other child has", async () => {
+        actAs(other);
+        ok(await createVertretungRequestAction(vertretung(nameOf(SINGLE))));
+        ok(await createIndirectEventByNameAction(indirect(nameOf(SINGLE))));
+
+        expect(await sharedNameChecks()).toEqual([]);
+        expect(await VertretungRequestsFacade.listAwaitingCheck()).toEqual([]);
+      });
+
+      it.each([Role.ADMIN, Role.OWNER])(
+        "lets an %s check the note, together with a matched request, and records it",
+        async (role) => {
+          const checker = await createUser(role);
+          actAs(sb);
+          ok(await createVertretungRequestAction(vertretung(nameOf(SHARED))));
+          ok(await createIndirectEventByNameAction(indirect(MATCHING)));
+          const toCheck = await VertretungRequestsFacade.listAwaitingCheck();
+          const byReason = (reason: string) =>
+            toCheck.filter((r) => r.reason === reason).map((r) => r.id);
+          const entry = await prisma.event.findFirstOrThrow({
+            where: { childId: ownShared.id },
+          });
+
+          actAs(checker);
+          expect(
+            await markRequestsCheckedAction({
+              ids: byReason("match"),
+              sharedNameIds: byReason("sharedName"),
+            }),
+          ).toEqual({ ok: true, data: { checked: 2 } });
+
+          expect(await prisma.sharedNameCheck.count()).toBe(0);
+          expect(await VertretungRequestsFacade.listAwaitingCheck()).toEqual(
+            [],
+          );
+          expect(
+            await auditRecords({ action: "ENTRY_SHARED_NAME_CHECKED" }),
+          ).toEqual([
+            expect.objectContaining({
+              actorUserId: checker.id,
+              objectType: "Event",
+              objectId: entry.id,
+              childId: ownShared.id,
+              subjectUserId: sb.id,
+            }),
+          ]);
+          // The entry stays as it was.
+          expect(
+            await prisma.event.findUniqueOrThrow({ where: { id: entry.id } }),
+          ).toEqual(entry);
+        },
+      );
+
+      it("refuses a Schulbegleiter and anonymous callers, and nothing changes", async () => {
+        actAs(sb);
+        ok(await createVertretungRequestAction(vertretung(nameOf(SHARED))));
+        const [{ id }] = await prisma.sharedNameCheck.findMany();
+        const before = await databaseSnapshot();
+
+        actAs(sb);
+        await expect(
+          markRequestsCheckedAction({ sharedNameIds: [id] }),
+        ).rejects.toThrow("not an admin");
+        actAs(null);
+        await expect(
+          markRequestsCheckedAction({ sharedNameIds: [id] }),
+        ).rejects.toThrow("not signed in");
+
+        expect(await databaseSnapshot()).toEqual(before);
+      });
+
+      it("refuses a note that is checked, or whose entry the Schulbegleiter withdrew", async () => {
+        actAs(sb);
+        ok(await createVertretungRequestAction(vertretung(nameOf(SHARED))));
+        ok(await createIndirectEventByNameAction(indirect(nameOf(SHARED))));
+        const notes = await prisma.sharedNameCheck.findMany({
+          select: { id: true, event: { select: { id: true, type: true } } },
+        });
+        const checked = notes.find((n) => n.event.type === "WORK")!;
+        const withdrawn = notes.find((n) => n.event.type === "INDIRECT")!;
+        actAs(admin);
+        ok(await markRequestsCheckedAction({ sharedNameIds: [checked.id] }));
+        actAs(sb);
+        ok(await deleteEventAction(withdrawn.event.id));
+        expect(await VertretungRequestsFacade.listAwaitingCheck()).toEqual([]);
+        const before = await databaseSnapshot();
+
+        actAs(admin);
+        for (const id of [checked.id, withdrawn.id, "no-such-note"]) {
+          expect(
+            await markRequestsCheckedAction({ sharedNameIds: [id] }),
+          ).toEqual(ALREADY_CHECKED);
+        }
+
+        expect(await databaseSnapshot()).toEqual(before);
+      });
+
+      it("waits for the Schulbegleiter's hand-over lock before it checks the note", async () => {
+        actAs(sb);
+        ok(await createVertretungRequestAction(vertretung(nameOf(SHARED))));
+        const [{ id }] = await prisma.sharedNameCheck.findMany();
+        actAs(admin);
+
+        const { outcome, result } = await whileHeld(
+          (tx: Prisma.TransactionClient) =>
+            tx.$queryRaw`SELECT id FROM \`user\` WHERE id = ${sb.id} FOR UPDATE`,
+          () => markRequestsCheckedAction({ sharedNameIds: [id] }),
+          {
+            whileWaiting: async () => {
+              expect(await prisma.sharedNameCheck.count()).toBe(1);
+            },
+          },
+        );
+
+        expect(outcome).toBe("waiting");
+        expect(result).toEqual({ ok: true, data: { checked: 1 } });
+      });
+
+      it("goes with the entry when the Schulbegleiter is deleted", async () => {
+        actAs(sb);
+        ok(await createIndirectEventByNameAction(indirect(nameOf(SHARED))));
+        expect(await prisma.sharedNameCheck.count()).toBe(1);
+
+        await prisma.user.delete({ where: { id: sb.id } });
+
+        expect(await prisma.sharedNameCheck.count()).toBe(0);
+      });
+
+      it("writes no note when the twin is only another planned child at the entered time, which decides it", async () => {
+        await createVertretung(twin.id, sbProfileId, {
+          startTime: "08:00",
+          endTime: "12:00",
+        });
+        actAs(sb);
+
+        expect(
+          await createVertretungRequestAction(vertretung(nameOf(SHARED))),
+        ).toEqual({ ok: true, data: { status: "CREATED" } });
+
+        expect(
+          await prisma.event.findMany({ select: { childId: true } }),
+        ).toEqual([{ childId: twin.id }]);
+        expect(await sharedNameChecks()).toEqual([]);
       });
     });
   },

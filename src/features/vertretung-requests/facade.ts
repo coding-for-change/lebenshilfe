@@ -3,7 +3,11 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { uploadSignaturePng } from "@/lib/storage";
 import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
-import { countExactMatches, exactMatchChild } from "@/lib/child-matching";
+import {
+  childIdsNamed,
+  countExactMatches,
+  exactMatchChild,
+} from "@/lib/child-matching";
 import { isChildNamed } from "@/lib/child-name";
 import {
   CreateIndirectPendingRequestSchema,
@@ -36,6 +40,7 @@ import {
   hasVertretungBlocks,
   insertChildVertretungBlocks,
   insertIndirectWorkEvent,
+  insertSharedNameCheck,
   insertVertretungWorkEvent,
   listAllRequestsForUserDataExport,
   listIndirectRequestsForUser,
@@ -45,8 +50,9 @@ import {
   listRequestsAwaitingCheck,
   listRequestsForChildDataExport,
   listRequestsForUser,
+  listSharedNameChecks,
   listUncheckedMatchesForUser,
-  markRequestsChecked,
+  markChecked,
   rejectRequest,
   resolveRequest,
   runInChildTransaction,
@@ -179,27 +185,26 @@ async function assertNoSchoolHoliday(childId: string, date: Date, db?: Db) {
  * another child never changes what the Schulbegleiter gets back: every other
  * name is matched without them seeing it (writeMatchedVertretung), or waits
  * for an admin (decided 2026-12-23).
+ *
+ * `sharedName` says that another child has the name too, and no Vertretung
+ * planned for the Schulbegleiter at the entered time decides which child is
+ * meant. The entry is saved all the same, and the admins get a note on it in
+ * "Zu prüfen" (SharedNameCheck); until 2026-12-23 such a name went to their
+ * queue.
  */
 async function knownVertretungChild(
   nameText: string,
   substituteUserId: string,
   date: Date,
   times: { startTime: string; endTime: string },
-): Promise<{ childId: string; planned: boolean } | null> {
-  const [blocks, own] = await Promise.all([
+): Promise<{ childId: string; planned: boolean; sharedName: boolean } | null> {
+  const [blocks, own, allNamed] = await Promise.all([
     listPlannedVertretungBlocks({ substituteUserId, date }),
     listOwnAssignedChildren(substituteUserId),
+    childIdsNamed(nameText),
   ]);
   const plannedNamed = blocks.filter((b) => isChildNamed(b.child, nameText));
   const planned = new Set(plannedNamed.map((b) => b.childId));
-  const named = new Set([
-    ...planned,
-    ...own.filter((c) => isChildNamed(c, nameText)).map((c) => c.id),
-  ]);
-  if (named.size === 1) {
-    const [childId] = named;
-    return { childId, planned: planned.has(childId) };
-  }
   const atTheTime = new Set(
     plannedNamed
       .filter(
@@ -209,9 +214,19 @@ async function knownVertretungChild(
       )
       .map((b) => b.childId),
   );
-  if (atTheTime.size !== 1) return null;
-  const [childId] = atTheTime;
-  return { childId, planned: true };
+  const named = new Set([
+    ...planned,
+    ...own.filter((c) => isChildNamed(c, nameText)).map((c) => c.id),
+  ]);
+  let childId: string | undefined;
+  if (named.size === 1) [childId] = named;
+  else if (atTheTime.size === 1) [childId] = atTheTime;
+  if (!childId) return null;
+  return {
+    childId,
+    planned: planned.has(childId),
+    sharedName: atTheTime.size !== 1 && allNamed.some((id) => id !== childId),
+  };
 }
 
 /**
@@ -267,7 +282,7 @@ async function insertMatchedVertretung(
     actor,
     tx,
   );
-  await insertVertretungWorkEvent(
+  const event = await insertVertretungWorkEvent(
     {
       childId,
       userId: substituteUserId,
@@ -280,7 +295,7 @@ async function insertMatchedVertretung(
     actor,
     tx,
   );
-  return request;
+  return { request, event };
 }
 
 /**
@@ -338,10 +353,11 @@ async function writeMatchedVertretung(
  * Schulbegleiter doesn't see: the signed indirect entry, billed as an entry
  * by a matched name always was, and the request it comes from, as RESOLVED
  * with the matched child and linked to the entry, as an admin's assignment
- * of the request writes them (resolveIndirect). The request waits for an admin's check, and until
- * then the Schulbegleiter sees it as open. An entry that would overlap one
- * the Schulbegleiter has for the child (#412) is not matched: the request
- * goes to the admin's queue as open (see writeMatchedVertretung).
+ * of the request writes them (resolveIndirect). The request waits for an
+ * admin's check, and until then the Schulbegleiter sees it as open. An entry
+ * that would overlap one the Schulbegleiter has for the child (#412) is not
+ * matched: the request goes to the admin's queue as open (see
+ * writeMatchedVertretung).
  */
 async function writeMatchedIndirect(
   actor: AuditActor,
@@ -584,32 +600,34 @@ export const VertretungRequestsFacade = {
         runInOwnEntryTransaction(substituteUserId, childId, async (tx) => {
           await assertSubmissionMonthOpen(substituteUserId, date, tx);
           await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
-          if (known.planned) {
-            // The admin's plan stays as it is; the entry joins it.
-            await insertVertretungWorkEvent(
-              { ...slot, signatureKey },
-              actor,
-              tx,
-            );
-            return;
-          }
-          // A child of their own, without a Vertretung planned that day.
-          await insertMatchedVertretung(
-            actor,
-            {
-              substituteUserId,
-              childNameText: parsed.childNameText,
-              date,
-              startTime: parsed.startTime,
-              endTime: parsed.endTime,
-              signatureKey,
-              matchedChildId: null,
-              matchConfidence: null,
-              status: PendingVertretungStatus.PENDING,
-            },
-            { childId, blocks, awaitingAdminCheck: false },
-            tx,
-          );
+          // The admin's plan stays as it is, and the entry joins it; for a
+          // child of their own, without a Vertretung planned that day, the
+          // day's blocks and the request come with it.
+          const event = known.planned
+            ? await insertVertretungWorkEvent(
+                { ...slot, signatureKey },
+                actor,
+                tx,
+              )
+            : (
+                await insertMatchedVertretung(
+                  actor,
+                  {
+                    substituteUserId,
+                    childNameText: parsed.childNameText,
+                    date,
+                    startTime: parsed.startTime,
+                    endTime: parsed.endTime,
+                    signatureKey,
+                    matchedChildId: null,
+                    matchConfidence: null,
+                    status: PendingVertretungStatus.PENDING,
+                  },
+                  { childId, blocks, awaitingAdminCheck: false },
+                  tx,
+                )
+              ).event;
+          if (known.sharedName) await insertSharedNameCheck(event.id, tx);
         }),
       );
       return { status: "CREATED" };
@@ -858,33 +876,70 @@ export const VertretungRequestsFacade = {
   },
 
   /**
-   * Every request matched to a child on submission that waits for an
-   * admin's check ("Zu prüfen" in Handlungsbedarf), by date: who sent it,
-   * the day, the times, the note, and the child it was matched to with its
-   * school and regular Schulbegleiter, to check the match against.
+   * What waits for an admin's check in "Zu prüfen" (Handlungsbedarf), by
+   * date: each request matched to a child on submission (`reason: "match"`),
+   * and each entry saved at once on a child the Schulbegleiter sees while
+   * another child has the same name (`reason: "sharedName"`, a note only).
+   * Each with who sent it, Vertretung or indirect service, the day, the
+   * times, the note, and the child with its school and regular
+   * Schulbegleiter, to check it against.
    */
   async listAwaitingCheck() {
-    return (await listRequestsAwaitingCheck()).map((r) => ({
-      id: r.id,
-      kind: r.kind,
-      date: r.date,
-      startTime: r.startTime,
-      endTime: r.endTime,
-      note: r.note,
-      substituteUserName: r.substituteUser.name,
-      child: r.matchedChild && childToCheck(r.matchedChild),
-    }));
+    const [requests, sharedNames] = await Promise.all([
+      listRequestsAwaitingCheck(),
+      listSharedNameChecks(),
+    ]);
+    return [
+      ...requests.map((r) => ({
+        id: r.id,
+        reason: "match" as const,
+        kind: r.kind,
+        date: r.date,
+        startTime: r.startTime,
+        endTime: r.endTime,
+        note: r.note,
+        substituteUserName: r.substituteUser.name,
+        child: r.matchedChild && childToCheck(r.matchedChild),
+      })),
+      ...sharedNames.map(({ id, event, child }) => ({
+        id,
+        reason: "sharedName" as const,
+        kind:
+          event.type === EventType.INDIRECT
+            ? PendingRequestKind.INDIRECT
+            : PendingRequestKind.VERTRETUNG,
+        date: event.date,
+        startTime: event.startTime ?? "",
+        endTime: event.endTime ?? "",
+        note: event.note,
+        substituteUserName: event.user.name,
+        child: child && childToCheck(child),
+      })),
+    ].sort((a, b) => a.date.getTime() - b.date.getTime());
   },
 
   /**
-   * An admin checks requests matched on submission: from then on the
-   * Schulbegleiter sees them as assigned to the child. Refused when none of
-   * them waits for a check any more (checked by another admin, or withdrawn
-   * by the Schulbegleiter). Returns how many were checked.
+   * Whether a child other than `childId` has the typed name: indirect
+   * service by that name, saved at once on `childId`, then gets a note for
+   * the admins in "Zu prüfen" (createIndirectEventByName).
+   */
+  async isNameShared(nameText: string, childId: string) {
+    return (await childIdsNamed(nameText)).some((id) => id !== childId);
+  },
+
+  /**
+   * An admin checks what waits in "Zu prüfen": requests matched on
+   * submission, which the Schulbegleiter then sees as assigned to the
+   * child, and shared-name notes, which go. Refused when none of them waits
+   * any more (checked by another admin, or withdrawn by the
+   * Schulbegleiter). Returns how many were checked.
    */
   async markChecked(actor: AuditActor, input: MarkRequestsCheckedInput) {
-    const { ids } = MarkRequestsCheckedSchema.parse(input);
-    const checked = await markRequestsChecked(ids, actor);
+    const { ids, sharedNameIds } = MarkRequestsCheckedSchema.parse(input);
+    const checked = await markChecked(
+      { requestIds: ids, sharedNameIds },
+      actor,
+    );
     if (checked === 0) {
       throw new UserError(
         "Diese Einträge wurden bereits geprüft oder zurückgezogen.",

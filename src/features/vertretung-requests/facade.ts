@@ -618,10 +618,9 @@ export const VertretungRequestsFacade = {
       matchConfidence: null,
       status: PendingVertretungStatus.PENDING,
     };
-    const request = childId
-      ? await writeMatchedVertretung(actor, open, childId)
-      : await writeOpenRequest(actor, open);
-    return { status: "QUEUED", requestId: request.id };
+    if (childId) await writeMatchedVertretung(actor, open, childId);
+    else await writeOpenRequest(actor, open);
+    return { status: "QUEUED" };
   },
 
   async listPending() {
@@ -833,10 +832,9 @@ export const VertretungRequestsFacade = {
       matchConfidence: null,
       status: PendingVertretungStatus.PENDING,
     };
-    const request = match
-      ? await writeMatchedIndirect(actor, open, match.childId)
-      : await writeOpenRequest(actor, open);
-    return { status: "QUEUED", requestId: request.id };
+    if (match) await writeMatchedIndirect(actor, open, match.childId);
+    else await writeOpenRequest(actor, open);
+    return { status: "QUEUED" };
   },
 
   /**

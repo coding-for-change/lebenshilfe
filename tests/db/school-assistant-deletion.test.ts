@@ -1050,12 +1050,11 @@ describeDb("deleting a Schulbegleiter", () => {
           signaturePngBase64: SIGNATURE,
         },
       );
-      expect(request).toMatchObject({ status: "QUEUED" });
-      if (request.status !== "QUEUED") return;
-      await VertretungRequestsFacade.deleteOwn(
-        request.requestId,
-        auditActor(user),
-      );
+      expect(request).toEqual({ status: "QUEUED" });
+      const { id } = await prisma.pendingVertretungRequest.findFirstOrThrow({
+        where: { substituteUserId: user.id },
+      });
+      await VertretungRequestsFacade.deleteOwn(id, auditActor(user));
       expect(await prisma.pendingVertretungRequest.count()).toBe(0);
       expect(bucket.keys()).toHaveLength(1);
 

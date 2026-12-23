@@ -394,7 +394,7 @@ describeDb("Vertretung and indirect-service requests", () => {
 
       const queued = {
         ok: true,
-        data: { status: "QUEUED", requestId: expect.any(String) },
+        data: { status: "QUEUED" },
       };
       expect(shared).toEqual(queued);
       expect(unknown).toEqual(queued);
@@ -427,7 +427,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         await createIndirectEventByNameAction(indirect("Lina B.")),
       );
 
-      const queued = { status: "QUEUED", requestId: expect.any(String) };
+      const queued = { status: "QUEUED" };
       expect(shared).toEqual(queued);
       expect(unknown).toEqual(queued);
       expect(await prisma.event.count()).toBe(0);
@@ -460,7 +460,7 @@ describeDb("Vertretung and indirect-service requests", () => {
       });
       actAs(sb);
 
-      const queued = { status: "QUEUED", requestId: expect.any(String) };
+      const queued = { status: "QUEUED" };
       expect(
         ok(await createVertretungRequestAction(vertretung(childName))),
       ).toEqual(queued);

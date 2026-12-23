@@ -556,7 +556,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
             signaturePngBase64: SIGNATURE,
           }),
         ),
-      ).toEqual({ status: "QUEUED", requestId: expect.any(String) });
+      ).toEqual({ status: "QUEUED" });
 
       const request = await prisma.pendingVertretungRequest.findFirstOrThrow();
       expect(request).toMatchObject({

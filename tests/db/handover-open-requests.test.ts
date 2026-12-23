@@ -145,7 +145,14 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
     actAs(user);
     const result = ok(await createIndirectEventByNameAction(indirect(date)));
     if (result.status !== "QUEUED") expect.fail("the request was not queued");
-    return result.requestId;
+    const request = await prisma.pendingVertretungRequest.findFirstOrThrow({
+      where: {
+        substituteUserId: user.id,
+        kind: PendingRequestKind.INDIRECT,
+        date: dateOnly(date),
+      },
+    });
+    return request.id;
   }
 
   /** The keys of the images uploaded so far. */

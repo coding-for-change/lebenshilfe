@@ -16,7 +16,6 @@ import {
   submitMonthlyReportAction,
 } from "@/features/timesheet/actions";
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
-import type { ActionResult } from "@/lib/action-result";
 import { actAs, type TestUser } from "../session";
 import {
   SIGNATURE,
@@ -65,7 +64,7 @@ const MATCHING = "Lina Beispielkind";
 /** A name no child has. */
 const UNKNOWN = "Mila Musterkind";
 
-const QUEUED = { ok: true, data: { status: "QUEUED", requestId: "<request>" } };
+const QUEUED = { ok: true, data: { status: "QUEUED" } };
 const ONE_OPEN =
   "Für diesen Monat ist noch 1 Antrag offen, den die Verwaltung zuordnen muss. Bitte warten Sie, bis er zugeordnet ist.";
 const ALREADY_CHECKED = {
@@ -102,16 +101,6 @@ function indirect(childNameText: string) {
     note: NOTE,
     signaturePngBase64: SIGNATURE,
   };
-}
-
-/** A submission's answer, with the request's id replaced. */
-function answer(result: ActionResult<unknown>) {
-  return JSON.parse(
-    JSON.stringify(result).replace(
-      /"requestId":"[^"]+"/,
-      '"requestId":"<request>"',
-    ),
-  );
 }
 
 /**
@@ -189,8 +178,8 @@ describeDb(
           vertretung(UNKNOWN),
         );
 
-        expect(answer(matching)).toEqual(QUEUED);
-        expect(answer(unknown)).toEqual(QUEUED);
+        expect(matching).toEqual(QUEUED);
+        expect(unknown).toEqual(QUEUED);
       });
 
       it("answers indirect service by a child's name exactly as by a name no child has", async () => {
@@ -203,8 +192,8 @@ describeDb(
           indirect(UNKNOWN),
         );
 
-        expect(answer(matching)).toEqual(QUEUED);
-        expect(answer(unknown)).toEqual(QUEUED);
+        expect(matching).toEqual(QUEUED);
+        expect(unknown).toEqual(QUEUED);
       });
 
       it("shows the same start page for a Vertretung and indirect service by either name", async () => {
@@ -318,7 +307,7 @@ describeDb(
         actAs(sb);
 
         expect(
-          answer(await createVertretungRequestAction(vertretung(MATCHING))),
+          await createVertretungRequestAction(vertretung(MATCHING)),
         ).toEqual(QUEUED);
 
         const request = await requestOf(sb);
@@ -344,10 +333,8 @@ describeDb(
         ok(await createVertretungRequestAction(vertretung(MATCHING)));
 
         expect(
-          answer(
-            await createVertretungRequestAction(
-              vertretung(MATCHING, "10:00", "11:00"),
-            ),
+          await createVertretungRequestAction(
+            vertretung(MATCHING, "10:00", "11:00"),
           ),
         ).toEqual(QUEUED);
 
@@ -379,10 +366,8 @@ describeDb(
           ),
         );
         expect(
-          answer(
-            await createVertretungRequestAction(
-              vertretung(MATCHING, "13:00", "14:00"),
-            ),
+          await createVertretungRequestAction(
+            vertretung(MATCHING, "13:00", "14:00"),
           ),
         ).toEqual(QUEUED);
 

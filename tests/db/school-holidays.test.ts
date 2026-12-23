@@ -507,7 +507,7 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
         await createVertretungRequestAction(vertretung("Mia Beispielkind")),
       ).toEqual({
         ok: true,
-        data: { status: "QUEUED", requestId: expect.any(String) },
+        data: { status: "QUEUED" },
       });
 
       expect(

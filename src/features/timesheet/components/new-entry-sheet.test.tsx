@@ -876,7 +876,7 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     });
     save.createVertretungRequest.mockResolvedValue({
       ok: true,
-      data: { status: "QUEUED", requestId: "request-1" },
+      data: { status: "QUEUED" },
     });
     save.reportChildSick.mockResolvedValue({
       ok: true,

@@ -97,6 +97,4 @@ export type MarkRequestsCheckedInput = z.infer<
  * "QUEUED" answer, whether or not it is the name of a child and was matched
  * to it (decided 2026-12-23).
  */
-export type CreateByNameResult =
-  | { status: "CREATED" }
-  | { status: "QUEUED"; requestId: string };
+export type CreateByNameResult = { status: "CREATED" } | { status: "QUEUED" };

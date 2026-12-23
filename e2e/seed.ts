@@ -280,9 +280,16 @@ export async function addOtherChild(seeded: Seeded) {
       kostentraegerId: seeded.child.kostentraegerId,
     },
   });
+  // A Stundenplan version per school day from 1900 on, as seed() writes it.
+  const validFrom = new Date("1900-01-01T00:00:00.000Z");
   for (let weekday = 0; weekday <= 4; weekday += 1) {
-    await prisma.schedule.create({
-      data: { childId: child.id, weekday, ...OTHER_SCHOOL_DAY },
+    await prisma.schedulePlan.create({
+      data: {
+        childId: child.id,
+        weekday,
+        validFrom,
+        blocks: { create: { ...OTHER_SCHOOL_DAY } },
+      },
     });
   }
   return child;

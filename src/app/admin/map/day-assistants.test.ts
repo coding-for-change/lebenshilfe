@@ -56,6 +56,24 @@ describeInEachTimeZone("assistantsOnDay", () => {
     expect(assistantsOnDay(CHILD, "2026-11-03")).toEqual([]);
   });
 
+  it("leaves out a substitute whose Vertretung has nothing left to cover", () => {
+    // On MON the Stundenplan ends at 10:00, so Sam works 08:00–10:00 and
+    // Alex's Vertretung 10:00–12:00 covers nothing: Sam is there, Alex not.
+    const shortened = {
+      ...CHILD,
+      scheduleDays: [
+        {
+          date: MON,
+          blocks: [{ id: "mon-short", startTime: "08:00", endTime: "10:00" }],
+        },
+      ],
+      vertretungen: [
+        { ...CHILD.vertretungen[0], startTime: "10:00", endTime: "12:00" },
+      ],
+    } as SerializedChild;
+    expect(assistantsOnDay(shortened, MON)).toEqual(SAM);
+  });
+
   it("names nobody on a holiday of the child's school, both ends included, a Vertretung's day too", () => {
     expect(assistantsOnDay(CHILD, NEXT_MON)).toEqual([]);
     expect(assistantsOnDay(CHILD, AFTER_MON)).toEqual([]);

@@ -137,11 +137,12 @@ describeDb("children: a Stundenplan change and the Vertretungen", () => {
     expect(await rows()).toEqual(before);
   });
 
-  it("follows a block that moves to another weekday, and keeps the emptied Vertretung", async () => {
-    const { child, covers } = await fixture([NEXT_MONDAY, NEXT_TUESDAY]);
+  // A Vertretung with nothing to cover stays stored (rows), but the
+  // substitute's app leaves it out (decided 2026-12-24).
+  it("follows a block that moves to another weekday, and leaves the emptied Vertretung out of the substitute's app", async () => {
+    const { child, covers, rows } = await fixture([NEXT_MONDAY, NEXT_TUESDAY]);
     expect(await covers()).toEqual({
       [NEXT_MONDAY]: ["08:00-12:00"],
-      [NEXT_TUESDAY]: [],
     });
 
     ok(
@@ -152,9 +153,9 @@ describeDb("children: a Stundenplan change and the Vertretungen", () => {
     );
 
     expect(await covers()).toEqual({
-      [NEXT_MONDAY]: [],
       [NEXT_TUESDAY]: ["09:00-13:00"],
     });
+    expect(await rows()).toHaveLength(2);
   });
 
   it("follows a date's own Stundenplan, and goes back to the weekly one on reset", async () => {
@@ -274,7 +275,8 @@ describeDb("children: a Stundenplan change and the Vertretungen", () => {
         expect(revalidatePath).not.toHaveBeenCalled();
 
         expect(ok(await call(f, true))).toMatchObject({ success: true });
-        expect(await f.covers()).toEqual({ [NEXT_MONDAY]: [] });
+        // Kept, but no longer shown to the substitute.
+        expect(await f.covers()).toEqual({});
         expect(await f.rows()).toHaveLength(1);
       },
     );

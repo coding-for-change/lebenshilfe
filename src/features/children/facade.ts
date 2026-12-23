@@ -1626,8 +1626,8 @@ export const ChildrenFacade = {
    * dates).
    * `assignedChildIdsByDate` lists the assigned children of each date. Each
    * planned Vertretung comes with the time it covers (`spans`, by Stundenplan
-   * block); none = the time is not known, or the plan has nothing to cover
-   * any more, but the substitute keeps the day.
+   * block); none = the time is not known. A Vertretung the plan has left with
+   * nothing to cover is not listed (decided 2026-12-24).
    */
   async getAssignedChildrenForUser(userId: string, from: Date, to: Date) {
     const lastDay = new Date(to.getTime() - 24 * 60 * 60 * 1000);
@@ -1648,7 +1648,10 @@ export const ChildrenFacade = {
         { from, to: lastDay },
       ),
     ]);
-    const covering = stored.map((v) => {
+    // A Vertretung that a plan change left with nothing to cover is left
+    // out: the substitute has nothing to do that day. It stays in the
+    // admin's calendar until an admin deletes it.
+    const covering = stored.flatMap((v) => {
       const date = formatIsoDateUtc(v.date);
       const day = coverageOn(
         {
@@ -1658,12 +1661,16 @@ export const ChildrenFacade = {
         },
         date,
       );
-      return {
-        v,
-        day: `${v.childId}|${date}`,
-        schedule: day.schedule,
-        spans: day.coverers.find((c) => c.vertretung)?.spans ?? [],
-      };
+      const coverer = day.coverers.find((c) => c.vertretung);
+      if (coverer?.empty) return [];
+      return [
+        {
+          v,
+          day: `${v.childId}|${date}`,
+          schedule: day.schedule,
+          spans: coverer?.spans ?? [],
+        },
+      ];
     });
     // Someone who covers two people of a child at the same time is there
     // once: a later Vertretung of the day keeps only the time the earlier

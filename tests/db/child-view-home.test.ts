@@ -219,6 +219,44 @@ describeDb("the Schulbegleiter's home page", () => {
       expect(asText(result)).not.toMatch(/Bescheid|Bemerkung/);
     });
 
+    it("leaves out a Vertretung that has nothing left to cover, and keeps one that has", async () => {
+      // Lena has lessons on Mondays 08:00–10:00 only, so her Schulbegleiter
+      // works 08:00–10:00 of their 08:00–12:00. The Vertretung on 2 Nov
+      // covers 10:00–12:00: nothing of that time is left, for example after
+      // the Stundenplan was shortened. The one on 9 Nov covers 08:00–10:00.
+      await createSchedule(otherChild.id, {
+        weekday: 0,
+        startTime: "08:00",
+        endTime: "10:00",
+      });
+      await createVertretung(otherChild.id, sbProfileId, {
+        date: "2026-11-02",
+        replacedProfileId: otherProfileId,
+        startTime: "10:00",
+        endTime: "12:00",
+      });
+      const kept = await createVertretung(otherChild.id, sbProfileId, {
+        date: "2026-11-09",
+        replacedProfileId: otherProfileId,
+        startTime: "08:00",
+        endTime: "10:00",
+      });
+
+      const result = await ChildrenFacade.getAssignedChildrenForUser(
+        sb.id,
+        dateOnly("2026-11-01"),
+        dateOnly("2026-12-01"),
+      );
+
+      expect(ids(result.vertretungen)).toEqual([kept.id]);
+      expect(result.vertretungen[0].spans).toEqual([
+        { start: "08:00", end: "10:00" },
+      ]);
+      expect(result.limitedDays).toEqual(
+        new Map([[otherChild.id, new Set(["2026-11-09"])]]),
+      );
+    });
+
     it("takes Vertretungen in [from, to) and leaves out other people's", async () => {
       const unrelated = await createChild({ firstName: "Max" });
       await createVertretung(otherChild.id, sbProfileId, {

@@ -294,6 +294,35 @@ describeDb(
         );
       });
 
+      it("lists a Schulbegleiter's requests of one day in the order they were sent, whichever name comes first", async () => {
+        const sent = [
+          [sb, [MATCHING, UNKNOWN]],
+          [other, [UNKNOWN, MATCHING]],
+        ] as const;
+        for (const [user, names] of sent) {
+          actAs(user);
+          for (const name of names) {
+            ok(await createVertretungRequestAction(vertretung(name)));
+            ok(await createIndirectEventByNameAction(indirect(name)));
+            // The next one, at the same times, is sent in a later
+            // millisecond: when each was sent is stored to the millisecond,
+            // by a clock the fake timers don't move.
+            await new Promise((resolve) => setTimeout(resolve, 2));
+          }
+        }
+
+        for (const [user, names] of sent) {
+          actAs(user);
+          const view = (await LandingPage()).props as View;
+          expect(
+            view.pendingVertretungRequests?.map((r) => r.childNameText),
+          ).toEqual(names);
+          expect(
+            view.pendingIndirectRequests?.map((r) => r.childNameText),
+          ).toEqual(names);
+        }
+      });
+
       it("refuses both hand-overs of the month with the same message", async () => {
         for (const [user, name] of [
           [sb, MATCHING],

@@ -261,6 +261,16 @@ export async function insertIndirectWorkEvent(
   });
 }
 
+/**
+ * A Schulbegleiter's own requests by day, and on a day in the order they
+ * were sent.
+ */
+const SENT_ORDER = [
+  { date: "asc" },
+  { createdAt: "asc" },
+  { id: "asc" },
+] satisfies Prisma.PendingVertretungRequestOrderByWithRelationInput[];
+
 export async function listRequestsForUser(
   substituteUserId: string,
   from: Date,
@@ -275,7 +285,7 @@ export async function listRequestsForUser(
       },
       date: { gte: from, lt: to },
     },
-    orderBy: { date: "asc" },
+    orderBy: SENT_ORDER,
   });
 }
 
@@ -296,7 +306,7 @@ export async function listIndirectRequestsForUser(
       ],
       date: { gte: from, lt: to },
     },
-    orderBy: { date: "asc" },
+    orderBy: SENT_ORDER,
   });
 }
 

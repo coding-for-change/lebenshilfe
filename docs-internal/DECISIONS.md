@@ -408,6 +408,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** A past Vertretung shows what was planned for a day that has passed, and a substitute must not lose a day they cover.
 - **Status:** Built for [#432]. Asking from which date a change applies (today by default) is planned in [#495].
 
+### A Zuweisung or a Stundenplan block ends after it starts
+
+- **Date:** 2026-12-23
+- **Decision:** A Zuweisung and a Stundenplan block end after they start, as an entry does ("Ende muss nach Start liegen."): 22:00–02:00 and 08:00–08:00 are refused when a block is created, and when it is moved, resized or edited. A change is checked like a new block (a weekday from Monday to Sunday, times as "HH:MM", an end up to 24:00), and the block it leaves, the stored times with the changed ones, must end after it starts: moving only the start of 08:00–12:00 to 13:00 is refused. A block's child never changes: a child sent with a change is ignored. A block stored before this rule that doesn't end after its start gets new times with its next change, or that change is refused.
+- **Why:** A change was saved as sent, so a drag could store "25:00" or a block from 13:00 to 12:00, and a Stundenplan change is copied into the child's upcoming Vertretungen.
+- **Status:** Built for [#580].
+
 ### A Vertretung with several blocks is recorded block by block
 
 - **Date:** 2026-12-21
@@ -1113,6 +1120,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
 [#574]: https://github.com/coding-for-change/lebenshilfe/pull/574
 [#578]: https://github.com/coding-for-change/lebenshilfe/pull/578
+[#580]: https://github.com/coding-for-change/lebenshilfe/issues/580
 [#581]: https://github.com/coding-for-change/lebenshilfe/pull/581
 [#582]: https://github.com/coding-for-change/lebenshilfe/pull/582
 [#583]: https://github.com/coding-for-change/lebenshilfe/pull/583

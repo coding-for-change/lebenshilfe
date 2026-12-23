@@ -499,8 +499,8 @@ export const HandlungsbedarfFacade = {
     const userName = (id: string) => userNameById.get(id) ?? id;
     const childName = (id: string) => childById.get(id)?.name ?? id;
 
-    const outsideFlags: WorkOutsideScheduleFlag[] = outside
-      .map(({ entry, plan, minutesOutside }) => ({
+    const outsideFlags: WorkOutsideScheduleFlag[] = sortByDateName(
+      outside.map(({ entry, plan, minutesOutside }) => ({
         kind: "WORK_OUTSIDE_SCHEDULE" as const,
         date: entry.date,
         childId: entry.childId,
@@ -512,19 +512,16 @@ export const HandlungsbedarfFacade = {
         endTime: entry.endTime,
         minutesOutside,
         plan,
-      }))
-      .sort(
-        (a, b) =>
-          byText(a.date, b.date) ||
-          a.childName.localeCompare(b.childName) ||
-          byText(a.startTime, b.startTime) ||
-          byText(a.endTime, b.endTime) ||
-          a.sbName.localeCompare(b.sbName) ||
-          byText(a.workEventId, b.workEventId),
-      );
+      })),
+      (a, b) =>
+        byText(a.startTime, b.startTime) ||
+        byText(a.endTime, b.endTime) ||
+        a.sbName.localeCompare(b.sbName) ||
+        byText(a.workEventId, b.workEventId),
+    );
 
-    const atOnceFlags: TwoSchulbegleiterAtOnceFlag[] = atOnce
-      .map(({ childId, date, userIds: pair, sharedTime }) => {
+    const atOnceFlags: TwoSchulbegleiterAtOnceFlag[] = sortByDateName(
+      atOnce.map(({ childId, date, userIds: pair, sharedTime }) => {
         const [first, second] = pair
           .map((userId) => ({ userId, name: userName(userId) }))
           .sort(
@@ -539,18 +536,14 @@ export const HandlungsbedarfFacade = {
           schulbegleiter: [first, second] as [typeof first, typeof second],
           sharedTime,
         };
-      })
-      .sort(
-        (a, b) =>
-          byText(a.date, b.date) ||
-          a.childName.localeCompare(b.childName) ||
-          byText(a.sharedTime[0].startTime, b.sharedTime[0].startTime) ||
-          a.schulbegleiter[0].name.localeCompare(b.schulbegleiter[0].name) ||
-          a.schulbegleiter[1].name.localeCompare(b.schulbegleiter[1].name) ||
-          byText(a.childId, b.childId) ||
-          byText(a.schulbegleiter[0].userId, b.schulbegleiter[0].userId) ||
-          byText(a.schulbegleiter[1].userId, b.schulbegleiter[1].userId),
-      );
+      }),
+      (a, b) =>
+        byText(a.sharedTime[0].startTime, b.sharedTime[0].startTime) ||
+        a.schulbegleiter[0].name.localeCompare(b.schulbegleiter[0].name) ||
+        a.schulbegleiter[1].name.localeCompare(b.schulbegleiter[1].name) ||
+        byText(a.schulbegleiter[0].userId, b.schulbegleiter[0].userId) ||
+        byText(a.schulbegleiter[1].userId, b.schulbegleiter[1].userId),
+    );
 
     // MISSING_SCHWEIGEPFLICHT (static, no date)
     const missingSchweigeFlags: MissingSchweigepflichtFlag[] = missingSchweige

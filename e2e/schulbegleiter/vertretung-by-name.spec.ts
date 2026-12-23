@@ -10,7 +10,7 @@ import {
 // Phone: the Schulbegleiter records a Vertretung by typing a child's name,
 // once for a child they neither support nor have a Vertretung planned for,
 // once for a name no child has. Both get the same answer and look the same
-// in the day view until an admin has checked them (the admin's side is
+// in the day view until an admin has dealt with them (the admin's side is
 // e2e/admin/check-typed-name.spec.ts). The first is still matched to the
 // child on submission, so it is billed as before.
 

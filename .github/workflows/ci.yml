@@ -91,6 +91,13 @@ jobs:
             fi
             echo "No package manager in the image."'
 
+      # The start command runs the Prisma CLI with node (Dockerfile CMD,
+      # checked by tests/unit/dockerfile.test.ts). Runs that same CLI inside
+      # the built image, so a CLI missing from the image fails here, not at
+      # the next deploy.
+      - name: Check that the image can run its Prisma CLI
+        run: docker run --rm --entrypoint node lebenshilfe:ci node_modules/prisma/build/index.js --version
+
   test:
     name: Tests
     runs-on: ubuntu-latest

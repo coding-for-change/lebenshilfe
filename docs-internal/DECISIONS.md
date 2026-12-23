@@ -119,7 +119,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-19 (first decided 2026-12-18)
 - **Decision:** Direct work on a public holiday or a school holiday of the child's school is refused, for Schulbegleiter and admins, also when a correction moves an entry onto such a day. The message names the holiday. Public and school holidays are the same thing in the data: entries of the school's holiday plan. Pool work is refused the same way on a holiday of the pool's school (decided 2026-12-21, see "What the holiday check leaves alone").
 - **Why:** The child has no school that day.
-- **Status:** Built in the fix of [#424]: the Schulbegleiter's work entry, a Vertretung with a matched name and the admin's assignment of a Vertretung request, the admin's new entry and a correction that moves a work entry to another day. The entry forms show the day as off before anything is signed. Entries already stored on such days are not touched; direct work for a child on such a day shows in Handlungsbedarf as work outside the Stundenplan, "schulfrei (…)" (built in [#541]).
+- **Status:** Built in the fix of [#424]: the Schulbegleiter's work entry, a Vertretung for a child the Schulbegleiter sees (a matched name until 2026-12-23; any other name now goes to the admins' queue, see "A typed name looks the same to the Schulbegleiter whether it matches or not") and the admin's assignment of a Vertretung request, the admin's new entry and a correction that moves a work entry to another day. The entry forms show the day as off before anything is signed. Entries already stored on such days are not touched; direct work for a child on such a day shows in Handlungsbedarf as work outside the Stundenplan, "schulfrei (…)" (built in [#541]).
 
 ### Indirect hours on a holiday, and direct work on a child's sick day, are allowed but flagged
 
@@ -138,7 +138,7 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 ### What the holiday check leaves alone
 
 - **Date:** 2026-12-21 (decided by the developer)
-- **Decision:** The holiday check covers the ways new direct work is made or moved to another day. Pool work is checked like direct work for a child, against the holiday plan of the pool's school: the Schulbegleiter's pool entry and a correction that moves pool work to another day are refused with the same message, and the entry form shows the day as off before anything is signed; a pool whose school has no plan refuses nothing (B1). For children and pools alike, the check leaves a restore, taking back or rejecting a correction, and a correction that keeps the entry's day, so an entry stored before the rule can still be corrected; such entries show in Handlungsbedarf ([#423]) (B2). Of nested holidays, the message names the one that starts last, so the 3rd of October in the autumn holidays is named as the public holiday (B3). A Vertretung whose name matches no child is checked when the admin assigns it. Plan and holiday names are free text and go into the audit log only as present or changed. Changed 2026-12-21: pool work was left unchecked (proposed in the fix of [#424]).
+- **Decision:** The holiday check covers the ways new direct work is made or moved to another day. Pool work is checked like direct work for a child, against the holiday plan of the pool's school: the Schulbegleiter's pool entry and a correction that moves pool work to another day are refused with the same message, and the entry form shows the day as off before anything is signed; a pool whose school has no plan refuses nothing (B1). For children and pools alike, the check leaves a restore, taking back or rejecting a correction, and a correction that keeps the entry's day, so an entry stored before the rule can still be corrected; such entries show in Handlungsbedarf ([#423]) (B2). Of nested holidays, the message names the one that starts last, so the 3rd of October in the autumn holidays is named as the public holiday (B3). A Vertretung by a name that is not that of a child the Schulbegleiter sees is checked when the admin assigns it (since 2026-12-23 also when the name matches a child whose school is off). Plan and holiday names are free text and go into the audit log only as present or changed. Changed 2026-12-21: pool work was left unchecked (proposed in the fix of [#424]).
 - **Why:** A pool's school has the same days off as its children. A restore or a take-back brings back what was stored before, and an entry on its own day must stay correctable.
 - **Status:** Decided. Built in the fix of [#424]; the check of pool work in [#511]. The Handlungsbedarf part is built for direct work for a child (work outside the Stundenplan, built in [#541]) and still planned for pool work ([#423]).
 
@@ -374,7 +374,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-21 (open requests, and that every entry awaiting confirmation counts: decided by the developer); first decided 2026-12-19
 - **Decision:** A Schulbegleiter can't hand over a month while something of it is still open:
   - an entry of the month that awaits their confirmation: an admin's correction, or an entry an admin added or restored for them, as listed in "Änderungen bestätigen" (work, indirect hours, and since 2026-12-21 an own sick day an admin entered or changed);
-  - a Vertretung or indirect-service request they sent for a day of the month whose name an admin still has to match to a child. It counts until an admin assigns or declines it, or they withdraw it. The request's own day decides the month, and it is the month of the Schulbegleiter who sent it.
+  - a Vertretung or indirect-service request they sent for a day of the month whose name an admin still has to match to a child. It counts until an admin assigns or declines it, or they withdraw it. Since 2026-12-23 so does a request matched to a child on submission, until an admin has confirmed it, chosen another child or declined it; an admin's note on an entry whose child's name another child has too doesn't count (see "A typed name looks the same to the Schulbegleiter whether it matches or not"). The request's own day decides the month, and it is the month of the Schulbegleiter who sent it.
 
   The server refuses the hand-over, also when a request is sent at the same moment (the hand-over and the request take the same lock), and the hand-over dialog names both before the teacher signs. As a safety net, an admin can't assign a request whose day lies in a month the Schulbegleiter has already handed over (sent before this rule); it can only be declined ("Der Monat wurde bereits an die Lehrkraft übergeben (November 2026). Der Antrag kann deshalb nicht mehr zugeordnet, nur noch abgelehnt werden.").
 - **Why:** The teacher signs the month's total. An entry awaiting confirmation is not signed yet, and a request becomes a signed entry on its day only once an admin assigns it; either would otherwise be billed without being in the total the teacher signed.
@@ -422,6 +422,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** A change was saved as sent, so a drag could store "25:00" or a block from 13:00 to 12:00, and a Stundenplan change is copied into the child's upcoming Vertretungen.
 - **Status:** Built for [#580].
 
+### A saved Zuweisung or Stundenplan block keeps its weekday
+
+- **Date:** 2026-12-23
+- **Decision:** The server allows only what the interface does: the weekday of a saved Zuweisung or Stundenplan block stays. No screen changes a saved Zuweisung: the child's calendar only creates and deletes them. A Stundenplan block's drag in the calendar stays in its day, and the phone's edit dialog changes a block of the day shown, so both send the block's own weekday. A change that names another weekday is refused and changes nothing: "Der Wochentag lässt sich nicht ändern. Bitte den Eintrag löschen und am neuen Tag neu anlegen." This is checked before the times, since new times can't make a move possible. To move a block to another day, an admin deletes it and creates it on the other day, as before. A change with the block's own weekday, or without one, saves as before. So a Stundenplan change rewrites the upcoming Vertretungen of one weekday only (see "A Stundenplan change reaches only upcoming Vertretungen").
+- **Why:** The server accepted a weekday no screen sends, and a moved Stundenplan block rewrote the upcoming Vertretungen of two weekdays in one save. Another weekday is refused rather than ignored, so a save never looks as if it moved a block that stayed.
+- **Status:** Built in [#599].
+
 ### A Vertretung with several blocks is recorded block by block
 
 - **Date:** 2026-12-21
@@ -442,6 +449,27 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** An admin assigns a Vertretung request only as a Vertretung, and an indirect-service request only as indirect service. The Vertretung's assignment refuses an indirect-service request ("Antrag ist keine Vertretung.") and changes nothing, as the indirect service's assignment already refused a Vertretung request ("Antrag ist keine indirekte Leistung.").
 - **Why:** Assigned as a Vertretung, an indirect-service request became direct work with Vertretung blocks (which give the Schulbegleiter the child's calendar for that day) and lost its note ([#463]).
 - **Status:** Built in [#586].
+
+### A typed name looks the same to the Schulbegleiter whether it matches or not
+
+- **Date:** 2026-12-23 (decided by the developer on 2026-12-18; refined on 2026-12-23: the automatic matching stays)
+- **Decision:** When a Schulbegleiter types a child's name for a Vertretung or for indirect service, what they see never depends on whether a child of that name exists:
+  - The entry form fills in times, quarter hours and a "schulfrei" hint only for a child the Schulbegleiter sees anyway: one they support with a Zuweisung, or one with a Vertretung planned for them that day. For any other name it fills in nothing; the form looks up no name.
+  - For those children the entry is saved at once ("Vertretung gespeichert.", "Indirekte Leistung gespeichert"), and refused on the child's day off or at a time they have for the child already. A name that two of them share stands for the planned one whose block overlaps the entered time; a name of one of them stands for it at any time, also when a child they don't see has the same name. For a name no other child has, that is as before. A name another child has too went to the admins' queue until 2026-12-23: always for a child of their own, and for a planned child at a time outside the plan.
+  - When another child has the name, and no Vertretung planned for them at the entered time decides which child is meant, the admins also get a note on the entry in their list in Handlungsbedarf ("Gleicher Name", with the child and what tells it apart, below). An admin confirms it ("Bestätigen"). Nothing changes for the Schulbegleiter: the same answer and start page as for a name no other child has, and the hand-over doesn't wait for the note. A correction doesn't change the child, so an admin who finds that the entry belongs to the other child of the name deletes it, deletes the Vertretung the save made for that day (for a child of the Schulbegleiter's own without a Vertretung planned for them), and enters the hours on the right child; the Schulbegleiter confirms them. An admin's new entry is direct work, so indirect service is entered again by the Schulbegleiter, under a name that matches no child, and assigned from the list.
+  - Every other name gets "Erfasst, die Verwaltung prüft." and shows on the start page as waiting for the admin, with the typed name and times, until an admin has dealt with it. The hand-over waits for it.
+  - A name that matches exactly one child is still matched on submission and writes what it wrote before: the Vertretung's blocks (the child's Stundenplan that day, or the typed times), the request as assigned to the child, and the signed entry, so it is billed as before. Indirect service gets its signed entry, linked to the request. Until an admin has dealt with the match in Handlungsbedarf, the Schulbegleiter sees the request as open and the entry and Vertretung don't show. A name that matches no child, or several, goes to the admins' queue as before.
+  - In Handlungsbedarf, the requests of a kind (Vertretungen, indirect service) are one list by date, then time, then in the order they were sent (a note: when its entry was saved): the open ones ("Offen"), the matched ones that wait for the admin ("Zugeordnet") and the shared-name notes ("Gleicher Name"). For a match the admin has three choices:
+    - "Bestätigen" (per row, or "Alle Zuordnungen bestätigen" for every match and note of the list, recorded in the order of the list): the Schulbegleiter then sees the Vertretung assigned, as after an admin assigns an open request.
+    - "Anderes Kind": the match's entry and a Vertretung's blocks go, and the chosen child is assigned as an open request is, with the same checks (the school's days off, the Schulbegleiter's entries at that time, the hand-over). The Schulbegleiter sees that child as after an assignment. Refused, it changes nothing.
+    - "Ablehnen": the match's entry and a Vertretung's blocks go, and the request is declined as an open one; the Schulbegleiter sees it as after a declined request.
+  - An admin who deletes the entry of a match elsewhere before dealing with it (in the child's calendar) sends the request back to the list as open, without a child; a Vertretung's blocks go with it. The Schulbegleiter keeps seeing it as open.
+  - Each row shows the day and times, the Schulbegleiter, the typed name, and for a match or a note the child with what tells it apart from a child of the same name: its school, cost bearer, pool (if any) and regular Schulbegleitung. The child picker shows the same for every child. Nothing else of the child is loaded (no notes, no Bescheid).
+  - A matched child whose school is off that day, or a time the Schulbegleiter already has an entry for with that child, is not matched: the request goes to the queue, and the admin's decision refuses it. Before, the Schulbegleiter's form refused it.
+  - The Schulbegleiter can withdraw a request that waits for the check like an open one; its entry and blocks go with it.
+  - Requests matched before 2026-12-23 stay as they are, shown as assigned.
+- **Why:** A Schulbegleiter should learn about a child through the admins' planning, not through what the entry form answers to a name. Keeping the automatic match keeps billing and the admins' work as they were; confirming a match is one click, for many at once. One list for every request, matched or not, with what tells children of the same name apart, lets an admin see a wrong match and fix it in the same place (decided by the developer on 2026-12-23).
+- **Status:** Built (branch `feat/name-entries-admin-check`), the note for a shared name and the one list included. Open: an admin's correction of an unconfirmed entry shows in the Schulbegleiter's "Änderungen bestätigen" before the confirmation; "Anderes Kind" is the way to change the child. An admin who restores an entry that "Anderes Kind", "Ablehnen" or a delete took back gets it back unsigned, as any restored entry, next to whatever became of the request; the history doesn't point that out yet. A Vertretung's blocks are found by the Schulbegleiter, child and day, as when the Schulbegleiter withdraws a request, so blocks an admin planned for them on that day go too.
 
 ## 5. Master data
 
@@ -608,14 +636,14 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-21 (first decided 2026-12-19)
 - **Decision:** Indirect hours for a child the Schulbegleiter neither supports nor covers by a Vertretung that day; indirect hours at the same time as the Schulbegleiter's direct work for another child (direct work with Ben 08:00–12:00, indirect hours for Lina 11:00–12:00); two Schulbegleiter with the same child at the same time; a correction the Schulbegleiter rejected; indirect hours on a public or school holiday; direct work on a day the child is reported sick (indirect hours that day are not flagged); a school without a holiday plan; Vertretungen a Schulbegleiter entered themselves, in two sections: those whose name isn't matched yet, and those matched but entered by the Schulbegleiter themselves (item 7 in [#423]); work outside the planned times (item 8).
 - **Why:** Each of these is allowed, but an admin should check it.
-- **Status:** Planned in [#423] (from [#412], [#414], [#424] and [#483]). Two Schulbegleiter with the same child at the same time, and work outside the planned times (item 8, also direct work on a holiday), show in the period view (see "Work outside the Stundenplan, and two Schulbegleiter at once"); keeping them as open items until an admin marks them handled is still planned. Open: whether indirect hours for two different children at the same time become an item too; the partner organisation is asked first. Changed 2026-12-21: added indirect hours at the time of direct work for another child.
+- **Status:** Planned in [#423] (from [#412], [#414], [#424] and [#483]). Of item 7, Vertretungen and indirect hours whose typed name was matched on submission since 2026-12-23 show in the lists of Handlungsbedarf ("Zugeordnet") until an admin confirms them, chooses another child or declines them, and so do those saved on a child of the Schulbegleiter whose name another child has too ("Gleicher Name") (see "A typed name looks the same to the Schulbegleiter whether it matches or not"); those whose name isn't matched were already in the queues. Two Schulbegleiter with the same child at the same time, and work outside the planned times (item 8, also direct work on a holiday), show in the period view (see "Work outside the Stundenplan, and two Schulbegleiter at once"); keeping them as open items until an admin marks them handled is still planned. Open: whether indirect hours for two different children at the same time become an item too; the partner organisation is asked first. Changed 2026-12-21: added indirect hours at the time of direct work for another child.
 
 ### Indirect hours for any child stay allowed
 
 - **Date:** 2026-12-18
 - **Decision:** A Schulbegleiter may record indirect hours for any child (E5). Hours for a child they neither support nor cover by a Vertretung show in Handlungsbedarf.
 - **Why:** Vertretungen often run through the Schulbegleiter themselves, and restricting it would add friction.
-- **Status:** Kept as is; the Handlungsbedarf item is planned in [#423].
+- **Status:** Kept as is. Since 2026-12-23 such hours, typed by name, wait in the lists of Handlungsbedarf for the admin (see "A typed name looks the same to the Schulbegleiter whether it matches or not"); the Handlungsbedarf item for the rest is planned in [#423].
 
 ### Email notifications go only to the admin involved
 
@@ -718,6 +746,18 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Decision:** The admin "Kinder" page loads the sick days and other child data of the period it shows, not of every child for all time. A sick report's note is loaded only when it is opened.
 - **Why:** The browser should get only the data the admin is looking at.
 - **Status:** Planned in [#420].
+
+### New records get random ids
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** Every new record gets a purely random id, a version 4 UUID: every `@default(cuid())` in `prisma/schema.prisma` became `@default(uuid())`. Records made before keep their ids, so a table holds both kinds. The tables of Better Auth keep the random ids Better Auth writes, and the audit log keeps counting its records.
+  - Nothing relies on an id's shape or on the order of ids. A list sorts by what it shows (day, time, name), then by when each record was made, and by the id only last, so rows that are equal in everything else still come in a fixed order. Code that takes "the first" of a list takes the first of that order. The orders that matter:
+    - The Schulbegleiter's start page: their Vertretung and indirect-service requests by day, and on a day in the order they were sent. A request's send time is the moment the Schulbegleiter sent it: the server takes it when the request arrives, before it does anything else with it, and stores it as the time the request was made (a shared-name note of a Vertretung gets the same time). Entries by day, start time, then when they were made (one entry for two children is two rows of the same time); the day's Vertretungen by time; their children by first name, then last name. "Löschen" on a Vertretung that two of their requests of the day stand for withdraws the one sent first. "Alle bestätigen" for entries an admin made records the signatures in the order of the list.
+    - Handlungsbedarf: the requests of a kind by day, time, then in the order they were sent, and "Alle Zuordnungen bestätigen" records them in that order (above). Items of the same day and child name stay together per child (two children of the same name in a fixed order), and a child's items of a day go by the name of the sick Schulbegleiter or substitute, or by the time of the work or of the block; children without a Schweigepflichtsentbindung by name, then in the order they were made.
+    - The admin's child calendar: a day's Vertretung blocks by time, and the chip names the substitute of the first.
+    - Children (the child picker, the "Kinder" page, pools) by last name, first name, then in the order they were made; schools, pools, Kostenträger and Ferienpläne by name, then in the order they were made; holidays by first and last day; Stundenplan blocks and Zuweisungen by weekday and time; the Kostenträger export by day, time, then when each entry was made; the data exports by day (or weekday and time), then when each record was made.
+- **Why:** An id should carry no information about when or in which order records were made. With random ids, rows that a list sorted only by day or name would otherwise come in any order.
+- **Status:** Built (branch `feat/name-entries-admin-check`). No migration: Prisma makes the id, not the database. `tests/unit/record-ids.test.ts` checks the schema, `tests/db/record-ids.test.ts` the ids new records get. `tests/db/list-order.test.ts` and the tests of Handlungsbedarf and of the requests check the orders above, with ids in the opposite order; `tests/db/request-sent-time.test.ts` checks a request's send time.
 
 ### Retention periods come from the Löschkonzept
 
@@ -823,10 +863,17 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 
 ### Neutral changes to a frozen job need a recorded approval
 
-- **Date:** 2026-12-20 (first decided 2026-12-19)
-- **Decision:** A change to a frozen CI job that is neither stricter nor weaker, such as another Node or MySQL version or a renamed step, goes through a recorded approval, the same way as npm overrides and loosened action guards. It is recorded in `.github/ci-job-changes.json`, one entry per changed line of the test or e2e job, with the reason, who approved it and the day, in the pull request that makes the change; the entry stays as the record for as long as the job has that line. A line added, removed or moved, a new line that the job has on another line too or had before the change (an entry names its line only by its text, so it must be the only one), the commands, shells, conditions and actions of the steps, a value that YAML could read as more than that line's value (no value, an alias such as `*runner`, or a quote that does not close on its line), and the "All required CI passed" job still have no route.
-- **Why:** Before, such a change had no route except changing how the check compares.
-- **Status:** Built in [#544]. The first use (MySQL 8.4 in CI) comes in its own pull request, after the route is merged and production's MySQL version is confirmed. See [AGENTS.md], section 7.
+- **Date:** 2026-12-22 (first decided 2026-12-19)
+- **Decision:** A change to a frozen CI job that is neither stricter nor weaker, such as another Node or MySQL version or a renamed step, goes through a recorded approval, the same way as npm overrides and loosened action guards. It is recorded in `.github/ci-job-changes.json`, one entry per changed line of the test or e2e job, with the reason, who approved it and the day, in the pull request that makes the change; the entry stays as the record for as long as the job has that line. An approval changes the value of a line, and one key: a setup-node step's `node-version:` may become `node-version-file: .nvmrc`, and never back (see "CI tests what production runs"). The dependency audit job's check has no approvals file, so its canonical copy may make that one change on its own. A line added, removed or moved, any other key, a new line that the job has on another line too or had before the change (an entry names its line only by its text, so it must be the only one), the commands, shells, conditions and actions of the steps, a value that YAML could read as more than that line's value (no value, an alias such as `*runner`, or a quote that does not close on its line), and the "All required CI passed" job still have no route. Changed 2026-12-22: no key could change before.
+- **Why:** Before, such a change had no route except changing how the check compares. The key change lets the frozen jobs read the Node version from `.nvmrc`, which an approval of a value could not allow.
+- **Status:** Built in [#544]; the key change in [#595], in a pull request of its own before its first use: the base branch's copy of the check runs on every pull request that changes the check, and it allows only the routes it knows. First used in [#596], for Percona Server 8.4 and the Node version from `.nvmrc` in CI. See [AGENTS.md], section 7.
+
+### CI tests what production runs
+
+- **Date:** 2026-12-22 (decided by the developer; the check in the frozen audit job 2026-12-23)
+- **Decision:** Every CI job runs the Node major and the database that production runs, and a check keeps them from drifting apart again. `.nvmrc` names the Node major; every `actions/setup-node` step reads it (`node-version-file: .nvmrc`), and the `Dockerfile` keeps its own pinned image with the same major. Production runs the Dockerfile's last stage, so that stage must start from a `node:` image with that major, itself or through an earlier stage; earlier stages may start from other images, which the check does not compare, and a `FROM` it cannot read (such as `FROM ${NODE}`) fails. The database is Percona Server 8.4, as in production: the CI test and e2e jobs, the local `docker-compose.yml`, the database tests' throwaway database and the browser tests' own database run the same pinned `percona/percona-server:8.4` image. `scripts/check-runtime-versions.mjs` fails when one of them has another Node major, or another database server or release series than the line in [ARCHITECTURE.md] names for production (8.0 and 8.4 count as different releases). A Dependabot update to `node:28-alpine` fails until `.nvmrc` and `@types/node` say 28 too. The check runs as the last step of the frozen `dependency-audit` job, added as a stricter change with its canonical copy, so it is part of the floor: the frozen audit, test and e2e jobs take their Node from `.nvmrc`, so the step that holds `.nvmrc` to production must not be one that a pull request can drop or weaken unnoticed, as a step of the lint job could be.
+- **Why:** CI tested on Node 22 and MySQL 8.0 while production ran Node 26 and Percona Server 8.4, so a test could pass on versions that production doesn't run.
+- **Status:** Built in [#596], after the key-change route of "Neutral changes to a frozen job need a recorded approval" ([#595]). See [ARCHITECTURE.md], "Runtime versions".
 
 ### `skipIf` and `runIf` stay refused
 
@@ -845,9 +892,16 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 ### The runtime image carries no package manager
 
 - **Date:** 2026-12-22
-- **Decision:** The Docker image the server runs in has Node and the app, and no package manager. Its last stage removes the npm and npx that the Node base image ships (the base image has no corepack, yarn or pnpm), and the CI job "Docker Image Build" fails when the built image has one. The build stages keep npm. The container runs the Prisma CLI with `node` (`prisma migrate deploy`), then starts the server with `exec`, so the server gets Docker's stop signal itself. Rollout: the demo's start command in infra-v2 called `npx` itself, so infra-v2 drops that command first, and the demo starts with the image's own command, as production does. Only then is this change merged and deployed, to the demo and to production.
+- **Decision:** The Docker image the server runs in has Node and the app, and no JavaScript package manager (npm, npx, corepack, yarn, pnpm); Alpine's apk stays (see "The runner stage upgrades Alpine's packages at build time"). Its last stage removes the npm and npx that the Node base image ships (the base image has no corepack, yarn or pnpm), and the CI job "Docker Image Build" fails when the built image has one. The build stages keep npm. The container runs the Prisma CLI with `node` (`prisma migrate deploy`), then starts the server with `exec`, so the server gets Docker's stop signal itself. Rollout: the demo's start command in infra-v2 called `npx` itself, so infra-v2 drops that command first, and the demo starts with the image's own command, as production does. Only then is this change merged and deployed, to the demo and to production.
 - **Why:** The app needs only Node at runtime. A package manager in the image is code the app never runs that still has to be kept patched, and npx can download and run packages.
 - **Status:** Built in [#569].
+
+### The runner stage upgrades Alpine's packages at build time
+
+- **Date:** 2026-12-23
+- **Decision:** The Dockerfile's last stage, the image the server runs in, upgrades the Alpine packages of the digest-pinned `node:26-alpine` (`apk upgrade --no-cache`), as root, before anything else. The deps and builder stages don't, since none of their OS packages reach that image. Every deploy installs Alpine's current fixes: the Deploy workflow builds this stage without its build cache (`no-cache-filters: runner`) and keeps the cache for the other stages, and CI's image build has no cache at all. So a fix reaches production with the next deploy, which is started by hand (see "Production deploys only from main"). Dependabot still bumps the digest weekly, for a new Node release or base image. The trade-off: the build is less reproducible. The digest still pins Node and the starting point, but two builds of the same commit can end up with different OS packages, depending on what Alpine had published by then, and an Alpine update arrives without a pull request of its own. apk itself stays in the image: "The runtime image carries no package manager" means npm, npx, yarn, pnpm and corepack, and removing apk is a separate decision. The Trivy scan of the running image shows what is left.
+- **Why:** Alpine publishes security fixes (busybox, OpenSSL) before the official node image is rebuilt with them, and Dependabot's weekly digest bump only follows that image: a scan found busybox fixes that Alpine had published and the newest `node:26-alpine` did not have yet.
+- **Status:** Built in [#613].
 
 ### Every Server Action starts with its listed guard
 
@@ -924,7 +978,14 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-18
 - **Decision:** The hardening stack was merged in an agreed order: each pull request only with green CI and an independent review with no red or orange (blocking) findings left, and with CI on main green before the next merge. This covered only that stack. Deploys were paused during the merge, with one deploy at the end, so that [#380] and [#387] reach production together.
 - **Why:** Each merge would otherwise have been a production deploy with migrations and visible changes.
-- **Status:** The stack was merged on 2026-12-19. Deploys are still paused; the final deploy happens together with the developer.
+- **Status:** The stack was merged on 2026-12-19 and has been deployed since. Deploys still happen only together with the developer; since [#570] the Deploy workflow enforces that (see "Production deploys only from main").
+
+### Production deploys only from main
+
+- **Date:** 2026-12-22
+- **Decision:** The developer decided four rules for production deploys. They are started by hand only (Actions, Deploy, "Run workflow"): a merge into `main` never deploys by itself. They run only from `main`: started on any other branch or on a tag, the workflow's first job fails with "Production deploys run only from main." and nothing is built, pushed or deployed. They run only when CI passed on that commit: the first job waits for the CI run (`ci.yml`) that the push of that commit to `main` started, and goes on only when the whole run succeeded, in its newest attempt; a pull request's CI on the same commit doesn't count. When CI failed, was cancelled or has not passed within 30 minutes, the run stops with "CI has not passed for …". And every deploy waits for the developer's approval in the protected GitHub environment `production`, whose branch rule allows only `main` and which admins can't bypass. So the approval request appears only once CI is green and the image is built. A deploy that waits for approval holds the deploy queue: reject it in the run if it shouldn't go live, otherwise later deploys wait behind it.
+- **Why:** The Deploy workflow put every push to `main` live at once and could be started by hand on any branch, so code that hadn't passed CI could reach production. So far production deploys ran only from `main`, by habit; these rules make GitHub enforce that, and add the CI check and the developer's approval.
+- **Status:** Built (`.github/workflows/deploy.yml`, checked by `tests/unit/deploy-workflow.test.ts`) in [#570]. The `production` environment is set up in the repository settings: branch rule `main`, the developer as required reviewer, no bypass for admins.
 
 ### Reviews and merging
 
@@ -1009,6 +1070,15 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Decision:** Remove the two forms of the first calendar version that nothing in the app opens: `EventFormAssignment` ("Neue Zuweisung") and `EventFormAbsence` ("Krankheitstag eintragen"), with their tests. The week calendar's drag-to-create popover (`EventCreateForm`) only ever opened its Stundenplan form, so it keeps only that. Admins add a Zuweisung, a Vertretung or a sick day through the day's "+" menu, which stays as it is.
 - **Why:** Unreachable code still has to be kept tested and changed: [#566] changed and tested `EventFormAssignment` although no admin could open it.
 - **Status:** Built in [#567].
+
+## 10. Operations
+
+### The container healthcheck asks the database
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** The app answers `GET /api/health` without a login: `200` with `ok` when one trivial database query (`SELECT 1`) answers within 3 seconds, `503` with `error` otherwise. The answer says nothing else (no error text, version or timing) and is never cached. A failure is logged with the error's name and code, never its message. The container healthcheck switches from `/` to `/api/health` once this is deployed. How it works: [ARCHITECTURE.md], "Health check".
+- **Why:** The container healthcheck asks only `/`, which never touches the database, so a broken database connection still counts as healthy.
+- **Status:** Built in [#590]; the healthcheck's switch to `/api/health` follows in the infrastructure after the deploy.
 
 [AGENTS.md]: ../AGENTS.md
 [ARCHITECTURE.md]: ARCHITECTURE.md
@@ -1138,6 +1208,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#567]: https://github.com/coding-for-change/lebenshilfe/pull/567
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568
 [#569]: https://github.com/coding-for-change/lebenshilfe/pull/569
+[#570]: https://github.com/coding-for-change/lebenshilfe/pull/570
 [#572]: https://github.com/coding-for-change/lebenshilfe/pull/572
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
 [#574]: https://github.com/coding-for-change/lebenshilfe/pull/574
@@ -1151,3 +1222,8 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#587]: https://github.com/coding-for-change/lebenshilfe/issues/587
 [#588]: https://github.com/coding-for-change/lebenshilfe/pull/588
 [#589]: https://github.com/coding-for-change/lebenshilfe/issues/589
+[#590]: https://github.com/coding-for-change/lebenshilfe/pull/590
+[#595]: https://github.com/coding-for-change/lebenshilfe/pull/595
+[#596]: https://github.com/coding-for-change/lebenshilfe/pull/596
+[#599]: https://github.com/coding-for-change/lebenshilfe/pull/599
+[#613]: https://github.com/coding-for-change/lebenshilfe/pull/613

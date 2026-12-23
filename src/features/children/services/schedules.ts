@@ -68,9 +68,10 @@ export async function createSchedule(
   return db.schedule.create({ data });
 }
 
+/** A block's weekday never changes (ChildrenFacade.updateSchedule). */
 export async function updateSchedule(
   id: string,
-  data: Partial<{ weekday: number; startTime: string; endTime: string }>,
+  data: Partial<{ startTime: string; endTime: string }>,
   db: Db = prisma,
 ) {
   return db.schedule.update({ where: { id }, data });

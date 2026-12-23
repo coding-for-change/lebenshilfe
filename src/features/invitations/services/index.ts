@@ -141,14 +141,14 @@ export async function listInvitationsForDataExport(emails: string[]) {
       expiresAt: true,
       isUsed: true,
     },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
 }
 
 export async function findOpenInvitationsByEmail(email: string) {
   return prisma.invitation.findMany({
     where: { email, isUsed: false, expiresAt: { gt: new Date() } },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
 }
 
@@ -161,7 +161,7 @@ export async function findNewerInvitationForEmail(
 ) {
   return prisma.invitation.findFirst({
     where: { email, createdAt: { gt: createdAt } },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
 }
 
@@ -178,7 +178,7 @@ export async function listPendingInvitationsByRoles(roles: Role[]) {
       role: { in: roles },
       expiresAt: { gt: new Date() },
     },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
 }
 

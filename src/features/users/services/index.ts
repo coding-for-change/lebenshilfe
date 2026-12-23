@@ -32,7 +32,7 @@ export async function getAllSchoolAssistants() {
 export async function listAdminUsers() {
   const users = await prisma.user.findMany({
     where: { role: { in: [Role.ADMIN, Role.OWNER] } },
-    orderBy: [{ role: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ role: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     select: {
       id: true,
       name: true,

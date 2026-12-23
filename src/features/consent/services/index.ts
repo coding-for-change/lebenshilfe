@@ -34,6 +34,6 @@ export async function listConsentEventsForUser(userId: string) {
   return prisma.consentEvent.findMany({
     where: { userId },
     select: { type: true, granted: true, createdAt: true },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
 }

@@ -101,8 +101,10 @@
     "createVertretungRequestAction": "requireAuth",
     "deleteOwnVertretungAction": "requireAuth",
     "deleteOwnVertretungRequestAction": "requireAuth",
-    "lookupVertretungPrefillAction": "requireAuth",
+    "markRequestsCheckedAction": "requireAdmin",
+    "reassignMatchedRequestAction": "requireAdmin",
     "rejectIndirectRequestAction": "requireAdmin",
+    "rejectMatchedRequestAction": "requireAdmin",
     "rejectVertretungRequestAction": "requireAdmin",
     "resolveIndirectRequestAction": "requireAdmin",
     "resolveVertretungRequestAction": "requireAdmin"

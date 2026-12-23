@@ -128,8 +128,8 @@ const MONDAY_ZUWEISUNG: SerializedAssignment = {
   userId: null,
   userName: "Testperson Eins",
   weekday: 0,
-  startTime: "00:00",
-  endTime: "23:59",
+  startTime: null,
+  endTime: null,
   source: "plan",
 };
 
@@ -139,11 +139,11 @@ function vertretung(date: string): SerializedVertretung {
     substituteProfileId: "profile-2",
     substituteUserId: null,
     substituteUserName: "Testperson Zwei",
-    replacedProfileId: null,
-    replacedUserName: null,
+    replacedProfileId: "profile-1",
+    replacedUserName: "Testperson Eins",
     date,
-    startTime: "08:00",
-    endTime: "12:00",
+    startTime: null,
+    endTime: null,
   };
 }
 
@@ -466,6 +466,8 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       substituteProfileId: "profile-2",
       replacedProfileId: "profile-1",
       date: "2026-10-26",
+      startTime: null,
+      endTime: null,
     });
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
   });
@@ -623,17 +625,13 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Speichern" }));
     expect(actions.updateVertretungAction).toHaveBeenCalledWith(
-      CHILD_ID,
-      "2026-10-26",
-      { substituteProfileId: "profile-2" },
-      null,
+      "vertretung-2026-10-26",
+      { substituteProfileId: "profile-2", startTime: null, endTime: null },
     );
 
     await user.click(monday.getByRole("button", { name: "Entfernen" }));
     expect(actions.deleteVertretungAction).toHaveBeenCalledWith(
-      CHILD_ID,
-      "2026-10-26",
-      null,
+      "vertretung-2026-10-26",
     );
   });
 
@@ -703,6 +701,8 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       substituteProfileId: "profile-2",
       replacedProfileId: "profile-1",
       date: "2027-03-22",
+      startTime: null,
+      endTime: null,
     });
   });
 });
@@ -1759,7 +1759,7 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
       profileId: "profile-1",
       date: "2026-10-22",
       scope: "day",
-      blocks: [{ startTime: "00:00", endTime: "23:59" }],
+      blocks: [{ startTime: null, endTime: null }],
     });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(toast.success).toHaveBeenCalledWith("Zuweisung gespeichert.", {
@@ -1784,8 +1784,8 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
           userId: null,
           userName: "Testperson Eins",
           weekday: 0,
-          startTime: "00:00",
-          endTime: "23:59",
+          startTime: null,
+          endTime: null,
           source: "plan",
         },
       ],

@@ -306,12 +306,11 @@ describeDb("the Schulbegleiter's home page", () => {
       });
       await createVertretung(child.id, otherProfileId, { date: "2026-11-04" });
 
-      const vertretungen =
-        await ChildrenFacade.listVertretungenForUserAsSubstitute(
-          sb.id,
-          dateOnly("2026-11-01"),
-          dateOnly("2026-12-01"),
-        );
+      const { vertretungen } = await ChildrenFacade.getAssignedChildrenForUser(
+        sb.id,
+        dateOnly("2026-11-01"),
+        dateOnly("2026-12-01"),
+      );
 
       expect(ids(vertretungen)).toEqual([
         onFrom.id,

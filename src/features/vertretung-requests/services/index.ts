@@ -307,19 +307,25 @@ export async function findExistingVertretungForSubstitute(args: {
   childId: string;
   date: Date;
   substituteUserId: string;
-  // When given, only a block that overlaps this time counts.
+  // When given, only a Vertretung that overlaps this time counts; one without
+  // times takes all of the replaced person's time, so it does.
   overlapping?: { startTime: string; endTime: string };
 }) {
-  // ChildVertretung is keyed by SchoolAssistantProfile; the caller passes the
+  // A Vertretung is keyed by SchoolAssistantProfile; the caller passes the
   // logged-in Schulbegleiter's User id, which we reach via the profile relation.
-  return prisma.childVertretung.findFirst({
+  return prisma.vertretung.findFirst({
     where: {
       childId: args.childId,
       date: args.date,
       substituteProfile: { userId: args.substituteUserId },
       ...(args.overlapping && {
-        startTime: { lt: args.overlapping.endTime },
-        endTime: { gt: args.overlapping.startTime },
+        OR: [
+          { startTime: null },
+          {
+            startTime: { lt: args.overlapping.endTime },
+            endTime: { gt: args.overlapping.startTime },
+          },
+        ],
       }),
     },
     select: { id: true },

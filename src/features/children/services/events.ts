@@ -784,7 +784,7 @@ export async function listChildCovererAccounts(
   from: Date,
   to: Date,
 ) {
-  const vertretungen = await prisma.childVertretung.findMany({
+  const vertretungen = await prisma.vertretung.findMany({
     where: { childId, date: { gte: from, lte: to } },
     select: { substituteProfile: { select: { userId: true } } },
   });

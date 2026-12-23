@@ -20,8 +20,8 @@ const anna: SerializedAssignment = {
   userId: "u-anna",
   userName: "Anna",
   weekday: 0,
-  startTime: "00:00",
-  endTime: "23:59",
+  startTime: null,
+  endTime: null,
   source: "plan",
 };
 
@@ -30,11 +30,11 @@ const benVertretung: SerializedVertretung = {
   substituteProfileId: "p-ben",
   substituteUserId: "u-ben",
   substituteUserName: "Ben",
-  replacedProfileId: null,
-  replacedUserName: null,
+  replacedProfileId: "p-anna",
+  replacedUserName: "Anna",
   date: DATE,
-  startTime: "08:00",
-  endTime: "12:00",
+  startTime: null,
+  endTime: null,
 };
 
 function entry(

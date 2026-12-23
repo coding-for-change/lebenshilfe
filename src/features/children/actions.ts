@@ -416,32 +416,20 @@ export const createVertretungAction = serverAction(
 );
 
 export const updateVertretungAction = serverAction(
-  async (
-    childId: string,
-    date: string,
-    input: UpdateVertretungInput,
-    replacedProfileId?: string | null,
-  ) => {
+  async (id: string, input: UpdateVertretungInput) => {
     await requireAdmin();
-    await ChildrenFacade.updateVertretung(
-      childId,
-      date,
-      input,
-      replacedProfileId,
-    );
+    await ChildrenFacade.updateVertretung(id, input);
     revalidatePath(ROUTE);
     return { success: true as const };
   },
 );
 
-export const deleteVertretungAction = serverAction(
-  async (childId: string, date: string, replacedProfileId?: string | null) => {
-    await requireAdmin();
-    await ChildrenFacade.deleteVertretung(childId, date, replacedProfileId);
-    revalidatePath(ROUTE);
-    return { success: true as const };
-  },
-);
+export const deleteVertretungAction = serverAction(async (id: string) => {
+  await requireAdmin();
+  await ChildrenFacade.deleteVertretung(id);
+  revalidatePath(ROUTE);
+  return { success: true as const };
+});
 
 export const reportChildSickAction = serverAction(
   async (input: { childId: string; date: string; note?: string }) => {

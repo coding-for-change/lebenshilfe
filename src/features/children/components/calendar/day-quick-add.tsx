@@ -1,7 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Plus, Stethoscope, User, UserCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -32,45 +32,32 @@ import {
   type SchoolAssistantOption,
 } from "./school-assistant-combobox";
 import { AssignmentForm, assignmentTimeLabel } from "./assignment-form";
-import { fitToSchedule, vertretungSpans } from "@/lib/assignments";
+import {
+  coverDay,
+  fitToSchedule,
+  TIME_UNKNOWN,
+  toCoverVertretung,
+  toWindow,
+} from "@/lib/assignments";
+import type { Span } from "@/lib/calendar-fill";
 import { weekdayOfIso } from "@/lib/schedule";
 import { DAY_LABELS_DE, dayMonthLabel } from "@/components/calendar/week-utils";
 import { SickDayChip } from "./sick-day-chip";
-
-/** One Vertretung of the day: whom it replaces, who covers, and when. */
-type DayVertretung = {
-  replacedProfileId: string | null;
-  replacedUserName: string | null;
-  substituteProfileId: string;
-  substituteUserName: string;
-  blocks: { startTime: string; endTime: string }[];
-};
-
-/** The day's Vertretung rows grouped per replaced and substitute. */
-function groupDayVertretungen(rows: SerializedVertretung[]): DayVertretung[] {
-  const groups = new Map<string, DayVertretung>();
-  for (const v of rows) {
-    const key = `${v.replacedProfileId ?? ""}|${v.substituteProfileId}`;
-    const group = groups.get(key) ?? {
-      replacedProfileId: v.replacedProfileId,
-      replacedUserName: v.replacedUserName,
-      substituteProfileId: v.substituteProfileId,
-      substituteUserName: v.substituteUserName,
-      blocks: [],
-    };
-    group.blocks.push({ startTime: v.startTime, endTime: v.endTime });
-    groups.set(key, group);
-  }
-  return [...groups.values()];
-}
+import { TimeWindowFields, useTimeWindow } from "./time-window-fields";
 
 /** A Schulbegleiter assigned that day, as the Vertretung form lists them. */
 type AssignedOnDay = {
   profileId: string;
   userName: string;
   sick: boolean;
-  /** Already replaced by a Vertretung that day. */
+  /** All of their time is already taken over by Vertretungen that day. */
   replaced: boolean;
+  /** Their time not taken over yet. */
+  left: Span[];
+  /** They are there, but no Stundenplan says when. */
+  timeUnknown: boolean;
+  /** Some of it is taken over. */
+  partly: boolean;
 };
 
 type Props = {
@@ -112,11 +99,9 @@ export function DayQuickAddSection({
     setStep("choose");
   }
 
-  async function handleDeleteVertretung(replacedProfileId: string | null) {
+  async function handleDeleteVertretung(id: string) {
     try {
-      await runAction(
-        deleteVertretungAction(childId, isoDate, replacedProfileId),
-      );
+      await runAction(deleteVertretungAction(id));
       toast.success("Vertretung entfernt.");
       onChanged();
     } catch (err) {
@@ -126,13 +111,26 @@ export function DayQuickAddSection({
     }
   }
 
-  // A Vertretung replaces the Schulbegleiter it names; an older one without
-  // a name replaces everyone.
-  const dayVertretungen = groupDayVertretungen(vertretungen);
-  const replacesAll = vertretungen.some((v) => v.replacedProfileId === null);
-  const replacedIds = new Set(vertretungen.map((v) => v.replacedProfileId));
-  const isReplaced = (profileId: string) =>
-    replacesAll || replacedIds.has(profileId);
+  // Who is there when, by the rules every screen shares.
+  const schedule =
+    daySchedules.length > 0
+      ? {
+          blocks: daySchedules.map((b) => ({
+            start: b.startTime,
+            end: b.endTime,
+          })),
+        }
+      : null;
+  const { coverers } = coverDay({
+    schedule,
+    slots: assignments.map((a) => ({
+      profileId: a.profileId,
+      ...toWindow(a),
+    })),
+    vertretungen: vertretungen.map(toCoverVertretung),
+  });
+  const assignedCover = (profileId: string) =>
+    coverers.find((c) => c.role === "assigned" && c.profileId === profileId)!;
   const assignedOnDay: AssignedOnDay[] = [
     ...new Map(
       assignments.map((a) => [
@@ -141,7 +139,10 @@ export function DayQuickAddSection({
           profileId: a.profileId,
           userName: a.userName,
           sick: a.userId !== null && (sickUserIds?.has(a.userId) ?? false),
-          replaced: isReplaced(a.profileId),
+          replaced: assignedCover(a.profileId).replaced,
+          left: assignedCover(a.profileId).spans,
+          timeUnknown: assignedCover(a.profileId).timeUnknown,
+          partly: vertretungen.some((v) => v.replacedProfileId === a.profileId),
         },
       ]),
     ).values(),
@@ -150,15 +151,8 @@ export function DayQuickAddSection({
 
   // A window with no time in the day's Stundenplan covers nothing: its
   // chip is greyed out (a day without any Stundenplan is not checked).
-  const dayBlocks = daySchedules.map((b) => ({
-    start: b.startTime,
-    end: b.endTime,
-  }));
   const isOutside = (a: SerializedAssignment) =>
-    dayBlocks.length > 0 &&
-    fitToSchedule([{ start: a.startTime, end: a.endTime }], {
-      blocks: dayBlocks,
-    }).outside.length > 0;
+    fitToSchedule([toWindow(a)], schedule).outside.length > 0;
 
   return (
     <div className="flex w-full min-w-0 flex-col items-stretch gap-1">
@@ -178,20 +172,20 @@ export function DayQuickAddSection({
           isoDate={isoDate}
           dayAssignments={assignments}
           schoolAssistantOptions={schoolAssistantOptions}
-          strikethrough={isReplaced(a.profileId)}
+          strikethrough={assignedCover(a.profileId).replaced}
+          takenOver={assignedCover(a.profileId).takenOver}
           outsideSchedule={isOutside(a)}
           onChanged={onChanged}
         />
       ))}
 
-      {dayVertretungen.map((v) => (
+      {vertretungen.map((v) => (
         <VertretungChip
-          key={`${v.replacedProfileId ?? ""}|${v.substituteProfileId}`}
-          childId={childId}
-          date={isoDate}
+          key={v.id}
           vertretung={v}
+          empty={coverers.some((c) => c.vertretung?.id === v.id && c.empty)}
           schoolAssistantOptions={schoolAssistantOptions}
-          onDelete={() => handleDeleteVertretung(v.replacedProfileId)}
+          onDelete={() => handleDeleteVertretung(v.id)}
           onChanged={onChanged}
         />
       ))}
@@ -267,8 +261,6 @@ export function DayQuickAddSection({
               childId={childId}
               isoDate={isoDate}
               assignedOnDay={assignedOnDay}
-              assignments={assignments}
-              daySchedules={daySchedules}
               schoolAssistantOptions={schoolAssistantOptions}
               onSaved={() => {
                 setPopoverOpen(false);
@@ -295,6 +287,9 @@ export function DayQuickAddSection({
   );
 }
 
+const timesLabel = (spans: Span[]) =>
+  spans.map((s) => `${s.start}–${s.end}`).join(", ");
+
 /** One Zuweisung window; opens the form to change or remove it. */
 function AssignmentChip({
   assignment,
@@ -303,6 +298,7 @@ function AssignmentChip({
   dayAssignments,
   schoolAssistantOptions,
   strikethrough,
+  takenOver,
   outsideSchedule,
   onChanged,
 }: {
@@ -311,7 +307,10 @@ function AssignmentChip({
   isoDate: string;
   dayAssignments: SerializedAssignment[];
   schoolAssistantOptions: SchoolAssistantOption[];
+  /** Nothing of their time is left: Vertretungen take it over. */
   strikethrough: boolean;
+  /** Their time taken over by Vertretungen. */
+  takenOver: Span[];
   /** No time in the day's Stundenplan: shown, but covers nothing. */
   outsideSchedule: boolean;
   onChanged: () => void;
@@ -326,6 +325,7 @@ function AssignmentChip({
     `${assignment.userName}, ${times}`,
     assignment.source === "day" ? "nur an diesem Tag" : null,
     outsideSchedule ? "außerhalb des Stundenplans" : null,
+    takenOver.length > 0 ? `vertreten ${timesLabel(takenOver)}` : null,
   ]
     .filter(Boolean)
     .join(" – ");
@@ -383,16 +383,15 @@ function AssignmentChip({
 }
 
 function VertretungChip({
-  childId,
-  date,
   vertretung,
+  empty,
   schoolAssistantOptions,
   onDelete,
   onChanged,
 }: {
-  childId: string;
-  date: string;
-  vertretung: DayVertretung;
+  vertretung: SerializedVertretung;
+  /** The replaced person has no time it could cover (any more). */
+  empty: boolean;
   schoolAssistantOptions: SchoolAssistantOption[];
   onDelete: () => void;
   onChanged: () => void;
@@ -401,15 +400,23 @@ function VertretungChip({
   const [substituteProfileId, setSubstituteProfileId] = useState(
     vertretung.substituteProfileId,
   );
+  const own =
+    vertretung.startTime && vertretung.endTime
+      ? { start: vertretung.startTime, end: vertretung.endTime }
+      : null;
+  const time = useTimeWindow(own);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (open) {
+  // The form starts from what is stored each time it opens.
+  function changeOpen(next: boolean) {
+    if (next) {
       setSubstituteProfileId(vertretung.substituteProfileId);
+      time.reset(own);
       setError(null);
     }
-  }, [open, vertretung.substituteProfileId]);
+    setOpen(next);
+  }
 
   async function handleSave() {
     // The field can be emptied: clicking the chosen person again deselects it.
@@ -421,12 +428,10 @@ function VertretungChip({
     setError(null);
     try {
       await runAction(
-        updateVertretungAction(
-          childId,
-          date,
-          { substituteProfileId },
-          vertretung.replacedProfileId,
-        ),
+        updateVertretungAction(vertretung.id, {
+          substituteProfileId,
+          ...time.value,
+        }),
       );
       toast.success("Vertretung aktualisiert.");
       setOpen(false);
@@ -440,30 +445,38 @@ function VertretungChip({
     }
   }
 
-  const timeDisplay = vertretung.blocks
-    .map((b) => `${b.startTime}–${b.endTime}`)
-    .join(", ");
-  const replaces = vertretung.replacedUserName ?? "alle Zugewiesenen";
+  const label = own
+    ? `${vertretung.substituteUserName} ${own.start}–${own.end}`
+    : vertretung.substituteUserName;
+  const title = [
+    `${vertretung.substituteUserName} vertritt ${vertretung.replacedUserName}`,
+    own ? `${own.start}–${own.end}` : null,
+    empty ? "an diesem Tag gibt es nichts zu vertreten" : null,
+  ]
+    .filter(Boolean)
+    .join(" – ");
 
   return (
     <Popover
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={changeOpen}
     >
       <div
-        title={`${vertretung.substituteUserName} vertritt ${replaces}`}
+        title={title}
         className={cn(
           "group/chip flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] leading-tight",
-          "bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-500/30",
+          empty
+            ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
+            : "bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-500/30",
         )}
       >
         <PopoverAnchor asChild>
           <button
             type="button"
             className="min-w-0 flex-1 truncate text-left"
-            onClick={() => setOpen(true)}
+            onClick={() => changeOpen(true)}
           >
-            {vertretung.substituteUserName}
+            {label}
           </button>
         </PopoverAnchor>
         <button
@@ -486,7 +499,7 @@ function VertretungChip({
         <div className="flex flex-col gap-2 text-sm">
           <div className="text-xs font-medium">Vertretung bearbeiten</div>
           <p className="text-[11px] text-muted-foreground">
-            Vertritt: {replaces}
+            Vertritt: {vertretung.replacedUserName}
           </p>
 
           <div className="flex flex-col gap-1">
@@ -501,9 +514,15 @@ function VertretungChip({
             />
           </div>
 
-          <p className="text-[11px] text-muted-foreground">
-            Zeit: {timeDisplay}
-          </p>
+          <TimeWindowFields
+            label={`Die ganze Zeit von ${vertretung.replacedUserName}`}
+            time={time}
+          />
+          {empty ? (
+            <p className="text-[11px] text-muted-foreground">
+              An diesem Tag gibt es nichts mehr zu vertreten.
+            </p>
+          ) : null}
 
           {error ? (
             <div className="text-xs text-destructive">{error}</div>
@@ -538,8 +557,6 @@ function DayVertretungForm({
   childId,
   isoDate,
   assignedOnDay,
-  assignments,
-  daySchedules,
   schoolAssistantOptions,
   onSaved,
   onBack,
@@ -547,8 +564,6 @@ function DayVertretungForm({
   childId: string;
   isoDate: string;
   assignedOnDay: AssignedOnDay[];
-  assignments: SerializedAssignment[];
-  daySchedules: SerializedSchedule[];
   schoolAssistantOptions: SchoolAssistantOption[];
   onSaved: () => void;
   onBack: () => void;
@@ -567,19 +582,23 @@ function DayVertretungForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // What the Vertretung will cover: the replaced Schulbegleiter's
-  // Zuweisung within the day's Stundenplan (the server decides).
-  const windows = assignments
-    .filter((a) => a.profileId === replacedProfileId)
-    .map((a) => ({ start: a.startTime, end: a.endTime }));
-  const blocks = daySchedules
-    .map((s) => ({ start: s.startTime, end: s.endTime }))
-    .sort((x, y) => x.start.localeCompare(y.start));
-  const times = vertretungSpans(windows, blocks.length > 0 ? { blocks } : null);
-  const timeDisplay =
-    times.length > 0
-      ? times.map((t) => `${t.start}–${t.end}`).join(", ")
-      : "nichts laut Stundenplan";
+  // All of the replaced person's time, or, when a part is taken already, what
+  // is left of it (the server decides).
+  const replacedPerson = assignedOnDay.find(
+    (a) => a.profileId === replacedProfileId,
+  );
+  const startWith = (a: AssignedOnDay | undefined): [Span | null, Span?] => [
+    a?.partly ? (a.left[0] ?? null) : null,
+    a?.left[0],
+  ];
+  const time = useTimeWindow(...startWith(replacedPerson));
+  const left = replacedPerson?.left ?? [];
+  const timeText =
+    left.length > 0
+      ? `${replacedPerson?.partly ? "Noch offen" : "Zeit"}: ${timesLabel(left)} (Zuweisung im Stundenplan)`
+      : replacedPerson?.timeUnknown
+        ? `${TIME_UNKNOWN} (kein Stundenplan)`
+        : "Zeit: nichts laut Stundenplan (Zuweisung im Stundenplan)";
 
   async function handleSave() {
     if (!replacedProfileId) {
@@ -599,6 +618,7 @@ function DayVertretungForm({
           substituteProfileId,
           replacedProfileId,
           date: isoDate,
+          ...time.value,
         }),
       );
       toast.success("Vertretung gespeichert.");
@@ -636,6 +656,7 @@ function DayVertretungForm({
               disabled={a.replaced}
               onChange={() => {
                 setReplacedProfileId(a.profileId);
+                time.reset(...startWith(a));
                 if (substituteProfileId === a.profileId) {
                   setSubstituteProfileId(
                     schoolAssistantOptions.find((o) => o.id !== a.profileId)
@@ -668,9 +689,11 @@ function DayVertretungForm({
         />
       </div>
 
-      <p className="text-[11px] text-muted-foreground">
-        Zeit: {timeDisplay} (Zuweisung im Stundenplan)
-      </p>
+      <TimeWindowFields
+        label="Die ganze Zeit"
+        time={time}
+      />
+      <p className="text-[11px] text-muted-foreground">{timeText}</p>
 
       {error ? <div className="text-xs text-destructive">{error}</div> : null}
       <div className="flex justify-end gap-2 pt-1">

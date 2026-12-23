@@ -243,6 +243,12 @@ type PlanBlockData = {
   createdAt?: Date;
 };
 
+/** Block columns of a Zuweisung; both times null = the whole Stundenplan. */
+type WindowData = Omit<PlanBlockData, "startTime" | "endTime"> & {
+  startTime?: string | null;
+  endTime?: string | null;
+};
+
 /**
  * Assigns a Schulbegleiter to a child on a weekday (Mon = 0), in their first
  * Zuweisung version for it (valid from 2000-01-01, created if needed).
@@ -253,7 +259,7 @@ export async function assign(
   childId: string,
   profileId: string,
   weekday = 0,
-  overrides: PlanBlockData = {},
+  overrides: WindowData = {},
 ) {
   const key = { childId, profileId, weekday, validFrom: FIRST_VERSION };
   const plan = await prisma.assignmentPlan.upsert({
@@ -571,29 +577,49 @@ export async function createAbsence(
 }
 
 /**
- * A planned Vertretung (ChildVertretung): the Schulbegleiter with
- * substituteProfileId covers the child on one day. Defaults: 2026-11-02,
- * 08:00-12:00.
+ * A planned Vertretung: substituteProfileId covers for replacedProfileId with
+ * the child on one day. Defaults: 2026-11-02, 08:00-12:00 (pass startTime and
+ * endTime null for all of the replaced person's time).
+ *
+ * Without replacedProfileId it replaces a new Schulbegleiter who has a
+ * Zuweisung with the child on that date only, for the whole Stundenplan. With
+ * one, their Zuweisung is up to the test (assign()): without it the
+ * Vertretung covers nothing, as after a removed Zuweisung.
  */
 export async function createVertretung(
   childId: string,
   substituteProfileId: string,
   {
     date,
+    replacedProfileId,
     ...overrides
   }: Omit<
-    Partial<Prisma.ChildVertretungUncheckedCreateInput>,
+    Partial<Prisma.VertretungUncheckedCreateInput>,
     "childId" | "substituteProfileId" | "date"
   > & { date?: DateInput } = {},
 ) {
-  return prisma.childVertretung.create({
+  const day = dateOnly(date ?? DEFAULT_DAY);
+  if (!replacedProfileId) {
+    const { profile } = await createSchoolAssistant();
+    await prisma.assignmentDay.create({
+      data: {
+        childId,
+        profileId: profile.id,
+        date: day,
+        blocks: { create: { startTime: null, endTime: null } },
+      },
+    });
+    replacedProfileId = profile.id;
+  }
+  return prisma.vertretung.create({
     data: {
       childId,
       substituteProfileId,
+      replacedProfileId,
       startTime: "08:00",
       endTime: "12:00",
       ...overrides,
-      date: dateOnly(date ?? DEFAULT_DAY),
+      date: day,
     },
   });
 }

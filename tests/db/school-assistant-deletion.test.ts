@@ -23,6 +23,7 @@ import {
   listSignatureKeysForUser,
 } from "@/features/school-assistants/services";
 import {
+  createVertretung,
   assign,
   asText,
   auditRecords,
@@ -111,14 +112,10 @@ async function schoolAssistantWithData() {
       },
     });
   }
-  await prisma.childVertretung.create({
-    data: {
-      childId: otherChild.id,
-      substituteProfileId: profile.id,
-      date: day("2026-12-14"),
-      startTime: "08:00",
-      endTime: "12:00",
-    },
+  await createVertretung(otherChild.id, profile.id, {
+    date: day("2026-12-14"),
+    startTime: "08:00",
+    endTime: "12:00",
   });
   const workshop = await prisma.workshop.create({
     data: { name: "Erste Hilfe" },
@@ -425,7 +422,7 @@ describeDb("deleting a Schulbegleiter", () => {
         }),
       ).toBe(0);
       expect(
-        await prisma.childVertretung.count({
+        await prisma.vertretung.count({
           where: { substituteProfileId: profile.id },
         }),
       ).toBe(0);

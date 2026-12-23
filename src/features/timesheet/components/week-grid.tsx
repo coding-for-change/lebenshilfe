@@ -12,6 +12,8 @@ import type { Event } from "@/generated/prisma";
 import type { DatedBlock } from "@/lib/schedule";
 import type { ChildOption } from "./children-filter";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
+import { TIME_UNKNOWN } from "@/lib/assignments";
+import { hasKnownTime } from "../vertretung-day";
 import { childIdsForDate } from "../weekday";
 import type { AssignedChildIdsByDate } from "../weekday";
 
@@ -270,8 +272,14 @@ export function WeekGrid({
                     blocks.push({
                       kind: "vertretung",
                       id: `v-${v.id}`,
-                      start: timeToMinutes(v.startTime),
-                      end: timeToMinutes(v.endTime),
+                      // Without a known time an hour at the top, like an
+                      // entry without times.
+                      start: v.startTime
+                        ? timeToMinutes(v.startTime)
+                        : START_HOUR * 60,
+                      end: v.endTime
+                        ? timeToMinutes(v.endTime)
+                        : START_HOUR * 60 + 60,
                       data: v,
                     });
                   }
@@ -339,7 +347,9 @@ export function WeekGrid({
                           style={style}
                         >
                           <div className="font-mono tabular-nums">
-                            {v.startTime}–{v.endTime}
+                            {hasKnownTime(v)
+                              ? `${v.startTime}–${v.endTime}`
+                              : TIME_UNKNOWN}
                           </div>
                           {height >= 26 ? (
                             <div className="truncate text-[9px] font-semibold opacity-80">

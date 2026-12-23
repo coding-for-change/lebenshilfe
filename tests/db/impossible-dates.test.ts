@@ -14,11 +14,9 @@ import {
 import {
   createVertretungAction,
   createWorkEventAsAdminAction,
-  deleteVertretungAction,
   listChildWeekEntriesAction,
   reportChildSickAction,
   saveAbsenceAction,
-  updateVertretungAction,
   updateWorkEventAsAdminAction,
 } from "@/features/children/actions";
 import {
@@ -80,9 +78,6 @@ const IMPOSSIBLE = [
 const TOO_EARLY = ["0202-11-30", "1899-12-31"];
 
 const REFUSED = [...IMPOSSIBLE, ...TOO_EARLY];
-
-// The days the impossible dates used to be read as.
-const READ_AS = ["2026-12-02", "2026-03-02", "2027-02-07"];
 
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
@@ -296,6 +291,7 @@ describeDb("dates that are not on the calendar", () => {
     let entryId: string;
     let holidayEntryId: string;
     let workshopId: string;
+    let replacedProfileId: string;
 
     beforeEach(async () => {
       entryId = (
@@ -320,19 +316,7 @@ describeDb("dates that are not on the calendar", () => {
       workshopId = (
         await prisma.workshop.create({ data: { name: "Erste Hilfe" } })
       ).id;
-      // A Vertretung on each day an impossible date used to be read as, which
-      // an update or delete for that date would have changed.
-      for (const iso of READ_AS) {
-        await prisma.childVertretung.create({
-          data: {
-            childId: otherChild.id,
-            substituteProfileId: sbProfileId,
-            date: day(iso),
-            startTime: "08:00",
-            endTime: "12:00",
-          },
-        });
-      }
+      replacedProfileId = (await createSchoolAssistant()).profile.id;
     });
 
     const adminCases: Omit<Case, "actor">[] = [
@@ -364,20 +348,10 @@ describeDb("dates that are not on the calendar", () => {
         send: (date) =>
           createVertretungAction({
             childId: otherChild.id,
+            replacedProfileId,
             substituteProfileId: sbProfileId,
             date,
           }),
-      },
-      {
-        what: "changing a Vertretung's substitute",
-        send: (date) =>
-          updateVertretungAction(otherChild.id, date, {
-            substituteProfileId: sbProfileId,
-          }),
-      },
-      {
-        what: "deleting a Vertretung",
-        send: (date) => deleteVertretungAction(otherChild.id, date),
       },
       {
         what: "creating a holiday plan with holidays",
@@ -467,33 +441,6 @@ describeDb("dates that are not on the calendar", () => {
           expect(await databaseSnapshot()).toEqual(before);
         },
       );
-    });
-
-    // The dates that do not come through a schema are read by a new parser;
-    // a real date still reaches the right day.
-    it("still changes and deletes a Vertretung on a real day", async () => {
-      actAs(admin);
-      const other = await createSchoolAssistant();
-
-      ok(
-        await updateVertretungAction(otherChild.id, "2026-03-02", {
-          substituteProfileId: other.profile.id,
-        }),
-      );
-      ok(await deleteVertretungAction(otherChild.id, "2026-12-02"));
-
-      const left = await prisma.childVertretung.findMany({
-        orderBy: { date: "asc" },
-      });
-      expect(
-        left.map((v) => [
-          v.date.toISOString().slice(0, 10),
-          v.substituteProfileId,
-        ]),
-      ).toEqual([
-        ["2026-03-02", other.profile.id],
-        ["2027-02-07", sbProfileId],
-      ]);
     });
 
     it("still enters work on the first day of 2020", async () => {

@@ -84,8 +84,9 @@ export type VertretungDay = {
   date: string; // YYYY-MM-DD
   childId: string;
   childName: string;
-  startTime: string;
-  endTime: string;
+  /** Both null when the time is not known (see `hasKnownTime`). */
+  startTime: string | null;
+  endTime: string | null;
   vorviertelstunde: boolean;
   nachviertelstunde: boolean;
   /** When set, the SB reported this Vertretung by the child's name: it is

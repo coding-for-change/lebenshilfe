@@ -67,6 +67,7 @@ import type {
   PoolSchoolHolidayItem,
   VertretungDay,
 } from "./timesheet-shell";
+import { hasKnownTime } from "../vertretung-day";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type EventLike = Pick<
@@ -111,7 +112,9 @@ function plannedBlockQuarterHours(
 ): QuarterHours {
   return quarterHoursOfBlock(
     { before: child.vorviertelstunde, after: child.nachviertelstunde },
-    substituteOn.filter((v) => v.date === date && v.childId === child.childId),
+    substituteOn
+      .filter((v) => v.date === date && v.childId === child.childId)
+      .filter(hasKnownTime),
     block,
   );
 }
@@ -289,7 +292,8 @@ export function NewEntrySheet({
       (v) =>
         v.date === date &&
         !(dayEntriesByChild.get(v.childId) ?? []).some((e) =>
-          entryTakesBlock(e, v),
+          // One without a known time is recorded with any entry.
+          hasKnownTime(v) ? entryTakesBlock(e, v) : true,
         ),
     );
     const map = new Map<
@@ -312,9 +316,11 @@ export function NewEntrySheet({
           timeBlocks: [],
         });
       }
-      map
-        .get(v.childId)!
-        .timeBlocks.push({ startTime: v.startTime, endTime: v.endTime });
+      if (hasKnownTime(v)) {
+        map
+          .get(v.childId)!
+          .timeBlocks.push({ startTime: v.startTime, endTime: v.endTime });
+      }
     }
     for (const entry of map.values()) {
       entry.timeBlocks.sort((a, b) => a.startTime.localeCompare(b.startTime));
@@ -395,12 +401,13 @@ export function NewEntrySheet({
     if (availableVertretungen.length !== 1) return;
     const v = availableVertretungen[0];
     const block = v.timeBlocks[0];
-    if (!block) return;
     const key = `${date}·${v.childId}`;
     if (vertretungFilledKeyRef.current === key) return;
     vertretungFilledKeyRef.current = key;
-    pickedTimesRef.current = true;
     setVertretungChildName(v.childName);
+    // Its time is not known: only the name is filled in.
+    if (!block) return;
+    pickedTimesRef.current = true;
     setStartTime(block.startTime);
     setEndTime(block.endTime);
     setPlannedBlock({

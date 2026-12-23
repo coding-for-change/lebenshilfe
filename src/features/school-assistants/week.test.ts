@@ -3,8 +3,8 @@ import { buildSchoolAssistantWeek } from "./week";
 import type { SerializedSchoolAssistantWeek } from "./serialize";
 
 // The week model of the admin's read-only calendar of one Schulbegleiter:
-// what is planned with which child (the child's Stundenplan within the
-// Zuweisung, or a Vertretung they cover), what they recorded, and why a day
+// what is planned with which child (worked out by the shared cover rules, see
+// src/lib/assignments.test.ts), what they recorded, and why a day
 // has nothing planned.
 
 type Child = SerializedSchoolAssistantWeek["children"][number];
@@ -15,17 +15,23 @@ const MONDAY = "2026-12-14";
 const TUESDAY = "2026-12-15";
 const NOW = { todayIso: "2026-12-19", nowMin: 10 * 60 };
 
-// Zuweisung windows on Monday (resolved per date by the children feature).
-const ZUWEISUNG_MO_08_14 = {
-  date: MONDAY,
-  startTime: "08:00",
-  endTime: "14:00",
-};
-const ZUWEISUNG_MO_WHOLE_DAY = {
-  date: MONDAY,
-  startTime: "00:00",
-  endTime: "23:59",
-};
+/** A day this Schulbegleiter is planned with the child, 08–14 by default. */
+function plannedOn(
+  spans: [start: string, end: string, as?: "V"][] = [["08:00", "14:00"]],
+  overrides: Partial<Child["days"][number]> = {},
+): Child["days"][number] {
+  return {
+    date: MONDAY,
+    planned: spans.map(([start, end, as]) => ({
+      start,
+      end,
+      vertretung: as === "V",
+    })),
+    replaced: false,
+    timeUnknown: false,
+    ...overrides,
+  };
+}
 
 function child(overrides: Partial<Child> = {}): Child {
   return {
@@ -33,9 +39,7 @@ function child(overrides: Partial<Child> = {}): Child {
     name: "Lena Fischer",
     schoolName: "Grundschule Nord",
     holidays: [],
-    scheduleDays: [],
-    slots: [],
-    vertretungen: [],
+    days: [],
     reported: [],
     absenceDates: [],
     ...overrides,
@@ -99,53 +103,39 @@ describe("buildSchoolAssistantWeek", () => {
   });
 
   describe("planned time", () => {
-    it("is the child's Stundenplan of the date within the Zuweisung's window", () => {
+    it("is one box per part of the day, a Vertretung marked", () => {
       const days = week([
         child({
-          slots: [{ date: MONDAY, startTime: "09:00", endTime: "12:00" }],
-          scheduleDays: [
-            {
-              date: MONDAY,
-              blocks: [
-                { startTime: "08:00", endTime: "10:00" },
-                { startTime: "10:30", endTime: "13:00" },
-              ],
-            },
+          days: [
+            plannedOn([
+              ["10:30", "12:00", "V"],
+              ["08:00", "10:00"],
+            ]),
           ],
         }),
       ]);
-      expect(planned(days)).toEqual(["09:00-10:00", "10:30-12:00"]);
+      expect(planned(days)).toEqual(["08:00-10:00", "10:30-12:00 V"]);
       expect(days[0].planBoxes[0]).toMatchObject({
         childName: "Lena Fischer",
         schoolName: "Grundschule Nord",
       });
+      expect(planned(days, 1)).toEqual([]);
     });
 
-    it("is the whole Stundenplan for a whole-day Zuweisung", () => {
+    it("says so when no Stundenplan tells the time", () => {
       const days = week([
-        child({
-          slots: [ZUWEISUNG_MO_WHOLE_DAY],
-          scheduleDays: [
-            {
-              date: MONDAY,
-              blocks: [{ startTime: "08:00", endTime: "13:00" }],
-            },
-          ],
-        }),
+        child({ days: [plannedOn([], { timeUnknown: true })] }),
       ]);
-      expect(planned(days)).toEqual(["08:00-13:00"]);
+      expect(planned(days)).toEqual([]);
+      expect(days[0].notes).toEqual([
+        { kind: "time-unknown", text: "Lena Fischer: Zeit nicht bekannt" },
+      ]);
     });
 
     describe("when someone else reported a Vertretung", () => {
       const lena = (endTime: string) =>
         child({
-          slots: [{ date: MONDAY, startTime: "08:00", endTime: "12:00" }],
-          scheduleDays: [
-            {
-              date: MONDAY,
-              blocks: [{ startTime: "08:00", endTime: "12:00" }],
-            },
-          ],
+          days: [plannedOn([["08:00", "12:00"]])],
           reported: [{ date: MONDAY, startTime: "08:00", endTime }],
         });
       const notes = (days: ReturnType<typeof week>) =>
@@ -168,114 +158,13 @@ describe("buildSchoolAssistantWeek", () => {
         expect(planned(days)).toEqual(["08:00-12:00"]);
       });
     });
-
-    it("is nothing on a day without school, even with a Zuweisung", () => {
-      const days = week([
-        child({
-          slots: [ZUWEISUNG_MO_08_14],
-          scheduleDays: [{ date: MONDAY, blocks: [] }],
-        }),
-      ]);
-      expect(planned(days)).toEqual([]);
-      expect(fills(days)).toEqual([]);
-    });
-
-    it("falls back to the Zuweisung's window only without any Stundenplan", () => {
-      expect(planned(week([child({ slots: [ZUWEISUNG_MO_08_14] })]))).toEqual([
-        "08:00-14:00",
-      ]);
-      // The whole-day placeholder is no time at all.
-      expect(
-        planned(week([child({ slots: [ZUWEISUNG_MO_WHOLE_DAY] })])),
-      ).toEqual([]);
-    });
-
-    it("is only on the Zuweisung's dates", () => {
-      const days = week([child({ slots: [ZUWEISUNG_MO_08_14] })]);
-      expect(planned(days, 1)).toEqual([]);
-    });
-  });
-
-  describe("a Vertretung this Schulbegleiter covers", () => {
-    const own = (startTime: string, endTime: string) => ({
-      date: MONDAY,
-      startTime,
-      endTime,
-      bySelf: true,
-      replacesSelf: false,
-    });
-
-    it("plans the child's whole Stundenplan of the date, marked as Vertretung", () => {
-      const days = week([
-        child({
-          vertretungen: [own("00:00", "23:59")],
-          scheduleDays: [
-            {
-              date: MONDAY,
-              blocks: [{ startTime: "08:00", endTime: "12:00" }],
-            },
-          ],
-        }),
-      ]);
-      expect(planned(days)).toEqual(["08:00-12:00 V"]);
-    });
-
-    it("plans only its own times within the Stundenplan when it replaces one Schulbegleiter", () => {
-      const days = week([
-        child({
-          vertretungen: [own("10:00", "12:00")],
-          scheduleDays: [
-            {
-              date: MONDAY,
-              blocks: [{ startTime: "08:00", endTime: "12:00" }],
-            },
-          ],
-        }),
-      ]);
-      expect(planned(days)).toEqual(["10:00-12:00 V"]);
-    });
-
-    it("plans their own Zuweisung too when they stand in for a colleague of the child", () => {
-      const days = week([
-        child({
-          slots: [{ date: MONDAY, startTime: "08:00", endTime: "10:00" }],
-          vertretungen: [own("10:00", "12:00")],
-          scheduleDays: [
-            {
-              date: MONDAY,
-              blocks: [{ startTime: "08:00", endTime: "12:00" }],
-            },
-          ],
-        }),
-      ]);
-      expect(planned(days)).toEqual(["08:00-10:00", "10:00-12:00 V"]);
-    });
-
-    it("takes the Vertretung's times only without any Stundenplan, never the whole day", () => {
-      expect(
-        planned(week([child({ vertretungen: [own("08:00", "13:00")] })])),
-      ).toEqual(["08:00-13:00 V"]);
-      expect(
-        planned(week([child({ vertretungen: [own("00:00", "23:59")] })])),
-      ).toEqual([]);
-    });
-
-    it("plans nothing on a day without school, whatever times it stored", () => {
-      const days = week([
-        child({
-          vertretungen: [own("08:00", "13:00")],
-          scheduleDays: [{ date: MONDAY, blocks: [] }],
-        }),
-      ]);
-      expect(planned(days)).toEqual([]);
-    });
   });
 
   describe("days with nothing planned", () => {
     it("notes a holiday of the child and tints the day when it applies to every child", () => {
       const days = week([
         child({
-          slots: [ZUWEISUNG_MO_08_14],
+          days: [plannedOn()],
           holidays: [
             { name: "Weihnachtsferien", startDate: MONDAY, endDate: TUESDAY },
           ],
@@ -290,11 +179,11 @@ describe("buildSchoolAssistantWeek", () => {
 
     it("notes a sick child, and tints only when every child of the day is sick", () => {
       const days = week([
-        child({ slots: [ZUWEISUNG_MO_08_14], absenceDates: [MONDAY] }),
+        child({ days: [plannedOn()], absenceDates: [MONDAY] }),
         child({
           id: "tom",
           name: "Tom Berg",
-          slots: [ZUWEISUNG_MO_08_14],
+          days: [plannedOn()],
         }),
       ]);
       expect(days[0].notes).toEqual([
@@ -304,45 +193,13 @@ describe("buildSchoolAssistantWeek", () => {
       expect(planned(days)).toEqual(["08:00-14:00"]);
 
       const allSick = week([
-        child({ slots: [ZUWEISUNG_MO_08_14], absenceDates: [MONDAY] }),
+        child({ days: [plannedOn()], absenceDates: [MONDAY] }),
       ]);
       expect(allSick[0].tint).toBe("sick");
     });
 
-    it("keeps the Zuweisung when someone else's Vertretung replaces a colleague", () => {
-      const days = week([
-        child({
-          slots: [ZUWEISUNG_MO_08_14],
-          vertretungen: [
-            {
-              date: MONDAY,
-              startTime: "08:00",
-              endTime: "14:00",
-              bySelf: false,
-              replacesSelf: false,
-            },
-          ],
-        }),
-      ]);
-      expect(planned(days)).toEqual(["08:00-14:00"]);
-      expect(days[0].notes).toEqual([]);
-    });
-
-    it("notes when someone else covers the child that day", () => {
-      const days = week([
-        child({
-          slots: [ZUWEISUNG_MO_08_14],
-          vertretungen: [
-            {
-              date: MONDAY,
-              startTime: "08:00",
-              endTime: "14:00",
-              bySelf: false,
-              replacesSelf: true,
-            },
-          ],
-        }),
-      ]);
+    it("notes when someone else covers all of their time that day", () => {
+      const days = week([child({ days: [plannedOn([], { replaced: true })] })]);
       expect(planned(days)).toEqual([]);
       expect(days[0].notes).toEqual([
         { kind: "replaced", text: "Lena Fischer: vertreten" },
@@ -350,7 +207,7 @@ describe("buildSchoolAssistantWeek", () => {
     });
 
     it("keeps the blocks of a sick Schulbegleiter, without Zuweisung", () => {
-      const days = week([child({ slots: [ZUWEISUNG_MO_08_14] })], [], [MONDAY]);
+      const days = week([child({ days: [plannedOn()] })], [], [MONDAY]);
       expect(days[0].notes).toEqual([{ kind: "self-sick", text: "Krank" }]);
       expect(fills(days)).toEqual(["planUnassigned 08:00-14:00"]);
     });
@@ -358,10 +215,7 @@ describe("buildSchoolAssistantWeek", () => {
 
   describe("entries", () => {
     const lenaMonday = child({
-      slots: [ZUWEISUNG_MO_08_14],
-      scheduleDays: [
-        { date: MONDAY, blocks: [{ startTime: "10:00", endTime: "12:00" }] },
-      ],
+      days: [plannedOn([["10:00", "12:00"]])],
     });
 
     it("fill the planned time; the rest is missed once the day is over", () => {
@@ -405,11 +259,8 @@ describe("buildSchoolAssistantWeek", () => {
       ).toEqual([["Lena Fischer", "14:00", "15:00"]]);
     });
 
-    it("for a child on a day without school are boxes of their own", () => {
-      const days = week(
-        [child({ scheduleDays: [{ date: MONDAY, blocks: [] }] })],
-        [entry(MONDAY, "08:00", "10:00")],
-      );
+    it("for a child they are not planned with are boxes of their own", () => {
+      const days = week([child()], [entry(MONDAY, "08:00", "10:00")]);
       expect(planned(days)).toEqual([]);
       expect(days[0].extraBoxes.map((b) => [b.start, b.end])).toEqual([
         ["08:00", "10:00"],

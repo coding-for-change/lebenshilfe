@@ -31,14 +31,10 @@ describe("MapHoverCard", () => {
               {
                 profileId: "profile-1",
                 name: "Testperson Eins",
-                startTime: "08:00",
-                endTime: "12:00",
               },
               {
                 profileId: "profile-2",
                 name: "Testperson Zwei",
-                startTime: "08:00",
-                endTime: "12:00",
               },
             ],
           },

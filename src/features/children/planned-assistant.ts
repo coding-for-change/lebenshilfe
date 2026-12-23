@@ -1,24 +1,23 @@
 import { isValidIsoDate } from "@/lib/dates";
-import { resolveDay } from "@/lib/schedule";
-import type {
-  SerializedAssignmentSource,
-  SerializedVertretung,
-} from "./serialize";
+import { coverageOn, toCoverVertretung } from "@/lib/assignments";
+import type { SerializedChild } from "./serialize";
 
 /**
- * What the rule reads of a child's plan: its Zuweisungen per Schulbegleiter
- * (versions and changed dates, resolved per date as `assignmentsOn` does), and
- * who covers whom on which date (YYYY-MM-DD) by a Vertretung. A
- * SerializedChild is one.
+ * What the rule reads of a child's plan: its Zuweisungen per Schulbegleiter,
+ * its Stundenplan and its Vertretungen. A SerializedChild is one.
  */
-export type ChildPlan = {
-  assignmentSources: readonly Pick<
-    SerializedAssignmentSource,
-    "profileId" | "versions" | "days"
-  >[];
-  vertretungen: readonly Pick<
-    SerializedVertretung,
-    "substituteProfileId" | "replacedProfileId" | "date"
+export type ChildPlan = Pick<
+  SerializedChild,
+  "assignmentSources" | "schedulePlans" | "scheduleDays"
+> & {
+  vertretungen: Pick<
+    SerializedChild["vertretungen"][number],
+    | "id"
+    | "date"
+    | "replacedProfileId"
+    | "substituteProfileId"
+    | "startTime"
+    | "endTime"
   >[];
 };
 
@@ -31,10 +30,9 @@ type OfferedPerson = { id: string; invitationOpen?: boolean };
  * nobody, or more than one person.
  *
  * 1. The people planned that day: those the child's Zuweisungen name for the
- *    date (the version in effect, or the date's own change), less those a
- *    Vertretung replaces, plus their substitutes, as in the child's
- *    calendar. A Vertretung without a replaced person (stored before
- *    Vertretungen named one) replaces everyone that day.
+ *    date (the version in effect, or the date's own change), less those
+ *    whose whole time Vertretungen take over, plus the substitutes, as in
+ *    the child's calendar.
  * 2. Exactly one person that day: that person. The date is the calendar
  *    date, never the device's clock.
  * 3. Several different people that day (a morning and an afternoon with
@@ -62,21 +60,25 @@ export function plannedSchoolAssistant(
   return option && !option.invitationOpen ? person : null;
 }
 
+/** The profiles planned with the child on a date, each once. */
+function plannedPeople(plan: ChildPlan, date: string): string[] {
+  const { coverers } = coverageOn(
+    {
+      schedule: { versions: plan.schedulePlans, days: plan.scheduleDays },
+      assignments: plan.assignmentSources,
+      vertretungen: plan.vertretungen.map((v) => ({
+        ...toCoverVertretung(v),
+        date: v.date,
+      })),
+    },
+    date,
+  );
+  return distinct(coverers.filter((c) => !c.replaced).map((c) => c.profileId));
+}
+
 function plannedPerson(plan: ChildPlan, date: string): string | null {
   if (isValidIsoDate(date)) {
-    const vertretungen = plan.vertretungen.filter((v) => v.date === date);
-    const replacesAll = vertretungen.some((v) => v.replacedProfileId === null);
-    const replaced = new Set(vertretungen.map((v) => v.replacedProfileId));
-    const people = distinct([
-      ...plan.assignmentSources
-        .filter(
-          (source) =>
-            resolveDay(source.versions, source.days, date).blocks.length > 0,
-        )
-        .map((source) => source.profileId)
-        .filter((id) => !replacesAll && !replaced.has(id)),
-      ...vertretungen.map((v) => v.substituteProfileId),
-    ]);
+    const people = plannedPeople(plan, date);
     if (people.length > 0) return onlyOne(people);
   }
   return onlyOne(
@@ -90,6 +92,26 @@ function plannedPerson(plan: ChildPlan, date: string): string | null {
         .map((source) => source.profileId),
     ),
   );
+}
+
+/**
+ * Who is planned to be with the child on a date, each once: the people
+ * assigned whom no Vertretung replaces entirely, and the substitutes.
+ */
+export function childAssistantsOn(
+  child: SerializedChild,
+  dateIso: string,
+): { profileId: string; name: string }[] {
+  const names = new Map([
+    ...child.assignmentSources.map((s) => [s.profileId, s.userName] as const),
+    ...child.vertretungen.map(
+      (v) => [v.substituteProfileId, v.substituteUserName] as const,
+    ),
+  ]);
+  return plannedPeople(child, dateIso).map((profileId) => ({
+    profileId,
+    name: names.get(profileId) ?? "",
+  }));
 }
 
 function distinct(ids: string[]): string[] {

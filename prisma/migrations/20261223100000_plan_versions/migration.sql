@@ -72,8 +72,8 @@ CREATE TABLE `assignment_plan` (
 CREATE TABLE `assignment_plan_block` (
     `id` VARCHAR(191) NOT NULL,
     `planId` VARCHAR(191) NOT NULL,
-    `startTime` VARCHAR(191) NOT NULL,
-    `endTime` VARCHAR(191) NOT NULL,
+    `startTime` VARCHAR(191) NULL,
+    `endTime` VARCHAR(191) NULL,
     `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 
     INDEX `assignment_plan_block_planId_idx`(`planId`),
@@ -98,8 +98,8 @@ CREATE TABLE `assignment_day` (
 CREATE TABLE `assignment_day_block` (
     `id` VARCHAR(191) NOT NULL,
     `dayId` VARCHAR(191) NOT NULL,
-    `startTime` VARCHAR(191) NOT NULL,
-    `endTime` VARCHAR(191) NOT NULL,
+    `startTime` VARCHAR(191) NULL,
+    `endTime` VARCHAR(191) NULL,
 
     INDEX `assignment_day_block_dayId_idx`(`dayId`),
     PRIMARY KEY (`id`)
@@ -118,13 +118,19 @@ FROM `schedule` AS s
 JOIN `schedule_plan` AS p ON p.`childId` = s.`childId` AND p.`weekday` = s.`weekday`;
 
 -- Copy the Zuweisungen: one version per child, Schulbegleiter and weekday.
+-- 00:00–23:59 stood for "the whole Stundenplan": no times now.
 INSERT INTO `assignment_plan` (`id`, `childId`, `profileId`, `weekday`, `validFrom`, `createdAt`)
 SELECT CONCAT('plan_', MIN(`id`)), `childId`, `profileId`, `weekday`, '2000-01-01', MIN(`createdAt`)
 FROM `child_assignment`
 GROUP BY `childId`, `profileId`, `weekday`;
 
 INSERT INTO `assignment_plan_block` (`id`, `planId`, `startTime`, `endTime`, `createdAt`)
-SELECT a.`id`, p.`id`, a.`startTime`, a.`endTime`, a.`createdAt`
+SELECT
+  a.`id`,
+  p.`id`,
+  IF(a.`startTime` = '00:00' AND a.`endTime` = '23:59', NULL, a.`startTime`),
+  IF(a.`startTime` = '00:00' AND a.`endTime` = '23:59', NULL, a.`endTime`),
+  a.`createdAt`
 FROM `child_assignment` AS a
 JOIN `assignment_plan` AS p
   ON p.`childId` = a.`childId`

@@ -6,7 +6,7 @@ import { requireAdmin } from "@/lib/auth-guards";
 import { weekdayIndex } from "@/lib/dates";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
-import { assignmentsOn, serializeChild } from "@/features/children";
+import { childAssistantsOn, serializeChild } from "@/features/children";
 import { ChildrenFacade } from "@/features/children/facade";
 import type { MapChild, MapPayload, MapSchool } from "./types";
 
@@ -37,22 +37,15 @@ export const getMapDataForDate = serverAction(
       if (!school || school.lat == null || school.lng == null) continue;
       if (absentIds.has(child.id)) continue;
 
-      // The Zuweisung windows of that date (version in effect, or the
-      // date's own change).
-      const dayAssignments = assignmentsOn(child.assignmentSources, isoDate);
-      if (dayAssignments.length === 0) continue;
+      const assistants = childAssistantsOn(child, isoDate);
+      if (assistants.length === 0) continue;
 
       const key = `school:${school.id}`;
       const mapChild: MapChild = {
         id: child.id,
         firstName: child.firstName,
         lastName: child.lastName,
-        assistants: dayAssignments.map((a) => ({
-          profileId: a.profileId,
-          name: a.userName,
-          startTime: a.startTime,
-          endTime: a.endTime,
-        })),
+        assistants,
       };
 
       const existing = groups.get(key);

@@ -15,22 +15,22 @@
  */
 
 /** The blocks of one weekday, valid from a date until the weekday's next version. */
-export type PlanVersion = {
+export type PlanVersion<B = DayBlock> = {
   id: string;
   weekday: number;
   validFrom: string; // YYYY-MM-DD
-  blocks: DayBlock[];
+  blocks: B[];
 };
 
 export type DayBlock = { id: string; startTime: string; endTime: string };
 
-export type DayOverride = {
+export type DayOverride<B = DayBlock> = {
   date: string; // YYYY-MM-DD
-  blocks: DayBlock[];
+  blocks: B[];
 };
 
-export type ResolvedDay = {
-  blocks: DayBlock[];
+export type ResolvedDay<B = DayBlock> = {
+  blocks: B[];
   /** "day" = changed for this date only, "plan" = from the weekly plan. */
   source: "day" | "plan";
   /** Whether a version of any weekday is in effect on this date. */
@@ -43,12 +43,12 @@ export function weekdayOfIso(dateIso: string): number {
 }
 
 /** The version of one weekday in effect on a date (latest validFrom <= date). */
-export function versionInEffect(
-  versions: PlanVersion[],
+export function versionInEffect<B>(
+  versions: PlanVersion<B>[],
   weekday: number,
   dateIso: string,
-): PlanVersion | null {
-  let best: PlanVersion | null = null;
+): PlanVersion<B> | null {
+  let best: PlanVersion<B> | null = null;
   for (const v of versions) {
     if (v.weekday !== weekday || v.validFrom > dateIso) continue;
     if (!best || v.validFrom > best.validFrom) best = v;
@@ -70,20 +70,23 @@ export function sameBlocks(a: BlockTimes[], b: BlockTimes[]): boolean {
 
 /** Whether a version of any weekday is in effect on a date. */
 export function hasVersionOn(
-  versions: PlanVersion[],
+  versions: { validFrom: string }[],
   dateIso: string,
 ): boolean {
   return versions.some((v) => v.validFrom <= dateIso);
 }
 
-const byStart = (a: { startTime: string }, b: { startTime: string }) =>
-  a.startTime.localeCompare(b.startTime);
+/** By start; a block without times ("Ganzer Tag") first. */
+const byStart = (
+  a: { startTime: string | null },
+  b: { startTime: string | null },
+) => (a.startTime ?? "").localeCompare(b.startTime ?? "");
 
-export function resolveDay(
-  versions: PlanVersion[],
-  days: DayOverride[] | Map<string, DayOverride>,
+export function resolveDay<B extends { startTime: string | null }>(
+  versions: PlanVersion<B>[],
+  days: DayOverride<B>[] | Map<string, DayOverride<B>>,
   dateIso: string,
-): ResolvedDay {
+): ResolvedDay<B> {
   const planned = hasVersionOn(versions, dateIso);
   const override =
     days instanceof Map
@@ -108,7 +111,10 @@ export function resolveDay(
  * Whether a date has a Stundenplan at all (its own day, or a version of any
  * weekday in effect). A date that has one but no blocks means: no school that day.
  */
-export function hasStundenplan(day: ResolvedDay): boolean {
+export function hasStundenplan(day: {
+  source: "day" | "plan";
+  planned: boolean;
+}): boolean {
   return day.source === "day" || day.planned;
 }
 

@@ -58,7 +58,7 @@ import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
-import { resolveDay } from "@/lib/schedule";
+import { resolveDay, type DayBlock } from "@/lib/schedule";
 import { formatIsoDateUtc } from "@/lib/utils";
 
 /**
@@ -67,7 +67,7 @@ import { formatIsoDateUtc } from "@/lib/utils";
  */
 async function scheduleBlocksOn(childId: string, date: Date) {
   const { plans, day } = await findScheduleSourceForDate(childId, date);
-  return resolveDay(
+  return resolveDay<DayBlock>(
     plans.map((p) => ({
       id: p.id,
       weekday: p.weekday,

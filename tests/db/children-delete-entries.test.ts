@@ -221,9 +221,13 @@ describeDb("children: what deleting a child deletes and unlinks (#422)", () => {
     await createSchedule(childId, { weekday: 2 });
     await createAbsence(childId, { date: "2026-11-09" });
     await createAbsence(childId, { date: "2026-11-10" });
-    // One Vertretung in two time blocks: it counts once.
-    await createVertretung(childId, b.profile.id, { date: "2026-11-16" });
+    // Two Vertretungen that share a day.
     await createVertretung(childId, b.profile.id, {
+      date: "2026-11-16",
+      replacedProfileId: a.profile.id,
+    });
+    await createVertretung(childId, b.profile.id, {
+      replacedProfileId: a.profile.id,
       date: "2026-11-16",
       startTime: "13:00",
       endTime: "14:00",
@@ -262,7 +266,7 @@ describeDb("children: what deleting a child deletes and unlinks (#422)", () => {
     assignments: 2,
     scheduleEntries: 3,
     sickDays: 2,
-    vertretungen: 1,
+    vertretungen: 2,
     requests: { total: 2, open: 1 },
     requiresTypedConfirmation: true,
   };
@@ -426,7 +430,7 @@ describeDb("children: what deleting a child deletes and unlinks (#422)", () => {
           await prisma.schedulePlanBlock.count({ where: { plan: where } }),
         ).toBe(0);
         expect(await prisma.childAbsence.count({ where })).toBe(0);
-        expect(await prisma.childVertretung.count({ where })).toBe(0);
+        expect(await prisma.vertretung.count({ where })).toBe(0);
         // Every entry stays as it was, signature and deleted flag included,
         // only without the child, so no export reaches it any more.
         expect(
@@ -470,7 +474,7 @@ describeDb("children: what deleting a child deletes and unlinks (#422)", () => {
           where: { plan: where },
         }),
         absences: await prisma.childAbsence.findMany({ where }),
-        vertretungen: await prisma.childVertretung.findMany({ where }),
+        vertretungen: await prisma.vertretung.findMany({ where }),
         requests: await prisma.pendingVertretungRequest.findMany({
           where: { matchedChildId: childId },
         }),

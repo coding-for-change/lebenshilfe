@@ -47,7 +47,10 @@ const childInclude = {
     orderBy: { date: "asc" },
   },
   absences: true,
-  vertretungen: { include: { substituteProfile: true, replacedProfile: true } },
+  vertretungen: {
+    include: { substituteProfile: true, replacedProfile: true },
+    orderBy: [{ date: "asc" }, { startTime: "asc" }, { createdAt: "asc" }],
+  },
 } satisfies Prisma.ChildInclude;
 
 export async function listChildren(): Promise<ChildWithRelations[]> {
@@ -169,22 +172,21 @@ export async function findChildDeletionImpact(id: string, db: Db = prisma) {
   });
   if (!child) return null;
   const requests = { OR: [{ matchedChildId: id }, { resolvedChildId: id }] };
-  // A Vertretung is one substitute on one day; it is stored as one row per
-  // time block.
-  const vertretungen = await db.childVertretung.findMany({
-    where: { childId: id },
-    select: { date: true, substituteProfileId: true },
-    distinct: ["date", "substituteProfileId"],
-  });
-  const [assignments, scheduleEntries, requestCount, openRequestCount] =
-    await Promise.all([
-      db.assignmentPlanBlock.count({ where: { plan: { childId: id } } }),
-      db.schedulePlanBlock.count({ where: { plan: { childId: id } } }),
-      db.pendingVertretungRequest.count({ where: requests }),
-      db.pendingVertretungRequest.count({
-        where: { ...requests, status: PendingVertretungStatus.PENDING },
-      }),
-    ]);
+  const [
+    assignments,
+    scheduleEntries,
+    vertretungen,
+    requestCount,
+    openRequestCount,
+  ] = await Promise.all([
+    db.assignmentPlanBlock.count({ where: { plan: { childId: id } } }),
+    db.schedulePlanBlock.count({ where: { plan: { childId: id } } }),
+    db.vertretung.count({ where: { childId: id } }),
+    db.pendingVertretungRequest.count({ where: requests }),
+    db.pendingVertretungRequest.count({
+      where: { ...requests, status: PendingVertretungStatus.PENDING },
+    }),
+  ]);
   return {
     quarterHours: {
       before: child.vorviertelstunde,
@@ -194,7 +196,7 @@ export async function findChildDeletionImpact(id: string, db: Db = prisma) {
     assignments,
     scheduleEntries,
     sickDays: child._count.absences,
-    vertretungen: vertretungen.length,
+    vertretungen,
     requests: { total: requestCount, open: openRequestCount },
   };
 }

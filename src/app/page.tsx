@@ -44,8 +44,8 @@ export default async function LandingPage() {
     rangeEnd,
   );
   const childIds = assignedChildren.map((c) => c.id);
-  // A child the user only covers as substitute gets no Stundenplan; the
-  // Vertretung carries its own times.
+  // A child the user only covers as substitute gets no Stundenplan, only the
+  // time of the Vertretung.
   const regularChildIds = childIds.filter((id) => !substituteOnlyDays.has(id));
   const isVertretungDay = (childId: string, isoDate: string) =>
     substituteOnlyDays.get(childId)?.has(isoDate) ?? true;
@@ -145,12 +145,18 @@ export default async function LandingPage() {
       assignedChildIdsByDate={assignedChildIdsByDate}
       childSchoolHolidays={childSchoolHolidays}
       substituteOn={[
-        ...vertretungenAsSubstitute.map((v) => ({
-          ...vertretungDay(v),
-          startTime: v.startTime,
-          endTime: v.endTime,
-          sbRequestId: null,
-        })),
+        // One per block of its time; without a known time the day still shows.
+        ...vertretungenAsSubstitute.flatMap((v) =>
+          (v.spans.length > 0 ? v.spans : [{ start: null, end: null }]).map(
+            ({ start, end }) => ({
+              ...vertretungDay(v),
+              id: start ? `${v.id}:${start}` : v.id,
+              startTime: start,
+              endTime: end,
+              sbRequestId: null,
+            }),
+          ),
+        ),
         // Reported by the user themselves: the entry is the Vertretung, and
         // its request undoes it.
         ...reportedVertretungen.flatMap((v) =>

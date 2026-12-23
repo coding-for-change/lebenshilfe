@@ -247,7 +247,7 @@ describeDb("entries for a future day", () => {
 
       expect(await prisma.event.count()).toBe(0);
       expect(await prisma.pendingVertretungRequest.count()).toBe(0);
-      expect(await prisma.childVertretung.count()).toBe(0);
+      expect(await prisma.vertretung.count()).toBe(0);
       expect(await auditRecords()).toEqual([]);
       expect(uploadSignaturePng).not.toHaveBeenCalled();
     });

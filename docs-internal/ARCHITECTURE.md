@@ -141,9 +141,18 @@ Open exceptions, allowed for now:
 - **Every reader resolves a date through `src/lib/schedule.ts`** (`resolveDay`,
   `resolveRange`): the date's own Stundenplan, else the weekday's version in effect. This covers
   the admin calendar, the Schulbegleiter app (`ChildrenFacade.getDatedSchedule`),
-  Handlungsbedarf, and Vertretungen, which copy the blocks of their date and are re-synced
-  when the plan or the day changes (`syncVertretungen` in `ChildrenFacade`; a date that
-  now has no blocks keeps its Vertretung rows untouched).
+  Handlungsbedarf and the map.
+- `Vertretung` says who covers for whom with a child on a date. It holds no copy of the plan:
+  without times it takes all of the replaced person's time, with times only that part.
+  **Who is there when has one answer**, `coverDay` in `src/lib/assignments.ts`: the Zuweisungen
+  within the Stundenplan, minus what Vertretungen take over, plus the substitutes, and what
+  stays open. The child calendar, the Schulbegleiter calendar, the home page, Handlungsbedarf,
+  the map and the preselected person of a new entry all use it.
+- A window without times ("Ganzer Tag") is the whole Stundenplan of the date. Without any
+  Stundenplan its time is unknown, and screens say so (`TIME_UNKNOWN`).
+- Creating or moving a Vertretung checks it against the plan and the other Vertretungen under
+  the child's lock (`assertVertretungFits`), so two admins can't cover the same time twice.
+- The table `child_vertretung` holds the Vertretungen from before, unused like `schedule`.
 - Resolution is business logic: it runs in **facades** (or pure models) via
   `src/lib/schedule.ts`. Services only load raw `SchedulePlan` / `ScheduleDay` rows.
 - A date "has a Stundenplan" (`hasStundenplan`) when it has its own day or a version of

@@ -593,7 +593,7 @@ describeDb("test factories", () => {
       workshop: await prisma.workshop.count(),
       schedulePlan: await prisma.schedulePlan.count(),
       childAbsence: await prisma.childAbsence.count(),
-      childVertretung: await prisma.childVertretung.count(),
+      vertretung: await prisma.vertretung.count(),
       invitation: await prisma.invitation.count(),
     }).toEqual({
       user: 0,
@@ -610,7 +610,7 @@ describeDb("test factories", () => {
       workshop: 0,
       schedulePlan: 0,
       childAbsence: 0,
-      childVertretung: 0,
+      vertretung: 0,
       invitation: 0,
     });
   });

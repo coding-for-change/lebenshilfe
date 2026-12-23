@@ -1,5 +1,5 @@
 /**
- * Zuweisungen and coverage — pure, shared by server and client.
+ * Zuweisungen, Vertretungen and coverage — pure, shared by server and client.
  *
  * A Zuweisung links one Schulbegleiter (profile) with one child. Like the
  * child's Stundenplan (`./schedule`) it has weekly versions ("gültig ab") and
@@ -7,49 +7,79 @@
  * - the versions' blocks are time windows per weekday;
  * - a changed date replaces that Schulbegleiter's windows of the date
  *   (no blocks = not there that day).
- * A window of 00:00–23:59 means "the whole Stundenplan". A Schulbegleiter
- * works window ∩ the child's Stundenplan of the date; only when the child
- * has no Stundenplan at all does the window itself count (never the
- * whole-day placeholder).
+ * A window without times ("Ganzer Tag") means the whole Stundenplan.
  *
- * Coverage of a child's date (`coverDay`) is the only place with the rules
- * of who covers: a sick Schulbegleiter drops out, a Vertretung puts the
- * substitute into the replaced Schulbegleiter's time (a Vertretung without a
- * replaced Schulbegleiter — older data — replaces everyone), a sick
- * substitute drops out too.
+ * `coverDay` is the only place with the rules of who is there when:
+ * - A Schulbegleiter works their windows ∩ the child's Stundenplan of the
+ *   date. Only when the child has no Stundenplan at all do the windows
+ *   themselves count, and a window without times then has no known time.
+ * - A Vertretung takes over all of the replaced person's time, or with times
+ *   of its own only then; the replaced person keeps the rest. So two
+ *   substitutes can share a day.
+ * - Who is sick covers nothing, and neither does a sick substitute.
+ * - A Vertretung a Schulbegleiter reported themselves (their signed entry)
+ *   covers its own times.
  */
 
 import {
   intersectSpans,
+  overlaps,
   subtractSpans,
   unionSpans,
   type Span,
 } from "./calendar-fill";
 import {
   eachIsoDate,
+  hasStundenplan,
   resolveDay,
   type DayOverride,
   type PlanVersion,
+  type ResolvedDay,
 } from "./schedule";
 
-export const WHOLE_DAY: Span = { start: "00:00", end: "23:59" };
+/** A stored window; both times null = "Ganzer Tag". */
+export type WindowBlock = {
+  id: string;
+  startTime: string | null;
+  endTime: string | null;
+};
 
-/** The 00:00–23:59 placeholder ("whole Stundenplan" / no times known). */
-export const isWholeDay = (s: Span): boolean =>
-  s.start === WHOLE_DAY.start && s.end === WHOLE_DAY.end;
+/** A window; both times null = the whole Stundenplan of the day. */
+export type TimeWindow = { start: string | null; end: string | null };
+
+/** What the app says for a time it can't know: no Stundenplan, no times. */
+export const TIME_UNKNOWN = "Zeit nicht bekannt";
+
+const hasTimes = <W extends TimeWindow>(w: W): w is W & Span =>
+  w.start !== null && w.end !== null;
+
+/** The window of a stored block. */
+export const toWindow = (b: {
+  startTime: string | null;
+  endTime: string | null;
+}): TimeWindow => ({ start: b.startTime, end: b.endTime });
+
+/** The blocks of a resolved Stundenplan day; null = no Stundenplan at all. */
+export function scheduleOf(day: ResolvedDay): { blocks: Span[] } | null {
+  return hasStundenplan(day)
+    ? {
+        blocks: day.blocks.map((b) => ({ start: b.startTime, end: b.endTime })),
+      }
+    : null;
+}
 
 /** Zuweisungen of one Schulbegleiter with one child. */
 export type AssignmentSource = {
   childId: string;
   profileId: string;
   /** Weekly versions; blocks are the windows per weekday. */
-  versions: PlanVersion[];
+  versions: PlanVersion<WindowBlock>[];
   /** Dates changed for this Schulbegleiter only. */
-  days: DayOverride[];
+  days: DayOverride<WindowBlock>[];
 };
 
 /** One Zuweisung window on a concrete date. */
-export type Slot = Span & {
+export type Slot = TimeWindow & {
   childId: string;
   profileId: string;
   /** "day" = changed for this date only, "plan" = weekly version. */
@@ -68,8 +98,7 @@ export function resolveAssignmentsOn(
       out.push({
         childId: src.childId,
         profileId: src.profileId,
-        start: b.startTime,
-        end: b.endTime,
+        ...toWindow(b),
         source: r.source,
       });
     }
@@ -89,32 +118,23 @@ export function resolveAssignmentRange(
 }
 
 /**
- * Working time of Zuweisung windows (or stored Vertretung times) on a date:
- * windows ∩ the child's Stundenplan of the date (`schedule`, null = the
- * child has no Stundenplan that date). Without a Stundenplan the windows
- * themselves count, except the whole-day placeholder.
+ * Working time of windows on a date: windows ∩ the child's Stundenplan
+ * (`schedule`, null = the child has none that date). Without a Stundenplan
+ * the windows themselves count; one without times makes the time `unknown`.
  */
-export function effectiveSpans(
-  windows: Span[],
+export function effectiveTime(
+  windows: TimeWindow[],
   schedule: { blocks: Span[] } | null,
-): Span[] {
-  if (schedule) return intersectSpans(windows, schedule.blocks);
-  return unionSpans(windows.filter((w) => !isWholeDay(w)));
-}
-
-/**
- * The time a Vertretung for one Schulbegleiter covers on a date: their
- * Zuweisung windows ∩ the child's Stundenplan of the date (`schedule`, null
- * = no Stundenplan at all). Without a Stundenplan their windows count as
- * they are (the whole-day placeholder too: the time is not known). Empty =
- * nothing to cover that date (no school, or school only outside them).
- */
-export function vertretungSpans(
-  windows: Span[],
-  schedule: { blocks: Span[] } | null,
-): Span[] {
-  if (schedule) return intersectSpans(windows, schedule.blocks);
-  return unionSpans(windows);
+): { spans: Span[]; unknown: boolean } {
+  const timed = windows.filter(hasTimes);
+  const whole = timed.length < windows.length;
+  if (!schedule) return { spans: unionSpans(timed), unknown: whole };
+  return {
+    spans: whole
+      ? unionSpans(schedule.blocks)
+      : intersectSpans(timed, schedule.blocks),
+    unknown: false,
+  };
 }
 
 /**
@@ -122,19 +142,18 @@ export function vertretungSpans(
  * null = no Stundenplan at all, nothing to check against):
  * - `outside`: windows with no time in the Stundenplan (refused);
  * - `trimmed`: windows that reach beyond it (only their part inside counts);
- * - `effective`: the time they cover (see `effectiveSpans`).
- * The whole-day window always fits.
+ * - `effective`: the time they cover (see `effectiveTime`).
+ * A window without times always fits.
  */
 export function fitToSchedule(
-  windows: Span[],
+  windows: TimeWindow[],
   schedule: { blocks: Span[] } | null,
 ): { outside: Span[]; trimmed: Span[]; effective: Span[] } {
-  const effective = effectiveSpans(windows, schedule);
+  const effective = effectiveTime(windows, schedule).spans;
   if (!schedule) return { outside: [], trimmed: [], effective };
   const outside: Span[] = [];
   const trimmed: Span[] = [];
-  for (const w of windows) {
-    if (isWholeDay(w)) continue;
+  for (const w of windows.filter(hasTimes)) {
     const inside = intersectSpans([w], schedule.blocks);
     if (inside.length === 0) outside.push(w);
     else if (
@@ -148,31 +167,69 @@ export function fitToSchedule(
   return { outside, trimmed, effective };
 }
 
-/** A Vertretung of a child on one date (its rows, grouped). */
-export type CoverVertretung = {
-  /** Who is replaced; null = everyone (older data). */
-  replacedProfileId: string | null;
+/**
+ * Time split at the Stundenplan's blocks: two blocks that touch stay two
+ * parts, as the calendar shows them. Without a Stundenplan as it is.
+ */
+export function splitByBlocks(
+  spans: Span[],
+  schedule: { blocks: Span[] } | null,
+): Span[] {
+  if (!schedule) return spans;
+  return schedule.blocks
+    .flatMap((block) => intersectSpans(spans, [block]))
+    .sort((a, b) => a.start.localeCompare(b.start));
+}
+
+/** A Vertretung of a child on one date; no times = all of the replaced time. */
+export type CoverVertretung = TimeWindow & {
+  id: string;
+  replacedProfileId: string;
   substituteProfileId: string;
-  /** Stored times (one row per block; may be the whole-day placeholder). */
-  spans: Span[];
 };
+
+/** A stored Vertretung as `coverDay` takes it. */
+export const toCoverVertretung = (v: {
+  id: string;
+  replacedProfileId: string;
+  substituteProfileId: string;
+  startTime: string | null;
+  endTime: string | null;
+}): CoverVertretung => ({
+  id: v.id,
+  replacedProfileId: v.replacedProfileId,
+  substituteProfileId: v.substituteProfileId,
+  ...toWindow(v),
+});
+
+/** Whether two Vertretungen of the same person on one day overlap. */
+export function windowsOverlap(a: TimeWindow, b: TimeWindow): boolean {
+  return !hasTimes(a) || !hasTimes(b) || overlaps(a, b);
+}
 
 export type Coverer = {
   profileId: string;
   role: "assigned" | "substitute";
-  /** Working time on the date (see `effectiveSpans`). */
+  /** When they are there: an assigned person's time less what is taken over. */
   spans: Span[];
-  /** An assigned Schulbegleiter replaced by a Vertretung (struck through). */
+  /** An assigned person's time taken over by Vertretungen. */
+  takenOver: Span[];
+  /** There, but at no known time: no Stundenplan and no times. */
+  timeUnknown: boolean;
+  /** An assigned person with nothing left to do (struck through). */
   replaced: boolean;
-  /** Reported sick that day. */
+  /** Reported sick that day: covers nothing. */
   sick: boolean;
-  /** For substitutes: whom they replace (null = everyone). */
-  replacedProfileId: string | null;
+  /** For substitutes: the Vertretung, and whom it replaces. */
+  vertretung: CoverVertretung | null;
+  /** A Vertretung that meets none of the replaced person's time (any more). */
+  empty: boolean;
 };
 
 export type DayCoverage = {
+  /** Assigned people first, then one per Vertretung. */
   coverers: Coverer[];
-  /** Time someone is actually there for (not replaced, not sick). */
+  /** Known time someone is actually there for. */
   covered: Span[];
   /** Stundenplan time nobody is there for. */
   open: Span[];
@@ -183,77 +240,98 @@ export function coverDay(input: {
   /** The child's Stundenplan of the date; null = none at all. */
   schedule: { blocks: Span[] } | null;
   /** Zuweisung windows of the child on the date. */
-  slots: (Span & { profileId: string })[];
+  slots: (TimeWindow & { profileId: string })[];
   vertretungen: CoverVertretung[];
-  sickProfileIds: Set<string>;
+  sickProfileIds?: ReadonlySet<string>;
+  /** Times of Vertretungen reported by the substitutes themselves. */
+  reported?: Span[];
 }): DayCoverage {
-  const replacesAll = input.vertretungen.some(
-    (v) => v.replacedProfileId === null,
-  );
-  const replaced = new Set(
-    input.vertretungen.flatMap((v) =>
-      v.replacedProfileId ? [v.replacedProfileId] : [],
-    ),
-  );
+  const { schedule, vertretungen, reported = [] } = input;
+  const isSick = (id: string) => input.sickProfileIds?.has(id) ?? false;
 
-  const windowsByProfile = new Map<string, Span[]>();
+  const windows = new Map<string, TimeWindow[]>();
   for (const s of input.slots) {
-    const list = windowsByProfile.get(s.profileId) ?? [];
+    const list = windows.get(s.profileId) ?? [];
     list.push({ start: s.start, end: s.end });
-    windowsByProfile.set(s.profileId, list);
+    windows.set(s.profileId, list);
   }
+  const planned = (profileId: string) =>
+    effectiveTime(windows.get(profileId) ?? [], schedule);
 
   const coverers: Coverer[] = [];
-  for (const [profileId, windows] of windowsByProfile) {
+  for (const profileId of windows.keys()) {
+    const time = planned(profileId);
+    const own = vertretungen.filter((v) => v.replacedProfileId === profileId);
+    const whole = own.some((v) => !hasTimes(v));
+    const takenOver = whole
+      ? time.spans
+      : intersectSpans(time.spans, own.filter(hasTimes));
+    const spans = subtractSpans(time.spans, takenOver);
     coverers.push({
       profileId,
       role: "assigned",
-      spans: effectiveSpans(windows, input.schedule),
-      replaced: replacesAll || replaced.has(profileId),
-      sick: input.sickProfileIds.has(profileId),
-      replacedProfileId: null,
+      spans,
+      takenOver,
+      timeUnknown: time.unknown && !whole,
+      replaced:
+        whole || (takenOver.length > 0 && spans.length === 0 && !time.unknown),
+      sick: isSick(profileId),
+      vertretung: null,
+      empty: false,
     });
   }
-  for (const v of input.vertretungen) {
+  for (const v of vertretungen) {
+    const replaced = planned(v.replacedProfileId);
+    const time = hasTimes(v) ? effectiveTime([v], schedule) : replaced;
     coverers.push({
       profileId: v.substituteProfileId,
       role: "substitute",
-      spans: effectiveSpans(v.spans, input.schedule),
+      spans: time.spans,
+      takenOver: [],
+      timeUnknown: time.unknown,
       replaced: false,
-      sick: input.sickProfileIds.has(v.substituteProfileId),
-      replacedProfileId: v.replacedProfileId,
+      sick: isSick(v.substituteProfileId),
+      vertretung: v,
+      empty:
+        !replaced.unknown &&
+        intersectSpans(time.spans, replaced.spans).length === 0,
     });
   }
 
-  const covered = unionSpans(
-    coverers.filter((c) => !c.replaced && !c.sick).flatMap((c) => c.spans),
-  );
-  const open = subtractSpans(input.schedule?.blocks ?? [], covered);
-  return { coverers, covered, open };
+  const covered = unionSpans([
+    ...coverers.filter((c) => !c.sick).flatMap((c) => c.spans),
+    ...reported,
+  ]);
+  return {
+    coverers,
+    covered,
+    open: subtractSpans(schedule?.blocks ?? [], covered),
+  };
 }
 
-/**
- * Groups a child's Vertretung rows of one date into `CoverVertretung`s
- * (one per replaced Schulbegleiter and substitute).
- */
-export function groupVertretungen(
-  rows: {
-    replacedProfileId: string | null;
-    substituteProfileId: string;
-    startTime: string;
-    endTime: string;
-  }[],
-): CoverVertretung[] {
-  const byKey = new Map<string, CoverVertretung>();
-  for (const r of rows) {
-    const key = `${r.replacedProfileId ?? ""}|${r.substituteProfileId}`;
-    const v = byKey.get(key) ?? {
-      replacedProfileId: r.replacedProfileId,
-      substituteProfileId: r.substituteProfileId,
-      spans: [],
-    };
-    v.spans.push({ start: r.startTime, end: r.endTime });
-    byKey.set(key, v);
-  }
-  return [...byKey.values()];
+/** A child's plan: what `coverageOn` needs to resolve any date. */
+export type ChildPlanSources = {
+  schedule: { versions: PlanVersion[]; days: DayOverride[] };
+  assignments: AssignmentSource[];
+  vertretungen: (CoverVertretung & { date: string })[];
+};
+
+/** `coverDay` for a date of a child's plan, with that date's Stundenplan. */
+export function coverageOn(
+  plan: ChildPlanSources,
+  dateIso: string,
+  extra: { sickProfileIds?: ReadonlySet<string>; reported?: Span[] } = {},
+): DayCoverage & { schedule: { blocks: Span[] } | null } {
+  const schedule = scheduleOf(
+    resolveDay(plan.schedule.versions, plan.schedule.days, dateIso),
+  );
+  return {
+    schedule,
+    ...coverDay({
+      schedule,
+      slots: resolveAssignmentsOn(plan.assignments, dateIso),
+      vertretungen: plan.vertretungen.filter((v) => v.date === dateIso),
+      ...extra,
+    }),
+  };
 }

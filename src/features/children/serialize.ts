@@ -12,8 +12,9 @@ export type SerializedAssignment = {
   userId: string | null;
   userName: string;
   weekday: number;
-  startTime: string;
-  endTime: string;
+  /** Both null = "Ganzer Tag": the whole Stundenplan of the day. */
+  startTime: string | null;
+  endTime: string | null;
   /** "day" = changed for this date only, "plan" = the weekly Zuweisung. */
   source: "day" | "plan";
 };
@@ -53,12 +54,13 @@ export type SerializedVertretung = {
   // with the Vertretung; the picker uses substituteProfileId instead.
   substituteUserId: string | null;
   substituteUserName: string;
-  /** Whom it replaces; null = everyone assigned that day (older data). */
-  replacedProfileId: string | null;
-  replacedUserName: string | null;
+  /** Whom it replaces. */
+  replacedProfileId: string;
+  replacedUserName: string;
   date: string; // YYYY-MM-DD
-  startTime: string;
-  endTime: string;
+  /** Both null = all of the replaced person's time that day. */
+  startTime: string | null;
+  endTime: string | null;
 };
 
 export type SerializedWorkEvent = {
@@ -217,7 +219,7 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
       substituteUserId: v.substituteProfile.userId,
       substituteUserName: v.substituteProfile.name,
       replacedProfileId: v.replacedProfileId,
-      replacedUserName: v.replacedProfile?.name ?? null,
+      replacedUserName: v.replacedProfile.name,
       date: formatIsoDateUtc(v.date),
       startTime: v.startTime,
       endTime: v.endTime,

@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   coverDay,
-  effectiveSpans,
+  coverageOn,
+  effectiveTime,
   fitToSchedule,
-  groupVertretungen,
-  isWholeDay,
   resolveAssignmentRange,
   resolveAssignmentsOn,
-  vertretungSpans,
-  WHOLE_DAY,
+  splitByBlocks,
+  windowsOverlap,
   type AssignmentSource,
+  type CoverVertretung,
 } from "./assignments";
 import { weekVersions } from "../../tests/plan-versions";
 
@@ -17,7 +17,13 @@ import { weekVersions } from "../../tests/plan-versions";
 // changes, and who covers a child on a date.
 
 const span = (start: string, end: string) => ({ start, end });
-const block = (weekday: number, startTime: string, endTime: string) => ({
+/** "Ganzer Tag": no times. */
+const WHOLE = { start: null, end: null };
+const block = (
+  weekday: number,
+  startTime: string | null,
+  endTime: string | null,
+) => ({
   id: `${weekday}-${startTime}`,
   weekday,
   startTime,
@@ -40,7 +46,7 @@ const anna: AssignmentSource = {
     ...weekVersions("v1", "2000-01-01", [block(0, "08:00", "12:00")]),
     ...weekVersions("v2", NEXT_MONDAY, [
       block(0, "09:00", "11:00"),
-      block(1, "00:00", "23:59"),
+      block(1, null, null),
     ]),
   ],
   days: [
@@ -120,38 +126,68 @@ describe("resolveAssignmentRange", () => {
       "2026-11-16 08:00-12:00",
       "2026-11-17 10:00-11:00",
       "2026-11-23 09:00-11:00",
-      "2026-11-24 00:00-23:59",
+      "2026-11-24 null-null",
     ]);
   });
 });
 
-describe("effectiveSpans", () => {
+describe("effectiveTime", () => {
   const schedule = { blocks: [span("08:00", "10:00"), span("10:30", "13:00")] };
 
   it("is the windows within the Stundenplan of the date", () => {
-    expect(effectiveSpans([span("09:00", "12:00")], schedule)).toEqual([
-      span("09:00", "10:00"),
-      span("10:30", "12:00"),
-    ]);
+    expect(effectiveTime([span("09:00", "12:00")], schedule)).toEqual({
+      spans: [span("09:00", "10:00"), span("10:30", "12:00")],
+      unknown: false,
+    });
   });
 
-  it("is the whole Stundenplan for the whole-day window", () => {
-    expect(isWholeDay(WHOLE_DAY)).toBe(true);
-    expect(isWholeDay(span("00:00", "23:00"))).toBe(false);
-    expect(effectiveSpans([WHOLE_DAY], schedule)).toEqual(schedule.blocks);
+  it("is the whole Stundenplan for a window without times", () => {
+    expect(effectiveTime([WHOLE], schedule)).toEqual({
+      spans: schedule.blocks,
+      unknown: false,
+    });
   });
 
   it("is nothing on a day without school", () => {
-    expect(effectiveSpans([span("08:00", "12:00")], { blocks: [] })).toEqual(
-      [],
-    );
+    for (const window of [span("08:00", "12:00"), WHOLE]) {
+      expect(effectiveTime([window], { blocks: [] })).toEqual({
+        spans: [],
+        unknown: false,
+      });
+    }
   });
 
-  it("is the windows themselves only without any Stundenplan, never the whole day", () => {
+  it("is the windows themselves without any Stundenplan, and unknown for one without times", () => {
     expect(
-      effectiveSpans([span("08:00", "10:00"), span("09:00", "11:00")], null),
-    ).toEqual([span("08:00", "11:00")]);
-    expect(effectiveSpans([WHOLE_DAY], null)).toEqual([]);
+      effectiveTime([span("08:00", "10:00"), span("09:00", "11:00")], null),
+    ).toEqual({ spans: [span("08:00", "11:00")], unknown: false });
+    expect(effectiveTime([WHOLE], null)).toEqual({ spans: [], unknown: true });
+  });
+});
+
+describe("splitByBlocks", () => {
+  it("keeps two blocks that touch apart, and leaves time alone without a Stundenplan", () => {
+    const blocks = [span("10:00", "12:00"), span("08:00", "10:00")];
+    expect(splitByBlocks([span("08:00", "11:00")], { blocks })).toEqual([
+      span("08:00", "10:00"),
+      span("10:00", "11:00"),
+    ]);
+    expect(splitByBlocks([span("08:00", "11:00")], null)).toEqual([
+      span("08:00", "11:00"),
+    ]);
+  });
+});
+
+describe("windowsOverlap", () => {
+  it("counts a window without times as the whole day, and touching times as apart", () => {
+    expect(windowsOverlap(WHOLE, span("08:00", "10:00"))).toBe(true);
+    expect(windowsOverlap(span("08:00", "10:00"), WHOLE)).toBe(true);
+    expect(windowsOverlap(span("08:00", "10:00"), span("09:00", "11:00"))).toBe(
+      true,
+    );
+    expect(windowsOverlap(span("08:00", "10:00"), span("10:00", "12:00"))).toBe(
+      false,
+    );
   });
 });
 
@@ -165,7 +201,7 @@ describe("fitToSchedule", () => {
           span("08:00", "10:00"),
           span("09:00", "11:00"),
           span("14:00", "15:00"),
-          WHOLE_DAY,
+          WHOLE,
         ],
         schedule,
       ),
@@ -184,7 +220,7 @@ describe("fitToSchedule", () => {
 
   it("finds every window outside on a day without school, except the whole day", () => {
     expect(
-      fitToSchedule([span("08:00", "12:00"), WHOLE_DAY], { blocks: [] }),
+      fitToSchedule([span("08:00", "12:00"), WHOLE], { blocks: [] }),
     ).toEqual({
       outside: [span("08:00", "12:00")],
       trimmed: [],
@@ -198,30 +234,6 @@ describe("fitToSchedule", () => {
       trimmed: [],
       effective: [span("14:00", "15:00")],
     });
-  });
-});
-
-describe("vertretungSpans", () => {
-  const schedule = { blocks: [span("08:00", "10:00"), span("10:30", "13:00")] };
-
-  it("is the replaced Schulbegleiter's windows within the Stundenplan", () => {
-    expect(vertretungSpans([span("09:00", "11:00")], schedule)).toEqual([
-      span("09:00", "10:00"),
-      span("10:30", "11:00"),
-    ]);
-    expect(vertretungSpans([WHOLE_DAY], schedule)).toEqual(schedule.blocks);
-  });
-
-  it("is nothing on a day without school or with school outside the windows", () => {
-    expect(vertretungSpans([WHOLE_DAY], { blocks: [] })).toEqual([]);
-    expect(vertretungSpans([span("14:00", "15:00")], schedule)).toEqual([]);
-  });
-
-  it("is the windows themselves without any Stundenplan, the whole day included", () => {
-    expect(vertretungSpans([WHOLE_DAY], null)).toEqual([WHOLE_DAY]);
-    expect(
-      vertretungSpans([span("08:00", "10:00"), span("09:00", "11:00")], null),
-    ).toEqual([span("08:00", "11:00")]);
   });
 });
 
@@ -283,64 +295,119 @@ describe("coverDay", () => {
     expect(d.open).toEqual([span("08:00", "10:00")]);
   });
 
+  /** Carl for Anna: for all of her time, or for a part. */
+  const forAnna = (
+    window: { start: string | null; end: string | null } = WHOLE,
+    substituteProfileId = "carl",
+  ): CoverVertretung => ({
+    id: `v-${substituteProfileId}`,
+    replacedProfileId: "anna",
+    substituteProfileId,
+    ...window,
+  });
+
   it("puts the substitute into the time of the one they replace", () => {
     const d = coverDay({
       schedule,
       slots,
-      vertretungen: [
-        {
-          replacedProfileId: "anna",
-          substituteProfileId: "carl",
-          spans: [span("08:00", "11:00")],
-        },
-      ],
+      vertretungen: [forAnna()],
       sickProfileIds: new Set(["anna"]),
     });
     expect(summary(d)).toEqual([
-      "anna assigned 08:00-11:00 replaced sick",
+      "anna assigned  replaced sick",
       "ben assigned 10:00-13:00",
       "carl substitute 08:00-11:00",
     ]);
-    expect(d.coverers[2].replacedProfileId).toBe("anna");
+    expect(d.coverers[0].takenOver).toEqual([span("08:00", "11:00")]);
+    expect(d.coverers[2].vertretung?.replacedProfileId).toBe("anna");
     expect(d.covered).toEqual([span("08:00", "13:00")]);
   });
 
-  it("lets a Vertretung of older data replace everyone", () => {
+  it("leaves the replaced one what a Vertretung with times does not take", () => {
     const d = coverDay({
       schedule,
       slots,
-      vertretungen: [
-        {
-          replacedProfileId: null,
-          substituteProfileId: "carl",
-          spans: [WHOLE_DAY],
-        },
-      ],
-      sickProfileIds: none,
+      vertretungen: [forAnna(span("08:00", "09:30"))],
     });
     expect(summary(d)).toEqual([
-      "anna assigned 08:00-11:00 replaced",
-      "ben assigned 10:00-13:00 replaced",
-      "carl substitute 08:00-13:00",
+      "anna assigned 09:30-11:00",
+      "ben assigned 10:00-13:00",
+      "carl substitute 08:00-09:30",
     ]);
-    expect(d.covered).toEqual([span("08:00", "13:00")]);
+    expect(d.open).toEqual([]);
+  });
+
+  it("lets two substitutes share a day", () => {
+    const d = coverDay({
+      schedule: { blocks: [span("08:00", "12:00")] },
+      slots: [{ profileId: "anna", ...WHOLE }],
+      vertretungen: [
+        forAnna(span("08:00", "10:00"), "clara"),
+        forAnna(span("10:00", "12:00"), "dan"),
+      ],
+    });
+    expect(summary(d)).toEqual([
+      "anna assigned  replaced",
+      "clara substitute 08:00-10:00",
+      "dan substitute 10:00-12:00",
+    ]);
+    expect(d.covered).toEqual([span("08:00", "12:00")]);
+  });
+
+  it("follows a changed Stundenplan, and is empty once it meets none of the replaced time", () => {
+    const on = (start: string, end: string, v: CoverVertretung) =>
+      coverDay({
+        schedule: { blocks: [span(start, end)] },
+        slots,
+        vertretungen: [v],
+      }).coverers[2];
+    expect(on("09:00", "10:00", forAnna())).toMatchObject({
+      spans: [span("09:00", "10:00")],
+      empty: false,
+    });
+    // School only in the afternoon: Anna has no time, so neither has Carl.
+    expect(on("12:00", "14:00", forAnna())).toMatchObject({
+      spans: [],
+      empty: true,
+    });
+    expect(on("09:30", "13:00", forAnna(span("08:00", "09:30")))).toMatchObject(
+      { spans: [], empty: true },
+    );
+  });
+
+  it("has no known time for a substitute when the replaced one has none", () => {
+    const d = coverDay({
+      schedule: null,
+      slots: [{ profileId: "anna", ...WHOLE }],
+      vertretungen: [forAnna()],
+    });
+    expect(
+      d.coverers.map((c) => [c.profileId, c.replaced, c.timeUnknown, c.empty]),
+    ).toEqual([
+      ["anna", true, false, false],
+      ["carl", false, true, false],
+    ]);
   });
 
   it("leaves the time of a sick substitute open", () => {
     const d = coverDay({
       schedule,
       slots,
-      vertretungen: [
-        {
-          replacedProfileId: "anna",
-          substituteProfileId: "carl",
-          spans: [span("08:00", "11:00")],
-        },
-      ],
+      vertretungen: [forAnna()],
       sickProfileIds: new Set(["carl"]),
     });
     expect(d.covered).toEqual([span("10:00", "13:00")]);
     expect(d.open).toEqual([span("08:00", "10:00")]);
+  });
+
+  it("counts a reported Vertretung as cover for its own times", () => {
+    const d = coverDay({
+      schedule,
+      slots: [],
+      vertretungen: [],
+      reported: [span("08:00", "10:00")],
+    });
+    expect(d.open).toEqual([span("10:00", "13:00")]);
   });
 
   it("covers nothing on a day without school", () => {
@@ -357,7 +424,7 @@ describe("coverDay", () => {
   it("has no open time without a Stundenplan", () => {
     const d = coverDay({
       schedule: null,
-      slots: [{ profileId: "anna", ...WHOLE_DAY }],
+      slots: [{ profileId: "anna", ...WHOLE }],
       vertretungen: [],
       sickProfileIds: none,
     });
@@ -366,38 +433,37 @@ describe("coverDay", () => {
   });
 });
 
-describe("groupVertretungen", () => {
-  it("groups the rows of a date per replaced Schulbegleiter and substitute", () => {
-    const row = (
-      replacedProfileId: string | null,
-      substituteProfileId: string,
-      startTime: string,
-      endTime: string,
-    ) => ({ replacedProfileId, substituteProfileId, startTime, endTime });
+describe("coverageOn", () => {
+  it("resolves the date's Stundenplan, Zuweisungen and Vertretungen", () => {
+    const plan = {
+      schedule: {
+        versions: weekVersions("s1", "2000-01-01", [
+          { id: "b", weekday: 0, startTime: "08:00", endTime: "13:00" },
+        ]),
+        days: [],
+      },
+      assignments: [anna, ben],
+      vertretungen: [
+        {
+          id: "v",
+          date: MONDAY,
+          replacedProfileId: "anna",
+          substituteProfileId: "carl",
+          ...WHOLE,
+        },
+      ],
+    };
+    const people = (date: string) =>
+      coverageOn(plan, date).coverers.map((c) => c.profileId);
 
-    expect(
-      groupVertretungen([
-        row("anna", "carl", "08:00", "10:00"),
-        row("ben", "carl", "11:00", "13:00"),
-        row("anna", "carl", "10:30", "11:00"),
-        row(null, "dora", "00:00", "23:59"),
-      ]),
-    ).toEqual([
-      {
-        replacedProfileId: "anna",
-        substituteProfileId: "carl",
-        spans: [span("08:00", "10:00"), span("10:30", "11:00")],
-      },
-      {
-        replacedProfileId: "ben",
-        substituteProfileId: "carl",
-        spans: [span("11:00", "13:00")],
-      },
-      {
-        replacedProfileId: null,
-        substituteProfileId: "dora",
-        spans: [WHOLE_DAY],
-      },
-    ]);
+    expect(people(MONDAY)).toEqual(["anna", "ben", "carl"]);
+    expect(coverageOn(plan, MONDAY)).toMatchObject({
+      schedule: { blocks: [span("08:00", "13:00")] },
+      covered: [span("08:00", "13:00")],
+    });
+    // The Vertretung is for its own date only.
+    expect(people(NEXT_MONDAY)).toEqual(["anna"]);
+    // Before the first version there is no Stundenplan at all.
+    expect(coverageOn(plan, "1999-12-27").schedule).toBeNull();
   });
 });

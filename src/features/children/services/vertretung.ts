@@ -1,24 +1,16 @@
 import "server-only";
 
 import { EventType } from "@/generated/prisma";
-import { prisma, withTransaction, type Db } from "@/lib/prisma";
+import { prisma, type Db } from "@/lib/prisma";
 
 const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
-
-export async function listVertretungenForChild(childId: string) {
-  return prisma.childVertretung.findMany({
-    where: { childId },
-    include: { substituteProfile: true },
-    orderBy: { date: "asc" },
-  });
-}
 
 export async function listVertretungenForUserAsSubstitute(
   userId: string,
   from: Date,
   to: Date,
 ) {
-  return prisma.childVertretung.findMany({
+  return prisma.vertretung.findMany({
     where: { substituteProfile: { userId }, date: { gte: from, lt: to } },
     // The substitute only sees the child's name and the Vertretung itself.
     include: {
@@ -32,7 +24,7 @@ export async function listVertretungenForUserAsSubstitute(
         },
       },
     },
-    orderBy: { date: "asc" },
+    orderBy: [{ date: "asc" }, { startTime: "asc" }],
   });
 }
 
@@ -80,105 +72,57 @@ export async function listReportedVertretungen(
   });
 }
 
-/**
- * Which Vertretung rows of a date a change or delete applies to: those
- * replacing one Schulbegleiter (`null` = the older ones replacing
- * everyone), or every row of the date when not given.
- */
-function replacedFilter(replacedProfileId: string | null | undefined) {
-  return replacedProfileId === undefined ? {} : { replacedProfileId };
-}
-
-export async function createVertretungBlocks(data: {
-  childId: string;
-  substituteProfileId: string;
-  replacedProfileId: string | null;
-  date: Date;
-  timeBlocks: { startTime: string; endTime: string }[];
-}) {
-  await prisma.childVertretung.createMany({
-    data: data.timeBlocks.map((block) => ({
-      childId: data.childId,
-      substituteProfileId: data.substituteProfileId,
-      replacedProfileId: data.replacedProfileId,
-      date: data.date,
-      startTime: block.startTime,
-      endTime: block.endTime,
-    })),
-  });
-}
-
-export async function updateVertretungSubstituteForDate(
+/** A child's Vertretungen on some dates, or from a date on. */
+export async function listVertretungenOfChild(
   childId: string,
-  date: Date,
-  substituteProfileId: string,
-  replacedProfileId?: string | null,
-) {
-  await prisma.childVertretung.updateMany({
-    where: { childId, date, ...replacedFilter(replacedProfileId) },
-    data: { substituteProfileId },
-  });
-}
-
-export async function deleteVertretungByChildAndDate(
-  childId: string,
-  date: Date,
-  replacedProfileId?: string | null,
-) {
-  await prisma.childVertretung.deleteMany({
-    where: { childId, date, ...replacedFilter(replacedProfileId) },
-  });
-}
-
-/**
- * Vertretung rows (date, substitute, replaced Schulbegleiter, times) of a
- * child on some dates or from a date on: for a re-sync, and to see whom a
- * date's Vertretungen replace.
- */
-export async function listVertretungRowsForSync(
-  childId: string,
-  scope: { dates: string[] } | { from: string },
+  scope: { date: string } | { from: string },
   db: Db = prisma,
 ) {
-  return db.childVertretung.findMany({
+  return db.vertretung.findMany({
     where: {
       childId,
-      ...("dates" in scope
-        ? { date: { in: scope.dates.map(isoToDate) } }
-        : { date: { gte: isoToDate(scope.from) } }),
+      date:
+        "date" in scope
+          ? isoToDate(scope.date)
+          : { gte: isoToDate(scope.from) },
     },
-    select: {
-      date: true,
-      substituteProfileId: true,
-      replacedProfileId: true,
-      startTime: true,
-      endTime: true,
-    },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    orderBy: [{ date: "asc" }, { startTime: "asc" }, { createdAt: "asc" }],
   });
 }
 
-/** Replaces a child's Vertretung rows of the given dates in one transaction. */
-export async function replaceVertretungBlocks(
-  childId: string,
-  dates: Date[],
-  rows: {
-    substituteProfileId: string;
-    replacedProfileId: string | null;
+export async function findVertretung(id: string, db: Db = prisma) {
+  return db.vertretung.findUnique({ where: { id } });
+}
+
+export async function createVertretung(
+  data: {
+    childId: string;
     date: Date;
-    startTime: string;
-    endTime: string;
-  }[],
-  db?: Db,
+    replacedProfileId: string;
+    substituteProfileId: string;
+    startTime: string | null;
+    endTime: string | null;
+  },
+  db: Db = prisma,
 ) {
-  await withTransaction(db, async (tx) => {
-    await tx.childVertretung.deleteMany({
-      where: { childId, date: { in: dates } },
-    });
-    await tx.childVertretung.createMany({
-      data: rows.map((r) => ({ childId, ...r })),
-    });
-  });
+  return db.vertretung.create({ data });
+}
+
+export async function updateVertretung(
+  id: string,
+  data: {
+    substituteProfileId: string;
+    startTime: string | null;
+    endTime: string | null;
+  },
+  db: Db = prisma,
+) {
+  return db.vertretung.update({ where: { id }, data });
+}
+
+/** Deletes a Vertretung; one already gone is no error. */
+export async function deleteVertretung(id: string, db: Db = prisma) {
+  await db.vertretung.deleteMany({ where: { id } });
 }
 
 /**
@@ -192,7 +136,7 @@ export async function getVertretungCoverage(
 ): Promise<Set<string>> {
   if (childIds.length === 0) return new Set();
   const [planned, reported] = await Promise.all([
-    prisma.childVertretung.findMany({
+    prisma.vertretung.findMany({
       where: { substituteProfile: { userId }, childId: { in: childIds }, date },
       select: { childId: true },
     }),

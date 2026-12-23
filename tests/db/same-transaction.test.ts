@@ -55,6 +55,7 @@ import { DELETION_CONFIRMATION_PHRASE } from "@/features/school-assistants/schem
 import type { ActionResult } from "@/lib/action-result";
 import { actAs } from "../session";
 import {
+  createVertretung,
   SIGNATURE,
   assign,
   createAbsence,
@@ -456,14 +457,10 @@ const changes: Change[] = [
     arrange: async () => {
       const { profile } = await signedInSchoolAssistant();
       const other = await createChild({ firstName: "Lina" });
-      await prisma.childVertretung.create({
-        data: {
-          childId: other.id,
-          substituteProfileId: profile.id,
-          date: MONDAY_DATE,
-          startTime: "08:00",
-          endTime: "12:00",
-        },
+      await createVertretung(other.id, profile.id, {
+        date: MONDAY_DATE,
+        startTime: "08:00",
+        endTime: "12:00",
       });
       return () =>
         createVertretungRequestAction({

@@ -81,6 +81,7 @@ const NOTE_CLASSES: Record<SbNote["kind"], string> = {
   sick: TINT_HEADER.sick,
   "self-sick": TINT_HEADER.sick,
   replaced: "bg-muted text-muted-foreground",
+  "time-unknown": "bg-muted text-muted-foreground",
 };
 
 /**

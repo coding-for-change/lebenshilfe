@@ -345,7 +345,7 @@ async function wipeSeedData() {
   await prisma.childAbsence.deleteMany({
     where: { childId: { in: childIds } },
   });
-  await prisma.childVertretung.deleteMany({
+  await prisma.vertretung.deleteMany({
     where: { childId: { in: childIds } },
   });
   await prisma.scheduleDay.deleteMany({ where: { childId: { in: childIds } } });
@@ -707,7 +707,7 @@ async function assignChildren() {
 
 async function seedVertretungen() {
   console.log("Seeding Vertretungen (substitute coverage)…");
-  // ChildVertretung is keyed by SchoolAssistantProfile, so resolve profile ids
+  // A Vertretung is keyed by SchoolAssistantProfile, so resolve profile ids
   // (mirroring assignChildren) rather than User ids.
   const profiles = await prisma.schoolAssistantProfile.findMany({
     where: {
@@ -722,10 +722,8 @@ async function seedVertretungen() {
   const claraId = byEmail["clara.becker@lebenshilfe.de"];
 
   // Illustrative substitute coverage so the Vertretung UI (homepage cards,
-  // week calendar, admin views) has data to render. Each record copies the
-  // child's Stundenplan blocks for that weekday — exactly like
-  // ChildrenFacade.createVertretung — and uses a recent past weekday so no
-  // Vertretung lands in the future.
+  // week calendar, admin views) has data to render, on a recent past weekday
+  // so that none lands in the future.
   const vertretungen: Array<{
     childId: string;
     substituteProfileId: string;
@@ -749,26 +747,8 @@ async function seedVertretungen() {
     },
   ];
 
-  for (const v of vertretungen) {
-    // Mon=0..Sun=6, matching SchedulePlan.weekday.
-    const weekday = (v.date.getUTCDay() + 6) % 7;
-    const blocks = await prisma.schedulePlanBlock.findMany({
-      where: { plan: { childId: v.childId, weekday } },
-      select: { startTime: true, endTime: true },
-    });
-    const timeBlocks =
-      blocks.length > 0 ? blocks : [{ startTime: "08:00", endTime: "13:00" }];
-    await prisma.childVertretung.createMany({
-      data: timeBlocks.map((b) => ({
-        childId: v.childId,
-        substituteProfileId: v.substituteProfileId,
-        replacedProfileId: v.replacedProfileId,
-        date: v.date,
-        startTime: b.startTime,
-        endTime: b.endTime,
-      })),
-    });
-  }
+  // No times: all of the replaced Schulbegleiter's time that day.
+  await prisma.vertretung.createMany({ data: vertretungen });
 }
 
 type DraftEvent = {

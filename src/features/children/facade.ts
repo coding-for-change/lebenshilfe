@@ -9,7 +9,6 @@ import {
   DayScheduleSchema,
   ENTRY_NOTE_TOO_LONG,
   UpdateChildSchema,
-  ReplacedProfileIdSchema,
   UpdateVertretungSchema,
   VertretungSchema,
   type AbsenceInput,
@@ -45,21 +44,23 @@ import type { AuditActor } from "@/lib/audit";
 import { EventType, type Event } from "@/generated/prisma";
 import {
   createChild,
-  createVertretungBlocks,
   deleteAbsenceById,
   deleteChildById,
   findChildDeletionImpact,
   lockChildForDeletion,
   runInChildDeletionTransaction,
-  deleteVertretungByChildAndDate,
-  updateVertretungSubstituteForDate,
   childExists,
   findAbsenceById,
   findAbsenceByIdAndCreator,
   findChildById,
   loadAssignmentSources,
   listChildrenForSchoolAssistantApp,
+  createVertretung,
+  deleteVertretung,
+  findVertretung,
   getVertretungCoverage,
+  listVertretungenOfChild,
+  updateVertretung,
   listReportedVertretungen,
   listAbsencesForChild,
   listAbsencesForChildrenInRange,
@@ -67,8 +68,6 @@ import {
   listVertretungenForUserAsSubstitute,
   listWorkEventsForChild,
   getEventDateBoundsForChild,
-  listVertretungRowsForSync,
-  replaceVertretungBlocks,
   loadScheduleSources,
   savePlanVersion,
   listPlanVersionsFrom,
@@ -116,7 +115,6 @@ import {
   type Db,
 } from "./services";
 import { UserError } from "@/lib/action-result";
-import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { updatedAtOf } from "@/lib/entry-version";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
@@ -133,133 +131,107 @@ import { parseIsoDate, todayIsoBerlin, type IsoDate } from "@/lib/dates";
 import { billedMinutes, type BilledEntry } from "@/lib/billed-minutes";
 import { isBilledEntryType } from "./billed-entries";
 import {
-  hasStundenplan,
   hasVersionOn,
   versionInEffect,
   resolveDay,
   resolveRange,
-  resolveRangeDays,
+  eachIsoDate,
   sameBlocks,
   weekdayOfIso,
-  type DayOverride,
 } from "@/lib/schedule";
 import {
+  coverageOn,
+  effectiveTime,
   fitToSchedule,
   resolveAssignmentRange,
   resolveAssignmentsOn,
-  vertretungSpans,
-  WHOLE_DAY,
+  scheduleOf,
+  splitByBlocks,
+  toCoverVertretung,
+  toWindow,
+  windowsOverlap,
 } from "@/lib/assignments";
-import type { Span } from "@/lib/calendar-fill";
+import { subtractSpans, type Span } from "@/lib/calendar-fill";
 
 const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
+const VERTRETUNG_NOT_FOUND =
+  "Vertretung nicht gefunden. Bitte die Ansicht neu laden.";
+
+const spanText = (spans: Span[]) =>
+  spans.map((s) => `${s.start}–${s.end}`).join(", ");
+
 /**
- * Re-computes the times of a child's Vertretungen after its Stundenplan or a
- * Zuweisung changed — for the given dates, or for every date from `from`.
- * A Vertretung for one Schulbegleiter covers their Zuweisung within the
- * Stundenplan of its date (`vertretungSpans`); an older one without a
- * replaced Schulbegleiter covers the whole Stundenplan. Each Vertretung
- * (replaced Schulbegleiter + substitute) keeps its own rows. Only dates
- * whose times change are rewritten. On a date without a Stundenplan block
- * left, a Vertretung gets the whole-day block a new Vertretung gets when the
- * child has no Stundenplan that day (#432), so the substitute keeps the day.
- * One whose Schulbegleiter's Zuweisung no longer meets the Stundenplan keeps
- * its times: it stays recorded. Runs in the transaction of the change, after
- * the child's lock (runInChildTransaction), so the change and the new times
- * commit together or not at all, and a Vertretung saved meanwhile is waited
- * for and rewritten too.
+ * Whether a Vertretung can be saved: the replaced Schulbegleiter is assigned
+ * to the child that date, the time lies within theirs, and nobody else
+ * covers it for them (touching times are fine: two substitutes may share a
+ * day). `id` is the Vertretung being changed. Runs after the child's lock,
+ * so two admins saving at once can't both pass.
  */
-async function syncVertretungen(
+async function assertVertretungFits(
   tx: Db,
-  childId: string,
-  scope: { dates: string[] } | { from: string },
+  v: {
+    id?: string;
+    childId: string;
+    date: string;
+    replacedProfileId: string;
+    startTime: string | null;
+    endTime: string | null;
+  },
 ) {
-  const rows = await listVertretungRowsForSync(childId, scope, tx);
-  if (rows.length === 0) return;
-
-  type Group = {
-    replacedProfileId: string | null;
-    substituteProfileId: string;
-    times: Span[];
-  };
-  const byDate = new Map<string, Map<string, Group>>();
-  for (const r of rows) {
-    const iso = formatIsoDateUtc(r.date);
-    const groups = byDate.get(iso) ?? new Map<string, Group>();
-    const key = `${r.replacedProfileId ?? ""}|${r.substituteProfileId}`;
-    const group = groups.get(key) ?? {
-      replacedProfileId: r.replacedProfileId,
-      substituteProfileId: r.substituteProfileId,
-      times: [],
-    };
-    group.times.push({ start: r.startTime, end: r.endTime });
-    groups.set(key, group);
-    byDate.set(iso, groups);
+  const { childId, date, replacedProfileId } = v;
+  const day = { from: isoToDate(date), to: isoToDate(date) };
+  const [[source], assignments, stored] = await Promise.all([
+    loadScheduleSources([childId], day, tx),
+    loadAssignmentSources(
+      { childIds: [childId], profileId: replacedProfileId },
+      day,
+      tx,
+    ),
+    listVertretungenOfChild(childId, { date }, tx),
+  ]);
+  const windows = resolveAssignmentsOn(assignments, date);
+  if (windows.length === 0) {
+    throw new UserError(
+      "Diese Schulbegleitung ist dem Kind an diesem Tag nicht zugewiesen.",
+    );
   }
-
-  const [schedule] = await loadScheduleSources([childId], undefined, tx);
-  const dayMap = new Map<string, DayOverride>(
-    schedule.days.map((d) => [d.date, d]),
+  const planned = effectiveTime(
+    windows,
+    scheduleOf(resolveDay(source.versions, source.days, date)),
   );
-  const assignments = rows.some((r) => r.replacedProfileId)
-    ? await loadAssignmentSources({ childIds: [childId] }, undefined, tx)
-    : [];
-  const sameTimes = (a: Span[], b: Span[]) =>
-    a.length === b.length &&
-    a.every((x, i) => x.start === b[i].start && x.end === b[i].end);
-
-  const dates: Date[] = [];
-  const replacement: {
-    substituteProfileId: string;
-    replacedProfileId: string | null;
-    date: Date;
-    startTime: string;
-    endTime: string;
-  }[] = [];
-  for (const [iso, groups] of byDate) {
-    const day = resolveDay(schedule.versions, dayMap, iso);
-    const blocks = day.blocks.map((b) => ({
-      start: b.startTime,
-      end: b.endTime,
-    }));
-    const onDate = assignments.length
-      ? resolveAssignmentsOn(assignments, iso)
-      : [];
-    let changed = false;
-    const next: typeof replacement = [];
-    for (const g of groups.values()) {
-      const wanted = g.replacedProfileId
-        ? vertretungSpans(
-            onDate.filter((s) => s.profileId === g.replacedProfileId),
-            hasStundenplan(day) ? { blocks } : null,
-          )
-        : blocks;
-      const times =
-        day.blocks.length === 0
-          ? [WHOLE_DAY]
-          : wanted.length > 0
-            ? wanted
-            : g.times;
-      if (!sameTimes(times, g.times)) changed = true;
-      for (const t of times) {
-        next.push({
-          substituteProfileId: g.substituteProfileId,
-          replacedProfileId: g.replacedProfileId,
-          date: isoToDate(iso),
-          startTime: t.start,
-          endTime: t.end,
-        });
-      }
-    }
-    if (!changed) continue;
-    dates.push(isoToDate(iso));
-    replacement.push(...next);
+  if (planned.spans.length === 0 && !planned.unknown) {
+    throw new UserError(
+      "Laut Stundenplan gibt es an diesem Tag nichts zu vertreten.",
+    );
   }
-  if (dates.length === 0) return;
-
-  await replaceVertretungBlocks(childId, dates, replacement, tx);
+  if (v.startTime !== null && v.endTime !== null && !planned.unknown) {
+    const beyond = subtractSpans(
+      [{ start: v.startTime, end: v.endTime }],
+      planned.spans,
+    );
+    if (beyond.length > 0) {
+      throw new UserError(
+        `Die Zeit ${v.startTime}–${v.endTime} liegt nicht ganz in der Zeit der vertretenen Schulbegleitung (${spanText(planned.spans)}).`,
+      );
+    }
+  }
+  const taken = stored.find(
+    (other) =>
+      other.id !== v.id &&
+      other.replacedProfileId === replacedProfileId &&
+      windowsOverlap(toWindow(other), toWindow(v)),
+  );
+  if (taken) {
+    throw new UserError(
+      taken.startTime !== null && taken.endTime !== null
+        ? `Für diese Schulbegleitung gibt es an diesem Tag schon eine Vertretung von ${taken.startTime} bis ${taken.endTime}.`
+        : "Für diese Schulbegleitung gibt es an diesem Tag schon eine Vertretung.",
+    );
+  }
 }
+
+const SELF_REPLACED = "Eine Schulbegleitung kann sich nicht selbst vertreten.";
 
 function childFieldsFromCreate(input: CreateChildInput) {
   return {
@@ -813,7 +785,7 @@ export const ChildrenFacade = {
     let reference: { blocks: Span[] } | null;
     if (parsed.scope === "day") {
       const day = resolveDay(schedule.versions, schedule.days, date);
-      reference = hasStundenplan(day) ? { blocks: toSpans(day.blocks) } : null;
+      reference = scheduleOf(day);
     } else {
       reference = hasVersionOn(schedule.versions, date)
         ? {
@@ -824,7 +796,7 @@ export const ChildrenFacade = {
           }
         : null;
     }
-    const fit = fitToSchedule(toSpans(blocks), reference);
+    const fit = fitToSchedule(blocks.map(toWindow), reference);
     if (fit.outside.length > 0) {
       const times = fit.outside.map((w) => `${w.start}–${w.end}`).join(", ");
       const where =
@@ -844,7 +816,6 @@ export const ChildrenFacade = {
     await runInChildTransaction(childId, async (tx) => {
       if (parsed.scope === "day") {
         await setAssignmentDay({ childId, profileId, date, blocks }, tx);
-        await syncVertretungen(tx, childId, { dates: [date] });
         return;
       }
       await saveAssignmentPlanVersion(
@@ -857,7 +828,6 @@ export const ChildrenFacade = {
         },
         tx,
       );
-      await syncVertretungen(tx, childId, { from: date });
     });
     return result;
   },
@@ -872,7 +842,6 @@ export const ChildrenFacade = {
         parsed.date,
         tx,
       );
-      await syncVertretungen(tx, parsed.childId, { dates: [parsed.date] });
     });
   },
 
@@ -958,7 +927,6 @@ export const ChildrenFacade = {
         if (!first && sameBlocks(blocks, current?.blocks ?? [])) continue;
         await savePlanVersion({ childId, weekday, validFrom, blocks }, tx);
       }
-      await syncVertretungen(tx, childId, { from: validFrom });
     });
   },
 
@@ -984,7 +952,6 @@ export const ChildrenFacade = {
     }
     await runInChildTransaction(parsed.childId, async (tx) => {
       await setScheduleDay(parsed, tx);
-      await syncVertretungen(tx, parsed.childId, { dates: [parsed.date] });
     });
   },
 
@@ -995,7 +962,6 @@ export const ChildrenFacade = {
     }
     await runInChildTransaction(childId, async (tx) => {
       await deleteScheduleDay(childId, date, tx);
-      await syncVertretungen(tx, childId, { dates: [date] });
     });
   },
 
@@ -1084,109 +1050,55 @@ export const ChildrenFacade = {
   },
 
   /**
-   * Books a substitute for a child on a date. With a replaced Schulbegleiter
-   * (assigned that date; being sick is the usual reason) the Vertretung
-   * covers their Zuweisung within the Stundenplan of the date, and there is
-   * at most one per replaced Schulbegleiter and date. Without one (older
-   * callers) it covers the whole Stundenplan, or the whole day without one.
+   * Books a substitute for a Schulbegleiter assigned to the child on a date
+   * (being sick is the usual reason): for all of their time that day, or with
+   * times for a part of it. See `assertVertretungFits` for what is refused.
    */
   async createVertretung(input: VertretungInput) {
     const parsed = VertretungSchema.parse(input);
-    const { childId } = parsed;
-    const replacedProfileId = parsed.replacedProfileId ?? null;
-    const date = isoToDate(parsed.date);
-
-    const [source] = await loadScheduleSources([childId], {
-      from: date,
-      to: date,
-    });
-    const day = resolveDay(source.versions, source.days, parsed.date);
-    const blocks = day.blocks.map((b) => ({
-      start: b.startTime,
-      end: b.endTime,
-    }));
-
-    let spans: Span[];
-    if (replacedProfileId) {
-      if (replacedProfileId === parsed.substituteProfileId) {
-        throw new UserError(
-          "Eine Schulbegleitung kann sich nicht selbst vertreten.",
-        );
-      }
-      const [assignments, existing] = await Promise.all([
-        loadAssignmentSources(
-          { childIds: [childId], profileId: replacedProfileId },
-          { from: date, to: date },
-        ),
-        listVertretungRowsForSync(childId, { dates: [parsed.date] }),
-      ]);
-      const windows = resolveAssignmentsOn(assignments, parsed.date);
-      if (windows.length === 0) {
-        throw new UserError(
-          "Diese Schulbegleitung ist dem Kind an diesem Tag nicht zugewiesen.",
-        );
-      }
-      if (
-        existing.some(
-          (r) =>
-            r.replacedProfileId === replacedProfileId ||
-            r.replacedProfileId === null,
-        )
-      ) {
-        throw new UserError(
-          "Für diese Schulbegleitung gibt es an diesem Tag schon eine Vertretung.",
-        );
-      }
-      spans = vertretungSpans(windows, hasStundenplan(day) ? { blocks } : null);
-      if (spans.length === 0) {
-        throw new UserError(
-          "Laut Stundenplan gibt es an diesem Tag nichts zu vertreten.",
-        );
-      }
-    } else {
-      spans = blocks.length > 0 ? blocks : [WHOLE_DAY];
+    if (parsed.replacedProfileId === parsed.substituteProfileId) {
+      throw new UserError(SELF_REPLACED);
     }
-
-    await createVertretungBlocks({
-      childId,
-      substituteProfileId: parsed.substituteProfileId,
-      replacedProfileId,
-      date,
-      timeBlocks: spans.map((t) => ({ startTime: t.start, endTime: t.end })),
+    await runInChildTransaction(parsed.childId, async (tx) => {
+      await assertVertretungFits(tx, parsed);
+      await createVertretung({ ...parsed, date: isoToDate(parsed.date) }, tx);
     });
   },
 
   /**
-   * Hands the Vertretungen of a date to another substitute: the one for
-   * `replacedProfileId` (null = the older one replacing everyone), or every
-   * Vertretung of the date when not given.
+   * Changes who covers a Vertretung, or when. Unchanged times are not checked
+   * again: another substitute can be named even when the plan has changed
+   * since.
    */
-  async updateVertretung(
-    childId: string,
-    date: string,
-    input: UpdateVertretungInput,
-    replacedProfileId?: string | null,
-  ) {
+  async updateVertretung(id: string, input: UpdateVertretungInput) {
     const parsed = UpdateVertretungSchema.parse(input);
-    await updateVertretungSubstituteForDate(
-      childId,
-      parseValidIsoDate(date),
-      parsed.substituteProfileId,
-      ReplacedProfileIdSchema.parse(replacedProfileId),
-    );
+    const childId = (await findVertretung(id))?.childId;
+    if (!childId) throw new UserError(VERTRETUNG_NOT_FOUND);
+    await runInChildTransaction(childId, async (tx) => {
+      const stored = await findVertretung(id, tx);
+      if (!stored) throw new UserError(VERTRETUNG_NOT_FOUND);
+      if (stored.replacedProfileId === parsed.substituteProfileId) {
+        throw new UserError(SELF_REPLACED);
+      }
+      if (
+        stored.startTime !== parsed.startTime ||
+        stored.endTime !== parsed.endTime
+      ) {
+        await assertVertretungFits(tx, {
+          id,
+          childId,
+          date: formatIsoDateUtc(stored.date),
+          replacedProfileId: stored.replacedProfileId,
+          startTime: parsed.startTime,
+          endTime: parsed.endTime,
+        });
+      }
+      await updateVertretung(id, parsed, tx);
+    });
   },
 
-  /** Deletes Vertretungen of a date, chosen as in `updateVertretung`. */
-  async deleteVertretung(
-    childId: string,
-    date: string,
-    replacedProfileId?: string | null,
-  ) {
-    await deleteVertretungByChildAndDate(
-      childId,
-      parseValidIsoDate(date),
-      ReplacedProfileIdSchema.parse(replacedProfileId),
-    );
+  async deleteVertretung(id: string) {
+    await deleteVertretung(id);
   },
 
   /**
@@ -1197,11 +1109,14 @@ export const ChildrenFacade = {
    * the latter, `substituteOnlyDays` holds the dates of their Vertretungen: the
    * Schulbegleiter gets nothing beyond what the Vertretung itself needs (no
    * Stundenplan; absences or holidays only on those dates).
-   * `assignedChildIdsByDate` lists the assigned children of each date.
+   * `assignedChildIdsByDate` lists the assigned children of each date. Each
+   * planned Vertretung comes with the time it covers (`spans`, by Stundenplan
+   * block); none = the time is not known, or the plan has nothing to cover
+   * any more, but the substitute keeps the day.
    */
   async getAssignedChildrenForUser(userId: string, from: Date, to: Date) {
     const lastDay = new Date(to.getTime() - 24 * 60 * 60 * 1000);
-    const [sources, vertretungen, reportedEntries] = await Promise.all([
+    const [sources, stored, reportedEntries] = await Promise.all([
       loadAssignmentSources({ userId }, { from, to: lastDay }),
       listVertretungenForUserAsSubstitute(userId, from, to),
       listReportedVertretungen({ userId }, from, lastDay),
@@ -1209,6 +1124,28 @@ export const ChildrenFacade = {
     const reported = reportedEntries.flatMap(({ child, childId, ...entry }) =>
       child && childId ? [{ ...entry, child, childId }] : [],
     );
+
+    const coveredChildIds = [...new Set(stored.map((v) => v.childId))];
+    const [schedules, teams] = await Promise.all([
+      loadScheduleSources(coveredChildIds, { from, to: lastDay }),
+      loadAssignmentSources(
+        { childIds: coveredChildIds },
+        { from, to: lastDay },
+      ),
+    ]);
+    const vertretungen = stored.map((v) => {
+      const date = formatIsoDateUtc(v.date);
+      const day = coverageOn(
+        {
+          schedule: schedules.find((s) => s.childId === v.childId)!,
+          assignments: teams.filter((t) => t.childId === v.childId),
+          vertretungen: [{ ...toCoverVertretung(v), date }],
+        },
+        date,
+      );
+      const spans = day.coverers.find((c) => c.vertretung)?.spans ?? [];
+      return { ...v, spans: splitByBlocks(spans, day.schedule) };
+    });
 
     const assignedChildIdsByDate: Record<string, string[]> = {};
     for (const slot of resolveAssignmentRange(
@@ -1244,14 +1181,6 @@ export const ChildrenFacade = {
       substituteOnlyDays,
       assignedChildIdsByDate,
     };
-  },
-
-  async listVertretungenForUserAsSubstitute(
-    userId: string,
-    from: Date,
-    to: Date,
-  ) {
-    return listVertretungenForUserAsSubstitute(userId, from, to);
   },
 
   /**
@@ -1708,48 +1637,59 @@ export const ChildrenFacade = {
   },
 
   /**
-   * The plans of the children a Schulbegleiter works with in a range
-   * (inclusive): the children (assigned on a date of it, or covered by a
-   * Vertretung in it), their Stundenplan per date — only dates that have
-   * one; a date with no blocks means no school that day — and this
-   * Schulbegleiter's Zuweisung windows per date (`slots`), and the
-   * Vertretungen reported for the children (`reported`). For the admin's
-   * Schulbegleiter calendar (use case get-school-assistant-week).
+   * The children a Schulbegleiter works with in a range (inclusive), assigned
+   * on a date of it or covered by a Vertretung in it, and when: `days` has
+   * each of those dates with the time planned for them (by Stundenplan
+   * block), `replaced` when Vertretungen take over all of it, `timeUnknown`
+   * when the child has no Stundenplan to say when. `reported` are the
+   * Vertretungen reported for the children. For the admin's Schulbegleiter
+   * calendar (use case get-school-assistant-week).
    */
   async getChildrenPlanForSchoolAssistant(
     profileId: string,
     from: Date,
     to: Date,
   ) {
-    const fromIso = formatIsoDateUtc(from);
-    const toIso = formatIsoDateUtc(to);
-    const [candidates, assignmentSources] = await Promise.all([
-      listChildrenPlanForProfile(profileId, from, to),
-      loadAssignmentSources({ profileId }, { from, to }),
+    const range = { from, to };
+    const candidates = await listChildrenPlanForProfile(profileId, from, to);
+    const childIds = candidates.map((c) => c.id);
+    const [schedules, assignments, reported] = await Promise.all([
+      loadScheduleSources(childIds, range),
+      loadAssignmentSources({ childIds }, range),
+      listReportedVertretungen({ childIds }, from, to),
     ]);
-    // This Schulbegleiter's Zuweisung windows per date of the range.
-    const slots = resolveAssignmentRange(assignmentSources, fromIso, toIso);
-    const assigned = new Set(slots.map((s) => s.childId));
-    // A child is in the week when assigned on one of its dates or covered
-    // by a Vertretung in it.
-    const children = candidates.filter(
-      (c) =>
-        assigned.has(c.id) ||
-        c.vertretungen.some((v) => v.substituteProfileId === profileId),
-    );
-    const sources = await loadScheduleSources(
-      children.map((c) => c.id),
-      { from, to },
-    );
-    const schedule = resolveRangeDays(sources, fromIso, toIso);
-    // Someone else reported a Vertretung for the child: their entry counts
-    // as cover for its times, like a planned one.
-    const reported = await listReportedVertretungen(
-      { childIds: children.map((c) => c.id) },
-      from,
-      to,
-    );
-    return { children, schedule, slots, reported };
+    const dates = eachIsoDate(formatIsoDateUtc(from), formatIsoDateUtc(to));
+
+    const children = candidates.flatMap(({ vertretungen, ...child }) => {
+      const plan = {
+        schedule: schedules.find((s) => s.childId === child.id)!,
+        assignments: assignments.filter((a) => a.childId === child.id),
+        vertretungen: vertretungen.map((v) => ({
+          ...toCoverVertretung(v),
+          date: formatIsoDateUtc(v.date),
+        })),
+      };
+      const days = dates.flatMap((date) => {
+        const { coverers, schedule } = coverageOn(plan, date);
+        const own = coverers.filter((c) => c.profileId === profileId);
+        if (own.length === 0) return [];
+        return [
+          {
+            date,
+            planned: own.flatMap((c) =>
+              splitByBlocks(c.spans, schedule).map((span) => ({
+                ...span,
+                vertretung: c.role === "substitute",
+              })),
+            ),
+            replaced: own.every((c) => c.replaced),
+            timeUnknown: own.some((c) => c.timeUnknown),
+          },
+        ];
+      });
+      return days.length > 0 ? [{ ...child, days }] : [];
+    });
+    return { children, reported };
   },
 
   /**

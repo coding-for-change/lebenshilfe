@@ -144,6 +144,12 @@ const timeRange = z
     message: "Das Ende eines Blocks muss nach dem Beginn liegen.",
   });
 
+/** A time window, or "Ganzer Tag": both times null, the whole Stundenplan. */
+const windowRange = z.union([
+  z.object({ startTime: z.null(), endTime: z.null() }),
+  timeRange,
+]);
+
 /** Blocks of one day must not overlap (they are drawn as separate blocks). */
 function noOverlap(
   blocks: { startTime: string; endTime: string }[],
@@ -197,8 +203,8 @@ export type DayScheduleInput = z.infer<typeof DayScheduleSchema>;
 /**
  * The Zuweisung of one Schulbegleiter with a child on a date: all their
  * windows of that date (none = not there). "day" changes that date only;
- * "from" changes that weekday in every week from the date on. A window of
- * 00:00–23:59 means the whole Stundenplan.
+ * "from" changes that weekday in every week from the date on. A window
+ * without times ("Ganzer Tag") means the whole Stundenplan, and stands alone.
  */
 export const AssignmentChangeSchema = z
   .object({
@@ -206,9 +212,22 @@ export const AssignmentChangeSchema = z
     profileId: z.string().min(1),
     date: isoDateSchema,
     scope: z.enum(["day", "from"]),
-    blocks: z.array(timeRange).max(10),
+    blocks: z.array(windowRange).max(10),
   })
-  .superRefine((change, ctx) => noOverlap(change.blocks, ctx));
+  .superRefine((change, ctx) => {
+    const timed = change.blocks.flatMap(({ startTime, endTime }) =>
+      startTime !== null && endTime !== null ? [{ startTime, endTime }] : [],
+    );
+    if (timed.length < change.blocks.length && change.blocks.length > 1) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "„Ganzer Tag“ lässt sich nicht mit weiteren Zeiten an diesem Tag verbinden.",
+      });
+      return;
+    }
+    noOverlap(timed, ctx);
+  });
 export type AssignmentChangeInput = z.infer<typeof AssignmentChangeSchema>;
 
 /** One Schulbegleiter's Zuweisung with a child on a date. */
@@ -248,32 +267,50 @@ export type UpdateAbsenceNoteInput = z.infer<typeof UpdateAbsenceNoteSchema>;
 export const SUBSTITUTE_REQUIRED = "Bitte den Vertreter wählen.";
 const substituteProfileId = z.string().min(1, SUBSTITUTE_REQUIRED);
 
-export const VertretungSchema = z.object({
-  childId: z.string().min(1),
-  substituteProfileId,
-  /**
-   * The Schulbegleiter replaced that date. Without one (older data) the
-   * Vertretung replaces everyone assigned that day.
-   */
-  replacedProfileId: z.string().min(1).nullable().optional(),
-  date: isoDateSchema,
-  // startTime / endTime are NOT provided by the caller: they are the
-  // replaced Schulbegleiter's Zuweisung within the Stundenplan of the date
-  // (see vertretungSpans), or the whole Stundenplan without one.
-});
-export type VertretungInput = z.infer<typeof VertretungSchema>;
+/** When a Vertretung covers; both null = all of the replaced person's time. */
+const vertretungTime = {
+  startTime: startTime.nullable().default(null),
+  endTime: endTime.nullable().default(null),
+};
+function validVertretungTime(
+  v: { startTime: string | null; endTime: string | null },
+  ctx: z.RefinementCtx,
+) {
+  if (v.startTime === null && v.endTime === null) return;
+  if (v.startTime === null || v.endTime === null) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Bitte Beginn und Ende angeben.",
+    });
+  } else if (!endsAfterStart(v.startTime, v.endTime)) {
+    ctx.addIssue({ code: "custom", message: END_NOT_AFTER_START_ERROR });
+  }
+}
+
+export const VertretungSchema = z
+  .object({
+    childId: z.string().min(1),
+    date: isoDateSchema,
+    /** Whom it replaces: someone assigned to the child that date. */
+    replacedProfileId: z.string().min(1, "Bitte wählen, wer vertreten wird."),
+    substituteProfileId,
+    ...vertretungTime,
+  })
+  .superRefine(validVertretungTime);
+export type VertretungInput = z.input<typeof VertretungSchema>;
 
 /**
- * Which Vertretung of a date to change or delete: the one for a replaced
- * Schulbegleiter, null = the older one replacing everyone, not given = all.
+ * A change of a Vertretung: who covers, and when. The times are not optional:
+ * left out, they must not turn a part of the day into the whole time.
  */
-export const ReplacedProfileIdSchema = z.string().min(1).nullable().optional();
-
-export const UpdateVertretungSchema = z.object({
-  // Only the substitute can be changed; the times follow the Zuweisung.
-  substituteProfileId,
-});
-export type UpdateVertretungInput = z.infer<typeof UpdateVertretungSchema>;
+export const UpdateVertretungSchema = z
+  .object({
+    substituteProfileId,
+    startTime: startTime.nullable(),
+    endTime: endTime.nullable(),
+  })
+  .superRefine(validVertretungTime);
+export type UpdateVertretungInput = z.input<typeof UpdateVertretungSchema>;
 
 // Kinder-Wizard UI state types — kept here per AGENTS.md ("Zod schemas and TS types").
 
@@ -505,7 +542,7 @@ export type ChildDeletionSummary = {
   assignments: number;
   scheduleEntries: number;
   sickDays: number;
-  /** Planned Vertretungen: one per substitute and day, however many time blocks. */
+  /** Planned Vertretungen. */
   vertretungen: number;
   requests: { total: number; open: number };
   /** False only when nothing but the child itself is stored. */

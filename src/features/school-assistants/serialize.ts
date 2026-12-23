@@ -55,30 +55,15 @@ export type SerializedSchoolAssistantWeek = {
     name: string;
     schoolName: string | null;
     holidays: { name: string | null; startDate: string; endDate: string }[];
-    /**
-     * The child's Stundenplan per date of the week (weekly plan or the day's
-     * own) — only dates that have one. No blocks = no school that day.
-     */
-    scheduleDays: {
+    /** The dates of the week this Schulbegleiter is planned with the child. */
+    days: {
       date: string;
-      blocks: { startTime: string; endTime: string }[];
-    }[];
-    /**
-     * This Schulbegleiter's Zuweisung windows with the child per date of
-     * the week (00:00–23:59 = the whole Stundenplan).
-     */
-    slots: { date: string; startTime: string; endTime: string }[];
-    vertretungen: {
-      date: string;
-      startTime: string;
-      endTime: string;
-      /** true = this Schulbegleiter covers; false = someone else does. */
-      bySelf: boolean;
-      /**
-       * Someone else's Vertretung that replaces this Schulbegleiter (or,
-       * older data, everyone assigned that day).
-       */
-      replacesSelf: boolean;
+      /** Their time, by Stundenplan block; as substitute or as assigned. */
+      planned: { start: string; end: string; vertretung: boolean }[];
+      /** Vertretungen take over all of their time. */
+      replaced: boolean;
+      /** The child has no Stundenplan that says when. */
+      timeUnknown: boolean;
     }[];
     /** Times someone else reported a Vertretung for (their entry). */
     reported: { date: string; startTime: string; endTime: string }[];

@@ -5,6 +5,8 @@ import { getMapDataForDate } from "@/app/admin/map/actions";
 import { actAs, type TestUser } from "../session";
 import { describeInEachTimeZone } from "../time-zone";
 import {
+  createSchedule,
+  createVertretung,
   asText,
   assign,
   createAbsence,
@@ -88,8 +90,6 @@ describeDb("admin map: getMapDataForDate", () => {
                   {
                     profileId: profile.id,
                     name: profile.name,
-                    startTime: "08:00",
-                    endTime: "12:00",
                   },
                 ],
               },
@@ -134,23 +134,40 @@ describeDb("admin map: getMapDataForDate", () => {
 
     expect(children).toHaveLength(1);
     expect(
-      children[0].assistants.sort((a, b) =>
-        a.startTime.localeCompare(b.startTime),
-      ),
-    ).toEqual([
-      {
-        profileId: first.profile.id,
-        name: first.profile.name,
-        startTime: "08:00",
-        endTime: "12:00",
-      },
-      {
-        profileId: second.profile.id,
-        name: second.profile.name,
-        startTime: "09:00",
-        endTime: "13:00",
-      },
-    ]);
+      children[0].assistants.map((a) => `${a.profileId} ${a.name}`).sort(),
+    ).toEqual(
+      [first, second].map((a) => `${a.profile.id} ${a.profile.name}`).sort(),
+    );
+  });
+
+  it("shows the substitute instead of someone replaced all day, and both when they share it", async () => {
+    const park = await school("Schule am Park");
+    const regular = await createSchoolAssistant();
+    const substitute = await createSchoolAssistant();
+    const mia = await child("Mia", "Beispiel", { schoolId: park.id });
+    await createSchedule(mia.id);
+    await assign(mia.id, regular.profile.id, 0);
+    const vertretung = await createVertretung(mia.id, substitute.profile.id, {
+      date: MON,
+      replacedProfileId: regular.profile.id,
+      startTime: null,
+      endTime: null,
+    });
+    actAs(admin);
+    const shown = async () =>
+      ok(await getMapDataForDate(MON))
+        .schools[0].children[0].assistants.map((a) => a.profileId)
+        .sort();
+
+    expect(await shown()).toEqual([substitute.profile.id]);
+
+    await prisma.vertretung.update({
+      where: { id: vertretung.id },
+      data: { startTime: "08:00", endTime: "10:00" },
+    });
+    expect(await shown()).toEqual(
+      [regular.profile.id, substitute.profile.id].sort(),
+    );
   });
 
   it("shows the Zuweisung of the date: the version in effect and one-day changes", async () => {
@@ -186,8 +203,6 @@ describeDb("admin map: getMapDataForDate", () => {
       {
         profileId: second.profile.id,
         name: second.profile.name,
-        startTime: "10:00",
-        endTime: "11:00",
       },
     ]);
   });

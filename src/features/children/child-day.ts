@@ -5,10 +5,12 @@ import {
   missingEntrySpans,
   overlaps,
   toMin,
+  unionSpans,
   type DayTint as CalendarTint,
   type Fill,
   type Span,
 } from "@/lib/calendar-fill";
+import { coverDay, toCoverVertretung, toWindow } from "@/lib/assignments";
 import type { DayBlock } from "@/lib/schedule";
 import type {
   SerializedAssignment,
@@ -104,12 +106,6 @@ export function buildChildDay(input: Input): ChildDay {
   const isSick = (userId: string | null) =>
     userId !== null && input.sickUserIds.has(userId);
   const noWorkPlanned = input.absent || input.holiday;
-  const replacesAll = input.vertretungen.some(
-    (v) => v.replacedProfileId === null,
-  );
-  const replaced = new Set(input.vertretungen.map((v) => v.replacedProfileId));
-  const isReplaced = (profileId: string) =>
-    replacesAll || replaced.has(profileId);
 
   const entries: EntryView[] = input.entries.flatMap((e) =>
     e.startTime && e.endTime
@@ -131,32 +127,48 @@ export function buildChildDay(input: Input): ChildDay {
 
   const blocks = noWorkPlanned ? [] : input.blocks;
   const home = homeBlocks(entries, blocks);
+  const person = new Map(
+    [
+      ...input.assignments.map((a) => ({
+        id: a.profileId,
+        userId: a.userId,
+        name: a.userName,
+      })),
+      ...input.vertretungen.map((v) => ({
+        id: v.substituteProfileId,
+        userId: v.substituteUserId,
+        name: v.substituteUserName,
+      })),
+    ].map((p) => [p.id, p]),
+  );
+  // Who is there when. Only the time someone is there for is covered: a
+  // window over part of a block leaves the rest without Zuweisung.
+  const dayCoverers = coverDay({
+    schedule: {
+      blocks: blocks.map((b) => ({ start: b.startTime, end: b.endTime })),
+    },
+    slots: input.assignments.map((a) => ({
+      profileId: a.profileId,
+      ...toWindow(a),
+    })),
+    vertretungen: input.vertretungen.map(toCoverVertretung),
+    sickProfileIds: new Set(
+      [...person.values()].filter((p) => isSick(p.userId)).map((p) => p.id),
+    ),
+  }).coverers;
+
   const planBoxes: PlanBox[] = blocks.map((block) => {
     const span = { start: block.startTime, end: block.endTime };
-    // A Vertretung replaces the Schulbegleiter it names (an older one
-    // without a name replaces everyone); the substitute covers that time.
-    // A sick Schulbegleiter or substitute covers nothing. Only the time
-    // someone is there for is covered: a window over part of the block
-    // leaves the rest without Zuweisung.
-    const covering: (Span & Coverer)[] = [
-      ...input.assignments
-        .filter((a) => !isReplaced(a.profileId) && !isSick(a.userId))
-        .map((a) => ({
-          start: a.startTime,
-          end: a.endTime,
-          name: a.userName,
-          vertretung: false,
+    const inBlock = dayCoverers
+      .filter((c) => !c.sick)
+      .flatMap((c) =>
+        c.spans.map((s) => ({
+          ...s,
+          name: person.get(c.profileId)!.name,
+          vertretung: c.role === "substitute",
         })),
-      ...input.vertretungen
-        .filter((v) => !isSick(v.substituteUserId))
-        .map((v) => ({
-          start: v.startTime,
-          end: v.endTime,
-          name: v.substituteUserName,
-          vertretung: true,
-        })),
-    ];
-    const inBlock = covering.filter((c) => overlaps(c, span));
+      )
+      .filter((c) => overlaps(c, span));
     const coverers: Coverer[] = [
       ...new Map(
         inBlock.map((c) => [
@@ -168,52 +180,26 @@ export function buildChildDay(input: Input): ChildDay {
     const blockEntries = entries.filter((e) => overlaps(e, span));
     const fills = fillPlanBlock(span, inBlock, blockEntries, input.pastUntil);
 
+    // A substitute replacing two people is one person here.
     const people = new Map<string, BlockPerson>();
     const accounts = new Map<string, string | null>();
-    const addPerson = (
-      key: string,
-      userId: string | null,
-      name: string,
-      vertretung: boolean,
-      window: Span,
-      out: BlockPerson["out"],
-    ) => {
-      const within = intersectSpans([window], [span]);
-      if (within.length === 0) return;
-      const person = people.get(key) ?? {
+    for (const c of dayCoverers) {
+      const there = intersectSpans(c.spans, [span]);
+      const taken = intersectSpans(c.takenOver, [span]);
+      if (there.length === 0 && taken.length === 0) continue;
+      const { name, userId } = person.get(c.profileId)!;
+      const key = `${c.role}|${c.profileId}`;
+      people.set(key, {
         name,
-        vertretung,
-        spans: [],
-        out,
+        vertretung: c.role === "substitute",
+        spans: unionSpans([
+          ...(people.get(key)?.spans ?? []),
+          ...(there.length > 0 ? there : taken),
+        ]),
+        out: there.length === 0 ? "vertreten" : c.sick ? "krank" : null,
         missing: [],
-      };
-      person.spans.push(...within);
-      people.set(key, person);
+      });
       accounts.set(key, userId);
-    };
-    for (const a of input.assignments) {
-      addPerson(
-        `a|${a.profileId}`,
-        a.userId,
-        a.userName,
-        false,
-        { start: a.startTime, end: a.endTime },
-        isReplaced(a.profileId)
-          ? "vertreten"
-          : isSick(a.userId)
-            ? "krank"
-            : null,
-      );
-    }
-    for (const v of input.vertretungen) {
-      addPerson(
-        `v|${v.substituteProfileId}`,
-        v.substituteUserId,
-        v.substituteUserName,
-        true,
-        { start: v.startTime, end: v.endTime },
-        isSick(v.substituteUserId) ? "krank" : null,
-      );
     }
 
     return {
@@ -228,7 +214,6 @@ export function buildChildDay(input: Input): ChildDay {
         );
         return {
           ...p,
-          spans: p.spans.sort((x, y) => x.start.localeCompare(y.start)),
           // Someone who is there and can record: what of their time is
           // over without an entry of their own, even if someone else's
           // entry fills the block. Only a reported Vertretung stands in.

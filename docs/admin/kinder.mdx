@@ -94,7 +94,8 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
   <Accordion title="Einsätze (Zuweisungen)">
     Ein Einsatz verbindet ein Kind mit einer Schulbegleitung – pro Wochentag, mit einem
     oder mehreren Zeitfenstern. **Ganzer Tag** heißt: die Schulbegleitung begleitet das Kind
-    über den ganzen Stundenplan des Tages.
+    über den ganzen Stundenplan des Tages. Hat das Kind noch keinen Stundenplan, zeigt die App
+    dafür „Zeit nicht bekannt“.
 
     **Anlegen:** Im Reiter **Kalender** öffnet das **+** unter einem Tag die Auswahl;
     wählen Sie **Zuweisung**, die Schulbegleitung und – ohne **Ganzer Tag** – die Zeiten.
@@ -141,22 +142,27 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     krank ist, ist kein Einsatz geplant – der Stundenplan ist dort ausgeblendet und lässt sich
     nicht ändern.
 
-    Vertretungen passen ihre Zeiten automatisch an, wenn sich Stundenplan oder Zuweisung
-    an ihrem Datum ändern.
+    Vertretungen folgen automatisch, wenn sich Stundenplan oder Zuweisung an ihrem Datum
+    ändern. Gibt es danach an dem Tag nichts mehr zu vertreten, bleibt die Vertretung stehen
+    und erscheint grau.
   </Accordion>
   <Accordion title="Vertretungen">
     Eine Vertretung ersetzt an einem Tag **eine** Schulbegleitung, meist weil sie krank ist.
     Im Reiter **Kalender** öffnet das **+** unter dem Tag die Auswahl; wählen Sie
     **Vertretung**, dann, **wer vertreten wird** (krank gemeldete sind markiert und stehen
-    vorne), und **wer vertritt**. Die Vertretung übernimmt die Zeiten der vertretenen
+    vorne), und **wer vertritt**. **Die ganze Zeit** übernimmt alle Zeiten der vertretenen
     Schulbegleitung innerhalb des Stundenplans – das Fenster zeigt sie vorab. Liegt die
     Zuweisung an diesem Tag außerhalb des Stundenplans, gibt es nichts zu vertreten.
 
-    Je vertretener Schulbegleitung gibt es pro Tag eine Vertretung; wer schon vertreten wird,
-    ist ausgegraut. Im Tageskopf ist die vertretene Schulbegleitung durchgestrichen, die
-    Vertretung steht in Orange daneben. Ein Klick darauf zeigt, wen sie vertritt, und lässt
-    Sie die vertretende Person wechseln oder die Vertretung löschen. Ältere Vertretungen ohne
-    vertretene Person gelten für alle an diesem Tag Zugewiesenen.
+    **Nur einen Teil vertreten:** Entfernen Sie den Haken bei **Die ganze Zeit** und geben Sie
+    **Von** und **Bis** an. Die vertretene Schulbegleitung ist dann für den Rest weiter
+    eingeplant. So können sich auch zwei Personen einen Tag teilen: eine von 08:00 bis 10:00,
+    die andere von 10:00 bis 12:00. Für dieselbe Zeit gibt es nur eine Vertretung.
+
+    Wer schon ganz vertreten wird, ist ausgegraut. Im Tageskopf ist diese Schulbegleitung
+    durchgestrichen, die Vertretung steht in Orange daneben. Ein Klick darauf zeigt, wen sie
+    vertritt, und lässt Sie die vertretende Person und die Zeit ändern oder die Vertretung
+    löschen.
   </Accordion>
   <Accordion title="Fehlzeiten">
     Krankheits- und Abwesenheitstage. Diese können Schulbegleitungen selbst melden – die
@@ -218,13 +224,13 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
 
     Unter **Mitarbeiter** ist schon die Schulbegleitung ausgewählt, die laut Plan des Kindes
     an dem Tag des Eintrags eingeteilt ist: Ist für diesen Tag eine Vertretung eingetragen,
-    die vertretende Person, sonst die Schulbegleitung, die dem Kind an diesem Wochentag
+    die vertretende Person, sonst die Schulbegleitung, die dem Kind an diesem Tag
     zugewiesen ist. Sind an dem Tag mehrere Personen eingeteilt, zum Beispiel vormittags und
-    nachmittags verschiedene, ist niemand ausgewählt. Ist an dem Tag niemand eingeteilt,
+    nachmittags verschiedene oder eine Vertretung nur für einen Teil des Tages, ist niemand
+    ausgewählt. Ist an dem Tag niemand eingeteilt,
     wird die Schulbegleitung ausgewählt, wenn das Kind nur eine hat. Eine Schulbegleitung mit
-    offener Einladung wird nie vorausgewählt. Die Vorauswahl folgt dem aktuellen Plan des
-    Kindes, auch für frühere Tage. Prüfen Sie bei einem Eintrag für einen früheren Tag deshalb
-    die Person, zum Beispiel wenn die Schulbegleitung seitdem gewechselt hat. Die
+    offener Einladung wird nie vorausgewählt. Die Vorauswahl folgt dem Plan des Tages, auch
+    bei früheren Tagen. Die
     Schulbegleitungen eines Pools werden nicht vorausgewählt, weil ein Pool mehrere hat: Bei
     einem Kind im Pool ist nur dann jemand ausgewählt, wenn das Kind eigene Zuweisungen oder
     Vertretungen hat. Die Uhrzeiten füllen Sie selbst aus.
@@ -316,8 +322,8 @@ vermerkt. Die Schaltfläche sehen nur Hauptadmins.
 zeigt, was mit dem Kind geschieht:
 
 - **Mit dem Kind werden gelöscht:** seine Zuweisungen, Stundenplan-Einträge, Krankheitstage
-  und geplanten Vertretungen, jeweils mit ihrer Anzahl. Eine Vertretung zählt einmal je
-  Schulbegleitung und Tag, auch wenn sie mehrere Zeitblöcke hat.
+  und geplanten Vertretungen, jeweils mit ihrer Anzahl. Teilen sich zwei Vertretungen einen
+  Tag, zählen beide.
 - **Bleiben gespeichert, gehören danach aber zu keinem Kind mehr:** die Einträge des Kindes
   (auch gelöschte, mit ihren Unterschriften) und die Anträge auf Vertretung oder indirekte
   Leistung, die ihm zugeordnet sind. In der Historie des Kindes und in einem Einsatznachweis

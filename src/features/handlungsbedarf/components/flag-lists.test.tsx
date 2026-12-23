@@ -16,12 +16,27 @@ import type { ProblemFlag } from "../schemas";
 // The Server Action that deletes an entry: a mock that returns an
 // ActionResult like the real one.
 const deleteWorkEvent = vi.hoisted(() => vi.fn());
+const createVertretung = vi.hoisted(() => vi.fn());
+const updateVertretung = vi.hoisted(() => vi.fn());
 vi.mock("@/features/children/actions", () => ({
-  createVertretungAction: vi.fn(),
+  createVertretungAction: createVertretung,
+  updateVertretungAction: updateVertretung,
   deleteWorkEventAsAdminAction: deleteWorkEvent,
 }));
 vi.mock("@/features/children", () => ({
-  SchoolAssistantCombobox: () => null,
+  // One button per person it offers.
+  SchoolAssistantCombobox: (props: {
+    options: { id: string; name: string }[];
+    onChange: (id: string) => void;
+  }) =>
+    props.options.map((o) => (
+      <button
+        key={o.id}
+        onClick={() => props.onChange(o.id)}
+      >
+        {o.name}
+      </button>
+    )),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -42,12 +57,18 @@ function sickFlags(date: string): SickFlag[] {
       ...child,
       sbUserId: "u1",
       sbName: "Anna Adler",
+      sbProfileId: "p1",
     },
     {
       kind: "SUBSTITUTE_ALSO_SICK",
       ...child,
       substituteUserId: "u2",
       substituteName: "Ben Kurz",
+      vertretungId: "v1",
+      replacedProfileId: "p1",
+      replacedName: "Anna Adler",
+      startTime: "08:00",
+      endTime: "10:00",
     },
     {
       kind: "CHILD_ABSENT_BUT_WORK_BOOKED",
@@ -81,7 +102,7 @@ describe("SickFlagsList", () => {
 
     expect(hints()).toEqual([
       "Schulbegleiter Anna Adler war krank — keine Vertretung eingetragen.",
-      "Vertretung durch Ben Kurz, der/die selbst am gleichen Tag krank war.",
+      "Vertretung für Anna Adler durch Ben Kurz, der/die selbst am gleichen Tag krank war.",
       "Kind war krank gemeldet, aber Cem Demir hat 08:00–12:00 gebucht.",
       "Kind war krank gemeldet. Notiz: „Fieber“.",
     ]);
@@ -101,7 +122,7 @@ describe("SickFlagsList", () => {
 
     expect(hints()).toEqual([
       "Schulbegleiter Anna Adler ist krank — noch keine Vertretung eingetragen.",
-      "Vertretung durch Ben Kurz, der/die selbst am gleichen Tag krank ist.",
+      "Vertretung für Anna Adler durch Ben Kurz, der/die selbst am gleichen Tag krank ist.",
       "Kind ist als krank markiert, aber Cem Demir hat 08:00–12:00 gebucht.",
       "Kind ist krank gemeldet. Notiz: „Fieber“.",
     ]);
@@ -178,6 +199,83 @@ describe("SickFlagsList with past days", () => {
     expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual([
       "Vergangene Tage (4)",
     ]);
+  });
+});
+
+describe("SickFlagsList: arranging a Vertretung", () => {
+  const PEOPLE = [
+    { id: "p1", name: "Anna Adler" },
+    { id: "p2", name: "Ben Kurz" },
+    { id: "p3", name: "Cem Demir" },
+  ];
+
+  beforeEach(() => {
+    createVertretung.mockReset().mockResolvedValue({ ok: true, data: {} });
+    updateVertretung.mockReset().mockResolvedValue({ ok: true, data: {} });
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+  });
+
+  async function openAction(name: string) {
+    const user = userEvent.setup();
+    render(
+      <SickFlagsList
+        flags={sickFlags(TODAY)}
+        schoolAssistantOptions={PEOPLE}
+        today={TODAY}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name }));
+    return user;
+  }
+
+  it("covers all of the sick person's time, and never offers them", async () => {
+    const user = await openAction("Vertretung eintragen");
+
+    expect(
+      screen.getByText("Für die ganze Zeit von Anna Adler."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Anna Adler" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Cem Demir" }));
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(createVertretung).toHaveBeenCalledExactlyOnceWith({
+      childId: "c1",
+      date: TODAY,
+      replacedProfileId: "p1",
+      substituteProfileId: "p3",
+    });
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Vertretung eingetragen."),
+    );
+  });
+
+  it("hands a sick substitute's Vertretung to someone else, for the same time", async () => {
+    const user = await openAction("Vertretung ändern");
+
+    await user.click(screen.getByRole("button", { name: "Cem Demir" }));
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(updateVertretung).toHaveBeenCalledExactlyOnceWith("v1", {
+      substituteProfileId: "p3",
+      startTime: "08:00",
+      endTime: "10:00",
+    });
+    expect(createVertretung).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Vertretung geändert."),
+    );
+  });
+
+  it("shows the server's refusal", async () => {
+    updateVertretung.mockResolvedValue({ ok: false, error: "Schon weg." });
+    const user = await openAction("Vertretung ändern");
+
+    await user.click(screen.getByRole("button", { name: "Cem Demir" }));
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Schon weg."));
+    expect(toast.success).not.toHaveBeenCalled();
   });
 });
 

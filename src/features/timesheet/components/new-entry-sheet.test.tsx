@@ -1186,6 +1186,44 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     });
   });
 
+  it("fills in only the name of a planned Vertretung whose time is not known, and saves the typed times", async () => {
+    save.lookupVertretungPrefill.mockResolvedValue({
+      ok: true,
+      data: { matched: false },
+    });
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        { ...miaBlocks(TUESDAY)[0], startTime: null, endTime: null },
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    const start = (screen.getByLabelText(/^Start/) as HTMLInputElement).value;
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+      "Mia Vertretungskind",
+    );
+    expect(screen.getByLabelText(/^Start/)).toHaveValue(start);
+    fireEvent.change(screen.getByLabelText(/^Start/), {
+      target: { value: "08:00" },
+    });
+    fireEvent.change(screen.getByLabelText(/^Ende/), {
+      target: { value: "09:00" },
+    });
+    await sign(user);
+
+    await waitFor(() =>
+      expect(save.createVertretungRequest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          childNameText: "Mia Vertretungskind",
+          startTime: "08:00",
+          endTime: "09:00",
+        }),
+      ),
+    );
+  });
+
   type Entry = NonNullable<SheetData["events"]>[number];
   /** The Schulbegleiter's entry for Mia on Tuesday. */
   const miaEntry = (

@@ -4,8 +4,8 @@ import { prisma } from "@/lib/prisma";
 
 /**
  * The children one Schulbegleiter may work with in a range — with a
- * Zuweisung version (whether it is in effect in the range is resolved by the
- * caller), or as Vertretung in the range — with what their read-only
+ * Zuweisung (whether it applies in the range is resolved by the caller), or
+ * as Vertretung in the range — with what their read-only
  * Stundenplan needs: name, school + holidays, all Vertretungen and absences
  * in the range. No Art. 9 data (Bescheid, Bemerkung, …).
  */
@@ -19,6 +19,7 @@ export async function listChildrenPlanForProfile(
     where: {
       OR: [
         { assignmentPlans: { some: { profileId } } },
+        { assignmentDays: { some: { profileId, date: inRange } } },
         {
           vertretungen: {
             some: { substituteProfileId: profileId, date: inRange },
@@ -46,6 +47,7 @@ export async function listChildrenPlanForProfile(
       vertretungen: {
         where: { date: inRange },
         select: {
+          id: true,
           date: true,
           startTime: true,
           endTime: true,

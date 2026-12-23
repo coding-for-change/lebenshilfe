@@ -93,8 +93,6 @@ async function childWithEverything() {
   // a note only when it is opened (#420).
   const absence = await createAbsence(child.id, { date: "2026-10-26" });
   const substitute = await createSchoolAssistant();
-  // It replaces the regular Schulbegleiter; the pending one's replaces
-  // everyone (older data).
   const vertretung = await createVertretung(child.id, substitute.profile.id, {
     date: "2026-10-27",
     replacedProfileId: regular.profile.id,
@@ -102,9 +100,10 @@ async function childWithEverything() {
   // A substitute whose invitation is still open has no account yet.
   const { profile: pending } = await createInvitedSchoolAssistant();
   const pendingVertretung = await createVertretung(child.id, pending.id, {
+    replacedProfileId: regular.profile.id,
     date: "2026-10-28",
-    startTime: "09:00",
-    endTime: "11:30",
+    startTime: null,
+    endTime: null,
   });
 
   return {
@@ -243,11 +242,11 @@ describeDb("serializers of the admin pages", () => {
             substituteProfileId: f.pending.id,
             substituteUserId: null,
             substituteUserName: f.pending.name,
-            replacedProfileId: null,
-            replacedUserName: null,
+            replacedProfileId: f.regular.profile.id,
+            replacedUserName: f.regular.profile.name,
             date: "2026-10-28",
-            startTime: "09:00",
-            endTime: "11:30",
+            startTime: null,
+            endTime: null,
           },
         ],
       });

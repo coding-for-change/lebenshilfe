@@ -101,6 +101,8 @@ const child = {
   firstName: "Mia",
   lastName: "Beispiel",
   assignmentSources: [],
+  schedulePlans: [],
+  scheduleDays: [],
   vertretungen: [],
 } as unknown as SerializedChild;
 

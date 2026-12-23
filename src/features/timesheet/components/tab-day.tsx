@@ -44,6 +44,8 @@ import type {
   PendingVertretungRequestItem,
   VertretungDay,
 } from "./timesheet-shell";
+import { TIME_UNKNOWN } from "@/lib/assignments";
+import { hasKnownTime } from "../vertretung-day";
 import { childIdsForDate } from "../weekday";
 import type { AssignedChildIdsByDate } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
@@ -240,7 +242,9 @@ export function TabDay({
         });
       }
       const entry = map.get(key)!;
-      entry.timeBlocks.push({ startTime: v.startTime, endTime: v.endTime });
+      if (hasKnownTime(v)) {
+        entry.timeBlocks.push({ startTime: v.startTime, endTime: v.endTime });
+      }
     }
     for (const entry of map.values()) {
       entry.timeBlocks.sort((a, b) => a.startTime.localeCompare(b.startTime));
@@ -539,22 +543,16 @@ export function TabDay({
 
       {dayVertretungenGrouped.map((g) => {
         // Display-only billed span (±15 once per day); block times stay raw.
-        const earliest = g.timeBlocks.reduce(
-          (m, b) =>
-            timeToMinutes(b.startTime) < timeToMinutes(m) ? b.startTime : m,
-          g.timeBlocks[0].startTime,
-        );
-        const latest = g.timeBlocks.reduce(
-          (m, b) =>
-            timeToMinutes(b.endTime) > timeToMinutes(m) ? b.endTime : m,
-          g.timeBlocks[0].endTime,
-        );
-        const hint = quarterHourHint(
-          g.vorviertelstunde,
-          g.nachviertelstunde,
-          earliest,
-          latest,
-        );
+        // The blocks are sorted by start and don't overlap.
+        const hint =
+          g.timeBlocks.length > 0
+            ? quarterHourHint(
+                g.vorviertelstunde,
+                g.nachviertelstunde,
+                g.timeBlocks[0].startTime,
+                g.timeBlocks[g.timeBlocks.length - 1].endTime,
+              )
+            : null;
         return (
           <Card
             key={`${g.childId}|${g.sbRequestId ?? ""}`}
@@ -568,9 +566,11 @@ export function TabDay({
                 <p className="font-semibold text-amber-900">Vertretung</p>
                 <p className="text-sm text-amber-900/80">{g.childName}</p>
                 <p className="font-mono text-xs text-amber-700">
-                  {g.timeBlocks
-                    .map((b) => `${b.startTime}–${b.endTime}`)
-                    .join(", ")}
+                  {g.timeBlocks.length > 0
+                    ? g.timeBlocks
+                        .map((b) => `${b.startTime}–${b.endTime}`)
+                        .join(", ")
+                    : TIME_UNKNOWN}
                 </p>
                 {hint && (
                   <p className="text-xs font-medium text-amber-700">

@@ -241,6 +241,7 @@ describeDb("Handlungsbedarf", () => {
           date: MON,
           sbUserId: user.id,
           sbName: user.name,
+          sbProfileId: profile.id,
           childId: ben.id,
           childName: "Ben Muster",
         },
@@ -249,6 +250,7 @@ describeDb("Handlungsbedarf", () => {
           date: MON,
           sbUserId: user.id,
           sbName: user.name,
+          sbProfileId: profile.id,
           childId: mia.id,
           childName: "Mia Beispiel",
         },
@@ -263,12 +265,45 @@ describeDb("Handlungsbedarf", () => {
       await assign(mia.id, profile.id, 0);
       await assign(ben.id, profile.id, 0);
       await sickDay(user.id, MON);
-      await createVertretung(mia.id, substitute.profile.id, { date: MON });
-      await createVertretung(ben.id, substitute.profile.id, { date: TUE });
+      await createVertretung(mia.id, substitute.profile.id, {
+        date: MON,
+        replacedProfileId: profile.id,
+      });
+      await createVertretung(ben.id, substitute.profile.id, {
+        date: TUE,
+        replacedProfileId: profile.id,
+      });
 
       expect(
         summary(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)),
       ).toEqual([["SB_SICK_NO_SUBSTITUTE", MON, "Ben Muster"]]);
+    });
+
+    it("stays while a Vertretung covers only a part, until the rest is covered too", async () => {
+      const { user, profile } = await createSchoolAssistant();
+      const clara = await createSchoolAssistant();
+      const dan = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      await assign(mia.id, profile.id, 0); // 08:00-12:00
+      await sickDay(user.id, MON);
+      const flagged = async () =>
+        summary(await HandlungsbedarfFacade.listKrankheitFlags(WEEK));
+
+      await createVertretung(mia.id, clara.profile.id, {
+        date: MON,
+        replacedProfileId: profile.id,
+        endTime: "10:00",
+      });
+      expect(await flagged()).toEqual([
+        ["SB_SICK_NO_SUBSTITUTE", MON, "Mia Beispiel"],
+      ]);
+
+      await createVertretung(mia.id, dan.profile.id, {
+        date: MON,
+        replacedProfileId: profile.id,
+        startTime: "10:00",
+      });
+      expect(await flagged()).toEqual([]);
     });
 
     it("is cleared by a Vertretung someone reported for all of the time, not by one for a part or an ordinary entry", async () => {
@@ -442,6 +477,7 @@ describeDb("Handlungsbedarf", () => {
           date: MON,
           sbUserId: sick.user.id,
           sbName: sick.user.name,
+          sbProfileId: sick.profile.id,
           childId: mia.id,
           childName: "Mia Beispiel",
         },
@@ -454,7 +490,10 @@ describeDb("Handlungsbedarf", () => {
       const mia = await child("Mia", "Beispiel");
       await assign(mia.id, profile.id, 0);
       await sickDay(user.id, MON);
-      await createVertretung(mia.id, invited.id, { date: MON });
+      await createVertretung(mia.id, invited.id, {
+        date: MON,
+        replacedProfileId: profile.id,
+      });
 
       // No "no substitute" flag, and no "substitute also sick" either: an
       // invited Schulbegleiter has no account, so no sick day.
@@ -469,7 +508,10 @@ describeDb("Handlungsbedarf", () => {
       const mia = await child("Mia", "Beispiel");
       await assign(mia.id, regular.profile.id, 0);
       await sickDay(regular.user.id, MON);
-      await createVertretung(mia.id, substitute.profile.id, { date: MON });
+      const vertretung = await createVertretung(mia.id, substitute.profile.id, {
+        date: MON,
+        replacedProfileId: regular.profile.id,
+      });
       await sickDay(substitute.user.id, MON);
 
       expect(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)).toEqual([
@@ -480,17 +522,22 @@ describeDb("Handlungsbedarf", () => {
           childName: "Mia Beispiel",
           substituteUserId: substitute.user.id,
           substituteName: substitute.profile.name,
+          vertretungId: vertretung.id,
+          replacedProfileId: regular.profile.id,
+          replacedName: regular.profile.name,
+          startTime: "08:00",
+          endTime: "12:00",
         },
       ]);
     });
 
-    it("flags a child, day and substitute once, and only when the sick day is live and on that day", async () => {
+    it("flags each Vertretung once, and only when the sick day is live and on that day", async () => {
       const substitute = await createSchoolAssistant();
       const other = await createSchoolAssistant();
       const mia = await child("Mia", "Beispiel");
       const ben = await child("Ben", "Muster");
       const lea = await child("Lea", "Probe");
-      // Mia: two Vertretung blocks of the same substitute on Monday.
+      // Mia: two Vertretungen of the same substitute on Monday.
       await createVertretung(mia.id, substitute.profile.id, {
         date: MON,
         startTime: "08:00",
@@ -510,7 +557,10 @@ describeDb("Handlungsbedarf", () => {
 
       expect(
         summary(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)),
-      ).toEqual([["SUBSTITUTE_ALSO_SICK", MON, "Mia Beispiel"]]);
+      ).toEqual([
+        ["SUBSTITUTE_ALSO_SICK", MON, "Mia Beispiel"],
+        ["SUBSTITUTE_ALSO_SICK", MON, "Mia Beispiel"],
+      ]);
     });
   });
 
@@ -1017,6 +1067,30 @@ describeDb("Handlungsbedarf", () => {
           await HandlungsbedarfFacade.listOtherFlags(WEEK, BEFORE_WINDOWS),
         ),
       ).toEqual([["SCHEDULE_BLOCK_UNASSIGNED", MON, "Ben Muster"]]);
+    });
+
+    it("names only the part of a block nobody covers, and nothing once a Vertretung or a second Schulbegleiter fills it", async () => {
+      const anna = await createSchoolAssistant();
+      const sam = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      await createSchedule(mia.id); // Mondays 08:00-12:00
+      await assign(mia.id, anna.profile.id, 0, {
+        startTime: "08:00",
+        endTime: "10:00",
+      });
+      const open = async () =>
+        ofKind(
+          await HandlungsbedarfFacade.listOtherFlags(WEEK, BEFORE_WINDOWS),
+          "SCHEDULE_BLOCK_UNASSIGNED",
+        ).map((f) => `${f.startTime}-${f.endTime}`);
+
+      expect(await open()).toEqual(["10:00-12:00"]);
+
+      await assign(mia.id, sam.profile.id, 0, {
+        startTime: "10:00",
+        endTime: "12:00",
+      });
+      expect(await open()).toEqual([]);
     });
 
     it("follows the Zuweisung of the date: flagged once it ends or on a day the Schulbegleiter is not there", async () => {

@@ -32,8 +32,9 @@ async function runCopy() {
   }
 }
 
-const times = (blocks: { startTime: string; endTime: string }[]) =>
-  blocks.map((b) => `${b.startTime}-${b.endTime}`).sort();
+const times = (
+  blocks: { startTime: string | null; endTime: string | null }[],
+) => blocks.map((b) => `${b.startTime}-${b.endTime}`).sort();
 
 describeDb("migration to plans with a version per weekday", () => {
   beforeEach(async () => {
@@ -98,7 +99,7 @@ describeDb("migration to plans with a version per weekday", () => {
       data: [
         window(anna.id, 0, "08:00", "10:00"),
         window(anna.id, 0, "11:00", "12:00"),
-        window(anna.id, 1, "08:00", "12:00"),
+        window(anna.id, 1, "00:00", "23:59"),
         window(sam.id, 0, "10:00", "12:00"),
       ],
     });
@@ -116,7 +117,8 @@ describeDb("migration to plans with a version per weekday", () => {
       ).map((p) => [p.weekday, formatIsoDateUtc(p.validFrom), times(p.blocks)]);
     expect(await plansOf(anna.id)).toEqual([
       [0, "2000-01-01", ["08:00-10:00", "11:00-12:00"]],
-      [1, "2000-01-01", ["08:00-12:00"]],
+      // The old stand-in for "Ganzer Tag" becomes no times.
+      [1, "2000-01-01", ["null-null"]],
     ]);
     expect(await plansOf(sam.id)).toEqual([[0, "2000-01-01", ["10:00-12:00"]]]);
     expect(await prisma.childAssignment.count()).toBe(before);

@@ -90,11 +90,11 @@ function weekday(index: number): string {
   return WEEKDAYS[index] ?? String(index);
 }
 
-/** The times of a Stundenplan or Zuweisung version. */
+/** The times of a Stundenplan or Zuweisung version (null = whole day). */
 function versionTimes(
   blocks: {
-    startTime: string;
-    endTime: string;
+    startTime: string | null;
+    endTime: string | null;
     createdAt: Date;
   }[],
 ) {
@@ -110,7 +110,7 @@ function dayChange(change: {
   date: Date;
   createdAt: Date;
   updatedAt: Date;
-  blocks: { startTime: string; endTime: string }[];
+  blocks: { startTime: string | null; endTime: string | null }[];
 }) {
   return {
     datum: day(change.date),
@@ -813,7 +813,7 @@ export function assemblePersonExport(
       datum: day(vertretung.date),
       beginn: vertretung.startTime,
       ende: vertretung.endTime,
-      vertritt: vertretung.replacedProfile?.name ?? null,
+      vertritt: vertretung.replacedProfile.name,
       angelegtAm: instant(vertretung.createdAt),
     }),
   );
@@ -974,7 +974,7 @@ export function assembleChildExport(
 
   const vertretungen = child.vertretungen.map((vertretung) => ({
     schulbegleiter: vertretung.substituteProfile.name,
-    vertritt: vertretung.replacedProfile?.name ?? null,
+    vertritt: vertretung.replacedProfile.name,
     datum: day(vertretung.date),
     beginn: vertretung.startTime,
     ende: vertretung.endTime,

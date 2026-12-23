@@ -65,16 +65,23 @@ async function weekFixture() {
   const tom = await createChild({ firstName: "Tom", lastName: "Berg" });
   const unrelated = await createChild({ firstName: "Ida", lastName: "Kern" });
   await assign(lena.id, sb.profile.id, 0, {
-    startTime: "00:00",
-    endTime: "23:59",
+    startTime: null,
+    endTime: null,
   });
   await assign(lena.id, sb.profile.id, 1);
+  await assign(lena.id, sb.profile.id, 3, { startTime: null, endTime: null });
   await assign(unrelated.id, colleague.profile.id, 0);
   await createSchedule(lena.id, {
     weekday: 0,
     startTime: "08:00",
     endTime: "12:00",
   });
+  await createSchedule(lena.id, {
+    weekday: 1,
+    startTime: "09:00",
+    endTime: "13:00",
+  });
+  await createSchedule(lena.id, { weekday: 3 });
   await createSchedule(tom.id, {
     weekday: 2,
     startTime: "09:00",
@@ -176,47 +183,38 @@ describeDb("school assistants: calendar week", () => {
             endDate: "2026-11-20",
           },
         ],
-        // The Zuweisung windows per date: Mondays and Tuesdays.
-        slots: [
-          { date: MONDAY, startTime: "00:00", endTime: "23:59" },
-          { date: "2026-11-17", startTime: "08:00", endTime: "12:00" },
-        ],
-        // Someone else covers Lena: for them on Thursday, for another
-        // Schulbegleiter on Friday.
-        vertretungen: [
+        // The Zuweisung within the Stundenplan of each date. On Thursday
+        // someone else covers all of it; Friday's Vertretung is for another
+        // Schulbegleiter, so it says nothing here.
+        days: [
           {
-            date: "2026-11-19",
-            startTime: "08:00",
-            endTime: "12:00",
-            bySelf: false,
-            replacesSelf: true,
+            date: MONDAY,
+            planned: [{ start: "08:00", end: "12:00", vertretung: false }],
+            replaced: false,
+            timeUnknown: false,
           },
           {
-            date: "2026-11-20",
-            startTime: "08:00",
-            endTime: "12:00",
-            bySelf: false,
-            replacesSelf: false,
+            date: "2026-11-17",
+            planned: [{ start: "09:00", end: "12:00", vertretung: false }],
+            replaced: false,
+            timeUnknown: false,
+          },
+          {
+            date: "2026-11-19",
+            planned: [],
+            replaced: true,
+            timeUnknown: false,
           },
         ],
         absenceDates: ["2026-11-17"],
       });
-      // Every date of the week has Lena's Stundenplan (a version from
-      // 2000-01-01): Monday's block, the other days none.
-      expect(byName["Lena Fischer"].scheduleDays).toHaveLength(7);
-      expect(byName["Lena Fischer"].scheduleDays[0]).toEqual({
-        date: MONDAY,
-        blocks: [{ startTime: "08:00", endTime: "12:00" }],
-      });
       expect(byName["Tom Berg"]).toMatchObject({
-        slots: [],
-        vertretungen: [
+        days: [
           {
             date: "2026-11-18",
-            startTime: "09:00",
-            endTime: "13:00",
-            bySelf: true,
-            replacesSelf: false,
+            planned: [{ start: "09:00", end: "13:00", vertretung: true }],
+            replaced: false,
+            timeUnknown: false,
           },
         ],
       });
@@ -280,8 +278,8 @@ describeDb("school assistants: calendar week", () => {
 
     expect(week.children.map((c) => c.name)).toEqual(["Lena Fischer"]);
     expect(
-      week.children[0].slots.map(
-        (s) => `${s.date} ${s.startTime}-${s.endTime}`,
+      week.children[0].days.flatMap((d) =>
+        d.planned.map((p) => `${d.date} ${p.start}-${p.end}`),
       ),
     ).toEqual([
       "2026-11-16 08:00-12:00",

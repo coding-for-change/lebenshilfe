@@ -11,7 +11,8 @@ const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
  * from `validFrom`. Their versions of that weekday starting on or after that
  * date are replaced, and so is their own change of that very date (the change
  * is made from it). Earlier versions, and so past weeks, and the other
- * weekdays stay untouched. No blocks = no longer there on that weekday.
+ * weekdays stay untouched. No blocks = no longer there on that weekday; a
+ * block without times = the whole Stundenplan.
  */
 export async function saveAssignmentPlanVersion(
   data: {
@@ -19,7 +20,7 @@ export async function saveAssignmentPlanVersion(
     profileId: string;
     weekday: number;
     validFrom: string;
-    blocks: { startTime: string; endTime: string }[];
+    blocks: { startTime: string | null; endTime: string | null }[];
   },
   db?: Db,
 ) {
@@ -75,7 +76,7 @@ export async function setAssignmentDay(
     childId: string;
     profileId: string;
     date: string;
-    blocks: { startTime: string; endTime: string }[];
+    blocks: { startTime: string | null; endTime: string | null }[];
   },
   db?: Db,
 ) {

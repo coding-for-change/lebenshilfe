@@ -426,7 +426,7 @@ describeDb("children: master data", () => {
         await prisma.schedulePlanBlock.count({ where: { plan: where } }),
       ).toBe(0);
       expect(await prisma.childAbsence.count({ where })).toBe(0);
-      expect(await prisma.childVertretung.count({ where })).toBe(0);
+      expect(await prisma.vertretung.count({ where })).toBe(0);
 
       const kept = { childId: sibling.id };
       expect(
@@ -443,9 +443,7 @@ describeDb("children: master data", () => {
         (await prisma.childAbsence.findMany({ where: kept })).map((a) => a.id),
       ).toEqual([siblingAbsence.id]);
       expect(
-        (await prisma.childVertretung.findMany({ where: kept })).map(
-          (v) => v.id,
-        ),
+        (await prisma.vertretung.findMany({ where: kept })).map((v) => v.id),
       ).toEqual([siblingVertretung.id]);
     });
 

@@ -54,11 +54,12 @@ ENV PORT=3000
 # Alpine's packages at build time").
 RUN apk upgrade --no-cache
 
-# No package manager at runtime: the app needs only Node. The base image ships
-# npm and npx (no corepack, yarn or pnpm); nothing in this stage runs them, and
-# every package in the image is one more to keep patched. The deps and builder
-# stages above keep npm. CI ("Docker Image Build") fails if the built image has
-# a package manager again.
+# No JavaScript package manager at runtime: the app needs only Node. The base
+# image ships npm and npx (no corepack, yarn or pnpm); nothing in this stage
+# runs them, and every package in the image is one more to keep patched. The
+# deps and builder stages above keep npm. CI ("Docker Image Build") fails if
+# the built image has one again. Alpine's apk stays; removing it is a separate
+# decision.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 RUN addgroup --system --gid 1001 nodejs

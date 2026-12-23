@@ -51,3 +51,24 @@ describe("the start command of the Docker image", () => {
     expect(existsSync(path.join(rootDir, prismaCli()))).toBe(true);
   });
 });
+
+// The node base image lags behind Alpine's security fixes, so the stage that
+// production runs upgrades its Alpine packages (DECISIONS.md, "The runner
+// stage upgrades Alpine's packages at build time"). apk needs root, so the
+// upgrade comes before the stage switches to its user, and it comes before
+// the npm removal, so that the removal is the last change to what the base
+// image holds. tests/unit/deploy-workflow.test.ts checks that every deploy
+// builds this stage without cache.
+describe("the Alpine packages of the Docker image", () => {
+  it("are upgraded as root, before npm is removed", () => {
+    const lines = dockerStage("runner").split("\n");
+    const upgrade = lines.indexOf("RUN apk upgrade --no-cache");
+    const npmRemoval = lines.findIndex((line) =>
+      line.startsWith("RUN rm -rf /usr/local/lib/node_modules/npm "),
+    );
+    const userSwitch = lines.findIndex((line) => /^USER\s/.test(line));
+    expect(upgrade).toBeGreaterThan(0);
+    expect(npmRemoval).toBeGreaterThan(upgrade);
+    expect(userSwitch).toBeGreaterThan(upgrade);
+  });
+});

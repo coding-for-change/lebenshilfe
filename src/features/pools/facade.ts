@@ -3,6 +3,7 @@ import "server-only";
 import {
   CreatePoolSchema,
   DeletePoolSchema,
+  POOL_CHANGED_DURING_DELETION,
   POOL_DELETION_CONFIRMATION_MISMATCH,
   UpdatePoolSchema,
   matchesPoolDeletionConfirmation,
@@ -13,6 +14,7 @@ import {
 import {
   createPool,
   deletePoolById,
+  findMissingSchoolOrCostBearer,
   findPoolById,
   lockChildrenAndListUnknown,
   lockPool,
@@ -20,14 +22,22 @@ import {
   runInMembersTransaction,
   listPools,
   listSignedPoolWork,
+  listPoolMembers,
   lockPoolForDeletion,
   runInPoolDeletionTransaction,
+  runInPoolSaveTransaction,
   setPoolAssistants,
   setPoolChildren,
   updatePool,
 } from "./services";
 import { UserError } from "@/lib/action-result";
 import { billedMinutes } from "@/lib/billed-minutes";
+
+/** A pool's school or cost bearer that was deleted meanwhile (#417). */
+const NOT_FOUND = {
+  school: "Schule nicht gefunden.",
+  costBearer: "Kostenträger nicht gefunden.",
+} as const;
 
 /**
  * Minutes of signed pool work per pool id, as the pool export bills them
@@ -71,16 +81,36 @@ export const PoolsFacade = {
     return findPoolById(id);
   },
 
+  /**
+   * A new pool. Its school and cost bearer must still exist: one deleted
+   * since the form was opened is refused (#417), and neither can be deleted
+   * until the pool is saved.
+   */
   async create(input: CreatePoolInput) {
     const parsed = CreatePoolSchema.parse(input);
-    return createPool(parsed);
+    return runInPoolSaveTransaction(async (tx) => {
+      const missing = await findMissingSchoolOrCostBearer(tx, parsed);
+      if (missing) throw new UserError(NOT_FOUND[missing]);
+      return createPool(parsed, tx);
+    });
   },
 
+  /**
+   * Changes the fields that are sent. A new school or cost bearer must still
+   * exist, as for a new pool (#417). Locks the pool's row first, before the
+   * school and cost bearer, as the other writes of a pool do
+   * (services/index.ts).
+   */
   async update(id: string, input: UpdatePoolInput) {
     const parsed = UpdatePoolSchema.parse(input);
-    const existing = await findPoolById(id);
-    if (!existing) throw new UserError("Pool nicht gefunden.");
-    return updatePool(id, parsed);
+    return runInPoolSaveTransaction(async (tx) => {
+      if (!(await lockPool(tx, id))) {
+        throw new UserError("Pool nicht gefunden.");
+      }
+      const missing = await findMissingSchoolOrCostBearer(tx, parsed);
+      if (missing) throw new UserError(NOT_FOUND[missing]);
+      return updatePool(id, parsed, tx);
+    });
   },
 
   /**
@@ -89,16 +119,20 @@ export const PoolsFacade = {
    * A pool with signed hours goes only with the typed confirmation sentence
    * in `input.confirmation`; this is checked here so no caller can skip it.
    *
-   * One transaction, with the pool and its entries locked first, so the
-   * signed hours checked are exactly the ones the delete takes off the pool.
+   * One transaction, with the pool, its children, its Schulbegleiter and its
+   * entries locked first (lockPoolForDeletion), so the signed hours checked
+   * are exactly the ones the delete takes off the pool. Which children and
+   * Schulbegleiter are in the pool is read just before; if one joined in
+   * between, nothing is deleted and the admin is asked to check the pool.
    */
   async delete(id: string, input: DeletePoolInput = {}) {
     const parsed = DeletePoolSchema.parse(input);
     const confirmed = matchesPoolDeletionConfirmation(parsed.confirmation);
+    const members = await listPoolMembers(id);
     await runInPoolDeletionTransaction(async (tx) => {
-      if (!(await lockPoolForDeletion(id, tx))) {
-        throw new UserError("Pool nicht gefunden.");
-      }
+      const lock = await lockPoolForDeletion(id, members, tx);
+      if (lock === "gone") throw new UserError("Pool nicht gefunden.");
+      if (lock === "changed") throw new UserError(POOL_CHANGED_DURING_DELETION);
       const signedMinutes =
         signedMinutesByPool(await listSignedPoolWork(id, tx)).get(id) ?? 0;
       if (signedMinutes > 0 && !confirmed) {

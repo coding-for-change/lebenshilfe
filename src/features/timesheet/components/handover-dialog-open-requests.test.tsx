@@ -13,6 +13,12 @@ const submitMonthlyReport = vi.hoisted(() => vi.fn());
 vi.mock("../actions", () => ({
   submitMonthlyReportAction: submitMonthlyReport,
 }));
+// The hand-over dialog loads the page again with router.refresh() when the
+// month changed since it was shown (#524).
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+}));
 
 const ONE_OPEN =
   "Für diesen Monat ist noch 1 Antrag offen, den die Verwaltung zuordnen muss. Bitte warten Sie, bis er zugeordnet ist.";
@@ -104,6 +110,7 @@ describe("the hand-over dialog with open requests (F11)", () => {
           onViewDateChange={() => {}}
           onSelectDay={() => {}}
           events={[]}
+          loadedFrom={new Date("2026-06-01T00:00:00.000Z")}
           lockedMonths={new Set()}
           openRequests={[
             { date: "2026-10-31" },

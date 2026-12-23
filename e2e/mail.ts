@@ -23,6 +23,10 @@ import { mailDir, smtpPort } from "./env";
 // MAIL, RCPT, DATA, RSET, NOOP, QUIT), and reads just enough MIME for the
 // app's mails: the subject and the plain-text part. It is not a general mail
 // server or parser.
+//
+// It accepts every recipient, except the first mail of a test to an address
+// that starts with REFUSE_FIRST_MAIL_PREFIX (below): as when a mail server
+// is down for a moment.
 
 /** A mail as the app sent it. */
 export type Mail = {
@@ -32,6 +36,15 @@ export type Mail = {
   /** The plain-text part. */
   text: string;
 };
+
+/**
+ * The catcher refuses the first mail of a test to an address that starts
+ * with this (550, as a server refusing the recipient), and accepts the next
+ * one: for a test of what the app does when a mail can't be sent. No other
+ * address is ever refused. A test uses it in a made-up address of its own,
+ * such as `${REFUSE_FIRST_MAIL_PREFIX}erika@example.test`.
+ */
+export const REFUSE_FIRST_MAIL_PREFIX = "refuse-first-mail-";
 
 // ---- The server (global setup) ----
 
@@ -44,6 +57,22 @@ async function store(to: string[], raw: string) {
   const file = path.join(mailDir, `${name}.json`);
   await writeFile(`${file}.part`, JSON.stringify({ to, raw }));
   await rename(`${file}.part`, file);
+}
+
+/**
+ * Whether this is the first mail of the test to `address`. Each answer is a
+ * file in mailDir, so clearMails (with the seed, before every test) starts
+ * the count again. Created exclusively: of two at once, only one is first.
+ */
+async function firstMailTo(address: string): Promise<boolean> {
+  const marker = path.join(mailDir, `${encodeURIComponent(address)}.refused`);
+  try {
+    await writeFile(marker, "", { flag: "wx" });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
 }
 
 /** One SMTP conversation with a client (the app). */
@@ -83,10 +112,24 @@ function converse(socket: Socket) {
       return reply("250 OK");
     }
     if (verb === "RCPT") {
-      const address = /<([^>]*)>/.exec(line)?.[1];
+      const address = /<([^>]*)>/.exec(line)?.[1]?.toLowerCase();
       if (!address) return reply("501 No recipient");
-      recipients.push(address.toLowerCase());
-      return reply("250 OK");
+      if (!address.startsWith(REFUSE_FIRST_MAIL_PREFIX)) {
+        recipients.push(address);
+        return reply("250 OK");
+      }
+      firstMailTo(address).then(
+        (first) => {
+          if (first) {
+            reply(`550 5.1.1 <${address}>: Recipient address rejected`);
+            return;
+          }
+          recipients.push(address);
+          reply("250 OK");
+        },
+        () => reply("451 The recipient could not be checked"),
+      );
+      return;
     }
     if (verb === "DATA") {
       data = [];

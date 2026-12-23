@@ -35,6 +35,7 @@ import {
   resetDatabase,
   shownVersion,
   shownEntries,
+  asShown,
 } from "./helpers";
 
 const NOTE = "Kind war heute sehr unruhig";
@@ -343,12 +344,14 @@ describeDb("audit log: entries", () => {
   it("records the monthly report", async () => {
     actAs(sb);
     ok(
-      await submitMonthlyReportAction({
-        year: 2026,
-        month: 11,
-        supervisorName: "Frau Lehrerin",
-        signaturePngBase64: SIGNATURE,
-      }),
+      await submitMonthlyReportAction(
+        await asShown(sb.id, {
+          year: 2026,
+          month: 11,
+          supervisorName: "Frau Lehrerin",
+          signaturePngBase64: SIGNATURE,
+        }),
+      ),
     );
     const [record] = await auditRecords();
     expect(record).toMatchObject({

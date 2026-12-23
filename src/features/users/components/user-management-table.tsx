@@ -15,6 +15,7 @@ import { PageSection } from "@/components/page-section";
 import { RecordCard } from "@/components/record-card";
 import { SearchableTable } from "@/components/searchable-table";
 import { Role } from "@/generated/prisma";
+import { ROLE_LABELS } from "@/lib/roles";
 import { formatDateInBerlin, getInitials } from "@/lib/utils";
 import { AdminUserActions } from "./admin-user-actions";
 import { InvitationActions } from "./invitation-actions";
@@ -125,17 +126,20 @@ export function UserManagementTable({
             rows={rows}
             placeholder="Nach Name, E-Mail oder Rolle suchen…"
             filterBy={(row, q) => {
+              // By the role's name as the badge shows it ("Hauptadmin"),
+              // not its code (OWNER).
+              const role = ROLE_LABELS[row.data.role].toLowerCase();
               if (row.kind === "user") {
                 return (
                   row.data.name.toLowerCase().includes(q) ||
                   row.data.email.toLowerCase().includes(q) ||
-                  row.data.role.toLowerCase().includes(q)
+                  role.includes(q)
                 );
               }
               return (
                 (row.data.name ?? "").toLowerCase().includes(q) ||
                 row.data.email.toLowerCase().includes(q) ||
-                row.data.role.toLowerCase().includes(q) ||
+                role.includes(q) ||
                 "eingeladen".includes(q)
               );
             }}

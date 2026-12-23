@@ -28,8 +28,10 @@ import type { Event, Prisma } from "@/generated/prisma";
  *   data-subject export (`DETAIL_RULES` in
  *   src/features/data-subject-export/assemble.ts): which of its fields the
  *   person may see, and which hold someone else's ID. Until then the export
- *   leaves the field out. A unit test checks that every action has a rule;
- *   it cannot check the fields.
+ *   leaves the field out. A field that holds a role code is listed as
+ *   "rolle", not "value", so the export names the role beside the code. A
+ *   unit test checks that every action has a rule; it cannot check the
+ *   fields.
  *
  * The actor comes from the session in the Server Action (requireAuth /
  * requireAdmin) and is passed down through the facade to the service, so the

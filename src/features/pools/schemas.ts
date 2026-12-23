@@ -49,6 +49,13 @@ export const POOL_DELETION_CONFIRMATION_PHRASE =
 export const POOL_DELETION_CONFIRMATION_MISMATCH =
   "Bitte geben Sie den Bestätigungssatz ein, um den Pool mit seinen unterschriebenen Stunden zu löschen.";
 
+/**
+ * A child or Schulbegleiter joined the pool between the deletion's read of
+ * its members and its locks (`PoolsFacade.delete`). Nothing is deleted.
+ */
+export const POOL_CHANGED_DURING_DELETION =
+  "Der Pool wurde gerade geändert. Es wurde nichts gelöscht. Bitte prüfen Sie ihn und versuchen Sie es erneut.";
+
 /** True when `typed` is the confirmation sentence, give or take case, umlauts and spaces. */
 export function matchesPoolDeletionConfirmation(
   typed: string | null | undefined,

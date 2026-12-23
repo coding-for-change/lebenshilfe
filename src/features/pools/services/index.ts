@@ -5,10 +5,14 @@ export {
   findPoolById,
   createPool,
   updatePool,
+  runInPoolSaveTransaction,
+  findMissingSchoolOrCostBearer,
   deletePoolById,
   listSignedPoolWork,
+  listPoolMembers,
   lockPoolForDeletion,
   runInPoolDeletionTransaction,
+  type PoolMembers,
   type PoolWithRelations,
 } from "./pools";
 export {

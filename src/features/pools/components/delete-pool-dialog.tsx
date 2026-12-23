@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { deletePoolAction } from "../actions";
 import {
+  POOL_CHANGED_DURING_DELETION,
   POOL_DELETION_CONFIRMATION_MISMATCH,
   POOL_DELETION_CONFIRMATION_PHRASE,
   matchesPoolDeletionConfirmation,
@@ -123,9 +124,13 @@ function DeletePoolForm({
       const message =
         error instanceof Error ? error.message : "Löschen fehlgeschlagen.";
       toast.error(message);
-      if (message === POOL_DELETION_CONFIRMATION_MISMATCH) {
-        // The pool got signed hours after the page was loaded. Load the page
-        // again, so this dialog shows them and asks for the sentence.
+      if (
+        message === POOL_DELETION_CONFIRMATION_MISMATCH ||
+        message === POOL_CHANGED_DURING_DELETION
+      ) {
+        // The pool got signed hours, or a new member, after the page was
+        // loaded. Load the page again, so the admin checks the pool as it is
+        // now, and this dialog shows its hours and asks for the sentence.
         router.refresh();
       }
     } finally {

@@ -19,7 +19,9 @@ import {
 
 // The admin map (L11): for one day, the children who have an assignment on
 // that weekday and are not absent, grouped by their school. Only schools with
-// coordinates can be placed. The action reads only.
+// coordinates can be placed. The action reads only. A holiday of the child's
+// school and a Vertretung that day are tested in admin-map-holidays.test.ts
+// and admin-map-vertretungen.test.ts.
 //
 // Left out here: a date that does not exist ("2026-02-30") or is not a date.
 // #362 makes the action check the date strictly (parseValidIsoDate); until

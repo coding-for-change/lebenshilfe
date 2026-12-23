@@ -33,12 +33,12 @@ import { lockChildren, lockPool } from "./entry-overlap";
 // first would make the two wait for each other in a circle. An admin's change
 // of an existing entry takes these locks through runInOwnEntryTransaction as
 // well, before it touches an entry (runInEntryTransaction in the children's
-// services, #587). The profile comes
-// before this row: deleting a Schulbegleiter and saving their profile with a
-// name lock the profile, then this row, and an own Vertretung that creates
-// blocks reaches the profile through their foreign-key check; with the
-// profile after this row, the two would wait for each other in a circle. No
-// transaction takes a child's, pool's or profile's lock after this row.
+// services, #587). The profile comes before this row: deleting a
+// Schulbegleiter and saving their profile with a name lock the profile, then
+// this row, and an own Vertretung that creates blocks reaches the profile
+// through their foreign-key check; with the profile after this row, the two
+// would wait for each other in a circle. No transaction takes a child's,
+// pool's or profile's lock after this row.
 // Deleting a pool keeps the same order (lockPoolForDeletion, #527). Each of
 // these rows is locked by its primary key, its id read before the
 // transaction: a lock through another index holds that index entry while it
@@ -130,9 +130,9 @@ export async function lockOwnProfile(tx: Db, profileId: string) {
  * their hand-over lock (lockHandOver), in the app's order (above). For the
  * Schulbegleiter's own entries: `fn` checks there that the month is not
  * handed over. An admin's change of an existing entry takes the same locks
- * for their order alone (#587). The locks come before any read, so what `fn` reads is what
- * was committed once they were held. Only the profile's id is read before,
- * outside the transaction (findOwnProfileIds).
+ * for their order alone (#587). The locks come before any read, so what `fn`
+ * reads is what was committed once they were held. Only the profile's id is
+ * read before, outside the transaction (findOwnProfileIds).
  */
 export async function runInOwnEntryTransaction<T>(
   client: TransactionStarter,

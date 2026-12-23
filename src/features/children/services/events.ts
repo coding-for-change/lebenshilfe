@@ -134,15 +134,15 @@ export async function runInChildTransaction<T>(
 /**
  * Runs `fn` in one transaction that first takes, in the app's order (pool,
  * child, profile, user, entries), the locks of the entry `id`: its child
- * (lockChildEntries), for pool work its pool (decided 2026-12-21), then the
- * person's profile and user row (runInOwnEntryTransaction, the locks of the
- * person's own writes; the user row is also the lock of their sick days,
- * lockOwnSickDays, decided 2026-12-21). Only then does `fn` read or lock an
- * entry. Deleting the Schulbegleiter locks the profile and the user row
- * before it deletes their entries; an admin's edit that held the entry
- * first and reached the user row afterwards, through its correction's
- * foreign key, waited for the deletion in a circle, and MySQL cancelled one
- * of them (#587).
+ * (lockChildren), for pool work its pool (lockPool, decided 2026-12-21), for
+ * a sick day neither; then, for every entry, the person's profile (shared)
+ * and user row (runInOwnEntryTransaction, the locks of the person's own
+ * writes; the user row is also the lock of their sick days, lockOwnSickDays,
+ * decided 2026-12-21). Only then does `fn` read or lock an entry. Deleting
+ * the Schulbegleiter locks the profile and the user row before it deletes
+ * their entries; an admin's edit that held the entry first and reached the
+ * user row afterwards, through its correction's foreign key, waited for the
+ * deletion in a circle, and MySQL cancelled one of them (#587).
  *
  * The entry is read before the transaction starts: a read inside it would
  * fix the transaction's snapshot before the locks are held, and later reads
@@ -516,10 +516,10 @@ export async function restoreWorkEventAsAdmin(
   // one the Schulbegleiter already confirmed; restoring a correction
   // re-applies it and withdraws the original and any later correction.
   // Otherwise two versions would be billed once both are signed. They are
-  // soft-deleted, so they stay on record. The lock taken first, the child's
-  // or for pool work the pool's (runInEntryTransaction), makes two restores
-  // of the same entry run one after the other, so the second sees what the
-  // first brought back.
+  // soft-deleted, so they stay on record. The locks taken first, the child's
+  // or for pool work the pool's, then the person's profile and user row
+  // (runInEntryTransaction), make two restores of the same entry run one
+  // after the other, so the second sees what the first brought back.
   // `expected` is what the admin was told before confirming
   // (listOtherLiveVersions): if another version became live, or one was
   // confirmed or withdrawn since, nothing is restored.

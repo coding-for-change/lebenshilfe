@@ -48,8 +48,11 @@ import {
 //
 // Krankheitsfälle (listKrankheitFlags):
 // - SB_SICK_NO_SUBSTITUTE: a Schulbegleiter is sick and a child they are
-//   assigned to that weekday has no Vertretung that day;
-// - SUBSTITUTE_ALSO_SICK: the Vertretung's substitute is sick that day;
+//   assigned to that weekday has no Vertretung that day, but needs someone:
+//   not on a holiday of its school, and not absent itself (tested in
+//   handlungsbedarf-sick-false-alarms.test.ts);
+// - SUBSTITUTE_ALSO_SICK: the Vertretung's substitute is sick that day, and
+//   the child needs someone (handlungsbedarf-sick-false-alarms.test.ts);
 // - CHILD_ABSENT_BUT_WORK_BOOKED: a child is absent, but work is booked;
 // - CHILD_ABSENT_INFO: a child is absent, nothing booked.
 // Weitere Fälle (listOtherFlags):
@@ -1330,6 +1333,229 @@ describeDb("Handlungsbedarf", () => {
       ["TWO_SCHULBEGLEITER_AT_ONCE", MON, "Ben Muster"],
       ["MISSING_SCHWEIGEPFLICHT", null, "Mia Beispiel"],
     ]);
+  });
+
+  // Ids are random and say nothing about when a row was made, so these give
+  // the rows ids in the opposite order to the one the list shows them in.
+  describe("items that are equal in date and child name", () => {
+    /** An id that sorts before every `late(n)`, and by `n`. */
+    const early = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+    /** An id that sorts after every `early(n)`, and by `n`. */
+    const late = (n: number) => `ffffffff-ffff-4fff-bfff-fffffffffff${n}`;
+
+    it("lists the Krankheitsfälle of one child and day, and of two children of the same name, in a fixed order", async () => {
+      const anton = await namedAssistant("Anton Ast");
+      const berta = await namedAssistant("Berta Bach");
+      const lina = await child("Lina", "Kind");
+      const emil = await child("Emil", "Test");
+      const lea = await child("Lea", "Probe");
+      const mia = await child("Mia", "Beispiel", { id: early(1) });
+      const otherMia = await child("Mia", "Beispiel", { id: late(1) });
+      // Lina's two Schulbegleiter are sick on Monday.
+      await assign(lina.id, anton.profile.id, 0);
+      await assign(lina.id, berta.profile.id, 0);
+      for (const [person, id] of [
+        [berta, early(2)],
+        [anton, late(2)],
+      ] as const) {
+        await signedEntry({
+          id,
+          userId: person.user.id,
+          type: EventType.SICK,
+          date: MON,
+          startTime: null,
+          endTime: null,
+        });
+      }
+      // Both substitutes of Emil's Vertretung are sick on Tuesday.
+      await createVertretung(emil.id, berta.profile.id, {
+        id: early(3),
+        date: TUE,
+      });
+      await createVertretung(emil.id, anton.profile.id, {
+        id: late(3),
+        date: TUE,
+      });
+      for (const person of [anton, berta]) {
+        await signedEntry({
+          userId: person.user.id,
+          type: EventType.SICK,
+          date: TUE,
+          startTime: null,
+          endTime: null,
+        });
+      }
+      // Lea is sick on Wednesday, with work booked at two times.
+      await createAbsence(lea.id, { date: WED });
+      await signedEntry({
+        id: early(4),
+        userId: anton.user.id,
+        childId: lea.id,
+        date: WED,
+        startTime: "10:00",
+        endTime: "11:00",
+      });
+      await signedEntry({
+        id: late(4),
+        userId: berta.user.id,
+        childId: lea.id,
+        date: WED,
+        startTime: "08:00",
+        endTime: "09:00",
+      });
+      // Both Mias are sick on Thursday.
+      await createAbsence(otherMia.id, { id: early(5), date: "2026-11-05" });
+      await createAbsence(mia.id, { id: late(5), date: "2026-11-05" });
+
+      const flags = await HandlungsbedarfFacade.listKrankheitFlags(WEEK);
+
+      expect(
+        flags.map((f) => {
+          switch (f.kind) {
+            case "SB_SICK_NO_SUBSTITUTE":
+              return [f.kind, f.date, f.childName, f.sbName];
+            case "SUBSTITUTE_ALSO_SICK":
+              return [f.kind, f.date, f.childName, f.substituteName];
+            case "CHILD_ABSENT_BUT_WORK_BOOKED":
+              return [f.kind, f.date, f.childName, f.workStart];
+            case "CHILD_ABSENT_INFO":
+              return [f.kind, f.date, f.childId];
+            default:
+              return [f.kind];
+          }
+        }),
+      ).toEqual([
+        ["SB_SICK_NO_SUBSTITUTE", MON, "Lina Kind", "Anton Ast"],
+        ["SB_SICK_NO_SUBSTITUTE", MON, "Lina Kind", "Berta Bach"],
+        ["SUBSTITUTE_ALSO_SICK", TUE, "Emil Test", "Anton Ast"],
+        ["SUBSTITUTE_ALSO_SICK", TUE, "Emil Test", "Berta Bach"],
+        ["CHILD_ABSENT_BUT_WORK_BOOKED", WED, "Lea Probe", "08:00"],
+        ["CHILD_ABSENT_BUT_WORK_BOOKED", WED, "Lea Probe", "10:00"],
+        ["CHILD_ABSENT_INFO", "2026-11-05", mia.id],
+        ["CHILD_ABSENT_INFO", "2026-11-05", otherMia.id],
+      ]);
+    });
+
+    it("lists the other items of one child and day, and of two children of the same name, in a fixed order", async () => {
+      const { user } = await createSchoolAssistant();
+      const other = await createSchoolAssistant();
+      const anna = await child("Anna", "Zett");
+      const ben = await child("Ben", "Muster", { id: early(1) });
+      const otherBen = await child("Ben", "Muster", { id: late(1) });
+      // Two Zoes without a Schweigepflichtsentbindung, the first made first.
+      const zoe = await child("Zoe", "Albrecht", {
+        id: late(2),
+        schweigepflichtsentbindung: false,
+        createdAt: new Date("2026-10-01T08:00:00.000Z"),
+      });
+      const otherZoe = await child("Zoe", "Albrecht", {
+        id: early(2),
+        schweigepflichtsentbindung: false,
+        createdAt: new Date("2026-10-01T09:00:00.000Z"),
+      });
+      // Anna's two Monday blocks have nobody.
+      await scheduleBlock(anna.id, {
+        id: early(3),
+        startTime: "13:00",
+        endTime: "15:00",
+      });
+      await scheduleBlock(anna.id, {
+        id: late(3),
+        startTime: "08:00",
+        endTime: "10:00",
+      });
+      // Two Schulbegleiter at once with each Ben, at the same time.
+      for (const [boy, n] of [
+        [otherBen, 4],
+        [ben, 6],
+      ] as const) {
+        for (const [person, offset] of [
+          [user, 0],
+          [other.user, 1],
+        ] as const) {
+          await signedEntry({
+            id: early(n + offset),
+            userId: person.id,
+            childId: boy.id,
+            date: MON,
+            startTime: "08:00",
+            endTime: "09:00",
+          });
+        }
+      }
+
+      const flags = await HandlungsbedarfFacade.listOtherFlags(
+        WEEK,
+        BEFORE_WINDOWS,
+      );
+
+      expect(
+        ofKind(flags, "SCHEDULE_BLOCK_UNASSIGNED").map((f) => [
+          f.childName,
+          f.startTime,
+        ]),
+      ).toEqual([
+        ["Anna Zett", "08:00"],
+        ["Anna Zett", "13:00"],
+      ]);
+      expect(
+        ofKind(flags, "TWO_SCHULBEGLEITER_AT_ONCE").map((f) => f.childId),
+      ).toEqual([ben.id, otherBen.id]);
+      expect(
+        ofKind(flags, "MISSING_SCHWEIGEPFLICHT").map((f) => f.childId),
+      ).toEqual([zoe.id, otherZoe.id]);
+    });
+
+    it("keeps the work outside the Stundenplan and the two at once of each of two children of the same name together, whatever their times", async () => {
+      const [anton, berta, carl, dora] = await Promise.all(
+        ["Anton Ast", "Berta Bach", "Carl Cem", "Dora Dorn"].map(
+          async (name) => (await namedAssistant(name)).user,
+        ),
+      );
+      // Neither Ben has a Stundenplan, so all their work is outside it. The
+      // Ben whose id sorts last has work before and after the other's.
+      const ben = await child("Ben", "Muster", { id: early(1) });
+      const otherBen = await child("Ben", "Muster", { id: late(1) });
+      for (const [boy, start, end, people] of [
+        [otherBen, "08:00", "09:00", [anton, berta]],
+        [ben, "09:00", "10:00", [anton, berta]],
+        [otherBen, "10:00", "11:00", [carl, dora]],
+      ] as const) {
+        for (const person of people) {
+          await work(person.id, boy.id, MON, start, end);
+        }
+      }
+
+      const flags = await HandlungsbedarfFacade.listOtherFlags(
+        WEEK,
+        BEFORE_WINDOWS,
+      );
+
+      expect(
+        ofKind(flags, "WORK_OUTSIDE_SCHEDULE").map((f) => [
+          f.childId,
+          f.startTime,
+          f.sbName,
+        ]),
+      ).toEqual([
+        [ben.id, "09:00", "Anton Ast"],
+        [ben.id, "09:00", "Berta Bach"],
+        [otherBen.id, "08:00", "Anton Ast"],
+        [otherBen.id, "08:00", "Berta Bach"],
+        [otherBen.id, "10:00", "Carl Cem"],
+        [otherBen.id, "10:00", "Dora Dorn"],
+      ]);
+      expect(
+        ofKind(flags, "TWO_SCHULBEGLEITER_AT_ONCE").map((f) => [
+          f.childId,
+          f.sharedTime[0].startTime,
+        ]),
+      ).toEqual([
+        [ben.id, "09:00"],
+        [otherBen.id, "08:00"],
+        [otherBen.id, "10:00"],
+      ]);
+    });
   });
 
   it("returns nothing for an empty organisation", async () => {

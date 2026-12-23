@@ -10,6 +10,7 @@ import {
   type AuditEntry,
 } from "@/lib/audit";
 import { formatIsoDateUtc } from "@/lib/utils";
+import { HOLIDAY_ORDER } from "@/lib/list-order";
 
 export type HolidayPlanWithRelations = Prisma.HolidayPlanGetPayload<{
   include: {
@@ -19,7 +20,7 @@ export type HolidayPlanWithRelations = Prisma.HolidayPlanGetPayload<{
 }>;
 
 const planInclude = {
-  holidays: { orderBy: { startDate: "asc" } },
+  holidays: { orderBy: HOLIDAY_ORDER },
   _count: { select: { schools: true } },
 } satisfies Prisma.HolidayPlanInclude;
 
@@ -29,7 +30,7 @@ export type { Db };
 export async function listHolidayPlans(): Promise<HolidayPlanWithRelations[]> {
   return prisma.holidayPlan.findMany({
     include: planInclude,
-    orderBy: { name: "asc" },
+    orderBy: [{ name: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 }
 
@@ -152,14 +153,16 @@ export function runInTransaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
 }
 
 /**
- * Locks the plan's row until the transaction ends (SELECT … FOR UPDATE).
- * A school that is given the plan at that moment waits for it (its
- * foreign-key check reads the row), so a count of the plan's schools taken
- * after it stays true until the transaction ends. Take it first, before
- * reading anything else.
+ * Locks the plan's row until the transaction ends (SELECT … FOR UPDATE), and
+ * says whether the plan is still there. A school that is given the plan at
+ * that moment waits for it (its foreign-key check reads the row), so a count
+ * of the plan's schools taken after it stays true until the transaction
+ * ends. Take it first, before reading anything else.
  */
-export async function lockHolidayPlan(id: string, tx: Db) {
-  await tx.$queryRaw`SELECT id FROM holiday_plan WHERE id = ${id} FOR UPDATE`;
+export async function lockHolidayPlan(id: string, tx: Db): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM holiday_plan WHERE id = ${id} FOR UPDATE`;
+  return rows.length > 0;
 }
 
 /**
@@ -195,20 +198,23 @@ export async function findEntryForUpdate(id: string, tx: Db) {
   return tx.holidayPlanEntry.findUnique({ where: { id } });
 }
 
+/**
+ * Adds a holiday to its plan and records it, in the caller's transaction
+ * `tx`, which locked the plan first (lockHolidayPlan).
+ */
 export async function createEntry(
   data: { planId: string } & EntryData,
   actor: AuditActor,
+  tx: Db,
 ) {
-  return prisma.$transaction(async (tx) => {
-    const holiday = await tx.holidayPlanEntry.create({ data });
-    await recordAudit(
-      tx,
-      holidayAudit("HOLIDAY_CREATED", actor, holiday, {
-        holiday: holidaySnapshot(holiday),
-      }),
-    );
-    return holiday;
-  });
+  const holiday = await tx.holidayPlanEntry.create({ data });
+  await recordAudit(
+    tx,
+    holidayAudit("HOLIDAY_CREATED", actor, holiday, {
+      holiday: holidaySnapshot(holiday),
+    }),
+  );
+  return holiday;
 }
 
 /**
@@ -279,6 +285,6 @@ export async function listEntriesForPlanIds(
       startDate: { lte: rangeEnd },
       endDate: { gte: rangeStart },
     },
-    orderBy: { startDate: "asc" },
+    orderBy: HOLIDAY_ORDER,
   });
 }

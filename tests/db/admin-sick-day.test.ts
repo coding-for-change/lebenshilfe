@@ -45,6 +45,7 @@ import {
   shownVersion,
   signedEntry,
   whileHeld,
+  asShown,
 } from "./helpers";
 
 // An admin enters or corrects a Schulbegleiter's own sick day, and the
@@ -206,7 +207,9 @@ describeDb("an admin's sick day for a Schulbegleiter", () => {
       const sickDay = await enterSickDay();
       actAs(sb);
 
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error: entriesAwaitingConfirmationMessage(1),
       });
@@ -226,7 +229,7 @@ describeDb("an admin's sick day for a Schulbegleiter", () => {
       });
 
       actAs(sb);
-      ok(await submitMonthlyReportAction(november));
+      ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
       expect(await prisma.monthlyReport.count()).toBe(1);
     });
 

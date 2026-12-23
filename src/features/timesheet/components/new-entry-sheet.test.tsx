@@ -43,7 +43,6 @@ const save = vi.hoisted(() => ({
   createIndirectEventByName: vi.fn(),
   createPoolWorkEvent: vi.fn(),
   createVertretungRequest: vi.fn(),
-  lookupVertretungPrefill: vi.fn(),
   reportChildSick: vi.fn(),
 }));
 vi.mock("../actions", () => ({
@@ -54,9 +53,10 @@ vi.mock("../actions", () => ({
 vi.mock("@/features/children/actions", () => ({
   reportChildSickAction: save.reportChildSick,
 }));
+// The form looks up no name: it fills in nothing for a typed one (decided
+// 2026-12-23), so this is the only action it may call.
 vi.mock("@/features/vertretung-requests/actions", () => ({
   createVertretungRequestAction: save.createVertretungRequest,
-  lookupVertretungPrefillAction: save.lookupVertretungPrefill,
 }));
 // The messages the form shows on saving.
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -386,10 +386,6 @@ describe("NewEntrySheet saving", () => {
       ok: true,
       data: { success: true },
     });
-    save.lookupVertretungPrefill.mockResolvedValue({
-      ok: true,
-      data: { matched: false },
-    });
   });
 
   afterEach(() => {
@@ -578,10 +574,6 @@ describe("NewEntrySheet with an incomplete date", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    save.lookupVertretungPrefill.mockResolvedValue({
-      ok: true,
-      data: { matched: false },
-    });
   });
 
   afterEach(() => {
@@ -884,15 +876,11 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     });
     save.createVertretungRequest.mockResolvedValue({
       ok: true,
-      data: { status: "PENDING" },
+      data: { status: "QUEUED" },
     });
     save.reportChildSick.mockResolvedValue({
       ok: true,
       data: { success: true },
-    });
-    save.lookupVertretungPrefill.mockResolvedValue({
-      ok: true,
-      data: { matched: false },
     });
   });
 
@@ -1001,10 +989,7 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
 
   it.each([
     ["CREATED", "Indirekte Leistung gespeichert"],
-    [
-      "QUEUED",
-      "Indirekte Leistung gespeichert — wird vom Admin dem Kind zugeordnet.",
-    ],
+    ["QUEUED", "Erfasst, die Verwaltung prüft."],
   ])(
     "saves an indirect service for the named child, with a note (%s)",
     async (status, message) => {
@@ -1053,39 +1038,34 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     },
   );
 
-  it("fills in a typed Vertretung's Stundenplan times, shows its quarter hour, and saves the raw times", async () => {
-    save.lookupVertretungPrefill.mockResolvedValue({
-      ok: true,
-      data: {
-        matched: true,
-        startTime: "08:15",
-        endTime: "12:45",
-        vorviertelstunde: false,
-        nachviertelstunde: true,
-      },
-    });
+  // Whether a typed name is the name of a child, the form shows the same for
+  // it: no times, no quarter hours, and the same message (decided
+  // 2026-12-23).
+  it("fills in nothing for a typed name, saves the typed times, and says the admin checks it", async () => {
     const user = userEvent.setup();
     const sheet = mountSheet(TUESDAY_1000_BERLIN);
     sheet.openOn(TUESDAY);
     await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    const start = screen.getByLabelText(/^Start/);
+    const end = screen.getByLabelText(/^Ende/);
+    const before = [
+      (start as HTMLInputElement).value,
+      (end as HTMLInputElement).value,
+    ];
     await user.type(screen.getByLabelText("Name des Kindes"), "Max Muster");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
 
-    await waitFor(() =>
-      expect(screen.getByLabelText(/^Start/)).toHaveValue("08:15"),
-    );
-    expect(save.lookupVertretungPrefill).toHaveBeenLastCalledWith({
-      name: "Max Muster",
-      date: TUESDAY,
-    });
-    expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:45");
-    expect(screen.getByText("(ohne ¼-Std.)").parentElement).toHaveTextContent(
-      "Ende",
-    );
+    expect([
+      (start as HTMLInputElement).value,
+      (end as HTMLInputElement).value,
+    ]).toEqual(before);
+    expect(screen.queryByText(/genehmigt · Abrechnung/)).toBeNull();
+    expect(screen.queryByText("(ohne ¼-Std.)")).toBeNull();
     expect(
-      screen.getByText(/Nachviertelstunde genehmigt · Abrechnung/),
-    ).toHaveTextContent(
-      "Nachviertelstunde genehmigt · Abrechnung bis 13:00. Bitte die Zeit ohne ¼-Stunden eintragen.",
-    );
+      screen.getByText(/Jeden anderen Namen prüft die Verwaltung/),
+    ).toBeVisible();
+    setTime("Start", "08:15");
+    setTime("Ende", "12:45");
 
     await user.click(saveButton());
     expect(signatureStep().getByText("Vertretung bestätigen")).toBeVisible();
@@ -1097,7 +1077,6 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     await user.click(signatureStep().getByText("Unterschrift bestätigen"));
 
     await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
-    // The quarter hour is billed in the export only, not saved.
     expect(save.createVertretungRequest).toHaveBeenCalledWith({
       childNameText: "Max Muster",
       date: TUESDAY,
@@ -1106,8 +1085,24 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
       signaturePngBase64: SIGNATURE_PNG,
     });
     expect(toast.success).toHaveBeenCalledWith(
-      "Vertretungs-Antrag eingereicht.",
+      "Erfasst, die Verwaltung prüft.",
     );
+  });
+
+  it("says that a Vertretung the server saved at once is saved", async () => {
+    save.createVertretungRequest.mockResolvedValue({
+      ok: true,
+      data: { status: "CREATED" },
+    });
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    await user.type(screen.getByLabelText("Name des Kindes"), "Max Muster");
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(toast.success).toHaveBeenCalledWith("Vertretung gespeichert.");
   });
 
   const MIA_VERTRETUNG = ["08:00", "10:00", "11:00", "12:00"] as const;
@@ -1135,17 +1130,6 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
   ];
 
   it("fills in the day's planned Vertretung, and offers its other block", async () => {
-    save.lookupVertretungPrefill.mockResolvedValue({
-      ok: true,
-      data: {
-        // The Stundenplan's day, not the planned block.
-        matched: true,
-        startTime: "07:30",
-        endTime: "12:00",
-        vorviertelstunde: true,
-        nachviertelstunde: false,
-      },
-    });
     const user = userEvent.setup();
     const sheet = mountSheet(TUESDAY_1000_BERLIN, {
       substituteOn: miaBlocks(TUESDAY),
@@ -1158,17 +1142,10 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     );
     expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
     expect(screen.getByLabelText(/^Ende/)).toHaveValue("10:00");
-    // The hint comes with the lookup of the filled-in name, which must not
-    // move the filled-in block.
+    // The block's hint comes with the block (#465).
     expect(
-      await screen.findByText(/Vorviertelstunde genehmigt · Abrechnung/),
+      screen.getByText(/Vorviertelstunde genehmigt · Abrechnung/),
     ).toHaveTextContent("Vorviertelstunde genehmigt · Abrechnung ab 07:45.");
-    expect(save.lookupVertretungPrefill).toHaveBeenLastCalledWith({
-      name: "Mia Vertretungskind",
-      date: TUESDAY,
-    });
-    expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
-    expect(screen.getByLabelText(/^Ende/)).toHaveValue("10:00");
 
     await user.click(screen.getByRole("button", { name: /11:00–12:00/ }));
     expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
@@ -1209,17 +1186,6 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
   // A Vertretung with two blocks is recorded as two entries, one per block
   // (#469): the form offers each block until it has an entry.
   it("offers a planned Vertretung's other block once one block has an entry, and saves it", async () => {
-    save.lookupVertretungPrefill.mockResolvedValue({
-      ok: true,
-      data: {
-        // The Stundenplan's day, not the planned block.
-        matched: true,
-        startTime: "07:30",
-        endTime: "12:00",
-        vorviertelstunde: true,
-        nachviertelstunde: false,
-      },
-    });
     const user = userEvent.setup();
     const sheet = mountSheet(TUESDAY_1000_BERLIN, {
       substituteOn: miaBlocks(TUESDAY),
@@ -1236,7 +1202,6 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     // The form closes, and the page loads the new entry.
     sheet.close();
     sheet.reload({ events: [miaEntry("08:00", "10:00")] });
-    save.lookupVertretungPrefill.mockClear();
     sheet.openOn(TUESDAY);
     await user.click(screen.getByRole("button", { name: "Vertretung" }));
 
@@ -1244,16 +1209,6 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
       "Mia Vertretungskind",
     );
-    expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
-    expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:00");
-    // The lookup of the filled-in name must not move the block.
-    await waitFor(() =>
-      expect(save.lookupVertretungPrefill).toHaveBeenCalledWith({
-        name: "Mia Vertretungskind",
-        date: TUESDAY,
-      }),
-    );
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
     expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:00");
     await sign(user);
@@ -1295,17 +1250,6 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
   // Start and End are shared by every kind of work, and "Direkt" fills in its
   // own times (here the fallback 08:00–17:00).
   it("keeps a Vertretung's block when the Schulbegleiter looks at another kind of work and comes back", async () => {
-    save.lookupVertretungPrefill.mockResolvedValue({
-      ok: true,
-      data: {
-        // The Stundenplan's day, not the planned block.
-        matched: true,
-        startTime: "07:30",
-        endTime: "12:00",
-        vorviertelstunde: true,
-        nachviertelstunde: false,
-      },
-    });
     const user = userEvent.setup();
     const sheet = mountSheet(TUESDAY_1000_BERLIN, {
       substituteOn: miaBlocks(TUESDAY),
@@ -1324,23 +1268,12 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
     expect(screen.getByLabelText(/^Ende/)).toHaveValue("10:00");
 
-    // A block picked by hand comes back too, and the lookup of the name
-    // doesn't move it.
+    // A block picked by hand comes back too.
     await user.click(screen.getByRole("button", { name: /11:00–12:00/ }));
     await user.click(screen.getByRole("button", { name: "Indirekt" }));
     setTime("Start", "14:00");
     setTime("Ende", "15:00");
-    save.lookupVertretungPrefill.mockClear();
     await user.click(screen.getByRole("button", { name: "Vertretung" }));
-    expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
-    expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:00");
-    await waitFor(() =>
-      expect(save.lookupVertretungPrefill).toHaveBeenCalledWith({
-        name: "Mia Vertretungskind",
-        date: TUESDAY,
-      }),
-    );
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
     expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:00");
     await sign(user);
@@ -1592,10 +1525,6 @@ describe("NewEntrySheet when saving is refused", () => {
 describe("NewEntrySheet: an end before the start", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    save.lookupVertretungPrefill.mockResolvedValue({
-      ok: true,
-      data: { matched: false },
-    });
   });
 
   afterEach(() => {
@@ -1720,6 +1649,215 @@ describe.each(NON_BERLIN_TIME_ZONES)(
   },
 );
 
+// #465: the quarter hours count once per day, before the child's earliest
+// start and after its latest end. The hint of a filled-in or picked Vertretung
+// block follows that, as for direct work.
+describe("NewEntrySheet: the quarter-hour hint of a planned Vertretung's blocks", () => {
+  const block = (id: string, startTime: string, endTime: string) => ({
+    id,
+    date: TUESDAY,
+    childId: "mia",
+    childName: "Mia Vertretungskind",
+    startTime,
+    endTime,
+    vorviertelstunde: true,
+    nachviertelstunde: true,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("shows each quarter hour only on the block where the export adds it", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        block("block-1", "08:00", "10:00"),
+        block("block-2", "11:00", "12:00"),
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(await screen.findByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Vorviertelstunde genehmigt · Abrechnung ab 07:45.",
+    );
+
+    await user.click(screen.getByRole("button", { name: /11:00–12:00/ }));
+
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Nachviertelstunde genehmigt · Abrechnung bis 12:15.",
+    );
+    expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(1);
+    expect(screen.getByText("(ohne ¼-Std.)").parentElement).toHaveTextContent(
+      "Ende",
+    );
+  });
+
+  // The export bills the day's entries, so the earlier block keeps the
+  // quarter hour before once it has an entry and is no longer offered.
+  it("gives the later block only the quarter hour after once the earlier block has an entry", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        block("block-1", "08:00", "10:00"),
+        block("block-2", "11:00", "12:00"),
+      ],
+      events: [
+        {
+          id: "entry-1",
+          type: "WORK",
+          date: day(TUESDAY),
+          childId: "mia",
+          startTime: "08:00",
+          endTime: "10:00",
+        },
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
+    expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:00");
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Nachviertelstunde genehmigt · Abrechnung bis 12:15.",
+    );
+    expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(1);
+    expect(screen.getByText("(ohne ¼-Std.)").parentElement).toHaveTextContent(
+      "Ende",
+    );
+  });
+
+  it("gives both quarter hours to a Vertretung with a single block", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [block("block-1", "08:00", "12:00")],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Vor- & Nachviertelstunde genehmigt · Abrechnung 07:45–12:15.",
+    );
+    expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(2);
+  });
+
+  // A block's quarter hours belong to its child: another name typed in its
+  // place gets none.
+  it("drops the block's quarter hour when another name is typed", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        block("block-1", "08:00", "10:00"),
+        block("block-2", "11:00", "12:00"),
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    await user.click(screen.getByRole("button", { name: /11:00–12:00/ }));
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Nachviertelstunde genehmigt · Abrechnung bis 12:15.",
+    );
+
+    const name = screen.getByLabelText("Name des Kindes");
+    await user.clear(name);
+    await user.type(name, "Max Muster");
+
+    expect(screen.queryByText(/genehmigt · Abrechnung/)).toBeNull();
+    expect(screen.queryByText("(ohne ¼-Std.)")).toBeNull();
+  });
+
+  // The quarter hours go by each child's own day: another child's Vertretung
+  // on the same day takes none of them, as in the export.
+  it("gives each child's single block both quarter hours on a day with two children", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        block("mia-block", "08:00", "10:00"),
+        {
+          ...block("ben-block", "11:00", "12:00"),
+          childId: "ben",
+          childName: "Ben Vertretungskind",
+        },
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    await user.click(screen.getByRole("button", { name: /08:00–10:00/ }));
+    expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+      "Mia Vertretungskind",
+    );
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Vor- & Nachviertelstunde genehmigt · Abrechnung 07:45–10:15.",
+    );
+
+    await user.click(screen.getByRole("button", { name: /11:00–12:00/ }));
+    expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+      "Ben Vertretungskind",
+    );
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Vor- & Nachviertelstunde genehmigt · Abrechnung 10:45–12:15.",
+    );
+    expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(2);
+  });
+
+  // Only the date's blocks count. The page also holds the child's Vertretungen
+  // on other days, here one a week later from 07:30 to 12:30.
+  it("leaves out the child's Vertretung on another day", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        block("this-tuesday", "08:00", "12:00"),
+        { ...block("next-tuesday", "07:30", "12:30"), date: "2026-12-08" },
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+    expect(screen.getByLabelText(/^Ende/)).toHaveValue("12:00");
+    expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+      "Vor- & Nachviertelstunde genehmigt · Abrechnung 07:45–12:15.",
+    );
+    expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(2);
+  });
+
+  it("gives no hint for a child whose quarter hours are both off", async () => {
+    const noQuarterHours = (
+      id: string,
+      startTime: string,
+      endTime: string,
+    ) => ({
+      ...block(id, startTime, endTime),
+      vorviertelstunde: false,
+      nachviertelstunde: false,
+    });
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      substituteOn: [
+        noQuarterHours("block-1", "08:00", "10:00"),
+        noQuarterHours("block-2", "11:00", "12:00"),
+      ],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+    expect(screen.queryByText(/genehmigt · Abrechnung/)).toBeNull();
+    expect(screen.queryByText("(ohne ¼-Std.)")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /11:00–12:00/ }));
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("11:00");
+    expect(screen.queryByText(/genehmigt · Abrechnung/)).toBeNull();
+    expect(screen.queryByText("(ohne ¼-Std.)")).toBeNull();
+  });
+});
+
 // The Stundenplan fills in the time of direct work. The quarter hours are shown
 // as a hint, for the child's earliest start and latest end of the day only, and
 // never saved (they are billed in the export). Tuesday is weekday 1 (Mon = 0)
@@ -1827,6 +1965,32 @@ describe.each(NON_BERLIN_TIME_ZONES)(
       expect(screen.queryByText(/genehmigt · Abrechnung/)).toBeNull();
       expect(screen.queryByText("(ohne ¼-Std.)")).toBeNull();
     });
+
+    // Each child's quarter hours go by that child's own day: another child's
+    // later block that day doesn't take this child's quarter hour after.
+    it("gives a child's block the quarter hours of that child's own day, with two children that day", () => {
+      const OTHER: ChildOption = {
+        ...QUARTERS,
+        id: "child-2",
+        firstName: "Ben",
+      };
+      const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+        assignedChildren: [QUARTERS, OTHER],
+        assignmentsByWeekday: { ...SCHOOL_DAYS, tue: [CHILD.id, OTHER.id] },
+        schedules: [
+          block("lina-tue", 1, "08:00", "11:00"),
+          { ...block("ben-tue", 1, "11:30", "14:00"), childId: OTHER.id },
+        ],
+      });
+      sheet.openOn(TUESDAY);
+
+      expect(screen.getByLabelText(/^Start/)).toHaveValue("08:00");
+      expect(screen.getByLabelText(/^Ende/)).toHaveValue("11:00");
+      expect(screen.getByText(/genehmigt · Abrechnung/)).toHaveTextContent(
+        "Vor- & Nachviertelstunde genehmigt · Abrechnung 07:45–11:15.",
+      );
+      expect(screen.getAllByText("(ohne ¼-Std.)")).toHaveLength(2);
+    });
   },
 );
 
@@ -1852,10 +2016,6 @@ describe("NewEntrySheet on a day the child's school is off", () => {
     save.createIndirectEventByName.mockResolvedValue({
       ok: true,
       data: { status: "CREATED" },
-    });
-    save.lookupVertretungPrefill.mockResolvedValue({
-      ok: true,
-      data: { matched: false },
     });
   });
 
@@ -1938,36 +2098,69 @@ describe("NewEntrySheet on a day the child's school is off", () => {
     );
   });
 
-  it("shows a typed Vertretung's child as off and takes no Vertretung for it", async () => {
-    save.lookupVertretungPrefill.mockResolvedValue({
-      ok: true,
-      data: {
-        matched: true,
-        startTime: "08:00",
-        endTime: "12:00",
-        vorviertelstunde: false,
-        nachviertelstunde: false,
-        schoolOff: OFF,
-      },
-    });
+  it("shows the child of a planned Vertretung as off and takes no Vertretung for it", async () => {
     const user = userEvent.setup();
-    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    const mia = {
+      ...TOM,
+      id: "mia",
+      firstName: "Mia",
+      lastName: "Vertretungskind",
+    };
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      assignedChildren: [CHILD, mia],
+      substituteOn: [
+        {
+          id: "block-1",
+          date: TUESDAY,
+          childId: "mia",
+          childName: "Mia Vertretungskind",
+          startTime: "08:00",
+          endTime: "12:00",
+          vorviertelstunde: false,
+          nachviertelstunde: false,
+        },
+      ],
+      childSchoolHolidays: [dayOff("mia")],
+    });
     sheet.openOn(TUESDAY);
     await user.click(screen.getByRole("button", { name: "Vertretung" }));
-    await user.type(screen.getByLabelText("Name des Kindes"), "Max Muster");
 
-    expect(await screen.findByText(OFF)).toBeVisible();
+    expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+      "Mia Vertretungskind",
+    );
+    expect(screen.getByText(OFF)).toBeVisible();
     expect(saveButton()).toBeDisabled();
+  });
 
-    // Another name, whose child has school that day.
-    save.lookupVertretungPrefill.mockResolvedValue({
-      ok: true,
-      data: { matched: false },
+  it("shows the Schulbegleiter's own child as off when typed for a Vertretung", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      childSchoolHolidays: [dayOff(CHILD.id)],
     });
-    await user.clear(screen.getByLabelText("Name des Kindes"));
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    await user.type(
+      screen.getByLabelText("Name des Kindes"),
+      "Lina Beispielkind",
+    );
+
+    expect(screen.getByText(OFF)).toBeVisible();
+    expect(saveButton()).toBeDisabled();
+  });
+
+  // The form knows nothing about any other child: whether the name is that of
+  // a child whose school is off, the admin's decision finds out (decided
+  // 2026-12-23).
+  it("takes a Vertretung by any other name, whatever day it is", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      childSchoolHolidays: [dayOff(CHILD.id)],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
     await user.type(screen.getByLabelText("Name des Kindes"), "Ida Neu");
 
-    await waitFor(() => expect(screen.queryByText(OFF)).toBeNull());
+    expect(screen.queryByText(OFF)).toBeNull();
     expect(saveButton()).toBeEnabled();
   });
 });

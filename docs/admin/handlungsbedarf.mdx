@@ -1,14 +1,28 @@
 ---
 title: "Handlungsbedarf"
-description: "Krankheitsfälle und weitere Fälle eines Zeitraums prüfen, offene Vertretungs-Anträge zuordnen oder ablehnen"
+description: "Krankheitsfälle und weitere Fälle eines Zeitraums prüfen, Vertretungs-Anträge und indirekte Leistungen zuordnen, bestätigen oder ablehnen"
 ---
 
 import { VideoPlaceholder } from "/snippets/loom.mdx";
 
 Unter [**Handlungsbedarf**](https://lebenshilfe.codingforchange.com/admin/handlungsbedarf)
-sammeln sich „Vertretungs-Anträge, die noch einem Kind zugeordnet werden müssen." Diese
-entstehen, wenn eine Schulbegleitung eine Vertretung mit einem Namen erfasst, der sich
-nicht **eindeutig** einem Kind zuordnen lässt.
+sammeln sich die Einträge, die Schulbegleitungen mit einem eingegebenen Kindernamen erfasst
+haben – Vertretungen und indirekte Leistungen für ein Kind, das nicht für sie geplant ist.
+Sie stehen in zwei Listen, **Vertretungs-Anträge** und **Indirekte Leistungen**, jeweils nach
+Datum sortiert. Jede Zeile zeigt Datum und Zeiten, die Schulbegleitung und ein Kennzeichen:
+
+- **Offen**: Der eingegebene Name passt zu keinem oder zu mehreren Kindern. Der Antrag wartet
+  darauf, dass Sie ein Kind zuordnen oder ihn ablehnen (siehe
+  [Einen Antrag zuordnen](#einen-antrag-zuordnen)).
+- **Zugeordnet**: Der Name passte genau zu einem Kind. Der Eintrag ist diesem Kind schon
+  zugeordnet und wartet darauf, dass Sie die Zuordnung bestätigen, ein anderes Kind wählen
+  oder ihn ablehnen (siehe [Eine Zuordnung bearbeiten](#eine-zuordnung-bearbeiten)).
+- **Gleicher Name**: ein Eintrag bei einem Kind, das die Schulbegleitung begleitet oder
+  vertritt, während ein weiteres Kind genauso heißt (siehe [Gleicher Name](#gleicher-name)).
+
+Die Schulbegleitung sieht bei **Offen** und **Zugeordnet** dasselbe: ihren Eintrag mit dem
+eingegebenen Namen und „Erfasst, die Verwaltung prüft". Erst wenn Sie ihn bestätigen oder
+zuordnen, erscheint er bei ihr mit dem Kind.
 
 <Frame caption="Offene Vertretungs-Anträge im Handlungsbedarf">
   <img src="/images/admin/handlungsbedarf.png" alt="Handlungsbedarf" />
@@ -81,6 +95,26 @@ Voraus, nie vergangene Tage: Die heutigen Zuweisungen sagen nichts darüber, wer
 vergangenen Tag eingeteilt war. Reicht der gewählte Zeitraum in die Vergangenheit oder
 365 Tage voraus, steht das über den weiteren Fällen.
 
+## Kranke Schulbegleitung oder Vertretung
+
+Ist eine Schulbegleitung krank gemeldet, steht unter den Krankheitsfällen für jedes Kind, das
+sie an diesem Wochentag laut Zuweisung begleitet, ein Fall mit dem Hinweis **Vertretung
+fehlt**, zum Beispiel „Schulbegleiter Anna Schmidt ist krank — noch keine Vertretung
+eingetragen." Über **Vertretung eintragen** im Fall planen Sie die Vertretung für das Kind an
+diesem Tag; dann verschwindet der Fall.
+
+Ist die eingetragene Vertretung eines Kindes an diesem Tag selbst krank gemeldet, steht dort
+ein Fall mit dem Hinweis **Vertreter krank**, zum Beispiel „Vertretung durch Ben Kurz, der/die
+selbst am gleichen Tag krank ist."
+
+Keiner dieser Fälle erscheint für ein Kind, das an diesem Tag niemanden braucht:
+
+- Die Schule des Kindes hat laut ihrem [Ferienplan](/admin/ferienplaene) frei (Ferien oder
+  Feiertag, der erste und der letzte Ferientag eingeschlossen). Es gilt die heutige Schule des
+  Kindes mit ihrem Ferienplan, auch für vergangene Tage.
+- Das Kind ist für den Tag selbst krank gemeldet. Seine Krankmeldung steht weiter als eigener
+  Fall mit dem Hinweis **Info** in der Liste, zum Beispiel „Kind ist krank gemeldet."
+
 ## Arbeitszeit an einem Krankheitstag des Kindes
 
 Ist ein Kind für einen Tag krank gemeldet und hat eine Schulbegleitung an diesem Tag trotzdem
@@ -142,18 +176,103 @@ Sie prüfen können, ob beide tatsächlich gleichzeitig beim Kind waren.
   ist nichts weiter zu tun. Ein Abhaken als „geprüft" gibt es noch nicht.
 </Note>
 
+## Eine Zuordnung bearbeiten
+
+Bei einem Eintrag mit dem Kennzeichen **Zugeordnet** steht unter dem eingegebenen Namen
+„Zugeordnet:" mit dem Kind und dem, was es von einem Kind mit gleichem Namen unterscheidet:
+seiner Schule, seinem Kostenträger, seinem Pool (falls es in einem ist) und seiner
+Schulbegleitung. Der Eintrag ist schon gespeichert und wird abgerechnet, wie vorher bei
+einer eindeutigen Zuordnung.
+
+<Steps>
+  <Step title="Prüfen">
+    Prüfen Sie, ob das Kind stimmt.
+  </Step>
+  <Step title="Bestätigen">
+    Stimmt es, klicken Sie in der Zeile auf **Bestätigen**, oder über der Liste auf **Alle
+    Zuordnungen bestätigen**. Es erscheint zum Beispiel „2 Zuordnungen bestätigt." Ab jetzt
+    sieht die Schulbegleitung den Eintrag mit dem Kind, und sie kann den Monat übergeben.
+  </Step>
+  <Step title="Oder: anderes Kind">
+    Ist ein anderes Kind gemeint, klicken Sie auf **Anderes Kind**, wählen das Kind aus und
+    klicken auf **Zuordnen**. Es erscheint „Anderes Kind zugeordnet." Der Eintrag und bei
+    einer Vertretung ihre Zeiten im Stundenplan gehen vom ersten Kind zum gewählten, wie bei
+    einem offenen Antrag, den Sie zuordnen. Es gelten dieselben Prüfungen: Hat das gewählte
+    Kind an dem Tag keine Schule, oder hat die Schulbegleitung für das Kind zu dieser Zeit
+    schon einen Eintrag, bleibt die Zuordnung, wie sie war.
+  </Step>
+  <Step title="Oder: ablehnen">
+    Gehört der Eintrag zu keinem Kind, klicken Sie auf **Ablehnen**. Es erscheint „Antrag
+    abgelehnt." Der Eintrag und bei einer Vertretung ihre Zeiten im Stundenplan des Kindes
+    werden entfernt, und die Schulbegleitung sieht den Antrag als abgelehnt, wie einen
+    offenen Antrag, den Sie ablehnen.
+  </Step>
+</Steps>
+
+Löschen Sie den Eintrag eines zugeordneten Antrags beim Kind, bevor Sie die Zuordnung
+bestätigt haben, steht der Antrag wieder als **Offen** in der Liste. Ordnen Sie ihn dann
+zu, oder lehnen Sie ihn ab.
+
+<Note>
+  Hat das Kind an dem Tag keine Schule, oder hat die Schulbegleitung für das Kind zu dieser
+  Zeit schon einen Eintrag, wird der Name nicht zugeordnet. Der Eintrag steht dann als
+  **Offen** in der Liste.
+</Note>
+
+### Gleicher Name
+
+Erfasst eine Schulbegleitung eine Vertretung oder indirekte Leistung mit dem Namen eines
+Kindes, das sie begleitet oder an dem Tag vertritt, wird der Eintrag sofort bei diesem Kind
+gespeichert. Heißt ein weiteres Kind genauso, steht der Eintrag zusätzlich in der Liste, mit
+dem Kennzeichen **Gleicher Name** und „Gespeichert bei:" mit dem Kind, seiner Schule, seinem
+Kostenträger, seinem Pool und seiner Schulbegleitung. Bei einer Vertretung gibt es keinen
+Hinweis, wenn für die Schulbegleitung zu dieser Zeit eine Vertretung für genau eines dieser
+Kinder geplant ist: Dann ist klar, welches Kind gemeint ist.
+
+Für die Schulbegleitung ändert der Hinweis nichts: Sie sieht ihren Eintrag schon, und die
+Übergabe ihres Monats wartet nicht darauf. Prüfen Sie, ob das Kind stimmt, und klicken Sie
+auf **Bestätigen**; der Hinweis verschwindet. **Alle Zuordnungen bestätigen** bestätigt
+auch diese Hinweise.
+
+Gehört der Eintrag zum anderen Kind dieses Namens, lässt er sich nicht umbuchen: Eine
+Korrektur ändert das Kind nicht. Gehen Sie so vor:
+
+<Steps>
+  <Step title="Eintrag löschen">
+    Öffnen Sie unter **Kinder** das Kind, bei dem der Eintrag gespeichert ist, und löschen
+    Sie ihn im Tab **Historie**. Der Hinweis verschwindet aus der Liste.
+  </Step>
+  <Step title="Bei einer Vertretung: die Vertretung löschen">
+    Ist die Schulbegleitung diesem Kind zugewiesen und war für sie an dem Tag keine
+    Vertretung geplant, hat das Speichern eine Vertretung angelegt. Sie steht im Tab
+    **Kalender** an diesem Tag. Klicken Sie darauf und dann auf **Löschen**. Das entfernt
+    alle Vertretungen des Kindes an diesem Tag; tragen Sie eine andere danach neu ein.
+  </Step>
+  <Step title="Beim richtigen Kind eintragen">
+    Legen Sie beim richtigen Kind im Tab **Historie** über **Eintrag** einen Eintrag für die
+    Schulbegleitung mit dem Tag und den Zeiten an. Die Schulbegleitung bestätigt ihn in der
+    App mit ihrer Unterschrift; erst dann wird er abgerechnet.
+  </Step>
+</Steps>
+
+Bei einer indirekten Leistung geht der letzte Schritt nicht: Ein Eintrag, den Sie anlegen,
+ist immer direkte Arbeit. Bitten Sie stattdessen die Schulbegleitung, die Leistung neu zu
+erfassen und hinter den Namen zum Beispiel die Schule zu schreiben. Dann passt der Name zu
+keinem Kind, der Eintrag steht als **Offen** in der Liste, und Sie ordnen ihn dem richtigen
+Kind zu.
+
 ## Einen Antrag zuordnen
 
-Die Tabelle zeigt pro Antrag die Spalten **Schulbegleiter**, **Eingegebener Name**,
-**Datum**, **Zeiten** und **Kind zuordnen**.
+Ein offener Antrag zeigt Datum und Zeiten, die Schulbegleitung, das Kennzeichen **Offen**
+und den eingegebenen Namen, bei einer indirekten Leistung auch ihre Notiz.
 
 <Steps>
   <Step title="Kind auswählen">
     Klicken Sie in der Zeile auf **Kind wählen…** und tippen Sie den Vor- oder Nachnamen,
-    bis das richtige Kind erscheint. Unter jedem Namen stehen die Schule und die
-    Schulbegleitungen aus den Einsätzen des Kindes, so unterscheiden Sie Kinder mit gleichem
-    Namen. Passt der eingegebene Name auf mehrere Kinder, steht in der Zeile zum Beispiel
-    „Name passt auf 2 Kinder."
+    bis das richtige Kind erscheint. Unter jedem Namen stehen die Schule, der Kostenträger,
+    der Pool (falls das Kind in einem ist) und die Schulbegleitungen aus den Einsätzen des
+    Kindes, so unterscheiden Sie Kinder mit gleichem Namen. Passt der eingegebene Name auf
+    mehrere Kinder, steht in der Zeile zum Beispiel „Name passt auf 2 Kinder."
   </Step>
   <Step title="Zuordnen">
     Klicken Sie auf **Zuordnen**. Es erscheint „Zuordnung gespeichert." – der Eintrag der
@@ -168,8 +287,10 @@ Die Tabelle zeigt pro Antrag die Spalten **Schulbegleiter**, **Eingegebener Name
 
 ## Anträge und die Übergabe des Monats
 
-Solange ein Vertretungs- oder Indirekt-Antrag offen ist, kann die Schulbegleitung den
-Monat, in dem sein Tag liegt, nicht an die Lehrkraft übergeben. Die Lehrkraft unterschreibt
+Solange ein Vertretungs- oder Indirekt-Antrag offen ist oder eine Zuordnung auf Ihre
+Bestätigung wartet, kann die Schulbegleitung den Monat, in dem sein Tag liegt, nicht an die
+Lehrkraft übergeben. Ein Eintrag mit dem Hinweis **Gleicher Name** hält die Übergabe nicht
+auf. Die Lehrkraft unterschreibt
 die Summe des Monats, und ein zugeordneter Antrag wird zu einem unterschriebenen Eintrag an
 seinem Tag. Bearbeiten Sie offene Anträge daher zügig, besonders zum Monatsende.
 
@@ -181,10 +302,11 @@ Schulbegleitung.
 
 ## Einen Antrag ablehnen
 
-Passt ein Antrag zu keinem Kind, lehnen Sie ihn über die Ablehnen-Schaltfläche (✕) in der
-Zeile ab. Es erscheint „Antrag abgelehnt."
+Passt ein offener Antrag zu keinem Kind, klicken Sie in der Zeile auf **Ablehnen**. Es
+erscheint „Antrag abgelehnt." Einen Antrag mit dem Kennzeichen **Zugeordnet** lehnen Sie
+genauso ab (siehe [Eine Zuordnung bearbeiten](#eine-zuordnung-bearbeiten)).
 
 <Note>
-  Sind keine offenen Anträge vorhanden, zeigt die Seite „Keine offenen Vertretungs-Anträge."
-  Das ist der Normalzustand – es gibt dann nichts zu tun.
+  Wartet nichts, zeigt die Liste „Keine offenen Vertretungs-Anträge." bzw. „Keine offenen
+  indirekten Leistungen." Das ist der Normalzustand – es gibt dann nichts zu tun.
 </Note>

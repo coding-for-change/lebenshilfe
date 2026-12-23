@@ -30,13 +30,16 @@ import {
   dateOf,
   exportsAtCommit,
   differenceFrom,
+  differenceReadingNvmrc,
   expiryWarnings,
   isSameOrStricter,
   JOB_STRICTER,
   main,
   MAX_REVIEW_DAYS,
+  NODE_FROM_NVMRC,
   npmrcFiles,
   POLICY_COMMAND,
+  RUNTIME_VERSIONS_COMMAND,
   significantLines,
   stricterDifference,
   TOP_LEVEL_KEYS,
@@ -104,7 +107,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       # The policy.
       - name: Check dependency overrides and the audit gate
@@ -113,6 +116,11 @@ jobs:
 
       - name: Audit dependencies (fail on high/critical)
         run: ${AUDIT_COMMAND}
+        shell: bash
+
+      # The Node and database of production.
+      - name: Check that CI runs the Node and database that production runs
+        run: node scripts/check-runtime-versions.mjs
         shell: bash
 
   # Another job.
@@ -127,6 +135,12 @@ jobs:
 `;
 const lineOf = (text, needle) =>
   text.split("\n").findIndex((line) => line.includes(needle)) + 1;
+
+// The last step of the audit job, which holds .nvmrc to production (#596):
+// its first line as the check prints it, and its lines after the name.
+const RUNTIME_STEP =
+  "- name: Check that CI runs the Node and database that production runs";
+const LAST_STEP = `        run: ${RUNTIME_VERSIONS_COMMAND}\n        shell: bash\n`;
 
 // The audit command before --offline=false and --package-lock=true. With
 // offline=true or package-lock=false in an .npmrc or an NPM_CONFIG_* variable
@@ -155,7 +169,7 @@ const stricterProblem = (line, expected, found) =>
 
 /** The problem checkCanonicalCopy() reports for a canonical copy that got weaker than the base's, or changed otherwise. */
 const floorProblem = (what, where, expected, found, reason) =>
-  `scripts/check-dependency-policy.mjs: the canonical copy of ${what} is neither the same as on ${where} nor only stricter: expected ${quoted(expected, "no more lines")}, found ${quoted(found, "nothing")}${reason === undefined ? "" : ` (${reason})`}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (in the job: a stricter --audit-level, and steps added after the last one that only run a command). Any other change to it fails here; it needs a deliberate change to this comparison, approved by the code owner (AGENTS.md, section 7).`;
+  `scripts/check-dependency-policy.mjs: the canonical copy of ${what} is neither the same as on ${where} nor only stricter: expected ${quoted(expected, "no more lines")}, found ${quoted(found, "nothing")}${reason === undefined ? "" : ` (${reason})`}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (in the job: a stricter --audit-level, and steps added after the last one that only run a command; its setup-node step may also read the Node version from .nvmrc, \`node-version-file: .nvmrc\`, instead of naming it). Any other change to it fails here; it needs a deliberate change to this comparison, approved by the code owner (AGENTS.md, section 7).`;
 
 /** The environment of the test run without what names a pull request's base, as outside a pull request. */
 const withoutPullRequest = () => {
@@ -673,14 +687,14 @@ describe("checkAuditJob", () => {
       `        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
       `        run: ${AUDIT_COMMAND}\n        shell: bash\n        working-directory: docs\n`,
       "working-directory: docs",
-      null,
+      RUNTIME_STEP,
     ],
     [
       "a second `shell:` on the audit step",
       `        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
       `        run: ${AUDIT_COMMAND}\n        shell: bash\n        shell: "true {0}"\n`,
       'shell: "true {0}"',
-      null,
+      RUNTIME_STEP,
     ],
     [
       "`env:` on the job",
@@ -695,7 +709,7 @@ describe("checkAuditJob", () => {
       `        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
       `        run: ${AUDIT_COMMAND}\n        shell: bash\n        env:\n          npm_config_production: "true"\n`,
       "env:",
-      null,
+      RUNTIME_STEP,
       "        env:",
     ],
     // With either one, the audit command before --offline=false and
@@ -721,7 +735,7 @@ describe("checkAuditJob", () => {
       `        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
       `        run: ${AUDIT_COMMAND}\n        shell: bash\n        env:\n          npm_config_offline: "true"\n`,
       "env:",
-      null,
+      RUNTIME_STEP,
       "        env:",
     ],
     [
@@ -733,8 +747,8 @@ describe("checkAuditJob", () => {
     ],
     [
       "a registry for setup-node",
-      '          node-version: "22"\n',
-      '          node-version: "22"\n          registry-url: https://mirror.example/\n',
+      "          node-version-file: .nvmrc\n",
+      "          node-version-file: .nvmrc\n          registry-url: https://mirror.example/\n",
       "registry-url: https://mirror.example/",
       "- name: Check dependency overrides and the audit gate",
     ],
@@ -754,21 +768,33 @@ describe("checkAuditJob", () => {
   });
 
   it("names the end of the job when a step is missing at its end", () => {
+    const text = WORKFLOW_OK.replace(`      ${RUNTIME_STEP}\n${LAST_STEP}`, "");
+    expect(text).not.toBe(WORKFLOW_OK);
+    expect(checkAuditJob(text)).toEqual([
+      differs(
+        lineOf(text, `run: ${AUDIT_COMMAND}`) + 1,
+        job,
+        RUNTIME_STEP,
+        null,
+      ),
+    ]);
+  });
+
+  it("names the step that is missing when the audit is gone", () => {
     const text = WORKFLOW_OK.replace(
       `      - name: Audit dependencies (fail on high/critical)\n        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
       "",
     );
     expect(text).not.toBe(WORKFLOW_OK);
-    const problems = checkAuditJob(text);
-    expect(problems[0]).toBe(mustRun(AUDIT_COMMAND));
-    expect(problems[1]).toBe(
+    expect(checkAuditJob(text)).toEqual([
+      mustRun(AUDIT_COMMAND),
       differs(
-        lineOf(text, "run: node scripts/check-dependency-policy.mjs") + 1,
+        lineOf(text, RUNTIME_STEP),
         job,
         "- name: Audit dependencies (fail on high/critical)",
-        null,
+        RUNTIME_STEP,
       ),
-    );
+    ]);
   });
 
   // A step without a shell of its own runs with the shell of a `defaults:`
@@ -785,8 +811,14 @@ describe("checkAuditJob", () => {
       "no shell on the audit step",
       `        run: ${AUDIT_COMMAND}\n        shell: bash\n`,
       `        run: ${AUDIT_COMMAND}\n`,
+      RUNTIME_STEP,
+    ],
+    [
+      "no shell on the runtime-versions step",
+      LAST_STEP,
+      `        run: ${RUNTIME_VERSIONS_COMMAND}\n`,
       null,
-      `run: ${AUDIT_COMMAND}`,
+      `run: ${RUNTIME_VERSIONS_COMMAND}`,
     ],
     [
       "a no-op shell on the policy step",
@@ -826,14 +858,13 @@ describe("checkAuditJob", () => {
   // (checkCanonicalCopy() below), so it is the new floor (AGENTS.md,
   // section 7).
   describe("stricter changes", () => {
-    const AUDIT_STEP = `        run: ${AUDIT_COMMAND}\n        shell: bash\n`;
     /** WORKFLOW_OK with `from` replaced by `to`, asserting that `from` is there. */
     const edited = (from, to) => {
       expect(WORKFLOW_OK).toContain(from);
       return WORKFLOW_OK.replace(from, to);
     };
     /** WORKFLOW_OK with `lines` added after the audit job's last step. */
-    const withAdded = (lines) => edited(AUDIT_STEP, `${AUDIT_STEP}${lines}`);
+    const withAdded = (lines) => edited(LAST_STEP, `${LAST_STEP}${lines}`);
     const withLevel = (level) =>
       WORKFLOW_OK.replace(
         `run: ${AUDIT_COMMAND}`,
@@ -979,8 +1010,8 @@ describe("checkAuditJob", () => {
     it("pass a stricter audit level and an added step together, with the canonical copy", () => {
       const step = "      - run: echo done\n        shell: bash\n";
       const text = withLevel("moderate").replace(
-        `${AUDIT_COMMAND.replace("high", "moderate")}\n        shell: bash\n`,
-        `${AUDIT_COMMAND.replace("high", "moderate")}\n        shell: bash\n${step}`,
+        LAST_STEP,
+        `${LAST_STEP}${step}`,
       );
       expect(checkAuditJob(text)).toHaveLength(1);
       const canonical = canonicalWith((each) =>
@@ -1140,16 +1171,23 @@ describe("checkAuditJob", () => {
         "- name: Audit dependencies (fail on high/critical)",
       ],
       [
+        "a check step between the audit and the runtime-versions check",
+        `      ${RUNTIME_STEP}\n`,
+        `      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n      ${RUNTIME_STEP}\n`,
+        "- name: Check licenses",
+        RUNTIME_STEP,
+      ],
+      [
         "a key added to the last step",
-        AUDIT_STEP,
-        `${AUDIT_STEP}        timeout-minutes: 1\n`,
+        LAST_STEP,
+        `${LAST_STEP}        timeout-minutes: 1\n`,
         "timeout-minutes: 1",
         null,
       ],
       [
         "a job-level key after the steps",
-        AUDIT_STEP,
-        `${AUDIT_STEP}      - run: echo x\n        shell: bash\n    continue-on-error: true\n`,
+        LAST_STEP,
+        `${LAST_STEP}      - run: echo x\n        shell: bash\n    continue-on-error: true\n`,
         "continue-on-error: true",
         null,
       ],
@@ -1342,6 +1380,7 @@ describe("the shell of the audit job's steps", () => {
   const STEPS = [
     "Check dependency overrides and the audit gate",
     "Audit dependencies (fail on high/critical)",
+    RUNTIME_STEP.slice("- name: ".length),
   ];
   const NO_OP = 'shell: "true {0}"';
   const DEFAULTS = {
@@ -1373,7 +1412,7 @@ describe("the shell of the audit job's steps", () => {
 
   it("is bash, named on every step that runs a command", () => {
     const steps = CANONICAL[AUDIT_JOB].split("\n      - ").slice(1);
-    expect(steps).toHaveLength(4);
+    expect(steps).toHaveLength(5);
     for (const step of steps.filter((text) =>
       text.includes("\n        run: "),
     )) {
@@ -1876,10 +1915,13 @@ describe("main", () => {
     const ci = readFileSync(join(REPO, WORKFLOW), "utf8");
     const audit = `        run: ${AUDIT_COMMAND}\n        shell: bash\n`;
     expect(ci).toContain(audit);
-    const stricter = ci.replace(
-      audit,
-      `${audit.replace("=high", "=moderate")}\n      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n`,
-    );
+    expect(ci).toContain(LAST_STEP);
+    const stricter = ci
+      .replace(audit, audit.replace("=high", "=moderate"))
+      .replace(
+        LAST_STEP,
+        `${LAST_STEP}\n      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n`,
+      );
     expect(await run({ ...validFiles(), [WORKFLOW]: stricter })).toBe(1);
     const moderate = AUDIT_COMMAND.replace("high", "moderate");
     expect(err).toEqual([
@@ -2182,11 +2224,20 @@ describe("checkCanonicalCopy", () => {
 
   it.each([
     [
-      "another Node.js version",
+      "another file for the Node version",
       job,
-      withJob((text) => text.replace('"22"', '"24"')),
-      'node-version: "22"',
-      'node-version: "24"',
+      withJob((text) => text.replace(".nvmrc", ".node-version")),
+      "node-version-file: .nvmrc",
+      "node-version-file: .node-version",
+    ],
+    [
+      "a Node version named again",
+      job,
+      withJob((text) =>
+        text.replace("node-version-file: .nvmrc", 'node-version: "26"'),
+      ),
+      "node-version-file: .nvmrc",
+      'node-version: "26"',
     ],
     [
       "no full history",
@@ -2244,6 +2295,82 @@ describe("checkCanonicalCopy", () => {
     },
   );
 
+  // The route of NODE_FROM_NVMRC: a base whose setup-node step names the
+  // Node version, and a copy that reads it from .nvmrc instead, whichever of
+  // the two the canonical copy has now.
+  describe("the setup-node step reading the Node version from .nvmrc", () => {
+    const NAMED = 'node-version: "22"';
+    const named = (text) => text.replace(NODE_FROM_NVMRC, NAMED);
+    const reads = (text) => text.replace(NAMED, NODE_FROM_NVMRC);
+    const NAMING = withJob((text) => named(reads(text)));
+    const READING = withJob((text) => reads(named(text)));
+
+    it("passes against a base that names the version, also with a stricter change", () => {
+      expect(NAMING[AUDIT_JOB]).toContain(NAMED);
+      expect(READING[AUDIT_JOB]).toContain(NODE_FROM_NVMRC);
+      expect(checkCanonicalCopy(READING, NAMING, "main")).toEqual([]);
+      const stricter = {
+        ...READING,
+        [AUDIT_JOB]: `${READING[AUDIT_JOB].replace("--audit-level=high", "--audit-level=moderate")}\n${STEP}`,
+      };
+      expect(checkCanonicalCopy(stricter, NAMING, "main")).toEqual([]);
+    });
+
+    it.each([
+      ["back to a named version", READING, NAMING, NODE_FROM_NVMRC, NAMED],
+      [
+        "to another file",
+        NAMING,
+        withJob((text) =>
+          named(reads(text)).replace(NAMED, "node-version-file: package.json"),
+        ),
+        NAMED,
+        "node-version-file: package.json",
+      ],
+      [
+        "at another indentation",
+        NAMING,
+        withJob((text) =>
+          named(reads(text)).replace(
+            `          ${NAMED}`,
+            `            ${NODE_FROM_NVMRC}`,
+          ),
+        ),
+        NAMED,
+        NODE_FROM_NVMRC,
+      ],
+    ])("fails a change %s", (_, base, copy, expected, found) => {
+      expect(checkCanonicalCopy(copy, base, "main")).toEqual([
+        floorProblem(job, "main", expected, found),
+      ]);
+    });
+
+    it("differenceReadingNvmrc() accepts every such line, and stops at the first other difference", () => {
+      const was = ["  a:", `    ${NAMED}`, "    b: 1", `    ${NAMED}`];
+      const now = [
+        "  a:",
+        `    ${NODE_FROM_NVMRC}`,
+        "    b: 1",
+        `    ${NODE_FROM_NVMRC}`,
+      ];
+      expect(differenceReadingNvmrc(was, now, {})).toBeNull();
+      expect(differenceReadingNvmrc(was, now.with(2, "    b: 2"), {})).toEqual({
+        index: 2,
+        expected: "    b: 1",
+        found: "    b: 2",
+      });
+      expect(differenceReadingNvmrc(now, was, {})).toMatchObject({
+        index: 1,
+        expected: `    ${NODE_FROM_NVMRC}`,
+        found: `    ${NAMED}`,
+      });
+      expect(differenceReadingNvmrc(was, was.slice(0, 3), {})).toMatchObject({
+        index: 3,
+        found: null,
+      });
+    });
+  });
+
   it("fails when a part of the base's copy is gone, and passes a new part", () => {
     const withoutEnv = { ...CANONICAL };
     delete withoutEnv.env;
@@ -2265,6 +2392,198 @@ describe("checkCanonicalCopy", () => {
         "scripts/check-dependency-policy.mjs on main has no canonical copy (CANONICAL) to compare this one with, so this check cannot tell whether the canonical copy got weaker.",
       ]);
     }
+  });
+});
+
+// The runtime-versions check is the last step of the audit job (#596). The
+// audit, test and e2e jobs take their Node from .nvmrc, and this step holds
+// .nvmrc to production, so it is frozen with the job: ci.yml must keep it as
+// the canonical copy has it, and the canonical copy may not lose it either.
+// Before, it was a step of the lint job, which no check freezes.
+describe("the runtime-versions step of the audit job", () => {
+  const ci = readFileSync(join(REPO, WORKFLOW), "utf8");
+  const job = 'the "dependency-audit" job';
+  const STEP = `      ${RUNTIME_STEP}\n${LAST_STEP}`;
+  /** The repository's ci.yml with `from` (there once) replaced by `to`. */
+  const edited = (from, to) => {
+    expect(ci.split(from)).toHaveLength(2);
+    return ci.replace(from, to);
+  };
+  const notAllowed = (line, text) =>
+    `${WORKFLOW}:${line}: "${text}" is not allowed in the "dependency-audit" job; it must always run and fail the build.`;
+  /** CANONICAL with its audit job changed by `change`, asserting that it changed. */
+  const canonicalWith = (change) => {
+    const text = change(CANONICAL[AUDIT_JOB]);
+    expect(text).not.toBe(CANONICAL[AUDIT_JOB]);
+    return { ...CANONICAL, [AUDIT_JOB]: text };
+  };
+  /** CANONICAL without the step. */
+  const withoutStep = () =>
+    canonicalWith((text) => text.replace(`\n${STEP.trimEnd()}`, ""));
+  // The canonical copy as #595 and main have it: no such step, and the
+  // Node version named in the setup-node step.
+  const before = () =>
+    canonicalWith((text) =>
+      text
+        .replace(`\n${STEP.trimEnd()}`, "")
+        .replace(NODE_FROM_NVMRC, 'node-version: "22"'),
+    );
+
+  it("is the last step of the canonical copy, and the repository's workflow has it", () => {
+    expect(RUNTIME_VERSIONS_COMMAND).toBe(
+      "node scripts/check-runtime-versions.mjs",
+    );
+    expect(CANONICAL[AUDIT_JOB].endsWith(`\n${STEP.trimEnd()}`)).toBe(true);
+    expect(checkAuditJob(ci)).toEqual([]);
+  });
+
+  it("may be added against a base without it, as on #595 and main", () => {
+    const base = before();
+    expect(base[AUDIT_JOB]).not.toContain(RUNTIME_VERSIONS_COMMAND);
+    expect(checkCanonicalCopy(CANONICAL, base, "origin/main")).toEqual([]);
+  });
+
+  it.each([
+    ["removed from the job", (text) => text],
+    [
+      "moved back to the lint job",
+      (text) =>
+        text.replace(
+          "      - name: Build Application\n",
+          `${STEP}\n      - name: Build Application\n`,
+        ),
+    ],
+  ])("is refused when it is %s", (_, change) => {
+    const text = change(edited(STEP, ""));
+    expect(checkAuditJob(text)).toEqual([
+      differsProblem(
+        lineOf(text, `run: ${AUDIT_COMMAND}`) + 1,
+        job,
+        RUNTIME_STEP,
+        null,
+      ),
+    ]);
+  });
+
+  it.each([
+    ["`|| true`", `${RUNTIME_VERSIONS_COMMAND} || true`],
+    ["another command", "echo skipped"],
+    ["the check with an argument", `${RUNTIME_VERSIONS_COMMAND} --help`],
+  ])("is refused with %s", (_, command) => {
+    const text = edited(`run: ${RUNTIME_VERSIONS_COMMAND}`, `run: ${command}`);
+    expect(checkAuditJob(text)).toEqual([
+      differsProblem(
+        lineOf(text, `run: ${command}`),
+        job,
+        `run: ${RUNTIME_VERSIONS_COMMAND}`,
+        `run: ${command}`,
+      ),
+    ]);
+  });
+
+  it("is refused with another shell", () => {
+    const text = edited(LAST_STEP, LAST_STEP.replace("bash", '"true {0}"'));
+    expect(checkAuditJob(text)).toEqual([
+      differsProblem(
+        lineOf(text, '        shell: "true {0}"'),
+        job,
+        "shell: bash",
+        'shell: "true {0}"',
+      ),
+    ]);
+  });
+
+  it.each([
+    [
+      "`continue-on-error:`",
+      `${LAST_STEP}        continue-on-error: true\n`,
+      "continue-on-error: true",
+      null,
+    ],
+    [
+      "`if:`",
+      `        if: always()\n${LAST_STEP}`,
+      "if: always()",
+      `run: ${RUNTIME_VERSIONS_COMMAND}`,
+    ],
+    [
+      "`if:` that skips it in pull requests",
+      `        if: \${{ github.event_name != 'pull_request' }}\n${LAST_STEP}`,
+      "if: ${{ github.event_name != 'pull_request' }}",
+      `run: ${RUNTIME_VERSIONS_COMMAND}`,
+    ],
+  ])("is refused with %s", (_, lines, found, expected) => {
+    const text = edited(LAST_STEP, lines);
+    const line = lineOf(text, `        ${found}`);
+    expect(checkAuditJob(text)).toEqual([
+      notAllowed(line, found),
+      differsProblem(line, job, expected, found),
+    ]);
+  });
+
+  it("is refused with `if:` as its first key", () => {
+    const text = edited(
+      STEP,
+      STEP.replace("- name:", "- if: false\n        name:"),
+    );
+    const line = lineOf(text, "- if: false");
+    expect(checkAuditJob(text)).toEqual([
+      notAllowed(line, "- if: false"),
+      differsProblem(line, job, RUNTIME_STEP, "- if: false"),
+    ]);
+  });
+
+  // A pull request that changes the job and the canonical copy alike passes
+  // the comparison with its own copy; the base branch's copy, which has the
+  // step, refuses it.
+  it.each([
+    ["removes it", withoutStep, RUNTIME_STEP, null],
+    [
+      "changes its command",
+      () =>
+        canonicalWith((text) =>
+          text.replace(
+            `run: ${RUNTIME_VERSIONS_COMMAND}`,
+            `run: ${RUNTIME_VERSIONS_COMMAND} || true`,
+          ),
+        ),
+      `run: ${RUNTIME_VERSIONS_COMMAND}`,
+      `run: ${RUNTIME_VERSIONS_COMMAND} || true`,
+    ],
+    [
+      "adds `continue-on-error:` to it",
+      () => canonicalWith((text) => `${text}\n        continue-on-error: true`),
+      null,
+      "continue-on-error: true",
+    ],
+    [
+      "adds `if:` to it",
+      () =>
+        canonicalWith((text) =>
+          text.replace(
+            `        run: ${RUNTIME_VERSIONS_COMMAND}`,
+            `        if: always()\n        run: ${RUNTIME_VERSIONS_COMMAND}`,
+          ),
+        ),
+      `run: ${RUNTIME_VERSIONS_COMMAND}`,
+      "if: always()",
+    ],
+  ])(
+    "is refused in the canonical copy when a later pull request %s",
+    (_, copy, expected, found) => {
+      expect(checkCanonicalCopy(copy(), CANONICAL, "origin/main")).toEqual([
+        floorProblem(job, "origin/main", expected, found),
+      ]);
+    },
+  );
+
+  it("is refused when a later pull request removes it from the job and the canonical copy", () => {
+    const text = edited(STEP, "");
+    const canonical = withoutStep();
+    expect(checkAuditJob(text, { canonical })).toEqual([]);
+    expect(checkCanonicalCopy(canonical, CANONICAL, "origin/main")).toEqual([
+      floorProblem(job, "origin/main", RUNTIME_STEP, null),
+    ]);
   });
 });
 
@@ -2385,13 +2704,12 @@ describe("main, against the base branch", () => {
   const CHECK_STEP =
     "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n";
   const LAST_CANONICAL_LINES =
-    "        run: ${AUDIT_COMMAND}\n        shell: bash`,\n};";
+    "        run: ${RUNTIME_VERSIONS_COMMAND}\n        shell: bash`,\n};";
   const moderate = AUDIT_COMMAND.replace("high", "moderate");
   /** ci.yml with a stricter audit level and a check step at the end of the audit job. */
-  const stricterCi = ci.replace(
-    AUDIT_STEP,
-    `${AUDIT_STEP.replace("=high", "=moderate")}\n${CHECK_STEP}`,
-  );
+  const stricterCi = ci
+    .replace(AUDIT_STEP, AUDIT_STEP.replace("=high", "=moderate"))
+    .replace(LAST_STEP, `${LAST_STEP}\n${CHECK_STEP}`);
   /** This script with the same change to its canonical copy. */
   const stricterScript = script
     .replace(
@@ -2611,14 +2929,33 @@ describe("main, against the base branch", () => {
     });
   });
 
+  // #596: once the runtime-versions step is on the base branch, a pull
+  // request can take it out of neither the job nor the canonical copy.
+  it("fails a pull request that removes the runtime-versions step from the job and the canonical copy", () => {
+    const withoutCi = ci.replace(`      ${RUNTIME_STEP}\n${LAST_STEP}`, "");
+    const withoutScript = script.replace(
+      `\n      ${RUNTIME_STEP}\n        run: \${RUNTIME_VERSIONS_COMMAND}\n        shell: bash\``,
+      "`",
+    );
+    expect(withoutCi).not.toBe(ci);
+    expect(withoutScript).not.toBe(script);
+    write({ [WORKFLOW]: withoutCi, [SELF_SCRIPT]: withoutScript });
+    const result = check();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      `  - ${floorProblem('the "dependency-audit" job', "main", RUNTIME_STEP, null)}\n`,
+    );
+    expect(result.stderr).not.toContain("differs from its canonical copy");
+  });
+
   it("fails a canonical copy changed in a way that is not stricter, with the job", () => {
     const newCi = ci.replace(
-      'node-version: "22"\n\n      # Fails',
-      'node-version: "24"\n\n      # Fails',
+      "node-version-file: .nvmrc\n\n      # Fails",
+      "node-version-file: .node-version\n\n      # Fails",
     );
     const newScript = script.replace(
-      'node-version: "22"\n      - name: Check dependency overrides',
-      'node-version: "24"\n      - name: Check dependency overrides',
+      "node-version-file: .nvmrc\n      - name: Check dependency overrides",
+      "node-version-file: .node-version\n      - name: Check dependency overrides",
     );
     expect(newCi).not.toBe(ci);
     expect(newScript).not.toBe(script);
@@ -2626,7 +2963,7 @@ describe("main, against the base branch", () => {
     const result = check();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(
-      `  - ${floorProblem('the "dependency-audit" job', "main", 'node-version: "22"', 'node-version: "24"')}\n`,
+      `  - ${floorProblem('the "dependency-audit" job', "main", "node-version-file: .nvmrc", "node-version-file: .node-version")}\n`,
     );
     expect(result.stderr).not.toContain("differs from its canonical copy");
   });

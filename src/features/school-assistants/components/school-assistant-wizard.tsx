@@ -9,7 +9,9 @@ import { createSchoolAssistantAction } from "../actions";
 import {
   CreateSchulbegleiterSchema,
   BasicInfoStepSchema,
+  parseWeeklyHours,
   VertragStepSchema,
+  weeklyHoursError,
   type CreateSchoolAssistantInput,
 } from "../schemas";
 import { StepBasicInfo } from "./steps/step-basic-info";
@@ -45,20 +47,18 @@ const EMPTY_FORM = (workshops: WorkshopOption[]): WizardFormState => ({
   })),
 });
 
+/**
+ * What the wizard sends. Only for a form whose hours step passed
+ * validateStep(1), which refuses hours that are not a number (#436) or have
+ * more than two decimals.
+ */
 function buildSubmitInput(value: WizardFormState): CreateSchoolAssistantInput {
-  const weeklyHours =
-    value.weeklyHours.trim() === ""
-      ? null
-      : Number.parseFloat(value.weeklyHours.replace(",", "."));
-
   return {
     name: value.name.trim(),
     email: value.email.trim(),
     leosOne: value.leosOne,
     outlook: value.outlook,
-    weeklyHours: Number.isFinite(weeklyHours as number)
-      ? (weeklyHours as number)
-      : null,
+    weeklyHours: parseWeeklyHours(value.weeklyHours) ?? null,
     zvNeuNachBescheid: value.zvNeuNachBescheid,
     zvNeuNote: value.zvNeuNachBescheid ? value.zvNeuNote.trim() || null : null,
     introductionDay: value.introductionDay || null,
@@ -111,6 +111,8 @@ export function SchoolAssistantWizard({
     }
 
     if (current === 1) {
+      const hoursError = weeklyHoursError(form.weeklyHours);
+      if (hoursError !== undefined) return { weeklyHours: hoursError };
       const submit = buildSubmitInput(form);
       const result = VertragStepSchema.safeParse({
         leosOne: submit.leosOne,

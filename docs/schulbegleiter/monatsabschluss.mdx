@@ -72,6 +72,7 @@ Die Schaltfläche zeigt Ihnen den Stand an:
 | **An Vorgesetzten übergeben** | Der Monat ist abgeschlossen und kann freigegeben werden. |
 | **Monat noch nicht abgeschlossen** | Der Monat ist noch nicht vorbei – Freigabe noch nicht möglich. |
 | **Bereits an Vorgesetzten übergeben** | Der Monat wurde schon freigegeben und ist gesperrt. |
+| **Übergabe hier nicht möglich** | Der Monat liegt mehr als sechs Monate zurück. Die App zeigt die Einträge nur für die letzten sechs Monate, darum kann dieser Monat hier nicht übergeben werden. Bitte wenden Sie sich an die Verwaltung. |
 
 <Warning>
   Vor der Freigabe müssen alle nötigen Einträge **unterschrieben** sein. Offene
@@ -83,14 +84,26 @@ Die Schaltfläche zeigt Ihnen den Stand an:
   **Korrekturen prüfen** zur Bestätigung.
 
   Ebenso wartet die Übergabe auf Ihre offenen Anträge: eine Vertretung oder indirekte
-  Leistung, deren Namen die Verwaltung noch einem Kind zuordnen muss (in der Tagesansicht
-  „Noch keinem Kind zugeordnet"). Solange für einen Tag des Monats ein solcher Antrag offen
-  ist, zeigt der Dialog zum Beispiel „Für diesen Monat ist noch 1 Antrag offen, den die
-  Verwaltung zuordnen muss. Bitte warten Sie, bis er zugeordnet ist." Sobald die Verwaltung
-  ihn zugeordnet oder abgelehnt hat, können Sie den Monat übergeben. War der Name falsch,
-  können Sie den Antrag auch selbst löschen und die Stunden mit dem richtigen Namen neu
-  erfassen.
+  Leistung, deren Namen die Verwaltung noch prüft (in der Tagesansicht „Erfasst, die
+  Verwaltung prüft"). Solange für einen Tag des Monats ein solcher Antrag offen ist, zeigt
+  der Dialog zum Beispiel „Für diesen Monat ist noch 1 Antrag offen, den die Verwaltung
+  zuordnen muss. Bitte warten Sie, bis er zugeordnet ist." Sobald die Verwaltung ihn
+  zugeordnet oder abgelehnt hat, können Sie den Monat übergeben. Haben Sie sich beim Namen
+  vertippt, können Sie den Antrag auch selbst löschen und die Stunden mit dem richtigen
+  Namen neu erfassen.
 </Warning>
+
+<Note>
+  Unterschrieben wird der Monat so, wie der Dialog ihn zeigt, also so, wie die Seite ihn
+  geladen hat. Ändert sich danach ein Eintrag des Monats – zum Beispiel weil die Verwaltung
+  einen Eintrag löscht oder weil Sie auf einem anderen Gerät einen Eintrag anlegen oder
+  zurückziehen –, wird die Unterschrift nicht angenommen, auch wenn die Summe gleich bliebe:
+  „Die Einträge dieses Monats haben sich geändert, seit die Seite sie geladen hat. Es wurde
+  nichts unterschrieben. Bitte öffnen Sie die Freigabe erneut und prüfen Sie die neue
+  Summe." Der Dialog schließt sich, und die Ansicht lädt den Monat neu. Öffnen Sie die
+  Freigabe dann erneut: Der Name der Lehrkraft steht noch da. Prüfen Sie die Summen
+  gemeinsam noch einmal und lassen Sie neu unterschreiben.
+</Note>
 
 <Warning>
   Nach der Freigabe ist der Monat **gesperrt**: Einträge lassen sich nicht mehr anlegen,

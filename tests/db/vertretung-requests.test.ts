@@ -10,12 +10,12 @@ import {
   createVertretungRequestAction,
   deleteOwnVertretungAction,
   deleteOwnVertretungRequestAction,
-  lookupVertretungPrefillAction,
   rejectIndirectRequestAction,
   rejectVertretungRequestAction,
   resolveIndirectRequestAction,
   resolveVertretungRequestAction,
 } from "@/features/vertretung-requests/actions";
+import * as vertretungRequestActions from "@/features/vertretung-requests/actions";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { resolveRequest } from "@/features/vertretung-requests/services";
 import {
@@ -346,7 +346,8 @@ describeDb("Vertretung and indirect-service requests", () => {
   // #400: a name that two or more children share does not say which child is
   // meant. It is handled like a name without a match: nothing is booked on
   // any child, the request goes to the admin's queue, and the Schulbegleiter
-  // gets the same answer.
+  // gets the same answer. Since 2026-12-23 they get it for every name that is
+  // not that of a child they see that day (typed-name-looks-the-same.test.ts).
   describe("a name that two children share", () => {
     let twin: Awaited<ReturnType<typeof createChild>>;
     const { PENDING } = PendingVertretungStatus;
@@ -391,7 +392,12 @@ describeDb("Vertretung and indirect-service requests", () => {
         vertretung("Lina B."),
       );
 
-      expect(shared).toEqual(unknown);
+      const queued = {
+        ok: true,
+        data: { status: "QUEUED" },
+      };
+      expect(shared).toEqual(queued);
+      expect(unknown).toEqual(queued);
       expect(await prisma.event.count()).toBe(0);
       expect(await prisma.childVertretung.count()).toBe(0);
       expect(await storedRequests()).toEqual([
@@ -421,7 +427,7 @@ describeDb("Vertretung and indirect-service requests", () => {
         await createIndirectEventByNameAction(indirect("Lina B.")),
       );
 
-      const queued = { status: "QUEUED", requestId: expect.any(String) };
+      const queued = { status: "QUEUED" };
       expect(shared).toEqual(queued);
       expect(unknown).toEqual(queued);
       expect(await prisma.event.count()).toBe(0);
@@ -441,45 +447,26 @@ describeDb("Vertretung and indirect-service requests", () => {
       ]);
     });
 
-    it("prefills the Vertretung form as for a name without a match", async () => {
-      actAs(sb);
-
-      const shared = await lookupVertretungPrefillAction({
-        name: childName,
-        date: MONDAY,
-      });
-      const unknown = await lookupVertretungPrefillAction({
-        name: "Lina B.",
-        date: MONDAY,
-      });
-
-      expect(shared).toEqual(unknown);
-      expect(unknown).toEqual({ ok: true, data: { matched: false } });
+    it("offers no lookup by name: the form fills in nothing for any name", () => {
+      expect(vertretungRequestActions).not.toHaveProperty(
+        "lookupVertretungPrefillAction",
+      );
     });
 
-    it("still books at once a name that only one child has", async () => {
+    it("still matches a name that only one child has, answering as for any other name", async () => {
       await prisma.child.update({
         where: { id: twin.id },
         data: { lastName: "Beispielkind-Neu" },
       });
       actAs(sb);
 
+      const queued = { status: "QUEUED" };
       expect(
-        await lookupVertretungPrefillAction({ name: childName, date: MONDAY }),
-      ).toEqual({
-        ok: true,
-        data: {
-          matched: true,
-          startTime: "08:00",
-          endTime: "12:00",
-          vorviertelstunde: false,
-          nachviertelstunde: false,
-        },
-      });
-      ok(await createVertretungRequestAction(vertretung(childName)));
+        ok(await createVertretungRequestAction(vertretung(childName))),
+      ).toEqual(queued);
       expect(
         ok(await createIndirectEventByNameAction(indirect(childName))),
-      ).toEqual({ status: "CREATED" });
+      ).toEqual(queued);
 
       const entries = await prisma.event.findMany({
         select: { type: true, childId: true },
@@ -489,11 +476,29 @@ describeDb("Vertretung and indirect-service requests", () => {
         { type: "WORK", childId: child.id },
         { type: "INDIRECT", childId: child.id },
       ]);
-      expect(await storedRequests()).toEqual([
-        expect.objectContaining({
+      expect(
+        await prisma.pendingVertretungRequest.findMany({
+          select: {
+            kind: true,
+            status: true,
+            matchedChildId: true,
+            awaitingAdminCheck: true,
+          },
+          orderBy: { startTime: "asc" },
+        }),
+      ).toEqual([
+        {
+          kind: VERTRETUNG,
           status: PendingVertretungStatus.RESOLVED,
           matchedChildId: child.id,
-        }),
+          awaitingAdminCheck: true,
+        },
+        {
+          kind: INDIRECT,
+          status: PendingVertretungStatus.RESOLVED,
+          matchedChildId: child.id,
+          awaitingAdminCheck: true,
+        },
       ]);
     });
 
@@ -524,6 +529,9 @@ describeDb("Vertretung and indirect-service requests", () => {
         ok(await createVertretungRequestAction(vertretung(childName, "10:00")));
 
         expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+        // The plan at that time says which child is meant: no note for the
+        // admins either.
+        expect(await prisma.sharedNameCheck.count()).toBe(0);
         expect(
           await prisma.childVertretung.findMany({
             select: { childId: true, startTime: true, endTime: true },
@@ -548,60 +556,55 @@ describeDb("Vertretung and indirect-service requests", () => {
         ]);
       });
 
-      it("queues a Vertretung at a time outside the planned one", async () => {
+      // Whether another child has the name must not change what the
+      // Schulbegleiter gets, so the name stands for the planned child at any
+      // time (until 2026-12-23 a time outside the plan went to the queue).
+      // The admins get a note on the entry in Handlungsbedarf instead.
+      it("books a Vertretung at a time outside the planned one on the planned child too, with a note for the admins", async () => {
         actAs(sb);
 
-        // The planned Vertretung is 10:00-12:00; this covers the other child.
-        ok(
+        expect(
           await createVertretungRequestAction({
             ...vertretung(childName, "13:00"),
             endTime: "14:00",
           }),
-        );
+        ).toEqual({ ok: true, data: { status: "CREATED" } });
 
-        expect(await prisma.event.count()).toBe(0);
+        expect(
+          await prisma.event.findMany({
+            select: { childId: true, startTime: true, endTime: true },
+          }),
+        ).toEqual([{ childId: twin.id, startTime: "13:00", endTime: "14:00" }]);
         expect(
           await prisma.childVertretung.findMany({
             select: { childId: true, startTime: true, endTime: true },
           }),
         ).toEqual([{ childId: twin.id, startTime: "10:00", endTime: "12:00" }]);
-        expect(await storedRequests()).toEqual([
-          {
-            kind: VERTRETUNG,
-            childNameText: childName,
-            status: PENDING,
-            matchedChildId: null,
-          },
-        ]);
-      });
-
-      it("prefills the planned child's Stundenplan and quarter hours", async () => {
-        actAs(sb);
-
+        expect(await prisma.pendingVertretungRequest.count()).toBe(0);
         expect(
-          await lookupVertretungPrefillAction({
-            name: childName,
-            date: MONDAY,
+          await prisma.sharedNameCheck.findMany({
+            select: { event: { select: { childId: true, startTime: true } } },
           }),
-        ).toEqual({
-          ok: true,
-          data: {
-            matched: true,
-            startTime: "08:00",
-            endTime: "14:00",
-            vorviertelstunde: true,
-            nachviertelstunde: false,
-          },
-        });
+        ).toEqual([{ event: { childId: twin.id, startTime: "13:00" } }]);
       });
 
-      it("still queues indirect service by the name", async () => {
+      it("books indirect service by the name on the planned child, a child of the Schulbegleiter's day, with a note for the admins", async () => {
         actAs(sb);
 
         expect(
           ok(await createIndirectEventByNameAction(indirect(childName))),
-        ).toEqual({ status: "QUEUED", requestId: expect.any(String) });
-        expect(await prisma.event.count()).toBe(0);
+        ).toEqual({ status: "CREATED" });
+        expect(
+          await prisma.event.findMany({
+            select: { type: true, childId: true },
+          }),
+        ).toEqual([{ type: "INDIRECT", childId: twin.id }]);
+        expect(await prisma.pendingVertretungRequest.count()).toBe(0);
+        expect(
+          await prisma.sharedNameCheck.findMany({
+            select: { event: { select: { type: true, childId: true } } },
+          }),
+        ).toEqual([{ event: { type: "INDIRECT", childId: twin.id } }]);
       });
 
       it.each([
@@ -620,33 +623,22 @@ describeDb("Vertretung and indirect-service requests", () => {
             await createVertretung(twin.id, profile.id);
           },
         },
-      ])(
-        "queues the Vertretung and prefills nothing when it is $what",
-        async ({ plan }) => {
-          await plan();
-          actAs(sb);
+      ])("queues the Vertretung when it is $what", async ({ plan }) => {
+        await plan();
+        actAs(sb);
 
-          expect(
-            await lookupVertretungPrefillAction({
-              name: childName,
-              date: MONDAY,
-            }),
-          ).toEqual({ ok: true, data: { matched: false } });
-          ok(
-            await createVertretungRequestAction(vertretung(childName, "10:00")),
-          );
+        ok(await createVertretungRequestAction(vertretung(childName, "10:00")));
 
-          expect(await prisma.event.count()).toBe(0);
-          expect(await storedRequests()).toEqual([
-            {
-              kind: VERTRETUNG,
-              childNameText: childName,
-              status: PENDING,
-              matchedChildId: null,
-            },
-          ]);
-        },
-      );
+        expect(await prisma.event.count()).toBe(0);
+        expect(await storedRequests()).toEqual([
+          {
+            kind: VERTRETUNG,
+            childNameText: childName,
+            status: PENDING,
+            matchedChildId: null,
+          },
+        ]);
+      });
     });
 
     it("tells the admin's queues how many children each typed name matches", async () => {
@@ -667,20 +659,25 @@ describeDb("Vertretung and indirect-service requests", () => {
         });
       }
       const counts = (
-        requests: { childNameText: string; matchingChildCount: number }[],
+        requests: {
+          childNameText: string | null;
+          matchingChildCount: number | null;
+        }[],
       ) =>
         Object.fromEntries(
           requests.map((r) => [r.childNameText, r.matchingChildCount]),
         );
 
-      expect(counts(await VertretungRequestsFacade.listPending())).toEqual({
+      expect(
+        counts(await VertretungRequestsFacade.listQueue(VERTRETUNG)),
+      ).toEqual({
         [childName]: 2,
         "beispielkind  LINA": 2,
         "Ben Einzelkind": 1,
         "Lina B.": 0,
       });
       expect(
-        counts(await VertretungRequestsFacade.listPendingIndirect()),
+        counts(await VertretungRequestsFacade.listQueue(INDIRECT)),
       ).toEqual({ [childName]: 2, "Lina B.": 0 });
     });
   });
@@ -815,6 +812,24 @@ describeDb("Vertretung and indirect-service requests", () => {
         "VERTRETUNG_REQUEST_RESOLVED",
         "ENTRY_CREATED",
       ]);
+    });
+
+    // #463: an indirect-service request is assigned with its own action.
+    // Through this one it would become a work entry with Vertretung blocks,
+    // and lose its note.
+    it("refuses to assign an indirect-service request as a Vertretung, and changes nothing", async () => {
+      const request = await storedRequest(sb.id, {
+        kind: PendingRequestKind.INDIRECT,
+        note: NOTE,
+      });
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      expect(
+        await resolveVertretungRequestAction(request.id, { childId: child.id }),
+      ).toEqual({ ok: false, error: "Antrag ist keine Vertretung." });
+
+      expect(await databaseSnapshot()).toEqual(before);
     });
 
     it("refuses a Schulbegleiter and leaves the request open", async () => {
@@ -1809,8 +1824,8 @@ describeDb("Vertretung and indirect-service requests", () => {
         (r) => Object.entries(ids).find(([, id]) => id === r.id)?.[0],
       );
 
-    it("gives the admin every open Vertretung request, by date, with who sent it", async () => {
-      const requests = await VertretungRequestsFacade.listPending();
+    it("gives the admin every open Vertretung request, by date, with the name of who sent it", async () => {
+      const requests = await VertretungRequestsFacade.listQueue("VERTRETUNG");
 
       expect(labelsOf(requests)).toEqual([
         "open, day before",
@@ -1819,16 +1834,17 @@ describeDb("Vertretung and indirect-service requests", () => {
         "open, Friday",
         "open, day after",
       ]);
-      expect(requests[0].substituteUser).toEqual({
-        id: sb.id,
-        name: sb.name,
-        email: sb.email,
+      expect(requests[0]).toMatchObject({
+        state: "open",
+        date: "2026-11-01",
+        substituteUserName: sb.name,
+        child: null,
       });
     });
 
     it("gives the admin every open indirect-service request, by date", async () => {
       expect(
-        labelsOf(await VertretungRequestsFacade.listPendingIndirect()),
+        labelsOf(await VertretungRequestsFacade.listQueue("INDIRECT")),
       ).toEqual(["other's indirect", "indirect open", "indirect day after"]);
     });
 

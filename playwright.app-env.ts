@@ -15,6 +15,7 @@ export const E2E_APP_ENV_NAMES = [
   // Read by src/, next.config.ts and prisma/schema.prisma (the unit test
   // finds these).
   "NODE_ENV",
+  "NEXT_RUNTIME",
   "DATABASE_URL",
   "NEXT_PUBLIC_APP_URL",
   "RATE_LIMIT_ENABLED",

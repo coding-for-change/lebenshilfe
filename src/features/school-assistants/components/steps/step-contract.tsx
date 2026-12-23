@@ -31,12 +31,14 @@ export function StepContract({ value, onChange, errors }: Props) {
               </span>
             </FieldContent>
           </FieldLabel>
+          {/* No `pattern`: the browser's own message for it would stop the
+              step before the wizard's check, which says in German what is
+              wrong (#436). */}
           <Input
             id="sb-hours"
             type="text"
             inputMode="decimal"
             autoComplete="off"
-            pattern="[0-9]+([.,][0-9]+)?"
             value={value.weeklyHours}
             onChange={(e) => {
               const next = e.target.value.replace(/[^0-9.,]/g, "");

@@ -38,7 +38,12 @@ export async function findChildForDataExport(childId: string) {
           endTime: true,
           createdAt: true,
         },
-        orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+        orderBy: [
+          { weekday: "asc" },
+          { startTime: "asc" },
+          { createdAt: "asc" },
+          { id: "asc" },
+        ],
       },
       absences: {
         select: {
@@ -57,7 +62,12 @@ export async function findChildForDataExport(childId: string) {
           createdAt: true,
           profile: { select: { name: true } },
         },
-        orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+        orderBy: [
+          { weekday: "asc" },
+          { startTime: "asc" },
+          { createdAt: "asc" },
+          { id: "asc" },
+        ],
       },
       vertretungen: {
         select: {
@@ -67,7 +77,12 @@ export async function findChildForDataExport(childId: string) {
           createdAt: true,
           substituteProfile: { select: { name: true } },
         },
-        orderBy: [{ date: "asc" }, { startTime: "asc" }],
+        orderBy: [
+          { date: "asc" },
+          { startTime: "asc" },
+          { createdAt: "asc" },
+          { id: "asc" },
+        ],
       },
     },
   });
@@ -108,7 +123,7 @@ export async function listEntriesForChildDataExport(childId: string) {
       user: { select: { name: true } },
       pool: { select: { name: true } },
     },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
   return entries.map(({ signatureKey, ...entry }) => ({
     ...entry,

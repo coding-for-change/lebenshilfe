@@ -102,12 +102,22 @@ function byText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-const sortByDateName = <T extends { date: string; childName: string }>(
+/**
+ * By date and child name, then the child (two children of the same name),
+ * then `then`, which orders two items of one child on one day.
+ */
+const sortByDateName = <
+  T extends { date: string; childName: string; childId: string },
+>(
   arr: T[],
+  then?: (a: T, b: T) => number,
 ): T[] =>
   arr.sort(
     (a, b) =>
-      a.date.localeCompare(b.date) || a.childName.localeCompare(b.childName),
+      a.date.localeCompare(b.date) ||
+      a.childName.localeCompare(b.childName) ||
+      byText(a.childId, b.childId) ||
+      (then?.(a, b) ?? 0),
   );
 
 export const HandlungsbedarfFacade = {
@@ -173,7 +183,7 @@ export const HandlungsbedarfFacade = {
 
     const sickUserIds = Array.from(new Set(sickEvents.map((e) => e.userId)));
     const [assignments, conflictingWork] = await Promise.all([
-      findAssignmentsByUserIds(sickUserIds),
+      findAssignmentsByUserIds(sickUserIds, f, t),
       findWorkEventsForChildrenOnDates(
         absences.map((a) => ({ childId: a.childId, date: a.date })),
       ),
@@ -182,6 +192,22 @@ export const HandlungsbedarfFacade = {
     const coverageKey = new Set(
       vertretungen.map((v) => `${v.childId}|${isoDate(v.date)}`),
     );
+    const absentKey = new Set(
+      absences.map((a) => `${a.childId}|${isoDate(a.date)}`),
+    );
+    // A child who needs nobody that day needs no cover (#437), so neither a
+    // missing nor a sick substitute is an item: the child is reported sick
+    // itself (its absence is an item of its own below), or its school is off
+    // (today's school and its plan, as for the Zuweisungen).
+    const needsNobody = (
+      childId: string,
+      date: Date,
+      school: {
+        holidayPlan: { holidays: { startDate: Date; endDate: Date }[] } | null;
+      } | null,
+    ) =>
+      absentKey.has(`${childId}|${isoDate(date)}`) ||
+      isInHoliday(date, school?.holidayPlan?.holidays ?? []);
 
     const assignmentsByUser = new Map<string, typeof assignments>();
     for (const a of assignments) {
@@ -207,6 +233,7 @@ export const HandlungsbedarfFacade = {
         if (seen.has(a.child.id)) continue;
         seen.add(a.child.id);
         if (coverageKey.has(`${a.child.id}|${isoDate(ev.date)}`)) continue;
+        if (needsNobody(a.child.id, ev.date, a.child.school)) continue;
         sbSickFlags.push({
           kind: "SB_SICK_NO_SUBSTITUTE",
           date: isoDate(ev.date),
@@ -258,8 +285,8 @@ export const HandlungsbedarfFacade = {
       }
     }
 
-    // SUBSTITUTE_ALSO_SICK: ChildVertretung weist auf einen Vertreter, der am
-    // gleichen Datum selbst SICK ist.
+    // SUBSTITUTE_ALSO_SICK: the substitute of a Vertretung is sick that day
+    // themselves, and the child needs someone that day (needsNobody).
     const sickKey = new Set(
       sickEvents.map((e) => `${e.userId}|${isoDate(e.date)}`),
     );
@@ -269,6 +296,7 @@ export const HandlungsbedarfFacade = {
       const pairKey = `${v.childId}|${isoDate(v.date)}|${v.substituteUserId}`;
       if (seenSubstitutePair.has(pairKey)) continue;
       if (!sickKey.has(`${v.substituteUserId}|${isoDate(v.date)}`)) continue;
+      if (needsNobody(v.childId, v.date, v.child.school)) continue;
       seenSubstitutePair.add(pairKey);
       substituteSickFlags.push({
         kind: "SUBSTITUTE_ALSO_SICK",
@@ -281,9 +309,26 @@ export const HandlungsbedarfFacade = {
     }
 
     return [
-      ...sortByDateName(sbSickFlags),
-      ...sortByDateName(substituteSickFlags),
-      ...sortByDateName(conflictFlags),
+      ...sortByDateName(
+        sbSickFlags,
+        (a, b) =>
+          a.sbName.localeCompare(b.sbName) || byText(a.sbUserId, b.sbUserId),
+      ),
+      ...sortByDateName(
+        substituteSickFlags,
+        (a, b) =>
+          a.substituteName.localeCompare(b.substituteName) ||
+          byText(a.substituteUserId, b.substituteUserId),
+      ),
+      ...sortByDateName(
+        conflictFlags,
+        (a, b) =>
+          byText(a.workStart ?? "", b.workStart ?? "") ||
+          byText(a.workEnd ?? "", b.workEnd ?? "") ||
+          a.workUserName.localeCompare(b.workUserName) ||
+          byText(a.workEventId, b.workEventId),
+      ),
+      // One sick day per child and day.
       ...sortByDateName(infoFlags),
     ];
   },
@@ -454,8 +499,8 @@ export const HandlungsbedarfFacade = {
     const userName = (id: string) => userNameById.get(id) ?? id;
     const childName = (id: string) => childById.get(id)?.name ?? id;
 
-    const outsideFlags: WorkOutsideScheduleFlag[] = outside
-      .map(({ entry, plan, minutesOutside }) => ({
+    const outsideFlags: WorkOutsideScheduleFlag[] = sortByDateName(
+      outside.map(({ entry, plan, minutesOutside }) => ({
         kind: "WORK_OUTSIDE_SCHEDULE" as const,
         date: entry.date,
         childId: entry.childId,
@@ -467,19 +512,16 @@ export const HandlungsbedarfFacade = {
         endTime: entry.endTime,
         minutesOutside,
         plan,
-      }))
-      .sort(
-        (a, b) =>
-          byText(a.date, b.date) ||
-          a.childName.localeCompare(b.childName) ||
-          byText(a.startTime, b.startTime) ||
-          byText(a.endTime, b.endTime) ||
-          a.sbName.localeCompare(b.sbName) ||
-          byText(a.workEventId, b.workEventId),
-      );
+      })),
+      (a, b) =>
+        byText(a.startTime, b.startTime) ||
+        byText(a.endTime, b.endTime) ||
+        a.sbName.localeCompare(b.sbName) ||
+        byText(a.workEventId, b.workEventId),
+    );
 
-    const atOnceFlags: TwoSchulbegleiterAtOnceFlag[] = atOnce
-      .map(({ childId, date, userIds: pair, sharedTime }) => {
+    const atOnceFlags: TwoSchulbegleiterAtOnceFlag[] = sortByDateName(
+      atOnce.map(({ childId, date, userIds: pair, sharedTime }) => {
         const [first, second] = pair
           .map((userId) => ({ userId, name: userName(userId) }))
           .sort(
@@ -494,15 +536,14 @@ export const HandlungsbedarfFacade = {
           schulbegleiter: [first, second] as [typeof first, typeof second],
           sharedTime,
         };
-      })
-      .sort(
-        (a, b) =>
-          byText(a.date, b.date) ||
-          a.childName.localeCompare(b.childName) ||
-          byText(a.sharedTime[0].startTime, b.sharedTime[0].startTime) ||
-          a.schulbegleiter[0].name.localeCompare(b.schulbegleiter[0].name) ||
-          a.schulbegleiter[1].name.localeCompare(b.schulbegleiter[1].name),
-      );
+      }),
+      (a, b) =>
+        byText(a.sharedTime[0].startTime, b.sharedTime[0].startTime) ||
+        a.schulbegleiter[0].name.localeCompare(b.schulbegleiter[0].name) ||
+        a.schulbegleiter[1].name.localeCompare(b.schulbegleiter[1].name) ||
+        byText(a.schulbegleiter[0].userId, b.schulbegleiter[0].userId) ||
+        byText(a.schulbegleiter[1].userId, b.schulbegleiter[1].userId),
+    );
 
     // MISSING_SCHWEIGEPFLICHT (static, no date)
     const missingSchweigeFlags: MissingSchweigepflichtFlag[] = missingSchweige
@@ -511,10 +552,16 @@ export const HandlungsbedarfFacade = {
         childId: c.id,
         childName: `${c.firstName} ${c.lastName}`,
       }))
+      // Two children of the same name keep the query's order
+      // (CHILD_NAME_ORDER).
       .sort((a, b) => a.childName.localeCompare(b.childName));
 
     return [
-      ...sortByDateName(scheduleUnassignedFlags),
+      ...sortByDateName(
+        scheduleUnassignedFlags,
+        (a, b) =>
+          byText(a.startTime, b.startTime) || byText(a.endTime, b.endTime),
+      ),
       ...outsideFlags,
       ...atOnceFlags,
       ...missingSchweigeFlags,

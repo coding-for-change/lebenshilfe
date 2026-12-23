@@ -2,6 +2,7 @@
 import { runAction } from "@/lib/run-action";
 
 import { useCallback, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Check, ShieldCheck } from "lucide-react";
 import {
   Dialog,
@@ -19,6 +20,8 @@ import { SignaturePadDialog } from "./signature-pad-dialog";
 import { submitMonthlyReportAction } from "../actions";
 import { entriesAwaitingConfirmationMessage } from "../entries-awaiting-confirmation";
 import { openRequestsMessage } from "../open-requests";
+import { HANDOVER_OUTDATED, HANDOVER_TOO_FAR_BACK } from "../handover-as-shown";
+import { entryVersion } from "@/lib/entry-version";
 import {
   MONTHS_LONG,
   WEEKDAYS_SHORT,
@@ -36,10 +39,14 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   year: number;
   month: number;
+  /**
+   * The month's live entries. The hand-over sends each with its version
+   * (`updatedAt`): the teacher signs only the month as shown (#524).
+   */
   events: Array<
     Pick<
       Event,
-      "id" | "date" | "type" | "startTime" | "endTime" | "childId"
+      "id" | "date" | "type" | "startTime" | "endTime" | "childId" | "updatedAt"
     > & {
       child: { firstName: string; lastName: string } | null;
     }
@@ -74,6 +81,7 @@ export function HandoverDialog({
   onReviewCorrections,
   openRequestCount = 0,
 }: Props) {
+  const router = useRouter();
   const [stage, setStage] = useState<Stage>("intro");
   const [supervisorName, setSupervisorName] = useState("");
   const [sigOpen, setSigOpen] = useState(false);
@@ -147,13 +155,27 @@ export function HandoverDialog({
           month,
           supervisorName: supervisorName.trim(),
           signaturePngBase64: pngBase64,
+          entries: events.map((e) => ({ id: e.id, version: entryVersion(e) })),
         }),
       );
       setSigOpen(false);
       setStage("done");
       toast.success("Monat freigegeben.");
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Freigabe fehlgeschlagen.");
+      const message =
+        e instanceof Error ? e.message : "Freigabe fehlgeschlagen.";
+      toast.error(message);
+      if (message === HANDOVER_OUTDATED || message === HANDOVER_TOO_FAR_BACK) {
+        // The month's entries are not the ones the page loaded, and nothing
+        // was signed. The dialog closes and the page loads the month again,
+        // so the teacher checks the new total when it is opened again (or
+        // the month view says it is too far back). The signature goes, as it
+        // must cover the new total; the teacher's name stays.
+        setSigOpen(false);
+        setStage("intro");
+        onOpenChange(false);
+        router.refresh();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -350,8 +372,9 @@ export function HandoverDialog({
                 {MONTHS_LONG[month - 1]} {year} freigegeben
               </p>
               <p className="text-sm text-muted-foreground">
-                {totals.count} Einträge wurden von {supervisorName}{" "}
-                unterschrieben.
+                {totals.count}{" "}
+                {totals.count === 1 ? "Eintrag wurde" : "Einträge wurden"} von{" "}
+                {supervisorName} unterschrieben.
               </p>
               <Button onClick={() => handleOpenChange(false)}>Fertig</Button>
             </div>
@@ -363,7 +386,7 @@ export function HandoverDialog({
         open={sigOpen}
         onOpenChange={setSigOpen}
         title={`${MONTHS_LONG[month - 1]} ${year}`}
-        subtitle={`${totals.count} Einträge · ${totals.hours} Arbeit · ${totals.sickDays} Krankentage`}
+        subtitle={`${totals.count} ${totals.count === 1 ? "Eintrag" : "Einträge"} · ${totals.hours} Arbeit · ${totals.sickDays} ${totals.sickDays === 1 ? "Krankentag" : "Krankentage"}`}
         signerLabel={`${supervisorName || "Lehrkraft"} (Lehrkraft)`}
         onConfirm={submit}
         submitting={submitting}

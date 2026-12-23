@@ -15,6 +15,7 @@ import {
 import {
   createVertretungRequestAction,
   deleteOwnVertretungRequestAction,
+  markRequestsCheckedAction,
   rejectIndirectRequestAction,
   rejectVertretungRequestAction,
   resolveIndirectRequestAction,
@@ -36,6 +37,7 @@ import {
   ok,
   resetDatabase,
   whileHeld,
+  asShown,
 } from "./helpers";
 
 // The hand-over of a month waits for the month's open requests (F11, decided
@@ -143,7 +145,14 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
     actAs(user);
     const result = ok(await createIndirectEventByNameAction(indirect(date)));
     if (result.status !== "QUEUED") expect.fail("the request was not queued");
-    return result.requestId;
+    const request = await prisma.pendingVertretungRequest.findFirstOrThrow({
+      where: {
+        substituteUserId: user.id,
+        kind: PendingRequestKind.INDIRECT,
+        date: dateOnly(date),
+      },
+    });
+    return request.id;
   }
 
   /** The keys of the images uploaded so far. */
@@ -160,7 +169,9 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
       actAs(sb);
       const before = await databaseSnapshot();
 
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error: ONE_OPEN,
       });
@@ -174,7 +185,9 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
       await sendIndirect(sb, "2026-11-03");
       actAs(sb);
 
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error: openRequests(2),
       });
@@ -187,7 +200,9 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
       await sendVertretung(sb);
       actAs(sb);
 
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error: `${ONE_CORRECTION} ${ONE_OPEN}`,
       });
@@ -240,7 +255,9 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
           ? (await sendVertretung(sb, "2026-11-27")).id
           : await sendIndirect(sb, "2026-11-27");
       actAs(sb);
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error: ONE_OPEN,
       });
@@ -248,7 +265,7 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
       actAs(admin);
       ok(await decide(id));
       actAs(sb);
-      ok(await submitMonthlyReportAction(november));
+      ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
 
       expect(
         await prisma.monthlyReport.findMany({
@@ -268,19 +285,36 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
       }
     });
 
-    it("is not held up by another Schulbegleiter's request, or a Vertretung matched at once", async () => {
+    it("is not held up by another Schulbegleiter's request", async () => {
       await sendVertretung(other);
       await sendIndirect(other);
-      // The name matches the child: the entry is made at once, and the
-      // request is stored as decided.
+      actAs(sb);
+
+      ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
+
+      expect(await prisma.monthlyReport.count()).toBe(1);
+    });
+
+    // A name that matches the child is matched at once, but until an admin
+    // has checked the match the Schulbegleiter sees the request as open, as
+    // for a name that matches no child (decided 2026-12-23).
+    it("is held up by a Vertretung matched at once until an admin has checked it", async () => {
       actAs(sb);
       ok(
         await createVertretungRequestAction(
           vertretung(MONDAY, `${child.firstName} ${child.lastName}`),
         ),
       );
+      const request = await prisma.pendingVertretungRequest.findFirstOrThrow();
 
-      ok(await submitMonthlyReportAction(november));
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({ ok: false, error: ONE_OPEN });
+
+      actAs(admin);
+      ok(await markRequestsCheckedAction({ ids: [request.id] }));
+      actAs(sb);
+      ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
 
       expect(await prisma.monthlyReport.count()).toBe(1);
     });
@@ -297,7 +331,9 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
           await sendIndirect(sb, "2026-11-30");
           actAs(sb);
 
-          expect(await submitMonthlyReportAction(november)).toEqual({
+          expect(
+            await submitMonthlyReportAction(await asShown(sb.id, november)),
+          ).toEqual({
             ok: false,
             error: openRequests(2),
           });
@@ -309,7 +345,7 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
           await sendIndirect(sb, "2026-12-01");
           actAs(sb);
 
-          ok(await submitMonthlyReportAction(november));
+          ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
 
           expect(await prisma.monthlyReport.count()).toBe(1);
         });
@@ -335,7 +371,7 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
             },
           });
         },
-        () => submitMonthlyReportAction(november),
+        async () => submitMonthlyReportAction(await asShown(sb.id, november)),
       );
 
       expect(outcome).toBe("waiting");
@@ -364,7 +400,7 @@ describeDb("the hand-over waits for the month's open requests (F11)", () => {
             },
           });
         },
-        () => submitMonthlyReportAction(november),
+        async () => submitMonthlyReportAction(await asShown(sb.id, november)),
       );
 
       expect(outcome).toBe("waiting");

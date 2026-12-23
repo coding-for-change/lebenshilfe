@@ -53,7 +53,7 @@ Developer documentation: [`AGENTS.md`](AGENTS.md) (how to work on this repositor
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 22 or newer (CI uses 22, the Docker image uses 26)
+- [Node.js](https://nodejs.org/) 26, the major in `.nvmrc` (`nvm use` picks it), as in CI and production
 - [Docker](https://www.docker.com/) for the database, mail and file-storage containers
 
 ### 1. Install dependencies
@@ -157,7 +157,7 @@ remove the old entry from your authenticator app afterwards.
 | Service      | URL / port                                       | Purpose                                         |
 | ------------ | ------------------------------------------------ | ----------------------------------------------- |
 | App          | [localhost:3000](http://localhost:3000)          | Next.js dev server                              |
-| MySQL 8.4    | `localhost:3306` (user `root`, pw `lebenshilfe`) | Database `lebenshilfe_dev`                      |
+| MySQL 8.4    | `localhost:3306` (user `root`, pw `lebenshilfe`) | Database `lebenshilfe_dev` (Percona Server)     |
 | Mailpit      | [localhost:8025](http://localhost:8025)          | Catches all outgoing mail (invitations, resets) |
 | MinIO        | [localhost:9001](http://localhost:9001)          | S3-compatible storage for signatures            |
 
@@ -173,8 +173,8 @@ npx vitest run src/lib/dates.test.ts   # single files; no database starts withou
 test, so they need a database of their own. Locally you need nothing but a running
 **Docker**: when a run includes files below `tests/db/` and `TEST_DATABASE_URL` is not set,
 the test run starts a throwaway MySQL container itself, with the same image as CI (read
-from `.github/workflows/ci.yml`: `mysql:8.0` with a pinned digest; moving it to 8.4
-is still to do, see #542), the label
+from `.github/workflows/ci.yml`: Percona Server 8.4 with a pinned digest, like
+production), the label
 `lebenshilfe-test-db=1`, a free port on 127.0.0.1 and server options that skip the flushes
 to disk that only matter after a crash. It waits for the health check,
 applies the migrations, runs the tests against it and removes the container with its
@@ -314,8 +314,10 @@ page answers. It starts a throwaway MySQL and S3 server (RustFS) in Docker, with
 data in memory, waits until their health checks pass, and removes them afterwards.
 Every setting the app reads is overridden with a test value from `e2e/env.ts`, so your
 `.env` does not apply. Mail goes to a small SMTP catcher that the run starts on this
-machine (`e2e/mail.ts`), where the tests read it (the reset link), so no mail leaves
-the machine. The password-reset tests make the app ask Have I Been Pwned about the new
+machine (`e2e/mail.ts`), where the tests read it (the reset link, the invitation link),
+so no mail leaves the machine. It refuses the first mail of a test to an address that
+starts with `refuse-first-mail-`, for the test of an invitation mail that can't be sent.
+The password-reset tests make the app ask Have I Been Pwned about the new
 password, as in production. A unit test
 (`tests/unit/e2e-env.test.ts`) fails when the app starts reading a variable that is
 not listed there. Every test empties the database and seeds its own data

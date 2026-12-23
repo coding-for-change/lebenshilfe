@@ -119,6 +119,12 @@ export const CreateEventSchema = z
 
 export type CreateEventInput = z.infer<typeof CreateEventSchema>;
 
+/** An entry as a dialog showed it: its id and version (entryVersion). */
+const shownEntrySchema = z.object({
+  id: z.string().min(1),
+  version: entryVersionSchema,
+});
+
 export const SubmitMonthlyReportSchema = z.object({
   year: yearSchema,
   month: z.number().int().min(1).max(12),
@@ -128,6 +134,10 @@ export const SubmitMonthlyReportSchema = z.object({
     .min(1, "Name fehlt.")
     .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name")),
   signaturePngBase64: signatureSchema,
+  // The month's entries the dialog counted, each with its version: the
+  // teacher signs only the month as it was shown (#524, handover-as-shown.ts).
+  // Empty for a month without entries.
+  entries: z.array(shownEntrySchema),
 });
 
 export type SubmitMonthlyReportInput = z.infer<
@@ -139,17 +149,16 @@ export type SubmitMonthlyReportInput = z.infer<
 // comes with the version the dialog showed (entryVersion): the signature
 // covers only what the Schulbegleiter saw (#491).
 export const ConfirmWorkEventsSchema = z.object({
-  entries: z
-    .array(z.object({ id: z.string().min(1), version: entryVersionSchema }))
-    .min(1, "Keine Einträge ausgewählt."),
+  entries: z.array(shownEntrySchema).min(1, "Keine Einträge ausgewählt."),
   signaturePngBase64: signatureSchema,
 });
 
 export type ConfirmWorkEventsInput = z.infer<typeof ConfirmWorkEventsSchema>;
 
 // INDIRECT entry created by free-text child name. The SB types the child's
-// name (same UX as a Vertretung free-text entry). Server resolves it via
-// exact match and rejects if no child is found.
+// name (same UX as a Vertretung free-text entry). The name of a child the SB
+// supports or covers that day is saved at once; any other name goes to the
+// admin's queue (src/use-cases/create-indirect-event-by-name.ts).
 export const CreateIndirectByNameSchema = z
   .object({
     childNameText: childNameTextSchema,

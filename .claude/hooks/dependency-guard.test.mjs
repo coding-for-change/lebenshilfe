@@ -792,6 +792,11 @@ describe("other guarded files", () => {
       "        run: node scripts/check-dependency-policy.mjs\n        shell: bash\n";
     const AUDIT_STEP =
       "        run: npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true\n        shell: bash\n";
+    // The job's last step since #596.
+    const RUNTIME_STEP =
+      "      - name: Check that CI runs the Node and database that production runs\n";
+    const LAST_STEP =
+      "        run: node scripts/check-runtime-versions.mjs\n        shell: bash\n";
     const NO_OP = 'shell: "true {0}"';
 
     it.each([
@@ -828,6 +833,11 @@ describe("other guarded files", () => {
         AUDIT_STEP,
         `${AUDIT_STEP}\n# note\n        continue-on-error: true\n`,
       ],
+      [
+        "removes the runtime-versions step at the end",
+        `${RUNTIME_STEP}${LAST_STEP}`,
+        "",
+      ],
     ])("asks before an edit that %s", (_, from, to) => {
       expect(CI_YML.split(from)).toHaveLength(2);
       expectAsked(edit(".github/workflows/ci.yml", from, to), what, read);
@@ -835,13 +845,20 @@ describe("other guarded files", () => {
 
     it("lets a stricter audit level and a check step at the end through", () => {
       expect(CI_YML.split(AUDIT_STEP)).toHaveLength(2);
-      const call = edit(
-        ".github/workflows/ci.yml",
-        AUDIT_STEP,
-        `${AUDIT_STEP.replace("=high", "=moderate")}\n      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n`,
-      );
-      expect(hook(call, "default", read)).toBeNull();
-      expect(hook(call, "bypassPermissions", read)).toBeNull();
+      expect(CI_YML.split(LAST_STEP)).toHaveLength(2);
+      const stricter = AUDIT_STEP.replace("=high", "=moderate");
+      const added = `${LAST_STEP}\n      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n`;
+      for (const call of [
+        edit(".github/workflows/ci.yml", AUDIT_STEP, stricter),
+        edit(".github/workflows/ci.yml", LAST_STEP, added),
+        write(
+          ".github/workflows/ci.yml",
+          CI_YML.replace(AUDIT_STEP, stricter).replace(LAST_STEP, added),
+        ),
+      ]) {
+        expect(hook(call, "default", read)).toBeNull();
+        expect(hook(call, "bypassPermissions", read)).toBeNull();
+      }
     });
 
     it("asks before a write without the shells", () => {

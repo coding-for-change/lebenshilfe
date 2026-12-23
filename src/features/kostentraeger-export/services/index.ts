@@ -3,6 +3,7 @@ import "server-only";
 import { prisma } from "@/lib/prisma";
 import { EventType, type Prisma } from "@/generated/prisma";
 import { recordAudit, type AuditEntry } from "@/lib/audit";
+import { ENTRY_ORDER } from "@/lib/list-order";
 
 /** An export changes no data, so its audit record is a write of its own. */
 export async function insertExportAuditRecord(entry: AuditEntry) {
@@ -76,18 +77,13 @@ export type ExportEvent = Prisma.EventGetPayload<{
  * endExclusive)`, excluding soft-deleted entries.
  */
 /**
- * The order the billed entries are listed in: by date and start, and two
- * entries with the same start in the order they were saved (then by id). The
- * first block listed gets the Vorviertelstunde on a tie (#395), so without a
- * full order the database could give it to another Schulbegleiter in the
- * next export of the same entries.
+ * The order the billed entries are listed in (ENTRY_ORDER): by date and
+ * start, and two entries with the same start in the order they were saved
+ * (then by id). The first block listed gets the Vorviertelstunde on a tie
+ * (#395), so without a full order the database could give it to another
+ * Schulbegleiter in the next export of the same entries.
  */
-const BILLED_ORDER = [
-  { date: "asc" },
-  { startTime: "asc" },
-  { createdAt: "asc" },
-  { id: "asc" },
-] satisfies Prisma.EventOrderByWithRelationInput[];
+const BILLED_ORDER = ENTRY_ORDER;
 
 export async function listEventsForChildInRange(
   childId: string,
@@ -179,7 +175,7 @@ export async function listUnsignedEventsForChildInRange(
       signatureKey: null,
     },
     select: unsignedSelect,
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    orderBy: ENTRY_ORDER,
   });
 }
 
@@ -197,6 +193,6 @@ export async function listUnsignedEventsForPoolInRange(
       signatureKey: null,
     },
     select: unsignedSelect,
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    orderBy: ENTRY_ORDER,
   });
 }

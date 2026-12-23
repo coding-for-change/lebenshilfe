@@ -74,9 +74,6 @@ Start, der die Datenbank leert oder neu füllt. Konten entstehen nur über die E
 eines Admins der Instanz (*Benutzerverwaltung → Einladen*). Admin- und
 Leitungskonten brauchen 2FA (`src/lib/auth-guards.ts`).
 
-Der Beispieldatensatz der früheren Demo liegt nur noch auf anderen Branches
-(`demo-seed-pools`, `demo-infra-v2`), nicht auf dem Demo-Branch.
-
 ## Was hier nicht hingehört
 
 - **Produktions-Secrets und Passwörter.** Siehe oben.

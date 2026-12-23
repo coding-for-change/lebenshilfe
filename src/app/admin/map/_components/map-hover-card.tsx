@@ -1,4 +1,18 @@
-import type { MapSchool } from "../types";
+import type { MapAssistant, MapSchool } from "../types";
+
+/**
+ * Each Schulbegleiter once, in the order of their first block: a person comes
+ * with one entry per block of the day, e.g. the substitute of a Vertretung
+ * for each Stundenplan block.
+ */
+function eachPersonOnce(assistants: MapAssistant[]): MapAssistant[] {
+  const seen = new Set<string>();
+  return assistants.filter((a) => {
+    if (seen.has(a.profileId)) return false;
+    seen.add(a.profileId);
+    return true;
+  });
+}
 
 export function MapHoverCard({ school }: { school: MapSchool }) {
   return (
@@ -33,7 +47,7 @@ export function MapHoverCard({ school }: { school: MapSchool }) {
                 </div>
               ) : (
                 <ul className="mt-0.5 space-y-0.5">
-                  {child.assistants.map((a) => (
+                  {eachPersonOnce(child.assistants).map((a) => (
                     <li
                       key={`${child.id}-${a.profileId}`}
                       className="text-xs text-foreground"

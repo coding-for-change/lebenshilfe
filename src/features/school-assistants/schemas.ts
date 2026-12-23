@@ -3,6 +3,11 @@ import type { IsoDate } from "@/lib/dates";
 import { isoDateSchema } from "@/lib/iso-date-schema";
 import { matchesTypedConfirmation } from "@/lib/typed-confirmation";
 import { SHORT_TEXT_MAX_LENGTH, tooLong } from "@/lib/text-limits";
+import {
+  hasAtMostTwoDecimals,
+  hoursTextError,
+  parseHoursText,
+} from "@/lib/hours-input";
 
 export const WorkshopSelectionSchema = z.object({
   workshopId: z.string().min(1),
@@ -10,6 +15,9 @@ export const WorkshopSelectionSchema = z.object({
 });
 
 export type WorkshopSelectionInput = z.infer<typeof WorkshopSelectionSchema>;
+
+export const WEEKLY_HOURS_TOO_PRECISE =
+  "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.";
 
 // Canonical profile fields — deliberately WITHOUT `.default()`. A `.default()`
 // survives `.partial()` in Zod, so a partial update parse would silently
@@ -22,6 +30,7 @@ const profileFieldsSchema = z.object({
     .number()
     .min(0, "Stunden dürfen nicht negativ sein.")
     .max(168, "Maximal 168 Stunden pro Woche.")
+    .refine(hasAtMostTwoDecimals, WEEKLY_HOURS_TOO_PRECISE)
     .nullable()
     .optional(),
   zvNeuNachBescheid: z.boolean(),
@@ -52,18 +61,63 @@ const stammdatenSchema = z.object({
     .max(SHORT_TEXT_MAX_LENGTH, tooLong("Die E-Mail-Adresse")),
 });
 
+export const ZV_NOTE_REQUIRED =
+  "Notiz erforderlich, wenn ZV neu nach Bescheid aktiv ist.";
+
+/** Whether "ZV neu nach Bescheid" with this note breaks the rule above. */
+export function lacksZvNote(
+  zvNeuNachBescheid: boolean,
+  zvNeuNote: string | null | undefined,
+): boolean {
+  return zvNeuNachBescheid && !zvNeuNote?.trim();
+}
+
 const sharedRefinement = (
   val: { zvNeuNachBescheid: boolean; zvNeuNote?: string | null },
   ctx: z.RefinementCtx,
 ) => {
-  if (val.zvNeuNachBescheid && !val.zvNeuNote?.trim()) {
+  if (lacksZvNote(val.zvNeuNachBescheid, val.zvNeuNote)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["zvNeuNote"],
-      message: "Notiz erforderlich, wenn ZV neu nach Bescheid aktiv ist.",
+      message: ZV_NOTE_REQUIRED,
     });
   }
 };
+
+// ---------------------------------------------------------------------------
+// The weekly hours as typed
+// ---------------------------------------------------------------------------
+
+export const WEEKLY_HOURS_INVALID =
+  "Die Stunden pro Woche müssen eine Zahl sein, z. B. 20 oder 12,5.";
+
+/**
+ * The weekly hours an admin typed into the wizard or the detail sheet: null
+ * for an empty field (no hours), the number for "20", "12,5" or "7.25", and
+ * undefined for anything else ("12abc", "1.2.3", "abc", "7,125"). Undefined
+ * is never saved, neither as the number the text starts with nor as "no
+ * hours" (#436), nor rounded: the forms refuse it with weeklyHoursError().
+ * The number of whole hours is not limited here: "1000" is read as 1000, and
+ * the schema refuses it with its own limit ("Maximal 168 Stunden pro
+ * Woche."). Read like a child's approved hours (src/lib/hours-input.ts).
+ */
+export function parseWeeklyHours(raw: string): number | null | undefined {
+  return parseHoursText(raw);
+}
+
+/**
+ * Why the forms refuse the weekly hours as typed, or undefined when
+ * parseWeeklyHours() reads them: more than two decimals, which can't be
+ * stored exactly (WEEKLY_HOURS_TOO_PRECISE), or text that is not a number
+ * (WEEKLY_HOURS_INVALID).
+ */
+export function weeklyHoursError(raw: string): string | undefined {
+  return hoursTextError(raw, {
+    invalid: WEEKLY_HOURS_INVALID,
+    tooPrecise: WEEKLY_HOURS_TOO_PRECISE,
+  });
+}
 
 export const CreateSchulbegleiterSchema = stammdatenSchema
   .merge(profileFieldsCreateSchema)

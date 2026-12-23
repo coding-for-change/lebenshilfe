@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import pino from "pino";
 import { Prisma } from "@/generated/prisma";
+import { captureServerLog } from "../server-log";
 
 // Sign-in events are written after Better Auth's own writes. When the audit
 // record cannot be written, the sign-in (or sign-out, or password reset) must
@@ -45,32 +45,19 @@ afterEach(() => {
 
 /**
  * The line the real server logger writes for a logger.error call, after its
- * redaction and its serializers (which would write an `err` with message and
- * stack). tests/setup.ts sets the level to "silent", so it is raised here.
+ * redaction and its serializers (tests/server-log.ts).
  */
 async function serverLogLine(call: unknown[]): Promise<string> {
   const { logger: real } =
     await vi.importActual<typeof import("@/lib/logger")>("@/lib/logger");
-  const stream = (real as unknown as Record<symbol, NodeJS.WritableStream>)[
-    pino.symbols.streamSym
-  ];
-  const lines: string[] = [];
-  const write = vi
-    .spyOn(stream, "write")
-    .mockImplementation((chunk: unknown) => {
-      lines.push(String(chunk));
-      return true;
-    });
-  const level = real.level;
-  real.level = "info";
+  const log = captureServerLog(real);
   try {
     real.error(call[0] as object, call[1] as string);
   } finally {
-    real.level = level;
-    write.mockRestore();
+    log.stop();
   }
-  expect(lines).toHaveLength(1);
-  return lines[0];
+  expect(log.lines).toHaveLength(1);
+  return log.lines[0];
 }
 
 describe("sign-in events", () => {

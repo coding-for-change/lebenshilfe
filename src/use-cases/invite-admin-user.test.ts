@@ -23,6 +23,7 @@ import { Role } from "@/generated/prisma";
 import { InvitationFacade } from "@/features/invitations/facade";
 import { UserFacade } from "@/features/users/facade";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
+import type { InviteAdminUserInput } from "@/features/users/schemas";
 import { inviteAdminUserUseCase } from "./invite-admin-user";
 
 describe("inviteAdminUserUseCase", () => {
@@ -62,6 +63,22 @@ describe("inviteAdminUserUseCase", () => {
         role: Role.ADMIN,
       }),
     ).rejects.toThrow("Name fehlt.");
+
+    expect(InvitationFacade.generateAndSendInvite).not.toHaveBeenCalled();
+  });
+
+  // The dialog offers no other role, but a request can still carry one. The
+  // refusal names the roles as the app shows them (OWNER is "Hauptadmin").
+  it("refuses any role but Admin and Hauptadmin, and sends nothing", async () => {
+    const input = {
+      name: "Alex Admin",
+      email: "alex@example.test",
+      role: Role.SCHOOL_ASSISTANT,
+    } as unknown as InviteAdminUserInput;
+
+    await expect(inviteAdminUserUseCase(input)).rejects.toThrow(
+      "Rolle muss Admin oder Hauptadmin sein.",
+    );
 
     expect(InvitationFacade.generateAndSendInvite).not.toHaveBeenCalled();
   });

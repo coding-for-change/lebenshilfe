@@ -63,7 +63,7 @@ export const UserFacade = {
       return user;
     }
     if (user.role !== Role.ADMIN) {
-      throw new UserError("Nur Admins können zum Owner befördert werden.");
+      throw new UserError("Nur Admins können zum Hauptadmin befördert werden.");
     }
     return updateUserRole(userId, Role.OWNER, actor);
   },

@@ -8,7 +8,7 @@ import { Role, SchulbegleiterStatus } from "@/generated/prisma";
 import { sendMail } from "./mail";
 import { renderEmail } from "./email/render";
 import { ResetPasswordEmail } from "./email/templates/reset-password-email";
-import { errorFields, logger } from "@/lib/logger";
+import { errorFields, logBetterAuth, logger } from "@/lib/logger";
 import { branding } from "@/lib/branding";
 import { haveIBeenPwned, twoFactor } from "better-auth/plugins";
 import { APIError, createAuthMiddleware } from "better-auth/api";
@@ -107,8 +107,8 @@ const advanced = {
   // over http (incl. dev:local on a LAN IP), where a Secure cookie is rejected.
   useSecureCookies: process.env.NODE_ENV === "production",
   // Rate limits are per client IP, read from X-Forwarded-For (Better Auth's
-  // default). That is trustworthy only because Caddy, our only ingress,
-  // replaces any client-sent X-Forwarded-For with the real peer address
+  // default). That is trustworthy only because the reverse proxy, our only
+  // ingress, replaces any client-sent X-Forwarded-For with the real peer address
   // (verified: a forged header is ignored). If a CDN or load balancer is ever
   // put in front, set advanced.ipAddress.trustedProxies to its ranges, or all
   // clients end up in one shared "no-trusted-ip" bucket. The audit log reads
@@ -119,6 +119,13 @@ export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: "mysql",
   }),
+  // Better Auth's own log lines go through the server logger, without their
+  // free arguments (logBetterAuth): its console logger would print an error
+  // with its message, which can quote the email of a sign-up.
+  // Don't set `level`: Better Auth's default ("warn") keeps its info lines out,
+  // such as "Sign-up attempt for existing email: …", and an explicit level
+  // also logs the message of every refused auth request.
+  logger: { log: logBetterAuth },
   // Better Auth endpoints this app never calls. Profiles are not self-service
   // here (names and roles are managed by admins in the app), so the update
   // endpoint stays off instead of exposing every client-settable user field.

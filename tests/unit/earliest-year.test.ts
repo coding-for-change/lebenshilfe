@@ -90,6 +90,7 @@ describe("the year of a month", () => {
           month,
           supervisorName: "Lehrkraft",
           signaturePngBase64: SIGNATURE,
+          entries: [],
         }).success,
     ],
     [

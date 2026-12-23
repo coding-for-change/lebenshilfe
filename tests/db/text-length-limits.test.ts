@@ -24,6 +24,7 @@ import {
   resetDatabase,
   shownVersion,
   signedEntry,
+  asShown,
 } from "./helpers";
 
 // Text longer than its database column (#401). The columns hold 191
@@ -151,13 +152,15 @@ describeDb("text longer than its database column (#401)", () => {
   });
 
   describe("the supervisor's name at the monthly handover", () => {
-    const handOver = (supervisorName: string) =>
-      submitMonthlyReportAction({
-        year: 2026,
-        month: 11,
-        supervisorName,
-        signaturePngBase64: SIGNATURE,
-      });
+    const handOver = async (supervisorName: string) =>
+      submitMonthlyReportAction(
+        await asShown(sb.id, {
+          year: 2026,
+          month: 11,
+          supervisorName,
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
 
     it("is refused at 192 characters before the supervisor's signature is stored", async () => {
       actAs(sb);

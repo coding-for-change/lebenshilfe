@@ -153,6 +153,12 @@ export const mailDir = path.join(os.tmpdir(), `lebenshilfe-e2e-mail-${runId}`);
 export const appEnv: Record<E2eAppEnvName, string> = {
   // As in production (the standalone server sets it anyway).
   NODE_ENV: "production",
+  // What the app's server code has anyway: `next build` writes "nodejs" in
+  // place of process.env.NEXT_RUNTIME in the Node.js server code
+  // (src/instrumentation.ts), and the `next` command sets the variable to
+  // "nodejs" before it loads any .env file. Next's own server code only
+  // checks it for "edge".
+  NEXT_RUNTIME: "nodejs",
   PORT: String(appPort),
   HOSTNAME: "127.0.0.1",
 

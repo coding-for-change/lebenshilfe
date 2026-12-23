@@ -10,13 +10,8 @@ import {
   PopoverContent,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import {
-  END_HOUR,
-  HOUR_HEIGHT,
-  START_HOUR,
-  snapHours,
-  type CalendarEvent,
-} from "./week-utils";
+import { useBlockDrag } from "./use-block-drag";
+import { type CalendarEvent } from "./week-utils";
 
 type Props = {
   ev: CalendarEvent;
@@ -28,13 +23,11 @@ type Props = {
 
 export function EventBlock({ ev, col, cols, onDelete, onMove }: Props) {
   const [popoverOpen, setPopoverOpen] = useState(false);
-  // Visual offset (in fractional hours) while a drag-to-move is in progress.
-  const [dragOffset, setDragOffset] = useState<number | null>(null);
+  const { top, height, dragging, startDrag } = useBlockDrag(ev, onMove, () =>
+    setPopoverOpen(true),
+  );
 
   const draggable = ev.layer !== "absence" && ev.layer !== "event";
-  const top = (ev.startHour - START_HOUR) * HOUR_HEIGHT;
-  const height = Math.max(20, (ev.endHour - ev.startHour) * HOUR_HEIGHT);
-  const visualTopOffset = (dragOffset ?? 0) * HOUR_HEIGHT;
 
   // Breathing room: an inset on every side so the surrounding grid is still
   // clickable for drag-to-create even when columns are densely packed.
@@ -46,7 +39,7 @@ export function EventBlock({ ev, col, cols, onDelete, onMove }: Props) {
   const slotWidthPct = 100 / cols;
   const leftPct = col * slotWidthPct;
   const style: React.CSSProperties = {
-    top: top + visualTopOffset + TOP_INSET,
+    top: top + TOP_INSET,
     height: Math.max(12, height - 2 * TOP_INSET),
     left: `calc(${leftPct}% + ${SIDE_INSET}px)`,
     width: `calc(${slotWidthPct}% - ${2 * SIDE_INSET}px)`,
@@ -77,13 +70,12 @@ export function EventBlock({ ev, col, cols, onDelete, onMove }: Props) {
     layerClasses =
       "z-20 bg-red-500/15 border border-red-500/40 text-red-900 dark:text-red-200";
   }
-  if (dragOffset !== null) {
+  if (dragging) {
     layerClasses += " ring-2 ring-primary cursor-grabbing";
   }
 
-  // Drag-to-move on event blocks. Mouse-down records the starting Y. If the
-  // pointer moves > 4px before release, we treat it as a drag and snap to
-  // 15-minute increments. Otherwise the click opens the delete popover.
+  // Drag-to-move on event blocks (useBlockDrag). A click without a drag
+  // opens the delete popover.
   function handlePointerDown(e: React.PointerEvent<HTMLButtonElement>) {
     if (e.button !== 0) return;
     // Stop the calendar grid from starting a drag-to-create on the same press.
@@ -98,36 +90,7 @@ export function EventBlock({ ev, col, cols, onDelete, onMove }: Props) {
       return;
     }
 
-    const target = e.currentTarget;
-    target.setPointerCapture(e.pointerId);
-    const startY = e.clientY;
-    let dragged = false;
-    let lastOffset = 0;
-    const minOffset = START_HOUR - ev.startHour;
-    const maxOffset = END_HOUR - ev.endHour;
-
-    const onMoveEv = (mv: PointerEvent) => {
-      const dy = mv.clientY - startY;
-      if (Math.abs(dy) > 4) dragged = true;
-      const raw = snapHours(dy / HOUR_HEIGHT);
-      lastOffset = Math.max(minOffset, Math.min(maxOffset, raw));
-      setDragOffset(lastOffset);
-    };
-    const onUpEv = () => {
-      target.releasePointerCapture(e.pointerId);
-      target.removeEventListener("pointermove", onMoveEv);
-      target.removeEventListener("pointerup", onUpEv);
-      target.removeEventListener("pointercancel", onUpEv);
-      setDragOffset(null);
-      if (dragged && lastOffset !== 0) {
-        void onMove(ev.startHour + lastOffset, ev.endHour + lastOffset);
-      } else if (!dragged) {
-        setPopoverOpen(true);
-      }
-    };
-    target.addEventListener("pointermove", onMoveEv);
-    target.addEventListener("pointerup", onUpEv);
-    target.addEventListener("pointercancel", onUpEv);
+    startDrag(e);
   }
 
   return (

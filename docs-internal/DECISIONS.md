@@ -415,6 +415,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** The form hid the whole Vertretung after the first entry, so the second block had to be typed in by hand.
 - **Status:** Built in the entry form in [#515], a follow-up of [#469] (split days in the child's calendar, fixed in [#500]).
 
+### The map and Handlungsbedarf read the plan of the day
+
+- **Date:** 2026-12-22 (that the map shows the substitute instead of the regular Schulbegleiter, confirmed by the developer)
+- **Decision:** The admin map ("Karte") shows the plan of the day chosen. A child whose school is off that day (a public or school holiday of the school's holiday plan, both ends included) is not on the map, also with a Vertretung planned for that day, since direct work is refused on such a day. On a day with a Vertretung for the child, the map shows its substitute in place of the Schulbegleiter of the Zuweisungen, as the child's calendar and the preselection of an admin's new entry do; a child covered only by a Vertretung that day is on the map too. The school's card names each Schulbegleiter of a child once, although a Vertretung has one row per Stundenplan block. Absent children stay hidden, as before. In Handlungsbedarf, "Schulbegleiter krank, keine Vertretung" ("Vertretung fehlt") and "Vertreter krank" (the substitute of a Vertretung is sick that day themselves) leave out a child who needs nobody that day: its school is off (today's school and its plan, as for the Zuweisungen), or the child is reported sick itself, whose absence still shows as "Info". The map does not read the Schulbegleiter's own sick days: a sick Schulbegleiter or substitute stays on it, and Handlungsbedarf shows the open cases.
+- **Why:** Admins planned on wrong information: a child shown on its holidays, the substitute missing from the map, and requests for a substitute, or for another one, that nobody needed ([#437], [#439], [#440]).
+- **Status:** Built in [#581].
+
 ### A request is assigned only as what it is
 
 - **Date:** 2026-12-22
@@ -1007,6 +1014,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
 [#432]: https://github.com/coding-for-change/lebenshilfe/issues/432
 [#435]: https://github.com/coding-for-change/lebenshilfe/issues/435
+[#437]: https://github.com/coding-for-change/lebenshilfe/issues/437
+[#439]: https://github.com/coding-for-change/lebenshilfe/issues/439
+[#440]: https://github.com/coding-for-change/lebenshilfe/issues/440
 [#442]: https://github.com/coding-for-change/lebenshilfe/issues/442
 [#444]: https://github.com/coding-for-change/lebenshilfe/issues/444
 [#449]: https://github.com/coding-for-change/lebenshilfe/issues/449
@@ -1078,6 +1088,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#572]: https://github.com/coding-for-change/lebenshilfe/pull/572
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
 [#574]: https://github.com/coding-for-change/lebenshilfe/pull/574
+[#581]: https://github.com/coding-for-change/lebenshilfe/pull/581
 [#582]: https://github.com/coding-for-change/lebenshilfe/pull/582
 [#583]: https://github.com/coding-for-change/lebenshilfe/pull/583
 [#586]: https://github.com/coding-for-change/lebenshilfe/pull/586

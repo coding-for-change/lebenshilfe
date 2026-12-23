@@ -43,11 +43,13 @@ const save = vi.hoisted(() => ({
   createPoolWorkEvent: vi.fn(),
   createVertretungRequest: vi.fn(),
   reportChildSick: vi.fn(),
+  getOwnChildrenInWeekOf: vi.fn(),
 }));
 vi.mock("../actions", () => ({
   createEventAction: save.createEvent,
   createIndirectEventByNameAction: save.createIndirectEventByName,
   createPoolWorkEventAction: save.createPoolWorkEvent,
+  getOwnChildrenInWeekOfAction: save.getOwnChildrenInWeekOf,
 }));
 vi.mock("@/features/children/actions", () => ({
   reportChildSickAction: save.reportChildSick,
@@ -2429,5 +2431,90 @@ describe("NewEntrySheet: a tap outside the sheet", () => {
     await tapOutside(user);
 
     expect(sheet.onOpenChange).toHaveBeenCalledWith(false);
+  });
+});
+
+describe("NewEntrySheet on a date the page has not loaded", () => {
+  const NOBODY = "An diesem Tag ist Ihnen kein Kind zugewiesen.";
+  const BEN = {
+    id: "ben",
+    firstName: "Ben",
+    lastName: "Beispiel",
+    vorviertelstunde: false,
+    nachviertelstunde: false,
+  };
+  // Monday 4 May 2026.
+  const LATE = "2026-05-04";
+
+  beforeEach(() => save.getOwnChildrenInWeekOf.mockReset());
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function openOn(date: string) {
+    const now = new Date("2026-12-14T09:00:00.000Z");
+    vi.useFakeTimers({ toFake: ["Date"], now });
+    render(
+      <NewEntrySheet
+        open
+        onOpenChange={() => {}}
+        todayIso="2026-12-14"
+        defaultDate={new Date(`${date}T00:00:00.000Z`)}
+        loaded={{ from: "2026-06-01", until: "2027-01-31" }}
+        assignedChildren={[]}
+        assignedChildIdsByDate={{}}
+        currentUserName="Testperson Eins"
+        schedules={[]}
+      />,
+    );
+  }
+
+  it("asks for the children of that week and offers them, with their times", async () => {
+    save.getOwnChildrenInWeekOf.mockResolvedValue({
+      ok: true,
+      data: {
+        children: [BEN],
+        assignedChildIdsByDate: { [LATE]: ["ben"] },
+        schedules: [
+          {
+            id: "b1",
+            childId: "ben",
+            date: LATE,
+            weekday: 0,
+            startTime: "09:15",
+            endTime: "11:45",
+            source: "plan",
+          },
+        ],
+        holidays: [],
+      },
+    });
+    openOn(LATE);
+
+    expect(
+      screen.getByText("Kinder dieses Tages werden geladen…"),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(/Ben Beispiel/)).toBeInTheDocument();
+    expect(save.getOwnChildrenInWeekOf).toHaveBeenCalledExactlyOnceWith(LATE);
+    await waitFor(() =>
+      expect(screen.getByDisplayValue("09:15")).toBeInTheDocument(),
+    );
+  });
+
+  it("says so when they can't be loaded, instead of that nobody is assigned", async () => {
+    save.getOwnChildrenInWeekOf.mockResolvedValue({ ok: false, error: "x" });
+    openOn(LATE);
+
+    expect(
+      await screen.findByText(/konnten nicht geladen werden/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(NOBODY)).not.toBeInTheDocument();
+  });
+
+  it("asks for nothing on a loaded date", () => {
+    openOn("2026-12-14");
+
+    expect(screen.getByText(NOBODY)).toBeInTheDocument();
+    expect(save.getOwnChildrenInWeekOf).not.toHaveBeenCalled();
   });
 });

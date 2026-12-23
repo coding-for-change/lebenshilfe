@@ -201,6 +201,12 @@ Open exceptions, allowed for now:
   within the Stundenplan, minus what Vertretungen take over, plus the substitutes, and what
   stays open. The child calendar, the Schulbegleiter calendar, the home page, Handlungsbedarf,
   the map and the preselected person of a new entry all use it.
+- One person can cover for two people at once. Their own time is then counted once
+  (`timeOfPerson`), on the start page and in the Schulbegleiter calendar.
+- The start page loads six months back to the end of next month. For another date the entry form
+  asks for the caller's own children of that week (`getOwnChildrenInWeekOfAction`).
+- Someone with a child on single dates only (a Vertretung or a one-day Zuweisung) gets the
+  child's plan and sick days for those dates, without notes; the regular team gets all of them.
 - A window without times ("Ganzer Tag") is the whole Stundenplan of the date. Without any
   Stundenplan its time is unknown, and screens say so (`TIME_UNKNOWN`).
 - Creating or moving a Vertretung checks it against the plan and the other Vertretungen under

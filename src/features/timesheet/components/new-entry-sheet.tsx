@@ -34,7 +34,9 @@ import {
   createEventAction,
   createIndirectEventByNameAction,
   createPoolWorkEventAction,
+  getOwnChildrenInWeekOfAction,
 } from "../actions";
+import type { ActionData } from "@/lib/action-result";
 import { reportChildSickAction } from "@/features/children/actions";
 import { createVertretungRequestAction } from "@/features/vertretung-requests/actions";
 import {
@@ -141,12 +143,24 @@ function staleDateHint(date: string, todayIso: string): string {
   return `Inzwischen ist ein neuer Tag: Das Datum ${when}. Bitte prüfen.`;
 }
 
+type OwnWeek = ActionData<typeof getOwnChildrenInWeekOfAction>;
+
+/** No children known (yet) for the date. */
+const NOBODY: OwnWeek = {
+  children: [],
+  assignedChildIdsByDate: {},
+  schedules: [],
+  holidays: [],
+};
+
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Today's Berlin date (YYYY-MM-DD); it moves on at midnight on a page left open. */
   todayIso: string;
   defaultDate: Date;
+  /** The first and last day the page has loaded; none = every day. */
+  loaded?: { from: string; until: string };
   assignedChildren: ChildOption[];
   assignedChildIdsByDate: AssignedChildIdsByDate;
   currentUserName: string;
@@ -178,14 +192,15 @@ export function NewEntrySheet({
   onOpenChange,
   todayIso,
   defaultDate,
-  assignedChildren,
-  assignedChildIdsByDate,
+  loaded,
+  assignedChildren: loadedChildren,
+  assignedChildIdsByDate: loadedChildIdsByDate,
   currentUserName,
-  schedules,
+  schedules: loadedSchedules,
   substituteOn = [],
   events = [],
   inPool = false,
-  childSchoolHolidays = NO_HOLIDAYS,
+  childSchoolHolidays: loadedHolidays = NO_HOLIDAYS,
   poolSchoolHolidays = NO_POOL_HOLIDAYS,
 }: Props) {
   const [type, setType] = useState<EventType>(EventType.WORK);
@@ -222,6 +237,44 @@ export function NewEntrySheet({
     startTime: string;
     endTime: string;
   } | null>(null);
+
+  // For a date outside what the page loaded, the children of its week come
+  // from the server. Until they are there, and when that fails, the form says
+  // so instead of claiming that nobody is assigned.
+  const isLoadedDate =
+    !loaded ||
+    !isValidIsoDate(date) ||
+    (date >= loaded.from && date <= loaded.until);
+  const [fetched, setFetched] = useState<{
+    date: string;
+    week: OwnWeek | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!open || inPool || isLoadedDate) return;
+    let cancelled = false;
+    const show = (week: OwnWeek | null) => {
+      if (!cancelled) setFetched({ date, week });
+    };
+    runAction(getOwnChildrenInWeekOfAction(date))
+      .then(show)
+      .catch(() => show(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [open, inPool, isLoadedDate, date]);
+  const fetchedWeek = fetched?.date === date ? fetched.week : undefined;
+  const own = isLoadedDate ? null : (fetchedWeek ?? NOBODY);
+  const assignedChildren = own?.children ?? loadedChildren;
+  const assignedChildIdsByDate =
+    own?.assignedChildIdsByDate ?? loadedChildIdsByDate;
+  const schedules = own?.schedules ?? loadedSchedules;
+  const childSchoolHolidays = own?.holidays ?? loadedHolidays;
+  const nobodyAssigned =
+    isLoadedDate || fetchedWeek
+      ? "An diesem Tag ist Ihnen kein Kind zugewiesen."
+      : fetchedWeek === null
+        ? "Die Kinder dieses Tages konnten nicht geladen werden. Bitte wählen Sie das Datum noch einmal."
+        : "Kinder dieses Tages werden geladen…";
 
   // The SB's live work and indirect entries on this date, by child: the
   // entries that take a planned Vertretung's blocks (entryTakesBlock). The
@@ -926,7 +979,7 @@ export function NewEntrySheet({
                       ))}
                       {dayAssignedChildren.length === 0 && (
                         <p className="rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
-                          An diesem Tag ist Ihnen kein Kind zugewiesen.
+                          {nobodyAssigned}
                         </p>
                       )}
                     </div>
@@ -1061,7 +1114,7 @@ export function NewEntrySheet({
                   workVariant === "OWN" &&
                   (dayAssignedChildren.length === 0 ? (
                     <p className="rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
-                      An diesem Tag ist Ihnen kein Kind zugewiesen.
+                      {nobodyAssigned}
                     </p>
                   ) : dayAssignedChildren.length === 1 ? (
                     <div className="space-y-1.5">

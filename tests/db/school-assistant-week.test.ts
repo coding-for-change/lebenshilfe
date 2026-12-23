@@ -317,6 +317,40 @@ describeDb("school assistants: calendar week", () => {
     expect(week.sickDates).toEqual([]);
   });
 
+  it("sends the child of an entry they are not planned with, without days", async () => {
+    const { user, profile } = await createSchoolAssistant();
+    const child = await createChild({ firstName: "Nora", lastName: "Neu" });
+    const entry = await createEntry({
+      userId: user.id,
+      childId: child.id,
+      date: MONDAY,
+    });
+    actAs(admin);
+
+    const week = ok(await getSchoolAssistantWeekAction(profile.id, MONDAY));
+
+    expect(week.children.map((c) => [c.name, c.days])).toEqual([
+      ["Nora Neu", []],
+    ]);
+    expect(week.entries.map((e) => e.id)).toEqual([entry.id]);
+  });
+
+  it("plans someone who covers two people of a child at the same time once", async () => {
+    const { profile } = await createSchoolAssistant();
+    const child = await createChild();
+    await createSchedule(child.id, { weekday: 0 });
+    const whole = { date: MONDAY, startTime: null, endTime: null };
+    await createVertretung(child.id, profile.id, whole);
+    await createVertretung(child.id, profile.id, whole);
+    actAs(admin);
+
+    const week = ok(await getSchoolAssistantWeekAction(profile.id, MONDAY));
+
+    expect(week.children[0].days[0].planned).toEqual([
+      { start: "08:00", end: "12:00", vertretung: true },
+    ]);
+  });
+
   it("refuses an unknown Schulbegleiter and an impossible date", async () => {
     const { profile } = await createSchoolAssistant();
     actAs(admin);

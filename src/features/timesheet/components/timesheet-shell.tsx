@@ -124,6 +124,8 @@ type Props = {
    * for the hand-over, whose dialog could not show its entries (#524).
    */
   loadedFrom: string;
+  /** The last day the page loaded (YYYY-MM-DD). */
+  loadedUntil: string;
   currentUser: { id: string; name: string; email: string };
   assignedChildren: ChildOption[];
   events: EventWithChild[];
@@ -179,6 +181,7 @@ function startOfMonthUtc(date: Date): Date {
 export function SchoolAssistantApp({
   today: serverToday,
   loadedFrom,
+  loadedUntil,
   currentUser,
   assignedChildren,
   events,
@@ -485,6 +488,7 @@ export function SchoolAssistantApp({
           onOpenChange={setNewEntryOpen}
           todayIso={todayIso}
           defaultDate={newEntryDate}
+          loaded={{ from: loadedFrom, until: loadedUntil }}
           assignedChildren={assignedChildren}
           assignedChildIdsByDate={assignedChildIdsByDate}
           currentUserName={currentUser.name}

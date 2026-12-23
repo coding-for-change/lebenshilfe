@@ -108,6 +108,7 @@ function app(
     <SchoolAssistantApp
       today={serverToday}
       loadedFrom={loadedFromFor(serverToday)}
+      loadedUntil="2099-12-31"
       currentUser={{
         id: USER_ID,
         name: "Testperson Eins",
@@ -528,6 +529,7 @@ function renderApp(
     <SchoolAssistantApp
       today={todayIsoBerlin()}
       loadedFrom={loadedFromFor(todayIsoBerlin())}
+      loadedUntil="2099-12-31"
       currentUser={{
         id: USER_ID,
         name: "Testperson Eins",
@@ -844,6 +846,7 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
         <SchoolAssistantApp
           today={today()}
           loadedFrom={loadedFromFor(today())}
+          loadedUntil="2099-12-31"
           currentUser={{
             id: USER_ID,
             name: "Testperson Eins",

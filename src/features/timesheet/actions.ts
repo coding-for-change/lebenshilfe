@@ -5,6 +5,9 @@ import { serverAction } from "@/lib/server-action";
 import { revalidatePath } from "next/cache";
 import { requireAuth } from "@/lib/auth-guards";
 import { auditActor } from "@/lib/audit";
+import type { IsoDate } from "@/lib/dates";
+import { parseValidIsoDate } from "@/lib/iso-date";
+import { formatIsoDateUtc } from "@/lib/utils";
 import { TimesheetFacade } from "./facade";
 import { ChildrenFacade } from "@/features/children/facade";
 import { createTimesheetEvent } from "@/use-cases/create-timesheet-event";
@@ -16,6 +19,28 @@ import type {
   CreatePoolWorkEventInput,
   SubmitMonthlyReportInput,
 } from "./schemas";
+
+/**
+ * The caller's assigned children in the week of a date the start page has not
+ * loaded (an entry recorded late, or a child's sick day far ahead).
+ */
+export const getOwnChildrenInWeekOfAction = serverAction(
+  async (date: string) => {
+    const user = await requireAuth();
+    const week = await ChildrenFacade.getOwnChildrenInWeekOf(
+      user.id,
+      parseValidIsoDate(date),
+    );
+    return {
+      ...week,
+      holidays: week.holidays.map((h) => ({
+        ...h,
+        startDate: formatIsoDateUtc(h.startDate) as IsoDate,
+        endDate: formatIsoDateUtc(h.endDate) as IsoDate,
+      })),
+    };
+  },
+);
 
 export const createEventAction = serverAction(
   async (input: CreateEventInput) => {

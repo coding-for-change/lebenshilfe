@@ -24,6 +24,29 @@ import { totp } from "./totp";
 
 export { expect };
 
+/** The first two weekdays of the month before today's (Berlin). */
+export function firstWeekdaysOfLastMonth(): [string, string] {
+  const today = parseIsoDate(todayIsoBerlin());
+  let first = new Date(
+    Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1),
+  );
+  while (isWeekend(first)) first = addDays(first, 1);
+  let second = addDays(first, 1);
+  while (isWeekend(second)) second = addDays(second, 1);
+  return [formatIsoDateUtc(first), formatIsoDateUtc(second)];
+}
+
+/**
+ * The user comes back to the app (another app was in front, or the phone was
+ * locked): the page loads its data again (src/components/auto-refresh.tsx),
+ * as it also does every 60 s while it is open.
+ */
+export async function comeBackToTheApp(page: Page) {
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+}
+
 /**
  * The day the flows record and export: today in Berlin, as the app counts
  * "today", or the Friday before when today is a Saturday or Sunday (direct

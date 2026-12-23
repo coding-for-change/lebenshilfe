@@ -9,6 +9,7 @@ import { SCHEDULE_HORIZON_DAYS, scheduleHorizon } from "../period";
 import type { DayPlan, ProblemFlag, TimeSpan } from "../schemas";
 import { formatDay, formatDayWithWeekday } from "./flag-dates";
 import { FlagGroups, splitByToday } from "./flag-groups";
+import { withFlagKeys } from "./flag-key";
 
 type OtherFlag = Extract<
   ProblemFlag,
@@ -116,8 +117,8 @@ export function OtherFlagsList({ flags, periodFrom, periodTo, today }: Props) {
         past={past}
         renderList={(items) => (
           <ul className="divide-y">
-            {items.map((flag, i) => (
-              <li key={`${flag.kind}-${i}`}>
+            {withFlagKeys(items).map(({ flag, key }) => (
+              <li key={key}>
                 <FlagRowWrapper flag={flag}>
                   <FlagRow flag={flag} />
                 </FlagRowWrapper>

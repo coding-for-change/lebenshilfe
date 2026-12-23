@@ -1,5 +1,6 @@
 {
   "src/app/2fa/setup/actions.ts": {
+    "confirmTwoFactorBackupCodesAction": "requireAuth",
     "prepareTwoFactorSetupAction": "requireAuth"
   },
   "src/app/admin/map/actions.ts": {

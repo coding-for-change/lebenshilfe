@@ -29,6 +29,7 @@ import {
 import type { ChildAbsentWorkBookedFlag, ProblemFlag } from "../schemas";
 import { formatDay, formatDayWithWeekday } from "./flag-dates";
 import { FlagGroups, splitByToday } from "./flag-groups";
+import { withFlagKeys } from "./flag-key";
 
 /**
  * Krankheit-related subset of ProblemFlag — all four kinds carry a `date` and a
@@ -69,9 +70,9 @@ export function SickFlagsList({ flags, schoolAssistantOptions, today }: Props) {
       past={past}
       renderList={(items) => (
         <ul className="divide-y">
-          {items.map((flag, i) => (
+          {withFlagKeys(items).map(({ flag, key }) => (
             <li
-              key={`${flag.kind}-${i}`}
+              key={key}
               className="p-3 sm:p-4"
             >
               <FlagRow
@@ -244,6 +245,7 @@ function QuickAction({
     return (
       <VertretungQuickAction
         childId={flag.childId}
+        childName={flag.childName}
         date={flag.date}
         schoolAssistantOptions={schoolAssistantOptions}
       />
@@ -257,10 +259,12 @@ function QuickAction({
 
 function VertretungQuickAction({
   childId,
+  childName,
   date,
   schoolAssistantOptions,
 }: {
   childId: string;
+  childName: string;
   date: string;
   schoolAssistantOptions: SchoolAssistantOption[];
 }) {
@@ -309,7 +313,14 @@ function VertretungQuickAction({
         className="w-72 p-3"
       >
         <div className="flex flex-col gap-2 text-sm">
-          <div className="text-xs font-medium">Vertretung eintragen</div>
+          <div>
+            <div className="text-xs font-medium">Vertretung eintragen</div>
+            {/* Whom and which day "Anlegen" books, as the row may have moved
+                when the page loaded its data again. */}
+            <div className="text-xs text-muted-foreground">
+              {childName}, {formatDayWithWeekday(date)}
+            </div>
+          </div>
           <div className="flex flex-col gap-1">
             <Label className="text-xs text-muted-foreground">Vertreter</Label>
             <SchoolAssistantCombobox

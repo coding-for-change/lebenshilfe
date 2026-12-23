@@ -298,6 +298,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** Nothing typed is lost, and the user notices the date before saving.
 - **Status:** Built in [#388].
 
+### A tap outside "Neuer Eintrag" closes it only while nothing is entered
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** A tap or click outside the Schulbegleiter's "Neuer Eintrag" form, on the dimmed area, closes it only while nothing is entered. Once the user has changed a field (date, times, child, name, note) or picked another kind of entry than "Arbeit" and "Direkt", such a tap does nothing, and the form keeps what was entered. The close button, "Abbrechen" and Escape still close it, and the next opening starts afresh, as before. (The admin wizards ignore such a tap only while they save.)
+- **Why:** Each opening of the form starts afresh, so a tap that closes it loses what was typed. Since Radix Dialog 1.3, which came with the dependency update in [#619], such a tap closes the form on iPhones too, where it often did nothing before. A Schulbegleiter who taps above the form, for example to hide the keyboard, would lose the entry.
+- **Status:** Built in [#619].
+
 ### Names and notes hold at most 191 characters
 
 - **Date:** 2026-12-21 (decided by the developer)
@@ -1036,6 +1043,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Mintlify releases very often, and each update pull request runs the full CI.
 - **Status:** Built in [#560].
 
+### Dependabot never ignores a package
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** `.github/dependabot.yml` has no `ignore:` rules. An update known to break the build leaves the weekly `minor-and-patch` group through `exclude-patterns`, so Dependabot proposes it as a pull request of its own, which stays open until its issue is fixed; then its pattern goes. Today these are eslint-config-next 16.5 ([#538]) and pino 10.4 ([#539]). Major updates such as TypeScript 7 are never in the group.
+- **Why:** An ignore rule also stops security updates for the package, and the app can't afford to miss one. A separate pull request keeps the update visible without holding back the rest of the group.
+- **Status:** Built in [#619], which replaces [#508].
+
 ### Reuse existing code instead of copying it
 
 - **Date:** 2026-12-20 (decided by the developer)
@@ -1049,6 +1063,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Decision:** AGENTS.md is rewritten section by section, each outline approved by the developer first. Skills go into `skills/`, with a table in AGENTS.md. The first section is "Working with the developer": the agent is a critical sparring partner, issues are often AI-generated and not the source of truth, and decisions are recorded in the pull request. Section 7 (the quality gates) is condensed to its rules and pointers to the check scripts, in the text the developer approved on 2026-12-20. Section 8 (the Server Action guards) stays word for word.
 - **Why:** To make development hard to get wrong. Sections 7 and 8 describe what the guard scripts and hooks enforce, so a rewording could drift from them.
 - **Status:** Built in [#455] and [#457]: AGENTS.md has its new sections, section 7 is condensed to its rules and pointers to the check scripts, and the skills `review-pr`, `fix-bug-with-test`, `update-branch` and `write-tests-for-area` are in `skills/`.
+
+### AGENTS.md keeps Next.js's two managed blocks
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** AGENTS.md carries both blocks that Next.js manages, in exactly the text of the installed version: the agent rules at the top (`nextjs-agent-rules`) and the upgrade reminders at the end (`nextjs-agent-upgrade`). `next.config.ts` keeps Next's defaults for both, so the upgrade reminders use the `security` policy: they come up when the installed Next.js has a security advisory with a safe upgrade. A Next.js update that changes either text needs the same refresh in its pull request.
+- **Why:** Since Next.js 16.5, `next dev` rewrites a block whose text differs from the installed version's, so an outdated block leaves an AGENTS.md change in every worktree that runs the dev server. The upgrade reminders stay on purpose: an agent working on something else is reminded when a Next.js security fix is due.
+- **Status:** Built in [#619].
 
 ### Open: detecting copied code in CI
 
@@ -1179,6 +1200,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#503]: https://github.com/coding-for-change/lebenshilfe/pull/503
 [#506]: https://github.com/coding-for-change/lebenshilfe/pull/506
 [#507]: https://github.com/coding-for-change/lebenshilfe/pull/507
+[#508]: https://github.com/coding-for-change/lebenshilfe/pull/508
 [#509]: https://github.com/coding-for-change/lebenshilfe/pull/509
 [#511]: https://github.com/coding-for-change/lebenshilfe/pull/511
 [#512]: https://github.com/coding-for-change/lebenshilfe/pull/512
@@ -1195,6 +1217,8 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#527]: https://github.com/coding-for-change/lebenshilfe/issues/527
 [#533]: https://github.com/coding-for-change/lebenshilfe/pull/533
 [#535]: https://github.com/coding-for-change/lebenshilfe/pull/535
+[#538]: https://github.com/coding-for-change/lebenshilfe/issues/538
+[#539]: https://github.com/coding-for-change/lebenshilfe/issues/539
 [#541]: https://github.com/coding-for-change/lebenshilfe/pull/541
 [#544]: https://github.com/coding-for-change/lebenshilfe/pull/544
 [#546]: https://github.com/coding-for-change/lebenshilfe/pull/546
@@ -1227,3 +1251,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#596]: https://github.com/coding-for-change/lebenshilfe/pull/596
 [#599]: https://github.com/coding-for-change/lebenshilfe/pull/599
 [#613]: https://github.com/coding-for-change/lebenshilfe/pull/613
+[#619]: https://github.com/coding-for-change/lebenshilfe/pull/619

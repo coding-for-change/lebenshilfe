@@ -273,8 +273,7 @@ describeDb(
           const version = await shownVersion(entry.id);
           actAs(admin);
           let free:
-            | { profile: boolean; user: boolean; entry: boolean }
-            | undefined;
+            { profile: boolean; user: boolean; entry: boolean } | undefined;
 
           const { outcome, result } = await whileHeld(
             (tx) =>

@@ -10,6 +10,7 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  whileHeld,
 } from "./helpers";
 
 // Issue M8a: creating a Schulbegleiter refuses "ZV neu nach Bescheid" without
@@ -80,5 +81,60 @@ describeDb("the ZV note rule on edit", () => {
     ).toEqual({ ok: false, error: NOTE_REQUIRED });
 
     expect(await databaseSnapshot()).toEqual(before);
+  });
+
+  // A profile stored with ZV on and no note, before the rule held on edit,
+  // keeps it until ZV or its note changes: its other fields can still be
+  // changed (DECISIONS.md, "ZV neu nach Bescheid needs a note on edit too").
+  it("still saves other fields of a profile stored with ZV on and no note", async () => {
+    const { profile } = await createSchoolAssistant();
+    await prisma.schoolAssistantProfile.update({
+      where: { id: profile.id },
+      data: { zvNeuNachBescheid: true, zvNeuNote: null },
+    });
+    actAs(admin);
+
+    ok(
+      await updateSchoolAssistantAction(profile.id, { name: "Erika Neuname" }),
+    );
+
+    expect(
+      await prisma.schoolAssistantProfile.findUniqueOrThrow({
+        where: { id: profile.id },
+      }),
+    ).toMatchObject({
+      name: "Erika Neuname",
+      zvNeuNachBescheid: true,
+      zvNeuNote: null,
+    });
+  });
+
+  // Two admins change the same profile at the same moment. The edit locks
+  // the profile (findProfileForUpdate, SELECT … FOR UPDATE) before it checks
+  // the rule, so it checks what the other edit saved. Reading without the
+  // lock, it would check the profile as it was before (ZV off) and then
+  // write over the other edit: ZV on with no note.
+  it("checks the rule against an edit saved at the same moment", async () => {
+    const { profile } = await createSchoolAssistant();
+    actAs(admin);
+
+    const { outcome, result } = await whileHeld(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM school_assistant_profile WHERE id = ${profile.id} FOR UPDATE`;
+        await tx.schoolAssistantProfile.update({
+          where: { id: profile.id },
+          data: { zvNeuNachBescheid: true, zvNeuNote: "Bescheid kommt" },
+        });
+      },
+      () => updateSchoolAssistantAction(profile.id, { zvNeuNote: null }),
+    );
+
+    expect(outcome).toBe("waiting");
+    expect(result).toEqual({ ok: false, error: NOTE_REQUIRED });
+    expect(
+      await prisma.schoolAssistantProfile.findUniqueOrThrow({
+        where: { id: profile.id },
+      }),
+    ).toMatchObject({ zvNeuNachBescheid: true, zvNeuNote: "Bescheid kommt" });
   });
 });

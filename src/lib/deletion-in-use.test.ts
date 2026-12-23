@@ -17,13 +17,13 @@ describe("deletionInUseError", () => {
       "one child",
       1,
       [],
-      "Diese Schule besucht noch 1 Kind. Bitte zuerst dem Kind eine andere Schule zuweisen.",
+      "Diese Schule wird noch von 1 Kind besucht. Bitte zuerst dem Kind eine andere Schule zuweisen.",
     ],
     [
       "several children",
       2,
       [],
-      "Diese Schule besuchen noch 2 Kinder. Bitte zuerst den Kindern eine andere Schule zuweisen.",
+      "Diese Schule wird noch von 2 Kindern besucht. Bitte zuerst den Kindern eine andere Schule zuweisen.",
     ],
     [
       "one pool",
@@ -41,7 +41,7 @@ describe("deletionInUseError", () => {
       "children and a pool",
       3,
       ["Pool Nord"],
-      "Diese Schule besuchen noch 3 Kinder. Außerdem wird sie noch vom Pool „Pool Nord“ verwendet. Bitte zuerst den Kindern eine andere Schule zuweisen und den Pool ändern oder löschen.",
+      "Diese Schule wird noch von 3 Kindern besucht. Außerdem wird sie noch vom Pool „Pool Nord“ verwendet. Bitte zuerst den Kindern eine andere Schule zuweisen und den Pool ändern oder löschen.",
     ],
   ])("a school with %s", (_, childCount, poolNames, message) => {
     expect(deletionInUseError("school", childCount, poolNames)).toBe(message);

@@ -11,9 +11,9 @@ import { formatQuotedList } from "./utils";
 const WORDING = {
   school: {
     children: (count: number) =>
-      count === 1
-        ? "Diese Schule besucht noch 1 Kind."
-        : `Diese Schule besuchen noch ${count} Kinder.`,
+      `Diese Schule wird noch von ${
+        count === 1 ? "1 Kind" : `${count} Kindern`
+      } besucht.`,
     pools: "Diese Schule wird noch",
     poolsToo: "Außerdem wird sie noch",
     another: "eine andere Schule",
@@ -32,9 +32,9 @@ const WORDING = {
 /**
  * Why the school or cost bearer can't be deleted, or null when no child and
  * no pool uses it. Children are counted, pools named, for example "Diese
- * Schule besuchen noch 2 Kinder. Außerdem wird sie noch vom Pool „Pool Nord“
- * verwendet. Bitte zuerst den Kindern eine andere Schule zuweisen und den
- * Pool ändern oder löschen."
+ * Schule wird noch von 2 Kindern besucht. Außerdem wird sie noch vom Pool
+ * „Pool Nord“ verwendet. Bitte zuerst den Kindern eine andere Schule zuweisen
+ * und den Pool ändern oder löschen."
  */
 export function deletionInUseError(
   kind: keyof typeof WORDING,

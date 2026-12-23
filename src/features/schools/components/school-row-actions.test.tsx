@@ -56,7 +56,7 @@ describe("SchoolRowActions: deleting a school", () => {
       "children attend",
       2,
       [],
-      "Diese Schule besuchen noch 2 Kinder. Bitte zuerst den Kindern eine andere Schule zuweisen.",
+      "Diese Schule wird noch von 2 Kindern besucht. Bitte zuerst den Kindern eine andere Schule zuweisen.",
     ],
     [
       "a pool uses",
@@ -68,7 +68,7 @@ describe("SchoolRowActions: deleting a school", () => {
       "a child attends and pools use",
       1,
       ["Pool Nord", "Pool Süd"],
-      "Diese Schule besucht noch 1 Kind. Außerdem wird sie noch von den Pools „Pool Nord“ und „Pool Süd“ verwendet. Bitte zuerst dem Kind eine andere Schule zuweisen und die Pools ändern oder löschen.",
+      "Diese Schule wird noch von 1 Kind besucht. Außerdem wird sie noch von den Pools „Pool Nord“ und „Pool Süd“ verwendet. Bitte zuerst dem Kind eine andere Schule zuweisen und die Pools ändern oder löschen.",
     ],
   ])(
     "says that a school %s can't be deleted, and deletes nothing",
@@ -107,7 +107,7 @@ describe("SchoolRowActions: deleting a school", () => {
 
   it("shows the server's refusal, when a child got the school since the page loaded", async () => {
     const refusal =
-      "Diese Schule besucht noch 1 Kind. Bitte zuerst dem Kind eine andere Schule zuweisen.";
+      "Diese Schule wird noch von 1 Kind besucht. Bitte zuerst dem Kind eine andere Schule zuweisen.";
     deleteSchool.mockResolvedValue({ ok: false, error: refusal });
     const { user, dialog } = await askToDelete(0);
 

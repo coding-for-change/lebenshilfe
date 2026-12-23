@@ -335,8 +335,9 @@ describeDb("schools", () => {
 
   // Decided 2026-12-19: a school that children still attend cannot be
   // deleted, like a cost bearer that children still use (#417). The message
-  // says how many children attend, for example "Diese Schule besuchen noch
-  // 2 Kinder.", and the children keep their school and its holiday plan.
+  // says how many children attend, for example "Diese Schule wird noch von
+  // 2 Kindern besucht.", and the children keep their school and its holiday
+  // plan.
   it("refuses to delete a school that children still attend, says how many, and changes nothing (#417)", async () => {
     const { school, plan } = await schoolFixture();
     await prisma.school.update({
@@ -349,7 +350,7 @@ describeDb("schools", () => {
 
     expect(await deleteSchoolAction(school.id)).toEqual({
       ok: false,
-      error: expect.stringMatching(/\b2 Kinder/),
+      error: expect.stringMatching(/\bvon 2 Kindern besucht\./),
     });
     expect(await databaseSnapshot()).toEqual(before);
   });
@@ -384,7 +385,7 @@ describeDb("schools", () => {
     expect(await deleteSchoolAction(school.id)).toEqual({
       ok: false,
       error:
-        "Diese Schule besucht noch 1 Kind. Außerdem wird sie noch vom Pool „Pool Nord“ verwendet. Bitte zuerst dem Kind eine andere Schule zuweisen und den Pool ändern oder löschen.",
+        "Diese Schule wird noch von 1 Kind besucht. Außerdem wird sie noch vom Pool „Pool Nord“ verwendet. Bitte zuerst dem Kind eine andere Schule zuweisen und den Pool ändern oder löschen.",
     });
   });
 
@@ -422,7 +423,7 @@ describeDb("schools", () => {
         tx.child.create({
           data: { firstName: "Mia", lastName: "Muster", schoolId },
         }),
-      "Diese Schule besucht noch 1 Kind.",
+      "Diese Schule wird noch von 1 Kind besucht.",
     ],
     [
       "a pool",

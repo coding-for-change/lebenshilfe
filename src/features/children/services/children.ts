@@ -66,8 +66,8 @@ export async function findChildById(id: string) {
 
 // Lightweight existence check (no relations) for callers that only need to
 // know a child id is valid before referencing it.
-export async function childExists(id: string) {
-  const child = await prisma.child.findUnique({
+export async function childExists(id: string, db: Db = prisma) {
+  const child = await db.child.findUnique({
     where: { id },
     select: { id: true },
   });
@@ -96,12 +96,35 @@ export async function createChild(
     firstName: string;
     lastName: string;
   },
+  db: Db = prisma,
 ) {
-  return prisma.child.create({ data: fields });
+  return db.child.create({ data: fields });
 }
 
-export async function updateChild(id: string, fields: ChildFields) {
-  return prisma.child.update({ where: { id }, data: fields });
+export async function updateChild(
+  id: string,
+  fields: ChildFields,
+  db: Db = prisma,
+) {
+  return db.child.update({ where: { id }, data: fields });
+}
+
+/** Runs `fn` in one database transaction, see `ChildrenFacade.create`. */
+export async function runInChildSaveTransaction<T>(fn: (tx: Db) => Promise<T>) {
+  return prisma.$transaction(fn);
+}
+
+/**
+ * Locks the child's row until the transaction ends (SELECT … FOR UPDATE), by
+ * primary key, as every writer that takes the child lock does (lockChildren),
+ * and says whether the child exists. A deletion of the child at the same
+ * moment, which takes the same row first (lockChildForDeletion), is waited
+ * for and then seen: false. Take it first in the transaction.
+ */
+export async function lockChild(id: string, tx: Db): Promise<boolean> {
+  const children = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM child WHERE id = ${id} FOR UPDATE`;
+  return children.length > 0;
 }
 
 /**

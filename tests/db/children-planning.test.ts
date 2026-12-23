@@ -1421,7 +1421,7 @@ describeDb("children: plan", () => {
       expect(await databaseSnapshot()).toEqual(before);
     });
 
-    it("says when the Vertretung to change is gone, takes a second delete, and changes nothing", async () => {
+    it("says when the Vertretung to change or delete is gone, and changes nothing", async () => {
       const { substitute } = await fixture();
       const before = await databaseSnapshot();
 
@@ -1435,7 +1435,10 @@ describeDb("children: plan", () => {
         ok: false,
         error: "Vertretung nicht gefunden. Bitte die Ansicht neu laden.",
       });
-      ok(await deleteVertretungAction("gone"));
+      expect(await deleteVertretungAction("gone")).toEqual({
+        ok: false,
+        error: "Vertretung nicht gefunden. Bitte die Ansicht neu laden.",
+      });
 
       expect(await databaseSnapshot()).toEqual(before);
     });

@@ -744,6 +744,12 @@ export interface HeldLocks {
     count: number,
     stop?: { done: () => boolean; settled: Promise<unknown> },
   ): Promise<boolean>;
+  /**
+   * Runs `fn` in the held transaction, while it still holds the locks: the
+   * next step of a writer whose first lock is held, for example the insert
+   * that follows an admin's child lock.
+   */
+  run<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T>;
   /** Commits the transaction, which releases the locks. */
   release(): Promise<void>;
 }
@@ -769,8 +775,10 @@ export async function holdLocks(
   const released = new Promise<void>((resolve) => (release = resolve));
   let held!: (thread: bigint) => void;
   const holding = new Promise<bigint>((resolve) => (held = resolve));
+  let heldTx!: Prisma.TransactionClient;
   const holder = prisma.$transaction(
     async (tx) => {
+      heldTx = tx;
       await hold(tx);
       const [{ thread }] = await tx.$queryRaw<{ thread: bigint }[]>`
         SELECT PS_CURRENT_THREAD_ID() AS thread`;
@@ -812,6 +820,9 @@ export async function holdLocks(
         );
         await (stop ? Promise.race([pause, stop.settled]) : pause);
       }
+    },
+    run(fn) {
+      return fn(heldTx);
     },
     async release() {
       release();
@@ -899,6 +910,41 @@ export async function shownEntries(ids: string[]) {
   const entries = [];
   for (const id of ids) entries.push({ id, version: await shownVersion(id) });
   return entries;
+}
+
+/**
+ * The user's live entries of the month as the hand-over dialog counts and
+ * sends them (#524): each with its version now (shownVersion). Put it into
+ * the hand-over's input right before the hand-over.
+ */
+export async function shownMonth(userId: string, year: number, month: number) {
+  const entries = await prisma.event.findMany({
+    where: {
+      userId,
+      deleted: false,
+      date: {
+        gte: new Date(Date.UTC(year, month - 1, 1)),
+        lt: new Date(Date.UTC(year, month, 1)),
+      },
+    },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  return shownEntries(entries.map((entry) => entry.id));
+}
+
+/**
+ * The hand-over's input with the month's entries as the dialog shows and
+ * sends them (shownMonth): a hand-over of the month as it is now.
+ */
+export async function asShown<T extends { year: number; month: number }>(
+  userId: string,
+  input: T,
+) {
+  return {
+    ...input,
+    entries: await shownMonth(userId, input.year, input.month),
+  };
 }
 
 export async function auditRecords(where: Prisma.AuditLogWhereInput = {}) {

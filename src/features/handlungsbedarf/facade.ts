@@ -196,6 +196,7 @@ async function datedAssignments(from: Date, to: Date, userIds?: string[]) {
       ...slot,
       userId: pair.profile.userId,
       childName: `${pair.child.firstName} ${pair.child.lastName}`,
+      school: pair.child.school,
     };
   });
 }
@@ -309,6 +310,22 @@ export const HandlungsbedarfFacade = {
         },
       ]),
     );
+    const absentKey = new Set(
+      absences.map((a) => `${a.childId}|${isoDate(a.date)}`),
+    );
+    // A child who needs nobody that day needs no cover (#437), so neither a
+    // missing nor a sick substitute is an item: the child is reported sick
+    // itself (its absence is an item of its own below), or its school is off
+    // (today's school and its plan, as for the Zuweisungen).
+    const needsNobody = (
+      childId: string,
+      date: Date,
+      school: {
+        holidayPlan: { holidays: { startDate: Date; endDate: Date }[] } | null;
+      } | null,
+    ) =>
+      absentKey.has(`${childId}|${isoDate(date)}`) ||
+      isInHoliday(date, school?.holidayPlan?.holidays ?? []);
 
     // Zuweisung windows per (account, date, child).
     const windows = new Map<
@@ -316,6 +333,7 @@ export const HandlungsbedarfFacade = {
       {
         childId: string;
         childName: string;
+        school: (typeof slots)[number]["school"];
         profileId: string;
         slots: (TimeWindow & { profileId: string })[];
       }
@@ -326,6 +344,7 @@ export const HandlungsbedarfFacade = {
       const entry = windows.get(key) ?? {
         childId: s.childId,
         childName: s.childName,
+        school: s.school,
         profileId: s.profileId,
         slots: [],
       };
@@ -342,6 +361,7 @@ export const HandlungsbedarfFacade = {
       const date = isoDate(ev.date);
       for (const [key, w] of windows) {
         if (!key.startsWith(`${ev.userId}|${date}|`)) continue;
+        if (needsNobody(w.childId, ev.date, w.school)) continue;
         const childDate = `${w.childId}|${date}`;
         const [own] = coverDay({
           schedule: scheduleByChildDate.get(childDate) ?? null,
@@ -409,13 +429,14 @@ export const HandlungsbedarfFacade = {
     }
 
     // SUBSTITUTE_ALSO_SICK: one per Vertretung whose substitute is sick on its
-    // date.
+    // date, when the child needs someone that day (needsNobody).
     const sickKey = new Set(
       sickEvents.map((e) => `${e.userId}|${isoDate(e.date)}`),
     );
     const substituteSickFlags: SubstituteAlsoSickFlag[] = [];
     for (const v of vertretungen) {
       if (!sickKey.has(`${v.substituteUserId}|${isoDate(v.date)}`)) continue;
+      if (needsNobody(v.childId, v.date, v.child.school)) continue;
       substituteSickFlags.push({
         kind: "SUBSTITUTE_ALSO_SICK",
         date: isoDate(v.date),

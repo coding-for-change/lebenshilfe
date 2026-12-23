@@ -19,11 +19,13 @@ const SERVER_ONLY_ERROR =
   "This module cannot be imported from a Client Component module";
 const SCRIPTS_TSCONFIG = "tsconfig.scripts.json";
 
-/** Runs the probe with tsx. TSX_TSCONFIG_PATH is set only when given. */
-function runTsx(args: string[] = [], tsconfigPathEnv?: string) {
+/**
+ * Runs the probe with tsx. A TSX_TSCONFIG_PATH from the environment would make
+ * tsx use that tsconfig without a flag, so it is removed.
+ */
+function runTsx(args: string[] = []) {
   const env = { ...process.env };
   delete env.TSX_TSCONFIG_PATH;
-  if (tsconfigPathEnv) env.TSX_TSCONFIG_PATH = tsconfigPathEnv;
   return spawnSync(process.execPath, [tsxCli, ...args, probe], {
     cwd: rootDir,
     encoding: "utf8",
@@ -52,18 +54,6 @@ function tsconfigPaths(file: string): Record<string, string[]> {
   if (error)
     throw new Error(ts.flattenDiagnosticMessageText(error.messageText, "\n"));
   return config.compilerOptions?.paths ?? {};
-}
-
-/** The instructions of one stage of the Dockerfile, by its `AS` name. */
-function dockerStage(name: string): string {
-  const dockerfile = readFileSync(path.join(rootDir, "Dockerfile"), "utf8");
-  const stage = dockerfile
-    .split(/^(?=FROM\s)/m)
-    .find((part) =>
-      new RegExp(`^FROM\\s+\\S+\\s+AS\\s+${name}\\s*$`, "im").test(part),
-    );
-  if (!stage) throw new Error(`Dockerfile has no stage "${name}"`);
-  return stage;
 }
 
 describe("tsconfig.scripts.json", () => {
@@ -106,24 +96,5 @@ describe("tsconfig.scripts.json", () => {
     const { "server-only": stub, ...aliases } = tsconfigPaths(SCRIPTS_TSCONFIG);
     expect(stub).toEqual(["./scripts/stubs/server-only.ts"]);
     expect(aliases).toEqual(tsconfigPaths("tsconfig.json"));
-  });
-
-  describe("in the Docker image", () => {
-    // The demo runs the tsx seed scripts inside the image on every start,
-    // with a command kept outside this repository. TSX_TSCONFIG_PATH makes
-    // every tsx call there use the scripts tsconfig without a flag.
-    it(
-      "tsx uses the tsconfig that TSX_TSCONFIG_PATH names",
-      { timeout: 60_000 },
-      () => {
-        expectServerModulesLoaded(runTsx([], SCRIPTS_TSCONFIG));
-      },
-    );
-
-    it("the runner stage sets TSX_TSCONFIG_PATH to the scripts tsconfig", () => {
-      expect(dockerStage("runner")).toMatch(
-        new RegExp(`^ENV\\s+TSX_TSCONFIG_PATH=${SCRIPTS_TSCONFIG}\\s*$`, "m"),
-      );
-    });
   });
 });

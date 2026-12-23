@@ -59,6 +59,7 @@ vi.mock("sonner", () => ({
 
 import { toast } from "sonner";
 import {
+  POOL_CHANGED_DURING_DELETION,
   POOL_DELETION_CONFIRMATION_MISMATCH,
   POOL_DELETION_CONFIRMATION_PHRASE,
 } from "../schemas";
@@ -579,6 +580,26 @@ describe("PoolsTable: deleting a pool", () => {
     expect(
       within(reloaded).getByRole("button", { name: "Löschen" }),
     ).toBeDisabled();
+  });
+
+  it("loads the page again when a member joined the pool while it was deleted, so the admin checks the pool as it is now", async () => {
+    deletePool.mockResolvedValue({
+      ok: false,
+      error: POOL_CHANGED_DURING_DELETION,
+    });
+    const { user } = renderPoolsPage();
+    const dialog = await openDeleteDialog(user, "Pool Nord");
+
+    await user.click(within(dialog).getByRole("button", { name: "Löschen" }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(POOL_CHANGED_DURING_DELETION),
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("dialog", { name: "Pool löschen?" }),
+    ).toBeInTheDocument();
   });
 
   it("shows any other refusal and stays open, without loading the page again", async () => {

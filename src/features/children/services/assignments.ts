@@ -7,6 +7,24 @@ import type { AssignmentSource } from "@/lib/assignments";
 const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
 /**
+ * Locks the Schulbegleiter profile's row for reading until the transaction
+ * ends (SELECT … FOR SHARE) and says whether it is still there: for a
+ * Zuweisung or Vertretung that names them. While it is locked, the
+ * Schulbegleiter can't be deleted (their deletion waits for it), so what is
+ * written in `tx` can't fail on its foreign key; a deletion that came first
+ * is seen here. Take it after the child's lock, as every writer locks the
+ * child before a person (ARCHITECTURE.md).
+ */
+export async function lockProfileForPlan(
+  profileId: string,
+  tx: Db,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM school_assistant_profile WHERE id = ${profileId} FOR SHARE`;
+  return rows.length > 0;
+}
+
+/**
  * Saves one Schulbegleiter's Zuweisung with one child on one weekday, valid
  * from `validFrom`. Their versions of that weekday starting on or after that
  * date are replaced, and so is their own change of that very date (the change

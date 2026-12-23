@@ -8,14 +8,20 @@ import {
 } from "./schemas";
 import {
   countAttendancesForWorkshop,
-  deleteWorkshopById,
+  deleteWorkshopUnlessAttended,
   findWorkshopById,
+  findWorkshopForUpdate,
   insertWorkshop,
   listWorkshops,
+  runInTransaction,
   updateWorkshopPartial,
 } from "./services";
 import { logBusinessEvent } from "@/lib/logger";
 import { UserError } from "@/lib/action-result";
+
+const WORKSHOP_NOT_FOUND = "Workshop nicht gefunden.";
+const STILL_ATTENDED =
+  "Workshop kann nicht gelöscht werden, da Teilnahmen existieren.";
 
 function normaliseDescription(description: string | null | undefined) {
   const trimmed = description?.trim();
@@ -44,7 +50,7 @@ export const WorkshopsFacade = {
   async update(id: string, input: UpdateWorkshopInput) {
     const parsed = UpdateWorkshopSchema.parse(input);
     const existing = await findWorkshopById(id);
-    if (!existing) throw new UserError("Workshop nicht gefunden.");
+    if (!existing) throw new UserError(WORKSHOP_NOT_FOUND);
 
     const patch: { name?: string; description?: string | null } = {};
     if (parsed.name !== undefined) patch.name = parsed.name;
@@ -55,13 +61,25 @@ export const WorkshopsFacade = {
     return updateWorkshopPartial(id, patch);
   },
 
+  /**
+   * Deletes a workshop that nobody attended. The count answers the usual
+   * case. An attendance saved after it, while the delete runs, is caught by
+   * the database: it refuses to delete a workshop that attendances point at
+   * (ON DELETE RESTRICT), so the attendance stays and the admin gets the same
+   * message (#445). A workshop deleted meanwhile, in another tab or by
+   * another admin, is not found under the lock (#449).
+   */
   async delete(id: string) {
-    const attendanceCount = await countAttendancesForWorkshop(id);
-    if (attendanceCount > 0) {
-      throw new UserError(
-        "Workshop kann nicht gelöscht werden, da Teilnahmen existieren.",
-      );
+    if ((await countAttendancesForWorkshop(id)) > 0) {
+      throw new UserError(STILL_ATTENDED);
     }
-    return deleteWorkshopById(id);
+    await runInTransaction(async (tx) => {
+      if (!(await findWorkshopForUpdate(id, tx))) {
+        throw new UserError(WORKSHOP_NOT_FOUND);
+      }
+      if (!(await deleteWorkshopUnlessAttended(id, tx))) {
+        throw new UserError(STILL_ATTENDED);
+      }
+    });
   },
 };

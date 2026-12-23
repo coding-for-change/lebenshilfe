@@ -229,6 +229,12 @@ describeDb("children: master data", () => {
         { approvedIndirectHours: 10000 },
         "Stundenzahl ist zu groß.",
       ],
+      // The column holds two decimals: 6.555 was stored as 6.56 (#577).
+      [
+        "approved hours with more than two decimals",
+        { approvedDirectHours: 6.555 },
+        "Stunden dürfen höchstens zwei Nachkommastellen haben.",
+      ],
       [
         "a Bescheid longer than 5000 characters",
         { bescheid: "B".repeat(5001) },
@@ -382,6 +388,13 @@ describeDb("children: master data", () => {
       expect(
         await updateChildAction(child.id, { approvedDirectHours: -5 }),
       ).toEqual({ ok: false, error: "Stunden dürfen nicht negativ sein." });
+      // The column holds two decimals: 6.555 was stored as 6.56 (#577).
+      expect(
+        await updateChildAction(child.id, { approvedIndirectHours: 6.555 }),
+      ).toEqual({
+        ok: false,
+        error: "Stunden dürfen höchstens zwei Nachkommastellen haben.",
+      });
       expect(
         await updateChildAction(child.id, { bemerkung: "B".repeat(5001) }),
       ).toEqual({ ok: false, error: "Eingabe ist zu lang." });

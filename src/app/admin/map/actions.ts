@@ -6,8 +6,9 @@ import { requireAdmin } from "@/lib/auth-guards";
 import { weekdayIndex } from "@/lib/dates";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
-import { childAssistantsOn, serializeChild } from "@/features/children";
+import { serializeChild } from "@/features/children";
 import { ChildrenFacade } from "@/features/children/facade";
+import { assistantsOnDay } from "./day-assistants";
 import type { MapChild, MapPayload, MapSchool } from "./types";
 
 export const getMapDataForDate = serverAction(
@@ -15,8 +16,8 @@ export const getMapDataForDate = serverAction(
     await requireAdmin();
 
     const parsed = parseValidIsoDate(date);
+    const day = formatIsoDateUtc(parsed);
     const weekday = weekdayIndex(parsed);
-    const isoDate = formatIsoDateUtc(parsed);
 
     const childrenRaw = await ChildrenFacade.list();
     const childIds = childrenRaw.map((c) => c.id);
@@ -37,7 +38,9 @@ export const getMapDataForDate = serverAction(
       if (!school || school.lat == null || school.lng == null) continue;
       if (absentIds.has(child.id)) continue;
 
-      const assistants = childAssistantsOn(child, isoDate);
+      // Nobody on a holiday of the child's school; else who is planned that
+      // day, a substitute in place of whom they replace entirely.
+      const assistants = assistantsOnDay(child, day);
       if (assistants.length === 0) continue;
 
       const key = `school:${school.id}`;

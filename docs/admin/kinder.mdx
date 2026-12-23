@@ -22,7 +22,12 @@ Einsatznachweis für die Abrechnung.
     Erfassen Sie die Grunddaten des Kindes.
   </Step>
   <Step title="Verwaltung">
-    Hinterlegen Sie verwaltungsrelevante Angaben (z. B. Schule und Kostenträger).
+    Hinterlegen Sie verwaltungsrelevante Angaben (z. B. Schule und Kostenträger). Die
+    **genehmigte direkte** und **indirekte Leistung** geben Sie in Stunden pro Monat laut
+    Bescheid ein, in ganzen oder halben Stunden, z. B. „80“ oder „12,5“; als
+    Dezimaltrennzeichen können Sie ein Komma oder einen Punkt verwenden. Ein leeres Feld
+    heißt „keine Angabe“. Was keine solche Zahl ist, speichert die App nicht und nennt das
+    Feld.
   </Step>
   <Step title="Übersicht">
     Prüfen Sie alle Eingaben und schließen Sie mit **Anlegen** ab. Mit **Speichern & neues
@@ -46,7 +51,10 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     Stammdaten sowie die **Einsätze** (Zuweisungen von Schulbegleitungen) und der
     **Stundenplan** des Kindes. Hier legen Sie fest, welche Schulbegleitung an welchem
     Wochentag und in welchem Zeitfenster eingesetzt ist. Ein Kind kann von mehreren
-    Schulbegleitungen begleitet werden, jede mit ihrem eigenen Zeitfenster.
+    Schulbegleitungen begleitet werden, jede mit ihrem eigenen Zeitfenster. Die genehmigte
+    Leistung geben Sie wie bei der Anlage ein. Was keine solche Zahl ist, speichert die App
+    nicht, auch nicht über **Speichern** in der Frage nach ungespeicherten Änderungen beim
+    Schließen: Die bisherigen Stunden bleiben.
   </Tab>
   <Tab title="Historie">
     Der **Einsatznachweis** – alle erfassten Arbeitseinträge des Kindes. Hier können Sie
@@ -117,6 +125,9 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     Zuweisung, die ganz außerhalb liegt, erscheint im Tageskopf grau. Ohne Stundenplan wird
     nichts geprüft. In den Schulferien ist nichts geplant: Der Tageskopf zeigt dort weder
     Zuweisungen, Vertretungen noch Krankheitstage, und es gibt kein **+**.
+
+    Zeiten enden nach ihrem Beginn: Ein Zeitfenster wie 22:00–02:00 oder 08:00–08:00 wird
+    nicht gespeichert, bei einer Zuweisung wie im Stundenplan.
 
     Die Zuweisungen anderer Schulbegleitungen des Kindes bleiben dabei unverändert. Eine
     Schulbegleitung kann für ein Kind nur an den Tagen Einträge erfassen, an denen sie ihm
@@ -296,6 +307,25 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     wiederhergestellten Eintrag.
   </Accordion>
 </AccordionGroup>
+
+<Note>
+  Ändern oder löschen Sie im Kalender etwas, das inzwischen gelöscht wurde – in einem
+  anderen Tab oder von einer anderen Person der Verwaltung –, wird nichts geändert, und die
+  App sagt, was fehlt, zum Beispiel „Vertretung nicht gefunden. Bitte die Ansicht neu
+  laden." Das gilt für Krankheitstage und Vertretungen.
+
+  Legen Sie einen Einsatz oder eine Vertretung an oder geben Sie eine Vertretung einer
+  anderen Schulbegleitung, und wurde diese inzwischen gelöscht, erscheint „Der ausgewählte
+  Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden." Wurde das Kind selbst
+  inzwischen gelöscht, erscheint beim Anlegen eines Einsatzes, einer Vertretung, eines
+  Stundenplan-Eintrags, eines Krankheitstags oder eines Arbeitseintrags „Kind nicht
+  gefunden." Laden Sie die Seite dann neu.
+
+  Das gilt auch für die Stammdaten: Legen Sie ein Kind an oder ändern Sie es, und wurde
+  die gewählte Schule oder der Kostenträger inzwischen gelöscht, erscheint „Schule nicht
+  gefunden." bzw. „Kostenträger nicht gefunden.", und es wird nichts gespeichert. Wurde
+  das Kind selbst inzwischen gelöscht, erscheint „Kind nicht gefunden."
+</Note>
 
 ## Datenauskunft exportieren (nur Hauptadmin)
 

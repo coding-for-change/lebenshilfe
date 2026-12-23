@@ -202,6 +202,17 @@ export async function addAdminCorrection(
 }
 
 /**
+ * The Hauptadmin deletes an entry, by the app's own code (the facade behind
+ * "Löschen" in the child's Historie): it is withdrawn and no longer billed.
+ */
+export async function deleteAsAdmin(seeded: Seeded, entry: { id: string }) {
+  return ChildrenFacade.deleteWorkEventAsAdmin(
+    { userId: seeded.hauptadmin.id, role: seeded.hauptadmin.role },
+    entry.id,
+  );
+}
+
+/**
  * A Schulbegleiter with an account and a profile, but no assignment: the
  * test adds what it needs. Returns the user.
  */

@@ -1,7 +1,7 @@
 import { getSession } from "@/lib/auth-guards";
 import { redirect } from "next/navigation";
 import { isAdmin } from "@/lib/roles";
-import { SchoolAssistantApp } from "@/features/timesheet";
+import { SchoolAssistantApp, loadedRange } from "@/features/timesheet";
 import { TimesheetFacade } from "@/features/timesheet/facade";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import { serializeChild } from "@/features/children";
@@ -25,12 +25,7 @@ export default async function LandingPage() {
   // The months around today's Berlin date, the "today" the time recording
   // opens on.
   const today = todayBerlinUtcMidnight();
-  const rangeStart = new Date(
-    Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 6, 1),
-  );
-  const rangeEnd = new Date(
-    Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 2, 1),
-  );
+  const { start: rangeStart, endExclusive: rangeEnd } = loadedRange(today);
 
   const {
     children: assignedChildren,
@@ -121,6 +116,7 @@ export default async function LandingPage() {
   return (
     <SchoolAssistantApp
       today={today.toISOString().slice(0, 10)}
+      loadedFrom={rangeStart.toISOString().slice(0, 10)}
       currentUser={{
         id: user.id,
         name: profile?.name ?? "",

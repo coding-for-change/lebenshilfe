@@ -4,16 +4,31 @@ import { prisma, type Db } from "@/lib/prisma";
 
 // Replaces the full set of members on a pool: unlinks those removed, links the
 // listed ones (moving them out of any other pool — one pool per member). Run
-// in the transaction that locked the listed ones (lock…AndListUnknown).
+// in the transaction that locked the pool and the listed ones
+// (lock…AndListUnknown).
+//
+// The members who leave are found with a plain read and unlinked one by one,
+// by primary key. One update over the pool's range of the `poolId` index
+// would lock one entry past it: the first member of the pool next in the
+// index, its index entry and then its row. Deleting that pool or that member
+// holds the row first and needs the index entry later, so the two would wait
+// for each other in a circle. Nobody joins while the pool's row is locked,
+// and a member who left meanwhile no longer matches `poolId`.
 export async function setPoolChildren(
   poolId: string,
   childIds: string[],
   tx: Db,
 ) {
-  await tx.child.updateMany({
-    where: { poolId, id: { notIn: childIds } },
-    data: { poolId: null },
+  const members = await tx.child.findMany({
+    where: { poolId },
+    select: { id: true },
   });
+  for (const id of leaving(members, childIds)) {
+    await tx.child.updateMany({
+      where: { id, poolId },
+      data: { poolId: null },
+    });
+  }
   await tx.child.updateMany({
     where: { id: { in: childIds } },
     data: { poolId },
@@ -25,14 +40,29 @@ export async function setPoolAssistants(
   profileIds: string[],
   tx: Db,
 ) {
-  await tx.schoolAssistantProfile.updateMany({
-    where: { poolId, id: { notIn: profileIds } },
-    data: { poolId: null },
+  const members = await tx.schoolAssistantProfile.findMany({
+    where: { poolId },
+    select: { id: true },
   });
+  for (const id of leaving(members, profileIds)) {
+    await tx.schoolAssistantProfile.updateMany({
+      where: { id, poolId },
+      data: { poolId: null },
+    });
+  }
   await tx.schoolAssistantProfile.updateMany({
     where: { id: { in: profileIds } },
     data: { poolId },
   });
+}
+
+/** The ids of `members` that `staying` doesn't list, in a fixed order. */
+function leaving(members: { id: string }[], staying: string[]) {
+  const stays = new Set(staying);
+  return members
+    .map((member) => member.id)
+    .filter((id) => !stays.has(id))
+    .sort();
 }
 
 /**

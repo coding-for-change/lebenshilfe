@@ -628,7 +628,10 @@ model WorkshopAttendance {
   profileId  String
   attendedOn DateTime               @db.Date
   createdAt  DateTime               @default(now())
-  workshop   Workshop               @relation(fields: [workshopId], references: [id], onDelete: Cascade)
+  // Restrict, not Cascade: the database refuses to delete a workshop that
+  // someone attended, so an attendance saved while the workshop is being
+  // deleted is never deleted with it (#445).
+  workshop   Workshop               @relation(fields: [workshopId], references: [id], onDelete: Restrict)
   profile    SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@unique([workshopId, profileId])

@@ -51,8 +51,10 @@ import {
 //   assigned to that date (Zuweisung version in effect, or the date's own
 //   change) has no Vertretung for them that day (one replacing them, or an
 //   older one replacing everyone), unless the child's Stundenplan of the
-//   date lies outside the Zuweisung;
-// - SUBSTITUTE_ALSO_SICK: the Vertretung's substitute is sick that day;
+//   date lies outside the Zuweisung, or the child needs nobody: on a holiday
+//   of its school, or absent itself (handlungsbedarf-sick-false-alarms.test.ts);
+// - SUBSTITUTE_ALSO_SICK: the Vertretung's substitute is sick that day, and
+//   the child needs someone (handlungsbedarf-sick-false-alarms.test.ts);
 // - CHILD_ABSENT_BUT_WORK_BOOKED: a child is absent, but work is booked;
 // - CHILD_ABSENT_INFO: a child is absent, nothing booked.
 // Weitere Fälle (listOtherFlags):

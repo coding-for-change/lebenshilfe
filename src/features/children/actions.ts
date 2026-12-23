@@ -499,7 +499,7 @@ export const cancelChildSickAction = serverAction(async (absenceId: string) => {
     );
   }
 
-  await ChildrenFacade.deleteAbsence(absenceId);
+  await ChildrenFacade.withdrawSickReport(absenceId);
   revalidatePath("/");
   return { success: true as const };
 });

@@ -112,6 +112,7 @@ export async function createVertretung(
   return db.vertretung.create({ data });
 }
 
+/** Changes a Vertretung. False when there is none (deleted meanwhile). */
 export async function updateVertretung(
   id: string,
   data: {
@@ -120,13 +121,21 @@ export async function updateVertretung(
     endTime: string | null;
   },
   db: Db = prisma,
-) {
-  return db.vertretung.update({ where: { id }, data });
+): Promise<boolean> {
+  const { count } = await db.vertretung.updateMany({ where: { id }, data });
+  return count > 0;
 }
 
-/** Deletes a Vertretung; one already gone is no error. */
-export async function deleteVertretung(id: string, db: Db = prisma) {
-  await db.vertretung.deleteMany({ where: { id } });
+/**
+ * Deletes a Vertretung. False when there is none (deleted meanwhile); nothing
+ * is deleted then.
+ */
+export async function deleteVertretung(
+  id: string,
+  db: Db = prisma,
+): Promise<boolean> {
+  const { count } = await db.vertretung.deleteMany({ where: { id } });
+  return count > 0;
 }
 
 /**

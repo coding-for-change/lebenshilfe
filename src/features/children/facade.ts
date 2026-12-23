@@ -43,12 +43,15 @@ import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
 import { EventType, type Event } from "@/generated/prisma";
 import {
+  assertSchoolAndCostBearerExist,
   createChild,
   deleteAbsenceById,
   deleteChildById,
   findChildDeletionImpact,
+  lockChild,
   lockChildForDeletion,
   runInChildDeletionTransaction,
+  runInChildSaveTransaction,
   childExists,
   findAbsenceById,
   findAbsenceByIdAndCreator,
@@ -62,6 +65,7 @@ import {
   listVertretungenOfChild,
   updateVertretung,
   listReportedVertretungen,
+  lockProfileForPlan,
   listAbsencesForChild,
   listAbsencesForChildrenInRange,
   listChildren,
@@ -277,16 +281,19 @@ class EmptiesVertretungen extends Error {
  * Writes a change of a child's Stundenplan or Zuweisung under the child's
  * lock. If it leaves Vertretungen in `scope` with nothing to cover that had
  * something before, nothing is saved unless the admin confirmed it, and the
- * answer names them.
+ * answer names them. A child deleted meanwhile is refused, and so is the
+ * Schulbegleiter whose Zuweisung changes (`profileId`).
  */
 async function changePlan(
-  childId: string,
+  { childId, profileId }: { childId: string; profileId?: string },
   scope: { date: string } | { from: string },
   confirmed: true | undefined,
   write: (tx: Db) => Promise<void>,
 ): Promise<{ success: true } | PlanChangeUnconfirmed> {
   try {
     await runInChildTransaction(childId, async (tx) => {
+      await assertChildStillExists(tx, childId);
+      if (profileId) await assertPeopleStillExist(tx, [profileId]);
       if (confirmed) return write(tx);
       const before = new Set(
         (await emptyVertretungen(tx, childId, scope)).map((v) => v.id),
@@ -740,9 +747,46 @@ function toChildDeletionSummary(
 
 const ABSENCE_NOT_FOUND =
   "Krankheitstag nicht gefunden. Bitte die Ansicht neu laden.";
+// The same, in the Schulbegleiter's words: their screen calls it a
+// Krankmeldung.
+const SICK_REPORT_NOT_FOUND =
+  "Krankmeldung nicht gefunden. Bitte die Ansicht neu laden.";
 // The dialog showed an older version: the note was changed since.
 const ABSENCE_NOTE_CHANGED_SINCE =
   "Die Notiz wurde inzwischen geändert. Bitte die Ansicht neu laden.";
+
+// The Schulbegleiter picked for a Zuweisung or Vertretung was deleted since
+// the calendar was loaded (#449).
+const PLANNED_PERSON_NOT_FOUND =
+  "Der ausgewählte Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden.";
+
+/**
+ * Refuses a write for a child that is gone, for example deleted by another
+ * admin while its page was open (#449). Call it after the child's lock
+ * (runInChildTransaction): the child can then not be deleted before the
+ * write commits, and a deletion that came first is seen here.
+ */
+async function assertChildStillExists(tx: Db, childId: string) {
+  if (!(await childExists(childId, tx))) {
+    throw new UserError(CHILD_NOT_FOUND);
+  }
+}
+
+/**
+ * Refuses a Zuweisung or Vertretung that names a Schulbegleiter who is gone,
+ * for example deleted by another admin while the calendar was open (#449).
+ * Call it in the transaction that writes it, after the child's lock and
+ * before the plan's rows are touched: it locks each person's row for reading
+ * (lockProfileForPlan), in a fixed order, so none can be deleted before the
+ * write commits.
+ */
+async function assertPeopleStillExist(tx: Db, profileIds: string[]) {
+  for (const profileId of [...new Set(profileIds)].sort()) {
+    if (!(await lockProfileForPlan(profileId, tx))) {
+      throw new UserError(PLANNED_PERSON_NOT_FOUND);
+    }
+  }
+}
 
 export const ChildrenFacade = {
   async list() {
@@ -759,9 +803,17 @@ export const ChildrenFacade = {
     }
   },
 
+  /**
+   * A new child. Its school and cost bearer must still exist: one deleted
+   * since the form was opened, or at that moment, is refused with a message
+   * (#589), and neither can be deleted until the child is saved.
+   */
   async create(input: CreateChildInput) {
     const parsed = CreateChildSchema.parse(input);
-    const created = await createChild(childFieldsFromCreate(parsed));
+    const created = await runInChildSaveTransaction(async (tx) => {
+      await assertSchoolAndCostBearerExist(tx, parsed);
+      return createChild(childFieldsFromCreate(parsed), tx);
+    });
     logBusinessEvent("CHILD_CREATED", {
       childId: created.id,
       schoolId: parsed.schoolId,
@@ -770,11 +822,19 @@ export const ChildrenFacade = {
     return created;
   },
 
+  /**
+   * Changes the fields that are sent. Locks the child's row first, then a new
+   * school or cost bearer, as a new child does (#589): a child deleted
+   * meanwhile or at that moment answers "Kind nicht gefunden.", a school or
+   * cost bearer with its own message, and nothing changes.
+   */
   async update(id: string, input: UpdateChildInput) {
     const parsed = UpdateChildSchema.parse(input);
-    const existing = await findChildById(id);
-    if (!existing) throw new UserError("Kind nicht gefunden.");
-    return updateChild(id, childFieldsFromUpdate(parsed));
+    return runInChildSaveTransaction(async (tx) => {
+      if (!(await lockChild(id, tx))) throw new UserError(CHILD_NOT_FOUND);
+      await assertSchoolAndCostBearerExist(tx, parsed);
+      return updateChild(id, childFieldsFromUpdate(parsed), tx);
+    });
   },
 
   /**
@@ -894,7 +954,7 @@ export const ChildrenFacade = {
     }
     const scope = parsed.scope === "day" ? { date } : { from: date };
     const change = await changePlan(
-      childId,
+      { childId, profileId },
       scope,
       parsed.confirmed,
       async (tx) => {
@@ -931,7 +991,7 @@ export const ChildrenFacade = {
   ) {
     const parsed = AssignmentDateSchema.parse({ childId, profileId, date });
     const scope = { date: parsed.date };
-    return changePlan(parsed.childId, scope, confirmed, async (tx) => {
+    return changePlan(parsed, scope, confirmed, async (tx) => {
       await deleteAssignmentDay(
         parsed.childId,
         parsed.profileId,
@@ -1008,22 +1068,27 @@ export const ChildrenFacade = {
       );
     }
     const { childId, validFrom, confirmed } = parsed;
-    return changePlan(childId, { from: validFrom }, confirmed, async (tx) => {
-      const [{ versions }] = await loadScheduleSources(
-        [childId],
-        undefined,
-        tx,
-      );
-      const first = !hasVersionOn(versions, validFrom);
-      for (let weekday = 0; weekday < 7; weekday++) {
-        const blocks = parsed.blocks
-          .filter((b) => b.weekday === weekday)
-          .map(({ startTime, endTime }) => ({ startTime, endTime }));
-        const current = versionInEffect(versions, weekday, validFrom);
-        if (!first && sameBlocks(blocks, current?.blocks ?? [])) continue;
-        await savePlanVersion({ childId, weekday, validFrom, blocks }, tx);
-      }
-    });
+    return changePlan(
+      { childId },
+      { from: validFrom },
+      confirmed,
+      async (tx) => {
+        const [{ versions }] = await loadScheduleSources(
+          [childId],
+          undefined,
+          tx,
+        );
+        const first = !hasVersionOn(versions, validFrom);
+        for (let weekday = 0; weekday < 7; weekday++) {
+          const blocks = parsed.blocks
+            .filter((b) => b.weekday === weekday)
+            .map(({ startTime, endTime }) => ({ startTime, endTime }));
+          const current = versionInEffect(versions, weekday, validFrom);
+          if (!first && sameBlocks(blocks, current?.blocks ?? [])) continue;
+          await savePlanVersion({ childId, weekday, validFrom, blocks }, tx);
+        }
+      },
+    );
   },
 
   /**
@@ -1047,7 +1112,7 @@ export const ChildrenFacade = {
       );
     }
     const { childId, date, blocks, confirmed } = parsed;
-    return changePlan(childId, { date }, confirmed, async (tx) => {
+    return changePlan({ childId }, { date }, confirmed, async (tx) => {
       await setScheduleDay({ childId, date, blocks }, tx);
     });
   },
@@ -1057,7 +1122,7 @@ export const ChildrenFacade = {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       throw new UserError("Ungültiges Datum.");
     }
-    return changePlan(childId, { date }, confirmed, async (tx) => {
+    return changePlan({ childId }, { date }, confirmed, async (tx) => {
       await deleteScheduleDay(childId, date, tx);
     });
   },
@@ -1079,13 +1144,21 @@ export const ChildrenFacade = {
   // (#416): it never changes the stored note or who made the report, so the
   // reporter can still withdraw it. Returns null then; the caller tells the
   // user, in their own words.
+  //
+  // A child deleted meanwhile is refused (#449), under the child's lock.
   async addAbsence(input: AbsenceInput, createdByUserId: string | null) {
     const parsed = AbsenceSchema.parse(input);
-    return createAbsenceIfNone({
-      childId: parsed.childId,
-      date: new Date(`${parsed.date}T00:00:00.000Z`),
-      note: parsed.note ?? null,
-      createdByUserId,
+    return runInChildTransaction(parsed.childId, async (tx) => {
+      await assertChildStillExists(tx, parsed.childId);
+      return createAbsenceIfNone(
+        {
+          childId: parsed.childId,
+          date: new Date(`${parsed.date}T00:00:00.000Z`),
+          note: parsed.note ?? null,
+          createdByUserId,
+        },
+        tx,
+      );
     });
   },
 
@@ -1098,7 +1171,21 @@ export const ChildrenFacade = {
   },
 
   async deleteAbsence(id: string) {
-    await deleteAbsenceById(id);
+    if (!(await deleteAbsenceById(id))) {
+      throw new UserError(ABSENCE_NOT_FOUND);
+    }
+  },
+
+  /**
+   * Deletes a sick report that the Schulbegleiter withdraws
+   * (cancelChildSickAction, which checks first that it is theirs and not too
+   * late). Gone meanwhile, for example deleted by an admin at that moment, it
+   * is refused in the Schulbegleiter's words (#449).
+   */
+  async withdrawSickReport(id: string) {
+    if (!(await deleteAbsenceById(id))) {
+      throw new UserError(SICK_REPORT_NOT_FOUND);
+    }
   },
 
   /**
@@ -1157,6 +1244,11 @@ export const ChildrenFacade = {
       throw new UserError(SELF_REPLACED);
     }
     await runInChildTransaction(parsed.childId, async (tx) => {
+      await assertChildStillExists(tx, parsed.childId);
+      await assertPeopleStillExist(tx, [
+        parsed.replacedProfileId,
+        parsed.substituteProfileId,
+      ]);
       await assertVertretungFits(tx, parsed);
       await createVertretung({ ...parsed, date: isoToDate(parsed.date) }, tx);
     });
@@ -1172,6 +1264,7 @@ export const ChildrenFacade = {
     const childId = (await findVertretung(id))?.childId;
     if (!childId) throw new UserError(VERTRETUNG_NOT_FOUND);
     await runInChildTransaction(childId, async (tx) => {
+      await assertPeopleStillExist(tx, [parsed.substituteProfileId]);
       const stored = await findVertretung(id, tx);
       if (!stored) throw new UserError(VERTRETUNG_NOT_FOUND);
       if (stored.replacedProfileId === parsed.substituteProfileId) {
@@ -1190,12 +1283,21 @@ export const ChildrenFacade = {
           endTime: parsed.endTime,
         });
       }
-      await updateVertretung(id, parsed, tx);
+      if (!(await updateVertretung(id, parsed, tx))) {
+        throw new UserError(VERTRETUNG_NOT_FOUND);
+      }
     });
   },
 
+  /** One deleted meanwhile is refused (#449). Under the child's lock, as a change is. */
   async deleteVertretung(id: string) {
-    await deleteVertretung(id);
+    const childId = (await findVertretung(id))?.childId;
+    if (!childId) throw new UserError(VERTRETUNG_NOT_FOUND);
+    await runInChildTransaction(childId, async (tx) => {
+      if (!(await deleteVertretung(id, tx))) {
+        throw new UserError(VERTRETUNG_NOT_FOUND);
+      }
+    });
   },
 
   /**
@@ -1343,6 +1445,7 @@ export const ChildrenFacade = {
     if (!userId) throw new UserError(SCHOOL_ASSISTANT_NOT_FOUND);
     const date = parseIsoDate(parsed.date);
     return runInChildTransaction(parsed.childId, async (tx) => {
+      await assertChildStillExists(tx, parsed.childId);
       await assertNoSchoolHoliday(tx, parsed.childId, date);
       await assertNoOverlappingEntry(tx, {
         userId,
@@ -1368,8 +1471,9 @@ export const ChildrenFacade = {
    * already lies on such a day (stored before the rule) can still be
    * corrected there. An own sick day (decided 2026-12-21) changes only its
    * day and note: times are refused, and so is a day on which the person
-   * already has another live sick day. The transaction locks the child, the
-   * pool, or for a sick day the person, first (runInEntryTransaction).
+   * already has another live sick day. The transaction locks the child or
+   * the pool (a sick day has neither), then the person's profile and user
+   * row, before it reads the entry (runInEntryTransaction, #587).
    * The change is saved only if the entry is still the version the edit
    * dialog showed (`input.version`). A new or changed note may be at most
    * SHORT_TEXT_MAX_LENGTH characters (#401); a longer note stored before that

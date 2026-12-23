@@ -11,10 +11,16 @@ import {
 } from "vitest";
 import type { ComponentProps } from "react";
 import type { Event } from "@/generated/prisma";
-import { todayIsoBerlin } from "@/lib/dates";
+import { parseIsoDate, todayIsoBerlin } from "@/lib/dates";
+import { loadedRange } from "../loaded-range";
 import type { ChildAbsenceItem } from "./timesheet-shell";
 import { SchoolAssistantApp } from "./timesheet-shell";
 import { drawSignature } from "../../../../tests/setup-dom";
+
+/** The first day the page loads for `today` (YYYY-MM-DD), as the page does. */
+function loadedFromFor(today: string) {
+  return loadedRange(parseIsoDate(today)).start.toISOString().slice(0, 10);
+}
 
 // The Server Actions the time recording calls. Most tests never save, so they
 // only need to exist; the tests of "Ablehnen" (#414) check what is called.
@@ -102,6 +108,7 @@ function app(
   return (
     <SchoolAssistantApp
       today={serverToday}
+      loadedFrom={loadedFromFor(serverToday)}
       currentUser={{
         id: USER_ID,
         name: "Testperson Eins",
@@ -521,6 +528,7 @@ function renderApp(
   render(
     <SchoolAssistantApp
       today={todayIsoBerlin()}
+      loadedFrom={loadedFromFor(todayIsoBerlin())}
       currentUser={{
         id: USER_ID,
         name: "Testperson Eins",
@@ -836,6 +844,7 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
       render(
         <SchoolAssistantApp
           today={today()}
+          loadedFrom={loadedFromFor(today())}
           currentUser={{
             id: USER_ID,
             name: "Testperson Eins",

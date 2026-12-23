@@ -31,6 +31,22 @@ describe("validateWizardStep", () => {
       ).toEqual({ firstName: "Vorname fehlt.", lastName: "Nachname fehlt." });
     });
 
+    // A child's first and last name hold at most 100 characters (#442).
+    it.each([
+      ["firstName", "Der Vorname ist zu lang (höchstens 100 Zeichen)."],
+      ["lastName", "Der Nachname ist zu lang (höchstens 100 Zeichen)."],
+    ] as const)(
+      "refuses a %s longer than 100 characters, in German",
+      (field, message) => {
+        expect(validateWizardStep(0, form({ [field]: "x".repeat(100) }))).toBe(
+          null,
+        );
+        expect(
+          validateWizardStep(0, form({ [field]: "x".repeat(101) })),
+        ).toEqual({ [field]: message });
+      },
+    );
+
     it("does not look at the fields of later steps", () => {
       expect(
         validateWizardStep(0, form({ approvedDirectHours: "99999" })),
@@ -72,6 +88,19 @@ describe("validateWizardStep", () => {
         ),
       ).toEqual({ approvedDirectHours: "Stundenzahl ist zu groß." });
     });
+
+    // A minus sign can be typed into the number field. The browser's own
+    // check (min="0") stops "Weiter" and "Speichern", but not every save path:
+    // the leave dialog's "Speichern" skips it. A negative value is refused
+    // here, not saved as "no hours" (#443).
+    it.each(["approvedDirectHours", "approvedIndirectHours"] as const)(
+      "refuses a negative %s under the field",
+      (field) => {
+        expect(validateWizardStep(1, form({ [field]: "-5" }))).toEqual({
+          [field]: "Stunden dürfen nicht negativ sein.",
+        });
+      },
+    );
 
     it.each([
       ["bescheid", 5000, "Eingabe ist zu lang."],
@@ -134,5 +163,9 @@ describe("parseHoursInput: the approved hours field", () => {
 
   it.each([[""], ["   "]])("reads an empty field (%j) as no hours", (raw) => {
     expect(parseHoursInput(raw)).toBe(null);
+  });
+
+  it("reads a negative number as typed, for the schema to refuse", () => {
+    expect(parseHoursInput("-80")).toBe(-80);
   });
 });

@@ -42,8 +42,8 @@ export async function findChildById(id: string) {
 
 // Lightweight existence check (no relations) for callers that only need to
 // know a child id is valid before referencing it.
-export async function childExists(id: string) {
-  const child = await prisma.child.findUnique({
+export async function childExists(id: string, db: Db = prisma) {
+  const child = await db.child.findUnique({
     where: { id },
     select: { id: true },
   });

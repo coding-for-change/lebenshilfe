@@ -141,6 +141,41 @@ describeDb("sign-up with an invitation", () => {
     expect(await databaseSnapshot()).toEqual(before);
   });
 
+  // Fields only the server sets (`input: false` in src/lib/auth.ts): the role
+  // comes from the invitation, the confirmation of the 2FA backup codes from
+  // the 2FA set-up. A sign-up that sends one is refused, and nothing is
+  // stored, also with a valid invitation.
+  it.each<[string, unknown]>([
+    ["role", Role.OWNER],
+    ["twoFactorBackupCodesConfirmedAt", "2026-12-23T10:00:00.000Z"],
+  ])(
+    "refuses a sign-up that sets %s, and creates nothing",
+    async (field, value) => {
+      const invite = await createInvitation({
+        email: EMAIL,
+        role: Role.ADMIN,
+      });
+      const before = await databaseSnapshot();
+
+      const response = await post(
+        "/sign-up/email",
+        {
+          email: EMAIL,
+          password: PASSWORD,
+          name: "Neue Person",
+          [field]: value,
+        },
+        { [INVITE_TOKEN_HEADER]: invite.token },
+      );
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        message: `${field} is not allowed to be set`,
+      });
+      expect(await databaseSnapshot()).toEqual(before);
+    },
+  );
+
   // Both orders: a lookup by email instead of by the opened link would pick
   // the older or the newer invitation, and one of the two cases catches each.
   it.each([

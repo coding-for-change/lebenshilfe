@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
-import { EventType } from "@/generated/prisma";
+import { EventType, type Prisma } from "@/generated/prisma";
 
 export async function findSickEventsInRange(from: Date, to: Date) {
   return prisma.event.findMany({
@@ -20,10 +20,28 @@ export async function findSickEventsInRange(from: Date, to: Date) {
 }
 
 /**
+ * A child's school with the holidays of its plan that touch [from, to], both
+ * ends included: on such a day the child needs nobody (#437). A child without
+ * a school, or a school without a plan, has no holidays.
+ */
+function schoolHolidaysIn(from: Date, to: Date) {
+  return {
+    select: {
+      holidayPlan: {
+        select: {
+          holidays: {
+            where: { startDate: { lte: to }, endDate: { gte: from } },
+            select: { startDate: true, endDate: true },
+          },
+        },
+      },
+    },
+  } satisfies Prisma.SchoolDefaultArgs;
+}
+
+/**
  * The Zuweisungen of the given Schulbegleiter, each with its child and the
- * holidays of the plan of the child's school that touch [from, to]: on such a
- * day the child needs no Vertretung (#437). A child without a school, or a
- * school without a plan, has no holidays.
+ * holidays of the child's school in [from, to] (schoolHolidaysIn).
  */
 export async function findAssignmentsByUserIds(
   userIds: string[],
@@ -40,18 +58,7 @@ export async function findAssignmentsByUserIds(
           id: true,
           firstName: true,
           lastName: true,
-          school: {
-            select: {
-              holidayPlan: {
-                select: {
-                  holidays: {
-                    where: { startDate: { lte: to }, endDate: { gte: from } },
-                    select: { startDate: true, endDate: true },
-                  },
-                },
-              },
-            },
-          },
+          school: schoolHolidaysIn(from, to),
         },
       },
       profile: { select: { userId: true } },
@@ -63,13 +70,23 @@ export async function findAssignmentsByUserIds(
   }));
 }
 
+/**
+ * The Vertretungen in [from, to], each with its child, the holidays of the
+ * child's school in that range (schoolHolidaysIn) and its substitute.
+ */
 export async function findVertretungenInRange(from: Date, to: Date) {
   const rows = await prisma.childVertretung.findMany({
     where: { date: { gte: from, lte: to } },
     select: {
       childId: true,
       date: true,
-      child: { select: { firstName: true, lastName: true } },
+      child: {
+        select: {
+          firstName: true,
+          lastName: true,
+          school: schoolHolidaysIn(from, to),
+        },
+      },
       substituteProfile: { select: { userId: true, name: true } },
     },
   });

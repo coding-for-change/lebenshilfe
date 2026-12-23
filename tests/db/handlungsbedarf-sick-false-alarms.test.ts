@@ -10,6 +10,7 @@ import {
   createHolidayPlan,
   createSchool,
   createSchoolAssistant,
+  createVertretung,
   dateOnly,
   describeDb,
   resetDatabase,
@@ -17,12 +18,14 @@ import {
 } from "./helpers";
 
 // "Schulbegleiter krank, keine Vertretung" (SB_SICK_NO_SUBSTITUTE) asks the
-// admin for a substitute only for a child who needs someone that day (#437):
-// not on a public or school holiday of the child's school (its holiday plan,
-// both ends included), and not when the child is reported sick itself. The
-// child's absence is still shown, as information (CHILD_ABSENT_INFO).
+// admin for a substitute, and "Vertreter krank" (SUBSTITUTE_ALSO_SICK) for
+// another one, only for a child who needs someone that day (#437): not on a
+// public or school holiday of the child's school (its holiday plan, both ends
+// included), and not when the child is reported sick itself. The child's
+// absence is still shown, as information (CHILD_ABSENT_INFO).
 
 const MON = "2026-11-02";
+const TUE = "2026-11-03";
 const NEXT_MON = "2026-11-09";
 /** Monday 2 to Sunday 8 November 2026. */
 const WEEK = { from: dateOnly(MON), to: dateOnly("2026-11-08") };
@@ -135,6 +138,64 @@ describeDb(
           ["SB_SICK_NO_SUBSTITUTE", NEXT_MON, "Ben Muster"],
           ["SB_SICK_NO_SUBSTITUTE", NEXT_MON, "Mia Beispiel"],
           ["CHILD_ABSENT_INFO", MON, "Mia Beispiel"],
+        ]);
+      });
+    });
+
+    describeInEachTimeZone("SUBSTITUTE_ALSO_SICK", () => {
+      it("does not flag a sick substitute for a child who is absent that day", async () => {
+        const substitute = await createSchoolAssistant();
+        const mia = await child("Mia", "Beispiel");
+        await createVertretung(mia.id, substitute.profile.id, { date: MON });
+        await sickDay(substitute.user.id, MON);
+        await createAbsence(mia.id, { date: MON });
+
+        // The absence itself is still shown, as information.
+        expect(
+          summary(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)),
+        ).toEqual([["CHILD_ABSENT_INFO", MON, "Mia Beispiel"]]);
+      });
+
+      it("does not flag a sick substitute on a holiday of the child's school", async () => {
+        const substitute = await createSchoolAssistant();
+        const school = await schoolWithHoliday(MON, MON);
+        const mia = await child("Mia", "Beispiel", school.id);
+        await createVertretung(mia.id, substitute.profile.id, { date: MON });
+        await sickDay(substitute.user.id, MON);
+
+        expect(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)).toEqual(
+          [],
+        );
+      });
+
+      it("still flags a sick substitute on a school day the child is there", async () => {
+        const substitute = await createSchoolAssistant();
+        // Mia's school is off on NEXT_MON, and Mia is absent on TUE: neither
+        // is MON.
+        const school = await schoolWithHoliday(NEXT_MON, NEXT_MON);
+        const mia = await child("Mia", "Beispiel", school.id);
+        await createVertretung(mia.id, substitute.profile.id, { date: MON });
+        await sickDay(substitute.user.id, MON);
+        await createAbsence(mia.id, { date: TUE });
+
+        expect(
+          await HandlungsbedarfFacade.listKrankheitFlags(TWO_WEEKS),
+        ).toEqual([
+          {
+            kind: "SUBSTITUTE_ALSO_SICK",
+            date: MON,
+            childId: mia.id,
+            childName: "Mia Beispiel",
+            substituteUserId: substitute.user.id,
+            substituteName: substitute.profile.name,
+          },
+          {
+            kind: "CHILD_ABSENT_INFO",
+            date: TUE,
+            childId: mia.id,
+            childName: "Mia Beispiel",
+            absenceNote: null,
+          },
         ]);
       });
     });

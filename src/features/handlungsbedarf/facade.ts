@@ -182,11 +182,22 @@ export const HandlungsbedarfFacade = {
     const coverageKey = new Set(
       vertretungen.map((v) => `${v.childId}|${isoDate(v.date)}`),
     );
-    // A child reported sick that day needs no Vertretung (#437); its
-    // absence is an item of its own below.
     const absentKey = new Set(
       absences.map((a) => `${a.childId}|${isoDate(a.date)}`),
     );
+    // A child who needs nobody that day needs no cover (#437), so neither a
+    // missing nor a sick substitute is an item: the child is reported sick
+    // itself (its absence is an item of its own below), or its school is off
+    // (today's school and its plan, as for the Zuweisungen).
+    const needsNobody = (
+      childId: string,
+      date: Date,
+      school: {
+        holidayPlan: { holidays: { startDate: Date; endDate: Date }[] } | null;
+      } | null,
+    ) =>
+      absentKey.has(`${childId}|${isoDate(date)}`) ||
+      isInHoliday(date, school?.holidayPlan?.holidays ?? []);
 
     const assignmentsByUser = new Map<string, typeof assignments>();
     for (const a of assignments) {
@@ -206,17 +217,13 @@ export const HandlungsbedarfFacade = {
       // One flag per child and sick Schulbegleiter: their several blocks with
       // the child that weekday (e.g. morning and afternoon) are one item.
       // Another Schulbegleiter of the child that day is no cover (only a
-      // Vertretung is), and their own sick day is an item of its own. A child
-      // who needs nobody that day needs no cover either (#437): it is absent,
-      // or its school is on holiday (today's school, as for the Zuweisungen).
+      // Vertretung is), and their own sick day is an item of its own.
       const seen = new Set<string>();
       for (const a of dayAssignments) {
         if (seen.has(a.child.id)) continue;
         seen.add(a.child.id);
-        const key = `${a.child.id}|${isoDate(ev.date)}`;
-        if (coverageKey.has(key) || absentKey.has(key)) continue;
-        const holidays = a.child.school?.holidayPlan?.holidays ?? [];
-        if (isInHoliday(ev.date, holidays)) continue;
+        if (coverageKey.has(`${a.child.id}|${isoDate(ev.date)}`)) continue;
+        if (needsNobody(a.child.id, ev.date, a.child.school)) continue;
         sbSickFlags.push({
           kind: "SB_SICK_NO_SUBSTITUTE",
           date: isoDate(ev.date),
@@ -268,8 +275,8 @@ export const HandlungsbedarfFacade = {
       }
     }
 
-    // SUBSTITUTE_ALSO_SICK: ChildVertretung weist auf einen Vertreter, der am
-    // gleichen Datum selbst SICK ist.
+    // SUBSTITUTE_ALSO_SICK: the substitute of a Vertretung is sick that day
+    // themselves, and the child needs someone that day (needsNobody).
     const sickKey = new Set(
       sickEvents.map((e) => `${e.userId}|${isoDate(e.date)}`),
     );
@@ -279,6 +286,7 @@ export const HandlungsbedarfFacade = {
       const pairKey = `${v.childId}|${isoDate(v.date)}|${v.substituteUserId}`;
       if (seenSubstitutePair.has(pairKey)) continue;
       if (!sickKey.has(`${v.substituteUserId}|${isoDate(v.date)}`)) continue;
+      if (needsNobody(v.childId, v.date, v.child.school)) continue;
       seenSubstitutePair.add(pairKey);
       substituteSickFlags.push({
         kind: "SUBSTITUTE_ALSO_SICK",

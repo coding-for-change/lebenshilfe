@@ -27,10 +27,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      # The Node of production, as every job of ci.yml
+      # (scripts/check-runtime-versions.mjs).
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       - name: Check dependency overrides and the audit gate
         run: node scripts/check-dependency-policy.mjs

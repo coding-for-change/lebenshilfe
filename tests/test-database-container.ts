@@ -2,8 +2,10 @@
 // setup (tests/db/global-setup.ts) when TEST_DATABASE_URL is not set.
 //
 // - The container runs the MySQL image of the CI test job, read from
-//   .github/workflows/ci.yml at run time (mysql:8.0 with a pinned digest), so
-//   local runs and CI use the same MySQL and cannot drift apart. It runs
+//   .github/workflows/ci.yml at run time (Percona Server 8.4, the server
+//   production runs, with a pinned digest), so local runs and CI use the
+//   same MySQL and cannot drift apart; scripts/check-runtime-versions.mjs
+//   holds that image to production's server and release series. It runs
 //   with --rm, a unique name, a port that Docker picks among the free ones
 //   (bound to 127.0.0.1 only) and the label lebenshilfe-test-db=1. A second
 //   label holds the process id of the test run that owns it. Its server
@@ -214,7 +216,8 @@ export function removeWhenTheProcessEnds(
 
 /**
  * The MySQL image of the "test" job in a workflow (the `image:` of its
- * MySQL service in ci.yml), digest included. Other jobs do not count.
+ * MySQL service in ci.yml), digest included: Oracle's `mysql` or Percona
+ * Server (`percona/percona-server`, `percona`). Other jobs do not count.
  * Throws unless the job has exactly one.
  */
 export function ciMysqlImage(workflow: string): string {
@@ -226,7 +229,12 @@ export function ciMysqlImage(workflow: string): string {
   const job =
     start === -1 ? [] : lines.slice(start + 1, next === -1 ? undefined : next);
   const images = job
-    .map((line) => /^\s+image:\s*["']?(mysql:[^\s"'#]+)/.exec(line)?.[1])
+    .map(
+      (line) =>
+        /^\s+image:\s*["']?((?:mysql|percona(?:\/percona-server)?):[^\s"'#]+)/.exec(
+          line,
+        )?.[1],
+    )
     .filter((image) => image !== undefined);
   if (images.length !== 1) {
     throw new Error(

@@ -228,6 +228,10 @@ const inScope = createScopeMatcher(
 // series it runs.
 const PINNED_MYSQL =
   /(?:mysql|percona\/percona-server):\d+\.\d+@sha256:[0-9a-f]{64}/;
+// What the setup-node steps of the frozen jobs say, and another value of it,
+// which an approval may allow.
+const NODE_LINE = "node-version-file: .nvmrc";
+const OTHER_NODE_LINE = "node-version-file: .node-version";
 
 /** `text` with `from` replaced by `to`, asserting that `from` is there. */
 function replace(text, from, to) {
@@ -2589,24 +2593,23 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
     ]);
   });
 
-  it("pass: another Node version in the e2e job and a renamed step in the test job, with one entry each", () => {
-    const node24 = (text) =>
-      replace(text, 'node-version: "22"', 'node-version: "24"');
+  it("pass: another file for the Node version in the e2e job and a renamed step in the test job, with one entry each", () => {
+    const otherNodeFile = (text) => replace(text, NODE_LINE, OTHER_NODE_LINE);
     const rename = (text) =>
       replace(
         text,
         "- name: Run tests with coverage",
         "- name: Run the tests with coverage",
       );
-    const ci = rename(replace(CI, E2E_TEST_JOB, node24(E2E_TEST_JOB)));
+    const ci = rename(replace(CI, E2E_TEST_JOB, otherNodeFile(E2E_TEST_JOB)));
     const canonical = {
       ...CANONICAL_JOBS,
       test: rename(TESTS_JOB_CANONICAL),
-      e2e: node24(E2E_JOB_CANONICAL),
+      e2e: otherNodeFile(E2E_JOB_CANONICAL),
     };
     const entries = [
-      approval("e2e", 'node-version: "22"', 'node-version: "24"', {
-        reason: "Node 24 is the long-term support release the app runs on.",
+      approval("e2e", NODE_LINE, OTHER_NODE_LINE, {
+        reason: "More of the tools we use read the Node version from it.",
       }),
       approval(
         "test",
@@ -2641,9 +2644,7 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
     expect(test).toContain(
       ` A person may approve this change: record it in ${CI_JOB_CHANGES} (${approvalTemplate("test", "- name: Run tests with coverage", "- name: Run the tests with coverage")}), and make the same change in the job and its canonical copy.`,
     );
-    expect(e2e).toContain(
-      approvalTemplate("e2e", 'node-version: "22"', 'node-version: "24"'),
-    );
+    expect(e2e).toContain(approvalTemplate("e2e", NODE_LINE, OTHER_NODE_LINE));
   });
 
   it("fail: a neutral change without an approval, and name the entry that would allow it", () => {
@@ -2659,10 +2660,9 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
     expect(keys(theirs)).toEqual([key("tests-job", "definition")]);
     expect(theirs.violations[0].message.endsWith(hint)).toBe(true);
     // Two lines: one entry each.
-    const twice = (text) =>
-      mysql84(replace(text, 'node-version: "22"', 'node-version: "24"'));
+    const twice = (text) => mysql84(replace(text, NODE_LINE, OTHER_NODE_LINE));
     expect(baseCopy(twice).violations[0].message).toContain(
-      ` A person may approve these changes: record each line in ${CI_JOB_CHANGES} (${approvalTemplate("test", OLD_IMAGE, NEW_IMAGE)}, ${approvalTemplate("test", 'node-version: "22"', 'node-version: "24"')}), and make`,
+      ` A person may approve these changes: record each line in ${CI_JOB_CHANGES} (${approvalTemplate("test", OLD_IMAGE, NEW_IMAGE)}, ${approvalTemplate("test", NODE_LINE, OTHER_NODE_LINE)}), and make`,
     );
   });
 

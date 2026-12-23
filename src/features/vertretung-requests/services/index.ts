@@ -461,12 +461,19 @@ export async function markChecked(
   ].sort();
   return prisma.$transaction(async (tx) => {
     for (const userId of userIds) await lockHandOver(tx, userId);
+    // Recorded in the order of the admin's list.
     const requests = await tx.pendingVertretungRequest.findMany({
       where: { id: { in: requestIds }, awaitingAdminCheck: true },
+      orderBy: [{ date: "asc" }, { startTime: "asc" }, { createdAt: "asc" }],
     });
     const marks = await tx.sharedNameCheck.findMany({
       where: { id: { in: sharedNameIds }, event: { deleted: false } },
       select: { id: true, event: { select: AUDITED_EVENT } },
+      orderBy: [
+        { event: { date: "asc" } },
+        { event: { startTime: "asc" } },
+        { createdAt: "asc" },
+      ],
     });
     if (requests.length + marks.length === 0) return 0;
     const { count: checked } = await tx.pendingVertretungRequest.updateMany({

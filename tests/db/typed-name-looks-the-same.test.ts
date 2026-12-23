@@ -800,8 +800,8 @@ describeDb(
 
       /**
        * The start page with everything that differs between two
-       * Schulbegleiter replaced: who they are, their child's name, ids,
-       * signature keys and the times rows were written.
+       * Schulbegleiter replaced: who they are, their child's name, ids and
+       * signature keys (UUIDs), and the times rows were written.
        */
       async function ownChildPage(
         user: TestUser,
@@ -818,7 +818,6 @@ describeDb(
           .split(own.lastName)
           .join("<last>")
           .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<uuid>")
-          .replace(/c[0-9a-z]{24}/g, "<id>")
           .replace(/"(createdAt|updatedAt)":"[^"]+"/g, '"$1":"<time>"');
         return JSON.parse(text) as Record<string, unknown>;
       }
@@ -856,7 +855,7 @@ describeDb(
           const single = await ownChildPage(other, SINGLE);
           expect(shared).toEqual(single);
           expect(shared.events).toEqual([
-            expect.objectContaining({ type, childId: "<id>" }),
+            expect.objectContaining({ type, childId: "<uuid>" }),
           ]);
           expect(shared.pendingIndirectRequests).toEqual([]);
           expect(

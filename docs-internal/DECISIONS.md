@@ -734,6 +734,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** The browser should get only the data the admin is looking at.
 - **Status:** Planned in [#420].
 
+### New records get random ids
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** Every new record gets a purely random id, a version 4 UUID: every `@default(cuid())` in `prisma/schema.prisma` became `@default(uuid())`. Records made before keep their ids, so a table holds both kinds, and nothing relies on an id's shape or order. The tables of Better Auth keep the random ids Better Auth writes, and the audit log keeps counting its records.
+- **Why:** An id should carry no information about when or in which order records were made.
+- **Status:** Built (branch `feat/name-entries-admin-check`). No migration: Prisma makes the id, not the database. `tests/unit/record-ids.test.ts` checks the schema, `tests/db/record-ids.test.ts` the ids new records get.
+
 ### Retention periods come from the Löschkonzept
 
 - **Date:** 2026-12-19

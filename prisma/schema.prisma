@@ -69,7 +69,7 @@ model User {
 // grant/withdrawal with a timestamp is the demonstrable-consent record Art. 7
 // DSGVO requires — unlike device-local storage, which the controller can't produce.
 model ConsentEvent {
-  id        String   @id @default(cuid())
+  id        String   @id @default(uuid())
   userId    String
   type      String
   granted   Boolean
@@ -147,7 +147,7 @@ model Verification {
 }
 
 model Invitation {
-  id        String   @id @default(cuid())
+  id        String   @id @default(uuid())
   email     String
   // The name the admin entered for a new Admin or Hauptadmin. Sign-up takes it
   // instead of the name in the request (src/lib/auth.ts). Null for
@@ -168,7 +168,7 @@ model Invitation {
 }
 
 model Child {
-  id                         String                     @id @default(cuid())
+  id                         String                     @id @default(uuid())
   firstName                  String
   lastName                   String
   leosOne                    Boolean                    @default(false)
@@ -206,7 +206,7 @@ model Child {
 }
 
 model School {
-  id            String       @id @default(cuid())
+  id            String       @id @default(uuid())
   name          String
   address       String?
   placeId       String?
@@ -226,7 +226,7 @@ model School {
 // A reusable holiday schedule shared across schools. Most schools use the same
 // plan; schools with special closures (e.g. Europaschule) get their own.
 model HolidayPlan {
-  id        String             @id @default(cuid())
+  id        String             @id @default(uuid())
   name      String
   createdAt DateTime           @default(now())
   updatedAt DateTime           @updatedAt
@@ -237,7 +237,7 @@ model HolidayPlan {
 }
 
 model HolidayPlanEntry {
-  id        String      @id @default(cuid())
+  id        String      @id @default(uuid())
   planId    String
   name      String? // e.g. "Sommerferien"
   startDate DateTime    @db.Date
@@ -251,7 +251,7 @@ model HolidayPlanEntry {
 }
 
 model ChildAssignment {
-  id        String   @id @default(cuid())
+  id        String   @id @default(uuid())
   childId   String
   profileId String
   weekday   Int      @default(0)
@@ -271,7 +271,7 @@ model ChildAssignment {
 }
 
 model ChildVertretung {
-  id                  String                 @id @default(cuid())
+  id                  String                 @id @default(uuid())
   childId             String
   substituteProfileId String
   date                DateTime               @db.Date
@@ -289,7 +289,7 @@ model ChildVertretung {
 }
 
 model Kostentraeger {
-  id        String   @id @default(cuid())
+  id        String   @id @default(uuid())
   name      String
   email     String?
   address   String?  @db.Text
@@ -302,7 +302,7 @@ model Kostentraeger {
 }
 
 model Pool {
-  id              String                   @id @default(cuid())
+  id              String                   @id @default(uuid())
   name            String
   schoolId        String
   kostentraegerId String
@@ -320,7 +320,7 @@ model Pool {
 }
 
 model ChildAbsence {
-  id              String   @id @default(cuid())
+  id              String   @id @default(uuid())
   childId         String
   date            DateTime @db.Date
   note            String?  @db.Text
@@ -339,7 +339,7 @@ model ChildAbsence {
 }
 
 model Schedule {
-  id        String   @id @default(cuid())
+  id        String   @id @default(uuid())
   childId   String
   weekday   Int
   startTime String
@@ -352,7 +352,7 @@ model Schedule {
 }
 
 model Event {
-  id                   String    @id @default(cuid())
+  id                   String    @id @default(uuid())
   childId              String?
   poolId               String?
   userId               String
@@ -419,7 +419,7 @@ model Event {
 /// name no other child has. Written in the transaction that writes the
 /// entry.
 model SharedNameCheck {
-  id        String   @id @default(cuid())
+  id        String   @id @default(uuid())
   eventId   String   @unique
   createdAt DateTime @default(now())
   event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -428,7 +428,7 @@ model SharedNameCheck {
 }
 
 model MonthlyReport {
-  id                     String   @id @default(cuid())
+  id                     String   @id @default(uuid())
   userId                 String
   year                   Int
   month                  Int
@@ -442,7 +442,7 @@ model MonthlyReport {
 }
 
 model SchoolAssistantProfile {
-  id                String               @id @default(cuid())
+  id                String               @id @default(uuid())
   userId            String?              @unique
   email             String               @unique
   name              String
@@ -468,7 +468,7 @@ model SchoolAssistantProfile {
 }
 
 model Workshop {
-  id          String               @id @default(cuid())
+  id          String               @id @default(uuid())
   name        String
   description String?              @db.Text
   createdAt   DateTime             @default(now())
@@ -479,7 +479,7 @@ model Workshop {
 }
 
 model WorkshopAttendance {
-  id         String                 @id @default(cuid())
+  id         String                 @id @default(uuid())
   workshopId String
   profileId  String
   attendedOn DateTime               @db.Date
@@ -496,7 +496,7 @@ model WorkshopAttendance {
 }
 
 model PendingVertretungRequest {
-  id                 String                  @id @default(cuid())
+  id                 String                  @id @default(uuid())
   kind               PendingRequestKind      @default(VERTRETUNG)
   substituteUserId   String
   childNameText      String
@@ -577,7 +577,7 @@ model AuditLog {
 // they survive restarts and are shared across replicas (the default in-process
 // Map does not). Written/read by better-auth's "database" rateLimit storage.
 model RateLimit {
-  id          String  @id @default(cuid())
+  id          String  @id @default(uuid())
   key         String?
   count       Int?
   lastRequest BigInt?

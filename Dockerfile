@@ -42,6 +42,17 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 
+# Alpine's security fixes (busybox, OpenSSL, ...) come out before the official
+# node image is rebuilt with them, and Dependabot's weekly digest bump only
+# follows that image. So the stage that production runs upgrades its Alpine
+# packages itself, as root, before anything else; the deps and builder stages
+# don't, since none of their OS packages reach this image. The Trivy scan of
+# the running image shows what is left. Docker caches this layer like any
+# other: it runs again when the digest or this line changes, or in a build
+# without cache (DECISIONS.md, "The runner stage upgrades Alpine's packages at
+# build time").
+RUN apk upgrade --no-cache
+
 # No package manager at runtime: the app needs only Node. The base image ships
 # npm and npx (no corepack, yarn or pnpm); nothing in this stage runs them, and
 # every package in the image is one more to keep patched. The deps and builder

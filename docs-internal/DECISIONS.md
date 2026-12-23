@@ -896,6 +896,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** The app needs only Node at runtime. A package manager in the image is code the app never runs that still has to be kept patched, and npx can download and run packages.
 - **Status:** Built in [#569].
 
+### The runner stage upgrades Alpine's packages at build time
+
+- **Date:** 2026-12-23
+- **Decision:** The Dockerfile's last stage, the image the server runs in, upgrades the Alpine packages of the digest-pinned `node:26-alpine` (`apk upgrade --no-cache`), as root, before anything else. The deps and builder stages don't, since none of their OS packages reach that image. The trade-off: the build is less reproducible. The digest still fixes Node and the starting point, but two builds of the same commit can end up with different OS packages, depending on what Alpine had published by then, and an Alpine update arrives without a pull request of its own. Docker caches the layer like any other: it runs again when the digest or the line changes, or in a build without cache, so with the deploy workflow's build cache a deploy picks up Alpine's newest fixes at the next digest bump. The Trivy scan of the running image shows what is left.
+- **Why:** Alpine publishes security fixes (busybox, OpenSSL) before the official node image is rebuilt with them, and Dependabot's weekly digest bump only follows that image: a scan found busybox fixes that Alpine had published and the newest `node:26-alpine` did not have yet.
+- **Status:** Built in #TBD.
+
 ### Every Server Action starts with its listed guard
 
 - **Date:** 2026-12-19

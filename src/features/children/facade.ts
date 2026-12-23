@@ -6,14 +6,18 @@ import {
   CreateChildSchema,
   ENTRY_NOTE_TOO_LONG,
   ScheduleSchema,
+  UpdateAssignmentSchema,
   UpdateChildSchema,
+  UpdateScheduleSchema,
   UpdateVertretungSchema,
   VertretungSchema,
   type AbsenceInput,
   type AssignmentInput,
   type CreateChildInput,
   type ScheduleInput,
+  type UpdateAssignmentInput,
   type UpdateChildInput,
+  type UpdateScheduleInput,
   WorkEventSchema,
   UpdateWorkEventSchema,
   type UpdateVertretungInput,
@@ -40,6 +44,7 @@ import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
 import { EventType, type Event } from "@/generated/prisma";
 import {
+  assertSchoolAndCostBearerExist,
   createAssignment,
   createChild,
   createSchedule,
@@ -49,8 +54,10 @@ import {
   deleteAssignmentById,
   deleteChildById,
   findChildDeletionImpact,
+  lockChild,
   lockChildForDeletion,
   runInChildDeletionTransaction,
+  runInChildSaveTransaction,
   deleteScheduleById,
   deleteVertretungByChildAndDate,
   updateVertretungSubstituteForDate,
@@ -626,6 +633,23 @@ async function assertChildAndPersonExist(
 }
 
 /**
+ * Refuses a change of a weekly block (a Zuweisung or a Stundenplan block)
+ * that leaves it ending at or before its start (#580): the stored times with
+ * the changed ones, as the change would store them. A block stored that way
+ * before the rule must get new times with its next change.
+ */
+function assertBlockEndsAfterStart(
+  stored: { startTime: string; endTime: string },
+  change: { startTime?: string; endTime?: string },
+) {
+  const startTime = change.startTime ?? stored.startTime;
+  const endTime = change.endTime ?? stored.endTime;
+  if (!endsAfterStart(startTime, endTime)) {
+    throw new UserError(END_NOT_AFTER_START_ERROR);
+  }
+}
+
+/**
  * Copies the child's Stundenplan of each of `weekdays` into its Vertretungen
  * on that weekday dated `from` or later (today in Berlin by default), for
  * every substitute of each date (#432). A weekday without a block left gives
@@ -668,9 +692,17 @@ export const ChildrenFacade = {
     }
   },
 
+  /**
+   * A new child. Its school and cost bearer must still exist: one deleted
+   * since the form was opened, or at that moment, is refused with a message
+   * (#589), and neither can be deleted until the child is saved.
+   */
   async create(input: CreateChildInput) {
     const parsed = CreateChildSchema.parse(input);
-    const created = await createChild(childFieldsFromCreate(parsed));
+    const created = await runInChildSaveTransaction(async (tx) => {
+      await assertSchoolAndCostBearerExist(tx, parsed);
+      return createChild(childFieldsFromCreate(parsed), tx);
+    });
     logBusinessEvent("CHILD_CREATED", {
       childId: created.id,
       schoolId: parsed.schoolId,
@@ -679,11 +711,19 @@ export const ChildrenFacade = {
     return created;
   },
 
+  /**
+   * Changes the fields that are sent. Locks the child's row first, then a new
+   * school or cost bearer, as a new child does (#589): a child deleted
+   * meanwhile or at that moment answers "Kind nicht gefunden.", a school or
+   * cost bearer with its own message, and nothing changes.
+   */
   async update(id: string, input: UpdateChildInput) {
     const parsed = UpdateChildSchema.parse(input);
-    const existing = await findChildById(id);
-    if (!existing) throw new UserError("Kind nicht gefunden.");
-    return updateChild(id, childFieldsFromUpdate(parsed));
+    return runInChildSaveTransaction(async (tx) => {
+      if (!(await lockChild(id, tx))) throw new UserError(CHILD_NOT_FOUND);
+      await assertSchoolAndCostBearerExist(tx, parsed);
+      return updateChild(id, childFieldsFromUpdate(parsed), tx);
+    });
   },
 
   /**
@@ -744,19 +784,21 @@ export const ChildrenFacade = {
 
   // A Zuweisung or a Schulbegleiter deleted meanwhile is refused (#449). The
   // person is locked before the Zuweisung, as their deletion locks them
-  // before deleting their Zuweisungen.
-  async updateAssignment(id: string, input: Partial<AssignmentInput>) {
+  // before deleting their Zuweisungen. The change is checked like a new
+  // Zuweisung, and the block it leaves must end after it starts (#580).
+  async updateAssignment(id: string, input: UpdateAssignmentInput) {
+    const parsed = UpdateAssignmentSchema.parse(input);
     return runInPlanTransaction(async (tx) => {
       if (
-        input.profileId !== undefined &&
-        !(await lockProfileForPlan(input.profileId, tx))
+        parsed.profileId !== undefined &&
+        !(await lockProfileForPlan(parsed.profileId, tx))
       ) {
         throw new UserError(PLANNED_PERSON_NOT_FOUND);
       }
-      if (!(await lockAssignment(id, tx))) {
-        throw new UserError(ASSIGNMENT_NOT_FOUND);
-      }
-      return updateAssignment(id, input, tx);
+      const stored = await lockAssignment(id, tx);
+      if (!stored) throw new UserError(ASSIGNMENT_NOT_FOUND);
+      assertBlockEndsAfterStart(stored, parsed);
+      return updateAssignment(id, parsed, tx);
     });
   },
 
@@ -789,14 +831,15 @@ export const ChildrenFacade = {
     });
   },
 
-  async updateSchedule(
-    id: string,
-    input: Partial<Omit<ScheduleInput, "childId">>,
-  ) {
+  // The change is checked like a new block, and the block it leaves must
+  // end after it starts (#580).
+  async updateSchedule(id: string, input: UpdateScheduleInput) {
+    const parsed = UpdateScheduleSchema.parse(input);
     return runInScheduleTransaction(id, async (tx) => {
       const before = await findScheduleById(id, tx);
       if (!before) throw new UserError(SCHEDULE_NOT_FOUND);
-      const updated = await updateSchedule(id, input, tx);
+      assertBlockEndsAfterStart(before, parsed);
+      const updated = await updateSchedule(id, parsed, tx);
       // A block moved to another weekday leaves its old weekday, too.
       await copyStundenplanIntoVertretungen(tx, updated.childId, [
         before.weekday,
@@ -1338,17 +1381,15 @@ export const ChildrenFacade = {
         ? await findHandedOverMonthOf(entry.userId, entry.date)
         : null;
     return {
-      withdrawals: versions.map(
-        (v): RestoreWithdrawal => ({
-          id: v.id,
-          userName: v.user.name,
-          date: formatIsoDateUtc(v.date),
-          startTime: v.startTime,
-          endTime: v.endTime,
-          confirmed: v.signatureKey !== null,
-          isCorrection: v.replacesEventId !== null,
-        }),
-      ),
+      withdrawals: versions.map((v): RestoreWithdrawal => ({
+        id: v.id,
+        userName: v.user.name,
+        date: formatIsoDateUtc(v.date),
+        startTime: v.startTime,
+        endTime: v.endTime,
+        confirmed: v.signatureKey !== null,
+        isCorrection: v.replacesEventId !== null,
+      })),
       handedOverMonth,
     };
   },

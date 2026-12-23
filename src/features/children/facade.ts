@@ -44,6 +44,7 @@ import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
 import { EventType, type Event } from "@/generated/prisma";
 import {
+  assertSchoolAndCostBearerExist,
   createAssignment,
   createChild,
   createSchedule,
@@ -53,8 +54,10 @@ import {
   deleteAssignmentById,
   deleteChildById,
   findChildDeletionImpact,
+  lockChild,
   lockChildForDeletion,
   runInChildDeletionTransaction,
+  runInChildSaveTransaction,
   deleteScheduleById,
   deleteVertretungByChildAndDate,
   updateVertretungSubstituteForDate,
@@ -689,9 +692,17 @@ export const ChildrenFacade = {
     }
   },
 
+  /**
+   * A new child. Its school and cost bearer must still exist: one deleted
+   * since the form was opened, or at that moment, is refused with a message
+   * (#589), and neither can be deleted until the child is saved.
+   */
   async create(input: CreateChildInput) {
     const parsed = CreateChildSchema.parse(input);
-    const created = await createChild(childFieldsFromCreate(parsed));
+    const created = await runInChildSaveTransaction(async (tx) => {
+      await assertSchoolAndCostBearerExist(tx, parsed);
+      return createChild(childFieldsFromCreate(parsed), tx);
+    });
     logBusinessEvent("CHILD_CREATED", {
       childId: created.id,
       schoolId: parsed.schoolId,
@@ -700,11 +711,19 @@ export const ChildrenFacade = {
     return created;
   },
 
+  /**
+   * Changes the fields that are sent. Locks the child's row first, then a new
+   * school or cost bearer, as a new child does (#589): a child deleted
+   * meanwhile or at that moment answers "Kind nicht gefunden.", a school or
+   * cost bearer with its own message, and nothing changes.
+   */
   async update(id: string, input: UpdateChildInput) {
     const parsed = UpdateChildSchema.parse(input);
-    const existing = await findChildById(id);
-    if (!existing) throw new UserError("Kind nicht gefunden.");
-    return updateChild(id, childFieldsFromUpdate(parsed));
+    return runInChildSaveTransaction(async (tx) => {
+      if (!(await lockChild(id, tx))) throw new UserError(CHILD_NOT_FOUND);
+      await assertSchoolAndCostBearerExist(tx, parsed);
+      return updateChild(id, childFieldsFromUpdate(parsed), tx);
+    });
   },
 
   /**

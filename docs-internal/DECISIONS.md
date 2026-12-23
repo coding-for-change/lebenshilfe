@@ -455,6 +455,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** The teacher signed the month as it was. Admins still need to enter a Stundenplan late, or correct the last weeks.
 - **Status:** Built on the calendar rework branch. Deleting a child or a Schulbegleiter is not covered: both have their own confirmation.
 
+### A Zuweisung needs a Stundenplan at its time
+
+- **Date:** 2026-12-23
+- **Decision:** An admin can assign a Schulbegleiter to a child only where the child has a Stundenplan: a child without one, a day without school ("Ganzer Tag" included) and a time completely outside it are refused. A time that reaches beyond it is saved, and only the part inside counts. A Stundenplan shortened later leaves the Zuweisung as it is. Older Zuweisungen without a Stundenplan stay („Zeit nicht bekannt“) and can still be removed. Work without a child, such as a meeting, is not planned: the Schulbegleiter submits it as an indirect entry.
+- **Why:** The Zuweisung says who is with the child during its lessons; without them the app does not know when that is.
+- **Status:** Built on the calendar rework branch.
+
 ### A red day means the person whose calendar it is, is sick
 
 - **Date:** 2026-12-23

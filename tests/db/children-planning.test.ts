@@ -716,20 +716,50 @@ describeDb("children: plan", () => {
       },
     );
 
-    it("lets every window through for a child without any Stundenplan, and the whole day always", async () => {
-      const { change, on, child } = await fixture();
+    it.each<["day" | "from"]>([["day"], ["from"]])(
+      "refuses a child without any Stundenplan, and “Ganzer Tag” without school (%s), and stores nothing",
+      async (scope) => {
+        const { change, child, profile } = await fixture();
+        await prisma.assignmentPlan.deleteMany({
+          where: { childId: child.id, profileId: profile.id },
+        });
+        const refused = async (
+          date: string,
+          block: [string, string] | [null, null],
+          message: RegExp,
+        ) => {
+          const before = await databaseSnapshot();
+          const result = await change(date, scope, [block]);
+          expect(result.ok).toBe(false);
+          if (!result.ok) expect(result.error).toMatch(message);
+          expect(await databaseSnapshot()).toEqual(before);
+        };
 
-      // „Ganzer Tag“ fits even a day without school.
-      ok(await change(WEDNESDAY_25, "day", [[null, null]]));
-      expect(await on(WEDNESDAY_25)).toEqual([[null, null]]);
+        // Wednesday has no school.
+        await refused(WEDNESDAY_25, [null, null], /keinen Unterricht/);
 
+        await prisma.schedulePlan.deleteMany({ where: { childId: child.id } });
+        await prisma.scheduleDay.deleteMany({ where: { childId: child.id } });
+        const none = /noch keinen Stundenplan/;
+        await refused(MONDAY_23, ["08:00", "12:00"], none);
+        await refused(MONDAY_23, [null, null], none);
+      },
+    );
+
+    it("removes one of two windows stored before the child's Stundenplan was gone", async () => {
+      const { change, on, child, profile } = await fixture();
+      await assign(child.id, profile.id, 0, {
+        startTime: "13:00",
+        endTime: "14:00",
+      });
       await prisma.schedulePlan.deleteMany({ where: { childId: child.id } });
       await prisma.scheduleDay.deleteMany({ where: { childId: child.id } });
 
-      expect(
-        ok(await change(MONDAY_23, "day", [["14:00", "15:00"]])),
-      ).toMatchObject({ trimmed: false });
-      expect(await on(MONDAY_23)).toEqual([["14:00", "15:00"]]);
+      ok(await change(MONDAY_23, "from", [["13:00", "14:00"]]));
+
+      expect(await on(MONDAY_23)).toEqual([["13:00", "14:00"]]);
+      ok(await change(MONDAY_23, "from", []));
+      expect(await on(MONDAY_23)).toEqual([]);
     });
 
     it("brings back the weekly Zuweisung when a date's change is reset", async () => {

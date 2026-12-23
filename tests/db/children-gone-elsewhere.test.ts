@@ -19,6 +19,7 @@ import {
   assign,
   createAbsence,
   createChild,
+  createSchedule,
   createSchoolAssistant,
   createUser,
   createVertretung,
@@ -66,6 +67,9 @@ async function goneFixture() {
   const other = await createSchoolAssistant();
   const child = await createChild();
   await assign(child.id, profile.id, 0);
+  // School on the days the Zuweisung changes and the Vertretungen are on.
+  await createSchedule(child.id);
+  await createSchedule(child.id, { weekday: 2 });
   const absence = await createAbsence(child.id, { date: TUESDAY });
   const vertretung = await createVertretung(child.id, substitute.profile.id, {
     date: NEXT_MONDAY,

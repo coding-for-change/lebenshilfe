@@ -245,6 +245,86 @@ async function assertVertretungFits(
   }
 }
 
+/**
+ * Refuses Zuweisung windows where the child has no Stundenplan (decided
+ * 2026-12-23): no Stundenplan at all, no school then ("Ganzer Tag"
+ * included), or a time completely outside it. "day" checks the Stundenplan
+ * of the date, "from" that of `weekday` (the date's by default) in the
+ * weekly plan in effect then. A change that only removes windows passes, so
+ * an older one that no longer fits doesn't block it. Runs after
+ * the child's lock, so a Stundenplan changed at that moment is seen.
+ */
+async function assertWindowsFit(
+  tx: Db,
+  change: {
+    childId: string;
+    profileId: string;
+    date: string;
+    weekday?: number;
+    scope: "day" | "from";
+    blocks: { startTime: string | null; endTime: string | null }[];
+  },
+) {
+  const { childId, profileId, date, scope } = change;
+  const weekday = change.weekday ?? weekdayOfIso(date);
+  const day = { from: isoToDate(date), to: isoToDate(date) };
+  const [[schedule], [stored]] = await Promise.all([
+    loadScheduleSources([childId], day, tx),
+    loadAssignmentSources({ childIds: [childId], profileId }, day, tx),
+  ]);
+  let reference: { blocks: Span[] } | null;
+  let current: { startTime: string | null; endTime: string | null }[];
+  if (scope === "day") {
+    reference = scheduleOf(resolveDay(schedule.versions, schedule.days, date));
+    current = stored
+      ? resolveDay(stored.versions, stored.days, date).blocks
+      : [];
+  } else {
+    const version = versionInEffect(schedule.versions, weekday, date);
+    reference = hasVersionOn(schedule.versions, date)
+      ? {
+          blocks: (version?.blocks ?? []).map((b) => ({
+            start: b.startTime,
+            end: b.endTime,
+          })),
+        }
+      : null;
+    current = stored
+      ? (versionInEffect(stored.versions, weekday, date)?.blocks ?? [])
+      : [];
+  }
+  const removesOnly =
+    change.blocks.length < current.length &&
+    change.blocks.every((b) =>
+      current.some(
+        (c) => c.startTime === b.startTime && c.endTime === b.endTime,
+      ),
+    );
+  if (!removesOnly && change.blocks.length > 0) {
+    const where = scope === "day" ? "an diesem Tag" : "an diesem Wochentag";
+    if (!reference) {
+      throw new UserError(
+        "Für dieses Kind gibt es zu diesem Datum noch keinen Stundenplan. Bitte zuerst den Wochenstundenplan des Kindes eintragen.",
+      );
+    }
+    const { outside } = fitToSchedule(change.blocks.map(toWindow), reference);
+    if (outside.length > 0) {
+      const plan = reference.blocks.length
+        ? `(Stundenplan ${spanText(reference.blocks)})`
+        : "– laut Stundenplan ist dann kein Unterricht";
+      throw new UserError(
+        `Die Zeit ${spanText(outside)} liegt außerhalb des Stundenplans ${where} ${plan}.`,
+      );
+    }
+    if (reference.blocks.length === 0) {
+      throw new UserError(
+        `Laut Stundenplan hat das Kind ${where} keinen Unterricht.`,
+      );
+    }
+  }
+  return fitToSchedule(change.blocks.map(toWindow), reference);
+}
+
 /** The child's plan in `range`, with `stored`, its Vertretungen there. */
 async function loadPlan(
   tx: Db,
@@ -956,11 +1036,9 @@ export const ChildrenFacade = {
    * Dates changed for one day keep their own Zuweisung, except the date
    * itself.
    *
-   * Windows are checked against the child's Stundenplan: of the date
-   * ("day"), or of that weekday in the weekly plan in effect then ("from").
-   * A window with no time in it is refused; one reaching beyond it is saved,
-   * and only its part inside counts (`trimmed` says so). "Ganzer Tag"
-   * always fits; without any Stundenplan nothing is checked.
+   * Only possible where the child has a Stundenplan (assertWindowsFit). A
+   * window reaching beyond it is saved, and only its part inside counts
+   * (`trimmed` says so).
    */
   async changeAssignment(
     input: AssignmentChangeInput,
@@ -988,44 +1066,14 @@ export const ChildrenFacade = {
       );
     }
 
-    const [schedule] = await loadScheduleSources([childId], {
-      from: isoToDate(date),
-      to: isoToDate(date),
-    });
-    const toSpans = (list: { startTime: string; endTime: string }[]) =>
-      list.map((b) => ({ start: b.startTime, end: b.endTime }));
-    let reference: { blocks: Span[] } | null;
-    if (parsed.scope === "day") {
-      const day = resolveDay(schedule.versions, schedule.days, date);
-      reference = scheduleOf(day);
-    } else {
-      reference = hasVersionOn(schedule.versions, date)
-        ? {
-            blocks: toSpans(
-              versionInEffect(schedule.versions, weekdayOfIso(date), date)
-                ?.blocks ?? [],
-            ),
-          }
-        : null;
-    }
-    const fit = fitToSchedule(blocks.map(toWindow), reference);
-    if (fit.outside.length > 0) {
-      const times = fit.outside.map((w) => `${w.start}–${w.end}`).join(", ");
-      const where =
-        parsed.scope === "day" ? "an diesem Tag" : "an diesem Wochentag";
-      const plan = reference?.blocks.length
-        ? `(Stundenplan ${reference.blocks.map((b) => `${b.start}–${b.end}`).join(", ")})`
-        : "– laut Stundenplan ist dann kein Unterricht";
-      throw new UserError(
-        `Die Zeit ${times} liegt außerhalb des Stundenplans ${where} ${plan}.`,
-      );
-    }
+    let fit: ReturnType<typeof fitToSchedule> | undefined;
     const scope = parsed.scope === "day" ? { date } : { from: date };
     const change = await changePlan(
       { childId, profileId },
       scope,
       parsed.confirmed,
       async (tx) => {
+        fit = await assertWindowsFit(tx, parsed);
         if (parsed.scope === "day") {
           await setAssignmentDay({ childId, profileId, date, blocks }, tx);
           return;
@@ -1045,8 +1093,8 @@ export const ChildrenFacade = {
     if (!change.success) return change;
     return {
       success: true,
-      trimmed: fit.trimmed.length > 0,
-      effective: fit.effective,
+      trimmed: fit!.trimmed.length > 0,
+      effective: fit!.effective,
     };
   },
 

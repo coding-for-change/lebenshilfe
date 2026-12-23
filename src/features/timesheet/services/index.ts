@@ -545,10 +545,16 @@ export async function listEntryVersionsAwaitingConfirmation(userId: string) {
 /**
  * Signs `entries` with `signatureKey` only if they are still exactly the
  * entries awaiting the user's confirmation, as they were shown (#491): every
- * one of them in its version, and no other. The rows are claimed on their
- * version in the write itself, so the write sees a change that committed
- * before it, and an entry that came in meanwhile is left over unsigned; in
- * either case nothing is signed and it refuses (CONFIRMATION_OUTDATED).
+ * one of them in its version, and no other. Otherwise nothing is signed and
+ * it refuses (CONFIRMATION_OUTDATED).
+ *
+ * The rows are claimed on their version in the write itself, so an entry
+ * changed, deleted or confirmed before the write is not claimed, and it
+ * refuses. The count after the write sees every entry awaiting confirmation
+ * that was saved before the count; such an entry was not shown, and it
+ * refuses. An entry saved in the instant between the count and the commit is
+ * not seen: the entries shown are signed, and the new one keeps waiting for
+ * its own confirmation. Either way, nothing that was not shown is signed.
  */
 export async function signWorkEvents(
   userId: string,
@@ -563,7 +569,8 @@ export async function signWorkEvents(
     });
     if (count !== entries.length) throw new UserError(CONFIRMATION_OUTDATED);
     // Every entry shown is signed now; one still awaiting confirmation was
-    // not shown.
+    // not shown. A plain read: it sees what was saved before it, not an entry
+    // saved between it and the commit (see above).
     if (
       (await tx.event.count({ where: { userId, ...AWAITING_CONFIRMATION } })) >
       0

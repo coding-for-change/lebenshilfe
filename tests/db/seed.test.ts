@@ -52,6 +52,7 @@ afterEach(() => {
   process.exitCode = exitCode;
   vi.restoreAllMocks();
   vi.resetModules();
+  vi.useRealTimers();
 });
 
 describeDb("development seed (scripts/seed.ts)", () => {
@@ -126,6 +127,12 @@ describeDb("development seed (scripts/seed.ts)", () => {
   });
 
   it("can run again, and replaces its own rows", async () => {
+    // Each run takes "today" from the clock, and some counts depend on the
+    // weekday. The clock stands still at the current time, so both runs see
+    // the same day, even when midnight passes between them. Only Date is
+    // faked: timers, Prisma and MySQL keep running.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date());
     await seed();
     const afterFirst = await filledTables();
     await seed();

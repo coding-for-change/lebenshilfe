@@ -177,6 +177,10 @@ describe("requireOperatingSystem", () => {
   it.each([
     ["no operating system", report({ os: null, results: [osResult()] })],
     [
+      "an operating system with an empty family",
+      report({ os: { Family: "", Name: "3.99.1" }, results: [osResult()] }),
+    ],
+    [
       "an operating system without a family",
       report({ os: { Name: "3.99.1" }, results: [osResult()] }),
     ],
@@ -1139,6 +1143,37 @@ describe("main", () => {
       "| CVE-2099-0001 | examplelib 1.0.0, fixed in 1.0.1 | high | base image | ⚠️ warns: Alpine lists a fix (1.0.1)",
     );
     expect(text).toContain("Not judged: 1 medium.");
+  });
+
+  it("fails a pull request on a finding of ours past its grace period", () => {
+    write(
+      "image.json",
+      report({
+        results: [
+          osResult(),
+          nodeResult(
+            vuln({
+              path: "app/node_modules/outer/dist/compiled/examplelib/package.json",
+              published: "2099-02-01T00:00:00Z",
+            }),
+          ),
+        ],
+      }),
+    );
+    const summary = join(dir, "summary.md");
+    expect(
+      run({ GITHUB_EVENT_NAME: "pull_request", GITHUB_STEP_SUMMARY: summary }),
+    ).toBe(1);
+    expect(out).toContainEqual(
+      expect.stringMatching(
+        /^::error title=Image scan::CVE-2099-0001 in examplelib 1\.0\.0 \(app\/node_modules\/outer\/dist\/compiled\/examplelib\) \(ours\): overdue since 2099-02-15/,
+      ),
+    );
+    expect(out).not.toContainEqual(expect.stringMatching(/would fail/));
+    expect(out.at(-1)).toMatch(/^Image scan failed: 1 problem/);
+    const text = readFileSync(summary, "utf8");
+    expect(text).toContain("| ours | ❌ fails: overdue since 2099-02-15");
+    expect(text).toContain("### Fails\n\n- CVE-2099-0001 in examplelib");
   });
 
   it.each(["schedule", "workflow_dispatch", ""])(

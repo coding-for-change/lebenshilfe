@@ -3,23 +3,20 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { uploadSignaturePng } from "@/lib/storage";
 import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
-import {
-  countExactMatches,
-  exactMatchChildren,
-  type ChildMatchResult,
-} from "@/lib/child-matching";
+import { countExactMatches, exactMatchChild } from "@/lib/child-matching";
+import { isChildNamed } from "@/lib/child-name";
 import {
   CreateIndirectPendingRequestSchema,
   CreateVertretungRequestSchema,
+  MarkRequestsCheckedSchema,
   ResolveIndirectRequestSchema,
   ResolveVertretungRequestSchema,
-  VertretungPrefillLookupSchema,
+  type CreateByNameResult,
+  type MarkRequestsCheckedInput,
   type CreateIndirectPendingRequestInput,
   type CreateVertretungRequestInput,
   type ResolveIndirectRequestInput,
   type ResolveVertretungRequestInput,
-  type VertretungPrefillLookupInput,
-  type VertretungPrefillResult,
 } from "./schemas";
 import { MONTHS_LONG, parseIsoDate, timeToMinutes } from "@/lib/dates";
 import type { AuditActor } from "@/lib/audit";
@@ -29,21 +26,27 @@ import {
   deleteChildVertretungForSubstitute,
   deleteOwnRequest,
   deletePendingVertretungRequestById,
-  findExistingVertretungForSubstitute,
   findHandedOverMonths,
   findHolidayOfChild,
   findOverlappingEntries,
   findRequestById,
   findVertretungEntryVersions,
   getScheduleTimeBlocks,
+  hasOtherVertretungRequestForChildDay,
+  hasVertretungBlocks,
   insertChildVertretungBlocks,
   insertIndirectWorkEvent,
   insertVertretungWorkEvent,
   listAllRequestsForUserDataExport,
   listIndirectRequestsForUser,
+  listOwnAssignedChildren,
   listPendingRequests,
+  listPlannedVertretungBlocks,
+  listRequestsAwaitingCheck,
   listRequestsForChildDataExport,
   listRequestsForUser,
+  listUncheckedMatchesForUser,
+  markRequestsChecked,
   rejectRequest,
   resolveRequest,
   runInChildTransaction,
@@ -53,8 +56,10 @@ import {
   type Db,
 } from "./services";
 import {
+  EventType,
   PendingRequestKind,
   PendingVertretungStatus,
+  type PendingVertretungRequest,
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
@@ -67,8 +72,8 @@ import { entryHolidayRefusal } from "@/lib/entry-holiday";
  * over to the teacher, as for an own entry (TimesheetFacade.createEvent).
  * Called before the signature is uploaded, so a refusal stores nothing, and
  * again where the submission is written, under the Schulbegleiter's
- * hand-over lock: a request for the admin's queue (writeOpenRequest), and a
- * Vertretung with a matched name, after the child's lock
+ * hand-over lock: a request for the admin's queue (writeOpenRequest), and the
+ * entry of a planned Vertretung, after the child's lock
  * (runInOwnEntryTransaction, #526).
  */
 async function assertSubmissionMonthOpen(userId: string, date: Date, db?: Db) {
@@ -154,8 +159,8 @@ async function assertNoOverlappingEntry(
 /**
  * Refuses a Vertretung's work entry on a day the child's school is off, a
  * public or school holiday of its holiday plan (#424), naming the day: to the
- * Schulbegleiter when the typed name matched the child, to the admin who
- * assigns a request to it.
+ * Schulbegleiter when they record a Vertretung planned for them, to the admin
+ * who assigns a request to the child.
  */
 async function assertNoSchoolHoliday(childId: string, date: Date, db?: Db) {
   const holiday = await findHolidayOfChild(childId, date, db);
@@ -163,33 +168,337 @@ async function assertNoSchoolHoliday(childId: string, date: Date, db?: Db) {
 }
 
 /**
- * The child a Vertretung's typed name stands for: the one child the name
- * matches exactly. When it matches several, the one of them the
- * Schulbegleiter has a Vertretung planned for on that day, at a time that
- * overlaps the entered one when there is one, if there is exactly one such
- * child: the entry form offers a planned Vertretung by the child's name.
- * Otherwise null, and the request goes to the admin's queue (#400).
+ * The child that a typed name stands for among the children the
+ * Schulbegleiter sees anyway: those with a Vertretung planned for them that
+ * day, and those they support with a Zuweisung. When two of them have the
+ * name, the planned one with a block at the entered time, if exactly one
+ * has. Otherwise null. `planned` says whether the child has a Vertretung
+ * planned for the Schulbegleiter that day.
+ *
+ * Only these children count, so whether the typed name is also that of
+ * another child never changes what the Schulbegleiter gets back: every other
+ * name is matched without them seeing it (writeMatchedVertretung), or waits
+ * for an admin (decided 2026-12-23).
  */
-async function matchVertretungChild(
+async function knownVertretungChild(
   nameText: string,
   substituteUserId: string,
   date: Date,
-  times?: { startTime: string; endTime: string },
-): Promise<ChildMatchResult | null> {
-  const matches = await exactMatchChildren(nameText);
-  if (matches.length < 2) return matches[0] ?? null;
-  const planned = await Promise.all(
-    matches.map((m) =>
-      findExistingVertretungForSubstitute({
-        childId: m.childId,
-        date,
-        substituteUserId,
-        overlapping: times,
-      }),
-    ),
+  times: { startTime: string; endTime: string },
+): Promise<{ childId: string; planned: boolean } | null> {
+  const [blocks, own] = await Promise.all([
+    listPlannedVertretungBlocks({ substituteUserId, date }),
+    listOwnAssignedChildren(substituteUserId),
+  ]);
+  const plannedNamed = blocks.filter((b) => isChildNamed(b.child, nameText));
+  const planned = new Set(plannedNamed.map((b) => b.childId));
+  const named = new Set([
+    ...planned,
+    ...own.filter((c) => isChildNamed(c, nameText)).map((c) => c.id),
+  ]);
+  if (named.size === 1) {
+    const [childId] = named;
+    return { childId, planned: planned.has(childId) };
+  }
+  const atTheTime = new Set(
+    plannedNamed
+      .filter(
+        (b) =>
+          timeToMinutes(b.startTime) < timeToMinutes(times.endTime) &&
+          timeToMinutes(times.startTime) < timeToMinutes(b.endTime),
+      )
+      .map((b) => b.childId),
   );
-  const plannedMatches = matches.filter((_, i) => planned[i]);
-  return plannedMatches.length === 1 ? plannedMatches[0] : null;
+  if (atTheTime.size !== 1) return null;
+  const [childId] = atTheTime;
+  return { childId, planned: true };
+}
+
+/**
+ * The blocks of a Vertretung for the child on the day that has none planned
+ * yet: the child's Stundenplan that weekday, or the entered time when it has
+ * none.
+ */
+async function vertretungBlocks(
+  childId: string,
+  date: Date,
+  times: { startTime: string; endTime: string },
+) {
+  const weekday = (date.getUTCDay() + 6) % 7;
+  const schedules = await getScheduleTimeBlocks(childId, weekday);
+  return schedules.length > 0
+    ? schedules.map((s) => ({ startTime: s.startTime, endTime: s.endTime }))
+    : [{ startTime: times.startTime, endTime: times.endTime }];
+}
+
+/**
+ * Writes a Vertretung matched to a child as matching on submission always
+ * wrote it, so the entry is billed the same: the day's blocks (unless the
+ * Schulbegleiter has blocks for the child that day already), the request as
+ * RESOLVED with the matched child, and the signed work entry, linked to the
+ * request so that undoing the Vertretung finds it. Run it in the transaction
+ * that holds the child's lock.
+ */
+async function insertMatchedVertretung(
+  actor: AuditActor,
+  open: OpenRequestData,
+  match: {
+    childId: string;
+    blocks: { startTime: string; endTime: string }[];
+    awaitingAdminCheck: boolean;
+  },
+  tx: Db,
+) {
+  const { childId, blocks, awaitingAdminCheck } = match;
+  const { substituteUserId, date, startTime, endTime, signatureKey } = open;
+  if (!(await hasVertretungBlocks({ childId, substituteUserId, date }, tx))) {
+    await insertChildVertretungBlocks(
+      { childId, substituteUserId, date, blocks },
+      tx,
+    );
+  }
+  const request = await createPendingVertretungRequest(
+    {
+      ...open,
+      matchedChildId: childId,
+      status: PendingVertretungStatus.RESOLVED,
+      awaitingAdminCheck,
+    },
+    actor,
+    tx,
+  );
+  await insertVertretungWorkEvent(
+    {
+      childId,
+      userId: substituteUserId,
+      date,
+      startTime,
+      endTime,
+      signatureKey,
+      requestId: request.id,
+    },
+    actor,
+    tx,
+  );
+  return request;
+}
+
+/**
+ * The data of a request as the Schulbegleiter typed it, open for the admin's
+ * queue: what writeOpenRequest stores.
+ */
+type OpenRequestData = Parameters<typeof createPendingVertretungRequest>[0];
+
+/**
+ * Writes a Vertretung whose typed name matched one child that the
+ * Schulbegleiter doesn't see (insertMatchedVertretung): the same records, so
+ * it is billed as before. The request waits for an admin's check ("Zu
+ * prüfen"), and until then the Schulbegleiter sees it as open, like one whose
+ * name matched no child.
+ *
+ * An entry that would overlap one the Schulbegleiter has for the child at
+ * that time (#412) is not matched: the request goes to the admin's queue as
+ * open, and the admin's decision refuses the overlap. So the Schulbegleiter
+ * gets no answer that depends on the child. Written under the child's lock
+ * and the hand-over lock, after checking once more that the month is open.
+ */
+async function writeMatchedVertretung(
+  actor: AuditActor,
+  open: OpenRequestData,
+  childId: string,
+) {
+  const { substituteUserId, date, signatureKey } = open;
+  const blocks = await vertretungBlocks(childId, date, open);
+  // A refused write leaves no image that signs nothing (#412).
+  return writeSignedOrDeleteSignature(signatureKey, "Event", () =>
+    runInOwnEntryTransaction(substituteUserId, childId, async (tx) => {
+      await assertSubmissionMonthOpen(substituteUserId, date, tx);
+      const { startTime, endTime } = open;
+      const slot = {
+        userId: substituteUserId,
+        childId,
+        date,
+        startTime,
+        endTime,
+      };
+      const [overlapping] = await findOverlappingEntries(slot, tx);
+      if (overlapping) return createPendingVertretungRequest(open, actor, tx);
+      return insertMatchedVertretung(
+        actor,
+        open,
+        { childId, blocks, awaitingAdminCheck: true },
+        tx,
+      );
+    }),
+  );
+}
+
+/**
+ * Writes indirect service whose typed name matched one child that the
+ * Schulbegleiter doesn't see: the signed indirect entry, billed as an entry
+ * by a matched name always was, and the request it comes from, as RESOLVED
+ * with the matched child and linked to the entry, as an admin's assignment
+ * of the request writes them (resolveIndirect). The request waits for an admin's check, and until
+ * then the Schulbegleiter sees it as open. An entry that would overlap one
+ * the Schulbegleiter has for the child (#412) is not matched: the request
+ * goes to the admin's queue as open (see writeMatchedVertretung).
+ */
+async function writeMatchedIndirect(
+  actor: AuditActor,
+  open: OpenRequestData & { note: string },
+  childId: string,
+) {
+  const { substituteUserId, date, startTime, endTime, signatureKey, note } =
+    open;
+  return writeSignedOrDeleteSignature(signatureKey, "Event", () =>
+    runInOwnEntryTransaction(substituteUserId, childId, async (tx) => {
+      await assertSubmissionMonthOpen(substituteUserId, date, tx);
+      const slot = {
+        userId: substituteUserId,
+        childId,
+        date,
+        startTime,
+        endTime,
+      };
+      const [overlapping] = await findOverlappingEntries(slot, tx);
+      if (overlapping) return createPendingVertretungRequest(open, actor, tx);
+      const request = await createPendingVertretungRequest(
+        {
+          ...open,
+          matchedChildId: childId,
+          status: PendingVertretungStatus.RESOLVED,
+          awaitingAdminCheck: true,
+        },
+        actor,
+        tx,
+      );
+      await insertIndirectWorkEvent(
+        {
+          childId,
+          userId: substituteUserId,
+          date,
+          startTime,
+          endTime,
+          signatureKey,
+          note,
+          requestId: request.id,
+        },
+        actor,
+        tx,
+      );
+      return request;
+    }),
+  );
+}
+
+/**
+ * Withdraws the Schulbegleiter's own request together with the entries that
+ * were made from it (every version of them, however often an admin corrected
+ * or restored them) and, for a Vertretung, its blocks of that day, unless
+ * another of their Vertretungen for the child that day relies on them. Other
+ * entries of the Schulbegleiter for that child and day stay. Refused, with
+ * nothing changed, if the request's own day or any entry it would withdraw
+ * lies in a month the Schulbegleiter has already handed over to the teacher.
+ */
+async function withdrawRequestWithEntries(
+  request: PendingVertretungRequest,
+  actor: AuditActor,
+) {
+  const userId = actor.userId;
+  const requestId = request.id;
+  const indirect = request.kind === PendingRequestKind.INDIRECT;
+  const childId = request.resolvedChildId ?? request.matchedChildId;
+  // Under the child's lock, as every change of the child's entries, and
+  // then the hand-over lock, so a hand-over at the same moment either
+  // counts the entries as they were, or was first, and the undo is refused
+  // below (#526).
+  await runInOwnEntryTransaction(userId, childId, async (tx) => {
+    // The entries are found by their link to the request, so this needs no
+    // child: it also finds them after the child was deleted.
+    const entries = await findVertretungEntryVersions(
+      {
+        userId,
+        requestId,
+        type: indirect ? EventType.INDIRECT : EventType.WORK,
+      },
+      tx,
+    );
+    // A month handed over to the teacher is locked, as it is for a single
+    // entry (TimesheetFacade.deleteEvent). The request's own day counts,
+    // even when no entry to withdraw lies there any more (an admin moved it
+    // to another month, or the SB withdrew it), because the undo also
+    // removes that day's blocks. So does every entry the undo would
+    // withdraw, also a correction an admin moved to another month.
+    const months = new Map(
+      [request.date, ...entries.map((e) => e.date)].map((date) => {
+        const year = date.getUTCFullYear();
+        const month = date.getUTCMonth() + 1;
+        return [`${year}-${month}`, { year, month }];
+      }),
+    );
+    const [handedOver] = await findHandedOverMonths(
+      userId,
+      [...months.values()],
+      tx,
+    );
+    if (handedOver) {
+      throw new UserError(
+        `Die ${indirect ? "indirekte Leistung" : "Vertretung"} kann nicht mehr gelöscht werden: Der ${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year} wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wenden Sie sich an die Verwaltung.`,
+      );
+    }
+    await softDeleteVertretungWorkEvents(
+      entries,
+      requestId,
+      actor,
+      tx,
+      indirect ? "indirect-request-withdrawn" : "vertretung-withdrawn",
+    );
+    // The day's blocks go, unless another of the Schulbegleiter's
+    // Vertretungen for the child that day still relies on them: two matched
+    // on submission share the blocks the first one created.
+    if (
+      childId &&
+      !indirect &&
+      !(await hasOtherVertretungRequestForChildDay(
+        {
+          childId,
+          substituteUserId: userId,
+          date: request.date,
+          exceptId: requestId,
+        },
+        tx,
+      ))
+    ) {
+      await deleteChildVertretungForSubstitute(
+        { childId, substituteUserId: userId, date: request.date },
+        tx,
+      );
+    }
+    await deletePendingVertretungRequestById(requestId, actor, tx);
+  });
+}
+
+/**
+ * A request the way its Schulbegleiter sees it on their start page. One
+ * matched on submission that an admin has not checked yet reads as open,
+ * exactly like one whose name matched no child (decided 2026-12-23).
+ */
+function asSeenBySchulbegleiter(request: PendingVertretungRequest) {
+  const unchecked = request.awaitingAdminCheck;
+  return {
+    id: request.id,
+    date: request.date,
+    childNameText: request.childNameText,
+    startTime: request.startTime,
+    endTime: request.endTime,
+    note: request.note,
+    status: unchecked ? PendingVertretungStatus.PENDING : request.status,
+    // The child an admin assigned, or the one matched on submission once an
+    // admin has checked it.
+    childId: unchecked
+      ? null
+      : (request.resolvedChildId ?? request.matchedChildId),
+  };
 }
 
 /**
@@ -207,149 +516,98 @@ async function withMatchingChildCount<T extends { childNameText: string }>(
 // the audit log, in the same transaction as the change.
 export const VertretungRequestsFacade = {
   // The actor is the Schulbegleiter submitting their own Vertretung.
-  async create(actor: AuditActor, input: CreateVertretungRequestInput) {
+  async create(
+    actor: AuditActor,
+    input: CreateVertretungRequestInput,
+  ): Promise<CreateByNameResult> {
     const substituteUserId = actor.userId;
     const parsed = CreateVertretungRequestSchema.parse(input);
     assertNotFutureDate(parsed.date);
     const date = parseIsoDate(parsed.date);
-    // Whether the name matches a child or goes to the admin's queue, the
-    // Vertretung becomes the Schulbegleiter's own signed entry.
+    // Whether it is recorded at once or goes to the admin, the Vertretung
+    // becomes the Schulbegleiter's own signed entry.
     await assertSubmissionMonthOpen(substituteUserId, date);
-
-    const match = await matchVertretungChild(
-      parsed.childNameText,
-      substituteUserId,
-      date,
-      { startTime: parsed.startTime, endTime: parsed.endTime },
-    );
-    // A matched child gets the entry right away: not on a day the child's
-    // school is off (#424), and not at a time the Schulbegleiter has for the
-    // child already (#412). Checked before the signature is stored, so a
-    // refused Vertretung stores nothing; the overlap again under the child's
-    // lock when the entry is written. A name that goes to the admin's queue
-    // names no child yet; the admin's decision checks the day (resolve).
-    if (match) await assertNoSchoolHoliday(match.childId, date);
-    const slot = match && {
-      userId: substituteUserId,
-      childId: match.childId,
-      date,
-      startTime: parsed.startTime,
-      endTime: parsed.endTime,
-    };
-    if (slot) await assertNoOverlappingEntry(slot, "schulbegleiter");
-
     // The user ID in the path puts the file into the Schulbegleiter's own
     // folder, so it is deleted with them even after the request is withdrawn
     // (school-assistants signatureFolderPrefixes).
     const signatureKey = `signatures/vertretung-requests/${substituteUserId}/${randomUUID()}.png`;
-    await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
 
-    if (match && slot) {
-      // If a Vertretung already exists for this SB+child+date, leave it alone —
-      // it was either set up by the admin or by a prior SB submission. Just
-      // create the work Event and skip the request entirely. This preserves
-      // the admin's assignment intact (no overwriting, no delete button).
-      const existingVertretung = await findExistingVertretungForSubstitute({
-        childId: match.childId,
+    const known = await knownVertretungChild(
+      parsed.childNameText,
+      substituteUserId,
+      date,
+      parsed,
+    );
+    if (known) {
+      // A child the Schulbegleiter sees anyway gets the entry right away, as
+      // it always did: not on a day the child's school is off (#424), and not
+      // at a time the Schulbegleiter has for the child already (#412).
+      // Checked before the signature is stored, so a refused Vertretung
+      // stores nothing; the overlap again under the child's lock when the
+      // entry is written.
+      const { childId } = known;
+      const slot = {
+        userId: substituteUserId,
+        childId,
         date,
-        substituteUserId,
-      });
-      if (existingVertretung) {
-        await writeSignedOrDeleteSignature(signatureKey, "Event", () =>
-          runInOwnEntryTransaction(
-            substituteUserId,
-            match.childId,
-            async (tx) => {
-              await assertSubmissionMonthOpen(substituteUserId, date, tx);
-              await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
-              await insertVertretungWorkEvent(
-                {
-                  childId: match.childId,
-                  userId: substituteUserId,
-                  date,
-                  startTime: parsed.startTime,
-                  endTime: parsed.endTime,
-                  signatureKey,
-                },
-                actor,
-                tx,
-              );
-            },
-          ),
-        );
-        return null;
-      }
-
-      // Exact name match, no prior assignment — create ChildVertretung + Event
-      // and store the request as RESOLVED so the SB can later undo from the
-      // dashboard if it was a mistake.
-      const weekday = (date.getUTCDay() + 6) % 7;
-      const schedules = await getScheduleTimeBlocks(match.childId, weekday);
-
-      const timeBlocks =
-        schedules.length > 0
-          ? schedules.map((s) => ({
-              startTime: s.startTime,
-              endTime: s.endTime,
-            }))
-          : [{ startTime: parsed.startTime, endTime: parsed.endTime }];
-
+        startTime: parsed.startTime,
+        endTime: parsed.endTime,
+      };
+      await assertNoSchoolHoliday(childId, date);
+      await assertNoOverlappingEntry(slot, "schulbegleiter");
+      const blocks = known.planned
+        ? []
+        : await vertretungBlocks(childId, date, parsed);
+      await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
       // A refused write leaves no image that signs nothing (#412).
-      return writeSignedOrDeleteSignature(signatureKey, "Event", () =>
-        runInOwnEntryTransaction(
-          substituteUserId,
-          match.childId,
-          async (tx) => {
-            await assertSubmissionMonthOpen(substituteUserId, date, tx);
-            await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
-            await insertChildVertretungBlocks(
-              {
-                childId: match.childId,
-                substituteUserId,
-                date,
-                blocks: timeBlocks,
-              },
-              tx,
-            );
-
-            const request = await createPendingVertretungRequest(
-              {
-                substituteUserId,
-                childNameText: parsed.childNameText,
-                date,
-                startTime: parsed.startTime,
-                endTime: parsed.endTime,
-                signatureKey,
-                matchedChildId: match.childId,
-                matchConfidence: null,
-                status: PendingVertretungStatus.RESOLVED,
-              },
-              actor,
-              tx,
-            );
-
+      await writeSignedOrDeleteSignature(signatureKey, "Event", () =>
+        runInOwnEntryTransaction(substituteUserId, childId, async (tx) => {
+          await assertSubmissionMonthOpen(substituteUserId, date, tx);
+          await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
+          if (known.planned) {
+            // The admin's plan stays as it is; the entry joins it.
             await insertVertretungWorkEvent(
-              {
-                childId: match.childId,
-                userId: substituteUserId,
-                date,
-                startTime: parsed.startTime,
-                endTime: parsed.endTime,
-                signatureKey,
-                requestId: request.id,
-              },
+              { ...slot, signatureKey },
               actor,
               tx,
             );
-
-            return request;
-          },
-        ),
+            return;
+          }
+          // A child of their own, without a Vertretung planned that day.
+          await insertMatchedVertretung(
+            actor,
+            {
+              substituteUserId,
+              childNameText: parsed.childNameText,
+              date,
+              startTime: parsed.startTime,
+              endTime: parsed.endTime,
+              signatureKey,
+              matchedChildId: null,
+              matchConfidence: null,
+              status: PendingVertretungStatus.PENDING,
+            },
+            { childId, blocks, awaitingAdminCheck: false },
+            tx,
+          );
+        }),
       );
+      return { status: "CREATED" };
     }
 
-    // No child, or more than one, matches the name — goes to admin queue.
-    return writeOpenRequest(actor, {
+    // Every other name takes the same steps and gets the same answer,
+    // whether or not it is the name of a child: the request, open for the
+    // admin's queue, or matched to the one child the name matches exactly
+    // and checked by an admin later (writeMatchedVertretung). A child whose
+    // school is off that day is not matched: the admin's decision refuses
+    // the day (resolve), not the Schulbegleiter's form.
+    const match = await exactMatchChild(parsed.childNameText);
+    const childId =
+      match && !(await findHolidayOfChild(match.childId, date))
+        ? match.childId
+        : null;
+    await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
+    const open: OpenRequestData = {
       substituteUserId,
       childNameText: parsed.childNameText,
       date,
@@ -359,51 +617,11 @@ export const VertretungRequestsFacade = {
       matchedChildId: null,
       matchConfidence: null,
       status: PendingVertretungStatus.PENDING,
-    });
-  },
-
-  // Reuses the same exact-match rule that auto-assigns on submit, so prefill and
-  // submission never diverge. `matched: false` leaks nothing about the roster.
-  async lookupPrefill(
-    substituteUserId: string,
-    input: VertretungPrefillLookupInput,
-  ): Promise<VertretungPrefillResult> {
-    const parsed = VertretungPrefillLookupSchema.parse(input);
-    const name = parsed.name.trim();
-    if (name.length < 2) return { matched: false };
-
-    const date = parseIsoDate(parsed.date);
-    const match = await matchVertretungChild(name, substituteUserId, date);
-    if (!match) return { matched: false };
-
-    const weekday = (date.getUTCDay() + 6) % 7;
-    const blocks = await getScheduleTimeBlocks(match.childId, weekday);
-
-    let startTime: string | null = null;
-    let endTime: string | null = null;
-    if (blocks.length > 0) {
-      startTime = blocks.reduce(
-        (acc, b) =>
-          timeToMinutes(b.startTime) < timeToMinutes(acc) ? b.startTime : acc,
-        blocks[0].startTime,
-      );
-      endTime = blocks.reduce(
-        (acc, b) =>
-          timeToMinutes(b.endTime) > timeToMinutes(acc) ? b.endTime : acc,
-        blocks[0].endTime,
-      );
-    }
-
-    // The form shows the day as off before anything is signed (#424).
-    const holiday = await findHolidayOfChild(match.childId, date);
-    return {
-      matched: true,
-      startTime,
-      endTime,
-      vorviertelstunde: match.vorviertelstunde,
-      nachviertelstunde: match.nachviertelstunde,
-      ...(holiday && { schoolOff: entryHolidayRefusal(date, holiday) }),
     };
+    const request = childId
+      ? await writeMatchedVertretung(actor, open, childId)
+      : await writeOpenRequest(actor, open);
+    return { status: "QUEUED", requestId: request.id };
   },
 
   async listPending() {
@@ -434,13 +652,7 @@ export const VertretungRequestsFacade = {
     }
 
     const date = request.date;
-    const weekday = (date.getUTCDay() + 6) % 7;
-    const schedules = await getScheduleTimeBlocks(parsed.childId, weekday);
-
-    const timeBlocks =
-      schedules.length > 0
-        ? schedules.map((s) => ({ startTime: s.startTime, endTime: s.endTime }))
-        : [{ startTime: request.startTime, endTime: request.endTime }];
+    const timeBlocks = await vertretungBlocks(parsed.childId, date, request);
 
     return runInChildTransaction(parsed.childId, async (tx) => {
       // Resolving first claims the request (only a PENDING one), so a second,
@@ -504,8 +716,14 @@ export const VertretungRequestsFacade = {
     });
   },
 
+  /**
+   * The Schulbegleiter's own open and assigned Vertretung requests in the
+   * range, as they see them (asSeenBySchulbegleiter).
+   */
   async listForUser(userId: string, from: Date, to: Date) {
-    return listRequestsForUser(userId, from, to);
+    return (await listRequestsForUser(userId, from, to)).map(
+      asSeenBySchulbegleiter,
+    );
   },
 
   /** Every request a user submitted, any status (data-subject export). */
@@ -518,77 +736,55 @@ export const VertretungRequestsFacade = {
     return listRequestsForChildDataExport(childId);
   },
 
+  /**
+   * The Schulbegleiter's own indirect-service requests in the range that
+   * they see as open: open ones, and those matched on submission that an
+   * admin has not checked yet.
+   */
   async listIndirectForUser(userId: string, from: Date, to: Date) {
-    return listIndirectRequestsForUser(userId, from, to);
+    return (await listIndirectRequestsForUser(userId, from, to)).map(
+      asSeenBySchulbegleiter,
+    );
   },
 
+  /**
+   * The Schulbegleiter's requests matched on submission that an admin has
+   * not checked yet: the entries linked to them, and a Vertretung's blocks,
+   * stay out of the Schulbegleiter's own views until then.
+   */
+  async listUncheckedMatchesForUser(userId: string) {
+    return listUncheckedMatchesForUser(userId);
+  },
+
+  /**
+   * The Schulbegleiter withdraws a request they see as open. One matched on
+   * submission that an admin has not checked yet looks open to them, so
+   * withdrawing it works the same: its entry and, for a Vertretung, its
+   * blocks go with it.
+   */
   async deleteOwn(id: string, actor: AuditActor) {
+    const request = await findRequestById(id);
+    if (
+      request?.awaitingAdminCheck &&
+      request.substituteUserId === actor.userId
+    ) {
+      return withdrawRequestWithEntries(request, actor);
+    }
     return deleteOwnRequest(id, actor);
   },
 
   /**
-   * Fully undoes a Vertretung the SB created via free-text (auto-matched or
-   * admin-resolved): withdraws the Vertretung's own work Event (every version
-   * of it linked to the request, however often an admin corrected or
-   * restored it), removes the ChildVertretung block(s) and the
-   * PendingVertretungRequest record itself. Other entries of the SB for that
-   * child and day stay.
-   * Refused, with nothing changed, if the Vertretung's own day or any entry
-   * it would withdraw lies in a month the SB has already handed over to the
-   * teacher.
+   * Fully undoes a Vertretung the SB created via free-text (assigned by an
+   * admin, or matched on submission): withdraws its entries, its blocks of
+   * that day and the request itself (withdrawRequestWithEntries).
    */
   async deleteOwnVertretung(requestId: string, actor: AuditActor) {
-    const userId = actor.userId;
     const request = await findRequestById(requestId);
     if (!request) throw new UserError("Antrag nicht gefunden.");
-    if (request.substituteUserId !== userId) {
+    if (request.substituteUserId !== actor.userId) {
       throw new UserError("Keine Berechtigung.");
     }
-
-    const childId = request.resolvedChildId ?? request.matchedChildId;
-    // Under the child's lock, as every change of the child's entries, and
-    // then the hand-over lock, so a hand-over at the same moment either
-    // counts the entries as they were, or was first, and the undo is refused
-    // below (#526).
-    await runInOwnEntryTransaction(userId, childId, async (tx) => {
-      // The entries are found by their link to the request, so this needs no
-      // child: it also finds them after the child was deleted.
-      const entries = await findVertretungEntryVersions(
-        { userId, requestId },
-        tx,
-      );
-      // A month handed over to the teacher is locked, as it is for a single
-      // entry (TimesheetFacade.deleteEvent). The Vertretung's own day counts,
-      // even when no entry to withdraw lies there any more (an admin moved it
-      // to another month, or the SB withdrew it), because the undo also
-      // removes that day's blocks. So does every entry the undo would
-      // withdraw, also a correction an admin moved to another month.
-      const months = new Map(
-        [request.date, ...entries.map((e) => e.date)].map((date) => {
-          const year = date.getUTCFullYear();
-          const month = date.getUTCMonth() + 1;
-          return [`${year}-${month}`, { year, month }];
-        }),
-      );
-      const [handedOver] = await findHandedOverMonths(
-        userId,
-        [...months.values()],
-        tx,
-      );
-      if (handedOver) {
-        throw new UserError(
-          `Die Vertretung kann nicht mehr gelöscht werden: Der ${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year} wurde bereits an die Lehrkraft übergeben und ist gesperrt. Bitte wenden Sie sich an die Verwaltung.`,
-        );
-      }
-      await softDeleteVertretungWorkEvents(entries, requestId, actor, tx);
-      if (childId) {
-        await deleteChildVertretungForSubstitute(
-          { childId, substituteUserId: userId, date: request.date },
-          tx,
-        );
-      }
-      await deletePendingVertretungRequestById(requestId, actor, tx);
-    });
+    await withdrawRequestWithEntries(request, actor);
   },
 
   async reject(id: string, actor: AuditActor) {
@@ -601,14 +797,18 @@ export const VertretungRequestsFacade = {
   },
 
   /**
-   * INDIRECT-Antrag, dessen Name nicht eindeutig einem Kind zugeordnet werden
-   * konnte: Signatur hochladen, Anfrage in die Admin-Queue stellen (PENDING).
-   * Caller (Use Case) hat den exactMatchChild-Check schon gemacht.
+   * Indirect service by a typed name that is not the name of a child the
+   * Schulbegleiter supports or covers that day (the caller, the use case
+   * createIndirectEventByName, has checked those). It takes the same steps
+   * and gives the same answer whether or not the name is that of a child:
+   * the request, open for the admin's queue, or matched to the one child the
+   * name matches exactly and checked by an admin later
+   * (writeMatchedIndirect).
    */
-  async createIndirectPending(
+  async createIndirectRequest(
     actor: AuditActor,
     input: CreateIndirectPendingRequestInput,
-  ) {
+  ): Promise<CreateByNameResult> {
     const substituteUserId = actor.userId;
     const parsed = CreateIndirectPendingRequestSchema.parse(input);
     assertNotFutureDate(parsed.date);
@@ -617,9 +817,10 @@ export const VertretungRequestsFacade = {
 
     // In the Schulbegleiter's own folder, see create().
     const signatureKey = `signatures/indirect-requests/${substituteUserId}/${randomUUID()}.png`;
+    const match = await exactMatchChild(parsed.childNameText);
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
 
-    return writeOpenRequest(actor, {
+    const open = {
       kind: PendingRequestKind.INDIRECT,
       substituteUserId,
       childNameText: parsed.childNameText,
@@ -631,7 +832,36 @@ export const VertretungRequestsFacade = {
       matchedChildId: null,
       matchConfidence: null,
       status: PendingVertretungStatus.PENDING,
-    });
+    };
+    const request = match
+      ? await writeMatchedIndirect(actor, open, match.childId)
+      : await writeOpenRequest(actor, open);
+    return { status: "QUEUED", requestId: request.id };
+  },
+
+  /**
+   * Every request matched to a child on submission that waits for an
+   * admin's check ("Zu prüfen" in Handlungsbedarf), by date.
+   */
+  async listAwaitingCheck() {
+    return listRequestsAwaitingCheck();
+  },
+
+  /**
+   * An admin checks requests matched on submission: from then on the
+   * Schulbegleiter sees them as assigned to the child. Refused when none of
+   * them waits for a check any more (checked by another admin, or withdrawn
+   * by the Schulbegleiter). Returns how many were checked.
+   */
+  async markChecked(actor: AuditActor, input: MarkRequestsCheckedInput) {
+    const { ids } = MarkRequestsCheckedSchema.parse(input);
+    const checked = await markRequestsChecked(ids, actor);
+    if (checked === 0) {
+      throw new UserError(
+        "Diese Einträge wurden bereits geprüft oder zurückgezogen.",
+      );
+    }
+    return { checked };
   },
 
   async listPendingIndirect() {

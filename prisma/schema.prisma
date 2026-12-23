@@ -477,25 +477,32 @@ model WorkshopAttendance {
 }
 
 model PendingVertretungRequest {
-  id               String                  @id @default(cuid())
-  kind             PendingRequestKind      @default(VERTRETUNG)
-  substituteUserId String
-  childNameText    String
-  date             DateTime                @db.Date
-  startTime        String
-  endTime          String
-  signatureKey     String
-  note             String?
-  matchedChildId   String?
-  matchConfidence  Float?
-  status           PendingVertretungStatus @default(PENDING)
-  resolvedChildId  String?
-  resolvedAt       DateTime?
-  resolvedByUserId String?
-  createdAt        DateTime                @default(now())
-  substituteUser   User                    @relation("PendingVertretungSubstitute", fields: [substituteUserId], references: [id], onDelete: Cascade)
-  resolvedChild    Child?                  @relation(fields: [resolvedChildId], references: [id], onDelete: SetNull)
-  resolvedByUser   User?                   @relation("PendingVertretungResolver", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
+  id                 String                  @id @default(cuid())
+  kind               PendingRequestKind      @default(VERTRETUNG)
+  substituteUserId   String
+  childNameText      String
+  date               DateTime                @db.Date
+  startTime          String
+  endTime            String
+  signatureKey       String
+  note               String?
+  matchedChildId     String?
+  matchConfidence    Float?
+  status             PendingVertretungStatus @default(PENDING)
+  resolvedChildId    String?
+  resolvedAt         DateTime?
+  resolvedByUserId   String?
+  /// True while a request whose typed name was matched to a child on
+  /// submission waits for an admin's check ("Zu prüfen" in Handlungsbedarf).
+  /// The match's records exist and are billed, but until the check the
+  /// Schulbegleiter sees the request as open, exactly like one whose name
+  /// matched no child (decided 2026-12-23). False for every other request,
+  /// also for those matched on submission before that.
+  awaitingAdminCheck Boolean                 @default(false)
+  createdAt          DateTime                @default(now())
+  substituteUser     User                    @relation("PendingVertretungSubstitute", fields: [substituteUserId], references: [id], onDelete: Cascade)
+  resolvedChild      Child?                  @relation(fields: [resolvedChildId], references: [id], onDelete: SetNull)
+  resolvedByUser     User?                   @relation("PendingVertretungResolver", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
 
   @@index([substituteUserId, status])
   @@index([status, date])

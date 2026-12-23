@@ -538,7 +538,10 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       ).toEqual([["ENTRY_CREATED", rows[0].id, ole, sb.id]]);
     });
 
-    // Decided (#423, item 1): the same when the child is given by name.
+    // Decided (#423, item 1): the same when the child is given by name. The
+    // name is not that of a child the Schulbegleiter sees, so they get the
+    // answer any such name gets, and an admin checks the match (decided
+    // 2026-12-23).
     it("is accepted by name for another Schulbegleiter's child", async () => {
       actAs(sb);
 
@@ -553,8 +556,15 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
             signaturePngBase64: SIGNATURE,
           }),
         ),
-      ).toEqual({ status: "CREATED" });
+      ).toEqual({ status: "QUEUED", requestId: expect.any(String) });
 
+      const request = await prisma.pendingVertretungRequest.findFirstOrThrow();
+      expect(request).toMatchObject({
+        kind: "INDIRECT",
+        status: "RESOLVED",
+        matchedChildId: ole,
+        awaitingAdminCheck: true,
+      });
       const rows = await prisma.event.findMany();
       expect(rows).toEqual([
         expect.objectContaining({
@@ -565,10 +575,14 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
           startTime: "13:00",
           endTime: "14:00",
           note: NOTE,
-          signatureKey: expect.stringMatching(`^signatures/events/${sb.id}/`),
+          signatureKey: request.signatureKey,
+          requestId: request.id,
           deleted: false,
         }),
       ]);
+      expect(request.signatureKey).toMatch(
+        new RegExp(`^signatures/indirect-requests/${sb.id}/`),
+      );
       expect(uploadSignaturePng).toHaveBeenCalledTimes(1);
       expect(uploadSignaturePng).toHaveBeenCalledWith(
         rows[0].signatureKey,
@@ -581,7 +595,10 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
           r.childId,
           r.actorUserId,
         ]),
-      ).toEqual([["ENTRY_CREATED", rows[0].id, ole, sb.id]]);
+      ).toEqual([
+        ["INDIRECT_REQUEST_CREATED", request.id, ole, sb.id],
+        ["ENTRY_CREATED", rows[0].id, ole, sb.id],
+      ]);
     });
   });
 

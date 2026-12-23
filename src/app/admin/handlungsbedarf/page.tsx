@@ -5,11 +5,13 @@ import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import { HandlungsbedarfFacade } from "@/features/handlungsbedarf/facade";
 import { PendingRequestsTable } from "@/features/vertretung-requests/components/pending-requests-table";
 import { PendingIndirectRequestsTable } from "@/features/vertretung-requests/components/pending-indirect-requests-table";
+import { RequestsToCheck } from "@/features/vertretung-requests/components/requests-to-check";
 import { SickFlagsList } from "@/features/handlungsbedarf/components/sick-flags-list";
 import { OtherFlagsList } from "@/features/handlungsbedarf/components/other-flags-list";
 import { PeriodPicker } from "@/features/handlungsbedarf/components/period-picker";
 import { parsePeriodParams } from "@/features/handlungsbedarf";
 import { PageSection } from "@/components/page-section";
+import { formatIsoDateUtc } from "@/lib/utils";
 
 export default async function HandlungsbedarfPage({
   searchParams,
@@ -27,6 +29,7 @@ export default async function HandlungsbedarfPage({
   const [
     rawRequests,
     rawIndirectRequests,
+    rawToCheck,
     children,
     schoolAssistants,
     krankheitFlags,
@@ -34,6 +37,7 @@ export default async function HandlungsbedarfPage({
   ] = await Promise.all([
     VertretungRequestsFacade.listPending(),
     VertretungRequestsFacade.listPendingIndirect(),
+    VertretungRequestsFacade.listAwaitingCheck(),
     ChildrenFacade.list(),
     SchoolAssistantsFacade.list(),
     HandlungsbedarfFacade.listKrankheitFlags(period),
@@ -59,6 +63,20 @@ export default async function HandlungsbedarfPage({
     note: r.note,
     substituteUser: r.substituteUser,
     matchingChildCount: r.matchingChildCount,
+  }));
+
+  const toCheck = rawToCheck.map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    childNameText: r.childNameText,
+    matchedChildName: r.matchedChild
+      ? `${r.matchedChild.firstName} ${r.matchedChild.lastName}`
+      : null,
+    date: formatIsoDateUtc(r.date),
+    startTime: r.startTime,
+    endTime: r.endTime,
+    note: r.note,
+    substituteUserName: r.substituteUser.name,
   }));
 
   // The picker tells children with the same name apart by their school and
@@ -149,6 +167,10 @@ export default async function HandlungsbedarfPage({
           periodTo={period.to}
           today={period.today}
         />
+      </PageSection>
+
+      <PageSection title={`Zu prüfen (${toCheck.length})`}>
+        <RequestsToCheck requests={toCheck} />
       </PageSection>
 
       <PageSection title={`Vertretungs-Anträge (${requests.length})`}>

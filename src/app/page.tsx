@@ -8,6 +8,7 @@ import { serializeChild } from "@/features/children";
 import { ChildrenFacade } from "@/features/children/facade";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { getAssignedChildrenForUser } from "@/use-cases/get-assigned-children";
+import { listOwnEntriesInRange } from "@/use-cases/list-own-entries";
 import { todayBerlinUtcMidnight, type IsoDate } from "@/lib/dates";
 
 export default async function LandingPage() {
@@ -53,7 +54,7 @@ export default async function LandingPage() {
     pendingIndirectRequests,
     poolSchoolHolidays,
   ] = await Promise.all([
-    TimesheetFacade.getEventsInRange(user.id, rangeStart, rangeEnd),
+    listOwnEntriesInRange(user.id, rangeStart, rangeEnd),
     // Not cut to the range above: an admin can restore or correct an entry of
     // any month, and it is billed only once the Schulbegleiter confirms it.
     TimesheetFacade.listEntriesAwaitingConfirmation(user.id),
@@ -134,8 +135,7 @@ export default async function LandingPage() {
       substituteOn={vertretungenAsSubstitute.map((v) => {
         const sbRequest = pendingVertretungRequests.find(
           (r) =>
-            r.date.getTime() === v.date.getTime() &&
-            (r.matchedChildId === v.childId || r.resolvedChildId === v.childId),
+            r.date.getTime() === v.date.getTime() && r.childId === v.childId,
         );
         return {
           id: v.id,

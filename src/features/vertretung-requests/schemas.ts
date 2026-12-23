@@ -78,26 +78,25 @@ export type ResolveIndirectRequestInput = z.infer<
   typeof ResolveIndirectRequestSchema
 >;
 
-export const VertretungPrefillLookupSchema = z.object({
-  name: z.string(),
-  date: isoDateSchema,
+/** The requests matched on submission that an admin marks as checked. */
+export const MarkRequestsCheckedSchema = z.object({
+  ids: z
+    .array(z.string().min(1))
+    .min(1, "Keine Einträge ausgewählt.")
+    .max(500, "Bitte höchstens 500 Einträge auf einmal prüfen."),
 });
 
-export type VertretungPrefillLookupInput = z.infer<
-  typeof VertretungPrefillLookupSchema
+export type MarkRequestsCheckedInput = z.infer<
+  typeof MarkRequestsCheckedSchema
 >;
 
-export type VertretungPrefillResult =
-  | { matched: false }
-  | {
-      matched: true;
-      startTime: string | null;
-      endTime: string | null;
-      vorviertelstunde: boolean;
-      nachviertelstunde: boolean;
-      /**
-       * Only when the child's school is off that day (#424): the refusal
-       * that saving the Vertretung would give, for the form to show first.
-       */
-      schoolOff?: string;
-    };
+/**
+ * What a Schulbegleiter's submission by a child's name gives back: the entry
+ * was saved for a child they already see that day ("CREATED"), or it waits
+ * for an admin in Handlungsbedarf ("QUEUED"). Every other name gets the same
+ * "QUEUED" answer, whether or not it is the name of a child and was matched
+ * to it (decided 2026-12-23).
+ */
+export type CreateByNameResult =
+  | { status: "CREATED" }
+  | { status: "QUEUED"; requestId: string };

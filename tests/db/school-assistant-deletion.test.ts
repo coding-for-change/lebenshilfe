@@ -1039,7 +1039,7 @@ describeDb("deleting a Schulbegleiter", () => {
       const bucket = fakeBucket();
       const { user, profile } = await createSchoolAssistant();
       // A name that matches no child: the request waits for an admin.
-      const request = await VertretungRequestsFacade.createIndirectPending(
+      const request = await VertretungRequestsFacade.createIndirectRequest(
         auditActor(user),
         {
           childNameText: "Kind ohne Treffer",
@@ -1050,7 +1050,12 @@ describeDb("deleting a Schulbegleiter", () => {
           signaturePngBase64: SIGNATURE,
         },
       );
-      await VertretungRequestsFacade.deleteOwn(request.id, auditActor(user));
+      expect(request).toMatchObject({ status: "QUEUED" });
+      if (request.status !== "QUEUED") return;
+      await VertretungRequestsFacade.deleteOwn(
+        request.requestId,
+        auditActor(user),
+      );
       expect(await prisma.pendingVertretungRequest.count()).toBe(0);
       expect(bucket.keys()).toHaveLength(1);
 

@@ -8,9 +8,9 @@ import { auditActor } from "@/lib/audit";
 import { VertretungRequestsFacade } from "./facade";
 import type {
   CreateVertretungRequestInput,
+  MarkRequestsCheckedInput,
   ResolveIndirectRequestInput,
   ResolveVertretungRequestInput,
-  VertretungPrefillLookupInput,
 } from "./schemas";
 
 const VERTRETUNG_REVALIDATE_PATHS = [
@@ -26,15 +26,9 @@ function revalidateVertretungPaths() {
 export const createVertretungRequestAction = serverAction(
   async (input: CreateVertretungRequestInput) => {
     const actor = auditActor(await requireAuth());
-    await VertretungRequestsFacade.create(actor, input);
+    const result = await VertretungRequestsFacade.create(actor, input);
     revalidateVertretungPaths();
-  },
-);
-
-export const lookupVertretungPrefillAction = serverAction(
-  async (input: VertretungPrefillLookupInput) => {
-    const { id: userId } = await requireAuth();
-    return VertretungRequestsFacade.lookupPrefill(userId, input);
+    return result;
   },
 );
 
@@ -81,3 +75,14 @@ export const rejectIndirectRequestAction = serverAction(async (id: string) => {
   await VertretungRequestsFacade.reject(id, actor);
   revalidateVertretungPaths();
 });
+
+// "Zu prüfen" in Handlungsbedarf: an admin checks requests whose typed name
+// was matched to a child on submission (decided 2026-12-23).
+export const markRequestsCheckedAction = serverAction(
+  async (input: MarkRequestsCheckedInput) => {
+    const actor = auditActor(await requireAdmin());
+    const result = await VertretungRequestsFacade.markChecked(actor, input);
+    revalidateVertretungPaths();
+    return result;
+  },
+);

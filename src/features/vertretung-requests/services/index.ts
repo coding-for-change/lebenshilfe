@@ -93,7 +93,12 @@ export async function findHolidayOfChild(
   return findChildHoliday(db, childId, date);
 }
 
-type RequestAuditAction = "CREATED" | "RESOLVED" | "REJECTED" | "WITHDRAWN";
+type RequestAuditAction =
+  | "CREATED"
+  | "RESOLVED"
+  | "REJECTED"
+  | "WITHDRAWN"
+  | "CHECKED";
 
 // The audit record of a request. The typed child name and the note are free
 // text and stay out of it; the record has the request's structured fields.
@@ -144,6 +149,7 @@ export async function createPendingVertretungRequest(
     status: PendingVertretungStatus;
     kind?: PendingRequestKind;
     note?: string | null;
+    awaitingAdminCheck?: boolean;
   },
   actor: AuditActor,
   db?: Db,
@@ -272,6 +278,8 @@ export async function listRequestsForUser(
   });
 }
 
+// Open, and matched on submission but not yet checked by an admin: the
+// Schulbegleiter sees both alike, as waiting for the admin.
 export async function listIndirectRequestsForUser(
   substituteUserId: string,
   from: Date,
@@ -281,10 +289,89 @@ export async function listIndirectRequestsForUser(
     where: {
       substituteUserId,
       kind: PendingRequestKind.INDIRECT,
-      status: PendingVertretungStatus.PENDING,
+      OR: [
+        { status: PendingVertretungStatus.PENDING },
+        { awaitingAdminCheck: true },
+      ],
       date: { gte: from, lt: to },
     },
     orderBy: { date: "asc" },
+  });
+}
+
+/**
+ * The Schulbegleiter's requests that were matched to a child on submission
+ * and wait for an admin's check, any day: what their own views leave out
+ * until then (the entries linked to them, a Vertretung's blocks).
+ */
+export async function listUncheckedMatchesForUser(
+  substituteUserId: string,
+  db: Db = prisma,
+) {
+  return db.pendingVertretungRequest.findMany({
+    where: { substituteUserId, awaitingAdminCheck: true },
+    select: { id: true, kind: true, matchedChildId: true, date: true },
+  });
+}
+
+/**
+ * Every request matched to a child on submission that waits for an admin's
+ * check, by date, with who sent it and the name of the child it was matched
+ * to (null when the child was deleted since).
+ */
+export async function listRequestsAwaitingCheck() {
+  const requests = await prisma.pendingVertretungRequest.findMany({
+    where: { awaitingAdminCheck: true },
+    include: {
+      substituteUser: { select: { id: true, name: true, email: true } },
+    },
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+  });
+  const childIds = [
+    ...new Set(requests.flatMap((r) => r.matchedChildId ?? [])),
+  ];
+  const children = await prisma.child.findMany({
+    where: { id: { in: childIds } },
+    select: { id: true, firstName: true, lastName: true },
+  });
+  const byId = new Map(children.map((c) => [c.id, c]));
+  return requests.map((r) => ({
+    ...r,
+    matchedChild: (r.matchedChildId && byId.get(r.matchedChildId)) || null,
+  }));
+}
+
+/**
+ * An admin's check of requests matched on submission: each one still
+ * waiting is marked as checked and recorded; the others are left alone.
+ * Returns how many were checked.
+ */
+export async function markRequestsChecked(ids: string[], actor: AuditActor) {
+  return prisma.$transaction(async (tx) => {
+    const requests = await tx.pendingVertretungRequest.findMany({
+      where: { id: { in: ids }, awaitingAdminCheck: true },
+    });
+    if (requests.length === 0) return 0;
+    const { count } = await tx.pendingVertretungRequest.updateMany({
+      where: {
+        id: { in: requests.map((r) => r.id) },
+        awaitingAdminCheck: true,
+      },
+      data: { awaitingAdminCheck: false },
+    });
+    // Another admin's check at the same moment: only one of them records it.
+    if (count !== requests.length) {
+      throw new UserError(
+        "Diese Einträge wurden gerade geprüft oder zurückgezogen. Bitte laden Sie die Seite neu.",
+      );
+    }
+    for (const request of requests) {
+      await recordRequestAudit(tx, "CHECKED", actor, {
+        ...request,
+        awaitingAdminCheck: false,
+      });
+    }
+    return requests.length;
   });
 }
 
@@ -321,27 +408,102 @@ export async function deletePendingVertretungRequestById(
   });
 }
 
-export async function findExistingVertretungForSubstitute(args: {
-  childId: string;
-  date: Date;
+/**
+ * The blocks of the Vertretungen planned for the Schulbegleiter on the day,
+ * each with its child's name: the children their own day view shows them
+ * that day, and only those. The blocks of a Vertretung matched on
+ * submission that an admin has not checked yet are left out, as the day
+ * view leaves them out.
+ */
+export async function listPlannedVertretungBlocks(args: {
   substituteUserId: string;
-  // When given, only a block that overlaps this time counts.
-  overlapping?: { startTime: string; endTime: string };
+  date: Date;
 }) {
   // ChildVertretung is keyed by SchoolAssistantProfile; the caller passes the
   // logged-in Schulbegleiter's User id, which we reach via the profile relation.
-  return prisma.childVertretung.findFirst({
+  const [blocks, unchecked] = await Promise.all([
+    prisma.childVertretung.findMany({
+      where: {
+        date: args.date,
+        substituteProfile: { userId: args.substituteUserId },
+      },
+      select: {
+        childId: true,
+        startTime: true,
+        endTime: true,
+        child: { select: { firstName: true, lastName: true } },
+      },
+    }),
+    prisma.pendingVertretungRequest.findMany({
+      where: {
+        substituteUserId: args.substituteUserId,
+        date: args.date,
+        kind: PendingRequestKind.VERTRETUNG,
+        awaitingAdminCheck: true,
+      },
+      select: { matchedChildId: true },
+    }),
+  ]);
+  const hidden = new Set(unchecked.map((r) => r.matchedChildId));
+  return blocks.filter((b) => !hidden.has(b.childId));
+}
+
+/**
+ * Whether another Vertretung request of the Schulbegleiter, besides
+ * `exceptId`, stands for the child on the day: assigned by an admin, or
+ * matched on submission. Its entry relies on that day's blocks.
+ */
+export async function hasOtherVertretungRequestForChildDay(
+  args: {
+    childId: string;
+    substituteUserId: string;
+    date: Date;
+    exceptId: string;
+  },
+  db: Db = prisma,
+) {
+  const other = await db.pendingVertretungRequest.findFirst({
+    where: {
+      id: { not: args.exceptId },
+      substituteUserId: args.substituteUserId,
+      kind: PendingRequestKind.VERTRETUNG,
+      status: PendingVertretungStatus.RESOLVED,
+      date: args.date,
+      OR: [
+        { resolvedChildId: args.childId },
+        { resolvedChildId: null, matchedChildId: args.childId },
+      ],
+    },
+    select: { id: true },
+  });
+  return other !== null;
+}
+
+/**
+ * The children the Schulbegleiter supports with a Zuweisung, on any weekday,
+ * with their names: children their own views show them.
+ */
+export async function listOwnAssignedChildren(substituteUserId: string) {
+  return prisma.child.findMany({
+    where: { assignments: { some: { profile: { userId: substituteUserId } } } },
+    select: { id: true, firstName: true, lastName: true },
+  });
+}
+
+/** Whether the Schulbegleiter has Vertretung blocks for the child that day. */
+export async function hasVertretungBlocks(
+  args: { childId: string; substituteUserId: string; date: Date },
+  db: Db = prisma,
+) {
+  const block = await db.childVertretung.findFirst({
     where: {
       childId: args.childId,
       date: args.date,
       substituteProfile: { userId: args.substituteUserId },
-      ...(args.overlapping && {
-        startTime: { lt: args.overlapping.endTime },
-        endTime: { gt: args.overlapping.startTime },
-      }),
     },
     select: { id: true },
   });
+  return block !== null;
 }
 
 export async function getScheduleTimeBlocks(childId: string, weekday: number) {
@@ -438,14 +600,14 @@ export async function insertVertretungWorkEvent(
 // 2026-12-21; old data still has them) carry the id too, but are theirs now
 // and stay.
 export async function findVertretungEntryVersions(
-  args: { userId: string; requestId: string },
+  args: { userId: string; requestId: string; type?: EventType },
   db: Db = prisma,
 ) {
   return db.event.findMany({
     where: {
       requestId: args.requestId,
       userId: args.userId,
-      type: EventType.WORK,
+      type: args.type ?? EventType.WORK,
       deleted: false,
     },
   });
@@ -458,6 +620,7 @@ export async function softDeleteVertretungWorkEvents(
   requestId: string,
   actor: AuditActor,
   db?: Db,
+  reason = "vertretung-withdrawn",
 ) {
   if (events.length === 0) return 0;
   return withTransaction(db, async (tx) => {
@@ -470,7 +633,7 @@ export async function softDeleteVertretungWorkEvents(
       events.map((event) =>
         entryAudit("ENTRY_DELETED", actor, event, {
           mode: "soft",
-          reason: "vertretung-withdrawn",
+          reason,
           requestId,
         }),
       ),

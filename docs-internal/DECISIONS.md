@@ -515,6 +515,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** The limit was there already; only its message was Zod's English default.
 - **Status:** Built in [#572] ([#442]).
 
+### Changing or deleting something already deleted gives a message
+
+- **Date:** 2026-12-22
+- **Decision:** When an admin changes or deletes something that was deleted meanwhile (in another tab or by another admin), nothing changes and the app says so; it never answers with a quiet success or the generic error. The message names what is gone and, in the child's calendar, asks to reload the view: "Zuweisung nicht gefunden. Bitte die Ansicht neu laden.", likewise for a Stundenplan entry, a sick day ("Krankheitstag …") and a Vertretung. The same holds for a record that something new is added to or names: a holiday for a deleted plan ("Ferienplan nicht gefunden."); a Zuweisung, Vertretung, Stundenplan entry, sick day or admin's entry for a deleted child ("Kind nicht gefunden."); a Zuweisung or Vertretung for a deleted Schulbegleiter ("Der ausgewählte Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden."). A Schulbegleiter who withdraws a sick report that an admin deleted meanwhile reads it in their screen's words: "Krankmeldung nicht gefunden oder nicht von Ihnen erstellt." when the report was already gone as the request came in, and "Krankmeldung nicht gefunden. Bitte die Ansicht neu laden." when the admin deletes it at that moment. The check holds until the change is saved, so a deletion at the same moment is caught too. Deleting a child, a holiday plan or a pool that is gone, and changing or deleting a holiday, already answered this way. A change or deletion of a Vertretung waits for a Stundenplan change of the same child, which rewrites the child's Vertretungen, so neither undoes the other (found in review: the Stundenplan change set the old substitute back, or brought a deleted Vertretung back).
+- **Why:** Nothing is lost, but a generic error doesn't tell the admin that someone else changed the data, and a quiet success would hide it.
+- **Status:** Built in [#588] ([#449]); the workshop part of [#449] in #578, schools and cost bearers in #576 ([#417]). A Schulbegleiter's sick report shares the admin's code, so it too says "Kind nicht gefunden." for a child deleted at that moment. Still the generic error: an admin's entry for a Schulbegleiter deleted at that moment (the person is read before the child's lock), and a Schulbegleiter's own new entry for a child deleted at that moment (the timesheet, outside [#449]).
+
 ## 6. Handlungsbedarf and email notifications
 
 ### Handlungsbedarf has a period view and a list of open items
@@ -641,6 +648,18 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Decision:** The audit log records that a note, an absence reason, a support need or a typed child name changed or exists, never its content. A failed sign-in with an unknown email stores no email.
 - **Why:** Free text can hold health data about children.
 - **Status:** Built in [#380] ([#81]). How long the log keeps its records, and whether it may keep sick-day dates and full IP addresses, is open in [#75].
+
+### Server logs write errors without their messages
+
+- **Date:** 2026-12-22
+- **Decision:** The server writes an error as its name, its code and the frames of its stack (for example `PrismaClientKnownRequestError`, `P2002`, `at createUser (…)`), plus its class, status numbers (SMTP, HTTP), Next.js's digest and its causes the same way: never its message or its other fields. The one exception is a `SafeMessageError`, a fixed text the developer wrote for a start-up or configuration error ("S3_BUCKET is not set."), whose message is written.
+  - In the logger this holds for every error in a line, under any key, nested in objects, arrays, class instances and the fields set on a `Map` or `Set`, in what an object's `toJSON` returns (the fields it leaves out stay out), and in a child logger's bindings. The line is read exactly the way `JSON.stringify` and pino's redaction write it, and a line without an error is written as pino would write it without the walk; a generated test checks both. The exceptions are listed in `docs-internal/ARCHITECTURE.md` ("Server logs"): the walk stops after 2,000 objects or 12 levels, a `toJSON` or getter that throws makes its object `"[unreadable]"`, and a `toJSON` that gives a different result on each call may be written differently. Only stack lines shaped like a frame are kept, at most 20, without an email address. A line that logs an error without a message of its own gets a fixed one, never the error's, and values for placeholders in a message are dropped.
+  - Better Auth's own log lines go through the same logger, with its level, its message only when it is words only, and its error; never its other arguments.
+  - On the production server the console is guarded too, because Next.js and better-call print unhandled errors there, past the logger: an error is printed the same way, and where text next to it repeats its message, the message is withheld. A value is read the way the console shows it (symbol keys too), and one printed with `%j` the way JSON writes it.
+  - Business events carry IDs, counts and kinds that say nothing about a person: the event for a new timesheet entry no longer records the entry's type, which said "SICK" for a sick day.
+- **Why:** An error's text can hold personal data: a mail server's refusal names the recipient, Prisma prints the call's arguments, a storage error the object key. In the logger and the console guard, the rule covers every call, also future ones. The stack frames, codes and status numbers are kept so that a line still says where and why it failed, and the digest so that the error page a user reports can be matched to its line; the message is not, also where the stack repeats it.
+- **Open:** text printed to the console without an error next to it is printed as it is, and the console is not guarded in development (see ARCHITECTURE, "Server logs").
+- **Status:** Built in [#574].
 
 ### The admin "Kinder" page loads only what it shows
 
@@ -988,6 +1007,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#435]: https://github.com/coding-for-change/lebenshilfe/issues/435
 [#442]: https://github.com/coding-for-change/lebenshilfe/issues/442
 [#444]: https://github.com/coding-for-change/lebenshilfe/issues/444
+[#449]: https://github.com/coding-for-change/lebenshilfe/issues/449
 [#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
 [#452]: https://github.com/coding-for-change/lebenshilfe/issues/452
 [#453]: https://github.com/coding-for-change/lebenshilfe/issues/453
@@ -1055,6 +1075,8 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568
 [#572]: https://github.com/coding-for-change/lebenshilfe/pull/572
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
+[#574]: https://github.com/coding-for-change/lebenshilfe/pull/574
 [#582]: https://github.com/coding-for-change/lebenshilfe/pull/582
 [#583]: https://github.com/coding-for-change/lebenshilfe/pull/583
 [#586]: https://github.com/coding-for-change/lebenshilfe/pull/586
+[#588]: https://github.com/coding-for-change/lebenshilfe/pull/588

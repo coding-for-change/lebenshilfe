@@ -318,7 +318,7 @@ export const TimesheetFacade = {
   // The actor is the Schulbegleiter writing their own entry.
   async createEvent(actor: AuditActor, input: CreateEventInput) {
     const { userId } = actor;
-    logBusinessEvent("TIMESHEET_CREATED", { userId, type: input.type });
+    logBusinessEvent("TIMESHEET_CREATED", { userId });
     const parsed = CreateEventSchema.parse(input);
     // Work and indirect entries record what happened; only an own sick note
     // may be filed ahead.

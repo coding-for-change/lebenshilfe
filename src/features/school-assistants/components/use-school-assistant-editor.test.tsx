@@ -26,6 +26,9 @@ vi.mock("sonner", () => ({
 import { toast } from "sonner";
 import { useSchoolAssistantEditor } from "./use-school-assistant-editor";
 
+const ZV_NOTE_REQUIRED =
+  "Notiz erforderlich, wenn ZV neu nach Bescheid aktiv ist.";
+
 const PROFILE: SerializedProfile = {
   id: "profile-1",
   userId: "user-1",
@@ -161,6 +164,69 @@ describe("useSchoolAssistantEditor", () => {
     expect(
       await sentAfter({ zvNeuNachBescheid: false, zvNeuNote: "" }),
     ).toEqual({ zvNeuNachBescheid: false, zvNeuNote: null });
+  });
+
+  // "ZV neu nach Bescheid" needs a note, as in the wizard and on the server
+  // (#434). The sheet refuses before sending anything.
+  it.each([
+    [
+      "turning ZV on without a note",
+      { ...PROFILE, zvNeuNachBescheid: false, zvNeuNote: null },
+      { zvNeuNachBescheid: true },
+    ],
+    [
+      "turning ZV on with a blank note",
+      { ...PROFILE, zvNeuNachBescheid: false, zvNeuNote: null },
+      { zvNeuNachBescheid: true, zvNeuNote: "   " },
+    ],
+    ["emptying the note while ZV stays on", PROFILE, { zvNeuNote: " " }],
+  ])("refuses %s, and says so at the note", async (_why, profile, edit) => {
+    const { result } = renderEditor(profile);
+    act(() => result.current.update(edit));
+    expect(result.current.dirty).toBe(true);
+
+    expect(await save(result)).toBe(false);
+
+    expect(updateSchoolAssistant).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(ZV_NOTE_REQUIRED);
+    expect(result.current.errors).toEqual({ zvNeuNote: ZV_NOTE_REQUIRED });
+  });
+
+  it("turning ZV on with a note sends both", async () => {
+    expect(
+      await sentAfter(
+        { zvNeuNachBescheid: true, zvNeuNote: " Bescheid kommt im März " },
+        { ...PROFILE, zvNeuNachBescheid: false, zvNeuNote: null },
+      ),
+    ).toEqual({ zvNeuNachBescheid: true, zvNeuNote: "Bescheid kommt im März" });
+  });
+
+  it("saves other changes of a profile stored with ZV on and no note", async () => {
+    // Saved before the rule applied to edits; the note is asked for only
+    // when ZV or the note changes, as on the server.
+    expect(
+      await sentAfter(
+        { outlook: false },
+        { ...PROFILE, zvNeuNachBescheid: true, zvNeuNote: null },
+      ),
+    ).toEqual({ outlook: false });
+  });
+
+  it("shows the messages only for the profile whose save was refused", async () => {
+    const other = { ...PROFILE, id: "profile-2", zvNeuNachBescheid: false };
+    const { result, rerender } = renderEditor({
+      ...PROFILE,
+      zvNeuNachBescheid: false,
+      zvNeuNote: null,
+    });
+    act(() => result.current.update({ zvNeuNachBescheid: true }));
+    await save(result);
+    expect(result.current.errors).toEqual({ zvNeuNote: ZV_NOTE_REQUIRED });
+
+    rerender({ p: other });
+    act(() => result.current.update({ zvNeuNachBescheid: true }));
+
+    expect(result.current.errors).toEqual({});
   });
 
   it("sends a cleared introduction day as null", async () => {

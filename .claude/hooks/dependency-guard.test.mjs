@@ -811,6 +811,11 @@ describe("other guarded files", () => {
       "        run: node scripts/check-dependency-policy.mjs\n        shell: bash\n";
     const AUDIT_STEP =
       "        run: node scripts/check-advisories.mjs\n        shell: bash\n";
+    // The job's last step since #596.
+    const RUNTIME_STEP =
+      "      - name: Check that CI runs the Node and database that production runs\n";
+    const LAST_STEP =
+      "        run: node scripts/check-runtime-versions.mjs\n        shell: bash\n";
     const NO_OP = 'shell: "true {0}"';
 
     it.each([
@@ -847,6 +852,11 @@ describe("other guarded files", () => {
         AUDIT_STEP,
         `${AUDIT_STEP}\n# note\n        continue-on-error: true\n`,
       ],
+      [
+        "removes the runtime-versions step at the end",
+        `${RUNTIME_STEP}${LAST_STEP}`,
+        "",
+      ],
     ])("asks before an edit that %s", (_, from, to) => {
       expect(CI_YML.split(from)).toHaveLength(2);
       expectAsked(edit(".github/workflows/ci.yml", from, to), what, read);
@@ -854,13 +864,15 @@ describe("other guarded files", () => {
 
     it("lets a check step at the end through", () => {
       expect(CI_YML.split(AUDIT_STEP)).toHaveLength(2);
-      const call = edit(
-        ".github/workflows/ci.yml",
-        AUDIT_STEP,
-        `${AUDIT_STEP}\n      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n`,
-      );
-      expect(hook(call, "default", read)).toBeNull();
-      expect(hook(call, "bypassPermissions", read)).toBeNull();
+      expect(CI_YML.split(LAST_STEP)).toHaveLength(2);
+      const added = `${LAST_STEP}\n      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n`;
+      for (const call of [
+        edit(".github/workflows/ci.yml", LAST_STEP, added),
+        write(".github/workflows/ci.yml", CI_YML.replace(LAST_STEP, added)),
+      ]) {
+        expect(hook(call, "default", read)).toBeNull();
+        expect(hook(call, "bypassPermissions", read)).toBeNull();
+      }
     });
 
     it("asks before a write without the shells", () => {

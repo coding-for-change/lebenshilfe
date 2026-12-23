@@ -17,15 +17,20 @@
 //    can swap in a shell that skips them) and with nothing that could change
 //    what it checks. The workflow may only have the top-level keys in
 //    TOP_LEVEL_KEYS, written plainly, so no `defaults:` (in any YAML
-//    spelling) reaches the audit step.
+//    spelling) reaches the audit step. The job's last step runs
+//    RUNTIME_VERSIONS_COMMAND, which holds .nvmrc, the job's Node, to
+//    production's.
 // 4. In a pull request, the canonical copy may differ from the base branch's
 //    copy of it only by being stricter (see "Stricter is fine" below): steps
 //    added after the job's last step that only run a command; `on:` and
-//    `env:` stay as they are. So a stricter job changes its canonical copy in
-//    the same pull request, and that becomes the floor: a later pull request
-//    that removes the step fails here, also when it changes the canonical
-//    copy back. The one other way is a replacement the code owner approved
-//    (CANONICAL_REPLACEMENTS), which matches only one exact base copy.
+//    `env:` stay as they are. The one other change of a line is
+//    NODE_FROM_NVMRC: the setup-node step reading the Node version from
+//    .nvmrc instead of naming it. So a stricter job changes its canonical
+//    copy in the same pull request, and that becomes the floor: a later pull
+//    request that removes the step fails here, also when it changes the
+//    canonical copy back. Anything else needs a replacement the code owner
+//    approved (CANONICAL_REPLACEMENTS), which matches only one exact base
+//    copy.
 // 5. The repository must not contain an .npmrc or an npm-shrinkwrap.json, in
 //    any folder. npm has well over a hundred settings, and several make
 //    `npm audit` pass with vulnerable packages in the lockfile (offline=true,
@@ -76,6 +81,13 @@ export const AUDIT_JOB = "dependency-audit";
 export const ADVISORY_COMMAND = "node scripts/check-advisories.mjs";
 export const POLICY_COMMAND = "node scripts/check-dependency-policy.mjs";
 export const REQUIRED_RUNS = [ADVISORY_COMMAND, POLICY_COMMAND];
+// The last step of the audit job, added as a stricter change (#596): it holds
+// .nvmrc, from which the audit, test and e2e jobs take their Node, to the Node
+// and database of production (DECISIONS.md, "CI tests what production runs").
+// In the canonical copy it is part of the floor, so no pull request can drop
+// or weaken it.
+export const RUNTIME_VERSIONS_COMMAND =
+  "node scripts/check-runtime-versions.mjs";
 const ADVISORY_ID = /^(GHSA(-[0-9a-z]{4}){3}|CVE-\d{4}-\d{4,})$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const MAX_REVIEW_DAYS = 366;
@@ -118,7 +130,7 @@ export const CANONICAL = {
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
       - name: Check dependency overrides and the audit gate
         run: ${POLICY_COMMAND}
         shell: bash
@@ -126,6 +138,9 @@ export const CANONICAL = {
         env:
           GITHUB_TOKEN: \${{ github.token }}
         run: ${ADVISORY_COMMAND}
+        shell: bash
+      - name: Check that CI runs the Node and database that production runs
+        run: ${RUNTIME_VERSIONS_COMMAND}
         shell: bash`,
 };
 
@@ -157,12 +172,15 @@ export const CANONICAL_REPLACEMENTS = [
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
       - name: Check dependency overrides and the audit gate
         run: node scripts/check-dependency-policy.mjs
         shell: bash
       - name: Audit dependencies (fail on high/critical)
         run: npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true
+        shell: bash
+      - name: Check that CI runs the Node and database that production runs
+        run: node scripts/check-runtime-versions.mjs
         shell: bash`,
     to: `  ${AUDIT_JOB}:
     name: Dependency Vulnerability Audit
@@ -175,7 +193,7 @@ export const CANONICAL_REPLACEMENTS = [
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
       - name: Check dependency overrides and the audit gate
         run: node scripts/check-dependency-policy.mjs
         shell: bash
@@ -183,6 +201,9 @@ export const CANONICAL_REPLACEMENTS = [
         env:
           GITHUB_TOKEN: \${{ github.token }}
         run: node scripts/check-advisories.mjs
+        shell: bash
+      - name: Check that CI runs the Node and database that production runs
+        run: node scripts/check-runtime-versions.mjs
         shell: bash`,
   },
 ];
@@ -746,14 +767,50 @@ export function replacementFor(key, was, now, replacements) {
   );
 }
 
+// The one change of a line, besides being stricter, that the canonical copy
+// of the audit job may make against the base branch's: its setup-node step
+// reads the Node version from .nvmrc (`node-version-file: .nvmrc`) where the
+// base's names one (`node-version: "22"`), at the same place.
+// scripts/check-runtime-versions.mjs holds .nvmrc to the Node of the
+// Dockerfile, so the audit runs the npm of the Node that production runs
+// (DECISIONS.md, "CI tests what production runs"), and a new Node major
+// needs no change to this job. Not back: a version named in the job could
+// drift from production's again. This check has no approval route of its
+// own, so this rule is the whole route; the test and e2e jobs take the same
+// change with a person's approval (KEY_CHANGES in check-quality-gates.mjs).
+export const NODE_FROM_NVMRC = "node-version-file: .nvmrc";
+const NAMED_NODE = /^(\s*)node-version: \S.*$/;
+
+/**
+ * stricterDifference() of the lines `was` (the base branch's canonical copy)
+ * and `now`, where a line of `was` that names the Node version may be
+ * NODE_FROM_NVMRC in `now`, at the same place and indentation.
+ */
+export function differenceReadingNvmrc(was, now, options) {
+  let base = was;
+  for (;;) {
+    const difference = stricterDifference(base, now, options);
+    if (difference === null) return null;
+    const named = NAMED_NODE.exec(base[difference.index] ?? "");
+    if (
+      named === null ||
+      difference.found !== `${named[1]}${NODE_FROM_NVMRC}`
+    ) {
+      return difference;
+    }
+    base = base.with(difference.index, difference.found);
+  }
+}
+
 /**
  * Problems with the canonical copy `canonical` (CANONICAL) against `base`,
  * the CANONICAL of the base branch's copy of this check (`where` names the
- * base): the job may only be the same or stricter (JOB_STRICTER), `on:` and
- * `env:` only the same; only comments, blank lines and the versions of
- * actions aside. A part the base has and this copy lacks fails; a new one is
- * fine. Another change passes only through an approved replacement of
- * `replacements` (replacementFor()), whose record must be complete.
+ * base): the job may only be the same or stricter (JOB_STRICTER), or read
+ * the Node version from .nvmrc (NODE_FROM_NVMRC), `on:` and `env:` only the
+ * same; only comments, blank lines and the versions of actions aside. A part
+ * the base has and this copy lacks fails; a new one is fine. Another change
+ * passes only through an approved replacement of `replacements`
+ * (replacementFor()), whose record must be complete.
  */
 export function checkCanonicalCopy(
   canonical,
@@ -776,11 +833,14 @@ export function checkCanonicalCopy(
       );
       continue;
     }
-    const difference = stricterDifference(
-      canonicalLines(was),
-      canonicalLines(now),
-      key === AUDIT_JOB ? JOB_STRICTER : {},
-    );
+    const difference =
+      key === AUDIT_JOB
+        ? differenceReadingNvmrc(
+            canonicalLines(was),
+            canonicalLines(now),
+            JOB_STRICTER,
+          )
+        : stricterDifference(canonicalLines(was), canonicalLines(now));
     if (difference === null) continue;
     const index = replacementFor(key, was, now, replacements);
     if (index !== -1) {
@@ -789,7 +849,7 @@ export function checkCanonicalCopy(
     }
     const { expected, found, reason } = difference;
     problems.push(
-      `${SELF}: the canonical copy of ${what} is neither the same as on ${where} nor only stricter: expected ${describeLine(expected?.trim() ?? null, "no more lines")}, found ${describeLine(found?.trim() ?? null, "nothing")}${reason === undefined ? "" : ` (${reason})`}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (in the job: ${STRICTER_RULE}). Any other change to it fails here; it needs a replacement approved by the code owner, recorded in CANONICAL_REPLACEMENTS of this check (AGENTS.md, section 7).`,
+      `${SELF}: the canonical copy of ${what} is neither the same as on ${where} nor only stricter: expected ${describeLine(expected?.trim() ?? null, "no more lines")}, found ${describeLine(found?.trim() ?? null, "nothing")}${reason === undefined ? "" : ` (${reason})`}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (in the job: ${STRICTER_RULE}; its setup-node step may also read the Node version from .nvmrc, \`${NODE_FROM_NVMRC}\`, instead of naming it). Any other change to it fails here; it needs a replacement approved by the code owner, recorded in CANONICAL_REPLACEMENTS of this check (AGENTS.md, section 7).`,
     );
   }
   return problems;

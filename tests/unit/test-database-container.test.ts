@@ -93,11 +93,34 @@ const quick = {
 describe("ciMysqlImage", () => {
   // The image is read from ci.yml at run time, so local runs use exactly the
   // MySQL of the CI test job.
+  // Which server and release series it is, scripts/check-runtime-versions.mjs
+  // holds to production's.
   it("reads the pinned MySQL image of the CI test job", () => {
     const workflow = readFileSync(CI_WORKFLOW, "utf8");
     const image = ciMysqlImage(workflow);
-    expect(image).toMatch(/^mysql:8\.0@sha256:[0-9a-f]{64}$/);
+    expect(image).toMatch(
+      /^(?:mysql|percona\/percona-server):\d+\.\d+@sha256:[0-9a-f]{64}$/,
+    );
     expect(workflow).toContain(`        image: ${image}\n`);
+  });
+
+  it("reads Percona Server's image too, and only database images", () => {
+    const workflow = [
+      "jobs:",
+      "  test:",
+      "    services:",
+      "      mysql:",
+      `        image: percona/percona-server:8.4@sha256:${"ef".repeat(32)}`,
+      "      s3:",
+      "        image: rustfs/rustfs:1.0.4",
+      "",
+    ].join("\n");
+    expect(ciMysqlImage(workflow)).toBe(
+      `percona/percona-server:8.4@sha256:${"ef".repeat(32)}`,
+    );
+    expect(ciMysqlImage("jobs:\n  test:\n        image: percona:8.0\n")).toBe(
+      "percona:8.0",
+    );
   });
 
   it("refuses a test job without exactly one MySQL image", () => {

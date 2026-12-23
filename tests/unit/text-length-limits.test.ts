@@ -213,6 +213,7 @@ const FIELDS: Field[] = [
       month: 11,
       supervisorName,
       signaturePngBase64: SIGNATURE,
+      entries: [],
     }),
     path: ["supervisorName"],
     message: NAME,

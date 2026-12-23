@@ -12,15 +12,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { CannotDeleteDialog } from "@/components/cannot-delete-dialog";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { deleteHolidayPlanAction } from "../actions";
 import { holidayPlanInUseError } from "../schemas";
 import type { SerializedHolidayPlan } from "../serialize";
@@ -81,28 +74,12 @@ export function HolidayPlanRowActions({ plan, onOpenDetails }: Props) {
         // decide on which days their children can have direct work. The
         // server refuses it too, also when a school got the plan since the
         // page loaded.
-        <Dialog
+        <CannotDeleteDialog
           open={confirmOpen}
           onOpenChange={setConfirmOpen}
-        >
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Ferienplan kann nicht gelöscht werden</DialogTitle>
-              <DialogDescription>
-                {holidayPlanInUseError(plan.schoolCount)}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setConfirmOpen(false)}
-              >
-                Schließen
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+          title="Ferienplan kann nicht gelöscht werden"
+          reason={holidayPlanInUseError(plan.schoolCount)}
+        />
       ) : (
         <ConfirmDialog
           open={confirmOpen}

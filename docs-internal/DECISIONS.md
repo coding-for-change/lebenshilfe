@@ -408,6 +408,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** A past Vertretung shows what was planned for a day that has passed, and a substitute must not lose a day they cover.
 - **Status:** Built for [#432]. Asking from which date a change applies (today by default) is planned in [#495].
 
+### A Zuweisung or a Stundenplan block ends after it starts
+
+- **Date:** 2026-12-23
+- **Decision:** A Zuweisung and a Stundenplan block end after they start, as an entry does ("Ende muss nach Start liegen."): 22:00–02:00 and 08:00–08:00 are refused when a block is created, and when it is moved, resized or edited. A change is checked like a new block (a weekday from Monday to Sunday, times as "HH:MM", an end up to 24:00), and the block it leaves, the stored times with the changed ones, must end after it starts: moving only the start of 08:00–12:00 to 13:00 is refused. A block's child never changes: a child sent with a change is ignored. A block stored before this rule that doesn't end after its start gets new times with its next change, or that change is refused.
+- **Why:** A change was saved as sent, so a drag could store "25:00" or a block from 13:00 to 12:00, and a Stundenplan change is copied into the child's upcoming Vertretungen.
+- **Status:** Built for [#580].
+
 ### A Vertretung with several blocks is recorded block by block
 
 - **Date:** 2026-12-21
@@ -516,6 +523,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** A Schulbegleiter's weekly hours, in the wizard and the detail sheet, are a number with a decimal comma or point and at most two decimals ("20", "12,5", "7.25"); comma and point both separate the decimals. An empty field means no hours. Anything else is refused, and the stored hours stay: more than two decimals with "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.", by the form and the server; text that is not a number with "Die Stunden pro Woche müssen eine Zahl sein, z. B. 20 oder 12,5.", by the form. The limit stays 168 hours ("Maximal 168 Stunden pro Woche."), also for a number such as "1000" (decided by the developer, 2026-12-23).
 - **Why:** Text that was not a number was saved as the number it started with, or as no hours; and the column keeps two decimals, so a third was rounded without a word ("7,125" saved as 7,13).
 - **Status:** Built in [#578] ([#436]).
+
+### A child's approved hours: read as typed, never saved as "no hours"
+
+- **Date:** 2026-12-23
+- **Decision:** A child's approved direct and indirect hours (in the wizard and in the "Allgemeines" tab) are read like a Schulbegleiter's weekly hours: a number with a decimal comma or point ("80", "12,5", "12.5"), and an empty field means no hours. Text that is not such a number ("--80", "-", "80 Std.") is refused under the field's name ("Die genehmigte direkte Leistung muss eine Zahl sein, z. B. 80 oder 12,5."), and the stored hours stay. Every save checks it: the tab's "Speichern", the "Speichern" of the dialog that asks before an edited sheet closes, and the wizard's last step. The forms keep the old field's rule of whole or half hours ("… muss in ganzen oder halben Stunden angegeben werden, z. B. 80 oder 12,5."), for a changed field only: hours stored before (6,25) stay, and the child's other fields can still be changed. The server refuses more than two decimals ("Stunden dürfen höchstens zwei Nachkommastellen haben."), as many as the column holds; a negative number stays refused ("Stunden dürfen nicht negativ sein."). The fields are text fields: a number field hands over an empty value for text it can't read. Both features read hours with `src/lib/hours-input.ts`.
+- **Why:** The dialog's "Speichern" skipped the browser's check of the number field, which handed over an empty value for "--80": the stored hours were cleared, which "auffüllen" in the Kostenträger export fills up to, and the app said "Änderungen gespeichert.". The dialog also saved quarter hours that the tab refused, and the server rounded a third decimal without a word (6,555 stored as 6,56).
+- **Status:** Built for [#577]. Open: whether a Bescheid can approve quarter hours (6,25). If so, the forms allow two decimals like the weekly hours; the server already does.
 
 ### "Alle" in a child's history should mean the school year
 
@@ -1112,7 +1126,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#572]: https://github.com/coding-for-change/lebenshilfe/pull/572
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
 [#574]: https://github.com/coding-for-change/lebenshilfe/pull/574
+[#577]: https://github.com/coding-for-change/lebenshilfe/issues/577
 [#578]: https://github.com/coding-for-change/lebenshilfe/pull/578
+[#580]: https://github.com/coding-for-change/lebenshilfe/issues/580
 [#581]: https://github.com/coding-for-change/lebenshilfe/pull/581
 [#582]: https://github.com/coding-for-change/lebenshilfe/pull/582
 [#583]: https://github.com/coding-for-change/lebenshilfe/pull/583

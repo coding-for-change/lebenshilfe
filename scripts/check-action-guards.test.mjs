@@ -1893,7 +1893,7 @@ describe("this repository, loosened", () => {
       guardsText: read(GUARDS_FILE),
       tableText: JSON.stringify(table, null, 2),
       base: { label: "HEAD", tableText: read(TABLE_FILE) },
-      today: "2026-12-19",
+      // No `today`: the real table's approvals are checked against the real one.
     });
   };
 

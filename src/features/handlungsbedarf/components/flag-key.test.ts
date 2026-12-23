@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ProblemFlag } from "../schemas";
+import type { ProblemFlag, SbSickNoSubstituteFlag } from "../schemas";
 import { flagKey, withFlagKeys } from "./flag-key";
 
 // The rows of /admin/handlungsbedarf are keyed by what an item is about, not
@@ -8,14 +8,16 @@ import { flagKey, withFlagKeys } from "./flag-key";
 
 const child = { childId: "child-1", childName: "Mia Beispiel" };
 
+const SICK: SbSickNoSubstituteFlag = {
+  kind: "SB_SICK_NO_SUBSTITUTE",
+  date: "2026-12-21",
+  ...child,
+  sbUserId: "user-1",
+  sbName: "Anna Adler",
+};
+
 const ONE_OF_EACH: ProblemFlag[] = [
-  {
-    kind: "SB_SICK_NO_SUBSTITUTE",
-    date: "2026-12-21",
-    ...child,
-    sbUserId: "user-1",
-    sbName: "Anna Adler",
-  },
+  SICK,
   {
     kind: "SUBSTITUTE_ALSO_SICK",
     date: "2026-12-21",
@@ -99,13 +101,12 @@ describe("flagKey", () => {
   });
 
   it("differs for another child, day or Schulbegleiter", () => {
-    const sick = ONE_OF_EACH[0];
     expect(
       new Set([
-        flagKey(sick),
-        flagKey({ ...sick, childId: "child-2" }),
-        flagKey({ ...sick, date: "2026-12-22" }),
-        flagKey({ ...sick, sbUserId: "user-9" } as ProblemFlag),
+        flagKey(SICK),
+        flagKey({ ...SICK, childId: "child-2" }),
+        flagKey({ ...SICK, date: "2026-12-22" }),
+        flagKey({ ...SICK, sbUserId: "user-9" }),
       ]).size,
     ).toBe(4);
   });

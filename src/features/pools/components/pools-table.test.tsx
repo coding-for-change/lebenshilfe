@@ -657,14 +657,21 @@ describe("PoolsTable: each opening starts afresh", () => {
   });
 
   it("shows each pool's saved values, and drops what was not saved when it opens again", async () => {
-    const { user } = renderPoolsPage();
+    const nordWithAnna = { ...NORD, assistants: [anna], assistantCount: 1 };
+    const { user } = renderPoolsPage({ data: [nordWithAnna, SUED] });
 
     let sheet = await openDetails(user, "Pool Nord");
     const name = within(sheet).getByLabelText("Name");
     expect(name).toHaveValue("Pool Nord");
+    expect(within(sheet).getByText("Anna Schulz")).toBeInTheDocument();
     await user.clear(name);
     await user.type(name, "Pool Nordost");
     await addChild(user, sheet, "Tom Weber");
+    await user.click(
+      within(sheet).getByRole("button", { name: "Schulbegleiter" }),
+    );
+    await user.click(await screen.findByRole("option", { name: /Jan Vogel/ }));
+    expect(within(sheet).getByText("Jan Vogel")).toBeInTheDocument();
     expect(
       within(sheet).getByRole("button", { name: "Speichern" }),
     ).toBeEnabled();
@@ -675,11 +682,15 @@ describe("PoolsTable: each opening starts afresh", () => {
     expect(within(sheet).getByLabelText("Name")).toHaveValue("Pool Süd");
     expect(within(sheet).getByText("Ben Adler")).toBeInTheDocument();
     expect(within(sheet).queryByText("Tom Weber")).toBeNull();
+    expect(within(sheet).queryByText("Anna Schulz")).toBeNull();
+    expect(within(sheet).queryByText("Jan Vogel")).toBeNull();
     await user.keyboard("{Escape}");
 
     sheet = await openDetails(user, "Pool Nord");
     expect(within(sheet).getByLabelText("Name")).toHaveValue("Pool Nord");
     expect(within(sheet).queryByText("Tom Weber")).toBeNull();
+    expect(within(sheet).getByText("Anna Schulz")).toBeInTheDocument();
+    expect(within(sheet).queryByText("Jan Vogel")).toBeNull();
     expect(
       within(sheet).getByRole("button", { name: "Speichern" }),
     ).toBeDisabled();

@@ -73,6 +73,79 @@ async function lockableNow(lock: (tx: Db) => Promise<unknown>) {
   );
 }
 
+/** Whether the entry's row is free (lockableNow). */
+const entryLockable = (id: string) =>
+  lockableNow(
+    (tx) =>
+      tx.$queryRaw`SELECT id FROM event WHERE id = ${id} FOR UPDATE NOWAIT`,
+  );
+
+/** Whether the person's profile is free (lockableNow). */
+const profileLockable = (id: string) =>
+  lockableNow(
+    (tx) =>
+      tx.$queryRaw`SELECT id FROM school_assistant_profile WHERE id = ${id} FOR UPDATE NOWAIT`,
+  );
+
+/** Whether the person's user row is free (lockableNow). */
+const userLockable = (id: string) =>
+  lockableNow(
+    (tx) =>
+      tx.$queryRaw`SELECT id FROM \`user\` WHERE id = ${id} FOR UPDATE NOWAIT`,
+  );
+
+/**
+ * An admin's change of an existing entry (runInEntryTransaction) in each of
+ * the entry's places: for a child, in a pool, or neither (a sick day).
+ */
+const CHANGES: {
+  what: string;
+  place: "child" | "pool" | null;
+  entry: (
+    userId: string,
+  ) => Promise<{ id: string; childId: string | null; poolId: string | null }>;
+  change: (id: string, version: string) => Promise<ActionResult<unknown>>;
+}[] = [
+  {
+    what: "an edit of an entry for a child",
+    place: "child",
+    entry: async (userId) =>
+      signedEntry({
+        userId,
+        childId: (await createChild()).id,
+        date: MONDAY,
+      }),
+    change: (id, version) =>
+      updateWorkEventAsAdminAction(id, { version, endTime: "11:00" }),
+  },
+  {
+    what: "an edit of pool work",
+    place: "pool",
+    entry: async (userId) =>
+      signedEntry({
+        userId,
+        poolId: (await createPool()).id,
+        date: MONDAY,
+      }),
+    change: (id, version) =>
+      updateWorkEventAsAdminAction(id, { version, endTime: "11:00" }),
+  },
+  {
+    what: "an edit of a sick day",
+    place: null,
+    entry: (userId) =>
+      signedEntry({
+        userId,
+        type: EventType.SICK,
+        date: MONDAY,
+        startTime: null,
+        endTime: null,
+      }),
+    change: (id, version) =>
+      updateSickDayAsAdminAction(id, { version, date: "2026-11-03" }),
+  },
+];
+
 /**
  * Starts `act`, lets the deletion of the Schulbegleiter `profileId` take its
  * first locks before it, waits until `act` waits for them, and then lets
@@ -151,56 +224,17 @@ describeDb(
     });
 
     // Each change of an existing entry (runInEntryTransaction) takes the
-    // entry's child or pool, then the person's profile, and only then the
-    // entry. Here the deletion's first lock, the profile, is held: the change
-    // waits for it without holding the entry, which the deletion would need.
-    describe("takes the person's profile before the entry", () => {
-      it.each<{
-        what: string;
-        entry: (userId: string) => Promise<{ id: string }>;
-        change: (id: string, version: string) => Promise<ActionResult<unknown>>;
-      }>([
-        {
-          what: "an edit of an entry for a child",
-          entry: async (userId) =>
-            signedEntry({
-              userId,
-              childId: (await createChild()).id,
-              date: MONDAY,
-            }),
-          change: (id, version) =>
-            updateWorkEventAsAdminAction(id, { version, endTime: "11:00" }),
-        },
-        {
-          what: "an edit of pool work",
-          entry: async (userId) =>
-            signedEntry({
-              userId,
-              poolId: (await createPool()).id,
-              date: MONDAY,
-            }),
-          change: (id, version) =>
-            updateWorkEventAsAdminAction(id, { version, endTime: "11:00" }),
-        },
-        {
-          what: "an edit of a sick day",
-          entry: (userId) =>
-            signedEntry({
-              userId,
-              type: EventType.SICK,
-              date: MONDAY,
-              startTime: null,
-              endTime: null,
-            }),
-          change: (id, version) =>
-            updateSickDayAsAdminAction(id, { version, date: "2026-11-03" }),
-        },
-      ])("$what", async ({ entry: makeEntry, change }) => {
+    // entry's child or pool, then the person's profile, then their user row,
+    // and only then the entry. Here the deletion's first lock, the profile,
+    // is held: the change waits for it without holding the user row or the
+    // entry, which the deletion takes next.
+    describe("takes the person's profile before the user row and the entry", () => {
+      it.each(CHANGES)("$what", async ({ entry: makeEntry, change }) => {
         const { user: sb, profile } = await createSchoolAssistant();
         const entry = await makeEntry(sb.id);
         const version = await shownVersion(entry.id);
         actAs(admin);
-        let entryFree: boolean | undefined;
+        let free: { user: boolean; entry: boolean } | undefined;
 
         const { outcome, result } = await whileHeld(
           (tx) =>
@@ -208,18 +242,62 @@ describeDb(
           () => change(entry.id, version),
           {
             whileWaiting: async () => {
-              entryFree = await lockableNow(
-                (tx) =>
-                  tx.$queryRaw`SELECT id FROM event WHERE id = ${entry.id} FOR UPDATE NOWAIT`,
-              );
+              free = {
+                user: await userLockable(sb.id),
+                entry: await entryLockable(entry.id),
+              };
             },
           },
         );
 
         expect(outcome).toBe("waiting");
-        expect(entryFree).toBe(true);
+        expect(free).toEqual({ user: true, entry: true });
         ok(result);
       });
+    });
+
+    // The other half of the order: the entry's child, or for pool work its
+    // pool, comes before the person. The Schulbegleiter's own writes take the
+    // child or pool, then their profile and user row
+    // (runInOwnEntryTransaction): a change that took the user row first and
+    // then waited for the child would wait in a circle with an own write for
+    // that child, and MySQL would cancel one of the two. Here the child's or
+    // the pool's row is held: the change waits for it holding nothing of the
+    // person's, and no entry.
+    describe("takes the child or pool before the person", () => {
+      it.each(CHANGES.filter(({ place }) => place !== null))(
+        "$what",
+        async ({ place, entry: makeEntry, change }) => {
+          const { user: sb, profile } = await createSchoolAssistant();
+          const entry = await makeEntry(sb.id);
+          const version = await shownVersion(entry.id);
+          actAs(admin);
+          let free:
+            | { profile: boolean; user: boolean; entry: boolean }
+            | undefined;
+
+          const { outcome, result } = await whileHeld(
+            (tx) =>
+              place === "child"
+                ? tx.$queryRaw`SELECT id FROM child WHERE id = ${entry.childId} FOR UPDATE`
+                : tx.$queryRaw`SELECT id FROM pool WHERE id = ${entry.poolId} FOR UPDATE`,
+            () => change(entry.id, version),
+            {
+              whileWaiting: async () => {
+                free = {
+                  profile: await profileLockable(profile.id),
+                  user: await userLockable(sb.id),
+                  entry: await entryLockable(entry.id),
+                };
+              },
+            },
+          );
+
+          expect(outcome).toBe("waiting");
+          expect(free).toEqual({ profile: true, user: true, entry: true });
+          ok(result);
+        },
+      );
     });
 
     // A Stundenplan change rewrites the child's upcoming Vertretungen on its

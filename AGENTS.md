@@ -127,6 +127,7 @@ Setup and the dev server are in the [README](README.md#local-setup): `npm ci`, `
 - `node scripts/check-changed-coverage.mjs --base origin/main --min 80`: at least 80% of the changed lines are covered. Run it after `npm run test:coverage`.
 - `node scripts/check-quality-gates.mjs --base origin/main --test-report coverage/test-report.json`: no test gate was weakened, and every test ran.
 - `node scripts/check-dependency-policy.mjs`: every npm override is approved, the audit job is unchanged, and there is no `.npmrc` or `npm-shrinkwrap.json`.
+- `node scripts/check-runtime-versions.mjs`: CI runs the Node and the database that production runs: `.nvmrc` names the Node major of the `Dockerfile` (and of `@types/node`), every setup-node step reads `.nvmrc`, and every database image runs the server and release series that `docs-internal/ARCHITECTURE.md` names for production.
 - `node scripts/check-action-guards.mjs --base origin/main`: every Server Action starts with its listed guard, and no entry got weaker without an approval.
 - `node scripts/check-action-calls.mjs`: client code calls every Server Action through `runAction()`.
 - `node scripts/check-admin-page-guards.mjs`: every page under `src/app/admin` checks admin access itself.

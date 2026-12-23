@@ -13,7 +13,16 @@
 // Node. .nvmrc names the major for everything but the Dockerfile, which keeps
 // its own pinned tag and digest (Dependabot updates them there):
 // 1. .nvmrc holds a major version only, such as `26`.
-// 2. Every `FROM node:…` line of the Dockerfile has that major.
+// 2. Production runs the last stage of the Dockerfile, so that stage starts
+//    from a `node:` image with that major, itself or through an earlier stage
+//    it builds on (`FROM builder AS runner`). Every other `node:` image of the
+//    Dockerfile has that major too: those stages install the dependencies and
+//    build the app that production runs. Earlier stages may start from other
+//    images (`FROM alpine:3.22 AS certs`), which are not compared: the check
+//    cannot tell which Node such an image has, and for the same reason the
+//    last stage must not start from one (distroless `nodejs22`, Alpine with
+//    `apk add nodejs`). A FROM line the check cannot read fails, such as an
+//    image from a build argument (`FROM ${NODE}`) or a line split with `\`.
 // 3. Every actions/setup-node step of the workflows reads it
 //    (`node-version-file: .nvmrc` in its `with:`), and no workflow names a
 //    Node version itself (`node-version:`).
@@ -68,7 +77,18 @@ export const SERVERS = [...new Set(Object.values(DATABASE_IMAGES))];
 // The production line of ARCHITECTURE.md, on a line of its own.
 const PRODUCTION_LINE = /^Production database: (.+?) (\S+?)\.?[ \t]*$/gm;
 const SERIES = /^(\d+\.\d+)(?:[.-]|$)/;
-const FROM = /^\s*FROM\s+(?:--\S+\s+)*(\S+)/i;
+// A FROM instruction of the Dockerfile.
+const FROM = /^\s*FROM(?:\s|$)/i;
+// One the check can read: flags, the image (or an earlier stage) written out,
+// and an optional stage name, all on one line. Docker allows no comment after
+// it, and a build argument (`${NODE}`) or a `\` at the end fails to match.
+const FROM_READABLE =
+  /^\s*FROM\s+(?:--\S+\s+)*([A-Za-z0-9][\w./:@-]*)(?:\s+AS\s+[A-Za-z][\w.-]*)?\s*$/i;
+// The stage's name, also on a line the check cannot read otherwise.
+const STAGE_NAME = /\sAS\s+([A-Za-z][\w.-]*)\s*$/i;
+// The first word after the flags, to tell a build argument in the message.
+const FROM_IMAGE = /^\s*FROM\s+(?:--\S+\s+)*([^\s-]\S*)?/i;
+const NODE_MAJOR = /^(\d+)(?:[.-]|$)/;
 const SETUP_NODE =
   /^(\s*)(- )?uses:\s*["']?actions\/setup-node(?:@[^\s"'#]*)?["']?\s*(?:#.*)?$/;
 const HARD_CODED_NODE = /^\s*(?:- )?["']?node-version["']?\s*:/;
@@ -133,39 +153,81 @@ export function readNvmrc(text) {
   return { major: Number(value) };
 }
 
-/** The `FROM node:…` lines of a Dockerfile: { line, image, major (null without one) }. */
-export function dockerfileNodeImages(dockerfile) {
-  return dockerfile.split("\n").flatMap((text, index) => {
-    const match = FROM.exec(text);
-    if (match === null) return [];
-    const { repository, tag } = parseImage(match[1]);
-    if (repository !== "node") return [];
-    const major = /^(\d+)(?:[.-]|$)/.exec(tag ?? "")?.[1];
-    return [
-      {
-        line: index + 1,
-        image: match[1],
-        major: major === undefined ? null : Number(major),
-      },
-    ];
+/**
+ * The stages of a Dockerfile, one for each FROM line: { line, from (the
+ * line), image (as written, null when the check cannot read the line), name
+ * (after AS, in lower case, or null), fromStage (the name of the earlier stage
+ * that `image` names, or null), base (the image the stage starts from: that
+ * of the earlier stage it names, null when the check cannot read it) }.
+ */
+export function dockerfileStages(dockerfile) {
+  const stages = [];
+  dockerfile.split("\n").forEach((text, index) => {
+    if (!FROM.test(text)) return;
+    const image = FROM_READABLE.exec(text)?.[1] ?? null;
+    // Docker reads a FROM that names an earlier stage as that stage.
+    const earlier =
+      image === null
+        ? undefined
+        : stages.find((stage) => stage.name === image.toLowerCase());
+    stages.push({
+      line: index + 1,
+      from: text.trim(),
+      image,
+      name: STAGE_NAME.exec(text)?.[1].toLowerCase() ?? null,
+      fromStage: earlier?.name ?? null,
+      base: earlier === undefined ? image : earlier.base,
+    });
   });
+  return stages;
 }
 
-/** Problems with the Node images of the Dockerfile (`text`) against the major of .nvmrc. */
+/**
+ * Problems with the Node of the Dockerfile (`text`) against the major of
+ * .nvmrc: a FROM line the check cannot read, a `node:` image with another
+ * major or none, and a last stage (the image production runs) that does not
+ * start from a `node:` image.
+ */
 export function dockerfileProblems(text, major) {
-  const images = dockerfileNodeImages(text);
-  if (images.length === 0) {
-    return [
-      `${DOCKERFILE} has no \`FROM node:<major>…\` line, so this check cannot tell which Node production runs.`,
-    ];
+  const stages = dockerfileStages(text);
+  const cannotTell = "so this check cannot tell which Node production runs";
+  if (stages.length === 0) {
+    return [`${DOCKERFILE} has no FROM line, ${cannotTell}.`];
   }
-  return images
-    .filter((image) => image.major !== major)
-    .map((image) =>
-      image.major === null
-        ? `${DOCKERFILE}:${image.line}: \`${image.image}\` names no Node major in its tag; use a tag that starts with it, such as node:${major}-alpine.`
-        : `${DOCKERFILE}:${image.line}: production runs Node ${image.major} (\`${image.image}\`), but ${NVMRC} says ${major}. Change both in the same pull request, so that CI tests the Node that production runs.`,
+  const problems = [];
+  for (const stage of stages) {
+    const at = `${DOCKERFILE}:${stage.line}`;
+    if (stage.image === null) {
+      const written = FROM_IMAGE.exec(stage.from)?.[1] ?? "";
+      problems.push(
+        written.includes("$")
+          ? `${at}: \`${stage.from}\` takes its image from a build argument, ${cannotTell}. Name the image itself, such as \`FROM node:${major}-alpine\`.`
+          : `${at}: cannot read \`${stage.from}\`, ${cannotTell}. Write it on one line as \`FROM [--platform=…] <image> [AS <name>]\`, such as \`FROM node:${major}-alpine AS runner\`.`,
+      );
+      continue;
+    }
+    // A stage that builds on an earlier one has that stage's image, checked there.
+    if (stage.fromStage !== null) continue;
+    const { repository, tag } = parseImage(stage.image);
+    if (repository !== "node") continue;
+    const found = NODE_MAJOR.exec(tag ?? "")?.[1];
+    if (found === undefined) {
+      problems.push(
+        `${at}: \`${stage.image}\` names no Node major in its tag; use a tag that starts with it, such as node:${major}-alpine.`,
+      );
+    } else if (Number(found) !== major) {
+      problems.push(
+        `${at}: production runs Node ${found} (\`${stage.image}\`), but ${NVMRC} says ${major}. Change both in the same pull request, so that CI tests the Node that production runs.`,
+      );
+    }
+  }
+  const last = stages.at(-1);
+  if (last.base !== null && parseImage(last.base).repository !== "node") {
+    problems.push(
+      `${DOCKERFILE}:${last.line}: production runs the last stage (\`${last.from}\`), which starts from \`${last.base}\`, not from a node image, ${cannotTell}. Start it from node:${major}, such as node:${major}-alpine, or from a stage that does.`,
     );
+  }
+  return problems;
 }
 
 /**

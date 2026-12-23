@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ARCHITECTURE,
   databaseOf,
-  dockerfileNodeImages,
+  dockerfileStages,
   e2eDatabaseImages,
   lowestMajor,
   main,
@@ -400,10 +400,18 @@ describe("Node", () => {
     ).toEqual([
       "Dockerfile:1: `node:lts-alpine` names no Node major in its tag; use a tag that starts with it, such as node:26-alpine.",
     ]);
+    expect(problems(check({ Dockerfile: "FROM node AS runner\n" }))).toEqual([
+      "Dockerfile:1: `node` names no Node major in its tag; use a tag that starts with it, such as node:26-alpine.",
+    ]);
     expect(
       problems(check({ Dockerfile: "FROM alpine:3.22\nFROM deps\n" })),
     ).toEqual([
-      "Dockerfile has no `FROM node:<major>…` line, so this check cannot tell which Node production runs.",
+      "Dockerfile:2: production runs the last stage (`FROM deps`), which starts from `deps`, not from a node image, so this check cannot tell which Node production runs. Start it from node:26, such as node:26-alpine, or from a stage that does.",
+    ]);
+    expect(
+      problems(check({ Dockerfile: "# No image yet.\nRUN echo\n" })),
+    ).toEqual([
+      "Dockerfile has no FROM line, so this check cannot tell which Node production runs.",
     ]);
     expect(problems(check({ Dockerfile: null }))).toEqual([
       "Dockerfile is missing, so this check cannot tell which Node production runs.",
@@ -440,6 +448,116 @@ describe("Node", () => {
     expect(
       check({ "package.json": packageJson({ devDependencies: {} }) }).code,
     ).toBe(0);
+  });
+});
+
+// Production runs the last stage of the Dockerfile (line 8 of DOCKERFILE).
+describe("the Dockerfile's stages", () => {
+  const RUNNER = `FROM node:26-alpine@${DIGEST} AS runner`;
+  const withRunner = (runner) => DOCKERFILE.replace(RUNNER, runner);
+  const lastStage = (line, from, base) =>
+    `Dockerfile:${line}: production runs the last stage (\`${from}\`), which starts from \`${base}\`, not from a node image, so this check cannot tell which Node production runs. Start it from node:26, such as node:26-alpine, or from a stage that does.`;
+  const unreadable = (line, from) =>
+    `Dockerfile:${line}: cannot read \`${from}\`, so this check cannot tell which Node production runs. Write it on one line as \`FROM [--platform=…] <image> [AS <name>]\`, such as \`FROM node:26-alpine AS runner\`.`;
+  const fromBuildArgument = (line, from) =>
+    `Dockerfile:${line}: \`${from}\` takes its image from a build argument, so this check cannot tell which Node production runs. Name the image itself, such as \`FROM node:26-alpine\`.`;
+
+  it.each([
+    [
+      "a distroless Node",
+      "FROM gcr.io/distroless/nodejs22-debian12 AS runner",
+      "gcr.io/distroless/nodejs22-debian12",
+    ],
+    [
+      "Alpine with Node from apk",
+      "FROM alpine:3.21 AS runner\nRUN apk add --no-cache nodejs",
+      "alpine:3.21",
+    ],
+    ["an empty image", "FROM scratch AS runner", "scratch"],
+  ])(
+    "fails when the last stage starts from %s, though the build stages run node:26",
+    (_, runner, base) => {
+      const result = check({ Dockerfile: withRunner(runner) });
+      expect(result.code).toBe(1);
+      expect(problems(result)).toEqual([
+        lastStage(8, runner.split("\n")[0], base),
+      ]);
+    },
+  );
+
+  it("fails on a FROM that takes its image from a build argument, in any stage", () => {
+    const runner = "ARG NODE=node:26-alpine\nFROM ${NODE} AS runner";
+    expect(problems(check({ Dockerfile: withRunner(runner) }))).toEqual([
+      fromBuildArgument(9, "FROM ${NODE} AS runner"),
+    ]);
+    const deps = DOCKERFILE.replace(
+      `FROM node:26-alpine@${DIGEST} AS deps`,
+      "ARG MAJOR=26\nFROM --platform=$BUILDPLATFORM node:${MAJOR}-alpine AS deps",
+    );
+    expect(problems(check({ Dockerfile: deps }))).toEqual([
+      fromBuildArgument(
+        3,
+        "FROM --platform=$BUILDPLATFORM node:${MAJOR}-alpine AS deps",
+      ),
+    ]);
+    // The last stage builds on a stage the check cannot read: one problem.
+    const base =
+      "ARG NODE=node:22-alpine\nFROM ${NODE} AS base\nFROM base AS runner";
+    expect(problems(check({ Dockerfile: withRunner(base) }))).toEqual([
+      fromBuildArgument(9, "FROM ${NODE} AS base"),
+    ]);
+  });
+
+  it.each([
+    [
+      "split over two lines",
+      "FROM \\\n    node:26-alpine AS runner",
+      "FROM \\",
+    ],
+    [
+      "with a comment after it",
+      "FROM node:26-alpine AS runner # the image production runs",
+      "FROM node:26-alpine AS runner # the image production runs",
+    ],
+    ["without an image", "FROM", "FROM"],
+    [
+      "with a flag only",
+      "FROM --platform=linux/amd64",
+      "FROM --platform=linux/amd64",
+    ],
+  ])("fails on a FROM line %s, naming the line", (_, runner, from) => {
+    const result = check({ Dockerfile: withRunner(runner) });
+    expect(result.code).toBe(1);
+    expect(problems(result)).toEqual([unreadable(8, from)]);
+  });
+
+  it("passes with an earlier stage on another image and a last stage that builds on a node:26 stage", () => {
+    const certs = `FROM alpine:3.22@${DIGEST} AS certs\nRUN apk add --no-cache ca-certificates\n`;
+    const result = check({
+      Dockerfile: `${certs}${withRunner("FROM Builder AS runner")}COPY --from=certs /etc/ssl/certs /etc/ssl/certs\n# FROM node:22-alpine AS runner\n`,
+    });
+    expect(result.err).toBe("");
+    expect(result.code).toBe(0);
+
+    // The last stage builds on the other image: refused.
+    expect(
+      problems(
+        check({ Dockerfile: `${certs}${withRunner("FROM certs AS runner")}` }),
+      ),
+    ).toEqual([lastStage(10, "FROM certs AS runner", `alpine:3.22@${DIGEST}`)]);
+    // A build stage on another Node: refused, though the last stage is right.
+    expect(
+      problems(
+        check({
+          Dockerfile: DOCKERFILE.replace(
+            `node:26-alpine@${DIGEST} AS builder`,
+            "node:22-alpine AS builder",
+          ),
+        }),
+      ),
+    ).toEqual([
+      "Dockerfile:5: production runs Node 22 (`node:22-alpine`), but .nvmrc says 26. Change both in the same pull request, so that CI tests the Node that production runs.",
+    ]);
   });
 });
 
@@ -608,20 +726,71 @@ describe("reading image references and versions", () => {
     expect(databaseOf("rustfs/rustfs:1.0.4")).toBeNull();
   });
 
-  it("dockerfileNodeImages() reads FROM lines with flags and registries, not stages or other images", () => {
+  it("dockerfileStages() reads FROM lines with flags, registries and stage names, and no other lines", () => {
+    const platform =
+      "FROM --platform=$BUILDPLATFORM docker.io/library/node:26.3-alpine AS deps";
     expect(
-      dockerfileNodeImages(
+      dockerfileStages(
         [
-          "FROM --platform=$BUILDPLATFORM docker.io/library/node:26.3-alpine AS deps",
-          "from node:26 as builder",
-          "FROM deps AS runner",
+          platform,
+          "from node:26 as Builder",
+          "FROM DEPS AS runner",
           "FROM alpine:3.22",
           "COPY --from=node:24 /usr/local/bin/node /node",
+          "# FROM node:22 AS old",
+          "  FROM ${NODE} AS later",
+          "FROM later",
         ].join("\n"),
       ),
     ).toEqual([
-      { line: 1, image: "docker.io/library/node:26.3-alpine", major: 26 },
-      { line: 2, image: "node:26", major: 26 },
+      {
+        line: 1,
+        from: platform,
+        image: "docker.io/library/node:26.3-alpine",
+        name: "deps",
+        fromStage: null,
+        base: "docker.io/library/node:26.3-alpine",
+      },
+      {
+        line: 2,
+        from: "from node:26 as Builder",
+        image: "node:26",
+        name: "builder",
+        fromStage: null,
+        base: "node:26",
+      },
+      {
+        line: 3,
+        from: "FROM DEPS AS runner",
+        image: "DEPS",
+        name: "runner",
+        fromStage: "deps",
+        base: "docker.io/library/node:26.3-alpine",
+      },
+      {
+        line: 4,
+        from: "FROM alpine:3.22",
+        image: "alpine:3.22",
+        name: null,
+        fromStage: null,
+        base: "alpine:3.22",
+      },
+      {
+        line: 7,
+        from: "FROM ${NODE} AS later",
+        image: null,
+        name: "later",
+        fromStage: null,
+        base: null,
+      },
+      {
+        line: 8,
+        from: "FROM later",
+        image: "later",
+        name: null,
+        fromStage: "later",
+        base: null,
+      },
     ]);
   });
 

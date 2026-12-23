@@ -35,6 +35,7 @@ import {
   signedEntry,
   shownVersion,
   shownEntries,
+  asShown,
 } from "./helpers";
 
 // A Schulbegleiter's own entries (sick days, indirect service, pool work) and
@@ -509,12 +510,14 @@ describeDb("timesheet entries", () => {
         }),
       ).rejects.toThrow("not signed in");
       await expect(
-        submitMonthlyReportAction({
-          year: 2026,
-          month: 11,
-          supervisorName: "Lehrkraft",
-          signaturePngBase64: SIGNATURE,
-        }),
+        submitMonthlyReportAction(
+          await asShown(sb.id, {
+            year: 2026,
+            month: 11,
+            supervisorName: "Lehrkraft",
+            signaturePngBase64: SIGNATURE,
+          }),
+        ),
       ).rejects.toThrow("not signed in");
 
       expect(
@@ -555,12 +558,14 @@ describeDb("timesheet entries", () => {
         vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
         try {
           actAs(sb);
-          const result = await submitMonthlyReportAction({
-            year: 2026,
-            month,
-            supervisorName: "Lehrkraft",
-            signaturePngBase64: SIGNATURE,
-          });
+          const result = await submitMonthlyReportAction(
+            await asShown(sb.id, {
+              year: 2026,
+              month,
+              supervisorName: "Lehrkraft",
+              signaturePngBase64: SIGNATURE,
+            }),
+          );
           if (allowed) {
             ok(result);
             expect(await prisma.monthlyReport.count()).toBe(1);
@@ -592,15 +597,19 @@ describeDb("timesheet entries", () => {
           signaturePngBase64: SIGNATURE,
         };
         // The last day of November.
-        expect(await submitMonthlyReportAction(november)).toEqual({
+        expect(
+          await submitMonthlyReportAction(await asShown(sb.id, november)),
+        ).toEqual({
           ok: false,
           error:
             "Der Monat ist noch nicht abgeschlossen und kann erst nach Monatsende übergeben werden.",
         });
 
         vi.setSystemTime(new Date("2026-12-01T12:00:00.000Z"));
-        ok(await submitMonthlyReportAction(november));
-        expect(await submitMonthlyReportAction(november)).toEqual({
+        ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
+        expect(
+          await submitMonthlyReportAction(await asShown(sb.id, november)),
+        ).toEqual({
           ok: false,
           error: "Monat bereits freigegeben.",
         });
@@ -652,7 +661,9 @@ describeDb("timesheet entries", () => {
       actAs(sb);
       const before = await databaseSnapshot();
 
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error:
           "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfen Sie sie zuerst.",
@@ -671,7 +682,9 @@ describeDb("timesheet entries", () => {
       });
       actAs(sb);
 
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error:
           "Es gibt noch 2 offene Korrekturen in diesem Monat. Bitte prüfen Sie sie zuerst.",
@@ -689,7 +702,7 @@ describeDb("timesheet entries", () => {
         }),
       );
 
-      ok(await submitMonthlyReportAction(november));
+      ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
 
       expect(
         await prisma.monthlyReport.findMany({
@@ -704,7 +717,7 @@ describeDb("timesheet entries", () => {
       await openCorrection(other.id);
       actAs(sb);
 
-      ok(await submitMonthlyReportAction(november));
+      ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
 
       expect(await prisma.monthlyReport.count()).toBe(1);
     });
@@ -727,7 +740,9 @@ describeDb("timesheet entries", () => {
           await openEntries("2026-11-01", "2026-11-30");
           actAs(sb);
 
-          expect(await submitMonthlyReportAction(november)).toEqual({
+          expect(
+            await submitMonthlyReportAction(await asShown(sb.id, november)),
+          ).toEqual({
             ok: false,
             error:
               "Es gibt noch 2 offene Korrekturen in diesem Monat. Bitte prüfen Sie sie zuerst.",
@@ -739,7 +754,7 @@ describeDb("timesheet entries", () => {
           await openEntries("2026-10-31", "2026-12-01");
           actAs(sb);
 
-          ok(await submitMonthlyReportAction(november));
+          ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
 
           expect(await prisma.monthlyReport.count()).toBe(1);
         });

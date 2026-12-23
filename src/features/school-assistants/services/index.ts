@@ -10,6 +10,9 @@ import {
 } from "@/generated/prisma";
 import { recordAudit, type AuditActor, type AuditDetails } from "@/lib/audit";
 
+/** The transaction client the facade hands back to these services. */
+export type { Db };
+
 export type ProfileWithAttendances = Prisma.SchoolAssistantProfileGetPayload<{
   include: { attendances: { include: { workshop: true } }; pool: true };
 }>;
@@ -43,13 +46,47 @@ type ProfileFields = {
   introductionDay: Date | null;
 };
 
-export async function createProfileWithAttendances(args: {
-  email: string;
-  name: string;
-  fields: ProfileFields;
-  attendances: Array<{ workshopId: string; attendedOn: Date }>;
-}) {
-  return prisma.schoolAssistantProfile.create({
+/**
+ * The profile `id` as it is now, locked until the transaction ends (SELECT …
+ * FOR UPDATE), or null when there is none. Two changes of one profile at the
+ * same moment run one after the other, each checking what the other saved.
+ */
+export async function findProfileForUpdate(id: string, tx: Db) {
+  await tx.$queryRaw`SELECT id FROM school_assistant_profile WHERE id = ${id} FOR UPDATE`;
+  return tx.schoolAssistantProfile.findUnique({ where: { id } });
+}
+
+/**
+ * Locks the listed workshops until the transaction ends (SELECT … FOR SHARE)
+ * and returns the ids that belong to no workshop. A locked workshop can't be
+ * deleted before the transaction ends, and one deleted before is not found,
+ * so the attendances written after this in the same transaction point at
+ * workshops that exist (#449). Shared locks: two Schulbegleiter saved with
+ * the same workshop at the same moment don't wait for each other.
+ */
+export async function lockWorkshopsAndListUnknown(
+  workshopIds: string[],
+  tx: Db,
+) {
+  const ids = [...new Set(workshopIds)];
+  if (ids.length === 0) return [];
+  const found = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM workshop WHERE id IN (${Prisma.join(ids)}) FOR SHARE`;
+  const existing = new Set(found.map((row) => row.id));
+  return ids.filter((id) => !existing.has(id));
+}
+
+/** Creates a profile with its workshop attendances, in the transaction `tx`. */
+export async function createProfileWithAttendances(
+  args: {
+    email: string;
+    name: string;
+    fields: ProfileFields;
+    attendances: Array<{ workshopId: string; attendedOn: Date }>;
+  },
+  tx: Db,
+) {
+  return tx.schoolAssistantProfile.create({
     data: {
       email: args.email,
       name: args.name,
@@ -64,46 +101,53 @@ export async function createProfileWithAttendances(args: {
   });
 }
 
-export async function updateProfilePartial(args: {
-  profileId: string;
-  patch: Partial<ProfileFields> & { name?: string };
-  attendances?: Array<{ workshopId: string; attendedOn: Date }>;
-}) {
-  return prisma.$transaction(async (tx) => {
-    if (args.attendances !== undefined) {
-      await tx.workshopAttendance.deleteMany({
-        where: { profileId: args.profileId },
-      });
-      if (args.attendances.length > 0) {
-        await tx.workshopAttendance.createMany({
-          data: args.attendances.map((a) => ({
-            profileId: args.profileId,
-            workshopId: a.workshopId,
-            attendedOn: a.attendedOn,
-          })),
-        });
-      }
-    }
-    const updated = await tx.schoolAssistantProfile.update({
-      where: { id: args.profileId },
-      data: args.patch,
+/**
+ * Changes the fields in `patch` and, when `attendances` is given, replaces
+ * the profile's workshop attendances with exactly that set. Run it in the
+ * transaction `tx` that found and locked the profile and the workshops.
+ */
+export async function updateProfilePartial(
+  args: {
+    profileId: string;
+    patch: Partial<ProfileFields> & { name?: string };
+    attendances?: Array<{ workshopId: string; attendedOn: Date }>;
+  },
+  tx: Db,
+) {
+  if (args.attendances !== undefined) {
+    await tx.workshopAttendance.deleteMany({
+      where: { profileId: args.profileId },
     });
-    // Keep the linked User.name in sync so assignments, vertretungen and
-    // work events (which read user.name via relations) reflect the rename.
-    if (args.patch.name !== undefined && updated.userId) {
-      await tx.user.update({
-        where: { id: updated.userId },
-        data: { name: args.patch.name },
+    if (args.attendances.length > 0) {
+      await tx.workshopAttendance.createMany({
+        data: args.attendances.map((a) => ({
+          profileId: args.profileId,
+          workshopId: a.workshopId,
+          attendedOn: a.attendedOn,
+        })),
       });
     }
-    return updated;
+  }
+  const updated = await tx.schoolAssistantProfile.update({
+    where: { id: args.profileId },
+    data: args.patch,
   });
+  // Keep the linked User.name in sync so assignments, vertretungen and
+  // work events (which read user.name via relations) reflect the rename.
+  if (args.patch.name !== undefined && updated.userId) {
+    await tx.user.update({
+      where: { id: updated.userId },
+      data: { name: args.patch.name },
+    });
+  }
+  return updated;
 }
 
 /**
- * Runs `fn` in one database transaction, see `SchoolAssistantsFacade.delete`.
- * The cascade of a long-serving Schulbegleiter (thousands of entries) must
- * not hit Prisma's default 5 s limit for interactive transactions.
+ * Runs `fn` in one database transaction: creating, changing or deleting a
+ * Schulbegleiter (see SchoolAssistantsFacade). 30 s instead of Prisma's
+ * default 5 s for interactive transactions: the deletion's cascade of a
+ * long-serving Schulbegleiter (thousands of entries) must not hit the limit.
  */
 export async function runInTransaction<T>(fn: (tx: Db) => Promise<T>) {
   return prisma.$transaction(fn, { timeout: 30_000 });

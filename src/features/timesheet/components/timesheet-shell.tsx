@@ -116,6 +116,12 @@ export type PendingIndirectRequestItem = {
 type Props = {
   /** Today's Berlin date (YYYY-MM-DD) when the server rendered the page. */
   today: string;
+  /**
+   * The first day whose entries `events` holds (YYYY-MM-DD): the page loads
+   * the months around today (loadedRange). A month before it is not offered
+   * for the hand-over, whose dialog could not show its entries (#524).
+   */
+  loadedFrom: string;
   currentUser: { id: string; name: string; email: string };
   assignedChildren: ChildOption[];
   events: EventWithChild[];
@@ -170,6 +176,7 @@ function startOfMonthUtc(date: Date): Date {
 
 export function SchoolAssistantApp({
   today: serverToday,
+  loadedFrom,
   currentUser,
   assignedChildren,
   events,
@@ -310,6 +317,7 @@ export function SchoolAssistantApp({
             onViewDateChange={setMonthViewDate}
             onSelectDay={jumpToDay}
             events={events}
+            loadedFrom={parseIsoDate(loadedFrom)}
             lockedMonths={lockedMonths}
             childSchoolHolidays={childSchoolHolidays}
             substituteOn={substituteOn}

@@ -70,6 +70,7 @@ import {
   resetDatabase,
   shownVersion,
   shownEntries,
+  asShown,
 } from "./helpers";
 
 // The audit record is written in the transaction of the change: the change
@@ -411,14 +412,14 @@ const changes: Change[] = [
   {
     name: "Schulbegleiter hands over a month",
     arrange: async () => {
-      await signedInSchoolAssistant();
-      return () =>
-        submitMonthlyReportAction({
-          year: 2026,
-          month: 11,
-          supervisorName: "Frau Lehrerin",
-          signaturePngBase64: SIGNATURE,
-        });
+      const { sb } = await signedInSchoolAssistant();
+      const november = await asShown(sb.id, {
+        year: 2026,
+        month: 11,
+        supervisorName: "Frau Lehrerin",
+        signaturePngBase64: SIGNATURE,
+      });
+      return () => submitMonthlyReportAction(november);
     },
   },
   // Vertretung and indirect-service requests

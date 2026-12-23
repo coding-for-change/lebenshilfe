@@ -22,6 +22,8 @@ export type SerializedSchool = {
   lat: number | null;
   lng: number | null;
   childrenCount: number;
+  /** The pools of the school, by name: it can't be deleted while it has any (#417). */
+  poolNames: string[];
   holidayPlan: SerializedSchoolHolidayPlan | null;
 };
 
@@ -34,6 +36,7 @@ export function serializeSchool(s: SchoolWithRelations): SerializedSchool {
     lat: s.lat == null ? null : Number(s.lat),
     lng: s.lng == null ? null : Number(s.lng),
     childrenCount: s._count.children,
+    poolNames: s.pools.map((pool) => pool.name),
     holidayPlan: s.holidayPlan
       ? {
           id: s.holidayPlan.id,

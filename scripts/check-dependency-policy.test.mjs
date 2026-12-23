@@ -30,11 +30,13 @@ import {
   dateOf,
   exportsAtCommit,
   differenceFrom,
+  differenceReadingNvmrc,
   expiryWarnings,
   isSameOrStricter,
   JOB_STRICTER,
   main,
   MAX_REVIEW_DAYS,
+  NODE_FROM_NVMRC,
   npmrcFiles,
   POLICY_COMMAND,
   significantLines,
@@ -155,7 +157,7 @@ const stricterProblem = (line, expected, found) =>
 
 /** The problem checkCanonicalCopy() reports for a canonical copy that got weaker than the base's, or changed otherwise. */
 const floorProblem = (what, where, expected, found, reason) =>
-  `scripts/check-dependency-policy.mjs: the canonical copy of ${what} is neither the same as on ${where} nor only stricter: expected ${quoted(expected, "no more lines")}, found ${quoted(found, "nothing")}${reason === undefined ? "" : ` (${reason})`}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (in the job: a stricter --audit-level, and steps added after the last one that only run a command). Any other change to it fails here; it needs a deliberate change to this comparison, approved by the code owner (AGENTS.md, section 7).`;
+  `scripts/check-dependency-policy.mjs: the canonical copy of ${what} is neither the same as on ${where} nor only stricter: expected ${quoted(expected, "no more lines")}, found ${quoted(found, "nothing")}${reason === undefined ? "" : ` (${reason})`}. The canonical copy is the floor, so that no pull request undoes what an earlier one made stricter: it may only get stricter (in the job: a stricter --audit-level, and steps added after the last one that only run a command; its setup-node step may also read the Node version from .nvmrc, \`node-version-file: .nvmrc\`, instead of naming it). Any other change to it fails here; it needs a deliberate change to this comparison, approved by the code owner (AGENTS.md, section 7).`;
 
 /** The environment of the test run without what names a pull request's base, as outside a pull request. */
 const withoutPullRequest = () => {
@@ -2243,6 +2245,82 @@ describe("checkCanonicalCopy", () => {
       ]);
     },
   );
+
+  // The route of NODE_FROM_NVMRC: a base whose setup-node step names the
+  // Node version, and a copy that reads it from .nvmrc instead, whichever of
+  // the two the canonical copy has now.
+  describe("the setup-node step reading the Node version from .nvmrc", () => {
+    const NAMED = 'node-version: "22"';
+    const named = (text) => text.replace(NODE_FROM_NVMRC, NAMED);
+    const reads = (text) => text.replace(NAMED, NODE_FROM_NVMRC);
+    const NAMING = withJob((text) => named(reads(text)));
+    const READING = withJob((text) => reads(named(text)));
+
+    it("passes against a base that names the version, also with a stricter change", () => {
+      expect(NAMING[AUDIT_JOB]).toContain(NAMED);
+      expect(READING[AUDIT_JOB]).toContain(NODE_FROM_NVMRC);
+      expect(checkCanonicalCopy(READING, NAMING, "main")).toEqual([]);
+      const stricter = {
+        ...READING,
+        [AUDIT_JOB]: `${READING[AUDIT_JOB].replace("--audit-level=high", "--audit-level=moderate")}\n${STEP}`,
+      };
+      expect(checkCanonicalCopy(stricter, NAMING, "main")).toEqual([]);
+    });
+
+    it.each([
+      ["back to a named version", READING, NAMING, NODE_FROM_NVMRC, NAMED],
+      [
+        "to another file",
+        NAMING,
+        withJob((text) =>
+          named(reads(text)).replace(NAMED, "node-version-file: package.json"),
+        ),
+        NAMED,
+        "node-version-file: package.json",
+      ],
+      [
+        "at another indentation",
+        NAMING,
+        withJob((text) =>
+          named(reads(text)).replace(
+            `          ${NAMED}`,
+            `            ${NODE_FROM_NVMRC}`,
+          ),
+        ),
+        NAMED,
+        NODE_FROM_NVMRC,
+      ],
+    ])("fails a change %s", (_, base, copy, expected, found) => {
+      expect(checkCanonicalCopy(copy, base, "main")).toEqual([
+        floorProblem(job, "main", expected, found),
+      ]);
+    });
+
+    it("differenceReadingNvmrc() accepts every such line, and stops at the first other difference", () => {
+      const was = ["  a:", `    ${NAMED}`, "    b: 1", `    ${NAMED}`];
+      const now = [
+        "  a:",
+        `    ${NODE_FROM_NVMRC}`,
+        "    b: 1",
+        `    ${NODE_FROM_NVMRC}`,
+      ];
+      expect(differenceReadingNvmrc(was, now, {})).toBeNull();
+      expect(differenceReadingNvmrc(was, now.with(2, "    b: 2"), {})).toEqual({
+        index: 2,
+        expected: "    b: 1",
+        found: "    b: 2",
+      });
+      expect(differenceReadingNvmrc(now, was, {})).toMatchObject({
+        index: 1,
+        expected: `    ${NODE_FROM_NVMRC}`,
+        found: `    ${NAMED}`,
+      });
+      expect(differenceReadingNvmrc(was, was.slice(0, 3), {})).toMatchObject({
+        index: 3,
+        found: null,
+      });
+    });
+  });
 
   it("fails when a part of the base's copy is gone, and passes a new part", () => {
     const withoutEnv = { ...CANONICAL };

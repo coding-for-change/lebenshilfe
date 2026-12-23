@@ -31,15 +31,16 @@
 //    changes the canonical copy back. No exception can allow any other change
 //    to the frozen jobs: an entry could not say what may differ, and it would
 //    also cover later changes. A neutral change to one line of the test or
-//    e2e job (a MySQL digest, a Node version, a step's name) passes with a
-//    person's approval recorded in .github/ci-job-changes.json, one entry per
-//    line, in the pull request that makes it (CI_JOB_CHANGES); the base
-//    branch's copy of this check reads it too, once it has this route. A
-//    line added, removed or moved, a key that decides whether or how a step
-//    runs, and the all-required job have no route: they need a change to
-//    this comparison. A base branch whose copy of this check predates the
-//    freeze of a job (FROZEN_LATER) has no canonical copy of it, so that one
-//    is not compared.
+//    e2e job (a MySQL digest, a Node version, a step's name, or a setup-node
+//    step that reads the Node version from .nvmrc instead of naming it, see
+//    KEY_CHANGES) passes with a person's approval recorded in
+//    .github/ci-job-changes.json, one entry per line, in the pull request
+//    that makes it (CI_JOB_CHANGES); the base branch's copy of this check
+//    reads it too, once it has this route. A line added, removed or moved,
+//    a key that decides whether or how a step runs, and the all-required job
+//    have no route: they need a change to this comparison. A base branch
+//    whose copy of this check predates the freeze of a job (FROZEN_LATER)
+//    has no canonical copy of it, so that one is not compared.
 // 5. Coverage ignore hints (for v8, c8, istanbul or node:coverage) in code in
 //    the coverage scope need an exception entry each: every such line in the
 //    file counts, also one that an earlier pull request added. Lines that
@@ -1587,8 +1588,9 @@ export const aggregatorDifference = (
 //   run, shell, if, continue-on-error, uses, needs), so neither --min nor a
 //   command of the gates;
 // - a line inside a block (`run: |`, `options: >-`), a line that is not
-//   `key: value` (a list item such as `- 3306:3306`), a key or an
-//   indentation;
+//   `key: value` (a list item such as `- 3306:3306`), a key (but for one
+//   change: `node-version:` into `node-version-file: .nvmrc`, KEY_CHANGES)
+//   or an indentation;
 // - a value that YAML could read as more than one value on its line: none
 //   (the key of the lines below it), or one that starts with a YAML
 //   indicator, such as an alias (`*name`, which takes the value of another
@@ -1632,8 +1634,25 @@ export const FROZEN_KEYS = [
   "uses",
   "needs",
 ];
+/**
+ * The one change of a key that an approval can allow, with its new value: a
+ * setup-node step that names its Node version (`node-version: "22"`) reads it
+ * from .nvmrc instead (`node-version-file: .nvmrc`), at the same place.
+ * scripts/check-runtime-versions.mjs holds .nvmrc to the Node of the
+ * Dockerfile, so that CI runs the Node that production runs (DECISIONS.md,
+ * "CI tests what production runs"), and a new Node major needs no change to
+ * the frozen jobs. Not back: a version named in the job could drift from
+ * production's again.
+ */
+export const KEY_CHANGES = [
+  { from: "node-version", to: "node-version-file", value: ".nvmrc" },
+];
+/** The key changes of KEY_CHANGES, for messages. */
+const KEY_CHANGE_RULE = KEY_CHANGES.map(
+  ({ from, to, value }) => `\`${from}:\` into \`${to}: ${value}\``,
+).join(", ");
 /** What a neutral change needs, for messages. */
-export const NEUTRAL_CHANGE_RULE = `A neutral change to one line of the test or e2e job (another value for the same key, at its place, but not of ${FROZEN_KEYS.map((key) => `${key}:`).join(", ")}) needs a person's approval recorded in ${CI_JOB_CHANGES} and the same change to the canonical copy.`;
+export const NEUTRAL_CHANGE_RULE = `A neutral change to one line of the test or e2e job (another value for the same key, at its place, but not of ${FROZEN_KEYS.map((key) => `${key}:`).join(", ")}; or ${KEY_CHANGE_RULE}) needs a person's approval recorded in ${CI_JOB_CHANGES} and the same change to the canonical copy.`;
 // A GitHub login, written as a mention (as in check-action-guards.mjs).
 const GITHUB_LOGIN = /^@[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 // A `key: value` line of a job (or `key:` alone), also as the first line of
@@ -1695,8 +1714,7 @@ export const NO_ROUTE = {
     "a line is added or removed, and an approval only replaces one line by another, at its place",
   block: "the line is inside a block (such as `run: |` or `options: >-`)",
   notKeyValue: "the line is not `key: value`",
-  keyOrPlace:
-    "its key, its indentation or its place changes (as when a line is added, removed or moved), and an approval only changes the value of a line",
+  keyOrPlace: `its key, its indentation or its place changes (as when a line is added, removed or moved), and an approval only changes the value of a line (and one key: ${KEY_CHANGE_RULE})`,
   frozenKey: (key) =>
     `\`${key}:\` decides whether or how a step runs, and no approval can change ${FROZEN_KEYS.map((frozen) => `\`${frozen}:\``).join(", ")}`,
   opensBlock: "the line opens a block",
@@ -1717,11 +1735,14 @@ function lineRoute(expected, found, was, now) {
   if (was.key === undefined || now.key === undefined) {
     return NO_ROUTE.notKeyValue;
   }
-  if (
-    was.key !== now.key ||
-    was.item !== now.item ||
-    was.indent !== now.indent
-  ) {
+  // Another key only as KEY_CHANGES allows, with its value.
+  const sameKey =
+    was.key === now.key ||
+    KEY_CHANGES.some(
+      ({ from, to, value }) =>
+        was.key === from && now.key === to && now.value === value,
+    );
+  if (!sameKey || was.item !== now.item || was.indent !== now.indent) {
     return NO_ROUTE.keyOrPlace;
   }
   if (FROZEN_KEYS.includes(was.key)) return NO_ROUTE.frozenKey(was.key);

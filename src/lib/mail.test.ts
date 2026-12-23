@@ -10,12 +10,12 @@ const mail = vi.hoisted(() => ({
   transports: [] as unknown[],
   smtpSend: vi.fn<(message: unknown) => Promise<unknown>>(),
   resendKeys: [] as string[],
-  resendSend:
-    vi.fn<
-      (
-        message: unknown,
-      ) => Promise<{ data: unknown; error: { message: string } | null }>
-    >(),
+  resendSend: vi.fn<
+    (message: unknown) => Promise<{
+      data: unknown;
+      error: { message: string; name?: string } | null;
+    }>
+  >(),
 }));
 
 vi.mock("nodemailer", () => ({
@@ -123,12 +123,15 @@ describe("with a Resend API key", () => {
     const { sendMail } = await loadMail(RESEND);
     mail.resendSend.mockResolvedValueOnce({
       data: null,
-      error: { message: "Invalid `to` field." },
+      error: { message: "Invalid `to` field.", name: "validation_error" },
     });
 
-    await expect(sendMail(MESSAGE)).rejects.toThrow(
-      "Resend Error: Invalid `to` field.",
-    );
+    // Resend's name for the error is the code, which the server log keeps
+    // (errorFields in src/lib/logger.ts); the message is not logged.
+    await expect(sendMail(MESSAGE)).rejects.toMatchObject({
+      message: "Resend Error: Invalid `to` field.",
+      code: "validation_error",
+    });
     expect(mail.smtpSend).not.toHaveBeenCalled();
   });
 });

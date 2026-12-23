@@ -9,8 +9,10 @@ import { HOUR_HEIGHT, type CalendarEvent } from "./week-utils";
 // the kinds of block that must not be moved: a sick day only offers to be
 // deleted, and a Schulbegleiter's own Termin can't be changed here at all.
 
-// jsdom captures only pointer 1, the mouse (tests/setup-dom.ts).
-const MOUSE = { pointerId: 1, button: 0 };
+// jsdom captures only pointer 1, the mouse (tests/setup-dom.ts). A mouse is
+// always a primary pointer; jsdom's events are not unless told so, and a
+// block's drag starts only for a primary pointer.
+const MOUSE = { pointerId: 1, button: 0, isPrimary: true };
 
 function renderBlock(ev: CalendarEvent) {
   const onMove = vi.fn();

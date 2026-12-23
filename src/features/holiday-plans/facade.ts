@@ -33,6 +33,7 @@ import {
 import type { PlanHolidayRange } from "./serialize";
 import { UserError } from "@/lib/action-result";
 
+const PLAN_NOT_FOUND = "Ferienplan nicht gefunden.";
 const HOLIDAY_NOT_FOUND = "Ferien nicht gefunden.";
 
 // Every change records who made it (the actor, passed down from the action)
@@ -59,7 +60,7 @@ export const HolidayPlansFacade = {
   async update(actor: AuditActor, id: string, input: UpdateHolidayPlanInput) {
     const parsed = UpdateHolidayPlanSchema.parse(input);
     const existing = await findHolidayPlanById(id);
-    if (!existing) throw new UserError("Ferienplan nicht gefunden.");
+    if (!existing) throw new UserError(PLAN_NOT_FOUND);
     if (parsed.name === undefined) return existing;
     return updateHolidayPlan(id, { name: parsed.name }, actor);
   },
@@ -75,7 +76,7 @@ export const HolidayPlansFacade = {
     await runInTransaction(async (tx) => {
       await lockHolidayPlan(id, tx);
       const plan = await findHolidayPlanById(id, tx);
-      if (!plan) throw new UserError("Ferienplan nicht gefunden.");
+      if (!plan) throw new UserError(PLAN_NOT_FOUND);
       if (plan._count.schools > 0) {
         throw new UserError(holidayPlanInUseError(plan._count.schools));
       }
@@ -83,17 +84,28 @@ export const HolidayPlansFacade = {
     });
   },
 
+  /**
+   * Adds a holiday to its plan. A plan that is gone, for example deleted by
+   * another admin while the page was open, is refused (#449). The plan's row
+   * is locked first, so a deletion at that moment either waits or is seen.
+   */
   async addEntry(actor: AuditActor, input: HolidayEntryInput) {
     const parsed = HolidayEntrySchema.parse(input);
-    return createEntry(
-      {
-        planId: parsed.planId,
-        name: parsed.name ?? null,
-        startDate: parseIsoDate(parsed.startDate),
-        endDate: parseIsoDate(parsed.endDate),
-      },
-      actor,
-    );
+    return runInTransaction(async (tx) => {
+      if (!(await lockHolidayPlan(parsed.planId, tx))) {
+        throw new UserError(PLAN_NOT_FOUND);
+      }
+      return createEntry(
+        {
+          planId: parsed.planId,
+          name: parsed.name ?? null,
+          startDate: parseIsoDate(parsed.startDate),
+          endDate: parseIsoDate(parsed.endDate),
+        },
+        actor,
+        tx,
+      );
+    });
   },
 
   // Changes only the fields that are sent, like WorkshopsFacade.update, and

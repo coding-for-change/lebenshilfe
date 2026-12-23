@@ -7,6 +7,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { SafeMessageError } from "./safe-errors";
 
 const endpoint = process.env.S3_ENDPOINT;
 const accessKeyId = process.env.S3_ACCESS_KEY_ID;
@@ -17,22 +18,23 @@ let cachedClient: S3Client | null = null;
 
 function getClient(): S3Client {
   if (cachedClient) return cachedClient;
+  // Fixed texts, so the server's output writes them (SafeMessageError).
   if (!endpoint || !accessKeyId || !secretAccessKey || !bucket) {
-    throw new Error(
-      "Hetzner S3 storage not configured. Set S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY.",
+    throw new SafeMessageError(
+      "S3 storage not configured. Set S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY.",
     );
   }
   cachedClient = new S3Client({
     endpoint,
     credentials: { accessKeyId, secretAccessKey },
     forcePathStyle: true,
-    region: "auto", //r2 does not need region defined
+    region: "auto", // the S3 storage needs no region
   });
   return cachedClient;
 }
 
 export function getBucketName(): string {
-  if (!bucket) throw new Error("S3_BUCKET is not set.");
+  if (!bucket) throw new SafeMessageError("S3_BUCKET is not set.");
   return bucket;
 }
 
@@ -65,21 +67,25 @@ export async function downloadObject(key: string): Promise<Buffer> {
   return Buffer.from(bytes);
 }
 
+/** An object in storage: its key, and when it was last written. */
+export type StoredObject = { key: string; lastModified: Date | null };
+
 /**
- * Lists the keys of every object under a folder, page by page. The prefix
- * must name a folder at least two levels deep and end with "/" (for example
+ * Lists every object under a folder, page by page, with the time it was last
+ * written (null if the store does not say). The prefix must name a folder at
+ * least two levels deep and end with "/" (for example
  * `signatures/events/<userId>/`): an empty or top-level prefix would list,
  * and a caller might then delete, the whole bucket, and one without the
  * trailing "/" would also match sibling folders (`.../abc` matches
  * `.../abcd/`). Throws when storage is not configured or a request fails.
  */
-export async function listObjectKeys(prefix: string): Promise<string[]> {
+export async function listObjects(prefix: string): Promise<StoredObject[]> {
   if (!/^[^/]+\/(?:[^/]+\/)+$/.test(prefix)) {
     throw new Error(`Ungültiger Speicherpfad zum Auflisten: "${prefix}"`);
   }
   const client = getClient();
   const bucketName = getBucketName();
-  const keys: string[] = [];
+  const objects: StoredObject[] = [];
   let continuationToken: string | undefined;
   do {
     const page = await client.send(
@@ -90,13 +96,23 @@ export async function listObjectKeys(prefix: string): Promise<string[]> {
       }),
     );
     for (const object of page.Contents ?? []) {
-      if (object.Key) keys.push(object.Key);
+      if (object.Key) {
+        objects.push({
+          key: object.Key,
+          lastModified: object.LastModified ?? null,
+        });
+      }
     }
     continuationToken = page.IsTruncated
       ? page.NextContinuationToken
       : undefined;
   } while (continuationToken);
-  return keys;
+  return objects;
+}
+
+/** The keys of every object under a folder; see listObjects for the prefix. */
+export async function listObjectKeys(prefix: string): Promise<string[]> {
+  return (await listObjects(prefix)).map((object) => object.key);
 }
 
 // How many single-object deletes run at once in deleteObjects.

@@ -23,6 +23,13 @@ export function getInitials(name: string) {
     .toUpperCase();
 }
 
+const listFormatter = new Intl.ListFormat("de-DE", { type: "conjunction" });
+
+/** Names in German quotes, as a list: „Nord“, „Mitte“ und „Süd“. */
+export function formatQuotedList(names: readonly string[]): string {
+  return listFormatter.format(names.map((name) => `„${name}“`));
+}
+
 // Calendar dates (a `YYYY-MM-DD` string or a UTC-midnight Date) are formatted
 // in UTC, so every device shows the same date, whatever its time zone.
 const dateFormatter = new Intl.DateTimeFormat("de-DE", {

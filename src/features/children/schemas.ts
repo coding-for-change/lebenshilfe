@@ -181,10 +181,12 @@ export const AssignmentSchema = assignmentFields.refine(
 export type AssignmentInput = z.infer<typeof AssignmentSchema>;
 
 /**
- * A change of a Zuweisung: its Schulbegleiter, weekday or times, each
- * checked like a new one's. Its child never changes, so a `childId` sent
- * along is dropped. Whether the block the change leaves ends after it starts
- * depends on the stored times too: ChildrenFacade.updateAssignment checks it.
+ * A change of a Zuweisung: its Schulbegleiter or times, each checked like a
+ * new one's. Its child never changes, so a `childId` sent along is dropped.
+ * Its weekday never changes either: no screen changes a saved Zuweisung, and
+ * ChildrenFacade.updateAssignment refuses another. Whether the block the
+ * change leaves ends after it starts depends on the stored times too: the
+ * facade checks it.
  */
 export const UpdateAssignmentSchema = assignmentFields
   .omit({ childId: true })
@@ -205,10 +207,11 @@ export const ScheduleSchema = scheduleFields.refine(
 export type ScheduleInput = z.infer<typeof ScheduleSchema>;
 
 /**
- * A change of a Stundenplan block: its weekday or times, checked like a new
- * block's (#580). Its child never changes, so a `childId` sent along is
- * dropped. ChildrenFacade.updateSchedule checks that the block the change
- * leaves ends after it starts.
+ * A change of a Stundenplan block: its times, checked like a new block's
+ * (#580). Its child never changes, so a `childId` sent along is dropped. Its
+ * weekday never changes either: the calendar sends the stored one, and
+ * ChildrenFacade.updateSchedule refuses another. The facade also checks that
+ * the block the change leaves ends after it starts.
  */
 export const UpdateScheduleSchema = scheduleFields
   .omit({ childId: true })

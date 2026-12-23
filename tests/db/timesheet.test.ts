@@ -10,6 +10,7 @@ import {
   submitMonthlyReportAction,
 } from "@/features/timesheet/actions";
 import { softDeleteEventById } from "@/features/timesheet/services";
+import { CONFIRMATION_OUTDATED } from "@/features/timesheet/entries-awaiting-confirmation";
 import {
   cancelChildSickAction,
   updateWorkEventAsAdminAction,
@@ -32,6 +33,9 @@ import {
   ok,
   resetDatabase,
   signedEntry,
+  shownVersion,
+  shownEntries,
+  asShown,
 } from "./helpers";
 
 // A Schulbegleiter's own entries (sick days, indirect service, pool work) and
@@ -327,7 +331,7 @@ describeDb("timesheet entries", () => {
       actAs(sb);
       expect(await createPoolWorkEventAction(poolWork)).toEqual({
         ok: false,
-        error: "Du bist keinem Pool zugewiesen.",
+        error: "Sie sind keinem Pool zugewiesen.",
       });
 
       await joinPool(profileId);
@@ -442,7 +446,9 @@ describeDb("timesheet entries", () => {
   );
 
   describe("confirming entries and handing over a month", () => {
-    it("signs only the Schulbegleiter's own unsigned entries", async () => {
+    // #491: one signature covers every listed entry, so it is given only
+    // when every one of them is the Schulbegleiter's own unsigned entry.
+    it("signs only the Schulbegleiter's own unsigned entries, and nothing when another is listed", async () => {
       const mine = await createEntry({ userId: sb.id, childId: child.id });
       const alreadySigned = await createEntry({
         userId: sb.id,
@@ -455,9 +461,19 @@ describeDb("timesheet entries", () => {
       });
       actAs(sb);
 
+      for (const notToConfirm of [alreadySigned, othersEntry]) {
+        expect(
+          await confirmWorkEventsAction({
+            entries: await shownEntries([mine.id, notToConfirm.id]),
+            signaturePngBase64: SIGNATURE,
+          }),
+        ).toEqual({ ok: false, error: CONFIRMATION_OUTDATED });
+      }
+      expect(await auditRecords()).toEqual([]);
+
       const result = ok(
         await confirmWorkEventsAction({
-          eventIds: [mine.id, alreadySigned.id, othersEntry.id],
+          entries: await shownEntries([mine.id]),
           signaturePngBase64: SIGNATURE,
         }),
       );
@@ -479,6 +495,8 @@ describeDb("timesheet entries", () => {
           r.actorUserId,
         ]),
       ).toEqual([["ENTRY_SIGNED", mine.id, sb.id]]);
+      // The refused confirmations uploaded no image.
+      expect(uploadSignaturePng).toHaveBeenCalledTimes(1);
     });
 
     it("refuses anonymous callers", async () => {
@@ -487,17 +505,19 @@ describeDb("timesheet entries", () => {
 
       await expect(
         confirmWorkEventsAction({
-          eventIds: [entry.id],
+          entries: await shownEntries([entry.id]),
           signaturePngBase64: SIGNATURE,
         }),
       ).rejects.toThrow("not signed in");
       await expect(
-        submitMonthlyReportAction({
-          year: 2026,
-          month: 11,
-          supervisorName: "Lehrkraft",
-          signaturePngBase64: SIGNATURE,
-        }),
+        submitMonthlyReportAction(
+          await asShown(sb.id, {
+            year: 2026,
+            month: 11,
+            supervisorName: "Lehrkraft",
+            signaturePngBase64: SIGNATURE,
+          }),
+        ),
       ).rejects.toThrow("not signed in");
 
       expect(
@@ -538,12 +558,14 @@ describeDb("timesheet entries", () => {
         vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
         try {
           actAs(sb);
-          const result = await submitMonthlyReportAction({
-            year: 2026,
-            month,
-            supervisorName: "Lehrkraft",
-            signaturePngBase64: SIGNATURE,
-          });
+          const result = await submitMonthlyReportAction(
+            await asShown(sb.id, {
+              year: 2026,
+              month,
+              supervisorName: "Lehrkraft",
+              signaturePngBase64: SIGNATURE,
+            }),
+          );
           if (allowed) {
             ok(result);
             expect(await prisma.monthlyReport.count()).toBe(1);
@@ -575,15 +597,19 @@ describeDb("timesheet entries", () => {
           signaturePngBase64: SIGNATURE,
         };
         // The last day of November.
-        expect(await submitMonthlyReportAction(november)).toEqual({
+        expect(
+          await submitMonthlyReportAction(await asShown(sb.id, november)),
+        ).toEqual({
           ok: false,
           error:
             "Der Monat ist noch nicht abgeschlossen und kann erst nach Monatsende übergeben werden.",
         });
 
         vi.setSystemTime(new Date("2026-12-01T12:00:00.000Z"));
-        ok(await submitMonthlyReportAction(november));
-        expect(await submitMonthlyReportAction(november)).toEqual({
+        ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
+        expect(
+          await submitMonthlyReportAction(await asShown(sb.id, november)),
+        ).toEqual({
           ok: false,
           error: "Monat bereits freigegeben.",
         });
@@ -619,7 +645,12 @@ describeDb("timesheet entries", () => {
     async function openCorrection(userId: string, date = MONDAY) {
       const entry = await signedEntry({ userId, childId: child.id, date });
       actAs(admin);
-      ok(await updateWorkEventAsAdminAction(entry.id, { endTime: "11:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(entry.id, {
+          version: await shownVersion(entry.id),
+          endTime: "11:00",
+        }),
+      );
       return prisma.event.findFirstOrThrow({
         where: { replacesEventId: entry.id },
       });
@@ -630,7 +661,9 @@ describeDb("timesheet entries", () => {
       actAs(sb);
       const before = await databaseSnapshot();
 
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error:
           "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfen Sie sie zuerst.",
@@ -649,7 +682,9 @@ describeDb("timesheet entries", () => {
       });
       actAs(sb);
 
-      expect(await submitMonthlyReportAction(november)).toEqual({
+      expect(
+        await submitMonthlyReportAction(await asShown(sb.id, november)),
+      ).toEqual({
         ok: false,
         error:
           "Es gibt noch 2 offene Korrekturen in diesem Monat. Bitte prüfen Sie sie zuerst.",
@@ -662,12 +697,12 @@ describeDb("timesheet entries", () => {
       actAs(sb);
       ok(
         await confirmWorkEventsAction({
-          eventIds: [correction.id],
+          entries: await shownEntries([correction.id]),
           signaturePngBase64: SIGNATURE,
         }),
       );
 
-      ok(await submitMonthlyReportAction(november));
+      ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
 
       expect(
         await prisma.monthlyReport.findMany({
@@ -682,7 +717,7 @@ describeDb("timesheet entries", () => {
       await openCorrection(other.id);
       actAs(sb);
 
-      ok(await submitMonthlyReportAction(november));
+      ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
 
       expect(await prisma.monthlyReport.count()).toBe(1);
     });
@@ -705,7 +740,9 @@ describeDb("timesheet entries", () => {
           await openEntries("2026-11-01", "2026-11-30");
           actAs(sb);
 
-          expect(await submitMonthlyReportAction(november)).toEqual({
+          expect(
+            await submitMonthlyReportAction(await asShown(sb.id, november)),
+          ).toEqual({
             ok: false,
             error:
               "Es gibt noch 2 offene Korrekturen in diesem Monat. Bitte prüfen Sie sie zuerst.",
@@ -717,7 +754,7 @@ describeDb("timesheet entries", () => {
           await openEntries("2026-10-31", "2026-12-01");
           actAs(sb);
 
-          ok(await submitMonthlyReportAction(november));
+          ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
 
           expect(await prisma.monthlyReport.count()).toBe(1);
         });

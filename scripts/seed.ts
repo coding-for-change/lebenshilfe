@@ -76,10 +76,12 @@ const KOSTENTRAEGER = [
   },
 ];
 
-// Holiday plans are shared across schools. Offsets are relative to "today" so a
-// reseed always lands a current closure (to exercise the "Heute sind
-// Schulferien" banner) plus a future range. Most schools use the standard plan;
-// the Realschule models a special plan with its own extra closure.
+// Holiday plans are shared across schools. Offsets are relative to "today".
+// Direct work is refused on a holiday of the child's school (#424), so only
+// the Realschule's special plan has a closure over today (it shows the
+// "Heute sind Schulferien" banner and the refusal for Paul); the standard plan
+// of the other three schools keeps today a school day, so direct work can be
+// entered for their children after a reseed. Both plans have future ranges.
 type SeedHolidayPlan = {
   id: string;
   name: string;
@@ -95,7 +97,7 @@ const HOLIDAY_PLANS: SeedHolidayPlan[] = [
     id: "seed-plan-bayern",
     name: "Bayern Standard 2026/27",
     entries: [
-      { name: "Pfingstferien", startOffset: -2, endOffset: 9 },
+      { name: "Pfingstferien", startOffset: 21, endOffset: 32 },
       { name: "Sommerferien", startOffset: 60, endOffset: 100 },
     ],
   },

@@ -13,26 +13,36 @@ import { recordAudit, type AuditActor } from "@/lib/audit";
 // invitation row and out of the log. Every other open invitation for the email
 // is closed in the same transaction (one email has at most one working link),
 // so an earlier link never stops working without the record of its successor.
-// `replacesEarlier` defaults to whether an open invitation was closed.
+// A closed invitation keeps no name: a resend has read it already, and nothing
+// else needs it (data minimisation).
+// `replacesEarlier` says whether a link that still worked was closed (#490):
+// an earlier one that had expired or was withdrawn is closed too, but the
+// mail doesn't claim to replace it.
 export async function insertInvitation(
   email: string,
   token: string,
   role: Role,
+  name: string | null,
   expiresAt: Date,
   audit: {
     actor: AuditActor;
     action: "USER_INVITED" | "INVITATION_RESENT";
-    replacesEarlier?: boolean;
   },
 ) {
   return prisma.$transaction(async (tx) => {
-    const closed = await tx.invitation.updateMany({
-      where: { email, isUsed: false },
-      data: { expiresAt: new Date(0) },
+    // Links that still work: closing one replaces it.
+    const stillWorking = await tx.invitation.updateMany({
+      where: { email, isUsed: false, expiresAt: { gt: new Date() } },
+      data: { expiresAt: new Date(0), name: null },
     });
-    const replacesEarlier = audit.replacesEarlier ?? closed.count > 0;
+    // Expired and withdrawn links are closed too, without their names.
+    await tx.invitation.updateMany({
+      where: { email, isUsed: false },
+      data: { expiresAt: new Date(0), name: null },
+    });
+    const replacesEarlier = stillWorking.count > 0;
     const invitation = await tx.invitation.create({
-      data: { email, token, role, expiresAt, isUsed: false },
+      data: { email, token, role, name, expiresAt, isUsed: false },
     });
     await recordAudit(tx, {
       actor: audit.actor,
@@ -55,9 +65,10 @@ export async function findInvitationById(id: string) {
 
 export async function expireInvitationById(id: string, actor: AuditActor) {
   return prisma.$transaction(async (tx) => {
+    // Withdrawn: the link needs no name any more.
     const invitation = await tx.invitation.update({
       where: { id },
-      data: { expiresAt: new Date(0) },
+      data: { expiresAt: new Date(0), name: null },
     });
     await recordAudit(tx, {
       actor,
@@ -79,8 +90,8 @@ const SUBJECTS: Record<Role, string> = {
 export async function processNewInvitation(
   email: string,
   role: Role,
+  name: string | null,
   audit: {
-    replacesEarlier?: boolean;
     actor: AuditActor;
     action: "USER_INVITED" | "INVITATION_RESENT";
   },
@@ -92,6 +103,7 @@ export async function processNewInvitation(
     email,
     token,
     role,
+    name,
     expiresAt,
     audit,
   );
@@ -122,19 +134,20 @@ export async function listInvitationsForDataExport(emails: string[]) {
     where: { email: { in: emails } },
     select: {
       email: true,
+      name: true,
       role: true,
       createdAt: true,
       expiresAt: true,
       isUsed: true,
     },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
 }
 
 export async function findOpenInvitationsByEmail(email: string) {
   return prisma.invitation.findMany({
     where: { email, isUsed: false, expiresAt: { gt: new Date() } },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
 }
 
@@ -147,7 +160,7 @@ export async function findNewerInvitationForEmail(
 ) {
   return prisma.invitation.findFirst({
     where: { email, createdAt: { gt: createdAt } },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
 }
 
@@ -164,7 +177,7 @@ export async function listPendingInvitationsByRoles(roles: Role[]) {
       role: { in: roles },
       expiresAt: { gt: new Date() },
     },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
 }
 

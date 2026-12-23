@@ -24,7 +24,13 @@ Einladung ins Portal.
     geht die Einladung.
   </Step>
   <Step title="Vertrag">
-    Vertragsdaten wie Stunden und Konditionen.
+    Vertragsdaten wie Stunden und Konditionen. Die Stunden pro Woche geben Sie als Zahl
+    mit höchstens zwei Nachkommastellen ein, z. B. „20“, „12,5“ oder „7,25“; als
+    Dezimaltrennzeichen können Sie ein Komma oder einen Punkt verwenden. Ein leeres Feld
+    heißt „keine Angabe“. Ist **ZV neu nach Bescheid** aktiv, ist die **Notiz** Pflicht –
+    beim Anlegen wie beim späteren Bearbeiten. Fehlt bei einem älteren Profil die Notiz,
+    können Sie die übrigen Angaben trotzdem ändern; die Notiz wird erst verlangt, wenn Sie
+    **ZV neu nach Bescheid** oder die Notiz selbst ändern.
   </Step>
   <Step title="Workshops">
     Bereits absolvierte oder zugeordnete Fortbildungen auswählen.
@@ -39,15 +45,23 @@ Einladung ins Portal.
 
 ## Einladung erneut senden
 
-Hat eine Schulbegleitung ihr Konto noch nicht eingerichtet (Status „Einladung offen"),
+Hat eine Schulbegleitung ihr Konto noch nicht eingerichtet (Status „Eingeladen“),
 können Sie über das Aktionsmenü **Einladung erneut senden**. Der neue Link ersetzt den
 alten: Wer den Link aus einer früheren E-Mail öffnet, wird auf die neueste E-Mail
 verwiesen.
 
+Kann die Einladung beim Anlegen nicht verschickt werden, etwa weil der Mailserver nicht
+erreichbar ist, bleibt die Schulbegleitung trotzdem gespeichert. Die Meldung sagt dann:
+„… wurde gespeichert, aber die Einladung konnte nicht gesendet werden. Bitte ‚Einladung
+erneut senden‘ nutzen.“ Die Schulbegleitung steht mit dem Status „Eingeladen“ in der
+Liste. Legen Sie sie nicht noch einmal an: Schließen Sie den Assistenten und schicken Sie
+die Einladung über das Aktionsmenü mit **Einladung erneut senden**.
+
 ## Bearbeiten und löschen
 
 - **Details bearbeiten** öffnet das Profil – hier passen Sie Stammdaten, Vertrag und
-  Workshops an und sehen die erfassten Arbeitszeiten.
+  Workshops an, sehen die erfassten Arbeitszeiten und tragen Krankheitstage ein (siehe
+  unten).
 - **Löschen** entfernt die Schulbegleitung. Die Abfrage **Schulbegleiter löschen?** zählt
   auf, was dabei gelöscht wird – mit den tatsächlichen Zahlen:
   - Hat die Person ihr Konto schon eingerichtet, werden auch ihr **Benutzerkonto**, alle
@@ -82,6 +96,50 @@ verwiesen.
   als Verwaltung hier zentral.
 </Tip>
 
+## Krankheitstage eintragen und ändern
+
+Meldet sich eine Schulbegleitung bei Ihnen krank, etwa am Telefon, tragen Sie den
+Krankheitstag in ihrem Profil ein: **Details bearbeiten** öffnet es, unten stehen unter
+**Krankheitstage** die Krankheitstage eines Jahres. Mit den Pfeilen wechseln Sie das Jahr.
+
+<Steps>
+  <Step title="Krankheitstag eintragen">
+    Klicken Sie auf **Krankheitstag eintragen**, wählen Sie das **Datum** (auch im Voraus)
+    und schreiben Sie bei Bedarf einen **Hinweis** (höchstens 191 Zeichen). **Speichern**
+    trägt ihn ein.
+  </Step>
+  <Step title="Die Schulbegleitung bestätigt ihn">
+    Der Krankheitstag steht nun mit „Bestätigung ausstehend" in der Liste. Die
+    Schulbegleitung sieht ihn in der App unter **Änderungen bestätigen**, zum Beispiel als
+    „Krankheitstag am 3. November 2026 (von der Verwaltung eingetragen)", und bestätigt ihn
+    mit ihrer Unterschrift. Erst dann zählt er („Unterschrieben"); bis dahin lässt sich
+    ihr Monat nicht übergeben.
+  </Step>
+</Steps>
+
+- **Bearbeiten** ändert Datum und Hinweis. Ist der Krankheitstag schon unterschrieben,
+  wird die Änderung eine **Korrektur** („Korrektur · Bestätigung ausstehend"): Die
+  Schulbegleitung bestätigt sie mit ihrer Unterschrift oder lehnt sie ab, dann gilt der
+  bisherige Krankheitstag wieder. Solange sie nicht bestätigt hat, können Sie die
+  Korrektur mit **Korrektur zurücknehmen** verwerfen: Der bisherige, unterschriebene
+  Krankheitstag gilt dann wieder, ohne neue Unterschrift.
+- **Löschen** entfernt einen Krankheitstag nach einer Rückfrage. Eine Korrektur, die sich
+  nicht mehr zurücknehmen lässt (etwa weil für den ursprünglichen Tag inzwischen ein anderer
+  Krankheitstag eingetragen ist), lässt sich ebenfalls löschen; die Rückfrage sagt dann,
+  dass der ursprüngliche, unterschriebene Krankheitstag zurückgezogen bleibt.
+- Liegt das Datum in einem Monat, den die Schulbegleitung schon an die Lehrkraft übergeben
+  hat, warnt der Dialog: „Der November 2026 ist bereits an die Lehrkraft übergeben. Der
+  Krankheitstag ist in der unterschriebenen Monatssumme nicht enthalten." Speichern bleibt
+  möglich.
+- Pro Tag gibt es nur einen Krankheitstag. Ist die Schulbegleitung für den Tag schon krank
+  gemeldet, von ihr selbst oder von der Verwaltung, wird nichts gespeichert: „Die
+  Schulbegleitung ist für diesen Tag bereits krank gemeldet. Der vorhandene Krankheitstag
+  bleibt unverändert."
+- Solange die Einladung offen ist, lassen sich noch keine Krankheitstage eintragen.
+- Im Änderungsprotokoll steht, wer wann welchen Krankheitstag eingetragen oder geändert
+  hat, mit dem Datum vorher und nachher. Vom Hinweis steht dort nur, dass es einen gibt
+  oder dass er geändert wurde, nie sein Text.
+
 ## Datenauskunft exportieren (nur Hauptadmin)
 
 Verlangt eine Schulbegleitung Auskunft über ihre Daten (Art. 15 DSGVO) oder eine Kopie zur
@@ -96,8 +154,9 @@ heruntergeladen – am Computer wie am Smartphone. Sie enthält:
   Änderungsprotokoll,
 - **LIESMICH.txt** – eine Beschreibung des Inhalts und dessen, was nicht enthalten ist,
 - **signaturen/** – die Unterschriften, die die Person selbst gezeichnet hat, auch die
-  alten Unterschriften von Einträgen, die Sie wiederhergestellt haben – selbst wenn Sie
-  den Eintrag danach einer anderen Schulbegleitung übertragen haben.
+  alten Unterschriften von Einträgen, die Sie wiederhergestellt haben – auch wenn der
+  Eintrag früher einer anderen Schulbegleitung übertragen wurde (das ist heute nicht mehr
+  möglich).
 
 Passwörter, Zwei-Faktor-Schlüssel und Sitzungsschlüssel sind nie enthalten. Von der
 gegenzeichnenden Lehrkraft eines Monatsberichts steht nur der Name in der Datei, ihre
@@ -111,7 +170,7 @@ Unterschriften-Bilder, auf die kein Eintrag und kein Antrag mehr verweist – et
 Unterschrift eines Antrags, den die Person zurückgezogen hat. Wer eine beim
 Wiederherstellen entfernte Unterschrift gezeichnet hat, liest die App aus dem
 Änderungsprotokoll: Das Bild steht nur in der Auskunft dieser Person, nie in der
-Auskunft der Schulbegleitung, der Sie den Eintrag danach übertragen haben. Jeder Export
+Auskunft der Schulbegleitung, der der Eintrag früher übertragen wurde. Jeder Export
 wird im Änderungsprotokoll vermerkt.
 
 Die Schaltfläche sehen nur Hauptadmins.

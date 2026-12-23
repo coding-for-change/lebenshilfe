@@ -4,6 +4,7 @@ import { sendMail } from "@/lib/mail";
 import { Role } from "@/generated/prisma";
 import {
   cancelAdminInvitationAction,
+  inviteAdminUserAction,
   resendAdminInvitationAction,
 } from "@/features/users/actions";
 import { resendSchoolAssistantInvitationAction } from "@/features/school-assistants/actions";
@@ -25,11 +26,16 @@ import {
 const NOW = new Date("2026-12-01T09:00:00.000Z");
 const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
 
-async function openInvitation(email: string, role: Role) {
+async function openInvitation(
+  email: string,
+  role: Role,
+  name: string | null = null,
+) {
   return prisma.invitation.create({
     data: {
       email,
       role,
+      name,
       token: `token-${email}-${role}`,
       expiresAt: new Date(NOW.getTime() + 3 * 24 * 60 * 60 * 1000),
     },
@@ -98,6 +104,37 @@ describeDb("invitations", () => {
         }),
       ]);
       expect(asText(records)).not.toMatch(/neu\.admin|token-/);
+    });
+
+    // Sign-up takes the name the admin entered from the invitation, so the
+    // new one carries it on. Before, a resend dropped it.
+    it.each([
+      ["the name the admin entered", "Alex Admin"],
+      ["no name, for an invitation sent before the name was stored", null],
+    ])("keeps %s", async (_, name) => {
+      const old = await openInvitation(
+        "neu.admin@example.test",
+        Role.ADMIN,
+        name,
+      );
+      actAs(admin);
+
+      ok(await resendAdminInvitationAction(old.id));
+
+      const fresh = await prisma.invitation.findFirstOrThrow({
+        where: { id: { not: old.id } },
+      });
+      expect(fresh).toMatchObject({
+        email: "neu.admin@example.test",
+        role: Role.ADMIN,
+        name,
+      });
+      // The closed link keeps no copy of the name (data minimisation).
+      expect(
+        await prisma.invitation.findUniqueOrThrow({ where: { id: old.id } }),
+      ).toMatchObject({ expiresAt: new Date(0), name: null });
+      // The audit record names the invitation, never the person.
+      expect(asText(await auditRecords())).not.toContain("Alex");
     });
 
     it("lets only a Hauptadmin resend a Hauptadmin invitation", async () => {
@@ -189,6 +226,24 @@ describeDb("invitations", () => {
         }),
       ]);
       expect(asText(records)).not.toContain("neu.admin");
+    });
+
+    // A withdrawn link needs no name (data minimisation).
+    it("keeps no name on the withdrawn invitation", async () => {
+      const invitation = await openInvitation(
+        "neu.admin@example.test",
+        Role.ADMIN,
+        "Alex Admin",
+      );
+      actAs(admin);
+
+      ok(await cancelAdminInvitationAction(invitation.id));
+
+      expect(
+        await prisma.invitation.findUniqueOrThrow({
+          where: { id: invitation.id },
+        }),
+      ).toMatchObject({ expiresAt: new Date(0), name: null });
     });
 
     it("refuses an invitation that was already accepted", async () => {
@@ -287,9 +342,11 @@ describeDb("invitations", () => {
       const fresh = await prisma.invitation.findFirstOrThrow({
         where: { id: { not: invitation.id } },
       });
+      // No name: sign-up reads it from the profile.
       expect(fresh).toMatchObject({
         email: "neu.sb@example.test",
         role: Role.SCHOOL_ASSISTANT,
+        name: null,
       });
       expect(
         (
@@ -338,5 +395,111 @@ describeDb("invitations", () => {
       expect(sendMail).not.toHaveBeenCalled();
       expect(await auditRecords()).toEqual([]);
     });
+  });
+
+  // The mail says "Diese Einladung ersetzt frühere Einladungen – ältere Links
+  // funktionieren nicht mehr." only when a link that still worked was closed
+  // (#490), and the audit record says the same. An earlier link that had
+  // expired or was withdrawn is closed too, without its name, but the new one
+  // replaced nothing.
+  describe("saying that an earlier link was replaced", () => {
+    const EMAIL = "neu.person@example.test";
+    const DAY = 24 * 60 * 60 * 1000;
+    const REPLACED = /Diese Einladung ersetzt frühere Einladungen/;
+
+    const earlierLinks: [string, Date, boolean][] = [
+      ["still works", new Date(NOW.getTime() + 3 * DAY), true],
+      ["has expired", new Date(NOW.getTime() - DAY), false],
+      ["was withdrawn", new Date(0), false],
+    ];
+    type Earlier = Awaited<ReturnType<typeof prisma.invitation.create>>;
+    const flows: [
+      string,
+      Role,
+      "USER_INVITED" | "INVITATION_RESENT",
+      (earlier: Earlier) => Promise<unknown>,
+    ][] = [
+      [
+        "a new admin invitation",
+        Role.ADMIN,
+        "USER_INVITED",
+        async () =>
+          ok(
+            await inviteAdminUserAction({
+              name: "Alex Admin",
+              email: EMAIL,
+              role: Role.ADMIN,
+            }),
+          ),
+      ],
+      [
+        "a resent admin invitation",
+        Role.ADMIN,
+        "INVITATION_RESENT",
+        async (earlier) => ok(await resendAdminInvitationAction(earlier.id)),
+      ],
+      [
+        "a resent Schulbegleiter invitation",
+        Role.SCHOOL_ASSISTANT,
+        "INVITATION_RESENT",
+        async () => {
+          const profile = await prisma.schoolAssistantProfile.create({
+            data: { email: EMAIL, name: "Neu Test" },
+          });
+          ok(await resendSchoolAssistantInvitationAction(profile.id));
+        },
+      ],
+    ];
+    const cases = flows.flatMap(([flow, role, action, send]) =>
+      earlierLinks.map(
+        ([state, expiresAt, replaces]) =>
+          [flow, state, role, action, send, expiresAt, replaces] as const,
+      ),
+    );
+
+    it.each(cases)(
+      "%s after an earlier link that %s",
+      async (_, __, role, action, send, expiresAt, replaces) => {
+        // A withdrawn link has no name any more; an expired one still has it.
+        const earlier = await prisma.invitation.create({
+          data: {
+            email: EMAIL,
+            role,
+            name:
+              role === Role.ADMIN && expiresAt.getTime() > 0
+                ? "Alex Admin"
+                : null,
+            token: `token-earlier-${role}`,
+            expiresAt,
+          },
+        });
+        actAs(admin);
+
+        await send(earlier);
+
+        const fresh = await prisma.invitation.findFirstOrThrow({
+          where: { id: { not: earlier.id } },
+        });
+        expect(fresh.expiresAt).toEqual(new Date(NOW.getTime() + SEVEN_DAYS));
+        expect(
+          await prisma.invitation.findUniqueOrThrow({
+            where: { id: earlier.id },
+          }),
+        ).toMatchObject({ expiresAt: new Date(0), name: null });
+        expect(await auditRecords()).toEqual([
+          expect.objectContaining({
+            action,
+            objectId: fresh.id,
+            details: { role, replacesEarlier: replaces },
+          }),
+        ]);
+        expect(sendMail).toHaveBeenCalledTimes(1);
+        const mail = vi.mocked(sendMail).mock.calls[0][0];
+        expect(mail.to).toBe(EMAIL);
+        expect(
+          [mail.text, mail.html].map((body) => REPLACED.test(body ?? "")),
+        ).toEqual([replaces, replaces]);
+      },
+    );
   });
 });

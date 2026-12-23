@@ -23,7 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Role } from "@/generated/prisma";
-import { canInviteAsRole } from "@/lib/roles";
+import { canInviteAsRole, ROLE_LABELS } from "@/lib/roles";
 import { inviteAdminUserAction } from "../actions";
 import { InviteAdminUserSchema, type InviteAdminUserInput } from "../schemas";
 
@@ -167,16 +167,18 @@ export function InviteAdminDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={Role.ADMIN}>Admin</SelectItem>
+                <SelectItem value={Role.ADMIN}>{ROLE_LABELS.ADMIN}</SelectItem>
                 {canInviteOwner ? (
-                  <SelectItem value={Role.OWNER}>Owner</SelectItem>
+                  <SelectItem value={Role.OWNER}>
+                    {ROLE_LABELS.OWNER}
+                  </SelectItem>
                 ) : null}
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
               {role === Role.OWNER
-                ? "Owner können andere Owner ernennen oder entfernen."
-                : "Admins verwalten den Bereich, können aber keine Owner ernennen."}
+                ? "Hauptadmins können andere Hauptadmins ernennen oder entfernen."
+                : "Admins verwalten den Bereich, können aber keine Hauptadmins ernennen."}
             </p>
           </div>
 

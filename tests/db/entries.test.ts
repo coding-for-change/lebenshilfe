@@ -33,6 +33,9 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  shownVersion,
+  shownEntries,
+  asShown,
 } from "./helpers";
 
 const NOTE = "Kind war heute sehr unruhig";
@@ -122,7 +125,7 @@ describeDb("audit log: entries", () => {
     ok(
       await createWorkEventAsAdminAction({
         childId,
-        userId: sb.id,
+        profileId,
         date: MONDAY,
         startTime: "08:00",
         endTime: "12:00",
@@ -132,6 +135,7 @@ describeDb("audit log: entries", () => {
     const entry = await prisma.event.findFirstOrThrow({ where: { childId } });
     ok(
       await updateWorkEventAsAdminAction(entry.id, {
+        version: await shownVersion(entry.id),
         startTime: "09:00",
         note: "Neuer Hinweis",
       }),
@@ -163,7 +167,12 @@ describeDb("audit log: entries", () => {
       signatureKey: "sig.png",
     });
     actAs(admin);
-    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    ok(
+      await updateWorkEventAsAdminAction(original.id, {
+        version: await shownVersion(original.id),
+        endTime: "13:00",
+      }),
+    );
 
     const replacement = await prisma.event.findFirstOrThrow({
       where: { replacesEventId: original.id },
@@ -199,7 +208,12 @@ describeDb("audit log: entries", () => {
       signatureKey: "sig.png",
     });
     actAs(admin);
-    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    ok(
+      await updateWorkEventAsAdminAction(original.id, {
+        version: await shownVersion(original.id),
+        endTime: "13:00",
+      }),
+    );
     const replacement = await prisma.event.findFirstOrThrow({
       where: { replacesEventId: original.id },
     });
@@ -258,12 +272,16 @@ describeDb("audit log: entries", () => {
       () =>
         createWorkEventAsAdminAction({
           childId,
-          userId: sb.id,
+          profileId,
           date: MONDAY,
           startTime: "08:00",
           endTime: "12:00",
         }),
-      () => updateWorkEventAsAdminAction(entry.id, { startTime: "09:00" }),
+      async () =>
+        updateWorkEventAsAdminAction(entry.id, {
+          version: await shownVersion(entry.id),
+          startTime: "09:00",
+        }),
       () => deleteWorkEventAsAdminAction(entry.id),
       () => restoreWorkEventAsAdminAction(deleted.id),
     ];
@@ -310,7 +328,7 @@ describeDb("audit log: entries", () => {
     actAs(sb);
     ok(
       await confirmWorkEventsAction({
-        eventIds: [entry.id],
+        entries: await shownEntries([entry.id]),
         signaturePngBase64: SIGNATURE,
       }),
     );
@@ -326,12 +344,14 @@ describeDb("audit log: entries", () => {
   it("records the monthly report", async () => {
     actAs(sb);
     ok(
-      await submitMonthlyReportAction({
-        year: 2026,
-        month: 11,
-        supervisorName: "Frau Lehrerin",
-        signaturePngBase64: SIGNATURE,
-      }),
+      await submitMonthlyReportAction(
+        await asShown(sb.id, {
+          year: 2026,
+          month: 11,
+          supervisorName: "Frau Lehrerin",
+          signaturePngBase64: SIGNATURE,
+        }),
+      ),
     );
     const [record] = await auditRecords();
     expect(record).toMatchObject({

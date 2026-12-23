@@ -31,6 +31,8 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  shownVersion,
+  shownEntries,
 } from "./helpers";
 
 // An admin restores a deleted entry from the child's history. It comes back
@@ -184,7 +186,7 @@ describeDb("restoring a deleted entry", () => {
     ]);
     ok(
       await confirmWorkEventsAction({
-        eventIds: [withdrawn.id],
+        entries: await shownEntries([withdrawn.id]),
         signaturePngBase64: SIGNATURE,
       }),
     );
@@ -294,7 +296,7 @@ describeDb("restoring a deleted entry", () => {
       expect(
         ok(
           await confirmWorkEventsAction({
-            eventIds: [entry.id],
+            entries: await shownEntries([entry.id]),
             signaturePngBase64: SIGNATURE,
           }),
         ),
@@ -318,7 +320,12 @@ describeDb("restoring a deleted entry", () => {
       signatureKey: "signatures/events/sb/original.png",
     });
     actAs(admin);
-    ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+    ok(
+      await updateWorkEventAsAdminAction(original.id, {
+        version: await shownVersion(original.id),
+        endTime: "13:00",
+      }),
+    );
 
     ok(await restoreWorkEventAsAdminAction(original.id));
 
@@ -382,7 +389,7 @@ describeDb("restoring a deleted entry", () => {
     actAs(sb);
     ok(
       await confirmWorkEventsAction({
-        eventIds: [entry.id],
+        entries: await shownEntries([entry.id]),
         signaturePngBase64: SIGNATURE,
       }),
     );

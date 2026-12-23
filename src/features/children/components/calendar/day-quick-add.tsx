@@ -17,12 +17,12 @@ import { cn } from "@/lib/utils";
 import {
   createAssignmentAction,
   createVertretungAction,
-  deleteAbsenceAction,
   deleteAssignmentAction,
   deleteVertretungAction,
   saveAbsenceAction,
   updateVertretungAction,
 } from "../../actions";
+import { SUBSTITUTE_REQUIRED } from "../../schemas";
 import type {
   SerializedAbsence,
   SerializedAssignment,
@@ -33,6 +33,8 @@ import {
   SchoolAssistantCombobox,
   type SchoolAssistantOption,
 } from "./school-assistant-combobox";
+import { SickDayChip } from "./sick-day-chip";
+import { DAY_LABELS_DE, dayMonthLabel } from "./week-utils";
 
 type Props = {
   weekday: number;
@@ -84,18 +86,6 @@ export function DayQuickAddSection({
     }
   }
 
-  async function handleDeleteAbsence(id: string) {
-    try {
-      await runAction(deleteAbsenceAction(id));
-      toast.success("Krankheitstag entfernt.");
-      onChanged();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
-      );
-    }
-  }
-
   async function handleDeleteVertretung(childId: string, date: string) {
     try {
       await runAction(deleteVertretungAction(childId, date));
@@ -113,18 +103,16 @@ export function DayQuickAddSection({
   return (
     <div className="flex w-full min-w-0 flex-col items-stretch gap-1">
       {absence ? (
-        <DayChip
-          variant="absence"
-          label="Krank"
-          title={absence.note ?? undefined}
-          onDelete={() => handleDeleteAbsence(absence.id)}
+        <SickDayChip
+          absence={absence}
+          dayLabel={`${DAY_LABELS_DE[weekday]}, ${dayMonthLabel(isoDate)}`}
+          onChanged={onChanged}
         />
       ) : null}
 
       {assignments.map((a) => (
-        <DayChip
+        <AssignmentChip
           key={a.id}
-          variant="assignment"
           label={a.userName}
           strikethrough={hasVertretung}
           onDelete={() => handleDeleteAssignment(a.id)}
@@ -243,28 +231,23 @@ export function DayQuickAddSection({
   );
 }
 
-function DayChip({
-  variant,
+// The day's sick day has a chip of its own (SickDayChip).
+function AssignmentChip({
   label,
-  title,
   strikethrough,
   onDelete,
 }: {
-  variant: "assignment" | "absence";
   label: string;
-  title?: string;
   strikethrough?: boolean;
   onDelete: () => void;
 }) {
   const styles = strikethrough
     ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
-    : variant === "assignment"
-      ? "bg-primary/15 text-foreground border-primary/30"
-      : "bg-red-500/15 text-red-900 dark:text-red-200 border-red-500/30";
+    : "bg-primary/15 text-foreground border-primary/30";
 
   return (
     <div
-      title={title ?? label}
+      title={label}
       className={cn(
         "group/chip flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] leading-tight",
         styles,
@@ -324,6 +307,11 @@ function VertretungChip({
   }, [open, initialSubstituteProfileId]);
 
   async function handleSave() {
+    // The field can be emptied: clicking the chosen person again deselects it.
+    if (!substituteProfileId) {
+      setError(SUBSTITUTE_REQUIRED);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -442,9 +430,8 @@ function DayAssignmentForm({
   onSaved: () => void;
   onBack: () => void;
 }) {
-  const [profileId, setProfileId] = useState(
-    schoolAssistantOptions[0]?.id ?? "",
-  );
+  // Starts empty, so nobody is assigned just for being first in the list.
+  const [profileId, setProfileId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -485,7 +472,6 @@ function DayAssignmentForm({
         options={schoolAssistantOptions}
         value={profileId || null}
         onChange={(id) => setProfileId(id ?? "")}
-        placeholder="Schulbegleiter…"
       />
       {error ? <div className="text-xs text-destructive">{error}</div> : null}
       <div className="flex justify-end gap-2 pt-1">
@@ -535,15 +521,15 @@ function DayVertretungForm({
           .join(", ")
       : "00:00–23:59";
 
-  const [substituteProfileId, setSubstituteProfileId] = useState(
-    schoolAssistantOptions[0]?.id ?? "",
-  );
+  // Starts empty, so nobody is booked as substitute just for being first in
+  // the list.
+  const [substituteProfileId, setSubstituteProfileId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function handleSave() {
     if (!substituteProfileId) {
-      setError("Bitte den Vertreter wählen.");
+      setError(SUBSTITUTE_REQUIRED);
       return;
     }
     setBusy(true);

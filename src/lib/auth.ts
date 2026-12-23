@@ -8,11 +8,12 @@ import { Role, SchulbegleiterStatus } from "@/generated/prisma";
 import { sendMail } from "./mail";
 import { renderEmail } from "./email/render";
 import { ResetPasswordEmail } from "./email/templates/reset-password-email";
-import { logger } from "@/lib/logger";
+import { errorFields, logBetterAuth, logger } from "@/lib/logger";
 import { haveIBeenPwned, twoFactor } from "better-auth/plugins";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import type { BetterAuthOptions } from "better-auth";
 import { INVITE_TOKEN_HEADER } from "./invite-token";
+import { SHORT_TEXT_MAX_LENGTH, tooLong } from "./text-limits";
 import {
   auditLogPlugin,
   recordInvitationAccepted,
@@ -22,7 +23,7 @@ import {
 } from "./auth-audit";
 
 const INVALID_INVITATION_MESSAGE =
-  "Diese Einladung ist nicht mehr gültig. Bitte öffne den Link aus der neuesten Einladungs-E-Mail.";
+  "Diese Einladung ist nicht mehr gültig. Bitte öffnen Sie den Link aus der neuesten Einladungs-E-Mail.";
 
 // The invitation a sign-up may use: the one whose link was opened (token),
 // unused, not expired or withdrawn, and for this email. Null otherwise.
@@ -38,6 +39,25 @@ async function findUsableInvitation(token: string | null, email: string) {
     return null;
   }
   return invite;
+}
+
+// The name the admin entered for the person an invitation is for: a
+// Schulbegleiter's is in their profile, an Admin's or Hauptadmin's in the
+// invitation. Null when there is none: an admin invitation sent before the
+// name was stored, or a Schulbegleiter invitation without a profile. The
+// onboarding page shows the same name, locked
+// (src/use-cases/get-onboarding-state.ts).
+async function invitedName(invite: {
+  email: string;
+  role: Role;
+  name: string | null;
+}): Promise<string | null> {
+  if (invite.role !== Role.SCHOOL_ASSISTANT) return invite.name;
+  const profile = await prisma.schoolAssistantProfile.findUnique({
+    where: { email: invite.email },
+    select: { name: true },
+  });
+  return profile?.name ?? null;
 }
 
 // Rendering and sending are not awaited by the reset request (see
@@ -86,8 +106,8 @@ const advanced = {
   // over http (incl. dev:local on a LAN IP), where a Secure cookie is rejected.
   useSecureCookies: process.env.NODE_ENV === "production",
   // Rate limits are per client IP, read from X-Forwarded-For (Better Auth's
-  // default). That is trustworthy only because Caddy, our only ingress,
-  // replaces any client-sent X-Forwarded-For with the real peer address
+  // default). That is trustworthy only because the reverse proxy, our only
+  // ingress, replaces any client-sent X-Forwarded-For with the real peer address
   // (verified: a forged header is ignored). If a CDN or load balancer is ever
   // put in front, set advanced.ipAddress.trustedProxies to its ranges, or all
   // clients end up in one shared "no-trusted-ip" bucket. The audit log reads
@@ -98,6 +118,13 @@ export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: "mysql",
   }),
+  // Better Auth's own log lines go through the server logger, without their
+  // free arguments (logBetterAuth): its console logger would print an error
+  // with its message, which can quote the email of a sign-up.
+  // Don't set `level`: Better Auth's default ("warn") keeps its info lines out,
+  // such as "Sign-up attempt for existing email: …", and an explicit level
+  // also logs the message of every refused auth request.
+  logger: { log: logBetterAuth },
   // Better Auth endpoints this app never calls. Profiles are not self-service
   // here (names and roles are managed by admins in the app), so the update
   // endpoint stays off instead of exposing every client-settable user field.
@@ -125,7 +152,7 @@ export const auth = betterAuth({
     // Reject breached passwords (HIBP k-anonymity: only a hashed SHA-1 prefix leaves the server).
     haveIBeenPwned({
       customPasswordCompromisedMessage:
-        "Dieses Passwort taucht in bekannten Datenlecks auf. Bitte wähle ein anderes.",
+        "Dieses Passwort taucht in bekannten Datenlecks auf. Bitte wählen Sie ein anderes.",
     }),
     // TOTP (authenticator app) as the only second factor — no email/SMS OTP.
     // better-auth encrypts the TOTP secret at rest with BETTER_AUTH_SECRET; backup
@@ -222,9 +249,20 @@ export const auth = betterAuth({
               message: INVALID_INVITATION_MESSAGE,
             });
           }
+          // The account gets the name the admin entered, whatever name the
+          // request sends: the form shows it locked, but a request can be
+          // changed. Only where the admin entered none (see invitedName) does
+          // the person's own typed name count.
+          const name = (await invitedName(invite)) ?? user.name;
+          // A name longer than its column failed in the database with
+          // "Failed to create user" (#401).
+          if (name.length > SHORT_TEXT_MAX_LENGTH) {
+            throw new APIError("BAD_REQUEST", { message: tooLong("Der Name") });
+          }
           return {
             data: {
               ...user,
+              name,
               role: invite.role,
             },
           };
@@ -233,6 +271,8 @@ export const auth = betterAuth({
           // Consume the invitation as part of the sign-up itself, and close any
           // other open invitation for this email: the person has an account now,
           // so no other link may create a second one or a different role.
+          // Their names go too: the account holds the name now, and a closed
+          // invitation needs none (data minimisation).
           const token = inviteTokenOf(ctx);
           if (token) {
             let inviteId: string | null = null;
@@ -240,11 +280,11 @@ export const auth = betterAuth({
               inviteId = await prisma.$transaction(async (tx) => {
                 const invite = await tx.invitation.update({
                   where: { token },
-                  data: { isUsed: true },
+                  data: { isUsed: true, name: null },
                 });
                 await tx.invitation.updateMany({
                   where: { email: invite.email, isUsed: false },
-                  data: { expiresAt: new Date(0) },
+                  data: { expiresAt: new Date(0), name: null },
                 });
                 return invite.id;
               });
@@ -252,7 +292,7 @@ export const auth = betterAuth({
               // The account exists at this point; failing the request now would
               // only tell the person their sign-up failed when it did not.
               logger.error(
-                { err: error, userId: user.id },
+                { ...errorFields(error), userId: user.id },
                 "[auth] could not consume the invitation after sign-up",
               );
             }
@@ -281,7 +321,7 @@ export const auth = betterAuth({
           } catch (error) {
             // No matching profile (e.g. legacy invite without wizard data) — log and continue.
             logger.error(
-              { err: error, userId: user.id },
+              { ...errorFields(error), userId: user.id },
               "[auth] could not link Schulbegleiter profile",
             );
           }

@@ -6,7 +6,7 @@ import { INVALID_DATE_ERROR } from "./iso-date";
 // only be made for a day that has begun. Krankmeldungen (own or a child's)
 // are announced ahead; their callers simply do not call the guard.
 export const FUTURE_DATE_ERROR =
-  "Für einen Tag in der Zukunft kannst du nur Krankmeldungen eintragen.";
+  "Für einen Tag in der Zukunft können Sie nur Krankmeldungen eintragen.";
 
 export function assertNotFutureDate(isoDate: string): void {
   // The future check compares the text with today's date, which is right only

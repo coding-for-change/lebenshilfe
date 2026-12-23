@@ -23,11 +23,19 @@ import { TabDay } from "./tab-day";
 // Actions are mocks that return an ActionResult like the real ones.
 const actions = vi.hoisted(() => ({
   deleteEvent: vi.fn(),
+  rejectCorrection: vi.fn(),
   cancelChildSick: vi.fn(),
   deleteOwnVertretung: vi.fn(),
   deleteOwnVertretungRequest: vi.fn(),
 }));
-vi.mock("../actions", () => ({ deleteEventAction: actions.deleteEvent }));
+vi.mock("../actions", () => ({
+  deleteEventAction: actions.deleteEvent,
+  rejectCorrectionAction: actions.rejectCorrection,
+}));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+}));
 vi.mock("@/features/children/actions", () => ({
   cancelChildSickAction: actions.cancelChildSick,
 }));
@@ -150,6 +158,12 @@ function card(text: string | RegExp) {
 const deleteButtons = () =>
   screen.queryAllByRole("button", { name: "Löschen" });
 
+/** The day's total, shown next to the day's heading. */
+function dayTotal() {
+  return screen.getByRole("heading", { level: 1 }).parentElement
+    ?.nextElementSibling?.textContent;
+}
+
 /** A Server Action call that stays pending until `settle` is called. */
 function pending(action: ReturnType<typeof vi.fn>) {
   let settle: (result: unknown) => void = () => {};
@@ -213,6 +227,132 @@ describe("TabDay: the day's entries", () => {
     );
     expect(card("12:00–14:30")).not.toHaveTextContent("Vorviertelstunde");
     expect(card("07:00–16:00")).not.toHaveTextContent("inkl.");
+  });
+
+  it("counts time with two children at once once in the day's total", () => {
+    renderDay({
+      events: [
+        entry("lina", { times: ["08:00", "12:00"] }),
+        entry("tom", { child: TOM, times: ["08:00", "12:00"] }),
+        entry("tom-later", { child: TOM, times: ["13:00", "14:30"] }),
+      ],
+    });
+
+    // 08:00–12:00 once, plus 1h 30m: not 9h 30m.
+    expect(
+      screen.getByText("5h 30m", { selector: "[data-slot='badge']" }),
+    ).toBeVisible();
+    expect(screen.queryByText("9h 30m")).not.toBeInTheDocument();
+  });
+
+  it("counts partly shared time once in the day's total", () => {
+    renderDay({
+      events: [
+        entry("lina", { times: ["08:00", "12:00"] }),
+        entry("tom", { child: TOM, times: ["10:00", "14:00"] }),
+      ],
+    });
+
+    // 08:00–14:00, not 4h + 4h.
+    expect(
+      screen.getByText("6h", { selector: "[data-slot='badge']" }),
+    ).toBeVisible();
+    expect(screen.queryByText("8h")).not.toBeInTheDocument();
+  });
+
+  it("counts indirect hours for two children at the same time once in the day's total", () => {
+    renderDay({
+      events: [
+        entry("lina", { type: "INDIRECT", times: ["14:00", "15:00"] }),
+        entry("tom", {
+          type: "INDIRECT",
+          child: TOM,
+          times: ["14:00", "15:00"],
+        }),
+      ],
+    });
+
+    // 14:00–15:00 once: not 2h.
+    expect(dayTotal()).toBe("1h");
+  });
+
+  it("counts indirect hours at the time of direct work for another child in the day's total, as well as the direct work", () => {
+    renderDay({
+      events: [
+        entry("tom", { child: TOM, times: ["08:00", "12:00"] }),
+        entry("lina", { type: "INDIRECT", times: ["11:00", "12:00"] }),
+      ],
+    });
+
+    // 4h direct plus 1h indirect.
+    expect(dayTotal()).toBe("5h");
+  });
+
+  it("counts a Vertretung at the time of the own direct work once in the day's total", () => {
+    const mia: ChildOption = {
+      id: "mia",
+      firstName: "Mia",
+      lastName: "Vertretungskind",
+      vorviertelstunde: false,
+      nachviertelstunde: false,
+    };
+    renderDay({
+      events: [
+        entry("lina", { times: ["08:00", "10:00"] }),
+        entry("mia", { child: mia, times: ["08:15", "12:00"] }),
+      ],
+      substituteOn: [
+        {
+          id: "block",
+          date: MONDAY,
+          childId: "mia",
+          childName: "Mia Vertretungskind",
+          startTime: "08:15",
+          endTime: "12:00",
+          vorviertelstunde: false,
+          nachviertelstunde: false,
+          sbRequestId: null,
+        },
+      ],
+    });
+
+    // 08:00–12:00: not 2h + 3h 45m.
+    expect(dayTotal()).toBe("4h");
+  });
+
+  it("asks to check the times of an entry stored as ending before it starts, and counts it as 0 h", () => {
+    renderDay({
+      events: [
+        entry("lina", { times: ["08:00", "10:00"] }),
+        entry("tom", { child: TOM, times: ["10:30", "12:00"] }),
+        entry("stored", { child: TOM, times: ["12:00", "09:30"] }),
+      ],
+    });
+
+    expect(card("12:00–09:30")).toHaveTextContent(
+      "Tom Testkind12:00–09:30Zeiten prüfenSigniert",
+    );
+    expect(card("12:00–09:30")).not.toHaveTextContent(/-\d+h/);
+    // 2h + 1h 30m; the stored entry takes nothing off.
+    expect(
+      screen.getByText("3h 30m", { selector: "[data-slot='badge']" }),
+    ).toBeVisible();
+    expect(card("08:00–10:00")).not.toHaveTextContent("Zeiten prüfen");
+  });
+
+  it("gives an entry with impossible times no quarter hour, and leaves the child's latest end to the real entry", () => {
+    renderDay({
+      events: [
+        entry("real", { times: ["08:00", "12:00"] }),
+        entry("stored", { times: ["14:00", "13:00"] }),
+      ],
+    });
+
+    expect(card("08:00–12:00")).toHaveTextContent(
+      "inkl. Vor- & Nachviertelstunde · 07:45–12:15",
+    );
+    expect(card("14:00–13:00")).toHaveTextContent("Zeiten prüfen");
+    expect(card("14:00–13:00")).not.toHaveTextContent("inkl.");
   });
 
   it("marks an entry an admin made or corrected as awaiting the Schulbegleiter's confirmation", () => {
@@ -314,6 +454,80 @@ describe("TabDay: withdrawing an entry", () => {
     );
   });
 
+  // An own sick day an admin entered or changed counts once the
+  // Schulbegleiter signs it (decided 2026-12-21).
+  it("marks a sick day an admin entered as waiting, and lets the Schulbegleiter withdraw it", async () => {
+    const user = userEvent.setup();
+    renderDay({
+      events: [
+        entry("sick", {
+          type: "SICK",
+          times: null,
+          child: null,
+          signatureKey: null,
+        }),
+      ],
+    });
+
+    expect(card("Krank · ganztägig")).toHaveTextContent(
+      "Bestätigung ausstehend",
+    );
+    await user.click(
+      within(card("Krank · ganztägig")).getByRole("button", {
+        name: "Löschen",
+      }),
+    );
+    expect(actions.deleteEvent).toHaveBeenCalledWith("sick");
+  });
+
+  it("offers Ablehnen instead of Löschen on an admin's change of a signed sick day, also in a handed-over month", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    actions.rejectCorrection.mockResolvedValue({ ok: true, data: undefined });
+    renderDay({
+      events: [
+        {
+          ...entry("sick-correction", {
+            type: "SICK",
+            times: null,
+            child: null,
+            signatureKey: null,
+          }),
+          replacesEventId: "sick-original",
+        },
+      ],
+      lockedMonths: ["2026-11"],
+    });
+
+    const sick = card("Krank · ganztägig");
+    expect(sick).toHaveTextContent("Bestätigung ausstehend");
+    expect(
+      within(sick).queryByRole("button", { name: "Löschen" }),
+    ).not.toBeInTheDocument();
+    await user.click(within(sick).getByRole("button", { name: "Ablehnen" }));
+
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("Korrektur ablehnen?"),
+    );
+    expect(actions.rejectCorrection).toHaveBeenCalledWith("sick-correction");
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Korrektur abgelehnt. Ihr ursprünglicher Eintrag gilt wieder.",
+      ),
+    );
+    vi.mocked(window.confirm).mockRestore();
+  });
+
+  it("shows no Bestätigung ausstehend on the Schulbegleiter's own, signed sick day", () => {
+    renderDay({
+      events: [entry("sick", { type: "SICK", times: null, child: null })],
+    });
+
+    expect(card("Krank · ganztägig")).not.toHaveTextContent(
+      "Bestätigung ausstehend",
+    );
+  });
+
   it("shows the server's message when withdrawing is refused", async () => {
     actions.deleteEvent.mockResolvedValue({ ok: false, error: LOCKED_MESSAGE });
     const user = userEvent.setup();
@@ -400,7 +614,7 @@ describe("TabDay: Vertretungen and requests", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it("withdraws a Vertretung request that no child was matched to yet", async () => {
+  it("shows a Vertretung by a typed name as waiting for the admin, and withdraws it", async () => {
     const user = userEvent.setup();
     renderDay({
       pendingVertretungRequests: [
@@ -427,7 +641,14 @@ describe("TabDay: Vertretungen and requests", () => {
     expect(screen.queryByText("Erik Erledigt")).not.toBeInTheDocument();
     const request = card("Max Muster");
     expect(request).toHaveTextContent("VertretungMax Muster08:00–12:00");
-    expect(request).toHaveTextContent("Noch keinem Kind zugeordnet");
+    // The same words for every typed name, whether or not it is the name
+    // of a child (decided 2026-12-23).
+    expect(request).toHaveTextContent("Erfasst, die Verwaltung prüft");
+    expect(request).not.toHaveTextContent("Noch keinem Kind zugeordnet");
+    // The hand-over of the month waits for it (F11).
+    expect(request).toHaveTextContent(
+      "Die Verwaltung prüft den eingegebenen Namen und ordnet den Eintrag einem Kind zu. Bis dahin lässt sich der Monat nicht an die Lehrkraft übergeben. Haben Sie sich beim Namen vertippt, löschen Sie den Eintrag und erfassen Sie ihn neu.",
+    );
     await user.click(within(request).getByRole("button", { name: "Löschen" }));
 
     expect(actions.deleteOwnVertretungRequest).toHaveBeenCalledWith(
@@ -438,7 +659,7 @@ describe("TabDay: Vertretungen and requests", () => {
     );
   });
 
-  it("withdraws an indirect service that no child was matched to yet", async () => {
+  it("shows indirect service by a typed name as waiting for the admin, and withdraws it", async () => {
     actions.deleteOwnVertretungRequest.mockResolvedValue({
       ok: false,
       error: "Antrag nicht gefunden.",
@@ -461,7 +682,7 @@ describe("TabDay: Vertretungen and requests", () => {
     expect(request).toHaveTextContent(
       "Indirekte LeistungMax Muster14:00–15:00Elterngespräch",
     );
-    expect(request).toHaveTextContent("Noch keinem Kind zugeordnet");
+    expect(request).toHaveTextContent("Erfasst, die Verwaltung prüft");
     await user.click(within(request).getByRole("button", { name: "Löschen" }));
 
     expect(actions.deleteOwnVertretungRequest).toHaveBeenCalledWith(

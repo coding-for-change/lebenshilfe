@@ -928,7 +928,20 @@ describe("Bash", () => {
         "python3 - <<'EOF'\nopen('scripts/action-guards.json', 'w').write('{}')\nEOF",
       ],
     ])("refuses inline code that writes a guarded file: %j", (command) => {
-      expectRefused(bash(command), "action-guards.json", "with inline code");
+      expectRefused(
+        bash(command),
+        "scripts/action-guards.json",
+        "with inline code",
+      );
+    });
+
+    // A variable the line sets to plain text is that text.
+    it.each([
+      ['F=scripts/action-guards.json; echo x > "$F"'],
+      ['F=scripts/action-guards.json; cp /tmp/x "$F"'],
+      ['export F=scripts/action-guards.json; sed -i s/a/b/ "${F}"'],
+    ])("refuses %j", (command) => {
+      expectRefused(bash(command), "scripts/action-guards.json");
     });
 
     it("refuses an awk program that prints into a guarded file", () => {
@@ -947,7 +960,7 @@ describe("Bash", () => {
         "scripts/action-guards.json",
       ],
       ["git checkout origin/main -- .", "."],
-      ["git -C /repo restore --source=HEAD~3 scripts", "scripts"],
+      ["git -C /repo restore --source=HEAD~3 scripts", "/repo/scripts"],
       [
         "git rm .claude/hooks/action-guards-guard.mjs",
         ".claude/hooks/action-guards-guard.mjs",
@@ -971,11 +984,18 @@ describe("Bash", () => {
         "scripts/action-guards.json",
       ],
       ["find . -name '*.json' -delete", "."],
-      ['F=scripts/action-guards.json; echo x > "$F"', "$F"],
-      ['F=scripts/action-guards.json; cp /tmp/x "$F"', "$F"],
       // A value that expands at run time and only shows the file's name.
-      ['F="${D}action-guards.json"; cp /tmp/x "$F"', "$F"],
-      ['F="${D}AGENTS.md" sh -c \'cp /tmp/x "$F"\'', "$F"],
+      ['F="${D}action-guards.json"; cp /tmp/x "$F"', "action-guards.json"],
+      ['F="${D}AGENTS.md" sh -c \'cp /tmp/x "$F"\'', "AGENTS.md"],
+      // A loop's variable, a function's argument.
+      [
+        'for f in a.json scripts/action-guards.json; do cp /tmp/x "$f"; done',
+        "scripts/action-guards.json",
+      ],
+      [
+        'w() { cp /tmp/x "$1"; }; w scripts/action-guards.json',
+        "scripts/action-guards.json",
+      ],
       [
         "patch -p1 <<'EOF'\n--- a/scripts/action-guards.json\nEOF",
         "action-guards.json",
@@ -998,8 +1018,8 @@ describe("Bash", () => {
         "May change the Server Action guards in scripts/action-guards.json, through git, which shows no diff. More people could then call the action, and it may read or change other people's data, including data about children.",
       ],
       [
-        'F=scripts/action-guards.json; cp /tmp/x "$F"',
-        "May change the Server Action guards in scripts/action-guards.json, through the shell, which shows no diff. More people could then call the action, and it may read or change other people's data, including data about children.",
+        'F="${D}action-guards.json"; cp /tmp/x "$F"',
+        "May change the Server Action guards in action-guards.json, through the shell, which shows no diff. More people could then call the action, and it may read or change other people's data, including data about children.",
       ],
       [
         "git checkout origin/main -- .",
@@ -1033,6 +1053,122 @@ describe("Bash", () => {
       expectAsked(
         bash("echo 'x > scripts/action-guards.json"),
         "may change action-guards.json from the shell, where the guard cannot see what changes, and the guard could not read the command (unterminated ' quote)",
+      );
+    });
+  });
+
+  // A script given a guarded file passes when its code shows that it writes
+  // none of what it is given; one the guard cannot read asks, as before.
+  describe("scripts given a guarded file", () => {
+    let top;
+    const at = (cwd, command) =>
+      decide(
+        { session_id: "s", cwd, permission_mode: "default", ...bash(command) },
+        { readFile, readCommitted: () => null },
+      )?.hookSpecificOutput.permissionDecision;
+    afterEach(() => top && rmSync(top, { recursive: true, force: true }));
+
+    it("reads the code of the script", () => {
+      top = mkdtempSync(join(tmpdir(), "scripts-"));
+      writeFileSync(
+        join(top, "reads.mjs"),
+        "import fs from 'node:fs';\nconsole.log(fs.readFileSync(process.argv[2], 'utf8'));\n",
+      );
+      writeFileSync(
+        join(top, "writes.mjs"),
+        "import fs from 'node:fs';\nfs.writeFileSync(process.argv[2], '{}');\n",
+      );
+      writeFileSync(join(top, "big.py"), `# ${"x".repeat(300 * 1024)}\n`);
+      const table = "scripts/action-guards.json";
+      expect(at(ROOT, `node ${top}/reads.mjs ${table}`)).toBeUndefined();
+      expect(at(ROOT, `cd ${top} && node reads.mjs /repo/${table}`)).toBe(
+        undefined,
+      );
+      expect(at(ROOT, `node ${top}/writes.mjs ${table}`)).toBe("ask");
+      expect(at(ROOT, `python3 ${top}/big.py ${table}`)).toBe("ask");
+      expect(at(ROOT, `node ${top}/missing.mjs ${table}`)).toBe("ask");
+      // After a cd the guard cannot follow, the script may be another.
+      expect(at(ROOT, `cd x; cd ${top}; node reads.mjs ${table}`)).toBe("ask");
+      expect(at(undefined, `node reads.mjs ${table}`)).toBe("ask");
+      // Written by a heredoc on the same line.
+      expect(
+        at(
+          ROOT,
+          `cat > ${top}/new.mjs <<'EOF'\nconsole.log(process.argv[2]);\nEOF\nnode ${top}/new.mjs ${table}`,
+        ),
+      ).toBeUndefined();
+      // The repository's own checks and hooks only read: those that exist
+      // in a checkout, not a name alone (review of #523).
+      const repo = join(top, "repo");
+      mkdirSync(join(repo, ".git"), { recursive: true });
+      mkdirSync(join(repo, "scripts"));
+      mkdirSync(join(repo, ".claude", "hooks"), { recursive: true });
+      writeFileSync(join(repo, "scripts", "check-x.mjs"), "save(x);\n");
+      writeFileSync(
+        join(repo, ".claude", "hooks", "x-guard.mjs"),
+        "fs.writeFileSync(x);\n",
+      );
+      expect(at(repo, `node scripts/check-x.mjs ${table}`)).toBeUndefined();
+      expect(
+        at(repo, `node .claude/hooks/x-guard.mjs ${table}`),
+      ).toBeUndefined();
+      expect(at(repo, `node scripts/check-y.mjs ${table}`)).toBe("ask");
+      expect(at(ROOT, `node scripts/check-action-guards.mjs ${table}`)).toBe(
+        "ask",
+      );
+      // Code that may write through a call the reader does not know.
+      for (const [name, code] of [
+        [
+          "helper.mjs",
+          "import { save } from './save.mjs';\nsave(process.argv[2]);\n",
+        ],
+        ["dump.py", "import json, sys\njson.dump({}, open_for(sys.argv[1]))\n"],
+        ["inplace.py", "import fileinput\nfileinput.input(inplace=True)\n"],
+        [
+          "shadow.mjs",
+          "let f = '/tmp/x';\nfunction fix(f) { fs.writeFileSync(f, '{}'); }\n",
+        ],
+      ]) {
+        writeFileSync(join(top, name), code);
+        const run = name.endsWith(".py") ? "python3" : "node";
+        expect(at(ROOT, `${run} ${top}/${name} ${table}`)).toBe("ask");
+      }
+      // A python module next to the script is local code too.
+      writeFileSync(join(top, "helpers.py"), "def go(p): pass\n");
+      writeFileSync(
+        join(top, "uses.py"),
+        "import sys, helpers\nhelpers.go(sys.argv[1])\n",
+      );
+      expect(at(ROOT, `python3 ${top}/uses.py ${table}`)).toBe("ask");
+      writeFileSync(
+        join(top, "reads.py"),
+        "import sys\nprint(open(sys.argv[1]).read())\n",
+      );
+      expect(at(ROOT, `python3 ${top}/reads.py ${table}`)).toBeUndefined();
+    });
+
+    it("reads inline code that npx or deno runs", () => {
+      expectAsked(
+        bash(
+          `npx tsx -e "require('fs').writeFileSync(process.argv[1], '')" AGENTS.md`,
+        ),
+        "may change AGENTS.md from the shell",
+      );
+      expectRefused(
+        bash(`deno eval "Deno.writeTextFileSync('AGENTS.md', '')"`),
+        "AGENTS.md",
+        "with inline code",
+      );
+      expectAllowed(
+        bash(
+          `npx tsx -e "require('fs').writeFileSync('/tmp/x.md', 'AGENTS.md')"`,
+        ),
+      );
+      expectAsked(
+        bash(
+          "npx tsx - AGENTS.md <<'EOF'\nrequire('fs').writeFileSync(process.argv[2], x)\nEOF",
+        ),
+        "may change AGENTS.md from the shell",
       );
     });
   });

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import os from "node:os";
 import path from "node:path";
 import type { E2eAppEnvName } from "../playwright.app-env";
 
@@ -24,10 +25,14 @@ import type { E2eAppEnvName } from "../playwright.app-env";
 // them, e2e/global-setup.ts starts a MySQL and an S3 container for the run and
 // removes them afterwards.
 
-/** The same images as docker-compose.yml and the Tests job in CI. */
+/**
+ * The same images as docker-compose.yml and the e2e job in CI: Percona Server
+ * 8.4, like production. scripts/check-runtime-versions.mjs holds the MySQL
+ * image to production's server and release series.
+ */
 export const IMAGES = {
   mysql:
-    "mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b",
+    "percona/percona-server:8.4@sha256:b07e51c6f1875e52db619aca6cf2da877cadbc22185186396085ef51b3c657df",
   s3: "rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2",
 } as const;
 
@@ -127,6 +132,18 @@ export const s3Endpoint =
   process.env.E2E_S3_ENDPOINT ?? `http://127.0.0.1:${localS3!.port}`;
 assertLocal(s3Endpoint, "The E2E S3 server");
 
+// ---- Mail ----
+
+/**
+ * The mail catcher (e2e/mail.ts): an SMTP server on this machine that global
+ * setup starts in the Playwright runner, locally and in CI alike. The app
+ * sends every mail to it, and it keeps each one as a file in mailDir, where
+ * the tests read them (the "Passwort vergessen" link). No mail leaves the
+ * machine.
+ */
+export const smtpPort = portFrom("E2E_SMTP_PORT");
+export const mailDir = path.join(os.tmpdir(), `lebenshilfe-e2e-mail-${runId}`);
+
 // ---- The app under test ----
 
 /**
@@ -137,6 +154,12 @@ assertLocal(s3Endpoint, "The E2E S3 server");
 export const appEnv: Record<E2eAppEnvName, string> = {
   // As in production (the standalone server sets it anyway).
   NODE_ENV: "production",
+  // What the app's server code has anyway: `next build` writes "nodejs" in
+  // place of process.env.NEXT_RUNTIME in the Node.js server code
+  // (src/instrumentation.ts), and the `next` command sets the variable to
+  // "nodejs" before it loads any .env file. Next's own server code only
+  // checks it for "edge".
+  NEXT_RUNTIME: "nodejs",
   PORT: String(appPort),
   HOSTNAME: "127.0.0.1",
 
@@ -162,11 +185,10 @@ export const appEnv: Record<E2eAppEnvName, string> = {
   S3_ACCESS_KEY_ID: S3.accessKeyId,
   S3_SECRET_ACCESS_KEY: S3.secretAccessKey,
 
-  // No flow sends mail. Port 1 on this machine has no server, so a mail the
-  // app tries anyway fails at once and never leaves the machine; without a
-  // Resend key the app never uses Resend.
+  // Every mail goes to the mail catcher on this machine (see smtpPort above);
+  // without a Resend key the app never uses Resend.
   SMTP_HOST: "127.0.0.1",
-  SMTP_PORT: "1",
+  SMTP_PORT: String(smtpPort),
   RESEND_API_KEY: "",
   EMAIL_FROM: "e2e@example.test",
   EMAIL_LOGO_URL: "",

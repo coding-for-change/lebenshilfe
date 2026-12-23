@@ -1,6 +1,8 @@
 import "server-only";
 
-import { prisma } from "@/lib/prisma";
+import { prisma, withTransaction, type Db } from "@/lib/prisma";
+import { weekdayIndex } from "@/lib/dates";
+import { lockProfileForPlan } from "./assignments";
 
 export async function listVertretungenForChild(childId: string) {
   return prisma.childVertretung.findMany({
@@ -29,17 +31,26 @@ export async function listVertretungenForUserAsSubstitute(
         },
       },
     },
-    orderBy: { date: "asc" },
+    // The start page shows a day's Vertretungen in this order.
+    orderBy: [
+      { date: "asc" },
+      { startTime: "asc" },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
   });
 }
 
-export async function createVertretungBlocks(data: {
-  childId: string;
-  substituteProfileId: string;
-  date: Date;
-  timeBlocks: { startTime: string; endTime: string }[];
-}) {
-  await prisma.childVertretung.createMany({
+export async function createVertretungBlocks(
+  data: {
+    childId: string;
+    substituteProfileId: string;
+    date: Date;
+    timeBlocks: { startTime: string; endTime: string }[];
+  },
+  db: Db = prisma,
+) {
+  await db.childVertretung.createMany({
     data: data.timeBlocks.map((block) => ({
       childId: data.childId,
       substituteProfileId: data.substituteProfileId,
@@ -50,73 +61,106 @@ export async function createVertretungBlocks(data: {
   });
 }
 
+/**
+ * Hands every block of the child's Vertretung on `date` to the substitute.
+ * False when the child has no Vertretung on that date (deleted meanwhile).
+ */
 export async function updateVertretungSubstituteForDate(
   childId: string,
   date: Date,
   substituteProfileId: string,
-) {
-  await prisma.childVertretung.updateMany({
+  db: Db = prisma,
+): Promise<boolean> {
+  const { count } = await db.childVertretung.updateMany({
     where: { childId, date },
     data: { substituteProfileId },
   });
+  return count > 0;
 }
 
+/**
+ * Deletes every block of the child's Vertretung on `date`. False when there
+ * is none (deleted meanwhile); nothing is deleted then.
+ */
 export async function deleteVertretungByChildAndDate(
   childId: string,
   date: Date,
-) {
-  await prisma.childVertretung.deleteMany({ where: { childId, date } });
+  db: Db = prisma,
+): Promise<boolean> {
+  const { count } = await db.childVertretung.deleteMany({
+    where: { childId, date },
+  });
+  return count > 0;
 }
 
-export async function syncVertretungBlocksForChildWeekday(
-  childId: string,
-  weekday: number,
+/**
+ * Gives every Vertretung of the child on `weekday` (Mon = 0), dated `from` or
+ * later, the time blocks `timeBlocks`: one row per substitute, date and
+ * block, so every substitute of a date keeps their Vertretung (#432).
+ * Vertretungen before `from` are left alone. Deleting the old rows and
+ * writing the new ones commit together, in the caller's transaction `db` if
+ * given.
+ *
+ * Before it touches a row, it locks the substitutes' profiles for reading
+ * (lockProfileForPlan, by primary key, in a fixed order), after the child's
+ * lock the caller holds: the order child, person, the plan's rows. Deleting
+ * a substitute locks their profile and then deletes their rows; taken the
+ * other way round, the two waited for each other in a circle (#587). A
+ * substitute deleted meanwhile is gone with their rows and gets no new
+ * ones.
+ */
+export async function replaceVertretungBlocksOnWeekday(
+  args: {
+    childId: string;
+    weekday: number;
+    from: Date;
+    timeBlocks: { startTime: string; endTime: string }[];
+  },
+  db?: Db,
 ) {
-  const schedules = await prisma.schedule.findMany({
-    where: { childId, weekday },
-    select: { startTime: true, endTime: true },
-    orderBy: { startTime: "asc" },
-  });
+  const { childId, weekday, from, timeBlocks } = args;
+  await withTransaction(db, async (tx) => {
+    const rows = (
+      await tx.childVertretung.findMany({
+        where: { childId, date: { gte: from } },
+        select: { id: true, date: true, substituteProfileId: true },
+      })
+    ).filter((row) => weekdayIndex(row.date) === weekday);
+    if (rows.length === 0) return;
 
-  if (schedules.length === 0) return;
+    const gone = new Set<string>();
+    for (const profileId of [
+      ...new Set(rows.map((row) => row.substituteProfileId)),
+    ].sort()) {
+      if (!(await lockProfileForPlan(profileId, tx))) gone.add(profileId);
+    }
 
-  const allRows = await prisma.childVertretung.findMany({
-    where: { childId },
-    select: { date: true, substituteProfileId: true },
-  });
-
-  const byDate = new Map<string, { date: Date; substituteProfileId: string }>();
-  for (const row of allRows) {
-    const wd = (row.date.getUTCDay() + 6) % 7;
-    if (wd !== weekday) continue;
-    const key = row.date.toISOString();
-    if (!byDate.has(key)) {
-      byDate.set(key, {
-        date: row.date,
-        substituteProfileId: row.substituteProfileId,
+    const covers = new Map<
+      string,
+      { date: Date; substituteProfileId: string }
+    >();
+    for (const { date, substituteProfileId } of rows) {
+      if (gone.has(substituteProfileId)) continue;
+      covers.set(`${date.toISOString()} ${substituteProfileId}`, {
+        date,
+        substituteProfileId,
       });
     }
-  }
 
-  if (byDate.size === 0) return;
-
-  const entries = Array.from(byDate.values());
-  const dates = entries.map((e) => e.date);
-
-  await prisma.childVertretung.deleteMany({
-    where: { childId, date: { in: dates } },
-  });
-
-  await prisma.childVertretung.createMany({
-    data: entries.flatMap((entry) =>
-      schedules.map((s) => ({
-        childId,
-        substituteProfileId: entry.substituteProfileId,
-        date: entry.date,
-        startTime: s.startTime,
-        endTime: s.endTime,
-      })),
-    ),
+    await tx.childVertretung.deleteMany({
+      where: { id: { in: rows.map((row) => row.id) } },
+    });
+    await tx.childVertretung.createMany({
+      data: [...covers.values()].flatMap((cover) =>
+        timeBlocks.map((block) => ({
+          childId,
+          substituteProfileId: cover.substituteProfileId,
+          date: cover.date,
+          startTime: block.startTime,
+          endTime: block.endTime,
+        })),
+      ),
+    });
   });
 }
 

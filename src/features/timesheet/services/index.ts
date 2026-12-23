@@ -1,15 +1,32 @@
 import "server-only";
 
 import { prisma, withTransaction, type Db } from "@/lib/prisma";
-import { deleteObjects, uploadSignaturePng } from "@/lib/storage";
+import { uploadSignaturePng } from "@/lib/storage";
 import { EventType, type Prisma } from "@/generated/prisma";
 import { entryAudit, recordAudit, type AuditActor } from "@/lib/audit";
 import { UserError } from "@/lib/action-result";
+import { updatedAtOf } from "@/lib/entry-version";
+import { CONFIRMATION_OUTDATED } from "../entries-awaiting-confirmation";
 import {
   findOverlappingEntries as findEntriesOverlapping,
-  runInChildrenTransaction,
   type EntrySlot,
 } from "@/lib/entry-overlap";
+import {
+  findHolidayOfChild as findChildHoliday,
+  findHolidayOfPool as findPoolHoliday,
+} from "@/lib/entry-holiday";
+import {
+  countOpenRequestsInMonth as countOpenRequests,
+  runInHandOverTransaction as runInHandOverLock,
+  runInOwnEntryTransaction as runInOwnEntryLocks,
+  type OwnEntryPlace,
+} from "@/lib/month-handover";
+import {
+  findOtherLiveSickDay as findOtherSickDay,
+  type SickDaySlot,
+} from "@/lib/own-sick-day";
+import { insertSharedNameCheck as insertSharedNameMark } from "@/lib/shared-name-check";
+import { ENTRY_ORDER } from "@/lib/list-order";
 import {
   WEEKDAYS,
   emptyAssignmentsByWeekday,
@@ -18,11 +35,18 @@ import {
 
 export async function getAssignedChildren(userId: string) {
   // A Schulbegleiter can have multiple ChildAssignment rows for the same
-  // child (one per weekday), so we dedupe by child id before returning.
+  // child (one per weekday), so we dedupe by child id before returning. By
+  // first name, then last name; two children of the same name, the one made
+  // first.
   const rows = await prisma.childAssignment.findMany({
     where: { profile: { userId } },
     include: { child: true },
-    orderBy: { child: { firstName: "asc" } },
+    orderBy: [
+      { child: { firstName: "asc" } },
+      { child: { lastName: "asc" } },
+      { child: { createdAt: "asc" } },
+      { childId: "asc" },
+    ],
   });
   const seen = new Set<string>();
   const unique: (typeof rows)[number]["child"][] = [];
@@ -61,8 +85,27 @@ export async function getSchedulesForChildren(childIds: string[]) {
   if (childIds.length === 0) return [];
   return prisma.schedule.findMany({
     where: { childId: { in: childIds } },
-    orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+    orderBy: [
+      { weekday: "asc" },
+      { startTime: "asc" },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
   });
+}
+
+/**
+ * The user's live entries from `start` up to `endExclusive`: the entries the
+ * start page loads, and the hand-over dialog counts for a month. The
+ * hand-over compares the month's with what the dialog counted
+ * (listEntryVersionsInMonth), so both use this one condition.
+ */
+function liveEntriesBetween(userId: string, start: Date, endExclusive: Date) {
+  return {
+    userId,
+    deleted: false,
+    date: { gte: start, lt: endExclusive },
+  } satisfies Prisma.EventWhereInput;
 }
 
 export async function getEventsForUserInRange(
@@ -71,23 +114,25 @@ export async function getEventsForUserInRange(
   endExclusive: Date,
 ) {
   return prisma.event.findMany({
-    where: { userId, deleted: false, date: { gte: start, lt: endExclusive } },
+    where: liveEntriesBetween(userId, start, endExclusive),
     include: {
       child: { select: { id: true, firstName: true, lastName: true } },
     },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    orderBy: ENTRY_ORDER,
   });
 }
 
 /**
  * The entries that wait for the Schulbegleiter's confirming signature: live
- * work and indirect entries without one, because an admin created, corrected
- * or restored them. They are billed only once confirmed (signWorkEvents). The
- * list and the signing share this condition, so every listed entry can be
- * confirmed.
+ * work and indirect entries and own sick days without one, because an admin
+ * created, corrected or restored them. They are billed, or counted as sick
+ * days, only once confirmed (signWorkEvents). The list and the signing share
+ * this condition, so every listed entry can be confirmed. A sick day joined
+ * on 2026-12-21, when admins began to enter and correct them; before, every
+ * sick day was the Schulbegleiter's own and signed.
  */
 const AWAITING_CONFIRMATION = {
-  type: { in: [EventType.WORK, EventType.INDIRECT] },
+  type: { in: [EventType.WORK, EventType.INDIRECT, EventType.SICK] },
   signatureKey: null,
   deleted: false,
 } satisfies Prisma.EventWhereInput;
@@ -104,7 +149,7 @@ export async function getEntriesAwaitingConfirmation(userId: string) {
     include: {
       child: { select: { id: true, firstName: true, lastName: true } },
     },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    orderBy: ENTRY_ORDER,
   });
 }
 
@@ -117,8 +162,9 @@ export async function countEntriesAwaitingConfirmationInMonth(
   userId: string,
   year: number,
   month: number,
+  db: Db = prisma,
 ) {
-  return prisma.event.count({
+  return db.event.count({
     where: {
       userId,
       ...AWAITING_CONFIRMATION,
@@ -128,6 +174,21 @@ export async function countEntriesAwaitingConfirmationInMonth(
       },
     },
   });
+}
+
+/**
+ * How many of the Schulbegleiter's Vertretung and indirect-service requests
+ * for a day in the month an admin has still to decide
+ * (src/lib/month-handover.ts). The hand-over of the month waits for them
+ * (F11).
+ */
+export async function countOpenRequestsInMonth(
+  userId: string,
+  year: number,
+  month: number,
+  db: Db = prisma,
+) {
+  return countOpenRequests(db, userId, year, month);
 }
 
 export async function getEventsForUserInMonth(
@@ -140,27 +201,129 @@ export async function getEventsForUserInMonth(
   return getEventsForUserInRange(userId, start, end);
 }
 
+/**
+ * The user's live entries of the month, each with its id and `updatedAt`
+ * (its version, src/lib/entry-version.ts): what the hand-over compares with
+ * the entries its dialog counted (#524).
+ */
+export async function listEntryVersionsInMonth(
+  userId: string,
+  year: number,
+  month: number,
+  db: Db = prisma,
+) {
+  return db.event.findMany({
+    where: liveEntriesBetween(
+      userId,
+      new Date(Date.UTC(year, month - 1, 1)),
+      new Date(Date.UTC(year, month, 1)),
+    ),
+    select: { id: true, updatedAt: true },
+  });
+}
+
 /** The transaction client the facade hands back to these services. */
 export type { Db };
 
+/** Where an own entry is, for its locks (runInOwnEntryTransaction). */
+export type { OwnEntryPlace };
+
 /**
- * Runs `fn` in one transaction whose first statements lock the children, as
- * every write of a child's entries that checks the others does (#412,
- * runInChildrenTransaction).
+ * Runs `fn` in one transaction whose first statements lock the place of one
+ * of the Schulbegleiter's own entries, its children or its pool, as every
+ * write of such an entry that checks the others does (#412), and then the
+ * Schulbegleiter's hand-over lock, under which `fn` checks that the month is
+ * not handed over (#526, src/lib/month-handover.ts). For an own sick day the
+ * hand-over lock is its own lock too (src/lib/own-sick-day.ts).
  */
-export async function runInChildTransaction<T>(
-  childIds: string[],
+export async function runInOwnEntryTransaction<T>(
+  userId: string,
+  place: OwnEntryPlace,
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
-  return runInChildrenTransaction(prisma, childIds, fn);
+  return runInOwnEntryLocks(prisma, userId, place, fn);
 }
 
 /**
- * The person's live work and indirect entries for the child on the day that
- * overlap the slot's time, earliest first (src/lib/entry-overlap.ts).
+ * Runs `fn` in one transaction whose first statement takes the
+ * Schulbegleiter's hand-over lock, which every submission of a request takes
+ * too (src/lib/month-handover.ts, F11).
+ */
+export async function runInHandOverTransaction<T>(
+  userId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInHandOverLock(prisma, userId, fn);
+}
+
+/**
+ * The person's live sick day on the slot's day, other than the slot's
+ * `excludeIds`, or null (src/lib/own-sick-day.ts).
+ */
+export async function findOtherLiveSickDay(slot: SickDaySlot, db: Db = prisma) {
+  return findOtherSickDay(db, slot);
+}
+
+/**
+ * The person's live entries on the day that overlap the slot's time,
+ * earliest first: work and indirect entries for the slot's child, or pool
+ * work in the slot's pool (src/lib/entry-overlap.ts).
  */
 export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
   return findEntriesOverlapping(db, slot);
+}
+
+/**
+ * The holiday of the plan of the child's school that covers the day, or null
+ * (src/lib/entry-holiday.ts, #424).
+ */
+export async function findHolidayOfChild(
+  childId: string,
+  date: Date,
+  db: Db = prisma,
+) {
+  return findChildHoliday(db, childId, date);
+}
+
+/**
+ * The holiday of the plan of the pool's school that covers the day, or null
+ * (src/lib/entry-holiday.ts).
+ */
+export async function findHolidayOfPool(
+  poolId: string,
+  date: Date,
+  db: Db = prisma,
+) {
+  return findPoolHoliday(db, poolId, date);
+}
+
+/**
+ * The holidays of the plan of the school of the Schulbegleiter's pool, by
+ * start date; none for someone in no pool, or a school without a plan.
+ */
+export async function listPoolSchoolHolidays(userId: string) {
+  const profile = await prisma.schoolAssistantProfile.findUnique({
+    where: { userId },
+    select: {
+      pool: {
+        select: {
+          school: {
+            select: {
+              holidayPlan: {
+                select: {
+                  holidays: {
+                    select: { name: true, startDate: true, endDate: true },
+                    orderBy: { startDate: "asc" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  return profile?.pool?.school.holidayPlan?.holidays ?? [];
 }
 
 // One row per child, created one by one (not createMany) so every entry's id
@@ -248,6 +411,7 @@ export async function insertPoolWorkEvent(
     signatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
   return insertEventWithAudit(
     {
@@ -262,6 +426,7 @@ export async function insertPoolWorkEvent(
       signatureKey: args.signatureKey,
     },
     actor,
+    db,
   );
 }
 
@@ -273,6 +438,7 @@ export async function insertSickEvent(
     signatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
   return insertEventWithAudit(
     {
@@ -286,6 +452,7 @@ export async function insertSickEvent(
       signatureKey: args.signatureKey,
     },
     actor,
+    db,
   );
 }
 
@@ -318,6 +485,15 @@ export async function insertIndirectEvent(
   );
 }
 
+/**
+ * Notes an entry for the admins' list in Handlungsbedarf: another child has
+ * the name it was typed with (src/lib/shared-name-check.ts). In the transaction that
+ * writes the entry.
+ */
+export async function insertSharedNameCheck(eventId: string, db: Db) {
+  await insertSharedNameMark(db, eventId);
+}
+
 export async function getEventsForChildInRange(
   childId: string,
   start: Date,
@@ -336,31 +512,60 @@ export async function findEventById(id: string) {
   return prisma.event.findUnique({ where: { id } });
 }
 
-/** How many of `eventIds` are the user's entries awaiting confirmation. */
-export async function countEntriesAwaitingConfirmation(
-  userId: string,
-  eventIds: string[],
-) {
-  return prisma.event.count({
-    where: { id: { in: eventIds }, userId, ...AWAITING_CONFIRMATION },
-  });
+/** An entry as the Schulbegleiter was shown it: its id and version. */
+export type ShownEntry = { id: string; version: string };
+
+/**
+ * The user's entries awaiting confirmation that are still the versions in
+ * `entries` (entryVersion).
+ */
+function awaitingAsShown(userId: string, entries: ShownEntry[]) {
+  return {
+    userId,
+    ...AWAITING_CONFIRMATION,
+    OR: entries.map((entry) => ({
+      id: entry.id,
+      updatedAt: updatedAtOf(entry.version),
+    })),
+  } satisfies Prisma.EventWhereInput;
 }
 
+/**
+ * How many of `entries` still await the user's confirmation as they were
+ * shown.
+ */
+export async function countEntriesAwaitingConfirmation(
+  userId: string,
+  entries: ShownEntry[],
+) {
+  return prisma.event.count({ where: awaitingAsShown(userId, entries) });
+}
+
+/**
+ * Signs `entries` with `signatureKey` only if every one of them still awaits
+ * the user's confirmation as it was shown (#491). The rows are claimed on
+ * their version in the write itself, so the write sees a change that
+ * committed before it; if one changed, nothing is signed and it refuses
+ * (CONFIRMATION_OUTDATED).
+ */
 export async function signWorkEvents(
   userId: string,
-  eventIds: string[],
+  entries: ShownEntry[],
   signatureKey: string,
   actor: AuditActor,
 ) {
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.event.updateMany({
-      where: { id: { in: eventIds }, userId, ...AWAITING_CONFIRMATION },
+      where: awaitingAsShown(userId, entries),
       data: { signatureKey },
     });
+    if (count !== entries.length) throw new UserError(CONFIRMATION_OUTDATED);
     // The key is new for every confirmation, so exactly the rows this call
-    // signed carry it.
+    // signed carry it. Recorded in the order of the list they were confirmed
+    // from (getEntriesAwaitingConfirmation).
     const signed = await tx.event.findMany({
-      where: { id: { in: eventIds }, signatureKey },
+      where: { id: { in: entries.map((entry) => entry.id) }, signatureKey },
+      orderBy: ENTRY_ORDER,
     });
     await recordAudit(
       tx,
@@ -379,8 +584,9 @@ export async function softDeleteEventById(
   id: string,
   actor: AuditActor,
   signatureKey: string | null,
+  db?: Db,
 ) {
-  return prisma.$transaction(async (tx) => {
+  return withTransaction(db, async (tx) => {
     const { count } = await tx.event.updateMany({
       where: { id, deleted: false, signatureKey },
       data: { deleted: true },
@@ -398,8 +604,9 @@ export async function findMonthlyReport(
   userId: string,
   year: number,
   month: number,
+  db: Db = prisma,
 ) {
-  return prisma.monthlyReport.findUnique({
+  return db.monthlyReport.findUnique({
     where: { userId_year_month: { userId, year, month } },
   });
 }
@@ -420,8 +627,9 @@ export async function insertMonthlyReport(
     supervisorSignatureKey: string;
   },
   actor: AuditActor,
+  db?: Db,
 ) {
-  return prisma.$transaction(async (tx) => {
+  return withTransaction(db, async (tx) => {
     const report = await tx.monthlyReport.create({ data: args });
     await recordAudit(tx, {
       actor,
@@ -437,11 +645,6 @@ export async function insertMonthlyReport(
 
 export async function uploadSignature(key: string, pngBase64: string) {
   return uploadSignaturePng(key, pngBase64);
-}
-
-/** Deletes a signature image from storage. Never throws, see deleteObjects. */
-export async function deleteSignature(key: string) {
-  return deleteObjects([key]);
 }
 
 /**
@@ -468,7 +671,7 @@ export async function listAllEntriesForDataExport(userId: string) {
       child: { select: { firstName: true, lastName: true } },
       pool: { select: { name: true } },
     },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 }
 

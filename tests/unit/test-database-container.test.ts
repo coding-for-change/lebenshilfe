@@ -93,11 +93,34 @@ const quick = {
 describe("ciMysqlImage", () => {
   // The image is read from ci.yml at run time, so local runs use exactly the
   // MySQL of the CI test job.
+  // Which server and release series it is, scripts/check-runtime-versions.mjs
+  // holds to production's.
   it("reads the pinned MySQL image of the CI test job", () => {
     const workflow = readFileSync(CI_WORKFLOW, "utf8");
     const image = ciMysqlImage(workflow);
-    expect(image).toMatch(/^mysql:8\.0@sha256:[0-9a-f]{64}$/);
+    expect(image).toMatch(
+      /^(?:mysql|percona\/percona-server):\d+\.\d+@sha256:[0-9a-f]{64}$/,
+    );
     expect(workflow).toContain(`        image: ${image}\n`);
+  });
+
+  it("reads Percona Server's image too, and only database images", () => {
+    const workflow = [
+      "jobs:",
+      "  test:",
+      "    services:",
+      "      mysql:",
+      `        image: percona/percona-server:8.4@sha256:${"ef".repeat(32)}`,
+      "      s3:",
+      "        image: rustfs/rustfs:1.0.4",
+      "",
+    ].join("\n");
+    expect(ciMysqlImage(workflow)).toBe(
+      `percona/percona-server:8.4@sha256:${"ef".repeat(32)}`,
+    );
+    expect(ciMysqlImage("jobs:\n  test:\n        image: percona:8.0\n")).toBe(
+      "percona:8.0",
+    );
   });
 
   it("refuses a test job without exactly one MySQL image", () => {
@@ -139,7 +162,6 @@ describe("ciMysqlImage", () => {
 describe("runArguments", () => {
   it("starts the image with --rm, the labels and a free port on 127.0.0.1", () => {
     const args = runArguments("lebenshilfe-test-db-1-ab", 1, IMAGE);
-    expect(args.at(-1)).toBe(IMAGE);
     expect(args.slice(0, 5)).toEqual([
       "run",
       "--detach",
@@ -153,6 +175,18 @@ describe("runArguments", () => {
     expect(args.join(" ")).toContain("--publish 127.0.0.1::3306");
     expect(args.join(" ")).toContain("MYSQL_DATABASE=lebenshilfe_test");
     expect(args.join(" ")).toContain("mysqladmin ping --host=127.0.0.1");
+  });
+
+  it("passes the options that skip flushes to MySQL, after the image", () => {
+    const args = runArguments("lebenshilfe-test-db-1-ab", 1, IMAGE);
+    expect(args.slice(args.indexOf(IMAGE))).toEqual([
+      IMAGE,
+      "--innodb-flush-log-at-trx-commit=0",
+      "--innodb-doublewrite=0",
+      "--skip-log-bin",
+      "--sync-binlog=0",
+    ]);
+    expect(args.filter((arg) => arg === IMAGE)).toHaveLength(1);
   });
 });
 

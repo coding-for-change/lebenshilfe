@@ -1,20 +1,20 @@
 # Base images are pinned by digest for supply-chain integrity (audit finding F-18).
-# The sha256 below is the multi-arch index digest of node:22-alpine, so the build
+# The sha256 below is the multi-arch index digest of node:26-alpine, so the build
 # still resolves the correct per-architecture image while the tag stays immutable.
 #
 # Update cadence: Dependabot (docker ecosystem, see .github/dependabot.yml) opens a
 # PR weekly to bump these digests. To update manually, run:
-#   docker buildx imagetools inspect node:22-alpine --format '{{.Manifest.Digest}}'
+#   docker buildx imagetools inspect node:26-alpine --format '{{.Manifest.Digest}}'
 # and replace the sha256 on all three FROM lines below.
 
 # ---- Dependencies ----
-FROM node:26-alpine@sha256:e88a35be04478413b7c71c455cd9865de9b9360e1f43456be5951032d7ac1a66 AS deps
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
 # ---- Builder ----
-FROM node:26-alpine@sha256:e88a35be04478413b7c71c455cd9865de9b9360e1f43456be5951032d7ac1a66 AS builder
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -36,17 +36,18 @@ ENV NEXT_SERVER_ACTIONS_ENCRYPTION_KEY=$NEXT_SERVER_ACTIONS_ENCRYPTION_KEY
 RUN npm run build
 
 # ---- Runner ----
-FROM node:26-alpine@sha256:e88a35be04478413b7c71c455cd9865de9b9360e1f43456be5951032d7ac1a66 AS runner
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=3000
-# The demo seeds its database with the tsx scripts in scripts/ on every start.
-# They import server code that starts with `import "server-only"`, which throws
-# outside Next.js; tsconfig.scripts.json maps it to an empty stub. tsx reads
-# this variable, so every tsx call in the image uses that tsconfig without a
-# --tsconfig flag. The app itself does not run tsx and ignores it.
-ENV TSX_TSCONFIG_PATH=tsconfig.scripts.json
+
+# No package manager at runtime: the app needs only Node. The base image ships
+# npm and npx (no corepack, yarn or pnpm); nothing in this stage runs them, and
+# every package in the image is one more to keep patched. The deps and builder
+# stages above keep npm. CI ("Docker Image Build") fails if the built image has
+# a package manager again.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs
@@ -57,13 +58,18 @@ COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 # Copy public assets
 COPY --from=builder /app/public ./public
-# Copy required files for Prisma migrations and seeding
+# What `prisma migrate deploy` needs at start: the Prisma CLI (in node_modules)
+# and the migrations
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/prisma ./prisma
-COPY --from=builder /app/scripts ./scripts
 
 USER nextjs
 
 EXPOSE 3000
 
-CMD ["sh", "-c", "npx prisma migrate deploy && node server.js"]
+# Apply the pending migrations, then start the server. The Prisma CLI runs with
+# node, since the image has no npx. `exec` makes the server PID 1, so it gets
+# Docker's stop signal itself: Next.js stops taking requests, finishes the open
+# ones and exits. If a migration fails, the server never starts and the deploy
+# stops before it switches traffic.
+CMD ["sh", "-c", "node node_modules/prisma/build/index.js migrate deploy && exec node server.js"]

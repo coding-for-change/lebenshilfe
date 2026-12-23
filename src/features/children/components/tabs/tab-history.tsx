@@ -30,6 +30,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -50,14 +51,25 @@ import {
   takeBackCorrectionAsAdminAction,
 } from "../../actions";
 import { restoreQuestion } from "../../restore-question";
+import { plannedSchoolAssistant } from "../../planned-assistant";
 import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
 import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
+import {
+  SchoolAssistantCombobox,
+  type SchoolAssistantOption,
+} from "../calendar/school-assistant-combobox";
 import { isBilledEntryType } from "../../billed-entries";
+import { holidayOn, holidayRefusal } from "@/lib/school-holiday";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
   child: SerializedChild;
-  schoolAssistantOptions: { id: string; name: string }[];
+  /**
+   * Every Schulbegleiter, by profile id (SchoolAssistantOption); those whose
+   * invitation is open are offered disabled.
+   */
+  schoolAssistantOptions: SchoolAssistantOption[];
 };
 
 type HistoryResult = ActionData<typeof listWorkEventsForChildAction>;
@@ -280,12 +292,24 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<WorkEvent | null>(null);
   const [formData, setFormData] = useState({
-    userId: "",
     date: "",
     startTime: "",
     endTime: "",
     note: "",
   });
+  // A new entry's Schulbegleiter, as the admin chose them in the list
+  // "Mitarbeiter"; null until they choose one. Until then the entry is for
+  // the person the child's plan names for its date, and follows the date
+  // when it changes (plannedSchoolAssistant). A choice is a click on a name,
+  // or Enter on the highlighted one, also on the person already shown; it
+  // stays when the date changes. Opening the list and closing it without a
+  // choice (Escape, a click outside) is none. An edit keeps the entry's own
+  // person.
+  const [pickedProfileId, setPickedProfileId] = useState<string | null>(null);
+  const profileId =
+    pickedProfileId ??
+    plannedSchoolAssistant(child, formData.date, schoolAssistantOptions) ??
+    "";
   const [isPending, startTransition] = useTransition();
   const [exportOpen, setExportOpen] = useState(false);
 
@@ -365,8 +389,8 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
 
   const handleOpenAdd = () => {
     setEditingEvent(null);
+    setPickedProfileId(null);
     setFormData({
-      userId: "",
       date: todayIsoBerlin(),
       startTime: "",
       endTime: "",
@@ -377,8 +401,8 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
 
   const handleOpenEdit = (e: WorkEvent) => {
     setEditingEvent(e);
+    // No person: an edit keeps the entry's Schulbegleiter.
     setFormData({
-      userId: e.userId ?? "",
       date: e.date,
       startTime: e.startTime ?? "",
       endTime: e.endTime ?? "",
@@ -411,10 +435,10 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   const handleRestore = (e: WorkEvent) => {
     startTransition(async () => {
       try {
-        const { withdrawals } = await runAction(
+        const { withdrawals, handedOverMonth } = await runAction(
           previewRestoreWorkEventAsAdminAction(e.id),
         );
-        const question = restoreQuestion(e, withdrawals);
+        const question = restoreQuestion(e, withdrawals, handedOverMonth);
         if (question && !confirm(question)) return;
         await runAction(restoreWorkEventAsAdminAction(e.id, withdrawals));
         toast.success(
@@ -458,26 +482,46 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     });
   };
 
+  // Direct work on a day the child's school is off (a public or school
+  // holiday of its plan) is refused (#424): a new entry, or an entry moved
+  // to such a day. The form says so before anything is saved. An entry that
+  // already lies on such a day can still be corrected there.
+  const movesWork =
+    !editingEvent ||
+    (editingEvent.type === "WORK" && formData.date !== editingEvent.date);
+  const offDay = movesWork
+    ? holidayOn(child.school?.holidays ?? [], formData.date)
+    : null;
+  const schoolOff = offDay ? holidayRefusal(formData.date, offDay.name) : null;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (schoolOff) return;
     startTransition(async () => {
       try {
         if (editingEvent) {
+          // No userId: an edit keeps the entry's Schulbegleiter
+          // (updateWorkEventAsAdmin).
+          const { date, startTime, endTime, note } = formData;
           await runAction(
             updateWorkEventAsAdminAction(editingEvent.id, {
-              ...formData,
-              userId: formData.userId || undefined,
-              note: formData.note || undefined,
+              // The entry as this dialog showed it: the save is refused if
+              // it changed since.
+              version: editingEvent.version,
+              date,
+              startTime,
+              endTime,
+              note: note || undefined,
             }),
           );
           toast.success("Eintrag aktualisiert.");
           reload();
         } else {
-          if (!formData.userId) throw new Error("Benutzer auswählen.");
+          if (!profileId) throw new Error("Benutzer auswählen.");
           await runAction(
             createWorkEventAsAdminAction({
               childId: child.id,
-              userId: formData.userId,
+              profileId,
               date: formData.date,
               startTime: formData.startTime,
               endTime: formData.endTime,
@@ -715,6 +759,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                aria-label="Eintrag bearbeiten"
                                 onClick={() => handleOpenEdit(r)}
                               >
                                 <Pencil className="h-4 w-4" />
@@ -762,44 +807,72 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
               className="flex flex-col gap-4"
             >
               <div className="flex flex-col gap-2">
-                <Label>Mitarbeiter</Label>
-                <Select
-                  value={formData.userId}
-                  onValueChange={(v) =>
-                    setFormData((p) => ({ ...p, userId: v }))
-                  }
-                  required
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Bitte wählen..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {schoolAssistantOptions.map((opt) => (
-                      <SelectItem
-                        key={opt.id}
-                        value={opt.id}
-                      >
-                        {opt.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label htmlFor="entry-person">Mitarbeiter</Label>
+                {/* An edit keeps the entry's Schulbegleiter: someone else
+                    would have to confirm work they did not do. */}
+                {editingEvent ? (
+                  <>
+                    <Input
+                      id="entry-person"
+                      readOnly
+                      value={editingEvent.userName}
+                      aria-describedby="entry-person-hint"
+                    />
+                    <p
+                      id="entry-person-hint"
+                      className="text-xs text-muted-foreground"
+                    >
+                      Die Schulbegleitung eines Eintrags lässt sich nicht
+                      ändern. Ist es die falsche Person, löschen Sie den Eintrag
+                      und legen ihn für die richtige Person neu an.
+                    </p>
+                  </>
+                ) : (
+                  // A Schulbegleiter whose invitation is open has no account,
+                  // so nobody could confirm the entry: listed, but not
+                  // selectable (decided 2026-12-22). The server refuses them
+                  // too. Saving without a person is refused in handleSubmit.
+                  <SchoolAssistantCombobox
+                    id="entry-person"
+                    options={schoolAssistantOptions}
+                    value={profileId || null}
+                    onChange={setPickedProfileId}
+                    placeholder="Bitte wählen..."
+                    required
+                    disableInvited
+                    modal
+                  />
+                )}
               </div>
               <div className="flex flex-col gap-2">
-                <Label>Datum</Label>
+                <Label htmlFor="entry-date">Datum</Label>
                 <Input
+                  id="entry-date"
                   type="date"
                   required
                   value={formData.date}
+                  aria-invalid={schoolOff ? true : undefined}
+                  aria-describedby={
+                    schoolOff ? "history-entry-school-off" : undefined
+                  }
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, date: e.target.value }))
                   }
                 />
+                {schoolOff && (
+                  <p
+                    id="history-entry-school-off"
+                    className="rounded-md border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                  >
+                    {schoolOff}
+                  </p>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="flex flex-col gap-2">
-                  <Label>Von</Label>
+                  <Label htmlFor="entry-start">Von</Label>
                   <Input
+                    id="entry-start"
                     type="time"
                     required
                     value={formData.startTime}
@@ -809,8 +882,9 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                   />
                 </div>
                 <div className="flex flex-col gap-2">
-                  <Label>Bis</Label>
+                  <Label htmlFor="entry-end">Bis</Label>
                   <Input
+                    id="entry-end"
                     type="time"
                     required
                     value={formData.endTime}
@@ -821,9 +895,15 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                 </div>
               </div>
               <div className="flex flex-col gap-2">
-                <Label>Hinweis (optional)</Label>
-                <Input
-                  type="text"
+                <Label htmlFor="entry-note">Hinweis (optional)</Label>
+                {/* A textarea, as in the Schulbegleiter's form: a text input
+                    would drop the note's line breaks. A longer note stored
+                    before the limit shows in full and can be saved unchanged
+                    (#401). */}
+                <Textarea
+                  id="entry-note"
+                  rows={3}
+                  maxLength={SHORT_TEXT_MAX_LENGTH}
                   value={formData.note}
                   onChange={(e) =>
                     setFormData((p) => ({ ...p, note: e.target.value }))
@@ -841,7 +921,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                 </Button>
                 <Button
                   type="submit"
-                  disabled={isPending}
+                  disabled={isPending || Boolean(schoolOff)}
                 >
                   {isPending && (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />

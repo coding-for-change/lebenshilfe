@@ -7,10 +7,7 @@ import {
   createIndirectEventByNameAction,
   createPoolWorkEventAction,
 } from "@/features/timesheet/actions";
-import {
-  createVertretungRequestAction,
-  lookupVertretungPrefillAction,
-} from "@/features/vertretung-requests/actions";
+import { createVertretungRequestAction } from "@/features/vertretung-requests/actions";
 import {
   createVertretungAction,
   createWorkEventAsAdminAction,
@@ -44,6 +41,7 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  shownVersion,
 } from "./helpers";
 
 // Dates that are not on the calendar (finding on #362). The date schemas
@@ -248,12 +246,6 @@ describeDb("dates that are not on the calendar", () => {
       actor: () => sb,
       send: (date) => reportChildSickAction({ childId: child.id, date }),
     },
-    {
-      what: "the Vertretung times lookup",
-      actor: () => sb,
-      send: (date) =>
-        lookupVertretungPrefillAction({ name: "Ben Beispiel", date }),
-    },
   ];
 
   describe.each(schoolAssistantCases)("$what", ({ actor, send }) => {
@@ -340,7 +332,7 @@ describeDb("dates that are not on the calendar", () => {
         send: (date) =>
           createWorkEventAsAdminAction({
             childId: child.id,
-            userId: sb.id,
+            profileId: sbProfileId,
             date,
             startTime: "08:00",
             endTime: "12:00",
@@ -348,7 +340,11 @@ describeDb("dates that are not on the calendar", () => {
       },
       {
         what: "moving an entry to another day",
-        send: (date) => updateWorkEventAsAdminAction(entryId, { date }),
+        send: async (date) =>
+          updateWorkEventAsAdminAction(entryId, {
+            version: await shownVersion(entryId),
+            date,
+          }),
       },
       {
         what: "entering a child's sick day",
@@ -497,7 +493,7 @@ describeDb("dates that are not on the calendar", () => {
       ok(
         await createWorkEventAsAdminAction({
           childId: child.id,
-          userId: sb.id,
+          profileId: sbProfileId,
           date: "2020-01-01",
           startTime: "08:00",
           endTime: "12:00",

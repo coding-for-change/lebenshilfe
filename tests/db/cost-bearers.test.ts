@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { Role } from "@/generated/prisma";
+import { Role, type Prisma } from "@/generated/prisma";
 import type { ActionResult } from "@/lib/action-result";
 import {
   createCostBearerAction,
@@ -14,12 +14,14 @@ import {
   createChild,
   createCostBearer,
   createPool,
+  createSchool,
   createSchoolAssistant,
   createUser,
   databaseSnapshot,
   describeDb,
   ok,
   resetDatabase,
+  whileHeld,
 } from "./helpers";
 
 // Cost bearers (Kostenträger, L6): who pays for a child's or a pool's service.
@@ -73,7 +75,7 @@ const COST_BEARER_ACTIONS: {
   },
   {
     // The unused cost bearer, so that this checks only who may delete. A cost
-    // bearer that children still use is to be refused (M3, #417).
+    // bearer that children still use is refused (M3, #417).
     name: "deleteCostBearerAction",
     call: (f) => deleteCostBearerAction(f.unused.id),
     outcome: async (f) => {
@@ -226,21 +228,128 @@ describeDb("cost bearers", () => {
     expect(await databaseSnapshot()).toEqual(before);
   });
 
-  // M2 (#417): the pool's kostentraegerId is ON DELETE RESTRICT, so the
-  // database refuses the delete. Today the facade does not catch that error,
-  // so the action throws and the admin sees only the generic error. No child
-  // uses this cost bearer, so only the pool keeps it (a cost bearer that
-  // children use is to be refused as well, M3, #417).
-  it("keeps a cost bearer that a pool still uses, and its pool (#417)", async () => {
-    const costBearer = await createCostBearer();
-    await createPool({ kostentraegerId: costBearer.id });
+  // M3, decided 2026-12-18: a cost bearer that children still use cannot be
+  // deleted, and the message says how many children use it, for example
+  // "Dieser Kostenträger ist noch 2 Kindern zugeordnet." (#417). Otherwise
+  // the children would silently drop out of its export.
+  it("refuses to delete a cost bearer that children still use, says how many, and changes nothing (#417)", async () => {
+    const { costBearer } = await costBearerFixture();
+    await createChild({ kostentraegerId: costBearer.id });
     actAs(admin);
     const before = await databaseSnapshot();
 
-    await deleteCostBearerAction(costBearer.id).catch(() => undefined);
-
+    expect(await deleteCostBearerAction(costBearer.id)).toEqual({
+      ok: false,
+      error: expect.stringMatching(/\b2 Kinder/),
+    });
     expect(await databaseSnapshot()).toEqual(before);
   });
+
+  // M2 (#417): a cost bearer that a pool still uses cannot be deleted, and
+  // the message names the pool. No child uses this cost bearer, so only the
+  // pool rule applies (the database would refuse it too, but with a generic
+  // error: the pool's kostentraegerId is ON DELETE RESTRICT).
+  it("refuses to delete a cost bearer that a pool still uses, names the pool, and changes nothing (#417)", async () => {
+    const costBearer = await createCostBearer();
+    const pool = await createPool({
+      name: "Pool Nord",
+      kostentraegerId: costBearer.id,
+    });
+    actAs(admin);
+    const before = await databaseSnapshot();
+
+    expect(await deleteCostBearerAction(costBearer.id)).toEqual({
+      ok: false,
+      error: expect.stringContaining(`„${pool.name}“`),
+    });
+    expect(await databaseSnapshot()).toEqual(before);
+  });
+
+  it("names both, when children and pools still use the cost bearer (#417)", async () => {
+    const { costBearer } = await costBearerFixture();
+    await createPool({ name: "Pool Süd", kostentraegerId: costBearer.id });
+    await createPool({ name: "Pool Nord", kostentraegerId: costBearer.id });
+    actAs(admin);
+
+    expect(await deleteCostBearerAction(costBearer.id)).toEqual({
+      ok: false,
+      error:
+        "Dieser Kostenträger ist noch 1 Kind zugeordnet. Außerdem wird er noch von den Pools „Pool Nord“ und „Pool Süd“ verwendet. Bitte zuerst dem Kind einen anderen Kostenträger zuweisen und die Pools ändern oder löschen.",
+    });
+  });
+
+  // #417: a cost bearer is deleted twice, for example from two out-of-date
+  // pages. The second delete says "Kostenträger nicht gefunden.", as an
+  // update does in the same situation. No child uses this cost bearer, so
+  // the first delete goes through.
+  it("tells the admin that a cost bearer deleted elsewhere is already gone (#417)", async () => {
+    const costBearer = await createCostBearer();
+    actAs(admin);
+    ok(await deleteCostBearerAction(costBearer.id));
+
+    expect(await deleteCostBearerAction(costBearer.id)).toEqual({
+      ok: false,
+      error: "Kostenträger nicht gefunden.",
+    });
+  });
+
+  // #417: the delete locks the cost bearer's row before it looks at what
+  // uses it. Here another admin is saving a child or a pool for the unused
+  // cost bearer at this moment (its foreign-key check holds the row). The
+  // delete waits for that save, then sees the child or pool and refuses. One
+  // that looked first would see nothing, then delete the cost bearer once
+  // the save is done: the child would drop out of its export.
+  it.each<
+    [
+      string,
+      (
+        tx: Prisma.TransactionClient,
+        kostentraegerId: string,
+      ) => Promise<unknown>,
+      string,
+    ]
+  >([
+    [
+      "a child",
+      (tx, kostentraegerId) =>
+        tx.child.create({
+          data: { firstName: "Mia", lastName: "Muster", kostentraegerId },
+        }),
+      "Dieser Kostenträger ist noch 1 Kind zugeordnet.",
+    ],
+    [
+      "a pool",
+      async (tx, kostentraegerId) =>
+        tx.pool.create({
+          data: {
+            name: "Pool Nord",
+            kostentraegerId,
+            schoolId: (await createSchool()).id,
+          },
+        }),
+      "Dieser Kostenträger wird noch vom Pool „Pool Nord“ verwendet.",
+    ],
+  ])(
+    "waits for %s saved for the cost bearer at that moment, then refuses the delete (#417)",
+    async (_, save, refusal) => {
+      const { unused } = await costBearerFixture();
+      actAs(admin);
+
+      const { outcome, result } = await whileHeld(
+        (tx) => save(tx, unused.id),
+        () => deleteCostBearerAction(unused.id),
+      );
+
+      expect(outcome).toBe("waiting");
+      expect(result).toEqual({
+        ok: false,
+        error: expect.stringContaining(refusal),
+      });
+      expect(
+        await prisma.kostentraeger.count({ where: { id: unused.id } }),
+      ).toBe(1);
+    },
+  );
 
   // AU1 (#81): cost bearers write no audit record today. The tests for it
   // come with #81.

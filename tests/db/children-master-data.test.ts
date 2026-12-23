@@ -8,9 +8,10 @@ import {
   updateChildAction,
 } from "@/features/children/actions";
 import { ChildrenFacade } from "@/features/children/facade";
-import type {
-  CreateChildInput,
-  UpdateChildInput,
+import {
+  CHILD_DELETION_CONFIRMATION_PHRASE,
+  type CreateChildInput,
+  type UpdateChildInput,
 } from "@/features/children/schemas";
 import { actAs, type TestUser } from "../session";
 import {
@@ -37,9 +38,9 @@ import { describeAdminOnly } from "./fixtures/children-admin";
 // use. Only admins and the Hauptadmin may touch it.
 //
 // Not here:
-// - What deleting a child does to its entries (#422): the deletion makes its
-//   signed entries unbillable. The test for the fixed behaviour ships with the
-//   fix; here only a child without entries is deleted.
+// - What deleting a child does to its entries, the summary and the typed
+//   sentence (#422): tests/db/children-delete-entries.test.ts. Here only a
+//   child without entries is deleted; its plan needs the sentence too.
 // - Audit records: no child action writes one yet (AU1, #81).
 
 const BESCHEID = "Bescheid vom 01.08.2026, 25 Wochenstunden";
@@ -120,7 +121,10 @@ describeDb("children: master data", () => {
     },
     {
       name: "deleteChildAction",
-      call: (f) => deleteChildAction(f.child.id),
+      call: (f) =>
+        deleteChildAction(f.child.id, {
+          confirmation: CHILD_DELETION_CONFIRMATION_PHRASE,
+        }),
       outcome: async (f) => {
         expect(
           await prisma.child.findUnique({ where: { id: f.child.id } }),
@@ -206,6 +210,16 @@ describeDb("children: master data", () => {
       ["a blank first name", { firstName: "  " }, "Vorname fehlt."],
       ["a blank last name", { lastName: "" }, "Nachname fehlt."],
       [
+        "a first name longer than 100 characters",
+        { firstName: "L".repeat(101) },
+        "Der Vorname ist zu lang (höchstens 100 Zeichen).",
+      ],
+      [
+        "a last name longer than 100 characters",
+        { lastName: "M".repeat(101) },
+        "Der Nachname ist zu lang (höchstens 100 Zeichen).",
+      ],
+      [
         "negative approved hours",
         { approvedDirectHours: -1 },
         "Stunden dürfen nicht negativ sein.",
@@ -214,6 +228,12 @@ describeDb("children: master data", () => {
         "more than 9999 approved hours",
         { approvedIndirectHours: 10000 },
         "Stundenzahl ist zu groß.",
+      ],
+      // The column holds two decimals: 6.555 was stored as 6.56 (#577).
+      [
+        "approved hours with more than two decimals",
+        { approvedDirectHours: 6.555 },
+        "Stunden dürfen höchstens zwei Nachkommastellen haben.",
       ],
       [
         "a Bescheid longer than 5000 characters",
@@ -360,8 +380,21 @@ describeDb("children: master data", () => {
         error: "Vorname fehlt.",
       });
       expect(
+        await updateChildAction(child.id, { lastName: "N".repeat(101) }),
+      ).toEqual({
+        ok: false,
+        error: "Der Nachname ist zu lang (höchstens 100 Zeichen).",
+      });
+      expect(
         await updateChildAction(child.id, { approvedDirectHours: -5 }),
       ).toEqual({ ok: false, error: "Stunden dürfen nicht negativ sein." });
+      // The column holds two decimals: 6.555 was stored as 6.56 (#577).
+      expect(
+        await updateChildAction(child.id, { approvedIndirectHours: 6.555 }),
+      ).toEqual({
+        ok: false,
+        error: "Stunden dürfen höchstens zwei Nachkommastellen haben.",
+      });
       expect(
         await updateChildAction(child.id, { bemerkung: "B".repeat(5001) }),
       ).toEqual({ ok: false, error: "Eingabe ist zu lang." });
@@ -389,7 +422,11 @@ describeDb("children: master data", () => {
       );
       actAs(admin);
 
-      ok(await deleteChildAction(child.id));
+      ok(
+        await deleteChildAction(child.id, {
+          confirmation: CHILD_DELETION_CONFIRMATION_PHRASE,
+        }),
+      );
 
       const where = { childId: child.id };
       expect(await prisma.child.findUnique({ where: { id: child.id } })).toBe(
@@ -428,7 +465,11 @@ describeDb("children: master data", () => {
       });
       actAs(admin);
 
-      ok(await deleteChildAction(child.id));
+      ok(
+        await deleteChildAction(child.id, {
+          confirmation: CHILD_DELETION_CONFIRMATION_PHRASE,
+        }),
+      );
 
       expect(await prisma.school.count({ where: { id: school.id } })).toBe(1);
       expect(

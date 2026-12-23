@@ -9,6 +9,8 @@ import { HandoverDialog } from "./handover-dialog";
 import { MONTHS_LONG, isMonthOverInBerlin, isSameUtcDay } from "@/lib/dates";
 import type { Event } from "@/generated/prisma";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
+import { isMonthBeforeLoaded } from "../loaded-range";
+import { MONTH_TOO_FAR_BACK } from "../handover-as-shown";
 
 type Props = {
   viewDate: Date;
@@ -19,11 +21,16 @@ type Props = {
   events: Array<
     Pick<
       Event,
-      "id" | "date" | "type" | "startTime" | "endTime" | "childId"
+      "id" | "date" | "type" | "startTime" | "endTime" | "childId" | "updatedAt"
     > & {
       child: { firstName: string; lastName: string } | null;
     }
   >;
+  /**
+   * The first day whose entries `events` holds (the page's loadedRange). The
+   * hand-over dialog can count a month's entries only from there on (#524).
+   */
+  loadedFrom: Date;
   lockedMonths: Set<string>;
   childSchoolHolidays?: ChildSchoolHolidayItem[];
   substituteOn?: VertretungDay[];
@@ -31,6 +38,11 @@ type Props = {
   entriesAwaitingConfirmation?: Array<Pick<Event, "date">>;
   /** Opens the confirmation of those entries. */
   onReviewCorrections?: () => void;
+  /**
+   * The Schulbegleiter's requests the admins have still to decide, with their
+   * day (YYYY-MM-DD).
+   */
+  openRequests?: Array<{ date: string }>;
 };
 
 export function TabMonat({
@@ -40,11 +52,13 @@ export function TabMonat({
   onViewDateChange,
   onSelectDay,
   events,
+  loadedFrom,
   lockedMonths,
   childSchoolHolidays = [],
   substituteOn = [],
   entriesAwaitingConfirmation = [],
   onReviewCorrections,
+  openRequests = [],
 }: Props) {
   const year = viewDate.getUTCFullYear();
   const month = viewDate.getUTCMonth() + 1;
@@ -71,6 +85,12 @@ export function TabMonat({
     [entriesAwaitingConfirmation, year, month],
   );
 
+  // The hand-over also waits until the admins have decided these (F11).
+  const openRequestCount = useMemo(() => {
+    const prefix = `${year}-${String(month).padStart(2, "0")}-`;
+    return openRequests.filter((r) => r.date.startsWith(prefix)).length;
+  }, [openRequests, year, month]);
+
   // Filter Vertretung days to the current month for the calendar.
   const monthSubstituteOn = useMemo(
     () =>
@@ -83,6 +103,9 @@ export function TabMonat({
 
   const locked = lockedMonths.has(`${year}-${month}`);
   const monthCompleted = isMonthOverInBerlin(year, month);
+  // The page holds none of this month's entries, so the dialog would show an
+  // empty month; the server would refuse it anyway.
+  const tooFarBack = isMonthBeforeLoaded(year, month, loadedFrom);
 
   return (
     <div className="space-y-4">
@@ -149,16 +172,29 @@ export function TabMonat({
       <Button
         size="lg"
         className="w-full h-14"
-        disabled={locked || !monthCompleted}
+        disabled={locked || !monthCompleted || tooFarBack}
         onClick={() => setHandoverOpen(true)}
+        aria-describedby={
+          !locked && tooFarBack ? "handover-too-far-back" : undefined
+        }
       >
         <ShieldCheck className="size-5" />
         {locked
           ? "Bereits an Lehrkraft übergeben"
           : !monthCompleted
             ? "Monat noch nicht abgeschlossen"
-            : "An Lehrkraft übergeben"}
+            : tooFarBack
+              ? "Übergabe hier nicht möglich"
+              : "An Lehrkraft übergeben"}
       </Button>
+      {!locked && tooFarBack && (
+        <p
+          id="handover-too-far-back"
+          className="text-sm text-muted-foreground"
+        >
+          {MONTH_TOO_FAR_BACK}
+        </p>
+      )}
 
       <HandoverDialog
         open={handoverOpen}
@@ -169,6 +205,7 @@ export function TabMonat({
         substituteOn={monthSubstituteOn}
         awaitingConfirmationCount={awaitingConfirmationCount}
         onReviewCorrections={onReviewCorrections}
+        openRequestCount={openRequestCount}
       />
     </div>
   );

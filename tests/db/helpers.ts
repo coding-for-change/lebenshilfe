@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { describe, expect } from "vitest";
+import { describe, expect, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import {
   EventType,
@@ -9,6 +9,8 @@ import {
   type PrismaClient,
 } from "@/generated/prisma";
 import type { ActionResult } from "@/lib/action-result";
+import { auditActor, entryAudit, entryChanges, recordAudit } from "@/lib/audit";
+import { entryVersion } from "@/lib/entry-version";
 import type { TestUser } from "../session";
 import { isTestDatabaseName, requireTestDatabaseUrl } from "../test-database";
 
@@ -28,13 +30,16 @@ import { isTestDatabaseName, requireTestDatabaseUrl } from "../test-database";
 // starts nothing.
 //
 // With TEST_DATABASE_URL set (as in CI), nothing starts: the tests use that
-// database, which must already have the migrations
+// database's server, and the database must already have the migrations
 // (DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy).
 //
 // The database name must end in "_test" or start with "test_"
 // (tests/test-database.ts; tests/setup.ts and resetDatabase() refuse any
-// other). Within one run the test files run one at a time (fileParallelism:
-// false in vitest.config.mts), so the files of a single run never collide.
+// other). Within one run the test files run in parallel, but each Vitest
+// worker runs one file at a time against a database of its own on that
+// server (lebenshilfe_w1_test, lebenshilfe_w2_test, …; workerDatabaseUrl()),
+// which the global setup creates, so the files of a single run never
+// collide.
 //
 // Factories
 // ---------
@@ -58,6 +63,9 @@ import { isTestDatabaseName, requireTestDatabaseUrl } from "../test-database";
 // - createInvitation with role SCHOOL_ASSISTANT: an invitation without the
 //   pending profile the app always creates first (use
 //   createInvitedSchoolAssistant for the real thing).
+// - legacyMoveToAnotherPerson: an entry an admin's edit gave to another
+//   Schulbegleiter, which the app refuses since 2026-12-21 but old data
+//   still has.
 //
 // Origin: describeDb and resetDatabase from tests/db/helpers.ts on
 // feat/data-subject-export (#381). createUser, createSchoolAssistant,
@@ -80,7 +88,9 @@ export function describeDb(name: string, tests: () => void): void {
 
 /**
  * Empties every table except Prisma's migration history. It asks the database
- * for the tables, so tables added by later migrations are emptied too.
+ * for the tables, so tables added by later migrations are emptied too. Only
+ * tables with a row get a DELETE: one query looks into all of them at once,
+ * and most tests write to a few tables only.
  * It refuses to run on a database without a test name (tests/test-database.ts),
  * whoever calls it. `client` is for the tests of this function.
  */
@@ -99,13 +109,26 @@ export async function resetDatabase(client: PrismaClient = prisma) {
     const tables = await tx.$queryRawUnsafe<{ name: string }[]>(
       "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> '_prisma_migrations' ORDER BY table_name",
     );
+    if (tables.length === 0) return;
+    const withRows = (
+      await tx.$queryRawUnsafe<{ name: string }[]>(
+        tables
+          .map(
+            ({ name }) => `(SELECT '${name}' AS name FROM \`${name}\` LIMIT 1)`,
+          )
+          .join(" UNION ALL "),
+      )
+    )
+      .map(({ name }) => name)
+      .sort();
+    if (withRows.length === 0) return;
     await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 0");
     // A failed DELETE rolls the transaction back, but not this session
     // setting: without the finally the pooled connection would keep foreign
     // key checks off for the tests that use it next.
     try {
-      for (const { name } of tables) {
-        await tx.$executeRawUnsafe(`DELETE FROM \`${name}\``);
+      for (const table of withRows) {
+        await tx.$executeRawUnsafe(`DELETE FROM \`${table}\``);
       }
     } finally {
       await tx.$executeRawUnsafe("SET FOREIGN_KEY_CHECKS = 1");
@@ -296,10 +319,75 @@ export async function signedEntry(data: EntryData) {
 }
 
 /**
+ * What an admin's edit stored when it gave the entry `entryId` to the user
+ * `toUserId`, with its audit records, before such an edit was refused
+ * (2026-12-21, ChildrenFacade.updateWorkEventAsAdmin): old data still has
+ * it. A signed entry was soft-deleted and replaced by an unsigned correction
+ * of the other person, linked to the same request; an unsigned one changed
+ * hands in place. Returns the entry that is the other person's now.
+ *
+ * Unlike the app: the app no longer makes such entries.
+ */
+export async function legacyMoveToAnotherPerson(
+  entryId: string,
+  toUserId: string,
+  admin: TestUser,
+) {
+  const actor = auditActor(admin);
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.event.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    if (existing.signatureKey) {
+      await tx.event.update({
+        where: { id: entryId },
+        data: { deleted: true },
+      });
+      const replacement = await tx.event.create({
+        data: {
+          childId: existing.childId,
+          userId: toUserId,
+          type: existing.type,
+          date: existing.date,
+          startTime: existing.startTime,
+          endTime: existing.endTime,
+          note: existing.note,
+          replacesEventId: existing.id,
+          requestId: existing.requestId,
+        },
+      });
+      await recordAudit(tx, [
+        entryAudit("ENTRY_UPDATED", actor, existing, {
+          mode: "replaced",
+          replacementEventId: replacement.id,
+          ...entryChanges(existing, replacement),
+        }),
+        entryAudit("ENTRY_CREATED", actor, replacement),
+      ]);
+      return replacement;
+    }
+    const moved = await tx.event.update({
+      where: { id: entryId },
+      data: { userId: toUserId },
+    });
+    await recordAudit(
+      tx,
+      entryAudit("ENTRY_UPDATED", actor, existing, {
+        mode: "in-place",
+        ...entryChanges(existing, moved),
+      }),
+    );
+    return moved;
+  });
+}
+
+/**
  * A handed-over month (MonthlyReport): it locks the user's entries in that
- * month. Defaults: November 2026, supervisor "Lehrkraft", the signature key
- * the app uses (signatures/monthly/<userId>/<yyyy>-<mm>.png). One per user and
- * month (unique).
+ * month. Defaults: November 2026, supervisor "Lehrkraft", a signature key in
+ * the app's folder (signatures/monthly/<userId>/<yyyy>-<mm>.png, the key the
+ * app used before each hand-over got a key of its own,
+ * signatures/monthly/<userId>/<yyyy>-<mm>-<uuid>.png). One per user and month
+ * (unique).
  */
 export async function createMonthlyReport(
   userId: string,
@@ -585,6 +673,233 @@ export async function databaseSnapshot() {
       .map(([, row]) => row);
   }
   return snapshot;
+}
+
+/**
+ * How long holdLocks() and whileHeld() wait at most for a lock request to
+ * wait for the held locks (or for the call to finish). Below Vitest's 5 s
+ * test timeout, so a test that waits in vain fails with a message that says
+ * so, and the held locks are released first.
+ */
+export const LOCK_WAIT_LIMIT_MS = 4_000;
+
+/** How often holdLocks() asks MySQL whether a lock request waits. */
+const LOCK_POLL_MS = 20;
+
+/** Locks held open in a transaction by holdLocks(). */
+export interface HeldLocks {
+  /**
+   * Resolves once `count` lock requests in this test's database wait, at
+   * least one of them for the held locks (the others may wait for those
+   * waiting ones, as a second call waits for a lock the first took before
+   * it got stuck); `stop` (asked before every look) ends the wait early with
+   * false. Throws after LOCK_WAIT_LIMIT_MS.
+   */
+  waitedForBy(
+    count: number,
+    stop?: { done: () => boolean; settled: Promise<unknown> },
+  ): Promise<boolean>;
+  /**
+   * Runs `fn` in the held transaction, while it still holds the locks: the
+   * next step of a writer whose first lock is held, for example the insert
+   * that follows an admin's child lock.
+   */
+  run<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T>;
+  /** Commits the transaction, which releases the locks. */
+  release(): Promise<void>;
+}
+
+/**
+ * Runs `hold` in a transaction on a connection of its own and keeps the
+ * transaction open, with its locks, until release().
+ *
+ * waitedForBy() tells when other connections wait for those locks. It asks
+ * MySQL every LOCK_POLL_MS: performance_schema.data_lock_waits lists every
+ * lock request that waits, with the thread that holds the lock it waits
+ * for. Only requests on tables of this test's database count, and only once
+ * one of them waits for this transaction's thread, so a wait in another
+ * database on the same server (another test run, another worker) never does.
+ * While the locks are held, nothing that waits can stop waiting, so the
+ * count only grows. (INNODB_TRX would not do: InnoDB refreshes it at most
+ * every 0.1 s, so it can still show a wait that has ended.)
+ */
+export async function holdLocks(
+  hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
+): Promise<HeldLocks> {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held!: (thread: bigint) => void;
+  const holding = new Promise<bigint>((resolve) => (held = resolve));
+  let heldTx!: Prisma.TransactionClient;
+  const holder = prisma.$transaction(
+    async (tx) => {
+      heldTx = tx;
+      await hold(tx);
+      const [{ thread }] = await tx.$queryRaw<{ thread: bigint }[]>`
+        SELECT PS_CURRENT_THREAD_ID() AS thread`;
+      held(thread);
+      await released;
+    },
+    { timeout: 30_000 },
+  );
+  // A failed `hold` ends the wait too, instead of hanging.
+  const thread = await Promise.race([holding, holder.then(() => holding)]);
+
+  const waiting = async () => {
+    const [{ requests, onHeld }] = await prisma.$queryRaw<
+      { requests: bigint; onHeld: bigint }[]
+    >`
+      SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_LOCK_ID) AS requests,
+        COUNT(DISTINCT CASE WHEN w.BLOCKING_THREAD_ID = ${thread}
+          THEN w.REQUESTING_ENGINE_LOCK_ID END) AS onHeld
+      FROM performance_schema.data_lock_waits w
+      JOIN performance_schema.data_locks requested
+        ON requested.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+      WHERE requested.OBJECT_SCHEMA = DATABASE()`;
+    return onHeld > 0 ? Number(requests) : 0;
+  };
+
+  return {
+    async waitedForBy(count, stop) {
+      const deadline = Date.now() + LOCK_WAIT_LIMIT_MS;
+      for (;;) {
+        if (stop?.done()) return false;
+        if ((await waiting()) >= count) return true;
+        if (Date.now() >= deadline) {
+          throw new Error(
+            `Expected ${count} lock request(s) to wait, one for the held locks, within ${LOCK_WAIT_LIMIT_MS} ms, but saw ${await waiting()}.`,
+          );
+        }
+        const pause = new Promise((resolve) =>
+          setTimeout(resolve, LOCK_POLL_MS),
+        );
+        await (stop ? Promise.race([pause, stop.settled]) : pause);
+      }
+    },
+    run(fn) {
+      return fn(heldTx);
+    },
+    async release() {
+      release();
+      await holder;
+    },
+  };
+}
+
+/**
+ * Runs `hold` in a transaction and keeps it open, with its locks, while
+ * `act` runs on another connection (holdLocks()). Tells whether `act` waited
+ * for those locks: "waiting" once MySQL shows one of its lock requests
+ * waiting for them, "done" when it finished first. Then commits and returns
+ * what `act` returned. Fails when `act` neither finishes nor waits within
+ * LOCK_WAIT_LIMIT_MS.
+ *
+ * `whileWaiting` runs once `act` is seen waiting, before the locks are
+ * released: the place to check that nothing has changed yet.
+ *
+ * `waiters`: for an `act` of several calls at once, how many of them must be
+ * stuck before the locks are released (HeldLocks.waitedForBy()): each
+ * waiting for the held locks, or for a lock another one took. So the race
+ * the test is about plays out the same way every time, not by timing.
+ */
+export async function whileHeld<T>(
+  hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
+  act: () => Promise<T>,
+  {
+    whileWaiting,
+    waiters = 1,
+  }: { whileWaiting?: () => Promise<void>; waiters?: number } = {},
+) {
+  const held = await holdLocks(hold);
+  const acting = act();
+  let finished = false;
+  const settled = acting.then(
+    () => (finished = true),
+    () => (finished = true),
+  );
+
+  let outcome: "done" | "waiting";
+  try {
+    const waited = await held.waitedForBy(waiters, {
+      done: () => finished,
+      settled,
+    });
+    outcome = waited ? "waiting" : "done";
+    if (waited) await whileWaiting?.();
+  } catch (error) {
+    await held.release();
+    await settled;
+    throw error;
+  }
+  await held.release();
+  return { outcome, result: await acting };
+}
+
+/**
+ * The version of entry `id` as a screen shows it now (entryVersion), for a
+ * save that sends it back: an admin's edit, the Schulbegleiter's
+ * confirmation. Returns once the clock is past it: a person takes longer than
+ * a millisecond between seeing an entry and the next change, a test may not,
+ * and two writes in one millisecond would share a version. Under fake timers
+ * the test's clock is not the one the database writes with, so it does not
+ * wait; such a test reads the version right before it saves.
+ */
+export async function shownVersion(id: string): Promise<string> {
+  const version = entryVersion(
+    await prisma.event.findUniqueOrThrow({
+      where: { id },
+      select: { updatedAt: true },
+    }),
+  );
+  while (!vi.isFakeTimers() && Date.now() <= Date.parse(version)) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  return version;
+}
+
+/**
+ * The entries `ids` as "Änderungen bestätigen" shows and sends them: each
+ * with its version now (shownVersion).
+ */
+export async function shownEntries(ids: string[]) {
+  const entries = [];
+  for (const id of ids) entries.push({ id, version: await shownVersion(id) });
+  return entries;
+}
+
+/**
+ * The user's live entries of the month as the hand-over dialog counts and
+ * sends them (#524): each with its version now (shownVersion). Put it into
+ * the hand-over's input right before the hand-over.
+ */
+export async function shownMonth(userId: string, year: number, month: number) {
+  const entries = await prisma.event.findMany({
+    where: {
+      userId,
+      deleted: false,
+      date: {
+        gte: new Date(Date.UTC(year, month - 1, 1)),
+        lt: new Date(Date.UTC(year, month, 1)),
+      },
+    },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  return shownEntries(entries.map((entry) => entry.id));
+}
+
+/**
+ * The hand-over's input with the month's entries as the dialog shows and
+ * sends them (shownMonth): a hand-over of the month as it is now.
+ */
+export async function asShown<T extends { year: number; month: number }>(
+  userId: string,
+  input: T,
+) {
+  return {
+    ...input,
+    entries: await shownMonth(userId, input.year, input.month),
+  };
 }
 
 export async function auditRecords(where: Prisma.AuditLogWhereInput = {}) {

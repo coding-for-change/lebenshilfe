@@ -2,6 +2,7 @@
 import { runAction } from "@/lib/run-action";
 
 import { useCallback, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Check, ShieldCheck } from "lucide-react";
 import {
   Dialog,
@@ -18,24 +19,34 @@ import { toast } from "sonner";
 import { SignaturePadDialog } from "./signature-pad-dialog";
 import { submitMonthlyReportAction } from "../actions";
 import { entriesAwaitingConfirmationMessage } from "../entries-awaiting-confirmation";
+import { openRequestsMessage } from "../open-requests";
+import { HANDOVER_OUTDATED, HANDOVER_TOO_FAR_BACK } from "../handover-as-shown";
+import { entryVersion } from "@/lib/entry-version";
 import {
   MONTHS_LONG,
   WEEKDAYS_SHORT,
-  timeToMinutes,
+  formatMinutes,
   weekdayIndex,
 } from "@/lib/dates";
 import type { Event } from "@/generated/prisma";
 import type { VertretungDay } from "./timesheet-shell";
+import { hasTimesToCheck, ownTotals } from "./own-totals";
+import { TimesToCheckBadge } from "./times-to-check-badge";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   year: number;
   month: number;
+  /**
+   * The month's live entries. The hand-over sends each with its version
+   * (`updatedAt`): the teacher signs only the month as shown (#524).
+   */
   events: Array<
     Pick<
       Event,
-      "id" | "date" | "type" | "startTime" | "endTime" | "childId"
+      "id" | "date" | "type" | "startTime" | "endTime" | "childId" | "updatedAt"
     > & {
       child: { firstName: string; lastName: string } | null;
     }
@@ -49,6 +60,12 @@ type Props = {
   awaitingConfirmationCount?: number;
   /** Leads to the confirmation of the open corrections. */
   onReviewCorrections?: () => void;
+  /**
+   * The Schulbegleiter's requests for days of the month that the admins have
+   * still to decide. The hand-over waits for them too (F11); the server
+   * refuses it as well.
+   */
+  openRequestCount?: number;
 };
 
 type Stage = "intro" | "sign" | "done";
@@ -62,7 +79,9 @@ export function HandoverDialog({
   substituteOn = [],
   awaitingConfirmationCount = 0,
   onReviewCorrections,
+  openRequestCount = 0,
 }: Props) {
+  const router = useRouter();
   const [stage, setStage] = useState<Stage>("intro");
   const [supervisorName, setSupervisorName] = useState("");
   const [sigOpen, setSigOpen] = useState(false);
@@ -97,31 +116,25 @@ export function HandoverDialog({
     [vertretungKeys],
   );
 
+  // The Schulbegleiter's own month: time with two children at once counts
+  // once, and an entry with impossible times counts 0 (#483). Direkt and
+  // Vertretung each show their own time; what they share counts once in the
+  // total.
   const totals = useMemo(() => {
-    let directMin = 0;
-    let indirectMin = 0;
-    let vertretungMin = 0;
-    let sickDays = 0;
-    for (const ev of events) {
-      if (ev.type === "SICK") {
-        sickDays++;
-        continue;
-      }
-      if (!ev.startTime || !ev.endTime) continue;
-      const mins = timeToMinutes(ev.endTime) - timeToMinutes(ev.startTime);
-      if (ev.type === "INDIRECT") indirectMin += mins;
-      else if (isVertretung(ev)) vertretungMin += mins;
-      else directMin += mins;
-    }
+    const own = ownTotals(events, isVertretung);
     return {
-      direct: fmtHm(directMin),
-      indirect: fmtHm(indirectMin),
-      vertretung: fmtHm(vertretungMin),
-      hours: fmtHm(directMin + indirectMin + vertretungMin),
-      sickDays,
+      direct: formatMinutes(own.directMinutes),
+      indirect: formatMinutes(own.indirectMinutes),
+      vertretung: formatMinutes(own.vertretungMinutes),
+      overlap:
+        own.overlapMinutes > 0 ? formatMinutes(own.overlapMinutes) : null,
+      hours: formatMinutes(own.totalMinutes),
+      sickDays: own.sickDays,
       count: events.length,
     };
   }, [events, isVertretung]);
+
+  const waiting = awaitingConfirmationCount > 0 || openRequestCount > 0;
 
   const reset = () => {
     setStage("intro");
@@ -142,13 +155,27 @@ export function HandoverDialog({
           month,
           supervisorName: supervisorName.trim(),
           signaturePngBase64: pngBase64,
+          entries: events.map((e) => ({ id: e.id, version: entryVersion(e) })),
         }),
       );
       setSigOpen(false);
       setStage("done");
       toast.success("Monat freigegeben.");
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Freigabe fehlgeschlagen.");
+      const message =
+        e instanceof Error ? e.message : "Freigabe fehlgeschlagen.";
+      toast.error(message);
+      if (message === HANDOVER_OUTDATED || message === HANDOVER_TOO_FAR_BACK) {
+        // The month's entries are not the ones the page loaded, and nothing
+        // was signed. The dialog closes and the page loads the month again,
+        // so the teacher checks the new total when it is opened again (or
+        // the month view says it is too far back). The signature goes, as it
+        // must cover the new total; the teacher's name stays.
+        setSigOpen(false);
+        setStage("intro");
+        onOpenChange(false);
+        router.refresh();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -177,17 +204,22 @@ export function HandoverDialog({
 
           {stage === "intro" && (
             <div className="space-y-4">
-              {awaitingConfirmationCount > 0 && (
+              {waiting && (
                 <div
                   role="alert"
                   className="space-y-3 rounded-xl border border-amber-200 bg-amber-500/10 p-4 text-sm text-amber-900"
                 >
-                  <p>
-                    {entriesAwaitingConfirmationMessage(
-                      awaitingConfirmationCount,
-                    )}
-                  </p>
-                  {onReviewCorrections && (
+                  {awaitingConfirmationCount > 0 && (
+                    <p>
+                      {entriesAwaitingConfirmationMessage(
+                        awaitingConfirmationCount,
+                      )}
+                    </p>
+                  )}
+                  {openRequestCount > 0 && (
+                    <p>{openRequestsMessage(openRequestCount)}</p>
+                  )}
+                  {awaitingConfirmationCount > 0 && onReviewCorrections && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -229,11 +261,18 @@ export function HandoverDialog({
                   }
                 />
               </div>
+              {totals.overlap && (
+                <p className="text-xs text-muted-foreground">
+                  Direkt und Vertretung überschneiden sich um {totals.overlap};
+                  diese Zeit zählt in der Summe einmal.
+                </p>
+              )}
 
               <div className="space-y-1.5">
                 <Label htmlFor="supervisor">Name Lehrkraft</Label>
                 <Input
                   id="supervisor"
+                  maxLength={SHORT_TEXT_MAX_LENGTH}
                   value={supervisorName}
                   onChange={(e) => setSupervisorName(e.target.value)}
                   placeholder="z.B. Frau Meier"
@@ -284,6 +323,7 @@ export function HandoverDialog({
                                   <span className="font-mono tabular-nums text-muted-foreground">
                                     {e.startTime}–{e.endTime}
                                   </span>
+                                  {hasTimesToCheck(e) && <TimesToCheckBadge />}
                                   {e.type === "INDIRECT" ? (
                                     <Badge className="bg-violet-500/15 text-violet-700 border-violet-200">
                                       Indirekt
@@ -314,9 +354,7 @@ export function HandoverDialog({
                   Abbrechen
                 </Button>
                 <Button
-                  disabled={
-                    !supervisorName.trim() || awaitingConfirmationCount > 0
-                  }
+                  disabled={!supervisorName.trim() || waiting}
                   onClick={() => setSigOpen(true)}
                 >
                   Weiter zur Unterschrift
@@ -334,8 +372,9 @@ export function HandoverDialog({
                 {MONTHS_LONG[month - 1]} {year} freigegeben
               </p>
               <p className="text-sm text-muted-foreground">
-                {totals.count} Einträge wurden von {supervisorName}{" "}
-                unterschrieben.
+                {totals.count}{" "}
+                {totals.count === 1 ? "Eintrag wurde" : "Einträge wurden"} von{" "}
+                {supervisorName} unterschrieben.
               </p>
               <Button onClick={() => handleOpenChange(false)}>Fertig</Button>
             </div>
@@ -347,17 +386,13 @@ export function HandoverDialog({
         open={sigOpen}
         onOpenChange={setSigOpen}
         title={`${MONTHS_LONG[month - 1]} ${year}`}
-        subtitle={`${totals.count} Einträge · ${totals.hours} Arbeit · ${totals.sickDays} Krankentage`}
+        subtitle={`${totals.count} ${totals.count === 1 ? "Eintrag" : "Einträge"} · ${totals.hours} Arbeit · ${totals.sickDays} ${totals.sickDays === 1 ? "Krankentag" : "Krankentage"}`}
         signerLabel={`${supervisorName || "Lehrkraft"} (Lehrkraft)`}
         onConfirm={submit}
         submitting={submitting}
       />
     </>
   );
-}
-
-function fmtHm(mins: number) {
-  return `${Math.floor(mins / 60)}h${mins % 60 ? ` ${mins % 60}m` : ""}`;
 }
 
 function Stat({ label, value }: { label: string; value: string }) {

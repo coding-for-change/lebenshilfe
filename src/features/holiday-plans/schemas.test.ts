@@ -95,18 +95,37 @@ describe.each(RANGE_SCHEMAS)("$what", ({ parse, range, path }) => {
     expect(range(result.data)?.name).toBe(read);
   });
 
-  // The input allows 200 characters and the column holds 191; #401 may change
-  // the limit, so only 201 characters are tested here.
-  it("refuses a name longer than 200 characters", () => {
-    const result = parse({
-      name: "F".repeat(201),
-      startDate: "2026-10-19",
-      endDate: "2026-10-30",
-    });
+  // The column holds 191 characters (#401).
+  it("takes a name of 191 characters and refuses one of 192", () => {
+    const dates = { startDate: "2026-10-19", endDate: "2026-10-30" };
+    const name = "F".repeat(191);
 
-    expect(result.error?.issues).toEqual([
-      expect.objectContaining({ message: "Eingabe ist zu lang." }),
+    expect(range(parse({ ...dates, name }).data)?.name).toBe(name);
+    expect(parse({ ...dates, name: `${name}F` }).error?.issues).toEqual([
+      expect.objectContaining({
+        message: "Der Name ist zu lang (höchstens 191 Zeichen).",
+        path: [...path.slice(0, -1), "name"],
+      }),
     ]);
+  });
+});
+
+// A change sends only the fields it changes (#456); the facade keeps the
+// others as stored.
+describe("a holiday changed in part", () => {
+  it.each([
+    ["nothing", {}],
+    ["only a start", { startDate: "2026-10-19" }],
+    ["only an end", { endDate: "2026-10-30" }],
+    ["only a name", { name: "Herbstferien" }],
+  ])("takes %s and leaves the other fields out", (_what, change) => {
+    expect(UpdateHolidayEntrySchema.parse(change)).toStrictEqual(change);
+  });
+
+  it("reads an empty name as clearing the name", () => {
+    expect(UpdateHolidayEntrySchema.parse({ name: " " })).toStrictEqual({
+      name: null,
+    });
   });
 });
 

@@ -32,7 +32,7 @@ export async function getAllSchoolAssistants() {
 export async function listAdminUsers() {
   const users = await prisma.user.findMany({
     where: { role: { in: [Role.ADMIN, Role.OWNER] } },
-    orderBy: [{ role: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ role: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     select: {
       id: true,
       name: true,
@@ -158,7 +158,9 @@ export async function deleteUserWithLastOwnerGuard(
     if (user.role === Role.OWNER) {
       const owners = await tx.user.count({ where: { role: Role.OWNER } });
       if (owners <= 1) {
-        throw new UserError("Der letzte Owner kann nicht entfernt werden.");
+        throw new UserError(
+          "Der letzte Hauptadmin kann nicht entfernt werden.",
+        );
       }
     }
     await tx.user.delete({ where: { id } });

@@ -44,11 +44,16 @@ substitutes, and export signed hours for billing to the cost bearers (_Kostentr�
 End-user documentation (German) lives in [`docs/`](docs/) as a Mintlify site. Preview it
 with `npm run docs:dev`.
 
+Developer documentation: [`AGENTS.md`](AGENTS.md) (how to work on this repository),
+[`docs-internal/ARCHITECTURE.md`](docs-internal/ARCHITECTURE.md), the decision log
+[`docs-internal/DECISIONS.md`](docs-internal/DECISIONS.md) and the generated
+[dependency diagram](docs-internal/architecture/dependency-graph.md) of use cases and features.
+
 ## Local setup
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 22 or newer (CI uses 22, the Docker image uses 26)
+- [Node.js](https://nodejs.org/) 26, the major in `.nvmrc` (`nvm use` picks it), as in CI and production
 - [Docker](https://www.docker.com/) for the database, mail and file-storage containers
 
 ### 1. Install dependencies
@@ -89,6 +94,24 @@ fresh start.
 Scripts in `scripts/` run with `npx tsx --tsconfig tsconfig.scripts.json`: server code
 starts with `import "server-only"`, which throws outside Next.js, and that tsconfig maps
 it to an empty stub for the scripts only.
+
+> [!NOTE]
+> **Upgrading from MySQL 8.0.** The local database runs Percona Server 8.4 LTS, the same
+> server as production (it was MySQL 8.0 before). A database volume that MySQL 8.0
+> created can't be reused: the new image runs as another user and stops at its first
+> start with a "Permission denied" error (and Compose keeps restarting it). Reset only
+> the database volume once, then load the test data again:
+>
+> ```bash
+> docker compose rm -sf db
+> docker volume ls --filter name=_mysql   # e.g. lebenshilfe_mysql
+> docker volume rm lebenshilfe_mysql      # the name the line above shows
+> npm run db:seed
+> ```
+>
+> `docker compose down -v` would also work, but it deletes the file storage volume
+> (uploaded signatures) too. Pull the new image first (`docker compose pull db`) if
+> Docker does not.
 
 > [!WARNING]
 > **Known issue: MinIO images are no longer available.** MinIO removed the
@@ -134,7 +157,7 @@ remove the old entry from your authenticator app afterwards.
 | Service      | URL / port                                       | Purpose                                         |
 | ------------ | ------------------------------------------------ | ----------------------------------------------- |
 | App          | [localhost:3000](http://localhost:3000)          | Next.js dev server                              |
-| MySQL 8      | `localhost:3306` (user `root`, pw `lebenshilfe`) | Database `lebenshilfe_dev`                      |
+| MySQL 8.4    | `localhost:3306` (user `root`, pw `lebenshilfe`) | Database `lebenshilfe_dev` (Percona Server)     |
 | Mailpit      | [localhost:8025](http://localhost:8025)          | Catches all outgoing mail (invitations, resets) |
 | MinIO        | [localhost:9001](http://localhost:9001)          | S3-compatible storage for signatures            |
 
@@ -150,8 +173,10 @@ npx vitest run src/lib/dates.test.ts   # single files; no database starts withou
 test, so they need a database of their own. Locally you need nothing but a running
 **Docker**: when a run includes files below `tests/db/` and `TEST_DATABASE_URL` is not set,
 the test run starts a throwaway MySQL container itself, with the same image as CI (read
-from `.github/workflows/ci.yml`: `mysql:8.0` with a pinned digest), the label
-`lebenshilfe-test-db=1` and a free port on 127.0.0.1. It waits for the health check,
+from `.github/workflows/ci.yml`: Percona Server 8.4 with a pinned digest, like
+production), the label
+`lebenshilfe-test-db=1`, a free port on 127.0.0.1 and server options that skip the flushes
+to disk that only matter after a crash. It waits for the health check,
 applies the migrations, runs the tests against it and removes the container with its
 volume when the run ends: after a pass or a failure, and on Ctrl-C, `SIGTERM` or `SIGHUP`,
 also while the container is still being created. The start adds about 10–15 seconds to a
@@ -160,11 +185,21 @@ or a Docker that does not answer within 15 seconds can leave a container behind;
 run that starts a database removes it. Other containers are never touched. Several runs
 can go in parallel: each gets its own container.
 
+Test files run in parallel. Each Vitest worker gets a database of its own on the test
+MySQL, named after the test database with the worker's number (`lebenshilfe_w1_test`,
+`lebenshilfe_w2_test`, …), so no two files empty the same tables. Before the first test,
+the run copies the migrated test database's tables and migration history into each of
+them (no `prisma migrate deploy` per worker), checks every copy against the original, and
+drops them at the end.
+
 Without Docker and without `TEST_DATABASE_URL` the run **fails** and says so: the database
 tests never skip. To use a database of your own instead (as CI does), set
 `TEST_DATABASE_URL`; then nothing starts. Its name must end in `_test` or start with
-`test_` (any other name is refused), and it needs the migrations. With the `db` container
-running (`docker compose up -d --wait db`):
+`test_` (any other name is refused), it needs the migrations, and its user must be able to
+read `performance_schema` (the lock tests watch lock waits there) and to create and drop
+the workers' databases next to it. A database you keep running also saves the container
+start of every run. With the `db` container running
+(`docker compose up -d --wait db`):
 
 ```bash
 export TEST_DATABASE_URL=mysql://root:lebenshilfe@127.0.0.1:3306/lebenshilfe_test
@@ -173,8 +208,10 @@ npm run test:coverage
 ```
 
 Don't share one database between two runs at the same time: each empties the tables under
-the other. In CI the test job sets `TEST_DATABASE_URL` to its MySQL service; a missing one
-fails the run there, without starting a container.
+the other (and makes the workers' databases anew). In CI the test job sets `TEST_DATABASE_URL` to its MySQL service; a missing one
+fails the run there, without starting a container. There the tests' global setup also
+switches off the service's flushes to disk (`SET GLOBAL`); your own server keeps its
+settings.
 
 **Coverage.** `npm run test:coverage` fails when the coverage of the whole codebase drops
 below the floor in `vitest.config.mts`. CI then checks the lines your pull request
@@ -256,9 +293,14 @@ Coverage only shows that code ran, so the gate can't see:
 ### End-to-end tests
 
 A small Playwright suite checks that the core flows work together in a real browser,
-against a production build: a Schulbegleiter records and signs work on a phone, the
-Hauptadmin signs in with 2FA and exports the Einsatznachweis as XLSX, and the access
-rules hold. Everything a unit or database test can check belongs in `tests/` (Vitest).
+against a production build: signing in and out (2FA and its first setup for admins),
+"Passwort vergessen", recording and signing work on a phone (overlaps refused, indirect
+service), an admin's correction that the Schulbegleiter signs or rejects, the hand-over
+of a month, the Einsatznachweis as XLSX and PDF (with unsigned entries, per
+Schulbegleiter), and the access rules. Specs in `e2e/admin/` run in a desktop browser,
+those in `e2e/schulbegleiter/` on a phone; a flow across both roles opens the other
+role's browser next to it and lives in the folder of the role that starts it.
+Everything a unit or database test can check belongs in `tests/` (Vitest).
 The suite is a required check: the `e2e` job in CI must pass before a pull request can
 be merged.
 
@@ -271,7 +313,12 @@ The run builds the app and starts it on a free port; the tests start once its lo
 page answers. It starts a throwaway MySQL and S3 server (RustFS) in Docker, with their
 data in memory, waits until their health checks pass, and removes them afterwards.
 Every setting the app reads is overridden with a test value from `e2e/env.ts`, so your
-`.env` does not apply, and no mail leaves the machine. A unit test
+`.env` does not apply. Mail goes to a small SMTP catcher that the run starts on this
+machine (`e2e/mail.ts`), where the tests read it (the reset link, the invitation link),
+so no mail leaves the machine. It refuses the first mail of a test to an address that
+starts with `refuse-first-mail-`, for the test of an invitation mail that can't be sent.
+The password-reset tests make the app ask Have I Been Pwned about the new
+password, as in production. A unit test
 (`tests/unit/e2e-env.test.ts`) fails when the app starts reading a variable that is
 not listed there. Every test empties the database and seeds its own data
 (`e2e/seed.ts`, accounts in `e2e/test-data.ts`), so the tests pass in any order. The
@@ -309,7 +356,7 @@ video of every failed attempt.
 | -------------- | ----------------------------------------------------------------------------------------------- |
 | Framework      | [Next.js](https://nextjs.org/) 16 (App Router, Server Actions), React 19 with the React Compiler |
 | Language       | TypeScript                                                                                      |
-| Database       | MySQL 8 (Docker Compose locally)                                                                |
+| Database       | MySQL 8.4 (Percona Server, Docker Compose locally)                                              |
 | ORM            | [Prisma](https://www.prisma.io/) 6 with migrations in `prisma/migrations`                       |
 | Authentication | [Better Auth](https://www.better-auth.com/): invitation-based sign-up, TOTP two-factor           |
 | Validation     | [Zod](https://zod.dev/)                                                                         |

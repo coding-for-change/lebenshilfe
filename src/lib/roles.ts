@@ -2,6 +2,14 @@ import { Role } from "@/generated/prisma";
 
 export type RoleLike = Role | string | null | undefined;
 
+// The role names users read: badges, the role choice, the data-subject export.
+// The code and the database keep OWNER; users call that role "Hauptadmin".
+export const ROLE_LABELS: Record<Role, string> = {
+  SCHOOL_ASSISTANT: "Schulbegleiter",
+  ADMIN: "Admin",
+  OWNER: "Hauptadmin",
+};
+
 export function isOwner(role: RoleLike): boolean {
   return role === Role.OWNER;
 }

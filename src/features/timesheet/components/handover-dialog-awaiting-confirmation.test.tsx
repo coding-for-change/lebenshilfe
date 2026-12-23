@@ -13,6 +13,12 @@ const submitMonthlyReport = vi.hoisted(() => vi.fn());
 vi.mock("../actions", () => ({
   submitMonthlyReportAction: submitMonthlyReport,
 }));
+// The hand-over dialog loads the page again with router.refresh() when the
+// month changed since it was shown (#524).
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+}));
 
 const ONE_OPEN =
   "Es gibt noch 1 offene Korrektur in diesem Monat. Bitte prüfen Sie sie zuerst.";
@@ -105,6 +111,7 @@ describe("the hand-over dialog with open corrections (#466)", () => {
           onViewDateChange={() => {}}
           onSelectDay={() => {}}
           events={[]}
+          loadedFrom={new Date("2026-06-01T00:00:00.000Z")}
           lockedMonths={new Set()}
           entriesAwaitingConfirmation={[
             day("2026-10-31"),

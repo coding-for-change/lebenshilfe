@@ -1,11 +1,14 @@
 /**
  * Use case: Get the full list of children assigned to a Schulbegleiter.
  *
- * Coordinates two feature facades:
+ * Coordinates three feature facades:
  *  1. TimesheetFacade.listAssignedChildren — children via recurring weekday
  *     assignments (pure timesheet domain).
  *  2. ChildrenFacade.listVertretungenForUserAsSubstitute — children the user
  *     covers as substitute within the given date window.
+ *  3. VertretungRequestsFacade.listUncheckedMatchesForUser — the Vertretungen
+ *     among those that an admin has still to check, which the user doesn't
+ *     see yet (visibleVertretungen).
  *
  * The merge lives here because TimesheetFacade cannot call ChildrenFacade
  * (facades are single-domain) and the page should not contain merge logic.
@@ -22,6 +25,7 @@
 
 import { ChildrenFacade } from "@/features/children/facade";
 import { TimesheetFacade } from "@/features/timesheet/facade";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 
 type AssignedChild = {
   id: string;
@@ -31,6 +35,27 @@ type AssignedChild = {
   nachviertelstunde: boolean;
 };
 
+/**
+ * The Vertretung blocks the Schulbegleiter sees. The blocks that matching a
+ * Vertretung's typed name on submission created are left out until an admin
+ * has checked the match: until then the Schulbegleiter sees the request as
+ * open, like one whose name matched no child (decided 2026-12-23).
+ */
+async function visibleVertretungen(userId: string, from: Date, to: Date) {
+  const [vertretungen, unchecked] = await Promise.all([
+    ChildrenFacade.listVertretungenForUserAsSubstitute(userId, from, to),
+    VertretungRequestsFacade.listUncheckedMatchesForUser(userId),
+  ]);
+  const hidden = new Set(
+    unchecked
+      .filter((r) => r.kind === "VERTRETUNG" && r.matchedChildId)
+      .map((r) => `${r.matchedChildId}|${r.date.getTime()}`),
+  );
+  return vertretungen.filter(
+    (v) => !hidden.has(`${v.childId}|${v.date.getTime()}`),
+  );
+}
+
 export async function getAssignedChildrenForUser(
   userId: string,
   substituteFrom: Date,
@@ -38,11 +63,7 @@ export async function getAssignedChildrenForUser(
 ) {
   const [regular, vertretungen] = await Promise.all([
     TimesheetFacade.listAssignedChildren(userId),
-    ChildrenFacade.listVertretungenForUserAsSubstitute(
-      userId,
-      substituteFrom,
-      substituteTo,
-    ),
+    visibleVertretungen(userId, substituteFrom, substituteTo),
   ]);
 
   const seen = new Set(regular.map((c) => c.id));

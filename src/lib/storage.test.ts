@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { errorText } from "@/lib/safe-errors";
 
 // tests/setup.ts replaces @/lib/storage for every test; this file tests the
 // real module. The S3 client is mocked at its boundary: every DeleteObject
@@ -274,6 +275,43 @@ describe("listObjectKeys", () => {
   });
 });
 
+describe("listObjects", () => {
+  const FOLDER = "signatures/monthly/user-1/";
+
+  it("lists every object under the folder with when it was last written, page after page", async () => {
+    const { listObjects } = await loadStorage();
+    const written = new Date("2026-11-30T09:15:00Z");
+    s3.send
+      .mockResolvedValueOnce({
+        Contents: [{ Key: `${FOLDER}2026-10.png`, LastModified: written }],
+        IsTruncated: true,
+        NextContinuationToken: "page-2",
+      })
+      // A store that does not say when, and an entry without a key.
+      .mockResolvedValueOnce({
+        Contents: [{ Key: `${FOLDER}2026-11.png` }, { LastModified: written }],
+        IsTruncated: false,
+      });
+
+    await expect(listObjects(FOLDER)).resolves.toEqual([
+      { key: `${FOLDER}2026-10.png`, lastModified: written },
+      { key: `${FOLDER}2026-11.png`, lastModified: null },
+    ]);
+    expect(
+      s3.send.mock.calls.map(([command]) => command.input.ContinuationToken),
+    ).toEqual([undefined, "page-2"]);
+  });
+
+  it("refuses a top-level folder, as listObjectKeys does", async () => {
+    const { listObjects } = await loadStorage();
+
+    await expect(listObjects("signatures/")).rejects.toThrow(
+      "Ungültiger Speicherpfad",
+    );
+    expect(s3.send).not.toHaveBeenCalled();
+  });
+});
+
 // The first bytes of a PNG file: its 8-byte signature and the start of the
 // IHDR chunk.
 const PNG = Buffer.from([
@@ -410,5 +448,37 @@ describe("getBucketName", () => {
     });
 
     expect(() => getBucketName()).toThrow("S3_BUCKET is not set.");
+  });
+});
+
+describe("storage errors in the server's output", () => {
+  // The server's output withholds an error's message (src/lib/safe-errors.ts).
+  // A missing setting is a fixed text, and says what to fix.
+  async function thrownBy(call: () => unknown) {
+    try {
+      await call();
+    } catch (error) {
+      return errorText(error).split("\n")[0];
+    }
+    throw new Error("expected the call to throw");
+  }
+
+  it("writes what a missing setting says, never the key of a missing object", async () => {
+    const withoutBucket = await loadStorage({ ...CONFIGURED, S3_BUCKET: "" });
+    const bucketLine = await thrownBy(() => withoutBucket.getBucketName());
+    const clientLine = await thrownBy(() =>
+      withoutBucket.uploadSignaturePng("signatures/a.png", "AAAA"),
+    );
+    const configured = await loadStorage();
+    s3.send.mockResolvedValueOnce({});
+    const missingLine = await thrownBy(() =>
+      configured.downloadObject("signatures/events/user-1/sam.png"),
+    );
+
+    expect(bucketLine).toBe("Error (SafeMessageError): S3_BUCKET is not set.");
+    expect(clientLine).toMatch(
+      /^Error \(SafeMessageError\): .*storage not configured\. Set S3_ENDPOINT/,
+    );
+    expect(missingLine).toBe("Error");
   });
 });

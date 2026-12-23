@@ -12,8 +12,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { CannotDeleteDialog } from "@/components/cannot-delete-dialog";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { deleteHolidayPlanAction } from "../actions";
+import { holidayPlanInUseError } from "../schemas";
 import type { SerializedHolidayPlan } from "../serialize";
 
 type Props = {
@@ -67,21 +69,28 @@ export function HolidayPlanRowActions({ plan, onOpenDetails }: Props) {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title="Ferienplan löschen?"
-        description={`"${plan.name}" wird gelöscht. ${
-          plan.schoolCount > 0
-            ? `Die Zuweisung wird bei ${plan.schoolCount} ${
-                plan.schoolCount === 1 ? "Schule" : "Schulen"
-              } entfernt.`
-            : ""
-        }`}
-        confirmLabel="Löschen"
-        variant="destructive"
-        onConfirm={handleDelete}
-      />
+      {plan.schoolCount > 0 ? (
+        // A plan that schools still use is not deleted (#424): its holidays
+        // decide on which days their children can have direct work. The
+        // server refuses it too, also when a school got the plan since the
+        // page loaded.
+        <CannotDeleteDialog
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+          title="Ferienplan kann nicht gelöscht werden"
+          reason={holidayPlanInUseError(plan.schoolCount)}
+        />
+      ) : (
+        <ConfirmDialog
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+          title="Ferienplan löschen?"
+          description={`„${plan.name}“ wird mit seinen Ferien gelöscht.`}
+          confirmLabel="Löschen"
+          variant="destructive"
+          onConfirm={handleDelete}
+        />
+      )}
     </>
   );
 }

@@ -19,32 +19,32 @@ const MESSAGES: Record<
   used: {
     title: "Einladung bereits angenommen",
     description:
-      "Du hast diese Einladung bereits angenommen. Bitte melde dich mit deinem Konto an.",
+      "Sie haben diese Einladung bereits angenommen. Bitte melden Sie sich mit Ihrem Konto an.",
   },
   replaced: {
     title: "Neuere Einladung vorhanden",
     description:
-      "Dieser Link wurde durch eine neuere Einladung ersetzt. Bitte nutze den Link aus der neuesten Einladungs-E-Mail.",
+      "Dieser Link wurde durch eine neuere Einladung ersetzt. Bitte nutzen Sie den Link aus der neuesten Einladungs-E-Mail.",
   },
   revoked: {
     title: "Einladung zurückgezogen",
     description:
-      "Diese Einladung wurde zurückgezogen. Wenn du einen Zugang brauchst, wende dich bitte an die Person, die dich eingeladen hat.",
+      "Diese Einladung wurde zurückgezogen. Wenn Sie einen Zugang brauchen, wenden Sie sich bitte an die Person, die Sie eingeladen hat.",
   },
   expired: {
     title: "Einladung abgelaufen",
     description:
-      "Einladungslinks sind 7 Tage gültig, dieser ist abgelaufen. Bitte wende dich an die Person, die dich eingeladen hat – sie kann dir mit einem Klick eine neue Einladung schicken.",
+      "Einladungslinks sind 7 Tage gültig, dieser ist abgelaufen. Bitte wenden Sie sich an die Person, die Sie eingeladen hat – sie kann Ihnen mit einem Klick eine neue Einladung schicken.",
   },
   notfound: {
     title: "Einladung nicht gefunden",
     description:
-      "Dieser Einladungslink ist ungültig – vielleicht wurde er beim Kopieren abgeschnitten. Bitte öffne den Link direkt aus der neuesten Einladungs-E-Mail.",
+      "Dieser Einladungslink ist ungültig – vielleicht wurde er beim Kopieren abgeschnitten. Bitte öffnen Sie den Link direkt aus der neuesten Einladungs-E-Mail.",
   },
   missing: {
     title: "Einladungslink unvollständig",
     description:
-      "Diesem Link fehlt der Einladungscode. Bitte öffne den Link direkt aus der Einladungs-E-Mail.",
+      "Diesem Link fehlt der Einladungscode. Bitte öffnen Sie den Link direkt aus der Einladungs-E-Mail.",
   },
 };
 

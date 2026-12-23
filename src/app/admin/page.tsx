@@ -17,7 +17,7 @@ export default async function AdminDashboard() {
           Willkommen im Verwaltungsbereich.
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Wähle einen Bereich, um zu beginnen.
+          Wählen Sie einen Bereich, um zu beginnen.
         </p>
       </div>
 

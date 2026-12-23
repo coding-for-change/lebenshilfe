@@ -5,8 +5,10 @@ import {
   CreateSchulbegleiterSchema,
   DELETION_CONFIRMATION_MISMATCH,
   DeleteSchulbegleiterSchema,
+  lacksZvNote,
   matchesDeletionConfirmation,
   UpdateSchulbegleiterSchema,
+  ZV_NOTE_REQUIRED,
   type CreateSchoolAssistantInput,
   type DeleteSchoolAssistantInput,
   type SchoolAssistantDeletionSummary,
@@ -21,14 +23,16 @@ import {
   findProfileByEmail,
   findProfileById,
   findProfileForDataExport,
+  findProfileForUpdate,
   linkUserToProfileByEmail,
   listProfiles,
   lockProfileForDeletion,
+  lockWorkshopsAndListUnknown,
   recordSignatureFilesDeleted,
   runInTransaction,
   signatureFolderPrefixes,
   updateProfilePartial,
-  listWorkEventsForUser,
+  type Db,
 } from "./services";
 import { logBusinessEvent, logger } from "@/lib/logger";
 import { UserError } from "@/lib/action-result";
@@ -48,11 +52,30 @@ function toFields(input: CreateSchoolAssistantInput) {
   };
 }
 
-function toAttendances(input: CreateSchoolAssistantInput) {
-  return input.workshops.map((w) => ({
+function toAttendances(workshops: CreateSchoolAssistantInput["workshops"]) {
+  return workshops.map((w) => ({
     workshopId: w.workshopId,
     attendedOn: new Date(`${w.attendedOn}T00:00:00.000Z`),
   }));
+}
+
+const WORKSHOP_GONE =
+  "Ein ausgewählter Workshop wurde nicht gefunden. Bitte die Ansicht neu laden.";
+
+/**
+ * Refuses attendances of a workshop that doesn't exist, typically one another
+ * admin deleted while this form was open (#449). Locks the listed workshops
+ * until `tx` ends, so none of them can be deleted before the attendances are
+ * written.
+ */
+async function requireWorkshops(
+  attendances: Array<{ workshopId: string }>,
+  tx: Db,
+) {
+  const ids = attendances.map((a) => a.workshopId);
+  if ((await lockWorkshopsAndListUnknown(ids, tx)).length > 0) {
+    throw new UserError(WORKSHOP_GONE);
+  }
 }
 
 type DeletionImpact = NonNullable<
@@ -130,54 +153,85 @@ export const SchoolAssistantsFacade = {
       );
     }
 
-    const created = await createProfileWithAttendances({
-      email: parsed.email,
-      name: parsed.name,
-      fields: toFields(parsed),
-      attendances: toAttendances(parsed),
+    const attendances = toAttendances(parsed.workshops);
+    const created = await runInTransaction(async (tx) => {
+      await requireWorkshops(attendances, tx);
+      return createProfileWithAttendances(
+        {
+          email: parsed.email,
+          name: parsed.name,
+          fields: toFields(parsed),
+          attendances,
+        },
+        tx,
+      );
     });
     logBusinessEvent("SCHOOL_ASSISTANT_CREATED", { profileId: created.id });
     return created;
   },
 
+  /**
+   * Changes the fields that are sent and keeps the others as stored. The
+   * detail sheet sends only what changed. One transaction, with the profile
+   * locked first, so the rules below read what is stored at that moment.
+   */
   async update(profileId: string, input: UpdateSchoolAssistantInput) {
     const parsed = UpdateSchulbegleiterSchema.parse(input);
-    const existing = await findProfileById(profileId);
-    if (!existing) {
-      throw new UserError("Schulbegleiter nicht gefunden.");
-    }
+    return runInTransaction(async (tx) => {
+      const existing = await findProfileForUpdate(profileId, tx);
+      if (!existing) {
+        throw new UserError("Schulbegleiter nicht gefunden.");
+      }
 
-    const patch: Parameters<typeof updateProfilePartial>[0]["patch"] = {};
-    if (parsed.name !== undefined) patch.name = parsed.name;
-    if (parsed.leosOne !== undefined) patch.leosOne = parsed.leosOne;
-    if (parsed.outlook !== undefined) patch.outlook = parsed.outlook;
-    if (parsed.weeklyHours !== undefined) {
-      patch.weeklyHours = parsed.weeklyHours ?? null;
-    }
-    if (parsed.zvNeuNachBescheid !== undefined) {
-      patch.zvNeuNachBescheid = parsed.zvNeuNachBescheid;
-      // Toggling off must clear the note so stale text doesn't linger.
-      if (parsed.zvNeuNachBescheid === false) patch.zvNeuNote = null;
-    }
-    if (parsed.zvNeuNote !== undefined) {
-      const isActive = parsed.zvNeuNachBescheid ?? existing.zvNeuNachBescheid;
-      patch.zvNeuNote = isActive ? (parsed.zvNeuNote ?? null) : null;
-    }
-    if (parsed.introductionDay !== undefined) {
-      patch.introductionDay = parsed.introductionDay
-        ? new Date(`${parsed.introductionDay}T00:00:00.000Z`)
-        : null;
-    }
+      // "ZV neu nach Bescheid" needs a note, as when the Schulbegleiter was
+      // created (#434). What isn't sent counts as stored: turning ZV on
+      // without a note is refused, and so is emptying the note while ZV
+      // stays on. Checked only when ZV or its note changes, so a profile
+      // stored without a note before can still be changed otherwise.
+      if (
+        parsed.zvNeuNachBescheid !== undefined ||
+        parsed.zvNeuNote !== undefined
+      ) {
+        const zvActive = parsed.zvNeuNachBescheid ?? existing.zvNeuNachBescheid;
+        const zvNote =
+          parsed.zvNeuNote !== undefined
+            ? parsed.zvNeuNote
+            : existing.zvNeuNote;
+        if (lacksZvNote(zvActive, zvNote)) {
+          throw new UserError(ZV_NOTE_REQUIRED);
+        }
+      }
 
-    const attendances =
-      parsed.workshops !== undefined
-        ? parsed.workshops.map((w) => ({
-            workshopId: w.workshopId,
-            attendedOn: new Date(`${w.attendedOn}T00:00:00.000Z`),
-          }))
-        : undefined;
+      const patch: Parameters<typeof updateProfilePartial>[0]["patch"] = {};
+      if (parsed.name !== undefined) patch.name = parsed.name;
+      if (parsed.leosOne !== undefined) patch.leosOne = parsed.leosOne;
+      if (parsed.outlook !== undefined) patch.outlook = parsed.outlook;
+      if (parsed.weeklyHours !== undefined) {
+        patch.weeklyHours = parsed.weeklyHours ?? null;
+      }
+      if (parsed.zvNeuNachBescheid !== undefined) {
+        patch.zvNeuNachBescheid = parsed.zvNeuNachBescheid;
+        // Toggling off must clear the note so stale text doesn't linger.
+        if (parsed.zvNeuNachBescheid === false) patch.zvNeuNote = null;
+      }
+      if (parsed.zvNeuNote !== undefined) {
+        const isActive = parsed.zvNeuNachBescheid ?? existing.zvNeuNachBescheid;
+        patch.zvNeuNote = isActive ? (parsed.zvNeuNote ?? null) : null;
+      }
+      if (parsed.introductionDay !== undefined) {
+        patch.introductionDay = parsed.introductionDay
+          ? new Date(`${parsed.introductionDay}T00:00:00.000Z`)
+          : null;
+      }
 
-    return updateProfilePartial({ profileId, patch, attendances });
+      const attendances =
+        parsed.workshops !== undefined
+          ? toAttendances(parsed.workshops)
+          : undefined;
+      if (attendances) await requireWorkshops(attendances, tx);
+
+      return updateProfilePartial({ profileId, patch, attendances }, tx);
+    });
   },
 
   /** What deleting this Schulbegleiter removes; null if the profile does not exist. */
@@ -319,10 +373,6 @@ export const SchoolAssistantsFacade = {
 
   async linkUserToProfile(userId: string, email: string) {
     return linkUserToProfileByEmail(userId, email);
-  },
-
-  async listWorkEventsForUser(userId: string) {
-    return listWorkEventsForUser(userId);
   },
 
   /**

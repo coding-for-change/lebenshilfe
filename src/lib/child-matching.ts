@@ -1,42 +1,44 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
+import { isChildNamed } from "@/lib/child-name";
 
-export type ChildMatchResult = {
-  childId: string;
-  vorviertelstunde: boolean;
-  nachviertelstunde: boolean;
-};
+export type ChildMatchResult = { childId: string };
 
-function normalize(s: string): string {
-  return s.toLowerCase().trim().replace(/\s+/g, " ");
+async function loadChildren() {
+  return prisma.child.findMany({
+    select: { id: true, firstName: true, lastName: true },
+  });
 }
 
+/** The ids of every child the typed name matches exactly. */
+export async function childIdsNamed(nameText: string): Promise<string[]> {
+  return (await loadChildren())
+    .filter((child) => isChildNamed(child, nameText))
+    .map((child) => child.id);
+}
+
+/**
+ * The one child the typed name matches exactly. A name that matches no child,
+ * or two or more children, gives null: it does not say which child is meant,
+ * so an admin assigns the request (#400). It decides what a submission
+ * writes, never what the Schulbegleiter gets back: they see their entry as
+ * waiting for the admin either way (decided 2026-12-23).
+ */
 export async function exactMatchChild(
   nameText: string,
 ): Promise<ChildMatchResult | null> {
-  const query = normalize(nameText);
-  const children = await prisma.child.findMany({
-    select: {
-      id: true,
-      firstName: true,
-      lastName: true,
-      vorviertelstunde: true,
-      nachviertelstunde: true,
-    },
-  });
+  const ids = await childIdsNamed(nameText);
+  return ids.length === 1 ? { childId: ids[0] } : null;
+}
 
-  for (const child of children) {
-    const full = normalize(`${child.firstName} ${child.lastName}`);
-    const reversed = normalize(`${child.lastName} ${child.firstName}`);
-    if (query === full || query === reversed) {
-      return {
-        childId: child.id,
-        vorviertelstunde: child.vorviertelstunde,
-        nachviertelstunde: child.nachviertelstunde,
-      };
-    }
-  }
-
-  return null;
+/** How many children each typed name matches exactly, in the same order. */
+export async function countExactMatches(
+  nameTexts: string[],
+): Promise<number[]> {
+  const children = await loadChildren();
+  return nameTexts.map(
+    (nameText) =>
+      children.filter((child) => isChildNamed(child, nameText)).length,
+  );
 }

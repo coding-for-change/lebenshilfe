@@ -5,6 +5,7 @@ import { Role } from "@/generated/prisma";
 import {
   cancelChildSickAction,
   reportChildSickAction,
+  saveAbsenceAction,
 } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
@@ -18,6 +19,7 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  whileHeld,
 } from "./helpers";
 
 // What a Schulbegleiter reports about the children in their care: a child's
@@ -28,17 +30,28 @@ import {
 // absence, or on the day the report was made (#362). The rule is tested with
 // times well inside a day; the exact midnight boundary belongs to the
 // Berlin-time change.
+//
+// A child has one sick day per date. A second report for that date, by a
+// Schulbegleiter or by an admin in the child's record, is refused and leaves
+// the first as it is (#416).
 
 const MONDAY = "2026-11-02";
 const TUESDAY = "2026-11-03";
 const WEDNESDAY = "2026-11-04";
 const NEXT_WEDNESDAY = "2026-11-11";
+const NEXT_MONDAY = "2026-11-09";
 const SICK_NOTE = "Fieber, Eltern haben angerufen";
 
 const NOT_ASSIGNED = "Ein Kind ist diesem Konto nicht zugewiesen.";
-const NOT_YOURS = "Krankmeldung nicht gefunden oder nicht von dir erstellt.";
+const NOT_YOURS = "Krankmeldung nicht gefunden oder nicht von Ihnen erstellt.";
+const GONE_MEANWHILE =
+  "Krankmeldung nicht gefunden. Bitte die Ansicht neu laden.";
 const TOO_LATE =
   "Rücknahme ist nur bis zum Tag der Abwesenheit oder am Tag der Meldung möglich.";
+const ALREADY_SICK_TO_SCHULBEGLEITER =
+  "Das Kind ist für diesen Tag bereits krank gemeldet. Sie müssen es nicht noch einmal melden.";
+const ALREADY_SICK_TO_ADMIN =
+  "Das Kind ist für diesen Tag bereits krank gemeldet. Der vorhandene Krankheitstag bleibt unverändert.";
 
 describeDb("a Schulbegleiter's sick reports", () => {
   let sb: TestUser;
@@ -201,6 +214,156 @@ describeDb("a Schulbegleiter's sick reports", () => {
     });
   });
 
+  describe("a second report for the same child and day (#416)", () => {
+    // The caller's Schulbegleiter, a colleague who covers the child on MONDAY
+    // (a Vertretung), or an admin in the child's record.
+    type Reporter = "Schulbegleiter" | "colleague" | "admin";
+    const FIRST_NOTE = "Arzttermin laut Schule";
+
+    beforeEach(async () => {
+      await createVertretung(child.id, otherProfileId, { date: MONDAY });
+    });
+
+    /** Reports `child` sick for MONDAY, the way `by` does it. */
+    function report(by: Reporter, note?: string) {
+      const input = { childId: child.id, date: MONDAY, note };
+      if (by === "admin") {
+        actAs(admin);
+        return saveAbsenceAction(input);
+      }
+      actAs(by === "Schulbegleiter" ? sb : other);
+      return reportChildSickAction(input);
+    }
+
+    /** Who a report by `by` is stored as: nobody for an admin (#81). */
+    function creatorOf(by: Reporter) {
+      return { Schulbegleiter: sb.id, colleague: other.id, admin: null }[by];
+    }
+
+    it.each<[string, Reporter, Reporter, string]>([
+      [
+        "an admin, then a Schulbegleiter",
+        "admin",
+        "Schulbegleiter",
+        ALREADY_SICK_TO_SCHULBEGLEITER,
+      ],
+      [
+        "a Schulbegleiter, then another one",
+        "Schulbegleiter",
+        "colleague",
+        ALREADY_SICK_TO_SCHULBEGLEITER,
+      ],
+      [
+        "a Schulbegleiter, then an admin",
+        "Schulbegleiter",
+        "admin",
+        ALREADY_SICK_TO_ADMIN,
+      ],
+      [
+        "the same Schulbegleiter twice",
+        "Schulbegleiter",
+        "Schulbegleiter",
+        ALREADY_SICK_TO_SCHULBEGLEITER,
+      ],
+      ["an admin twice", "admin", "admin", ALREADY_SICK_TO_ADMIN],
+    ])(
+      "refuses the second report (%s), with or without a note, and keeps the first one's note and reporter",
+      async (_, first, second, refusal) => {
+        ok(await report(first, FIRST_NOTE));
+        const stored = await prisma.childAbsence.findMany();
+        expect(stored).toEqual([
+          expect.objectContaining({
+            childId: child.id,
+            date: dateOnly(MONDAY),
+            note: FIRST_NOTE,
+            createdByUserId: creatorOf(first),
+          }),
+        ]);
+        vi.mocked(revalidatePath).mockClear();
+
+        for (const note of [undefined, "Fieber"]) {
+          expect(await report(second, note)).toEqual({
+            ok: false,
+            error: refusal,
+          });
+        }
+
+        expect(await prisma.childAbsence.findMany()).toEqual(stored);
+        expect(revalidatePath).not.toHaveBeenCalled();
+      },
+    );
+
+    it("still stores a sick day for another day or another child", async () => {
+      ok(await report("Schulbegleiter", SICK_NOTE));
+
+      actAs(sb);
+      ok(await reportChildSickAction({ childId: child.id, date: NEXT_MONDAY }));
+      actAs(other);
+      ok(await reportChildSickAction({ childId: otherChild.id, date: MONDAY }));
+      actAs(admin);
+      ok(await saveAbsenceAction({ childId: child.id, date: TUESDAY }));
+
+      const stored = await prisma.childAbsence.findMany();
+      expect(
+        stored.map((a) => [
+          a.childId,
+          a.date.toISOString().slice(0, 10),
+          a.note,
+          a.createdByUserId,
+        ]),
+      ).toEqual(
+        expect.arrayContaining([
+          [child.id, MONDAY, SICK_NOTE, sb.id],
+          [otherChild.id, MONDAY, null, other.id],
+          [child.id, TUESDAY, null, null],
+          [child.id, NEXT_MONDAY, null, sb.id],
+        ]),
+      );
+      expect(stored).toHaveLength(4);
+    });
+
+    it("tells a Schulbegleiter who doesn't accompany the child that day only that it isn't theirs", async () => {
+      actAs(admin);
+      ok(await saveAbsenceAction({ childId: otherChild.id, date: MONDAY }));
+
+      actAs(sb);
+      expect(
+        await reportChildSickAction({ childId: otherChild.id, date: MONDAY }),
+      ).toEqual({ ok: false, error: NOT_ASSIGNED });
+    });
+
+    it("does not call a child that does not exist already reported sick", async () => {
+      actAs(admin);
+
+      // A child that is gone, for example deleted by another admin, is
+      // refused as such (#449).
+      expect(
+        await saveAbsenceAction({ childId: "no-such-child", date: MONDAY }),
+      ).toEqual({ ok: false, error: "Kind nicht gefunden." });
+      expect(await prisma.childAbsence.count()).toBe(0);
+    });
+
+    it("lets the first reporter still withdraw the report, and not the one refused", async () => {
+      setNow("2026-11-02T15:00:00.000Z");
+      ok(await report("Schulbegleiter", SICK_NOTE));
+      const { id } = await prisma.childAbsence.findFirstOrThrow();
+
+      expect(await report("colleague")).toEqual({
+        ok: false,
+        error: ALREADY_SICK_TO_SCHULBEGLEITER,
+      });
+      expect(await cancelChildSickAction(id)).toEqual({
+        ok: false,
+        error: NOT_YOURS,
+      });
+      expect(await prisma.childAbsence.count()).toBe(1);
+
+      actAs(sb);
+      ok(await cancelChildSickAction(id));
+      expect(await prisma.childAbsence.count()).toBe(0);
+    });
+  });
+
   describe("withdrawing a sick report", () => {
     it("deletes the caller's own report on the day it was made", async () => {
       setNow("2026-12-14T15:00:00.000Z");
@@ -322,6 +485,29 @@ describeDb("a Schulbegleiter's sick reports", () => {
       expect(await prisma.childAbsence.findMany()).toEqual([
         expect.objectContaining({ id: byAdmin.id }),
       ]);
+    });
+
+    // #449: an admin deletes the sick day in the child's record while the
+    // Schulbegleiter withdraws it. The withdrawal waits for the deletion and
+    // then says, in the Schulbegleiter's words, that the report is gone.
+    it("says so when an admin deletes the report at the same moment", async () => {
+      setNow("2026-12-14T15:00:00.000Z");
+      const report = await createAbsence(child.id, {
+        date: "2026-12-14",
+        createdByUserId: sb.id,
+        createdAt: new Date("2026-12-14T08:00:00.000Z"),
+      });
+      actAs(sb);
+
+      const { outcome, result } = await whileHeld(
+        (tx) => tx.childAbsence.delete({ where: { id: report.id } }),
+        () => cancelChildSickAction(report.id),
+      );
+
+      expect(outcome).toBe("waiting");
+      expect(result).toEqual({ ok: false, error: GONE_MEANWHILE });
+      expect(await prisma.childAbsence.count()).toBe(0);
+      expect(revalidatePath).not.toHaveBeenCalled();
     });
 
     it("refuses anonymous callers and admins, and keeps the report", async () => {

@@ -32,6 +32,7 @@ import {
   createUser,
   describeDb,
   resetDatabase,
+  shownEntries,
 } from "./helpers";
 
 // Deleting a Schulbegleiter (#377) against a real database: what the services
@@ -912,16 +913,20 @@ describeDb("deleting a Schulbegleiter", () => {
       await ChildrenFacade.restoreWorkEventAsAdmin(admin, vertretung.id);
 
       // Both are back unsigned; their images stay, and the rows remember them.
-      expect(
-        await prisma.event.findMany({
-          where: { userId: user.id },
-          select: { signatureKey: true, previousSignatureKey: true },
-          orderBy: { createdAt: "asc" },
-        }),
-      ).toEqual([
-        { signatureKey: null, previousSignatureKey: entryKey },
-        { signatureKey: null, previousSignatureKey: legacyKey },
-      ]);
+      // Looked up by id: the two rows can be made in the same millisecond.
+      const rows = await prisma.event.findMany({
+        where: { userId: user.id },
+        select: { id: true, signatureKey: true, previousSignatureKey: true },
+      });
+      expect(new Map(rows.map(({ id, ...row }) => [id, row]))).toEqual(
+        new Map([
+          [entry.id, { signatureKey: null, previousSignatureKey: entryKey }],
+          [
+            vertretung.id,
+            { signatureKey: null, previousSignatureKey: legacyKey },
+          ],
+        ]),
+      );
       expect(bucket.keys()).toEqual([entryKey, legacyKey].sort());
 
       await SchoolAssistantsFacade.delete(
@@ -955,7 +960,7 @@ describeDb("deleting a Schulbegleiter", () => {
       });
       await ChildrenFacade.restoreWorkEventAsAdmin(admin, entry.id);
       await TimesheetFacade.confirmWorkEvents(auditActor(user), {
-        eventIds: [entry.id],
+        entries: await shownEntries([entry.id]),
         signaturePngBase64: SIGNATURE,
       });
       const [confirmKey] = bucket.keysContaining(user.id);
@@ -1038,7 +1043,7 @@ describeDb("deleting a Schulbegleiter", () => {
       const bucket = fakeBucket();
       const { user, profile } = await createSchoolAssistant();
       // A name that matches no child: the request waits for an admin.
-      const request = await VertretungRequestsFacade.createIndirectPending(
+      const request = await VertretungRequestsFacade.createIndirectRequest(
         auditActor(user),
         {
           childNameText: "Kind ohne Treffer",
@@ -1049,7 +1054,11 @@ describeDb("deleting a Schulbegleiter", () => {
           signaturePngBase64: SIGNATURE,
         },
       );
-      await VertretungRequestsFacade.deleteOwn(request.id, auditActor(user));
+      expect(request).toEqual({ status: "QUEUED" });
+      const { id } = await prisma.pendingVertretungRequest.findFirstOrThrow({
+        where: { substituteUserId: user.id },
+      });
+      await VertretungRequestsFacade.deleteOwn(id, auditActor(user));
       expect(await prisma.pendingVertretungRequest.count()).toBe(0);
       expect(bucket.keys()).toHaveLength(1);
 

@@ -39,7 +39,7 @@ function requireTwoFactorEnrolled(user: { twoFactorEnabled?: boolean | null }) {
 export async function requireAuth() {
   const session = await getSession();
   if (!session) {
-    redirect("/login?error=" + encodeURIComponent("Bitte melde dich an."));
+    redirect("/login?error=" + encodeURIComponent("Bitte melden Sie sich an."));
   }
   return session.user;
 }
@@ -47,7 +47,7 @@ export async function requireAuth() {
 export async function requireAdmin() {
   const session = await getSession();
   if (!session) {
-    redirect("/login?error=" + encodeURIComponent("Bitte melde dich an."));
+    redirect("/login?error=" + encodeURIComponent("Bitte melden Sie sich an."));
   }
   if (!isAdmin(session.user.role)) {
     redirect(
@@ -61,11 +61,11 @@ export async function requireAdmin() {
 export async function requireOwner() {
   const session = await getSession();
   if (!session) {
-    redirect("/login?error=" + encodeURIComponent("Bitte melde dich an."));
+    redirect("/login?error=" + encodeURIComponent("Bitte melden Sie sich an."));
   }
   if (!isOwner(session.user.role)) {
     redirect(
-      "/login?error=" + encodeURIComponent("Inhaber-Rechte erforderlich."),
+      "/login?error=" + encodeURIComponent("Hauptadmin-Rechte erforderlich."),
     );
   }
   requireTwoFactorEnrolled(session.user);

@@ -15,6 +15,8 @@ import { HolidayPlansFacade } from "@/features/holiday-plans/facade";
 import { serializeHolidayPlan } from "@/features/holiday-plans/serialize";
 import { actAs, type TestUser } from "../session";
 import {
+  asText,
+  auditRecords,
   createHolidayPlan,
   createSchool,
   createSchoolAssistant,
@@ -24,13 +26,16 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  whileHeld,
 } from "./helpers";
 
 // Holiday plans (L13): reusable calendars of school holidays that admins
 // assign to schools. A holiday is a range of days with both ends included.
 // The Schulbegleiter's "Heute sind Schulferien" banner and the holiday checks
-// in Handlungsbedarf read them. Holiday plan changes are not audited yet;
-// #424 adds that.
+// in Handlungsbedarf read them, and no direct work can be entered on their
+// days (#424, tests/db/school-holidays.test.ts). So a plan that schools still
+// use can't be deleted, and every change of a plan or a holiday is written to
+// the audit log (#424).
 //
 // Left to other PRs: impossible days ("2026-02-30") and days before 1900 are
 // refused by #362 (tests/db/impossible-dates.test.ts), and the dates the
@@ -64,7 +69,7 @@ async function holidaysOf(planId: string) {
  * Two plans, each followed by a school, and a third plan that no school uses.
  * "Ferienplan Nord" has autumn and Christmas holidays; the Christmas holidays
  * run into the next year. Only the unused plan can be deleted: deleting a
- * plan that schools still use is to be refused (#424).
+ * plan that schools still use is refused (#424).
  */
 async function plansFixture() {
   const nord = await createHolidayPlan({
@@ -377,6 +382,74 @@ describeDb("holiday plans", () => {
     });
   });
 
+  // #424: a plan's holidays decide on which days the children of its schools
+  // can have direct work, and a school without a plan refuses nothing.
+  describe("deleting a plan that schools still use", () => {
+    it.each([
+      {
+        schools: 1,
+        error:
+          "Der Ferienplan wird noch von 1 Schule verwendet und kann nicht gelöscht werden. Bitte zuerst unter „Schulen“ einen anderen Ferienplan zuweisen.",
+      },
+      {
+        schools: 2,
+        error:
+          "Der Ferienplan wird noch von 2 Schulen verwendet und kann nicht gelöscht werden. Bitte zuerst unter „Schulen“ einen anderen Ferienplan zuweisen.",
+      },
+    ])(
+      "is refused, naming how many schools use it ($schools), and changes nothing",
+      async ({ schools, error }) => {
+        const f = await plansFixture();
+        if (schools === 2) {
+          await createSchool({
+            name: "Schule am Hafen",
+            holidayPlanId: f.nord.id,
+          });
+        }
+        actAs(admin);
+        const before = await databaseSnapshot();
+
+        expect(await deleteHolidayPlanAction(f.nord.id)).toEqual({
+          ok: false,
+          error,
+        });
+
+        expect(await databaseSnapshot()).toEqual(before);
+        expect(revalidatePath).not.toHaveBeenCalled();
+      },
+    );
+
+    it("deletes it once no school uses it any more", async () => {
+      const f = await plansFixture();
+      await prisma.school.update({
+        where: { id: f.nordSchool.id },
+        data: { holidayPlanId: f.sued.id },
+      });
+      actAs(admin);
+
+      ok(await deleteHolidayPlanAction(f.nord.id));
+
+      expect(
+        await prisma.holidayPlan.findUnique({ where: { id: f.nord.id } }),
+      ).toBe(null);
+      expect(await holidaysOf(f.nord.id)).toEqual([]);
+    });
+
+    it("says so when the plan no longer exists", async () => {
+      const f = await plansFixture();
+      await prisma.holidayPlan.delete({ where: { id: f.unused.id } });
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      expect(await deleteHolidayPlanAction(f.unused.id)).toEqual({
+        ok: false,
+        error: "Ferienplan nicht gefunden.",
+      });
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+  });
+
   it("deletes a plan that no school uses, with its holidays, and leaves the other plans and their schools alone", async () => {
     const f = await plansFixture();
     actAs(admin);
@@ -460,6 +533,51 @@ describeDb("holiday plans", () => {
 
       expect(await databaseSnapshot()).toEqual(before);
     });
+
+    // #449: the plan was deleted in another tab or by another admin.
+    it("says so when the plan no longer exists, and stores nothing", async () => {
+      const f = await plansFixture();
+      await prisma.holidayPlan.delete({ where: { id: f.unused.id } });
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      expect(
+        await addHolidayEntryAction({
+          planId: f.unused.id,
+          name: "Weihnachtsferien",
+          startDate: "2026-12-21",
+          endDate: "2027-01-02",
+        }),
+      ).toEqual({ ok: false, error: "Ferienplan nicht gefunden." });
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+
+    // A check that reads the plan without waiting would still see it, and
+    // the holiday would fail on the database.
+    it("says so when the plan is deleted at that moment, and stores nothing", async () => {
+      const f = await plansFixture();
+      actAs(admin);
+
+      const { outcome, result } = await whileHeld(
+        (tx) => tx.holidayPlan.delete({ where: { id: f.unused.id } }),
+        () =>
+          addHolidayEntryAction({
+            planId: f.unused.id,
+            name: "Weihnachtsferien",
+            startDate: "2026-12-21",
+            endDate: "2027-01-02",
+          }),
+      );
+
+      expect(outcome).toBe("waiting");
+      expect(result).toEqual({
+        ok: false,
+        error: "Ferienplan nicht gefunden.",
+      });
+      expect(await holidaysOf(f.unused.id)).toEqual([]);
+      expect(await auditRecords({ action: "HOLIDAY_CREATED" })).toEqual([]);
+    });
   });
 
   describe("changing a holiday", () => {
@@ -484,9 +602,103 @@ describeDb("holiday plans", () => {
       ]);
     });
 
-    // Not here: a change that leaves out the name. Today it clears the name;
-    // it is decided that a change touches only the fields it sends, as for
-    // workshops. Its test comes with that fix.
+    // A change touches only the fields it sends, as for workshops (#456).
+    it.each([
+      [
+        "only a start",
+        { startDate: "2026-10-12" },
+        ["Herbstferien", "2026-10-12", "2026-10-30"],
+      ],
+      [
+        "only an end",
+        { endDate: "2026-11-06" },
+        ["Herbstferien", "2026-10-19", "2026-11-06"],
+      ],
+      [
+        "only a start on the stored end, for a single day",
+        { startDate: "2026-10-30" },
+        ["Herbstferien", "2026-10-30", "2026-10-30"],
+      ],
+      [
+        "only a name",
+        { name: " Herbstpause " },
+        ["Herbstpause", "2026-10-19", "2026-10-30"],
+      ],
+      [
+        "a start and an end but no name",
+        { startDate: "2026-10-12", endDate: "2026-10-23" },
+        ["Herbstferien", "2026-10-12", "2026-10-23"],
+      ],
+    ])(
+      "changes %s and keeps the other fields",
+      async (_what, change, changed) => {
+        const f = await plansFixture();
+        actAs(admin);
+
+        ok(await updateHolidayEntryAction(f.autumn.id, change));
+
+        expect(await holidaysOf(f.nord.id)).toEqual([
+          changed,
+          ["Weihnachtsferien", "2026-12-21", "2027-01-02"],
+        ]);
+      },
+    );
+
+    it.each([
+      ["an empty name", ""],
+      ["a blank name", "   "],
+      ["no name (null)", null],
+    ])("clears the name for %s and keeps the days", async (_what, name) => {
+      const f = await plansFixture();
+      actAs(admin);
+
+      ok(await updateHolidayEntryAction(f.autumn.id, { name }));
+
+      expect(await holidaysOf(f.nord.id)).toEqual([
+        [null, "2026-10-19", "2026-10-30"],
+        ["Weihnachtsferien", "2026-12-21", "2027-01-02"],
+      ]);
+    });
+
+    it.each([
+      ["a start after the stored end", { startDate: "2026-10-31" }],
+      ["an end before the stored start", { endDate: "2026-10-18" }],
+    ])("refuses %s and keeps the holiday as it was", async (_what, change) => {
+      const f = await plansFixture();
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      expect(await updateHolidayEntryAction(f.autumn.id, change)).toEqual({
+        ok: false,
+        error: END_BEFORE_START,
+      });
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+
+    it("writes nothing for an empty change", async () => {
+      const f = await plansFixture();
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      ok(await updateHolidayEntryAction(f.autumn.id, {}));
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+
+    it("says so when the holiday no longer exists", async () => {
+      const f = await plansFixture();
+      // Deleted in another tab.
+      await prisma.holidayPlanEntry.delete({ where: { id: f.autumn.id } });
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      expect(
+        await updateHolidayEntryAction(f.autumn.id, { name: "Herbstpause" }),
+      ).toEqual({ ok: false, error: "Ferien nicht gefunden." });
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
 
     it("refuses an end before the start and keeps the holiday as it was", async () => {
       const f = await plansFixture();
@@ -515,6 +727,288 @@ describeDb("holiday plans", () => {
       ["Herbstferien", "2026-10-19", "2026-10-30"],
     ]);
     expect(await holidaysOf(f.sued.id)).toHaveLength(1);
+  });
+
+  // #424: holiday plans decide on which days direct work can be recorded and
+  // billed, so each change is written to the audit log, in the transaction of
+  // the change (tests/db/same-transaction.test.ts). Dates with their values;
+  // the names are free text and only recorded as present or changed.
+  describe("the audit log", () => {
+    /** The records of the actions, without their ids and times. */
+    async function records() {
+      const rows = await auditRecords();
+      return rows.map((r) => ({
+        action: r.action,
+        actorUserId: r.actorUserId,
+        actorRole: r.actorRole,
+        objectType: r.objectType,
+        objectId: r.objectId,
+        childId: r.childId,
+        subjectUserId: r.subjectUserId,
+        details: r.details,
+      }));
+    }
+
+    const by = () => ({
+      actorUserId: admin.id,
+      actorRole: "ADMIN",
+      childId: null,
+      subjectUserId: null,
+    });
+
+    it("records a new plan and each of its holidays", async () => {
+      actAs(admin);
+
+      const { plan } = ok(
+        await createHolidayPlanAction({
+          name: "Ferienplan West",
+          entries: [
+            {
+              name: "Sommerferien",
+              startDate: "2027-07-01",
+              endDate: "2027-08-11",
+            },
+            { startDate: "2026-11-18", endDate: "2026-11-18" },
+          ],
+        }),
+      );
+
+      const holidays = await prisma.holidayPlanEntry.findMany({
+        where: { planId: plan.id },
+        orderBy: { startDate: "desc" },
+      });
+      expect(await records()).toEqual([
+        {
+          ...by(),
+          action: "HOLIDAY_PLAN_CREATED",
+          objectType: "HolidayPlan",
+          objectId: plan.id,
+          details: { holidayCount: 2 },
+        },
+        {
+          ...by(),
+          action: "HOLIDAY_CREATED",
+          objectType: "HolidayPlanEntry",
+          objectId: holidays[0].id,
+          details: {
+            holiday: {
+              planId: plan.id,
+              startDate: "2027-07-01",
+              endDate: "2027-08-11",
+              hasName: true,
+            },
+          },
+        },
+        {
+          ...by(),
+          action: "HOLIDAY_CREATED",
+          objectType: "HolidayPlanEntry",
+          objectId: holidays[1].id,
+          details: {
+            holiday: {
+              planId: plan.id,
+              startDate: "2026-11-18",
+              endDate: "2026-11-18",
+              hasName: false,
+            },
+          },
+        },
+      ]);
+      // Names are free text.
+      expect(asText(await auditRecords())).not.toContain("Ferienplan West");
+      expect(asText(await auditRecords())).not.toContain("Sommerferien");
+    });
+
+    it("records a renamed plan without the names, and nothing for an unchanged name", async () => {
+      const f = await plansFixture();
+      actAs(admin);
+
+      ok(await updateHolidayPlanAction(f.nord.id, { name: "Ferienplan Ost" }));
+      ok(
+        await updateHolidayPlanAction(f.nord.id, { name: " Ferienplan Ost " }),
+      );
+
+      expect(await records()).toEqual([
+        {
+          ...by(),
+          action: "HOLIDAY_PLAN_UPDATED",
+          objectType: "HolidayPlan",
+          objectId: f.nord.id,
+          details: { changedWithoutContent: ["name"] },
+        },
+      ]);
+      expect(asText(await auditRecords())).not.toContain("Ferienplan");
+    });
+
+    it("records a deleted plan and each holiday that went with it", async () => {
+      const f = await plansFixture();
+      actAs(admin);
+
+      ok(await deleteHolidayPlanAction(f.unused.id));
+
+      expect(await records()).toEqual([
+        {
+          ...by(),
+          action: "HOLIDAY_PLAN_DELETED",
+          objectType: "HolidayPlan",
+          objectId: f.unused.id,
+          details: { holidayCount: 1 },
+        },
+        {
+          ...by(),
+          action: "HOLIDAY_DELETED",
+          objectType: "HolidayPlanEntry",
+          objectId: f.unused.holidays[0].id,
+          details: {
+            holiday: {
+              planId: f.unused.id,
+              startDate: "2026-07-09",
+              endDate: "2026-08-19",
+              hasName: true,
+            },
+            reason: "plan-deleted",
+          },
+        },
+      ]);
+    });
+
+    it("records nothing for a plan that is refused", async () => {
+      const f = await plansFixture();
+      actAs(admin);
+
+      expect((await deleteHolidayPlanAction(f.nord.id)).ok).toBe(false);
+
+      expect(await records()).toEqual([]);
+    });
+
+    it("records an added holiday", async () => {
+      const f = await plansFixture();
+      actAs(admin);
+
+      ok(
+        await addHolidayEntryAction({
+          planId: f.sued.id,
+          name: "Brückentag",
+          startDate: "2027-05-14",
+          endDate: "2027-05-14",
+        }),
+      );
+
+      const added = await prisma.holidayPlanEntry.findFirstOrThrow({
+        where: { planId: f.sued.id, name: "Brückentag" },
+      });
+      expect(await records()).toEqual([
+        {
+          ...by(),
+          action: "HOLIDAY_CREATED",
+          objectType: "HolidayPlanEntry",
+          objectId: added.id,
+          details: {
+            holiday: {
+              planId: f.sued.id,
+              startDate: "2027-05-14",
+              endDate: "2027-05-14",
+              hasName: true,
+            },
+          },
+        },
+      ]);
+    });
+
+    it("records a changed holiday old → new, the name only as changed", async () => {
+      const f = await plansFixture();
+      actAs(admin);
+
+      ok(
+        await updateHolidayEntryAction(f.autumn.id, {
+          name: "Herbstpause",
+          startDate: "2026-10-12",
+          endDate: "2026-10-30",
+        }),
+      );
+
+      expect(await records()).toEqual([
+        {
+          ...by(),
+          action: "HOLIDAY_UPDATED",
+          objectType: "HolidayPlanEntry",
+          objectId: f.autumn.id,
+          details: {
+            planId: f.nord.id,
+            changes: { startDate: { from: "2026-10-19", to: "2026-10-12" } },
+            changedWithoutContent: ["name"],
+          },
+        },
+      ]);
+      expect(asText(await auditRecords())).not.toContain("Herbst");
+    });
+
+    it("records nothing for a holiday sent unchanged", async () => {
+      const f = await plansFixture();
+      actAs(admin);
+
+      ok(
+        await updateHolidayEntryAction(f.autumn.id, {
+          name: "Herbstferien",
+          startDate: "2026-10-19",
+          endDate: "2026-10-30",
+        }),
+      );
+
+      expect(await records()).toEqual([]);
+    });
+
+    it("records a deleted holiday", async () => {
+      const f = await plansFixture();
+      actAs(admin);
+
+      ok(await deleteHolidayEntryAction(f.christmas.id));
+
+      expect(await records()).toEqual([
+        {
+          ...by(),
+          action: "HOLIDAY_DELETED",
+          objectType: "HolidayPlanEntry",
+          objectId: f.christmas.id,
+          details: {
+            holiday: {
+              planId: f.nord.id,
+              startDate: "2026-12-21",
+              endDate: "2027-01-02",
+              hasName: true,
+            },
+          },
+        },
+      ]);
+    });
+
+    it.each([
+      [
+        "changing",
+        (id: string) =>
+          updateHolidayEntryAction(id, {
+            name: "X",
+            startDate: "2026-10-19",
+            endDate: "2026-10-30",
+          }),
+      ],
+      ["deleting", (id: string) => deleteHolidayEntryAction(id)],
+    ])(
+      "says so when %s a holiday that no longer exists, and records nothing",
+      async (_what, act) => {
+        const f = await plansFixture();
+        await prisma.holidayPlanEntry.delete({ where: { id: f.autumn.id } });
+        actAs(admin);
+        const before = await databaseSnapshot();
+
+        expect(await act(f.autumn.id)).toEqual({
+          ok: false,
+          error: "Ferien nicht gefunden.",
+        });
+
+        expect(await databaseSnapshot()).toEqual(before);
+      },
+    );
   });
 
   describe("reading plans", () => {

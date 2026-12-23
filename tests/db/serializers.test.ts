@@ -222,11 +222,12 @@ describeDb("serializers of the admin pages", () => {
           },
         ],
       });
-      // The day of each sick day, in every time zone. Which sick days the
-      // page sends, and whether with their notes, changes with #420: it is to
-      // load only the period it shows, and a note only when it is opened.
-      expect(absences.map((a) => [a.id, a.date])).toEqual([
-        [f.absence.id, "2026-10-26"],
+      // The day of each sick day, in every time zone, and its version, which
+      // "Notiz bearbeiten" sends back. Which sick days the page sends, and
+      // whether with their notes, changes with #420: it is to load only the
+      // period it shows, and a note only when it is opened.
+      expect(absences.map((a) => [a.id, a.date, a.version])).toEqual([
+        [f.absence.id, "2026-10-26", f.absence.updatedAt.toISOString()],
       ]);
       expect(asSentToTheBrowser(serialized)).toEqual(serialized);
     });

@@ -1,14 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { readXlsx } from "../../tests/xlsx";
-import { expect, signIn, test } from "../fixtures";
-import { addSignedWorkEntry } from "../seed";
-import { totp } from "../totp";
 import {
-  CHILD_NAME,
-  HAUPTADMIN,
-  SCHOOL_DAY,
-  SCHULBEGLEITER,
-} from "../test-data";
+  expect,
+  fillExportDialog,
+  openChildHistory,
+  signInAsHauptadmin,
+  test,
+} from "../fixtures";
+import { addSignedWorkEntry } from "../seed";
+import { CHILD_NAME, SCHOOL_DAY, SCHULBEGLEITER } from "../test-data";
 
 // Desktop: the Hauptadmin signs in with password and authenticator code and
 // downloads the Kostenträger export (Einsatznachweis) of a child's month as
@@ -26,31 +26,13 @@ test("the Hauptadmin exports a child's month and the day's hours are billed", as
   // fixed; timers run.
   await page.clock.setFixedTime(new Date(`${workDay}T12:00:00Z`));
 
-  await signIn(page, HAUPTADMIN.email);
+  // The password, then the code (e2e/admin/sign-in.spec.ts tests both).
+  await signInAsHauptadmin(page);
 
-  // The password alone is not enough: the second step asks for the code.
-  await expect(page).toHaveURL("/2fa");
-  await page.getByLabel("Code").fill(totp(HAUPTADMIN.totpSecret));
-  await page.getByRole("button", { name: "Bestätigen" }).click();
-  await expect(page).toHaveURL("/admin");
-
-  await page.getByRole("link", { name: "Kinder", exact: true }).click();
-  await page.getByRole("row", { name: new RegExp(CHILD_NAME) }).click();
-  const child = page.getByRole("dialog", { name: CHILD_NAME });
-  await child.getByRole("tab", { name: "Historie" }).click();
-  await child.getByRole("button", { name: "Exportieren" }).click();
-
-  const exportDialog = page.getByRole("dialog", {
-    name: "Einsatznachweis exportieren",
+  const child = await openChildHistory(page);
+  const exportDialog = await fillExportDialog(page, child, workDay, {
+    format: "Excel (.xlsx)",
   });
-  const month = new Intl.DateTimeFormat("de-DE", {
-    month: "long",
-    timeZone: "UTC",
-  }).format(new Date(`${workDay}T00:00:00Z`));
-  await exportDialog.getByLabel("Monat").click();
-  await page.getByRole("option", { name: month }).click();
-  await exportDialog.getByLabel("Format").click();
-  await page.getByRole("option", { name: "Excel (.xlsx)" }).click();
 
   const downloading = page.waitForEvent("download");
   await exportDialog.getByRole("button", { name: "Exportieren" }).click();

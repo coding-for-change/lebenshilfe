@@ -9,14 +9,8 @@ import {
   PopoverContent,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import {
-  END_HOUR,
-  HOUR_HEIGHT,
-  START_HOUR,
-  snapHours,
-  einsatzExceeds,
-  type PositionedEvent,
-} from "./week-utils";
+import { useBlockDrag } from "./use-block-drag";
+import { type PositionedEvent } from "./week-utils";
 import type { SerializedWorkEvent } from "../../serialize";
 
 type Props = {
@@ -24,6 +18,8 @@ type Props = {
   col: number;
   cols: number;
   einsaetze: SerializedWorkEvent[];
+  /** Ids of the Einsätze with a minute outside all of the day's blocks. */
+  outsideIds: ReadonlySet<string>;
   onDelete: () => void;
   onMove: (newStartHour: number, newEndHour: number) => void | Promise<void>;
 };
@@ -33,15 +29,14 @@ export function ScheduleEinsatzBlock({
   col,
   cols,
   einsaetze,
+  outsideIds,
   onDelete,
   onMove,
 }: Props) {
   const [popoverOpen, setPopoverOpen] = useState(false);
-  const [dragOffset, setDragOffset] = useState<number | null>(null);
-
-  const top = (ev.startHour - START_HOUR) * HOUR_HEIGHT;
-  const height = Math.max(20, (ev.endHour - ev.startHour) * HOUR_HEIGHT);
-  const visualTopOffset = (dragOffset ?? 0) * HOUR_HEIGHT;
+  const { top, height, dragging, startDrag } = useBlockDrag(ev, onMove, () =>
+    setPopoverOpen(true),
+  );
 
   const SIDE_INSET = 4;
   const TOP_INSET = 3;
@@ -49,15 +44,13 @@ export function ScheduleEinsatzBlock({
   const slotWidthPct = 100 / cols;
   const leftPct = col * slotWidthPct;
   const style: React.CSSProperties = {
-    top: top + visualTopOffset + TOP_INSET,
+    top: top + TOP_INSET,
     height: Math.max(12, height - 2 * TOP_INSET),
     left: `calc(${leftPct}% + ${SIDE_INSET}px)`,
     width: `calc(${slotWidthPct}% - ${2 * SIDE_INSET}px)`,
   };
 
-  const anyExceeds = einsaetze.some((e) =>
-    einsatzExceeds(e, ev.startHour, ev.endHour),
-  );
+  const anyExceeds = einsaetze.some((e) => outsideIds.has(e.id));
 
   const blockClasses = anyExceeds
     ? "z-0 bg-red-500/15 border border-red-500/40 text-red-900 dark:text-red-200"
@@ -67,36 +60,7 @@ export function ScheduleEinsatzBlock({
     if (e.button !== 0) return;
     e.stopPropagation();
 
-    const target = e.currentTarget;
-    target.setPointerCapture(e.pointerId);
-    const startY = e.clientY;
-    let dragged = false;
-    let lastOffset = 0;
-    const minOffset = START_HOUR - ev.startHour;
-    const maxOffset = END_HOUR - ev.endHour;
-
-    const onMoveEv = (mv: PointerEvent) => {
-      const dy = mv.clientY - startY;
-      if (Math.abs(dy) > 4) dragged = true;
-      const raw = snapHours(dy / HOUR_HEIGHT);
-      lastOffset = Math.max(minOffset, Math.min(maxOffset, raw));
-      setDragOffset(lastOffset);
-    };
-    const onUpEv = () => {
-      target.releasePointerCapture(e.pointerId);
-      target.removeEventListener("pointermove", onMoveEv);
-      target.removeEventListener("pointerup", onUpEv);
-      target.removeEventListener("pointercancel", onUpEv);
-      setDragOffset(null);
-      if (dragged && lastOffset !== 0) {
-        void onMove(ev.startHour + lastOffset, ev.endHour + lastOffset);
-      } else if (!dragged) {
-        setPopoverOpen(true);
-      }
-    };
-    target.addEventListener("pointermove", onMoveEv);
-    target.addEventListener("pointerup", onUpEv);
-    target.addEventListener("pointercancel", onUpEv);
+    startDrag(e);
   }
 
   return (
@@ -110,7 +74,7 @@ export function ScheduleEinsatzBlock({
           className={cn(
             "absolute flex flex-col gap-0.5 overflow-hidden rounded px-1.5 py-1 text-left text-[11px] leading-tight cursor-grab hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             blockClasses,
-            dragOffset !== null && "ring-2 ring-primary cursor-grabbing",
+            dragging && "ring-2 ring-primary cursor-grabbing",
           )}
           style={style}
           onPointerDown={handlePointerDown}
@@ -124,7 +88,7 @@ export function ScheduleEinsatzBlock({
             </div>
           )}
           {einsaetze.map((e) => {
-            const exceeds = einsatzExceeds(e, ev.startHour, ev.endHour);
+            const exceeds = outsideIds.has(e.id);
             return (
               <div
                 key={e.id}
@@ -162,7 +126,7 @@ export function ScheduleEinsatzBlock({
               Stundenplan {ev.sublabel}
             </div>
             {einsaetze.map((e) => {
-              const exceeds = einsatzExceeds(e, ev.startHour, ev.endHour);
+              const exceeds = outsideIds.has(e.id);
               return (
                 <div
                   key={e.id}

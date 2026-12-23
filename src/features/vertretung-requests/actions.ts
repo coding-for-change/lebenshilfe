@@ -8,9 +8,9 @@ import { auditActor } from "@/lib/audit";
 import { VertretungRequestsFacade } from "./facade";
 import type {
   CreateVertretungRequestInput,
+  MarkRequestsCheckedInput,
   ResolveIndirectRequestInput,
   ResolveVertretungRequestInput,
-  VertretungPrefillLookupInput,
 } from "./schemas";
 
 const VERTRETUNG_REVALIDATE_PATHS = [
@@ -26,15 +26,9 @@ function revalidateVertretungPaths() {
 export const createVertretungRequestAction = serverAction(
   async (input: CreateVertretungRequestInput) => {
     const actor = auditActor(await requireAuth());
-    await VertretungRequestsFacade.create(actor, input);
+    const result = await VertretungRequestsFacade.create(actor, input);
     revalidateVertretungPaths();
-  },
-);
-
-export const lookupVertretungPrefillAction = serverAction(
-  async (input: VertretungPrefillLookupInput) => {
-    await requireAuth();
-    return VertretungRequestsFacade.lookupPrefill(input);
+    return result;
   },
 );
 
@@ -79,5 +73,35 @@ export const resolveIndirectRequestAction = serverAction(
 export const rejectIndirectRequestAction = serverAction(async (id: string) => {
   const actor = auditActor(await requireAdmin());
   await VertretungRequestsFacade.reject(id, actor);
+  revalidateVertretungPaths();
+});
+
+// Handlungsbedarf: an admin confirms requests whose typed name was matched
+// to a child on submission, and shared-name notes, one or all at once
+// ("Bestätigen", decided 2026-12-23).
+export const markRequestsCheckedAction = serverAction(
+  async (input: MarkRequestsCheckedInput) => {
+    const actor = auditActor(await requireAdmin());
+    const result = await VertretungRequestsFacade.markChecked(actor, input);
+    revalidateVertretungPaths();
+    return result;
+  },
+);
+
+// "Anderes Kind": an admin takes back a match on submission and assigns
+// another child, as for an open request (decided 2026-12-23).
+export const reassignMatchedRequestAction = serverAction(
+  async (id: string, input: ResolveVertretungRequestInput) => {
+    const actor = auditActor(await requireAdmin());
+    await VertretungRequestsFacade.reassignMatch(id, actor, input);
+    revalidateVertretungPaths();
+  },
+);
+
+// "Ablehnen" on a match on submission: an admin takes the match back and
+// declines the request, as an open one (decided 2026-12-23).
+export const rejectMatchedRequestAction = serverAction(async (id: string) => {
+  const actor = auditActor(await requireAdmin());
+  await VertretungRequestsFacade.rejectMatch(id, actor);
   revalidateVertretungPaths();
 });

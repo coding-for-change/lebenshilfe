@@ -36,7 +36,7 @@ export const removeAdminUserAction = serverAction(async (userId: string) => {
   const actor = await requireAdmin();
 
   if (actor.id === userId) {
-    throw new UserError("Du kannst dich nicht selbst entfernen.");
+    throw new UserError("Sie können sich nicht selbst entfernen.");
   }
 
   const target = await UserFacade.getById(userId);
@@ -108,10 +108,13 @@ export const resendAdminInvitationAction = serverAction(
       await requireOwner();
     }
 
+    // With the name the admin entered (null on an invitation sent before
+    // the name was stored: then the person still types it).
     await InvitationFacade.regenerateAndSend(
       actor,
       invitation.email,
       invitation.role,
+      invitation.name,
     );
     revalidatePath(ROUTE);
     return { success: true };

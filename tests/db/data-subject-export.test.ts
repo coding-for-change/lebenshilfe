@@ -30,9 +30,11 @@ import {
   createSchoolAssistant,
   createUser,
   describeDb,
+  legacyMoveToAnotherPerson,
   ok,
   resetDatabase,
   SIGNATURE,
+  shownVersion,
 } from "./helpers";
 
 const SESSION_TOKEN = "SESSION-TOKEN-must-not-leak";
@@ -390,7 +392,11 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
           selbstBetroffen: false,
           inExportEnthalten: true,
         },
-        handelndePerson: { selbst: false, rolle: "ADMIN" },
+        handelndePerson: {
+          selbst: false,
+          rolle: "ADMIN",
+          rolleBezeichnung: "Admin",
+        },
         details: {
           format: "csv",
           scope: "combined",
@@ -447,7 +453,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     expect(created?.details).toEqual({
       entry: expect.objectContaining({
         childId: child.id,
-        userId: "Schulbegleitung",
+        userId: "Schulbegleiter",
       }),
     });
     const exported = records.find(
@@ -455,7 +461,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     );
     expect(exported?.details).toMatchObject({
       format: "csv",
-      schulbegleiterUserIds: ["Schulbegleitung"],
+      schulbegleiterUserIds: ["Schulbegleiter"],
     });
   });
 
@@ -465,7 +471,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     ok(
       await createWorkEventAsAdminAction({
         childId: child.id,
-        userId: sb.user.id,
+        profileId: sb.profile.id,
         date: "2026-11-09",
         startTime: "08:00",
         endTime: "12:00",
@@ -474,7 +480,8 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     const entry = await prisma.event.findFirstOrThrow({
       where: { userId: sb.user.id, date: new Date("2026-11-09") },
     });
-    ok(await updateWorkEventAsAdminAction(entry.id, { userId: other.user.id }));
+    // Refused since 2026-12-21; old data still has such entries.
+    await legacyMoveToAnotherPerson(entry.id, other.user.id, admin);
 
     actAs(owner);
     const { data, text } = unzip(
@@ -489,7 +496,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     ).find((r) => r.aktion === "ENTRY_UPDATED");
     expect(moved?.details).toEqual({
       mode: "in-place",
-      changes: { userId: { from: sb.user.id, to: "Schulbegleitung" } },
+      changes: { userId: { from: sb.user.id, to: "Schulbegleiter" } },
       changedWithoutContent: [],
     });
   });
@@ -539,7 +546,12 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
     async function correctionTakenBack() {
       const original = await signedEntry(CORRECTED_DAY);
       actAs(admin);
-      ok(await updateWorkEventAsAdminAction(original.id, { endTime: "13:00" }));
+      ok(
+        await updateWorkEventAsAdminAction(original.id, {
+          version: await shownVersion(original.id),
+          endTime: "13:00",
+        }),
+      );
       const correction = await prisma.event.findFirstOrThrow({
         where: { replacesEventId: original.id },
       });
@@ -581,13 +593,13 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       expect(text).not.toContain(restored.key);
     });
 
-    /** An admin moves an (unsigned) entry to another Schulbegleiter. */
+    /**
+     * An admin moved an (unsigned) entry to another Schulbegleiter: refused
+     * since 2026-12-21, but old data still has such entries.
+     */
     async function moveTo(entryId: string) {
       const other = await createSchoolAssistant();
-      actAs(admin);
-      ok(
-        await updateWorkEventAsAdminAction(entryId, { userId: other.user.id }),
-      );
+      await legacyMoveToAnotherPerson(entryId, other.user.id, admin);
       return other;
     }
 

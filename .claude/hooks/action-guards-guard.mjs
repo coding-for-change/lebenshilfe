@@ -22,8 +22,12 @@
 // mode: the change belongs in an Edit, whose diff the user sees. Any other
 // command that may write one of them (`git checkout -- <path>`, a command it
 // does not know to only read them, a write it cannot follow) asks: there it
-// cannot see what changes. A file that is only read, or only named in a
-// commit message, a PR body or a heredoc, does not count.
+// cannot see what changes. Only the file a command actually writes counts,
+// as the dependency guard reads it: a file that is only read, or only named
+// in a commit message, a PR body, a heredoc or text written to another file,
+// does not, and neither does a path outside every checkout. A script that
+// its code shows to write none of what it is given (one of the repository's
+// checks or hooks, or one whose code is on disk or on the line) passes too.
 //
 // This is a speed bump for agents, not the gate: a determined shell command
 // can get past it. The gate is scripts/check-action-guards.mjs in CI, which
@@ -709,8 +713,6 @@ const GIT_READS = new Set([
 ]);
 // git subcommands that change files they do not name.
 const GIT_UNNAMED = new Set(["apply", "am", "cherry-pick", "stash"]);
-// Commands that write a whole tree below a directory operand.
-const TREE_WRITERS = new Set(["rm", "cp", "mv", "rsync", "ditto", "ln"]);
 // Interpreters and the options that hand them code.
 const INTERPRETERS = {
   node: ["-e", "--eval", "-p", "--print"],
@@ -737,10 +739,6 @@ const INTERPRETER_VALUES = [
   "-I",
   "-M",
 ];
-// Code that writes or removes files: node's fs, python's open() and os,
-// perl's and awk's open and print >.
-const CODE_WRITES =
-  /writeFile|appendFile|copyFile|\bcpSync\b|\brename|\bunlink|\brmSync\b|\brm\s*\(|\btruncate|createWriteStream|\.write\(|\bopen\s*\([^)]*['"][wa+>]|write_text|write_bytes|shutil\.|os\.(remove|replace|rename)|print[^;]*>/;
 
 /** git's subcommand and its arguments, without git's own options. */
 function gitCommand(args) {
@@ -755,45 +753,164 @@ function gitCommand(args) {
   return { sub: args[i]?.text, rest: args.slice(i + 1) };
 }
 
+// Commands whose writes the shell reader reads exactly (writesOf()): what
+// they write is judged in commandChange(), from where the file really is.
+const JUDGED = new Set([
+  "cp",
+  "mv",
+  "ln",
+  "rsync",
+  "ditto",
+  "install",
+  "rm",
+  "unlink",
+  "shred",
+  "truncate",
+  "ed",
+  "ex",
+  "dd",
+  "tee",
+  "sponge",
+  "sed",
+  "gsed",
+  "yq",
+]);
+// git subcommands whose writes the shell reader reads (writesOf()).
+const GIT_JUDGED = new Set(["checkout", "restore", "rm", "mv"]);
+// The repository's checks and hooks, which only read what they are given:
+// their paths in a checkout.
+const OWN_SCRIPTS = /^(?:scripts\/check-[\w-]+|\.claude\/hooks\/[\w-]+)\.mjs$/;
+// Code that may write through a call the shell reader does not know (a
+// helper, fs-extra, fileinput's inplace, json.dump to a handle).
+const WRITE_WORDS =
+  /write|dump|save|output|inplace|rename|unlink|remove|copy|move|truncate|chmod|symlink|mkdir|rmdir/i;
+
 /**
- * What one simple command may write that is guarded, or null: the word (its
- * text), or { target, git } for what git changes on the way.
+ * The script file a command runs: { code, dir } when it is written by a
+ * heredoc on the same line (`cat > x.mjs <<'EOF'`) or is on disk, with the
+ * folder it is in; { path } as well for one on disk; null when the guard
+ * cannot place or read it, or it is large.
  */
-function writes(command, mentioned) {
-  const { name, args, input, from, fed } = command;
-  for (const { op, target } of command.redirects) {
-    if (!OUTPUT_REDIRECTS.has(op) || /^(\d+|-)$/.test(target.text)) continue;
-    if (isGuarded(target.text) || (target.dynamic && mentioned)) {
-      return target.text;
+function scriptFile(script, read, cwd, line) {
+  const where = guard.placed(script, cwd, line);
+  if (where.unknown || typeof cwd !== "string") return null;
+  const text = normalise(script.text);
+  const path = text.startsWith("/")
+    ? text
+    : `${line.base ?? normalise(cwd)}/${text}`;
+  const written = read.commands.findLast((other) =>
+    other.redirects.some(
+      ({ op, target }) =>
+        OUTPUT_REDIRECTS.has(op) && target.text === script.text,
+    ),
+  );
+  if (written !== undefined) {
+    return { code: written.input.join("\n"), dir: dirname(path) };
+  }
+  try {
+    const real = realpathSync(path);
+    const code = readFileSync(real, "utf8");
+    return code.length > 256 * 1024
+      ? null
+      : { code, dir: dirname(real), path: real };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether code imports something next to it (./x, ../x, /x, a .py there). */
+function importsLocal(code, lang, dir) {
+  const { masked, literals } = guard.scanCode(code, lang);
+  const local = (n) => /^(?:\.|\/)/.test(literals[Number(n)].text);
+  for (const match of masked.matchAll(
+    /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s+)\u0001(\d+)\u0001/g,
+  )) {
+    if (local(match[1])) return true;
+  }
+  if (lang !== "py") return false;
+  for (const match of masked.matchAll(
+    /^\s*(?:from\s+([.\w]+)\s+import|import\s+([\w., ]+))/gm,
+  )) {
+    for (const imported of (match[1] ?? match[2]).split(",")) {
+      const first = imported.trim().split(/[.\s]/)[0];
+      if (imported.trim().startsWith(".")) return true;
+      if (
+        first &&
+        (existsSync(`${dir}/${first}.py`) || existsSync(`${dir}/${first}`))
+      ) {
+        return true;
+      }
     }
   }
+  return false;
+}
+
+/**
+ * Whether a script an interpreter runs writes none of what it is given:
+ * one of the repository's checks or hooks (by its real path in a checkout),
+ * or code with no write the reader knows, no word that may write
+ * (WRITE_WORDS) and nothing it imports from next to it.
+ */
+function scriptReadsOnly(script, base, read, cwd, line) {
+  if (script.dynamic) return false;
+  const file = scriptFile(script, read, cwd, line);
+  if (file === null) return false;
+  const checkout = file.path ? guard.checkoutOf(file.path) : null;
+  if (
+    checkout !== null &&
+    OWN_SCRIPTS.test(normalise(file.path).slice(checkout.length + 1))
+  ) {
+    return true;
+  }
+  const lang = guard.codeLanguage(base);
+  const { masked } = guard.scanCode(file.code, lang);
+  return (
+    guard.codeWrites(file.code, lang) === null &&
+    !WRITE_WORDS.test(masked.replace(/\b(?:stdout|stderr)\.write\(/g, "")) &&
+    !importsLocal(file.code, lang, file.dir)
+  );
+}
+
+/**
+ * What one simple command may write that is guarded, beyond what the shell
+ * reader judges (JUDGED, GIT_JUDGED, redirects and inline code, see
+ * commandChange()), or null: the word (its text), or { target, git } for
+ * what git changes on the way. A program the reader does not know may
+ * write what it is given: a guarded file among its words that is not in a
+ * folder outside every checkout, or what a word that expands may stand for
+ * (dynamicFile()). `read` is the line (readLine()), `line` its effects on
+ * this command.
+ */
+function writes(command, mentioned, read, cwd, line) {
+  const { name, args, input, from, fed } = command;
   if (name === undefined) return null;
   const base = basename(name);
   // What may name the files it writes: its arguments, and what xargs or
   // find -exec feeds it.
   const words = [...args, ...(fed ? from : [])];
+  const outside = (w) => guard.placed(w, cwd, line).outside === true;
   const named = (tree = false) => {
-    const hit = words.find((w) => namesGuarded(w, { tree }));
+    const hit = words.find((w) => namesGuarded(w, { tree }) && !outside(w));
     if (hit) return hit.text;
-    return mentioned && words.some((w) => w.dynamic)
-      ? (words.find((w) => w.dynamic)?.text ?? null)
-      : null;
+    for (const w of words.filter((w) => w.dynamic)) {
+      const file = guard.dynamicFile(w, read, namesGuarded, GUARDED_NAMES);
+      if (file) return file;
+    }
+    return null;
   };
-  // The guarded file inline code names, when it writes files.
-  const code = (texts) =>
-    texts
-      .find((text) => GUARDED_NAMES.test(text) && CODE_WRITES.test(text))
-      ?.match(GUARDED_NAMES)[0] ?? null;
 
   // The commands of `sh -c`, eval and a shell reading a heredoc come on
   // their own (simpleCommands()); a script file may write what it is given.
   if (SHELLS.test(base)) {
     const { values, operands } = guard.getopt(args, ["-c", "-o", "-O"]);
     if (values("-c").length > 0 || operands.length === 0) return null;
-    const hit = operands.slice(1).find((w) => namesGuarded(w));
+    const hit = operands.slice(1).find((w) => namesGuarded(w) && !outside(w));
     return hit ? hit.text : null;
   }
-  if (READS.has(base) || name === "eval") return null;
+  // A function the line defines: its commands come on their own.
+  if (READS.has(base) || name === "eval" || read.functions.has(name)) {
+    return null;
+  }
   if (base === "npx" || base === "pnpm" || base === "yarn") {
     // The tool they run, with its own arguments.
     const [tool] = guard.getopt(args).operands;
@@ -806,14 +923,26 @@ function writes(command, mentioned) {
         redirects: [],
       },
       mentioned,
+      read,
+      cwd,
+      line,
     );
   }
   // {-i,""} or {x,AGENTS.md} become words this guard does not see.
   const braced = words.find((w) => w.braces);
   if (braced && mentioned) return { target: braced.text, unsure: true };
+  if (JUDGED.has(base) || /^[gmn]?awk$/.test(base)) {
+    // What xargs or find -exec hands it the reader may misread (an option
+    // it does not know): when it writes, every word that names a guarded
+    // file counts, as before.
+    if (!fed || guard.writesOf(command).length === 0) return null;
+    return named(["rm", "cp", "mv", "rsync", "ditto", "ln"].includes(base));
+  }
   if (base === "git") {
     const { sub, rest } = gitCommand(args);
-    if (sub === undefined || GIT_READS.has(sub)) return null;
+    if (sub === undefined || GIT_READS.has(sub) || GIT_JUDGED.has(sub)) {
+      return null;
+    }
     if (sub === "stash" && ["list", "show"].includes(rest[0]?.text)) {
       return null;
     }
@@ -837,49 +966,45 @@ function writes(command, mentioned) {
       ...INTERPRETERS[base],
       ...INTERPRETER_VALUES,
     ]);
+    // Inline code, and code on stdin, as commandChange() reads it (again,
+    // when npx runs the interpreter, which the shell reader does not see).
     const inline = opts.values(...INTERPRETERS[base]);
-    if (base === "deno" && args[0]?.text === "eval")
+    if (base === "deno" && args[0]?.text === "eval") {
       inline.push(args[1]?.text ?? "");
-    const inPlace = (base === "perl" || base === "ruby") && opts.has("-i");
-    if (inline.length > 0) {
-      return code(inline) ?? (inPlace ? named() : null);
     }
     // With -m, every operand goes to the module.
     const [script, ...rest] = opts.has("-m")
       ? [word("-m"), ...opts.operands]
       : opts.operands;
-    if (!script || script.text === "-") return code(input);
-    // The script runs (it is read); what it is given may be written.
-    const hit = rest.find((w) => namesGuarded(w));
-    return hit ? hit.text : inPlace ? named() : null;
-  }
-  if (base === "sed" || base === "gsed") {
-    const inPlace = args.some(
-      (arg) => /^-[^-]*i/.test(arg.text) || arg.text.startsWith("--in-place"),
-    );
-    return inPlace ? named() : null;
-  }
-  if (/^[gmn]?awk$/.test(base)) {
-    const opts = guard.getopt(args, [
-      "-f",
-      "-v",
-      "-F",
-      "-i",
-      "-l",
-      "-E",
-      "--include",
-      "--file",
-    ]);
-    if (opts.values("-i", "--include").includes("inplace")) return named();
-    return code(opts.operands.slice(0, 1).map((w) => w.text));
-  }
-  if (base === "yq") {
-    return guard.getopt(args).has("-i", "--inplace") ? named() : null;
+    const code =
+      inline.length > 0
+        ? inline
+        : !script || script.text === "-"
+          ? input
+          : null;
+    if (code !== null) {
+      const found = guard.judgeCode(
+        {
+          code: code.join("\n"),
+          lang: guard.codeLanguage(base),
+          given: opts.operands.filter((w) => w.text !== "-"),
+        },
+        cwd,
+        (w) => isGuarded(w.text),
+        GUARDED_NAMES,
+        line,
+      );
+      return found?.refuse ?? found?.ask ?? null;
+    }
+    // The script runs (it is read); what it is given may be written,
+    // unless its code shows it writes none of it.
+    const hit = rest.find((w) => namesGuarded(w) && !outside(w));
+    if (!hit) return null;
+    return scriptReadsOnly(script, base, read, cwd, line) ? null : hit.text;
   }
   if (base === "find") {
     return args.some((arg) => arg.text === "-delete") ? named(true) : null;
   }
-  if (base === "tee" || base === "sponge" || base === "dd") return named();
   // A patch may change any file; it asks when the line names a guarded one.
   if (base === "patch") {
     return (
@@ -889,10 +1014,10 @@ function writes(command, mentioned) {
     );
   }
   // Anything else may write what it is given: a guarded file among its
-  // arguments, a directory above one for the commands that write trees, or
-  // a guarded file named in the heredoc it reads (a patch, a script).
+  // arguments, or a guarded file named in the heredoc it reads (a patch, a
+  // script).
   return (
-    named(TREE_WRITERS.has(base)) ??
+    named() ??
     input.find((text) => GUARDED_NAMES.test(text))?.match(GUARDED_NAMES)[0] ??
     null
   );
@@ -992,9 +1117,9 @@ function shellAsk(why, target, mentioned, how, unsure = false) {
  * show asks.
  */
 export function commandChange(command, cwd) {
-  let commands;
+  let read;
   try {
-    commands = guard.simpleCommands(command);
+    read = guard.readLine(command, cwd);
   } catch (error) {
     if (!(error instanceof guard.ShellSyntaxError)) throw error;
     const file = command.match(GUARDED_NAMES)?.[0];
@@ -1008,10 +1133,10 @@ export function commandChange(command, cwd) {
       : null;
   }
   if (guard.isReadOnly(command)) return null;
+  // The commands with the line's variables expanded, and where each runs.
+  const { commands, line } = read;
   // What the commands write themselves, as the dependency guard reads it.
   const guarded = (w, options) => isGuarded(w.text, options);
-  // A cd or a link on the line: some paths are read by their names only.
-  const line = guard.lineEffects(commands);
   const maybe = [];
   // Commands asked about as a write over a whole folder of a checkout: the
   // named-file rule below would only ask again, in other words.
@@ -1019,10 +1144,21 @@ export function commandChange(command, cwd) {
   for (const c of commands) {
     for (const write of guard.writesOf(c)) {
       if (write.code !== undefined) {
-        // Code that may only print is asked about below.
-        const found = guard.inlineWrite(write.code, GUARDED_NAMES);
-        if (found?.sure) return guard.refuse(found.file, "with inline code");
-      } else if (write.target !== undefined && !write.git) {
+        const found = guard.judgeCode(
+          write,
+          cwd,
+          guarded,
+          GUARDED_NAMES,
+          line(c),
+        );
+        if (found?.refuse)
+          return guard.refuse(found.refuse, "with inline code");
+        if (found?.ask) {
+          maybe.push(
+            shellAsk(shell(found.ask), found.ask, null, guard.VIA_SHELL),
+          );
+        }
+      } else if (write.target !== undefined) {
         const judged = guard.judgeWrite(write, cwd, guarded, line(c));
         if (judged?.refuse) return guard.refuse(judged.refuse);
         if (judged?.checkout) {
@@ -1038,16 +1174,29 @@ export function commandChange(command, cwd) {
               shell(write.target.text),
               judged.file,
               null,
-              guard.VIA_SHELL,
+              judged.git ? guard.VIA_GIT : guard.VIA_SHELL,
             ),
           );
+        } else if (judged?.dynamic) {
+          // $f of `for f in AGENTS.md`, $(...), $1: what the line may put there.
+          const file = guard.dynamicFile(
+            write.target,
+            read,
+            namesGuarded,
+            GUARDED_NAMES,
+          );
+          if (file) {
+            maybe.push(shellAsk(shell(file), file, null, guard.VIA_SHELL));
+          }
         }
       }
     }
   }
   const mentioned = mentions(commands);
   for (const c of commands) {
-    const found = overCheckout.has(c) ? null : writes(c, mentioned);
+    const found = overCheckout.has(c)
+      ? null
+      : writes(c, mentioned, read, cwd, line(c));
     // touch creates an empty file, or only changes the time stamp.
     if (typeof found === "string" && c.name === "touch") {
       return guard.touchAsk(shell(found), found);
@@ -1064,10 +1213,6 @@ export function commandChange(command, cwd) {
       );
     }
   }
-  // for f in AGENTS.md; do … $f …: the variable may stand for the file.
-  const looped = guard.loopOver(commands, (w) => namesGuarded(w));
-  if (looped)
-    maybe.push(shellAsk(shell(looped), looped, null, guard.VIA_SHELL));
   return maybe[0] ?? null;
 }
 
@@ -1153,6 +1298,9 @@ export function findingOf(
     }
     if (tool === "Edit" || tool === "Write" || tool === "MultiEdit") {
       const path = normalise(String(args.file_path ?? ""));
+      // A scratch file outside every checkout counts for nothing; without
+      // the shell reader, every file counts.
+      if (!loadError && guard.outsideCheckouts(path, input.cwd)) return null;
       const before = lf(readFile(path));
       const after = contentAfter(tool, args, before);
       const committed = path.endsWith("/scripts/action-guards.json")

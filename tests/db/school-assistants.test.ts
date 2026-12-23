@@ -2,11 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/mail";
-import { EventType, Role, SchulbegleiterStatus } from "@/generated/prisma";
+import { Role, SchulbegleiterStatus } from "@/generated/prisma";
 import type { ActionResult } from "@/lib/action-result";
 import {
   createSchoolAssistantAction,
-  listWorkEventsForUserAction,
   updateSchoolAssistantAction,
 } from "@/features/school-assistants/actions";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
@@ -103,22 +102,31 @@ async function fixture() {
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
+const WORKSHOP_GONE =
+  "Ein ausgewählter Workshop wurde nicht gefunden. Bitte die Ansicht neu laden.";
+
 /**
- * Expects the action to refuse: with a thrown error or with `{ ok: false }`.
- * A workshop that no longer exists ends in a thrown error today, which the
- * admin sees as the generic error; #449 is about answering such cases with a
- * message instead. Either way nothing may be saved.
+ * More than two decimals, refused by the server too: the column keeps two,
+ * so a third would be rounded without a word (7.125 saved as 7.13).
  */
-async function expectRefused(result: Promise<ActionResult<unknown>>) {
-  const outcome: unknown = await result.catch((error: unknown) => error);
-  expect(outcome).toSatisfy(
-    (value) =>
-      value instanceof Error ||
-      (typeof value === "object" &&
-        value !== null &&
-        (value as { ok?: unknown }).ok === false),
-  );
-}
+const HOURS_TOO_PRECISE =
+  "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.";
+
+/**
+ * The id of a workshop that no longer exists: one another admin deleted
+ * while the form was open (#449), or an id that never was a workshop.
+ */
+const GONE_WORKSHOPS: [string, () => Promise<string>][] = [
+  [
+    "a workshop deleted meanwhile",
+    async () => {
+      const gone = await createWorkshop({ name: "Gebärden" });
+      await prisma.workshop.delete({ where: { id: gone.id } });
+      return gone.id;
+    },
+  ],
+  ["an unknown workshop", async () => "no-such-workshop"],
+];
 
 const ACTIONS: {
   name: string;
@@ -159,24 +167,6 @@ const ACTIONS: {
       // the Schulbegleiter's name, which an edit may change.
       expect(revalidatePath).toHaveBeenCalledWith("/admin/school-assistants");
       expect(revalidatePath).toHaveBeenCalledWith("/admin/children");
-    },
-  },
-  {
-    name: "listWorkEventsForUserAction",
-    call: (f) => listWorkEventsForUserAction(f.user.id),
-    outcome: async (f, data) => {
-      expect(data).toEqual([
-        {
-          id: f.entry.id,
-          date: "2026-11-02",
-          startTime: "08:00",
-          endTime: "12:00",
-          note: null,
-          childName: "Mia Beispiel",
-          childId: f.child.id,
-          deleted: false,
-        },
-      ]);
     },
   },
 ];
@@ -225,6 +215,18 @@ describeDb("Schulbegleiter create and edit", () => {
   });
 
   describe("creating a Schulbegleiter", () => {
+    it("saves hours a week with two decimals as they are", async () => {
+      actAs(admin);
+
+      ok(await createSchoolAssistantAction(wizardInput({ weeklyHours: 7.25 })));
+
+      expect(
+        (
+          await profileByEmail("erika.beispiel@example.test")
+        )?.weeklyHours?.toString(),
+      ).toBe("7.25");
+    });
+
     it("saves the profile and its workshops, then sends a 7-day invitation and records it without personal data", async () => {
       const workshop = await createWorkshop({ name: "Erste Hilfe" });
       actAs(admin);
@@ -264,9 +266,11 @@ describeDb("Schulbegleiter create and edit", () => {
       ]);
 
       const invitation = await prisma.invitation.findFirstOrThrow();
+      // No name on the invitation: sign-up reads it from the profile.
       expect(invitation).toMatchObject({
         email: "erika.beispiel@example.test",
         role: Role.SCHOOL_ASSISTANT,
+        name: null,
         isUsed: false,
         expiresAt: new Date(NOW.getTime() + SEVEN_DAYS),
       });
@@ -339,6 +343,7 @@ describeDb("Schulbegleiter create and edit", () => {
         { weeklyHours: -1 },
         "Stunden dürfen nicht negativ sein.",
       ],
+      ["hours with three decimals", { weeklyHours: 7.125 }, HOURS_TOO_PRECISE],
       [
         "an introduction day that is not YYYY-MM-DD",
         { introductionDay: "01.09.2026" },
@@ -535,26 +540,51 @@ describeDb("Schulbegleiter create and edit", () => {
       });
     });
 
-    it("creates and sends nothing when a chosen workshop does not exist", async () => {
-      actAs(admin);
-      const before = await databaseSnapshot();
+    it.each(GONE_WORKSHOPS)(
+      "creates and sends nothing with %s, and says so",
+      async (_what, goneWorkshopId) => {
+        const workshop = await createWorkshop({ name: "Erste Hilfe" });
+        const goneId = await goneWorkshopId();
+        actAs(admin);
+        const before = await databaseSnapshot();
 
-      await expectRefused(
-        createSchoolAssistantAction(
-          wizardInput({
-            workshops: [
-              { workshopId: "no-such-workshop", attendedOn: "2026-10-05" },
-            ],
-          }),
-        ),
-      );
+        expect(
+          await createSchoolAssistantAction(
+            wizardInput({
+              workshops: [
+                { workshopId: workshop.id, attendedOn: "2026-10-05" },
+                { workshopId: goneId, attendedOn: "2026-10-06" },
+              ],
+            }),
+          ),
+        ).toEqual({ ok: false, error: WORKSHOP_GONE });
 
-      expect(await databaseSnapshot()).toEqual(before);
-      expect(sendMail).not.toHaveBeenCalled();
-    });
+        expect(await databaseSnapshot()).toEqual(before);
+        expect(sendMail).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe("editing a Schulbegleiter", () => {
+    // Numbers with two decimals that are not exact in binary still pass.
+    it.each([7.25, 0.1, 7.13])(
+      "saves %j hours a week as they are",
+      async (hours) => {
+        const f = await fixture();
+        actAs(admin);
+
+        ok(
+          await updateSchoolAssistantAction(f.profile.id, {
+            weeklyHours: hours,
+          }),
+        );
+
+        expect(
+          (await storedProfile(f.profile.id)).weeklyHours?.toString(),
+        ).toBe(String(hours));
+      },
+    );
+
     it("changes only the fields it is sent and leaves the rest as stored", async () => {
       const f = await fixture();
       const before = await storedProfile(f.profile.id);
@@ -729,22 +759,27 @@ describeDb("Schulbegleiter create and edit", () => {
       expect((await storedProfile(f.profile.id)).attendances).toEqual([]);
     });
 
-    it("changes nothing when the new workshop set cannot be saved", async () => {
-      const f = await fixture();
-      actAs(admin);
-      const before = await databaseSnapshot();
+    it.each(GONE_WORKSHOPS)(
+      "changes nothing with %s, and says so",
+      async (_what, goneWorkshopId) => {
+        const f = await fixture();
+        const goneId = await goneWorkshopId();
+        actAs(admin);
+        const before = await databaseSnapshot();
 
-      await expectRefused(
-        updateSchoolAssistantAction(f.profile.id, {
-          name: "Erika Neuname",
-          workshops: [
-            { workshopId: "no-such-workshop", attendedOn: "2026-11-03" },
-          ],
-        }),
-      );
+        expect(
+          await updateSchoolAssistantAction(f.profile.id, {
+            name: "Erika Neuname",
+            workshops: [
+              { workshopId: f.workshop.id, attendedOn: "2026-10-05" },
+              { workshopId: goneId, attendedOn: "2026-11-03" },
+            ],
+          }),
+        ).toEqual({ ok: false, error: WORKSHOP_GONE });
 
-      expect(await databaseSnapshot()).toEqual(before);
-    });
+        expect(await databaseSnapshot()).toEqual(before);
+      },
+    );
 
     it("keeps the email, which links the profile to its invitation and account", async () => {
       const f = await fixture();
@@ -778,6 +813,7 @@ describeDb("Schulbegleiter create and edit", () => {
         { weeklyHours: -0.5 },
         "Stunden dürfen nicht negativ sein.",
       ],
+      ["hours with three decimals", { weeklyHours: 7.125 }, HOURS_TOO_PRECISE],
       [
         "an introduction day like 2026-9-1",
         { introductionDay: "2026-9-1" },
@@ -811,43 +847,6 @@ describeDb("Schulbegleiter create and edit", () => {
       ).toEqual({ ok: false, error: "Schulbegleiter nicht gefunden." });
 
       expect(await databaseSnapshot()).toEqual(before);
-    });
-  });
-
-  describe("listing an account's work entries", () => {
-    it("lists only that account's work entries, newest first, with the child's name", async () => {
-      const f = await fixture();
-      const other = await createSchoolAssistant();
-      const later = await createEntry({
-        userId: f.user.id,
-        date: "2026-11-09",
-        startTime: "09:00",
-        endTime: "11:30",
-      });
-      await createEntry({
-        userId: f.user.id,
-        childId: f.child.id,
-        type: EventType.INDIRECT,
-        date: "2026-11-10",
-      });
-      await createEntry({
-        userId: f.user.id,
-        type: EventType.SICK,
-        date: "2026-11-11",
-      });
-      await createEntry({
-        userId: other.user.id,
-        childId: f.child.id,
-        date: "2026-11-12",
-      });
-      actAs(admin);
-
-      const listed = ok(await listWorkEventsForUserAction(f.user.id));
-
-      expect(listed.map((e) => [e.id, e.date, e.childName])).toEqual([
-        [later.id, "2026-11-09", "Unbekannt"],
-        [f.entry.id, "2026-11-02", "Mia Beispiel"],
-      ]);
     });
   });
 });

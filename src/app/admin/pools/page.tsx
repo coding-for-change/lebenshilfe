@@ -34,11 +34,13 @@ export default async function PoolsPage() {
           firstName: c.firstName,
           lastName: c.lastName,
           schoolId: c.schoolId,
+          pool: c.pool && { id: c.pool.id, name: c.pool.name },
         }))}
         assistantOptions={assistants.map((p) => ({
           id: p.id,
           name: p.name,
           email: p.email,
+          pool: p.pool && { id: p.pool.id, name: p.pool.name },
         }))}
       />
     </Suspense>

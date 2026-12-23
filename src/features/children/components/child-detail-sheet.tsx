@@ -13,6 +13,7 @@ import type { CostBearerOption } from "@/features/cost-bearers";
 import type { SchoolOption } from "@/features/schools";
 import { DataSubjectExportButton } from "@/features/data-subject-export";
 import type { SerializedChild } from "../serialize";
+import type { SchoolAssistantOption } from "./calendar/school-assistant-combobox";
 
 export type DetailTab = "general" | "history" | "calendar";
 
@@ -25,7 +26,7 @@ type Props = {
   tab?: DetailTab;
   onTabChange?: (next: DetailTab) => void;
   costBearerOptions: CostBearerOption[];
-  schoolAssistantOptions: { id: string; name: string }[];
+  schoolAssistantOptions: SchoolAssistantOption[];
   onCostBearerCreated: (created: CostBearerOption) => void;
   schoolOptions: SchoolOption[];
   onSchoolCreated: (created: SchoolOption) => void;

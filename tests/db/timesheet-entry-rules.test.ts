@@ -13,6 +13,7 @@ import {
   rejectCorrectionAction,
 } from "@/features/timesheet/actions";
 import type { CreateEventInput } from "@/features/timesheet/schemas";
+import { CONFIRMATION_OUTDATED } from "@/features/timesheet/entries-awaiting-confirmation";
 import { actAs, type TestUser } from "../session";
 import {
   SIGNATURE,
@@ -32,6 +33,7 @@ import {
   ok,
   resetDatabase,
   signedEntry,
+  shownEntries,
 } from "./helpers";
 import { csvRows } from "../files";
 
@@ -536,7 +538,10 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       ).toEqual([["ENTRY_CREATED", rows[0].id, ole, sb.id]]);
     });
 
-    // Decided (#423, item 1): the same when the child is given by name.
+    // Decided (#423, item 1): the same when the child is given by name. The
+    // name is not that of a child the Schulbegleiter sees, so they get the
+    // answer any such name gets, and an admin checks the match (decided
+    // 2026-12-23).
     it("is accepted by name for another Schulbegleiter's child", async () => {
       actAs(sb);
 
@@ -551,8 +556,15 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
             signaturePngBase64: SIGNATURE,
           }),
         ),
-      ).toEqual({ status: "CREATED" });
+      ).toEqual({ status: "QUEUED" });
 
+      const request = await prisma.pendingVertretungRequest.findFirstOrThrow();
+      expect(request).toMatchObject({
+        kind: "INDIRECT",
+        status: "RESOLVED",
+        matchedChildId: ole,
+        awaitingAdminCheck: true,
+      });
       const rows = await prisma.event.findMany();
       expect(rows).toEqual([
         expect.objectContaining({
@@ -563,10 +575,14 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
           startTime: "13:00",
           endTime: "14:00",
           note: NOTE,
-          signatureKey: expect.stringMatching(`^signatures/events/${sb.id}/`),
+          signatureKey: request.signatureKey,
+          requestId: request.id,
           deleted: false,
         }),
       ]);
+      expect(request.signatureKey).toMatch(
+        new RegExp(`^signatures/indirect-requests/${sb.id}/`),
+      );
       expect(uploadSignaturePng).toHaveBeenCalledTimes(1);
       expect(uploadSignaturePng).toHaveBeenCalledWith(
         rows[0].signatureKey,
@@ -579,7 +595,10 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
           r.childId,
           r.actorUserId,
         ]),
-      ).toEqual([["ENTRY_CREATED", rows[0].id, ole, sb.id]]);
+      ).toEqual([
+        ["INDIRECT_REQUEST_CREATED", request.id, ole, sb.id],
+        ["ENTRY_CREATED", rows[0].id, ole, sb.id],
+      ]);
     });
   });
 
@@ -711,7 +730,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       expect(
         ok(
           await confirmWorkEventsAction({
-            eventIds: [correction.id],
+            entries: await shownEntries([correction.id]),
             signaturePngBase64: SIGNATURE,
           }),
         ),
@@ -751,14 +770,17 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       actAs(sb);
       const bySchulbegleiter = await answerOf(
         confirmWorkEventsAction({
-          eventIds: [othersCorrection.id, alreadySigned.id, "no-such-entry"],
+          entries: [
+            ...(await shownEntries([othersCorrection.id, alreadySigned.id])),
+            { id: "no-such-entry", version: "2026-11-02T08:00:00.000Z" },
+          ],
           signaturePngBase64: SIGNATURE,
         }),
       );
       actAs(await createUser(Role.ADMIN));
       const byAdmin = await answerOf(
         confirmWorkEventsAction({
-          eventIds: [sbsCorrection.id],
+          entries: await shownEntries([sbsCorrection.id]),
           signaturePngBase64: SIGNATURE,
         }),
       );
@@ -779,12 +801,10 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
         answers: [bySchulbegleiter, byAdmin],
       } = await confirmNothingSignable();
 
-      // Today the Schulbegleiter's request succeeds with nothing signed. A fix
-      // of #414 may refuse it instead; then change this answer, not the rows
-      // below.
+      // Refused since #491: a confirmation signs every listed entry or none.
       expect(bySchulbegleiter).toEqual({
-        ok: true,
-        data: { confirmedCount: 0 },
+        ok: false,
+        error: CONFIRMATION_OUTDATED,
       });
       // The admin has no correction of their own to confirm. Either answer
       // counts, "0 signed" or a refusal, as long as nothing is signed.
@@ -826,7 +846,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       expect(uploadSignaturePng).not.toHaveBeenCalled();
     });
 
-    it("deletes the image again when the entry was withdrawn while it uploaded", async () => {
+    it("deletes the image again, and refuses, when the entry was withdrawn while it uploaded", async () => {
       const correction = await createEntry({ userId: sb.id, childId: ben });
       // An admin deletes the entry while the image uploads, so the signing
       // finds nothing left to sign.
@@ -840,13 +860,11 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       actAs(sb);
 
       expect(
-        ok(
-          await confirmWorkEventsAction({
-            eventIds: [correction.id],
-            signaturePngBase64: SIGNATURE,
-          }),
-        ),
-      ).toEqual({ confirmedCount: 0 });
+        await confirmWorkEventsAction({
+          entries: await shownEntries([correction.id]),
+          signaturePngBase64: SIGNATURE,
+        }),
+      ).toEqual({ ok: false, error: CONFIRMATION_OUTDATED });
 
       const [[key]] = vi.mocked(uploadSignaturePng).mock.calls;
       expect(vi.mocked(deleteObjects).mock.calls).toEqual([[[key]]]);
@@ -1041,14 +1059,15 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       it.each([
         {
           // Signed is checked first: nothing signed is ever withdrawn.
+          // Not a correction: never "the correction is already confirmed".
           what: "an own signed entry",
           entry: () => signedEntry({ userId: sb.id, childId: ben }),
-          error: `${CANNOT_REJECT} Die Schulbegleitung hat sie schon bestätigt.`,
+          error: `${CANNOT_REJECT} Dieser Eintrag ist keine Korrektur. Bitte wenden Sie sich an die Verwaltung.`,
         },
         {
           what: "an entry an admin created",
           entry: () => createEntry({ userId: sb.id, childId: ben }),
-          error: `${CANNOT_REJECT} Dieser Eintrag ist keine Korrektur.`,
+          error: `${CANNOT_REJECT} Dieser Eintrag ist keine Korrektur. Bitte wenden Sie sich an die Verwaltung.`,
         },
         {
           what: "a correction already confirmed",
@@ -1061,7 +1080,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
               },
             });
           },
-          error: `${CANNOT_REJECT} Die Schulbegleitung hat sie schon bestätigt.`,
+          error: `${CANNOT_REJECT} Sie haben die Korrektur bereits bestätigt.`,
         },
         {
           what: "a correction already rejected",
@@ -1071,7 +1090,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
             ok(await rejectCorrectionAction(correction.id));
             return correction;
           },
-          error: `${CANNOT_REJECT} Sie ist gelöscht.`,
+          error: `${CANNOT_REJECT} Die Korrektur wurde bereits zurückgenommen.`,
         },
       ])("refuses $what, and changes nothing", async ({ entry, error }) => {
         const { id } = await entry();
@@ -1080,6 +1099,79 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
 
         expect(await rejectCorrectionAction(id)).toEqual({ ok: false, error });
         expect(await databaseSnapshot()).toEqual(before);
+      });
+
+      // Each reason speaks to the Schulbegleiter and ends with the next step
+      // (#414): they cannot clear up the original entry themselves.
+      it.each([
+        {
+          what: "an original that is not deleted",
+          opts: { deleted: false },
+          error: `${CANNOT_REJECT} Der ursprüngliche Eintrag ist nicht gelöscht. Bitte wenden Sie sich an die Verwaltung.`,
+        },
+        {
+          what: "an original that is not signed",
+          opts: { signed: false },
+          error: `${CANNOT_REJECT} Der ursprüngliche Eintrag ist nicht unterschrieben. Bitte wenden Sie sich an die Verwaltung.`,
+        },
+        {
+          what: "an original with another live version",
+          opts: { another: true },
+          error: `${CANNOT_REJECT} Von diesem Eintrag gilt noch eine andere Version. Bitte wenden Sie sich an die Verwaltung.`,
+        },
+      ])(
+        "refuses a correction of $what, in words for the Schulbegleiter",
+        async ({ opts, error }) => {
+          const original = await createEntry({
+            userId: sb.id,
+            childId: ben,
+            deleted: opts.deleted ?? true,
+            signatureKey:
+              opts.signed === false
+                ? null
+                : `signatures/events/${sb.id}/original.png`,
+          });
+          const correction = await createEntry({
+            userId: sb.id,
+            childId: ben,
+            replacesEventId: original.id,
+          });
+          if (opts.another) {
+            await createEntry({
+              userId: sb.id,
+              childId: ben,
+              replacesEventId: original.id,
+              startTime: "13:00",
+              endTime: "14:00",
+            });
+          }
+          const before = await databaseSnapshot();
+          actAs(sb);
+
+          expect(await rejectCorrectionAction(correction.id)).toEqual({
+            ok: false,
+            error,
+          });
+          expect(await databaseSnapshot()).toEqual(before);
+        },
+      );
+
+      it("refuses a correction of an entry that belongs to no child, in words for the Schulbegleiter", async () => {
+        const original = await createEntry({
+          userId: sb.id,
+          signatureKey: `signatures/events/${sb.id}/pool.png`,
+          deleted: true,
+        });
+        const correction = await createEntry({
+          userId: sb.id,
+          replacesEventId: original.id,
+        });
+        actAs(sb);
+
+        expect(await rejectCorrectionAction(correction.id)).toEqual({
+          ok: false,
+          error: `${CANNOT_REJECT} Die Korrektur gehört zu keinem Kind. Bitte wenden Sie sich an die Verwaltung.`,
+        });
       });
 
       // The entry that comes back carries the signature of the one who

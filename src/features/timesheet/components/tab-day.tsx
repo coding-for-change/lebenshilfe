@@ -2,6 +2,7 @@
 import { runAction } from "@/lib/run-action";
 
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { match } from "ts-pattern";
 import {
   Clock,
@@ -9,7 +10,6 @@ import {
   Palmtree,
   Plus,
   Stethoscope,
-  TriangleAlert,
   UserCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import {
   formatDateLong,
   formatDuration,
+  formatMinutes,
   isSameUtcDay,
   relativeLabel,
   timeToMinutes,
@@ -42,6 +43,7 @@ import type {
   VertretungDay,
 } from "./timesheet-shell";
 import { childIdsForDate } from "../weekday";
+import { NAME_CHECKED_BY_ADMIN } from "../name-check";
 import type { AssignmentsByWeekday } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
 import {
@@ -49,6 +51,8 @@ import {
   REJECT_QUESTION,
   isOpenCorrection,
 } from "../open-correction";
+import { entryMinutes, hasTimesToCheck, ownTotals } from "./own-totals";
+import { TimesToCheckBadge } from "./times-to-check-badge";
 
 type EventWithChild = Event & {
   child: { firstName: string; lastName: string } | null;
@@ -72,18 +76,20 @@ type Props = {
   pendingIndirectRequests?: PendingIndirectRequestItem[];
 };
 
-// Shown on free-text entries whose name has not yet been matched to a child.
-function UnassignedNotice() {
+// Shown on an entry by a typed name until an admin has dealt with it. It
+// reads the same for every typed name, whether or not it is the name of a
+// child (decided 2026-12-23).
+function AdminCheckNotice() {
   return (
     <div className="mt-3 flex gap-2 rounded-md border border-amber-300 bg-amber-100/60 p-2.5 text-xs text-amber-900">
-      <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+      <Clock className="mt-0.5 size-4 shrink-0" />
       <div>
-        <p className="font-medium">Noch keinem Kind zugeordnet</p>
+        <p className="font-medium">{NAME_CHECKED_BY_ADMIN}</p>
         <p className="mt-0.5">
-          Der eingegebene Name konnte keinem Kind zugeordnet werden. Bitte
-          erstellen Sie den Eintrag mit dem korrekten Namen neu oder warten Sie,
-          bis ein Admin ihn zuordnet. Bis dahin wird er nicht im Monatsabschluss
-          berücksichtigt.
+          Die Verwaltung prüft den eingegebenen Namen und ordnet den Eintrag
+          einem Kind zu. Bis dahin lässt sich der Monat nicht an die Lehrkraft
+          übergeben. Haben Sie sich beim Namen vertippt, löschen Sie den Eintrag
+          und erfassen Sie ihn neu.
         </p>
       </div>
     </div>
@@ -107,6 +113,7 @@ export function TabDay({
   pendingVertretungRequests = [],
   pendingIndirectRequests = [],
 }: Props) {
+  const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const dayEvents = useMemo(
@@ -280,13 +287,16 @@ export function TabDay({
   );
 
   // Per child, the earliest start / latest end across the day's WORK entries —
-  // the ±15 hint applies only to those boundaries (mirrors the export).
+  // the ±15 hint applies only to those boundaries (mirrors the export). An
+  // entry whose times are not a real span gets no quarter hour, as in the
+  // export.
   const workBoundsByChild = new Map<
     string,
     { minStart: number; maxEnd: number }
   >();
   for (const e of workEvents) {
     if (e.type !== "WORK" || !e.childId || !e.startTime || !e.endTime) continue;
+    if (entryMinutes(e) === 0) continue;
     const start = timeToMinutes(e.startTime);
     const end = timeToMinutes(e.endTime);
     const b = workBoundsByChild.get(e.childId);
@@ -302,20 +312,10 @@ export function TabDay({
   }`;
   const locked = lockedMonths.has(monthKey);
 
-  const totalMinutes = workEvents.reduce(
-    (sum, e) =>
-      sum +
-      (e.startTime && e.endTime
-        ? timeToMinutes(e.endTime) - timeToMinutes(e.startTime)
-        : 0),
-    0,
-  );
-  const totalDuration =
-    totalMinutes > 0
-      ? `${Math.floor(totalMinutes / 60)}h${
-          totalMinutes % 60 ? ` ${totalMinutes % 60}m` : ""
-        }`
-      : null;
+  // The Schulbegleiter's own day: time with two children at once counts once,
+  // and an entry with impossible times counts 0 (#483).
+  const totalMinutes = ownTotals(workEvents).totalMinutes;
+  const totalDuration = totalMinutes > 0 ? formatMinutes(totalMinutes) : null;
 
   const handleDelete = async (id: string) => {
     setBusyId(id);
@@ -340,6 +340,9 @@ export function TabDay({
       toast.success(REJECTED);
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Ablehnen fehlgeschlagen.");
+      // The correction may be gone or confirmed meanwhile: show its current
+      // state instead of asking to reload.
+      router.refresh();
     } finally {
       setBusyId(null);
     }
@@ -618,7 +621,7 @@ export function TabDay({
                 Löschen
               </Button>
             </div>
-            <UnassignedNotice />
+            <AdminCheckNotice />
           </Card>
         ))}
 
@@ -651,7 +654,7 @@ export function TabDay({
               Löschen
             </Button>
           </div>
-          <UnassignedNotice />
+          <AdminCheckNotice />
         </Card>
       ))}
 
@@ -663,19 +666,42 @@ export function TabDay({
             </div>
             <div className="flex-1">
               <p className="font-semibold text-rose-900">Krank · ganztägig</p>
+              {/* A sick day an admin entered or changed counts once the
+                  Schulbegleiter signs it in "Änderungen bestätigen". */}
+              {!sickEvent.signatureKey && (
+                <Badge
+                  variant="outline"
+                  className="mt-1 border-amber-200 text-amber-700"
+                >
+                  Bestätigung ausstehend
+                </Badge>
+              )}
               {sickEvent.note && (
                 <p className="text-sm text-rose-900/80">{sickEvent.note}</p>
               )}
             </div>
-            {!locked && (
+            {/* An admin's correction of a signed sick day is rejected, not
+                deleted, as for work: the signed sick day comes back. */}
+            {isOpenCorrection(sickEvent) ? (
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => handleDelete(sickEvent.id)}
+                onClick={() => handleReject(sickEvent.id)}
                 disabled={busyId === sickEvent.id}
               >
-                Löschen
+                Ablehnen
               </Button>
+            ) : (
+              !locked && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => handleDelete(sickEvent.id)}
+                  disabled={busyId === sickEvent.id}
+                >
+                  Löschen
+                </Button>
+              )
             )}
           </div>
         </Card>
@@ -691,6 +717,9 @@ export function TabDay({
         >
           {workEvents.map((ev) => {
             const child = ev.child;
+            // Times that are not a real span (stored before #399) count 0 h:
+            // no length and no quarter hour, but a hint to check them.
+            const timesToCheck = hasTimesToCheck(ev);
             const dur =
               ev.startTime && ev.endTime
                 ? formatDuration(ev.startTime, ev.endTime)
@@ -720,7 +749,7 @@ export function TabDay({
               !!ev.endTime &&
               timeToMinutes(ev.endTime) === bounds.maxEnd;
             const hint =
-              ev.startTime && ev.endTime
+              ev.startTime && ev.endTime && !timesToCheck
                 ? quarterHourHint(before, after, ev.startTime, ev.endTime)
                 : null;
             const title = match(ev.type)
@@ -743,12 +772,16 @@ export function TabDay({
                       <span className="font-mono tabular-nums">
                         {ev.startTime}–{ev.endTime}
                       </span>
-                      <Badge
-                        variant="secondary"
-                        className="font-mono"
-                      >
-                        {dur}
-                      </Badge>
+                      {timesToCheck ? (
+                        <TimesToCheckBadge />
+                      ) : (
+                        <Badge
+                          variant="secondary"
+                          className="font-mono"
+                        >
+                          {dur}
+                        </Badge>
+                      )}
                       {ev.signatureKey ? (
                         <Badge
                           variant="outline"

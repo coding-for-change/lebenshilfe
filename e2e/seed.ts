@@ -1,12 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { hashPassword, symmetricEncrypt } from "better-auth/crypto";
+import { ChildrenFacade } from "@/features/children/facade";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { EventType, Role, SchulbegleiterStatus } from "@/generated/prisma";
 import { auth } from "@/lib/auth";
+import { entryVersion } from "@/lib/entry-version";
 import { prisma } from "@/lib/prisma";
 import {
   CHILD,
   COST_BEARER,
   HAUPTADMIN,
+  OTHER_CHILD,
+  OTHER_SCHOOL_DAY,
   PASSWORD,
   SCHOOL,
   SCHOOL_DAY,
@@ -152,23 +157,158 @@ export async function seed() {
 }
 
 /**
- * A work entry the Schulbegleiter recorded and signed on `date`
- * ("YYYY-MM-DD") during the school day, named the way the app names
- * signatures. No image is uploaded: the key points at nothing in S3. That is
- * enough for an export without embedded signatures (the dialog's default);
- * one with them would skip the missing image and leave the cell empty, so a
- * test of that needs to upload a PNG first.
+ * A work entry for the child that a Schulbegleiter recorded and signed on
+ * `date` ("YYYY-MM-DD"): by default the seeded Schulbegleiter, during the
+ * school day. Named the way the app names signatures. No image is uploaded:
+ * the key points at nothing in S3. That is enough for an export without
+ * embedded signatures (the dialog's default); one with them would skip the
+ * missing image and leave the cell empty, so a test of that needs to upload a
+ * PNG first.
  */
-export async function addSignedWorkEntry(seeded: Seeded, date: string) {
-  const userId = seeded.schulbegleiter.id;
+export async function addSignedWorkEntry(
+  seeded: Seeded,
+  date: string,
+  entry: { userId?: string; startTime?: string; endTime?: string } = {},
+) {
+  const userId = entry.userId ?? seeded.schulbegleiter.id;
   return prisma.event.create({
     data: {
       type: EventType.WORK,
       userId,
       childId: seeded.child.id,
       date: new Date(`${date}T00:00:00.000Z`),
-      ...SCHOOL_DAY,
+      startTime: entry.startTime ?? SCHOOL_DAY.startTime,
+      endTime: entry.endTime ?? SCHOOL_DAY.endTime,
       signatureKey: `signatures/events/${userId}/${randomUUID()}.png`,
     },
   });
+}
+
+/**
+ * The Hauptadmin's correction of a signed entry, made by the app's own code
+ * (the facade behind "Eintrag bearbeiten" in the child's Historie): the
+ * signed entry is replaced by an unsigned one that waits for the
+ * Schulbegleiter's confirmation. For a test whose subject is what follows;
+ * the screen itself is tested in e2e/admin/correction.spec.ts.
+ */
+export async function addAdminCorrection(
+  seeded: Seeded,
+  entry: { id: string; updatedAt: Date },
+  change: { startTime?: string; endTime?: string },
+) {
+  return ChildrenFacade.updateWorkEventAsAdmin(
+    { userId: seeded.hauptadmin.id, role: seeded.hauptadmin.role },
+    entry.id,
+    { version: entryVersion(entry), ...change },
+  );
+}
+
+/**
+ * The Hauptadmin deletes an entry, by the app's own code (the facade behind
+ * "Löschen" in the child's Historie): it is withdrawn and no longer billed.
+ */
+export async function deleteAsAdmin(seeded: Seeded, entry: { id: string }) {
+  return ChildrenFacade.deleteWorkEventAsAdmin(
+    { userId: seeded.hauptadmin.id, role: seeded.hauptadmin.role },
+    entry.id,
+  );
+}
+
+/**
+ * A Schulbegleiter with an account and a profile, but no assignment: the
+ * test adds what it needs. Returns the user.
+ */
+export async function addSchulbegleiter(person: {
+  name: string;
+  email: string;
+}) {
+  const user = await createUser(person, Role.SCHOOL_ASSISTANT, false);
+  await prisma.schoolAssistantProfile.create({
+    data: {
+      userId: user.id,
+      email: person.email,
+      name: person.name,
+      status: SchulbegleiterStatus.ACCEPTED,
+    },
+  });
+  return user;
+}
+
+/**
+ * A Schulbegleiter whose invitation is still open: a profile without an
+ * account, as the Schulbegleiter wizard leaves them until they sign up. The
+ * invitation itself is left out, since no test opens it. Returns the
+ * profile.
+ */
+export async function addInvitedSchulbegleiter(person: {
+  name: string;
+  email: string;
+}) {
+  return prisma.schoolAssistantProfile.create({
+    data: {
+      userId: null,
+      email: person.email,
+      name: person.name,
+      status: SchulbegleiterStatus.INVITATION_PENDING,
+    },
+  });
+}
+
+/**
+ * An admin (role ADMIN) who has not set up two-factor authentication yet, as
+ * an accepted invitation leaves them. Returns the user.
+ */
+export async function addAdminWithoutTwoFactor(person: {
+  name: string;
+  email: string;
+}) {
+  return createUser(person, Role.ADMIN, false);
+}
+
+/**
+ * A second child (OTHER_CHILD) at the seeded child's school and cost bearer,
+ * with a Stundenplan on Monday to Friday (OTHER_SCHOOL_DAY) and no
+ * Zuweisung. Returns the child.
+ */
+export async function addOtherChild(seeded: Seeded) {
+  const child = await prisma.child.create({
+    data: {
+      firstName: OTHER_CHILD.firstName,
+      lastName: OTHER_CHILD.lastName,
+      schoolId: seeded.child.schoolId,
+      kostentraegerId: seeded.child.kostentraegerId,
+    },
+  });
+  for (let weekday = 0; weekday <= 4; weekday += 1) {
+    await prisma.schedule.create({
+      data: { childId: child.id, weekday, ...OTHER_SCHOOL_DAY },
+    });
+  }
+  return child;
+}
+
+/** A 1×1 PNG, as the signature pad would send it. */
+const SIGNATURE_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mPg5OT+DwABWQEd7sTmOQAAAABJRU5ErkJggg==";
+
+/**
+ * The seeded Schulbegleiter's Vertretung by a typed child name, sent by the
+ * app's own code (the facade behind "Neuer Eintrag" → "Vertretung"), with a
+ * signature image in S3. For a test whose subject is what an admin does
+ * with it; the form itself is tested in
+ * e2e/schulbegleiter/vertretung-by-name.spec.ts.
+ */
+export async function addVertretungByName(
+  seeded: Seeded,
+  entry: {
+    childNameText: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+  },
+) {
+  return VertretungRequestsFacade.create(
+    { userId: seeded.schulbegleiter.id, role: seeded.schulbegleiter.role },
+    { ...entry, signaturePngBase64: SIGNATURE_PNG },
+  );
 }

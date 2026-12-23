@@ -3,13 +3,30 @@ import "server-only";
 import { prisma, withTransaction, type Db } from "@/lib/prisma";
 import { EventType, type Event, type Prisma } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
+import { updatedAtOf } from "@/lib/entry-version";
 import { deleteObjects } from "@/lib/storage";
+import { signatureKeysInUse } from "@/lib/signature-references";
 import {
   findOverlappingEntries as findEntriesOverlapping,
   lockChildren,
   runInChildrenTransaction,
   type EntrySlot,
 } from "@/lib/entry-overlap";
+import {
+  runInOwnEntryTransaction,
+  type OwnEntryPlace,
+} from "@/lib/month-handover";
+import {
+  findHolidayOfChild as findChildHoliday,
+  findHolidayOfPool as findPoolHoliday,
+} from "@/lib/entry-holiday";
+import {
+  findOtherLiveSickDay as findOtherSickDay,
+  lockOwnSickDays,
+  type SickDaySlot,
+} from "@/lib/own-sick-day";
+import { ENTRY_ORDER } from "@/lib/list-order";
+import { releaseMatchOfDeletedEntry } from "@/lib/unchecked-match";
 import { isBilledEntryType } from "../billed-entries";
 import {
   entryAudit,
@@ -40,7 +57,7 @@ export async function listWorkEventsForChild(
       ...(range ? { date: { gte: range.from, lt: range.to } } : {}),
     },
     include: { user: true },
-    orderBy: [{ date: order }, { createdAt: order }],
+    orderBy: [{ date: order }, { createdAt: order }, { id: order }],
   });
 }
 
@@ -64,8 +81,12 @@ export async function getEventDateBoundsForChild(
   return { earliest: _min.date, latest: _max.date };
 }
 
+/**
+ * Stores an admin's new entry for the account `userId` (the facade found it
+ * from the profile the admin picked), unsigned.
+ */
 export async function createWorkEventAsAdmin(
-  input: WorkEventInput,
+  input: Omit<WorkEventInput, "profileId"> & { userId: string },
   actor: AuditActor,
   db?: Db,
 ) {
@@ -113,12 +134,23 @@ export async function runInChildTransaction<T>(
 }
 
 /**
- * Runs `fn` in one transaction whose first statement locks the child of the
- * entry `id` (lockChildEntries). The child is read before the transaction
- * starts: a read inside it would fix the transaction's snapshot before the
- * lock is held, and later reads would miss entries added while it waited.
- * An entry's child never changes. Entries without a child (a sick day, pool
- * work) have no child to lock.
+ * Runs `fn` in one transaction that first takes, in the app's order (pool,
+ * child, profile, user, entries), the locks of the entry `id`: its child
+ * (lockChildren), for pool work its pool (lockPool, decided 2026-12-21), for
+ * a sick day neither; then, for every entry, the person's profile (shared)
+ * and user row (runInOwnEntryTransaction, the locks of the person's own
+ * writes; the user row is also the lock of their sick days, lockOwnSickDays,
+ * decided 2026-12-21). Only then does `fn` read or lock an entry. Deleting
+ * the Schulbegleiter locks the profile and the user row before it deletes
+ * their entries; an admin's edit that held the entry first and reached the
+ * user row afterwards, through its correction's foreign key, waited for the
+ * deletion in a circle, and MySQL cancelled one of them (#587).
+ *
+ * The entry is read before the transaction starts: a read inside it would
+ * fix the transaction's snapshot before the locks are held, and later reads
+ * would miss entries added while it waited. An entry's child and person
+ * never change, nor does its pool (only deleting the pool clears it; then
+ * there is no pool to lock).
  */
 export async function runInEntryTransaction<T>(
   id: string,
@@ -126,11 +158,93 @@ export async function runInEntryTransaction<T>(
 ): Promise<T> {
   const entry = await prisma.event.findUnique({
     where: { id },
-    select: { childId: true },
+    select: { childId: true, poolId: true, userId: true },
   });
+  if (!entry) return prisma.$transaction(fn);
+  const place: OwnEntryPlace = entry.childId
+    ? { childIds: [entry.childId] }
+    : entry.poolId
+      ? { poolId: entry.poolId }
+      : { nowhere: true };
+  return runInOwnEntryTransaction(prisma, entry.userId, place, fn);
+}
+
+/**
+ * Runs `fn` in one transaction whose first statement locks the person's sick
+ * days (src/lib/own-sick-day.ts): for a new sick day, which has no row to
+ * start from yet.
+ */
+export async function runInSickDayTransaction<T>(
+  userId: string,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
   return prisma.$transaction(async (tx) => {
-    if (entry?.childId) await lockChildEntries(entry.childId, tx);
+    await lockOwnSickDays(tx, userId);
     return fn(tx);
+  });
+}
+
+/**
+ * The person's live sick day on the slot's day, other than the slot's
+ * `excludeIds`, or null (src/lib/own-sick-day.ts).
+ */
+export async function findOtherLiveSickDay(slot: SickDaySlot, db: Db = prisma) {
+  return findOtherSickDay(db, slot);
+}
+
+/**
+ * The account of the Schulbegleiter with the profile `profileId`: null when
+ * there is no such profile, or its invitation is still open (no account
+ * yet, so no entries).
+ */
+export async function findSchoolAssistantUser(profileId: string) {
+  const profile = await prisma.schoolAssistantProfile.findUnique({
+    where: { id: profileId },
+    select: { userId: true },
+  });
+  return profile?.userId ?? null;
+}
+
+/**
+ * An own sick day an admin enters for a Schulbegleiter (decided 2026-12-21):
+ * unsigned, so it waits in the Schulbegleiter's "Änderungen bestätigen" and
+ * counts once they sign it. Its audit record has the date and whether there
+ * is a note, never the note. Runs in the caller's transaction, which locked
+ * the person first (runInSickDayTransaction).
+ */
+export async function createSickDayAsAdmin(
+  input: { userId: string; date: Date; note: string | null },
+  actor: AuditActor,
+  tx: Db,
+) {
+  const event = await tx.event.create({
+    data: {
+      userId: input.userId,
+      childId: null,
+      type: EventType.SICK,
+      date: input.date,
+      startTime: null,
+      endTime: null,
+      note: input.note,
+    },
+  });
+  await recordAudit(tx, entryAudit("ENTRY_CREATED", actor, event));
+  return event;
+}
+
+/**
+ * A person's live sick days from `from` (inclusive) to `to` (exclusive), by
+ * day, for the admin's list on the Schulbegleiter's page.
+ */
+export async function listSickDaysOfUser(userId: string, from: Date, to: Date) {
+  return prisma.event.findMany({
+    where: {
+      userId,
+      type: EventType.SICK,
+      deleted: false,
+      date: { gte: from, lt: to },
+    },
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 }
 
@@ -138,22 +252,33 @@ export async function runInEntryTransaction<T>(
  * An admin's edit of the entry `existing`, read in the transaction `tx`
  * (runInEntryTransaction, taken by the facade, which checks the edit first).
  * A signed entry is replaced by an unsigned correction, an unsigned one is
- * changed in place. Each write claims the row on the state read: live, and
- * signed or not as it was. If it changed in between (the Schulbegleiter
- * withdrew or confirmed it while the admin's dialog was open, or at that very
- * moment), nothing changes and null comes back. A deleted entry is never
- * edited: a "correction" of an entry the Schulbegleiter withdrew could be
- * taken back, and the withdrawn hours would count again with the old
- * signature (review of #380, D1).
+ * changed in place. Each write claims the row on the version the admin's
+ * dialog showed (`input.version`, entryVersion): live, and unchanged since.
+ * If it changed (the Schulbegleiter withdrew or confirmed it, or someone else
+ * edited it, while the dialog was open or at that very moment), nothing
+ * changes and null comes back. The claim also keeps the signature as read, so
+ * a signed entry is never changed in place, not even by a confirmation in the
+ * same millisecond. A deleted entry is never edited: a "correction" of an
+ * entry the Schulbegleiter withdrew could be taken back, and the withdrawn
+ * hours would count again with the old signature (review of #380, D1).
+ * The entry keeps its Schulbegleiter: `input.userId` is never written (the
+ * facade refuses a different one). It keeps its child, or for pool work its
+ * pool: a correction of signed pool work stays in the pool, so the pool
+ * export bills it once confirmed.
  */
 export async function updateWorkEventAsAdmin(
   existing: Event,
-  input: UpdateWorkEventInput,
+  input: Omit<UpdateWorkEventInput, "userId">,
   actor: AuditActor,
   tx: Db,
 ) {
   const { id } = existing;
-  const claim = { id, deleted: false, signatureKey: existing.signatureKey };
+  const claim = {
+    id,
+    deleted: false,
+    signatureKey: existing.signatureKey,
+    updatedAt: updatedAtOf(input.version),
+  };
   // we care about what the original event looks like, not what admins moved around.
   if (existing.signatureKey) {
     const { count } = await tx.event.updateMany({
@@ -165,7 +290,8 @@ export async function updateWorkEventAsAdmin(
     const replacement = await tx.event.create({
       data: {
         childId: existing.childId,
-        userId: input.userId ?? existing.userId,
+        poolId: existing.poolId,
+        userId: existing.userId,
         type: existing.type,
         date: input.date
           ? new Date(`${input.date}T00:00:00.000Z`)
@@ -198,7 +324,6 @@ export async function updateWorkEventAsAdmin(
   const { count } = await tx.event.updateMany({
     where: claim,
     data: {
-      userId: input.userId ?? undefined,
       date: input.date ? new Date(`${input.date}T00:00:00.000Z`) : undefined,
       startTime: input.startTime !== undefined ? input.startTime : undefined,
       endTime: input.endTime !== undefined ? input.endTime : undefined,
@@ -222,8 +347,15 @@ export async function updateWorkEventAsAdmin(
 // audit log keeps pointing at it and a deleted entry keeps its full content,
 // the note included (issue #81). Only deleting the Schulbegleiter removes
 // their entries; the audit records stay.
+// The entry of a Vertretung or indirect service matched by its typed name on
+// submission, which waits for an admin's confirmation: when it was the
+// request's last live entry, the match is taken back (decided 2026-12-23),
+// so the request is open again in Handlungsbedarf and the Vertretung's
+// blocks go (src/lib/unchecked-match.ts). That changes the Schulbegleiter's
+// Vertretung, so the delete takes the locks of an admin's change of an
+// entry first (runInEntryTransaction).
 export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
-  return prisma.$transaction(async (tx) => {
+  return runInEntryTransaction(id, async (tx) => {
     const existing = await tx.event.findUniqueOrThrow({ where: { id } });
     if (existing.deleted) return;
     await tx.event.update({ where: { id }, data: { deleted: true } });
@@ -231,6 +363,7 @@ export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
       tx,
       entryAudit("ENTRY_DELETED", actor, existing, { mode: "soft" }),
     );
+    await releaseMatchOfDeletedEntry(tx, existing, actor);
   });
 }
 
@@ -324,6 +457,38 @@ export async function listOtherLiveVersions(id: string, db: Db = prisma) {
   });
 }
 
+/**
+ * The month of `date` when `userId` has handed it over to the teacher (a
+ * monthly report exists for it), else null.
+ */
+export async function findHandedOverMonthOf(
+  userId: string,
+  date: Date,
+  db: Db = prisma,
+) {
+  return db.monthlyReport.findFirst({
+    where: {
+      userId,
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+    },
+    select: { year: true, month: true },
+  });
+}
+
+/**
+ * Every month `userId` has handed over to the teacher, for the warning when
+ * an admin enters or moves a sick day into one (decided 2026-12-21). A few
+ * rows per person and year.
+ */
+export async function listHandedOverMonthsOfUser(userId: string) {
+  return prisma.monthlyReport.findMany({
+    where: { userId },
+    select: { year: true, month: true },
+    orderBy: [{ year: "asc" }, { month: "asc" }],
+  });
+}
+
 /** A version the admin was told a restore withdraws, and whether it was signed. */
 export type ExpectedWithdrawal = { id: string; signed: boolean };
 
@@ -361,9 +526,10 @@ export async function restoreWorkEventAsAdmin(
   // one the Schulbegleiter already confirmed; restoring a correction
   // re-applies it and withdraws the original and any later correction.
   // Otherwise two versions would be billed once both are signed. They are
-  // soft-deleted, so they stay on record. The child's lock, taken first,
-  // makes two restores of the same entry run one after the other, so the
-  // second sees what the first brought back.
+  // soft-deleted, so they stay on record. The locks taken first, the child's
+  // or for pool work the pool's, then the person's profile and user row
+  // (runInEntryTransaction), make two restores of the same entry run one
+  // after the other, so the second sees what the first brought back.
   // `expected` is what the admin was told before confirming
   // (listOtherLiveVersions): if another version became live, or one was
   // confirmed or withdrawn since, nothing is restored.
@@ -418,21 +584,12 @@ export async function restoreWorkEventAsAdmin(
 }
 
 /**
- * How many rows point at a signature image: as an entry's signature or as the
- * one a restore took off it, as a request's or as a monthly report's. One
- * image can sign several entries (one per child, or one confirmation for
- * several entries), and a Vertretung or indirect-service request shares its
- * image with its entry.
+ * Whether a row points at a signature image: as an entry's signature or as the
+ * one a restore took off it, as a request's or as a monthly report's
+ * (src/lib/signature-references.ts).
  */
-export async function countSignatureKeyReferences(key: string) {
-  const [events, requests, reports] = await Promise.all([
-    prisma.event.count({
-      where: { OR: [{ signatureKey: key }, { previousSignatureKey: key }] },
-    }),
-    prisma.pendingVertretungRequest.count({ where: { signatureKey: key } }),
-    prisma.monthlyReport.count({ where: { supervisorSignatureKey: key } }),
-  ]);
-  return events + requests + reports;
+export async function isSignatureKeyInUse(key: string) {
+  return (await signatureKeysInUse(prisma, [key])).size > 0;
 }
 
 /** Deletes a signature image from storage. Never throws, see deleteObjects. */
@@ -506,14 +663,39 @@ export async function listEntryVersions(
 }
 
 /**
- * The live work and indirect entries of one person for one child on one day
- * whose time overlaps `startTime`–`endTime` (touching ends do not overlap),
- * leaving out `excludeIds`, earliest first. An entry without times counts as
- * the whole day. The query is shared with the other features that write
- * entries (src/lib/entry-overlap.ts, #412).
+ * The live work and indirect entries of one person for one child, or their
+ * pool work in one pool, on one day whose time overlaps
+ * `startTime`–`endTime` (touching ends do not overlap), leaving out
+ * `excludeIds`, earliest first. An entry without times counts as the whole
+ * day. The query is shared with the other features that write entries
+ * (src/lib/entry-overlap.ts, #412).
  */
 export async function findOverlappingEntries(slot: EntrySlot, db: Db = prisma) {
   return findEntriesOverlapping(db, slot);
+}
+
+/**
+ * The holiday of the plan of the child's school that covers the day, or null
+ * (src/lib/entry-holiday.ts, #424).
+ */
+export async function findHolidayOfChild(
+  childId: string,
+  date: Date,
+  db: Db = prisma,
+) {
+  return findChildHoliday(db, childId, date);
+}
+
+/**
+ * The holiday of the plan of the pool's school that covers the day, or null
+ * (src/lib/entry-holiday.ts).
+ */
+export async function findHolidayOfPool(
+  poolId: string,
+  date: Date,
+  db: Db = prisma,
+) {
+  return findPoolHoliday(db, poolId, date);
 }
 
 /** The live, unsigned entries that replace one of `ids` (open corrections). */
@@ -604,6 +786,6 @@ export async function listWorkEventsForChildInRange(
       deleted: false,
     },
     include: { user: true },
-    orderBy: { date: "asc" },
+    orderBy: ENTRY_ORDER,
   });
 }

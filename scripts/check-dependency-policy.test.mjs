@@ -106,7 +106,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       # The policy.
       - name: Check dependency overrides and the audit gate
@@ -735,8 +735,8 @@ describe("checkAuditJob", () => {
     ],
     [
       "a registry for setup-node",
-      '          node-version: "22"\n',
-      '          node-version: "22"\n          registry-url: https://mirror.example/\n',
+      "          node-version-file: .nvmrc\n",
+      "          node-version-file: .nvmrc\n          registry-url: https://mirror.example/\n",
       "registry-url: https://mirror.example/",
       "- name: Check dependency overrides and the audit gate",
     ],
@@ -2184,11 +2184,20 @@ describe("checkCanonicalCopy", () => {
 
   it.each([
     [
-      "another Node.js version",
+      "another file for the Node version",
       job,
-      withJob((text) => text.replace('"22"', '"24"')),
-      'node-version: "22"',
-      'node-version: "24"',
+      withJob((text) => text.replace(".nvmrc", ".node-version")),
+      "node-version-file: .nvmrc",
+      "node-version-file: .node-version",
+    ],
+    [
+      "a Node version named again",
+      job,
+      withJob((text) =>
+        text.replace("node-version-file: .nvmrc", 'node-version: "26"'),
+      ),
+      "node-version-file: .nvmrc",
+      'node-version: "26"',
     ],
     [
       "no full history",
@@ -2691,12 +2700,12 @@ describe("main, against the base branch", () => {
 
   it("fails a canonical copy changed in a way that is not stricter, with the job", () => {
     const newCi = ci.replace(
-      'node-version: "22"\n\n      # Fails',
-      'node-version: "24"\n\n      # Fails',
+      "node-version-file: .nvmrc\n\n      # Fails",
+      "node-version-file: .node-version\n\n      # Fails",
     );
     const newScript = script.replace(
-      'node-version: "22"\n      - name: Check dependency overrides',
-      'node-version: "24"\n      - name: Check dependency overrides',
+      "node-version-file: .nvmrc\n      - name: Check dependency overrides",
+      "node-version-file: .node-version\n      - name: Check dependency overrides",
     );
     expect(newCi).not.toBe(ci);
     expect(newScript).not.toBe(script);
@@ -2704,7 +2713,7 @@ describe("main, against the base branch", () => {
     const result = check();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(
-      `  - ${floorProblem('the "dependency-audit" job', "main", 'node-version: "22"', 'node-version: "24"')}\n`,
+      `  - ${floorProblem('the "dependency-audit" job', "main", "node-version-file: .nvmrc", "node-version-file: .node-version")}\n`,
     );
     expect(result.stderr).not.toContain("differs from its canonical copy");
   });

@@ -160,3 +160,14 @@ Open exceptions, allowed for now:
 ## Dependency graph
 
 [`architecture/dependency-graph.md`](architecture/dependency-graph.md) shows which use cases call which feature facades, which other feature files (such as `schemas.ts`) and database modules in `src/lib` they import, and which use cases call each other. It is generated from the imports in `src/use-cases/`: after changing a use case's imports or adding a feature, run `npm run docs:graph` and commit the result. CI runs `node scripts/generate-dependency-graph.mjs --check` and fails when the file is out of date.
+
+## Runtime versions (CI, `scripts/check-runtime-versions.mjs`)
+
+CI tests what production runs: the same Node major, and the same database server in the same release series (DECISIONS.md, "CI tests what production runs").
+
+Production database: Percona Server 8.4
+
+- **The production database** runs outside this repository, so the line above names it, and the check reads it. Change it when production's database changes, in the same pull request as the images below.
+- **Node.** Production runs the image of the `Dockerfile` (`FROM node:26-alpine`, pinned by digest, which Dependabot updates). `.nvmrc` names the same major for everything else: every `actions/setup-node` step in `.github/workflows/` reads it (`node-version-file: .nvmrc`), and so does `nvm use` on a developer's machine. `@types/node` has that major too, so the code cannot use an API that production lacks; an `engines.node` in `package.json` would have to start at it.
+- **Database.** The MySQL services of the CI test and e2e jobs, the local database (`docker-compose.yml`) and the browser tests' own database (`e2e/env.ts`) run `percona/percona-server:8.4`, pinned by digest. The database tests' throwaway database runs the image of the CI test job (`tests/test-database-container.ts` reads it from `ci.yml`).
+- **The check** runs in the lint job. It compares the Node major and the database's server and release series (8.0 and 8.4 are different long-term releases of MySQL), not digests or patch versions, so Dependabot's digest updates pass. A new major fails until every place has it: when Dependabot proposes `node:28-alpine` in the Dockerfile, `.nvmrc` and `@types/node` change to 28 in the same pull request. A Node major then needs no change to the frozen CI jobs; another database image in the test and e2e jobs does, with a recorded approval (DECISIONS.md, "Neutral changes to a frozen job need a recorded approval").

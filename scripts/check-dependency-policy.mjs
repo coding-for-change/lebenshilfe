@@ -123,7 +123,7 @@ export const CANONICAL = {
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
       - name: Check dependency overrides and the audit gate
         run: ${POLICY_COMMAND}
         shell: bash

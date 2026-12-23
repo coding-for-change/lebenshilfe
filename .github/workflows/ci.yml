@@ -29,7 +29,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       # Fails when an npm override is not approved in
       # .github/dependency-overrides.json, when this job or the workflow's
@@ -79,12 +79,15 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
 
-    # The database tests (tests/db) run against a throwaway MySQL that matches
-    # docker-compose.yml. They empty its tables, so it is a test database only.
+    # The database tests (tests/db) run against a throwaway MySQL: Percona
+    # Server 8.4, the server and release series that production runs, like
+    # docker-compose.yml (scripts/check-runtime-versions.mjs keeps them
+    # together; local test runs read this image). They empty its tables, so
+    # it is a test database only.
     # (Service and env from the test job of feat/audit-log, #380.)
     services:
       mysql:
-        image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        image: percona/percona-server:8.4@sha256:b07e51c6f1875e52db619aca6cf2da877cadbc22185186396085ef51b3c657df
         env:
           MYSQL_ROOT_PASSWORD: lebenshilfe
           MYSQL_DATABASE: lebenshilfe_test
@@ -113,7 +116,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: "npm"
 
       - name: Install dependencies
@@ -198,10 +201,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
-    # GitHub starts the steps once both services report healthy.
+    # GitHub starts the steps once both services report healthy. The
+    # database is Percona Server 8.4, like production and the test job.
     services:
       mysql:
-        image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        image: percona/percona-server:8.4@sha256:b07e51c6f1875e52db619aca6cf2da877cadbc22185186396085ef51b3c657df
         env:
           MYSQL_ROOT_PASSWORD: e2e-root-password
           MYSQL_DATABASE: lebenshilfe_e2e
@@ -243,7 +247,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: "npm"
 
       - name: Install dependencies
@@ -298,7 +302,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: "npm"
 
       - name: Install dependencies
@@ -330,6 +334,13 @@ jobs:
 
       - name: Check the dependency graph is up to date
         run: node scripts/generate-dependency-graph.mjs --check
+
+      # Fails when CI could run another Node or database than production:
+      # .nvmrc, the Dockerfile, every setup-node step and package.json must
+      # name one Node major, and every database image the server and release
+      # series of production (named in docs-internal/ARCHITECTURE.md).
+      - name: Check that CI runs the Node and database that production runs
+        run: node scripts/check-runtime-versions.mjs
 
       - name: Build Application
         run: npm run build

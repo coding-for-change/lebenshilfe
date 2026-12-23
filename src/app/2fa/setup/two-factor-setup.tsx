@@ -1,13 +1,16 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { unstable_rethrow } from "next/navigation";
 import QRCode from "qrcode";
 
 import { authClient } from "@/lib/auth-client";
-import { prepareTwoFactorSetupAction } from "./actions";
+import {
+  confirmTwoFactorBackupCodesAction,
+  prepareTwoFactorSetupAction,
+} from "./actions";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -23,18 +26,23 @@ import { Input } from "@/components/ui/input";
 type Step = "password" | "verify" | "backup";
 
 type Props = {
-  /** The account has 2FA set up, as the page was last loaded. */
-  enrolled?: boolean;
+  /**
+   * The backup codes of a set-up the user has not confirmed yet, read on the
+   * server (ownTwoFactorSetup). Given, the set-up shows them, with the
+   * confirmation, whenever the page loads, until the user confirms.
+   */
+  backupCodes?: string[];
 };
 
-export function TwoFactorSetup({ enrolled = false }: Props) {
-  const router = useRouter();
+export function TwoFactorSetup({ backupCodes: savedCodes }: Props) {
   const [step, setStep] = useState<Step>("password");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [qrSvg, setQrSvg] = useState("");
   const [manualKey, setManualKey] = useState("");
-  const [backupCodes, setBackupCodes] = useState<string[]>([]);
+  // The codes the set-up just created, until the page brings them from the
+  // server: the same codes (verifying the app's code doesn't change them).
+  const [createdCodes, setCreatedCodes] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
@@ -69,7 +77,7 @@ export function TwoFactorSetup({ enrolled = false }: Props) {
 
     const { totpURI, backupCodes: codes } = result.data;
     setManualKey(/[?&]secret=([^&]+)/.exec(totpURI)?.[1] ?? "");
-    setBackupCodes(codes);
+    setCreatedCodes(codes);
     try {
       setQrSvg(
         await QRCode.toString(totpURI, { type: "svg", margin: 1, width: 220 }),
@@ -98,6 +106,12 @@ export function TwoFactorSetup({ enrolled = false }: Props) {
     setStep("backup");
   }
 
+  // The codes step: once the app's code is verified here, or whenever the
+  // server says the codes still wait for the confirmation (a reload, a new
+  // sign-in, AutoRefresh).
+  const showCodes = savedCodes !== undefined || step === "backup";
+  const backupCodes = savedCodes ?? createdCodes;
+
   function downloadCodes() {
     const payload = JSON.stringify(
       {
@@ -118,43 +132,22 @@ export function TwoFactorSetup({ enrolled = false }: Props) {
     URL.revokeObjectURL(url);
   }
 
-  function finish() {
-    router.push("/");
-    router.refresh();
-  }
-
-  // An account that has 2FA set up has nothing to set up: on to the start
-  // page, without the form. Except while this setup shows the backup codes
-  // it just created: once the code is verified the account counts as set
-  // up, and the page loads its data again (AutoRefresh, also when the admin
-  // comes back from saving the codes elsewhere). The codes stay until
-  // "Fertig".
-  const leave = enrolled && step !== "backup";
-  useEffect(() => {
-    if (leave) router.replace("/");
-  }, [leave, router]);
-
-  if (leave) {
-    return (
-      <Card className="border-border/60 shadow-xl">
-        <CardHeader className="gap-2 text-center">
-          <CardTitle className="text-2xl font-semibold tracking-tight">
-            Zwei-Faktor-Authentifizierung eingerichtet
-          </CardTitle>
-          <CardDescription className="text-sm">
-            Für Ihr Konto ist der zweite Faktor bereits eingerichtet.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button
-            asChild
-            className="h-11 w-full text-base font-medium"
-          >
-            <Link href="/">Weiter</Link>
-          </Button>
-        </CardContent>
-      </Card>
-    );
+  // "Fertig": the server records that the codes are saved, which finishes
+  // the set-up, and sends the user on to the start page.
+  async function finish() {
+    setStatus("loading");
+    setErrorMsg("");
+    try {
+      await runAction(confirmTwoFactorBackupCodesAction());
+    } catch (error) {
+      unstable_rethrow(error);
+      setErrorMsg(
+        error instanceof Error
+          ? error.message
+          : "Die Bestätigung ist fehlgeschlagen.",
+      );
+      setStatus("error");
+    }
   }
 
   return (
@@ -164,16 +157,18 @@ export function TwoFactorSetup({ enrolled = false }: Props) {
           Zwei-Faktor-Authentifizierung einrichten
         </CardTitle>
         <CardDescription className="text-sm">
-          {step === "password" &&
+          {!showCodes &&
+            step === "password" &&
             "Für Administrator-Konten ist ein zweiter Faktor erforderlich. Bestätigen Sie zunächst Ihr Passwort."}
-          {step === "verify" &&
+          {!showCodes &&
+            step === "verify" &&
             "Scannen Sie den QR-Code mit einer Authenticator-App (z. B. Google Authenticator, Aegis) und geben Sie den angezeigten Code ein."}
-          {step === "backup" &&
+          {showCodes &&
             "Bewahren Sie diese Wiederherstellungscodes sicher auf. Jeder Code funktioniert genau einmal."}
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {step === "password" && (
+        {!showCodes && step === "password" && (
           <form onSubmit={handleEnable}>
             <FieldGroup className="gap-6">
               <Field>
@@ -215,7 +210,7 @@ export function TwoFactorSetup({ enrolled = false }: Props) {
           </form>
         )}
 
-        {step === "verify" && (
+        {!showCodes && step === "verify" && (
           <div className="space-y-5">
             <div className="flex justify-center">
               {qrSvg ? (
@@ -277,7 +272,7 @@ export function TwoFactorSetup({ enrolled = false }: Props) {
           </div>
         )}
 
-        {step === "backup" && (
+        {showCodes && (
           <div className="space-y-5">
             <ul className="grid grid-cols-2 gap-2">
               {backupCodes.map((c) => (
@@ -319,10 +314,13 @@ export function TwoFactorSetup({ enrolled = false }: Props) {
                 gespeichert.
               </span>
             </label>
+            {status === "error" && (
+              <p className="text-center text-sm text-destructive">{errorMsg}</p>
+            )}
             <Button
               type="button"
               className="h-11 w-full text-base font-medium"
-              disabled={!saved}
+              disabled={!saved || status === "loading"}
               onClick={finish}
             >
               Fertig

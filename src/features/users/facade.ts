@@ -12,6 +12,7 @@ import {
   updateUserRole,
   resetUserTwoFactor,
   clearUnverifiedTwoFactor,
+  confirmTwoFactorBackupCodes,
   unlockUserTwoFactor,
   findAccountForDataExport,
 } from "./services";
@@ -81,6 +82,15 @@ export const UserFacade = {
   // by an interrupted setup so better-auth's enable() starts from a clean slate.
   async clearUnverifiedTwoFactor(userId: string) {
     return clearUnverifiedTwoFactor(userId);
+  },
+
+  /**
+   * The user confirms that they saved their backup codes, which finishes the
+   * 2FA set-up. Only their own account (the action passes the caller), and
+   * only with 2FA set up.
+   */
+  async confirmTwoFactorBackupCodes(actor: AuditActor, userId: string) {
+    return confirmTwoFactorBackupCodes(userId, actor);
   },
 
   async unlockTwoFactor(actor: AuditActor, userId: string) {

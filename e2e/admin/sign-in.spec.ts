@@ -15,8 +15,9 @@ import { fromBase32, totp, wrongTotp } from "../totp";
 // leads to the code; a wrong code keeps the admin there; the right one opens
 // the admin area. An admin who has not set up two-factor authentication yet
 // is sent to set it up before anything else, and gets in once it is set up.
-// The recovery codes stay on screen when the page loads its data again
-// before the admin is done with them.
+// The set-up is finished only once the admin confirms that the recovery codes
+// are saved: until then the same codes come back, when the page loads its
+// data again and after a full reload.
 
 /** Signs out through the account menu at the foot of the sidebar. */
 async function signOut(page: Page, email: string) {
@@ -105,6 +106,9 @@ test("an admin without two-factor authentication sets it up first and then gets 
   // the page loads its data again, now with 2FA set up, and the codes stay.
   const finish = page.getByRole("button", { name: "Fertig" });
   await expect(finish).toBeDisabled();
+  const codes = page.getByRole("listitem");
+  await expect(codes).toHaveCount(10);
+  const shown = await codes.allTextContents();
   const reloaded = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === "/2fa/setup" &&
@@ -113,10 +117,19 @@ test("an admin without two-factor authentication sets it up first and then gets 
   await comeBackToTheApp(page);
   expect((await reloaded).status()).toBe(200);
   await expect(page).toHaveURL("/2fa/setup");
-  await expect(
-    page.getByRole("button", { name: "Codes kopieren" }),
-  ).toBeVisible();
+  await expect(codes).toHaveText(shown);
   await expect(finish).toBeDisabled();
+
+  // A full reload (the phone closed the browser in the background, or the
+  // page was loaded anew): the same codes, still to be confirmed.
+  await page.reload();
+  await expect(page).toHaveURL("/2fa/setup");
+  await expect(codes).toHaveText(shown);
+  await expect(finish).toBeDisabled();
+  // The admin area stays closed until they are confirmed.
+  await page.goto("/admin");
+  await expect(page).toHaveURL("/2fa/setup");
+  await expect(codes).toHaveText(shown);
 
   // Then into the admin area.
   await page
@@ -132,12 +145,18 @@ test("an admin without two-factor authentication sets it up first and then gets 
   expect(
     await prisma.user.findUniqueOrThrow({
       where: { id: admin.id },
-      select: { twoFactorEnabled: true },
+      select: { twoFactorEnabled: true, twoFactorBackupCodesConfirmedAt: true },
     }),
-  ).toEqual({ twoFactorEnabled: true });
+  ).toEqual({
+    twoFactorEnabled: true,
+    twoFactorBackupCodesConfirmedAt: expect.any(Date),
+  });
 
-  // From now on the sign-in asks for the code.
+  // From now on the sign-in asks for the code, and the codes are not shown
+  // again.
   await signOut(page, NEW_ADMIN.email);
   await signIn(page, NEW_ADMIN.email);
   await enterTotpCode(page, key);
+  await page.goto("/2fa/setup");
+  await expect(page).toHaveURL("/admin");
 });

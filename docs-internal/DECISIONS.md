@@ -705,6 +705,14 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Honest and simpler: it reuses the resend that exists, where the generic error suggested that nothing was saved.
 - **Status:** Built in [#583] ([#435]).
 
+### The 2FA set-up ends only once the backup codes are confirmed as saved
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** Setting up 2FA counts as finished only once the user ticks "Ich habe die Wiederherstellungscodes an einem sicheren Ort gespeichert." and taps "Fertig". The server stores when (`twoFactorBackupCodesConfirmedAt` on the user, set by `confirmTwoFactorBackupCodesAction`, which confirms only the caller's own account and only once 2FA is on; audit record `TWO_FACTOR_BACKUP_CODES_CONFIRMED`, without the codes). Until then `/2fa/setup` shows the same codes again on every visit, read on the server for the signed-in account (a reload, the phone closing the browser in the background, a new sign-in), and `requireAdmin()`/`requireOwner()` send admins there. Once confirmed, the page sends the user on and never shows the codes again. New codes need a new confirmation: the timestamp is cleared when 2FA is set up anew, turned off, given new codes (Better Auth's endpoints, after a request that went through) or reset by an admin. Accounts that had 2FA set up before count as confirmed (the migration sets the timestamp). This replaces the browser-side rule of the first version of [#625], which kept the codes only while the page stayed open.
+- **Trade-off, seen and accepted:** until the codes are confirmed, whoever holds the signed-in session can see them again, without the password; never after. A refused request (a wrong password, a set-up of an account that has 2FA) does not clear the confirmation, so it can't bring old codes back.
+- **Why:** On a phone the browser can be closed in the background while the admin saves the codes in their password manager, and the codes were then lost for good. An admin who never confirmed may not have them.
+- **Status:** Built in [#625].
+
 ## 8. Data protection
 
 ### Data-subject export for the Hauptadmin
@@ -988,7 +996,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
   - Rows, and anything else with state, are keyed by the id of the record they show, never by their place in a list. "Vertretung eintragen" in Handlungsbedarf names the child and the day it books for.
   - Data from the server is compared by value (ids, versions, times), not by object identity.
   - A signature covers what was shown when the signature pad opened. The dialog keeps those entries with their versions and sends them; the server refuses when they are no longer exactly the entries to sign, and the dialog shows the new ones ("Änderungen bestätigen", the month's hand-over).
-  - A page doesn't send the user away from a step they are still in: the 2FA setup keeps the backup codes on screen until "Fertig", also once the account counts as set up.
+  - A page doesn't send the user away from a step they are still in: the 2FA setup shows the backup codes until the user confirms them with "Fertig", also after a full reload ("The 2FA set-up ends only once the backup codes are confirmed as saved").
 - **Why:** The iOS home-screen app has no reload button, and iOS freezes it in the background, so the page loads its data again by itself. On a phone that happens every time the user comes back from another app (WhatsApp, the password manager) and every 60 s, also while they type or sign. Before, a refresh could reset typed times, move an open "Vertretung eintragen" to another child, let a signature cover an entry nobody had seen, and take the 2FA backup codes away before they were saved.
 - **Status:** Built in [#625] for Handlungsbedarf, "Änderungen bestätigen", the hand-over and the 2FA setup. The create wizards (each opening starts afresh through a key) and the entry form's Stundenplan times are in [#621] and its follow-up, as are the pool details and the detail editors. Not covered yet: a refresh that fails (offline, a server error, or the first refresh after a deploy) makes Next.js reload the whole page, which loses every open form; the options are listed in [#625].
 

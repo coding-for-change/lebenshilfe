@@ -63,6 +63,9 @@ async function createUser(
       emailVerified: true,
       role,
       twoFactorEnabled,
+      // Set up 2FA counts as finished: the backup codes are confirmed as
+      // saved.
+      twoFactorBackupCodesConfirmedAt: twoFactorEnabled ? new Date() : null,
       accounts: {
         create: {
           id: randomUUID(),

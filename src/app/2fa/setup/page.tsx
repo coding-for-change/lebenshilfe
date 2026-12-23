@@ -1,16 +1,20 @@
+import { redirect } from "next/navigation";
 import Image from "next/image";
 
-import { requireAuth } from "@/lib/auth-guards";
+import { ownTwoFactorSetup } from "@/lib/two-factor-setup";
 import { TwoFactorSetup } from "./two-factor-setup";
 
+// The backup codes are read for each request and never cached.
+export const dynamic = "force-dynamic";
+
 export default async function TwoFactorSetupPage() {
-  const user = await requireAuth();
-  // An account that has 2FA set up has nothing to set up here. The setup
-  // sends it on to the start page itself, as only it knows whether it is
-  // showing the backup codes it just created: the page loads its data again
-  // while it is open (AutoRefresh), and a redirect here would take the codes
-  // away before they were saved. Admins without 2FA are still sent here by
-  // requireAdmin() and requireOwner().
+  // The set-up is finished once the user confirmed that they saved the
+  // backup codes (decided 2026-12-23). Until then this page shows the same
+  // codes again, whenever it loads: a reload, a new sign-in, or AutoRefresh
+  // while it is open. requireAdmin() and requireOwner() send admins here
+  // until then.
+  const setup = await ownTwoFactorSetup();
+  if (setup.step === "done") redirect("/");
 
   return (
     <div className="relative flex min-h-svh flex-col items-center justify-center p-6 md:p-10">
@@ -35,7 +39,9 @@ export default async function TwoFactorSetupPage() {
             className="h-14 w-auto drop-shadow-lg"
           />
         </div>
-        <TwoFactorSetup enrolled={Boolean(user.twoFactorEnabled)} />
+        <TwoFactorSetup
+          backupCodes={setup.step === "confirm" ? setup.backupCodes : undefined}
+        />
       </div>
     </div>
   );

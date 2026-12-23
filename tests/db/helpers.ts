@@ -196,7 +196,10 @@ export async function createUser(
       name: overrides.name ?? `${role} ${id.slice(0, 6)}`,
       email: overrides.email ?? `${id}@example.test`,
       role,
+      // Admins have 2FA set up, with the backup codes confirmed as saved.
       twoFactorEnabled: role !== Role.SCHOOL_ASSISTANT,
+      twoFactorBackupCodesConfirmedAt:
+        role !== Role.SCHOOL_ASSISTANT ? new Date() : null,
     },
   });
   return {
@@ -205,6 +208,7 @@ export async function createUser(
     email: user.email,
     role: user.role,
     twoFactorEnabled: user.twoFactorEnabled,
+    twoFactorBackupCodesConfirmedAt: user.twoFactorBackupCodesConfirmedAt,
   };
 }
 

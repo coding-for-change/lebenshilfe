@@ -57,13 +57,24 @@ vi.mock("next/navigation", () => ({
 
 type Guard = () => Promise<unknown>;
 
-function signedIn(role: Role | string | null, twoFactorEnabled: boolean) {
+/**
+ * Signs in a user. With 2FA, the backup codes count as confirmed unless
+ * `codesConfirmed` is false.
+ */
+function signedIn(
+  role: Role | string | null,
+  twoFactorEnabled: boolean,
+  { codesConfirmed = twoFactorEnabled } = {},
+) {
   const user = {
     id: "user-1",
     name: "Test Person",
     email: "person@example.test",
     role,
     twoFactorEnabled,
+    twoFactorBackupCodesConfirmedAt: codesConfirmed
+      ? new Date("2026-12-23T10:00:00.000Z")
+      : null,
   };
   mocks.getSession.mockResolvedValue({ session: { id: "s-1" }, user });
   return user;
@@ -132,6 +143,22 @@ describe("auth guards", () => {
     },
   );
 
+  // The set-up is finished only once the backup codes are confirmed as
+  // saved (decided 2026-12-23): until then the set-up shows them again.
+  it.each([Role.ADMIN, Role.OWNER])(
+    "requireAdmin sends a %s with 2FA whose backup codes are not confirmed to the 2FA set-up",
+    async (role) => {
+      signedIn(role, true, { codesConfirmed: false });
+      expect(await redirectOf(requireAdmin)).toEqual(TWO_FACTOR_SETUP);
+    },
+  );
+
+  it("requireAdmin and requireOwner don't take confirmed codes for 2FA", async () => {
+    signedIn(Role.OWNER, false, { codesConfirmed: true });
+    expect(await redirectOf(requireAdmin)).toEqual(TWO_FACTOR_SETUP);
+    expect(await redirectOf(requireOwner)).toEqual(TWO_FACTOR_SETUP);
+  });
+
   it.each([Role.ADMIN, Role.OWNER])(
     "requireAdmin returns a %s with 2FA",
     async (role) => {
@@ -150,8 +177,10 @@ describe("auth guards", () => {
     },
   );
 
-  it("requireOwner sends a Hauptadmin without 2FA to the set-up and returns one with 2FA", async () => {
+  it("requireOwner sends a Hauptadmin without 2FA, or with codes not confirmed, to the set-up and returns one with 2FA", async () => {
     signedIn(Role.OWNER, false);
+    expect(await redirectOf(requireOwner)).toEqual(TWO_FACTOR_SETUP);
+    signedIn(Role.OWNER, true, { codesConfirmed: false });
     expect(await redirectOf(requireOwner)).toEqual(TWO_FACTOR_SETUP);
 
     const user = signedIn(Role.OWNER, true);

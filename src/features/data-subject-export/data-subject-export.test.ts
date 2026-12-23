@@ -94,6 +94,7 @@ function personSource(): PersonExportSource {
     role: "SCHOOL_ASSISTANT",
     emailVerified: true,
     twoFactorEnabled: false,
+    twoFactorBackupCodesConfirmedAt: null,
     banned: false,
     banReason: null,
     banExpires: null,
@@ -546,6 +547,7 @@ describe("person export: data.json", () => {
       rolle: "SCHOOL_ASSISTANT",
       rolleBezeichnung: "Schulbegleiter",
       zweiFaktorAnmeldungAktiv: false,
+      wiederherstellungscodesGespeichertAm: null,
       angelegtAm: "2026-01-05T10:00:00.000Z",
     });
     expect(data.aktiveSitzungen).toEqual([

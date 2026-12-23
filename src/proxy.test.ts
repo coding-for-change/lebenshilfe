@@ -59,6 +59,8 @@ describe("proxy", () => {
     expect(runsOn("/admin/children")).toBe(true);
     expect(runsOn("/onboard?token=abc")).toBe(true);
     expect(runsOn("/api/auth/get-session")).toBe(false);
+    // The container healthcheck asks it without a login.
+    expect(runsOn("/api/health")).toBe(false);
     expect(runsOn("/_next/static/chunks/main.js")).toBe(false);
     expect(runsOn("/logo.png")).toBe(false);
     expect(runsOn("/admin", { "next-router-prefetch": "1" })).toBe(false);

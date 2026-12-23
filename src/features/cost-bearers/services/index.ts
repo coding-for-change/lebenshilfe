@@ -6,7 +6,9 @@ import type { Prisma } from "@/generated/prisma";
 export type CostBearerRecord = Prisma.KostentraegerGetPayload<object>;
 
 export async function listKostentraeger() {
-  return prisma.kostentraeger.findMany({ orderBy: { name: "asc" } });
+  return prisma.kostentraeger.findMany({
+    orderBy: [{ name: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+  });
 }
 
 export async function findKostentraegerById(id: string) {

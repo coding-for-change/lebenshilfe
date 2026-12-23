@@ -127,6 +127,37 @@ describe("WeeklyPlanDialog", () => {
     );
   });
 
+  it("keeps an edited weekday when the date changes, and takes the others from the plan then", async () => {
+    // The Tuesday changes on 15 January, in between.
+    const tuesday: PlanVersion = {
+      id: "jan-1",
+      weekday: 1,
+      validFrom: "2027-01-15",
+      blocks: [block("t", 1, "10:00", "14:00")],
+    };
+    const { user } = renderDialog([...SEPTEMBER, tuesday]);
+
+    fireEvent.change(screen.getByLabelText("Montag Beginn"), {
+      target: { value: "07:30" },
+    });
+    fireEvent.change(screen.getByLabelText("Gültig ab"), {
+      target: { value: "2027-02-01" },
+    });
+    expect(times("Montag")).toEqual(["07:30", "12:00"]);
+    expect(times("Dienstag")).toEqual(["10:00", "14:00"]);
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(actions.saveWeeklyPlanAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        validFrom: "2027-02-01",
+        blocks: [
+          { weekday: 0, startTime: "07:30", endTime: "12:00" },
+          { weekday: 1, startTime: "10:00", endTime: "14:00" },
+        ],
+      }),
+    );
+  });
+
   it("saves every block with its weekday from the chosen date on", async () => {
     const { user, onSaved, onOpenChange } = renderDialog();
 
@@ -208,7 +239,7 @@ describe("WeeklyPlanDialog", () => {
     );
   });
 
-  it("shows the plan in effect on a new date until a block is changed", async () => {
+  it("shows the plan in effect on a new date, except for a weekday that was changed", async () => {
     const { user } = renderDialog();
 
     fireEvent.change(screen.getByLabelText("Gültig ab"), {
@@ -219,12 +250,12 @@ describe("WeeklyPlanDialog", () => {
     // The February plan has a Saturday block, so the weekend unfolds.
     expect(times("Samstag")).toEqual(["09:00", "10:00"]);
 
-    // Once a block is changed, another date keeps the changes.
+    // A changed weekday keeps its changes on another date; the others follow.
     await user.click(addButton(2));
     fireEvent.change(screen.getByLabelText("Gültig ab"), {
       target: { value: "2026-12-07" },
     });
-    expect(times("Montag")).toEqual(["09:00", "11:00"]);
+    expect(times("Montag")).toEqual(["08:00", "12:00"]);
     expect(times("Mittwoch")).toEqual(["08:00", "13:00"]);
   });
 

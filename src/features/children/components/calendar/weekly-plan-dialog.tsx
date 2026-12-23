@@ -87,10 +87,10 @@ export function WeeklyPlanDialog({
   const [days, setDays] = useState<EditBlock[][]>(() =>
     blocksByWeekday(versions, today),
   );
-  // Until the admin edits a block, the blocks follow "Gültig ab": they show
+  // Until the admin edits a weekday, its blocks follow "Gültig ab": they show
   // the plan in effect on that date, so a save never copies another
   // version's blocks over it by accident.
-  const [dirty, setDirty] = useState(false);
+  const [edited, setEdited] = useState<ReadonlySet<number>>(new Set());
   const [showWeekend, setShowWeekend] = useState(
     () => days[5].length > 0 || days[6].length > 0,
   );
@@ -118,14 +118,16 @@ export function WeeklyPlanDialog({
   }, [open, childId, validFrom]);
 
   function update(weekday: number, next: EditBlock[]) {
-    setDirty(true);
+    setEdited((prev) => new Set(prev).add(weekday));
     setDays((prev) => prev.map((d, i) => (i === weekday ? next : d)));
   }
 
   function changeValidFrom(next: string) {
     setValidFrom(next);
-    if (!dirty && next) {
-      const reloaded = blocksByWeekday(versions, next);
+    if (next) {
+      const reloaded = blocksByWeekday(versions, next).map((blocks, weekday) =>
+        edited.has(weekday) ? days[weekday] : blocks,
+      );
       setDays(reloaded);
       if (reloaded[5].length > 0 || reloaded[6].length > 0) {
         setShowWeekend(true);

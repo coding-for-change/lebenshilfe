@@ -96,4 +96,4 @@ flowchart LR
 | `list-own-entries`                   | `timesheet`, `vertretung-requests`                                                                                | —                             | —                  | —                                                 |
 | `resend-school-assistant-invitation` | `invitations`, `school-assistants`                                                                                | —                             | —                  | —                                                 |
 
-Features whose facade no use case calls (server actions may still call them): `cost-bearers`, `handlungsbedarf`, `holiday-plans`, `kostentraeger-export`, `pools`, `schools`, `workshops`.
+Features whose facade no use case calls (server actions may still call them): `cost-bearers`, `handlungsbedarf`, `health-check`, `holiday-plans`, `kostentraeger-export`, `pools`, `schools`, `workshops`.

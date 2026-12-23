@@ -29,7 +29,7 @@ You must strictly adhere to these four layers. Imports may only flow downward.
 ```text
 src/
 ├── app/                  # ROUTING: Pages, Layouts, and API Route handlers.
-│   ├── api/              # External-only endpoints (Webhooks, etc.).
+│   ├── api/              # External-only endpoints: Better Auth (auth/), the health check (health/).
 │   └── (routes)/         # UI Routes. Minimal logic. Calls Use Cases/Facades.
 ├── use-cases/            # GLOBAL ORCHESTRATORS: Cross-feature logic.
 ├── features/             # BOUNDED CONTEXTS: Domain-specific modules.
@@ -139,6 +139,18 @@ What the server writes to its output reaches the log collector. It says what hap
   - A stack frame's function name comes from the code, but can be data where code names a function from it.
 - **In the browser** the logger writes to the browser's console only, on the person's own device; the formatters and the console guard apply on the server.
 
+## Health check (`src/app/api/health/route.ts`)
+
+The container healthcheck asks `GET /api/health` whether the app can reach its database.
+
+- **The answer.** `200` with the body `ok` when one trivial query (`SELECT 1`) through the app's Prisma client answers within 3 seconds, `503` with `error` otherwise. Nothing else: no error text, version or timing. `HEAD` gets the same status without a body (Next.js answers it with `GET`).
+- **Layers.** Only feature services may import `@/lib/prisma` (see "What lint enforces"), so the query is the service `pingDatabase` of the feature `health-check`, and `HealthCheckFacade.isDatabaseReachable()` holds the timeout and the log lines. The route turns its yes or no into the response.
+- **The timeout.** A Prisma query can't be cancelled, so the facade races it against a 3-second timer (`DATABASE_CHECK_TIMEOUT_MS`) and clears the timer when the query wins. A query that answers after the timer is ignored, and its late failure is handled, never an unhandled rejection. It keeps its pooled connection until the database answers: Prisma sets no time limit on a query over a connection that is already open. So a hanging database can hold every pooled connection (the app's own requests share the pool); further checks then wait for Prisma's pool timeout, and each still answers `503` after 3 seconds. The number of waiting checks stays bounded by the pool size.
+- **Never cached.** `export const dynamic = "force-dynamic"` keeps `next build` from prerendering the route, and every answer has `Cache-Control: no-store`.
+- **No login, no rate limit.** The route reads no session, and `src/proxy.ts`, which sets the Content Security Policy, doesn't run on `/api` (its matcher; `src/proxy.test.ts` checks `/api/health`). Better Auth's rate limits count only requests to its own endpoints under `/api/auth`, so the healthcheck neither counts against them nor is limited by them.
+- **Logs.** A failure is logged as `[health-check] the database check failed` with the error as every error is written (see "Server logs": name and code, never the message, which for Prisma names the database host), or as `[health-check] the database did not answer in time` with `timeoutMs`. A healthy answer writes nothing.
+- **Tests.** `src/app/api/health/route.test.ts` runs route, facade and service with the Prisma call mocked (an error, a hang, a late failure, a real client that can't connect); `tests/db/health-check.test.ts` answers against the test database.
+
 ## What lint enforces
 
 `npm run lint` checks the layers with `eslint-plugin-boundaries` (`eslint.config.mjs`), plus a second check on the import text (`no-restricted-imports`). `tests/lint/boundaries.test.ts` proves each rule with a fixture. In plain words:
@@ -162,3 +174,15 @@ Open exceptions, allowed for now:
 ## Dependency graph
 
 [`architecture/dependency-graph.md`](architecture/dependency-graph.md) shows which use cases call which feature facades, which other feature files (such as `schemas.ts`) and database modules in `src/lib` they import, and which use cases call each other. It is generated from the imports in `src/use-cases/`: after changing a use case's imports or adding a feature, run `npm run docs:graph` and commit the result. CI runs `node scripts/generate-dependency-graph.mjs --check` and fails when the file is out of date.
+
+## Runtime versions (CI, `scripts/check-runtime-versions.mjs`)
+
+CI tests what production runs: the same Node major, and the same database server in the same release series (DECISIONS.md, "CI tests what production runs").
+
+Production database: Percona Server 8.4
+
+- **The production database** runs outside this repository, so the line above names it, and the check reads it. Change it when production's database changes, in the same pull request as the images below.
+- **Node.** Production runs the image of the `Dockerfile` (`FROM node:26-alpine`, pinned by digest, which Dependabot updates). `.nvmrc` names the same major for everything else: every `actions/setup-node` step in `.github/workflows/` reads it (`node-version-file: .nvmrc`), and so does `nvm use` on a developer's machine. `@types/node` has that major too, so the code cannot use an API that production lacks; an `engines.node` in `package.json` would have to start at it.
+- **The Dockerfile's stages.** Production runs the last stage, so the check requires it to start from a `node:` image with the major of `.nvmrc`, itself or through an earlier stage it builds on (`FROM builder AS runner`). Every other `node:` image in the file needs that major too, because those stages install the dependencies and build the app. Earlier stages may start from other images, such as `alpine` for a helper; the check cannot tell which Node such an image has, so it doesn't compare them, and the last stage must not start from one (a distroless `nodejs22` image, or Alpine with `apk add nodejs`). A `FROM` line the check cannot read fails and names the line: an image from a build argument (`FROM ${NODE}`), a line split with `\`, or a comment after it.
+- **Database.** The MySQL services of the CI test and e2e jobs, the local database (`docker-compose.yml`) and the browser tests' own database (`e2e/env.ts`) run `percona/percona-server:8.4`, pinned by digest. The database tests' throwaway database runs the image of the CI test job (`tests/test-database-container.ts` reads it from `ci.yml`).
+- **The check** runs as the last step of the `dependency-audit` job, which `scripts/check-dependency-policy.mjs` freezes. The audit, test and e2e jobs take their Node from `.nvmrc`, and this step holds `.nvmrc` to production, so it is frozen with them: a pull request that removes it, moves it to another job, or changes its command, shell or conditions fails, also when it changes the canonical copy the same way. It is plain Node and needs no install. It compares the Node major and the database's server and release series (8.0 and 8.4 are different long-term releases of MySQL), not digests or patch versions, so Dependabot's digest updates pass. A new major fails until every place has it: when Dependabot proposes `node:28-alpine` in the Dockerfile, `.nvmrc` and `@types/node` change to 28 in the same pull request. A Node major then needs no change to the frozen CI jobs; another database image in the test and e2e jobs does, with a recorded approval (DECISIONS.md, "Neutral changes to a frozen job need a recorded approval").

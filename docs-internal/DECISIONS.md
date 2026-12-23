@@ -866,7 +866,14 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-22 (first decided 2026-12-19)
 - **Decision:** A change to a frozen CI job that is neither stricter nor weaker, such as another Node or MySQL version or a renamed step, goes through a recorded approval, the same way as npm overrides and loosened action guards. It is recorded in `.github/ci-job-changes.json`, one entry per changed line of the test or e2e job, with the reason, who approved it and the day, in the pull request that makes the change; the entry stays as the record for as long as the job has that line. An approval changes the value of a line, and one key: a setup-node step's `node-version:` may become `node-version-file: .nvmrc`, and never back (see "CI tests what production runs"). The dependency audit job's check has no approvals file, so its canonical copy may make that one change on its own. A line added, removed or moved, any other key, a new line that the job has on another line too or had before the change (an entry names its line only by its text, so it must be the only one), the commands, shells, conditions and actions of the steps, a value that YAML could read as more than that line's value (no value, an alias such as `*runner`, or a quote that does not close on its line), and the "All required CI passed" job still have no route. Changed 2026-12-22: no key could change before.
 - **Why:** Before, such a change had no route except changing how the check compares. The key change lets the frozen jobs read the Node version from `.nvmrc`, which an approval of a value could not allow.
-- **Status:** Built in [#544]; the key change in [#595]. The first use (Percona Server 8.4 and the Node version from `.nvmrc` in CI) comes in its own pull request, after the route is merged: the base branch's copy of the check runs on every pull request that changes the check, and it allows only the routes it knows. See [AGENTS.md], section 7.
+- **Status:** Built in [#544]; the key change in [#595], in a pull request of its own before its first use: the base branch's copy of the check runs on every pull request that changes the check, and it allows only the routes it knows. First used in [#596], for Percona Server 8.4 and the Node version from `.nvmrc` in CI. See [AGENTS.md], section 7.
+
+### CI tests what production runs
+
+- **Date:** 2026-12-22 (decided by the developer; the check in the frozen audit job 2026-12-23)
+- **Decision:** Every CI job runs the Node major and the database that production runs, and a check keeps them from drifting apart again. `.nvmrc` names the Node major; every `actions/setup-node` step reads it (`node-version-file: .nvmrc`), and the `Dockerfile` keeps its own pinned image with the same major. Production runs the Dockerfile's last stage, so that stage must start from a `node:` image with that major, itself or through an earlier stage; earlier stages may start from other images, which the check does not compare, and a `FROM` it cannot read (such as `FROM ${NODE}`) fails. The database is Percona Server 8.4, as in production: the CI test and e2e jobs, the local `docker-compose.yml`, the database tests' throwaway database and the browser tests' own database run the same pinned `percona/percona-server:8.4` image. `scripts/check-runtime-versions.mjs` fails when one of them has another Node major, or another database server or release series than the line in [ARCHITECTURE.md] names for production (8.0 and 8.4 count as different releases). A Dependabot update to `node:28-alpine` fails until `.nvmrc` and `@types/node` say 28 too. The check runs as the last step of the frozen `dependency-audit` job, added as a stricter change with its canonical copy, so it is part of the floor: the frozen audit, test and e2e jobs take their Node from `.nvmrc`, so the step that holds `.nvmrc` to production must not be one that a pull request can drop or weaken unnoticed, as a step of the lint job could be.
+- **Why:** CI tested on Node 22 and MySQL 8.0 while production ran Node 26 and Percona Server 8.4, so a test could pass on versions that production doesn't run.
+- **Status:** Built in [#596], after the key-change route of "Neutral changes to a frozen job need a recorded approval" ([#595]). See [ARCHITECTURE.md], "Runtime versions".
 
 ### `skipIf` and `runIf` stay refused
 
@@ -1050,6 +1057,15 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Unreachable code still has to be kept tested and changed: [#566] changed and tested `EventFormAssignment` although no admin could open it.
 - **Status:** Built in [#567].
 
+## 10. Operations
+
+### The container healthcheck asks the database
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** The app answers `GET /api/health` without a login: `200` with `ok` when one trivial database query (`SELECT 1`) answers within 3 seconds, `503` with `error` otherwise. The answer says nothing else (no error text, version or timing) and is never cached. A failure is logged with the error's name and code, never its message. The container healthcheck switches from `/` to `/api/health` once this is deployed. How it works: [ARCHITECTURE.md], "Health check".
+- **Why:** The container healthcheck asks only `/`, which never touches the database, so a broken database connection still counts as healthy.
+- **Status:** Built in [#590]; the healthcheck's switch to `/api/health` follows in the infrastructure after the deploy.
+
 [AGENTS.md]: ../AGENTS.md
 [ARCHITECTURE.md]: ARCHITECTURE.md
 [#47]: https://github.com/coding-for-change/lebenshilfe/pull/47
@@ -1191,5 +1207,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#587]: https://github.com/coding-for-change/lebenshilfe/issues/587
 [#588]: https://github.com/coding-for-change/lebenshilfe/pull/588
 [#589]: https://github.com/coding-for-change/lebenshilfe/issues/589
+[#590]: https://github.com/coding-for-change/lebenshilfe/pull/590
 [#595]: https://github.com/coding-for-change/lebenshilfe/pull/595
+[#596]: https://github.com/coding-for-change/lebenshilfe/pull/596
 [#599]: https://github.com/coding-for-change/lebenshilfe/pull/599

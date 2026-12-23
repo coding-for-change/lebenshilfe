@@ -202,7 +202,7 @@ export const TESTS_JOB_CANONICAL = `  ${TESTS_JOB}:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        image: percona/percona-server:8.4@sha256:b07e51c6f1875e52db619aca6cf2da877cadbc22185186396085ef51b3c657df
         env:
           MYSQL_ROOT_PASSWORD: lebenshilfe
           MYSQL_DATABASE: lebenshilfe_test
@@ -223,7 +223,7 @@ export const TESTS_JOB_CANONICAL = `  ${TESTS_JOB}:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: "npm"
       - name: Install dependencies
         run: npm ci
@@ -292,7 +292,7 @@ export const E2E_JOB_CANONICAL = `  ${E2E_JOB}:
     timeout-minutes: 15
     services:
       mysql:
-        image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        image: percona/percona-server:8.4@sha256:b07e51c6f1875e52db619aca6cf2da877cadbc22185186396085ef51b3c657df
         env:
           MYSQL_ROOT_PASSWORD: e2e-root-password
           MYSQL_DATABASE: lebenshilfe_e2e
@@ -324,7 +324,7 @@ export const E2E_JOB_CANONICAL = `  ${E2E_JOB}:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: "npm"
       - name: Install dependencies
         run: npm ci

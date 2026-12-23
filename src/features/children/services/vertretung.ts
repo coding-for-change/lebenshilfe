@@ -31,7 +31,13 @@ export async function listVertretungenForUserAsSubstitute(
         },
       },
     },
-    orderBy: { date: "asc" },
+    // The start page shows a day's Vertretungen in this order.
+    orderBy: [
+      { date: "asc" },
+      { startTime: "asc" },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
   });
 }
 

@@ -3,7 +3,9 @@ import "server-only";
 import { prisma, type Db } from "@/lib/prisma";
 
 export async function listWorkshops() {
-  return prisma.workshop.findMany({ orderBy: { createdAt: "desc" } });
+  return prisma.workshop.findMany({
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  });
 }
 
 export async function findWorkshopById(id: string) {

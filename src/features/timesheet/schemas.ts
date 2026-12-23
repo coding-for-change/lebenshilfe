@@ -156,8 +156,9 @@ export const ConfirmWorkEventsSchema = z.object({
 export type ConfirmWorkEventsInput = z.infer<typeof ConfirmWorkEventsSchema>;
 
 // INDIRECT entry created by free-text child name. The SB types the child's
-// name (same UX as a Vertretung free-text entry). Server resolves it via
-// exact match and rejects if no child is found.
+// name (same UX as a Vertretung free-text entry). The name of a child the SB
+// supports or covers that day is saved at once; any other name goes to the
+// admin's queue (src/use-cases/create-indirect-event-by-name.ts).
 export const CreateIndirectByNameSchema = z
   .object({
     childNameText: childNameTextSchema,

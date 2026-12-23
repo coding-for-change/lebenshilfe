@@ -19,10 +19,12 @@ import type { CreateEventInput } from "@/features/timesheet/schemas";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import type { AuditActor } from "@/lib/audit";
 
-// The actor is the Schulbegleiter writing their own entry.
+// The actor is the Schulbegleiter writing their own entry. `options` are
+// set by server code only, never by the browser (TimesheetFacade.createEvent).
 export async function createTimesheetEvent(
   actor: AuditActor,
   input: CreateEventInput,
+  options: { sharedName?: boolean } = {},
 ) {
   const { userId } = actor;
   // Validate cross-feature access for WORK events before creating anything.
@@ -47,5 +49,5 @@ export async function createTimesheetEvent(
     if (childId) await ChildrenFacade.assertChildExists(childId);
   }
 
-  return TimesheetFacade.createEvent(actor, input);
+  return TimesheetFacade.createEvent(actor, input, options);
 }

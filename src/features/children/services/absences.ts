@@ -23,7 +23,8 @@ export async function listAbsencesForChildrenInRange(
       childId: { in: childIds },
       date: { gte: from, lte: to },
     },
-    orderBy: { date: "asc" },
+    // Several children's sick days of a day in the order they were reported.
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 }
 

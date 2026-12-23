@@ -10,7 +10,6 @@ import {
   Palmtree,
   Plus,
   Stethoscope,
-  TriangleAlert,
   UserCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -44,6 +43,7 @@ import type {
   VertretungDay,
 } from "./timesheet-shell";
 import { childIdsForDate } from "../weekday";
+import { NAME_CHECKED_BY_ADMIN } from "../name-check";
 import type { AssignmentsByWeekday } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
 import {
@@ -76,18 +76,20 @@ type Props = {
   pendingIndirectRequests?: PendingIndirectRequestItem[];
 };
 
-// Shown on free-text entries whose name has not yet been matched to a child.
-function UnassignedNotice() {
+// Shown on an entry by a typed name until an admin has dealt with it. It
+// reads the same for every typed name, whether or not it is the name of a
+// child (decided 2026-12-23).
+function AdminCheckNotice() {
   return (
     <div className="mt-3 flex gap-2 rounded-md border border-amber-300 bg-amber-100/60 p-2.5 text-xs text-amber-900">
-      <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+      <Clock className="mt-0.5 size-4 shrink-0" />
       <div>
-        <p className="font-medium">Noch keinem Kind zugeordnet</p>
+        <p className="font-medium">{NAME_CHECKED_BY_ADMIN}</p>
         <p className="mt-0.5">
-          Der eingegebene Name konnte keinem Kind zugeordnet werden. Bitte
-          löschen Sie ihn und erstellen Sie den Eintrag mit dem korrekten Namen
-          neu, oder warten Sie, bis ein Admin ihn zuordnet. Bis dahin lässt sich
-          der Monat nicht an die Lehrkraft übergeben.
+          Die Verwaltung prüft den eingegebenen Namen und ordnet den Eintrag
+          einem Kind zu. Bis dahin lässt sich der Monat nicht an die Lehrkraft
+          übergeben. Haben Sie sich beim Namen vertippt, löschen Sie den Eintrag
+          und erfassen Sie ihn neu.
         </p>
       </div>
     </div>
@@ -619,7 +621,7 @@ export function TabDay({
                 Löschen
               </Button>
             </div>
-            <UnassignedNotice />
+            <AdminCheckNotice />
           </Card>
         ))}
 
@@ -652,7 +654,7 @@ export function TabDay({
               Löschen
             </Button>
           </div>
-          <UnassignedNotice />
+          <AdminCheckNotice />
         </Card>
       ))}
 

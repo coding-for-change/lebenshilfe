@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/lib/action-result";
@@ -151,6 +151,42 @@ describe("SchoolAssistantWizard: the page loads its data again", () => {
     expect(screen.getByLabelText(/^Name/)).toHaveValue("Erika Beispiel");
     expect(screen.getByLabelText(/^E-Mail/)).toHaveValue(
       "erika.beispiel@example.test",
+    );
+  });
+
+  // Another admin created a workshop while the wizard was open: it shows up
+  // with the new data, and can be ticked and saved like the others.
+  it("lets the admin tick a workshop that came with the new data, and sends it", async () => {
+    createSchoolAssistant.mockClear();
+    const user = userEvent.setup();
+    const view = render(wizard(workshops()));
+    await user.type(screen.getByLabelText(/^Name/), "Erika Beispiel");
+    await user.type(
+      screen.getByLabelText(/^E-Mail/),
+      "erika.beispiel@example.test",
+    );
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+
+    view.rerender(
+      wizard([
+        ...workshops(),
+        { id: "workshop-2", name: "Autismus Basics", description: null },
+      ]),
+    );
+    const added = screen.getByRole("checkbox", { name: /Autismus Basics/ });
+    await user.click(added);
+    expect(added).toBeChecked();
+    fireEvent.change(screen.getByLabelText("Teilnahmedatum"), {
+      target: { value: "2026-11-20" },
+    });
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await user.click(screen.getByRole("button", { name: "Einladung senden" }));
+
+    expect(createSchoolAssistant).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workshops: [{ workshopId: "workshop-2", attendedOn: "2026-11-20" }],
+      }),
     );
   });
 });

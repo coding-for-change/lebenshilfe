@@ -55,12 +55,19 @@ Laufzeit-Secrets liegen in infra-v2.
 
 ## Daten bleiben erhalten
 
-Bei jedem Containerstart, also bei jedem Deploy und jedem Neustart, laufen die
-Migrationen (`prisma migrate deploy`), dann der Platzhalter
-`scripts/seed-demo.ts` (er schreibt nichts, siehe unten), dann startet der
-Server. Kein Schritt legt Daten an, ändert sie oder löscht sie: Konten, Kinder,
-Einträge, alles bleibt genau so, wie es ist. Nur Migrationen ändern das Schema,
-wie in der Produktion.
+Die Demo startet mit dem Startbefehl des Images selbst (`CMD` im
+`Dockerfile`); infra-v2 überschreibt ihn nicht:
+
+```sh
+node node_modules/prisma/build/index.js migrate deploy && exec node server.js
+```
+
+Bei jedem Containerstart, also bei jedem Deploy und jedem Neustart, laufen nur
+die Migrationen (`prisma migrate deploy`), dann startet der Server. Kein Schritt
+legt Daten an, ändert sie oder löscht sie: Konten, Kinder, Einträge, alles
+bleibt genau so, wie es ist. Nur Migrationen ändern das Schema, wie in der
+Produktion. Der Startbefehl hat keinen Seed-Schritt, und das Image hat weder
+npm noch npx.
 
 Es gibt kein Zurücksetzen: weder einen Schalter in der App noch einen Schritt im
 Start, der die Datenbank leert oder neu füllt. Konten entstehen nur über die Einladung
@@ -69,34 +76,6 @@ Leitungskonten brauchen 2FA (`src/lib/auth-guards.ts`).
 
 Der Beispieldatensatz der früheren Demo liegt nur noch auf anderen Branches
 (`demo-seed-pools`, `demo-infra-v2`), nicht auf dem Demo-Branch.
-
-## Der Platzhalter `scripts/seed-demo.ts`
-
-Der Startbefehl der Demo in infra-v2 ruft noch einen Seed-Schritt auf:
-
-```sh
-npx prisma migrate deploy && ALLOW_DEMO_SEED=true RATE_LIMIT_ENABLED=false npx -y tsx scripts/seed-demo.ts && exec node server.js
-```
-
-Damit dieser Befehl weiter funktioniert, gibt es `scripts/seed-demo.ts` noch,
-aber nur als Platzhalter: Er öffnet keine Verbindung zur Datenbank, schreibt
-nichts, schreibt die eine Zeile
-`No demo seed on this instance; the start continues.` ins Log und endet mit
-Code 0, damit der Server startet. Das gilt für jede Datenbank, auch eine leere.
-`tests/db/seed.test.ts` prüft das.
-
-**Für das Infra-Team:** Den Seed-Schritt aus dem Startbefehl der Rolle
-`lebenshilfe_demo` entfernen, sodass er lautet:
-
-```sh
-npx prisma migrate deploy && exec node server.js
-```
-
-Die Variablen `ALLOW_DEMO_SEED` und `RATE_LIMIT_ENABLED=false` gelten nur für
-diesen Schritt und fallen mit ihm weg; der Server bleibt unverändert. Ein
-`DEMO_ACCOUNT_PASSWORD` in der Umgebung oder im Vault der Demo wird nicht mehr
-gelesen und kann weg. Danach in diesem Repo `scripts/seed-demo.ts`, seinen Test in
-`tests/db/seed.test.ts` und diesen Abschnitt löschen.
 
 ## Was hier nicht hingehört
 

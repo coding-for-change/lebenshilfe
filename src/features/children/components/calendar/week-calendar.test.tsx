@@ -222,12 +222,13 @@ function renderCalendar(
       date: string;
       blocks: { id: string; startTime: string; endTime: string }[];
     }[];
+    sick?: { userId: string; date: string }[];
   } = {},
 ) {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
   actions.listChildWeekEntriesAction.mockResolvedValue({
     ok: true,
-    data: { entries: data.workEvents ?? [], sick: [] },
+    data: { entries: data.workEvents ?? [], sick: data.sick ?? [] },
   });
   const onChanged = vi.fn();
   const user = userEvent.setup();
@@ -566,6 +567,21 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     });
     await user.click(within(question).getByRole("button", { name: "Löschen" }));
     expect(actions.deleteAbsenceAction).toHaveBeenCalledWith("absence-1");
+  });
+
+  it("names a sick Schulbegleiter once in the day, on the desktop and on the phone", async () => {
+    const { desktop, mobile } = renderCalendar("2026-10-26T09:00:00Z", {
+      schedules: [schedule(0, "08:00", "12:00")],
+      assignments: [{ ...MONDAY_ZUWEISUNG, userId: "user-sick" }],
+      sick: [{ userId: "user-sick", date: "2026-10-26" }],
+    });
+
+    for (const view of [desktop, mobile]) {
+      expect(
+        await view.findByRole("button", { name: "Testperson Eins krank" }),
+      ).toBeInTheDocument();
+      expect(view.getAllByText(/Testperson Eins/)).toHaveLength(1);
+    }
   });
 
   it("shows no chips and no „+“ on a holiday, a sick day of the child included", async () => {

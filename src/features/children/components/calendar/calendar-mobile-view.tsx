@@ -338,12 +338,6 @@ export function CalendarMobileView({
               : "Vertretung an diesem Tag."}
         </p>
       ) : null}
-      {childDay.sickCoverers.length > 0 ? (
-        <p className="rounded-lg bg-red-500/15 px-3 py-2 text-sm">
-          Krank: {childDay.sickCoverers.join(", ")} – ohne Vertretung fehlt die
-          Zuweisung.
-        </p>
-      ) : null}
 
       {/* Stundenplan of this date: fill = Zuweisung / Eintrag. */}
       <section className="rounded-lg border p-3">

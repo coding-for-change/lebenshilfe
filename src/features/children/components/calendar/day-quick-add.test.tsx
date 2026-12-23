@@ -188,7 +188,8 @@ function vertretungBlock(
 
 /** The remove button of the chip that shows `label`. */
 function removeButton(label: string) {
-  return within(screen.getByText(label).parentElement!).getByRole("button", {
+  const chip = screen.getByText(label).closest<HTMLElement>("[title]")!;
+  return within(chip).getByRole("button", {
     name: "Entfernen",
   });
 }
@@ -889,6 +890,38 @@ describe("DayQuickAddSection", () => {
       expect(
         screen.getByTitle("Testperson Zwei vertritt Testperson Eins"),
       ).toBeInTheDocument();
+    });
+
+    it("shows a sick Schulbegleiter once: red, struck through, still to be changed", async () => {
+      const sick = { ...assigned[0], userId: "user-sick" };
+      const { user } = renderDay({
+        assignments: [sick, ...assigned.slice(1)],
+        sickUserIds: new Set(["user-sick"]),
+      });
+
+      const name = screen.getByText(sick.userName);
+      expect(name).toHaveClass("line-through");
+      const chip = screen.getByRole("button", {
+        name: `${sick.userName} krank`,
+      });
+      expect(chip).toHaveClass("bg-red-500/15");
+      expect(screen.getAllByText("krank")).toHaveLength(1);
+
+      await user.click(chip);
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("shows a sick substitute in red and struck through as well", () => {
+      renderDay({
+        assignments: assigned,
+        vertretungen: [{ ...vertretungBlock(), substituteUserId: "user-sick" }],
+        sickUserIds: new Set(["user-sick"]),
+      });
+
+      expect(screen.getByText("Testperson Zwei")).toHaveClass("line-through");
+      expect(
+        screen.getByTitle(/Testperson Zwei ist krank gemeldet/),
+      ).toHaveClass("bg-red-500/15");
     });
 
     // Clara 08–10 and Dan 10–12 may share a day.

@@ -191,6 +191,30 @@ describe("SchoolAssistantCalendar", () => {
     expect(screen.getByText("Diese Woche:")).toBeInTheDocument();
   });
 
+  it("greys out the Einsätze of the Schulbegleiter's sick day only, on the desktop and on the phone", async () => {
+    actions.getSchoolAssistantWeekAction.mockImplementation(
+      async (_profileId, weekStart) => ({
+        ok: true,
+        data: { ...weekOf(weekStart), sickDates: ["2026-11-18"] },
+      }),
+    );
+    const { container } = renderCalendar();
+    const { desktop, mobile } = await views(container);
+
+    const wednesday = desktop.getByRole("button", { name: /09:00–13:00/ });
+    expect(wednesday).toHaveClass("text-muted-foreground");
+    expect(wednesday.querySelector(".bg-gray-400\\/40")).not.toBeNull();
+    const monday = desktop.getByRole("button", { name: /08:00–12:30/ });
+    expect(monday).not.toHaveClass("text-muted-foreground");
+    expect(monday.querySelector(".bg-gray-400\\/40")).toBeNull();
+
+    // Wednesday is the day the phone opens on.
+    expect(mobile.getByRole("listitem")).toHaveClass("text-muted-foreground");
+    expect(
+      mobile.getByRole("listitem").querySelector(".bg-gray-400\\/40"),
+    ).not.toBeNull();
+  });
+
   it("opens the details of an Einsatz with a link to the child's calendar", async () => {
     const { user, container } = renderCalendar();
     const { desktop } = await views(container);

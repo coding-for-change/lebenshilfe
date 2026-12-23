@@ -73,7 +73,7 @@ type Props = {
   vertretungen: SerializedVertretung[];
   /** The day's Stundenplan blocks — used to preview Vertretung times. */
   daySchedules: SerializedSchedule[];
-  /** Accounts reported sick that day (marked in the Vertretung form). */
+  /** Accounts reported sick that day (marked on the chips and in the form). */
   sickUserIds?: Set<string>;
   schoolAssistantOptions: SchoolAssistantOption[];
   onChanged: () => void;
@@ -131,6 +131,8 @@ export function DayQuickAddSection({
   });
   const assignedCover = (profileId: string) =>
     coverers.find((c) => c.role === "assigned" && c.profileId === profileId)!;
+  const isSick = (userId: string | null) =>
+    userId !== null && (sickUserIds?.has(userId) ?? false);
   const assignedOnDay: AssignedOnDay[] = [
     ...new Map(
       assignments.map((a) => [
@@ -138,7 +140,7 @@ export function DayQuickAddSection({
         {
           profileId: a.profileId,
           userName: a.userName,
-          sick: a.userId !== null && (sickUserIds?.has(a.userId) ?? false),
+          sick: isSick(a.userId),
           replaced: assignedCover(a.profileId).replaced,
           left: assignedCover(a.profileId).spans,
           timeUnknown: assignedCover(a.profileId).timeUnknown,
@@ -175,6 +177,7 @@ export function DayQuickAddSection({
           strikethrough={assignedCover(a.profileId).replaced}
           takenOver={assignedCover(a.profileId).takenOver}
           outsideSchedule={isOutside(a)}
+          sick={isSick(a.userId)}
           onChanged={onChanged}
         />
       ))}
@@ -184,6 +187,7 @@ export function DayQuickAddSection({
           key={v.id}
           vertretung={v}
           empty={coverers.some((c) => c.vertretung?.id === v.id && c.empty)}
+          sick={isSick(v.substituteUserId)}
           schoolAssistantOptions={schoolAssistantOptions}
           onDelete={() => handleDeleteVertretung(v.id)}
           onChanged={onChanged}
@@ -290,6 +294,43 @@ export function DayQuickAddSection({
 const timesLabel = (spans: Span[]) =>
   spans.map((s) => `${s.start}–${s.end}`).join(", ");
 
+/** A chip of someone reported sick: red, the name struck through. */
+const SICK_CHIP =
+  "bg-red-500/15 text-red-900 dark:text-red-200 border-red-500/30";
+
+/**
+ * A chip's text. "krank" is written out on the phone; the narrow desktop
+ * columns keep their room for the name and leave the word to screen readers.
+ */
+function ChipLabel({
+  label,
+  sick,
+  strikethrough = false,
+}: {
+  label: string;
+  sick: boolean;
+  strikethrough?: boolean;
+}) {
+  return (
+    <>
+      <span
+        className={cn(
+          "min-w-0 truncate",
+          (sick || strikethrough) && "line-through",
+        )}
+      >
+        {label}
+      </span>
+      {sick ? (
+        <>
+          {" "}
+          <span className="shrink-0 font-medium md:sr-only">krank</span>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 /** One Zuweisung window; opens the form to change or remove it. */
 function AssignmentChip({
   assignment,
@@ -300,6 +341,7 @@ function AssignmentChip({
   strikethrough,
   takenOver,
   outsideSchedule,
+  sick,
   onChanged,
 }: {
   assignment: SerializedAssignment;
@@ -313,6 +355,8 @@ function AssignmentChip({
   takenOver: Span[];
   /** No time in the day's Stundenplan: shown, but covers nothing. */
   outsideSchedule: boolean;
+  /** Reported sick that day. */
+  sick: boolean;
   onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -323,6 +367,7 @@ function AssignmentChip({
       : `${assignment.userName} ${times}`;
   const title = [
     `${assignment.userName}, ${times}`,
+    sick ? "krank gemeldet" : null,
     assignment.source === "day" ? "nur an diesem Tag" : null,
     outsideSchedule ? "außerhalb des Stundenplans" : null,
     takenOver.length > 0 ? `vertreten ${timesLabel(takenOver)}` : null,
@@ -331,19 +376,13 @@ function AssignmentChip({
     .join(" – ");
   const chipClass = cn(
     "flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-left text-[10px] leading-tight",
-    strikethrough || outsideSchedule
-      ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
-      : "bg-primary/15 text-foreground border-primary/30",
+    sick
+      ? SICK_CHIP
+      : strikethrough || outsideSchedule
+        ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
+        : "bg-primary/15 text-foreground border-primary/30",
     assignment.source === "day" && "border-dashed",
   );
-  const labelEl = (
-    <span
-      className={cn("min-w-0 flex-1 truncate", strikethrough && "line-through")}
-    >
-      {label}
-    </span>
-  );
-
   return (
     <Popover
       open={open}
@@ -355,7 +394,11 @@ function AssignmentChip({
           title={title}
           className={chipClass}
         >
-          {labelEl}
+          <ChipLabel
+            label={label}
+            sick={sick}
+            strikethrough={strikethrough}
+          />
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -385,6 +428,7 @@ function AssignmentChip({
 function VertretungChip({
   vertretung,
   empty,
+  sick,
   schoolAssistantOptions,
   onDelete,
   onChanged,
@@ -392,6 +436,8 @@ function VertretungChip({
   vertretung: SerializedVertretung;
   /** The replaced person has no time it could cover (any more). */
   empty: boolean;
+  /** The substitute is reported sick that day. */
+  sick: boolean;
   schoolAssistantOptions: SchoolAssistantOption[];
   onDelete: () => void;
   onChanged: () => void;
@@ -451,6 +497,7 @@ function VertretungChip({
   const title = [
     `${vertretung.substituteUserName} vertritt ${vertretung.replacedUserName}`,
     own ? `${own.start}–${own.end}` : null,
+    sick ? `${vertretung.substituteUserName} ist krank gemeldet` : null,
     empty ? "an diesem Tag gibt es nichts zu vertreten" : null,
   ]
     .filter(Boolean)
@@ -465,18 +512,23 @@ function VertretungChip({
         title={title}
         className={cn(
           "group/chip flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] leading-tight",
-          empty
-            ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
-            : "bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-500/30",
+          sick
+            ? SICK_CHIP
+            : empty
+              ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
+              : "bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-500/30",
         )}
       >
         <PopoverAnchor asChild>
           <button
             type="button"
-            className="min-w-0 flex-1 truncate text-left"
+            className="flex min-w-0 flex-1 gap-1 text-left"
             onClick={() => changeOpen(true)}
           >
-            {label}
+            <ChipLabel
+              label={label}
+              sick={sick}
+            />
           </button>
         </PopoverAnchor>
         <button

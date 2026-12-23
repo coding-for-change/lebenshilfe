@@ -455,6 +455,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** The teacher signed the month as it was. Admins still need to enter a Stundenplan late, or correct the last weeks.
 - **Status:** Built on the calendar rework branch. Deleting a child or a Schulbegleiter is not covered: both have their own confirmation.
 
+### A red day means the person whose calendar it is, is sick
+
+- **Date:** 2026-12-23
+- **Decision:** In the admin's calendar of a Schulbegleiter, a day is red only when the Schulbegleiter is sick; their planned time is then grey, and time they recorded all the same keeps its colour. A sick child is only named in the day head. In a child's calendar, a sick Schulbegleiter is named once: their chip is red and struck through, and still opens the Zuweisung.
+- **Why:** A Schulbegleiter can be with several children on one day, so one sick child says nothing about the rest of it. The child's calendar showed a sick Schulbegleiter twice, as a red label and as an ordinary chip.
+- **Status:** Built on the calendar rework branch.
+
 ### A Zuweisung or a Stundenplan block ends after it starts
 
 - **Date:** 2026-12-23

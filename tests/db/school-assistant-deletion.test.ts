@@ -117,6 +117,11 @@ async function schoolAssistantWithData() {
     startTime: "08:00",
     endTime: "12:00",
   });
+  // One in which someone else covers for them: it goes with them too.
+  await createVertretung(child.id, (await createSchoolAssistant()).profile.id, {
+    date: "2026-12-15",
+    replacedProfileId: profile.id,
+  });
   const workshop = await prisma.workshop.create({
     data: { name: "Erste Hilfe" },
   });
@@ -230,7 +235,7 @@ describeDb("deleting a Schulbegleiter", () => {
 
       expect(await findDeletionImpact(profile.id)).toEqual({
         assignedChildren: 2,
-        vertretungen: 1,
+        vertretungen: 2,
         workshopAttendances: 1,
         user: {
           id: user.id,
@@ -423,7 +428,12 @@ describeDb("deleting a Schulbegleiter", () => {
       ).toBe(0);
       expect(
         await prisma.vertretung.count({
-          where: { substituteProfileId: profile.id },
+          where: {
+            OR: [
+              { substituteProfileId: profile.id },
+              { replacedProfileId: profile.id },
+            ],
+          },
         }),
       ).toBe(0);
       expect(
@@ -739,7 +749,7 @@ describeDb("deleting a Schulbegleiter", () => {
           monthlyReports: 1,
           requests: { total: 2, open: 1 },
           assignedChildren: 2,
-          vertretungen: 1,
+          vertretungen: 2,
           workshopAttendances: 1,
         },
         signatureFiles: { deleted: 6, failed: 0 },
@@ -795,7 +805,7 @@ describeDb("deleting a Schulbegleiter", () => {
               monthlyReports: 1,
               requests: { total: 2, open: 1 },
               assignedChildren: 2,
-              vertretungen: 1,
+              vertretungen: 2,
               workshopAttendances: 1,
             },
           },

@@ -169,9 +169,16 @@ function noOverlap(
   }
 }
 
+/**
+ * A plan change that leaves Vertretungen with nothing to cover is saved only
+ * with this (see `emptied-vertretungen.ts`).
+ */
+const confirmed = z.literal(true).optional();
+
 /** A weekly Stundenplan version, valid from `validFrom` on. */
 export const WeeklyPlanSchema = z
   .object({
+    confirmed,
     childId: z.string().min(1),
     validFrom: isoDateSchema,
     blocks: z
@@ -193,6 +200,7 @@ export type WeeklyPlanInput = z.infer<typeof WeeklyPlanSchema>;
 /** The Stundenplan of one date, replacing the weekly plan for that day. */
 export const DayScheduleSchema = z
   .object({
+    confirmed,
     childId: z.string().min(1),
     date: isoDateSchema,
     blocks: z.array(timeRange).max(10),
@@ -208,6 +216,7 @@ export type DayScheduleInput = z.infer<typeof DayScheduleSchema>;
  */
 export const AssignmentChangeSchema = z
   .object({
+    confirmed,
     childId: z.string().min(1),
     profileId: z.string().min(1),
     date: isoDateSchema,

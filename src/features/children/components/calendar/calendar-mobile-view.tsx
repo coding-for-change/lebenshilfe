@@ -1,5 +1,6 @@
 "use client";
 import { runAction } from "@/lib/run-action";
+import { savePlanChange } from "../../emptied-vertretungen";
 
 import { useMemo, useState } from "react";
 import {
@@ -194,7 +195,10 @@ export function CalendarMobileView({
 
   async function resetDay() {
     try {
-      await runAction(resetDayScheduleAction(childId, dayPlan.date));
+      const saved = await savePlanChange((confirmed) =>
+        runAction(resetDayScheduleAction(childId, dayPlan.date, confirmed)),
+      );
+      if (!saved) return;
       toast.success("Wochenstundenplan gilt wieder.");
       onChanged();
     } catch (err) {
@@ -521,16 +525,20 @@ function ScheduleFormSheet({
             b.id === schedule.id ? { ...b, startTime: start, endTime: end } : b,
           )
         : [...dayBlocks, { id: "new", startTime: start, endTime: end }];
-      await runAction(
-        setDayScheduleAction({
-          childId,
-          date,
-          blocks: blocks.map(({ startTime, endTime }) => ({
-            startTime,
-            endTime,
-          })),
-        }),
+      const saved = await savePlanChange((confirmed) =>
+        runAction(
+          setDayScheduleAction({
+            confirmed,
+            childId,
+            date,
+            blocks: blocks.map(({ startTime, endTime }) => ({
+              startTime,
+              endTime,
+            })),
+          }),
+        ),
       );
+      if (!saved) return;
       toast.success(schedule ? "Block geändert." : "Block hinzugefügt.", {
         description: "Nur für diesen Tag – andere Tage bleiben unverändert.",
       });
@@ -550,15 +558,19 @@ function ScheduleFormSheet({
     setError(null);
     setBusy(true);
     try {
-      await runAction(
-        setDayScheduleAction({
-          childId,
-          date,
-          blocks: dayBlocks
-            .filter((b) => b.id !== schedule.id)
-            .map(({ startTime, endTime }) => ({ startTime, endTime })),
-        }),
+      const saved = await savePlanChange((confirmed) =>
+        runAction(
+          setDayScheduleAction({
+            confirmed,
+            childId,
+            date,
+            blocks: dayBlocks
+              .filter((b) => b.id !== schedule.id)
+              .map(({ startTime, endTime }) => ({ startTime, endTime })),
+          }),
+        ),
       );
+      if (!saved) return;
       toast.success("Block für diesen Tag entfernt.");
       onChanged();
       onOpenChange(false);

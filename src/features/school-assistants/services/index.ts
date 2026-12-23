@@ -242,7 +242,11 @@ export async function findDeletionImpact(profileId: string, db: Db = prisma) {
       userId: true,
       user: { select: { role: true } },
       _count: {
-        select: { substituteVertretungen: true, attendances: true },
+        select: {
+          substituteVertretungen: true,
+          replacedVertretungen: true,
+          attendances: true,
+        },
       },
     },
   });
@@ -255,7 +259,10 @@ export async function findDeletionImpact(profileId: string, db: Db = prisma) {
   });
   const profileCounts = {
     assignedChildren: assignedChildren.length,
-    vertretungen: profile._count.substituteVertretungen,
+    // Both go with the profile: those they cover, and those for them.
+    vertretungen:
+      profile._count.substituteVertretungen +
+      profile._count.replacedVertretungen,
     workshopAttendances: profile._count.attendances,
   };
 

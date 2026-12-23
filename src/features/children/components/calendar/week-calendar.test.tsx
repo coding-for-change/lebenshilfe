@@ -1595,6 +1595,7 @@ describeInEachTimeZone("KinderWeekCalendar, resetting a changed day", () => {
     expect(actions.resetDayScheduleAction).toHaveBeenCalledWith(
       CHILD_ID,
       "2026-10-19",
+      undefined,
     );
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
 
@@ -1623,6 +1624,7 @@ describeInEachTimeZone("KinderWeekCalendar, resetting a changed day", () => {
     expect(actions.resetDayScheduleAction).toHaveBeenCalledWith(
       CHILD_ID,
       "2026-10-19",
+      undefined,
     );
   });
 });

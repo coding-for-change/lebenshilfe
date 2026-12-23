@@ -1,5 +1,6 @@
 "use client";
 import { runAction } from "@/lib/run-action";
+import { savePlanChange } from "../../emptied-vertretungen";
 
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
@@ -116,15 +117,20 @@ export function AssignmentForm({
     setBusy(true);
     setError(null);
     try {
-      const { trimmed, effective } = await runAction(
-        changeAssignmentAction({
-          childId,
-          profileId,
-          date: isoDate,
-          scope,
-          blocks,
-        }),
+      const saved = await savePlanChange((confirmed) =>
+        runAction(
+          changeAssignmentAction({
+            confirmed,
+            childId,
+            profileId,
+            date: isoDate,
+            scope,
+            blocks,
+          }),
+        ),
       );
+      if (!saved) return;
+      const { trimmed, effective } = saved;
       toast.success(message, {
         description:
           scope === "day"
@@ -154,9 +160,17 @@ export function AssignmentForm({
     setBusy(true);
     setError(null);
     try {
-      await runAction(
-        resetAssignmentDayAction(childId, editing.profileId, isoDate),
+      const saved = await savePlanChange((confirmed) =>
+        runAction(
+          resetAssignmentDayAction(
+            childId,
+            editing.profileId,
+            isoDate,
+            confirmed,
+          ),
+        ),
       );
+      if (!saved) return;
       toast.success("Wöchentliche Zuweisung gilt wieder.", {
         description: `Für ${dateLabel}.`,
       });

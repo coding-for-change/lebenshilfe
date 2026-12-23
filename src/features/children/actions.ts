@@ -82,7 +82,9 @@ export const deleteChildAction = serverAction(
 
 // Stundenplan. The weekly plan is edited as a whole ("gültig ab"); the
 // calendar only changes single dates. The SB app ("/") shows the Stundenplan
-// too, so both routes are revalidated.
+// too, so both routes are revalidated. A change that leaves Vertretungen with
+// nothing to cover is saved only when confirmed; else the answer names them
+// (`savePlanChange` asks).
 function revalidateSchedule() {
   revalidatePath(ROUTE);
   revalidatePath("/");
@@ -95,18 +97,28 @@ function revalidateSchedule() {
 export const changeAssignmentAction = serverAction(
   async (input: AssignmentChangeInput) => {
     await requireAdmin();
-    const { trimmed, effective } = await ChildrenFacade.changeAssignment(input);
-    revalidateSchedule();
-    return { success: true as const, trimmed, effective };
+    const result = await ChildrenFacade.changeAssignment(input);
+    if (result.success) revalidateSchedule();
+    return result;
   },
 );
 
 export const resetAssignmentDayAction = serverAction(
-  async (childId: string, profileId: string, date: string) => {
+  async (
+    childId: string,
+    profileId: string,
+    date: string,
+    confirmed?: true,
+  ) => {
     await requireAdmin();
-    await ChildrenFacade.resetAssignmentDay(childId, profileId, date);
-    revalidateSchedule();
-    return { success: true as const };
+    const result = await ChildrenFacade.resetAssignmentDay(
+      childId,
+      profileId,
+      date,
+      confirmed,
+    );
+    if (result.success) revalidateSchedule();
+    return result;
   },
 );
 
@@ -121,9 +133,9 @@ export const listAssignmentVersionsFromAction = serverAction(
 export const saveWeeklyPlanAction = serverAction(
   async (input: WeeklyPlanInput) => {
     await requireAdmin();
-    await ChildrenFacade.saveWeeklyPlan(input);
-    revalidateSchedule();
-    return { success: true as const };
+    const result = await ChildrenFacade.saveWeeklyPlan(input);
+    if (result.success) revalidateSchedule();
+    return result;
   },
 );
 
@@ -138,18 +150,22 @@ export const listPlanVersionsFromAction = serverAction(
 export const setDayScheduleAction = serverAction(
   async (input: DayScheduleInput) => {
     await requireAdmin();
-    await ChildrenFacade.setDaySchedule(input);
-    revalidateSchedule();
-    return { success: true as const };
+    const result = await ChildrenFacade.setDaySchedule(input);
+    if (result.success) revalidateSchedule();
+    return result;
   },
 );
 
 export const resetDayScheduleAction = serverAction(
-  async (childId: string, date: string) => {
+  async (childId: string, date: string, confirmed?: true) => {
     await requireAdmin();
-    await ChildrenFacade.resetDaySchedule(childId, date);
-    revalidateSchedule();
-    return { success: true as const };
+    const result = await ChildrenFacade.resetDaySchedule(
+      childId,
+      date,
+      confirmed,
+    );
+    if (result.success) revalidateSchedule();
+    return result;
   },
 );
 

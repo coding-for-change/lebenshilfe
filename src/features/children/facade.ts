@@ -114,6 +114,10 @@ import {
   type CorrectionWithdrawal,
   type Db,
 } from "./services";
+import type {
+  EmptiedVertretung,
+  PlanChangeUnconfirmed,
+} from "./emptied-vertretungen";
 import { UserError } from "@/lib/action-result";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { updatedAtOf } from "@/lib/entry-version";
@@ -228,6 +232,83 @@ async function assertVertretungFits(
         ? `Für diese Schulbegleitung gibt es an diesem Tag schon eine Vertretung von ${taken.startTime} bis ${taken.endTime}.`
         : "Für diese Schulbegleitung gibt es an diesem Tag schon eine Vertretung.",
     );
+  }
+}
+
+/** The child's Vertretungen in `scope` that cover nothing under its plan. */
+async function emptyVertretungen(
+  tx: Db,
+  childId: string,
+  scope: { date: string } | { from: string },
+) {
+  const stored = await listVertretungenOfChild(childId, scope, tx);
+  if (stored.length === 0) return [];
+  const range = { from: stored[0].date, to: stored[stored.length - 1].date };
+  const [[schedule], assignments] = await Promise.all([
+    loadScheduleSources([childId], range, tx),
+    loadAssignmentSources({ childIds: [childId] }, range, tx),
+  ]);
+  const plan = {
+    schedule,
+    assignments,
+    vertretungen: stored.map((v) => ({
+      ...toCoverVertretung(v),
+      date: formatIsoDateUtc(v.date),
+    })),
+  };
+  const empty = new Set(
+    [...new Set(plan.vertretungen.map((v) => v.date))].flatMap((date) =>
+      coverageOn(plan, date).coverers.flatMap((c) =>
+        c.empty && c.vertretung ? [c.vertretung.id] : [],
+      ),
+    ),
+  );
+  return stored.filter((v) => empty.has(v.id));
+}
+
+/** Rolls a plan change back that empties Vertretungen; see `changePlan`. */
+class EmptiesVertretungen extends Error {
+  constructor(readonly emptied: EmptiedVertretung[]) {
+    super("The plan change empties Vertretungen");
+  }
+}
+
+/**
+ * Writes a change of a child's Stundenplan or Zuweisung under the child's
+ * lock. If it leaves Vertretungen in `scope` with nothing to cover that had
+ * something before, nothing is saved unless the admin confirmed it, and the
+ * answer names them.
+ */
+async function changePlan(
+  childId: string,
+  scope: { date: string } | { from: string },
+  confirmed: true | undefined,
+  write: (tx: Db) => Promise<void>,
+): Promise<{ success: true } | PlanChangeUnconfirmed> {
+  try {
+    await runInChildTransaction(childId, async (tx) => {
+      if (confirmed) return write(tx);
+      const before = new Set(
+        (await emptyVertretungen(tx, childId, scope)).map((v) => v.id),
+      );
+      await write(tx);
+      const emptied = (await emptyVertretungen(tx, childId, scope)).filter(
+        (v) => !before.has(v.id),
+      );
+      if (emptied.length > 0) {
+        throw new EmptiesVertretungen(
+          emptied.map((v) => ({
+            date: formatIsoDateUtc(v.date),
+            replacedName: v.replacedProfile.name,
+            substituteName: v.substituteProfile.name,
+          })),
+        );
+      }
+    });
+    return { success: true };
+  } catch (error) {
+    if (!(error instanceof EmptiesVertretungen)) throw error;
+    return { success: false, emptied: error.emptied };
   }
 }
 
@@ -750,7 +831,10 @@ export const ChildrenFacade = {
    */
   async changeAssignment(
     input: AssignmentChangeInput,
-  ): Promise<{ trimmed: boolean; effective: Span[] }> {
+  ): Promise<
+    | { success: true; trimmed: boolean; effective: Span[] }
+    | PlanChangeUnconfirmed
+  > {
     const parsed = AssignmentChangeSchema.parse(input);
     const { childId, profileId, date } = parsed;
     logBusinessEvent("CHILD_ASSIGNED", {
@@ -808,34 +892,46 @@ export const ChildrenFacade = {
         `Die Zeit ${times} liegt außerhalb des Stundenplans ${where} ${plan}.`,
       );
     }
-    const result = {
+    const scope = parsed.scope === "day" ? { date } : { from: date };
+    const change = await changePlan(
+      childId,
+      scope,
+      parsed.confirmed,
+      async (tx) => {
+        if (parsed.scope === "day") {
+          await setAssignmentDay({ childId, profileId, date, blocks }, tx);
+          return;
+        }
+        await saveAssignmentPlanVersion(
+          {
+            childId,
+            profileId,
+            weekday: weekdayOfIso(date),
+            validFrom: date,
+            blocks,
+          },
+          tx,
+        );
+      },
+    );
+    if (!change.success) return change;
+    return {
+      success: true,
       trimmed: fit.trimmed.length > 0,
       effective: fit.effective,
     };
-
-    await runInChildTransaction(childId, async (tx) => {
-      if (parsed.scope === "day") {
-        await setAssignmentDay({ childId, profileId, date, blocks }, tx);
-        return;
-      }
-      await saveAssignmentPlanVersion(
-        {
-          childId,
-          profileId,
-          weekday: weekdayOfIso(date),
-          validFrom: date,
-          blocks,
-        },
-        tx,
-      );
-    });
-    return result;
   },
 
   /** Drops a date's own Zuweisung: the weekly version applies again. */
-  async resetAssignmentDay(childId: string, profileId: string, date: string) {
+  async resetAssignmentDay(
+    childId: string,
+    profileId: string,
+    date: string,
+    confirmed?: true,
+  ) {
     const parsed = AssignmentDateSchema.parse({ childId, profileId, date });
-    await runInChildTransaction(parsed.childId, async (tx) => {
+    const scope = { date: parsed.date };
+    return changePlan(parsed.childId, scope, confirmed, async (tx) => {
       await deleteAssignmentDay(
         parsed.childId,
         parsed.profileId,
@@ -911,8 +1007,8 @@ export const ChildrenFacade = {
         "„Gültig ab“ darf nicht in der Vergangenheit liegen – einzelne vergangene Tage ändern Sie direkt im Kalender.",
       );
     }
-    return runInChildTransaction(parsed.childId, async (tx) => {
-      const { childId, validFrom } = parsed;
+    const { childId, validFrom, confirmed } = parsed;
+    return changePlan(childId, { from: validFrom }, confirmed, async (tx) => {
       const [{ versions }] = await loadScheduleSources(
         [childId],
         undefined,
@@ -950,17 +1046,18 @@ export const ChildrenFacade = {
         "Ferien – der Stundenplan ist an diesem Tag nicht änderbar.",
       );
     }
-    await runInChildTransaction(parsed.childId, async (tx) => {
-      await setScheduleDay(parsed, tx);
+    const { childId, date, blocks, confirmed } = parsed;
+    return changePlan(childId, { date }, confirmed, async (tx) => {
+      await setScheduleDay({ childId, date, blocks }, tx);
     });
   },
 
   /** Drops a date's own Stundenplan: the weekly plan applies again. */
-  async resetDaySchedule(childId: string, date: string) {
+  async resetDaySchedule(childId: string, date: string, confirmed?: true) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       throw new UserError("Ungültiges Datum.");
     }
-    await runInChildTransaction(childId, async (tx) => {
+    return changePlan(childId, { date }, confirmed, async (tx) => {
       await deleteScheduleDay(childId, date, tx);
     });
   },

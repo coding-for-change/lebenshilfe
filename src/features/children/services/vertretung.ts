@@ -86,6 +86,10 @@ export async function listVertretungenOfChild(
           ? isoToDate(scope.date)
           : { gte: isoToDate(scope.from) },
     },
+    include: {
+      replacedProfile: { select: { name: true } },
+      substituteProfile: { select: { name: true } },
+    },
     orderBy: [{ date: "asc" }, { startTime: "asc" }, { createdAt: "asc" }],
   });
 }

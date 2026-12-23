@@ -1,5 +1,6 @@
 "use client";
 import { runAction } from "@/lib/run-action";
+import { savePlanChange } from "../../emptied-vertretungen";
 
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -139,19 +140,23 @@ export function WeeklyPlanDialog({
     }
     setBusy(true);
     try {
-      await runAction(
-        saveWeeklyPlanAction({
-          childId,
-          validFrom,
-          blocks: days.flatMap((blocks, weekday) =>
-            blocks.map((b) => ({
-              weekday,
-              startTime: b.startTime,
-              endTime: b.endTime,
-            })),
-          ),
-        }),
+      const saved = await savePlanChange((confirmed) =>
+        runAction(
+          saveWeeklyPlanAction({
+            confirmed,
+            childId,
+            validFrom,
+            blocks: days.flatMap((blocks, weekday) =>
+              blocks.map((b) => ({
+                weekday,
+                startTime: b.startTime,
+                endTime: b.endTime,
+              })),
+            ),
+          }),
+        ),
       );
+      if (!saved) return;
       toast.success("Wochenstundenplan gespeichert.", {
         description: `Gilt ab ${formatDate(parseIsoDate(validFrom))} für alle Wochen.`,
       });

@@ -1,7 +1,11 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { revalidatePath } from "next/cache";
+import type { ActionResult } from "@/lib/action-result";
 import { prisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma";
 import {
+  changeAssignmentAction,
+  resetAssignmentDayAction,
   resetDayScheduleAction,
   saveWeeklyPlanAction,
   setDayScheduleAction,
@@ -16,6 +20,7 @@ import {
   createSchoolAssistant,
   createUser,
   createVertretung,
+  databaseSnapshot,
   dateOnly,
   describeDb,
   ok,
@@ -93,7 +98,7 @@ async function fixture(dates: string[]) {
     );
   };
   const rows = () => prisma.vertretung.findMany({ orderBy: { date: "asc" } });
-  return { child, covers, rows };
+  return { child, regular, substitute, covers, rows };
 }
 
 describeDb("children: a Stundenplan change and the Vertretungen", () => {
@@ -140,7 +145,10 @@ describeDb("children: a Stundenplan change and the Vertretungen", () => {
     });
 
     ok(
-      await saveWeeklyPlanAction(weeklyPlan(child.id, [[1, "09:00", "13:00"]])),
+      await saveWeeklyPlanAction({
+        ...weeklyPlan(child.id, [[1, "09:00", "13:00"]]),
+        confirmed: true,
+      }),
     );
 
     expect(await covers()).toEqual({
@@ -163,5 +171,127 @@ describeDb("children: a Stundenplan change and the Vertretungen", () => {
 
     ok(await resetDayScheduleAction(child.id, NEXT_MONDAY));
     expect(await covers()).toEqual({ [NEXT_MONDAY]: ["08:00-12:00"] });
+  });
+
+  // A change that leaves a Vertretung with nothing to cover is saved only
+  // once the admin confirmed it; the answer names the Vertretung.
+  describe("a change that empties a Vertretung", () => {
+    const weekly = (childId: string) =>
+      weeklyPlan(childId, [[1, "09:00", "13:00"]]);
+    const CASES: {
+      what: string;
+      arrange?: (f: Awaited<ReturnType<typeof fixture>>) => Promise<unknown>;
+      call: (
+        f: Awaited<ReturnType<typeof fixture>>,
+        confirmed?: true,
+      ) => Promise<ActionResult<{ success: boolean }>>;
+    }[] = [
+      {
+        what: "a weekly Stundenplan without that weekday",
+        call: (f, confirmed) =>
+          saveWeeklyPlanAction({ ...weekly(f.child.id), confirmed }),
+      },
+      {
+        what: "a date's own Stundenplan without school",
+        call: (f, confirmed) =>
+          setDayScheduleAction({
+            childId: f.child.id,
+            date: NEXT_MONDAY,
+            blocks: [],
+            confirmed,
+          }),
+      },
+      {
+        what: "a date's own Stundenplan taken back",
+        arrange: async (f) => {
+          await prisma.schedulePlanBlock.deleteMany();
+          await prisma.scheduleDay.create({
+            data: {
+              childId: f.child.id,
+              date: dateOnly(NEXT_MONDAY),
+              blocks: { create: { startTime: "08:00", endTime: "12:00" } },
+            },
+          });
+        },
+        call: (f, confirmed) =>
+          resetDayScheduleAction(f.child.id, NEXT_MONDAY, confirmed),
+      },
+      {
+        what: "a Zuweisung that ends",
+        call: (f, confirmed) =>
+          changeAssignmentAction({
+            childId: f.child.id,
+            profileId: f.regular.id,
+            date: NEXT_MONDAY,
+            scope: "from",
+            blocks: [],
+            confirmed,
+          }),
+      },
+      {
+        what: "a date's own Zuweisung taken back",
+        arrange: async (f) => {
+          await prisma.assignmentPlanBlock.deleteMany();
+          await prisma.assignmentDay.create({
+            data: {
+              childId: f.child.id,
+              profileId: f.regular.id,
+              date: dateOnly(NEXT_MONDAY),
+              blocks: { create: { startTime: null, endTime: null } },
+            },
+          });
+        },
+        call: (f, confirmed) =>
+          resetAssignmentDayAction(
+            f.child.id,
+            f.regular.id,
+            NEXT_MONDAY,
+            confirmed,
+          ),
+      },
+    ];
+
+    it.each(CASES)(
+      "is not saved until confirmed: $what",
+      async ({ arrange, call }) => {
+        const f = await fixture([NEXT_MONDAY]);
+        await arrange?.(f);
+        expect(await f.covers()).toEqual({ [NEXT_MONDAY]: ["08:00-12:00"] });
+        const before = await databaseSnapshot();
+        vi.mocked(revalidatePath).mockClear();
+
+        expect(ok(await call(f))).toEqual({
+          success: false,
+          emptied: [
+            {
+              date: NEXT_MONDAY,
+              replacedName: f.regular.name,
+              substituteName: f.substitute.name,
+            },
+          ],
+        });
+        expect(await databaseSnapshot()).toEqual(before);
+        expect(revalidatePath).not.toHaveBeenCalled();
+
+        expect(ok(await call(f, true))).toMatchObject({ success: true });
+        expect(await f.covers()).toEqual({ [NEXT_MONDAY]: [] });
+        expect(await f.rows()).toHaveLength(1);
+      },
+    );
+
+    it("is saved at once when the Vertretung covered nothing before", async () => {
+      const f = await fixture([NEXT_MONDAY]);
+      ok(
+        await saveWeeklyPlanAction({ ...weekly(f.child.id), confirmed: true }),
+      );
+
+      expect(
+        ok(
+          await saveWeeklyPlanAction(
+            weeklyPlan(f.child.id, [[2, "09:00", "13:00"]]),
+          ),
+        ),
+      ).toEqual({ success: true });
+    });
   });
 });

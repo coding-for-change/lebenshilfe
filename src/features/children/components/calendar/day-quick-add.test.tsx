@@ -640,6 +640,7 @@ describe("DayQuickAddSection", () => {
         CHILD_ID,
         "profile-2",
         DATE,
+        undefined,
       );
       expect(actions.changeAssignmentAction).not.toHaveBeenCalled();
       await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));

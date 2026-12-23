@@ -4,12 +4,13 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/lib/action-result";
 import type { PlanVersion } from "@/lib/schedule";
+import type { PlanChangeUnconfirmed } from "../../emptied-vertretungen";
 import { weekVersions } from "../../../../../tests/plan-versions";
 
 // The "Wochenstundenplan" window of the child calendar: the blocks per
 // weekday that apply to every week from "Gültig ab" on.
 
-type Ok = ActionResult<{ success: true }>;
+type Ok = ActionResult<{ success: true } | PlanChangeUnconfirmed>;
 const actions = vi.hoisted(() => ({
   saveWeeklyPlanAction:
     vi.fn<
@@ -130,6 +131,38 @@ describe("WeeklyPlanDialog", () => {
       "Wochenstundenplan gespeichert.",
       { description: "Gilt ab 01.12.2026 für alle Wochen." },
     );
+  });
+
+  it("stays open and unsaved when the admin doesn't want to empty a Vertretung", async () => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    actions.saveWeeklyPlanAction.mockResolvedValue({
+      ok: true,
+      data: {
+        success: false,
+        emptied: [
+          {
+            date: "2026-12-07",
+            replacedName: "Anna Adler",
+            substituteName: "Clara Klein",
+          },
+        ],
+      },
+    });
+    const { user, onSaved, onOpenChange } = renderDialog();
+
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    await waitFor(() =>
+      expect(ask).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("07.12.2026: Clara Klein für Anna Adler"),
+      ),
+    );
+    ask.mockRestore();
+    expect(actions.saveWeeklyPlanAction).toHaveBeenCalledTimes(1);
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Speichern" })).toBeEnabled();
   });
 
   it("adds a block after the day's last one, 45 minutes long, and a first block 08:00–13:00", async () => {

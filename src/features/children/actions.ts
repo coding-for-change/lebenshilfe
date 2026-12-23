@@ -14,6 +14,8 @@ import type {
   DeleteChildInput,
   ScheduleInput,
   UpdateAbsenceNoteInput,
+  UpdateAssignmentInput,
+  UpdateScheduleInput,
   UpdateChildInput,
   UpdateVertretungInput,
   VertretungInput,
@@ -87,7 +89,7 @@ export const createAssignmentAction = serverAction(
 );
 
 export const updateAssignmentAction = serverAction(
-  async (id: string, input: Partial<AssignmentInput>) => {
+  async (id: string, input: UpdateAssignmentInput) => {
     await requireAdmin();
     await ChildrenFacade.updateAssignment(id, input);
     revalidatePath(ROUTE);
@@ -112,7 +114,7 @@ export const createScheduleAction = serverAction(
 );
 
 export const updateScheduleAction = serverAction(
-  async (id: string, input: Partial<Omit<ScheduleInput, "childId">>) => {
+  async (id: string, input: UpdateScheduleInput) => {
     await requireAdmin();
     await ChildrenFacade.updateSchedule(id, input);
     revalidatePath(ROUTE);

@@ -422,6 +422,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** A change was saved as sent, so a drag could store "25:00" or a block from 13:00 to 12:00, and a Stundenplan change is copied into the child's upcoming Vertretungen.
 - **Status:** Built for [#580].
 
+### A saved Zuweisung or Stundenplan block keeps its weekday
+
+- **Date:** 2026-12-23
+- **Decision:** The server allows only what the interface does: the weekday of a saved Zuweisung or Stundenplan block stays. No screen changes a saved Zuweisung: the child's calendar only creates and deletes them. A Stundenplan block's drag in the calendar stays in its day, and the phone's edit dialog changes a block of the day shown, so both send the block's own weekday. A change that names another weekday is refused and changes nothing: "Der Wochentag lässt sich nicht ändern. Bitte den Eintrag löschen und am neuen Tag neu anlegen." This is checked before the times, since new times can't make a move possible. To move a block to another day, an admin deletes it and creates it on the other day, as before. A change with the block's own weekday, or without one, saves as before. So a Stundenplan change rewrites the upcoming Vertretungen of one weekday only (see "A Stundenplan change reaches only upcoming Vertretungen").
+- **Why:** The server accepted a weekday no screen sends, and a moved Stundenplan block rewrote the upcoming Vertretungen of two weekdays in one save. Another weekday is refused rather than ignored, so a save never looks as if it moved a block that stayed.
+- **Status:** Built in [#599].
+
 ### A Vertretung with several blocks is recorded block by block
 
 - **Date:** 2026-12-21
@@ -1152,3 +1159,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#588]: https://github.com/coding-for-change/lebenshilfe/pull/588
 [#589]: https://github.com/coding-for-change/lebenshilfe/issues/589
 [#595]: https://github.com/coding-for-change/lebenshilfe/pull/595
+[#599]: https://github.com/coding-for-change/lebenshilfe/pull/599

@@ -45,16 +45,18 @@ export function runInPlanTransaction<T>(
 
 /**
  * Locks the Zuweisung's row until the transaction ends (SELECT … FOR UPDATE)
- * and returns its times, or null when it is gone. While it is locked, nothing
- * else can change or delete it, so a change written after it in `tx` finds it
- * as returned.
+ * and returns its weekday and times, or null when it is gone. While it is
+ * locked, nothing else can change or delete it, so a change written after it
+ * in `tx` finds it as returned.
  */
 export async function lockAssignment(
   id: string,
   tx: Db,
-): Promise<{ startTime: string; endTime: string } | null> {
-  const rows = await tx.$queryRaw<{ startTime: string; endTime: string }[]>`
-    SELECT startTime, endTime FROM child_assignment WHERE id = ${id} FOR UPDATE`;
+): Promise<{ weekday: number; startTime: string; endTime: string } | null> {
+  const rows = await tx.$queryRaw<
+    { weekday: number; startTime: string; endTime: string }[]
+  >`
+    SELECT weekday, startTime, endTime FROM child_assignment WHERE id = ${id} FOR UPDATE`;
   return rows[0] ?? null;
 }
 
@@ -76,11 +78,11 @@ export async function lockProfileForPlan(
   return rows.length > 0;
 }
 
+/** A Zuweisung's weekday never changes (ChildrenFacade.updateAssignment). */
 export async function updateAssignment(
   id: string,
   data: Partial<{
     profileId: string;
-    weekday: number;
     startTime: string;
     endTime: string;
   }>,

@@ -145,8 +145,33 @@ describe("useDetailEditor", () => {
     expect(result.current.dirty).toBe(false);
   });
 
-  // A page that builds the entity anew on every render, with the same values,
-  // must not make the editor render without end, with or without edits.
+  // A sheet that builds its entity anew on each of its own renders, with the
+  // same values: the editor must not make it render without end.
+  it("works for a caller that builds the entity anew on every render", () => {
+    const { result, rerender } = renderHook(() =>
+      useDetailEditor({
+        entity: { ...DEICH },
+        entityKey: DEICH.id,
+        toForm,
+        diff,
+        persist,
+      }),
+    );
+
+    rerender();
+    expect(result.current.form).toEqual({ name: "Schule am Deich", note: "" });
+
+    act(() => result.current.update({ note: "Aufzug" }));
+    rerender();
+    expect(result.current.form).toEqual({
+      name: "Schule am Deich",
+      note: "Aufzug",
+    });
+    expect(result.current.dirty).toBe(true);
+  });
+
+  // A new snapshot with the same values changes nothing on screen, so it
+  // needs no render of its own, with or without edits.
   it("renders once for a new snapshot with the same values", () => {
     const { result, show, renders } = renderEditor({ ...DEICH });
     const before = renders();

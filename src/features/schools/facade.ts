@@ -19,10 +19,9 @@ import {
   updateSchool,
 } from "./services";
 import { UserError } from "@/lib/action-result";
+import { SCHOOL_NOT_FOUND } from "@/lib/school-and-cost-bearer";
 import type { AuditActor } from "@/lib/audit";
 import { deletionInUseError } from "@/lib/deletion-in-use";
-
-const SCHOOL_NOT_FOUND = "Schule nicht gefunden.";
 
 function schoolData(input: SchoolInput) {
   return {

@@ -12,9 +12,9 @@ import {
   type UpdatePoolInput,
 } from "./schemas";
 import {
+  assertSchoolAndCostBearerExist,
   createPool,
   deletePoolById,
-  findMissingSchoolOrCostBearer,
   findPoolById,
   lockChildrenAndListUnknown,
   lockPool,
@@ -32,12 +32,6 @@ import {
 } from "./services";
 import { UserError } from "@/lib/action-result";
 import { billedMinutes } from "@/lib/billed-minutes";
-
-/** A pool's school or cost bearer that was deleted meanwhile (#417). */
-const NOT_FOUND = {
-  school: "Schule nicht gefunden.",
-  costBearer: "Kostenträger nicht gefunden.",
-} as const;
 
 /**
  * Minutes of signed pool work per pool id, as the pool export bills them
@@ -89,8 +83,7 @@ export const PoolsFacade = {
   async create(input: CreatePoolInput) {
     const parsed = CreatePoolSchema.parse(input);
     return runInPoolSaveTransaction(async (tx) => {
-      const missing = await findMissingSchoolOrCostBearer(tx, parsed);
-      if (missing) throw new UserError(NOT_FOUND[missing]);
+      await assertSchoolAndCostBearerExist(tx, parsed);
       return createPool(parsed, tx);
     });
   },
@@ -107,8 +100,7 @@ export const PoolsFacade = {
       if (!(await lockPool(tx, id))) {
         throw new UserError("Pool nicht gefunden.");
       }
-      const missing = await findMissingSchoolOrCostBearer(tx, parsed);
-      if (missing) throw new UserError(NOT_FOUND[missing]);
+      await assertSchoolAndCostBearerExist(tx, parsed);
       return updatePool(id, parsed, tx);
     });
   },

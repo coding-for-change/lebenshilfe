@@ -65,7 +65,22 @@ export function ConfirmChangesDialog({
   signerLabel,
 }: Props) {
   const router = useRouter();
-  const [signOpen, setSignOpen] = useState(false);
+  // The entries as the list showed them when "Signieren" was pressed, each
+  // with its version; null while the signature pad is closed. The signature
+  // covers exactly these: the page may load its data again while the pad is
+  // open (AutoRefresh), and an entry that came in or changed then was not
+  // seen. The server refuses when the entries awaiting confirmation are no
+  // longer these, and the list shows the new ones to sign.
+  const [signing, setSigning] = useState<Array<{
+    id: string;
+    version: string;
+  }> | null>(null);
+  const signOpen = signing !== null;
+  const setSignOpen = (next: boolean) => {
+    setSigning(
+      next ? events.map((e) => ({ id: e.id, version: e.version })) : null,
+    );
+  };
   const [submitting, setSubmitting] = useState(false);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
 
@@ -89,11 +104,12 @@ export function ConfirmChangesDialog({
   };
 
   const handleSign = async (pngBase64: string) => {
+    if (!signing) return;
     setSubmitting(true);
     try {
       await runAction(
         confirmWorkEventsAction({
-          entries: events.map((e) => ({ id: e.id, version: e.version })),
+          entries: signing,
           signaturePngBase64: pngBase64,
         }),
       );
@@ -105,8 +121,9 @@ export function ConfirmChangesDialog({
         err instanceof Error ? err.message : "Bestätigung fehlgeschlagen.";
       toast.error(message);
       if (message === CONFIRMATION_OUTDATED) {
-        // An entry changed after this list was loaded, and nothing was
-        // confirmed. Back to the list, loaded again, to check it once more.
+        // An entry changed or came in after this list was shown, and nothing
+        // was confirmed. Back to the list, loaded again, to check it once
+        // more.
         setSignOpen(false);
         router.refresh();
       }

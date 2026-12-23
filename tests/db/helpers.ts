@@ -11,6 +11,7 @@ import {
 import type { ActionResult } from "@/lib/action-result";
 import { auditActor, entryAudit, entryChanges, recordAudit } from "@/lib/audit";
 import { entryVersion } from "@/lib/entry-version";
+import { TimesheetFacade } from "@/features/timesheet/facade";
 import type { TestUser } from "../session";
 import { isTestDatabaseName, requireTestDatabaseUrl } from "../test-database";
 
@@ -865,6 +866,16 @@ export async function shownEntries(ids: string[]) {
   const entries = [];
   for (const id of ids) entries.push({ id, version: await shownVersion(id) });
   return entries;
+}
+
+/**
+ * Every entry awaiting the Schulbegleiter's confirmation, as "Änderungen
+ * bestätigen" lists and sends them (shownEntries): the confirmation signs
+ * only the whole list as it was shown.
+ */
+export async function shownAwaitingConfirmation(userId: string) {
+  const listed = await TimesheetFacade.listEntriesAwaitingConfirmation(userId);
+  return shownEntries(listed.map((entry) => entry.id));
 }
 
 /**

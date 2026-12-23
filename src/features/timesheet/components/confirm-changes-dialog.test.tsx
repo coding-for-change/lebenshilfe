@@ -276,6 +276,117 @@ describe("ConfirmChangesDialog", () => {
   });
 });
 
+// AutoRefresh loads the page's data again every 60 s and on coming back to
+// the app, also while the signature pad is open. The signature covers the
+// entries as the list showed them when "Signieren" was pressed: an entry an
+// admin added or changed meanwhile is not signed with them. The server then
+// refuses, as the entries awaiting confirmation are no longer the ones
+// shown, and the Schulbegleiter checks the new list and signs again
+// (DECISIONS.md, "A refresh never costs typed input").
+describe("ConfirmChangesDialog while the page loads its data again", () => {
+  function dialog(events: PendingConfirmEvent[]) {
+    return (
+      <ConfirmChangesDialog
+        open
+        onLater={vi.fn()}
+        onConfirmed={vi.fn()}
+        events={events}
+        signerLabel="Testperson Eins (Mitarbeiter)"
+      />
+    );
+  }
+
+  /**
+   * Opens the signature pad on `shown`, draws, lets the page load `reloaded`
+   * and confirms.
+   */
+  async function signWhileReloaded(
+    shown: PendingConfirmEvent[],
+    reloaded: PendingConfirmEvent[],
+  ) {
+    const user = userEvent.setup();
+    const view = render(dialog(shown));
+    await user.click(screen.getByRole("button", { name: "Signieren" }));
+    await drawSignature();
+    view.rerender(dialog(reloaded));
+    await user.click(
+      within(signatureDialog()).getByRole("button", { name: "Bestätigen" }),
+    );
+    await waitFor(() => expect(confirmWorkEvents).toHaveBeenCalledTimes(1));
+    return { user };
+  }
+
+  it("signs only the entries shown, not one an admin added while the pad was open", async () => {
+    await signWhileReloaded([CORRECTION], [CORRECTION, INDIRECT]);
+
+    expect(confirmWorkEvents).toHaveBeenCalledWith({
+      entries: [{ id: "event-1", version: "2026-12-18T09:15:00.123Z" }],
+      signaturePngBase64: CANVAS_PNG_DATA_URL,
+    });
+  });
+
+  it("signs an entry in the version shown, not in the one an admin saved while the pad was open", async () => {
+    await signWhileReloaded(
+      [CORRECTION],
+      [
+        {
+          ...CORRECTION,
+          version: "2026-12-23T10:00:00.000Z",
+          endTime: "14:00",
+        },
+      ],
+    );
+
+    expect(confirmWorkEvents).toHaveBeenCalledWith({
+      entries: [{ id: "event-1", version: "2026-12-18T09:15:00.123Z" }],
+      signaturePngBase64: CANVAS_PNG_DATA_URL,
+    });
+  });
+
+  it("signs the entries shown when the page loads the same data", async () => {
+    await signWhileReloaded(
+      [CORRECTION, INDIRECT],
+      structuredClone([CORRECTION, INDIRECT]),
+    );
+
+    expect(confirmWorkEvents).toHaveBeenCalledWith({
+      entries: [
+        { id: "event-1", version: "2026-12-18T09:15:00.123Z" },
+        { id: "event-2", version: "2026-12-17T14:02:30.456Z" },
+      ],
+      signaturePngBase64: CANVAS_PNG_DATA_URL,
+    });
+  });
+
+  it("signs the new list once the refused confirmation sent the Schulbegleiter back to it", async () => {
+    confirmWorkEvents.mockResolvedValueOnce({
+      ok: false,
+      error: CONFIRMATION_OUTDATED,
+    });
+    const { user } = await signWhileReloaded(
+      [CORRECTION],
+      [CORRECTION, INDIRECT],
+    );
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(within(confirmDialog()).getAllByRole("listitem")).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "Signieren" }));
+    await drawSignature();
+    await user.click(
+      within(signatureDialog()).getByRole("button", { name: "Bestätigen" }),
+    );
+
+    await waitFor(() => expect(confirmWorkEvents).toHaveBeenCalledTimes(2));
+    expect(confirmWorkEvents).toHaveBeenLastCalledWith({
+      entries: [
+        { id: "event-1", version: "2026-12-18T09:15:00.123Z" },
+        { id: "event-2", version: "2026-12-17T14:02:30.456Z" },
+      ],
+      signaturePngBase64: CANVAS_PNG_DATA_URL,
+    });
+  });
+});
+
 // The entry's day is a calendar date (UTC midnight); in Los Angeles it would
 // be the Sunday evening before if read in the device's time zone.
 describe.each(NON_BERLIN_TIME_ZONES)(

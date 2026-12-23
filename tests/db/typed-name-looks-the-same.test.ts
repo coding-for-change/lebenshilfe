@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { PendingVertretungStatus, Role } from "@/generated/prisma";
+import { PendingVertretungStatus, Role, type Prisma } from "@/generated/prisma";
 import LandingPage from "@/app/page";
 import type { SchoolAssistantApp } from "@/features/timesheet/components/timesheet-shell";
 import {
@@ -32,6 +32,7 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  whileHeld,
 } from "./helpers";
 
 // A name a Schulbegleiter types for a Vertretung or for indirect service
@@ -688,6 +689,33 @@ describeDb(
         ).rejects.toThrow("not signed in");
 
         expect(await databaseSnapshot()).toEqual(before);
+      });
+
+      it("refuses a check while another admin checks the same request, and records nothing", async () => {
+        actAs(sb);
+        ok(await createVertretungRequestAction(vertretung(MATCHING)));
+        const request = await requestOf(sb);
+        actAs(admin);
+
+        const { outcome, result } = await whileHeld(
+          // Another admin's check of the request, not committed yet.
+          (tx: Prisma.TransactionClient) =>
+            tx.pendingVertretungRequest.update({
+              where: { id: request.id },
+              data: { awaitingAdminCheck: false },
+            }),
+          () => markRequestsCheckedAction({ ids: [request.id] }),
+        );
+
+        expect(outcome).toBe("waiting");
+        expect(result).toEqual({
+          ok: false,
+          error:
+            "Diese Einträge wurden gerade geprüft oder zurückgezogen. Bitte laden Sie die Seite neu.",
+        });
+        expect(
+          await auditRecords({ action: "VERTRETUNG_REQUEST_CHECKED" }),
+        ).toEqual([]);
       });
 
       it("refuses requests that wait for no check: checked, withdrawn, open or unknown", async () => {

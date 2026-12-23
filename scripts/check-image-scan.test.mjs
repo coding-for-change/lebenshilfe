@@ -23,10 +23,13 @@ import {
   judge,
   main,
   obsoleteAcceptances,
+  OS_PACKAGES,
   osEndOfLife,
   packagesOf,
   POLICY,
+  REPORT_ONLY_EVENTS,
   reportOf,
+  requireOperatingSystem,
   SECTION,
   summaryOf,
 } from "./check-image-scan.mjs";
@@ -94,8 +97,24 @@ const nodeResult = (...vulns) => ({
 });
 
 const day = (text) => new Date(`${text}T00:00:00Z`);
+/** A finding in an Alpine package. */
 const finding = (options) =>
   findingsOf(report({ results: [osResult(vuln(options))] }))[0];
+/** A finding in a file outside Alpine's packages. */
+const file = (options) =>
+  findingsOf(report({ results: [nodeResult(vuln(options))] }))[0];
+/** A copy that an npm package bundles: ours. */
+const bundled = (options) =>
+  file({
+    path: "app/node_modules/outer/dist/compiled/examplelib/package.json",
+    ...options,
+  });
+/** A file that the Node image ships outside Alpine's packages. */
+const shipped = (options) =>
+  file({
+    path: "usr/local/lib/node_modules/examplelib/package.json",
+    ...options,
+  });
 
 const ACCEPTANCE = {
   package: "examplelib",
@@ -148,6 +167,41 @@ describe("isBaseOf", () => {
   });
 });
 
+describe("requireOperatingSystem", () => {
+  it("accepts a report with its operating system and a result for its packages, also without findings", () => {
+    expect(() =>
+      requireOperatingSystem(report({ results: [osResult()] }), "image"),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ["no operating system", report({ os: null, results: [osResult()] })],
+    [
+      "an operating system without a family",
+      report({ os: { Name: "3.99.1" }, results: [osResult()] }),
+    ],
+    [
+      "no result for the packages of the operating system",
+      report({ results: [nodeResult()] }),
+    ],
+    ["no results at all", { ...report(), Results: undefined }],
+  ])("refuses %s", (_, r) => {
+    expect(() => requireOperatingSystem(r, "image")).toThrow(CheckError);
+  });
+
+  it("says what is missing", () => {
+    expect(() => requireOperatingSystem(report({ os: null }), "base")).toThrow(
+      /^The base report names no operating system/,
+    );
+    expect(() => requireOperatingSystem(report(), "image")).toThrow(
+      /^The image report has no result for the packages of its alpine 3\.99\.1 \("os-pkgs"\)/,
+    );
+    expect(() =>
+      requireOperatingSystem(report({ os: { Family: "alpine" } }), "image"),
+    ).toThrow(/packages of its alpine \("os-pkgs"\)/);
+  });
+});
+
 describe("findingsOf", () => {
   it("lists every vulnerability with its package, place and day of publication", () => {
     const r = report({
@@ -176,6 +230,7 @@ describe("findingsOf", () => {
         severity: "HIGH",
         published: day("2099-03-01"),
         url: "https://example.org/CVE-2099-0001",
+        os: true,
       },
       {
         id: "GHSA-aaaa-bbbb-cccc",
@@ -186,8 +241,10 @@ describe("findingsOf", () => {
         severity: "CRITICAL",
         published: null,
         url: "",
+        os: false,
       },
     ]);
+    expect(OS_PACKAGES).toBe("os-pkgs");
   });
 
   it("copes with a report without results and with missing fields", () => {
@@ -514,17 +571,18 @@ describe("judge", () => {
   describe("ours", () => {
     it("warns within the grace period and fails after it, in a pull request too", () => {
       expect(POLICY.grace).toEqual({ HIGH: 14, CRITICAL: 3 });
-      const high = finding({ published: "2099-02-24T23:00:00Z" });
+      const high = bundled({ published: "2099-02-24T23:00:00Z" });
       for (const pullRequest of [false, true]) {
         const within = run({ image: [high], pullRequest });
         expect(within.rows[0]).toMatchObject({
           origin: "ours",
           verdict: "warn",
-          state: "fix it by 2099-03-10.",
+          state:
+            "fix it by 2099-03-10: upgrade or remove the package, or ask the developer to accept it.",
         });
         expect(within.warnings).toEqual([
           expect.stringMatching(
-            /^CVE-2099-0001 in examplelib 1.0.0 \(ours\): fix it by/,
+            /^CVE-2099-0001 in examplelib 1.0.0 \(app\/node_modules\/outer\/dist\/compiled\/examplelib\) \(ours\): fix it by/,
           ),
         ]);
         const after = run({
@@ -534,11 +592,13 @@ describe("judge", () => {
         });
         expect(after.rows[0]).toMatchObject({
           verdict: "fail",
-          state: expect.stringMatching(/^overdue since 2099-03-10/),
+          state: expect.stringMatching(
+            /^overdue since 2099-03-10: upgrade or remove/,
+          ),
         });
         expect(after.problems).toHaveLength(1);
       }
-      const critical = finding({
+      const critical = bundled({
         severity: "CRITICAL",
         published: "2099-03-07T08:00:00Z",
       });
@@ -548,9 +608,33 @@ describe("judge", () => {
       ).toBe("fail");
     });
 
+    it("fails without a fixed version too once its grace period is over, as the npm audit does", () => {
+      const unfixed = bundled({ fixed: "", published: "2099-02-24T23:00:00Z" });
+      for (const pullRequest of [false, true]) {
+        expect(run({ image: [unfixed], pullRequest }).rows[0]).toMatchObject({
+          origin: "ours",
+          verdict: "warn",
+          state:
+            "fix it by 2099-03-10: there is no fixed version: remove the package, or ask the developer to accept it.",
+        });
+        const after = run({
+          image: [unfixed],
+          pullRequest,
+          now: day("2099-03-11"),
+        });
+        expect(after.rows[0]).toMatchObject({
+          verdict: "fail",
+          state: expect.stringMatching(
+            /^overdue since 2099-03-10: there is no fixed version/,
+          ),
+        });
+        expect(after.problems).toHaveLength(1);
+      }
+    });
+
     it("fails a finding without a publication date at once", () => {
       const row = run({
-        image: [finding({ published: null })],
+        image: [bundled({ published: null })],
         pullRequest: true,
       }).rows[0];
       expect(row).toMatchObject({
@@ -560,19 +644,35 @@ describe("judge", () => {
       });
     });
 
-    it("judges a copy bundled inside an npm package as ours", () => {
-      const bundled = finding({
-        path: "app/node_modules/outer/dist/compiled/examplelib/package.json",
+    it("counts an Alpine package our Dockerfile adds, which Alpine has not fixed, as ours", () => {
+      const added = finding({
+        pkg: "addedlib",
+        fixed: "",
         published: "2099-01-01T00:00:00Z",
       });
       expect(
-        run({ image: [bundled], pullRequest: true }).rows[0],
-      ).toMatchObject({ origin: "ours", verdict: "fail" });
+        run({ image: [added], base: [finding({})], pullRequest: true }).rows[0],
+      ).toMatchObject({
+        origin: "ours",
+        verdict: "fail",
+        state: expect.stringMatching(/there is no fixed version/),
+      });
+    });
+
+    it("counts a file in another version than the base image's as ours", () => {
+      const own = shipped({
+        version: "1.0.2",
+        published: "2099-03-09T00:00:00Z",
+      });
+      expect(
+        run({ image: [own], base: [shipped({ version: "1.0.0" })] }).rows[0]
+          .origin,
+      ).toBe("ours");
     });
   });
 
   it("only lists a package of the lockfile: the dependency audit judges it", () => {
-    const npm = finding({
+    const npm = file({
       path: "app/node_modules/examplelib/package.json",
       published: "2090-01-01T00:00:00Z",
     });
@@ -585,16 +685,127 @@ describe("judge", () => {
     expect(result.warnings).toEqual([]);
   });
 
-  describe("the base image", () => {
+  describe("Alpine packages", () => {
     const old = finding({ published: "2098-01-01T00:00:00Z" });
+    const MISSING =
+      "Alpine lists a fix (1.0.1) that its mirror did not serve when this image was built";
 
-    it("never fails a pull request", () => {
+    it("come from the base image when it has the same finding in a package of that name, whatever the version", () => {
+      const pinned = finding({ version: "1.0.0-r9", fixed: "1.0.0-r14" });
+      const upgraded = finding({ version: "1.0.0-r13", fixed: "1.0.0-r14" });
+      expect(
+        run({ image: [upgraded], base: [pinned], pullRequest: true }).rows[0],
+      ).toMatchObject({ origin: "base image", verdict: "warn" });
+      const otherFinding = finding({
+        id: "CVE-2099-0002",
+        version: "1.0.0-r13",
+      });
+      expect(
+        run({ image: [otherFinding], base: [pinned], pullRequest: true })
+          .rows[0].origin,
+      ).toBe("ours");
+      const sameNameAsAFile = shipped({ pkg: "examplelib" });
+      expect(
+        run({ image: [upgraded], base: [sameNameAsAFile], pullRequest: true })
+          .rows[0].origin,
+      ).toBe("ours");
+    });
+
+    it("never fail a pull request on a fix that the build could not install, whatever their age or origin", () => {
+      const added = finding({
+        pkg: "addedlib",
+        published: "2090-01-01T00:00:00Z",
+      });
+      const undated = finding({ published: null });
+      for (const [f, base, origin] of [
+        [old, [old], "base image"],
+        [added, [], "ours"],
+        [undated, [undated], "base image"],
+      ]) {
+        const result = run({
+          image: [f],
+          base,
+          upstream: [],
+          pullRequest: true,
+          now: day("2099-12-31"),
+        });
+        expect(result.rows[0]).toMatchObject({
+          origin,
+          verdict: "warn",
+          state: `${MISSING}; the next build installs it.`,
+        });
+        expect(result.problems).toEqual([]);
+      }
+    });
+
+    it("elsewhere, warn until the grace period after publication is over, then fail", () => {
+      const high = finding({ published: "2099-02-24T23:00:00Z" });
+      const at = (now, f = high) =>
+        run({ image: [f], base: [f], now: day(now) }).rows[0];
+      expect(at("2099-03-10")).toMatchObject({
+        verdict: "warn",
+        state: `${MISSING}; the next build installs it. It fails if it is still here after 2099-03-10.`,
+      });
+      expect(at("2099-03-11")).toMatchObject({
+        verdict: "fail",
+        state: expect.stringMatching(
+          /its deadline \(2099-03-10\) has passed\. Run the workflow again; if the fix is still missing, check that the Dockerfile's last stage still runs `apk upgrade`, or ask the developer to accept the finding until a date\.$/,
+        ),
+      });
+      const critical = finding({
+        severity: "CRITICAL",
+        published: "2099-03-07T08:00:00Z",
+      });
+      expect(at("2099-03-10", critical).verdict).toBe("warn");
+      expect(at("2099-03-11", critical).verdict).toBe("fail");
+    });
+
+    it("elsewhere, fail one without a publication date", () => {
+      const undated = finding({ published: null });
+      expect(run({ image: [undated], base: [undated] }).rows[0]).toMatchObject({
+        verdict: "fail",
+        state: expect.stringMatching(/no publication date/),
+      });
+    });
+
+    it("do not ask for the digest update when the tag's image has no such finding: the build upgrades them anyway", () => {
+      const result = run({
+        image: [old],
+        base: [old],
+        upstream: [],
+        now: day("2098-01-05"),
+      });
+      expect(result.rows[0]).toMatchObject({
+        verdict: "warn",
+        state: expect.stringMatching(/^Alpine lists a fix/),
+      });
+    });
+
+    it("only list one of the base image without a fixed version, also long after", () => {
+      const unfixed = finding({ fixed: "", published: "2090-01-01T00:00:00Z" });
+      const upgraded = { ...unfixed, version: "1.0.0-r2" };
+      for (const pullRequest of [false, true]) {
+        expect(
+          run({ image: [upgraded], base: [unfixed], pullRequest }).rows[0],
+        ).toMatchObject({
+          origin: "base image",
+          verdict: "list",
+          state: "Alpine has no fix yet; there is nothing to install.",
+        });
+      }
+    });
+  });
+
+  describe("other files of the base image", () => {
+    const old = shipped({ published: "2098-01-01T00:00:00Z" });
+
+    it("never fail a pull request", () => {
       const waiting = run({ image: [old], base: [old], pullRequest: true });
       expect(waiting.rows[0]).toMatchObject({
         origin: "base image",
         verdict: "list",
         state: expect.stringMatching(
-          /waiting for the Node image.*decision due 2098-04-01/,
+          /waiting for a Node image with the fix.*decision due 2098-04-01/,
         ),
       });
       const fixedUpstream = run({
@@ -610,7 +821,7 @@ describe("judge", () => {
           /no longer has it: merge Dependabot's digest update/,
         ),
       });
-      const undated = finding({ published: null });
+      const undated = shipped({ published: null });
       expect(
         run({ image: [undated], base: [undated], pullRequest: true }).rows[0]
           .verdict,
@@ -619,10 +830,10 @@ describe("judge", () => {
         expect(result.problems).toEqual([]);
     });
 
-    it("on main, waits for the Node image until the decision is due, warning in the last days", () => {
+    it("elsewhere, wait for the Node image until the decision is due, warning in the last days", () => {
       expect(POLICY.baseImageWait).toEqual({ HIGH: 90, CRITICAL: 30 });
       expect(BASE_WARN_DAYS).toBe(14);
-      const high = finding({ published: "2099-01-01T05:00:00Z" });
+      const high = shipped({ published: "2099-01-01T05:00:00Z" });
       const at = (now) =>
         run({ image: [high], base: [high], now: day(now) }).rows[0];
       expect(at("2099-03-17")).toMatchObject({
@@ -637,7 +848,7 @@ describe("judge", () => {
           /the decision was due on 2099-04-01: ask the developer to accept it/,
         ),
       });
-      const critical = finding({
+      const critical = shipped({
         severity: "CRITICAL",
         published: "2099-01-01T05:00:00Z",
       });
@@ -647,23 +858,23 @@ describe("judge", () => {
       ).toBe("fail");
     });
 
-    it("on main, fails a base finding without a publication date that has a fix", () => {
-      const undated = finding({ published: null });
+    it("elsewhere, fail one without a publication date that has a fix", () => {
+      const undated = shipped({ published: null });
       expect(run({ image: [undated], base: [undated] }).rows[0]).toMatchObject({
         verdict: "fail",
         state: expect.stringMatching(/no publication date/),
       });
     });
 
-    it("only lists a base finding that has no fixed version, also long after", () => {
-      const unfixed = finding({ fixed: "", published: "2090-01-01T00:00:00Z" });
+    it("only list one that has no fixed version, also long after", () => {
+      const unfixed = shipped({ fixed: "", published: "2090-01-01T00:00:00Z" });
       expect(run({ image: [unfixed], base: [unfixed] }).rows[0]).toMatchObject({
         verdict: "list",
         state: "no fixed version yet; nothing to do.",
       });
     });
 
-    it("on main, asks for the digest update once the tag's image fixes it, and fails a week after that image was built", () => {
+    it("elsewhere, ask for the digest update once the tag's image fixes it, and fail a week after that image was built", () => {
       expect(POLICY.pinUpdateDays).toBe(7);
       const fixedUpstream = (now, upstreamBuilt = day("2099-03-05")) =>
         run({
@@ -687,9 +898,9 @@ describe("judge", () => {
       });
     });
 
-    it("matches the tag's image by id, package and place, not by version", () => {
-      const pinned = finding({ version: "1.0.0" });
-      const today_ = finding({ version: "1.0.0-r1" });
+    it("match the tag's image by id, package and place, not by version", () => {
+      const pinned = shipped({ version: "1.0.0" });
+      const today_ = shipped({ version: "1.0.0-r1" });
       expect(
         run({
           image: [pinned],
@@ -699,28 +910,19 @@ describe("judge", () => {
         }).rows[0].state,
       ).toMatch(/waiting/);
     });
-
-    it("counts a package our Dockerfile upgraded as ours", () => {
-      const upgraded = finding({
-        version: "1.0.0-r2",
-        published: "2099-03-09T00:00:00Z",
-      });
-      expect(run({ image: [upgraded], base: [old] }).rows[0].origin).toBe(
-        "ours",
-      );
-    });
   });
 
   it("passes an accepted finding, whatever its origin", () => {
     const entries = { "CVE-2099-0001": ACCEPTANCE };
-    const overdue = finding({ published: "2090-01-01T00:00:00Z" });
-    const npm = {
-      ...overdue,
+    const overdue = bundled({ published: "2090-01-01T00:00:00Z" });
+    const alpine = finding({ published: "2090-01-01T00:00:00Z" });
+    const npm = file({
       path: "app/node_modules/examplelib/package.json",
-    };
+      published: "2090-01-01T00:00:00Z",
+    });
     for (const [f, base, origin] of [
       [overdue, [], "ours"],
-      [overdue, [overdue], "base image"],
+      [alpine, [alpine], "base image"],
       [npm, [], "npm dependency"],
     ]) {
       const result = run({ image: [f], base, entries });
@@ -731,7 +933,7 @@ describe("judge", () => {
       });
       expect(result.problems).toEqual([]);
     }
-    const otherPackage = finding({
+    const otherPackage = bundled({
       pkg: "otherlib",
       published: "2090-01-01T00:00:00Z",
     });
@@ -796,6 +998,29 @@ describe("summaryOf", () => {
     expect(text).toContain("Not judged: 2 medium.");
     expect(text).toContain("### Fails\n\n- a problem\n");
     expect(text).toContain("### Warnings\n\n- a warning\n");
+  });
+
+  it("says what would fail when the run only reports", () => {
+    const text = summaryOf({
+      rows: [
+        {
+          finding: finding({}),
+          origin: "base image",
+          verdict: "fail",
+          state: "overdue.",
+        },
+      ],
+      other: {},
+      problems: ["a problem"],
+      warnings: [],
+      note: "N.",
+      reportOnly: true,
+    });
+    expect(text).toContain("| base image | ❌ would fail: overdue. |");
+    expect(text).toContain(
+      "### Would fail the weekly run (a push to main only reports)\n\n- a problem\n",
+    );
+    expect(text).not.toContain("### Fails");
   });
 
   it("says when there is no high or critical finding", () => {
@@ -898,43 +1123,94 @@ describe("main", () => {
 
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("passes a pull request whose only finding waits for the base image, and writes the summary", () => {
+  it("passes a pull request on an Alpine fix that the build could not install, and writes the summary", () => {
     const summary = join(dir, "summary.md");
     expect(
       run({ GITHUB_EVENT_NAME: "pull_request", GITHUB_STEP_SUMMARY: summary }),
     ).toBe(0);
+    expect(out).toContainEqual(
+      "::warning title=Image scan::CVE-2099-0001 in examplelib 1.0.0 (base image): Alpine lists a fix (1.0.1) that its mirror did not serve when this image was built; the next build installs it.",
+    );
     expect(out.at(-1)).toMatch(
-      /^Image scan: 1 high or critical finding \(0 failing, 0 warning, 1 listed\)\. alpine 3\.99\.1, from example\/base@sha256:1; the tag names the same image today\. A pull request/,
+      /^Image scan: 1 high or critical finding \(0 failing, 1 warning, 0 listed\)\. alpine 3\.99\.1, from example\/base@sha256:1; the tag names the same image today\. A pull request: what waits for Alpine's mirror or a Node image only warns here\.$/,
     );
     const text = readFileSync(summary, "utf8");
     expect(text).toContain(
-      "| CVE-2099-0001 | examplelib 1.0.0, fixed in 1.0.1 | high | base image | listed: waiting for the Node image",
+      "| CVE-2099-0001 | examplelib 1.0.0, fixed in 1.0.1 | high | base image | ⚠️ warns: Alpine lists a fix (1.0.1)",
     );
     expect(text).toContain("Not judged: 1 medium.");
   });
 
-  it("fails the weekly run once the decision on a base finding is overdue", () => {
-    expect(run({ GITHUB_EVENT_NAME: "schedule" })).toBe(0);
-    out = [];
+  it.each(["schedule", "workflow_dispatch", ""])(
+    "fails a run started by %j once the Alpine fix is past its deadline",
+    (event) => {
+      expect(run({ GITHUB_EVENT_NAME: event })).toBe(1);
+      expect(out).toContainEqual(
+        expect.stringMatching(
+          /^::error title=Image scan::CVE-2099-0001 in examplelib 1\.0\.0 \(base image\): Alpine lists a fix \(1\.0\.1\) .*its deadline \(2099-01-15\) has passed/,
+        ),
+      );
+      expect(out.at(-1)).toMatch(/^Image scan failed: 1 problem/);
+    },
+  );
+
+  it("only reports on a push to main what would fail the weekly run", () => {
+    expect(REPORT_ONLY_EVENTS).toEqual(["push"]);
+    const summary = join(dir, "summary.md");
     expect(
-      main({
-        cwd: dir,
-        now: new Date("2099-04-02T08:00:00Z"),
-        log,
-        error: log,
-        argv: ARGS,
-        env: { GITHUB_EVENT_NAME: "schedule" },
-      }),
-    ).toBe(1);
+      run({ GITHUB_EVENT_NAME: "push", GITHUB_STEP_SUMMARY: summary }),
+    ).toBe(0);
     expect(out).toContainEqual(
       expect.stringMatching(
-        /^::error title=Image scan::CVE-2099-0001 in examplelib 1.0.0 \(base image\): waiting for the Node image/,
+        /^::warning title=Image scan, would fail the weekly run::CVE-2099-0001 in examplelib 1\.0\.0 \(base image\): Alpine lists a fix/,
       ),
     );
-    expect(out.at(-1)).toMatch(/^Image scan failed: 1 problem/);
+    expect(out).not.toContainEqual(expect.stringMatching(/^::error/));
+    expect(out).toContainEqual(
+      expect.stringMatching(
+        /A push to main: it reports what would fail and does not fail \(REPORT_ONLY_EVENTS in scripts\/check-image-scan\.mjs\); the weekly run fails on it\.$/,
+      ),
+    );
+    expect(out.at(-1)).toBe(
+      "Image scan: 1 problem that would fail the weekly run (see above); a push to main only reports them.",
+    );
+    const text = readFileSync(summary, "utf8");
+    expect(text).toContain("| base image | ❌ would fail: Alpine lists a fix");
+    expect(text).toContain(
+      "### Would fail the weekly run (a push to main only reports)",
+    );
+  });
+
+  it("still stops a push to main with exit code 2 when it cannot check", () => {
+    rmSync(join(dir, "image.json"));
+    expect(run({ GITHUB_EVENT_NAME: "push" })).toBe(2);
+  });
+
+  it("judges a run without an event, such as one by hand on a laptop, as the weekly run", () => {
+    expect(run({})).toBe(1);
+    expect(out).toContainEqual(
+      expect.stringMatching(/The weekly or a manual run: what is past/),
+    );
   });
 
   it("tells when the tag names a newer image, and warns about the digest update", () => {
+    const shippedFile = vuln({
+      path: "usr/local/lib/node_modules/examplelib/package.json",
+      published: "2099-03-01T00:00:00Z",
+    });
+    write(
+      "image.json",
+      report({ results: [osResult(), nodeResult(shippedFile)] }),
+    );
+    write(
+      "base.json",
+      report({
+        name: "example/base@sha256:1",
+        layers: BASE_LAYERS,
+        imageId: "sha256:base",
+        results: [osResult(), nodeResult(shippedFile)],
+      }),
+    );
     write(
       "upstream.json",
       report({
@@ -952,7 +1228,7 @@ describe("main", () => {
       ),
     );
     expect(out.at(-1)).toMatch(
-      /the tag names a newer image today \(example\/base:1, built 2099-03-08T00:00:00Z\)\. Main or the weekly run/,
+      /the tag names a newer image today \(example\/base:1, built 2099-03-08T00:00:00Z\)\. A push to main/,
     );
   });
 
@@ -981,9 +1257,12 @@ describe("main", () => {
   it("fails on main when the OS is past its end of life", () => {
     write(
       "image.json",
-      report({ os: { Family: "alpine", Name: "3.1.0", EOSL: true } }),
+      report({
+        os: { Family: "alpine", Name: "3.1.0", EOSL: true },
+        results: [osResult()],
+      }),
     );
-    expect(run({})).toBe(1);
+    expect(run({ GITHUB_EVENT_NAME: "schedule" })).toBe(1);
     expect(out).toContainEqual(
       expect.stringMatching(
         /::error title=Image scan::The image's alpine 3.1.0 is past its end of life/,
@@ -992,17 +1271,8 @@ describe("main", () => {
     out = [];
     expect(run()).toBe(0);
     expect(out).toContainEqual(
-      "Image scan: 0 high or critical findings (0 failing, 0 warning, 0 listed). alpine 3.1.0, from example/base@sha256:1; the tag names the same image today. A pull request: findings of the base image never fail here.",
+      "Image scan: 0 high or critical findings (0 failing, 0 warning, 0 listed). alpine 3.1.0, from example/base@sha256:1; the tag names the same image today. A pull request: what waits for Alpine's mirror or a Node image only warns here.",
     );
-  });
-
-  it("names an unknown OS", () => {
-    write("image.json", {
-      ...report(),
-      Metadata: { ...report().Metadata, OS: undefined },
-    });
-    expect(run()).toBe(0);
-    expect(out.at(-1)).toMatch(/^Image scan: .*\. Unknown OS, from/);
   });
 
   it.each([
@@ -1025,8 +1295,34 @@ describe("main", () => {
       /The upstream report is not a Trivy JSON report/,
     ],
     [
+      "an image report without its operating system",
+      () => write("image.json", report({ os: null, results: [osResult()] })),
+      ARGS,
+      /The image report names no operating system/,
+    ],
+    [
+      "an image report without a result for the OS packages",
+      () => write("image.json", report({ results: [nodeResult()] })),
+      ARGS,
+      /The image report has no result for the packages/,
+    ],
+    [
+      "a base report without its operating system",
+      () =>
+        write(
+          "base.json",
+          report({ os: null, layers: BASE_LAYERS, results: [osResult()] }),
+        ),
+      ARGS,
+      /The base report names no operating system/,
+    ],
+    [
       "a base that is not the image's",
-      () => write("base.json", report({ layers: ["sha256:other"] })),
+      () =>
+        write(
+          "base.json",
+          report({ layers: ["sha256:other"], results: [osResult()] }),
+        ),
       ARGS,
       /is not the base of the image/,
     ],

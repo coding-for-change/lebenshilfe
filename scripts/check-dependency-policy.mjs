@@ -15,7 +15,9 @@
 //    `shell: bash` (so no `defaults:` can swap in a shell that skips them) and
 //    with nothing that could change what it checks. The workflow may only
 //    have the top-level keys in TOP_LEVEL_KEYS, written plainly, so no
-//    `defaults:` (in any YAML spelling) reaches the audit step.
+//    `defaults:` (in any YAML spelling) reaches the audit step. The job's
+//    last step runs RUNTIME_VERSIONS_COMMAND, which holds .nvmrc, the
+//    job's Node, to production's.
 // 4. In a pull request, the canonical copy may differ from the base branch's
 //    copy of it only by being stricter (see "Stricter is fine" below): a
 //    stricter --audit-level, and steps added after the job's last step that
@@ -84,6 +86,13 @@ export const AUDIT_COMMAND =
   "npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true";
 export const POLICY_COMMAND = "node scripts/check-dependency-policy.mjs";
 export const REQUIRED_RUNS = [AUDIT_COMMAND, POLICY_COMMAND];
+// The last step of the audit job, added as a stricter change (#596): it holds
+// .nvmrc, from which the audit, test and e2e jobs take their Node, to the Node
+// and database of production (DECISIONS.md, "CI tests what production runs").
+// In the canonical copy it is part of the floor, so no pull request can drop
+// or weaken it.
+export const RUNTIME_VERSIONS_COMMAND =
+  "node scripts/check-runtime-versions.mjs";
 const ADVISORY_ID = /^(GHSA(-[0-9a-z]{4}){3}|CVE-\d{4}-\d{4,})$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const MAX_REVIEW_DAYS = 366;
@@ -129,6 +138,9 @@ export const CANONICAL = {
         shell: bash
       - name: Audit dependencies (fail on high/critical)
         run: ${AUDIT_COMMAND}
+        shell: bash
+      - name: Check that CI runs the Node and database that production runs
+        run: ${RUNTIME_VERSIONS_COMMAND}
         shell: bash`,
 };
 

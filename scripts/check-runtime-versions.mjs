@@ -49,7 +49,10 @@
 // scripts/: the files it reads write these keys plainly (no YAML anchors or
 // flow style). The rules are functions of the file contents, tested in
 // check-runtime-versions.test.mjs; main() reads the files and reports. CI runs
-// it in the lint job.
+// it as the last step of the dependency-audit job, which
+// check-dependency-policy.mjs freezes: the audit, test and e2e jobs take their
+// Node from .nvmrc, so the step that holds .nvmrc cannot be dropped or
+// weakened either.
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";

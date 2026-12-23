@@ -60,6 +60,17 @@ jobs:
         run: npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true
         shell: bash
 
+      # Fails when CI could run another Node or database than production:
+      # .nvmrc, the Dockerfile, every setup-node step and package.json must
+      # name one Node major, and every database image the server and release
+      # series of production (named in docs-internal/ARCHITECTURE.md). The
+      # audit, test and e2e jobs take their Node from .nvmrc, so this step is
+      # frozen with this job: removing or weakening it fails the policy check
+      # above. Plain Node, so it needs no install.
+      - name: Check that CI runs the Node and database that production runs
+        run: node scripts/check-runtime-versions.mjs
+        shell: bash
+
   docker-build:
     name: Docker Image Build
     runs-on: ubuntu-latest
@@ -335,12 +346,8 @@ jobs:
       - name: Check the dependency graph is up to date
         run: node scripts/generate-dependency-graph.mjs --check
 
-      # Fails when CI could run another Node or database than production:
-      # .nvmrc, the Dockerfile, every setup-node step and package.json must
-      # name one Node major, and every database image the server and release
-      # series of production (named in docs-internal/ARCHITECTURE.md).
-      - name: Check that CI runs the Node and database that production runs
-        run: node scripts/check-runtime-versions.mjs
+      # The check that CI runs the Node and database that production runs is
+      # the last step of the dependency-audit job, where it is frozen.
 
       - name: Build Application
         run: npm run build

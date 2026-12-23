@@ -492,7 +492,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 ### A workshop someone attended can't be deleted, by the database either
 
 - **Date:** 2026-12-22
-- **Decision:** Deleting a workshop that someone attended stays refused ("Workshop kann nicht gelöscht werden, da Teilnahmen existieren."), and the database now refuses it too: the foreign key from an attendance to its workshop is `ON DELETE RESTRICT` instead of `CASCADE`. An attendance saved while the workshop is being deleted stays, and the delete gets the same message. A workshop that another admin already deleted answers "Workshop nicht gefunden." when it is deleted again, and a Schulbegleiter saved with it answers "Ein ausgewählter Workshop wurde nicht gefunden. Bitte die Ansicht neu laden.", with nothing saved (part of #449).
+- **Decision:** Deleting a workshop that someone attended stays refused ("Workshop kann nicht gelöscht werden, da Teilnahmen existieren."), and the database now refuses it too: the foreign key from an attendance to its workshop is `ON DELETE RESTRICT` instead of `CASCADE`. An attendance saved while the workshop is being deleted stays, and the delete gets the same message. A workshop that another admin already deleted answers "Workshop nicht gefunden." when it is deleted again, and a Schulbegleiter saved with it answers "Ein ausgewählter Workshop wurde nicht gefunden. Bitte die Ansicht neu laden.", with nothing saved (part of [#449]).
 - **Why:** The app counted the attendances and deleted in two steps, so the cascade could take an attendance saved in between, silently. The database sees every write, so it also protects any later code path; a lock in the app's own delete would protect only that one.
 - **Status:** Built in the fix of [#445].
 

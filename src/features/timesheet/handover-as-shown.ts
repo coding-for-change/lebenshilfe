@@ -11,7 +11,7 @@
 // the page holds, and a reload of the page while the signature pad is open
 // (AutoRefresh) doesn't change what is signed.
 export const HANDOVER_OUTDATED =
-  "Die Einträge dieses Monats haben sich geändert, seit die Seite sie geladen hat. Es wurde nichts unterschrieben. Bitte öffnen Sie die Freigabe erneut und prüfen Sie die neue Summe.";
+  "Die Einträge dieses Monats haben sich geändert, seit Sie die Freigabe geöffnet haben. Es wurde nichts unterschrieben. Bitte öffnen Sie die Freigabe erneut und prüfen Sie die neue Summe.";
 
 // The page loads no entries of a month more than six months back
 // (loaded-range.ts, MONTHS_LOADED_BACK), so its dialog can't show them. Such

@@ -805,14 +805,14 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-22 (first decided 2026-12-19)
 - **Decision:** A change to a frozen CI job that is neither stricter nor weaker, such as another Node or MySQL version or a renamed step, goes through a recorded approval, the same way as npm overrides and loosened action guards. It is recorded in `.github/ci-job-changes.json`, one entry per changed line of the test or e2e job, with the reason, who approved it and the day, in the pull request that makes the change; the entry stays as the record for as long as the job has that line. An approval changes the value of a line, and one key: a setup-node step's `node-version:` may become `node-version-file: .nvmrc`, and never back (see "CI tests what production runs"). The dependency audit job's check has no approvals file, so its canonical copy may make that one change on its own. A line added, removed or moved, any other key, a new line that the job has on another line too or had before the change (an entry names its line only by its text, so it must be the only one), the commands, shells, conditions and actions of the steps, a value that YAML could read as more than that line's value (no value, an alias such as `*runner`, or a quote that does not close on its line), and the "All required CI passed" job still have no route. Changed 2026-12-22: no key could change before.
 - **Why:** Before, such a change had no route except changing how the check compares. The key change lets the frozen jobs read the Node version from `.nvmrc`, which an approval of a value could not allow.
-- **Status:** Built in [#544]; the key change in [#595], in a pull request of its own before its first use: the base branch's copy of the check runs on every pull request that changes the check, and it allows only the routes it knows. First used in #TBD, for Percona Server 8.4 and the Node version from `.nvmrc` in CI. See [AGENTS.md], section 7.
+- **Status:** Built in [#544]; the key change in [#595], in a pull request of its own before its first use: the base branch's copy of the check runs on every pull request that changes the check, and it allows only the routes it knows. First used in [#596], for Percona Server 8.4 and the Node version from `.nvmrc` in CI. See [AGENTS.md], section 7.
 
 ### CI tests what production runs
 
 - **Date:** 2026-12-22 (decided by the developer)
 - **Decision:** Every CI job runs the Node major and the database that production runs, and a check keeps them from drifting apart again. `.nvmrc` names the Node major; every `actions/setup-node` step reads it (`node-version-file: .nvmrc`), and the `Dockerfile` keeps its own pinned image with the same major. The database is Percona Server 8.4, as in production: the CI test and e2e jobs, the local `docker-compose.yml`, the database tests' throwaway database and the browser tests' own database run the same pinned `percona/percona-server:8.4` image. `scripts/check-runtime-versions.mjs`, a step of the lint job, fails when one of them has another Node major, or another database server or release series than the line in [ARCHITECTURE.md] names for production (8.0 and 8.4 count as different releases). A Dependabot update to `node:28-alpine` fails until `.nvmrc` and `@types/node` say 28 too.
 - **Why:** CI tested on Node 22 and MySQL 8.0 while production ran Node 26 and Percona Server 8.4, so a test could pass on versions that production doesn't run.
-- **Status:** Built in #TBD, after the key-change route of "Neutral changes to a frozen job need a recorded approval" ([#595]). See [ARCHITECTURE.md], "Runtime versions".
+- **Status:** Built in [#596], after the key-change route of "Neutral changes to a frozen job need a recorded approval" ([#595]). See [ARCHITECTURE.md], "Runtime versions".
 
 ### `skipIf` and `runIf` stay refused
 
@@ -1126,3 +1126,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#586]: https://github.com/coding-for-change/lebenshilfe/pull/586
 [#588]: https://github.com/coding-for-change/lebenshilfe/pull/588
 [#595]: https://github.com/coding-for-change/lebenshilfe/pull/595
+[#596]: https://github.com/coding-for-change/lebenshilfe/pull/596

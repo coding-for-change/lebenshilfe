@@ -1127,8 +1127,9 @@ export const ChildrenFacade = {
    * already lies on such a day (stored before the rule) can still be
    * corrected there. An own sick day (decided 2026-12-21) changes only its
    * day and note: times are refused, and so is a day on which the person
-   * already has another live sick day. The transaction locks the child, the
-   * pool, or for a sick day the person, first (runInEntryTransaction).
+   * already has another live sick day. The transaction locks the child or
+   * the pool (a sick day has neither), then the person's profile and user
+   * row, before it reads the entry (runInEntryTransaction, #587).
    * The change is saved only if the entry is still the version the edit
    * dialog showed (`input.version`). A new or changed note may be at most
    * SHORT_TEXT_MAX_LENGTH characters (#401); a longer note stored before that

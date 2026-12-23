@@ -34,9 +34,8 @@ import {
   createEventAction,
   createIndirectEventByNameAction,
   createPoolWorkEventAction,
-  getOwnChildrenInWeekOfAction,
 } from "../actions";
-import type { ActionData } from "@/lib/action-result";
+import { useOwnWeek, type OwnWeek } from "./use-own-week";
 import { reportChildSickAction } from "@/features/children/actions";
 import { createVertretungRequestAction } from "@/features/vertretung-requests/actions";
 import {
@@ -143,8 +142,6 @@ function staleDateHint(date: string, todayIso: string): string {
   return `Inzwischen ist ein neuer Tag: Das Datum ${when}. Bitte prüfen.`;
 }
 
-type OwnWeek = ActionData<typeof getOwnChildrenInWeekOfAction>;
-
 /** No children known (yet) for the date. */
 const NOBODY: OwnWeek = {
   children: [],
@@ -245,24 +242,9 @@ export function NewEntrySheet({
     !loaded ||
     !isValidIsoDate(date) ||
     (date >= loaded.from && date <= loaded.until);
-  const [fetched, setFetched] = useState<{
-    date: string;
-    week: OwnWeek | null;
-  } | null>(null);
-  useEffect(() => {
-    if (!open || inPool || isLoadedDate) return;
-    let cancelled = false;
-    const show = (week: OwnWeek | null) => {
-      if (!cancelled) setFetched({ date, week });
-    };
-    runAction(getOwnChildrenInWeekOfAction(date))
-      .then(show)
-      .catch(() => show(null));
-    return () => {
-      cancelled = true;
-    };
-  }, [open, inPool, isLoadedDate, date]);
-  const fetchedWeek = fetched?.date === date ? fetched.week : undefined;
+  const fetchedWeek = useOwnWeek(
+    open && !inPool && !isLoadedDate ? date : null,
+  );
   const own = isLoadedDate ? null : (fetchedWeek ?? NOBODY);
   const assignedChildren = own?.children ?? loadedChildren;
   const assignedChildIdsByDate =

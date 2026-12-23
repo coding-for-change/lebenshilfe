@@ -1,9 +1,15 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
+import { toast } from "sonner";
 import { useDetailEditor } from "@/components/use-detail-editor";
 import { updateChildAction } from "../../actions";
-import { parseHoursInput, type UpdateChildInput } from "../../schemas";
+import {
+  approvedHoursError,
+  parseApprovedHours,
+  type ApprovedHoursField,
+  type UpdateChildInput,
+} from "../../schemas";
 import type { SerializedChild } from "../../serialize";
 
 export type GeneralFormState = {
@@ -44,6 +50,29 @@ function fromChild(c: SerializedChild): GeneralFormState {
   };
 }
 
+const HOURS_FIELDS: ApprovedHoursField[] = [
+  "approvedDirectHours",
+  "approvedIndirectHours",
+];
+
+/**
+ * Why the approved hours as typed can't be saved, the first message of the
+ * two fields, or undefined (#577). Only a field the admin changed counts:
+ * hours stored before the rule (6,25) stay, also when typed again as "6,25",
+ * and the other fields can still be saved.
+ */
+function hoursError(base: GeneralFormState, next: GeneralFormState) {
+  for (const field of HOURS_FIELDS) {
+    const hours = parseApprovedHours(next[field]);
+    if (hours !== undefined && hours === parseApprovedHours(base[field])) {
+      continue;
+    }
+    const error = approvedHoursError(field, next[field]);
+    if (error !== undefined) return error;
+  }
+  return undefined;
+}
+
 function diff(
   base: GeneralFormState,
   next: GeneralFormState,
@@ -70,11 +99,12 @@ function diff(
   if ((next.sbIb || null) !== (base.sbIb || null)) {
     patch.sbIb = next.sbIb || null;
   }
-  if (next.approvedDirectHours !== base.approvedDirectHours) {
-    patch.approvedDirectHours = parseHoursInput(next.approvedDirectHours);
-  }
-  if (next.approvedIndirectHours !== base.approvedIndirectHours) {
-    patch.approvedIndirectHours = parseHoursInput(next.approvedIndirectHours);
+  for (const field of HOURS_FIELDS) {
+    // Hours the form can't read are never sent; hoursErrors() refuses them.
+    const hours = parseApprovedHours(next[field]);
+    if (hours !== undefined && hours !== parseApprovedHours(base[field])) {
+      patch[field] = hours;
+    }
   }
   if ((next.bemerkung || null) !== (base.bemerkung || null)) {
     patch.bemerkung = next.bemerkung || null;
@@ -88,8 +118,14 @@ function diff(
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
+/**
+ * The editor of the child's "Allgemeines" tab. Its save refuses approved
+ * hours it can't read (#577), whichever way it is called: the tab's
+ * "Speichern" and the "Speichern" of the dialog that asks before an edited
+ * sheet closes. The fields are text fields, so nothing is hidden from it.
+ */
 export function useGeneralEditor(child: SerializedChild | null) {
-  return useDetailEditor({
+  const editor = useDetailEditor({
     entity: child,
     entityKey: child?.id,
     toForm: fromChild,
@@ -99,4 +135,22 @@ export function useGeneralEditor(child: SerializedChild | null) {
       await runAction(updateChildAction(child.id, patch));
     },
   });
+  const error =
+    editor.form && child
+      ? hoursError(fromChild(child), editor.form)
+      : undefined;
+
+  return {
+    ...editor,
+    // Hours the form can't save still count as a change: "Speichern" stays
+    // enabled and says what is wrong, and closing the sheet asks first.
+    dirty: editor.dirty || error !== undefined,
+    async save(): Promise<boolean> {
+      if (error !== undefined) {
+        toast.error(error);
+        return false;
+      }
+      return editor.save();
+    },
+  };
 }

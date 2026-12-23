@@ -16,9 +16,8 @@ import {
 } from "./services";
 import { logBusinessEvent } from "@/lib/logger";
 import { UserError } from "@/lib/action-result";
+import { COST_BEARER_NOT_FOUND } from "@/lib/school-and-cost-bearer";
 import { deletionInUseError } from "@/lib/deletion-in-use";
-
-const COST_BEARER_NOT_FOUND = "Kostenträger nicht gefunden.";
 
 function normalize(input: CostBearerInput) {
   return {

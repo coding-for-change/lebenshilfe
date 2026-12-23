@@ -29,6 +29,7 @@ import {
   FROZEN_KEYS,
   jobChangeApprovals,
   jobChangeProblems,
+  KEY_CHANGES,
   NEUTRAL_CHANGE_RULE,
   NO_ROUTE,
   E2E_JOB_CANONICAL,
@@ -222,6 +223,15 @@ const inScope = createScopeMatcher(
   SCOPE.coverageInclude,
   SCOPE.coverageExclude,
 );
+
+// The pinned database image of the frozen jobs, whichever server and release
+// series it runs.
+const PINNED_MYSQL =
+  /(?:mysql|percona\/percona-server):\d+\.\d+@sha256:[0-9a-f]{64}/;
+// What the setup-node steps of the frozen jobs say, and another value of it,
+// which an approval may allow.
+const NODE_LINE = "node-version-file: .nvmrc";
+const OTHER_NODE_LINE = "node-version-file: .node-version";
 
 /** `text` with `from` replaced by `to`, asserting that `from` is there. */
 function replace(text, from, to) {
@@ -999,7 +1009,7 @@ describe("the test job", () => {
       ],
       [
         "another services image",
-        (text) => text.replace(/mysql:8\.0@sha256:[0-9a-f]+/, "mysql:8.0"),
+        (text) => text.replace(PINNED_MYSQL, "mysql:8.0"),
       ],
       [
         "a raised --min with anything else changed in the command",
@@ -1053,8 +1063,8 @@ describe("the test job", () => {
       // or how a step runs has a route: an approval.
       expect(message).toMatch(
         what === "another services image"
-          ? / A person may approve this change: record it in \.github\/ci-job-changes\.json \(\{ "job": "test", "change": \{ "from": "image: mysql:8\.0@sha256:[0-9a-f]+", "to": "image: mysql:8\.0" \}, .*\}\), and make the same change in the job and its canonical copy\.$/
-          : / This change has no route( \(expected .*, found .*\))?: [^.]+\.$/,
+          ? / A person may approve this change: record it in \.github\/ci-job-changes\.json \(\{ "job": "test", "change": \{ "from": "image: (?:mysql|percona\/percona-server):\d+\.\d+@sha256:[0-9a-f]+", "to": "image: mysql:8\.0" \}, .*\}\), and make the same change in the job and its canonical copy\.$/
+          : / This change has no route( \(expected .*, found .*\))?: (?:[^.]|\.nvmrc)+\.$/,
       );
     });
 
@@ -2438,8 +2448,8 @@ describe("the canonical copies against the base branch's", () => {
     [
       "another MySQL image",
       "test",
-      (text) => text.replace(/mysql:8\.0@sha256:[0-9a-f]+/, "mysql:8.0"),
-      /^image: mysql:8\.0@sha256:/,
+      (text) => text.replace(PINNED_MYSQL, "mysql:8.0"),
+      /^image: (?:mysql|percona\/percona-server):\d+\.\d+@sha256:/,
       "image: mysql:8.0",
     ],
     [
@@ -2528,7 +2538,7 @@ describe("the canonical copies against the base branch's", () => {
 // Rule 4, the route for a neutral change: a person's approval of one line,
 // recorded in .github/ci-job-changes.json in the pull request that makes it.
 describe("neutral changes to the frozen jobs, with a person's approval", () => {
-  const DIGEST = /mysql:8\.0@sha256:[0-9a-f]+/;
+  const DIGEST = PINNED_MYSQL;
   const OLD_IMAGE = `image: ${TESTS_JOB_CANONICAL.match(DIGEST)[0]}`;
   const NEW_IMAGE = `image: mysql:8.4@sha256:${"ab".repeat(32)}`;
   /** `text` with its first MySQL image (in CI the test job's) replaced. */
@@ -2583,24 +2593,23 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
     ]);
   });
 
-  it("pass: another Node version in the e2e job and a renamed step in the test job, with one entry each", () => {
-    const node24 = (text) =>
-      replace(text, 'node-version: "22"', 'node-version: "24"');
+  it("pass: another file for the Node version in the e2e job and a renamed step in the test job, with one entry each", () => {
+    const otherNodeFile = (text) => replace(text, NODE_LINE, OTHER_NODE_LINE);
     const rename = (text) =>
       replace(
         text,
         "- name: Run tests with coverage",
         "- name: Run the tests with coverage",
       );
-    const ci = rename(replace(CI, E2E_TEST_JOB, node24(E2E_TEST_JOB)));
+    const ci = rename(replace(CI, E2E_TEST_JOB, otherNodeFile(E2E_TEST_JOB)));
     const canonical = {
       ...CANONICAL_JOBS,
       test: rename(TESTS_JOB_CANONICAL),
-      e2e: node24(E2E_JOB_CANONICAL),
+      e2e: otherNodeFile(E2E_JOB_CANONICAL),
     };
     const entries = [
-      approval("e2e", 'node-version: "22"', 'node-version: "24"', {
-        reason: "Node 24 is the long-term support release the app runs on.",
+      approval("e2e", NODE_LINE, OTHER_NODE_LINE, {
+        reason: "More of the tools we use read the Node version from it.",
       }),
       approval(
         "test",
@@ -2635,9 +2644,7 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
     expect(test).toContain(
       ` A person may approve this change: record it in ${CI_JOB_CHANGES} (${approvalTemplate("test", "- name: Run tests with coverage", "- name: Run the tests with coverage")}), and make the same change in the job and its canonical copy.`,
     );
-    expect(e2e).toContain(
-      approvalTemplate("e2e", 'node-version: "22"', 'node-version: "24"'),
-    );
+    expect(e2e).toContain(approvalTemplate("e2e", NODE_LINE, OTHER_NODE_LINE));
   });
 
   it("fail: a neutral change without an approval, and name the entry that would allow it", () => {
@@ -2653,10 +2660,9 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
     expect(keys(theirs)).toEqual([key("tests-job", "definition")]);
     expect(theirs.violations[0].message.endsWith(hint)).toBe(true);
     // Two lines: one entry each.
-    const twice = (text) =>
-      mysql84(replace(text, 'node-version: "22"', 'node-version: "24"'));
+    const twice = (text) => mysql84(replace(text, NODE_LINE, OTHER_NODE_LINE));
     expect(baseCopy(twice).violations[0].message).toContain(
-      ` A person may approve these changes: record each line in ${CI_JOB_CHANGES} (${approvalTemplate("test", OLD_IMAGE, NEW_IMAGE)}, ${approvalTemplate("test", 'node-version: "22"', 'node-version: "24"')}), and make`,
+      ` A person may approve these changes: record each line in ${CI_JOB_CHANGES} (${approvalTemplate("test", OLD_IMAGE, NEW_IMAGE)}, ${approvalTemplate("test", NODE_LINE, OTHER_NODE_LINE)}), and make`,
     );
   });
 
@@ -2694,6 +2700,122 @@ describe("neutral changes to the frozen jobs, with a person's approval", () => {
       }
     },
   );
+
+  // The one key an approval may change (KEY_CHANGES): a setup-node step that
+  // named its Node version reads it from .nvmrc. A base whose jobs name it,
+  // and a branch whose jobs read it, whichever the canonical copies have now.
+  describe("a setup-node step that reads the Node version from .nvmrc", () => {
+    const NAMED = 'node-version: "22"';
+    const READS = "node-version-file: .nvmrc";
+    const named = (text) => text.replaceAll(READS, NAMED);
+    const reads = (text) => named(text).replaceAll(NAMED, READS);
+    const jobs = (change) => ({
+      ...CANONICAL_JOBS,
+      test: change(TESTS_JOB_CANONICAL),
+      e2e: change(E2E_JOB_CANONICAL),
+    });
+    const NAMING = jobs(named);
+    const READING = jobs(reads);
+    const reason =
+      "CI runs the Node major of .nvmrc, which the runtime-versions check holds to the Dockerfile.";
+    const BOTH = approvals(
+      approval("test", NAMED, READS, { reason }),
+      approval("e2e", NAMED, READS, { reason }),
+    );
+    /** This branch's copy (`exact`) or the base's, for ci.yml `ci` against canonical copies that name the version. */
+    const run = (ci, jobChanges, exact = true) =>
+      check({
+        head: { ci },
+        jobChanges,
+        ...(exact
+          ? {
+              canonical: jobs((text) =>
+                ci.includes(READS) ? reads(text) : named(text),
+              ),
+              baseCanonical: NAMING,
+            }
+          : { exact, canonical: NAMING }),
+      });
+
+    it("is the only key change", () => {
+      expect(KEY_CHANGES).toEqual([
+        { from: "node-version", to: "node-version-file", value: ".nvmrc" },
+      ]);
+      expect(NEUTRAL_CHANGE_RULE).toContain(
+        "; or `node-version:` into `node-version-file: .nvmrc`)",
+      );
+    });
+
+    it("pass: approved, one entry per job, on this branch's copy and on the base branch's", () => {
+      expect(NAMING.test).toContain(NAMED);
+      expect(READING.e2e).toContain(READS);
+      const approved = { ...PASS, approvedChanges: 2 };
+      expect(run(reads(CI), BOTH)).toEqual(approved);
+      expect(run(reads(CI), BOTH, false)).toEqual(approved);
+      expect(
+        check({
+          head: { ci: reads(CI) },
+          canonical: READING,
+          baseCanonical: NAMING,
+          jobChanges: BOTH,
+        }),
+      ).toEqual(approved);
+    });
+
+    it("fail: without an approval, and name the entries that would allow it", () => {
+      for (const result of [
+        run(reads(CI), null),
+        run(reads(CI), null, false),
+      ]) {
+        expect(result.violations).toHaveLength(2);
+        expect(result.violations[0].message).toContain(
+          ` A person may approve this change: record it in ${CI_JOB_CHANGES} (${approvalTemplate("test", NAMED, READS)}), and make the same change in the job and its canonical copy.`,
+        );
+        expect(result.violations[1].message).toContain(
+          approvalTemplate("e2e", NAMED, READS),
+        );
+      }
+    });
+
+    it.each([
+      ["back to a named version", READS, NAMED],
+      ["to another file", NAMED, "node-version-file: package.json"],
+      ["to another key", NAMED, 'node-version-spec: "22"'],
+    ])("fail: no approval can change the key %s", (_, from, to) => {
+      const was = named(TESTS_JOB_CANONICAL).replace(NAMED, from);
+      const now = was.replace(from, to);
+      expect(now).not.toBe(was);
+      const approvals = jobChangeApprovals({
+        changes: [approval("test", from, to)],
+      });
+      const difference = approvedDifference(
+        "test",
+        now.split("\n").slice(1),
+        was,
+        approvals,
+      );
+      expect(difference).toMatchObject({ route: { why: NO_ROUTE.keyOrPlace } });
+      expect(NO_ROUTE.keyOrPlace).toContain(
+        "(and one key: `node-version:` into `node-version-file: .nvmrc`)",
+      );
+      expect(
+        jobChangeProblems(approvals, { ci: CI, day: day(0) }).join("\n"),
+      ).toContain(`no approval can allow this change: ${NO_ROUTE.keyOrPlace}.`);
+    });
+
+    it("fail: the key changed at another indentation", () => {
+      const was = NAMING.test;
+      const now = was.replace(`          ${NAMED}`, `            ${READS}`);
+      expect(
+        approvedDifference(
+          "test",
+          now.split("\n").slice(1),
+          was,
+          jobChangeApprovals(approvals(approval("test", NAMED, READS))),
+        ),
+      ).toMatchObject({ route: { why: NO_ROUTE.keyOrPlace } });
+    });
+  });
 
   it("fail: one entry for the same line changed in two jobs", () => {
     const both = (text) =>
@@ -4489,7 +4611,7 @@ describe("exceptions", () => {
         (text, run) => replace(text, `${run}${SHELL}`, `${run}${NO_OP}`),
         ci,
       );
-    const DIGEST = /mysql:8\.0@sha256:[0-9a-f]+/;
+    const DIGEST = PINNED_MYSQL;
     const mysql84 = (ci) => {
       expect(ci).toMatch(DIGEST);
       return ci.replace(DIGEST, "mysql:8.4");
@@ -5599,7 +5721,7 @@ describe("main", () => {
           real("check-quality-gates.mjs"),
           real("check-changed-coverage.mjs"),
         );
-        const digest = /mysql:8\.0@sha256:[0-9a-f]+/;
+        const digest = PINNED_MYSQL;
         expect(real("check-quality-gates.mjs")).toMatch(digest);
         write(
           "scripts/check-quality-gates.mjs",
@@ -5609,7 +5731,7 @@ describe("main", () => {
         const result = command();
         expect(result.status).toBe(1);
         expect(result.stderr).toContain(
-          `  - ${floor("test")}: expected \`image: mysql:8.0@sha256:`,
+          `  - ${floor("test")}: expected \`image: ${real("check-quality-gates.mjs").match(PINNED_MYSQL)[0]}\``,
         );
         expect(result.stderr).toContain("found `image: mysql:8.4`");
         expect(result.stderr).toContain(
@@ -5618,13 +5740,13 @@ describe("main", () => {
         // Both copies name the approval that would allow it.
         expect(
           result.stderr.split(
-            `A person may approve this change: record it in ${CI_JOB_CHANGES} ({ "job": "test", "change": { "from": "image: mysql:8.0@sha256:`,
+            `A person may approve this change: record it in ${CI_JOB_CHANGES} ({ "job": "test", "change": { "from": "image: ${real("check-quality-gates.mjs").match(PINNED_MYSQL)[0]}"`,
           ),
         ).toHaveLength(3);
       });
 
       describe("a neutral change with a person's approval", () => {
-        const DIGEST = /mysql:8\.0@sha256:[0-9a-f]+/;
+        const DIGEST = PINNED_MYSQL;
         const NEW = `mysql:8.4@sha256:${"ab".repeat(32)}`;
         // The real copy's canonical test job comes first, as in CI.
         const ENTRY = {

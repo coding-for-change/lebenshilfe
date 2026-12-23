@@ -30,12 +30,15 @@ import { lockChildren, lockPool } from "./entry-overlap";
 // (runInOwnEntryTransaction). An admin's write of a child's entry or of pool
 // work takes the child's or the pool's lock too, and reaches this row later,
 // through the foreign-key check of the entry it inserts; taking this row
-// first would make the two wait for each other in a circle. The profile comes
-// before this row: deleting a Schulbegleiter and saving their profile with a
-// name lock the profile, then this row, and an own Vertretung that creates
-// blocks reaches the profile through their foreign-key check; with the
-// profile after this row, the two would wait for each other in a circle. No
-// transaction takes a child's, pool's or profile's lock after this row.
+// first would make the two wait for each other in a circle. An admin's change
+// of an existing entry takes these locks through runInOwnEntryTransaction as
+// well, before it touches an entry (runInEntryTransaction in the children's
+// services, #587). The profile comes before this row: deleting a
+// Schulbegleiter and saving their profile with a name lock the profile, then
+// this row, and an own Vertretung that creates blocks reaches the profile
+// through their foreign-key check; with the profile after this row, the two
+// would wait for each other in a circle. No transaction takes a child's,
+// pool's or profile's lock after this row.
 // Deleting a pool keeps the same order (lockPoolForDeletion, #527). Each of
 // these rows is locked by its primary key, its id read before the
 // transaction: a lock through another index holds that index entry while it
@@ -126,9 +129,10 @@ export async function lockOwnProfile(tx: Db, profileId: string) {
  * entry does, then the Schulbegleiter's profile (lockOwnProfile), and then
  * their hand-over lock (lockHandOver), in the app's order (above). For the
  * Schulbegleiter's own entries: `fn` checks there that the month is not
- * handed over. The locks come before any read, so what `fn` reads is what
- * was committed once they were held. Only the profile's id is read before,
- * outside the transaction (findOwnProfileIds).
+ * handed over. An admin's change of an existing entry takes the same locks
+ * for their order alone (#587). The locks come before any read, so what `fn`
+ * reads is what was committed once they were held. Only the profile's id is
+ * read before, outside the transaction (findOwnProfileIds).
  */
 export async function runInOwnEntryTransaction<T>(
   client: TransactionStarter,

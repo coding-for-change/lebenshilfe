@@ -358,6 +358,53 @@ describeDb(
         expect(await prisma.event.count()).toBe(1);
       });
 
+      it("sends second indirect service for the child at an overlapping time to the admin instead of saving it twice", async () => {
+        actAs(sb);
+        expect(
+          await createIndirectEventByNameAction(indirect(MATCHING)),
+        ).toEqual(QUEUED);
+
+        expect(
+          await createIndirectEventByNameAction({
+            ...indirect(MATCHING),
+            startTime: "13:30",
+            endTime: "14:30",
+          }),
+        ).toEqual(QUEUED);
+
+        expect(
+          await prisma.pendingVertretungRequest.findMany({
+            select: {
+              status: true,
+              matchedChildId: true,
+              awaitingAdminCheck: true,
+              startTime: true,
+            },
+            orderBy: { startTime: "asc" },
+          }),
+        ).toEqual([
+          {
+            status: PendingVertretungStatus.RESOLVED,
+            matchedChildId: child.id,
+            awaitingAdminCheck: true,
+            startTime: "13:00",
+          },
+          {
+            status: PendingVertretungStatus.PENDING,
+            matchedChildId: null,
+            awaitingAdminCheck: false,
+            startTime: "13:30",
+          },
+        ]);
+        expect(
+          await prisma.event.findMany({
+            select: { type: true, childId: true, startTime: true },
+          }),
+        ).toEqual([
+          { type: "INDIRECT", childId: child.id, startTime: "13:00" },
+        ]);
+      });
+
       it("matches a second Vertretung for the child at another time without new blocks, and withdrawing it keeps the first one's", async () => {
         actAs(sb);
         ok(

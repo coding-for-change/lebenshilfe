@@ -36,12 +36,20 @@ import { lockChildren, lockPool } from "./entry-overlap";
 // blocks reaches the profile through their foreign-key check; with the
 // profile after this row, the two would wait for each other in a circle. No
 // transaction takes a child's, pool's or profile's lock after this row.
+// Deleting a pool keeps the same order (lockPoolForDeletion, #527). Each of
+// these rows is locked by its primary key, its id read before the
+// transaction: a lock through another index holds that index entry while it
+// waits for the row, and deleting the row needs the entry.
 
 type Db = Prisma.TransactionClient;
 
-/** What starts a transaction: the database client a feature's service holds. */
+/**
+ * What starts a transaction, or runs a query outside one: the database client
+ * a feature's service holds.
+ */
 type TransactionStarter = {
   $transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T>;
+  $queryRaw: Db["$queryRaw"];
 };
 
 /**
@@ -81,21 +89,35 @@ export type OwnEntryPlace =
   | { nowhere: true };
 
 /**
+ * The id of the Schulbegleiter's profile: one, or none for a person without
+ * a profile. Read outside the transaction that writes, before it
+ * (runInOwnEntryTransaction): a read in it before its locks would fix its
+ * snapshot.
+ */
+async function findOwnProfileIds(
+  client: TransactionStarter,
+  userId: string,
+): Promise<string[]> {
+  const profiles = await client.$queryRaw<{ id: string }[]>`
+    SELECT id FROM school_assistant_profile WHERE userId = ${userId}`;
+  return profiles.map((profile) => profile.id);
+}
+
+/**
  * Takes a shared lock on the Schulbegleiter's profile row until the
  * transaction ends (SELECT … FOR SHARE), the lock the foreign-key check of a
  * Vertretung block takes. Shared: an admin's assignment of a Vertretung takes
  * the same through its blocks, and the two don't wait for each other; a
  * deletion or a change of the profile, which lock it exclusively, wait.
  *
- * It reads `status`, a column outside the `userId` index: InnoDB then locks
- * the row itself, which those writers and the foreign-key check lock. A
- * query the index alone answers (`SELECT id`) would lock only the index
- * entry, and wait for none of them.
+ * By primary key, so it locks the row and nothing else. A lock through the
+ * `userId` index would hold that index entry while it waits for the row, and
+ * deleting the Schulbegleiter, which holds the row and then removes the
+ * entry, would wait for it in turn: a deadlock.
  */
-export async function lockOwnProfile(tx: Db, userId: string) {
+export async function lockOwnProfile(tx: Db, profileId: string) {
   await tx.$queryRaw`
-    SELECT id, status FROM school_assistant_profile
-    WHERE userId = ${userId} FOR SHARE`;
+    SELECT id FROM school_assistant_profile WHERE id = ${profileId} FOR SHARE`;
 }
 
 /**
@@ -105,18 +127,20 @@ export async function lockOwnProfile(tx: Db, userId: string) {
  * their hand-over lock (lockHandOver), in the app's order (above). For the
  * Schulbegleiter's own entries: `fn` checks there that the month is not
  * handed over. The locks come before any read, so what `fn` reads is what
- * was committed once they were held.
+ * was committed once they were held. Only the profile's id is read before,
+ * outside the transaction (findOwnProfileIds).
  */
-export function runInOwnEntryTransaction<T>(
+export async function runInOwnEntryTransaction<T>(
   client: TransactionStarter,
   userId: string,
   place: OwnEntryPlace,
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
+  const profileIds = await findOwnProfileIds(client, userId);
   return client.$transaction(async (tx) => {
     if ("childIds" in place) await lockChildren(tx, place.childIds);
     else if ("poolId" in place) await lockPool(tx, place.poolId);
-    await lockOwnProfile(tx, userId);
+    for (const profileId of profileIds) await lockOwnProfile(tx, profileId);
     await lockHandOver(tx, userId);
     return fn(tx);
   });

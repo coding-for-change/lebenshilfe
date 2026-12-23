@@ -15,6 +15,15 @@ import {
   createVertretungRequestAction,
   deleteOwnVertretungAction,
 } from "@/features/vertretung-requests/actions";
+import {
+  deletePoolById,
+  listPoolMembers,
+  lockPoolForDeletion,
+} from "@/features/pools/services";
+import {
+  deleteProfileById,
+  lockProfileForDeletion,
+} from "@/features/school-assistants/services";
 import { actAs, type TestUser } from "../session";
 import {
   SIGNATURE,
@@ -515,4 +524,98 @@ describeDb("an own entry saved while its month is being handed over", () => {
       });
     },
   );
+
+  it("an own Vertretung that creates blocks while that Schulbegleiter is deleted: the deletion goes through, and the Vertretung fails without a deadlock", async () => {
+    actAs(sb);
+    // The deletion holds its first locks, profile and person's row
+    // (SchoolAssistantsFacade.delete).
+    const deletion = await holdLocks((tx) =>
+      lockProfileForDeletion(profileId, tx),
+    );
+    let finished = false;
+    const saving = createVertretungRequestAction({
+      childNameText: "Lina Beispielkind",
+      date: MONDAY,
+      startTime: "08:00",
+      endTime: "12:00",
+      signaturePngBase64: SIGNATURE,
+    });
+    const failure = saving.then(
+      () => null,
+      (error: unknown) => error,
+    );
+    const settled = failure.then(() => (finished = true));
+
+    try {
+      // The Vertretung waits for the profile.
+      expect(
+        await deletion.waitedForBy(1, { done: () => finished, settled }),
+      ).toBe(true);
+      // The deletion goes on and deletes the profile and the account, whose
+      // index entries the waiting Vertretung must not hold.
+      await deletion.run((tx) =>
+        deleteProfileById(
+          profileId,
+          {
+            allowAccountDeletion: true,
+            audit: { actor: { userId: sb.id, role: null }, details: {} },
+          },
+          tx,
+        ),
+      );
+    } finally {
+      await deletion.release();
+    }
+
+    // The Schulbegleiter is gone, so their Vertretung can't be saved: it
+    // fails because their profile is missing, not in a deadlock.
+    const message = String(await failure);
+    expect(message).toContain("No 'SchoolAssistantProfile' record");
+    expect(message).not.toMatch(/deadlock/i);
+    expect(await prisma.schoolAssistantProfile.count()).toBe(0);
+    expect(await prisma.childVertretung.count()).toBe(0);
+    expect(await prisma.event.count()).toBe(0);
+  });
+
+  // Deleting the Schulbegleiter's pool takes the pool off their profile
+  // (lockPoolForDeletion). It locks the pool, its children and profiles, and
+  // only then its entries, in the app's order: holding the entries, it would
+  // wait for the profile an own entry holds, while the own entry, whose new
+  // row lands next to the pool's in the entries' index, waits for it (#527).
+  it("an own entry for a child while the Schulbegleiter's pool is deleted: both go through, without a deadlock", async () => {
+    actAs(sb);
+    const deletion = await holdLocks(async (tx) =>
+      lockPoolForDeletion(poolId, await listPoolMembers(poolId), tx),
+    );
+    let finished = false;
+    const saving = createEventAction({
+      type: EventType.WORK,
+      date: MONDAY,
+      childIds: [child.id],
+      startTime: "08:00",
+      endTime: "12:00",
+      signaturePngBase64: SIGNATURE,
+    });
+    const settled = saving.then(
+      () => (finished = true),
+      () => (finished = true),
+    );
+
+    try {
+      // The own entry waits for the profile.
+      expect(
+        await deletion.waitedForBy(1, { done: () => finished, settled }),
+      ).toBe(true);
+      // The deletion goes on and deletes the pool.
+      await deletion.run((tx) => deletePoolById(poolId, tx));
+    } finally {
+      await deletion.release();
+    }
+
+    ok(await saving);
+    expect(await prisma.pool.count()).toBe(0);
+    expect(
+      await prisma.event.findMany({ select: { childId: true, poolId: true } }),
+    ).toEqual([{ childId: child.id, poolId: null }]);
+  });
 });

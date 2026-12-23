@@ -119,7 +119,7 @@ export function KinderWeekCalendar({
   holidays,
   vertretungen,
   schoolAssistantOptions,
-  onChanged,
+  onChanged: onPlanChanged,
 }: Props) {
   // Monday of the shown week, UTC midnight of its date (see week-utils.ts).
   const [weekStart, setWeekStart] = useState<Date>(() => currentWeekStart());
@@ -128,6 +128,14 @@ export function KinderWeekCalendar({
     key: string;
     week: SerializedChildWeekEntries | null;
   } | null>(null);
+  // Counts up after a save. The week is loaded again then: who is reported
+  // sick is loaded for the people planned with the child, and a save may have
+  // planned someone else.
+  const [saves, setSaves] = useState(0);
+  const onChanged = () => {
+    setSaves((n) => n + 1);
+    onPlanChanged();
+  };
   const [drag, setDrag] = useState<DragState>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -150,7 +158,7 @@ export function KinderWeekCalendar({
     return () => {
       cancelled = true;
     };
-  }, [childId, weekStartIso]);
+  }, [childId, weekStartIso, saves]);
   const shown = loaded?.key === weekKey ? loaded : null;
   const week = shown?.week ?? NO_ENTRIES;
   // Until the entries are there, no time counts as missing one.

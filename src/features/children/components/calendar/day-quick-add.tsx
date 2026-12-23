@@ -723,11 +723,10 @@ function DayVertretungForm({
               onChange={() => {
                 setReplacedProfileId(a.profileId);
                 time.reset(...startWith(a));
+                // Nobody covers for themselves; who does is asked again, never
+                // filled in with someone the admin did not pick.
                 if (substituteProfileId === a.profileId) {
-                  setSubstituteProfileId(
-                    schoolAssistantOptions.find((o) => o.id !== a.profileId)
-                      ?.id ?? "",
-                  );
+                  setSubstituteProfileId("");
                 }
               }}
             />

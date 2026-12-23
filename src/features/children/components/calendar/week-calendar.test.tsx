@@ -1972,6 +1972,27 @@ describe("KinderWeekCalendar, loading the week's entries", () => {
     );
   });
 
+  it("loads the week again after a save: who was just assigned may be sick", async () => {
+    const { user, desktop, onChanged } = renderCalendar(
+      WEEK_OF_19_OCT,
+      PLANNED,
+    );
+    await waitFor(() =>
+      expect(actions.listChildWeekEntriesAction).toHaveBeenCalledTimes(1),
+    );
+
+    await user.click(desktopDay(desktop, "Do").getByRole("button"));
+    await user.click(await screen.findByRole("button", { name: "Krankheit" }));
+    await user.click(await screen.findByRole("button", { name: "Anlegen" }));
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(actions.listChildWeekEntriesAction).toHaveBeenCalledTimes(2);
+    expect(actions.listChildWeekEntriesAction).toHaveBeenLastCalledWith(
+      CHILD_ID,
+      "2026-10-19",
+    );
+  });
+
   it("says that the entries could not be loaded, and counts no time as missing", async () => {
     const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, PLANNED);
     actions.listChildWeekEntriesAction.mockResolvedValue({

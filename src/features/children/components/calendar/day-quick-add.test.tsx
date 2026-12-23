@@ -1613,3 +1613,35 @@ describe("a day without lessons", () => {
     );
   });
 });
+
+describe("a Vertretung whose substitute turns out to be the one replaced", () => {
+  it("asks for the substitute again instead of taking someone else", async () => {
+    const person = (n: string, name: string): SerializedAssignment => ({
+      id: `a${n}`,
+      profileId: `profile-${n}`,
+      userId: null,
+      userName: name,
+      weekday: WEEKDAY,
+      startTime: null,
+      endTime: null,
+      source: "plan",
+    });
+    const { user } = renderDay({
+      assignments: [
+        person("1", "Testperson Eins"),
+        person("2", "Testperson Zwei"),
+      ],
+      daySchedules: [
+        { id: "s", weekday: WEEKDAY, startTime: "08:00", endTime: "12:00" },
+      ],
+    });
+    await choose(user, "Vertretung");
+    await user.click(screen.getByRole("radio", { name: /Testperson Eins/ }));
+    await pick(user, "Testperson Zwei");
+    await user.click(screen.getByRole("radio", { name: /Testperson Zwei/ }));
+
+    expect(screen.getByRole("combobox")).toHaveTextContent("Wer vertritt?");
+    await user.click(screen.getByRole("button", { name: "Anlegen" }));
+    expect(actions.createVertretungAction).not.toHaveBeenCalled();
+  });
+});

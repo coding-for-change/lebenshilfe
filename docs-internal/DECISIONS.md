@@ -330,6 +330,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** A handed-over month should not change behind the teacher's signature ([#526]). The order keeps the lock from adding a deadlock; a test plays each pair, also with a Schulbegleiter's or a pool's deletion run to its end. Each lock takes its row by primary key, its id read before the transaction: a lock through the `userId` index would hold that index entry while it waits for the row, and deleting the Schulbegleiter needs the entry. Deleting a pool now follows the same order ("Deleting a pool locks in the app's order").
 - **Status:** Built in [#586].
 
+### An admin's change of an entry locks the person before the entry
+
+- **Date:** 2026-12-23
+- **Decision:** An admin's edit of an entry, a restore and the take-back of a correction (and the Schulbegleiter's rejection of a correction) lock the entry's child or pool, then the person's profile and user row, and only then read or lock an entry: the order of the own writes (pool, child, profile, user, entries). A Stundenplan change locks the substitutes' profiles for reading before it rewrites their upcoming Vertretungen, and leaves out a substitute deleted meanwhile. Deleting that Schulbegleiter at the same moment then goes through, and the admin's edit says "Eintrag nicht gefunden." (the entry went with the Schulbegleiter); a Stundenplan change goes through without the deleted substitute's Vertretung.
+- **Why:** Deleting a Schulbegleiter locks the profile and the user row before it deletes their entries, Zuweisungen and Vertretungen. The edit held the entry first and reached the user row afterwards, through its correction's foreign key, and the Stundenplan change held the Vertretung rows before their foreign key reached the substitute's profile: each waited for the deletion in a circle, MySQL cancelled one of the two, and the admin read the generic error, or the deletion failed. The user row is also the lock of the hand-over, so an admin's change and the hand-over of the same person run one after the other. An edit that writes a correction already did, through the correction's foreign key, and so did every change of a sick day, through the sick-day lock; an in-place change of an unsigned entry, a restore, a take-back and a rejection of a child's entry or of pool work only update rows, and now wait too, for the hand-over and for the person's own saves, sick reports and request submissions, which take the same row. These transactions are short.
+- **Status:** Built for [#587].
+
 ### The teacher signs the month as the hand-over dialog showed it
 
 - **Date:** 2026-12-22
@@ -1133,5 +1140,6 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#582]: https://github.com/coding-for-change/lebenshilfe/pull/582
 [#583]: https://github.com/coding-for-change/lebenshilfe/pull/583
 [#586]: https://github.com/coding-for-change/lebenshilfe/pull/586
+[#587]: https://github.com/coding-for-change/lebenshilfe/issues/587
 [#588]: https://github.com/coding-for-change/lebenshilfe/pull/588
 [#589]: https://github.com/coding-for-change/lebenshilfe/issues/589

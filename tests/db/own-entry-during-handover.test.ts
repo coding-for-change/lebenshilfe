@@ -385,13 +385,14 @@ describeDb("an own entry saved while its month is being handed over", () => {
     ]);
   });
 
-  // A withdrawal locks the entry's child before the person's row too. An
-  // admin's edit of the same signed entry locks the child, claims the entry
-  // (its row), then inserts the correction, whose foreign-key check reads the
-  // person's row (ChildrenFacade.updateWorkEventAsAdmin). A withdrawal that
-  // took the person's row first would wait for the entry's row while holding
-  // it: a deadlock. With the child first, it waits for the edit, then finds
-  // the entry withdrawn by the correction.
+  // A withdrawal locks the entry's child before the person's row too. The
+  // writer played here locks the child, claims the entry (its row), then
+  // inserts the correction, whose foreign-key check reads the person's row:
+  // an admin's edit of the same signed entry before #587 (since then the
+  // edit locks the person's profile and row before the entry, like the
+  // withdrawal). A withdrawal that took the person's row first would wait
+  // for the entry's row while holding it: a deadlock. With the child first,
+  // it waits for the edit, then finds the entry withdrawn by the correction.
   it("withdrawing an own entry while an admin edits it waits for the edit, without a deadlock", async () => {
     const entry = await signedEntry({
       userId: sb.id,

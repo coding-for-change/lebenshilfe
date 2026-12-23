@@ -427,7 +427,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-23
 - **Decision:** The server allows only what the interface does: the weekday of a saved Zuweisung or Stundenplan block stays. A drag in the child's calendar stays in its day, and the phone's edit dialog changes a block of the day shown, so both send the block's own weekday. A change that names another weekday is refused and changes nothing: "Der Wochentag lässt sich nicht ändern. Bitte den Eintrag löschen und am neuen Tag neu anlegen." To move a block to another day, an admin deletes it and creates it on the other day, as before. A change with the block's own weekday, or without one, saves as before. So a Stundenplan change rewrites the upcoming Vertretungen of one weekday only (see "A Stundenplan change reaches only upcoming Vertretungen").
 - **Why:** The server accepted a weekday no screen sends, and a moved Stundenplan block rewrote the upcoming Vertretungen of two weekdays in one save. Another weekday is refused rather than ignored, so a save never looks as if it moved a block that stayed.
-- **Status:** Built in [#TBD].
+- **Status:** Built in [#599].
 
 ### A Vertretung with several blocks is recorded block by block
 
@@ -1158,3 +1158,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#587]: https://github.com/coding-for-change/lebenshilfe/issues/587
 [#588]: https://github.com/coding-for-change/lebenshilfe/pull/588
 [#589]: https://github.com/coding-for-change/lebenshilfe/issues/589
+[#599]: https://github.com/coding-for-change/lebenshilfe/pull/599

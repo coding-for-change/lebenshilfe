@@ -59,13 +59,15 @@ runs:
 
     # Builds the image end to end, so the digest-pinned base images (and any
     # Dockerfile change) are validated before merge: in particular this
-    # exercises Dependabot's weekly digest updates. No cache, so the last
-    # stage's `apk upgrade` installs Alpine's current fixes, as a deploy does.
-    # The image is never pushed or deployed; the deploy builds its own, with
-    # its two build arguments, which change no package.
+    # exercises Dependabot's weekly digest updates. Without cache, also on a
+    # runner that keeps its Docker cache, so the last stage's `apk upgrade`
+    # installs Alpine's current fixes, as a deploy does; the scan's rule for
+    # Alpine findings relies on that. The image is never pushed or deployed;
+    # the deploy builds its own, with its two build arguments, which change
+    # no package.
     - name: Build Docker image
       id: build
-      run: docker build -t lebenshilfe:ci .
+      run: docker build --no-cache -t lebenshilfe:ci .
       shell: bash
 
     # The runtime image carries no package manager (DECISIONS.md, "The
@@ -287,4 +289,16 @@ runs:
         database_version=$(docker exec --env MYSQL_PWD=start-test-root-password lebenshilfe-start-db \
           mysql --user=root --batch --skip-column-names --execute "SELECT VERSION()")
         node scripts/check-end-of-life.mjs --node "$node_version" --database "$database_version"
+      shell: bash
+
+    # Removes what the steps above started, whatever happened, so that a
+    # runner that keeps its Docker daemon can run the action again (a
+    # GitHub-hosted runner is thrown away anyway). It never fails the job:
+    # whatever does not exist is skipped.
+    - name: Remove the containers and the network of the start test
+      if: ${{ always() }}
+      run: |
+        docker rm --force lebenshilfe-start lebenshilfe-start-db > /dev/null 2>&1 || true
+        docker network rm lebenshilfe-start > /dev/null 2>&1 || true
+        echo "Removed the start test's containers and network."
       shell: bash

@@ -42,7 +42,6 @@ import {
 import {
   CalendarLegend,
   DayNumber,
-  DeviationChips,
   NowLine,
   DeviationLines,
   LEGEND_GROUPS,
@@ -460,11 +459,6 @@ function SbPlanBlock({
             >
               {box.start}–{box.end}
             </span>
-            <DeviationChips
-              {...FIT_PART}
-              minus={minutesOf(box.fills, "planMissing")}
-              over={minutesOf(box.fills, "entryOnly")}
-            />
             <span
               {...FIT_PART}
               className="max-w-full rounded bg-background/85 px-1 font-medium whitespace-nowrap"
@@ -524,15 +518,6 @@ function DesktopWeek({
               isoDate={day.date}
               today={day.date === todayIso}
             />
-            {(() => {
-              const t = dayTotals(day);
-              return t.minus > 0 || t.over > 0 ? (
-                <TotalsLine
-                  compact
-                  {...t}
-                />
-              ) : null;
-            })()}
             <DayNotes notes={day.notes} />
             <AddAssignment
               day={day}

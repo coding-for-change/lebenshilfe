@@ -127,35 +127,6 @@ export function CalendarLegend({
   );
 }
 
-/** "−1:00" / "+0:30" chips of a box (red = deviation). */
-export function DeviationChips({
-  minus,
-  over,
-  ...rest
-}: {
-  minus: number;
-  over: number;
-} & Partial<typeof FIT_PART>) {
-  if (minus === 0 && over === 0) return null;
-  return (
-    <span
-      {...rest}
-      className="flex flex-wrap gap-0.5"
-    >
-      {minus > 0 ? (
-        <span className="rounded bg-red-600 px-1 text-[10px] font-semibold text-white tabular-nums">
-          −{formatMinutes(minus)}
-        </span>
-      ) : null}
-      {over > 0 ? (
-        <span className="rounded bg-red-600 px-1 text-[10px] font-semibold text-white tabular-nums">
-          +{formatMinutes(over)}
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
 /**
  * The red "!" of a box with something off (child calendar): the details
  * are in its popover. In a narrow box it stays when the time has to go.
@@ -202,41 +173,30 @@ export function FillDeviationLines({ fills }: { fills: Fill[] }) {
   );
 }
 
-/** Totals of a day / week: "5:00 geplant · 4:00 erfasst · −1:00 · +0:30". */
+/** Totals of a week: "5:00 geplant · 4:00 erfasst · −1:00 · +0:30". */
 export function TotalsLine({
   planned,
   recorded,
   minus,
   over,
-  compact = false,
 }: {
   planned: number;
   recorded: number;
   minus: number;
   over: number;
-  compact?: boolean;
 }) {
   return (
-    <span
-      className={cn(
-        "flex flex-wrap items-center gap-x-1.5 tabular-nums",
-        compact ? "justify-center text-[10px]" : "text-xs",
-      )}
-    >
-      {compact ? null : (
-        <>
-          <span>Geplant {formatMinutes(planned)} h</span>
-          <span>· Erfasst {formatMinutes(recorded)} h</span>
-        </>
-      )}
+    <span className="flex flex-wrap items-center gap-x-1.5 text-xs tabular-nums">
+      <span>Geplant {formatMinutes(planned)} h</span>
+      <span>· Erfasst {formatMinutes(recorded)} h</span>
       {minus > 0 ? (
         <span className="font-semibold text-red-600 dark:text-red-400">
-          {compact ? "" : "· "}−{formatMinutes(minus)}
+          · −{formatMinutes(minus)}
         </span>
       ) : null}
       {over > 0 ? (
         <span className="font-semibold text-red-600 dark:text-red-400">
-          {compact ? "" : "· "}+{formatMinutes(over)}
+          · +{formatMinutes(over)}
         </span>
       ) : null}
     </span>
@@ -391,7 +351,7 @@ export function EntryOnlyBox({
   end,
   entries,
   label,
-  alertOnly = false,
+  alert = false,
 }: {
   ev: PositionedEvent;
   start: string;
@@ -399,8 +359,8 @@ export function EntryOnlyBox({
   entries: EntryLike[];
   /** Person (child calendar) or child (Schulbegleiter calendar). */
   label: string;
-  /** A red "!" instead of the "+1:00" chip (child calendar). */
-  alertOnly?: boolean;
+  /** With the red "!" (child calendar). */
+  alert?: boolean;
 }) {
   const allIndirect =
     entries.length > 0 && entries.every((e) => e.indirect === true);
@@ -429,20 +389,13 @@ export function EntryOnlyBox({
               >
                 {start}–{end}
               </span>
-              {alertOnly ? (
+              {alert ? (
                 <DeviationAlert
                   {...FIT_PART}
                   className="ml-auto"
                 />
               ) : null}
             </span>
-            {alertOnly ? null : (
-              <DeviationChips
-                {...FIT_PART}
-                minus={0}
-                over={toMin(end) - toMin(start)}
-              />
-            )}
             <span
               {...FIT_PART}
               className="font-medium whitespace-nowrap"

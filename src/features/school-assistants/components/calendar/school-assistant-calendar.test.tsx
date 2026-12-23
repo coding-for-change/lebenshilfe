@@ -261,13 +261,12 @@ describe("SchoolAssistantCalendar", () => {
     expect(screen.getByText("16.11. – 22.11.")).toBeInTheDocument();
   });
 
-  it("shows each Einsatz with its child, school and recorded overtime, and the reasons in the day heads", async () => {
+  it("shows each Einsatz with its child and school, the reasons in the day heads, and plus and minus hours only in the week's total", async () => {
     const { container } = renderCalendar();
     const { desktop } = await views(container);
 
-    // Monday: planned 08–12, recorded to 12:30 — one box, half an hour over.
+    // Monday: planned 08–12, recorded to 12:30 — one box.
     const monday = desktop.getByText("08:00–12:30").closest("button")!;
-    expect(monday).toHaveTextContent("+0:30");
     expect(monday).toHaveTextContent("Lena Fischer");
     expect(desktop.getAllByText("Grundschule Nord").length).toBeGreaterThan(0);
     // Wednesday: Tom by Vertretung.
@@ -277,8 +276,11 @@ describe("SchoolAssistantCalendar", () => {
     // Tuesday: Lena is sick; Friday: holiday.
     expect(desktop.getByText("Lena Fischer krank")).toBeInTheDocument();
     expect(desktop.getByText("Ferien · Lena Fischer")).toBeInTheDocument();
-    // The week's totals.
-    expect(screen.getByText("Diese Woche:")).toBeInTheDocument();
+    // Over: Monday 0:30, Thursday 1:00. Neither block nor day head says so.
+    expect(screen.getByText("Diese Woche:").parentElement).toHaveTextContent(
+      "+1:30",
+    );
+    expect(desktop.queryByText(/^[+−]\d/)).not.toBeInTheDocument();
   });
 
   it("greys out the Einsätze of the Schulbegleiter's sick day only, on the desktop and on the phone", async () => {

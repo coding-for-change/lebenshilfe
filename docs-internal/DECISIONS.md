@@ -323,6 +323,24 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** The lock is meant for the Schulbegleiter's own actions.
 - **Status:** Built in [#380].
 
+### An own entry saved during the hand-over is in the month or refused
+
+- **Date:** 2026-12-22
+- **Decision:** An own entry the Schulbegleiter adds or withdraws at the moment their month is handed over, say from an old tab on another device, is either in the month the teacher signs, or refused with the month lock's message ("Der Monat wurde bereits an die Lehrkraft übergeben und ist gesperrt."). That holds for work, indirect, pool and sick entries, withdrawing one, a Vertretung with a matched name and its undo. Each write locks the entry's child or pool first, as every write of such an entry does, then the Schulbegleiter's profile, then the person's user row (the hand-over's lock), and checks the month there. That is the order across the app: pool, child, profile, user, entries. The hand-over lock comes after the child: an admin's new entry for the same child takes the child's lock first and reaches the person's row afterwards, so the other order would let the two block each other, and one of them would fail. The profile comes before the user row, changed after the review of [#586]: deleting a Schulbegleiter or saving their profile with a name locks the profile, then the user row, and an own Vertretung that creates blocks reaches the profile through them.
+- **Why:** A handed-over month should not change behind the teacher's signature ([#526]). The order keeps the lock from adding a deadlock; a test plays each pair, also with a Schulbegleiter's or a pool's deletion run to its end. Each lock takes its row by primary key, its id read before the transaction: a lock through the `userId` index would hold that index entry while it waits for the row, and deleting the Schulbegleiter needs the entry. Deleting a pool now follows the same order ("Deleting a pool locks in the app's order").
+- **Status:** Built in [#586].
+
+### The teacher signs the month as the hand-over dialog showed it
+
+- **Date:** 2026-12-22
+- **Decision:** The hand-over sends the month's entries the dialog counted, each with its version (its `updatedAt`), as a confirmation does ([#503]). The server hands the month over only while the month's live entries are exactly those, each unchanged: none added, withdrawn, deleted or changed since the page loaded them. It checks before the signature image is uploaded, and again under the hand-over lock, so an entry saved at that moment is caught too, even when the total stays the same (an entry withdrawn and recorded again with the same times). Otherwise nothing is signed, the image is deleted again, and the dialog closes with "Die Einträge dieses Monats haben sich geändert, seit die Seite sie geladen hat. Es wurde nichts unterschrieben. Bitte öffnen Sie die Freigabe erneut und prüfen Sie die neue Summe."; the page loads the month again, so the dialog, opened again, shows the new total. The teacher's name stays in the dialog; the signature must be given again.
+- **Consequences, seen and accepted (review of [#586]):**
+  - The start page loads entries only from the first day of the month six months back, so the dialog can't show an older month's entries. Such a month is not offered for the hand-over: the button reads "Übergabe hier nicht möglich", with "Dieser Monat liegt mehr als sechs Monate zurück und kann hier nicht übergeben werden. Bitte wenden Sie sich an die Verwaltung." The server's refusal of such a month says the same, not that something changed. Before, the teacher would have signed an empty list while the export billed the month's entries. Whether a Schulbegleiter should be able to hand over a month that old at all, and how, is open: a question for the project lead.
+  - The version covers the entries, not the Vertretung blocks. A block added or removed for a day without an entry changing is not caught, so the Direkt/Vertretung split the teacher saw can differ from the one stored. The hours, and so the total, come from the entries.
+  - An admin's deletion takes no lock of the Schulbegleiter. One committed after the hand-over has read the month is not caught: it counts as a change after the hand-over, which admins may make on purpose.
+- **Why:** A signature must only cover what the person signing saw ([#491], [#524]). The total alone could stay the same while the entries behind it changed.
+- **Status:** Built in [#586].
+
 ### Confirming an admin's correction works in a handed-over month
 
 - **Date:** 2026-12-18
@@ -397,6 +415,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** The form hid the whole Vertretung after the first entry, so the second block had to be typed in by hand.
 - **Status:** Built in the entry form in [#515], a follow-up of [#469] (split days in the child's calendar, fixed in [#500]).
 
+### A request is assigned only as what it is
+
+- **Date:** 2026-12-22
+- **Decision:** An admin assigns a Vertretung request only as a Vertretung, and an indirect-service request only as indirect service. The Vertretung's assignment refuses an indirect-service request ("Antrag ist keine Vertretung.") and changes nothing, as the indirect service's assignment already refused a Vertretung request ("Antrag ist keine indirekte Leistung.").
+- **Why:** Assigned as a Vertretung, an indirect-service request became direct work with Vertretung blocks (which give the Schulbegleiter the child's calendar for that day) and lost its note ([#463]).
+- **Status:** Built in [#586].
+
 ## 5. Master data
 
 ### Deleting a pool with signed hours needs a typed sentence
@@ -405,6 +430,15 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** Deleting a pool stays possible. If the pool has signed hours, the dialog names their exact number, and the admin must type "Ich bestätige, dass diese Stunden danach nicht mehr abgerechnet werden können." The sentence is matched as leniently as for deleting a Schulbegleiter, with the same shared matcher. Without signed hours the normal confirmation stays.
 - **Why:** The hours stay in the database but belong to no pool, so no export can bill them any more.
 - **Status:** Built in [#493] ([#397]).
+
+### Deleting a pool locks in the app's order
+
+- **Date:** 2026-12-23
+- **Decision:** Deleting a pool locks the pool, then its children, then its Schulbegleiter's profiles, then its entries: the order of the rest of the app (pool, child, profile, user, entries). It locks the children and profiles by primary key, read just before its transaction. If a child or Schulbegleiter joined the pool in between, nothing is deleted, the admin reads "Der Pool wurde gerade geändert. Es wurde nichts gelöscht. Bitte prüfen Sie ihn und versuchen Sie es erneut.", and the page loads the pool again. Changing a pool's members takes the members who leave off one by one, by primary key, after a plain read, not with one update over the pool's range of the `poolId` index.
+- **Why:** It locked the pool, then its entries, and wrote the profiles last. So deleting a pool and one of its Schulbegleiter at the same moment could deadlock ([#527]), and so could deleting a pool and an own entry of one of its Schulbegleiter (review of [#586]). One admin then saw a generic error.
+  - The refusal is about the locks, not about what the admin saw: a member who joined a minute before the click is taken off the pool like any other. The member list is fixed when it is read, before the transaction, so that the read doesn't fix the transaction's snapshot. A member who joined after that read has no lock in the app's order, and the delete would still write their row, through `ON DELETE SET NULL`. Refusing keeps every row the delete writes locked in that order; the admin's second try reads the list again.
+  - A range update over a pool's members locked one entry past the range: the first member of the pool next in the index. Deleting that pool or that member holds the member's row first and needs the index entry later, so a member change of one pool could deadlock with deleting the next pool, or the next pool's first child or Schulbegleiter. The last two are older than [#586]; the same change fixes them.
+- **Status:** Built in [#586].
 
 ### Deleting a child shows what it affects and needs a typed sentence
 
@@ -985,6 +1019,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#459]: https://github.com/coding-for-change/lebenshilfe/issues/459
 [#460]: https://github.com/coding-for-change/lebenshilfe/issues/460
 [#462]: https://github.com/coding-for-change/lebenshilfe/pull/462
+[#463]: https://github.com/coding-for-change/lebenshilfe/issues/463
 [#465]: https://github.com/coding-for-change/lebenshilfe/issues/465
 [#466]: https://github.com/coding-for-change/lebenshilfe/issues/466
 [#469]: https://github.com/coding-for-change/lebenshilfe/issues/469
@@ -1023,6 +1058,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#519]: https://github.com/coding-for-change/lebenshilfe/pull/519
 [#520]: https://github.com/coding-for-change/lebenshilfe/pull/520
 [#521]: https://github.com/coding-for-change/lebenshilfe/pull/521
+[#524]: https://github.com/coding-for-change/lebenshilfe/issues/524
+[#526]: https://github.com/coding-for-change/lebenshilfe/issues/526
+[#527]: https://github.com/coding-for-change/lebenshilfe/issues/527
 [#533]: https://github.com/coding-for-change/lebenshilfe/pull/533
 [#535]: https://github.com/coding-for-change/lebenshilfe/pull/535
 [#541]: https://github.com/coding-for-change/lebenshilfe/pull/541
@@ -1042,4 +1080,5 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#574]: https://github.com/coding-for-change/lebenshilfe/pull/574
 [#582]: https://github.com/coding-for-change/lebenshilfe/pull/582
 [#583]: https://github.com/coding-for-change/lebenshilfe/pull/583
+[#586]: https://github.com/coding-for-change/lebenshilfe/pull/586
 [#588]: https://github.com/coding-for-change/lebenshilfe/pull/588

@@ -30,6 +30,7 @@ import {
   resetDatabase,
   shownEntries,
   signedEntry,
+  asShown,
 } from "./helpers";
 
 // A Schulbegleiter signs: the app uploads the signature image, then saves the
@@ -301,7 +302,8 @@ describeDb(
       {
         what: "the month's hand-over",
         objectType: "MonthlyReport",
-        sign: () => submitMonthlyReportAction(november),
+        sign: async () =>
+          submitMonthlyReportAction(await asShown(sb.id, november)),
         signs: { events: 0, requests: 0, reports: 1 },
       },
     ];
@@ -339,9 +341,9 @@ describeDb(
         actAs(sb);
         reportInsertFailsButIsSaved();
 
-        await expect(submitMonthlyReportAction(november)).rejects.toMatchObject(
-          { code: "P2028" },
-        );
+        await expect(
+          submitMonthlyReportAction(await asShown(sb.id, november)),
+        ).rejects.toMatchObject({ code: "P2028" });
 
         const [key] = uploadedKeys();
         expect(
@@ -370,9 +372,10 @@ describeDb(
           .mockImplementationOnce(uploadAndWait);
         actAs(sb);
 
+        const shown = await asShown(sb.id, november);
         const results = await Promise.all([
-          submitMonthlyReportAction(november),
-          submitMonthlyReportAction(november),
+          submitMonthlyReportAction(shown),
+          submitMonthlyReportAction(shown),
         ]);
 
         expect(results.filter((r) => r.ok)).toHaveLength(1);
@@ -422,7 +425,9 @@ describeDb(
         });
         actAs(sb);
 
-        expect(await submitMonthlyReportAction(november)).toEqual({
+        expect(
+          await submitMonthlyReportAction(await asShown(sb.id, november)),
+        ).toEqual({
           ok: false,
           error:
             "Für diesen Monat ist noch 1 Antrag offen, den die Verwaltung zuordnen muss. Bitte warten Sie, bis er zugeordnet ist.",

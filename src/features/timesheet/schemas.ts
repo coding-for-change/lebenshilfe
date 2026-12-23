@@ -119,6 +119,12 @@ export const CreateEventSchema = z
 
 export type CreateEventInput = z.infer<typeof CreateEventSchema>;
 
+/** An entry as a dialog showed it: its id and version (entryVersion). */
+const shownEntrySchema = z.object({
+  id: z.string().min(1),
+  version: entryVersionSchema,
+});
+
 export const SubmitMonthlyReportSchema = z.object({
   year: yearSchema,
   month: z.number().int().min(1).max(12),
@@ -128,6 +134,10 @@ export const SubmitMonthlyReportSchema = z.object({
     .min(1, "Name fehlt.")
     .max(SHORT_TEXT_MAX_LENGTH, tooLong("Der Name")),
   signaturePngBase64: signatureSchema,
+  // The month's entries the dialog counted, each with its version: the
+  // teacher signs only the month as it was shown (#524, handover-as-shown.ts).
+  // Empty for a month without entries.
+  entries: z.array(shownEntrySchema),
 });
 
 export type SubmitMonthlyReportInput = z.infer<
@@ -139,9 +149,7 @@ export type SubmitMonthlyReportInput = z.infer<
 // comes with the version the dialog showed (entryVersion): the signature
 // covers only what the Schulbegleiter saw (#491).
 export const ConfirmWorkEventsSchema = z.object({
-  entries: z
-    .array(z.object({ id: z.string().min(1), version: entryVersionSchema }))
-    .min(1, "Keine Einträge ausgewählt."),
+  entries: z.array(shownEntrySchema).min(1, "Keine Einträge ausgewählt."),
   signaturePngBase64: signatureSchema,
 });
 

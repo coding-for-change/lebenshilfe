@@ -817,6 +817,24 @@ describeDb("Vertretung and indirect-service requests", () => {
       ]);
     });
 
+    // #463: an indirect-service request is assigned with its own action.
+    // Through this one it would become a work entry with Vertretung blocks,
+    // and lose its note.
+    it("refuses to assign an indirect-service request as a Vertretung, and changes nothing", async () => {
+      const request = await storedRequest(sb.id, {
+        kind: PendingRequestKind.INDIRECT,
+        note: NOTE,
+      });
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      expect(
+        await resolveVertretungRequestAction(request.id, { childId: child.id }),
+      ).toEqual({ ok: false, error: "Antrag ist keine Vertretung." });
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+
     it("refuses a Schulbegleiter and leaves the request open", async () => {
       const request = await storedRequest(sb.id);
       actAs(sb);

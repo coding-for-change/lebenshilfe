@@ -102,14 +102,17 @@ function renderDay(
 ) {
   const onChanged = vi.fn();
   const user = userEvent.setup();
-  const day = (absence: SerializedAbsence | null) => (
+  const day = (
+    absence: SerializedAbsence | null,
+    vertretungen: SerializedVertretung[] = data.vertretungen ?? [],
+  ) => (
     <DayQuickAddSection
       weekday={WEEKDAY}
       isoDate={DATE}
       childId={CHILD_ID}
       assignments={data.assignments ?? []}
       absence={absence}
-      vertretungen={data.vertretungen ?? []}
+      vertretungen={vertretungen}
       daySchedules={data.daySchedules ?? []}
       schoolAssistantOptions={data.schoolAssistantOptions ?? SCHOOL_ASSISTANTS}
       onChanged={onChanged}
@@ -118,7 +121,10 @@ function renderDay(
   const { rerender } = render(day(data.absence ?? null));
   /** The calendar after it loaded the day again, with this sick day. */
   const reload = (absence: SerializedAbsence | null) => rerender(day(absence));
-  return { user, onChanged, reload };
+  /** The calendar after it loaded the day again, with these Vertretungen. */
+  const reloadVertretungen = (vertretungen: SerializedVertretung[]) =>
+    rerender(day(data.absence ?? null, vertretungen));
+  return { user, onChanged, reload, reloadVertretungen };
 }
 
 /** Opens the "+" menu and picks a kind of entry. */
@@ -509,6 +515,64 @@ describe("DayQuickAddSection", () => {
       );
       await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
       expect(toast.success).toHaveBeenCalledWith("Vertretung aktualisiert.");
+    });
+
+    // Each opening of the popover starts from the saved substitute (#538).
+    it("drops a substitute picked but not saved when the popover opens again", async () => {
+      const { user } = renderDay({
+        vertretungen: [vertretungBlock("08:00", "12:00")],
+      });
+
+      await user.click(screen.getByRole("button", { name: "Testperson Zwei" }));
+      await screen.findByText("Vertretung bearbeiten");
+      await pick(user, "Testperson Eins");
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Eins");
+      await user.keyboard("{Escape}");
+      expect(screen.queryByText("Vertretung bearbeiten")).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: "Testperson Zwei" }));
+      await screen.findByText("Vertretung bearbeiten");
+
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Zwei");
+      expect(actions.updateVertretungAction).not.toHaveBeenCalled();
+    });
+
+    it("opens again without the error of the last opening", async () => {
+      const { user } = renderDay({
+        vertretungen: [vertretungBlock("08:00", "12:00")],
+      });
+
+      await user.click(screen.getByRole("button", { name: "Testperson Zwei" }));
+      await screen.findByText("Vertretung bearbeiten");
+      await pick(user, "Testperson Zwei");
+      await user.click(screen.getByRole("button", { name: "Speichern" }));
+      expect(screen.getByText("Bitte den Vertreter wählen.")).toBeVisible();
+      await user.keyboard("{Escape}");
+
+      await user.click(screen.getByRole("button", { name: "Testperson Zwei" }));
+      await screen.findByText("Vertretung bearbeiten");
+
+      expect(screen.queryByText("Bitte den Vertreter wählen.")).toBeNull();
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Zwei");
+    });
+
+    it("shows the substitute the calendar loaded since, also while the popover is open", async () => {
+      const { user, reloadVertretungen } = renderDay({
+        vertretungen: [vertretungBlock("08:00", "12:00")],
+      });
+      const byEins = {
+        ...vertretungBlock("08:00", "12:00"),
+        substituteProfileId: "profile-1",
+        substituteUserName: "Testperson Eins",
+      };
+
+      reloadVertretungen([byEins]);
+      await user.click(screen.getByRole("button", { name: "Testperson Eins" }));
+      await screen.findByText("Vertretung bearbeiten");
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Eins");
+
+      reloadVertretungen([vertretungBlock("08:00", "12:00")]);
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Zwei");
     });
 
     it("keeps the Vertretung's popover open with the server's refusal", async () => {

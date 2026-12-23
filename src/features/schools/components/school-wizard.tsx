@@ -1,7 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -49,6 +49,10 @@ type Props = {
   onCreated?: (created: { id: string; name: string }) => void;
 };
 
+/**
+ * Starts empty when it mounts. Its parent gives it a new key each time it
+ * opens (useFreshDialog), so every opening starts afresh.
+ */
 export function SchoolWizard({
   open,
   onOpenChange,
@@ -60,13 +64,6 @@ export function SchoolWizard({
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [nameError, setNameError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setStep(0);
-    setNameError(undefined);
-    setForm(EMPTY_FORM);
-  }, [open]);
 
   const totalSteps = SCHOOL_STEP_LABELS.length;
   const update = (patch: Partial<FormState>) =>

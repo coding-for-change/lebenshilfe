@@ -15,6 +15,7 @@ import {
 import { PageSection } from "@/components/page-section";
 import { RecordCard } from "@/components/record-card";
 import { SearchableTable } from "@/components/searchable-table";
+import { useFreshDialog } from "@/hooks/use-fresh-dialog";
 import type { SchoolOption } from "@/features/schools";
 import type { CostBearerOption } from "@/features/cost-bearers";
 import { PoolRowActions } from "./pool-row-actions";
@@ -41,7 +42,7 @@ export function PoolsTable({
   const router = useRouter();
   const searchParams = useSearchParams();
   const poolParam = searchParams.get("pool");
-  const [wizardOpen, setWizardOpen] = useState(false);
+  const wizard = useFreshDialog();
   const [openPoolId, setOpenPoolId] = useState<string | null>(() => poolParam);
   const [extraSchools, setExtraSchools] = useState<SchoolOption[]>([]);
   const [extraCostBearers, setExtraCostBearers] = useState<CostBearerOption[]>(
@@ -89,7 +90,7 @@ export function PoolsTable({
         action={
           <>
             <Button
-              onClick={() => setWizardOpen(true)}
+              onClick={wizard.show}
               size="icon"
               className="md:hidden"
               aria-label="Neuen Pool anlegen"
@@ -97,7 +98,7 @@ export function PoolsTable({
               <Plus />
             </Button>
             <Button
-              onClick={() => setWizardOpen(true)}
+              onClick={wizard.show}
               className="hidden md:inline-flex"
             >
               <Plus /> Neuen Pool anlegen
@@ -185,8 +186,9 @@ export function PoolsTable({
       </PageSection>
 
       <PoolWizard
-        open={wizardOpen}
-        onOpenChange={setWizardOpen}
+        key={wizard.key}
+        open={wizard.open}
+        onOpenChange={wizard.onOpenChange}
         schoolOptions={allSchools}
         costBearerOptions={allCostBearers}
         childOptions={childOptions}

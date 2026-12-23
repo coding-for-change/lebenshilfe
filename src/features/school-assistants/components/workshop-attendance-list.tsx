@@ -36,7 +36,17 @@ export function WorkshopAttendanceList({
     );
   }
 
+  // A workshop without a row is one that came with newer data after the form
+  // was filled in (the page loads its data again while the form is open): it
+  // gets its row on the first change.
   function patch(workshopId: string, updates: Partial<WizardWorkshopRow>) {
+    if (!byId.has(workshopId)) {
+      onChange([
+        ...rows,
+        { workshopId, selected: false, attendedOn: "", ...updates },
+      ]);
+      return;
+    }
     onChange(
       rows.map((row) =>
         row.workshopId === workshopId ? { ...row, ...updates } : row,

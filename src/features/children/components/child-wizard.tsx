@@ -1,7 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ChevronDown, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -45,6 +45,10 @@ type Props = {
 
 type SubmitMode = "close" | "open-calendar" | "create-another";
 
+/**
+ * Starts empty when it mounts. Its parent gives it a new key each time it
+ * opens (useFreshDialog), so every opening starts afresh.
+ */
 export function ChildWizard({
   open,
   onOpenChange,
@@ -58,13 +62,6 @@ export function ChildWizard({
   const [form, setForm] = useState<ChildWizardFormState>(EMPTY_CHILD_FORM);
   const [errors, setErrors] = useState<ChildWizardErrors>({});
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setStep(0);
-    setErrors({});
-    setForm(EMPTY_CHILD_FORM);
-  }, [open]);
 
   const update = (patch: Partial<ChildWizardFormState>) =>
     setForm((prev) => ({ ...prev, ...patch }));

@@ -15,6 +15,7 @@ import { FlagCell, FlagChip } from "@/components/flag-cell";
 import { PageSection } from "@/components/page-section";
 import { RecordCard } from "@/components/record-card";
 import { SearchableTable } from "@/components/searchable-table";
+import { useFreshDialog } from "@/hooks/use-fresh-dialog";
 import { SchoolAssistantRowActions } from "./school-assistant-row-actions";
 import { SchoolAssistantWizard } from "./school-assistant-wizard";
 import { SchoolAssistantDetailSheet } from "./school-assistant-detail-sheet";
@@ -35,7 +36,7 @@ export function SchoolAssistantsTable({
   workshops,
   canExportData = false,
 }: Props) {
-  const [wizardOpen, setWizardOpen] = useState(false);
+  const wizard = useFreshDialog();
   const [openProfileId, setOpenProfileId] = useState<string | null>(null);
 
   const openProfile = profiles.find((p) => p.id === openProfileId) ?? null;
@@ -47,7 +48,7 @@ export function SchoolAssistantsTable({
         action={
           <>
             <Button
-              onClick={() => setWizardOpen(true)}
+              onClick={wizard.show}
               size="icon"
               className="md:hidden"
               aria-label="Neuen Schulbegleiter anlegen"
@@ -55,7 +56,7 @@ export function SchoolAssistantsTable({
               <Plus />
             </Button>
             <Button
-              onClick={() => setWizardOpen(true)}
+              onClick={wizard.show}
               className="hidden md:inline-flex"
             >
               <Plus /> Neuen Schulbegleiter anlegen
@@ -188,8 +189,9 @@ export function SchoolAssistantsTable({
       </PageSection>
 
       <SchoolAssistantWizard
-        open={wizardOpen}
-        onOpenChange={setWizardOpen}
+        key={wizard.key}
+        open={wizard.open}
+        onOpenChange={wizard.onOpenChange}
         workshops={workshops}
       />
 

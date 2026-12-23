@@ -3,6 +3,7 @@ import "server-only";
 import {
   CreatePoolSchema,
   DeletePoolSchema,
+  POOL_CHANGED_DURING_DELETION,
   POOL_DELETION_CONFIRMATION_MISMATCH,
   UpdatePoolSchema,
   matchesPoolDeletionConfirmation,
@@ -20,6 +21,7 @@ import {
   runInMembersTransaction,
   listPools,
   listSignedPoolWork,
+  listPoolMembers,
   lockPoolForDeletion,
   runInPoolDeletionTransaction,
   setPoolAssistants,
@@ -89,16 +91,20 @@ export const PoolsFacade = {
    * A pool with signed hours goes only with the typed confirmation sentence
    * in `input.confirmation`; this is checked here so no caller can skip it.
    *
-   * One transaction, with the pool and its entries locked first, so the
-   * signed hours checked are exactly the ones the delete takes off the pool.
+   * One transaction, with the pool, its children, its Schulbegleiter and its
+   * entries locked first (lockPoolForDeletion), so the signed hours checked
+   * are exactly the ones the delete takes off the pool. Which children and
+   * Schulbegleiter are in the pool is read just before; if one joined in
+   * between, nothing is deleted and the admin is asked to check the pool.
    */
   async delete(id: string, input: DeletePoolInput = {}) {
     const parsed = DeletePoolSchema.parse(input);
     const confirmed = matchesPoolDeletionConfirmation(parsed.confirmation);
+    const members = await listPoolMembers(id);
     await runInPoolDeletionTransaction(async (tx) => {
-      if (!(await lockPoolForDeletion(id, tx))) {
-        throw new UserError("Pool nicht gefunden.");
-      }
+      const lock = await lockPoolForDeletion(id, members, tx);
+      if (lock === "gone") throw new UserError("Pool nicht gefunden.");
+      if (lock === "changed") throw new UserError(POOL_CHANGED_DURING_DELETION);
       const signedMinutes =
         signedMinutesByPool(await listSignedPoolWork(id, tx)).get(id) ?? 0;
       if (signedMinutes > 0 && !confirmed) {

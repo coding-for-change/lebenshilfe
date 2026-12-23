@@ -15,7 +15,9 @@ import { recordAudit, type AuditActor } from "@/lib/audit";
 // so an earlier link never stops working without the record of its successor.
 // A closed invitation keeps no name: a resend has read it already, and nothing
 // else needs it (data minimisation).
-// `replacesEarlier` defaults to whether an open invitation was closed.
+// `replacesEarlier` says whether a link that still worked was closed (#490):
+// an earlier one that had expired or was withdrawn is closed too, but the
+// mail doesn't claim to replace it.
 export async function insertInvitation(
   email: string,
   token: string,
@@ -25,15 +27,20 @@ export async function insertInvitation(
   audit: {
     actor: AuditActor;
     action: "USER_INVITED" | "INVITATION_RESENT";
-    replacesEarlier?: boolean;
   },
 ) {
   return prisma.$transaction(async (tx) => {
-    const closed = await tx.invitation.updateMany({
+    // Links that still work: closing one replaces it.
+    const stillWorking = await tx.invitation.updateMany({
+      where: { email, isUsed: false, expiresAt: { gt: new Date() } },
+      data: { expiresAt: new Date(0), name: null },
+    });
+    // Expired and withdrawn links are closed too, without their names.
+    await tx.invitation.updateMany({
       where: { email, isUsed: false },
       data: { expiresAt: new Date(0), name: null },
     });
-    const replacesEarlier = audit.replacesEarlier ?? closed.count > 0;
+    const replacesEarlier = stillWorking.count > 0;
     const invitation = await tx.invitation.create({
       data: { email, token, role, name, expiresAt, isUsed: false },
     });
@@ -85,7 +92,6 @@ export async function processNewInvitation(
   role: Role,
   name: string | null,
   audit: {
-    replacesEarlier?: boolean;
     actor: AuditActor;
     action: "USER_INVITED" | "INVITATION_RESENT";
   },

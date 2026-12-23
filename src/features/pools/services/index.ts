@@ -7,8 +7,10 @@ export {
   updatePool,
   deletePoolById,
   listSignedPoolWork,
+  listPoolMembers,
   lockPoolForDeletion,
   runInPoolDeletionTransaction,
+  type PoolMembers,
   type PoolWithRelations,
 } from "./pools";
 export {

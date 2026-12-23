@@ -32,6 +32,7 @@ vi.mock("../../actions", () => actions);
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { WeeklyPlanDialog } from "./weekly-plan-dialog";
+import { PAST_START_HINT } from "./past-start-hint";
 
 const block = (id: string, weekday: number, start: string, end: string) => ({
   id,
@@ -93,12 +94,12 @@ afterEach(() => {
 });
 
 describe("WeeklyPlanDialog", () => {
-  it("opens on today with the plan in effect today, and can't start in the past", () => {
+  it("opens on today with the plan in effect today", () => {
     renderDialog();
 
     const validFrom = screen.getByLabelText("Gültig ab");
     expect(validFrom).toHaveValue("2026-12-01");
-    expect(validFrom).toHaveAttribute("min", "2026-12-01");
+    expect(screen.queryByText(PAST_START_HINT)).not.toBeInTheDocument();
     expect(
       screen.getByText(/Aktueller Plan gilt seit 01\.09\.2026/),
     ).toBeInTheDocument();
@@ -110,6 +111,20 @@ describe("WeeklyPlanDialog", () => {
     expect(
       screen.getByRole("button", { name: "Samstag und Sonntag anzeigen" }),
     ).toBeInTheDocument();
+  });
+
+  it("starts on a past date too, and says what that changes", async () => {
+    const { user } = renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Gültig ab"), {
+      target: { value: "2026-11-02" },
+    });
+    expect(screen.getByText(PAST_START_HINT)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(actions.saveWeeklyPlanAction).toHaveBeenCalledWith(
+      expect.objectContaining({ validFrom: "2026-11-02" }),
+    );
   });
 
   it("saves every block with its weekday from the chosen date on", async () => {

@@ -1,6 +1,7 @@
 import "server-only";
 
 export * from "./children";
+export * from "./handed-over";
 export * from "./assignments";
 export * from "./schedules";
 export * from "./absences";

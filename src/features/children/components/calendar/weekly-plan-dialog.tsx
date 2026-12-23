@@ -1,5 +1,6 @@
 "use client";
 import { runAction } from "@/lib/run-action";
+import { PAST_START_HINT } from "./past-start-hint";
 import { savePlanChange } from "../../emptied-vertretungen";
 
 import { useEffect, useState } from "react";
@@ -232,13 +233,15 @@ export function WeeklyPlanDialog({
             id="plan-valid-from"
             value={validFrom}
             onChange={changeValidFrom}
-            min={today}
           />
           <p className="text-xs text-muted-foreground">
             Wochen davor behalten ihren bisherigen Stundenplan. Tage, die im
             Kalender einzeln geändert wurden, behalten ihren eigenen
             Stundenplan.
           </p>
+          {validFrom && validFrom < today ? (
+            <p className="text-xs text-muted-foreground">{PAST_START_HINT}</p>
+          ) : null}
           {currentSince ? (
             <p className="text-xs text-muted-foreground">
               Aktueller Plan gilt seit {formatDate(parseIsoDate(currentSince))}.

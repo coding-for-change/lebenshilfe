@@ -418,9 +418,9 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 ### A Stundenplan change reaches only upcoming Vertretungen
 
 - **Date:** 2026-12-21, changed 2026-12-23
-- **Decision:** A change to a child's Stundenplan reaches the child's Vertretungen from its "Gültig ab" on (today or later, the Berlin date). Earlier Vertretungen keep their times. Nothing is copied any more: what a Vertretung covers is worked out from the plan of its date when it is read (next entry).
+- **Decision:** A change to a child's Stundenplan reaches the child's Vertretungen from its "Gültig ab" on, which may lie in the past ("A plan change never changes a handed-over month"). Earlier Vertretungen keep their times. Nothing is copied any more: what a Vertretung covers is worked out from the plan of its date when it is read (next entry).
 - **Why:** A past Vertretung shows what was planned for a day that has passed. The copies had to be kept in step with every plan change, and could go wrong.
-- **Status:** First built for [#432] with copied times; without copies on the calendar rework branch. Asking from which date a change applies (today by default) is planned in [#495].
+- **Status:** First built for [#432] with copied times; without copies on the calendar rework branch. The date a change applies from is asked for (today by default), which is what [#495] planned.
 
 ### A Vertretung covers for one person, for all of their time or a part
 
@@ -447,6 +447,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** The child's Stundenplan and each Schulbegleiter's times with the child are stored separately, and each weekday has its own versions ("gültig ab"). Changing the Monday leaves a change planned for the Tuesday as it is; a version without times means nothing on that weekday from then on.
 - **Why:** Two Schulbegleiter can share a morning (one 08–10, one 10–12) without splitting the child's Stundenplan, and a planned change is no longer lost because another weekday was edited.
 - **Status:** Built on the calendar rework branch. The old tables stay unchanged until a later clean-up.
+
+### A plan change never changes a handed-over month
+
+- **Date:** 2026-12-23
+- **Decision:** A change of a child's Stundenplan, of a Zuweisung or of a Vertretung is refused when it would change what a Schulbegleiter was planned to do with the child in a month they have handed over to the teacher. The message names the person and the month. In return, "Gültig ab" and "Ab diesem Datum" may lie in the past. A change that leaves that person's plan in the month as it was, for example of an hour they are not there, is saved.
+- **Why:** The teacher signed the month as it was. Admins still need to enter a Stundenplan late, or correct the last weeks.
+- **Status:** Built on the calendar rework branch. Deleting a child or a Schulbegleiter is not covered: both have their own confirmation.
 
 ### A Zuweisung or a Stundenplan block ends after it starts
 

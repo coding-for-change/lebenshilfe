@@ -1,5 +1,6 @@
 "use client";
 import { runAction } from "@/lib/run-action";
+import { PAST_START_HINT } from "./past-start-hint";
 import { savePlanChange } from "../../emptied-vertretungen";
 
 import { useEffect, useId, useState } from "react";
@@ -7,7 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { WEEKDAYS_LONG, parseIsoDate, todayIsoBerlin } from "@/lib/dates";
 import { weekdayOfIso } from "@/lib/schedule";
-import { cn, formatDate } from "@/lib/utils";
+import { formatDate } from "@/lib/utils";
 import {
   changeAssignmentAction,
   listAssignmentVersionsFromAction,
@@ -73,8 +74,6 @@ export function AssignmentForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Weekly changes may not start in the past (they would rewrite weeks
-  // already worked); a past day is changed on its own.
   const past = isoDate < todayIsoBerlin();
   const weekday = WEEKDAYS_LONG[weekdayOfIso(isoDate)];
   const dateLabel = formatDate(parseIsoDate(isoDate));
@@ -217,15 +216,13 @@ export function AssignmentForm({
           name={`${ids}-scope`}
           checked={scope === "from"}
           onSelect={() => setScope("from")}
-          disabled={past}
           label="Ab diesem Datum"
-          hint={
-            past
-              ? "Nicht für vergangene Tage"
-              : `Jeden ${weekday} ab ${dateLabel}`
-          }
+          hint={`Jeden ${weekday} ab ${dateLabel}`}
         />
       </fieldset>
+      {scope === "from" && past ? (
+        <p className="text-xs text-muted-foreground">{PAST_START_HINT}</p>
+      ) : null}
       {scope === "from" && laterVersions.length > 0 ? (
         <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-900 dark:text-amber-200">
           Ersetzt die bereits geplante Zuweisung ab{" "}
@@ -290,29 +287,21 @@ function ScopeOption({
   name,
   checked,
   onSelect,
-  disabled,
   label,
   hint,
 }: {
   name: string;
   checked: boolean;
   onSelect: () => void;
-  disabled?: boolean;
   label: string;
   hint: string;
 }) {
   return (
-    <label
-      className={cn(
-        "flex cursor-pointer items-start gap-2 rounded-sm px-1 py-1 hover:bg-accent",
-        disabled && "cursor-not-allowed opacity-50 hover:bg-transparent",
-      )}
-    >
+    <label className="flex cursor-pointer items-start gap-2 rounded-sm px-1 py-1 hover:bg-accent">
       <input
         type="radio"
         name={name}
         checked={checked}
-        disabled={disabled}
         onChange={onSelect}
         className="mt-0.5"
       />

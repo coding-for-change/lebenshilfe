@@ -65,6 +65,7 @@ import {
   listVertretungenOfChild,
   updateVertretung,
   listReportedVertretungen,
+  lockHandedOverMonths,
   lockProfileForPlan,
   listAbsencesForChild,
   listAbsencesForChildrenInRange,
@@ -122,6 +123,11 @@ import type {
   EmptiedVertretung,
   PlanChangeUnconfirmed,
 } from "./emptied-vertretungen";
+import {
+  changedHandedOverMonths,
+  handedOverRefusal,
+  reachesPastMonth,
+} from "./handed-over-plan";
 import { UserError } from "@/lib/action-result";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { updatedAtOf } from "@/lib/entry-version";
@@ -239,6 +245,74 @@ async function assertVertretungFits(
   }
 }
 
+/** The child's plan in `range`, with `stored`, its Vertretungen there. */
+async function loadPlan(
+  tx: Db,
+  childId: string,
+  range: { from: Date; to: Date },
+  stored: Awaited<ReturnType<typeof listVertretungenOfChild>>,
+) {
+  const [[schedule], assignments] = await Promise.all([
+    loadScheduleSources([childId], range, tx),
+    loadAssignmentSources({ childIds: [childId] }, range, tx),
+  ]);
+  return {
+    schedule,
+    assignments,
+    vertretungen: stored.map((v) => ({
+      ...toCoverVertretung(v),
+      date: formatIsoDateUtc(v.date),
+    })),
+  };
+}
+
+/**
+ * Runs `write`, a change of the child's plan in `scope`, and refuses it when
+ * it changes what someone was planned to do with the child in a month they
+ * have handed over to the teacher. `people`
+ * are those the change names; whoever else is planned with the child is found
+ * here. Runs in the transaction of the change, after the child's lock, so the
+ * refusal rolls it back.
+ */
+async function keepingHandedOverMonths(
+  tx: Db,
+  childId: string,
+  scope: { date: string } | { from: string },
+  people: string[],
+  write: () => Promise<void>,
+) {
+  const today = todayIsoBerlin();
+  if (!reachesPastMonth(scope, today)) return write();
+  const range =
+    "date" in scope
+      ? { from: isoToDate(scope.date), to: isoToDate(scope.date) }
+      : { from: isoToDate(scope.from), to: isoToDate(today) };
+  const load = async () =>
+    loadPlan(
+      tx,
+      childId,
+      range,
+      await listVertretungenOfChild(childId, scope, tx),
+    );
+
+  const before = await load();
+  const months = await lockHandedOverMonths(
+    [
+      ...people,
+      ...before.assignments.map((a) => a.profileId),
+      ...before.vertretungen.map((v) => v.substituteProfileId),
+    ],
+    range.from,
+    tx,
+  );
+  await write();
+  if (months.length === 0) return;
+  const changed = changedHandedOverMonths(months, scope, before, await load());
+  if (changed.length > 0) {
+    throw new UserError(handedOverRefusal(changed, scope));
+  }
+}
+
 /** The child's Vertretungen in `scope` that cover nothing under its plan. */
 async function emptyVertretungen(
   tx: Db,
@@ -248,18 +322,7 @@ async function emptyVertretungen(
   const stored = await listVertretungenOfChild(childId, scope, tx);
   if (stored.length === 0) return [];
   const range = { from: stored[0].date, to: stored[stored.length - 1].date };
-  const [[schedule], assignments] = await Promise.all([
-    loadScheduleSources([childId], range, tx),
-    loadAssignmentSources({ childIds: [childId] }, range, tx),
-  ]);
-  const plan = {
-    schedule,
-    assignments,
-    vertretungen: stored.map((v) => ({
-      ...toCoverVertretung(v),
-      date: formatIsoDateUtc(v.date),
-    })),
-  };
+  const plan = await loadPlan(tx, childId, range, stored);
   const empty = new Set(
     [...new Set(plan.vertretungen.map((v) => v.date))].flatMap((date) =>
       coverageOn(plan, date).coverers.flatMap((c) =>
@@ -281,7 +344,8 @@ class EmptiesVertretungen extends Error {
  * Writes a change of a child's Stundenplan or Zuweisung under the child's
  * lock. If it leaves Vertretungen in `scope` with nothing to cover that had
  * something before, nothing is saved unless the admin confirmed it, and the
- * answer names them. A child deleted meanwhile is refused, and so is the
+ * answer names them. Refused when it changes a handed-over month
+ * (keepingHandedOverMonths). A child deleted meanwhile is refused, and so is the
  * Schulbegleiter whose Zuweisung changes (`profileId`).
  */
 async function changePlan(
@@ -294,11 +358,19 @@ async function changePlan(
     await runInChildTransaction(childId, async (tx) => {
       await assertChildStillExists(tx, childId);
       if (profileId) await assertPeopleStillExist(tx, [profileId]);
-      if (confirmed) return write(tx);
+      const save = () =>
+        keepingHandedOverMonths(
+          tx,
+          childId,
+          scope,
+          profileId ? [profileId] : [],
+          () => write(tx),
+        );
+      if (confirmed) return save();
       const before = new Set(
         (await emptyVertretungen(tx, childId, scope)).map((v) => v.id),
       );
-      await write(tx);
+      await save();
       const emptied = (await emptyVertretungen(tx, childId, scope)).filter(
         (v) => !before.has(v.id),
       );
@@ -878,8 +950,9 @@ export const ChildrenFacade = {
    * - "day": that date only; other dates and the weekly versions stay.
    * - "from": that weekday in every week from the date on. The version in
    *   effect then keeps its other weekdays; later versions are replaced
-   *   (`listAssignmentVersionsFrom` lists them first). Not in the past,
-   *   like the weekly Stundenplan: that would rewrite weeks already worked.
+   *   (`listAssignmentVersionsFrom` lists them first). The date may lie in
+   *   the past, like that of the weekly Stundenplan, as long as nobody's
+   *   handed-over month changes.
    * Dates changed for one day keep their own Zuweisung, except the date
    * itself.
    *
@@ -908,11 +981,6 @@ export const ChildrenFacade = {
       startTime,
       endTime,
     }));
-    if (parsed.scope === "from" && date < todayIsoBerlin()) {
-      throw new UserError(
-        "„Ab diesem Datum“ darf nicht in der Vergangenheit liegen – einen vergangenen Tag ändern Sie mit „Nur dieser Tag“.",
-      );
-    }
     // Nothing is planned in the school holidays: no Zuweisung either.
     if ((await findChildDayStatus(childId, date)).holidays.length > 0) {
       throw new UserError(
@@ -1057,16 +1125,11 @@ export const ChildrenFacade = {
    * Monday leaves a change planned for the Tuesday alone. A child without a
    * Stundenplan on that date gets one for every weekday, so a weekday without
    * blocks means no school. Past weeks keep their plan; dates changed
-   * individually keep their own Stundenplan. `validFrom` must not lie in the
-   * past — that would rewrite weeks already worked and billed.
+   * individually keep their own Stundenplan. `validFrom` may lie in the past, as
+   * long as nobody's handed-over month changes (keepingHandedOverMonths).
    */
   async saveWeeklyPlan(input: WeeklyPlanInput) {
     const parsed = WeeklyPlanSchema.parse(input);
-    if (parsed.validFrom < todayIsoBerlin()) {
-      throw new UserError(
-        "„Gültig ab“ darf nicht in der Vergangenheit liegen – einzelne vergangene Tage ändern Sie direkt im Kalender.",
-      );
-    }
     const { childId, validFrom, confirmed } = parsed;
     return changePlan(
       { childId },
@@ -1250,7 +1313,18 @@ export const ChildrenFacade = {
         parsed.substituteProfileId,
       ]);
       await assertVertretungFits(tx, parsed);
-      await createVertretung({ ...parsed, date: isoToDate(parsed.date) }, tx);
+      await keepingHandedOverMonths(
+        tx,
+        parsed.childId,
+        { date: parsed.date },
+        [parsed.replacedProfileId, parsed.substituteProfileId],
+        async () => {
+          await createVertretung(
+            { ...parsed, date: isoToDate(parsed.date) },
+            tx,
+          );
+        },
+      );
     });
   },
 
@@ -1283,21 +1357,33 @@ export const ChildrenFacade = {
           endTime: parsed.endTime,
         });
       }
-      if (!(await updateVertretung(id, parsed, tx))) {
-        throw new UserError(VERTRETUNG_NOT_FOUND);
-      }
+      await keepingHandedOverMonths(
+        tx,
+        childId,
+        { date: formatIsoDateUtc(stored.date) },
+        [parsed.substituteProfileId],
+        async () => {
+          if (!(await updateVertretung(id, parsed, tx))) {
+            throw new UserError(VERTRETUNG_NOT_FOUND);
+          }
+        },
+      );
     });
   },
 
   /** One deleted meanwhile is refused (#449). Under the child's lock, as a change is. */
   async deleteVertretung(id: string) {
-    const childId = (await findVertretung(id))?.childId;
-    if (!childId) throw new UserError(VERTRETUNG_NOT_FOUND);
-    await runInChildTransaction(childId, async (tx) => {
-      if (!(await deleteVertretung(id, tx))) {
-        throw new UserError(VERTRETUNG_NOT_FOUND);
-      }
-    });
+    const stored = await findVertretung(id);
+    if (!stored) throw new UserError(VERTRETUNG_NOT_FOUND);
+    const { childId } = stored;
+    const scope = { date: formatIsoDateUtc(stored.date) };
+    await runInChildTransaction(childId, (tx) =>
+      keepingHandedOverMonths(tx, childId, scope, [], async () => {
+        if (!(await deleteVertretung(id, tx))) {
+          throw new UserError(VERTRETUNG_NOT_FOUND);
+        }
+      }),
+    );
   },
 
   /**

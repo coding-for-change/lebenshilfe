@@ -743,11 +743,6 @@ describeDb("children: plan", () => {
 
     it.each<[string, Partial<AssignmentChangeInput>, RegExp?]>([
       [
-        "“Ab diesem Datum” in the past",
-        { date: MONDAY_16, scope: "from" },
-        /darf nicht in der Vergangenheit liegen/,
-      ],
-      [
         "two windows that overlap",
         {
           blocks: [
@@ -947,7 +942,6 @@ describeDb("children: plan", () => {
     });
 
     it.each<[string, Partial<WeeklyPlanInput>]>([
-      ["a date in the past", { validFrom: "2026-11-17" }],
       [
         "weekday 7",
         { blocks: [{ weekday: 7, startTime: "08:00", endTime: "12:00" }] },

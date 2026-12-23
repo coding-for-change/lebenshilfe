@@ -97,6 +97,7 @@ vi.mock("sonner", () => ({
 }));
 
 import { DayQuickAddSection } from "./day-quick-add";
+import { PAST_START_HINT } from "./past-start-hint";
 import type { SchoolAssistantOption } from "./school-assistant-combobox";
 
 const CHILD_ID = "child-1";
@@ -459,18 +460,16 @@ describe("DayQuickAddSection", () => {
       ).not.toHaveClass("text-muted-foreground/60");
     });
 
-    it("offers “Ab diesem Datum” only from today on", async () => {
+    it("offers “Ab diesem Datum” for a past day too, and says what that changes", async () => {
       vi.setSystemTime(new Date("2026-10-23T08:00:00Z"));
       const { user } = renderDay();
 
       await choose(user, "Zuweisung");
       const form = await assignmentForm("Neue Zuweisung");
 
-      expect(
-        form.getByRole("radio", { name: /Ab diesem Datum/ }),
-      ).toBeDisabled();
-      expect(form.getByText("Nicht für vergangene Tage")).toBeInTheDocument();
-      expect(actions.listAssignmentVersionsFromAction).not.toHaveBeenCalled();
+      expect(form.queryByText(PAST_START_HINT)).not.toBeInTheDocument();
+      await user.click(form.getByRole("radio", { name: /Ab diesem Datum/ }));
+      expect(form.getByText(PAST_START_HINT)).toBeInTheDocument();
     });
 
     it("asks for a Schulbegleiter when there is none to pick, and saves nothing", async () => {

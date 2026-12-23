@@ -30,8 +30,8 @@ import {
 // A Vertretung stores whom it replaces, not the Stundenplan's times: what it
 // covers is worked out from the plan of its date whenever it is read. So a
 // Stundenplan change reaches every Vertretung from its "Gültig ab" on without
-// touching its row, and a past Vertretung keeps its times, because the plan
-// of a past date does not change.
+// touching its row, and one before it keeps its times. A "Gültig ab" in the
+// past: children-handed-over-month.test.ts.
 //
 // The rules per date are in src/lib/assignments.test.ts.
 

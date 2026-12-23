@@ -110,6 +110,48 @@ describe("MapHoverCard", () => {
     ).toEqual(["Testperson Eins", "Testperson Zwei"]);
   });
 
+  it("names two different Schulbegleiter with the same name each", () => {
+    // Each person once means each profile once: two people may share a name.
+    render(
+      <MapHoverCard
+        school={school([
+          {
+            id: "child-1",
+            firstName: "Mia",
+            lastName: "Beispiel",
+            assistants: [
+              {
+                profileId: "profile-1",
+                name: "Testperson Eins",
+                startTime: "08:00",
+                endTime: "10:00",
+              },
+              {
+                profileId: "profile-2",
+                name: "Testperson Eins",
+                startTime: "10:00",
+                endTime: "11:00",
+              },
+              {
+                profileId: "profile-1",
+                name: "Testperson Eins",
+                startTime: "11:00",
+                endTime: "13:00",
+              },
+            ],
+          },
+        ])}
+      />,
+    );
+
+    const mia = screen.getByText("Mia Beispiel").closest("li")!;
+    expect(
+      within(mia)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["Testperson Eins", "Testperson Eins"]);
+  });
+
   it("says when no child is there that day, and names a school without a name", () => {
     render(<MapHoverCard school={{ ...school([]), name: "", address: "" }} />);
 

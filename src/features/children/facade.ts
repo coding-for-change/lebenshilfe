@@ -1381,15 +1381,17 @@ export const ChildrenFacade = {
         ? await findHandedOverMonthOf(entry.userId, entry.date)
         : null;
     return {
-      withdrawals: versions.map((v): RestoreWithdrawal => ({
-        id: v.id,
-        userName: v.user.name,
-        date: formatIsoDateUtc(v.date),
-        startTime: v.startTime,
-        endTime: v.endTime,
-        confirmed: v.signatureKey !== null,
-        isCorrection: v.replacesEventId !== null,
-      })),
+      withdrawals: versions.map(
+        (v): RestoreWithdrawal => ({
+          id: v.id,
+          userName: v.user.name,
+          date: formatIsoDateUtc(v.date),
+          startTime: v.startTime,
+          endTime: v.endTime,
+          confirmed: v.signatureKey !== null,
+          isCorrection: v.replacesEventId !== null,
+        }),
+      ),
       handedOverMonth,
     };
   },

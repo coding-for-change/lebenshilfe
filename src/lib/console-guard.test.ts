@@ -7,7 +7,7 @@ import {
   guardConsole,
   safeConsoleArgs,
 } from "@/lib/console-guard";
-import { SafeMessageError } from "@/lib/safe-errors";
+import { SafeMessageError, serializeError } from "@/lib/safe-errors";
 
 // The console guard prints an error with its name, code and frames, never its
 // message or the fields that name the person. src/instrumentation.test.ts
@@ -92,7 +92,9 @@ describe("guardConsole", () => {
 describe("a guarded Node.js console", () => {
   // A real console writing into a buffer: every method formats as Node does
   // on the server, also those that format their arguments themselves.
-  function nodeConsole() {
+  // Unguarded, it shows what Node itself prints, in this Node version's
+  // format.
+  function nodeConsole(guarded = true) {
     let output = "";
     const sink = new Writable({
       write(chunk, _encoding, done) {
@@ -101,7 +103,7 @@ describe("a guarded Node.js console", () => {
       },
     });
     const node = new Console({ stdout: sink, stderr: sink });
-    guardConsole(node);
+    if (guarded) guardConsole(node);
     return { node, output: () => output };
   }
 
@@ -136,20 +138,29 @@ describe("a guarded Node.js console", () => {
     expect(output()).toContain("Trace: Error [EENVELOPE]");
   });
 
-  it("prints no address from a symbol key, a field set on a Map, or a value printed with %j", () => {
-    const { node, output } = nodeConsole();
+  it("prints a symbol key, a field set on a Map, and a value printed with %j with the error in its safe form", () => {
+    const note = Symbol("note");
+    const errors = [refusal(), refusal(), refusal()];
     // %j prints what toJSON returns, which util.inspect never shows.
-    const writesItself = { toJSON: () => ({ inner: refusal() }) };
+    const writesItself = { toJSON: () => ({ inner: errors[2] }) };
+    const print = (node: Console, [inKey, inMap]: unknown[], json: unknown) => {
+      node.log({ [note]: inKey });
+      node.log(Object.assign(new Map([["k", 1]]), { extra: inMap }));
+      node.log("entry %j and %o", { e: json }, { e: writesItself });
+      node.assert(false, "%j", [json]);
+    };
+    const guarded = nodeConsole();
+    // What Node prints without the guard when each error is already in its
+    // safe form.
+    const expected = nodeConsole(false);
+    const safe = errors.map((error) => serializeError(error));
 
-    node.log({ [Symbol("note")]: refusal() });
-    node.log(Object.assign(new Map([["k", 1]]), { extra: refusal() }));
-    node.log("entry %j and %o", { e: writesItself }, { e: writesItself });
-    node.assert(false, "%j", [writesItself]);
+    print(guarded.node, errors, writesItself);
+    print(expected.node, safe, { inner: safe[2] });
 
-    expect(output()).not.toContain("testperson");
-    expect(output()).toContain("Symbol(note): {");
-    expect(output()).toContain('entry {"e":{"inner":{"type":"Error"');
-    expect(output()).toContain('Assertion failed: [{"inner":{"type":"Error"');
+    expect(guarded.output()).not.toContain("testperson");
+    expect(guarded.output()).toContain("EENVELOPE");
+    expect(guarded.output()).toBe(expected.output());
   });
 
   it("keeps console.assert silent when its condition holds", () => {

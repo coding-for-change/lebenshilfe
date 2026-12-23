@@ -1057,6 +1057,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** To make development hard to get wrong. Sections 7 and 8 describe what the guard scripts and hooks enforce, so a rewording could drift from them.
 - **Status:** Built in [#455] and [#457]: AGENTS.md has its new sections, section 7 is condensed to its rules and pointers to the check scripts, and the skills `review-pr`, `fix-bug-with-test`, `update-branch` and `write-tests-for-area` are in `skills/`.
 
+### AGENTS.md keeps Next.js's two managed blocks
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** AGENTS.md carries both blocks that Next.js manages, in exactly the text of the installed version: the agent rules at the top (`nextjs-agent-rules`) and the upgrade reminders at the end (`nextjs-agent-upgrade`). `next.config.ts` keeps Next's defaults for both, so the upgrade reminders use the `security` policy: they come up when the installed Next.js has a security advisory with a safe upgrade. A Next.js update that changes either text needs the same refresh in its pull request.
+- **Why:** Since Next.js 16.5, `next dev` rewrites a block whose text differs from the installed version's, so an outdated block leaves an AGENTS.md change in every worktree that runs the dev server. The upgrade reminders stay on purpose: an agent working on something else is reminded when a Next.js security fix is due.
+- **Status:** Built in [#619].
+
 ### Open: detecting copied code in CI
 
 - **Date:** 2026-12-19

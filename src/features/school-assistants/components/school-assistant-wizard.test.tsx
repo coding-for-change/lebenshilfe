@@ -87,6 +87,19 @@ describe("SchoolAssistantWizard: the weekly hours", () => {
     },
   );
 
+  // More whole hours than the limit are a number: the limit says so.
+  it("stays on the step and names the limit for 1000 hours", async () => {
+    const user = await openContractStep();
+
+    await user.type(screen.getByLabelText(/^Stunden/), "1000");
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+
+    expect(
+      screen.getByText("Maximal 168 Stunden pro Woche."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(WEEKLY_HOURS_INVALID)).not.toBeInTheDocument();
+  });
+
   it("sends the hours with a decimal comma as a number", async () => {
     const user = await openContractStep();
 

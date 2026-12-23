@@ -60,9 +60,9 @@ export type DetailFormErrors = {
 
 /**
  * What keeps the form from being saved: hours that are not a number (#436)
- * or have more than two decimals, which can't be stored exactly, and "ZV neu
- * nach Bescheid" without a note (#434). The ZV rule is the server's, and
- * counts only when the switch or the note changed, as there.
+ * or have more than two decimals, and "ZV neu nach Bescheid" without a note
+ * (#434). The server checks the decimals and the note too; the ZV rule
+ * counts only when the switch or the note changed, as on the server.
  */
 function validate(base: DetailFormState, next: DetailFormState) {
   const errors: DetailFormErrors = {};

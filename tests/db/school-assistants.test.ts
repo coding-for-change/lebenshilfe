@@ -106,6 +106,13 @@ const WORKSHOP_GONE =
   "Ein ausgewählter Workshop wurde nicht gefunden. Bitte die Ansicht neu laden.";
 
 /**
+ * More than two decimals, refused by the server too: the column keeps two,
+ * so a third would be rounded without a word (7.125 saved as 7.13).
+ */
+const HOURS_TOO_PRECISE =
+  "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.";
+
+/**
  * The id of a workshop that no longer exists: one another admin deleted
  * while the form was open (#449), or an id that never was a workshop.
  */
@@ -208,6 +215,18 @@ describeDb("Schulbegleiter create and edit", () => {
   });
 
   describe("creating a Schulbegleiter", () => {
+    it("saves hours a week with two decimals as they are", async () => {
+      actAs(admin);
+
+      ok(await createSchoolAssistantAction(wizardInput({ weeklyHours: 7.25 })));
+
+      expect(
+        (
+          await profileByEmail("erika.beispiel@example.test")
+        )?.weeklyHours?.toString(),
+      ).toBe("7.25");
+    });
+
     it("saves the profile and its workshops, then sends a 7-day invitation and records it without personal data", async () => {
       const workshop = await createWorkshop({ name: "Erste Hilfe" });
       actAs(admin);
@@ -324,6 +343,7 @@ describeDb("Schulbegleiter create and edit", () => {
         { weeklyHours: -1 },
         "Stunden dürfen nicht negativ sein.",
       ],
+      ["hours with three decimals", { weeklyHours: 7.125 }, HOURS_TOO_PRECISE],
       [
         "an introduction day that is not YYYY-MM-DD",
         { introductionDay: "01.09.2026" },
@@ -546,6 +566,25 @@ describeDb("Schulbegleiter create and edit", () => {
   });
 
   describe("editing a Schulbegleiter", () => {
+    // Numbers with two decimals that are not exact in binary still pass.
+    it.each([7.25, 0.1, 7.13])(
+      "saves %j hours a week as they are",
+      async (hours) => {
+        const f = await fixture();
+        actAs(admin);
+
+        ok(
+          await updateSchoolAssistantAction(f.profile.id, {
+            weeklyHours: hours,
+          }),
+        );
+
+        expect(
+          (await storedProfile(f.profile.id)).weeklyHours?.toString(),
+        ).toBe(String(hours));
+      },
+    );
+
     it("changes only the fields it is sent and leaves the rest as stored", async () => {
       const f = await fixture();
       const before = await storedProfile(f.profile.id);
@@ -774,6 +813,7 @@ describeDb("Schulbegleiter create and edit", () => {
         { weeklyHours: -0.5 },
         "Stunden dürfen nicht negativ sein.",
       ],
+      ["hours with three decimals", { weeklyHours: 7.125 }, HOURS_TOO_PRECISE],
       [
         "an introduction day like 2026-9-1",
         { introductionDay: "2026-9-1" },

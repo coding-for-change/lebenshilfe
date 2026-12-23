@@ -129,4 +129,22 @@ describe("useSchoolAssistantEditor: hours that are not a number", () => {
       });
     },
   );
+
+  // More whole hours than the limit are a number: the sheet sends them, and
+  // the server refuses them with its limit ("Maximal 168 Stunden pro Woche.").
+  it("sends 1000 hours to the server, which knows the limit", async () => {
+    const { result } = renderHook(() =>
+      useSchoolAssistantEditor(PROFILE, WORKSHOPS),
+    );
+    act(() => result.current.update({ weeklyHours: "1000" }));
+    expect(result.current.errors).toEqual({});
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(updateSchoolAssistant).toHaveBeenCalledWith("profile-1", {
+      weeklyHours: 1000,
+    });
+  });
 });

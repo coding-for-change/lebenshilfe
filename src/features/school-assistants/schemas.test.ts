@@ -4,6 +4,7 @@ import {
   lacksZvNote,
   matchesDeletionConfirmation,
   parseWeeklyHours,
+  UpdateSchulbegleiterSchema,
   WEEKLY_HOURS_INVALID,
   WEEKLY_HOURS_TOO_PRECISE,
   weeklyHoursError,
@@ -22,6 +23,8 @@ describe("parseWeeklyHours", () => {
     ["0,25", 0.25],
     ["7.25", 7.25],
     ["168", 168],
+    // Read as a number: the schema refuses it with its limit, 168.
+    ["1000", 1000],
   ])("reads %j as %j", (typed, hours) => {
     expect(parseWeeklyHours(typed)).toBe(hours);
   });
@@ -56,7 +59,7 @@ describe("parseWeeklyHours", () => {
 });
 
 describe("weeklyHoursError", () => {
-  it.each(["", "8", "12,5", "12.5", "0,25", "7.25"])(
+  it.each(["", "8", "12,5", "12.5", "0,25", "7.25", "1000"])(
     "has nothing against %j",
     (typed) => {
       expect(weeklyHoursError(typed)).toBeUndefined();
@@ -76,6 +79,24 @@ describe("weeklyHoursError", () => {
       expect(weeklyHoursError(typed)).toBe(WEEKLY_HOURS_INVALID);
     },
   );
+});
+
+// The server refuses more than two decimals too, for a call that doesn't
+// come through the forms. Numbers such as 0.1 or 7.13 are not exact in
+// binary, and still pass.
+describe("the weekly hours on the server", () => {
+  it.each([0, 0.1, 0.29, 7.13, 7.25, 12.5, 168])("accepts %j", (hours) => {
+    expect(
+      UpdateSchulbegleiterSchema.safeParse({ weeklyHours: hours }).success,
+    ).toBe(true);
+  });
+
+  it.each([7.125, 0.001, 12.345, 168.001])("refuses %j", (hours) => {
+    const result = UpdateSchulbegleiterSchema.safeParse({ weeklyHours: hours });
+    expect(result.error?.issues.map((issue) => issue.message)).toContain(
+      WEEKLY_HOURS_TOO_PRECISE,
+    );
+  });
 });
 
 describe("lacksZvNote", () => {

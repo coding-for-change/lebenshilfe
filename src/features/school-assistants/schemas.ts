@@ -11,6 +11,20 @@ export const WorkshopSelectionSchema = z.object({
 
 export type WorkshopSelectionInput = z.infer<typeof WorkshopSelectionSchema>;
 
+export const WEEKLY_HOURS_TOO_PRECISE =
+  "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.";
+
+/**
+ * Whether `hours` has at most two decimals, as many as the column holds
+ * (Decimal(5,2)): a third would be rounded without a word, 7.125 saved as
+ * 7.13. Counted in hundredths with a small tolerance, since numbers such as
+ * 0.1 or 7.13 are not exact in binary (7.13 × 100 is 713.0000000000001).
+ */
+function hasAtMostTwoDecimals(hours: number): boolean {
+  const hundredths = hours * 100;
+  return Math.abs(hundredths - Math.round(hundredths)) < 1e-6;
+}
+
 // Canonical profile fields — deliberately WITHOUT `.default()`. A `.default()`
 // survives `.partial()` in Zod, so a partial update parse would silently
 // inject `false`/`[]` for untouched fields and overwrite stored data. Defaults
@@ -22,6 +36,7 @@ const profileFieldsSchema = z.object({
     .number()
     .min(0, "Stunden dürfen nicht negativ sein.")
     .max(168, "Maximal 168 Stunden pro Woche.")
+    .refine(hasAtMostTwoDecimals, WEEKLY_HOURS_TOO_PRECISE)
     .nullable()
     .optional(),
   zvNeuNachBescheid: z.boolean(),
@@ -82,17 +97,16 @@ const sharedRefinement = (
 
 export const WEEKLY_HOURS_INVALID =
   "Die Stunden pro Woche müssen eine Zahl sein, z. B. 20 oder 12,5.";
-export const WEEKLY_HOURS_TOO_PRECISE =
-  "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.";
 
 /**
  * Whole hours, or hours with a decimal comma or point and at most two
  * decimals: "20", "12,5", "7.25". Comma and point both separate the
- * decimals. At most three digits before them and two after them is what the
- * column holds (Decimal(5,2)): a third decimal would be rounded without a
- * word, "7,125" saved as 7,13.
+ * decimals. Two decimals are what the column holds (Decimal(5,2)): a third
+ * would be rounded without a word, "7,125" saved as 7,13. The number of
+ * whole hours is not limited here: "1000" is read as 1000, and the schema
+ * refuses it with its own limit ("Maximal 168 Stunden pro Woche.").
  */
-const WEEKLY_HOURS_PATTERN = /^\d{1,3}(?:[.,]\d{1,2})?$/;
+const WEEKLY_HOURS_PATTERN = /^\d+(?:[.,]\d{1,2})?$/;
 
 /** A number with more than two decimals: "7,125", "1.000". */
 const TOO_MANY_DECIMALS_PATTERN = /^\d+[.,]\d{3,}$/;

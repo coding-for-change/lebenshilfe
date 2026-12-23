@@ -1,7 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
@@ -22,7 +22,12 @@ import { Input } from "@/components/ui/input";
 
 type Step = "password" | "verify" | "backup";
 
-export function TwoFactorSetup() {
+type Props = {
+  /** The account has 2FA set up, as the page was last loaded. */
+  enrolled?: boolean;
+};
+
+export function TwoFactorSetup({ enrolled = false }: Props) {
   const router = useRouter();
   const [step, setStep] = useState<Step>("password");
   const [password, setPassword] = useState("");
@@ -116,6 +121,40 @@ export function TwoFactorSetup() {
   function finish() {
     router.push("/");
     router.refresh();
+  }
+
+  // An account that has 2FA set up has nothing to set up: on to the start
+  // page, without the form. Except while this setup shows the backup codes
+  // it just created: once the code is verified the account counts as set
+  // up, and the page loads its data again (AutoRefresh, also when the admin
+  // comes back from saving the codes elsewhere). The codes stay until
+  // "Fertig".
+  const leave = enrolled && step !== "backup";
+  useEffect(() => {
+    if (leave) router.replace("/");
+  }, [leave, router]);
+
+  if (leave) {
+    return (
+      <Card className="border-border/60 shadow-xl">
+        <CardHeader className="gap-2 text-center">
+          <CardTitle className="text-2xl font-semibold tracking-tight">
+            Zwei-Faktor-Authentifizierung eingerichtet
+          </CardTitle>
+          <CardDescription className="text-sm">
+            Für Ihr Konto ist der zweite Faktor bereits eingerichtet.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Button
+            asChild
+            className="h-11 w-full text-base font-medium"
+          >
+            <Link href="/">Weiter</Link>
+          </Button>
+        </CardContent>
+      </Card>
+    );
   }
 
   return (

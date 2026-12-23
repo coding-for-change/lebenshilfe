@@ -1,6 +1,12 @@
 import type { Page } from "@playwright/test";
 import { prisma } from "@/lib/prisma";
-import { enterTotpCode, expect, signIn, test } from "../fixtures";
+import {
+  comeBackToTheApp,
+  enterTotpCode,
+  expect,
+  signIn,
+  test,
+} from "../fixtures";
 import { addAdminWithoutTwoFactor } from "../seed";
 import { HAUPTADMIN, NEW_ADMIN, PASSWORD } from "../test-data";
 import { fromBase32, totp, wrongTotp } from "../totp";
@@ -9,6 +15,8 @@ import { fromBase32, totp, wrongTotp } from "../totp";
 // leads to the code; a wrong code keeps the admin there; the right one opens
 // the admin area. An admin who has not set up two-factor authentication yet
 // is sent to set it up before anything else, and gets in once it is set up.
+// The recovery codes stay on screen when the page loads its data again
+// before the admin is done with them.
 
 /** Signs out through the account menu at the foot of the sidebar. */
 async function signOut(page: Page, email: string) {
@@ -93,9 +101,24 @@ test("an admin without two-factor authentication sets it up first and then gets 
   await page.getByLabel("Code aus der App").fill(totp(key));
   await page.getByRole("button", { name: "Aktivieren" }).click();
 
-  // The recovery codes, then into the admin area.
+  // The recovery codes. The admin saves them in another app and comes back:
+  // the page loads its data again, now with 2FA set up, and the codes stay.
   const finish = page.getByRole("button", { name: "Fertig" });
   await expect(finish).toBeDisabled();
+  const reloaded = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/2fa/setup" &&
+      response.request().headers()["rsc"] === "1",
+  );
+  await comeBackToTheApp(page);
+  expect((await reloaded).status()).toBe(200);
+  await expect(page).toHaveURL("/2fa/setup");
+  await expect(
+    page.getByRole("button", { name: "Codes kopieren" }),
+  ).toBeVisible();
+  await expect(finish).toBeDisabled();
+
+  // Then into the admin area.
   await page
     .getByLabel(
       "Ich habe die Wiederherstellungscodes an einem sicheren Ort gespeichert.",

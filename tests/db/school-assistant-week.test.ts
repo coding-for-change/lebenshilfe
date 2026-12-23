@@ -371,6 +371,35 @@ describeDb("school assistants: calendar week", () => {
     ]);
   });
 
+  it("sends no day for a Zuweisung that lies outside the Stundenplan, also in the holidays", async () => {
+    // Ida has lessons 08:00–11:30 on Thursdays and Fridays; the Zuweisung is
+    // 13:00–14:00, so it covers nothing. Friday is a holiday at her school.
+    const { profile } = await createSchoolAssistant();
+    const holidays = await createHolidayPlan({
+      holidays: [
+        { name: "Brückentag", startDate: "2026-11-20", endDate: "2026-11-20" },
+      ],
+    });
+    const school = await createSchool({ holidayPlanId: holidays.id });
+    const ida = await createChild({ firstName: "Ida", schoolId: school.id });
+    for (const weekday of [3, 4]) {
+      await createSchedule(ida.id, {
+        weekday,
+        startTime: "08:00",
+        endTime: "11:30",
+      });
+      await assign(ida.id, profile.id, weekday, {
+        startTime: "13:00",
+        endTime: "14:00",
+      });
+    }
+    actAs(admin);
+
+    const week = ok(await getSchoolAssistantWeekAction(profile.id, MONDAY));
+
+    expect(week.children.flatMap((c) => c.days)).toEqual([]);
+  });
+
   it("refuses an unknown Schulbegleiter and an impossible date", async () => {
     const { profile } = await createSchoolAssistant();
     actAs(admin);

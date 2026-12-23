@@ -2259,14 +2259,13 @@ export const ChildrenFacade = {
         const { coverers, schedule } = coverageOn(plan, date);
         const own = coverers.filter((c) => c.profileId === profileId);
         if (own.length === 0) return [];
-        return [
-          {
-            date,
-            planned: timeOfPerson(own, schedule),
-            replaced: own.every((c) => c.replaced),
-            timeUnknown: own.some((c) => c.timeUnknown),
-          },
-        ];
+        const planned = timeOfPerson(own, schedule);
+        const replaced = own.every((c) => c.replaced);
+        const timeUnknown = own.some((c) => c.timeUnknown);
+        // A Zuweisung that meets no lesson that date (or a Vertretung left
+        // with nothing to cover) plans nothing: no day, so no note either.
+        if (planned.length === 0 && !replaced && !timeUnknown) return [];
+        return [{ date, planned, replaced, timeUnknown }];
       });
       return days.length > 0 || alsoChildIds.includes(child.id)
         ? [{ ...child, days }]

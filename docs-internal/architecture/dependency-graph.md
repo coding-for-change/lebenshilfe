@@ -94,4 +94,4 @@ flowchart LR
 | `invite-admin-user`                  | `invitations`, `school-assistants`, `users`                                                                       | `users/schemas`               | —                           | —                        |
 | `resend-school-assistant-invitation` | `invitations`, `school-assistants`                                                                                | —                             | —                           | —                        |
 
-Features whose facade no use case calls (server actions may still call them): `cost-bearers`, `handlungsbedarf`, `holiday-plans`, `kostentraeger-export`, `pools`, `schools`, `workshops`.
+Features whose facade no use case calls (server actions may still call them): `cost-bearers`, `handlungsbedarf`, `health-check`, `holiday-plans`, `kostentraeger-export`, `pools`, `schools`, `workshops`.

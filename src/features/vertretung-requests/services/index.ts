@@ -21,15 +21,13 @@ import {
   type EntrySlot,
 } from "@/lib/entry-overlap";
 import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
-import { runInHandOverTransaction as runInHandOverLock } from "@/lib/month-handover";
+import {
+  runInHandOverTransaction as runInHandOverLock,
+  runInOwnEntryTransaction as runInOwnEntryLocks,
+} from "@/lib/month-handover";
 
 /** The transaction client the facade hands back to these services. */
 export type { Db };
-
-/** Runs several of the writes below as one transaction. */
-export function runInTransaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
-  return prisma.$transaction(fn);
-}
 
 /**
  * Runs several of the writes below as one transaction whose first statement
@@ -53,6 +51,26 @@ export function runInHandOverTransaction<T>(
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
   return runInHandOverLock(prisma, userId, fn);
+}
+
+/**
+ * Runs several of the writes below as one transaction that locks the child,
+ * when there is one, as every write of a child's entries does (#412), and
+ * then the Schulbegleiter's hand-over lock, under which the caller checks
+ * that the month is not handed over (#526, src/lib/month-handover.ts): the
+ * Schulbegleiter's own Vertretung, and its undo.
+ */
+export function runInOwnEntryTransaction<T>(
+  userId: string,
+  childId: string | null,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return runInOwnEntryLocks(
+    prisma,
+    userId,
+    childId ? { childIds: [childId] } : { nowhere: true },
+    fn,
+  );
 }
 
 /**
@@ -307,19 +325,25 @@ export async function findExistingVertretungForSubstitute(args: {
   childId: string;
   date: Date;
   substituteUserId: string;
-  // When given, only a block that overlaps this time counts.
+  // When given, only a Vertretung that overlaps this time counts; one without
+  // times takes all of the replaced person's time, so it does.
   overlapping?: { startTime: string; endTime: string };
 }) {
-  // ChildVertretung is keyed by SchoolAssistantProfile; the caller passes the
+  // A Vertretung is keyed by SchoolAssistantProfile; the caller passes the
   // logged-in Schulbegleiter's User id, which we reach via the profile relation.
-  return prisma.childVertretung.findFirst({
+  return prisma.vertretung.findFirst({
     where: {
       childId: args.childId,
       date: args.date,
       substituteProfile: { userId: args.substituteUserId },
       ...(args.overlapping && {
-        startTime: { lt: args.overlapping.endTime },
-        endTime: { gt: args.overlapping.startTime },
+        OR: [
+          { startTime: null },
+          {
+            startTime: { lt: args.overlapping.endTime },
+            endTime: { gt: args.overlapping.startTime },
+          },
+        ],
       }),
     },
     select: { id: true },
@@ -327,15 +351,14 @@ export async function findExistingVertretungForSubstitute(args: {
 }
 
 /**
- * Raw Stundenplan data of a child for one date: the weekly plan version in
- * effect (latest `validFrom` <= date) and the date's own Stundenplan, if any.
+ * Raw Stundenplan data of a child for one date: the versions that can be in
+ * effect then (validFrom <= date) and the date's own Stundenplan, if any.
  * Resolution happens in the facade.
  */
 export async function findScheduleSourceForDate(childId: string, date: Date) {
-  const [plan, day] = await Promise.all([
-    prisma.schedulePlan.findFirst({
+  const [plans, day] = await Promise.all([
+    prisma.schedulePlan.findMany({
       where: { childId, validFrom: { lte: date } },
-      orderBy: { validFrom: "desc" },
       include: { blocks: true },
     }),
     prisma.scheduleDay.findUnique({
@@ -343,89 +366,7 @@ export async function findScheduleSourceForDate(childId: string, date: Date) {
       include: { blocks: true },
     }),
   ]);
-  return { plan, day };
-}
-
-/**
- * Raw Zuweisung data of a child for one date: the versions that can be in
- * effect then (validFrom <= date) and the date's own changes, per
- * Schulbegleiter with their account. Resolution happens in the facade.
- */
-export async function findAssignmentSourcesForDate(
-  childId: string,
-  date: Date,
-) {
-  const [plans, days] = await Promise.all([
-    prisma.assignmentPlan.findMany({
-      where: { childId, validFrom: { lte: date } },
-      include: {
-        blocks: true,
-        profile: { select: { userId: true } },
-      },
-    }),
-    prisma.assignmentDay.findMany({
-      where: { childId, date },
-      include: {
-        blocks: true,
-        profile: { select: { userId: true } },
-      },
-    }),
-  ]);
-  return { plans, days };
-}
-
-export async function insertChildVertretungBlocks(
-  args: {
-    childId: string;
-    substituteUserId: string;
-    /** Whom it replaces; null = everyone assigned that day. */
-    replacedProfileId: string | null;
-    date: Date;
-    blocks: { startTime: string; endTime: string }[];
-  },
-  db?: Db,
-) {
-  // ChildVertretung is keyed by SchoolAssistantProfile. The submitter is a
-  // logged-in Schulbegleiter (a real User), so connect to their profile via the
-  // unique userId. createMany cannot use a relation connect, so create the
-  // blocks individually within one transaction.
-  return withTransaction(db, async (tx) => {
-    const created = [];
-    for (const b of args.blocks) {
-      created.push(
-        await tx.childVertretung.create({
-          data: {
-            child: { connect: { id: args.childId } },
-            substituteProfile: { connect: { userId: args.substituteUserId } },
-            ...(args.replacedProfileId
-              ? { replacedProfile: { connect: { id: args.replacedProfileId } } }
-              : {}),
-            date: args.date,
-            startTime: b.startTime,
-            endTime: b.endTime,
-          },
-        }),
-      );
-    }
-    return created;
-  });
-}
-
-export async function deleteChildVertretungForSubstitute(
-  args: {
-    childId: string;
-    substituteUserId: string;
-    date: Date;
-  },
-  db: Db = prisma,
-) {
-  return db.childVertretung.deleteMany({
-    where: {
-      childId: args.childId,
-      substituteProfile: { userId: args.substituteUserId },
-      date: args.date,
-    },
-  });
+  return { plans, day };
 }
 
 export async function insertVertretungWorkEvent(

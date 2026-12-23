@@ -24,7 +24,13 @@ Einladung ins Portal.
     geht die Einladung.
   </Step>
   <Step title="Vertrag">
-    Vertragsdaten wie Stunden und Konditionen.
+    Vertragsdaten wie Stunden und Konditionen. Die Stunden pro Woche geben Sie als Zahl
+    mit höchstens zwei Nachkommastellen ein, z. B. „20“, „12,5“ oder „7,25“; als
+    Dezimaltrennzeichen können Sie ein Komma oder einen Punkt verwenden. Ein leeres Feld
+    heißt „keine Angabe“. Ist **ZV neu nach Bescheid** aktiv, ist die **Notiz** Pflicht –
+    beim Anlegen wie beim späteren Bearbeiten. Fehlt bei einem älteren Profil die Notiz,
+    können Sie die übrigen Angaben trotzdem ändern; die Notiz wird erst verlangt, wenn Sie
+    **ZV neu nach Bescheid** oder die Notiz selbst ändern.
   </Step>
   <Step title="Workshops">
     Bereits absolvierte oder zugeordnete Fortbildungen auswählen.
@@ -39,10 +45,17 @@ Einladung ins Portal.
 
 ## Einladung erneut senden
 
-Hat eine Schulbegleitung ihr Konto noch nicht eingerichtet (Status „Einladung offen"),
+Hat eine Schulbegleitung ihr Konto noch nicht eingerichtet (Status „Eingeladen“),
 können Sie über das Aktionsmenü **Einladung erneut senden**. Der neue Link ersetzt den
 alten: Wer den Link aus einer früheren E-Mail öffnet, wird auf die neueste E-Mail
 verwiesen.
+
+Kann die Einladung beim Anlegen nicht verschickt werden, etwa weil der Mailserver nicht
+erreichbar ist, bleibt die Schulbegleitung trotzdem gespeichert. Die Meldung sagt dann:
+„… wurde gespeichert, aber die Einladung konnte nicht gesendet werden. Bitte ‚Einladung
+erneut senden‘ nutzen.“ Die Schulbegleitung steht mit dem Status „Eingeladen“ in der
+Liste. Legen Sie sie nicht noch einmal an: Schließen Sie den Assistenten und schicken Sie
+die Einladung über das Aktionsmenü mit **Einladung erneut senden**.
 
 ## Bearbeiten und löschen
 
@@ -53,8 +66,8 @@ verwiesen.
   auf, was dabei gelöscht wird – mit den tatsächlichen Zahlen:
   - Hat die Person ihr Konto schon eingerichtet, werden auch ihr **Benutzerkonto**, alle
     **Einträge** (mit Zeitraum und Anzahl der unterschriebenen), **Monatsberichte**,
-    Anträge, Kinder-Zuordnungen, Vertretungen und Workshop-Teilnahmen unwiderruflich
-    gelöscht. Zum Bestätigen tippen Sie den angezeigten Satz ab; erst dann lässt sich
+    Anträge, Kinder-Zuordnungen, Vertretungen (auch die, in denen die Person vertreten wird)
+    und Workshop-Teilnahmen unwiderruflich gelöscht. Zum Bestätigen tippen Sie den angezeigten Satz ab; erst dann lässt sich
     **Endgültig löschen** anklicken. Groß- und Kleinschreibung spielt keine Rolle, „ae“
     und „oe“ gelten als „ä“ und „ö“.
   - Mit dem Konto werden auch die **Unterschriften-Bilder** aus dem Dateispeicher
@@ -85,7 +98,9 @@ Der Kalender zeigt Woche für Woche, wann die Schulbegleitung bei welchem Kind e
 und was sie erfasst hat – mit Uhrzeit, Kind und Schule. Geplant ist der **Stundenplan** der
 Kinder an den Tagen ihrer **Zuweisung** sowie **Vertretungen**, die sie übernimmt. Hat ein Kind
 an einem Tag keinen Unterricht (alle Blöcke entfernt), ist dort nichts geplant. Nur wenn für ein
-Kind noch gar kein Stundenplan hinterlegt ist, gilt das Zeitfenster der Zuweisung.
+Kind noch gar kein Stundenplan hinterlegt ist, gilt das Zeitfenster der Zuweisung; bei
+**Ganzer Tag** steht dann „Zeit nicht bekannt“ im Kopf des Tages. Übernimmt jemand nur einen
+Teil des Tages als Vertretung, bleibt der Rest eingeplant.
 
 Die Farben sind dieselben wie im Kalender des Kindes – **Blau ist der Plan, Rot eine
 Abweichung**: blau ausgefüllt = erfasst, blau/weiß gestreift = geplant und noch offen,

@@ -18,7 +18,7 @@ export {
   type SerializedCostBearer,
   type SerializedSchedule,
 } from "./serialize";
-export { assignmentsOn } from "./assignments-on";
+export { childAssistantsOn } from "./planned-assistant";
 export { ChildrenTable } from "./components/children-table";
 export {
   SchoolAssistantCombobox,

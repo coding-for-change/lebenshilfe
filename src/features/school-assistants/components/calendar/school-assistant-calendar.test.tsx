@@ -34,9 +34,12 @@ import { SchoolAssistantCalendar } from "./school-assistant-calendar";
 const NOW = new Date("2026-11-18T09:00:00Z");
 const MONDAY = "2026-11-16";
 
-const plan = (date: string, startTime: string, endTime: string) => ({
+/** A day planned with a child, by Zuweisung or as a Vertretung. */
+const day = (date: string, start: string, end: string, vertretung = false) => ({
   date,
-  blocks: [{ startTime, endTime }],
+  planned: [{ start, end, vertretung }],
+  replaced: false,
+  timeUnknown: false,
 });
 
 /**
@@ -59,17 +62,12 @@ function weekOf(weekStart: string): SerializedSchoolAssistantWeek {
             endDate: "2026-11-20",
           },
         ],
-        scheduleDays: [
-          plan("2026-11-16", "08:00", "12:00"),
-          plan("2026-11-17", "08:00", "12:00"),
-          plan("2026-11-20", "08:00", "12:00"),
+        days: [
+          day("2026-11-16", "08:00", "12:00"),
+          day("2026-11-17", "08:00", "12:00"),
+          day("2026-11-20", "08:00", "12:00"),
         ],
-        slots: [
-          { date: "2026-11-16", startTime: "00:00", endTime: "23:59" },
-          { date: "2026-11-17", startTime: "00:00", endTime: "23:59" },
-          { date: "2026-11-20", startTime: "00:00", endTime: "23:59" },
-        ],
-        vertretungen: [],
+        reported: [],
         absenceDates: ["2026-11-17"],
       },
       {
@@ -77,20 +75,8 @@ function weekOf(weekStart: string): SerializedSchoolAssistantWeek {
         name: "Tom Berg",
         schoolName: null,
         holidays: [],
-        scheduleDays: [
-          plan("2026-11-18", "09:00", "13:00"),
-          { date: "2026-11-19", blocks: [] },
-        ],
-        slots: [],
-        vertretungen: [
-          {
-            date: "2026-11-18",
-            startTime: "09:00",
-            endTime: "13:00",
-            bySelf: true,
-            replacesSelf: false,
-          },
-        ],
+        days: [day("2026-11-18", "09:00", "13:00", true)],
+        reported: [],
         absenceDates: [],
       },
     ],

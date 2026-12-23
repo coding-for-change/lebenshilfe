@@ -101,12 +101,15 @@ export function StepAdministrationChild({
               </span>
             </FieldContent>
           </FieldLabel>
+          {/* A text field, as for a Schulbegleiter's weekly hours: a number
+              field hands over an empty value for text it can't read, which
+              was saved as "no hours" (#577). The form reads the text and
+              refuses what it can't read. */}
           <Input
             id="kind-approved-direct"
-            type="number"
+            type="text"
             inputMode="decimal"
-            min="0"
-            step="0.5"
+            autoComplete="off"
             value={value.approvedDirectHours}
             onChange={(e) => onChange({ approvedDirectHours: e.target.value })}
             aria-invalid={!!errors.approvedDirectHours}
@@ -125,10 +128,9 @@ export function StepAdministrationChild({
           </FieldLabel>
           <Input
             id="kind-approved-indirect"
-            type="number"
+            type="text"
             inputMode="decimal"
-            min="0"
-            step="0.5"
+            autoComplete="off"
             value={value.approvedIndirectHours}
             onChange={(e) =>
               onChange({ approvedIndirectHours: e.target.value })

@@ -1,33 +1,32 @@
 "use client";
 import { runAction } from "@/lib/run-action";
+import { PAST_START_HINT } from "./past-start-hint";
+import { savePlanChange } from "../../emptied-vertretungen";
 
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { WEEKDAYS_LONG, parseIsoDate, todayIsoBerlin } from "@/lib/dates";
 import { weekdayOfIso } from "@/lib/schedule";
-import { cn, formatDate } from "@/lib/utils";
+import { formatDate } from "@/lib/utils";
 import {
   changeAssignmentAction,
   listAssignmentVersionsFromAction,
   resetAssignmentDayAction,
 } from "../../actions";
+import type { AssignmentChangeInput } from "../../schemas";
 import type { SerializedAssignment } from "../../serialize";
 import {
   SchoolAssistantCombobox,
   type SchoolAssistantOption,
 } from "./school-assistant-combobox";
+import { TimeWindowFields, useTimeWindow } from "./time-window-fields";
 
 // A Zuweisung on one day of the child's calendar: who accompanies the child
 // and when, for this date only ("Nur dieser Tag") or for this weekday from
 // the date on ("Ab diesem Datum"). The server takes a Schulbegleiter's
 // complete windows of the date, so the form sends their other windows of the
 // day along with the one added, changed or removed here.
-
-const WHOLE_DAY = { startTime: "00:00", endTime: "23:59" };
 
 type Scope = "day" | "from";
 
@@ -46,10 +45,12 @@ type Props = {
 
 /** "Ganzer Tag" or "08:00–12:00". */
 export function assignmentTimeLabel(a: {
-  startTime: string;
-  endTime: string;
+  startTime: string | null;
+  endTime: string | null;
 }): string {
-  return isWhole(a) ? "Ganzer Tag" : `${a.startTime}–${a.endTime}`;
+  return a.startTime && a.endTime
+    ? `${a.startTime}–${a.endTime}`
+    : "Ganzer Tag";
 }
 
 export function AssignmentForm({
@@ -63,20 +64,16 @@ export function AssignmentForm({
 }: Props) {
   const ids = useId();
   const [profileId, setProfileId] = useState(editing?.profileId ?? "");
-  const [wholeDay, setWholeDay] = useState(editing ? isWhole(editing) : true);
-  const [start, setStart] = useState(
-    editing && !isWhole(editing) ? editing.startTime : "08:00",
-  );
-  const [end, setEnd] = useState(
-    editing && !isWhole(editing) ? editing.endTime : "12:00",
+  const time = useTimeWindow(
+    editing?.startTime && editing.endTime
+      ? { start: editing.startTime, end: editing.endTime }
+      : null,
   );
   const [scope, setScope] = useState<Scope>("day");
   const [laterVersions, setLaterVersions] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Weekly changes may not start in the past (they would rewrite weeks
-  // already worked); a past day is changed on its own.
   const past = isoDate < todayIsoBerlin();
   const weekday = WEEKDAYS_LONG[weekdayOfIso(isoDate)];
   const dateLabel = formatDate(parseIsoDate(isoDate));
@@ -98,14 +95,18 @@ export function AssignmentForm({
   }, [scope, childId, profileId, isoDate]);
 
   /** The Schulbegleiter's windows of the date, without the edited one. */
-  function otherWindows() {
+  function otherWindows(): AssignmentChangeInput["blocks"] {
     return dayAssignments
       .filter((a) => a.profileId === profileId && a.id !== editing?.id)
-      .map(({ startTime, endTime }) => ({ startTime, endTime }));
+      .map(({ startTime, endTime }) =>
+        startTime !== null && endTime !== null
+          ? { startTime, endTime }
+          : { startTime: null, endTime: null },
+      );
   }
 
   async function save(
-    blocks: { startTime: string; endTime: string }[],
+    blocks: AssignmentChangeInput["blocks"],
     message: string,
   ) {
     if (!profileId) {
@@ -115,15 +116,20 @@ export function AssignmentForm({
     setBusy(true);
     setError(null);
     try {
-      const { trimmed, effective } = await runAction(
-        changeAssignmentAction({
-          childId,
-          profileId,
-          date: isoDate,
-          scope,
-          blocks,
-        }),
+      const saved = await savePlanChange((confirmed) =>
+        runAction(
+          changeAssignmentAction({
+            confirmed,
+            childId,
+            profileId,
+            date: isoDate,
+            scope,
+            blocks,
+          }),
+        ),
       );
+      if (!saved) return;
+      const { trimmed, effective } = saved;
       toast.success(message, {
         description:
           scope === "day"
@@ -153,9 +159,17 @@ export function AssignmentForm({
     setBusy(true);
     setError(null);
     try {
-      await runAction(
-        resetAssignmentDayAction(childId, editing.profileId, isoDate),
+      const saved = await savePlanChange((confirmed) =>
+        runAction(
+          resetAssignmentDayAction(
+            childId,
+            editing.profileId,
+            isoDate,
+            confirmed,
+          ),
+        ),
       );
+      if (!saved) return;
       toast.success("Wöchentliche Zuweisung gilt wieder.", {
         description: `Für ${dateLabel}.`,
       });
@@ -168,8 +182,6 @@ export function AssignmentForm({
       setBusy(false);
     }
   }
-
-  const changed = wholeDay ? WHOLE_DAY : { startTime: start, endTime: end };
 
   return (
     <div className="flex flex-col gap-2 text-sm">
@@ -186,49 +198,10 @@ export function AssignmentForm({
         />
       )}
 
-      <label className="flex cursor-pointer items-center gap-2">
-        <Checkbox
-          checked={wholeDay}
-          onCheckedChange={(v) => setWholeDay(v === true)}
-        />
-        <span className="text-xs">Ganzer Tag (laut Stundenplan)</span>
-      </label>
-      {wholeDay ? null : (
-        <div className="grid grid-cols-2 gap-2">
-          <div className="flex flex-col gap-1">
-            <Label
-              htmlFor={`${ids}-start`}
-              className="text-xs"
-            >
-              Von
-            </Label>
-            <Input
-              id={`${ids}-start`}
-              type="time"
-              step={900}
-              value={start}
-              onChange={(e) => setStart(e.target.value)}
-              className="h-8"
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label
-              htmlFor={`${ids}-end`}
-              className="text-xs"
-            >
-              Bis
-            </Label>
-            <Input
-              id={`${ids}-end`}
-              type="time"
-              step={900}
-              value={end}
-              onChange={(e) => setEnd(e.target.value)}
-              className="h-8"
-            />
-          </div>
-        </div>
-      )}
+      <TimeWindowFields
+        label="Ganzer Tag (laut Stundenplan)"
+        time={time}
+      />
 
       <fieldset className="flex flex-col gap-1">
         <legend className="sr-only">Gilt für</legend>
@@ -243,15 +216,13 @@ export function AssignmentForm({
           name={`${ids}-scope`}
           checked={scope === "from"}
           onSelect={() => setScope("from")}
-          disabled={past}
           label="Ab diesem Datum"
-          hint={
-            past
-              ? "Nicht für vergangene Tage"
-              : `Jeden ${weekday} ab ${dateLabel}`
-          }
+          hint={`Jeden ${weekday} ab ${dateLabel}`}
         />
       </fieldset>
+      {scope === "from" && past ? (
+        <p className="text-xs text-muted-foreground">{PAST_START_HINT}</p>
+      ) : null}
       {scope === "from" && laterVersions.length > 0 ? (
         <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-900 dark:text-amber-200">
           Ersetzt die bereits geplante Zuweisung ab{" "}
@@ -301,7 +272,7 @@ export function AssignmentForm({
           type="button"
           size="sm"
           onClick={() =>
-            save([...otherWindows(), changed], "Zuweisung gespeichert.")
+            save([...otherWindows(), time.value], "Zuweisung gespeichert.")
           }
           disabled={busy}
         >
@@ -312,37 +283,25 @@ export function AssignmentForm({
   );
 }
 
-function isWhole(a: { startTime: string; endTime: string }) {
-  return a.startTime === WHOLE_DAY.startTime && a.endTime === WHOLE_DAY.endTime;
-}
-
 function ScopeOption({
   name,
   checked,
   onSelect,
-  disabled,
   label,
   hint,
 }: {
   name: string;
   checked: boolean;
   onSelect: () => void;
-  disabled?: boolean;
   label: string;
   hint: string;
 }) {
   return (
-    <label
-      className={cn(
-        "flex cursor-pointer items-start gap-2 rounded-sm px-1 py-1 hover:bg-accent",
-        disabled && "cursor-not-allowed opacity-50 hover:bg-transparent",
-      )}
-    >
+    <label className="flex cursor-pointer items-start gap-2 rounded-sm px-1 py-1 hover:bg-accent">
       <input
         type="radio"
         name={name}
         checked={checked}
-        disabled={disabled}
         onChange={onSelect}
         className="mt-0.5"
       />

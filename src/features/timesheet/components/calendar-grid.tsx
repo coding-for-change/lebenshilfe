@@ -10,6 +10,8 @@ import {
 } from "@/lib/dates";
 import type { Event } from "@/generated/prisma";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
+import { TIME_UNKNOWN } from "@/lib/assignments";
+import { hasKnownTime } from "../vertretung-day";
 
 type Props = {
   year: number;
@@ -94,7 +96,7 @@ export function CalendarGrid({
               onClick={() => onSelectDay(d)}
               title={
                 substitute
-                  ? `Vertretung · ${substitute.childName} · ${substitute.startTime}–${substitute.endTime}`
+                  ? `Vertretung · ${substitute.childName} · ${hasKnownTime(substitute) ? `${substitute.startTime}–${substitute.endTime}` : TIME_UNKNOWN}`
                   : holiday
                     ? `Schulferien · ${holiday.name ?? "Ferien"}`
                     : undefined

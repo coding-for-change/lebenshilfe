@@ -4,11 +4,13 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/lib/action-result";
 import type { PlanVersion } from "@/lib/schedule";
+import type { PlanChangeUnconfirmed } from "../../emptied-vertretungen";
+import { weekVersions } from "../../../../../tests/plan-versions";
 
 // The "Wochenstundenplan" window of the child calendar: the blocks per
 // weekday that apply to every week from "Gültig ab" on.
 
-type Ok = ActionResult<{ success: true }>;
+type Ok = ActionResult<{ success: true } | PlanChangeUnconfirmed>;
 const actions = vi.hoisted(() => ({
   saveWeeklyPlanAction:
     vi.fn<
@@ -20,13 +22,17 @@ const actions = vi.hoisted(() => ({
     >(),
   listPlanVersionsFromAction:
     vi.fn<
-      (childId: string, validFrom: string) => Promise<ActionResult<string[]>>
+      (
+        childId: string,
+        validFrom: string,
+      ) => Promise<ActionResult<{ weekday: number; validFrom: string }[]>>
     >(),
 }));
 vi.mock("../../actions", () => actions);
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { WeeklyPlanDialog } from "./weekly-plan-dialog";
+import { PAST_START_HINT } from "./past-start-hint";
 
 const block = (id: string, weekday: number, start: string, end: string) => ({
   id,
@@ -37,18 +43,16 @@ const block = (id: string, weekday: number, start: string, end: string) => ({
 
 // Since 1 Sep 2026: Monday 08–12, Tuesday 08–13. From 1 Feb 2027: Monday
 // 09–11 and Saturday 09–10.
-const SEPTEMBER: PlanVersion = {
-  id: "sep",
-  validFrom: "2026-09-01",
-  blocks: [block("a", 0, "08:00", "12:00"), block("b", 1, "08:00", "13:00")],
-};
-const FEBRUARY: PlanVersion = {
-  id: "feb",
-  validFrom: "2027-02-01",
-  blocks: [block("c", 0, "09:00", "11:00"), block("d", 5, "09:00", "10:00")],
-};
+const SEPTEMBER = weekVersions("sep", "2026-09-01", [
+  block("a", 0, "08:00", "12:00"),
+  block("b", 1, "08:00", "13:00"),
+]);
+const FEBRUARY = weekVersions("feb", "2027-02-01", [
+  block("c", 0, "09:00", "11:00"),
+  block("d", 5, "09:00", "10:00"),
+]);
 
-function renderDialog(versions: PlanVersion[] = [SEPTEMBER, FEBRUARY]) {
+function renderDialog(versions: PlanVersion[] = [...SEPTEMBER, ...FEBRUARY]) {
   const onSaved = vi.fn();
   const onOpenChange = vi.fn();
   const user = userEvent.setup();
@@ -90,12 +94,12 @@ afterEach(() => {
 });
 
 describe("WeeklyPlanDialog", () => {
-  it("opens on today with the plan in effect today, and can't start in the past", () => {
+  it("opens on today with the plan in effect today", () => {
     renderDialog();
 
     const validFrom = screen.getByLabelText("Gültig ab");
     expect(validFrom).toHaveValue("2026-12-01");
-    expect(validFrom).toHaveAttribute("min", "2026-12-01");
+    expect(screen.queryByText(PAST_START_HINT)).not.toBeInTheDocument();
     expect(
       screen.getByText(/Aktueller Plan gilt seit 01\.09\.2026/),
     ).toBeInTheDocument();
@@ -107,6 +111,20 @@ describe("WeeklyPlanDialog", () => {
     expect(
       screen.getByRole("button", { name: "Samstag und Sonntag anzeigen" }),
     ).toBeInTheDocument();
+  });
+
+  it("starts on a past date too, and says what that changes", async () => {
+    const { user } = renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Gültig ab"), {
+      target: { value: "2026-11-02" },
+    });
+    expect(screen.getByText(PAST_START_HINT)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(actions.saveWeeklyPlanAction).toHaveBeenCalledWith(
+      expect.objectContaining({ validFrom: "2026-11-02" }),
+    );
   });
 
   it("saves every block with its weekday from the chosen date on", async () => {
@@ -128,6 +146,38 @@ describe("WeeklyPlanDialog", () => {
       "Wochenstundenplan gespeichert.",
       { description: "Gilt ab 01.12.2026 für alle Wochen." },
     );
+  });
+
+  it("stays open and unsaved when the admin doesn't want to empty a Vertretung", async () => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    actions.saveWeeklyPlanAction.mockResolvedValue({
+      ok: true,
+      data: {
+        success: false,
+        emptied: [
+          {
+            date: "2026-12-07",
+            replacedName: "Anna Adler",
+            substituteName: "Clara Klein",
+          },
+        ],
+      },
+    });
+    const { user, onSaved, onOpenChange } = renderDialog();
+
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    await waitFor(() =>
+      expect(ask).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("07.12.2026: Clara Klein für Anna Adler"),
+      ),
+    );
+    ask.mockRestore();
+    expect(actions.saveWeeklyPlanAction).toHaveBeenCalledTimes(1);
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Speichern" })).toBeEnabled();
   });
 
   it("adds a block after the day's last one, 45 minutes long, and a first block 08:00–13:00", async () => {
@@ -178,16 +228,25 @@ describe("WeeklyPlanDialog", () => {
     expect(times("Mittwoch")).toEqual(["08:00", "13:00"]);
   });
 
-  it("says which later plans a save replaces", async () => {
+  it("says which later plans a save replaces: only those of the weekdays that change", async () => {
     actions.listPlanVersionsFromAction.mockResolvedValue({
       ok: true,
-      data: ["2027-02-01"],
+      data: [
+        { weekday: 0, validFrom: "2027-02-01" },
+        { weekday: 1, validFrom: "2027-03-01" },
+      ],
     });
-    renderDialog();
+    const { user } = renderDialog();
+    await waitFor(() =>
+      expect(actions.listPlanVersionsFromAction).toHaveBeenCalled(),
+    );
+    expect(screen.queryByText(/Ersetzt den bereits geplanten/)).toBeNull();
+
+    await user.click(addButton(0));
 
     expect(
       await screen.findByText(
-        /Ersetzt den bereits geplanten Stundenplan ab 01\.02\.2027/,
+        /Ersetzt den bereits geplanten Stundenplan ab 01\.02\.2027\./,
       ),
     ).toBeInTheDocument();
     expect(actions.listPlanVersionsFromAction).toHaveBeenCalledWith(

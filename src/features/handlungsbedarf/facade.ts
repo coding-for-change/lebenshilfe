@@ -8,8 +8,14 @@ import {
 } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { resolveRange, resolveRangeDays } from "@/lib/schedule";
-import { resolveAssignmentRange } from "@/lib/assignments";
-import { intersectSpans, type Span } from "@/lib/calendar-fill";
+import {
+  coverDay,
+  resolveAssignmentRange,
+  toCoverVertretung,
+  type CoverVertretung,
+  type TimeWindow,
+} from "@/lib/assignments";
+import { subtractSpans, type Span } from "@/lib/calendar-fill";
 import {
   findAssignmentSourcesInRange,
   findChildAbsencesInRange,
@@ -17,6 +23,7 @@ import {
   findChildrenWithWorkInRange,
   findChildWorkEventsInRange,
   findDataDateBounds,
+  findReportedVertretungenInRange,
   findScheduleSourcesInRange,
   findSickEventsInRange,
   findUserNames,
@@ -125,6 +132,7 @@ async function datedSchedulesWithHolidays(from: Date, to: Date) {
       .filter((p) => p.childId === c.id)
       .map((p) => ({
         id: p.id,
+        weekday: p.weekday,
         validFrom: formatIsoDateUtc(p.validFrom),
         blocks: p.blocks,
       })),
@@ -169,6 +177,7 @@ async function datedAssignments(from: Date, to: Date, userIds?: string[]) {
         )
         .map((p) => ({
           id: p.id,
+          weekday: p.weekday,
           validFrom: formatIsoDateUtc(p.validFrom),
           blocks: p.blocks,
         })),
@@ -187,8 +196,37 @@ async function datedAssignments(from: Date, to: Date, userIds?: string[]) {
       ...slot,
       userId: pair.profile.userId,
       childName: `${pair.child.firstName} ${pair.child.lastName}`,
+      school: pair.child.school,
     };
   });
+}
+
+/**
+ * The times someone reported a Vertretung for, per child and date
+ * (`childId|date`): they count as cover, like a planned Vertretung.
+ */
+async function reportedCover(from: Date, to: Date) {
+  const cover = new Map<string, Span[]>();
+  for (const r of await findReportedVertretungenInRange(from, to)) {
+    if (!r.startTime || !r.endTime) continue;
+    const key = `${r.childId}|${isoDate(r.date)}`;
+    const spans = cover.get(key) ?? [];
+    spans.push({ start: r.startTime, end: r.endTime });
+    cover.set(key, spans);
+  }
+  return cover;
+}
+
+/** Vertretungen per child and date (`childId|date`), for `coverDay`. */
+function coverByChildDate(
+  rows: Awaited<ReturnType<typeof findVertretungenInRange>>,
+) {
+  const byKey = new Map<string, CoverVertretung[]>();
+  for (const v of rows) {
+    const key = `${v.childId}|${isoDate(v.date)}`;
+    byKey.set(key, [...(byKey.get(key) ?? []), toCoverVertretung(v)]);
+  }
+  return byKey;
 }
 
 export const HandlungsbedarfFacade = {
@@ -246,10 +284,11 @@ export const HandlungsbedarfFacade = {
     const f = toDay(from);
     const t = toDay(to);
 
-    const [sickEvents, absences, vertretungen] = await Promise.all([
+    const [sickEvents, absences, vertretungen, reported] = await Promise.all([
       findSickEventsInRange(f, t),
       findChildAbsencesInRange(f, t),
       findVertretungenInRange(f, t),
+      reportedCover(f, t),
     ]);
 
     const sickUserIds = Array.from(new Set(sickEvents.map((e) => e.userId)));
@@ -261,31 +300,43 @@ export const HandlungsbedarfFacade = {
       ),
     ]);
 
-    // Who is replaced per (child, date): a Vertretung covers the
-    // Schulbegleiter it names; an older one without a name covers everyone.
-    const replacedByChildDate = new Map<string, Set<string | null>>();
-    for (const v of vertretungen) {
-      const key = `${v.childId}|${isoDate(v.date)}`;
-      const replaced = replacedByChildDate.get(key) ?? new Set();
-      replaced.add(v.replacedProfileId);
-      replacedByChildDate.set(key, replaced);
-    }
-    const isReplaced = (childId: string, date: string, profileId: string) => {
-      const replaced = replacedByChildDate.get(`${childId}|${date}`);
-      return !!replaced && (replaced.has(null) || replaced.has(profileId));
-    };
+    const vertretungenOn = coverByChildDate(vertretungen);
     // The child's Stundenplan of a date, where it has one.
     const scheduleByChildDate = new Map(
       schedules.days.map((d) => [
         `${d.childId}|${d.date}`,
-        d.blocks.map((b) => ({ start: b.startTime, end: b.endTime })),
+        {
+          blocks: d.blocks.map((b) => ({ start: b.startTime, end: b.endTime })),
+        },
       ]),
     );
+    const absentKey = new Set(
+      absences.map((a) => `${a.childId}|${isoDate(a.date)}`),
+    );
+    // A child who needs nobody that day needs no cover (#437), so neither a
+    // missing nor a sick substitute is an item: the child is reported sick
+    // itself (its absence is an item of its own below), or its school is off
+    // (today's school and its plan, as for the Zuweisungen).
+    const needsNobody = (
+      childId: string,
+      date: Date,
+      school: {
+        holidayPlan: { holidays: { startDate: Date; endDate: Date }[] } | null;
+      } | null,
+    ) =>
+      absentKey.has(`${childId}|${isoDate(date)}`) ||
+      isInHoliday(date, school?.holidayPlan?.holidays ?? []);
 
     // Zuweisung windows per (account, date, child).
     const windows = new Map<
       string,
-      { childId: string; childName: string; profileId: string; spans: Span[] }
+      {
+        childId: string;
+        childName: string;
+        school: (typeof slots)[number]["school"];
+        profileId: string;
+        slots: (TimeWindow & { profileId: string })[];
+      }
     >();
     for (const s of slots) {
       if (!s.userId) continue;
@@ -293,10 +344,15 @@ export const HandlungsbedarfFacade = {
       const entry = windows.get(key) ?? {
         childId: s.childId,
         childName: s.childName,
+        school: s.school,
         profileId: s.profileId,
-        spans: [],
+        slots: [],
       };
-      entry.spans.push({ start: s.start, end: s.end });
+      entry.slots.push({
+        profileId: s.profileId,
+        start: s.start,
+        end: s.end,
+      });
       windows.set(key, entry);
     }
 
@@ -305,19 +361,27 @@ export const HandlungsbedarfFacade = {
       const date = isoDate(ev.date);
       for (const [key, w] of windows) {
         if (!key.startsWith(`${ev.userId}|${date}|`)) continue;
-        if (isReplaced(w.childId, date, w.profileId)) continue;
-        // Nothing to cover when the child's Stundenplan that date lies
+        if (needsNobody(w.childId, ev.date, w.school)) continue;
+        const childDate = `${w.childId}|${date}`;
+        const [own] = coverDay({
+          schedule: scheduleByChildDate.get(childDate) ?? null,
+          slots: w.slots,
+          vertretungen: vertretungenOn.get(childDate) ?? [],
+        }).coverers;
+        // Nothing left to cover: Vertretungen, planned or reported, take
+        // over all of their time, or the child's Stundenplan that date lies
         // outside the Zuweisung (or there is no school). Without any
         // Stundenplan the Zuweisung alone counts.
-        const schedule = scheduleByChildDate.get(`${w.childId}|${date}`);
-        if (schedule && intersectSpans(w.spans, schedule).length === 0) {
-          continue;
-        }
+        const reportedThen = reported.get(childDate) ?? [];
+        const left = subtractSpans(own.spans, reportedThen);
+        const unknownLeft = own.timeUnknown && reportedThen.length === 0;
+        if (left.length === 0 && !unknownLeft) continue;
         sbSickFlags.push({
           kind: "SB_SICK_NO_SUBSTITUTE",
           date,
           sbUserId: ev.userId,
           sbName: ev.user.name,
+          sbProfileId: w.profileId,
           childId: w.childId,
           childName: w.childName,
         });
@@ -364,18 +428,15 @@ export const HandlungsbedarfFacade = {
       }
     }
 
-    // SUBSTITUTE_ALSO_SICK: ChildVertretung weist auf einen Vertreter, der am
-    // gleichen Datum selbst SICK ist.
+    // SUBSTITUTE_ALSO_SICK: one per Vertretung whose substitute is sick on its
+    // date, when the child needs someone that day (needsNobody).
     const sickKey = new Set(
       sickEvents.map((e) => `${e.userId}|${isoDate(e.date)}`),
     );
     const substituteSickFlags: SubstituteAlsoSickFlag[] = [];
-    const seenSubstitutePair = new Set<string>();
     for (const v of vertretungen) {
-      const pairKey = `${v.childId}|${isoDate(v.date)}|${v.substituteUserId}`;
-      if (seenSubstitutePair.has(pairKey)) continue;
       if (!sickKey.has(`${v.substituteUserId}|${isoDate(v.date)}`)) continue;
-      seenSubstitutePair.add(pairKey);
+      if (needsNobody(v.childId, v.date, v.child.school)) continue;
       substituteSickFlags.push({
         kind: "SUBSTITUTE_ALSO_SICK",
         date: isoDate(v.date),
@@ -383,6 +444,11 @@ export const HandlungsbedarfFacade = {
         childName: `${v.child.firstName} ${v.child.lastName}`,
         substituteUserId: v.substituteUserId,
         substituteName: v.substituteUser.name,
+        vertretungId: v.id,
+        replacedProfileId: v.replacedProfileId,
+        replacedName: v.replacedProfile.name,
+        startTime: v.startTime,
+        endTime: v.endTime,
       });
     }
 
@@ -431,23 +497,27 @@ export const HandlungsbedarfFacade = {
         findChildrenMissingSchweigepflicht(),
       ]);
 
-    // SCHEDULE_BLOCK_UNASSIGNED: one item per block (child, weekday, times)
-    // with its open dates, from today on up to the horizon. A date is open
-    // when nobody has a Zuweisung window that date and no Vertretung covers
-    // it, outside the school holidays.
+    // SCHEDULE_BLOCK_UNASSIGNED: one item per open time (child, weekday,
+    // times) with its dates, from today on up to the horizon. Open is the
+    // part of a Stundenplan block no Zuweisung and no Vertretung, planned or
+    // reported, covers, outside the school holidays. Who is sick still counts
+    // here: SB_SICK_NO_SUBSTITUTE has that.
     const first = later(f, today);
     const last = earlier(t, horizon);
     const scheduleUnassignedFlags: ScheduleBlockUnassignedFlag[] = [];
     if (first.getTime() <= last.getTime()) {
-      const [planned, slots, vertretungen] = await Promise.all([
+      const [planned, slots, vertretungen, reported] = await Promise.all([
         datedSchedulesWithHolidays(first, last),
         datedAssignments(first, last),
         findVertretungenInRange(first, last),
+        reportedCover(first, last),
       ]);
-      const assignedKey = new Set(slots.map((s) => `${s.childId}|${s.date}`));
-      const vertretungKey = new Set(
-        vertretungen.map((v) => `${v.childId}|${isoDate(v.date)}`),
-      );
+      const slotsOn = new Map<string, typeof slots>();
+      for (const slot of slots) {
+        const key = `${slot.childId}|${slot.date}`;
+        slotsOn.set(key, [...(slotsOn.get(key) ?? []), slot]);
+      }
+      const vertretungenOn = coverByChildDate(vertretungen);
       const childById = new Map(planned.children.map((c) => [c.id, c]));
       const byBlock = new Map<string, ScheduleBlockUnassignedFlag>();
       for (const b of planned.blocks) {
@@ -455,24 +525,31 @@ export const HandlungsbedarfFacade = {
         if (!child) continue;
         const key = `${b.childId}|${b.date}`;
         if (isInHoliday(parseIsoDate(b.date), child.holidays)) continue;
-        if (assignedKey.has(key) || vertretungKey.has(key)) continue;
-        const weekday = weekdayOfIso(b.date);
-        const blockKey = `${b.childId}|${weekday}|${b.startTime}|${b.endTime}`;
-        const flag = byBlock.get(blockKey);
-        if (flag) {
-          flag.dates.push(b.date);
-          continue;
-        }
-        byBlock.set(blockKey, {
-          kind: "SCHEDULE_BLOCK_UNASSIGNED",
-          date: b.date,
-          dates: [b.date],
-          weekday,
-          childId: b.childId,
-          childName: child.name,
-          startTime: b.startTime,
-          endTime: b.endTime,
+        const { open } = coverDay({
+          schedule: { blocks: [{ start: b.startTime, end: b.endTime }] },
+          slots: slotsOn.get(key) ?? [],
+          vertretungen: vertretungenOn.get(key) ?? [],
+          reported: reported.get(key),
         });
+        const weekday = weekdayOfIso(b.date);
+        for (const { start, end } of open) {
+          const blockKey = `${b.childId}|${weekday}|${start}|${end}`;
+          const flag = byBlock.get(blockKey);
+          if (flag) {
+            flag.dates.push(b.date);
+            continue;
+          }
+          byBlock.set(blockKey, {
+            kind: "SCHEDULE_BLOCK_UNASSIGNED",
+            date: b.date,
+            dates: [b.date],
+            weekday,
+            childId: b.childId,
+            childName: child.name,
+            startTime: start,
+            endTime: end,
+          });
+        }
       }
       for (const flag of byBlock.values()) {
         flag.dates.sort(byText);

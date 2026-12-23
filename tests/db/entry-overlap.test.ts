@@ -25,6 +25,7 @@ import {
 } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
+  createVertretung,
   SIGNATURE,
   assign,
   createChild,
@@ -251,7 +252,7 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       ).toEqual({ ok: false, error: TAKEN });
 
       expect(await prisma.pendingVertretungRequest.count()).toBe(0);
-      expect(await prisma.childVertretung.count()).toBe(0);
+      expect(await prisma.vertretung.count()).toBe(0);
       expect(await liveEntries()).toHaveLength(1);
       expect(uploadSignaturePng).not.toHaveBeenCalled();
     });
@@ -260,14 +261,10 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       const profile = await prisma.schoolAssistantProfile.findUniqueOrThrow({
         where: { userId: sb.id },
       });
-      await prisma.childVertretung.create({
-        data: {
-          childId: lea,
-          substituteProfileId: profile.id,
-          date: MONDAY_DATE,
-          startTime: "08:00",
-          endTime: "12:00",
-        },
+      await createVertretung(lea, profile.id, {
+        date: MONDAY_DATE,
+        startTime: "08:00",
+        endTime: "12:00",
       });
       await signedEntry({ userId: sb.id, childId: lea });
       actAs(sb);
@@ -467,7 +464,7 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
           status: PendingVertretungStatus.PENDING,
           resolvedChildId: null,
         });
-        expect(await prisma.childVertretung.count()).toBe(0);
+        expect(await prisma.vertretung.count()).toBe(0);
         expect(await liveEntries()).toHaveLength(1);
       },
     );
@@ -532,14 +529,10 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       const profile = await prisma.schoolAssistantProfile.findUniqueOrThrow({
         where: { userId: sb.id },
       });
-      await prisma.childVertretung.create({
-        data: {
-          childId: mia,
-          substituteProfileId: profile.id,
-          date: MONDAY_DATE,
-          startTime: "08:00",
-          endTime: "12:00",
-        },
+      await createVertretung(mia, profile.id, {
+        date: MONDAY_DATE,
+        startTime: "08:00",
+        endTime: "12:00",
       });
     }
 

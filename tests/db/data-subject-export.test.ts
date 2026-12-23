@@ -22,6 +22,7 @@ import {
 } from "@/features/children/actions";
 import { actAs, type TestUser } from "../session";
 import {
+  createVertretung,
   asText,
   assign,
   auditRecords,
@@ -187,14 +188,11 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
         status: PendingVertretungStatus.RESOLVED,
       },
     });
-    await prisma.childVertretung.create({
-      data: {
-        childId: child.id,
-        substituteProfileId: sb.profile.id,
-        date: new Date("2026-11-04T00:00:00.000Z"),
-        startTime: "08:00",
-        endTime: "11:00",
-      },
+    await createVertretung(child.id, sb.profile.id, {
+      replacedProfileId: (await createSchoolAssistant()).profile.id,
+      date: new Date("2026-11-04T00:00:00.000Z"),
+      startTime: "08:00",
+      endTime: "11:00",
     });
     await prisma.childAbsence.create({
       data: {
@@ -826,15 +824,9 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       await prisma.schedulePlan.create({
         data: {
           childId: child.id,
+          weekday: 0,
           validFrom: date("2000-01-01"),
-          blocks: {
-            create: {
-              childId: child.id,
-              weekday: 0,
-              startTime: "08:00",
-              endTime: "12:00",
-            },
-          },
+          blocks: { create: { startTime: "08:00", endTime: "12:00" } },
         },
       });
       await prisma.scheduleDay.create({
@@ -845,6 +837,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
         data: {
           childId: child.id,
           profileId: sb.profile.id,
+          weekday: 0,
           validFrom: date("2027-02-01"),
         },
       });
@@ -857,15 +850,11 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
         },
       });
       // The colleague replaces the person on 16 November.
-      await prisma.childVertretung.create({
-        data: {
-          childId: child.id,
-          substituteProfileId: colleague.profile.id,
-          replacedProfileId: sb.profile.id,
-          date: date("2026-11-16"),
-          startTime: "08:00",
-          endTime: "12:00",
-        },
+      await createVertretung(child.id, colleague.profile.id, {
+        replacedProfileId: sb.profile.id,
+        date: date("2026-11-16"),
+        startTime: "08:00",
+        endTime: "12:00",
       });
     });
 
@@ -912,8 +901,9 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
 
       expect(data.stundenplan).toEqual([
         expect.objectContaining({
+          wochentag: "Montag",
           gueltigAb: "2000-01-01",
-          zeiten: [expect.objectContaining({ wochentag: "Montag" })],
+          zeiten: [expect.objectContaining({ beginn: "08:00", ende: "12:00" })],
         }),
       ]);
       expect(data.stundenplanTageweise).toEqual([

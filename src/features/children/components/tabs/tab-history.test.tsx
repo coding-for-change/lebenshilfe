@@ -84,6 +84,7 @@ vi.mock("sonner", () => ({
 import { toast } from "sonner";
 import type { listWorkEventsForChildAction } from "../../actions";
 import { TabHistory } from "./tab-history";
+import { weekVersions } from "../../../../../tests/plan-versions";
 
 beforeAll(() => {
   // jsdom lacks these; Radix Select uses them when a list opens.
@@ -100,6 +101,8 @@ const child = {
   firstName: "Mia",
   lastName: "Beispiel",
   assignmentSources: [],
+  schedulePlans: [],
+  scheduleDays: [],
   vertretungen: [],
 } as unknown as SerializedChild;
 
@@ -596,18 +599,16 @@ describe("TabHistory: a new entry starts with the planned Schulbegleiter", () =>
     return {
       childId: child.id,
       profileId,
-      versions: [
-        {
-          id: `version-${profileId}`,
-          validFrom: "1900-01-01",
-          blocks: weekdays.map((weekday) => ({
-            id: `${profileId}-${weekday}`,
-            weekday,
-            startTime: "08:00",
-            endTime: "12:00",
-          })),
-        },
-      ],
+      versions: weekVersions(
+        `version-${profileId}`,
+        "1900-01-01",
+        weekdays.map((weekday) => ({
+          id: `${profileId}-${weekday}`,
+          weekday,
+          startTime: "08:00",
+          endTime: "12:00",
+        })),
+      ),
       days: [],
     };
   }

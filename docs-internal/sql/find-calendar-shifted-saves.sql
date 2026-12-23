@@ -175,6 +175,9 @@ WITH
       c.*,
       DATE_ADD(c.date, INTERVAL 1 DAY) AS meant,
       -- schedule.weekday and WEEKDAY() both count Mon = 0 … Sun = 6.
+      -- `schedule` is the Stundenplan before it had a history (now
+      -- schedule_plan). The shifted saves are from that time, and the table
+      -- has kept that state.
       EXISTS (SELECT 1 FROM schedule sc
               WHERE sc.childId = c.childId
                 AND sc.weekday = WEEKDAY(c.date)) AS plan_on_saved_day,

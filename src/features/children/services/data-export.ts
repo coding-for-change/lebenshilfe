@@ -34,19 +34,15 @@ export async function findChildForDataExport(childId: string) {
       pool: { select: { name: true } },
       schedulePlans: {
         select: {
+          weekday: true,
           validFrom: true,
           createdAt: true,
           blocks: {
-            select: {
-              weekday: true,
-              startTime: true,
-              endTime: true,
-              createdAt: true,
-            },
-            orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+            select: { startTime: true, endTime: true, createdAt: true },
+            orderBy: { startTime: "asc" },
           },
         },
-        orderBy: { validFrom: "asc" },
+        orderBy: [{ validFrom: "asc" }, { weekday: "asc" }],
       },
       scheduleDays: {
         select: {
@@ -71,20 +67,20 @@ export async function findChildForDataExport(childId: string) {
       },
       assignmentPlans: {
         select: {
+          weekday: true,
           validFrom: true,
           createdAt: true,
           profile: { select: { name: true } },
           blocks: {
-            select: {
-              weekday: true,
-              startTime: true,
-              endTime: true,
-              createdAt: true,
-            },
-            orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+            select: { startTime: true, endTime: true, createdAt: true },
+            orderBy: { startTime: "asc" },
           },
         },
-        orderBy: [{ validFrom: "asc" }, { createdAt: "asc" }],
+        orderBy: [
+          { validFrom: "asc" },
+          { profileId: "asc" },
+          { weekday: "asc" },
+        ],
       },
       assignmentDays: {
         select: {

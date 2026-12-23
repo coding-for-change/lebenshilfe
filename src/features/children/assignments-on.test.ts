@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assignmentsOn } from "./assignments-on";
 import type { SerializedAssignmentSource } from "./serialize";
+import { weekVersions } from "../../../tests/plan-versions";
 
 // The Zuweisung windows of a child on a date, as the child calendar and the
 // map show them.
@@ -23,16 +24,8 @@ const sources: SerializedAssignmentSource[] = [
     userId: "u-anna",
     userName: "Anna",
     versions: [
-      {
-        id: "v1",
-        validFrom: "2000-01-01",
-        blocks: [block("a1", 0, "08:00", "12:00")],
-      },
-      {
-        id: "v2",
-        validFrom: "2026-11-23",
-        blocks: [block("a2", 0, "09:00", "11:00")],
-      },
+      ...weekVersions("v1", "2000-01-01", [block("a1", 0, "08:00", "12:00")]),
+      ...weekVersions("v2", "2026-11-23", [block("a2", 0, "09:00", "11:00")]),
     ],
     days: [{ date: "2026-11-30", blocks: [] }],
   },
@@ -42,11 +35,7 @@ const sources: SerializedAssignmentSource[] = [
     userId: null,
     userName: "Ben",
     versions: [
-      {
-        id: "v3",
-        validFrom: "2000-01-01",
-        blocks: [block("b1", 0, "11:00", "13:00")],
-      },
+      ...weekVersions("v3", "2000-01-01", [block("b1", 0, "11:00", "13:00")]),
     ],
     days: [],
   },

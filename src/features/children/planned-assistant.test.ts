@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { describeInEachTimeZone } from "../../../tests/time-zone";
 import { plannedSchoolAssistant, type ChildPlan } from "./planned-assistant";
+import { weekVersions } from "../../../tests/plan-versions";
 
 // Decided 2026-12-22: an admin's new entry for a child starts with the
 // Schulbegleiter the child's plan names for the entry's day. Weekdays as
@@ -25,9 +26,20 @@ function assignment(profileId: string, weekday: number) {
   return { profileId, weekday };
 }
 
-/** A Vertretung stored before Vertretungen named whom they replace. */
-function vertretung(substituteProfileId: string, date: string) {
-  return { substituteProfileId, replacedProfileId: null, date };
+/** A Vertretung for all of someone's time that day, Anna's by default. */
+function vertretung(
+  substituteProfileId: string,
+  date: string,
+  replacedProfileId = ANNA.id,
+) {
+  return {
+    id: `${substituteProfileId}-${date}`,
+    substituteProfileId,
+    replacedProfileId,
+    date,
+    startTime: null,
+    endTime: null,
+  };
 }
 
 /** The child's Zuweisungen as versions per Schulbegleiter, from 1900 on. */
@@ -39,21 +51,26 @@ function plan(
   const { assignments = [], vertretungen = [] } = overrides;
   const profileIds = [...new Set(assignments.map((a) => a.profileId))];
   return {
+    schedulePlans: [],
+    scheduleDays: [],
     assignmentSources: profileIds.map((profileId) => ({
+      childId: "child",
       profileId,
+      userId: null,
+      userName: profileId,
       versions: [
-        {
-          id: `version-${profileId}`,
-          validFrom: "1900-01-01",
-          blocks: assignments
+        ...weekVersions(
+          `version-${profileId}`,
+          "1900-01-01",
+          assignments
             .filter((a) => a.profileId === profileId)
             .map((a, i) => ({
               id: `${profileId}-${a.weekday}-${i}`,
               weekday: a.weekday,
-              startTime: "00:00",
-              endTime: "23:59",
+              startTime: null,
+              endTime: null,
             })),
-        },
+        ),
       ],
       days: [],
     })),
@@ -82,13 +99,28 @@ describe("plannedSchoolAssistant", () => {
       );
     });
 
-    it("names the substitute of a Vertretung with several blocks", () => {
+    it("names nobody when the substitute takes only a part: both are there", () => {
+      const morning = {
+        ...vertretung(CEM.id, MON),
+        startTime: "08:00",
+        endTime: "10:00",
+      };
       const child = {
-        ...WEEK,
-        vertretungen: [vertretung(CEM.id, MON), vertretung(CEM.id, MON)],
+        ...plan({ assignments: [assignment(ANNA.id, MONDAY)] }),
+        schedulePlans: weekVersions("s", "1900-01-01", [
+          { id: "b", weekday: MONDAY, startTime: "08:00", endTime: "12:00" },
+        ]),
+        vertretungen: [morning],
       };
 
-      expect(plannedSchoolAssistant(child, MON, OFFERED)).toBe(CEM.id);
+      expect(plannedSchoolAssistant(child, MON, OFFERED)).toBeNull();
+      expect(
+        plannedSchoolAssistant(
+          { ...child, vertretungen: [{ ...morning, endTime: "12:00" }] },
+          MON,
+          OFFERED,
+        ),
+      ).toBe(CEM.id);
     });
 
     it("names it also on a day without a Zuweisung", () => {
@@ -275,7 +307,7 @@ describe("plannedSchoolAssistant: Zuweisungen per date", () => {
               versions: [
                 ...s.versions,
                 // From Tuesday 3 November, Anna is no longer assigned.
-                { id: "anna-ends", validFrom: TUE, blocks: [] },
+                ...weekVersions("anna-ends", TUE, []),
               ],
             }
           : s,
@@ -291,24 +323,16 @@ describe("plannedSchoolAssistant: Zuweisungen per date", () => {
     const both = plan({
       assignments: [assignment(ANNA.id, MONDAY), assignment(BEN.id, MONDAY)],
     });
-    const forAnna = { substituteProfileId: CEM.id, replacedProfileId: ANNA.id };
+    const vertretungen = [vertretung(CEM.id, MON, ANNA.id)];
 
     // Cem for Anna, Ben still there: two people, nobody.
     expect(
-      plannedSchoolAssistant(
-        { ...both, vertretungen: [{ ...forAnna, date: MON }] },
-        MON,
-        OFFERED,
-      ),
+      plannedSchoolAssistant({ ...both, vertretungen }, MON, OFFERED),
     ).toBeNull();
     // Anna alone that Monday, Cem for her: Cem.
     const annaOnly = plan({ assignments: [assignment(ANNA.id, MONDAY)] });
     expect(
-      plannedSchoolAssistant(
-        { ...annaOnly, vertretungen: [{ ...forAnna, date: MON }] },
-        MON,
-        OFFERED,
-      ),
+      plannedSchoolAssistant({ ...annaOnly, vertretungen }, MON, OFFERED),
     ).toBe(CEM.id);
   });
 });

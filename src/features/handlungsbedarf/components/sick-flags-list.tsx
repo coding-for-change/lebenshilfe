@@ -20,6 +20,7 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import {
   createVertretungAction,
+  updateVertretungAction,
   deleteWorkEventAsAdminAction,
 } from "@/features/children/actions";
 import {
@@ -200,8 +201,9 @@ function FlagHint({ flag, past }: { flag: KrankheitFlag; past: boolean }) {
     case "SUBSTITUTE_ALSO_SICK":
       return (
         <>
-          Vertretung durch <strong>{flag.substituteName}</strong>, der/die
-          selbst am gleichen Tag krank {past ? "war" : "ist"}.
+          Vertretung für <strong>{flag.replacedName}</strong> durch{" "}
+          <strong>{flag.substituteName}</strong>, der/die selbst am gleichen Tag
+          krank {past ? "war" : "ist"}.
         </>
       );
     case "CHILD_ABSENT_BUT_WORK_BOOKED":
@@ -237,15 +239,48 @@ function QuickAction({
   flag: KrankheitFlag;
   schoolAssistantOptions: SchoolAssistantOption[];
 }) {
-  if (
-    flag.kind === "SB_SICK_NO_SUBSTITUTE" ||
-    flag.kind === "SUBSTITUTE_ALSO_SICK"
-  ) {
+  if (flag.kind === "SB_SICK_NO_SUBSTITUTE") {
     return (
       <VertretungQuickAction
-        childId={flag.childId}
-        date={flag.date}
-        schoolAssistantOptions={schoolAssistantOptions}
+        title="Vertretung eintragen"
+        hint={`Für die ganze Zeit von ${flag.sbName}.`}
+        success="Vertretung eingetragen."
+        schoolAssistantOptions={schoolAssistantOptions.filter(
+          (o) => o.id !== flag.sbProfileId,
+        )}
+        save={(substituteProfileId) =>
+          runAction(
+            createVertretungAction({
+              childId: flag.childId,
+              date: flag.date,
+              replacedProfileId: flag.sbProfileId,
+              substituteProfileId,
+            }),
+          )
+        }
+      />
+    );
+  }
+  if (flag.kind === "SUBSTITUTE_ALSO_SICK") {
+    // The Vertretung exists already: someone else takes it over.
+    const { vertretungId, startTime, endTime } = flag;
+    return (
+      <VertretungQuickAction
+        title="Vertretung ändern"
+        hint={`Statt ${flag.substituteName} für ${flag.replacedName}.`}
+        success="Vertretung geändert."
+        schoolAssistantOptions={schoolAssistantOptions.filter(
+          (o) => o.id !== flag.replacedProfileId,
+        )}
+        save={(substituteProfileId) =>
+          runAction(
+            updateVertretungAction(vertretungId, {
+              substituteProfileId,
+              startTime,
+              endTime,
+            }),
+          )
+        }
       />
     );
   }
@@ -256,13 +291,17 @@ function QuickAction({
 }
 
 function VertretungQuickAction({
-  childId,
-  date,
+  title,
+  hint,
+  success,
   schoolAssistantOptions,
+  save,
 }: {
-  childId: string;
-  date: string;
+  title: string;
+  hint: string;
+  success: string;
   schoolAssistantOptions: SchoolAssistantOption[];
+  save: (substituteProfileId: string) => Promise<unknown>;
 }) {
   const [open, setOpen] = useState(false);
   const [substituteProfileId, setSubstituteProfileId] = useState<string | null>(
@@ -274,10 +313,8 @@ function VertretungQuickAction({
     if (!substituteProfileId) return;
     startTransition(async () => {
       try {
-        await runAction(
-          createVertretungAction({ childId, substituteProfileId, date }),
-        );
-        toast.success("Vertretung eingetragen.");
+        await save(substituteProfileId);
+        toast.success(success);
         setOpen(false);
         setSubstituteProfileId(null);
       } catch (err) {
@@ -301,7 +338,7 @@ function VertretungQuickAction({
           size="sm"
           className="w-full sm:w-auto"
         >
-          <UserCheck className="size-3.5" /> Vertretung eintragen
+          <UserCheck className="size-3.5" /> {title}
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -309,7 +346,7 @@ function VertretungQuickAction({
         className="w-72 p-3"
       >
         <div className="flex flex-col gap-2 text-sm">
-          <div className="text-xs font-medium">Vertretung eintragen</div>
+          <div className="text-xs font-medium">{title}</div>
           <div className="flex flex-col gap-1">
             <Label className="text-xs text-muted-foreground">Vertreter</Label>
             <SchoolAssistantCombobox
@@ -319,9 +356,7 @@ function VertretungQuickAction({
               placeholder="Wer vertritt?"
             />
           </div>
-          <p className="text-[11px] text-muted-foreground">
-            Zeit wird vom Stundenplan übernommen.
-          </p>
+          <p className="text-[11px] text-muted-foreground">{hint}</p>
           <div className="flex justify-end gap-2 pt-1">
             <Button
               type="button"
@@ -329,7 +364,7 @@ function VertretungQuickAction({
               onClick={handleSave}
               disabled={!substituteProfileId || pending}
             >
-              {pending ? "Speichert…" : "Anlegen"}
+              {pending ? "Speichert…" : "Speichern"}
             </Button>
           </div>
         </div>

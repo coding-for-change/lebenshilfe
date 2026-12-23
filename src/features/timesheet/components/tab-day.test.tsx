@@ -590,6 +590,42 @@ describe("TabDay: Vertretungen and requests", () => {
     );
   });
 
+  it("shows a Vertretung whose time is not known, without a quarter hour", () => {
+    renderDay({
+      substituteOn: [
+        {
+          ...MIA_BLOCKS[0],
+          startTime: null,
+          endTime: null,
+          sbRequestId: null,
+        },
+      ],
+    });
+
+    const vertretung = card("Mia Vertretungskind");
+    expect(vertretung).toHaveTextContent("Zeit nicht bekannt");
+    expect(vertretung).not.toHaveTextContent("Vorviertelstunde");
+  });
+
+  it("shows two Vertretungen reported for one child apart, each with its own undo", async () => {
+    const user = userEvent.setup();
+    renderDay({
+      substituteOn: MIA_BLOCKS.map((b) => ({
+        ...b,
+        sbRequestId: `of-${b.id}`,
+      })),
+    });
+
+    expect(deleteButtons()).toHaveLength(2);
+    await user.click(
+      within(card("11:00–12:00")).getByRole("button", { name: "Löschen" }),
+    );
+
+    expect(actions.deleteOwnVertretung).toHaveBeenCalledExactlyOnceWith(
+      "of-block-2",
+    );
+  });
+
   it("offers no undo for a Vertretung an admin planned", () => {
     renderDay({
       substituteOn: MIA_BLOCKS.map((b) => ({ ...b, sbRequestId: null })),

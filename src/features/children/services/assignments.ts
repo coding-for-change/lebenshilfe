@@ -7,26 +7,46 @@ import type { AssignmentSource } from "@/lib/assignments";
 const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
 /**
- * Saves a Zuweisung version of one Schulbegleiter with one child, valid from
- * `validFrom`. Their versions starting on or after that date are replaced,
- * and so is their own change of that very date (the change is made from
- * it); earlier versions, and so past weeks, stay untouched. No blocks = no
- * longer assigned from then on.
+ * Locks the Schulbegleiter profile's row for reading until the transaction
+ * ends (SELECT … FOR SHARE) and says whether it is still there: for a
+ * Zuweisung or Vertretung that names them. While it is locked, the
+ * Schulbegleiter can't be deleted (their deletion waits for it), so what is
+ * written in `tx` can't fail on its foreign key; a deletion that came first
+ * is seen here. Take it after the child's lock, as every writer locks the
+ * child before a person (ARCHITECTURE.md).
+ */
+export async function lockProfileForPlan(
+  profileId: string,
+  tx: Db,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM school_assistant_profile WHERE id = ${profileId} FOR SHARE`;
+  return rows.length > 0;
+}
+
+/**
+ * Saves one Schulbegleiter's Zuweisung with one child on one weekday, valid
+ * from `validFrom`. Their versions of that weekday starting on or after that
+ * date are replaced, and so is their own change of that very date (the change
+ * is made from it). Earlier versions, and so past weeks, and the other
+ * weekdays stay untouched. No blocks = no longer there on that weekday; a
+ * block without times = the whole Stundenplan.
  */
 export async function saveAssignmentPlanVersion(
   data: {
     childId: string;
     profileId: string;
+    weekday: number;
     validFrom: string;
-    blocks: { weekday: number; startTime: string; endTime: string }[];
+    blocks: { startTime: string | null; endTime: string | null }[];
   },
   db?: Db,
 ) {
-  const { childId, profileId } = data;
+  const { childId, profileId, weekday } = data;
   const validFrom = isoToDate(data.validFrom);
   return withTransaction(db, async (tx) => {
     await tx.assignmentPlan.deleteMany({
-      where: { childId, profileId, validFrom: { gte: validFrom } },
+      where: { childId, profileId, weekday, validFrom: { gte: validFrom } },
     });
     await tx.assignmentDay.deleteMany({
       where: { childId, profileId, date: validFrom },
@@ -35,30 +55,31 @@ export async function saveAssignmentPlanVersion(
       data: {
         childId,
         profileId,
+        weekday,
         validFrom,
-        blocks: {
-          create: data.blocks.map((b) => ({
-            ...b,
-            childId,
-            profileId,
-          })),
-        },
+        blocks: { create: data.blocks },
       },
     });
   });
 }
 
 /**
- * Start dates of one Schulbegleiter's Zuweisung versions with a child on or
- * after a date (replaced when saving from it).
+ * Start dates of one Schulbegleiter's Zuweisung versions with a child for one
+ * weekday on or after a date (replaced when saving from it).
  */
 export async function listAssignmentPlanVersionsFrom(
   childId: string,
   profileId: string,
+  weekday: number,
   dateIso: string,
 ) {
   return prisma.assignmentPlan.findMany({
-    where: { childId, profileId, validFrom: { gte: isoToDate(dateIso) } },
+    where: {
+      childId,
+      profileId,
+      weekday,
+      validFrom: { gte: isoToDate(dateIso) },
+    },
     select: { validFrom: true },
     orderBy: { validFrom: "asc" },
   });
@@ -73,7 +94,7 @@ export async function setAssignmentDay(
     childId: string;
     profileId: string;
     date: string;
-    blocks: { startTime: string; endTime: string }[];
+    blocks: { startTime: string | null; endTime: string | null }[];
   },
   db?: Db,
 ) {
@@ -137,10 +158,10 @@ export async function loadAssignmentSources(
         ...(range ? { validFrom: { lte: range.to } } : {}),
       },
       include: {
-        blocks: { orderBy: [{ weekday: "asc" }, { startTime: "asc" }] },
+        blocks: { orderBy: { startTime: "asc" } },
         profile: { select: { userId: true, name: true } },
       },
-      orderBy: { validFrom: "asc" },
+      orderBy: [{ validFrom: "asc" }, { weekday: "asc" }],
     }),
     db.assignmentDay.findMany({
       where: {
@@ -179,10 +200,10 @@ export async function loadAssignmentSources(
   for (const p of plans) {
     sourceOf(p).versions.push({
       id: p.id,
+      weekday: p.weekday,
       validFrom: formatIsoDateUtc(p.validFrom),
       blocks: p.blocks.map((b) => ({
         id: b.id,
-        weekday: b.weekday,
         startTime: b.startTime,
         endTime: b.endTime,
       })),

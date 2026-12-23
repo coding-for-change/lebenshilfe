@@ -1,5 +1,6 @@
 "use client";
 import { runAction } from "@/lib/run-action";
+import { savePlanChange } from "../../emptied-vertretungen";
 
 import { useState } from "react";
 import { toast } from "sonner";
@@ -41,19 +42,23 @@ export function EventFormSchedule({
     setError(null);
     setBusy(true);
     try {
-      await runAction(
-        setDayScheduleAction({
-          childId,
-          date,
-          blocks: [
-            ...dayBlocks.map(({ startTime, endTime }) => ({
-              startTime,
-              endTime,
-            })),
-            { startTime: start, endTime: end },
-          ],
-        }),
+      const saved = await savePlanChange((confirmed) =>
+        runAction(
+          setDayScheduleAction({
+            confirmed,
+            childId,
+            date,
+            blocks: [
+              ...dayBlocks.map(({ startTime, endTime }) => ({
+                startTime,
+                endTime,
+              })),
+              { startTime: start, endTime: end },
+            ],
+          }),
+        ),
       );
+      if (!saved) return;
       toast.success("Block hinzugefügt.", {
         description: `Nur am ${formatDate(parseIsoDate(date))} – andere Tage bleiben unverändert.`,
       });

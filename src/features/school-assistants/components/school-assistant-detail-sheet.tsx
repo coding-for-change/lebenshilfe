@@ -8,7 +8,12 @@ import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
-import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldContent,
+  FieldError,
+  FieldLabel,
+} from "@/components/ui/field";
 import { FlagRow } from "@/components/flag-row";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -20,6 +25,7 @@ import { SchoolAssistantSickDays } from "./school-assistant-sick-days";
 import { StatusBadge } from "./status-badge";
 import {
   useSchoolAssistantEditor,
+  type DetailFormErrors,
   type DetailFormState,
 } from "./use-school-assistant-editor";
 import { WorkshopAttendanceList } from "./workshop-attendance-list";
@@ -136,6 +142,7 @@ export function SchoolAssistantDetailSheet({
                   <SchoolAssistantFields
                     key={profile.id}
                     form={editor.form}
+                    errors={editor.errors}
                     update={editor.update}
                     onSubmit={editor.save}
                     workshops={workshops}
@@ -182,11 +189,13 @@ export function SchoolAssistantDetailSheet({
 
 function SchoolAssistantFields({
   form,
+  errors,
   update,
   onSubmit,
   workshops,
 }: {
   form: DetailFormState;
+  errors: DetailFormErrors;
   update: (patch: Partial<DetailFormState>) => void;
   onSubmit: () => void;
   workshops: WorkshopOption[];
@@ -220,16 +229,19 @@ function SchoolAssistantFields({
               <span>Stunden / Woche</span>
             </FieldContent>
           </FieldLabel>
+          {/* A text field, as in the wizard: a number field hands over an
+              empty value for text it can't read, which would clear the
+              hours (#436). The editor reads the text and refuses junk. */}
           <Input
             id="sb-det-hours"
-            type="number"
+            type="text"
             inputMode="decimal"
-            min={0}
-            max={168}
-            step="0.25"
+            autoComplete="off"
             value={form.weeklyHours}
             onChange={(e) => update({ weeklyHours: e.target.value })}
+            aria-invalid={!!errors.weeklyHours}
           />
+          <FieldError>{errors.weeklyHours}</FieldError>
         </Field>
 
         <Field>
@@ -286,7 +298,9 @@ function SchoolAssistantFields({
               onChange={(e) => update({ zvNeuNote: e.target.value })}
               rows={3}
               placeholder="Hinweise zum Bescheid…"
+              aria-invalid={!!errors.zvNeuNote}
             />
+            <FieldError>{errors.zvNeuNote}</FieldError>
           </Field>
         ) : null}
       </div>

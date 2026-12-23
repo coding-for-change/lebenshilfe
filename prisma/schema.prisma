@@ -200,7 +200,8 @@ model Child {
   scheduleDays               ScheduleDay[]
   events                     Event[]
   absences                   ChildAbsence[]
-  vertretungen               ChildVertretung[]
+  vertretungen               Vertretung[]
+  oldVertretungen            ChildVertretung[]
   pendingVertretungRequests  PendingVertretungRequest[]
 
   @@index([kostentraegerId])
@@ -254,46 +255,62 @@ model HolidayPlanEntry {
   @@map("holiday_plan_entry")
 }
 
-/// One time window of a Zuweisung version (weekday, start, end).
-/// 00:00–23:59 means "the whole Stundenplan".
+/// The Zuweisungen before they had a history. Neither read nor written any
+/// more: the migration plan_versions copied the rows into AssignmentPlan. The
+/// table stays unchanged until a later clean-up, so the version of the app
+/// that uses it can be deployed again.
 model ChildAssignment {
   id        String                 @id @default(cuid())
-  planId    String
   childId   String
   profileId String
-  weekday   Int            @default(0)
-  startTime String         @default("08:00")
-  endTime   String         @default("14:00")
+  weekday   Int                    @default(0)
+  startTime String                 @default("08:00")
+  endTime   String                 @default("14:00")
   // The database still has the column `tandem` (unused since #453, NOT NULL
   // DEFAULT false). The migration drop_child_assignment_tandem on branch
   // chore/453-drop-tandem-column drops it after the next deploy. Until then
   // `prisma migrate dev` proposes dropping it: don't create that migration.
-  createdAt DateTime       @default(now())
-  plan      AssignmentPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  createdAt DateTime               @default(now())
   child     Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
   profile   SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@index([profileId])
   @@index([childId, weekday])
-  @@index([planId])
   @@map("child_assignment")
 }
 
-/// A weekly Zuweisung version of one Schulbegleiter with one child, valid
-/// from a date until the next version. No blocks = no longer assigned.
+/// One Schulbegleiter's Zuweisung with one child on one weekday (Mon=0..
+/// Sun=6), valid from a date until their next version for that weekday. Each
+/// weekday has its own history, so a change of the Monday leaves a planned
+/// change of the Tuesday alone. No blocks = no longer there on that weekday.
 model AssignmentPlan {
   id        String                 @id @default(cuid())
   childId   String
   profileId String
+  weekday   Int
   validFrom DateTime               @db.Date
   createdAt DateTime               @default(now())
   child     Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
   profile   SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  blocks    ChildAssignment[]
+  blocks    AssignmentPlanBlock[]
 
-  @@unique([childId, profileId, validFrom])
+  @@unique([childId, profileId, weekday, validFrom])
   @@index([profileId, validFrom])
   @@map("assignment_plan")
+}
+
+/// One time window of a Zuweisung version. Without times ("Ganzer Tag"): the
+/// whole Stundenplan.
+model AssignmentPlanBlock {
+  id        String         @id @default(cuid())
+  planId    String
+  startTime String?
+  endTime   String?
+  createdAt DateTime       @default(now())
+  plan      AssignmentPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@index([planId])
+  @@map("assignment_plan_block")
 }
 
 /// A date whose Zuweisung of one Schulbegleiter with one child differs from
@@ -314,38 +331,60 @@ model AssignmentDay {
   @@map("assignment_day")
 }
 
+/// A window of a changed date, without times as in AssignmentPlanBlock.
 model AssignmentDayBlock {
   id        String        @id @default(cuid())
   dayId     String
-  startTime String
-  endTime   String
+  startTime String?
+  endTime   String?
   day       AssignmentDay @relation(fields: [dayId], references: [id], onDelete: Cascade)
 
   @@index([dayId])
   @@map("assignment_day_block")
 }
 
+/// The Vertretungen before they named whom they replace. Neither read nor
+/// written any more: the migration vertretung copied the rows into
+/// Vertretung. Kept unchanged until a later clean-up, like ChildAssignment.
 model ChildVertretung {
-  id                  String                  @id @default(cuid())
+  id                  String                 @id @default(cuid())
   childId             String
   substituteProfileId String
-  /// The Schulbegleiter this Vertretung replaces; null = everyone assigned
-  /// that day (older data).
-  replacedProfileId   String?
-  date                DateTime                @db.Date
+  date                DateTime               @db.Date
   startTime           String
   endTime             String
-  createdAt           DateTime                @default(now())
-  child               Child                   @relation(fields: [childId], references: [id], onDelete: Cascade)
-  substituteProfile   SchoolAssistantProfile  @relation("VertretungSubstitute", fields: [substituteProfileId], references: [id], onDelete: Cascade)
-  replacedProfile     SchoolAssistantProfile? @relation("VertretungReplaced", fields: [replacedProfileId], references: [id], onDelete: SetNull)
+  createdAt           DateTime               @default(now())
+  child               Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
+  substituteProfile   SchoolAssistantProfile @relation(fields: [substituteProfileId], references: [id], onDelete: Cascade)
 
-  /// Multiple rows per (childId, date) are intentional — one per time block,
-  /// mirroring how ChildAssignment models multiple blocks per (childId, weekday).
   @@index([childId, date])
   @@index([substituteProfileId, date])
-  @@index([replacedProfileId])
   @@map("child_vertretung")
+}
+
+/// One Schulbegleiter covers for another with a child on one date. Without
+/// times: all of the replaced person's time that day, worked out when read
+/// (`@/lib/assignments`), so it follows a change of the Stundenplan or the
+/// Zuweisung. With times: only then, so two substitutes can share a day.
+model Vertretung {
+  id                  String                 @id @default(cuid())
+  childId             String
+  date                DateTime               @db.Date
+  replacedProfileId   String
+  substituteProfileId String
+  startTime           String?
+  endTime             String?
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+  child               Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
+  replacedProfile     SchoolAssistantProfile @relation("VertretungReplaced", fields: [replacedProfileId], references: [id], onDelete: Cascade)
+  substituteProfile   SchoolAssistantProfile @relation("VertretungSubstitute", fields: [substituteProfileId], references: [id], onDelete: Cascade)
+
+  @@index([childId, date])
+  @@index([date])
+  @@index([substituteProfileId, date])
+  @@index([replacedProfileId, date])
+  @@map("vertretung")
 }
 
 model Kostentraeger {
@@ -398,36 +437,50 @@ model ChildAbsence {
   @@map("child_absence")
 }
 
-/// One version of a child's weekly Stundenplan, valid from `validFrom` until
-/// the next version of the same child starts. The Stundenplan of a date is the
-/// version with the latest validFrom <= date, unless a ScheduleDay overrides
-/// that date. A version without blocks means: no school from that date.
+/// A child's Stundenplan on one weekday (Mon=0..Sun=6), valid from
+/// `validFrom` until the child's next version for that weekday. Each weekday
+/// has its own history. The Stundenplan of a date is the weekday's version
+/// with the latest validFrom <= date, unless a ScheduleDay overrides that
+/// date. A version without blocks means: no school on that weekday.
 model SchedulePlan {
-  id        String     @id @default(cuid())
+  id        String              @id @default(cuid())
   childId   String
-  validFrom DateTime   @db.Date
-  createdAt DateTime   @default(now())
-  child     Child      @relation(fields: [childId], references: [id], onDelete: Cascade)
-  blocks    Schedule[]
+  weekday   Int
+  validFrom DateTime            @db.Date
+  createdAt DateTime            @default(now())
+  child     Child               @relation(fields: [childId], references: [id], onDelete: Cascade)
+  blocks    SchedulePlanBlock[]
 
-  @@unique([childId, validFrom])
+  @@unique([childId, weekday, validFrom])
   @@map("schedule_plan")
 }
 
-/// A block of a weekly Stundenplan version (weekday Mon=0..Sun=6).
-model Schedule {
+/// A block of a Stundenplan version.
+model SchedulePlanBlock {
   id        String       @id @default(cuid())
   planId    String
-  childId   String
-  weekday   Int
   startTime String
   endTime   String
   createdAt DateTime     @default(now())
   plan      SchedulePlan @relation(fields: [planId], references: [id], onDelete: Cascade)
-  child     Child        @relation(fields: [childId], references: [id], onDelete: Cascade)
+
+  @@index([planId])
+  @@map("schedule_plan_block")
+}
+
+/// The Stundenplan before it had a history. Neither read nor written any
+/// more: the migration plan_versions copied the rows into SchedulePlan. Kept
+/// unchanged until a later clean-up, like ChildAssignment.
+model Schedule {
+  id        String   @id @default(cuid())
+  childId   String
+  weekday   Int
+  startTime String
+  endTime   String
+  createdAt DateTime @default(now())
+  child     Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
 
   @@index([childId, weekday])
-  @@index([planId])
   @@map("schedule")
 }
 
@@ -549,8 +602,9 @@ model SchoolAssistantProfile {
   assignments            ChildAssignment[]
   assignmentPlans        AssignmentPlan[]
   assignmentDays         AssignmentDay[]
-  substituteVertretungen ChildVertretung[]    @relation("VertretungSubstitute")
-  replacedVertretungen   ChildVertretung[]    @relation("VertretungReplaced")
+  oldVertretungen        ChildVertretung[]
+  substituteVertretungen Vertretung[]         @relation("VertretungSubstitute")
+  replacedVertretungen   Vertretung[]         @relation("VertretungReplaced")
 
   @@index([status])
   @@index([poolId])
@@ -574,7 +628,10 @@ model WorkshopAttendance {
   profileId  String
   attendedOn DateTime               @db.Date
   createdAt  DateTime               @default(now())
-  workshop   Workshop               @relation(fields: [workshopId], references: [id], onDelete: Cascade)
+  // Restrict, not Cascade: the database refuses to delete a workshop that
+  // someone attended, so an attendance saved while the workshop is being
+  // deleted is never deleted with it (#445).
+  workshop   Workshop               @relation(fields: [workshopId], references: [id], onDelete: Restrict)
   profile    SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@unique([workshopId, profileId])

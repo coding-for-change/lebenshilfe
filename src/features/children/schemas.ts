@@ -10,6 +10,11 @@ import {
 } from "@/lib/time-schema";
 import { SHORT_TEXT_MAX_LENGTH, tooLong } from "@/lib/text-limits";
 import { matchesTypedConfirmation } from "@/lib/typed-confirmation";
+import {
+  hasAtMostTwoDecimals,
+  hoursTextError,
+  parseHoursText,
+} from "@/lib/hours-input";
 
 const INVALID_TIME_ERROR = "Ungültige Uhrzeit (HH:MM).";
 const startTime = startTimeSchema(INVALID_TIME_ERROR);
@@ -23,11 +28,20 @@ const optionalText = (max: number, message = "Eingabe ist zu lang.") =>
     .nullable()
     .optional();
 
+/**
+ * The server refuses approved hours with more than two decimals, as many as
+ * the column holds (Decimal(6,2)): a third was rounded without a word, 6.555
+ * saved as 6.56 (#577).
+ */
+export const HOURS_TOO_PRECISE =
+  "Stunden dürfen höchstens zwei Nachkommastellen haben.";
+
 const optionalHours = () =>
   z
     .number()
     .min(0, "Stunden dürfen nicht negativ sein.")
     .max(9999, "Stundenzahl ist zu groß.")
+    .refine(hasAtMostTwoDecimals, HOURS_TOO_PRECISE)
     .nullable()
     .optional();
 
@@ -141,8 +155,14 @@ export type UpdateChildInput = z.infer<typeof UpdateChildSchema>;
 const timeRange = z
   .object({ startTime, endTime })
   .refine((b) => endsAfterStart(b.startTime, b.endTime), {
-    message: "Das Ende eines Blocks muss nach dem Beginn liegen.",
+    message: END_NOT_AFTER_START_ERROR,
   });
+
+/** A time window, or "Ganzer Tag": both times null, the whole Stundenplan. */
+const windowRange = z.union([
+  z.object({ startTime: z.null(), endTime: z.null() }),
+  timeRange,
+]);
 
 /** Blocks of one day must not overlap (they are drawn as separate blocks). */
 function noOverlap(
@@ -163,9 +183,16 @@ function noOverlap(
   }
 }
 
+/**
+ * A plan change that leaves Vertretungen with nothing to cover is saved only
+ * with this (see `emptied-vertretungen.ts`).
+ */
+const confirmed = z.literal(true).optional();
+
 /** A weekly Stundenplan version, valid from `validFrom` on. */
 export const WeeklyPlanSchema = z
   .object({
+    confirmed,
     childId: z.string().min(1),
     validFrom: isoDateSchema,
     blocks: z
@@ -187,6 +214,7 @@ export type WeeklyPlanInput = z.infer<typeof WeeklyPlanSchema>;
 /** The Stundenplan of one date, replacing the weekly plan for that day. */
 export const DayScheduleSchema = z
   .object({
+    confirmed,
     childId: z.string().min(1),
     date: isoDateSchema,
     blocks: z.array(timeRange).max(10),
@@ -197,18 +225,32 @@ export type DayScheduleInput = z.infer<typeof DayScheduleSchema>;
 /**
  * The Zuweisung of one Schulbegleiter with a child on a date: all their
  * windows of that date (none = not there). "day" changes that date only;
- * "from" changes that weekday in every week from the date on. A window of
- * 00:00–23:59 means the whole Stundenplan.
+ * "from" changes that weekday in every week from the date on. A window
+ * without times ("Ganzer Tag") means the whole Stundenplan, and stands alone.
  */
 export const AssignmentChangeSchema = z
   .object({
+    confirmed,
     childId: z.string().min(1),
     profileId: z.string().min(1),
     date: isoDateSchema,
     scope: z.enum(["day", "from"]),
-    blocks: z.array(timeRange).max(10),
+    blocks: z.array(windowRange).max(10),
   })
-  .superRefine((change, ctx) => noOverlap(change.blocks, ctx));
+  .superRefine((change, ctx) => {
+    const timed = change.blocks.flatMap(({ startTime, endTime }) =>
+      startTime !== null && endTime !== null ? [{ startTime, endTime }] : [],
+    );
+    if (timed.length < change.blocks.length && change.blocks.length > 1) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "„Ganzer Tag“ lässt sich nicht mit weiteren Zeiten an diesem Tag verbinden.",
+      });
+      return;
+    }
+    noOverlap(timed, ctx);
+  });
 export type AssignmentChangeInput = z.infer<typeof AssignmentChangeSchema>;
 
 /** One Schulbegleiter's Zuweisung with a child on a date. */
@@ -248,32 +290,50 @@ export type UpdateAbsenceNoteInput = z.infer<typeof UpdateAbsenceNoteSchema>;
 export const SUBSTITUTE_REQUIRED = "Bitte den Vertreter wählen.";
 const substituteProfileId = z.string().min(1, SUBSTITUTE_REQUIRED);
 
-export const VertretungSchema = z.object({
-  childId: z.string().min(1),
-  substituteProfileId,
-  /**
-   * The Schulbegleiter replaced that date. Without one (older data) the
-   * Vertretung replaces everyone assigned that day.
-   */
-  replacedProfileId: z.string().min(1).nullable().optional(),
-  date: isoDateSchema,
-  // startTime / endTime are NOT provided by the caller: they are the
-  // replaced Schulbegleiter's Zuweisung within the Stundenplan of the date
-  // (see vertretungSpans), or the whole Stundenplan without one.
-});
-export type VertretungInput = z.infer<typeof VertretungSchema>;
+/** When a Vertretung covers; both null = all of the replaced person's time. */
+const vertretungTime = {
+  startTime: startTime.nullable().default(null),
+  endTime: endTime.nullable().default(null),
+};
+function validVertretungTime(
+  v: { startTime: string | null; endTime: string | null },
+  ctx: z.RefinementCtx,
+) {
+  if (v.startTime === null && v.endTime === null) return;
+  if (v.startTime === null || v.endTime === null) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Bitte Beginn und Ende angeben.",
+    });
+  } else if (!endsAfterStart(v.startTime, v.endTime)) {
+    ctx.addIssue({ code: "custom", message: END_NOT_AFTER_START_ERROR });
+  }
+}
+
+export const VertretungSchema = z
+  .object({
+    childId: z.string().min(1),
+    date: isoDateSchema,
+    /** Whom it replaces: someone assigned to the child that date. */
+    replacedProfileId: z.string().min(1, "Bitte wählen, wer vertreten wird."),
+    substituteProfileId,
+    ...vertretungTime,
+  })
+  .superRefine(validVertretungTime);
+export type VertretungInput = z.input<typeof VertretungSchema>;
 
 /**
- * Which Vertretung of a date to change or delete: the one for a replaced
- * Schulbegleiter, null = the older one replacing everyone, not given = all.
+ * A change of a Vertretung: who covers, and when. The times are not optional:
+ * left out, they must not turn a part of the day into the whole time.
  */
-export const ReplacedProfileIdSchema = z.string().min(1).nullable().optional();
-
-export const UpdateVertretungSchema = z.object({
-  // Only the substitute can be changed; the times follow the Zuweisung.
-  substituteProfileId,
-});
-export type UpdateVertretungInput = z.infer<typeof UpdateVertretungSchema>;
+export const UpdateVertretungSchema = z
+  .object({
+    substituteProfileId,
+    startTime: startTime.nullable(),
+    endTime: endTime.nullable(),
+  })
+  .superRefine(validVertretungTime);
+export type UpdateVertretungInput = z.input<typeof UpdateVertretungSchema>;
 
 // Kinder-Wizard UI state types — kept here per AGENTS.md ("Zod schemas and TS types").
 
@@ -321,18 +381,60 @@ export const EMPTY_CHILD_FORM: ChildWizardFormState = {
   kostentraegerId: null,
 };
 
+/** The two approved-hours fields of a child. */
+export type ApprovedHoursField =
+  | "approvedDirectHours"
+  | "approvedIndirectHours";
+
+/** What the forms call each field in their messages. */
+const APPROVED_HOURS_NAMES: Record<ApprovedHoursField, string> = {
+  approvedDirectHours: "Die genehmigte direkte Leistung",
+  approvedIndirectHours: "Die genehmigte indirekte Leistung",
+};
+
 /**
- * Reads an approved-hours field: an empty field is "no hours" (null), and a
- * number is returned as typed. A negative number stays negative, so the
- * schema refuses it with its message ("Stunden dürfen nicht negativ sein.")
- * instead of saving "no hours" in its place (#443). Text that is no number
- * can't come from the number field, which passes an empty value for it.
+ * Reads an approved-hours field as typed, like a Schulbegleiter's weekly
+ * hours (src/lib/hours-input.ts): null for an empty field (no hours), the
+ * number for "80", "12,5" or "12.5", and undefined for anything else
+ * ("--80", "-", "abc", "6,555"), which is never saved: the forms refuse it
+ * with approvedHoursError() (#577). Before, such text was saved as "no
+ * hours". A minus before such a number gives the negative number, so the
+ * schema refuses it with its own message ("Stunden dürfen nicht negativ
+ * sein.") instead of saving "no hours" in its place (#443).
  */
-export function parseHoursInput(raw: string): number | null {
+export function parseApprovedHours(raw: string): number | null | undefined {
   const trimmed = raw.trim();
-  if (trimmed === "") return null;
-  const value = Number(trimmed);
-  return Number.isFinite(value) ? value : null;
+  if (!trimmed.startsWith("-")) return parseHoursText(trimmed);
+  const hours = parseHoursText(trimmed.slice(1));
+  return typeof hours === "number" ? -hours : undefined;
+}
+
+/**
+ * Why the forms refuse an approved-hours field as typed, or undefined: text
+ * that is not a number, or hours that are neither whole nor half (6,25 or
+ * 6,555). Whole and half hours are what the field has always allowed (it
+ * was a number field with steps of 0.5); whether a Bescheid may approve
+ * quarter hours is to confirm (#577). A negative number is left to the
+ * schema, which refuses it with its own message.
+ */
+export function approvedHoursError(
+  field: ApprovedHoursField,
+  raw: string,
+): string | undefined {
+  const name = APPROVED_HOURS_NAMES[field];
+  const notHalf = `${name} muss in ganzen oder halben Stunden angegeben werden, z. B. 80 oder 12,5.`;
+  const hours = parseApprovedHours(raw);
+  if (hours === undefined) {
+    // The digits after a minus are judged like the rest: "-6,555" has too
+    // many decimals, "-" alone is no number.
+    const digits = raw.trim().replace(/^-/, "");
+    const invalid = `${name} muss eine Zahl sein, z. B. 80 oder 12,5.`;
+    return hoursTextError(digits, { invalid, tooPrecise: notHalf }) ?? invalid;
+  }
+  if (hours !== null && hours > 0 && !Number.isInteger(hours * 2)) {
+    return notHalf;
+  }
+  return undefined;
 }
 
 /** An entry's note, which the admin's dialog calls "Hinweis" (#401). */
@@ -505,7 +607,7 @@ export type ChildDeletionSummary = {
   assignments: number;
   scheduleEntries: number;
   sickDays: number;
-  /** Planned Vertretungen: one per substitute and day, however many time blocks. */
+  /** Planned Vertretungen. */
   vertretungen: number;
   requests: { total: number; open: number };
   /** False only when nothing but the child itself is stored. */

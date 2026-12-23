@@ -111,6 +111,7 @@ vi.mock("sonner", () => ({
 }));
 
 import { KinderWeekCalendar } from "./week-calendar";
+import { weekVersions } from "../../../../../tests/plan-versions";
 
 const CHILD_ID = "child-1";
 const ADD = "Zuweisung, Vertretung oder Krankheit hinzufügen";
@@ -127,8 +128,8 @@ const MONDAY_ZUWEISUNG: SerializedAssignment = {
   userId: null,
   userName: "Testperson Eins",
   weekday: 0,
-  startTime: "00:00",
-  endTime: "23:59",
+  startTime: null,
+  endTime: null,
   source: "plan",
 };
 
@@ -138,11 +139,11 @@ function vertretung(date: string): SerializedVertretung {
     substituteProfileId: "profile-2",
     substituteUserId: null,
     substituteUserName: "Testperson Zwei",
-    replacedProfileId: null,
-    replacedUserName: null,
+    replacedProfileId: "profile-1",
+    replacedUserName: "Testperson Eins",
     date,
-    startTime: "08:00",
-    endTime: "12:00",
+    startTime: null,
+    endTime: null,
   };
 }
 
@@ -169,6 +170,7 @@ function einsatz(
     endTime,
     userId: `user-${userName}`,
     kind: "work",
+    reported: false,
     userName,
     signed: true,
     note: null,
@@ -189,14 +191,11 @@ function asSources(
       profileId: a.profileId,
       userId: a.userId,
       userName: a.userName,
-      versions: [
-        { id: `plan-${a.profileId}`, validFrom: "2000-01-01", blocks: [] },
-      ],
+      versions: weekVersions(`plan-${a.profileId}`, "2000-01-01", []),
       days: [],
     };
-    source.versions[0].blocks.push({
+    source.versions[a.weekday].blocks.push({
       id: a.id,
-      weekday: a.weekday,
       startTime: a.startTime,
       endTime: a.endTime,
     });
@@ -239,7 +238,7 @@ function renderCalendar(
       // The weekly Stundenplan: one version that applies to every test date.
       schedulePlans={
         data.schedules?.length
-          ? [{ id: "plan-1", validFrom: "2000-01-01", blocks: data.schedules }]
+          ? weekVersions("plan-1", "2000-01-01", data.schedules)
           : []
       }
       scheduleDays={data.scheduleDays ?? []}
@@ -318,8 +317,10 @@ function desktopBlock(desktop: View, times: string) {
   });
 }
 
-// jsdom captures only pointer 1, the mouse (tests/setup-dom.ts).
-const MOUSE = { pointerId: 1, button: 0 };
+// jsdom captures only pointer 1, the mouse (tests/setup-dom.ts). A mouse is
+// always a primary pointer; jsdom's events are not unless told so, and a
+// block's drag starts only for a primary pointer.
+const MOUSE = { pointerId: 1, button: 0, isPrimary: true };
 
 /**
  * Presses the mouse on `element` at the height `ys[0]` (px from the top of
@@ -465,6 +466,8 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       substituteProfileId: "profile-2",
       replacedProfileId: "profile-1",
       date: "2026-10-26",
+      startTime: null,
+      endTime: null,
     });
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
   });
@@ -622,17 +625,13 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Speichern" }));
     expect(actions.updateVertretungAction).toHaveBeenCalledWith(
-      CHILD_ID,
-      "2026-10-26",
-      { substituteProfileId: "profile-2" },
-      null,
+      "vertretung-2026-10-26",
+      { substituteProfileId: "profile-2", startTime: null, endTime: null },
     );
 
     await user.click(monday.getByRole("button", { name: "Entfernen" }));
     expect(actions.deleteVertretungAction).toHaveBeenCalledWith(
-      CHILD_ID,
-      "2026-10-26",
-      null,
+      "vertretung-2026-10-26",
     );
   });
 
@@ -702,6 +701,8 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       substituteProfileId: "profile-2",
       replacedProfileId: "profile-1",
       date: "2027-03-22",
+      startTime: null,
+      endTime: null,
     });
   });
 });
@@ -1031,6 +1032,216 @@ describeInEachTimeZone(
         "Kind krank – der Stundenplan ist an diesem Tag nicht änderbar.",
       );
       expect(screen.queryByText(NEW_BLOCK)).toBeNull();
+    });
+  },
+);
+
+// A drag the browser cancels (pointercancel: a system gesture, a palm on a
+// tablet, the app losing the pointer; or the pointer capture lost before the
+// release) is not a drop. The block goes back to where it was and nothing is
+// saved, like a drag that is dragged back. Nor is it a click.
+describeInEachTimeZone("KinderWeekCalendar, a drag the browser cancels", () => {
+  describe.each([
+    ["a Stundenplan block", [] as SerializedWorkEvent[]],
+    [
+      "a Stundenplan block with an Einsatz",
+      [einsatz("2026-10-19", "08:00", "12:00")],
+    ],
+  ])("%s", (_name, workEvents) => {
+    it.each([
+      ["pointercancel", fireEvent.pointerCancel],
+      ["lostpointercapture", fireEvent.lostPointerCapture],
+    ])(
+      "goes back and saves nothing on %s, and the next drag moves it once",
+      async (_event, cancel) => {
+        const { desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
+          schedules: [schedule(0, "08:00", "12:00")],
+          workEvents,
+        });
+        await act(async () => {});
+        const block = desktopBlock(desktop, "08:00–12:00");
+        const top = block.style.top;
+
+        fireEvent.pointerDown(block, { ...MOUSE, clientY: 200 });
+        fireEvent.pointerMove(block, { ...MOUSE, clientY: 200 + HOUR_HEIGHT });
+        cancel(block, MOUSE);
+
+        expect(actions.setDayScheduleAction).not.toHaveBeenCalled();
+        expect(onChanged).not.toHaveBeenCalled();
+        expect(toast.success).not.toHaveBeenCalled();
+        expect(block.style.top).toBe(top);
+
+        // A press the browser cancels is no click: no popover.
+        fireEvent.pointerDown(block, { ...MOUSE, clientY: 200 });
+        cancel(block, MOUSE);
+        expect(screen.queryByRole("button", { name: REMOVE_BLOCK })).toBeNull();
+
+        // Nothing of the cancelled drags is left over: the next drag saves
+        // its own move, once.
+        drag(block, [200, 200 + 2 * HOUR_HEIGHT]);
+        expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(1);
+        expect(actions.setDayScheduleAction).toHaveBeenCalledWith(
+          mondaySaved(["10:00", "14:00"]),
+        );
+      },
+    );
+  });
+});
+
+// What a browser sends around a drop and jsdom does not: the block holds the
+// pointer capture from the press to the release, and right after the
+// pointerup handler the browser sends lostpointercapture (W3C Pointer Events,
+// "Implicit release of pointer capture"). That lostpointercapture is no
+// cancel: the drop is saved, once. And once dropped, the block no longer
+// follows the pointer.
+describeInEachTimeZone(
+  "KinderWeekCalendar, a drop with the events a browser sends",
+  () => {
+    describe.each([
+      ["a Stundenplan block", [] as SerializedWorkEvent[]],
+      [
+        "a Stundenplan block with an Einsatz",
+        [einsatz("2026-10-19", "08:00", "12:00")],
+      ],
+    ])("%s", (_name, workEvents) => {
+      /** The calendar with the Monday block 08:00–12:00, once it shows. */
+      async function renderMondayBlock() {
+        const view = renderCalendar(WEEK_OF_19_OCT, {
+          schedules: [schedule(0, "08:00", "12:00")],
+          workEvents,
+        });
+        await act(async () => {});
+        return { ...view, block: desktopBlock(view.desktop, "08:00–12:00") };
+      }
+
+      it("saves the drop once and lets go of the pointer, though lostpointercapture follows the pointerup", async () => {
+        const { block, onChanged } = await renderMondayBlock();
+        // jsdom never reports a capture as held. Here the block holds it, as
+        // in a browser, so every release the drag makes is seen.
+        vi.spyOn(block, "hasPointerCapture").mockReturnValue(true);
+        const release = vi
+          .spyOn(block, "releasePointerCapture")
+          .mockImplementation(() => {});
+
+        fireEvent.pointerDown(block, { ...MOUSE, clientY: 200 });
+        fireEvent.pointerMove(block, { ...MOUSE, clientY: 200 + HOUR_HEIGHT });
+        fireEvent.pointerUp(block, MOUSE);
+        fireEvent.lostPointerCapture(block, MOUSE);
+
+        expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(1);
+        expect(actions.setDayScheduleAction).toHaveBeenCalledWith(
+          mondaySaved(["09:00", "13:00"]),
+        );
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(release).toHaveBeenCalledWith(MOUSE.pointerId);
+        await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+        expect(toast.success).toHaveBeenCalledWith(
+          "Block für diesen Tag verschoben.",
+          expect.anything(),
+        );
+      });
+
+      it("no longer follows the mouse once it is dropped", async () => {
+        const { block, onChanged } = await renderMondayBlock();
+        const top = block.style.top;
+
+        drag(block, [200, 200 + HOUR_HEIGHT]);
+        await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+        // Until the calendar has the moved Stundenplan, the block stays where
+        // it was.
+        expect(block.style.top).toBe(top);
+
+        // The mouse moves on over the block, with no button down.
+        fireEvent.pointerMove(block, {
+          ...MOUSE,
+          clientY: 200 + 3 * HOUR_HEIGHT,
+        });
+
+        expect(block.style.top).toBe(top);
+        expect(block).not.toHaveClass("cursor-grabbing");
+        expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(1);
+      });
+    });
+  },
+);
+
+// Two fingers on one block during a drag, or a finger and a palm the tablet
+// does not reject. Only the finger that started the drag moves the block.
+// Before the fix the drag followed both fingers' events, and the second
+// finger started a drag of its own: lifting it saved the block where neither
+// finger had put it, and lifting the first saved it a second time.
+describeInEachTimeZone(
+  "KinderWeekCalendar, a second finger on a block during a drag",
+  () => {
+    // On a touch screen the first finger down is the primary pointer.
+    const FIRST = { pointerId: 1, pointerType: "touch", isPrimary: true };
+    const SECOND = { pointerId: 2, pointerType: "touch", isPrimary: false };
+
+    describe.each([
+      ["a Stundenplan block", [] as SerializedWorkEvent[]],
+      [
+        "a Stundenplan block with an Einsatz",
+        [einsatz("2026-10-19", "08:00", "12:00")],
+      ],
+    ])("%s", (_name, workEvents) => {
+      it.each([
+        ["lifted", (block: HTMLElement) => fireEvent.pointerUp(block, SECOND)],
+        [
+          "cancelled by the device, as a rejected palm",
+          (block: HTMLElement) => fireEvent.pointerCancel(block, SECOND),
+        ],
+      ])(
+        "neither moves nor saves the block when the second finger moves and is %s, and the first finger's drop is saved once",
+        async (_end, endSecond) => {
+          const { desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
+            schedules: [schedule(0, "08:00", "12:00")],
+            workEvents,
+          });
+          await act(async () => {});
+          const block = desktopBlock(desktop, "08:00–12:00");
+          // jsdom captures only pointer 1. On a touch screen the block can
+          // capture every finger.
+          vi.spyOn(block, "setPointerCapture").mockImplementation(() => {});
+
+          fireEvent.pointerDown(block, { ...FIRST, clientY: 200 });
+          fireEvent.pointerMove(block, {
+            ...FIRST,
+            clientY: 200 + HOUR_HEIGHT,
+          });
+          const draggedTop = block.style.top;
+
+          fireEvent.pointerDown(block, { ...SECOND, clientY: 300 });
+          fireEvent.pointerMove(block, {
+            ...SECOND,
+            clientY: 300 + 3 * HOUR_HEIGHT,
+          });
+          expect(block.style.top).toBe(draggedTop);
+          endSecond(block);
+          // The browser lets go of the second finger's capture after it.
+          fireEvent.lostPointerCapture(block, SECOND);
+
+          expect(actions.setDayScheduleAction).not.toHaveBeenCalled();
+          expect(block.style.top).toBe(draggedTop);
+          expect(block).toHaveClass("cursor-grabbing");
+
+          // The first finger drags on, one more hour, and lifts.
+          fireEvent.pointerMove(block, {
+            ...FIRST,
+            clientY: 200 + 2 * HOUR_HEIGHT,
+          });
+          fireEvent.pointerUp(block, FIRST);
+          fireEvent.lostPointerCapture(block, FIRST);
+
+          expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(1);
+          expect(actions.setDayScheduleAction).toHaveBeenCalledWith(
+            mondaySaved(["10:00", "14:00"]),
+          );
+          await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+          expect(
+            screen.queryByRole("button", { name: REMOVE_BLOCK }),
+          ).toBeNull();
+        },
+      );
     });
   },
 );
@@ -1384,6 +1595,7 @@ describeInEachTimeZone("KinderWeekCalendar, resetting a changed day", () => {
     expect(actions.resetDayScheduleAction).toHaveBeenCalledWith(
       CHILD_ID,
       "2026-10-19",
+      undefined,
     );
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
 
@@ -1412,6 +1624,7 @@ describeInEachTimeZone("KinderWeekCalendar, resetting a changed day", () => {
     expect(actions.resetDayScheduleAction).toHaveBeenCalledWith(
       CHILD_ID,
       "2026-10-19",
+      undefined,
     );
   });
 });
@@ -1548,7 +1761,7 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
       profileId: "profile-1",
       date: "2026-10-22",
       scope: "day",
-      blocks: [{ startTime: "00:00", endTime: "23:59" }],
+      blocks: [{ startTime: null, endTime: null }],
     });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(toast.success).toHaveBeenCalledWith("Zuweisung gespeichert.", {
@@ -1573,8 +1786,8 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
           userId: null,
           userName: "Testperson Eins",
           weekday: 0,
-          startTime: "00:00",
-          endTime: "23:59",
+          startTime: null,
+          endTime: null,
           source: "plan",
         },
       ],
@@ -1617,3 +1830,88 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     expect(onChanged).toHaveBeenCalledTimes(2);
   });
 });
+
+// The grid shows 06:00–21:00 and cuts a Stundenplan block that starts earlier
+// or ends later at its edge. Moving such a block must still move the times
+// the child has, keeping the block's length, not the cut ones. It moves no
+// further outside than it is: the drawn block stays inside the grid.
+describeInEachTimeZone(
+  "KinderWeekCalendar, moving a block that reaches outside 06:00–21:00",
+  () => {
+    describe.each([
+      ["a Stundenplan block", false],
+      ["a Stundenplan block with an Einsatz", true],
+    ])("%s", (_name, withEinsatz) => {
+      async function renderMondayBlock(startTime: string, endTime: string) {
+        const { desktop } = renderCalendar(WEEK_OF_19_OCT, {
+          schedules: [schedule(0, startTime, endTime)],
+          workEvents: withEinsatz
+            ? [einsatz("2026-10-19", startTime, endTime)]
+            : [],
+        });
+        await act(async () => {});
+        return desktopBlock(desktop, `${startTime}–${endTime}`);
+      }
+
+      it.each([
+        [
+          "starts before 06:00",
+          "05:30",
+          "08:00",
+          HOUR_HEIGHT,
+          "06:30",
+          "09:00",
+        ],
+        ["ends after 21:00", "19:00", "22:00", -HOUR_HEIGHT, "18:00", "21:00"],
+        [
+          "lies wholly before 06:00",
+          "04:00",
+          "05:30",
+          HOUR_HEIGHT,
+          "05:00",
+          "06:30",
+        ],
+      ])(
+        "keeps the length of a block that %s",
+        async (_case, startTime, endTime, dy, newStart, newEnd) => {
+          const block = await renderMondayBlock(startTime, endTime);
+
+          drag(block, [400, 400 + dy]);
+
+          expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(1);
+          expect(actions.setDayScheduleAction).toHaveBeenCalledWith(
+            mondaySaved([newStart, newEnd]),
+          );
+        },
+      );
+
+      it.each([
+        ["starts before 06:00", "05:30", "08:00", "3px"],
+        ["ends after 21:00", "19:00", "22:00", `${13 * HOUR_HEIGHT + 3}px`],
+      ])(
+        "draws a block that %s cut at the edge of the grid",
+        async (_case, startTime, endTime, top) => {
+          const block = await renderMondayBlock(startTime, endTime);
+
+          // Two hours inside the grid, less the gap of 3px above and below.
+          expect(block.style.top).toBe(top);
+          expect(block.style.height).toBe(`${2 * HOUR_HEIGHT - 6}px`);
+        },
+      );
+
+      it.each([
+        ["starts before 06:00, dragged up", "05:30", "08:00", -HOUR_HEIGHT],
+        ["ends after 21:00, dragged down", "19:00", "22:00", HOUR_HEIGHT],
+      ])(
+        "saves nothing for a block that %s",
+        async (_case, startTime, endTime, dy) => {
+          const block = await renderMondayBlock(startTime, endTime);
+
+          drag(block, [400, 400 + dy]);
+
+          expect(actions.setDayScheduleAction).not.toHaveBeenCalled();
+        },
+      );
+    });
+  },
+);

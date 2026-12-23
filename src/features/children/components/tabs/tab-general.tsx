@@ -138,12 +138,15 @@ export function TabGeneral({
               </span>
             </FieldContent>
           </FieldLabel>
+          {/* A text field, as for a Schulbegleiter's weekly hours: a number
+              field hands over an empty value for text it can't read, which
+              was saved as "no hours" (#577). The form reads the text and
+              refuses what it can't read. */}
           <Input
             id="det-approved-direct"
-            type="number"
+            type="text"
             inputMode="decimal"
-            min="0"
-            step="0.5"
+            autoComplete="off"
             value={form.approvedDirectHours}
             disabled={billingDisabled}
             onChange={(e) => update({ approvedDirectHours: e.target.value })}
@@ -161,10 +164,9 @@ export function TabGeneral({
           </FieldLabel>
           <Input
             id="det-approved-indirect"
-            type="number"
+            type="text"
             inputMode="decimal"
-            min="0"
-            step="0.5"
+            autoComplete="off"
             value={form.approvedIndirectHours}
             disabled={billingDisabled}
             onChange={(e) => update({ approvedIndirectHours: e.target.value })}

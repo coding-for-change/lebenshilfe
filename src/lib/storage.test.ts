@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { errorText } from "@/lib/safe-errors";
 
 // tests/setup.ts replaces @/lib/storage for every test; this file tests the
 // real module. The S3 client is mocked at its boundary: every DeleteObject
@@ -447,5 +448,37 @@ describe("getBucketName", () => {
     });
 
     expect(() => getBucketName()).toThrow("S3_BUCKET is not set.");
+  });
+});
+
+describe("storage errors in the server's output", () => {
+  // The server's output withholds an error's message (src/lib/safe-errors.ts).
+  // A missing setting is a fixed text, and says what to fix.
+  async function thrownBy(call: () => unknown) {
+    try {
+      await call();
+    } catch (error) {
+      return errorText(error).split("\n")[0];
+    }
+    throw new Error("expected the call to throw");
+  }
+
+  it("writes what a missing setting says, never the key of a missing object", async () => {
+    const withoutBucket = await loadStorage({ ...CONFIGURED, S3_BUCKET: "" });
+    const bucketLine = await thrownBy(() => withoutBucket.getBucketName());
+    const clientLine = await thrownBy(() =>
+      withoutBucket.uploadSignaturePng("signatures/a.png", "AAAA"),
+    );
+    const configured = await loadStorage();
+    s3.send.mockResolvedValueOnce({});
+    const missingLine = await thrownBy(() =>
+      configured.downloadObject("signatures/events/user-1/sam.png"),
+    );
+
+    expect(bucketLine).toBe("Error (SafeMessageError): S3_BUCKET is not set.");
+    expect(clientLine).toMatch(
+      /^Error \(SafeMessageError\): .*storage not configured\. Set S3_ENDPOINT/,
+    );
+    expect(missingLine).toBe("Error");
   });
 });

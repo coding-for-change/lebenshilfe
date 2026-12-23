@@ -4,17 +4,17 @@ import { prisma, type Db } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma";
 import { recordAudit, type AuditActor, type AuditEntry } from "@/lib/audit";
 
-export type SchoolWithRelations = Prisma.SchoolGetPayload<{
-  include: {
-    holidayPlan: { include: { holidays: true } };
-    _count: { select: { children: true } };
-  };
-}>;
-
+// The pools by name only: the schools page names them when it refuses to
+// delete a school (#417).
 const schoolInclude = {
   holidayPlan: { include: { holidays: { orderBy: { startDate: "asc" } } } },
+  pools: { select: { name: true }, orderBy: { name: "asc" } },
   _count: { select: { children: true } },
 } satisfies Prisma.SchoolInclude;
+
+export type SchoolWithRelations = Prisma.SchoolGetPayload<{
+  include: typeof schoolInclude;
+}>;
 
 export async function listSchools(): Promise<SchoolWithRelations[]> {
   return prisma.school.findMany({
@@ -122,8 +122,35 @@ export async function updateSchool(
   });
 }
 
-export async function deleteSchoolById(id: string) {
-  await prisma.school.delete({ where: { id } });
+/** Runs `fn` in one database transaction, see `SchoolsFacade.delete`. */
+export function runInSchoolTransaction<T>(
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(fn);
+}
+
+/**
+ * The school `id` with what still uses it (its children counted, its pools
+ * by name), or null when there is no such school. Locks the school's row
+ * first, until the transaction ends (SELECT … FOR UPDATE): a child or pool
+ * given the school at that moment waits for it (its foreign-key check reads
+ * the row), so what is read here stays true until the transaction ends. Run
+ * it first in the transaction.
+ */
+export async function findSchoolForDeletion(id: string, tx: Db) {
+  await tx.$queryRaw`SELECT id FROM school WHERE id = ${id} FOR UPDATE`;
+  return tx.school.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      pools: { select: { name: true }, orderBy: { name: "asc" } },
+      _count: { select: { children: true } },
+    },
+  });
+}
+
+export async function deleteSchoolById(id: string, tx: Db) {
+  await tx.school.delete({ where: { id } });
 }
 
 /**

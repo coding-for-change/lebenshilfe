@@ -96,33 +96,33 @@ export type ProfileSource = {
   /** Dates whose Zuweisung differs from the version ("Nur dieser Tag"). */
   assignmentDays: (DayChangeSource & { child: Name })[];
   /** Vertretungen the person covered, and whom they replaced. */
-  substituteVertretungen: {
-    date: Date;
-    startTime: string;
-    endTime: string;
-    createdAt: Date;
+  substituteVertretungen: (VertretungSource & {
     child: Name;
-    replacedProfile: { name: string } | null;
-  }[];
+    replacedProfile: { name: string };
+  })[];
   /** Vertretungen in which someone else replaced the person. */
-  replacedVertretungen: {
-    date: Date;
-    startTime: string;
-    endTime: string;
-    createdAt: Date;
+  replacedVertretungen: (VertretungSource & {
     child: Name;
     substituteProfile: { name: string };
-  }[];
+  })[];
 };
 
-/** A weekly version (Stundenplan or Zuweisung) and its blocks. */
+/** When a Vertretung was; no times = all of the replaced person's time. */
+type VertretungSource = {
+  date: Date;
+  startTime: string | null;
+  endTime: string | null;
+  createdAt: Date;
+};
+
+/** A weekly version of a Zuweisung and its blocks (no times = whole day). */
 export type AssignmentPlanSource = {
+  weekday: number;
   validFrom: Date;
   createdAt: Date;
   blocks: {
-    weekday: number;
-    startTime: string;
-    endTime: string;
+    startTime: string | null;
+    endTime: string | null;
     createdAt: Date;
   }[];
 };
@@ -132,7 +132,8 @@ export type DayChangeSource = {
   date: Date;
   createdAt: Date;
   updatedAt: Date;
-  blocks: { startTime: string; endTime: string }[];
+  /** No times = the whole Stundenplan (Zuweisung). */
+  blocks: { startTime: string | null; endTime: string | null }[];
 };
 
 export type ConsentEventSource = {
@@ -233,16 +234,12 @@ export type ChildSource = Name & {
   school: { name: string } | null;
   kostentraeger: { name: string } | null;
   pool: { name: string } | null;
-  /** Stundenplan versions ("gültig ab") with their blocks. */
+  /** Stundenplan versions per weekday ("gültig ab") with their blocks. */
   schedulePlans: {
+    weekday: number;
     validFrom: Date;
     createdAt: Date;
-    blocks: {
-      weekday: number;
-      startTime: string;
-      endTime: string;
-      createdAt: Date;
-    }[];
+    blocks: { startTime: string; endTime: string; createdAt: Date }[];
   }[];
   /** Dates with a Stundenplan of their own. */
   scheduleDays: DayChangeSource[];
@@ -254,14 +251,10 @@ export type ChildSource = Name & {
   }[];
   assignmentPlans: (AssignmentPlanSource & { profile: { name: string } })[];
   assignmentDays: (DayChangeSource & { profile: { name: string } })[];
-  vertretungen: {
-    date: Date;
-    startTime: string;
-    endTime: string;
-    createdAt: Date;
+  vertretungen: (VertretungSource & {
     substituteProfile: { name: string };
-    replacedProfile: { name: string } | null;
-  }[];
+    replacedProfile: { name: string };
+  })[];
 };
 
 export type ChildEntrySource = {

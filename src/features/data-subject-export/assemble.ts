@@ -90,17 +90,15 @@ function weekday(index: number): string {
   return WEEKDAYS[index] ?? String(index);
 }
 
-/** The times per weekday of a Stundenplan or Zuweisung version. */
+/** The times of a Stundenplan or Zuweisung version (null = whole day). */
 function versionTimes(
   blocks: {
-    weekday: number;
-    startTime: string;
-    endTime: string;
+    startTime: string | null;
+    endTime: string | null;
     createdAt: Date;
   }[],
 ) {
   return blocks.map((block) => ({
-    wochentag: weekday(block.weekday),
     beginn: block.startTime,
     ende: block.endTime,
     angelegtAm: instant(block.createdAt),
@@ -112,7 +110,7 @@ function dayChange(change: {
   date: Date;
   createdAt: Date;
   updatedAt: Date;
-  blocks: { startTime: string; endTime: string }[];
+  blocks: { startTime: string | null; endTime: string | null }[];
 }) {
   return {
     datum: day(change.date),
@@ -798,6 +796,7 @@ export function assemblePersonExport(
 
   const zuweisungen = (profile?.assignmentPlans ?? []).map((plan) => ({
     kind: fullName(plan.child),
+    wochentag: weekday(plan.weekday),
     gueltigAb: day(plan.validFrom),
     zeiten: versionTimes(plan.blocks),
     angelegtAm: instant(plan.createdAt),
@@ -814,7 +813,7 @@ export function assemblePersonExport(
       datum: day(vertretung.date),
       beginn: vertretung.startTime,
       ende: vertretung.endTime,
-      vertritt: vertretung.replacedProfile?.name ?? null,
+      vertritt: vertretung.replacedProfile.name,
       angelegtAm: instant(vertretung.createdAt),
     }),
   );
@@ -945,6 +944,7 @@ export function assembleChildExport(
   };
 
   const stundenplan = child.schedulePlans.map((plan) => ({
+    wochentag: weekday(plan.weekday),
     gueltigAb: day(plan.validFrom),
     zeiten: versionTimes(plan.blocks),
     angelegtAm: instant(plan.createdAt),
@@ -961,6 +961,7 @@ export function assembleChildExport(
 
   const zuweisungen = child.assignmentPlans.map((plan) => ({
     schulbegleiter: plan.profile.name,
+    wochentag: weekday(plan.weekday),
     gueltigAb: day(plan.validFrom),
     zeiten: versionTimes(plan.blocks),
     angelegtAm: instant(plan.createdAt),
@@ -973,7 +974,7 @@ export function assembleChildExport(
 
   const vertretungen = child.vertretungen.map((vertretung) => ({
     schulbegleiter: vertretung.substituteProfile.name,
-    vertritt: vertretung.replacedProfile?.name ?? null,
+    vertritt: vertretung.replacedProfile.name,
     datum: day(vertretung.date),
     beginn: vertretung.startTime,
     ende: vertretung.endTime,

@@ -135,38 +135,21 @@ export async function seed() {
     },
   });
 
-  // Monday (0) to Friday (4), from 1900 on: one Zuweisung version and one
-  // Stundenplan version, each with a block per school day.
-  const weekdays = [0, 1, 2, 3, 4];
+  // Monday (0) to Friday (4), from 1900 on: a Zuweisung and a Stundenplan
+  // version per school day, each with one block.
   const validFrom = new Date("1900-01-01T00:00:00.000Z");
-  await prisma.assignmentPlan.create({
-    data: {
+  for (const weekday of [0, 1, 2, 3, 4]) {
+    const version = {
       childId: child.id,
-      profileId: profile.id,
+      weekday,
       validFrom,
-      blocks: {
-        create: weekdays.map((weekday) => ({
-          childId: child.id,
-          profileId: profile.id,
-          weekday,
-          ...SCHOOL_DAY,
-        })),
-      },
-    },
-  });
-  await prisma.schedulePlan.create({
-    data: {
-      childId: child.id,
-      validFrom,
-      blocks: {
-        create: weekdays.map((weekday) => ({
-          childId: child.id,
-          weekday,
-          ...SCHOOL_DAY,
-        })),
-      },
-    },
-  });
+      blocks: { create: { ...SCHOOL_DAY } },
+    };
+    await prisma.assignmentPlan.create({
+      data: { ...version, profileId: profile.id },
+    });
+    await prisma.schedulePlan.create({ data: version });
+  }
 
   return { hauptadmin, schulbegleiter, profile, child };
 }
@@ -215,6 +198,17 @@ export async function addAdminCorrection(
     { userId: seeded.hauptadmin.id, role: seeded.hauptadmin.role },
     entry.id,
     { version: entryVersion(entry), ...change },
+  );
+}
+
+/**
+ * The Hauptadmin deletes an entry, by the app's own code (the facade behind
+ * "Löschen" in the child's Historie): it is withdrawn and no longer billed.
+ */
+export async function deleteAsAdmin(seeded: Seeded, entry: { id: string }) {
+  return ChildrenFacade.deleteWorkEventAsAdmin(
+    { userId: seeded.hauptadmin.id, role: seeded.hauptadmin.role },
+    entry.id,
   );
 }
 

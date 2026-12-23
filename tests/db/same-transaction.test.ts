@@ -55,6 +55,7 @@ import { DELETION_CONFIRMATION_PHRASE } from "@/features/school-assistants/schem
 import type { ActionResult } from "@/lib/action-result";
 import { actAs } from "../session";
 import {
+  createVertretung,
   SIGNATURE,
   assign,
   createAbsence,
@@ -70,6 +71,7 @@ import {
   resetDatabase,
   shownVersion,
   shownEntries,
+  asShown,
 } from "./helpers";
 
 // The audit record is written in the transaction of the change: the change
@@ -411,14 +413,14 @@ const changes: Change[] = [
   {
     name: "Schulbegleiter hands over a month",
     arrange: async () => {
-      await signedInSchoolAssistant();
-      return () =>
-        submitMonthlyReportAction({
-          year: 2026,
-          month: 11,
-          supervisorName: "Frau Lehrerin",
-          signaturePngBase64: SIGNATURE,
-        });
+      const { sb } = await signedInSchoolAssistant();
+      const november = await asShown(sb.id, {
+        year: 2026,
+        month: 11,
+        supervisorName: "Frau Lehrerin",
+        signaturePngBase64: SIGNATURE,
+      });
+      return () => submitMonthlyReportAction(november);
     },
   },
   // Vertretung and indirect-service requests
@@ -456,14 +458,10 @@ const changes: Change[] = [
     arrange: async () => {
       const { profile } = await signedInSchoolAssistant();
       const other = await createChild({ firstName: "Lina" });
-      await prisma.childVertretung.create({
-        data: {
-          childId: other.id,
-          substituteProfileId: profile.id,
-          date: MONDAY_DATE,
-          startTime: "08:00",
-          endTime: "12:00",
-        },
+      await createVertretung(other.id, profile.id, {
+        date: MONDAY_DATE,
+        startTime: "08:00",
+        endTime: "12:00",
       });
       return () =>
         createVertretungRequestAction({

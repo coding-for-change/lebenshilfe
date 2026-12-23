@@ -8,7 +8,6 @@ export type ChildWithRelations = Prisma.ChildGetPayload<{
     kostentraeger: true;
     school: { include: { holidayPlan: { include: { holidays: true } } } };
     pool: true;
-    assignments: { include: { profile: true } };
     assignmentPlans: { include: { blocks: true; profile: true } };
     assignmentDays: { include: { blocks: true; profile: true } };
     schedulePlans: { include: { blocks: true } };
@@ -28,32 +27,30 @@ const childInclude = {
     },
   },
   pool: true,
-  assignments: { include: { profile: true } },
-  // Zuweisungen: versions per Schulbegleiter + dates changed for one of them.
+  // Zuweisungen: versions per Schulbegleiter and weekday + dates changed for
+  // one of them.
   assignmentPlans: {
-    include: {
-      blocks: { orderBy: [{ weekday: "asc" }, { startTime: "asc" }] },
-      profile: true,
-    },
-    orderBy: { validFrom: "asc" },
+    include: { blocks: { orderBy: { startTime: "asc" } }, profile: true },
+    orderBy: [{ validFrom: "asc" }, { weekday: "asc" }],
   },
   assignmentDays: {
     include: { blocks: { orderBy: { startTime: "asc" } }, profile: true },
     orderBy: { date: "asc" },
   },
-  // Stundenplan: weekly plan versions + days changed individually.
+  // Stundenplan: versions per weekday + days changed individually.
   schedulePlans: {
-    include: {
-      blocks: { orderBy: [{ weekday: "asc" }, { startTime: "asc" }] },
-    },
-    orderBy: { validFrom: "asc" },
+    include: { blocks: { orderBy: { startTime: "asc" } } },
+    orderBy: [{ validFrom: "asc" }, { weekday: "asc" }],
   },
   scheduleDays: {
     include: { blocks: { orderBy: { startTime: "asc" } } },
     orderBy: { date: "asc" },
   },
   absences: true,
-  vertretungen: { include: { substituteProfile: true, replacedProfile: true } },
+  vertretungen: {
+    include: { substituteProfile: true, replacedProfile: true },
+    orderBy: [{ date: "asc" }, { startTime: "asc" }, { createdAt: "asc" }],
+  },
 } satisfies Prisma.ChildInclude;
 
 export async function listChildren(): Promise<ChildWithRelations[]> {
@@ -69,8 +66,8 @@ export async function findChildById(id: string) {
 
 // Lightweight existence check (no relations) for callers that only need to
 // know a child id is valid before referencing it.
-export async function childExists(id: string) {
-  const child = await prisma.child.findUnique({
+export async function childExists(id: string, db: Db = prisma) {
+  const child = await db.child.findUnique({
     where: { id },
     select: { id: true },
   });
@@ -99,12 +96,35 @@ export async function createChild(
     firstName: string;
     lastName: string;
   },
+  db: Db = prisma,
 ) {
-  return prisma.child.create({ data: fields });
+  return db.child.create({ data: fields });
 }
 
-export async function updateChild(id: string, fields: ChildFields) {
-  return prisma.child.update({ where: { id }, data: fields });
+export async function updateChild(
+  id: string,
+  fields: ChildFields,
+  db: Db = prisma,
+) {
+  return db.child.update({ where: { id }, data: fields });
+}
+
+/** Runs `fn` in one database transaction, see `ChildrenFacade.create`. */
+export async function runInChildSaveTransaction<T>(fn: (tx: Db) => Promise<T>) {
+  return prisma.$transaction(fn);
+}
+
+/**
+ * Locks the child's row until the transaction ends (SELECT … FOR UPDATE), by
+ * primary key, as every writer that takes the child lock does (lockChildren),
+ * and says whether the child exists. A deletion of the child at the same
+ * moment, which takes the same row first (lockChildForDeletion), is waited
+ * for and then seen: false. Take it first in the transaction.
+ */
+export async function lockChild(id: string, tx: Db): Promise<boolean> {
+  const children = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM child WHERE id = ${id} FOR UPDATE`;
+  return children.length > 0;
 }
 
 /**
@@ -169,24 +189,22 @@ export async function findChildDeletionImpact(id: string, db: Db = prisma) {
         },
       },
       _count: {
-        select: {
-          assignments: true,
-          schedules: true,
-          absences: true,
-        },
+        select: { absences: true },
       },
     },
   });
   if (!child) return null;
   const requests = { OR: [{ matchedChildId: id }, { resolvedChildId: id }] };
-  // A Vertretung is one substitute on one day; it is stored as one row per
-  // time block.
-  const vertretungen = await db.childVertretung.findMany({
-    where: { childId: id },
-    select: { date: true, substituteProfileId: true },
-    distinct: ["date", "substituteProfileId"],
-  });
-  const [requestCount, openRequestCount] = await Promise.all([
+  const [
+    assignments,
+    scheduleEntries,
+    vertretungen,
+    requestCount,
+    openRequestCount,
+  ] = await Promise.all([
+    db.assignmentPlanBlock.count({ where: { plan: { childId: id } } }),
+    db.schedulePlanBlock.count({ where: { plan: { childId: id } } }),
+    db.vertretung.count({ where: { childId: id } }),
     db.pendingVertretungRequest.count({ where: requests }),
     db.pendingVertretungRequest.count({
       where: { ...requests, status: PendingVertretungStatus.PENDING },
@@ -198,10 +216,10 @@ export async function findChildDeletionImpact(id: string, db: Db = prisma) {
       after: child.nachviertelstunde,
     },
     entries: child.events,
-    assignments: child._count.assignments,
-    scheduleEntries: child._count.schedules,
+    assignments,
+    scheduleEntries,
     sickDays: child._count.absences,
-    vertretungen: vertretungen.length,
+    vertretungen,
     requests: { total: requestCount, open: openRequestCount },
   };
 }

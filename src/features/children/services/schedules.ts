@@ -13,7 +13,7 @@ export type ScheduleSource = {
 };
 
 /**
- * Weekly plan versions and day overrides of several children, in the shape
+ * Stundenplan versions (per weekday) and day overrides of several children, in the shape
  * of `@/lib/schedule`. Day overrides are limited to the range when given.
  */
 export async function loadScheduleSources(
@@ -25,10 +25,8 @@ export async function loadScheduleSources(
   const [plans, days] = await Promise.all([
     db.schedulePlan.findMany({
       where: { childId: { in: childIds } },
-      include: {
-        blocks: { orderBy: [{ weekday: "asc" }, { startTime: "asc" }] },
-      },
-      orderBy: { validFrom: "asc" },
+      include: { blocks: { orderBy: { startTime: "asc" } } },
+      orderBy: [{ validFrom: "asc" }, { weekday: "asc" }],
     }),
     db.scheduleDay.findMany({
       where: {
@@ -45,10 +43,10 @@ export async function loadScheduleSources(
       .filter((p) => p.childId === childId)
       .map((p) => ({
         id: p.id,
+        weekday: p.weekday,
         validFrom: formatIsoDateUtc(p.validFrom),
         blocks: p.blocks.map((b) => ({
           id: b.id,
-          weekday: b.weekday,
           startTime: b.startTime,
           endTime: b.endTime,
         })),
@@ -67,40 +65,40 @@ export async function loadScheduleSources(
 }
 
 /**
- * Saves a weekly plan version valid from `validFrom`. Versions starting on or
- * after that date are replaced (the new plan applies from then on); earlier
- * versions — and so past weeks — stay untouched.
+ * Saves a child's Stundenplan for one weekday, valid from `validFrom`. The
+ * weekday's versions starting on or after that date are replaced; earlier
+ * versions, and so past weeks, and the other weekdays stay untouched.
  */
 export async function savePlanVersion(
   data: {
     childId: string;
+    weekday: number;
     validFrom: string;
-    blocks: { weekday: number; startTime: string; endTime: string }[];
+    blocks: { startTime: string; endTime: string }[];
   },
   db?: Db,
 ) {
+  const { childId, weekday } = data;
   const validFrom = isoToDate(data.validFrom);
   return withTransaction(db, async (tx) => {
     await tx.schedulePlan.deleteMany({
-      where: { childId: data.childId, validFrom: { gte: validFrom } },
+      where: { childId, weekday, validFrom: { gte: validFrom } },
     });
     return tx.schedulePlan.create({
-      data: {
-        childId: data.childId,
-        validFrom,
-        blocks: {
-          create: data.blocks.map((b) => ({ ...b, childId: data.childId })),
-        },
-      },
+      data: { childId, weekday, validFrom, blocks: { create: data.blocks } },
     });
   });
 }
 
-/** Versions starting on or after a date (replaced when saving from it). */
+/**
+ * Weekday and start date of each version starting on or after a date
+ * (replaced when that weekday is saved from it).
+ */
 export async function listPlanVersionsFrom(childId: string, dateIso: string) {
   return prisma.schedulePlan.findMany({
     where: { childId, validFrom: { gte: isoToDate(dateIso) } },
-    select: { validFrom: true },
+    select: { weekday: true, validFrom: true },
+    orderBy: [{ validFrom: "asc" }, { weekday: "asc" }],
   });
 }
 

@@ -345,7 +345,7 @@ async function wipeSeedData() {
   await prisma.childAbsence.deleteMany({
     where: { childId: { in: childIds } },
   });
-  await prisma.childVertretung.deleteMany({
+  await prisma.vertretung.deleteMany({
     where: { childId: { in: childIds } },
   });
   await prisma.scheduleDay.deleteMany({ where: { childId: { in: childIds } } });
@@ -427,7 +427,7 @@ async function seedSchools() {
 }
 
 // Per-child weekly Stundenplan (the child's school timetable). weekday uses
-// Mon=0..Sun=6, matching Schedule.weekday everywhere in the app. Multiple
+// Mon=0..Sun=6, matching SchedulePlan.weekday everywhere in the app. Multiple
 // blocks on the same weekday are intentional (e.g. a therapy gap) and mirror
 // what the data model and Vertretung copy logic already support.
 const CHILD_SCHEDULES: Record<
@@ -468,21 +468,25 @@ async function seedChildrenAndSchedules() {
   console.log("Seeding children & weekly schedules…");
   for (const c of CHILDREN) {
     await prisma.child.create({ data: c });
-    // One weekly plan version valid since the start of the school year.
-    await prisma.schedulePlan.create({
-      data: {
-        childId: c.id,
-        validFrom: new Date("2026-09-01T00:00:00.000Z"),
-        blocks: {
-          create: (CHILD_SCHEDULES[c.id] ?? []).map((block) => ({
-            childId: c.id,
-            weekday: block.weekday,
-            startTime: block.startTime,
-            endTime: block.endTime,
-          })),
+    // One Stundenplan version per weekday, valid since the start of the school
+    // year (no blocks = no school on that weekday).
+    for (let weekday = 0; weekday < 7; weekday++) {
+      await prisma.schedulePlan.create({
+        data: {
+          childId: c.id,
+          weekday,
+          validFrom: new Date("2026-09-01T00:00:00.000Z"),
+          blocks: {
+            create: (CHILD_SCHEDULES[c.id] ?? [])
+              .filter((block) => block.weekday === weekday)
+              .map((block) => ({
+                startTime: block.startTime,
+                endTime: block.endTime,
+              })),
+          },
         },
-      },
-    });
+      });
+    }
   }
 }
 
@@ -685,31 +689,25 @@ async function assignChildren() {
     },
   ];
 
-  // Each (child, Schulbegleiter) gets one Zuweisung version, valid from
-  // 2000-01-01.
+  // Each (child, Schulbegleiter, weekday) gets one Zuweisung version, valid
+  // from 2000-01-01.
   for (const a of assignments) {
+    const { startTime, endTime, ...pair } = a;
+    const key = { ...pair, validFrom: new Date("2000-01-01T00:00:00.000Z") };
     const plan = await prisma.assignmentPlan.upsert({
-      where: {
-        childId_profileId_validFrom: {
-          childId: a.childId,
-          profileId: a.profileId,
-          validFrom: new Date("2000-01-01T00:00:00.000Z"),
-        },
-      },
-      create: {
-        childId: a.childId,
-        profileId: a.profileId,
-        validFrom: new Date("2000-01-01T00:00:00.000Z"),
-      },
+      where: { childId_profileId_weekday_validFrom: key },
+      create: key,
       update: {},
     });
-    await prisma.childAssignment.create({ data: { ...a, planId: plan.id } });
+    await prisma.assignmentPlanBlock.create({
+      data: { planId: plan.id, startTime, endTime },
+    });
   }
 }
 
 async function seedVertretungen() {
   console.log("Seeding Vertretungen (substitute coverage)…");
-  // ChildVertretung is keyed by SchoolAssistantProfile, so resolve profile ids
+  // A Vertretung is keyed by SchoolAssistantProfile, so resolve profile ids
   // (mirroring assignChildren) rather than User ids.
   const profiles = await prisma.schoolAssistantProfile.findMany({
     where: {
@@ -724,10 +722,8 @@ async function seedVertretungen() {
   const claraId = byEmail["clara.becker@lebenshilfe.de"];
 
   // Illustrative substitute coverage so the Vertretung UI (homepage cards,
-  // week calendar, admin views) has data to render. Each record copies the
-  // child's Stundenplan blocks for that weekday — exactly like
-  // ChildrenFacade.createVertretung — and uses a recent past weekday so no
-  // Vertretung lands in the future.
+  // week calendar, admin views) has data to render, on a recent past weekday
+  // so that none lands in the future.
   const vertretungen: Array<{
     childId: string;
     substituteProfileId: string;
@@ -751,26 +747,8 @@ async function seedVertretungen() {
     },
   ];
 
-  for (const v of vertretungen) {
-    // Mon=0..Sun=6, matching Schedule.weekday.
-    const weekday = (v.date.getUTCDay() + 6) % 7;
-    const blocks = await prisma.schedule.findMany({
-      where: { childId: v.childId, weekday },
-      select: { startTime: true, endTime: true },
-    });
-    const timeBlocks =
-      blocks.length > 0 ? blocks : [{ startTime: "08:00", endTime: "13:00" }];
-    await prisma.childVertretung.createMany({
-      data: timeBlocks.map((b) => ({
-        childId: v.childId,
-        substituteProfileId: v.substituteProfileId,
-        replacedProfileId: v.replacedProfileId,
-        date: v.date,
-        startTime: b.startTime,
-        endTime: b.endTime,
-      })),
-    });
-  }
+  // No times: all of the replaced Schulbegleiter's time that day.
+  await prisma.vertretung.createMany({ data: vertretungen });
 }
 
 type DraftEvent = {

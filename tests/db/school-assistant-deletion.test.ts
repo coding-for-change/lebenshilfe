@@ -23,6 +23,7 @@ import {
   listSignatureKeysForUser,
 } from "@/features/school-assistants/services";
 import {
+  createVertretung,
   assign,
   asText,
   auditRecords,
@@ -111,14 +112,15 @@ async function schoolAssistantWithData() {
       },
     });
   }
-  await prisma.childVertretung.create({
-    data: {
-      childId: otherChild.id,
-      substituteProfileId: profile.id,
-      date: day("2026-12-14"),
-      startTime: "08:00",
-      endTime: "12:00",
-    },
+  await createVertretung(otherChild.id, profile.id, {
+    date: day("2026-12-14"),
+    startTime: "08:00",
+    endTime: "12:00",
+  });
+  // One in which someone else covers for them: it goes with them too.
+  await createVertretung(child.id, (await createSchoolAssistant()).profile.id, {
+    date: "2026-12-15",
+    replacedProfileId: profile.id,
   });
   const workshop = await prisma.workshop.create({
     data: { name: "Erste Hilfe" },
@@ -233,7 +235,7 @@ describeDb("deleting a Schulbegleiter", () => {
 
       expect(await findDeletionImpact(profile.id)).toEqual({
         assignedChildren: 2,
-        vertretungen: 1,
+        vertretungen: 2,
         workshopAttendances: 1,
         user: {
           id: user.id,
@@ -420,13 +422,18 @@ describeDb("deleting a Schulbegleiter", () => {
         }),
       ).toBe(0);
       expect(
-        await prisma.childAssignment.count({
-          where: { profileId: profile.id },
+        await prisma.assignmentPlanBlock.count({
+          where: { plan: { profileId: profile.id } },
         }),
       ).toBe(0);
       expect(
-        await prisma.childVertretung.count({
-          where: { substituteProfileId: profile.id },
+        await prisma.vertretung.count({
+          where: {
+            OR: [
+              { substituteProfileId: profile.id },
+              { replacedProfileId: profile.id },
+            ],
+          },
         }),
       ).toBe(0);
       expect(
@@ -455,8 +462,8 @@ describeDb("deleting a Schulbegleiter", () => {
         }),
       ).toBe(1);
       expect(
-        await prisma.childAssignment.count({
-          where: { profileId: other.profile.id },
+        await prisma.assignmentPlanBlock.count({
+          where: { plan: { profileId: other.profile.id } },
         }),
       ).toBe(1);
     });
@@ -489,8 +496,8 @@ describeDb("deleting a Schulbegleiter", () => {
       ).toBe(1);
       // What hangs on the profile goes with it.
       expect(
-        await prisma.childAssignment.count({
-          where: { profileId: profile.id },
+        await prisma.assignmentPlanBlock.count({
+          where: { plan: { profileId: profile.id } },
         }),
       ).toBe(0);
     });
@@ -507,7 +514,7 @@ describeDb("deleting a Schulbegleiter", () => {
 
       expect(result).toEqual({ deletedAccountId: null, signatureKeys: [] });
       expect(await prisma.schoolAssistantProfile.count()).toBe(0);
-      expect(await prisma.childAssignment.count()).toBe(0);
+      expect(await prisma.assignmentPlanBlock.count()).toBe(0);
       expect(await prisma.user.count()).toBe(1);
       expect(
         await prisma.user.findUnique({ where: { id: admin.id } }),
@@ -585,8 +592,8 @@ describeDb("deleting a Schulbegleiter", () => {
       ).not.toBeNull();
       expect(await prisma.event.count({ where: { userId: user.id } })).toBe(4);
       expect(
-        await prisma.childAssignment.count({
-          where: { profileId: profile.id },
+        await prisma.assignmentPlanBlock.count({
+          where: { plan: { profileId: profile.id } },
         }),
       ).toBe(3);
       // The audit record is rolled back with the deletion.
@@ -628,8 +635,8 @@ describeDb("deleting a Schulbegleiter", () => {
           4,
         );
         expect(
-          await prisma.childAssignment.count({
-            where: { profileId: profile.id },
+          await prisma.assignmentPlanBlock.count({
+            where: { plan: { profileId: profile.id } },
           }),
         ).toBe(3);
         expect(deleteObjects).not.toHaveBeenCalled();
@@ -742,7 +749,7 @@ describeDb("deleting a Schulbegleiter", () => {
           monthlyReports: 1,
           requests: { total: 2, open: 1 },
           assignedChildren: 2,
-          vertretungen: 1,
+          vertretungen: 2,
           workshopAttendances: 1,
         },
         signatureFiles: { deleted: 6, failed: 0 },
@@ -798,7 +805,7 @@ describeDb("deleting a Schulbegleiter", () => {
               monthlyReports: 1,
               requests: { total: 2, open: 1 },
               assignedChildren: 2,
-              vertretungen: 1,
+              vertretungen: 2,
               workshopAttendances: 1,
             },
           },

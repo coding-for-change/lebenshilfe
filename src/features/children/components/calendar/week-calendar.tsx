@@ -1,5 +1,6 @@
 "use client";
 import { runAction } from "@/lib/run-action";
+import { savePlanChange } from "../../emptied-vertretungen";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarCog, ChevronLeft, ChevronRight } from "lucide-react";
@@ -175,16 +176,20 @@ export function KinderWeekCalendar({
   ) {
     const { date } = dayPlans[weekday];
     try {
-      await runAction(
-        setDayScheduleAction({
-          childId,
-          date,
-          blocks: blocks.map(({ startTime, endTime }) => ({
-            startTime,
-            endTime,
-          })),
-        }),
+      const saved = await savePlanChange((confirmed) =>
+        runAction(
+          setDayScheduleAction({
+            confirmed,
+            childId,
+            date,
+            blocks: blocks.map(({ startTime, endTime }) => ({
+              startTime,
+              endTime,
+            })),
+          }),
+        ),
       );
+      if (!saved) return;
       toast.success(message, {
         description: `Nur am ${formatDate(parseIsoDate(date))} – andere Tage bleiben unverändert.`,
       });
@@ -199,7 +204,10 @@ export function KinderWeekCalendar({
   async function resetDay(weekday: number) {
     const { date } = dayPlans[weekday];
     try {
-      await runAction(resetDayScheduleAction(childId, date));
+      const saved = await savePlanChange((confirmed) =>
+        runAction(resetDayScheduleAction(childId, date, confirmed)),
+      );
+      if (!saved) return;
       toast.success("Wochenstundenplan gilt wieder.", {
         description: `Für ${formatDate(parseIsoDate(date))}.`,
       });

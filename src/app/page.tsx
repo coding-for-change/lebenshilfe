@@ -1,7 +1,7 @@
 import { getSession } from "@/lib/auth-guards";
 import { redirect } from "next/navigation";
 import { isAdmin } from "@/lib/roles";
-import { SchoolAssistantApp } from "@/features/timesheet";
+import { SchoolAssistantApp, loadedRange } from "@/features/timesheet";
 import { TimesheetFacade } from "@/features/timesheet/facade";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import { serializeChild } from "@/features/children";
@@ -25,16 +25,12 @@ export default async function LandingPage() {
   // The months around today's Berlin date, the "today" the time recording
   // opens on.
   const today = todayBerlinUtcMidnight();
-  const rangeStart = new Date(
-    Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 6, 1),
-  );
-  const rangeEnd = new Date(
-    Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 2, 1),
-  );
+  const { start: rangeStart, endExclusive: rangeEnd } = loadedRange(today);
 
   const {
     children: assignedChildren,
     vertretungen: vertretungenAsSubstitute,
+    reported: reportedVertretungen,
     substituteOnlyDays,
     assignedChildIdsByDate,
   } = await ChildrenFacade.getAssignedChildrenForUser(
@@ -43,8 +39,8 @@ export default async function LandingPage() {
     rangeEnd,
   );
   const childIds = assignedChildren.map((c) => c.id);
-  // A child the user only covers as substitute gets no Stundenplan; the
-  // Vertretung carries its own times.
+  // A child the user only covers as substitute gets no Stundenplan, only the
+  // time of the Vertretung.
   const regularChildIds = childIds.filter((id) => !substituteOnlyDays.has(id));
   const isVertretungDay = (childId: string, isoDate: string) =>
     substituteOnlyDays.get(childId)?.has(isoDate) ?? true;
@@ -120,6 +116,7 @@ export default async function LandingPage() {
   return (
     <SchoolAssistantApp
       today={today.toISOString().slice(0, 10)}
+      loadedFrom={rangeStart.toISOString().slice(0, 10)}
       currentUser={{
         id: user.id,
         name: profile?.name ?? "",
@@ -143,24 +140,34 @@ export default async function LandingPage() {
       }))}
       assignedChildIdsByDate={assignedChildIdsByDate}
       childSchoolHolidays={childSchoolHolidays}
-      substituteOn={vertretungenAsSubstitute.map((v) => {
-        const sbRequest = pendingVertretungRequests.find(
-          (r) =>
-            r.date.getTime() === v.date.getTime() &&
-            (r.matchedChildId === v.childId || r.resolvedChildId === v.childId),
-        );
-        return {
-          id: v.id,
-          date: v.date.toISOString().slice(0, 10),
-          childId: v.childId,
-          childName: `${v.child.firstName} ${v.child.lastName}`,
-          startTime: v.startTime,
-          endTime: v.endTime,
-          vorviertelstunde: v.child.vorviertelstunde,
-          nachviertelstunde: v.child.nachviertelstunde,
-          sbRequestId: sbRequest?.id ?? null,
-        };
-      })}
+      substituteOn={[
+        // One per block of its time; without a known time the day still shows.
+        ...vertretungenAsSubstitute.flatMap((v) =>
+          (v.spans.length > 0 ? v.spans : [{ start: null, end: null }]).map(
+            ({ start, end }) => ({
+              ...vertretungDay(v),
+              id: start ? `${v.id}:${start}` : v.id,
+              startTime: start,
+              endTime: end,
+              sbRequestId: null,
+            }),
+          ),
+        ),
+        // Reported by the user themselves: the entry is the Vertretung, and
+        // its request undoes it.
+        ...reportedVertretungen.flatMap((v) =>
+          v.startTime && v.endTime
+            ? [
+                {
+                  ...vertretungDay(v),
+                  startTime: v.startTime,
+                  endTime: v.endTime,
+                  sbRequestId: v.requestId,
+                },
+              ]
+            : [],
+        ),
+      ]}
       pendingVertretungRequests={pendingVertretungRequests.map((r) => ({
         id: r.id,
         date: r.date.toISOString().slice(0, 10),
@@ -179,4 +186,26 @@ export default async function LandingPage() {
       }))}
     />
   );
+}
+
+/** What the time recording shows of a Vertretung, without its times. */
+function vertretungDay(v: {
+  id: string;
+  date: Date;
+  childId: string;
+  child: {
+    firstName: string;
+    lastName: string;
+    vorviertelstunde: boolean;
+    nachviertelstunde: boolean;
+  };
+}) {
+  return {
+    id: v.id,
+    date: v.date.toISOString().slice(0, 10),
+    childId: v.childId,
+    childName: `${v.child.firstName} ${v.child.lastName}`,
+    vorviertelstunde: v.child.vorviertelstunde,
+    nachviertelstunde: v.child.nachviertelstunde,
+  };
 }

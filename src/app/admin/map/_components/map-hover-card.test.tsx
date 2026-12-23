@@ -31,14 +31,10 @@ describe("MapHoverCard", () => {
               {
                 profileId: "profile-1",
                 name: "Testperson Eins",
-                startTime: "08:00",
-                endTime: "12:00",
               },
               {
                 profileId: "profile-2",
                 name: "Testperson Zwei",
-                startTime: "08:00",
-                endTime: "12:00",
               },
             ],
           },
@@ -65,6 +61,79 @@ describe("MapHoverCard", () => {
     const ben = screen.getByText("Ben Muster").closest("li")!;
     expect(ben).toHaveTextContent("Kein Schulbegleiter zugeordnet");
     expect(screen.queryByText(/Tandem/)).toBeNull();
+  });
+
+  it("names a Schulbegleiter with several blocks that day once", () => {
+    // A Vertretung copies each Stundenplan block of the day, so its
+    // substitute comes with one entry per block (#440); so can a Zuweisung.
+    render(
+      <MapHoverCard
+        school={school([
+          {
+            id: "child-1",
+            firstName: "Mia",
+            lastName: "Beispiel",
+            assistants: [
+              {
+                profileId: "profile-1",
+                name: "Testperson Eins",
+              },
+              {
+                profileId: "profile-2",
+                name: "Testperson Zwei",
+              },
+              {
+                profileId: "profile-1",
+                name: "Testperson Eins",
+              },
+            ],
+          },
+        ])}
+      />,
+    );
+
+    const mia = screen.getByText("Mia Beispiel").closest("li")!;
+    expect(
+      within(mia)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["Testperson Eins", "Testperson Zwei"]);
+  });
+
+  it("names two different Schulbegleiter with the same name each", () => {
+    // Each person once means each profile once: two people may share a name.
+    render(
+      <MapHoverCard
+        school={school([
+          {
+            id: "child-1",
+            firstName: "Mia",
+            lastName: "Beispiel",
+            assistants: [
+              {
+                profileId: "profile-1",
+                name: "Testperson Eins",
+              },
+              {
+                profileId: "profile-2",
+                name: "Testperson Eins",
+              },
+              {
+                profileId: "profile-1",
+                name: "Testperson Eins",
+              },
+            ],
+          },
+        ])}
+      />,
+    );
+
+    const mia = screen.getByText("Mia Beispiel").closest("li")!;
+    expect(
+      within(mia)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["Testperson Eins", "Testperson Eins"]);
   });
 
   it("says when no child is there that day, and names a school without a name", () => {

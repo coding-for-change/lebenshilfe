@@ -15,6 +15,7 @@ import {
   POOL_DELETION_CONFIRMATION_MISMATCH,
   POOL_DELETION_CONFIRMATION_PHRASE,
   type CreatePoolInput,
+  type UpdatePoolInput,
 } from "@/features/pools/schemas";
 import { DELETION_CONFIRMATION_PHRASE } from "@/features/school-assistants/schemas";
 import { serializePool } from "@/features/pools/serialize";
@@ -32,6 +33,7 @@ import {
   ok,
   resetDatabase,
   signedEntry,
+  whileHeld,
 } from "./helpers";
 
 // Pools (L6): admins group the children and Schulbegleiter of one school into
@@ -757,6 +759,110 @@ describeDb("pools", () => {
     expect(members.map((c) => c.id)).toEqual([elsewhere.id]);
     expect(members[0].schoolId).not.toBe(pool.schoolId);
   });
+
+  // #417: an admin creates a pool for a school that another admin has just
+  // deleted. The create says "Schule nicht gefunden." instead of failing on
+  // the pool's foreign key (P2003). The same for a cost bearer.
+  it("tells the admin that the school of a new pool was just deleted (#417)", async () => {
+    const school = await createSchool();
+    const costBearer = await createCostBearer();
+    await prisma.school.delete({ where: { id: school.id } });
+    actAs(admin);
+
+    expect(
+      await createPoolAction({
+        name: "Pool Süd",
+        schoolId: school.id,
+        kostentraegerId: costBearer.id,
+      }),
+    ).toEqual({ ok: false, error: "Schule nicht gefunden." });
+    expect(await prisma.pool.count()).toBe(0);
+  });
+
+  it("tells the admin that the cost bearer of a new pool was just deleted (#417)", async () => {
+    const school = await createSchool();
+    const costBearer = await createCostBearer();
+    await prisma.kostentraeger.delete({ where: { id: costBearer.id } });
+    actAs(admin);
+
+    expect(
+      await createPoolAction({
+        name: "Pool Süd",
+        schoolId: school.id,
+        kostentraegerId: costBearer.id,
+      }),
+    ).toEqual({ ok: false, error: "Kostenträger nicht gefunden." });
+    expect(await prisma.pool.count()).toBe(0);
+  });
+
+  // #417: a new pool locks its school and cost bearer before it is saved.
+  // Here another admin is deleting the school or cost bearer at this moment
+  // (holding its row). The create waits, then finds it gone and says so,
+  // instead of failing on the pool's foreign key.
+  it.each([
+    ["school", "school", "Schule nicht gefunden."],
+    ["cost bearer", "kostentraeger", "Kostenträger nicht gefunden."],
+  ] as const)(
+    "waits for its %s being deleted at that moment, then refuses the new pool (#417)",
+    async (_, table, message) => {
+      const school = await createSchool();
+      const costBearer = await createCostBearer();
+      actAs(admin);
+
+      const { outcome, result } = await whileHeld(
+        (tx) =>
+          table === "school"
+            ? tx.school.delete({ where: { id: school.id } })
+            : tx.kostentraeger.delete({ where: { id: costBearer.id } }),
+        () =>
+          createPoolAction({
+            name: "Pool Süd",
+            schoolId: school.id,
+            kostentraegerId: costBearer.id,
+          }),
+      );
+
+      expect(outcome).toBe("waiting");
+      expect(result).toEqual({ ok: false, error: message });
+      expect(await prisma.pool.count()).toBe(0);
+    },
+  );
+
+  // #417: the same when a pool is moved to a school or cost bearer that was
+  // deleted meanwhile; the pool stays as it was.
+  it.each<[string, () => Promise<UpdatePoolInput>, string]>([
+    [
+      "school",
+      async () => {
+        const { id } = await createSchool();
+        await prisma.school.delete({ where: { id } });
+        return { schoolId: id };
+      },
+      "Schule nicht gefunden.",
+    ],
+    [
+      "cost bearer",
+      async () => {
+        const { id } = await createCostBearer();
+        await prisma.kostentraeger.delete({ where: { id } });
+        return { kostentraegerId: id };
+      },
+      "Kostenträger nicht gefunden.",
+    ],
+  ])(
+    "tells the admin that the new %s of a pool was just deleted, and changes nothing (#417)",
+    async (_, deleted, message) => {
+      const { pool } = await poolFixture();
+      const change = await deleted();
+      actAs(admin);
+      const before = await databaseSnapshot();
+
+      expect(
+        await updatePoolAction(pool.id, { name: "Pool Ost", ...change }),
+      ).toEqual({ ok: false, error: message });
+      expect(await databaseSnapshot()).toEqual(before);
+    },
+  );
 
   // AU1 (#81): pools and pool membership write no audit record today. The
   // tests for it come with #81.

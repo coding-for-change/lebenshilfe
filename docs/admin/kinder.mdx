@@ -22,7 +22,12 @@ Einsatznachweis für die Abrechnung.
     Erfassen Sie die Grunddaten des Kindes.
   </Step>
   <Step title="Verwaltung">
-    Hinterlegen Sie verwaltungsrelevante Angaben (z. B. Schule und Kostenträger).
+    Hinterlegen Sie verwaltungsrelevante Angaben (z. B. Schule und Kostenträger). Die
+    **genehmigte direkte** und **indirekte Leistung** geben Sie in Stunden pro Monat laut
+    Bescheid ein, in ganzen oder halben Stunden, z. B. „80“ oder „12,5“; als
+    Dezimaltrennzeichen können Sie ein Komma oder einen Punkt verwenden. Ein leeres Feld
+    heißt „keine Angabe“. Was keine solche Zahl ist, speichert die App nicht und nennt das
+    Feld.
   </Step>
   <Step title="Übersicht">
     Prüfen Sie alle Eingaben und schließen Sie mit **Anlegen** ab. Mit **Speichern & neues
@@ -46,7 +51,10 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     Stammdaten sowie die **Einsätze** (Zuweisungen von Schulbegleitungen) und der
     **Stundenplan** des Kindes. Hier legen Sie fest, welche Schulbegleitung an welchem
     Wochentag und in welchem Zeitfenster eingesetzt ist. Ein Kind kann von mehreren
-    Schulbegleitungen begleitet werden, jede mit ihrem eigenen Zeitfenster.
+    Schulbegleitungen begleitet werden, jede mit ihrem eigenen Zeitfenster. Die genehmigte
+    Leistung geben Sie wie bei der Anlage ein. Was keine solche Zahl ist, speichert die App
+    nicht, auch nicht über **Speichern** in der Frage nach ungespeicherten Änderungen beim
+    Schließen: Die bisherigen Stunden bleiben.
   </Tab>
   <Tab title="Historie">
     Der **Einsatznachweis** – alle erfassten Arbeitseinträge des Kindes. Hier können Sie
@@ -94,7 +102,8 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
   <Accordion title="Einsätze (Zuweisungen)">
     Ein Einsatz verbindet ein Kind mit einer Schulbegleitung – pro Wochentag, mit einem
     oder mehreren Zeitfenstern. **Ganzer Tag** heißt: die Schulbegleitung begleitet das Kind
-    über den ganzen Stundenplan des Tages.
+    über den ganzen Stundenplan des Tages. Hat das Kind noch keinen Stundenplan, zeigt die App
+    dafür „Zeit nicht bekannt“.
 
     **Anlegen:** Im Reiter **Kalender** öffnet das **+** unter einem Tag die Auswahl;
     wählen Sie **Zuweisung**, die Schulbegleitung und – ohne **Ganzer Tag** – die Zeiten.
@@ -104,8 +113,8 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     - **Nur dieser Tag:** nur an diesem Datum, auch an einem vergangenen Tag. Ein so
       geänderter Tag ist gestrichelt umrandet; **Zurücksetzen** stellt wieder die
       wöchentliche Zuweisung her.
-    - **Ab diesem Datum:** an diesem Wochentag in allen folgenden Wochen (heute oder
-      später). Frühere Wochen und die anderen Wochentage bleiben, wie sie sind. Ist ab einem
+    - **Ab diesem Datum:** an diesem Wochentag in allen folgenden Wochen, auch ab einem
+      vergangenen Tag. Frühere Wochen und die anderen Wochentage bleiben, wie sie sind. Ist ab einem
       späteren Datum bereits eine andere Zuweisung geplant, weist das Fenster darauf hin – sie
       wird ersetzt.
 
@@ -117,6 +126,9 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     nichts geprüft. In den Schulferien ist nichts geplant: Der Tageskopf zeigt dort weder
     Zuweisungen, Vertretungen noch Krankheitstage, und es gibt kein **+**.
 
+    Zeiten enden nach ihrem Beginn: Ein Zeitfenster wie 22:00–02:00 oder 08:00–08:00 wird
+    nicht gespeichert, bei einer Zuweisung wie im Stundenplan.
+
     Die Zuweisungen anderer Schulbegleitungen des Kindes bleiben dabei unverändert. Eine
     Schulbegleitung kann für ein Kind nur an den Tagen Einträge erfassen, an denen sie ihm
     zugewiesen ist (oder es vertritt).
@@ -127,10 +139,16 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
 
     **Wochenstundenplan (für alle Wochen):** Im Reiter **Kalender** öffnet
     **Wochenstundenplan** ein Fenster mit den Blöcken je Wochentag. Wählen Sie **Gültig
-    ab** (heute oder später): Ab diesem Datum gilt der neue Plan für alle Wochen, frühere
+    ab**, auch ein vergangenes Datum: Ab diesem Datum gilt der neue Plan für alle Wochen, frühere
     Wochen behalten ihren bisherigen Stundenplan. Ist ab diesem oder einem späteren Datum
     bereits ein anderer Plan hinterlegt, weist das Fenster darauf hin – er wird beim Speichern
-    ersetzt. Vergangene Tage ändern Sie einzeln im Kalender.
+    ersetzt.
+
+    **Übergebene Monate sind gesperrt:** Hat eine Schulbegleitung einen Monat schon an die
+    Lehrkraft übergeben, bleibt ihr Plan in diesem Monat, wie er war. Eine Änderung am
+    Stundenplan, an einer Zuweisung oder einer Vertretung, die ihn ändern würde, wird nicht
+    gespeichert; die Meldung nennt die Person und den Monat. Wählen Sie dann ein späteres
+    Datum.
 
     **Einzelner Tag:** Im Kalender selbst ändern Sie den Stundenplan nur für einen Tag –
     Block anlegen (klicken und ziehen), verschieben oder löschen. Die Tage davor und danach
@@ -141,22 +159,28 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     krank ist, ist kein Einsatz geplant – der Stundenplan ist dort ausgeblendet und lässt sich
     nicht ändern.
 
-    Vertretungen passen ihre Zeiten automatisch an, wenn sich Stundenplan oder Zuweisung
-    an ihrem Datum ändern.
+    Vertretungen folgen automatisch, wenn sich Stundenplan oder Zuweisung an ihrem Datum
+    ändern. Gäbe es danach für eine Vertretung nichts mehr zu vertreten, nennt die App sie und
+    fragt vor dem Speichern nach. Speichern Sie trotzdem, bleibt die Vertretung stehen und
+    erscheint grau.
   </Accordion>
   <Accordion title="Vertretungen">
     Eine Vertretung ersetzt an einem Tag **eine** Schulbegleitung, meist weil sie krank ist.
     Im Reiter **Kalender** öffnet das **+** unter dem Tag die Auswahl; wählen Sie
     **Vertretung**, dann, **wer vertreten wird** (krank gemeldete sind markiert und stehen
-    vorne), und **wer vertritt**. Die Vertretung übernimmt die Zeiten der vertretenen
+    vorne), und **wer vertritt**. **Die ganze Zeit** übernimmt alle Zeiten der vertretenen
     Schulbegleitung innerhalb des Stundenplans – das Fenster zeigt sie vorab. Liegt die
     Zuweisung an diesem Tag außerhalb des Stundenplans, gibt es nichts zu vertreten.
 
-    Je vertretener Schulbegleitung gibt es pro Tag eine Vertretung; wer schon vertreten wird,
-    ist ausgegraut. Im Tageskopf ist die vertretene Schulbegleitung durchgestrichen, die
-    Vertretung steht in Orange daneben. Ein Klick darauf zeigt, wen sie vertritt, und lässt
-    Sie die vertretende Person wechseln oder die Vertretung löschen. Ältere Vertretungen ohne
-    vertretene Person gelten für alle an diesem Tag Zugewiesenen.
+    **Nur einen Teil vertreten:** Entfernen Sie den Haken bei **Die ganze Zeit** und geben Sie
+    **Von** und **Bis** an. Die vertretene Schulbegleitung ist dann für den Rest weiter
+    eingeplant. So können sich auch zwei Personen einen Tag teilen: eine von 08:00 bis 10:00,
+    die andere von 10:00 bis 12:00. Für dieselbe Zeit gibt es nur eine Vertretung.
+
+    Wer schon ganz vertreten wird, ist ausgegraut. Im Tageskopf ist diese Schulbegleitung
+    durchgestrichen, die Vertretung steht in Orange daneben. Ein Klick darauf zeigt, wen sie
+    vertritt, und lässt Sie die vertretende Person und die Zeit ändern oder die Vertretung
+    löschen.
   </Accordion>
   <Accordion title="Fehlzeiten">
     Krankheits- und Abwesenheitstage. Diese können Schulbegleitungen selbst melden – die
@@ -218,13 +242,13 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
 
     Unter **Mitarbeiter** ist schon die Schulbegleitung ausgewählt, die laut Plan des Kindes
     an dem Tag des Eintrags eingeteilt ist: Ist für diesen Tag eine Vertretung eingetragen,
-    die vertretende Person, sonst die Schulbegleitung, die dem Kind an diesem Wochentag
+    die vertretende Person, sonst die Schulbegleitung, die dem Kind an diesem Tag
     zugewiesen ist. Sind an dem Tag mehrere Personen eingeteilt, zum Beispiel vormittags und
-    nachmittags verschiedene, ist niemand ausgewählt. Ist an dem Tag niemand eingeteilt,
+    nachmittags verschiedene oder eine Vertretung nur für einen Teil des Tages, ist niemand
+    ausgewählt. Ist an dem Tag niemand eingeteilt,
     wird die Schulbegleitung ausgewählt, wenn das Kind nur eine hat. Eine Schulbegleitung mit
-    offener Einladung wird nie vorausgewählt. Die Vorauswahl folgt dem aktuellen Plan des
-    Kindes, auch für frühere Tage. Prüfen Sie bei einem Eintrag für einen früheren Tag deshalb
-    die Person, zum Beispiel wenn die Schulbegleitung seitdem gewechselt hat. Die
+    offener Einladung wird nie vorausgewählt. Die Vorauswahl folgt dem Plan des Tages, auch
+    bei früheren Tagen. Die
     Schulbegleitungen eines Pools werden nicht vorausgewählt, weil ein Pool mehrere hat: Bei
     einem Kind im Pool ist nur dann jemand ausgewählt, wenn das Kind eigene Zuweisungen oder
     Vertretungen hat. Die Uhrzeiten füllen Sie selbst aus.
@@ -290,6 +314,25 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
   </Accordion>
 </AccordionGroup>
 
+<Note>
+  Ändern oder löschen Sie im Kalender etwas, das inzwischen gelöscht wurde – in einem
+  anderen Tab oder von einer anderen Person der Verwaltung –, wird nichts geändert, und die
+  App sagt, was fehlt, zum Beispiel „Vertretung nicht gefunden. Bitte die Ansicht neu
+  laden." Das gilt für Krankheitstage und Vertretungen.
+
+  Legen Sie einen Einsatz oder eine Vertretung an oder geben Sie eine Vertretung einer
+  anderen Schulbegleitung, und wurde diese inzwischen gelöscht, erscheint „Der ausgewählte
+  Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden." Wurde das Kind selbst
+  inzwischen gelöscht, erscheint beim Anlegen eines Einsatzes, einer Vertretung, eines
+  Stundenplan-Eintrags, eines Krankheitstags oder eines Arbeitseintrags „Kind nicht
+  gefunden." Laden Sie die Seite dann neu.
+
+  Das gilt auch für die Stammdaten: Legen Sie ein Kind an oder ändern Sie es, und wurde
+  die gewählte Schule oder der Kostenträger inzwischen gelöscht, erscheint „Schule nicht
+  gefunden." bzw. „Kostenträger nicht gefunden.", und es wird nichts gespeichert. Wurde
+  das Kind selbst inzwischen gelöscht, erscheint „Kind nicht gefunden."
+</Note>
+
 ## Datenauskunft exportieren (nur Hauptadmin)
 
 Für eine Auskunft nach Art. 15 DSGVO (bzw. eine Kopie nach Art. 20 DSGVO) über ein Kind
@@ -316,8 +359,8 @@ vermerkt. Die Schaltfläche sehen nur Hauptadmins.
 zeigt, was mit dem Kind geschieht:
 
 - **Mit dem Kind werden gelöscht:** seine Zuweisungen, Stundenplan-Einträge, Krankheitstage
-  und geplanten Vertretungen, jeweils mit ihrer Anzahl. Eine Vertretung zählt einmal je
-  Schulbegleitung und Tag, auch wenn sie mehrere Zeitblöcke hat.
+  und geplanten Vertretungen, jeweils mit ihrer Anzahl. Teilen sich zwei Vertretungen einen
+  Tag, zählen beide.
 - **Bleiben gespeichert, gehören danach aber zu keinem Kind mehr:** die Einträge des Kindes
   (auch gelöschte, mit ihren Unterschriften) und die Anträge auf Vertretung oder indirekte
   Leistung, die ihm zugeordnet sind. In der Historie des Kindes und in einem Einsatznachweis

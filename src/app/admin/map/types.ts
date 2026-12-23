@@ -1,8 +1,6 @@
 export type MapAssistant = {
   profileId: string;
   name: string;
-  startTime: string;
-  endTime: string;
 };
 
 export type MapChild = {

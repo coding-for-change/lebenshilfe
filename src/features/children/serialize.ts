@@ -12,8 +12,9 @@ export type SerializedAssignment = {
   userId: string | null;
   userName: string;
   weekday: number;
-  startTime: string;
-  endTime: string;
+  /** Both null = "Ganzer Tag": the whole Stundenplan of the day. */
+  startTime: string | null;
+  endTime: string | null;
   /** "day" = changed for this date only, "plan" = the weekly Zuweisung. */
   source: "day" | "plan";
 };
@@ -53,12 +54,13 @@ export type SerializedVertretung = {
   // with the Vertretung; the picker uses substituteProfileId instead.
   substituteUserId: string | null;
   substituteUserName: string;
-  /** Whom it replaces; null = everyone assigned that day (older data). */
-  replacedProfileId: string | null;
-  replacedUserName: string | null;
+  /** Whom it replaces. */
+  replacedProfileId: string;
+  replacedUserName: string;
   date: string; // YYYY-MM-DD
-  startTime: string;
-  endTime: string;
+  /** Both null = all of the replaced person's time that day. */
+  startTime: string | null;
+  endTime: string | null;
 };
 
 export type SerializedWorkEvent = {
@@ -75,6 +77,11 @@ export type SerializedWorkEvent = {
    */
   kind: "work" | "indirect";
   userName: string;
+  /**
+   * A Vertretung the Schulbegleiter reported themselves: not planned, but it
+   * counts as cover for its own times.
+   */
+  reported: boolean;
   /** Signed by the Schulbegleiter; false = entered by the Verwaltung. */
   signed: boolean;
   /** Begründung / Notiz of the entry. */
@@ -131,7 +138,7 @@ export type SerializedChild = {
   pool: { id: string; name: string } | null;
   /** Zuweisungen per Schulbegleiter; `assignmentsOn` resolves a date. */
   assignmentSources: SerializedAssignmentSource[];
-  /** Weekly Stundenplan versions ("gültig ab"), oldest first. */
+  /** Stundenplan versions per weekday ("gültig ab"), oldest first. */
   schedulePlans: PlanVersion[];
   /** Dates with their own Stundenplan (replacing the weekly plan). */
   scheduleDays: DayOverride[];
@@ -184,10 +191,10 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
     assignmentSources: serializeAssignmentSources(c),
     schedulePlans: c.schedulePlans.map((p) => ({
       id: p.id,
+      weekday: p.weekday,
       validFrom: formatIsoDateUtc(p.validFrom),
       blocks: p.blocks.map((b) => ({
         id: b.id,
-        weekday: b.weekday,
         startTime: b.startTime,
         endTime: b.endTime,
       })),
@@ -212,7 +219,7 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
       substituteUserId: v.substituteProfile.userId,
       substituteUserName: v.substituteProfile.name,
       replacedProfileId: v.replacedProfileId,
-      replacedUserName: v.replacedProfile?.name ?? null,
+      replacedUserName: v.replacedProfile.name,
       date: formatIsoDateUtc(v.date),
       startTime: v.startTime,
       endTime: v.endTime,
@@ -247,10 +254,10 @@ function serializeAssignmentSources(
   for (const p of c.assignmentPlans) {
     sourceOf(p.profile).versions.push({
       id: p.id,
+      weekday: p.weekday,
       validFrom: formatIsoDateUtc(p.validFrom),
       blocks: p.blocks.map((b) => ({
         id: b.id,
-        weekday: b.weekday,
         startTime: b.startTime,
         endTime: b.endTime,
       })),

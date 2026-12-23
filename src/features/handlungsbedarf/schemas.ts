@@ -22,8 +22,7 @@ export type ProblemFlag =
 
 /**
  * Krankheit: SB is sick on a date but a child they are assigned to that
- * date has no ChildVertretung replacing them (or an older one replacing
- * everyone).
+ * date still has some of their time left that no Vertretung covers.
  */
 export type SbSickNoSubstituteFlag = {
   kind: "SB_SICK_NO_SUBSTITUTE";
@@ -31,6 +30,8 @@ export type SbSickNoSubstituteFlag = {
   date: string;
   sbUserId: string;
   sbName: string;
+  /** Whom "Vertretung eintragen" replaces. */
+  sbProfileId: string;
   childId: string;
   childName: string;
 };
@@ -63,7 +64,7 @@ export type ChildAbsentInfoFlag = {
 };
 
 /**
- * Krankheit: a ChildVertretung points at a substitute who is themselves SICK
+ * Krankheit: a Vertretung points at a substitute who is themselves SICK
  * on that date — the substitute can't actually cover the slot.
  */
 export type SubstituteAlsoSickFlag = {
@@ -73,14 +74,20 @@ export type SubstituteAlsoSickFlag = {
   childName: string;
   substituteUserId: string;
   substituteName: string;
+  /** The Vertretung, for "Vertretung ändern": whom it replaces and when. */
+  vertretungId: string;
+  replacedProfileId: string;
+  replacedName: string;
+  startTime: string | null;
+  endTime: string | null;
 };
 
 /**
- * Weiterer Fall: a Schedule block with no SB on its weekday (no
- * ChildAssignment), one item per block. `dates` are its open dates in the
- * period: today or later (never a past day), at most 365 days ahead, on its
- * weekday, not in the school's holidays and without a ChildVertretung for the
- * child that day.
+ * Weiterer Fall: time of a Stundenplan block that nobody is assigned to, one
+ * item per weekday and open time (the whole block, or the part a Zuweisung or
+ * Vertretung leaves open). `dates` are its open dates in the period: today or
+ * later (never a past day), at most 365 days ahead, not in the school's
+ * holidays.
  */
 export type ScheduleBlockUnassignedFlag = {
   kind: "SCHEDULE_BLOCK_UNASSIGNED";

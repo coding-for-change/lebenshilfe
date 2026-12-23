@@ -84,13 +84,14 @@ export type VertretungDay = {
   date: string; // YYYY-MM-DD
   childId: string;
   childName: string;
-  startTime: string;
-  endTime: string;
+  /** Both null when the time is not known (see `hasKnownTime`). */
+  startTime: string | null;
+  endTime: string | null;
   vorviertelstunde: boolean;
   nachviertelstunde: boolean;
-  /** When set, this Vertretung was created by the SB via free-text (auto-matched
-   *  or admin-resolved). The id points at the originating PendingVertretungRequest
-   *  so the SB can fully undo it from the dashboard. */
+  /** When set, the SB reported this Vertretung by the child's name: it is
+   *  their entry, not a plan. The id is the request the entry came from, so
+   *  the SB can undo it. */
   sbRequestId?: string | null;
 };
 
@@ -117,6 +118,12 @@ export type PendingIndirectRequestItem = {
 type Props = {
   /** Today's Berlin date (YYYY-MM-DD) when the server rendered the page. */
   today: string;
+  /**
+   * The first day whose entries `events` holds (YYYY-MM-DD): the page loads
+   * the months around today (loadedRange). A month before it is not offered
+   * for the hand-over, whose dialog could not show its entries (#524).
+   */
+  loadedFrom: string;
   currentUser: { id: string; name: string; email: string };
   assignedChildren: ChildOption[];
   events: EventWithChild[];
@@ -171,6 +178,7 @@ function startOfMonthUtc(date: Date): Date {
 
 export function SchoolAssistantApp({
   today: serverToday,
+  loadedFrom,
   currentUser,
   assignedChildren,
   events,
@@ -311,6 +319,7 @@ export function SchoolAssistantApp({
             onViewDateChange={setMonthViewDate}
             onSelectDay={jumpToDay}
             events={events}
+            loadedFrom={parseIsoDate(loadedFrom)}
             lockedMonths={lockedMonths}
             childSchoolHolidays={childSchoolHolidays}
             substituteOn={substituteOn}

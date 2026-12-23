@@ -235,45 +235,47 @@ export async function createChild(
   });
 }
 
+/** What a test can set about a block of a weekly plan. */
+type PlanBlockData = {
+  id?: string;
+  startTime?: string;
+  endTime?: string;
+  createdAt?: Date;
+};
+
+/** Block columns of a Zuweisung; both times null = the whole Stundenplan. */
+type WindowData = Omit<PlanBlockData, "startTime" | "endTime"> & {
+  startTime?: string | null;
+  endTime?: string | null;
+};
+
 /**
  * Assigns a Schulbegleiter to a child on a weekday (Mon = 0), in their first
- * Zuweisung version (valid from 2000-01-01, created if needed). Defaults:
- * 08:00-12:00. The app always sets the times; 08:00-12:00 matches the other
- * factories, so a Vertretung made with defaults covers the assignment as the
- * app's would (it copies the assignment's times). The schema's own default
- * would be 08:00-14:00.
+ * Zuweisung version for it (valid from 2000-01-01, created if needed).
+ * Defaults: 08:00-12:00, like the other factories. Returns the block with its
+ * child, Schulbegleiter and weekday.
  */
 export async function assign(
   childId: string,
   profileId: string,
   weekday = 0,
-  overrides: Omit<
-    Partial<Prisma.ChildAssignmentUncheckedCreateInput>,
-    "childId" | "profileId" | "weekday"
-  > = {},
+  overrides: WindowData = {},
 ) {
+  const key = { childId, profileId, weekday, validFrom: FIRST_VERSION };
   const plan = await prisma.assignmentPlan.upsert({
-    where: {
-      childId_profileId_validFrom: {
-        childId,
-        profileId,
-        validFrom: FIRST_VERSION,
-      },
-    },
-    create: { childId, profileId, validFrom: FIRST_VERSION },
+    where: { childId_profileId_weekday_validFrom: key },
+    create: key,
     update: {},
   });
-  return prisma.childAssignment.create({
+  const block = await prisma.assignmentPlanBlock.create({
     data: {
       planId: plan.id,
-      childId,
-      profileId,
-      weekday,
       startTime: "08:00",
       endTime: "12:00",
       ...overrides,
     },
   });
+  return { ...block, childId, profileId, weekday };
 }
 
 /** What createEntry and signedEntry take: any Event column, and the user. */
@@ -528,43 +530,30 @@ export async function createWorkshop(
 }
 
 /**
- * One block of a child's weekly Stundenplan (Schedule). Defaults: Monday
- * (weekday 0, Mon = 0 … Sun = 6), 08:00-12:00, in the child's plan version
- * valid from 2000-01-01 (created on first use, like the migration does for
- * existing data), so it applies to every test date. Pass `planId` to put it
- * into another version.
+ * One block of a child's Stundenplan. Defaults: Monday (weekday 0, Mon = 0 …
+ * Sun = 6), 08:00-12:00, in the weekday's version valid from 2000-01-01
+ * (created on first use, like the migration does for existing data), so it
+ * applies to every test date. Returns the block with its child and weekday.
  */
 export async function createSchedule(
   childId: string,
-  overrides: Omit<Partial<Prisma.ScheduleUncheckedCreateInput>, "childId"> = {},
+  { weekday = 0, ...overrides }: PlanBlockData & { weekday?: number } = {},
 ) {
-  const planId =
-    overrides.planId ??
-    (
-      await prisma.schedulePlan.upsert({
-        where: {
-          childId_validFrom: {
-            childId,
-            validFrom: FIRST_VERSION,
-          },
-        },
-        create: {
-          childId,
-          validFrom: FIRST_VERSION,
-        },
-        update: {},
-      })
-    ).id;
-  return prisma.schedule.create({
+  const key = { childId, weekday, validFrom: FIRST_VERSION };
+  const plan = await prisma.schedulePlan.upsert({
+    where: { childId_weekday_validFrom: key },
+    create: key,
+    update: {},
+  });
+  const block = await prisma.schedulePlanBlock.create({
     data: {
-      childId,
-      weekday: 0,
+      planId: plan.id,
       startTime: "08:00",
       endTime: "12:00",
       ...overrides,
-      planId,
     },
   });
+  return { ...block, childId, weekday };
 }
 
 /**
@@ -588,29 +577,49 @@ export async function createAbsence(
 }
 
 /**
- * A planned Vertretung (ChildVertretung): the Schulbegleiter with
- * substituteProfileId covers the child on one day. Defaults: 2026-11-02,
- * 08:00-12:00.
+ * A planned Vertretung: substituteProfileId covers for replacedProfileId with
+ * the child on one day. Defaults: 2026-11-02, 08:00-12:00 (pass startTime and
+ * endTime null for all of the replaced person's time).
+ *
+ * Without replacedProfileId it replaces a new Schulbegleiter who has a
+ * Zuweisung with the child on that date only, for the whole Stundenplan. With
+ * one, their Zuweisung is up to the test (assign()): without it the
+ * Vertretung covers nothing, as after a removed Zuweisung.
  */
 export async function createVertretung(
   childId: string,
   substituteProfileId: string,
   {
     date,
+    replacedProfileId,
     ...overrides
   }: Omit<
-    Partial<Prisma.ChildVertretungUncheckedCreateInput>,
+    Partial<Prisma.VertretungUncheckedCreateInput>,
     "childId" | "substituteProfileId" | "date"
   > & { date?: DateInput } = {},
 ) {
-  return prisma.childVertretung.create({
+  const day = dateOnly(date ?? DEFAULT_DAY);
+  if (!replacedProfileId) {
+    const { profile } = await createSchoolAssistant();
+    await prisma.assignmentDay.create({
+      data: {
+        childId,
+        profileId: profile.id,
+        date: day,
+        blocks: { create: { startTime: null, endTime: null } },
+      },
+    });
+    replacedProfileId = profile.id;
+  }
+  return prisma.vertretung.create({
     data: {
       childId,
       substituteProfileId,
+      replacedProfileId,
       startTime: "08:00",
       endTime: "12:00",
       ...overrides,
-      date: dateOnly(date ?? DEFAULT_DAY),
+      date: day,
     },
   });
 }
@@ -735,6 +744,12 @@ export interface HeldLocks {
     count: number,
     stop?: { done: () => boolean; settled: Promise<unknown> },
   ): Promise<boolean>;
+  /**
+   * Runs `fn` in the held transaction, while it still holds the locks: the
+   * next step of a writer whose first lock is held, for example the insert
+   * that follows an admin's child lock.
+   */
+  run<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T>;
   /** Commits the transaction, which releases the locks. */
   release(): Promise<void>;
 }
@@ -760,8 +775,10 @@ export async function holdLocks(
   const released = new Promise<void>((resolve) => (release = resolve));
   let held!: (thread: bigint) => void;
   const holding = new Promise<bigint>((resolve) => (held = resolve));
+  let heldTx!: Prisma.TransactionClient;
   const holder = prisma.$transaction(
     async (tx) => {
+      heldTx = tx;
       await hold(tx);
       const [{ thread }] = await tx.$queryRaw<{ thread: bigint }[]>`
         SELECT PS_CURRENT_THREAD_ID() AS thread`;
@@ -803,6 +820,9 @@ export async function holdLocks(
         );
         await (stop ? Promise.race([pause, stop.settled]) : pause);
       }
+    },
+    run(fn) {
+      return fn(heldTx);
     },
     async release() {
       release();
@@ -890,6 +910,41 @@ export async function shownEntries(ids: string[]) {
   const entries = [];
   for (const id of ids) entries.push({ id, version: await shownVersion(id) });
   return entries;
+}
+
+/**
+ * The user's live entries of the month as the hand-over dialog counts and
+ * sends them (#524): each with its version now (shownVersion). Put it into
+ * the hand-over's input right before the hand-over.
+ */
+export async function shownMonth(userId: string, year: number, month: number) {
+  const entries = await prisma.event.findMany({
+    where: {
+      userId,
+      deleted: false,
+      date: {
+        gte: new Date(Date.UTC(year, month - 1, 1)),
+        lt: new Date(Date.UTC(year, month, 1)),
+      },
+    },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  return shownEntries(entries.map((entry) => entry.id));
+}
+
+/**
+ * The hand-over's input with the month's entries as the dialog shows and
+ * sends them (shownMonth): a hand-over of the month as it is now.
+ */
+export async function asShown<T extends { year: number; month: number }>(
+  userId: string,
+  input: T,
+) {
+  return {
+    ...input,
+    entries: await shownMonth(userId, input.year, input.month),
+  };
 }
 
 export async function auditRecords(where: Prisma.AuditLogWhereInput = {}) {

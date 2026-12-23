@@ -4,39 +4,37 @@
  * A child's Stundenplan for a date is:
  * 1. the ScheduleDay of that date, if one exists (it replaces the whole day;
  *    no blocks = no school that day);
- * 2. otherwise the weekly plan version with the latest `validFrom` <= date,
- *    filtered to the date's weekday;
+ * 2. otherwise the version of the date's weekday with the latest `validFrom`
+ *    <= date. Each weekday has versions of its own, so a change of the Monday
+ *    leaves a planned change of the Tuesday alone;
  * 3. otherwise nothing.
+ *
+ * Zuweisungen resolve the same way (`@/lib/assignments`).
  *
  * Dates are ISO strings (YYYY-MM-DD), weekdays Mon=0..Sun=6, times "HH:MM".
  */
 
-export type PlanBlock = {
+/** The blocks of one weekday, valid from a date until the weekday's next version. */
+export type PlanVersion<B = DayBlock> = {
   id: string;
   weekday: number;
-  startTime: string;
-  endTime: string;
-};
-
-export type PlanVersion = {
-  id: string;
   validFrom: string; // YYYY-MM-DD
-  blocks: PlanBlock[];
+  blocks: B[];
 };
 
 export type DayBlock = { id: string; startTime: string; endTime: string };
 
-export type DayOverride = {
+export type DayOverride<B = DayBlock> = {
   date: string; // YYYY-MM-DD
-  blocks: DayBlock[];
+  blocks: B[];
 };
 
-export type ResolvedDay = {
-  blocks: DayBlock[];
+export type ResolvedDay<B = DayBlock> = {
+  blocks: B[];
   /** "day" = changed for this date only, "plan" = from the weekly plan. */
   source: "day" | "plan";
-  /** The weekly plan version in effect on this date (also for "day"). */
-  plan: PlanVersion | null;
+  /** Whether a version of any weekday is in effect on this date. */
+  planned: boolean;
 };
 
 /** Mon=0..Sun=6 of an ISO date. */
@@ -44,28 +42,52 @@ export function weekdayOfIso(dateIso: string): number {
   return (new Date(`${dateIso}T00:00:00.000Z`).getUTCDay() + 6) % 7;
 }
 
-/** The weekly plan version in effect on a date (latest validFrom <= date). */
-export function planForDate(
-  versions: PlanVersion[],
+/** The version of one weekday in effect on a date (latest validFrom <= date). */
+export function versionInEffect<B>(
+  versions: PlanVersion<B>[],
+  weekday: number,
   dateIso: string,
-): PlanVersion | null {
-  let best: PlanVersion | null = null;
+): PlanVersion<B> | null {
+  let best: PlanVersion<B> | null = null;
   for (const v of versions) {
-    if (v.validFrom > dateIso) continue;
+    if (v.weekday !== weekday || v.validFrom > dateIso) continue;
     if (!best || v.validFrom > best.validFrom) best = v;
   }
   return best;
 }
 
-const byStart = (a: { startTime: string }, b: { startTime: string }) =>
-  a.startTime.localeCompare(b.startTime);
+type BlockTimes = { startTime: string; endTime: string };
 
-export function resolveDay(
-  versions: PlanVersion[],
-  days: DayOverride[] | Map<string, DayOverride>,
+/** Whether two lists hold the same blocks, in any order. */
+export function sameBlocks(a: BlockTimes[], b: BlockTimes[]): boolean {
+  const key = (list: BlockTimes[]) =>
+    list
+      .map((x) => `${x.startTime}-${x.endTime}`)
+      .sort()
+      .join();
+  return key(a) === key(b);
+}
+
+/** Whether a version of any weekday is in effect on a date. */
+export function hasVersionOn(
+  versions: { validFrom: string }[],
   dateIso: string,
-): ResolvedDay {
-  const plan = planForDate(versions, dateIso);
+): boolean {
+  return versions.some((v) => v.validFrom <= dateIso);
+}
+
+/** By start; a block without times ("Ganzer Tag") first. */
+const byStart = (
+  a: { startTime: string | null },
+  b: { startTime: string | null },
+) => (a.startTime ?? "").localeCompare(b.startTime ?? "");
+
+export function resolveDay<B extends { startTime: string | null }>(
+  versions: PlanVersion<B>[],
+  days: DayOverride<B>[] | Map<string, DayOverride<B>>,
+  dateIso: string,
+): ResolvedDay<B> {
+  const planned = hasVersionOn(versions, dateIso);
   const override =
     days instanceof Map
       ? days.get(dateIso)
@@ -74,26 +96,26 @@ export function resolveDay(
     return {
       blocks: [...override.blocks].sort(byStart),
       source: "day",
-      plan,
+      planned,
     };
   }
-  const weekday = weekdayOfIso(dateIso);
+  const version = versionInEffect(versions, weekdayOfIso(dateIso), dateIso);
   return {
-    blocks: (plan?.blocks ?? [])
-      .filter((b) => b.weekday === weekday)
-      .map(({ id, startTime, endTime }) => ({ id, startTime, endTime }))
-      .sort(byStart),
+    blocks: [...(version?.blocks ?? [])].sort(byStart),
     source: "plan",
-    plan,
+    planned,
   };
 }
 
 /**
- * Whether a date has a Stundenplan at all (its own day or a weekly plan in
- * effect). A date that has one but no blocks means: no school that day.
+ * Whether a date has a Stundenplan at all (its own day, or a version of any
+ * weekday in effect). A date that has one but no blocks means: no school that day.
  */
-export function hasStundenplan(day: ResolvedDay): boolean {
-  return day.source === "day" || day.plan !== null;
+export function hasStundenplan(day: {
+  source: "day" | "plan";
+  planned: boolean;
+}): boolean {
+  return day.source === "day" || day.planned;
 }
 
 /** Every date from `fromIso` to `toIso` (inclusive). */

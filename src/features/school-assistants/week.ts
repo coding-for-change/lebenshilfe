@@ -1,26 +1,21 @@
 import {
   entryOnlyRanges,
   fillPlanBlock,
-  intersectSpans,
   overlaps,
-  toMin,
+  subtractSpans,
   type Fill,
   type Span,
 } from "@/lib/calendar-fill";
 import { pastUntilFor } from "@/lib/calendar-fill";
+import { TIME_UNKNOWN } from "@/lib/assignments";
 import { weekdayOfIso } from "@/lib/schedule";
 import type { SerializedSchoolAssistantWeek } from "./serialize";
 
 /**
  * Week model of the admin's read-only Stundenplan of one Schulbegleiter,
  * with the same look as the child calendar (`@/lib/calendar-fill`):
- * - planned: the child's Stundenplan of the date within the Schulbegleiter's
- *   Zuweisung windows, unless a Vertretung replaces them that day; plus the
- *   time of the Vertretungen they cover (its times within the Stundenplan).
- *   A date with a Stundenplan but no blocks has no school, so nothing is
- *   planned. Only when the child has no Stundenplan at all do the Zuweisung
- *   window / Vertretung times count (never the whole-day placeholder
- *   00:00–23:59);
+ * - planned: the time the shared cover rules (`@/lib/assignments`) give this
+ *   Schulbegleiter with each child, as assigned or as substitute;
  * - entries outside the planned time are separate red boxes.
  * Nothing is planned for a child on its holidays or sick days, or when
  * someone else covers it; those show as notes in the day header. When the
@@ -53,7 +48,7 @@ export type SbExtraBox = Span & {
 };
 
 export type SbNote = {
-  kind: "holiday" | "sick" | "replaced" | "self-sick";
+  kind: "holiday" | "sick" | "replaced" | "self-sick" | "time-unknown";
   text: string;
 };
 
@@ -67,30 +62,10 @@ export type SbDay = {
   tint: "holiday" | "sick" | null;
 };
 
-const WHOLE_DAY = { start: "00:00", end: "23:59" };
-
-/** The 00:00–23:59 placeholder of Zuweisungen/Vertretungen without times. */
-const isWholeDay = (s: Span) =>
-  s.start === WHOLE_DAY.start && s.end === WHOLE_DAY.end;
-
 function addDaysIso(iso: string, n: number): string {
   const d = new Date(`${iso}T00:00:00.000Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
-}
-
-/** Intersection of a block with a Zuweisung window, or null. */
-function clip(block: Span, window: Span): Span | null {
-  const s = Math.max(toMin(block.start), toMin(window.start));
-  const e = Math.min(toMin(block.end), toMin(window.end));
-  if (e <= s) return null;
-  return toMin(block.start) >= toMin(window.start) &&
-    toMin(block.end) <= toMin(window.end)
-    ? block
-    : {
-        start: s === toMin(block.start) ? block.start : window.start,
-        end: e === toMin(block.end) ? block.end : window.end,
-      };
 }
 
 export function buildSchoolAssistantWeek(
@@ -117,22 +92,14 @@ export function buildSchoolAssistantWeek(
     const reasons: ("holiday" | "sick" | "replaced" | "planned")[] = [];
 
     for (const child of data.children) {
-      const regular = child.slots.filter((s) => s.date === date);
-      const dayV = child.vertretungen.filter((v) => v.date === date);
-      const own = dayV.filter((v) => v.bySelf);
+      // Not planned with the child today: only entries may show, as entries
+      // without Stundenplan.
+      const planDay = child.days.find((d) => d.date === date);
       const holiday = child.holidays.find(
         (h) => date >= h.startDate && date <= h.endDate,
       );
       const absent = child.absenceDates.includes(date);
-      // Someone else's Vertretung for this Schulbegleiter (or, older data,
-      // for everyone assigned) takes over their Zuweisung that day.
-      const selfReplaced = dayV.some((v) => !v.bySelf && v.replacesSelf);
-      const replaced = regular.length > 0 && own.length === 0 && selfReplaced;
-      // Not involved today (no Zuweisung that date, no own Vertretung):
-      // only entries may show, as entries without Stundenplan.
-      const involved = regular.length > 0 || own.length > 0;
-
-      if (involved) {
+      if (planDay) {
         if (absent) {
           day.notes.push({ kind: "sick", text: `${child.name} krank` });
           reasons.push("sick");
@@ -142,7 +109,7 @@ export function buildSchoolAssistantWeek(
             text: `Ferien · ${child.name}`,
           });
           reasons.push("holiday");
-        } else if (replaced) {
+        } else if (planDay.replaced) {
           day.notes.push({
             kind: "replaced",
             text: `${child.name}: vertreten`,
@@ -150,44 +117,34 @@ export function buildSchoolAssistantWeek(
           reasons.push("replaced");
         } else {
           reasons.push("planned");
+          if (planDay.timeUnknown) {
+            day.notes.push({
+              kind: "time-unknown",
+              text: `${child.name}: ${TIME_UNKNOWN}`,
+            });
+          }
         }
       }
 
-      // Planned time for this child today. The child's Stundenplan of the
-      // date says WHEN; Zuweisung and Vertretung only say WHO. A date with a
-      // Stundenplan but no blocks has no school: nothing is planned.
-      const planned: (Span & { vertretung: boolean })[] = [];
-      if (involved && !absent && !holiday) {
-        const schedule = child.scheduleDays.find((d) => d.date === date);
-        const blocks = (schedule?.blocks ?? []).map((b) => ({
-          start: b.startTime,
-          end: b.endTime,
-        }));
-        if (!selfReplaced) {
-          for (const a of regular) {
-            const window = { start: a.startTime, end: a.endTime };
-            if (schedule) {
-              for (const b of blocks) {
-                const c = clip(b, window);
-                if (c) planned.push({ ...c, vertretung: false });
-              }
-            } else if (!isWholeDay(window)) {
-              // No Stundenplan at all: the Zuweisung's own window.
-              planned.push({ ...window, vertretung: false });
-            }
-          }
-        }
-        // Covering a Vertretung: its times within the Stundenplan of the
-        // date. Without any Stundenplan, its own times (not the whole-day
-        // placeholder).
-        const ownTimes = own.map((v) => ({
-          start: v.startTime,
-          end: v.endTime,
-        }));
-        const spans = schedule
-          ? intersectSpans(ownTimes, blocks)
-          : ownTimes.filter((v) => !isWholeDay(v));
-        for (const p of spans) planned.push({ ...p, vertretung: true });
+      const planned = planDay && !absent && !holiday ? planDay.planned : [];
+      // Someone else reported a Vertretung for part of the planned time: that
+      // part is covered, unless the Schulbegleiter recorded it as well.
+      const ownEntries = data.entries
+        .filter((e) => e.childId === child.id && e.date === date)
+        .map((e) => ({ start: e.startTime, end: e.endTime }));
+      const coveredByOthers = subtractSpans(
+        child.reported
+          .filter((r) => r.date === date)
+          .map((r) => ({ start: r.startTime, end: r.endTime })),
+        ownEntries,
+      );
+      const stillPlanned = planned.flatMap((p) =>
+        subtractSpans([{ start: p.start, end: p.end }], coveredByOthers).map(
+          (span) => ({ ...span, vertretung: p.vertretung }),
+        ),
+      );
+      if (planned.length > 0 && stillPlanned.length === 0) {
+        day.notes.push({ kind: "replaced", text: `${child.name}: vertreten` });
       }
 
       const entries: SbEntry[] = data.entries
@@ -200,7 +157,7 @@ export function buildSchoolAssistantWeek(
           note: e.note,
         }));
 
-      for (const p of planned) {
+      for (const p of stillPlanned) {
         const inBlock = entries.filter((e) => overlaps(e, p));
         day.planBoxes.push({
           key: `${child.id}:${p.start}`,
@@ -217,7 +174,7 @@ export function buildSchoolAssistantWeek(
         });
       }
       const childBoxes = day.planBoxes.filter((b) => b.childId === child.id);
-      for (const r of entryOnlyRanges(planned, entries)) {
+      for (const r of entryOnlyRanges(stillPlanned, entries)) {
         const rEntries = entries.filter((e) => overlaps(e, r));
         // Überstunden directly before/after a planned block of this child
         // join that box — one continuous Einsatz, no gap.

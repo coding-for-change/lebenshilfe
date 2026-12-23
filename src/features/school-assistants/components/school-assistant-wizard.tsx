@@ -1,7 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { WizardDialog } from "@/components/wizard-dialog";
@@ -68,6 +68,11 @@ function buildSubmitInput(value: WizardFormState): CreateSchoolAssistantInput {
   };
 }
 
+/**
+ * Starts empty when it mounts. Its parent gives it a new key each time it
+ * opens (useFreshDialog), so every opening starts afresh. The page loading
+ * its data again while the wizard is open (AutoRefresh) keeps what was typed.
+ */
 export function SchoolAssistantWizard({
   open,
   onOpenChange,
@@ -79,13 +84,6 @@ export function SchoolAssistantWizard({
   );
   const [errors, setErrors] = useState<WizardErrors>({});
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setStep(0);
-    setErrors({});
-    setForm(EMPTY_FORM(workshops));
-  }, [open, workshops]);
 
   const update = (patch: Partial<WizardFormState>) =>
     setForm((prev) => ({ ...prev, ...patch }));

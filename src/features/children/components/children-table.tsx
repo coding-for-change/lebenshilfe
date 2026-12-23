@@ -16,6 +16,7 @@ import { FlagCell, FlagChip } from "@/components/flag-cell";
 import { PageSection } from "@/components/page-section";
 import { RecordCard } from "@/components/record-card";
 import { SearchableTable } from "@/components/searchable-table";
+import { useFreshDialog } from "@/hooks/use-fresh-dialog";
 import { ChildRowActions } from "./child-row-actions";
 import { ChildWizard } from "./child-wizard";
 import { ChildDetailSheet } from "./child-detail-sheet";
@@ -53,7 +54,7 @@ export function ChildrenTable({
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const [wizardOpen, setWizardOpen] = useState(false);
+  const wizard = useFreshDialog();
   const [openChildId, setOpenChildId] = useState<string | null>(
     searchParams.get("childId"),
   );
@@ -146,7 +147,7 @@ export function ChildrenTable({
         action={
           <>
             <Button
-              onClick={() => setWizardOpen(true)}
+              onClick={wizard.show}
               size="icon"
               className="md:hidden"
               aria-label="Neues Kind anlegen"
@@ -154,7 +155,7 @@ export function ChildrenTable({
               <Plus />
             </Button>
             <Button
-              onClick={() => setWizardOpen(true)}
+              onClick={wizard.show}
               className="hidden md:inline-flex"
             >
               <Plus /> Neues Kind anlegen
@@ -258,8 +259,9 @@ export function ChildrenTable({
       </PageSection>
 
       <ChildWizard
-        open={wizardOpen}
-        onOpenChange={setWizardOpen}
+        key={wizard.key}
+        open={wizard.open}
+        onOpenChange={wizard.onOpenChange}
         costBearerOptions={allCostBearerOptions}
         onCostBearerCreated={(created) =>
           setExtraOptions((prev) =>

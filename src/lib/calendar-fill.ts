@@ -7,6 +7,8 @@
  * - "planMissing":    planned, assigned, time is over,
  *                     nothing recorded (Minusstunden)    → red / white stripes
  * - "planUnassigned": planned, nobody assigned           → transparent blue
+ * - "greyedOut":      planned, but the Schulbegleiter is sick
+ *                     (Schulbegleiter calendar only)     → grey
  * Recorded time outside the Stundenplan (Überstunden):
  * - "entryOnly":                                         → transparent red
  * It joins the Stundenplan box it touches; otherwise it is its own box.
@@ -19,13 +21,15 @@ export type FillKind =
   | "planAssigned"
   | "planMissing"
   | "planUnassigned"
-  | "entryOnly";
+  | "entryOnly"
+  | "greyedOut";
 
 export type Span = { start: string; end: string };
 
 /**
- * Why a whole day column is tinted: the child is sick, it is a school
- * holiday, or a Vertretung takes place.
+ * Why a whole day column is tinted: whose calendar it is (the child or the
+ * Schulbegleiter) is sick, it is a school holiday, or a Vertretung takes
+ * place.
  */
 export type DayTint = "sick" | "holiday" | "vertretung";
 export type Fill = Span & { kind: FillKind };

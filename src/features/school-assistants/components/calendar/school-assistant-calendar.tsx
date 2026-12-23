@@ -45,6 +45,7 @@ import {
   EntryOnlyBox,
   FILL_CLASSES,
   FillLayer,
+  GREYED_OUT_FRAME,
   PLAN_FRAME,
   TINT_COLUMN,
   TINT_HEADER,
@@ -67,14 +68,25 @@ const HOURS = Array.from(
   (_, i) => START_HOUR + i,
 );
 
-// Same legend as the child calendar, worded for this view: "ohne Zuweisung"
-// only happens here when the Schulbegleiter is sick.
+// Same legend as the child calendar, worded for this view: it has no time
+// "ohne Zuweisung" but the greyed-out time of a sick day, and a red day is
+// the Schulbegleiter's sick day, not a child's.
 const SB_LEGEND = LEGEND_GROUPS.map((g) => ({
   ...g,
-  items: g.items.map((i) =>
-    i.label === "ohne Zuweisung" ? { ...i, label: "krank" } : i,
-  ),
+  items: g.items.map((i) => {
+    if (i.label === "ohne Zuweisung") {
+      return {
+        label: "entfällt (krank)",
+        swatch: cn(FILL_CLASSES.greyedOut, GREYED_OUT_FRAME),
+      };
+    }
+    return i.label === "Kind krank" ? { ...i, label: "krank" } : i;
+  }),
 }));
+
+/** The Schulbegleiter is sick that day and recorded none of the block. */
+const isGreyedOut = (box: SbPlanBox) =>
+  box.fills.every((f) => f.kind === "greyedOut");
 
 const NOTE_CLASSES: Record<SbNote["kind"], string> = {
   holiday: TINT_HEADER.holiday,
@@ -304,7 +316,9 @@ function SbPlanBlock({
           aria-label={`Stundenplan ${box.start}–${box.end}, ${box.childName}`}
           className={cn(
             "absolute z-10 flex flex-col overflow-hidden rounded bg-background text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            PLAN_FRAME,
+            isGreyedOut(box)
+              ? cn(GREYED_OUT_FRAME, "text-muted-foreground")
+              : PLAN_FRAME,
             box.vertretung && VERTRETUNG_MARK,
           )}
           style={slotStyle(ev)}
@@ -500,7 +514,14 @@ function MobileWeek({ days }: { days: SbDay[] }) {
               />
               <span className="flex h-1.5 items-center gap-0.5">
                 {d.planBoxes.length > 0 ? (
-                  <span className="size-1.5 rounded-full bg-sky-600" />
+                  <span
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      d.planBoxes.every(isGreyedOut)
+                        ? "bg-gray-400"
+                        : "bg-sky-600",
+                    )}
+                  />
                 ) : null}
                 {d.extraBoxes.length > 0 ? (
                   <span className="size-1.5 rounded-full bg-red-500" />
@@ -529,7 +550,9 @@ function MobileWeek({ days }: { days: SbDay[] }) {
               key={box.key}
               className={cn(
                 "flex gap-2 rounded-md p-2",
-                PLAN_FRAME,
+                isGreyedOut(box)
+                  ? cn(GREYED_OUT_FRAME, "text-muted-foreground")
+                  : PLAN_FRAME,
                 box.vertretung && VERTRETUNG_MARK,
               )}
             >

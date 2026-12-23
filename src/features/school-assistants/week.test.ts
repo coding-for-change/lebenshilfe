@@ -177,7 +177,7 @@ describe("buildSchoolAssistantWeek", () => {
       expect(days[0].tint).toBe("holiday");
     });
 
-    it("notes a sick child, and tints only when every child of the day is sick", () => {
+    it("only notes a sick child: the day is not red, even when every child is sick", () => {
       const days = week([
         child({ days: [plannedOn()], absenceDates: [MONDAY] }),
         child({
@@ -195,7 +195,10 @@ describe("buildSchoolAssistantWeek", () => {
       const allSick = week([
         child({ days: [plannedOn()], absenceDates: [MONDAY] }),
       ]);
-      expect(allSick[0].tint).toBe("sick");
+      expect(allSick[0].notes).toEqual([
+        { kind: "sick", text: "Lena Fischer krank" },
+      ]);
+      expect(allSick[0].tint).toBeNull();
     });
 
     it("notes when someone else covers all of their time that day", () => {
@@ -206,10 +209,39 @@ describe("buildSchoolAssistantWeek", () => {
       ]);
     });
 
-    it("keeps the blocks of a sick Schulbegleiter, without Zuweisung", () => {
+    it("keeps the blocks of a sick Schulbegleiter, greyed out on a red day", () => {
       const days = week([child({ days: [plannedOn()] })], [], [MONDAY]);
       expect(days[0].notes).toEqual([{ kind: "self-sick", text: "Krank" }]);
-      expect(fills(days)).toEqual(["planUnassigned 08:00-14:00"]);
+      expect(days[0].tint).toBe("sick");
+      expect(fills(days)).toEqual(["greyedOut 08:00-14:00"]);
+      expect(days[1].tint).toBeNull();
+    });
+
+    it("keeps the colour of time a sick Schulbegleiter recorded", () => {
+      const days = week(
+        [child({ days: [plannedOn()] })],
+        [entry(MONDAY, "08:00", "10:00")],
+        [MONDAY],
+      );
+      expect(fills(days)).toEqual([
+        "planEntry 08:00-10:00",
+        "greyedOut 10:00-14:00",
+      ]);
+    });
+
+    it("is red for a sick Schulbegleiter with nothing planned, or in the holidays", () => {
+      expect(week([], [], [MONDAY])[0].tint).toBe("sick");
+      const holidays = week(
+        [
+          child({
+            days: [plannedOn()],
+            holidays: [{ name: null, startDate: MONDAY, endDate: MONDAY }],
+          }),
+        ],
+        [],
+        [MONDAY],
+      );
+      expect(holidays[0].tint).toBe("sick");
     });
   });
 

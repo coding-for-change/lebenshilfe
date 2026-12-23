@@ -19,7 +19,8 @@ import type { SerializedSchoolAssistantWeek } from "./serialize";
  * - entries outside the planned time are separate red boxes.
  * Nothing is planned for a child on its holidays or sick days, or when
  * someone else covers it; those show as notes in the day header. When the
- * Schulbegleiter is sick, their blocks stay but without Zuweisung.
+ * Schulbegleiter is sick, the day is red and their blocks stay, greyed out;
+ * time they recorded all the same keeps its colour.
  */
 
 export type SbEntry = Span & {
@@ -58,7 +59,10 @@ export type SbDay = {
   planBoxes: SbPlanBox[];
   extraBoxes: SbExtraBox[];
   notes: SbNote[];
-  /** Column tint — only when it applies to every child of the day. */
+  /**
+   * Column tint: the Schulbegleiter is sick, or every child of the day has
+   * holidays. A sick child is only a note: there may be others that day.
+   */
   tint: "holiday" | "sick" | null;
 };
 
@@ -67,6 +71,12 @@ function addDaysIso(iso: string, n: number): string {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
+
+/** The planned time without an entry in grey; recorded time stays as it is. */
+const greyOutOpenTime = (fills: Fill[]): Fill[] =>
+  fills.map((f) =>
+    f.kind === "planUnassigned" ? { ...f, kind: "greyedOut" } : f,
+  );
 
 export function buildSchoolAssistantWeek(
   data: SerializedSchoolAssistantWeek,
@@ -167,8 +177,9 @@ export function buildSchoolAssistantWeek(
           childId: child.id,
           childName: child.name,
           schoolName: child.schoolName,
-          // The Schulbegleiter's own sick day: the block has no Zuweisung.
-          fills: fillPlanBlock(p, selfSick ? [] : [p], inBlock, pastUntil),
+          fills: selfSick
+            ? greyOutOpenTime(fillPlanBlock(p, [], inBlock))
+            : fillPlanBlock(p, [p], inBlock, pastUntil),
           entries: inBlock,
           vertretung: p.vertretung,
         });
@@ -205,10 +216,10 @@ export function buildSchoolAssistantWeek(
       }
     }
 
-    if (reasons.length > 0 && reasons.every((r) => r === "holiday")) {
-      day.tint = "holiday";
-    } else if (reasons.length > 0 && reasons.every((r) => r === "sick")) {
+    if (selfSick) {
       day.tint = "sick";
+    } else if (reasons.length > 0 && reasons.every((r) => r === "holiday")) {
+      day.tint = "holiday";
     }
     day.planBoxes.sort((a, b) => a.start.localeCompare(b.start));
     days.push(day);

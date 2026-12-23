@@ -379,11 +379,10 @@ describe("buildChildDay", () => {
     expect(d.planBoxes[0].alert).toBe(false);
   });
 
-  it("drops a sick Schulbegleiter, and names them in the day head", () => {
+  it("drops a sick Schulbegleiter", () => {
     const d = day({ sickUserIds: new Set(["u-anna"]) });
     expect(d.planBoxes[0].coverers).toEqual([]);
     expect(fills(d)).toEqual(["planUnassigned 08:00-12:00"]);
-    expect(d.sickCoverers).toEqual(["Anna"]);
   });
 
   it("drops a sick substitute too", () => {
@@ -392,7 +391,6 @@ describe("buildChildDay", () => {
       sickUserIds: new Set(["u-ben"]),
     });
     expect(d.planBoxes[0].coverers).toEqual([]);
-    expect(d.sickCoverers).toEqual(["Ben"]);
   });
 
   it("joins recorded time that runs on from a block into its box", () => {

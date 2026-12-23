@@ -83,8 +83,6 @@ export type ChildDay = {
   tint: DayTint;
   planBoxes: PlanBox[];
   extraBoxes: ExtraBox[];
-  /** Assigned Schulbegleiter reported sick that day (header note). */
-  sickCoverers: string[];
 };
 
 type Input = {
@@ -274,17 +272,6 @@ export function buildChildDay(input: Input): ChildDay {
       box.unassigned.length > 0;
   }
 
-  const sickCoverers = [
-    ...new Set([
-      ...input.assignments
-        .filter((a) => isSick(a.userId))
-        .map((a) => a.userName),
-      ...input.vertretungen
-        .filter((v) => isSick(v.substituteUserId))
-        .map((v) => v.substituteUserName),
-    ]),
-  ];
-
   // In the holidays a sick day does not matter: nothing is planned anyway.
   const tint: DayTint = input.holiday
     ? "holiday"
@@ -294,7 +281,7 @@ export function buildChildDay(input: Input): ChildDay {
         ? "vertretung"
         : null;
 
-  return { tint, planBoxes, extraBoxes, sickCoverers };
+  return { tint, planBoxes, extraBoxes };
 }
 
 /**

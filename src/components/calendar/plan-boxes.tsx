@@ -43,14 +43,16 @@ export const FILL_CLASSES: Record<FillKind, string> = {
     "bg-[repeating-linear-gradient(135deg,rgb(239_68_68/0.5)_0_6px,rgb(255_255_255/0.9)_6px_12px)]",
   planUnassigned: "bg-sky-500/15",
   entryOnly: "bg-red-500/25",
+  greyedOut: "bg-gray-400/40",
 };
 
 /** Frame of a Stundenplan block / an entry-only box. */
 export const PLAN_FRAME = "border border-sky-600/70";
+export const GREYED_OUT_FRAME = "border border-gray-400/70";
 export const ENTRY_ONLY_FRAME = "border border-red-500/60";
 export const VERTRETUNG_MARK = "border-l-4 border-l-orange-500";
 
-/** Day column tints: holidays green, child sick red, Vertretung orange. */
+/** Day column tints: holidays green, sick red, Vertretung orange. */
 export const TINT_HEADER: Record<NonNullable<DayTint>, string> = {
   holiday: "bg-emerald-600/20",
   sick: "bg-red-500/15",

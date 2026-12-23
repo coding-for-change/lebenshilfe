@@ -521,15 +521,6 @@ export function KinderWeekCalendar({
                       </button>
                     </div>
                   ) : null}
-                  {dayViews[weekday].view.sickCoverers.map((name) => (
-                    <div
-                      key={name}
-                      className="w-full truncate rounded bg-red-500/15 px-1 py-0.5 text-center text-[10px] font-medium text-red-900 dark:text-red-200"
-                      title={`${name} ist krank gemeldet – ohne Vertretung fehlt die Zuweisung.`}
-                    >
-                      {name} krank
-                    </div>
-                  ))}
                   {dayHoliday ? null : (
                     <DayQuickAddSection
                       isoDate={isoDate}

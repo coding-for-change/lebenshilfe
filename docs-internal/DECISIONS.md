@@ -1034,7 +1034,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-23 (decided by the developer)
 - **Decision:** `.github/dependabot.yml` has no `ignore:` rules. An update known to break the build leaves the weekly `minor-and-patch` group through `exclude-patterns`, so Dependabot proposes it as a pull request of its own, which stays open until its issue is fixed; then its pattern goes. Today these are eslint-config-next 16.5 ([#538]) and pino 10.4 ([#539]). Major updates such as TypeScript 7 are never in the group.
 - **Why:** An ignore rule also stops security updates for the package, and the app can't afford to miss one. A separate pull request keeps the update visible without holding back the rest of the group.
-- **Status:** Built in the dependency update that replaces [#508].
+- **Status:** Built in [#619], which replaces [#508].
 
 ### Reuse existing code instead of copying it
 
@@ -1229,3 +1229,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#595]: https://github.com/coding-for-change/lebenshilfe/pull/595
 [#596]: https://github.com/coding-for-change/lebenshilfe/pull/596
 [#599]: https://github.com/coding-for-change/lebenshilfe/pull/599
+[#619]: https://github.com/coding-for-change/lebenshilfe/pull/619

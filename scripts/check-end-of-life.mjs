@@ -1,9 +1,9 @@
 // Warns before the Node.js and the database release we run reach their end
 // of life (no more security fixes), and fails once they have.
-// .github/workflows/image.yml runs it in the weekly run on main, with the
-// versions the start test actually ran: Node from the built image, the
-// database from the throwaway database of production's server and release
-// series.
+// The composite action .github/actions/image-check runs it in the weekly and
+// manual runs of .github/workflows/image.yml, with the versions the start
+// test actually ran: Node from the built image, the database from the
+// throwaway database of production's server and release series.
 //
 //   node scripts/check-end-of-life.mjs --node <version> --database <version>
 //

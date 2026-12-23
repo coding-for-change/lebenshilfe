@@ -71,13 +71,33 @@ jobs:
         run: node scripts/check-runtime-versions.mjs
         shell: bash
 
-  # The image of the Dockerfile: built, checked for a package manager and its
-  # Prisma CLI, started the way production starts it and scanned. Its steps
-  # are in .github/workflows/image.yml, which also runs every week on main,
-  # so that the weekly run checks exactly what this job checks.
   docker-build:
+    # The image of the Dockerfile: built, checked for a package manager and
+    # its Prisma CLI, started the way production starts it and scanned. Its
+    # steps are the composite action .github/actions/image-check, which
+    # .github/workflows/image.yml also runs every week on main, so that the
+    # weekly run checks exactly what this job checks. A job of its own, not
+    # a call of a reusable workflow, so that its check keeps the name
+    # "Docker Image Build", which the branch rules require. (This comment
+    # sits inside the job: the guard hooks count comment lines above a job
+    # as the end of the job before it, here the frozen dependency-audit.)
     name: Docker Image Build
-    uses: ./.github/workflows/image.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # For the check scripts that the action runs; the Node of production
+      # (scripts/check-runtime-versions.mjs).
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Build, start and scan the image
+        uses: ./.github/actions/image-check
 
   test:
     name: Tests

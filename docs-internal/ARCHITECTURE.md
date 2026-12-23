@@ -173,7 +173,7 @@ Open exceptions, allowed for now:
 
 ## The container image (CI, `.github/workflows/image.yml`)
 
-The "Docker Image Build" job of `ci.yml` calls `.github/workflows/image.yml`, which also runs every Monday on main and can be started by hand. Its job builds the image of the `Dockerfile`, then:
+The "Docker Image Build" job of `ci.yml` calls `.github/workflows/image.yml`, which also runs every Monday on main and can be started by hand. Its job builds the image of the `Dockerfile`, checks that it has no package manager and can run its Prisma CLI (DECISIONS.md, "The runtime image carries no package manager"), then:
 
 1. **Starts it the way production does** (DECISIONS.md, "The image is started in CI the way production starts it"): its own start command against a throwaway Percona Server 8.4, with production's environment variables (test values) and health probe. It checks that every migration was applied, that the server answers, and that a stop signal ends it cleanly within 30 seconds.
 2. **Scans it** with Trivy, pinned by digest: the image, the base image as pinned in the `Dockerfile`'s last `FROM` line, and the image that tag names today. `scripts/check-image-scan.mjs` judges the findings and writes the job summary (DECISIONS.md, "The container image is scanned on every pull request and every week"). Accepted findings are in `.github/accepted-advisories.json`, under `"image"`.

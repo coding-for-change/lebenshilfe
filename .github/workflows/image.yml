@@ -1,0 +1,272 @@
+# The container image of the Dockerfile: built, started the way production
+# starts it, and scanned for known vulnerabilities. ci.yml's "Docker Image
+# Build" job calls this workflow on every pull request and every push to
+# main, so it counts towards "All required CI passed". It also runs every
+# Monday on main, so that findings and their deadlines show up in weeks
+# without a pull request, and it can be started by hand. A workflow of its
+# own, so that the frozen `on:` of ci.yml stays as it is and the weekly run
+# starts no tests.
+#
+# See "The container image is scanned on every pull request and every week"
+# and "The image is started in CI the way production starts it" in
+# docs-internal/DECISIONS.md, and "The container image" in
+# docs-internal/ARCHITECTURE.md.
+name: Image
+
+on:
+  workflow_call:
+  schedule:
+    # Mondays at 05:23 UTC. GitHub mails a failed scheduled run to whoever
+    # last changed this line.
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+# Reads the repository and nothing else. Trivy and the scripts read only
+# public sources: the image registries, Trivy's vulnerability database and
+# endoflife.date. No results are uploaded.
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build, start and scan the image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      IMAGE: lebenshilfe:ci
+      # Trivy's own container image, pinned by digest; no third-party action.
+      # Dependabot does not see images in commands, so update it by hand:
+      # docker buildx imagetools inspect aquasec/trivy:<version>
+      TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+
+    # The start test's throwaway database: production's server and release
+    # series (Percona Server 8.4, the image of docker-compose.yml), with test
+    # values only. GitHub starts the steps once it reports healthy.
+    services:
+      database:
+        image: percona/percona-server:8.4@sha256:b07e51c6f1875e52db619aca6cf2da877cadbc22185186396085ef51b3c657df
+        env:
+          MYSQL_ROOT_PASSWORD: start-test-root-password
+          MYSQL_DATABASE: lebenshilfe_start
+          MYSQL_USER: lebenshilfe
+          MYSQL_PASSWORD: start-test-password
+        # Over TCP: while the image initialises, it runs a temporary server
+        # without networking and then restarts, and a ping over the socket
+        # would already pass then.
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --protocol=tcp --user=root --password=start-test-root-password --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+    # Each step names its shell (bash, which GitHub runs with -e and
+    # pipefail).
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # For the two check scripts at the end. The Node of production, as
+      # every job of ci.yml (scripts/check-runtime-versions.mjs).
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      # Builds the image end to end, so the digest-pinned base images (and any
+      # Dockerfile change) are validated before merge: in particular this
+      # exercises Dependabot's weekly digest updates. The image is never
+      # pushed or deployed; the deploy builds its own, with its two build
+      # arguments, which change no package.
+      - name: Build Docker image
+        id: build
+        run: docker build -t "$IMAGE" .
+        shell: bash
+
+      # The runtime image carries no package manager (DECISIONS.md, "The
+      # runtime image carries no package manager"): fails when the built image
+      # has one, for example after a new base image.
+      - name: Check that the image has no package manager
+        run: |
+          docker run --rm --entrypoint sh "$IMAGE" -c '
+            found=""
+            for tool in npm npx corepack yarn yarnpkg pnpm pnpx; do
+              if command -v "$tool"; then found="$found $tool"; fi
+            done
+            if [ -n "$found" ]; then
+              echo "::error::The image has a package manager:$found"
+              exit 1
+            fi
+            echo "No package manager in the image."'
+        shell: bash
+
+      # The start command runs the Prisma CLI with node (Dockerfile CMD,
+      # checked by tests/unit/dockerfile.test.ts). Runs that same CLI inside
+      # the built image, so a CLI missing from the image fails here, not at
+      # the next deploy. The start test below runs it too, with
+      # `migrate deploy`.
+      - name: Check that the image can run its Prisma CLI
+        run: docker run --rm --entrypoint node "$IMAGE" node_modules/prisma/build/index.js --version
+        shell: bash
+
+      # --- The start test: the image as production starts it ---------------
+
+      # No command given, so the image runs its own: apply the pending
+      # migrations, then start the server. The environment variables that
+      # production sets, with test values (without the two that pair with
+      # the deploy's build arguments), and production's health probe:
+      # anything below 500 counts as up, after 40 seconds to start, six tries
+      # 10 seconds apart. The database is reachable by its service name on
+      # the job's network.
+      - name: Start the image as production does
+        env:
+          NETWORK: ${{ job.services.database.network }}
+        run: |
+          docker run --detach --name lebenshilfe-start \
+            --network "$NETWORK" \
+            --publish 127.0.0.1:3000:3000 \
+            --health-cmd "node -e \"fetch('http://127.0.0.1:3000/').then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))\"" \
+            --health-interval 10s --health-timeout 5s --health-retries 6 --health-start-period 40s \
+            --env NODE_ENV=production \
+            --env PORT=3000 \
+            --env HOSTNAME=0.0.0.0 \
+            --env LOG_PRETTY=false \
+            --env DATABASE_URL=mysql://lebenshilfe:start-test-password@database:3306/lebenshilfe_start \
+            --env BETTER_AUTH_URL=http://127.0.0.1:3000 \
+            --env NEXT_PUBLIC_APP_URL=http://127.0.0.1:3000 \
+            --env BETTER_AUTH_SECRET=start-test-secret-used-nowhere-else-0123456789 \
+            --env EMAIL_FROM=start-test@example.org \
+            --env RESEND_API_KEY= \
+            --env S3_ENDPOINT=http://127.0.0.1:9 \
+            --env S3_REGION=eu-central-1 \
+            --env S3_BUCKET=start-test \
+            --env S3_ACCESS_KEY_ID=start-test \
+            --env S3_SECRET_ACCESS_KEY=start-test \
+            "$IMAGE"
+        shell: bash
+
+      # As long as production waits (40 seconds of start, then six probes),
+      # with some room. A container that stops or turns unhealthy fails at
+      # once.
+      - name: Wait until the image is healthy
+        run: |
+          state=""
+          for _ in $(seq 1 60); do
+            state=$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' lebenshilfe-start)
+            case "$state" in
+              "running healthy")
+                echo "Healthy: the migrations ran and the server answers."
+                exit 0
+                ;;
+              "running starting") sleep 2 ;;
+              *) break ;;
+            esac
+          done
+          echo "::error::The image did not turn healthy (state: $state). Its log follows in a later step."
+          exit 1
+        shell: bash
+
+      # Production's probe, from outside the container. When production's
+      # healthcheck switches to GET /api/health (200 when its database
+      # answers), probe that instead.
+      - name: Check that the server answers
+        run: |
+          code=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 http://127.0.0.1:3000/) || code=000
+          echo "GET / answered $code."
+          if [ "$code" -eq 0 ] || [ "$code" -ge 500 ]; then
+            echo "::error::The server did not answer GET / below 500 (got $code)."
+            exit 1
+          fi
+        shell: bash
+
+      # Every folder of prisma/migrations must be applied: with a migration
+      # missing from the image, `prisma migrate deploy` would pass with fewer.
+      - name: Check that every migration was applied
+        env:
+          DATABASE: ${{ job.services.database.id }}
+        run: |
+          expected=$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort)
+          applied=$(docker exec --env MYSQL_PWD=start-test-root-password "$DATABASE" \
+            mysql --user=root --batch --skip-column-names \
+            --execute "SELECT migration_name FROM lebenshilfe_start._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL" | sort)
+          if [ "$applied" != "$expected" ]; then
+            echo "::error::The applied migrations differ from prisma/migrations (< expected, > applied):"
+            diff <(echo "$expected") <(echo "$applied") || true
+            exit 1
+          fi
+          echo "Applied all $(echo "$expected" | wc -l | tr -d ' ') migrations."
+        shell: bash
+
+      # Stopped the way production stops it: SIGTERM, then up to 30 seconds.
+      # Next.js ends with 143 after a clean stop on SIGTERM (0 is fine too);
+      # 137 means Docker had to kill it.
+      - name: Stop the image and check that it ends cleanly
+        run: |
+          docker stop -t 30 lebenshilfe-start
+          code=$(docker inspect --format '{{.State.ExitCode}}' lebenshilfe-start)
+          oom=$(docker inspect --format '{{.State.OOMKilled}}' lebenshilfe-start)
+          echo "Ended with exit code $code."
+          if { [ "$code" != 0 ] && [ "$code" != 143 ]; } || [ "$oom" = true ]; then
+            echo "::error::The image did not end cleanly on SIGTERM (exit code $code, killed for memory: $oom)."
+            exit 1
+          fi
+        shell: bash
+
+      # Test data only: the throwaway database, and no request but the probes.
+      - name: Show the log of the started image
+        if: ${{ failure() && steps.build.outcome == 'success' }}
+        run: docker logs lebenshilfe-start || true
+        shell: bash
+
+      # --- The scan ---------------------------------------------------------
+
+      # Trivy's JSON reports, every severity, known vulnerabilities only, of
+      # three images: ours (saved from Docker, so that Trivy needs no access
+      # to the Docker daemon), the base image as the Dockerfile pins it in its
+      # last FROM line (the stage production runs), and the image that tag
+      # names today, both for our image's platform. Runs after a failed start
+      # test too, so that its findings still show.
+      - name: Scan the image, its base image and today's base image
+        id: scan
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          scan="$RUNNER_TEMP/scan"
+          mkdir -p "$scan" "$RUNNER_TEMP/trivy-cache"
+          docker save "$IMAGE" --output "$scan/image.tar"
+          base=$(awk 'toupper($1) == "FROM" { image = $2 } END { print image }' Dockerfile)
+          platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")
+          trivy() {
+            docker run --rm \
+              --volume "$scan:/scan" --volume "$RUNNER_TEMP/trivy-cache:/cache" \
+              "$TRIVY_IMAGE" image --cache-dir /cache --scanners vuln --format json --quiet "$@"
+          }
+          trivy --input /scan/image.tar --output /scan/image.json
+          trivy --skip-db-update --image-src remote --platform "$platform" --output /scan/base.json "$base"
+          trivy --skip-db-update --image-src remote --platform "$platform" --output /scan/upstream.json "${base%@*}"
+          echo "Scanned the image, $base and ${base%@*} ($platform)."
+        shell: bash
+
+      # Fails only on what we can fix and should have by now; base image
+      # findings never fail a pull request. The job summary lists every high
+      # or critical finding with its verdict.
+      - name: Judge the findings
+        if: ${{ !cancelled() && steps.scan.outcome == 'success' }}
+        run: >-
+          node scripts/check-image-scan.mjs
+          --image-report "$RUNNER_TEMP/scan/image.json"
+          --base-report "$RUNNER_TEMP/scan/base.json"
+          --upstream-report "$RUNNER_TEMP/scan/upstream.json"
+        shell: bash
+
+      # Weekly and by hand only: the end of life of the Node.js release in the
+      # image and of the database release the start test ran.
+      - name: Check the end of life of Node.js and the database
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        env:
+          DATABASE: ${{ job.services.database.id }}
+        run: |
+          node_version=$(docker run --rm --entrypoint node "$IMAGE" --version)
+          database_version=$(docker exec --env MYSQL_PWD=start-test-root-password "$DATABASE" \
+            mysql --user=root --batch --skip-column-names --execute "SELECT VERSION()")
+          node scripts/check-end-of-life.mjs --node "$node_version" --database "$database_version"
+        shell: bash

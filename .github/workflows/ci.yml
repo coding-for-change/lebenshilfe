@@ -71,43 +71,13 @@ jobs:
         run: node scripts/check-runtime-versions.mjs
         shell: bash
 
+  # The image of the Dockerfile: built, checked for a package manager and its
+  # Prisma CLI, started the way production starts it and scanned. Its steps
+  # are in .github/workflows/image.yml, which also runs every week on main,
+  # so that the weekly run checks exactly what this job checks.
   docker-build:
     name: Docker Image Build
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      # Builds the image end-to-end so the digest-pinned base images (and any
-      # Dockerfile change) are validated before merge — in particular this
-      # exercises Dependabot's weekly digest bumps. The image is built but never
-      # pushed or deployed.
-      - name: Build Docker image
-        run: docker build -t lebenshilfe:ci .
-
-      # The runtime image carries no package manager (DECISIONS.md, "The
-      # runtime image carries no package manager"): fails when the built image
-      # has one, for example after a new base image.
-      - name: Check that the image has no package manager
-        run: |
-          docker run --rm --entrypoint sh lebenshilfe:ci -c '
-            found=""
-            for tool in npm npx corepack yarn yarnpkg pnpm pnpx; do
-              if command -v "$tool"; then found="$found $tool"; fi
-            done
-            if [ -n "$found" ]; then
-              echo "::error::The image has a package manager:$found"
-              exit 1
-            fi
-            echo "No package manager in the image."'
-
-      # The start command runs the Prisma CLI with node (Dockerfile CMD,
-      # checked by tests/unit/dockerfile.test.ts). Runs that same CLI inside
-      # the built image, so a CLI missing from the image fails here, not at
-      # the next deploy.
-      - name: Check that the image can run its Prisma CLI
-        run: docker run --rm --entrypoint node lebenshilfe:ci node_modules/prisma/build/index.js --version
+    uses: ./.github/workflows/image.yml
 
   test:
     name: Tests

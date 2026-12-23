@@ -309,6 +309,32 @@ export function coverDay(input: {
   };
 }
 
+/**
+ * One person's time with a child on a date, each minute once: someone who
+ * covers two people at the same time, or covers one while assigned there
+ * themselves, is there once. Split at the Stundenplan's blocks; time they
+ * are assigned for is not `vertretung`.
+ */
+export function timeOfPerson(
+  coverers: Coverer[],
+  schedule: { blocks: Span[] } | null,
+): (Span & { vertretung: boolean })[] {
+  const spansOf = (role: Coverer["role"]) =>
+    unionSpans(coverers.filter((c) => c.role === role).flatMap((c) => c.spans));
+  const assigned = spansOf("assigned");
+  const covering = subtractSpans(spansOf("substitute"), assigned);
+  return [
+    ...splitByBlocks(assigned, schedule).map((s) => ({
+      ...s,
+      vertretung: false,
+    })),
+    ...splitByBlocks(covering, schedule).map((s) => ({
+      ...s,
+      vertretung: true,
+    })),
+  ].sort((a, b) => a.start.localeCompare(b.start));
+}
+
 /** A child's plan: what `coverageOn` needs to resolve any date. */
 export type ChildPlanSources = {
   schedule: { versions: PlanVersion[]; days: DayOverride[] };

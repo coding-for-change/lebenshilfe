@@ -214,6 +214,12 @@ export const WeeklyPlanSchema = z
     confirmed,
     childId: z.string().min(1),
     validFrom: isoDateSchema,
+    /**
+     * The weekdays to change; the others stay as they are now, also when
+     * another admin changed them meanwhile. Left out: all seven. A child
+     * without a Stundenplan on the date always gets one for every weekday.
+     */
+    weekdays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
     blocks: z
       .array(
         timeRange.and(z.object({ weekday: z.number().int().min(0).max(6) })),

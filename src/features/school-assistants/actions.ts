@@ -124,7 +124,10 @@ export const getSchoolAssistantWeekAction = serverAction(
         absenceDates: c.absences.map((a) => formatIsoDateUtc(a.date)),
       })),
       entries: events.flatMap((e) =>
-        e.type === "WORK" && e.childId && e.startTime && e.endTime
+        (e.type === "WORK" || e.type === "INDIRECT") &&
+        e.childId &&
+        e.startTime &&
+        e.endTime
           ? [
               {
                 id: e.id,
@@ -133,6 +136,7 @@ export const getSchoolAssistantWeekAction = serverAction(
                 startTime: e.startTime,
                 endTime: e.endTime,
                 signed: e.signatureKey !== null,
+                indirect: e.type === "INDIRECT",
                 note: e.note,
               },
             ]

@@ -4,6 +4,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -28,6 +29,7 @@ const entries = vi.hoisted(() => ({
   confirm: vi.fn(),
   delete: vi.fn(),
   rejectCorrection: vi.fn(),
+  getOwnChildrenInWeekOf: vi.fn(),
 }));
 vi.mock("../actions", () => ({
   confirmWorkEventsAction: entries.confirm,
@@ -35,6 +37,7 @@ vi.mock("../actions", () => ({
   createIndirectEventByNameAction: vi.fn(),
   createPoolWorkEventAction: vi.fn(),
   deleteEventAction: entries.delete,
+  getOwnChildrenInWeekOfAction: entries.getOwnChildrenInWeekOf,
   rejectCorrectionAction: entries.rejectCorrection,
   submitMonthlyReportAction: vi.fn(),
 }));
@@ -108,6 +111,7 @@ function app(
     <SchoolAssistantApp
       today={serverToday}
       loadedFrom={loadedFromFor(serverToday)}
+      loadedUntil="2099-12-31"
       currentUser={{
         id: USER_ID,
         name: "Testperson Eins",
@@ -528,6 +532,7 @@ function renderApp(
     <SchoolAssistantApp
       today={todayIsoBerlin()}
       loadedFrom={loadedFromFor(todayIsoBerlin())}
+      loadedUntil="2099-12-31"
       currentUser={{
         id: USER_ID,
         name: "Testperson Eins",
@@ -844,6 +849,7 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
         <SchoolAssistantApp
           today={today()}
           loadedFrom={loadedFromFor(today())}
+          loadedUntil="2099-12-31"
           currentUser={{
             id: USER_ID,
             name: "Testperson Eins",
@@ -882,5 +888,94 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
     expect(
       screen.queryByRole("button", { name: "Ablehnen" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("SchoolAssistantApp: a week the page has not loaded", () => {
+  // The page has loaded up to Sunday 28 February 2027.
+  const NOW = "2027-02-22T09:00:00.000Z";
+  const MIA = { ...CHILD, id: "child-2", firstName: "Mia", lastName: "Neu" };
+  const lessons = (childId: string) => ({
+    id: `b-${childId}`,
+    childId,
+    date: "2027-03-01",
+    weekday: 0,
+    startTime: "08:15",
+    endTime: "11:45",
+    source: "plan" as const,
+  });
+
+  function renderShell() {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW) });
+    const user = userEvent.setup();
+    render(
+      <SchoolAssistantApp
+        today="2027-02-22"
+        loadedFrom="2026-08-01"
+        loadedUntil="2027-02-28"
+        currentUser={{ id: USER_ID, name: "Testperson Eins", email: "" }}
+        assignedChildren={[CHILD]}
+        events={[]}
+        awaitingConfirmation={[]}
+        schedules={[]}
+        lockedMonthKeys={[]}
+        childAbsences={[]}
+        assignedChildIdsByDate={{}}
+        childSchoolHolidays={[]}
+      />,
+    );
+    return user;
+  }
+
+  beforeEach(() => entries.getOwnChildrenInWeekOf.mockReset());
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("loads its Stundenplan for the day and the week view, with a child who only joins then", async () => {
+    const week = {
+      ok: true,
+      data: {
+        children: [CHILD, MIA],
+        assignedChildIdsByDate: { "2027-03-01": [CHILD.id, MIA.id] },
+        schedules: [lessons(CHILD.id), lessons(MIA.id)],
+        holidays: [],
+      },
+    };
+    let answer = () => {};
+    entries.getOwnChildrenInWeekOf.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve(week);
+      }),
+    );
+    entries.getOwnChildrenInWeekOf.mockResolvedValue(week);
+    const user = renderShell();
+    expect(entries.getOwnChildrenInWeekOf).not.toHaveBeenCalled();
+
+    await user.click(button("Nächste Woche"));
+    expect(
+      screen.getByText("Stundenplan dieser Woche wird geladen…"),
+    ).toBeInTheDocument();
+    answer();
+    expect(await screen.findByText(/Mia Neu/)).toBeInTheDocument();
+    expect(screen.getByText(/Ben Beispiel/)).toBeInTheDocument();
+    expect(entries.getOwnChildrenInWeekOf).toHaveBeenCalledExactlyOnceWith(
+      "2027-03-01",
+    );
+
+    await openTab(user, "Woche");
+    await user.click(button("Nächste Woche"));
+    expect((await screen.findAllByText(/08:15/)).length).toBe(2);
+  });
+
+  it("says so when it can't be loaded", async () => {
+    entries.getOwnChildrenInWeekOf.mockResolvedValue({ ok: false, error: "x" });
+    const user = renderShell();
+
+    await user.click(button("Nächste Woche"));
+
+    expect(
+      await screen.findByText(/konnte nicht geladen werden/),
+    ).toBeInTheDocument();
   });
 });

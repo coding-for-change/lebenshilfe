@@ -5,7 +5,7 @@ import { prisma, type Db } from "@/lib/prisma";
 /**
  * The children one Schulbegleiter may work with in a range — with a
  * Zuweisung (whether it applies in the range is resolved by the caller), or
- * as Vertretung in the range — with what their read-only
+ * as Vertretung in the range — and those in `alsoChildIds`, with what their read-only
  * Stundenplan needs: name, school + holidays, all Vertretungen and absences
  * in the range. No Art. 9 data (Bescheid, Bemerkung, …).
  */
@@ -13,11 +13,13 @@ export async function listChildrenPlanForProfile(
   profileId: string,
   from: Date,
   to: Date,
+  alsoChildIds: string[],
 ) {
   const inRange = { gte: from, lte: to };
   return prisma.child.findMany({
     where: {
       OR: [
+        { id: { in: alsoChildIds } },
         { assignmentPlans: { some: { profileId } } },
         { assignmentDays: { some: { profileId, date: inRange } } },
         {
@@ -94,6 +96,39 @@ export async function listChildrenForPlanning(profileId: string, date: Date) {
     },
     orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
   });
+}
+
+/** The holidays of the children's schools that touch a range, per child. */
+export async function listSchoolHolidaysOfChildren(
+  childIds: string[],
+  from: Date,
+  to: Date,
+) {
+  if (childIds.length === 0) return [];
+  const rows = await prisma.child.findMany({
+    where: { id: { in: childIds } },
+    select: {
+      id: true,
+      school: {
+        select: {
+          holidayPlan: {
+            select: {
+              holidays: {
+                where: { startDate: { lte: to }, endDate: { gte: from } },
+                select: { name: true, startDate: true, endDate: true },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  return rows.flatMap((c) =>
+    (c.school?.holidayPlan?.holidays ?? []).map((h) => ({
+      childId: c.id,
+      ...h,
+    })),
+  );
 }
 
 /** The names of children, by id. */

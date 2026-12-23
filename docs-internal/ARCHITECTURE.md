@@ -180,7 +180,7 @@ Open exceptions, allowed for now:
 - `SchedulePlan` is a child's Stundenplan on one weekday, valid from `validFrom` until the
   weekday's next version; its blocks are `SchedulePlanBlock` rows. **Each weekday has its own
   history:** a change of the Monday leaves a change planned for the Tuesday alone. Saving a
-  weekly plan "gültig ab X" writes only the weekdays that change, and replaces their versions
+  weekly plan "gültig ab X" writes only the weekdays edited in the window, and replaces their versions
   starting on or after X. Past weeks keep their plan.
 - `AssignmentPlan` (+ `AssignmentPlanBlock`) is the same for one Schulbegleiter's times with one
   child, and `AssignmentDay` for a single date. The two plans are separate: someone is there
@@ -201,6 +201,13 @@ Open exceptions, allowed for now:
   within the Stundenplan, minus what Vertretungen take over, plus the substitutes, and what
   stays open. The child calendar, the Schulbegleiter calendar, the home page, Handlungsbedarf,
   the map and the preselected person of a new entry all use it.
+- One person can cover for two people at once. Their own time is then counted once
+  (`timeOfPerson`), on the start page and in the Schulbegleiter calendar.
+- The start page loads six months back to the end of next month. For another date the entry form
+  and the day and week views ask for the caller's own children and their Stundenplan of that week
+  (`useOwnWeek`, `getOwnChildrenInWeekOfAction`). Entries and Vertretungen are not loaded then.
+- Someone with a child on single dates only (a Vertretung or a one-day Zuweisung) gets the
+  child's plan and sick days for those dates, without notes; the regular team gets all of them.
 - A window without times ("Ganzer Tag") is the whole Stundenplan of the date. Without any
   Stundenplan its time is unknown, and screens say so (`TIME_UNKNOWN`).
 - Creating or moving a Vertretung checks it against the plan and the other Vertretungen under

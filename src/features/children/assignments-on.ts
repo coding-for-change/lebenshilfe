@@ -29,3 +29,17 @@ export function assignmentsOn(
     }));
   });
 }
+
+/**
+ * The windows the weekly Zuweisungen give for a date, without the changes
+ * made for that day only: what a change "Ab diesem Datum" starts from.
+ */
+export function weeklyAssignmentsOn(
+  sources: SerializedAssignmentSource[],
+  dateIso: string,
+): SerializedAssignment[] {
+  return assignmentsOn(
+    sources.map((source) => ({ ...source, days: [] })),
+    dateIso,
+  );
+}

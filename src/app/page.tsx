@@ -8,7 +8,7 @@ import { serializeChild } from "@/features/children";
 import { ChildrenFacade } from "@/features/children/facade";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { listOwnEntriesInRange } from "@/use-cases/list-own-entries";
-import { todayBerlinUtcMidnight, type IsoDate } from "@/lib/dates";
+import { addDays, todayBerlinUtcMidnight, type IsoDate } from "@/lib/dates";
 
 export default async function LandingPage() {
   const session = await getSession();
@@ -32,7 +32,7 @@ export default async function LandingPage() {
     children: assignedChildren,
     vertretungen: vertretungenAsSubstitute,
     reported: reportedVertretungen,
-    substituteOnlyDays,
+    limitedDays,
     assignedChildIdsByDate,
   } = await ChildrenFacade.getAssignedChildrenForUser(
     user.id,
@@ -40,11 +40,15 @@ export default async function LandingPage() {
     rangeEnd,
   );
   const childIds = assignedChildren.map((c) => c.id);
-  // A child the user only covers as substitute gets no Stundenplan, only the
-  // time of the Vertretung.
-  const regularChildIds = childIds.filter((id) => !substituteOnlyDays.has(id));
-  const isVertretungDay = (childId: string, isoDate: string) =>
-    substituteOnlyDays.get(childId)?.has(isoDate) ?? true;
+  // Someone who is not in the child's regular team sees only what their days
+  // with it need: the Stundenplan of the dates they are assigned on (as
+  // substitute none, only the time of the Vertretung), and absences without
+  // the reason on their days.
+  const assignedChildIds = [
+    ...new Set(Object.values(assignedChildIdsByDate).flat()),
+  ];
+  const isOwnDay = (childId: string, isoDate: string) =>
+    limitedDays.get(childId)?.has(isoDate) ?? true;
 
   const [
     events,
@@ -65,7 +69,7 @@ export default async function LandingPage() {
     // The Stundenplan of every date in the range (weekly plan version in
     // effect, or a day changed by the Verwaltung). rangeEnd is exclusive.
     ChildrenFacade.getDatedSchedule(
-      regularChildIds,
+      assignedChildIds,
       rangeStart,
       new Date(rangeEnd.getTime() - 24 * 60 * 60 * 1000),
     ),
@@ -95,12 +99,12 @@ export default async function LandingPage() {
     }
   }
   const childSchoolHolidays = assignedChildren.flatMap((c) => {
-    const vertretungDays = substituteOnlyDays.get(c.id);
+    const ownDays = limitedDays.get(c.id);
     return (holidaysByChildId.get(c.id) ?? [])
       .filter(
         (h) =>
-          !vertretungDays ||
-          [...vertretungDays].some((d) => d >= h.startDate && d <= h.endDate),
+          !ownDays ||
+          [...ownDays].some((d) => d >= h.startDate && d <= h.endDate),
       )
       .map((h) => ({
         childId: c.id,
@@ -112,12 +116,13 @@ export default async function LandingPage() {
 
   const visibleAbsences = childAbsences
     .map((a) => ({ ...a, isoDate: a.date.toISOString().slice(0, 10) }))
-    .filter((a) => isVertretungDay(a.childId, a.isoDate));
+    .filter((a) => isOwnDay(a.childId, a.isoDate));
 
   return (
     <SchoolAssistantApp
       today={today.toISOString().slice(0, 10)}
       loadedFrom={rangeStart.toISOString().slice(0, 10)}
+      loadedUntil={addDays(rangeEnd, -1).toISOString().slice(0, 10)}
       currentUser={{
         id: user.id,
         name: profile?.name ?? "",
@@ -128,15 +133,19 @@ export default async function LandingPage() {
       assignedChildren={assignedChildren}
       events={events}
       awaitingConfirmation={awaitingConfirmation}
-      schedules={schedules}
+      schedules={schedules.filter(
+        (b) =>
+          !limitedDays.has(b.childId) ||
+          assignedChildIdsByDate[b.date]?.includes(b.childId),
+      )}
       lockedMonthKeys={lockedMonthKeys}
       childAbsences={visibleAbsences.map((a) => ({
         id: a.id,
         childId: a.childId,
         date: a.isoDate,
-        // The reason stays with the regular team; a substitute only needs to
+        // The reason stays with the regular team; anyone else only needs to
         // know the child is absent that day.
-        note: substituteOnlyDays.has(a.childId) ? null : a.note,
+        note: limitedDays.has(a.childId) ? null : a.note,
         createdByUserId: a.createdByUserId,
       }))}
       assignedChildIdsByDate={assignedChildIdsByDate}

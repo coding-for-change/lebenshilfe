@@ -296,13 +296,21 @@ export async function findDeletionImpact(profileId: string, db: Db = prisma) {
   });
   if (!profile) return null;
 
-  const assignedChildren = await db.assignmentPlan.findMany({
+  // By a weekly Zuweisung, or by one of single days.
+  const assigned = {
     where: { profileId, blocks: { some: {} } },
     select: { childId: true },
-    distinct: ["childId"],
-  });
+    distinct: ["childId" as const],
+  };
+  const [weekly, singleDays] = await Promise.all([
+    db.assignmentPlan.findMany(assigned),
+    db.assignmentDay.findMany(assigned),
+  ]);
+  const assignedChildren = new Set(
+    [...weekly, ...singleDays].map((a) => a.childId),
+  );
   const profileCounts = {
-    assignedChildren: assignedChildren.length,
+    assignedChildren: assignedChildren.size,
     // Both go with the profile: those they cover, and those for them.
     vertretungen:
       profile._count.substituteVertretungen +

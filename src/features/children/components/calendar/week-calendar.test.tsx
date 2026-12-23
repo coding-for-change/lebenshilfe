@@ -1930,3 +1930,83 @@ describeInEachTimeZone(
     });
   },
 );
+
+describe("KinderWeekCalendar, loading the week's entries", () => {
+  // The whole Monday is assigned, and recorded in every week.
+  const PLANNED = {
+    schedules: [schedule(0, "08:00", "12:00")],
+    assignments: [{ ...MONDAY_ZUWEISUNG, userId: "user-Testperson Eins" }],
+    workEvents: [einsatz("2026-10-19", "08:00", "12:00")],
+  };
+  const mondayBlock = (desktop: View) =>
+    within(desktopColumn(desktop, 0)).getByRole("button", {
+      name: /^Stundenplan/,
+    });
+
+  it("drops an answer for a week no longer shown", async () => {
+    const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, PLANNED);
+    const answers = new Map<string, () => void>();
+    actions.listChildWeekEntriesAction.mockImplementation(
+      (_child, week) =>
+        new Promise((resolve) => {
+          const entries = [einsatz(week, "08:00", "12:00")];
+          answers.set(week, () =>
+            resolve({ ok: true, data: { entries, sick: [] } }),
+          );
+        }),
+    );
+    const back = desktop.getByRole("button", { name: "Vorherige Woche" });
+    await user.click(back);
+    await user.click(back);
+    // Nothing counts as missing while the entries are on their way.
+    expect(mondayBlock(desktop)).toHaveAccessibleName(
+      "Stundenplan 08:00–12:00",
+    );
+
+    // The week shown answers first, the one left behind last.
+    await act(async () => answers.get("2026-10-05")!());
+    await act(async () => answers.get("2026-10-12")!());
+
+    expect(mondayBlock(desktop)).toHaveAccessibleName(
+      "Stundenplan 08:00–12:00",
+    );
+  });
+
+  it("loads the week again after a save: who was just assigned may be sick", async () => {
+    const { user, desktop, onChanged } = renderCalendar(
+      WEEK_OF_19_OCT,
+      PLANNED,
+    );
+    await waitFor(() =>
+      expect(actions.listChildWeekEntriesAction).toHaveBeenCalledTimes(1),
+    );
+
+    await user.click(desktopDay(desktop, "Do").getByRole("button"));
+    await user.click(await screen.findByRole("button", { name: "Krankheit" }));
+    await user.click(await screen.findByRole("button", { name: "Anlegen" }));
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(actions.listChildWeekEntriesAction).toHaveBeenCalledTimes(2);
+    expect(actions.listChildWeekEntriesAction).toHaveBeenLastCalledWith(
+      CHILD_ID,
+      "2026-10-19",
+    );
+  });
+
+  it("says that the entries could not be loaded, and counts no time as missing", async () => {
+    const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, PLANNED);
+    actions.listChildWeekEntriesAction.mockResolvedValue({
+      ok: false,
+      error: GENERIC_ACTION_ERROR,
+    });
+
+    await user.click(desktop.getByRole("button", { name: "Vorherige Woche" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /konnten nicht geladen werden/,
+    );
+    expect(mondayBlock(desktop)).toHaveAccessibleName(
+      "Stundenplan 08:00–12:00",
+    );
+  });
+});

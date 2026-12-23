@@ -240,24 +240,38 @@ function QuickAction({
   schoolAssistantOptions: SchoolAssistantOption[];
 }) {
   if (flag.kind === "SB_SICK_NO_SUBSTITUTE") {
+    const { open } = flag;
+    // Partly covered already: only the times still open, one Vertretung each.
+    const times = open
+      ? open.map((s) => ({ startTime: s.start, endTime: s.end }))
+      : [{}];
     return (
       <VertretungQuickAction
         title="Vertretung eintragen"
-        hint={`Für die ganze Zeit von ${flag.sbName}.`}
+        hint={
+          open
+            ? `Für die noch offene Zeit von ${flag.sbName}: ${open
+                .map((s) => `${s.start}–${s.end}`)
+                .join(", ")} Uhr.`
+            : `Für die ganze Zeit von ${flag.sbName}.`
+        }
         success="Vertretung eingetragen."
         schoolAssistantOptions={schoolAssistantOptions.filter(
           (o) => o.id !== flag.sbProfileId,
         )}
-        save={(substituteProfileId) =>
-          runAction(
-            createVertretungAction({
-              childId: flag.childId,
-              date: flag.date,
-              replacedProfileId: flag.sbProfileId,
-              substituteProfileId,
-            }),
-          )
-        }
+        save={async (substituteProfileId) => {
+          for (const time of times) {
+            await runAction(
+              createVertretungAction({
+                childId: flag.childId,
+                date: flag.date,
+                replacedProfileId: flag.sbProfileId,
+                substituteProfileId,
+                ...time,
+              }),
+            );
+          }
+        }}
       />
     );
   }

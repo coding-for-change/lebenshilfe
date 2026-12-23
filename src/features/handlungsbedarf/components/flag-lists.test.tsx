@@ -58,6 +58,7 @@ function sickFlags(date: string): SickFlag[] {
       sbUserId: "u1",
       sbName: "Anna Adler",
       sbProfileId: "p1",
+      open: null,
     },
     {
       kind: "SUBSTITUTE_ALSO_SICK",
@@ -248,6 +249,45 @@ describe("SickFlagsList: arranging a Vertretung", () => {
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Vertretung eingetragen."),
     );
+  });
+
+  it("covers only the time still open when a part is covered already", async () => {
+    const user = userEvent.setup();
+    const [sick] = sickFlags(TODAY);
+    render(
+      <SickFlagsList
+        flags={[
+          {
+            ...sick,
+            open: [
+              { start: "08:00", end: "09:00" },
+              { start: "10:00", end: "12:00" },
+            ],
+          } as SickFlag,
+        ]}
+        schoolAssistantOptions={PEOPLE}
+        today={TODAY}
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Vertretung eintragen" }),
+    );
+
+    expect(
+      screen.getByText(
+        "Für die noch offene Zeit von Anna Adler: 08:00–09:00, 10:00–12:00 Uhr.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cem Demir" }));
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    await waitFor(() => expect(createVertretung).toHaveBeenCalledTimes(2));
+    expect(
+      createVertretung.mock.calls.map(([v]) => [v.startTime, v.endTime]),
+    ).toEqual([
+      ["08:00", "09:00"],
+      ["10:00", "12:00"],
+    ]);
   });
 
   it("hands a sick substitute's Vertretung to someone else, for the same time", async () => {

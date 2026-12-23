@@ -1,3 +1,5 @@
+import type { Span } from "@/lib/calendar-fill";
+
 /** A time of day span, "HH:MM" to "HH:MM". */
 export type TimeSpan = { startTime: string; endTime: string };
 
@@ -34,6 +36,11 @@ export type SbSickNoSubstituteFlag = {
   sbProfileId: string;
   childId: string;
   childName: string;
+  /**
+   * The time still to cover when a part is covered already; null = all of
+   * their time.
+   */
+  open: Span[] | null;
 };
 
 /**

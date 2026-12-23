@@ -674,7 +674,8 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
         <ul className="flex flex-col gap-2">
           {day.planBoxes.map((box) => (
             <li
-              key={box.key}
+              // With the date: a form left open must not move to another day.
+              key={`${day.date}:${box.key}`}
               className={cn(
                 "flex gap-2 rounded-md p-2",
                 isGreyedOut(box)
@@ -704,7 +705,7 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
           ))}
           {day.extraBoxes.map((x) => (
             <li
-              key={x.key}
+              key={`${day.date}:${x.key}`}
               className={cn(
                 "flex flex-col gap-1 rounded-md p-2",
                 FILL_CLASSES.entryOnly,
@@ -712,7 +713,11 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
               )}
             >
               <span className="text-xs font-medium">
-                {x.childName} · ohne Stundenplan ·{" "}
+                {x.childName} ·{" "}
+                {x.entries.every((e) => e.indirect)
+                  ? "Indirekte Leistung"
+                  : "ohne Stundenplan"}{" "}
+                ·{" "}
                 <span className="tabular-nums">
                   {x.start}–{x.end}
                 </span>

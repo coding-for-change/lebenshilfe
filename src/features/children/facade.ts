@@ -92,6 +92,7 @@ import {
   listCalendarEntriesForChildInRange,
   listChildCovererAccounts,
   listChildrenPlanForProfile,
+  listSchoolHolidaysOfChildren,
   updateChild,
   createAbsenceIfNone,
   runInAbsenceTransaction,
@@ -154,6 +155,8 @@ import {
   parseIsoDate,
   todayIsoBerlin,
   type IsoDate,
+  addDays,
+  weekdayIndex,
 } from "@/lib/dates";
 import { billedMinutes, type BilledEntry } from "@/lib/billed-minutes";
 import { isBilledEntryType } from "./billed-entries";
@@ -174,6 +177,7 @@ import {
   resolveAssignmentsOn,
   scheduleOf,
   splitByBlocks,
+  timeOfPerson,
   toCoverVertretung,
   toWindow,
   windowsOverlap,
@@ -1343,7 +1347,7 @@ export const ChildrenFacade = {
    */
   async saveWeeklyPlan(input: WeeklyPlanInput) {
     const parsed = WeeklyPlanSchema.parse(input);
-    const { childId, validFrom, confirmed } = parsed;
+    const { childId, validFrom, weekdays, confirmed } = parsed;
     return changePlan(
       { childIds: [childId] },
       { from: validFrom },
@@ -1356,6 +1360,7 @@ export const ChildrenFacade = {
         );
         const first = !hasVersionOn(versions, validFrom);
         for (let weekday = 0; weekday < 7; weekday++) {
+          if (!first && weekdays && !weekdays.includes(weekday)) continue;
           const blocks = parsed.blocks
             .filter((b) => b.weekday === weekday)
             .map(({ startTime, endTime }) => ({ startTime, endTime }));
@@ -1614,9 +1619,11 @@ export const ChildrenFacade = {
    * on a date of it (a Zuweisung window of the version in effect, or of the
    * date's own change), and those they only cover as substitute, planned or
    * reported by themselves (`reported`: their entry is the only record). For
-   * the latter, `substituteOnlyDays` holds the dates of their Vertretungen: the
-   * Schulbegleiter gets nothing beyond what the Vertretung itself needs (no
-   * Stundenplan; absences or holidays only on those dates).
+   * a child they are not regularly assigned to, so only as substitute or by a
+   * Zuweisung of single days, `limitedDays` holds those dates: they get
+   * nothing beyond what these days need (the Stundenplan only of a date they
+   * are assigned on; absences, without the reason, and holidays only on those
+   * dates).
    * `assignedChildIdsByDate` lists the assigned children of each date. Each
    * planned Vertretung comes with the time it covers (`spans`, by Stundenplan
    * block); none = the time is not known, or the plan has nothing to cover
@@ -1641,7 +1648,7 @@ export const ChildrenFacade = {
         { from, to: lastDay },
       ),
     ]);
-    const vertretungen = stored.map((v) => {
+    const covering = stored.map((v) => {
       const date = formatIsoDateUtc(v.date);
       const day = coverageOn(
         {
@@ -1651,43 +1658,99 @@ export const ChildrenFacade = {
         },
         date,
       );
-      const spans = day.coverers.find((c) => c.vertretung)?.spans ?? [];
-      return { ...v, spans: splitByBlocks(spans, day.schedule) };
+      return {
+        v,
+        day: `${v.childId}|${date}`,
+        schedule: day.schedule,
+        spans: day.coverers.find((c) => c.vertretung)?.spans ?? [],
+      };
     });
+    // Someone who covers two people of a child at the same time is there
+    // once: a later Vertretung of the day keeps only the time the earlier
+    // ones don't have, and goes when nothing is left of it. Those with a
+    // known time come first, so one without says nothing more.
+    const timeOfDay = new Map<string, Span[]>();
+    const vertretungen = [
+      ...covering.filter((c) => c.spans.length > 0),
+      ...covering.filter((c) => c.spans.length === 0),
+    ]
+      .flatMap(({ v, day, schedule, spans }) => {
+        const earlier = timeOfDay.get(day);
+        const left = earlier ? subtractSpans(spans, earlier) : spans;
+        if (earlier && left.length === 0) return [];
+        timeOfDay.set(day, [...(earlier ?? []), ...spans]);
+        return [{ ...v, spans: splitByBlocks(left, schedule) }];
+      })
+      .sort((a, b) => a.date.getTime() - b.date.getTime());
 
     const assignedChildIdsByDate: Record<string, string[]> = {};
-    for (const slot of resolveAssignmentRange(
+    const slots = resolveAssignmentRange(
       sources,
       formatIsoDateUtc(from),
       formatIsoDateUtc(lastDay),
-    )) {
+    );
+    for (const slot of slots) {
       const ids = (assignedChildIdsByDate[slot.date] ??= []);
       if (!ids.includes(slot.childId)) ids.push(slot.childId);
     }
-    const assignedIds = new Set(Object.values(assignedChildIdsByDate).flat());
+    const assignedIds = new Set(slots.map((s) => s.childId));
+    // The regular team: a weekly Zuweisung applies on a date of the range.
+    const regularIds = new Set(
+      slots.filter((s) => s.source === "plan").map((s) => s.childId),
+    );
 
     const children = await listChildrenForSchoolAssistantApp([...assignedIds]);
     const seen = new Set(assignedIds);
-    // childId → ISO dates of the Vertretungen, for children the user is not
-    // assigned to in the range.
-    const substituteOnlyDays = new Map<string, Set<string>>();
+    const limitedDays = new Map<string, Set<string>>();
+    const limitTo = (childId: string, date: string) => {
+      if (regularIds.has(childId)) return;
+      const days = limitedDays.get(childId) ?? new Set<string>();
+      limitedDays.set(childId, days.add(date));
+    };
+    for (const slot of slots) limitTo(slot.childId, slot.date);
     for (const v of [...vertretungen, ...reported]) {
-      if (assignedIds.has(v.childId)) continue;
       if (!seen.has(v.childId)) {
         seen.add(v.childId);
         children.push(v.child);
       }
-      const days = substituteOnlyDays.get(v.childId) ?? new Set<string>();
-      days.add(formatIsoDateUtc(v.date));
-      substituteOnlyDays.set(v.childId, days);
+      limitTo(v.childId, formatIsoDateUtc(v.date));
     }
 
     return {
       children,
       vertretungen,
       reported,
-      substituteOnlyDays,
+      limitedDays,
       assignedChildIdsByDate,
+    };
+  },
+
+  /**
+   * The user's assigned children of each date in the week of `date`, with
+   * their Stundenplan on those dates and their schools' holidays in the week:
+   * what the entry form needs for a date the start page has not loaded.
+   */
+  async getOwnChildrenInWeekOf(userId: string, date: Date) {
+    const monday = addDays(date, -weekdayIndex(date));
+    const sunday = addDays(monday, 6);
+    const { children, assignedChildIdsByDate } =
+      await ChildrenFacade.getAssignedChildrenForUser(
+        userId,
+        monday,
+        addDays(monday, 7),
+      );
+    const ids = [...new Set(Object.values(assignedChildIdsByDate).flat())];
+    const [schedules, holidays] = await Promise.all([
+      ChildrenFacade.getDatedSchedule(ids, monday, sunday),
+      listSchoolHolidaysOfChildren(ids, monday, sunday),
+    ]);
+    return {
+      children: children.filter((c) => ids.includes(c.id)),
+      assignedChildIdsByDate,
+      schedules: schedules.filter((b) =>
+        assignedChildIdsByDate[b.date]?.includes(b.childId),
+      ),
+      holidays,
     };
   },
 
@@ -2150,16 +2213,24 @@ export const ChildrenFacade = {
    * each of those dates with the time planned for them (by Stundenplan
    * block), `replaced` when Vertretungen take over all of it, `timeUnknown`
    * when the child has no Stundenplan to say when. `reported` are the
-   * Vertretungen reported for the children. For the admin's Schulbegleiter
+   * Vertretungen reported for the children. The children in `alsoChildIds`
+   * (those of the Schulbegleiter's entries) come back in any case, without
+   * days when nothing was planned with them. For the admin's Schulbegleiter
    * calendar (use case get-school-assistant-week).
    */
   async getChildrenPlanForSchoolAssistant(
     profileId: string,
     from: Date,
     to: Date,
+    alsoChildIds: string[] = [],
   ) {
     const range = { from, to };
-    const candidates = await listChildrenPlanForProfile(profileId, from, to);
+    const candidates = await listChildrenPlanForProfile(
+      profileId,
+      from,
+      to,
+      alsoChildIds,
+    );
     const childIds = candidates.map((c) => c.id);
     const [schedules, assignments, reported] = await Promise.all([
       loadScheduleSources(childIds, range),
@@ -2184,18 +2255,15 @@ export const ChildrenFacade = {
         return [
           {
             date,
-            planned: own.flatMap((c) =>
-              splitByBlocks(c.spans, schedule).map((span) => ({
-                ...span,
-                vertretung: c.role === "substitute",
-              })),
-            ),
+            planned: timeOfPerson(own, schedule),
             replaced: own.every((c) => c.replaced),
             timeUnknown: own.some((c) => c.timeUnknown),
           },
         ];
       });
-      return days.length > 0 ? [{ ...child, days }] : [];
+      return days.length > 0 || alsoChildIds.includes(child.id)
+        ? [{ ...child, days }]
+        : [];
     });
     return { children, reported };
   },

@@ -212,7 +212,7 @@ describeDb("the Schulbegleiter's home page", () => {
           nachviertelstunde: true,
         },
       ]);
-      expect(result.substituteOnlyDays).toEqual(
+      expect(result.limitedDays).toEqual(
         new Map([[otherChild.id, new Set(["2026-11-04", "2026-11-11"])]]),
       );
       expect(result.vertretungen).toHaveLength(4);
@@ -242,7 +242,7 @@ describeDb("the Schulbegleiter's home page", () => {
       );
 
       expect(ids(result.children)).toEqual([child.id, otherChild.id]);
-      expect(result.substituteOnlyDays).toEqual(
+      expect(result.limitedDays).toEqual(
         new Map([[otherChild.id, new Set(["2026-11-02"])]]),
       );
       expect(result.vertretungen.map((v) => v.date)).toEqual([
@@ -678,6 +678,59 @@ describeDb("the Schulbegleiter's home page", () => {
       ]) {
         expect(text).not.toContain(hidden);
       }
+    });
+
+    it("shows someone assigned for a single day only what that day needs", async () => {
+      const single = await createChild({ firstName: "Nora" });
+      const day = await prisma.assignmentDay.create({
+        data: {
+          childId: single.id,
+          profileId: sbProfileId,
+          date: dateOnly("2026-11-10"),
+          blocks: { create: { startTime: null, endTime: null } },
+        },
+      });
+      for (const weekday of [0, 1, 2]) {
+        await createSchedule(single.id, { weekday });
+      }
+      await createAbsence(single.id, {
+        date: day.date,
+        note: "Grund nur für das Stammteam",
+      });
+      await createAbsence(single.id, { date: "2026-11-11" });
+      actAs(sb);
+
+      const view = (await LandingPage()).props as View;
+
+      expect(ids(view.assignedChildren)).toContain(single.id);
+      expect(
+        view.schedules
+          .filter((b) => b.childId === single.id)
+          .map((b) => b.date),
+      ).toEqual(["2026-11-10"]);
+      expect(
+        view.childAbsences
+          .filter((a) => a.childId === single.id)
+          .map((a) => [a.date, a.note]),
+      ).toEqual([["2026-11-10", null]]);
+      expect(asText(view)).not.toContain("Stammteam");
+    });
+
+    it("shows the time of someone who covers two people at once a single time", async () => {
+      const covered = await createChild({ firstName: "Nora" });
+      await createSchedule(covered.id, { weekday: 1 });
+      const whole = { date: "2026-11-10", startTime: null, endTime: null };
+      await createVertretung(covered.id, sbProfileId, whole);
+      await createVertretung(covered.id, sbProfileId, whole);
+      actAs(sb);
+
+      const view = (await LandingPage()).props as View;
+
+      expect(
+        view.substituteOn
+          ?.filter((v) => v.childId === covered.id)
+          .map((v) => [v.startTime, v.endTime]),
+      ).toEqual([["08:00", "12:00"]]);
     });
 
     it("loads entries and Vertretungen in [1 June, 1 February) for 14 December, and sick days through 1 February", async () => {

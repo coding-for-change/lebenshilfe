@@ -26,6 +26,7 @@ import type { SerializedSchoolAssistantWeek } from "./serialize";
 export type SbEntry = Span & {
   id: string;
   signed: boolean;
+  indirect: boolean;
   note: string | null;
 };
 
@@ -164,6 +165,7 @@ export function buildSchoolAssistantWeek(
           start: e.startTime,
           end: e.endTime,
           signed: e.signed,
+          indirect: e.indirect,
           note: e.note,
         }));
 

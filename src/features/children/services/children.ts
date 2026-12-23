@@ -217,14 +217,18 @@ export async function findChildDeletionImpact(id: string, db: Db = prisma) {
   if (!child) return null;
   const requests = { OR: [{ matchedChildId: id }, { resolvedChildId: id }] };
   const [
-    assignments,
-    scheduleEntries,
+    assignmentBlocks,
+    assignmentDays,
+    scheduleBlocks,
+    scheduleDays,
     vertretungen,
     requestCount,
     openRequestCount,
   ] = await Promise.all([
     db.assignmentPlanBlock.count({ where: { plan: { childId: id } } }),
+    db.assignmentDay.count({ where: { childId: id } }),
     db.schedulePlanBlock.count({ where: { plan: { childId: id } } }),
+    db.scheduleDay.count({ where: { childId: id } }),
     db.vertretung.count({ where: { childId: id } }),
     db.pendingVertretungRequest.count({ where: requests }),
     db.pendingVertretungRequest.count({
@@ -237,8 +241,9 @@ export async function findChildDeletionImpact(id: string, db: Db = prisma) {
       after: child.nachviertelstunde,
     },
     entries: child.events,
-    assignments,
-    scheduleEntries,
+    // The weekly ones, and every date changed on its own.
+    assignments: assignmentBlocks + assignmentDays,
+    scheduleEntries: scheduleBlocks + scheduleDays,
     sickDays: child._count.absences,
     vertretungen,
     requests: { total: requestCount, open: openRequestCount },

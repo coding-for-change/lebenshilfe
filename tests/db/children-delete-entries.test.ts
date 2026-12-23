@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { EventType, PendingVertretungStatus, Role } from "@/generated/prisma";
 import { deleteChildAction } from "@/features/children/actions";
+import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import { ChildrenFacade } from "@/features/children/facade";
 import {
   CHILD_DELETION_CONFIRMATION_MISMATCH,
@@ -300,6 +301,30 @@ describeDb("children: what deleting a child deletes and unlinks (#422)", () => {
       summary!.months.forEach((month, index) => {
         expect(month.signedMinutes).toBeCloseTo(billed[index], 6);
       });
+    });
+
+    it("counts what is planned for single days only", async () => {
+      const child = await createChild();
+      const { profile } = await createSchoolAssistant();
+      const date = new Date("2026-11-02T00:00:00.000Z");
+      await prisma.assignmentDay.create({
+        data: {
+          childId: child.id,
+          profileId: profile.id,
+          date,
+          blocks: { create: { startTime: null, endTime: null } },
+        },
+      });
+      await prisma.scheduleDay.create({ data: { childId: child.id, date } });
+
+      expect(await ChildrenFacade.getDeletionSummary(child.id)).toMatchObject({
+        assignments: 1,
+        scheduleEntries: 1,
+        requiresTypedConfirmation: true,
+      });
+      expect(
+        await SchoolAssistantsFacade.getDeletionSummary(profile.id),
+      ).toMatchObject({ assignedChildren: 1 });
     });
 
     it("finds nothing but the child for a child without data", async () => {

@@ -990,7 +990,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
   - A signature covers what was shown when the signature pad opened. The dialog keeps those entries with their versions and sends them; the server refuses when they are no longer exactly the entries to sign, and the dialog shows the new ones ("Änderungen bestätigen", the month's hand-over).
   - A page doesn't send the user away from a step they are still in: the 2FA setup keeps the backup codes on screen until "Fertig", also once the account counts as set up.
 - **Why:** The iOS home-screen app has no reload button, and iOS freezes it in the background, so the page loads its data again by itself. On a phone that happens every time the user comes back from another app (WhatsApp, the password manager) and every 60 s, also while they type or sign. Before, a refresh could reset typed times, move an open "Vertretung eintragen" to another child, let a signature cover an entry nobody had seen, and take the 2FA backup codes away before they were saved.
-- **Status:** Built in #TBD for Handlungsbedarf, "Änderungen bestätigen", the hand-over and the 2FA setup. The create wizards (each opening starts afresh through a key) and the entry form's Stundenplan times are in [#621] and its follow-up, as are the pool details and the detail editors. Not covered yet: a refresh that fails (offline, a server error, or the first refresh after a deploy) makes Next.js reload the whole page, which loses every open form; the options are listed in #TBD.
+- **Status:** Built in [#625] for Handlungsbedarf, "Änderungen bestätigen", the hand-over and the 2FA setup. The create wizards (each opening starts afresh through a key) and the entry form's Stundenplan times are in [#621] and its follow-up, as are the pool details and the detail editors. Not covered yet: a refresh that fails (offline, a server error, or the first refresh after a deploy) makes Next.js reload the whole page, which loses every open form; the options are listed in [#625].
 
 ### Merge order and deploy for the hardening stack
 
@@ -1272,3 +1272,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#613]: https://github.com/coding-for-change/lebenshilfe/pull/613
 [#619]: https://github.com/coding-for-change/lebenshilfe/pull/619
 [#621]: https://github.com/coding-for-change/lebenshilfe/pull/621
+[#625]: https://github.com/coding-for-change/lebenshilfe/pull/625

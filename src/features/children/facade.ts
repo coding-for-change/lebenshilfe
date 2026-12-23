@@ -639,11 +639,13 @@ async function assertChildAndPersonExist(
 
 /**
  * Refuses a change of a weekly block (a Zuweisung or a Stundenplan block)
- * that names a weekday other than the stored one. The calendar sends the
- * block's own weekday (a drag stays in its day, the phone edits a block of
- * the day shown); to move a block, an admin deletes it and creates it on the
- * other day. So a Stundenplan change rewrites the Vertretungen of one weekday
- * only (copyStundenplanIntoVertretungen).
+ * that names a weekday other than the stored one. No screen changes a saved
+ * Zuweisung, and the calendar sends a Stundenplan block's own weekday (a drag
+ * stays in its day, the phone edits a block of the day shown); to move a
+ * block, an admin deletes it and creates it on the other day. Callers check
+ * it before the times: new times can't make a move possible. So a Stundenplan
+ * change rewrites the Vertretungen of one weekday only
+ * (copyStundenplanIntoVertretungen).
  */
 function assertWeekdayStays(stored: number, sent: number | undefined) {
   if (sent !== undefined && sent !== stored) {

@@ -468,9 +468,11 @@ describeDb("children: plan", () => {
       ).toMatchObject({ weekday: 0, startTime: "08:00", endTime: "13:30" });
     });
 
-    // A saved Zuweisung keeps its weekday: the calendar never changes it (a
-    // drag stays in its day), and an admin moves a block by deleting it and
-    // creating it on the other day. Before, the change moved the block.
+    // A saved Zuweisung keeps its weekday: no screen changes a saved
+    // Zuweisung, and an admin moves a block by deleting it and creating it on
+    // the other day. Before, the change moved the block. Another weekday is
+    // refused before the times are checked: new times can't make a move
+    // possible, so the admin learns that first.
     it.each<[string, (f: PlanFixture) => UpdateAssignmentInput]>([
       ["another weekday", () => ({ weekday: 1 })],
       [
@@ -480,6 +482,10 @@ describeDb("children: plan", () => {
       [
         "another weekday and another Schulbegleiter",
         (f) => ({ weekday: 1, profileId: f.other.profile.id }),
+      ],
+      [
+        "another weekday with times that end before they start",
+        () => ({ weekday: 1, startTime: "08:00", endTime: "07:00" }),
       ],
     ])(
       "refuses to move a block to %s, says so, and changes nothing",
@@ -694,12 +700,18 @@ describeDb("children: plan", () => {
     // admin moves a block by deleting it and creating it on the other day.
     // Before, the change moved the block, and rewrote the upcoming
     // Vertretungen of both weekdays. Nothing changes, the Vertretung on
-    // Monday 9 November included.
+    // Monday 9 November included. Another weekday is refused before the
+    // times are checked: new times can't make a move possible, so the admin
+    // learns that first.
     it.each<[string, UpdateScheduleInput]>([
       ["another weekday", { weekday: 1 }],
       [
         "another weekday with new times",
         { weekday: 3, startTime: "09:00", endTime: "13:00" },
+      ],
+      [
+        "another weekday with times that end before they start",
+        { weekday: 1, startTime: "08:00", endTime: "07:00" },
       ],
     ])(
       "refuses to move a block to %s, says so, and changes nothing",

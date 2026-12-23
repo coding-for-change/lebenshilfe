@@ -183,7 +183,7 @@ export type AssignmentInput = z.infer<typeof AssignmentSchema>;
 /**
  * A change of a Zuweisung: its Schulbegleiter or times, each checked like a
  * new one's. Its child never changes, so a `childId` sent along is dropped.
- * Its weekday never changes either: the calendar sends the stored one, and
+ * Its weekday never changes either: no screen changes a saved Zuweisung, and
  * ChildrenFacade.updateAssignment refuses another. Whether the block the
  * change leaves ends after it starts depends on the stored times too: the
  * facade checks it.

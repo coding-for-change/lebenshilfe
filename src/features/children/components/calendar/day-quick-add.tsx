@@ -300,7 +300,9 @@ function VertretungChip({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Each opening starts from the saved substitute, without an old error.
+  // Each opening starts from the saved substitute, without an old error. The
+  // chip's button is the only way to open the editor: the popover has an
+  // anchor and no trigger, so it calls onOpenChange only to close.
   function openEditor() {
     setPicked(null);
     setError(null);
@@ -338,7 +340,7 @@ function VertretungChip({
   return (
     <Popover
       open={open}
-      onOpenChange={(next) => (next ? openEditor() : setOpen(false))}
+      onOpenChange={setOpen}
     >
       <div
         className={cn(

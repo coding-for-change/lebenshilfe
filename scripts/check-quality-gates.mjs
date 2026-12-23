@@ -2228,7 +2228,7 @@ export function renamedTestViolations(renames, mustRun) {
 export function parseRenames(nameStatus) {
   const parts = nameStatus.split("\0");
   const renames = [];
-  for (let i = 0; i < parts.length && parts[i] !== ""; ) {
+  for (let i = 0; i < parts.length && parts[i] !== "";) {
     const status = parts[i];
     if (/^[RC]/.test(status)) {
       if (status.startsWith("R")) {

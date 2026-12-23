@@ -14,12 +14,24 @@ updates:
     commit-message:
       prefix: "chore(deps)"
       prefix-development: "chore(deps-dev)"
+    # No `ignore:` rules here, on purpose: an ignore rule also stops security
+    # updates for the package, and we can't afford to miss one. A package that
+    # breaks the build gets its own PR instead (see exclude-patterns below).
     groups:
       # Batch low-risk patch/minor bumps into a single PR to cut review noise.
       minor-and-patch:
         update-types:
           - "minor"
           - "patch"
+        # Two known breakers get separate PRs, so they stay visible without
+        # blocking the rest of the group: eslint-config-next 16.5 brings
+        # react-hooks lint findings to fix first (#538), and pino 10.4 breaks
+        # `next build` with LOG_PRETTY=true (#539). Drop each pattern once its
+        # issue is fixed. Major updates (such as TypeScript 7, #571) are not in
+        # this group and always come as their own PRs.
+        exclude-patterns:
+          - "eslint-config-next"
+          - "pino"
 
   # The Mintlify docs preview CLI (docs/package.json). It has a lockfile of its
   # own that the CI audit gate does not cover, so it needs its own update PRs.

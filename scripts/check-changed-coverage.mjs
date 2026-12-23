@@ -690,7 +690,7 @@ function blockAround(tree, lastBefore, firstAfter) {
   // The innermost node around the place (it starts before it and ends after
   // it), then the innermost statement list around that.
   let block = tree;
-  for (let inner = tree; inner; ) {
+  for (let inner = tree; inner;) {
     block = inner;
     inner = ts.forEachChild(block, (child) =>
       child.getStart(tree) < from && to < child.getEnd() ? child : undefined,

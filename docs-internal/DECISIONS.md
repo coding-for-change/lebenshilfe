@@ -989,7 +989,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-23 (decided by the developer)
 - **Decision:** The app answers `GET /api/health` without a login: `200` with `ok` when one trivial database query (`SELECT 1`) answers within 3 seconds, `503` with `error` otherwise. The answer says nothing else (no error text, version or timing) and is never cached. A failure is logged with the error's name and code, never its message. The container healthcheck switches from `/` to `/api/health` once this is deployed. How it works: [ARCHITECTURE.md], "Health check".
 - **Why:** The container healthcheck asks only `/`, which never touches the database, so a broken database connection still counts as healthy.
-- **Status:** Built; the healthcheck's switch to `/api/health` follows in the infrastructure after the deploy.
+- **Status:** Built in #TBD; the healthcheck's switch to `/api/health` follows in the infrastructure after the deploy.
 
 [AGENTS.md]: ../AGENTS.md
 [ARCHITECTURE.md]: ARCHITECTURE.md

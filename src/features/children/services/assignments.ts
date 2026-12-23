@@ -45,13 +45,17 @@ export function runInPlanTransaction<T>(
 
 /**
  * Locks the Zuweisung's row until the transaction ends (SELECT … FOR UPDATE)
- * and says whether it is still there. While it is locked, nothing else can
- * change or delete it, so a change written after it in `tx` finds it.
+ * and returns its times, or null when it is gone. While it is locked, nothing
+ * else can change or delete it, so a change written after it in `tx` finds it
+ * as returned.
  */
-export async function lockAssignment(id: string, tx: Db): Promise<boolean> {
-  const rows = await tx.$queryRaw<{ id: string }[]>`
-    SELECT id FROM child_assignment WHERE id = ${id} FOR UPDATE`;
-  return rows.length > 0;
+export async function lockAssignment(
+  id: string,
+  tx: Db,
+): Promise<{ startTime: string; endTime: string } | null> {
+  const rows = await tx.$queryRaw<{ startTime: string; endTime: string }[]>`
+    SELECT startTime, endTime FROM child_assignment WHERE id = ${id} FOR UPDATE`;
+  return rows[0] ?? null;
 }
 
 /**

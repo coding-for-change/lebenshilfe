@@ -22,7 +22,12 @@ Einsatznachweis für die Abrechnung.
     Erfassen Sie die Grunddaten des Kindes.
   </Step>
   <Step title="Verwaltung">
-    Hinterlegen Sie verwaltungsrelevante Angaben (z. B. Schule und Kostenträger).
+    Hinterlegen Sie verwaltungsrelevante Angaben (z. B. Schule und Kostenträger). Die
+    **genehmigte direkte** und **indirekte Leistung** geben Sie in Stunden pro Monat laut
+    Bescheid ein, in ganzen oder halben Stunden, z. B. „80“ oder „12,5“; als
+    Dezimaltrennzeichen können Sie ein Komma oder einen Punkt verwenden. Ein leeres Feld
+    heißt „keine Angabe“. Was keine solche Zahl ist, speichert die App nicht und nennt das
+    Feld.
   </Step>
   <Step title="Übersicht">
     Prüfen Sie alle Eingaben und schließen Sie mit **Anlegen** ab. Mit **Speichern & neues
@@ -46,7 +51,10 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     Stammdaten sowie die **Einsätze** (Zuweisungen von Schulbegleitungen) und der
     **Stundenplan** des Kindes. Hier legen Sie fest, welche Schulbegleitung an welchem
     Wochentag und in welchem Zeitfenster eingesetzt ist. Begleiten zwei Schulbegleitungen
-    ein Kind, legen Sie für jede einen eigenen Einsatz an.
+    ein Kind, legen Sie für jede einen eigenen Einsatz an. Die genehmigte Leistung geben Sie
+    wie bei der Anlage ein. Was keine solche Zahl ist, speichert die App nicht, auch nicht
+    über **Speichern** in der Frage nach ungespeicherten Änderungen beim Schließen: Die
+    bisherigen Stunden bleiben.
   </Tab>
   <Tab title="Historie">
     Der **Einsatznachweis** – alle erfassten Arbeitseinträge des Kindes. Hier können Sie
@@ -69,6 +77,10 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     Ein Einsatz verbindet ein Kind mit einer Schulbegleitung – pro Wochentag und mit
     Zeitfenster. Einsätze legen Sie an, bearbeiten oder löschen Sie in der Detailansicht
     des Kindes.
+
+    Ein Einsatz und ein Stundenplan-Eintrag enden nach ihrem Beginn, beim Anlegen wie beim
+    Verschieben oder Ändern: Ein Zeitfenster wie 22:00–02:00 oder 08:00–08:00 wird nicht
+    gespeichert („Ende muss nach Start liegen.").
   </Accordion>
   <Accordion title="Stundenplan">
     Der offizielle Schulstundenplan des Kindes. Er dient den Schulbegleitungen als
@@ -225,6 +237,11 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
   inzwischen gelöscht, erscheint beim Anlegen eines Einsatzes, einer Vertretung, eines
   Stundenplan-Eintrags, eines Krankheitstags oder eines Arbeitseintrags „Kind nicht
   gefunden." Laden Sie die Seite dann neu.
+
+  Das gilt auch für die Stammdaten: Legen Sie ein Kind an oder ändern Sie es, und wurde
+  die gewählte Schule oder der Kostenträger inzwischen gelöscht, erscheint „Schule nicht
+  gefunden." bzw. „Kostenträger nicht gefunden.", und es wird nichts gespeichert. Wurde
+  das Kind selbst inzwischen gelöscht, erscheint „Kind nicht gefunden."
 </Note>
 
 ## Datenauskunft exportieren (nur Hauptadmin)

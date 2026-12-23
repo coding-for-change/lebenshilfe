@@ -43,6 +43,7 @@ test("a sick day the admin enters waits for the Schulbegleiter's signature, then
     .getByRole("row", { name: new RegExp(SCHULBEGLEITER.name) })
     .click();
   const details = page.getByRole("dialog", { name: SCHULBEGLEITER.name });
+  await details.getByRole("tab", { name: "Krankheitstage" }).click();
   const sickDays = details.getByRole("region", { name: "Krankheitstage" });
   await sickDays
     .getByRole("button", { name: "Krankheitstag eintragen" })

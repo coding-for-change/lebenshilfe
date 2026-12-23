@@ -33,7 +33,7 @@ import type { WorkshopOption } from "./wizard-types";
 
 const FORM_ID = "school-assistant-detail-form";
 
-type DetailTab = "general" | "calendar";
+type DetailTab = "general" | "calendar" | "sick-days";
 
 type Props = {
   profile: SerializedProfile | null;
@@ -131,9 +131,10 @@ export function SchoolAssistantDetailSheet({
             }
             className="flex flex-1 flex-col gap-3 overflow-hidden"
           >
-            <TabsList className="grid w-full grid-cols-2">
+            <TabsList className="grid w-full grid-cols-3">
               <TabsTrigger value="general">Allgemeines</TabsTrigger>
               <TabsTrigger value="calendar">Kalender</TabsTrigger>
+              <TabsTrigger value="sick-days">Krankheitstage</TabsTrigger>
             </TabsList>
 
             <div className="flex-1 overflow-y-auto pr-1">
@@ -155,17 +156,17 @@ export function SchoolAssistantDetailSheet({
                   profileId={profile.id}
                 />
               </TabsContent>
+              {/* Its buttons save the sick days on their own, not the
+                  profile. */}
+              <TabsContent value="sick-days">
+                <SchoolAssistantSickDays
+                  key={profile.id}
+                  profileId={profile.id}
+                  name={profile.name}
+                />
+              </TabsContent>
             </div>
           </Tabs>
-        ) : null}
-        {/* Outside the form: its buttons save the sick days on their own,
-            not the profile. */}
-        {profile ? (
-          <SchoolAssistantSickDays
-            key={`sick-days-${profile.id}`}
-            profileId={profile.id}
-            name={profile.name}
-          />
         ) : null}
       </DetailSheet>
 

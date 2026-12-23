@@ -68,8 +68,17 @@ beforeEach(() => {
 });
 
 describe("SchoolAssistantDetailSheet", () => {
-  it("shows the Schulbegleiter's sick days below the profile", async () => {
+  it("shows the Schulbegleiter's sick days in a tab of their own", async () => {
+    const user = userEvent.setup();
     renderSheet(PROFILE);
+
+    // Not under the profile, nor loaded until the tab is opened.
+    expect(
+      screen.queryByRole("region", { name: "Krankheitstage" }),
+    ).not.toBeInTheDocument();
+    expect(listSickDays).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("tab", { name: "Krankheitstage" }));
 
     const sickDays = screen.getByRole("region", { name: "Krankheitstage" });
     expect(
@@ -83,6 +92,9 @@ describe("SchoolAssistantDetailSheet", () => {
     );
     // Outside the profile's form: its buttons don't save the profile.
     expect(sickDays.closest("form")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Speichern" }),
+    ).not.toBeInTheDocument();
   });
 
   // #436: a number field hands over an empty value for text it can't read,

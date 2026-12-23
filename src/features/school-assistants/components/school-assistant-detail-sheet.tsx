@@ -154,6 +154,7 @@ export function SchoolAssistantDetailSheet({
                 <SchoolAssistantCalendar
                   key={profile.id}
                   profileId={profile.id}
+                  name={profile.name}
                 />
               </TabsContent>
               {/* Its buttons save the sick days on their own, not the

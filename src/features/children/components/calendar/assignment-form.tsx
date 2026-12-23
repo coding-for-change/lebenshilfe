@@ -3,10 +3,11 @@ import { runAction } from "@/lib/run-action";
 import { PAST_START_HINT } from "./past-start-hint";
 import { savePlanChange } from "../../emptied-vertretungen";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { WEEKDAYS_LONG, parseIsoDate, todayIsoBerlin } from "@/lib/dates";
+import type { Span } from "@/lib/calendar-fill";
 import { weekdayOfIso } from "@/lib/schedule";
 import { formatDate } from "@/lib/utils";
 import {
@@ -30,18 +31,7 @@ import { TimeWindowFields, useTimeWindow } from "./time-window-fields";
 
 type Scope = "day" | "from";
 
-type Props = {
-  childId: string;
-  /** The day's date, YYYY-MM-DD. */
-  isoDate: string;
-  /** Every Zuweisung window of the child on this date. */
-  dayAssignments: SerializedAssignment[];
-  schoolAssistantOptions: SchoolAssistantOption[];
-  /** The window to change; none = add one. */
-  editing?: SerializedAssignment;
-  onSaved: () => void;
-  onCancel: () => void;
-};
+type Window = AssignmentChangeInput["blocks"][number];
 
 /** "Ganzer Tag" or "08:00–12:00". */
 export function assignmentTimeLabel(a: {
@@ -53,6 +43,15 @@ export function assignmentTimeLabel(a: {
     : "Ganzer Tag";
 }
 
+const toBlock = (a: {
+  startTime: string | null;
+  endTime: string | null;
+}): Window =>
+  a.startTime !== null && a.endTime !== null
+    ? { startTime: a.startTime, endTime: a.endTime }
+    : { startTime: null, endTime: null };
+
+/** The form in the child's calendar: the admin picks the Schulbegleiter. */
 export function AssignmentForm({
   childId,
   isoDate,
@@ -61,13 +60,93 @@ export function AssignmentForm({
   editing,
   onSaved,
   onCancel,
-}: Props) {
-  const ids = useId();
+}: {
+  childId: string;
+  /** The day's date, YYYY-MM-DD. */
+  isoDate: string;
+  /** Every Zuweisung window of the child on this date. */
+  dayAssignments: SerializedAssignment[];
+  schoolAssistantOptions: SchoolAssistantOption[];
+  /** The window to change; none = add one. */
+  editing?: SerializedAssignment;
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
   const [profileId, setProfileId] = useState(editing?.profileId ?? "");
+  return (
+    <AssignmentEditor
+      title={editing ? `Zuweisung ${editing.userName}` : "Neue Zuweisung"}
+      childId={childId}
+      profileId={profileId}
+      missing="Bitte Schulbegleiter wählen."
+      picker={
+        editing ? null : (
+          <SchoolAssistantCombobox
+            options={schoolAssistantOptions}
+            value={profileId || null}
+            onChange={(id) => setProfileId(id ?? "")}
+            placeholder="Schulbegleiter…"
+          />
+        )
+      }
+      isoDate={isoDate}
+      others={dayAssignments
+        .filter((a) => a.profileId === profileId && a.id !== editing?.id)
+        .map(toBlock)}
+      editing={editing ? toBlock(editing) : undefined}
+      changedDay={editing?.source === "day"}
+      onSaved={onSaved}
+      onCancel={onCancel}
+    />
+  );
+}
+
+/**
+ * The form itself, shared by the child's calendar and the Schulbegleiter's
+ * (school-assistant-assignment-form.tsx): time, scope, saving, removing.
+ */
+export function AssignmentEditor({
+  title,
+  childId,
+  profileId,
+  missing,
+  picker,
+  notice,
+  isoDate,
+  others,
+  editing,
+  suggested,
+  changedDay,
+  onSaved,
+  onCancel,
+}: {
+  title: string;
+  /** Empty until picked, like `profileId`; `missing` then says what to do. */
+  childId: string;
+  profileId: string;
+  missing: string;
+  picker?: ReactNode;
+  /** A hint about the time as it is entered. */
+  notice?: (window: Window, scope: Scope) => ReactNode;
+  /** The day's date, YYYY-MM-DD. */
+  isoDate: string;
+  /** The Schulbegleiter's other windows with the child on the date. */
+  others: Window[];
+  /** The window to change; none = add one. */
+  editing?: Window;
+  /** The times offered when "Ganzer Tag" is turned off. */
+  suggested?: Span;
+  /** Their Zuweisung of the date was changed for this day only. */
+  changedDay: boolean;
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const ids = useId();
   const time = useTimeWindow(
     editing?.startTime && editing.endTime
       ? { start: editing.startTime, end: editing.endTime }
       : null,
+    suggested,
   );
   const [scope, setScope] = useState<Scope>("day");
   const [laterVersions, setLaterVersions] = useState<string[]>([]);
@@ -80,7 +159,7 @@ export function AssignmentForm({
 
   // Versions starting on or after the date are replaced — say so up front.
   useEffect(() => {
-    if (scope !== "from" || !profileId) return;
+    if (scope !== "from" || !profileId || !childId) return;
     let cancelled = false;
     runAction(listAssignmentVersionsFromAction(childId, profileId, isoDate))
       .then((dates) => {
@@ -94,23 +173,12 @@ export function AssignmentForm({
     };
   }, [scope, childId, profileId, isoDate]);
 
-  /** The Schulbegleiter's windows of the date, without the edited one. */
-  function otherWindows(): AssignmentChangeInput["blocks"] {
-    return dayAssignments
-      .filter((a) => a.profileId === profileId && a.id !== editing?.id)
-      .map(({ startTime, endTime }) =>
-        startTime !== null && endTime !== null
-          ? { startTime, endTime }
-          : { startTime: null, endTime: null },
-      );
-  }
-
   async function save(
     blocks: AssignmentChangeInput["blocks"],
     message: string,
   ) {
-    if (!profileId) {
-      setError("Bitte Schulbegleiter wählen.");
+    if (!profileId || !childId) {
+      setError(missing);
       return;
     }
     setBusy(true);
@@ -155,18 +223,12 @@ export function AssignmentForm({
   }
 
   async function reset() {
-    if (!editing) return;
     setBusy(true);
     setError(null);
     try {
       const saved = await savePlanChange((confirmed) =>
         runAction(
-          resetAssignmentDayAction(
-            childId,
-            editing.profileId,
-            isoDate,
-            confirmed,
-          ),
+          resetAssignmentDayAction(childId, profileId, isoDate, confirmed),
         ),
       );
       if (!saved) return;
@@ -185,18 +247,9 @@ export function AssignmentForm({
 
   return (
     <div className="flex flex-col gap-2 text-sm">
-      <div className="text-xs font-medium">
-        {editing ? `Zuweisung ${editing.userName}` : "Neue Zuweisung"}
-      </div>
+      <div className="text-xs font-medium">{title}</div>
 
-      {editing ? null : (
-        <SchoolAssistantCombobox
-          options={schoolAssistantOptions}
-          value={profileId || null}
-          onChange={(id) => setProfileId(id ?? "")}
-          placeholder="Schulbegleiter…"
-        />
-      )}
+      {picker}
 
       <TimeWindowFields
         label="Ganzer Tag (laut Stundenplan)"
@@ -230,33 +283,33 @@ export function AssignmentForm({
         </p>
       ) : null}
 
+      {notice?.(time.value, scope)}
+
       {error ? <div className="text-xs text-destructive">{error}</div> : null}
 
       <div className="flex flex-wrap justify-end gap-2 pt-1">
+        {changedDay ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={reset}
+            disabled={busy}
+            title="Wieder die wöchentliche Zuweisung verwenden"
+          >
+            Zurücksetzen
+          </Button>
+        ) : null}
         {editing ? (
-          <>
-            {editing.source === "day" ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={reset}
-                disabled={busy}
-                title="Wieder die wöchentliche Zuweisung verwenden"
-              >
-                Zurücksetzen
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              onClick={() => save(otherWindows(), "Zuweisung entfernt.")}
-              disabled={busy}
-            >
-              Entfernen
-            </Button>
-          </>
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            onClick={() => save(others, "Zuweisung entfernt.")}
+            disabled={busy}
+          >
+            Entfernen
+          </Button>
         ) : (
           <Button
             type="button"
@@ -272,7 +325,7 @@ export function AssignmentForm({
           type="button"
           size="sm"
           onClick={() =>
-            save([...otherWindows(), time.value], "Zuweisung gespeichert.")
+            save([...others, time.value], "Zuweisung gespeichert.")
           }
           disabled={busy}
         >

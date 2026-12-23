@@ -462,6 +462,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** The Zuweisung says who is with the child during its lessons; without them the app does not know when that is.
 - **Status:** Built on the calendar rework branch.
 
+### Admins plan a Schulbegleiter in the Schulbegleiter's own calendar too
+
+- **Date:** 2026-12-23
+- **Decision:** The Schulbegleiter's calendar has a weekly schedule ("Wochenplan", with several children, from a date on) and changes of single days. It edits the same Zuweisungen as the child's calendar, by the same rules. The weekly schedule is saved completely or not at all, and only the children and weekdays changed in it, so what another admin changed meanwhile stays. Two children at the same time are allowed with a warning. The child's Stundenplan and Vertretungen are changed in the child's calendar.
+- **Why:** Admins plan a person's week, not only a child's. One record behind both calendars means they can't contradict each other. An overlap can be on purpose, for example a hand-over.
+- **Status:** Built on the calendar rework branch.
+
 ### A red day means the person whose calendar it is, is sick
 
 - **Date:** 2026-12-23

@@ -12,7 +12,7 @@ import { weekdayOfIso } from "@/lib/schedule";
 import type { SerializedSchoolAssistantWeek } from "./serialize";
 
 /**
- * Week model of the admin's read-only Stundenplan of one Schulbegleiter,
+ * Week model of the admin's calendar of one Schulbegleiter,
  * with the same look as the child calendar (`@/lib/calendar-fill`):
  * - planned: the time the shared cover rules (`@/lib/assignments`) give this
  *   Schulbegleiter with each child, as assigned or as substitute;

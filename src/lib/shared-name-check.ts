@@ -12,8 +12,13 @@ type Db = Prisma.TransactionClient;
  * with the transaction client that writes the entry, so the two commit
  * together; the services of each feature that writes such an entry call it
  * with their client (a Vertretung: vertretung-requests, indirect service:
- * timesheet).
+ * timesheet). The mark's time is `sentAt`, when the Schulbegleiter sent the
+ * entry, if the caller has it, and otherwise when it is written.
  */
-export async function insertSharedNameCheck(db: Db, eventId: string) {
-  await db.sharedNameCheck.create({ data: { eventId } });
+export async function insertSharedNameCheck(
+  db: Db,
+  eventId: string,
+  sentAt?: Date,
+) {
+  await db.sharedNameCheck.create({ data: { eventId, createdAt: sentAt } });
 }

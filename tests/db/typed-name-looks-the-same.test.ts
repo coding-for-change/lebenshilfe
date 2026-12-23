@@ -304,10 +304,8 @@ describeDb(
           for (const name of names) {
             ok(await createVertretungRequestAction(vertretung(name)));
             ok(await createIndirectEventByNameAction(indirect(name)));
-            // The next one, at the same times, is sent in a later
-            // millisecond: when each was sent is stored to the millisecond,
-            // by a clock the fake timers don't move.
-            await new Promise((resolve) => setTimeout(resolve, 2));
+            // The next one, at the same times, is sent a millisecond later.
+            vi.setSystemTime(Date.now() + 1);
           }
         }
 
@@ -1203,6 +1201,8 @@ describeDb(
         it("sends the request back to the list as open when an admin deletes the match's entry elsewhere, and the Schulbegleiter still sees it as open", async () => {
           actAs(sb);
           ok(await send(MATCHING));
+          // The other one is sent a millisecond later.
+          vi.setSystemTime(Date.now() + 1);
           actAs(other);
           ok(await send(UNKNOWN));
           const request = await requestOf(sb);
@@ -1531,10 +1531,8 @@ describeDb(
         for (const [user, name, start, end] of sent) {
           actAs(user);
           ok(await createVertretungRequestAction(vertretung(name, start, end)));
-          // The next one is sent in a later millisecond: when each was sent
-          // is stored to the millisecond, by a clock the fake timers don't
-          // move.
-          await new Promise((resolve) => setTimeout(resolve, 2));
+          // The next one is sent a millisecond later.
+          vi.setSystemTime(Date.now() + 1);
         }
 
         const listed = await VertretungRequestsFacade.listQueue("VERTRETUNG");

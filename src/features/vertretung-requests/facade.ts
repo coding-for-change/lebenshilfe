@@ -304,8 +304,8 @@ async function insertMatchedVertretung(
 }
 
 /**
- * The data of a request as the Schulbegleiter typed it, open for the admin's
- * queue: what writeOpenRequest stores.
+ * The data of a request as the Schulbegleiter typed it, and when they sent
+ * it, open for the admin's queue: what writeOpenRequest stores.
  */
 type OpenRequestData = Parameters<typeof createPendingVertretungRequest>[0];
 
@@ -673,6 +673,10 @@ export const VertretungRequestsFacade = {
     actor: AuditActor,
     input: CreateVertretungRequestInput,
   ): Promise<CreateByNameResult> {
+    // When the Schulbegleiter sent it, taken before anything else: every
+    // path that writes a request stores it as the request's `createdAt`,
+    // which orders a day's requests "in the order they were sent".
+    const sentAt = new Date();
     const substituteUserId = actor.userId;
     const parsed = CreateVertretungRequestSchema.parse(input);
     assertNotFutureDate(parsed.date);
@@ -739,12 +743,15 @@ export const VertretungRequestsFacade = {
                     matchedChildId: null,
                     matchConfidence: null,
                     status: PendingVertretungStatus.PENDING,
+                    createdAt: sentAt,
                   },
                   { childId, blocks, awaitingAdminCheck: false },
                   tx,
                 )
               ).event;
-          if (known.sharedName) await insertSharedNameCheck(event.id, tx);
+          if (known.sharedName) {
+            await insertSharedNameCheck(event.id, tx, sentAt);
+          }
         }),
       );
       return { status: "CREATED" };
@@ -772,6 +779,7 @@ export const VertretungRequestsFacade = {
       matchedChildId: null,
       matchConfidence: null,
       status: PendingVertretungStatus.PENDING,
+      createdAt: sentAt,
     };
     if (childId) await writeMatchedVertretung(actor, open, childId);
     else await writeOpenRequest(actor, open);
@@ -902,6 +910,9 @@ export const VertretungRequestsFacade = {
     actor: AuditActor,
     input: CreateIndirectPendingRequestInput,
   ): Promise<CreateByNameResult> {
+    // When the Schulbegleiter sent it, taken before anything else, as in
+    // create().
+    const sentAt = new Date();
     const substituteUserId = actor.userId;
     const parsed = CreateIndirectPendingRequestSchema.parse(input);
     assertNotFutureDate(parsed.date);
@@ -925,6 +936,7 @@ export const VertretungRequestsFacade = {
       matchedChildId: null,
       matchConfidence: null,
       status: PendingVertretungStatus.PENDING,
+      createdAt: sentAt,
     };
     if (match) await writeMatchedIndirect(actor, open, match.childId);
     else await writeOpenRequest(actor, open);

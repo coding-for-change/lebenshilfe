@@ -120,6 +120,11 @@ async function recordRequestAudit(
   await recordAudit(tx, requestAudit(what, actor, request, details));
 }
 
+/**
+ * Stores a request with its audit record. `createdAt` is when the
+ * Schulbegleiter sent it, as the facade took it when the submission arrived:
+ * the lists order a day's requests by it (SENT_ORDER, byQueueOrder).
+ */
 export async function createPendingVertretungRequest(
   data: {
     substituteUserId: string;
@@ -131,6 +136,7 @@ export async function createPendingVertretungRequest(
     matchedChildId: string | null;
     matchConfidence: number | null;
     status: PendingVertretungStatus;
+    createdAt: Date;
     kind?: PendingRequestKind;
     note?: string | null;
     awaitingAdminCheck?: boolean;
@@ -269,7 +275,10 @@ export async function insertIndirectWorkEvent(
   });
 }
 
-/** Requests by day, and on a day in the order they were sent. */
+/**
+ * Requests by day, and on a day in the order they were sent (`createdAt`,
+ * createPendingVertretungRequest).
+ */
 const SENT_ORDER = [
   { date: "asc" },
   { createdAt: "asc" },
@@ -407,10 +416,15 @@ export async function listSharedNameChecks(kind: PendingRequestKind) {
 /**
  * Notes an entry for the admins' list in Handlungsbedarf: another child has
  * the name it was typed with (src/lib/shared-name-check.ts). In the caller's transaction, the one
- * that writes the entry.
+ * that writes the entry. `sentAt` is when the Schulbegleiter sent the entry,
+ * as for a request (createPendingVertretungRequest).
  */
-export async function insertSharedNameCheck(eventId: string, db: Db) {
-  await insertSharedNameMark(db, eventId);
+export async function insertSharedNameCheck(
+  eventId: string,
+  db: Db,
+  sentAt: Date,
+) {
+  await insertSharedNameMark(db, eventId, sentAt);
 }
 
 /** The fields of an entry its audit record holds (entryAudit). */

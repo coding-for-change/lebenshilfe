@@ -3,6 +3,7 @@ import "server-only";
 import {
   CreatePoolSchema,
   DeletePoolSchema,
+  POOL_CHANGED_DURING_DELETION,
   POOL_DELETION_CONFIRMATION_MISMATCH,
   UpdatePoolSchema,
   matchesPoolDeletionConfirmation,
@@ -103,11 +104,7 @@ export const PoolsFacade = {
     await runInPoolDeletionTransaction(async (tx) => {
       const lock = await lockPoolForDeletion(id, members, tx);
       if (lock === "gone") throw new UserError("Pool nicht gefunden.");
-      if (lock === "changed") {
-        throw new UserError(
-          "Der Pool wurde gerade geändert. Es wurde nichts gelöscht. Bitte prüfen Sie ihn und versuchen Sie es erneut.",
-        );
-      }
+      if (lock === "changed") throw new UserError(POOL_CHANGED_DURING_DELETION);
       const signedMinutes =
         signedMinutesByPool(await listSignedPoolWork(id, tx)).get(id) ?? 0;
       if (signedMinutes > 0 && !confirmed) {

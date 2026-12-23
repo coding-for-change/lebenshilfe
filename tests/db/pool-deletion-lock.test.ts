@@ -3,7 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { auditActor } from "@/lib/audit";
 import { Role } from "@/generated/prisma";
 import { deletePoolAction } from "@/features/pools/actions";
-import { POOL_DELETION_CONFIRMATION_PHRASE } from "@/features/pools/schemas";
+import {
+  POOL_CHANGED_DURING_DELETION,
+  POOL_DELETION_CONFIRMATION_MISMATCH,
+  POOL_DELETION_CONFIRMATION_PHRASE,
+} from "@/features/pools/schemas";
 import {
   deletePoolById,
   listPoolMembers,
@@ -148,6 +152,56 @@ describeDb("pool deletion: the lock", () => {
     expect(
       await prisma.$transaction((tx) => lockForDeletion("no-such", tx)),
     ).toBe("gone");
+  });
+});
+
+// The deletion reads which children and Schulbegleiter are in the pool before
+// its transaction (listPoolMembers). Read inside it, before the locks, that
+// read would fix the transaction's snapshot, and the signed hours read after
+// the locks would miss a signature committed while the deletion waited.
+describeDb("a pool entry signed while the pool's deletion waits for it", () => {
+  beforeEach(async () => {
+    await resetDatabase();
+    actAs(await createUser(Role.ADMIN));
+  });
+
+  it("is counted: without the typed sentence, nothing is deleted", async () => {
+    const { user, profile } = await createSchoolAssistant();
+    const pool = await createPool({ profileIds: [profile.id] });
+    const unsigned = await createEntry({ userId: user.id, poolId: pool.id });
+    // The Schulbegleiter confirms the entry with their signature, not yet
+    // committed.
+    const signing = await holdLocks((tx) =>
+      tx.event.update({
+        where: { id: unsigned.id },
+        data: { signatureKey: `signatures/events/${user.id}/confirm-1.png` },
+      }),
+    );
+    let finished = false;
+    // The admin deletes the pool without the sentence: no signed hours yet.
+    const deleting = deletePoolAction(pool.id);
+    const settled = deleting.then(
+      () => (finished = true),
+      () => (finished = true),
+    );
+
+    try {
+      // The deletion waits for the entry.
+      expect(
+        await signing.waitedForBy(1, { done: () => finished, settled }),
+      ).toBe(true);
+    } finally {
+      await signing.release();
+    }
+
+    expect(await deleting).toEqual({
+      ok: false,
+      error: POOL_DELETION_CONFIRMATION_MISMATCH,
+    });
+    expect(await prisma.pool.count()).toBe(1);
+    expect(
+      await prisma.event.findUniqueOrThrow({ where: { id: unsigned.id } }),
+    ).toMatchObject({ poolId: pool.id });
   });
 });
 
@@ -320,8 +374,7 @@ describeDb("a pool that gains a member just before its deletion", () => {
 
       expect(await deleting).toEqual({
         ok: false,
-        error:
-          "Der Pool wurde gerade geändert. Es wurde nichts gelöscht. Bitte prüfen Sie ihn und versuchen Sie es erneut.",
+        error: POOL_CHANGED_DURING_DELETION,
       });
       // The pool is still there, with its new member.
       expect(await listPoolMembers(pool.id)).toEqual(member);

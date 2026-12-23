@@ -124,3 +124,51 @@ describe("SchoolsTable: a school without a holiday plan", () => {
     expect(within(sheet).queryByText(WARNING)).toBeNull();
   });
 });
+
+// The wizard is mounted anew each time it opens (#538): nothing typed in an
+// earlier opening stays, and it starts on its first step.
+describe("SchoolsTable: the new-school wizard", () => {
+  const openWizard = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole("button", { name: "Neue Schule anlegen" }));
+
+  it("starts empty, on its first step, each time it opens", async () => {
+    const user = userEvent.setup();
+    showSchools();
+
+    await openWizard(user);
+    let wizard = screen.getByRole("dialog");
+    await user.type(within(wizard).getByLabelText("Name"), "Schule am Hafen");
+    await user.click(within(wizard).getByRole("button", { name: "Weiter" }));
+    expect(
+      within(wizard).getByRole("button", { name: "Zurück" }),
+    ).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await openWizard(user);
+    wizard = screen.getByRole("dialog");
+    expect(within(wizard).getByLabelText("Name")).toHaveValue("");
+    expect(
+      within(wizard).getByRole("button", { name: "Abbrechen" }),
+    ).toBeVisible();
+  });
+
+  it("opens again without the error of the last opening", async () => {
+    const user = userEvent.setup();
+    showSchools();
+
+    await openWizard(user);
+    let wizard = screen.getByRole("dialog");
+    await user.click(within(wizard).getByRole("button", { name: "Weiter" }));
+    expect(within(wizard).getByText("Schulname fehlt.")).toBeVisible();
+    await user.click(within(wizard).getByRole("button", { name: "Abbrechen" }));
+
+    await openWizard(user);
+    wizard = screen.getByRole("dialog");
+    expect(within(wizard).queryByText("Schulname fehlt.")).toBeNull();
+    expect(within(wizard).getByLabelText("Name")).not.toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+  });
+});

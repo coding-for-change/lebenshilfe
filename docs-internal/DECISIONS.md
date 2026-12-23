@@ -918,6 +918,31 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Alpine publishes security fixes (busybox, OpenSSL) before the official node image is rebuilt with them, and Dependabot's weekly digest bump only follows that image: a scan found busybox fixes that Alpine had published and the newest `node:26-alpine` did not have yet.
 - **Status:** Built in [#613].
 
+### The container image is scanned on every pull request and every week
+
+- **Date:** 2026-12-23
+- **Decision:** Trivy scans the image of the `Dockerfile` in the "Docker Image Build" job, so on every pull request and every push to main, and every Monday on main and by hand (`.github/workflows/image.yml`). Both run the same steps: a composite action, `.github/actions/image-check`. It is not a reusable workflow, because a job that calls one reports its check as "Docker Image Build / <called job>", and the branch rules require a check named "Docker Image Build"; with the composite action, that job keeps its name. `scripts/check-image-scan.mjs` judges each high or critical finding by where it comes from:
+  - **Alpine packages.** Every build upgrades them (see "The runner stage upgrades Alpine's packages at build time"), so each is the newest that Alpine's mirror served when the image was built. One counts as the base image's when the pinned base image has the same finding in a package of that name, whatever the version. A finding with a fixed version means the build could not install that fix yet: Alpine's security database, which Trivy reads, can be some hours ahead of its mirror, and the next build installs it. That holds because the image is built without cache and the `Dockerfile` pins no Alpine package and adds no repository, which `tests/unit/dockerfile.test.ts` checks. It never fails a pull request; elsewhere it fails 14 days (high) or 3 days (critical) after the finding's publication. A finding without a fixed version is only listed, if it comes from the base image.
+  - **Other files of the base image** (the same finding in the same file and version, outside Alpine's packages; none since the image has no npm): only a newer Node image fixes them, which Dependabot's digest update brings. They never fail a pull request. Elsewhere they fail when the image the tag names today no longer has the finding and our pin is still behind a week after that image was built, or 90 days (high) or 30 days (critical) after the finding's publication; then the developer decides: an acceptance with an expiry, or a fix in our `Dockerfile`. Without a fixed version they are only listed.
+  - **npm packages of the lockfile:** only listed; the dependency audit judges them.
+  - **Ours:** everything else, such as a copy that an npm package bundles, or an Alpine package our `Dockerfile` adds that Alpine has not fixed. It warns for 14 days (high) or 3 days (critical) from its publication, then fails, in pull requests too, and also without a fixed version, as the npm audit does. The way out is to upgrade or remove the package, or an acceptance.
+  - Medium and low are counted, not judged. A finding without a publication date counts as past its deadline. A report in which Trivy did not detect the operating system stops the check (exit code 2): it would pass without having checked the Alpine packages.
+  - **Where it fails:** in pull requests, the weekly run and manual runs. On a push to main it reports the same verdicts, in the job summary and as warnings, and does not fail, so that a new finding or a passing deadline cannot hold back a deploy or a hotfix (deploys wait for CI on main, see "Production deploys only from main"). The weekly run fails on them instead. One line flips that: `REPORT_ONLY_EVENTS` in the script. The build, the start test and the check for a package manager fail everywhere, and so does a scan that could not run or a report the check cannot read.
+  - An accepted finding goes into `.github/accepted-advisories.json`, under `"image"`: its package, a reason, who approved it (`@login`), the day, and an expiry at most 90 days later. Without that file there are no acceptances. An entry that has expired or is no longer needed warns in a pull request and fails elsewhere.
+  - When Trivy reports the image's Alpine as past its end of life, a pull request warns and the other runs fail.
+  - The weekly run also checks the end of life of the Node.js and database releases that the start test ran (`scripts/check-end-of-life.mjs`, dates from endoflife.date; Percona Server counts with MySQL's release series): it warns 180 days ahead and fails after.
+  - The results go into the job summary. They are not uploaded to GitHub's code scanning, which would be a second place to dismiss findings, next to the acceptances.
+  - Trivy runs as its container image, pinned by digest, with no third-party action; the actions of both jobs are pinned by commit.
+- **Why:** The npm audit sees only the lockfile, not the image's Alpine packages. Trivy sees no package for the Node runtime itself, so Node's own security releases arrive only with Dependabot's digest update. Since every build installs Alpine's fixes, what the scan still finds in Alpine packages is not fixed yet, or not on Alpine's mirror yet, and a pull request should never fail on a fix that cannot be installed.
+- **Status:** Built in [#615]. See [AGENTS.md], sections 4 and 7.
+
+### The image is started in CI the way production starts it
+
+- **Date:** 2026-12-23
+- **Decision:** The Docker job starts the built image with its own start command, no override, against a throwaway database of production's server and release series: the image of `docker-compose.yml`'s `db` service (Percona Server 8.4), which the runtime check holds to production's. The composite action cannot have `services:`, so it starts that database with `docker run`. The image gets the environment variables production sets (test values) and production's health probe (`GET /` answers below 500). It passes when the image applies every migration of `prisma/migrations` to the empty database, turns healthy, answers `GET /` below 500 and `GET /api/health` (built in [#590]) with 200, and ends on a stop signal within the 30 seconds production waits, with exit code 0 or 143 (Next.js's code for a clean stop on `SIGTERM`); 137 means it had to be killed. `GET /api/health` answers 200 only when the server's database query succeeds, so it proves what `GET /` and `prisma migrate deploy` don't: that the server can query the database from this image. The image is built without the deploy's build arguments, as before; they change no package. The health probe follows production's: when production's healthcheck switches to `GET /api/health`, this one does too.
+- **Why:** CI should run the image as production does, so that a broken start command, a migration missing from the image, a server that cannot reach its database or one that ignores the stop signal fails before a deploy does.
+- **Status:** Built in [#615].
+
 ### Every Server Action starts with its listed guard
 
 - **Date:** 2026-12-19
@@ -1066,9 +1091,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 ### Dependabot never ignores a package
 
 - **Date:** 2026-12-23 (decided by the developer)
-- **Decision:** `.github/dependabot.yml` has no `ignore:` rules. An update known to break the build leaves the weekly `minor-and-patch` group through `exclude-patterns`, so Dependabot proposes it as a pull request of its own, which stays open until its issue is fixed; then its pattern goes. Today these are eslint-config-next 16.5 ([#538]) and pino 10.4 ([#539]). Major updates such as TypeScript 7 are never in the group.
+- **Decision:** `.github/dependabot.yml` has no `ignore:` rules. An update known to break the build leaves the weekly `minor-and-patch` group through `exclude-patterns`, so Dependabot proposes it as a pull request of its own, which stays open until its issue is fixed; then its pattern goes. Today this is pino 10.4 ([#539]). Major updates such as TypeScript 7 are never in the group.
 - **Why:** An ignore rule also stops security updates for the package, and the app can't afford to miss one. A separate pull request keeps the update visible without holding back the rest of the group.
-- **Status:** Built in [#619], which replaces [#508].
+- **Status:** Built in [#619], which replaces [#508]. eslint-config-next 16.5 was the second such update until [#621] fixed its lint findings ([#538]) and took it back into the group.
 
 ### Reuse existing code instead of copying it
 
@@ -1278,6 +1303,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#596]: https://github.com/coding-for-change/lebenshilfe/pull/596
 [#599]: https://github.com/coding-for-change/lebenshilfe/pull/599
 [#613]: https://github.com/coding-for-change/lebenshilfe/pull/613
+[#615]: https://github.com/coding-for-change/lebenshilfe/pull/615
 [#619]: https://github.com/coding-for-change/lebenshilfe/pull/619
 [#621]: https://github.com/coding-for-change/lebenshilfe/pull/621
 [#625]: https://github.com/coding-for-change/lebenshilfe/pull/625

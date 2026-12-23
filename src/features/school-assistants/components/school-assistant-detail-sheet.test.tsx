@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { currentMonthInBerlin } from "@/lib/dates";
@@ -140,5 +140,57 @@ describe("SchoolAssistantDetailSheet", () => {
       screen.queryByRole("region", { name: "Krankheitstage" }),
     ).not.toBeInTheDocument();
     expect(listSickDays).not.toHaveBeenCalled();
+  });
+});
+
+// The page loads its data again while the details are open (AutoRefresh, once
+// a minute and when the admin comes back). A workshop another admin created
+// meanwhile shows up, and can be ticked and saved like the others, also while
+// another change waits to be saved.
+describe("SchoolAssistantDetailSheet: the page loads its data again", () => {
+  const FIRST_AID = {
+    id: "workshop-1",
+    name: "Erste Hilfe",
+    description: null,
+  };
+  const AUTISM = {
+    id: "workshop-2",
+    name: "Autismus Basics",
+    description: null,
+  };
+
+  it("lets the admin tick a workshop that came with the new data, and saves it", async () => {
+    updateSchoolAssistant.mockResolvedValue({
+      ok: true,
+      data: { success: true },
+    });
+    const user = userEvent.setup();
+    const sheet = (workshops: (typeof FIRST_AID)[]) => (
+      <SchoolAssistantDetailSheet
+        profile={{ ...PROFILE }}
+        open
+        onOpenChange={() => {}}
+        workshops={workshops}
+      />
+    );
+    const view = render(sheet([FIRST_AID]));
+    await user.type(screen.getByLabelText("Stunden / Woche"), "20");
+
+    view.rerender(sheet([FIRST_AID, AUTISM]));
+    const added = screen.getByRole("checkbox", { name: /Autismus Basics/ });
+    await user.click(added);
+    expect(added).toBeChecked();
+    fireEvent.change(screen.getByLabelText("Teilnahmedatum"), {
+      target: { value: "2026-11-20" },
+    });
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(updateSchoolAssistant).toHaveBeenCalledWith(
+      PROFILE.id,
+      expect.objectContaining({
+        weeklyHours: 20,
+        workshops: [{ workshopId: "workshop-2", attendedOn: "2026-11-20" }],
+      }),
+    );
   });
 });

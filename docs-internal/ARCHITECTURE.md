@@ -172,6 +172,16 @@ Open exceptions, allowed for now:
 - `src/lib/child-matching.ts` queries the database from `src/lib`. Whether it moves into a feature service is undecided.
 - Six use cases touch only one feature, against the rule above that such use cases should not exist.
 
+## The container image (CI, `.github/actions/image-check`)
+
+The "Docker Image Build" job of `ci.yml` and the weekly workflow `.github/workflows/image.yml` (every Monday on main, and by hand) run the same composite action, `.github/actions/image-check`. It is a composite action, not a reusable workflow, so that the job keeps the check name "Docker Image Build" that the branch rules require. The action builds the image of the `Dockerfile` without cache, checks that it has no package manager and can run its Prisma CLI (DECISIONS.md, "The runtime image carries no package manager"), then:
+
+1. **Starts it the way production does** (DECISIONS.md, "The image is started in CI the way production starts it"): its own start command against a throwaway database, the image of `docker-compose.yml`'s `db` service (Percona Server 8.4), started with `docker run`, with production's environment variables (test values) and health probe. It checks that every migration was applied, that `GET /` answers below 500 and `GET /api/health` with 200 (so the server can query its database), and that a stop signal ends it cleanly within 30 seconds.
+2. **Scans it** with Trivy, pinned by digest: the image, the base image as pinned in the `Dockerfile`'s last `FROM` line, and the image that tag names today. `scripts/check-image-scan.mjs` judges the findings and writes the job summary (DECISIONS.md, "The container image is scanned on every pull request and every week"). Alpine packages are matched with the base image by name, since every build upgrades them. Accepted findings go into `.github/accepted-advisories.json`, under `"image"`.
+3. **Weekly and by hand only:** `scripts/check-end-of-life.mjs` checks the end of life of the Node.js and database releases the start test ran.
+
+The event that started the run sets what fails. A pull request fails on the build, the start test and findings of ours past their deadline, never on a finding that waits for Alpine's mirror or a Node image. A push to main fails on the build and the start test, and only reports the scan's verdicts (`REPORT_ONLY_EVENTS` in the script), so that a finding cannot hold back a deploy. The weekly and manual runs fail on every verdict past its deadline; GitHub mails a failed weekly run. A failure of the job in pull requests and pushes fails "All required CI passed".
+
 ## Dependency graph
 
 [`architecture/dependency-graph.md`](architecture/dependency-graph.md) shows which use cases call which feature facades, which other feature files (such as `schemas.ts`) and database modules in `src/lib` they import, and which use cases call each other. It is generated from the imports in `src/use-cases/`: after changing a use case's imports or adding a feature, run `npm run docs:graph` and commit the result. CI runs `node scripts/generate-dependency-graph.mjs --check` and fails when the file is out of date.

@@ -70,6 +70,7 @@ function weekOf(weekStart: string): SerializedSchoolAssistantWeek {
           { date: "2026-11-20", startTime: "00:00", endTime: "23:59" },
         ],
         vertretungen: [],
+        reported: [],
         absenceDates: ["2026-11-17"],
       },
       {
@@ -91,6 +92,7 @@ function weekOf(weekStart: string): SerializedSchoolAssistantWeek {
             replacesSelf: false,
           },
         ],
+        reported: [],
         absenceDates: [],
       },
     ],

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { EventType } from "@/generated/prisma";
 import { prisma, withTransaction, type Db } from "@/lib/prisma";
 
 const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
@@ -32,6 +33,50 @@ export async function listVertretungenForUserAsSubstitute(
       },
     },
     orderBy: { date: "asc" },
+  });
+}
+
+/**
+ * The Vertretungen a Schulbegleiter reported themselves (by the child's
+ * name), in a range (inclusive): the live work entries linked to their
+ * request. The entry is the only record of such a Vertretung; nothing is
+ * planned for it. Of one person, or of some children.
+ */
+export async function listReportedVertretungen(
+  of: { userId: string } | { childIds: string[] },
+  from: Date,
+  to: Date,
+) {
+  return prisma.event.findMany({
+    where: {
+      ...("userId" in of
+        ? { userId: of.userId, childId: { not: null } }
+        : { childId: { in: of.childIds } }),
+      type: EventType.WORK,
+      deleted: false,
+      requestId: { not: null },
+      date: { gte: from, lte: to },
+    },
+    // The substitute only sees the child's name and the Vertretung itself.
+    select: {
+      id: true,
+      requestId: true,
+      userId: true,
+      childId: true,
+      date: true,
+      startTime: true,
+      endTime: true,
+      child: {
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          vorviertelstunde: true,
+          nachviertelstunde: true,
+        },
+      },
+    },
+    orderBy: [{ date: "asc" }, { startTime: "asc" }],
   });
 }
 
@@ -136,15 +181,28 @@ export async function replaceVertretungBlocks(
   });
 }
 
+/**
+ * Which of the children the account covers on a date without a Zuweisung: by
+ * a planned Vertretung, or by one it reported itself that day.
+ */
 export async function getVertretungCoverage(
   userId: string,
   childIds: string[],
   date: Date,
 ): Promise<Set<string>> {
   if (childIds.length === 0) return new Set();
-  const rows = await prisma.childVertretung.findMany({
-    where: { substituteProfile: { userId }, childId: { in: childIds }, date },
-    select: { childId: true },
-  });
-  return new Set(rows.map((r) => r.childId));
+  const [planned, reported] = await Promise.all([
+    prisma.childVertretung.findMany({
+      where: { substituteProfile: { userId }, childId: { in: childIds }, date },
+      select: { childId: true },
+    }),
+    listReportedVertretungen({ userId }, date, date),
+  ]);
+  const asked = new Set(childIds);
+  return new Set([
+    ...planned.map((r) => r.childId),
+    ...reported.flatMap((r) =>
+      r.childId && asked.has(r.childId) ? [r.childId] : [],
+    ),
+  ]);
 }

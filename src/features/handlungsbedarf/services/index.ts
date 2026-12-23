@@ -107,6 +107,29 @@ export async function findVertretungenInRange(from: Date, to: Date) {
   }));
 }
 
+/**
+ * The Vertretungen Schulbegleiter reported themselves in the range: live work
+ * entries linked to a request. They cover the child for their own times.
+ */
+export async function findReportedVertretungenInRange(from: Date, to: Date) {
+  return prisma.event.findMany({
+    where: {
+      type: EventType.WORK,
+      deleted: false,
+      requestId: { not: null },
+      childId: { not: null },
+      date: { gte: from, lte: to },
+    },
+    select: {
+      childId: true,
+      userId: true,
+      date: true,
+      startTime: true,
+      endTime: true,
+    },
+  });
+}
+
 export async function findChildAbsencesInRange(from: Date, to: Date) {
   return prisma.childAbsence.findMany({
     where: { date: { gte: from, lte: to } },

@@ -26,7 +26,6 @@ import type { AuditActor } from "@/lib/audit";
 import {
   countPendingRequests,
   createPendingVertretungRequest,
-  deleteChildVertretungForSubstitute,
   deleteOwnRequest,
   deletePendingVertretungRequestById,
   findExistingVertretungForSubstitute,
@@ -36,8 +35,6 @@ import {
   findRequestById,
   findVertretungEntryVersions,
   findScheduleSourceForDate,
-  findAssignmentSourcesForDate,
-  insertChildVertretungBlocks,
   insertIndirectWorkEvent,
   insertVertretungWorkEvent,
   listAllRequestsForUserDataExport,
@@ -61,19 +58,14 @@ import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
-import { hasStundenplan, resolveDay } from "@/lib/schedule";
-import {
-  resolveAssignmentsOn,
-  vertretungSpans,
-  type AssignmentSource,
-} from "@/lib/assignments";
+import { resolveDay } from "@/lib/schedule";
 import { formatIsoDateUtc } from "@/lib/utils";
 
 /**
  * The child's Stundenplan blocks on a date: its own Stundenplan for that day,
  * else the weekday's version in effect (shared `@/lib/schedule`).
  */
-async function scheduleDayOn(childId: string, date: Date) {
+async function scheduleBlocksOn(childId: string, date: Date) {
   const { plans, day } = await findScheduleSourceForDate(childId, date);
   return resolveDay(
     plans.map((p) => ({
@@ -84,89 +76,7 @@ async function scheduleDayOn(childId: string, date: Date) {
     })),
     day ? [{ date: formatIsoDateUtc(day.date), blocks: day.blocks }] : [],
     formatIsoDateUtc(date),
-  );
-}
-
-async function scheduleBlocksOn(childId: string, date: Date) {
-  return (await scheduleDayOn(childId, date)).blocks.map((b) => ({
-    startTime: b.startTime,
-    endTime: b.endTime,
-  }));
-}
-
-/**
- * The Vertretung a Schulbegleiter's request books for a child on a date.
- * When exactly one other Schulbegleiter is assigned that date, it replaces
- * them and covers their Zuweisung within the Stundenplan (as one an admin
- * books). Otherwise — nobody or several assigned, or nothing of theirs to
- * cover — it replaces no one in particular and covers the whole
- * Stundenplan, or the requested time without one.
- */
-async function vertretungToBook(
-  childId: string,
-  date: Date,
-  substituteUserId: string,
-  requested: { startTime: string; endTime: string },
-): Promise<{
-  replacedProfileId: string | null;
-  blocks: { startTime: string; endTime: string }[];
-}> {
-  const iso = formatIsoDateUtc(date);
-  const [day, raw] = await Promise.all([
-    scheduleDayOn(childId, date),
-    findAssignmentSourcesForDate(childId, date),
-  ]);
-  const blocks = day.blocks.map((b) => ({
-    startTime: b.startTime,
-    endTime: b.endTime,
-  }));
-  const fallback = {
-    replacedProfileId: null,
-    blocks: blocks.length > 0 ? blocks : [requested],
-  };
-
-  const sources = new Map<string, AssignmentSource>();
-  const sourceOf = (row: {
-    profileId: string;
-    profile: { userId: string | null };
-  }) => {
-    if (row.profile.userId === substituteUserId) return null;
-    const source = sources.get(row.profileId) ?? {
-      childId,
-      profileId: row.profileId,
-      versions: [],
-      days: [],
-    };
-    sources.set(row.profileId, source);
-    return source;
-  };
-  for (const p of raw.plans) {
-    sourceOf(p)?.versions.push({
-      id: p.id,
-      weekday: p.weekday,
-      validFrom: formatIsoDateUtc(p.validFrom),
-      blocks: p.blocks,
-    });
-  }
-  for (const d of raw.days) {
-    sourceOf(d)?.days.push({ date: iso, blocks: d.blocks });
-  }
-  const slots = resolveAssignmentsOn([...sources.values()], iso);
-  const assigned = new Set(slots.map((s) => s.profileId));
-  if (assigned.size !== 1) return fallback;
-
-  const [replacedProfileId] = assigned;
-  const spans = vertretungSpans(
-    slots,
-    hasStundenplan(day)
-      ? { blocks: blocks.map((b) => ({ start: b.startTime, end: b.endTime })) }
-      : null,
-  );
-  if (spans.length === 0) return fallback;
-  return {
-    replacedProfileId,
-    blocks: spans.map((s) => ({ startTime: s.start, endTime: s.end })),
-  };
+  ).blocks;
 }
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
 
@@ -381,31 +291,14 @@ export const VertretungRequestsFacade = {
         return null;
       }
 
-      // Exact name match, no prior assignment — create ChildVertretung + Event
-      // and store the request as RESOLVED so the SB can later undo from the
-      // dashboard if it was a mistake.
-      const vertretung = await vertretungToBook(
-        match.childId,
-        date,
-        substituteUserId,
-        { startTime: parsed.startTime, endTime: parsed.endTime },
-      );
+      // Exact name match, nothing planned: the signed entry is the Vertretung
+      // (decided 2026-12-23: no planning record). The request is stored as
+      // RESOLVED so the SB can later undo it if it was a mistake.
 
       // A refused write leaves no image that signs nothing (#412).
       return writeSignedOrDeleteSignature(signatureKey, "Event", () =>
         runInChildTransaction(match.childId, async (tx) => {
           await assertNoOverlappingEntry(slot, "schulbegleiter", tx);
-          await insertChildVertretungBlocks(
-            {
-              childId: match.childId,
-              substituteUserId,
-              replacedProfileId: vertretung.replacedProfileId,
-              date,
-              blocks: vertretung.blocks,
-            },
-            tx,
-          );
-
           const request = await createPendingVertretungRequest(
             {
               substituteUserId,
@@ -520,13 +413,6 @@ export const VertretungRequestsFacade = {
     }
 
     const date = request.date;
-    const vertretung = await vertretungToBook(
-      parsed.childId,
-      date,
-      request.substituteUserId,
-      { startTime: request.startTime, endTime: request.endTime },
-    );
-
     return runInChildTransaction(parsed.childId, async (tx) => {
       // Resolving first claims the request (only a PENDING one), so a second,
       // concurrent decision rolls back before it writes anything.
@@ -545,25 +431,6 @@ export const VertretungRequestsFacade = {
           endTime: request.endTime,
         },
         "admin",
-        tx,
-      );
-
-      await deleteChildVertretungForSubstitute(
-        {
-          childId: parsed.childId,
-          substituteUserId: request.substituteUserId,
-          date,
-        },
-        tx,
-      );
-      await insertChildVertretungBlocks(
-        {
-          childId: parsed.childId,
-          substituteUserId: request.substituteUserId,
-          replacedProfileId: vertretung.replacedProfileId,
-          date,
-          blocks: vertretung.blocks,
-        },
         tx,
       );
 
@@ -616,9 +483,9 @@ export const VertretungRequestsFacade = {
    * Fully undoes a Vertretung the SB created via free-text (auto-matched or
    * admin-resolved): withdraws the Vertretung's own work Event (every version
    * of it linked to the request, however often an admin corrected or
-   * restored it), removes the ChildVertretung block(s) and the
-   * PendingVertretungRequest record itself. Other entries of the SB for that
-   * child and day stay.
+   * restored it) and removes the PendingVertretungRequest record itself.
+   * Other entries of the SB for that child and day stay, and so does a
+   * Vertretung an admin planned.
    * Refused, with nothing changed, if the Vertretung's own day or any entry
    * it would withdraw lies in a month the SB has already handed over to the
    * teacher.
@@ -631,7 +498,6 @@ export const VertretungRequestsFacade = {
       throw new UserError("Keine Berechtigung.");
     }
 
-    const childId = request.resolvedChildId ?? request.matchedChildId;
     await runInTransaction(async (tx) => {
       // The entries are found by their link to the request, so this needs no
       // child: it also finds them after the child was deleted.
@@ -643,7 +509,7 @@ export const VertretungRequestsFacade = {
       // entry (TimesheetFacade.deleteEvent). The Vertretung's own day counts,
       // even when no entry to withdraw lies there any more (an admin moved it
       // to another month, or the SB withdrew it), because the undo also
-      // removes that day's blocks. So does every entry the undo would
+      // removes that day's request. So does every entry the undo would
       // withdraw, also a correction an admin moved to another month.
       const months = new Map(
         [request.date, ...entries.map((e) => e.date)].map((date) => {
@@ -663,12 +529,6 @@ export const VertretungRequestsFacade = {
         );
       }
       await softDeleteVertretungWorkEvents(entries, requestId, actor, tx);
-      if (childId) {
-        await deleteChildVertretungForSubstitute(
-          { childId, substituteUserId: userId, date: request.date },
-          tx,
-        );
-      }
       await deletePendingVertretungRequestById(requestId, actor, tx);
     });
   },

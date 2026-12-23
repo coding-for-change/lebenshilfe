@@ -80,6 +80,8 @@ export type SerializedSchoolAssistantWeek = {
        */
       replacesSelf: boolean;
     }[];
+    /** Times someone else reported a Vertretung for (their entry). */
+    reported: { date: string; startTime: string; endTime: string }[];
     absenceDates: string[];
   }[];
   /** WORK entries of the Schulbegleiter with a child and times. */

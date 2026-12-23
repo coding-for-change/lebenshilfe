@@ -60,6 +60,7 @@ import {
   loadAssignmentSources,
   listChildrenForSchoolAssistantApp,
   getVertretungCoverage,
+  listReportedVertretungen,
   listAbsencesForChild,
   listAbsencesForChildrenInRange,
   listChildren,
@@ -1191,18 +1192,23 @@ export const ChildrenFacade = {
   /**
    * The children a Schulbegleiter works with in [from, to): those assigned
    * on a date of it (a Zuweisung window of the version in effect, or of the
-   * date's own change), and those they only cover as substitute. For the
-   * latter, `substituteOnlyDays` holds the dates of their Vertretungen: the
+   * date's own change), and those they only cover as substitute, planned or
+   * reported by themselves (`reported`: their entry is the only record). For
+   * the latter, `substituteOnlyDays` holds the dates of their Vertretungen: the
    * Schulbegleiter gets nothing beyond what the Vertretung itself needs (no
    * Stundenplan; absences or holidays only on those dates).
    * `assignedChildIdsByDate` lists the assigned children of each date.
    */
   async getAssignedChildrenForUser(userId: string, from: Date, to: Date) {
     const lastDay = new Date(to.getTime() - 24 * 60 * 60 * 1000);
-    const [sources, vertretungen] = await Promise.all([
+    const [sources, vertretungen, reportedEntries] = await Promise.all([
       loadAssignmentSources({ userId }, { from, to: lastDay }),
       listVertretungenForUserAsSubstitute(userId, from, to),
+      listReportedVertretungen({ userId }, from, lastDay),
     ]);
+    const reported = reportedEntries.flatMap(({ child, childId, ...entry }) =>
+      child && childId ? [{ ...entry, child, childId }] : [],
+    );
 
     const assignedChildIdsByDate: Record<string, string[]> = {};
     for (const slot of resolveAssignmentRange(
@@ -1220,7 +1226,7 @@ export const ChildrenFacade = {
     // childId → ISO dates of the Vertretungen, for children the user is not
     // assigned to in the range.
     const substituteOnlyDays = new Map<string, Set<string>>();
-    for (const v of vertretungen) {
+    for (const v of [...vertretungen, ...reported]) {
       if (assignedIds.has(v.childId)) continue;
       if (!seen.has(v.childId)) {
         seen.add(v.childId);
@@ -1234,6 +1240,7 @@ export const ChildrenFacade = {
     return {
       children,
       vertretungen,
+      reported,
       substituteOnlyDays,
       assignedChildIdsByDate,
     };
@@ -1251,7 +1258,8 @@ export const ChildrenFacade = {
    * Cross-feature access guard: verifies that every childId in the list is
    * either assigned to userId on that date (a Zuweisung window of the
    * version in effect, or of the date's own change) OR covered by a
-   * Vertretung for that specific date. Throws if any child is uncovered.
+   * Vertretung for that specific date, planned or reported by the user
+   * themselves. Throws if any child is uncovered.
    *
    * Called from the create-timesheet-event use case so that this validation
    * stays within the children domain and off the timesheet service layer.
@@ -1704,7 +1712,8 @@ export const ChildrenFacade = {
    * (inclusive): the children (assigned on a date of it, or covered by a
    * Vertretung in it), their Stundenplan per date — only dates that have
    * one; a date with no blocks means no school that day — and this
-   * Schulbegleiter's Zuweisung windows per date (`slots`). For the admin's
+   * Schulbegleiter's Zuweisung windows per date (`slots`), and the
+   * Vertretungen reported for the children (`reported`). For the admin's
    * Schulbegleiter calendar (use case get-school-assistant-week).
    */
   async getChildrenPlanForSchoolAssistant(
@@ -1733,7 +1742,14 @@ export const ChildrenFacade = {
       { from, to },
     );
     const schedule = resolveRangeDays(sources, fromIso, toIso);
-    return { children, schedule, slots };
+    // Someone else reported a Vertretung for the child: their entry counts
+    // as cover for its times, like a planned one.
+    const reported = await listReportedVertretungen(
+      { childIds: children.map((c) => c.id) },
+      from,
+      to,
+    );
+    return { children, schedule, slots, reported };
   },
 
   /**

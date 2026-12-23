@@ -392,6 +392,7 @@ export const listChildWeekEntriesAction = serverAction(
         startTime: e.startTime,
         endTime: e.endTime,
         userId: e.userId,
+        reported: e.type === "WORK" && e.requestId !== null,
         kind: e.type === "INDIRECT" ? ("indirect" as const) : ("work" as const),
         userName: e.user.name,
         signed: e.signatureKey !== null,

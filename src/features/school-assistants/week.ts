@@ -3,6 +3,7 @@ import {
   fillPlanBlock,
   intersectSpans,
   overlaps,
+  subtractSpans,
   toMin,
   type Fill,
   type Span,
@@ -189,6 +190,25 @@ export function buildSchoolAssistantWeek(
           : ownTimes.filter((v) => !isWholeDay(v));
         for (const p of spans) planned.push({ ...p, vertretung: true });
       }
+      // Someone else reported a Vertretung for part of the planned time: that
+      // part is covered, unless the Schulbegleiter recorded it as well.
+      const ownEntries = data.entries
+        .filter((e) => e.childId === child.id && e.date === date)
+        .map((e) => ({ start: e.startTime, end: e.endTime }));
+      const coveredByOthers = subtractSpans(
+        child.reported
+          .filter((r) => r.date === date)
+          .map((r) => ({ start: r.startTime, end: r.endTime })),
+        ownEntries,
+      );
+      const stillPlanned = planned.flatMap((p) =>
+        subtractSpans([{ start: p.start, end: p.end }], coveredByOthers).map(
+          (span) => ({ ...span, vertretung: p.vertretung }),
+        ),
+      );
+      if (planned.length > 0 && stillPlanned.length === 0) {
+        day.notes.push({ kind: "replaced", text: `${child.name}: vertreten` });
+      }
 
       const entries: SbEntry[] = data.entries
         .filter((e) => e.childId === child.id && e.date === date)
@@ -200,7 +220,7 @@ export function buildSchoolAssistantWeek(
           note: e.note,
         }));
 
-      for (const p of planned) {
+      for (const p of stillPlanned) {
         const inBlock = entries.filter((e) => overlaps(e, p));
         day.planBoxes.push({
           key: `${child.id}:${p.start}`,
@@ -217,7 +237,7 @@ export function buildSchoolAssistantWeek(
         });
       }
       const childBoxes = day.planBoxes.filter((b) => b.childId === child.id);
-      for (const r of entryOnlyRanges(planned, entries)) {
+      for (const r of entryOnlyRanges(stillPlanned, entries)) {
         const rEntries = entries.filter((e) => overlaps(e, r));
         // Überstunden directly before/after a planned block of this child
         // join that box — one continuous Einsatz, no gap.

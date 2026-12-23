@@ -75,6 +75,11 @@ export type SerializedWorkEvent = {
    */
   kind: "work" | "indirect";
   userName: string;
+  /**
+   * A Vertretung the Schulbegleiter reported themselves: not planned, but it
+   * counts as cover for its own times.
+   */
+  reported: boolean;
   /** Signed by the Schulbegleiter; false = entered by the Verwaltung. */
   signed: boolean;
   /** Begründung / Notiz of the entry. */

@@ -36,6 +36,7 @@ function child(overrides: Partial<Child> = {}): Child {
     scheduleDays: [],
     slots: [],
     vertretungen: [],
+    reported: [],
     absenceDates: [],
     ...overrides,
   };
@@ -133,6 +134,39 @@ describe("buildSchoolAssistantWeek", () => {
         }),
       ]);
       expect(planned(days)).toEqual(["08:00-13:00"]);
+    });
+
+    describe("when someone else reported a Vertretung", () => {
+      const lena = (endTime: string) =>
+        child({
+          slots: [{ date: MONDAY, startTime: "08:00", endTime: "12:00" }],
+          scheduleDays: [
+            {
+              date: MONDAY,
+              blocks: [{ startTime: "08:00", endTime: "12:00" }],
+            },
+          ],
+          reported: [{ date: MONDAY, startTime: "08:00", endTime }],
+        });
+      const notes = (days: ReturnType<typeof week>) =>
+        days[0].notes.map((n) => n.text);
+
+      it("is only the time they did not cover", () => {
+        const days = week([lena("10:00")]);
+        expect(planned(days)).toEqual(["10:00-12:00"]);
+        expect(notes(days)).toEqual([]);
+      });
+
+      it("is nothing when they covered all of it, and says so", () => {
+        const days = week([lena("12:00")]);
+        expect(planned(days)).toEqual([]);
+        expect(notes(days)).toEqual(["Lena Fischer: vertreten"]);
+      });
+
+      it("stays where the Schulbegleiter recorded the time as well", () => {
+        const days = week([lena("12:00")], [entry(MONDAY, "08:00", "12:00")]);
+        expect(planned(days)).toEqual(["08:00-12:00"]);
+      });
     });
 
     it("is nothing on a day without school, even with a Zuweisung", () => {

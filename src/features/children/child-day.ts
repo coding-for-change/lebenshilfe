@@ -30,6 +30,8 @@ export type EntryView = Span & {
   userName: string;
   /** An indirect service: counts like a work entry, its reason is shown. */
   indirect: boolean;
+  /** A Vertretung the Schulbegleiter reported themselves. */
+  reported: boolean;
   /** Signed by the Schulbegleiter (own entry or confirmed). */
   signed: boolean;
   note: string | null;
@@ -119,6 +121,7 @@ export function buildChildDay(input: Input): ChildDay {
             userId: e.userId,
             userName: e.userName,
             indirect: e.kind === "indirect",
+            reported: e.reported,
             signed: e.signed,
             note: e.note,
           },
@@ -219,13 +222,16 @@ export function buildChildDay(input: Input): ChildDay {
       coverers,
       people: [...people.entries()].map(([key, p]) => {
         const userId = accounts.get(key) ?? null;
-        const ownEntries = blockEntries.filter((e) => e.userId === userId);
+        // A Vertretung someone reported covers its own times for them.
+        const ownEntries = blockEntries.filter(
+          (e) => e.userId === userId || e.reported,
+        );
         return {
           ...p,
           spans: p.spans.sort((x, y) => x.start.localeCompare(y.start)),
           // Someone who is there and can record: what of their time is
           // over without an entry of their own, even if someone else's
-          // entry fills the block.
+          // entry fills the block. Only a reported Vertretung stands in.
           missing:
             p.out === null && userId !== null
               ? missingEntrySpans(p.spans, ownEntries, input.pastUntil)

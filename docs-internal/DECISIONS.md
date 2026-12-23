@@ -376,6 +376,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** From partner feedback; and the hand-over to the teacher depends on the organisation.
 - **Status:** Planned in [#370].
 
+### A Vertretung a Schulbegleiter reports is only their entry
+
+- **Date:** 2026-12-23
+- **Decision:** When a Schulbegleiter reports a Vertretung by the child's name (matched at once, or assigned by an admin), only their signed work entry is created, linked to the request. No Vertretung is planned for it. The entry counts as cover for its own times: the regular Schulbegleiter isn't shown as missing then, and "krank, keine Vertretung" goes away once all of their time is covered. The Schulbegleiter can record more for that child that day. "Löschen" withdraws the entry; a Vertretung an admin planned stays.
+- **Why:** The work has already happened, so there is nothing to plan. The planned copy could contradict the entry, for example after a correction.
+- **Status:** Built on the calendar rework branch.
+
 ### Announcing a Vertretung ahead
 
 - **Date:** 2026-12-11

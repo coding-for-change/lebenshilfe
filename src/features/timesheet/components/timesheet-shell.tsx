@@ -88,9 +88,9 @@ export type VertretungDay = {
   endTime: string;
   vorviertelstunde: boolean;
   nachviertelstunde: boolean;
-  /** When set, this Vertretung was created by the SB via free-text (auto-matched
-   *  or admin-resolved). The id points at the originating PendingVertretungRequest
-   *  so the SB can fully undo it from the dashboard. */
+  /** When set, the SB reported this Vertretung by the child's name: it is
+   *  their entry, not a plan. The id is the request the entry came from, so
+   *  the SB can undo it. */
   sbRequestId?: string | null;
 };
 

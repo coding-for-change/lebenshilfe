@@ -23,6 +23,7 @@ import {
   createEntry,
   createHolidayPlan,
   createSchedule,
+  signedEntry,
   createSchool,
   createSchoolAssistant,
   createUser,
@@ -545,6 +546,56 @@ describeDb("the Schulbegleiter's home page", () => {
         where: { id: otherChild.id },
         data: { schoolId: otherSchool.id },
       });
+    });
+
+    it("shows a Vertretung the caller reported as their entry, with its child, times and undo", async () => {
+      const request = await prisma.pendingVertretungRequest.create({
+        data: {
+          substituteUserId: sb.id,
+          childNameText: "Tom Fremdling",
+          date: dateOnly("2026-11-03"),
+          startTime: "09:00",
+          endTime: "11:00",
+          signatureKey: "signatures/vertretung-requests/stored.png",
+          status: "RESOLVED",
+          matchedChildId: stranger.id,
+        },
+      });
+      const entry = await signedEntry({
+        userId: sb.id,
+        childId: stranger.id,
+        date: "2026-11-03",
+        startTime: "09:00",
+        endTime: "11:00",
+      });
+      await prisma.event.update({
+        where: { id: entry.id },
+        data: { requestId: request.id },
+      });
+      await createSchedule(stranger.id, { weekday: 1 });
+      actAs(sb);
+
+      const view = (await LandingPage()).props as View;
+
+      expect(
+        view.substituteOn?.filter((v) => v.childId === stranger.id),
+      ).toEqual([
+        {
+          id: entry.id,
+          date: "2026-11-03",
+          childId: stranger.id,
+          childName: "Tom Fremdling",
+          startTime: "09:00",
+          endTime: "11:00",
+          vorviertelstunde: false,
+          nachviertelstunde: false,
+          sbRequestId: request.id,
+        },
+      ]);
+      // The child's name is there for the entry, its Stundenplan is not.
+      expect(ids(view.assignedChildren)).toContain(stranger.id);
+      expect(view.schedules.map((s) => s.childId)).not.toContain(stranger.id);
+      expect(asText(view)).not.toMatch(/Bescheid|Bemerkung/);
     });
 
     it("passes the client only names, ±15 flags, and sick-day reasons for the regular team", async () => {

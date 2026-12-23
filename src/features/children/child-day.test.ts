@@ -49,6 +49,7 @@ function entry(
     endTime,
     userId: "u-anna",
     kind: "work",
+    reported: false,
     userName: "Anna",
     signed: true,
     note: null,
@@ -413,6 +414,26 @@ describe("buildChildDay", () => {
     expect(d.planBoxes[0]).toMatchObject({ start: "07:00", end: "12:00" });
   });
 
+  it("takes a reported Vertretung as cover for its own times, but not someone's ordinary entry", () => {
+    const missingOfAnna = (reported: boolean) =>
+      day({
+        entries: [
+          entry("08:00", "10:00", {
+            userId: "u-clara",
+            userName: "Clara",
+            reported,
+          }),
+        ],
+      }).planBoxes[0].people.map((p) => [p.name, p.missing]);
+
+    expect(missingOfAnna(true)).toEqual([
+      ["Anna", [{ start: "10:00", end: "12:00" }]],
+    ]);
+    expect(missingOfAnna(false)).toEqual([
+      ["Anna", [{ start: "08:00", end: "12:00" }]],
+    ]);
+  });
+
   it("shows recorded time apart from any block as a box of its own", () => {
     const d = day({
       entries: [entry("14:00", "15:00", { note: "Elterngespräch" })],
@@ -430,6 +451,7 @@ describe("buildChildDay", () => {
             userId: "u-anna",
             userName: "Anna",
             indirect: false,
+            reported: false,
             signed: true,
             note: "Elterngespräch",
           },

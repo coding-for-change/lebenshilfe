@@ -93,7 +93,7 @@ export const getSchoolAssistantWeekAction = serverAction(
   ): Promise<SerializedSchoolAssistantWeek> => {
     await requireAdmin();
     const from = parseValidIsoDate(weekStart);
-    const { profile, children, schedule, slots, events } =
+    const { profile, children, schedule, slots, reported, events } =
       await getSchoolAssistantWeek(profileId, from);
     return {
       weekStart,
@@ -122,6 +122,20 @@ export const getSchoolAssistantWeekAction = serverAction(
             (v.replacedProfileId === null ||
               v.replacedProfileId === profile.id),
         })),
+        reported: reported.flatMap((r) =>
+          r.childId === c.id &&
+          r.userId !== profile.userId &&
+          r.startTime &&
+          r.endTime
+            ? [
+                {
+                  date: formatIsoDateUtc(r.date),
+                  startTime: r.startTime,
+                  endTime: r.endTime,
+                },
+              ]
+            : [],
+        ),
         absenceDates: c.absences.map((a) => formatIsoDateUtc(a.date)),
       })),
       entries: events.flatMap((e) =>

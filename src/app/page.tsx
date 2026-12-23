@@ -35,6 +35,7 @@ export default async function LandingPage() {
   const {
     children: assignedChildren,
     vertretungen: vertretungenAsSubstitute,
+    reported: reportedVertretungen,
     substituteOnlyDays,
     assignedChildIdsByDate,
   } = await ChildrenFacade.getAssignedChildrenForUser(
@@ -143,24 +144,28 @@ export default async function LandingPage() {
       }))}
       assignedChildIdsByDate={assignedChildIdsByDate}
       childSchoolHolidays={childSchoolHolidays}
-      substituteOn={vertretungenAsSubstitute.map((v) => {
-        const sbRequest = pendingVertretungRequests.find(
-          (r) =>
-            r.date.getTime() === v.date.getTime() &&
-            (r.matchedChildId === v.childId || r.resolvedChildId === v.childId),
-        );
-        return {
-          id: v.id,
-          date: v.date.toISOString().slice(0, 10),
-          childId: v.childId,
-          childName: `${v.child.firstName} ${v.child.lastName}`,
+      substituteOn={[
+        ...vertretungenAsSubstitute.map((v) => ({
+          ...vertretungDay(v),
           startTime: v.startTime,
           endTime: v.endTime,
-          vorviertelstunde: v.child.vorviertelstunde,
-          nachviertelstunde: v.child.nachviertelstunde,
-          sbRequestId: sbRequest?.id ?? null,
-        };
-      })}
+          sbRequestId: null,
+        })),
+        // Reported by the user themselves: the entry is the Vertretung, and
+        // its request undoes it.
+        ...reportedVertretungen.flatMap((v) =>
+          v.startTime && v.endTime
+            ? [
+                {
+                  ...vertretungDay(v),
+                  startTime: v.startTime,
+                  endTime: v.endTime,
+                  sbRequestId: v.requestId,
+                },
+              ]
+            : [],
+        ),
+      ]}
       pendingVertretungRequests={pendingVertretungRequests.map((r) => ({
         id: r.id,
         date: r.date.toISOString().slice(0, 10),
@@ -179,4 +184,26 @@ export default async function LandingPage() {
       }))}
     />
   );
+}
+
+/** What the time recording shows of a Vertretung, without its times. */
+function vertretungDay(v: {
+  id: string;
+  date: Date;
+  childId: string;
+  child: {
+    firstName: string;
+    lastName: string;
+    vorviertelstunde: boolean;
+    nachviertelstunde: boolean;
+  };
+}) {
+  return {
+    id: v.id,
+    date: v.date.toISOString().slice(0, 10),
+    childId: v.childId,
+    childName: `${v.child.firstName} ${v.child.lastName}`,
+    vorviertelstunde: v.child.vorviertelstunde,
+    nachviertelstunde: v.child.nachviertelstunde,
+  };
 }

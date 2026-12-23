@@ -271,6 +271,51 @@ describeDb("Handlungsbedarf", () => {
       ).toEqual([["SB_SICK_NO_SUBSTITUTE", MON, "Ben Muster"]]);
     });
 
+    it("is cleared by a Vertretung someone reported for all of the time, not by one for a part or an ordinary entry", async () => {
+      const { user, profile } = await createSchoolAssistant();
+      const substitute = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      const ben = await child("Ben", "Muster");
+      const lea = await child("Lea", "Probe");
+      for (const c of [mia, ben, lea]) await assign(c.id, profile.id, 0);
+      await sickDay(user.id, MON);
+      const reported = async (childId: string, endTime: string) => {
+        const request = await prisma.pendingVertretungRequest.create({
+          data: {
+            substituteUserId: substitute.user.id,
+            childNameText: "Freitext Name",
+            date: dateOnly(MON),
+            startTime: "08:00",
+            endTime,
+            signatureKey: "signatures/vertretung-requests/stored.png",
+            status: "RESOLVED",
+            matchedChildId: childId,
+          },
+        });
+        const entry = await work(
+          substitute.user.id,
+          childId,
+          MON,
+          "08:00",
+          endTime,
+        );
+        await prisma.event.update({
+          where: { id: entry.id },
+          data: { requestId: request.id },
+        });
+      };
+      await reported(mia.id, "12:00");
+      await reported(ben.id, "10:00");
+      await work(substitute.user.id, lea.id, MON, "08:00", "12:00");
+
+      expect(
+        summary(await HandlungsbedarfFacade.listKrankheitFlags(WEEK)),
+      ).toEqual([
+        ["SB_SICK_NO_SUBSTITUTE", MON, "Ben Muster"],
+        ["SB_SICK_NO_SUBSTITUTE", MON, "Lea Probe"],
+      ]);
+    });
+
     it("is cleared only by a Vertretung for the sick Schulbegleiter, not by one for another", async () => {
       const sick = await createSchoolAssistant();
       const colleague = await createSchoolAssistant();

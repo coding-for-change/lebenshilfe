@@ -170,6 +170,7 @@ function einsatz(
     endTime,
     userId: `user-${userName}`,
     kind: "work",
+    reported: false,
     userName,
     signed: true,
     note: null,

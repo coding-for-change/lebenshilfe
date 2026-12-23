@@ -212,6 +212,8 @@ export function TabDay({
     substituteOn,
   ]);
 
+  // One card per child with a planned Vertretung, and one per Vertretung the
+  // Schulbegleiter reported: each is undone on its own.
   const dayVertretungenGrouped = useMemo(() => {
     const blocks = substituteOn.filter((v) => v.date === selectedDateIso);
     const map = new Map<
@@ -226,8 +228,9 @@ export function TabDay({
       }
     >();
     for (const v of blocks) {
-      if (!map.has(v.childId)) {
-        map.set(v.childId, {
+      const key = `${v.childId}|${v.sbRequestId ?? ""}`;
+      if (!map.has(key)) {
+        map.set(key, {
           childId: v.childId,
           childName: v.childName,
           vorviertelstunde: v.vorviertelstunde,
@@ -236,9 +239,8 @@ export function TabDay({
           sbRequestId: v.sbRequestId ?? null,
         });
       }
-      const entry = map.get(v.childId)!;
+      const entry = map.get(key)!;
       entry.timeBlocks.push({ startTime: v.startTime, endTime: v.endTime });
-      if (v.sbRequestId) entry.sbRequestId = v.sbRequestId;
     }
     for (const entry of map.values()) {
       entry.timeBlocks.sort((a, b) => a.startTime.localeCompare(b.startTime));
@@ -555,7 +557,7 @@ export function TabDay({
         );
         return (
           <Card
-            key={g.childId}
+            key={`${g.childId}|${g.sbRequestId ?? ""}`}
             className="border-amber-200 bg-amber-500/5 p-4"
           >
             <div className="flex items-start gap-3">

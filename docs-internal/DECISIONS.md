@@ -892,9 +892,16 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 ### The runtime image carries no package manager
 
 - **Date:** 2026-12-22
-- **Decision:** The Docker image the server runs in has Node and the app, and no package manager. Its last stage removes the npm and npx that the Node base image ships (the base image has no corepack, yarn or pnpm), and the CI job "Docker Image Build" fails when the built image has one. The build stages keep npm. The container runs the Prisma CLI with `node` (`prisma migrate deploy`), then starts the server with `exec`, so the server gets Docker's stop signal itself. Rollout: the demo's start command in infra-v2 called `npx` itself, so infra-v2 drops that command first, and the demo starts with the image's own command, as production does. Only then is this change merged and deployed, to the demo and to production.
+- **Decision:** The Docker image the server runs in has Node and the app, and no JavaScript package manager (npm, npx, corepack, yarn, pnpm); Alpine's apk stays (see "The runner stage upgrades Alpine's packages at build time"). Its last stage removes the npm and npx that the Node base image ships (the base image has no corepack, yarn or pnpm), and the CI job "Docker Image Build" fails when the built image has one. The build stages keep npm. The container runs the Prisma CLI with `node` (`prisma migrate deploy`), then starts the server with `exec`, so the server gets Docker's stop signal itself. Rollout: the demo's start command in infra-v2 called `npx` itself, so infra-v2 drops that command first, and the demo starts with the image's own command, as production does. Only then is this change merged and deployed, to the demo and to production.
 - **Why:** The app needs only Node at runtime. A package manager in the image is code the app never runs that still has to be kept patched, and npx can download and run packages.
 - **Status:** Built in [#569].
+
+### The runner stage upgrades Alpine's packages at build time
+
+- **Date:** 2026-12-23
+- **Decision:** The Dockerfile's last stage, the image the server runs in, upgrades the Alpine packages of the digest-pinned `node:26-alpine` (`apk upgrade --no-cache`), as root, before anything else. The deps and builder stages don't, since none of their OS packages reach that image. Every deploy installs Alpine's current fixes: the Deploy workflow builds this stage without its build cache (`no-cache-filters: runner`) and keeps the cache for the other stages, and CI's image build has no cache at all. So a fix reaches production with the next deploy, which is started by hand (see "Production deploys only from main"). Dependabot still bumps the digest weekly, for a new Node release or base image. The trade-off: the build is less reproducible. The digest still pins Node and the starting point, but two builds of the same commit can end up with different OS packages, depending on what Alpine had published by then, and an Alpine update arrives without a pull request of its own. apk itself stays in the image: "The runtime image carries no package manager" means npm, npx, yarn, pnpm and corepack, and removing apk is a separate decision. The Trivy scan of the running image shows what is left.
+- **Why:** Alpine publishes security fixes (busybox, OpenSSL) before the official node image is rebuilt with them, and Dependabot's weekly digest bump only follows that image: a scan found busybox fixes that Alpine had published and the newest `node:26-alpine` did not have yet.
+- **Status:** Built in [#613].
 
 ### The container image is scanned on every pull request and every week
 
@@ -1242,3 +1249,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#595]: https://github.com/coding-for-change/lebenshilfe/pull/595
 [#596]: https://github.com/coding-for-change/lebenshilfe/pull/596
 [#599]: https://github.com/coding-for-change/lebenshilfe/pull/599
+[#613]: https://github.com/coding-for-change/lebenshilfe/pull/613

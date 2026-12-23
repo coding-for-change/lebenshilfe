@@ -137,6 +137,10 @@ jobs:
           provenance: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # The stage that production runs is built without cache, so its `apk upgrade`
+          # installs Alpine's current fixes on every deploy (DECISIONS.md, "The runner
+          # stage upgrades Alpine's packages at build time"). The other stages keep it.
+          no-cache-filters: runner
           build-args: |
             NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=${{ secrets.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
             NEXT_SERVER_ACTIONS_ENCRYPTION_KEY=${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}

@@ -51,7 +51,11 @@ import { FUTURE_DATE_ERROR } from "@/lib/future-date";
 import { INVALID_DATE_ERROR } from "@/lib/iso-date";
 import type { ChildOption } from "./children-filter";
 import { childIdsForDate, type AssignedChildIdsByDate } from "../weekday";
-import { quarterHourHint } from "../quarter-hour";
+import {
+  quarterHourHint,
+  quarterHoursOfBlock,
+  type QuarterHours,
+} from "../quarter-hour";
 import { cn, formatIsoDateUtc } from "@/lib/utils";
 import {
   holidayOn,
@@ -90,6 +94,29 @@ function entryTakesBlock(entry: EventLike, block: TimeBlock): boolean {
     timeToMinutes(block.startTime) < timeToMinutes(entry.endTime)
   );
 }
+
+/**
+ * The quarter hours of one block of a child's planned Vertretung (#465): by
+ * the block's place among every block of that Vertretung on the date, also
+ * those that already have an entry, as the export adds them once per day.
+ */
+function plannedBlockQuarterHours(
+  substituteOn: VertretungDay[],
+  date: string,
+  child: Pick<
+    VertretungDay,
+    "childId" | "vorviertelstunde" | "nachviertelstunde"
+  >,
+  block: TimeBlock,
+): QuarterHours {
+  return quarterHoursOfBlock(
+    { before: child.vorviertelstunde, after: child.nachviertelstunde },
+    substituteOn.filter((v) => v.date === date && v.childId === child.childId),
+    block,
+  );
+}
+
+const NO_QUARTER_HOURS: QuarterHours = { before: false, after: false };
 
 // Empty lists for every render, so the memos that depend on them stay put.
 const NO_HOLIDAYS: ChildSchoolHolidayItem[] = [];
@@ -165,9 +192,18 @@ export function NewEntrySheet({
   const [note, setNote] = useState("");
   const [vertretungChildName, setVertretungChildName] = useState("");
   const [indirectChildName, setIndirectChildName] = useState("");
-  const [vertretungQuarter, setVertretungQuarter] = useState<{
-    before: boolean;
-    after: boolean;
+  // The quarter hours of the child whose name the lookup matched, for the
+  // child's whole Stundenplan day: the times the lookup fills in for a name
+  // typed by hand.
+  const [vertretungQuarter, setVertretungQuarter] =
+    useState<QuarterHours | null>(null);
+  // The planned Vertretung block that the fill-in or a quick-pick put into
+  // the time fields, with its own quarter hours (#465). They count while the
+  // date and the name are still the block's.
+  const [plannedBlock, setPlannedBlock] = useState<{
+    date: string;
+    childName: string;
+    quarterHours: QuarterHours;
   } | null>(null);
   // The refusal for a Vertretung whose typed name matched a child whose school
   // is off on the date (#424), from the name lookup.
@@ -348,8 +384,8 @@ export function NewEntrySheet({
 
   // When the admin (or a prior submission) has set up exactly one Vertretung for
   // the day, pre-fill its name, the times of its first block without an entry
-  // and its ±15 flags so the SB usually only has to confirm — mirroring the
-  // indirect prefill and the Vertretung quick-picks.
+  // and that block's quarter hours so the SB usually only has to confirm —
+  // mirroring the indirect prefill and the Vertretung quick-picks.
   // Filling once per (date, child) context means we never fight an edit the SB
   // makes afterwards, and `pickedTimesRef` keeps the debounce lookup from
   // clobbering the exact block times.
@@ -367,11 +403,12 @@ export function NewEntrySheet({
     setVertretungChildName(v.childName);
     setStartTime(block.startTime);
     setEndTime(block.endTime);
-    setVertretungQuarter({
-      before: v.vorviertelstunde,
-      after: v.nachviertelstunde,
+    setPlannedBlock({
+      date,
+      childName: v.childName,
+      quarterHours: plannedBlockQuarterHours(substituteOn, date, v, block),
     });
-  }, [open, type, workVariant, availableVertretungen, date]);
+  }, [open, type, workVariant, availableVertretungen, date, substituteOn]);
 
   const duration = useMemo(() => {
     if (!startTime || !endTime) return null;
@@ -521,24 +558,16 @@ export function NewEntrySheet({
 
     const chosen = daySchedules.find((s) => !isCovered(s)) ?? daySchedules[0];
 
-    // Per child, the earliest start / latest end across the day (the export
-    // widens only those boundaries, once per day).
-    const childDay = daySchedules.filter((s) => s.childId === chosen.childId);
-    const minStart = childDay.reduce(
-      (m, s) =>
-        timeToMinutes(s.startTime) < timeToMinutes(m) ? s.startTime : m,
-      childDay[0].startTime,
-    );
-    const maxEnd = childDay.reduce(
-      (m, s) => (timeToMinutes(s.endTime) > timeToMinutes(m) ? s.endTime : m),
-      childDay[0].endTime,
-    );
-    const flags = childFlags.get(chosen.childId);
+    // By the block's place among the child's blocks of the day (the export
+    // widens only the earliest start and the latest end, once per day).
     return {
       start: chosen.startTime,
       end: chosen.endTime,
-      before: (flags?.before ?? false) && chosen.startTime === minStart,
-      after: (flags?.after ?? false) && chosen.endTime === maxEnd,
+      ...quarterHoursOfBlock(
+        childFlags.get(chosen.childId) ?? NO_QUARTER_HOURS,
+        daySchedules.filter((s) => s.childId === chosen.childId),
+        chosen,
+      ),
     };
   }, [date, schedules, dayAssignedChildren, childIds, childFlags, events]);
 
@@ -550,12 +579,26 @@ export function NewEntrySheet({
           ? { before: dayScheduleTimes.before, after: dayScheduleTimes.after }
           : null,
       )
-      .with("VERTRETUNG", () => vertretungQuarter)
+      .with("VERTRETUNG", () =>
+        plannedBlock?.date === date &&
+        plannedBlock.childName === vertretungChildName
+          ? plannedBlock.quarterHours
+          : vertretungQuarter,
+      )
       .otherwise(() => null);
     if (!flags || !startTime || !endTime) return null;
     const hint = quarterHourHint(flags.before, flags.after, startTime, endTime);
     return hint && { ...flags, ...hint };
-  }, [workVariant, dayScheduleTimes, vertretungQuarter, startTime, endTime]);
+  }, [
+    workVariant,
+    dayScheduleTimes,
+    plannedBlock,
+    date,
+    vertretungChildName,
+    vertretungQuarter,
+    startTime,
+    endTime,
+  ]);
 
   // Seed raw Start/End from the Stundenplan. Depends on `open` so reopening the
   // same day re-applies the schedule instead of keeping the previous fallback.
@@ -602,6 +645,8 @@ export function NewEntrySheet({
         if (res.startTime && res.endTime && !pickedTimesRef.current) {
           setStartTime(res.startTime);
           setEndTime(res.endTime);
+          // The child's whole day replaces a planned block in the fields.
+          setPlannedBlock(null);
         }
       } catch {
         // Lookup is a best-effort convenience — ignore failures silently.
@@ -632,6 +677,7 @@ export function NewEntrySheet({
       setVertretungChildName("");
       setIndirectChildName("");
       setVertretungQuarter(null);
+      setPlannedBlock(null);
       setVertretungSchoolOff(null);
       pickedTimesRef.current = false;
       indirectAutoFilledRef.current = "";
@@ -1214,9 +1260,15 @@ export function NewEntrySheet({
                                   setVertretungChildName(v.childName);
                                   setStartTime(b.startTime);
                                   setEndTime(b.endTime);
-                                  setVertretungQuarter({
-                                    before: v.vorviertelstunde,
-                                    after: v.nachviertelstunde,
+                                  setPlannedBlock({
+                                    date,
+                                    childName: v.childName,
+                                    quarterHours: plannedBlockQuarterHours(
+                                      substituteOn,
+                                      date,
+                                      v,
+                                      b,
+                                    ),
                                   });
                                 }}
                                 className={cn(

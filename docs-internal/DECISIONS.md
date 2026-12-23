@@ -67,10 +67,10 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 
 ### The entry form shows the quarter hours but saves the raw time
 
-- **Date:** 2026-06
-- **Decision:** For a child with quarter hours, the Schulbegleiter's entry form shows the wider billed span as a hint. The saved entry keeps the time from the Stundenplan.
+- **Date:** 2026-12-22 (first decided 2026-06)
+- **Decision:** For a child with quarter hours, the Schulbegleiter's entry form shows the wider billed span as a hint. The saved entry keeps the time from the Stundenplan. On a split day, or on a Vertretung with several planned blocks, only the block with the day's earliest planned start shows the Vorviertelstunde, and only the block with the latest planned end the Nachviertelstunde; blocks that already have an entry count too. A block keeps its quarter hours when its times are edited by hand. The hint follows the plan, and the export decides from what is recorded: when the day goes differently (a block is not recorded, someone else works earlier or later, times are typed by hand), the export can add a quarter hour the hint didn't show, or leave out one it did. Changed 2026-12-22: every block of a planned Vertretung showed both quarter hours ([#465]).
 - **Why:** The export stays the only place that adds the quarter hours, so nothing is billed twice.
-- **Status:** Built in [#62].
+- **Status:** Built in [#62]; the per-block rule for a planned Vertretung in [#582].
 
 ### On a shared day, the quarter hours count once per child
 
@@ -566,6 +566,20 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Not recorded.
 - **Status:** Built in [#533].
 
+### An invitation mail names a replaced link only when that link still worked
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** A new or resent invitation closes every earlier unused link for the same email, as before. Its mail says "Diese Einladung ersetzt frühere Einladungen – ältere Links funktionieren nicht mehr." only when one of those links still worked, and the audit record's `replacesEarlier` says the same. A link that had expired or was withdrawn is closed without that sentence. Changed 2026-12-22: a resend always said it, and a new invitation said it after an expired or withdrawn link too ([#490]).
+- **Why:** The mail should not tell the person that a link they could no longer use has stopped working.
+- **Status:** Built in [#582].
+
+### A new Schulbegleiter stays saved when the invitation mail fails
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** Creating a Schulbegleiter saves the profile, then sends the invitation. When the mail can't be sent (mail server down, address refused), the profile stays. The admin reads „<Name> wurde gespeichert, aber die Einladung konnte nicht gesendet werden. Bitte „Einladung erneut senden“ nutzen.“ instead of the generic error, and the list shows the new person. „Einladung erneut senden“ then sends a new link, which replaces the one that never went out. The server log gets the error's name and code, never the address or the provider's message; with Resend, the code is Resend's name for the error, such as `validation_error`. The business log records `USER_INVITED` only for a mail that went out. The audit log keeps its `USER_INVITED` record either way: it is written in one transaction with the invitation row, before the mail, and says that the invitation was created, which is true. Nothing in the audit log shows yet that the mail failed. Creating the same person again still answers „Ein Schulbegleiter mit dieser E-Mail existiert bereits.“: the other option, a second „Erstellen“ that only sends the invitation, was not chosen.
+- **Why:** Honest and simpler: it reuses the resend that exists, where the generic error suggested that nothing was saved.
+- **Status:** Built in [#583] ([#435]).
+
 ## 8. Data protection
 
 ### Data-subject export for the Hauptadmin
@@ -623,6 +637,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Decision:** The admin map keeps using Google Maps. An OpenStreetMap-based alternative is only a potential option, not planned.
 - **Why:** Not recorded yet.
 - **Status:** Kept as is; the alternative is described in [#460].
+
+### A Google Maps consent and its withdrawal at the same moment count as "not granted"
+
+- **Date:** 2026-12-22 (decided by the developer)
+- **Decision:** The newest Google Maps decision counts. When two decisions share the newest millisecond (a double click, two open tabs) and one of them is a withdrawal, the answer is "not granted", whichever of the two was recorded first. Two grants at the same moment count as granted, and a decision one millisecond later counts as usual. No new column or migration: on a tie, the query sorts a withdrawal first.
+- **Why:** A withdrawal must work as easily as the consent was given (Art. 7(3) DSGVO), so it is never ignored. A grant lost to a tie needs one more click.
+- **Status:** Built in [#583] ([#444]).
 
 ## 9. Development rules
 
@@ -932,7 +953,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#424]: https://github.com/coding-for-change/lebenshilfe/issues/424
 [#425]: https://github.com/coding-for-change/lebenshilfe/issues/425
 [#432]: https://github.com/coding-for-change/lebenshilfe/issues/432
+[#435]: https://github.com/coding-for-change/lebenshilfe/issues/435
 [#442]: https://github.com/coding-for-change/lebenshilfe/issues/442
+[#444]: https://github.com/coding-for-change/lebenshilfe/issues/444
 [#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
 [#452]: https://github.com/coding-for-change/lebenshilfe/issues/452
 [#453]: https://github.com/coding-for-change/lebenshilfe/issues/453
@@ -942,6 +965,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#459]: https://github.com/coding-for-change/lebenshilfe/issues/459
 [#460]: https://github.com/coding-for-change/lebenshilfe/issues/460
 [#462]: https://github.com/coding-for-change/lebenshilfe/pull/462
+[#465]: https://github.com/coding-for-change/lebenshilfe/issues/465
 [#466]: https://github.com/coding-for-change/lebenshilfe/issues/466
 [#469]: https://github.com/coding-for-change/lebenshilfe/issues/469
 [#471]: https://github.com/coding-for-change/lebenshilfe/issues/471
@@ -957,6 +981,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#483]: https://github.com/coding-for-change/lebenshilfe/issues/483
 [#485]: https://github.com/coding-for-change/lebenshilfe/pull/485
 [#488]: https://github.com/coding-for-change/lebenshilfe/pull/488
+[#490]: https://github.com/coding-for-change/lebenshilfe/issues/490
 [#491]: https://github.com/coding-for-change/lebenshilfe/issues/491
 [#492]: https://github.com/coding-for-change/lebenshilfe/pull/492
 [#493]: https://github.com/coding-for-change/lebenshilfe/pull/493
@@ -994,3 +1019,5 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568
 [#572]: https://github.com/coding-for-change/lebenshilfe/pull/572
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
+[#582]: https://github.com/coding-for-change/lebenshilfe/pull/582
+[#583]: https://github.com/coding-for-change/lebenshilfe/pull/583

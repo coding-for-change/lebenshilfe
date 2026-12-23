@@ -27,8 +27,15 @@ const ROUTE = "/admin/school-assistants";
 export const createSchoolAssistantAction = serverAction(
   async (input: CreateSchoolAssistantInput) => {
     await requireAdmin();
-    await createSchoolAssistantUseCase(input);
+    const { name, invitationSent } = await createSchoolAssistantUseCase(input);
+    // Also when the invitation failed: the list then shows the new person,
+    // with "Einladung erneut senden" (#435).
     revalidatePath(ROUTE);
+    if (!invitationSent) {
+      throw new UserError(
+        `${name} wurde gespeichert, aber die Einladung konnte nicht gesendet werden. Bitte „Einladung erneut senden“ nutzen.`,
+      );
+    }
     return { success: true };
   },
 );

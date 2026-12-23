@@ -9,12 +9,9 @@ import {
   PopoverContent,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { toMin, type Fill, type Span } from "@/lib/calendar-fill";
+import { type Fill, type Span } from "@/lib/calendar-fill";
 import {
-  END_HOUR,
-  HOUR_HEIGHT,
-  START_HOUR,
-  snapHours,
+  timeToHours,
   type PositionedEvent,
 } from "@/components/calendar/week-utils";
 import {
@@ -28,6 +25,7 @@ import {
   type EntryLike,
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
+import { useBlockDrag } from "./use-block-drag";
 import type { BlockPerson } from "../../child-day";
 
 /**
@@ -78,8 +76,23 @@ export function PlanBlockBox({
   onDelete: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [dragOffset, setDragOffset] = useState<number | null>(null);
   const justDragged = useRef(false);
+  // The box, which may be longer than the block (joined Überstunden), stays
+  // inside the grid; what moves is the Stundenplan block.
+  const boxStartHour = timeToHours(start);
+  const { dragOffset, startDrag } = useBlockDrag(
+    { startHour: boxStartHour, endHour: timeToHours(end) },
+    (newStartHour) => {
+      const offset = newStartHour - boxStartHour;
+      return onMove(
+        timeToHours(blockStart) + offset,
+        timeToHours(blockEnd) + offset,
+      );
+    },
+    (dragged) => {
+      justDragged.current = dragged;
+    },
+  );
   const boxRef = useHideClipped<HTMLButtonElement>();
 
   // Opens on click (after the browser moved focus to this button), never on
@@ -95,41 +108,9 @@ export function PlanBlockBox({
   function handlePointerDown(e: React.PointerEvent<HTMLButtonElement>) {
     if (e.button !== 0) return;
     e.stopPropagation(); // no drag-to-create in the column underneath
+    if (!e.isPrimary) return; // a second finger or a palm during a drag
     justDragged.current = false;
-    const target = e.currentTarget;
-    target.setPointerCapture(e.pointerId);
-    const startY = e.clientY;
-    let dragged = false;
-    let lastOffset = 0;
-    const minOffset = START_HOUR - ev.startHour;
-    const maxOffset = END_HOUR - ev.endHour;
-    const onMoveEv = (mv: PointerEvent) => {
-      const dy = mv.clientY - startY;
-      if (Math.abs(dy) > 4) dragged = true;
-      lastOffset = Math.max(
-        minOffset,
-        Math.min(maxOffset, snapHours(dy / HOUR_HEIGHT)),
-      );
-      setDragOffset(lastOffset);
-    };
-    const onUpEv = () => {
-      target.releasePointerCapture(e.pointerId);
-      target.removeEventListener("pointermove", onMoveEv);
-      target.removeEventListener("pointerup", onUpEv);
-      target.removeEventListener("pointercancel", onUpEv);
-      setDragOffset(null);
-      justDragged.current = dragged;
-      if (dragged && lastOffset !== 0) {
-        // Moves the Stundenplan block, not the joined Überstunden.
-        void onMove(
-          toMin(blockStart) / 60 + lastOffset,
-          toMin(blockEnd) / 60 + lastOffset,
-        );
-      }
-    };
-    target.addEventListener("pointermove", onMoveEv);
-    target.addEventListener("pointerup", onUpEv);
-    target.addEventListener("pointercancel", onUpEv);
+    startDrag(e);
   }
 
   return (

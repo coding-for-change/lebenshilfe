@@ -5,6 +5,8 @@ export {
   findPoolById,
   createPool,
   updatePool,
+  runInPoolSaveTransaction,
+  findMissingSchoolOrCostBearer,
   deletePoolById,
   listSignedPoolWork,
   listPoolMembers,

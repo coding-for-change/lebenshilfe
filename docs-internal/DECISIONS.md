@@ -415,6 +415,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** The form hid the whole Vertretung after the first entry, so the second block had to be typed in by hand.
 - **Status:** Built in the entry form in [#515], a follow-up of [#469] (split days in the child's calendar, fixed in [#500]).
 
+### The map and Handlungsbedarf read the plan of the day
+
+- **Date:** 2026-12-22 (that the map shows the substitute instead of the regular Schulbegleiter, confirmed by the developer)
+- **Decision:** The admin map ("Karte") shows the plan of the day chosen. A child whose school is off that day (a public or school holiday of the school's holiday plan, both ends included) is not on the map, also with a Vertretung planned for that day, since direct work is refused on such a day. On a day with a Vertretung for the child, the map shows its substitute in place of the Schulbegleiter of the Zuweisungen, as the child's calendar and the preselection of an admin's new entry do; a child covered only by a Vertretung that day is on the map too. The school's card names each Schulbegleiter of a child once, although a Vertretung has one row per Stundenplan block. Absent children stay hidden, as before. In Handlungsbedarf, "Schulbegleiter krank, keine Vertretung" ("Vertretung fehlt") and "Vertreter krank" (the substitute of a Vertretung is sick that day themselves) leave out a child who needs nobody that day: its school is off (today's school and its plan, as for the Zuweisungen), or the child is reported sick itself, whose absence still shows as "Info". The map does not read the Schulbegleiter's own sick days: a sick Schulbegleiter or substitute stays on it, and Handlungsbedarf shows the open cases.
+- **Why:** Admins planned on wrong information: a child shown on its holidays, the substitute missing from the map, and requests for a substitute, or for another one, that nobody needed ([#437], [#439], [#440]).
+- **Status:** Built in [#581].
+
 ### A request is assigned only as what it is
 
 - **Date:** 2026-12-22
@@ -450,9 +457,9 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 ### Cost bearers and schools in use can't be deleted
 
 - **Date:** 2026-12-19 (first decided 2026-12-18)
-- **Decision:** Deleting a school or cost bearer that is still in use is refused. A cost bearer that children still use is refused with the number of children ("Dieser Kostenträger ist noch 3 Kindern zugeordnet."), a school that children still attend the same way, and a school or cost bearer that a pool still uses with a message that names the pool. Changed 2026-12-19: a school that children attend was only proposed.
-- **Why:** The children would silently drop out of that cost bearer's export, and the pool case failed with a generic error.
-- **Status:** Planned in [#417].
+- **Decision:** Deleting a school or cost bearer that is still in use is refused. A cost bearer that children still use is refused with the number of children ("Dieser Kostenträger ist noch 3 Kindern zugeordnet."), a school that children still attend the same way, and a school or cost bearer that a pool still uses with a message that names the pool. The schools page says so before the admin confirms. A school or cost bearer that is already gone is refused too ("Schule nicht gefunden.", "Kostenträger nicht gefunden."), and so is a new or changed pool whose school or cost bearer was deleted meanwhile. Changed 2026-12-19: a school that children attend was only proposed.
+- **Why:** The children would silently drop out of that cost bearer's export, or lose their school and its holiday plan, and the pool case failed with a generic error.
+- **Status:** Built in the fix of [#417].
 
 ### Moving someone out of another pool gives a warning
 
@@ -543,7 +550,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-22
 - **Decision:** When an admin changes or deletes something that was deleted meanwhile (in another tab or by another admin), nothing changes and the app says so; it never answers with a quiet success or the generic error. The message names what is gone and, in the child's calendar, asks to reload the view: "Zuweisung nicht gefunden. Bitte die Ansicht neu laden.", likewise for a Stundenplan entry, a sick day ("Krankheitstag …") and a Vertretung. The same holds for a record that something new is added to or names: a holiday for a deleted plan ("Ferienplan nicht gefunden."); a Zuweisung, Vertretung, Stundenplan entry, sick day or admin's entry for a deleted child ("Kind nicht gefunden."); a Zuweisung or Vertretung for a deleted Schulbegleiter ("Der ausgewählte Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden."). A Schulbegleiter who withdraws a sick report that an admin deleted meanwhile reads it in their screen's words: "Krankmeldung nicht gefunden oder nicht von Ihnen erstellt." when the report was already gone as the request came in, and "Krankmeldung nicht gefunden. Bitte die Ansicht neu laden." when the admin deletes it at that moment. The check holds until the change is saved, so a deletion at the same moment is caught too. Deleting a child, a holiday plan or a pool that is gone, and changing or deleting a holiday, already answered this way. A change or deletion of a Vertretung waits for a Stundenplan change of the same child, which rewrites the child's Vertretungen, so neither undoes the other (found in review: the Stundenplan change set the old substitute back, or brought a deleted Vertretung back).
 - **Why:** Nothing is lost, but a generic error doesn't tell the admin that someone else changed the data, and a quiet success would hide it.
-- **Status:** Built in [#588] ([#449]); the workshop part of [#449] in #578, schools and cost bearers in #576 ([#417]). A Schulbegleiter's sick report shares the admin's code, so it too says "Kind nicht gefunden." for a child deleted at that moment. Still the generic error: an admin's entry for a Schulbegleiter deleted at that moment (the person is read before the child's lock), and a Schulbegleiter's own new entry for a child deleted at that moment (the timesheet, outside [#449]).
+- **Status:** Built in [#588] ([#449]); the workshop part of [#449] in #578, schools and cost bearers in #576 ([#417]). A Schulbegleiter's sick report shares the admin's code, so it too says "Kind nicht gefunden." for a child deleted at that moment. Still the generic error: an admin's entry for a Schulbegleiter deleted at that moment (the person is read before the child's lock), a Schulbegleiter's own new entry for a child deleted at that moment (the timesheet, outside [#449]), and a child saved with a school or cost bearer deleted at that moment (it fails on the foreign key; #589).
 
 ## 6. Handlungsbedarf and email notifications
 
@@ -1030,6 +1037,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#434]: https://github.com/coding-for-change/lebenshilfe/issues/434
 [#435]: https://github.com/coding-for-change/lebenshilfe/issues/435
 [#436]: https://github.com/coding-for-change/lebenshilfe/issues/436
+[#437]: https://github.com/coding-for-change/lebenshilfe/issues/437
+[#439]: https://github.com/coding-for-change/lebenshilfe/issues/439
+[#440]: https://github.com/coding-for-change/lebenshilfe/issues/440
 [#442]: https://github.com/coding-for-change/lebenshilfe/issues/442
 [#444]: https://github.com/coding-for-change/lebenshilfe/issues/444
 [#445]: https://github.com/coding-for-change/lebenshilfe/issues/445
@@ -1103,6 +1113,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
 [#574]: https://github.com/coding-for-change/lebenshilfe/pull/574
 [#578]: https://github.com/coding-for-change/lebenshilfe/pull/578
+[#581]: https://github.com/coding-for-change/lebenshilfe/pull/581
 [#582]: https://github.com/coding-for-change/lebenshilfe/pull/582
 [#583]: https://github.com/coding-for-change/lebenshilfe/pull/583
 [#586]: https://github.com/coding-for-change/lebenshilfe/pull/586

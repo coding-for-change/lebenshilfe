@@ -5,8 +5,10 @@ import { serverAction } from "@/lib/server-action";
 import { requireAdmin } from "@/lib/auth-guards";
 import { weekdayIndex } from "@/lib/dates";
 import { parseValidIsoDate } from "@/lib/iso-date";
+import { formatIsoDateUtc } from "@/lib/utils";
 import { serializeChild } from "@/features/children";
 import { ChildrenFacade } from "@/features/children/facade";
+import { assistantsOnDay } from "./day-assistants";
 import type { MapChild, MapPayload, MapSchool } from "./types";
 
 export const getMapDataForDate = serverAction(
@@ -14,6 +16,7 @@ export const getMapDataForDate = serverAction(
     await requireAdmin();
 
     const parsed = parseValidIsoDate(date);
+    const day = formatIsoDateUtc(parsed);
     const weekday = weekdayIndex(parsed);
 
     const childrenRaw = await ChildrenFacade.list();
@@ -35,22 +38,17 @@ export const getMapDataForDate = serverAction(
       if (!school || school.lat == null || school.lng == null) continue;
       if (absentIds.has(child.id)) continue;
 
-      const dayAssignments = child.assignments.filter(
-        (a) => a.weekday === weekday,
-      );
-      if (dayAssignments.length === 0) continue;
+      // Nobody on a holiday of the child's school; on a day with a
+      // Vertretung, its substitute instead of the Zuweisungen.
+      const assistants = assistantsOnDay(child, day);
+      if (assistants.length === 0) continue;
 
       const key = `school:${school.id}`;
       const mapChild: MapChild = {
         id: child.id,
         firstName: child.firstName,
         lastName: child.lastName,
-        assistants: dayAssignments.map((a) => ({
-          profileId: a.profileId,
-          name: a.userName,
-          startTime: a.startTime,
-          endTime: a.endTime,
-        })),
+        assistants,
       };
 
       const existing = groups.get(key);

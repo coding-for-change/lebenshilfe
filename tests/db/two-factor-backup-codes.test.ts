@@ -190,6 +190,23 @@ describeDb("2FA: confirming that the backup codes are saved", () => {
       expect(await ownTwoFactorSetup()).toEqual({ step: "enable" });
     });
 
+    // 2FA on, not confirmed, and no stored set-up: Better Auth has no codes
+    // to read. The page says how an admin resets it, instead of failing,
+    // and never starts a new set-up over the 2FA that is on.
+    it("says the set-up is incomplete when 2FA is on but its stored set-up is gone", async () => {
+      const admin = await adminWithTwoFactor();
+      await prisma.twoFactor.deleteMany({ where: { userId: admin.id } });
+      actAs(await sessionUser(admin.id));
+      const before = await databaseSnapshot();
+
+      expect(await ownTwoFactorSetup()).toEqual({
+        step: "incomplete",
+        ownerAccount: false,
+      });
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+
     it("hands the confirmation to the guards with the session", async () => {
       const admin = await adminWithTwoFactor();
       const session = async () =>

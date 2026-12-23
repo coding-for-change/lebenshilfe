@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { APIError } from "better-auth/api";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { logger } from "@/lib/logger";
 import { actAs, type TestUser } from "../../../../tests/session";
 
 // The page that sets up two-factor authentication, as the server renders it
@@ -114,6 +116,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   viewBackupCodes.mockResolvedValue({ status: true, backupCodes: CODES });
 });
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("the 2FA setup page", () => {
   it("asks for the password of an account without 2FA, and reads no codes", async () => {
@@ -196,5 +201,68 @@ describe("the 2FA setup page", () => {
     expect(page).toBeUndefined();
     expect(redirectTo).toBe("/");
     expect(viewBackupCodes).not.toHaveBeenCalled();
+  });
+
+  // 2FA is on and not confirmed, but the account has no stored set-up, or
+  // one whose codes can't be read: Better Auth refuses to read the codes.
+  // Before, the page then failed with the generic error page, and the guards
+  // kept sending the admin back to it.
+  describe("a set-up whose codes can't be read", () => {
+    const INCOMPLETE = (resetBy: string) =>
+      `Ihre Zwei-Faktor-Einrichtung ist unvollständig. Bitten Sie ${resetBy}, in der Benutzerverwaltung bei Ihrem Konto „2FA zurücksetzen“ zu wählen. Danach laden Sie diese Seite neu und richten die Zwei-Faktor-Authentifizierung neu ein.`;
+
+    it.each([
+      ["BACKUP_CODES_NOT_ENABLED", "Backup codes aren't enabled"],
+      ["INVALID_BACKUP_CODE", "Invalid backup code"],
+    ])(
+      "says who resets it when Better Auth answers %s, and offers no set-up",
+      async (code, message) => {
+        viewBackupCodes.mockRejectedValue(
+          new APIError("BAD_REQUEST", { code, message }),
+        );
+        const logged = vi.spyOn(logger, "error");
+
+        const { page, redirectTo } = await serverPage(SET_UP_UNCONFIRMED);
+        render(page!);
+
+        expect(redirectTo).toBeUndefined();
+        expect(screen.getByText(INCOMPLETE("einen Admin"))).toBeInTheDocument();
+        expect(screen.queryByLabelText("Passwort")).not.toBeInTheDocument();
+        expect(
+          screen.queryByRole("button", { name: "Fertig" }),
+        ).not.toBeInTheDocument();
+        // Logged once, without the account.
+        expect(logged).toHaveBeenCalledTimes(1);
+        const line = JSON.stringify(logged.mock.calls);
+        expect(line).toContain("APIError");
+        for (const personal of [ADMIN.id, ADMIN.email, ADMIN.name]) {
+          expect(line).not.toContain(personal);
+        }
+      },
+    );
+
+    it("asks a Hauptadmin for another Hauptadmin: only one can reset their 2FA", async () => {
+      viewBackupCodes.mockRejectedValue(
+        new APIError("BAD_REQUEST", { code: "BACKUP_CODES_NOT_ENABLED" }),
+      );
+
+      const { page } = await serverPage({
+        ...SET_UP_UNCONFIRMED,
+        role: "OWNER",
+      });
+      render(page!);
+
+      expect(
+        screen.getByText(INCOMPLETE("einen anderen Hauptadmin")),
+      ).toBeInTheDocument();
+    });
+
+    it("fails as before on any other error, such as the database not reachable", async () => {
+      viewBackupCodes.mockRejectedValue(new Error("database not reachable"));
+
+      await expect(serverPage(SET_UP_UNCONFIRMED)).rejects.toThrow(
+        "database not reachable",
+      );
+    });
   });
 });

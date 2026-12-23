@@ -40,7 +40,7 @@
     "nodemailer": "^10.6.11",
     "pdf-lib": "^1.17.1",
     "perfect-debounce": "^2.1.0",
-    "pino": "^10.3.1",
+    "pino": "^10.4.0",
     "pino-pretty": "^13.2.0",
     "prisma": "^6.19.2",
     "qrcode": "^1.5.4",

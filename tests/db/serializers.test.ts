@@ -196,11 +196,11 @@ describeDb("serializers of the admin pages", () => {
             versions: [
               {
                 id: f.assignment.planId,
+                weekday: 0,
                 validFrom: "2000-01-01",
                 blocks: [
                   {
                     id: f.assignment.id,
-                    weekday: 0,
                     startTime: "08:00",
                     endTime: "12:00",
                   },
@@ -214,11 +214,11 @@ describeDb("serializers of the admin pages", () => {
         schedulePlans: [
           {
             id: f.schedule.planId,
+            weekday: 0,
             validFrom: "2000-01-01",
             blocks: [
               {
                 id: f.schedule.id,
-                weekday: 0,
                 startTime: "07:45",
                 endTime: "13:00",
               },

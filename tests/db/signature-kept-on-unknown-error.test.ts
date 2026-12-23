@@ -260,7 +260,7 @@ describeDb(
         objectType: "Event",
         // Not the Schulbegleiter's own child on that day: it becomes a
         // Vertretung, with its request.
-        setUp: () => prisma.childAssignment.deleteMany(),
+        setUp: () => prisma.assignmentPlan.deleteMany(),
         sign: () =>
           createVertretungRequestAction({
             childNameText: childName,

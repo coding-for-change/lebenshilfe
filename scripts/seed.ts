@@ -427,7 +427,7 @@ async function seedSchools() {
 }
 
 // Per-child weekly Stundenplan (the child's school timetable). weekday uses
-// Mon=0..Sun=6, matching Schedule.weekday everywhere in the app. Multiple
+// Mon=0..Sun=6, matching SchedulePlan.weekday everywhere in the app. Multiple
 // blocks on the same weekday are intentional (e.g. a therapy gap) and mirror
 // what the data model and Vertretung copy logic already support.
 const CHILD_SCHEDULES: Record<
@@ -468,21 +468,25 @@ async function seedChildrenAndSchedules() {
   console.log("Seeding children & weekly schedules…");
   for (const c of CHILDREN) {
     await prisma.child.create({ data: c });
-    // One weekly plan version valid since the start of the school year.
-    await prisma.schedulePlan.create({
-      data: {
-        childId: c.id,
-        validFrom: new Date("2026-09-01T00:00:00.000Z"),
-        blocks: {
-          create: (CHILD_SCHEDULES[c.id] ?? []).map((block) => ({
-            childId: c.id,
-            weekday: block.weekday,
-            startTime: block.startTime,
-            endTime: block.endTime,
-          })),
+    // One Stundenplan version per weekday, valid since the start of the school
+    // year (no blocks = no school on that weekday).
+    for (let weekday = 0; weekday < 7; weekday++) {
+      await prisma.schedulePlan.create({
+        data: {
+          childId: c.id,
+          weekday,
+          validFrom: new Date("2026-09-01T00:00:00.000Z"),
+          blocks: {
+            create: (CHILD_SCHEDULES[c.id] ?? [])
+              .filter((block) => block.weekday === weekday)
+              .map((block) => ({
+                startTime: block.startTime,
+                endTime: block.endTime,
+              })),
+          },
         },
-      },
-    });
+      });
+    }
   }
 }
 
@@ -685,25 +689,19 @@ async function assignChildren() {
     },
   ];
 
-  // Each (child, Schulbegleiter) gets one Zuweisung version, valid from
-  // 2000-01-01.
+  // Each (child, Schulbegleiter, weekday) gets one Zuweisung version, valid
+  // from 2000-01-01.
   for (const a of assignments) {
+    const { startTime, endTime, ...pair } = a;
+    const key = { ...pair, validFrom: new Date("2000-01-01T00:00:00.000Z") };
     const plan = await prisma.assignmentPlan.upsert({
-      where: {
-        childId_profileId_validFrom: {
-          childId: a.childId,
-          profileId: a.profileId,
-          validFrom: new Date("2000-01-01T00:00:00.000Z"),
-        },
-      },
-      create: {
-        childId: a.childId,
-        profileId: a.profileId,
-        validFrom: new Date("2000-01-01T00:00:00.000Z"),
-      },
+      where: { childId_profileId_weekday_validFrom: key },
+      create: key,
       update: {},
     });
-    await prisma.childAssignment.create({ data: { ...a, planId: plan.id } });
+    await prisma.assignmentPlanBlock.create({
+      data: { planId: plan.id, startTime, endTime },
+    });
   }
 }
 
@@ -752,10 +750,10 @@ async function seedVertretungen() {
   ];
 
   for (const v of vertretungen) {
-    // Mon=0..Sun=6, matching Schedule.weekday.
+    // Mon=0..Sun=6, matching SchedulePlan.weekday.
     const weekday = (v.date.getUTCDay() + 6) % 7;
-    const blocks = await prisma.schedule.findMany({
-      where: { childId: v.childId, weekday },
+    const blocks = await prisma.schedulePlanBlock.findMany({
+      where: { plan: { childId: v.childId, weekday } },
       select: { startTime: true, endTime: true },
     });
     const timeBlocks =

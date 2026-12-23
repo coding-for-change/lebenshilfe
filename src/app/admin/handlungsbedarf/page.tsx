@@ -68,7 +68,13 @@ export default async function HandlungsbedarfPage({
     firstName: c.firstName,
     lastName: c.lastName,
     schoolName: c.school?.name ?? null,
-    assistantNames: c.assignments.map((a) => a.profile.name),
+    assistantNames: [
+      ...new Set(
+        c.assignmentPlans
+          .filter((p) => p.blocks.length > 0)
+          .map((p) => p.profile.name),
+      ),
+    ],
   }));
 
   // Vertretung is keyed by SchoolAssistantProfile, so the substitute picker

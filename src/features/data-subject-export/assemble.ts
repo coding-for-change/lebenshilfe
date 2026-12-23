@@ -90,17 +90,15 @@ function weekday(index: number): string {
   return WEEKDAYS[index] ?? String(index);
 }
 
-/** The times per weekday of a Stundenplan or Zuweisung version. */
+/** The times of a Stundenplan or Zuweisung version. */
 function versionTimes(
   blocks: {
-    weekday: number;
     startTime: string;
     endTime: string;
     createdAt: Date;
   }[],
 ) {
   return blocks.map((block) => ({
-    wochentag: weekday(block.weekday),
     beginn: block.startTime,
     ende: block.endTime,
     angelegtAm: instant(block.createdAt),
@@ -798,6 +796,7 @@ export function assemblePersonExport(
 
   const zuweisungen = (profile?.assignmentPlans ?? []).map((plan) => ({
     kind: fullName(plan.child),
+    wochentag: weekday(plan.weekday),
     gueltigAb: day(plan.validFrom),
     zeiten: versionTimes(plan.blocks),
     angelegtAm: instant(plan.createdAt),
@@ -945,6 +944,7 @@ export function assembleChildExport(
   };
 
   const stundenplan = child.schedulePlans.map((plan) => ({
+    wochentag: weekday(plan.weekday),
     gueltigAb: day(plan.validFrom),
     zeiten: versionTimes(plan.blocks),
     angelegtAm: instant(plan.createdAt),
@@ -961,6 +961,7 @@ export function assembleChildExport(
 
   const zuweisungen = child.assignmentPlans.map((plan) => ({
     schulbegleiter: plan.profile.name,
+    wochentag: weekday(plan.weekday),
     gueltigAb: day(plan.validFrom),
     zeiten: versionTimes(plan.blocks),
     angelegtAm: instant(plan.createdAt),

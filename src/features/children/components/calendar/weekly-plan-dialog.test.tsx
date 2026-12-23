@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/lib/action-result";
 import type { PlanVersion } from "@/lib/schedule";
+import { weekVersions } from "../../../../../tests/plan-versions";
 
 // The "Wochenstundenplan" window of the child calendar: the blocks per
 // weekday that apply to every week from "Gültig ab" on.
@@ -20,7 +21,10 @@ const actions = vi.hoisted(() => ({
     >(),
   listPlanVersionsFromAction:
     vi.fn<
-      (childId: string, validFrom: string) => Promise<ActionResult<string[]>>
+      (
+        childId: string,
+        validFrom: string,
+      ) => Promise<ActionResult<{ weekday: number; validFrom: string }[]>>
     >(),
 }));
 vi.mock("../../actions", () => actions);
@@ -37,18 +41,16 @@ const block = (id: string, weekday: number, start: string, end: string) => ({
 
 // Since 1 Sep 2026: Monday 08–12, Tuesday 08–13. From 1 Feb 2027: Monday
 // 09–11 and Saturday 09–10.
-const SEPTEMBER: PlanVersion = {
-  id: "sep",
-  validFrom: "2026-09-01",
-  blocks: [block("a", 0, "08:00", "12:00"), block("b", 1, "08:00", "13:00")],
-};
-const FEBRUARY: PlanVersion = {
-  id: "feb",
-  validFrom: "2027-02-01",
-  blocks: [block("c", 0, "09:00", "11:00"), block("d", 5, "09:00", "10:00")],
-};
+const SEPTEMBER = weekVersions("sep", "2026-09-01", [
+  block("a", 0, "08:00", "12:00"),
+  block("b", 1, "08:00", "13:00"),
+]);
+const FEBRUARY = weekVersions("feb", "2027-02-01", [
+  block("c", 0, "09:00", "11:00"),
+  block("d", 5, "09:00", "10:00"),
+]);
 
-function renderDialog(versions: PlanVersion[] = [SEPTEMBER, FEBRUARY]) {
+function renderDialog(versions: PlanVersion[] = [...SEPTEMBER, ...FEBRUARY]) {
   const onSaved = vi.fn();
   const onOpenChange = vi.fn();
   const user = userEvent.setup();
@@ -178,16 +180,25 @@ describe("WeeklyPlanDialog", () => {
     expect(times("Mittwoch")).toEqual(["08:00", "13:00"]);
   });
 
-  it("says which later plans a save replaces", async () => {
+  it("says which later plans a save replaces: only those of the weekdays that change", async () => {
     actions.listPlanVersionsFromAction.mockResolvedValue({
       ok: true,
-      data: ["2027-02-01"],
+      data: [
+        { weekday: 0, validFrom: "2027-02-01" },
+        { weekday: 1, validFrom: "2027-03-01" },
+      ],
     });
-    renderDialog();
+    const { user } = renderDialog();
+    await waitFor(() =>
+      expect(actions.listPlanVersionsFromAction).toHaveBeenCalled(),
+    );
+    expect(screen.queryByText(/Ersetzt den bereits geplanten/)).toBeNull();
+
+    await user.click(addButton(0));
 
     expect(
       await screen.findByText(
-        /Ersetzt den bereits geplanten Stundenplan ab 01\.02\.2027/,
+        /Ersetzt den bereits geplanten Stundenplan ab 01\.02\.2027\./,
       ),
     ).toBeInTheDocument();
     expect(actions.listPlanVersionsFromAction).toHaveBeenCalledWith(

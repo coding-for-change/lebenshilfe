@@ -113,6 +113,7 @@ async function zuweisungOn(childId: string, profileId: string, date: string) {
   const day = resolveDay(
     plans.map((p) => ({
       id: p.id,
+      weekday: p.weekday,
       validFrom: formatIsoDateUtc(p.validFrom),
       blocks: p.blocks,
     })),
@@ -233,7 +234,8 @@ describeDb("children: plan", () => {
         listAssignmentVersionsFromAction(
           f.child.id,
           f.profile.id,
-          "2000-01-01",
+          // A Monday, like the Zuweisung.
+          "1999-12-27",
         ),
       outcome: async (_f, data) => {
         expect(data).toEqual(["2000-01-01"]);
@@ -252,13 +254,14 @@ describeDb("children: plan", () => {
           await prisma.schedulePlan.findMany({
             where: { childId: f.child.id, validFrom: dateOnly(FUTURE_MONDAY) },
             select: {
-              blocks: {
-                select: { weekday: true, startTime: true, endTime: true },
-              },
+              weekday: true,
+              blocks: { select: { startTime: true, endTime: true } },
             },
+            orderBy: { weekday: "asc" },
           }),
         ).toEqual([
-          { blocks: [{ weekday: 2, startTime: "08:00", endTime: "13:00" }] },
+          { weekday: 0, blocks: [] },
+          { weekday: 2, blocks: [{ startTime: "08:00", endTime: "13:00" }] },
         ]);
       },
     },
@@ -267,7 +270,7 @@ describeDb("children: plan", () => {
       readOnly: true,
       call: (f) => listPlanVersionsFromAction(f.child.id, "2000-01-01"),
       outcome: async (_f, data) => {
-        expect(data).toEqual(["2000-01-01"]);
+        expect(data).toEqual([{ weekday: 0, validFrom: "2000-01-01" }]);
       },
     },
     {
@@ -397,6 +400,7 @@ describeDb("children: plan", () => {
         data: {
           childId: child.id,
           profileId: profile.id,
+          weekday: 0,
           validFrom: dateOnly(NEXT_MONDAY),
         },
       });
@@ -478,7 +482,7 @@ describeDb("children: plan", () => {
         await prisma.assignmentPlan.count({
           where: { childId: child.id, profileId: profile.id },
         }),
-      ).toBe(1);
+      ).toBe(2); // the Monday's and the Wednesday's, unchanged
     });
 
     it("changes the weekday from the date on with “Ab diesem Datum”, keeping earlier weeks and the other weekdays", async () => {
@@ -540,11 +544,24 @@ describeDb("children: plan", () => {
       expect(
         (
           await prisma.assignmentPlan.findMany({
-            where: { childId: child.id, profileId: profile.id },
+            where: { childId: child.id, profileId: profile.id, weekday: 0 },
             orderBy: { validFrom: "asc" },
           })
         ).map((p) => formatIsoDateUtc(p.validFrom)),
       ).toEqual(["2000-01-01", MONDAY_23]);
+    });
+
+    it("keeps a change planned for another weekday: a new Monday leaves the later Wednesday alone", async () => {
+      const { change, on, child } = await fixture();
+      await createSchedule(child.id, { weekday: 2 });
+      const WEDNESDAY_2 = "2026-12-02";
+      ok(await change(WEDNESDAY_2, "from", [["10:00", "11:00"]]));
+
+      ok(await change(MONDAY_23, "from", [["09:00", "12:00"]]));
+
+      expect(await on(MONDAY_30)).toEqual([["09:00", "12:00"]]);
+      expect(await on(WEDNESDAY_25)).toEqual([["08:00", "12:00"]]);
+      expect(await on(WEDNESDAY_2)).toEqual([["10:00", "11:00"]]);
     });
 
     it("replaces the date's own change with “Ab diesem Datum”, and keeps the changes of other dates", async () => {
@@ -835,10 +852,10 @@ describeDb("children: plan", () => {
       );
 
       expect(ok(await listPlanVersionsFromAction(child.id, MONDAY_23))).toEqual(
-        [MONDAY_30],
+        [{ weekday: 0, validFrom: MONDAY_30 }],
       );
       expect(ok(await listPlanVersionsFromAction(child.id, MONDAY_30))).toEqual(
-        [MONDAY_30],
+        [{ weekday: 0, validFrom: MONDAY_30 }],
       );
 
       ok(
@@ -856,6 +873,70 @@ describeDb("children: plan", () => {
           })
         ).map((p) => p.validFrom.toISOString().slice(0, 10)),
       ).toEqual(["2000-01-01", MONDAY_23]);
+    });
+
+    it("keeps a change planned for another weekday, and writes only the weekdays that change", async () => {
+      const { child } = await planFixture();
+      const TUESDAY_1 = "2026-12-01";
+      actAs(admin);
+      // From December the child also has school on Tuesdays.
+      ok(
+        await saveWeeklyPlanAction(
+          weeklyPlan(child.id, TUESDAY_1, [
+            [0, "08:00", "12:00"],
+            [1, "10:00", "12:00"],
+          ]),
+        ),
+      );
+
+      // From 23 November Mondays start later; Tuesdays are left as they are.
+      ok(
+        await saveWeeklyPlanAction(
+          weeklyPlan(child.id, MONDAY_23, [[0, "09:00", "12:00"]]),
+        ),
+      );
+
+      expect(await planOn(child.id, MONDAY_30)).toEqual([["09:00", "12:00"]]);
+      expect(await planOn(child.id, "2026-11-24")).toEqual([]);
+      expect(await planOn(child.id, TUESDAY_1)).toEqual([["10:00", "12:00"]]);
+      expect(
+        (
+          await prisma.schedulePlan.findMany({
+            where: { childId: child.id },
+            orderBy: [{ validFrom: "asc" }, { weekday: "asc" }],
+          })
+        ).map((p) => [p.weekday, formatIsoDateUtc(p.validFrom)]),
+      ).toEqual([
+        [0, "2000-01-01"],
+        [0, MONDAY_23],
+        [1, TUESDAY_1],
+      ]);
+    });
+
+    it("gives a child without a Stundenplan one for every weekday", async () => {
+      const child = await createChild();
+      actAs(admin);
+
+      ok(
+        await saveWeeklyPlanAction(
+          weeklyPlan(child.id, MONDAY_23, [[0, "09:00", "12:00"]]),
+        ),
+      );
+
+      const plans = await prisma.schedulePlan.findMany({
+        where: { childId: child.id },
+        include: { blocks: true },
+        orderBy: { weekday: "asc" },
+      });
+      expect(plans.map((p) => [p.weekday, p.blocks.length])).toEqual([
+        [0, 1],
+        [1, 0],
+        [2, 0],
+        [3, 0],
+        [4, 0],
+        [5, 0],
+        [6, 0],
+      ]);
     });
 
     it.each<[string, Partial<WeeklyPlanInput>]>([
@@ -1320,17 +1401,9 @@ describeDb("children: plan", () => {
         await prisma.schedulePlan.create({
           data: {
             childId: child.id,
+            weekday: 0,
             validFrom: dateOnly("2026-11-23"),
-            blocks: {
-              create: [
-                {
-                  childId: child.id,
-                  weekday: 0,
-                  startTime: "09:00",
-                  endTime: "13:00",
-                },
-              ],
-            },
+            blocks: { create: { startTime: "09:00", endTime: "13:00" } },
           },
         });
         // Monday 30 November has a Stundenplan of its own.

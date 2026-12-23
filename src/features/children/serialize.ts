@@ -131,7 +131,7 @@ export type SerializedChild = {
   pool: { id: string; name: string } | null;
   /** Zuweisungen per Schulbegleiter; `assignmentsOn` resolves a date. */
   assignmentSources: SerializedAssignmentSource[];
-  /** Weekly Stundenplan versions ("gültig ab"), oldest first. */
+  /** Stundenplan versions per weekday ("gültig ab"), oldest first. */
   schedulePlans: PlanVersion[];
   /** Dates with their own Stundenplan (replacing the weekly plan). */
   scheduleDays: DayOverride[];
@@ -184,10 +184,10 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
     assignmentSources: serializeAssignmentSources(c),
     schedulePlans: c.schedulePlans.map((p) => ({
       id: p.id,
+      weekday: p.weekday,
       validFrom: formatIsoDateUtc(p.validFrom),
       blocks: p.blocks.map((b) => ({
         id: b.id,
-        weekday: b.weekday,
         startTime: b.startTime,
         endTime: b.endTime,
       })),
@@ -247,10 +247,10 @@ function serializeAssignmentSources(
   for (const p of c.assignmentPlans) {
     sourceOf(p.profile).versions.push({
       id: p.id,
+      weekday: p.weekday,
       validFrom: formatIsoDateUtc(p.validFrom),
       blocks: p.blocks.map((b) => ({
         id: b.id,
-        weekday: b.weekday,
         startTime: b.startTime,
         endTime: b.endTime,
       })),

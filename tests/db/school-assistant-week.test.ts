@@ -245,22 +245,17 @@ describeDb("school assistants: calendar week", () => {
     for (const weekday of [0, 1, 2, 3, 4]) {
       await assign(lena.id, sb.profile.id, weekday);
     }
-    await prisma.assignmentPlan.create({
-      data: {
-        childId: lena.id,
-        profileId: sb.profile.id,
-        validFrom: new Date("2026-11-18T00:00:00.000Z"),
-        blocks: {
-          create: [0, 1, 2, 3, 4].map((weekday) => ({
-            childId: lena.id,
-            profileId: sb.profile.id,
-            weekday,
-            startTime: "10:00",
-            endTime: "12:00",
-          })),
+    for (const weekday of [0, 1, 2, 3, 4]) {
+      await prisma.assignmentPlan.create({
+        data: {
+          childId: lena.id,
+          profileId: sb.profile.id,
+          weekday,
+          validFrom: new Date("2026-11-18T00:00:00.000Z"),
+          blocks: { create: { startTime: "10:00", endTime: "12:00" } },
         },
-      },
-    });
+      });
+    }
     await prisma.assignmentDay.create({
       data: {
         childId: lena.id,
@@ -275,6 +270,7 @@ describeDb("school assistants: calendar week", () => {
       data: {
         childId: ida.id,
         profileId: sb.profile.id,
+        weekday: 0,
         validFrom: new Date("2026-11-09T00:00:00.000Z"),
       },
     });

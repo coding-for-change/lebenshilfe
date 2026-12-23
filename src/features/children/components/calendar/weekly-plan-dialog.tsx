@@ -11,7 +11,12 @@ import { Input } from "@/components/ui/input";
 import { MobileSheet } from "@/components/mobile-sheet";
 import { formatDate } from "@/lib/utils";
 import { parseIsoDate, todayIsoBerlin } from "@/lib/dates";
-import { planForDate, type PlanVersion } from "@/lib/schedule";
+import {
+  hasVersionOn,
+  sameBlocks,
+  versionInEffect,
+  type PlanVersion,
+} from "@/lib/schedule";
 import { DAY_LABELS_DE } from "@/components/calendar/week-utils";
 import {
   listPlanVersionsFromAction,
@@ -19,6 +24,9 @@ import {
 } from "../../actions";
 
 type EditBlock = { key: string; startTime: string; endTime: string };
+
+/** After every version: the ones planned last. */
+const LAST_DATE = "9999-12-31";
 
 let keySeq = 0;
 const nextKey = () => `b${++keySeq}`;
@@ -30,18 +38,24 @@ function addMinutes(hhmm: string, minutes: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
-function blocksByWeekday(plan: PlanVersion | null): EditBlock[][] {
-  const out: EditBlock[][] = Array.from({ length: 7 }, () => []);
-  for (const b of plan?.blocks ?? []) {
-    out[b.weekday]?.push({
-      key: nextKey(),
-      startTime: b.startTime,
-      endTime: b.endTime,
-    });
-  }
-  for (const day of out)
-    day.sort((a, b) => a.startTime.localeCompare(b.startTime));
-  return out;
+/**
+ * The blocks per weekday in effect on a date; before the child's first
+ * Stundenplan, the ones planned last.
+ */
+function blocksByWeekday(
+  versions: PlanVersion[],
+  dateIso: string,
+): EditBlock[][] {
+  const at = hasVersionOn(versions, dateIso) ? dateIso : LAST_DATE;
+  return Array.from({ length: 7 }, (_, weekday) =>
+    (versionInEffect(versions, weekday, at)?.blocks ?? [])
+      .map((b) => ({
+        key: nextKey(),
+        startTime: b.startTime,
+        endTime: b.endTime,
+      }))
+      .sort((a, b) => a.startTime.localeCompare(b.startTime)),
+  );
 }
 
 type Props = {
@@ -69,7 +83,7 @@ export function WeeklyPlanDialog({
   const today = todayIsoBerlin();
   const [validFrom, setValidFrom] = useState(today);
   const [days, setDays] = useState<EditBlock[][]>(() =>
-    blocksByWeekday(planForDate(versions, today) ?? versions.at(-1) ?? null),
+    blocksByWeekday(versions, today),
   );
   // Until the admin edits a block, the blocks follow "Gültig ab": they show
   // the plan in effect on that date, so a save never copies another
@@ -78,20 +92,23 @@ export function WeeklyPlanDialog({
   const [showWeekend, setShowWeekend] = useState(
     () => days[5].length > 0 || days[6].length > 0,
   );
-  const [laterVersions, setLaterVersions] = useState<string[]>([]);
+  const [planned, setPlanned] = useState<
+    { weekday: number; validFrom: string }[]
+  >([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Versions after "Gültig ab" are replaced on save — say so up front.
+  // A changed weekday's versions after "Gültig ab" are replaced on save — say
+  // so up front. The other weekdays keep theirs.
   useEffect(() => {
     if (!open || !validFrom) return;
     let cancelled = false;
     runAction(listPlanVersionsFromAction(childId, validFrom))
-      .then((dates) => {
-        if (!cancelled) setLaterVersions(dates);
+      .then((rows) => {
+        if (!cancelled) setPlanned(rows);
       })
       .catch(() => {
-        if (!cancelled) setLaterVersions([]);
+        if (!cancelled) setPlanned([]);
       });
     return () => {
       cancelled = true;
@@ -106,9 +123,7 @@ export function WeeklyPlanDialog({
   function changeValidFrom(next: string) {
     setValidFrom(next);
     if (!dirty && next) {
-      const reloaded = blocksByWeekday(
-        planForDate(versions, next) ?? versions.at(-1) ?? null,
-      );
+      const reloaded = blocksByWeekday(versions, next);
       setDays(reloaded);
       if (reloaded[5].length > 0 || reloaded[6].length > 0) {
         setShowWeekend(true);
@@ -152,7 +167,27 @@ export function WeeklyPlanDialog({
   }
 
   const weekdays = showWeekend ? [0, 1, 2, 3, 4, 5, 6] : [0, 1, 2, 3, 4];
-  const current = planForDate(versions, today);
+  const currentSince = versions
+    .map((v) => v.validFrom)
+    .filter((d) => d <= today)
+    .sort()
+    .at(-1);
+  // A child without a Stundenplan on that date gets one for every weekday.
+  const first = !hasVersionOn(versions, validFrom);
+  const replaced = [
+    ...new Set(
+      planned
+        .filter(
+          (v) =>
+            first ||
+            !sameBlocks(
+              days[v.weekday],
+              versionInEffect(versions, v.weekday, validFrom)?.blocks ?? [],
+            ),
+        )
+        .map((v) => v.validFrom),
+    ),
+  ];
 
   return (
     <MobileSheet
@@ -199,17 +234,15 @@ export function WeeklyPlanDialog({
             Kalender einzeln geändert wurden, behalten ihren eigenen
             Stundenplan.
           </p>
-          {current ? (
+          {currentSince ? (
             <p className="text-xs text-muted-foreground">
-              Aktueller Plan gilt seit{" "}
-              {formatDate(parseIsoDate(current.validFrom))}.
+              Aktueller Plan gilt seit {formatDate(parseIsoDate(currentSince))}.
             </p>
           ) : null}
-          {laterVersions.length > 0 ? (
+          {replaced.length > 0 ? (
             <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-900 dark:text-amber-200">
               Ersetzt den bereits geplanten Stundenplan ab{" "}
-              {laterVersions.map((d) => formatDate(parseIsoDate(d))).join(", ")}
-              .
+              {replaced.map((d) => formatDate(parseIsoDate(d))).join(", ")}.
             </p>
           ) : null}
         </Field>

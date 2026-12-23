@@ -327,15 +327,14 @@ export async function findExistingVertretungForSubstitute(args: {
 }
 
 /**
- * Raw Stundenplan data of a child for one date: the weekly plan version in
- * effect (latest `validFrom` <= date) and the date's own Stundenplan, if any.
+ * Raw Stundenplan data of a child for one date: the versions that can be in
+ * effect then (validFrom <= date) and the date's own Stundenplan, if any.
  * Resolution happens in the facade.
  */
 export async function findScheduleSourceForDate(childId: string, date: Date) {
-  const [plan, day] = await Promise.all([
-    prisma.schedulePlan.findFirst({
+  const [plans, day] = await Promise.all([
+    prisma.schedulePlan.findMany({
       where: { childId, validFrom: { lte: date } },
-      orderBy: { validFrom: "desc" },
       include: { blocks: true },
     }),
     prisma.scheduleDay.findUnique({
@@ -343,7 +342,7 @@ export async function findScheduleSourceForDate(childId: string, date: Date) {
       include: { blocks: true },
     }),
   ]);
-  return { plan, day };
+  return { plans, day };
 }
 
 /**

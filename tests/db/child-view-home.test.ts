@@ -403,6 +403,7 @@ describeDb("the Schulbegleiter's home page", () => {
         data: {
           childId: child.id,
           profileId: sbProfileId,
+          weekday: 0,
           validFrom: dateOnly("2026-11-09"),
         },
       });

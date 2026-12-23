@@ -127,7 +127,7 @@ export const saveWeeklyPlanAction = serverAction(
   },
 );
 
-/** Start dates of plan versions (on or after `validFrom`) a save replaces. */
+/** Weekday and start date of the Stundenplan versions from `validFrom` on. */
 export const listPlanVersionsFromAction = serverAction(
   async (childId: string, validFrom: string) => {
     await requireAdmin();

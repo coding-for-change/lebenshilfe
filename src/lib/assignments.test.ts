@@ -11,6 +11,7 @@ import {
   WHOLE_DAY,
   type AssignmentSource,
 } from "./assignments";
+import { weekVersions } from "../../tests/plan-versions";
 
 // Zuweisungen per (child, Schulbegleiter) with weekly versions and per-date
 // changes, and who covers a child on a date.
@@ -36,16 +37,11 @@ const anna: AssignmentSource = {
   childId: "lena",
   profileId: "anna",
   versions: [
-    {
-      id: "v1",
-      validFrom: "2000-01-01",
-      blocks: [block(0, "08:00", "12:00")],
-    },
-    {
-      id: "v2",
-      validFrom: NEXT_MONDAY,
-      blocks: [block(0, "09:00", "11:00"), block(1, "00:00", "23:59")],
-    },
+    ...weekVersions("v1", "2000-01-01", [block(0, "08:00", "12:00")]),
+    ...weekVersions("v2", NEXT_MONDAY, [
+      block(0, "09:00", "11:00"),
+      block(1, "00:00", "23:59"),
+    ]),
   ],
   days: [
     {
@@ -59,13 +55,7 @@ const anna: AssignmentSource = {
 const ben: AssignmentSource = {
   childId: "lena",
   profileId: "ben",
-  versions: [
-    {
-      id: "v3",
-      validFrom: "2000-01-01",
-      blocks: [block(0, "11:00", "14:00")],
-    },
-  ],
+  versions: [...weekVersions("v3", "2000-01-01", [block(0, "11:00", "14:00")])],
   days: [{ date: NEXT_MONDAY, blocks: [] }],
 };
 
@@ -104,7 +94,7 @@ describe("resolveAssignmentsOn", () => {
     const ended: AssignmentSource = {
       ...ben,
       days: [],
-      versions: [...ben.versions, { id: "v4", validFrom: TUESDAY, blocks: [] }],
+      versions: [...ben.versions, ...weekVersions("v4", TUESDAY, [])],
     };
     expect(resolveAssignmentsOn([ended], MONDAY)).toHaveLength(1);
     expect(resolveAssignmentsOn([ended], NEXT_MONDAY)).toEqual([]);

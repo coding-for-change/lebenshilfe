@@ -419,8 +419,12 @@ describeDb("children: what deleting a child deletes and unlinks (#422)", () => {
 
         const where = { childId: child.id };
         expect(await prisma.child.count({ where: { id: child.id } })).toBe(0);
-        expect(await prisma.childAssignment.count({ where })).toBe(0);
-        expect(await prisma.schedule.count({ where })).toBe(0);
+        expect(
+          await prisma.assignmentPlanBlock.count({ where: { plan: where } }),
+        ).toBe(0);
+        expect(
+          await prisma.schedulePlanBlock.count({ where: { plan: where } }),
+        ).toBe(0);
         expect(await prisma.childAbsence.count({ where })).toBe(0);
         expect(await prisma.childVertretung.count({ where })).toBe(0);
         // Every entry stays as it was, signature and deleted flag included,
@@ -459,8 +463,12 @@ describeDb("children: what deleting a child deletes and unlinks (#422)", () => {
       return {
         child: await prisma.child.findUnique({ where: { id: childId } }),
         events: await prisma.event.findMany({ where }),
-        assignments: await prisma.childAssignment.findMany({ where }),
-        schedules: await prisma.schedule.findMany({ where }),
+        assignments: await prisma.assignmentPlanBlock.findMany({
+          where: { plan: where },
+        }),
+        schedules: await prisma.schedulePlanBlock.findMany({
+          where: { plan: where },
+        }),
         absences: await prisma.childAbsence.findMany({ where }),
         vertretungen: await prisma.childVertretung.findMany({ where }),
         requests: await prisma.pendingVertretungRequest.findMany({

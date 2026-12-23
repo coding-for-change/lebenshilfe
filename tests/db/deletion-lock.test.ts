@@ -55,17 +55,18 @@ describeDb("Schulbegleiter deletion: the lock", () => {
           data: {
             childId: child.id,
             profileId: profile.id,
+            weekday: 0,
             validFrom: new Date("2000-01-01T00:00:00.000Z"),
-            blocks: {
-              create: { childId: child.id, profileId: profile.id, weekday: 0 },
-            },
+            blocks: { create: { startTime: "08:00", endTime: "12:00" } },
           },
         }),
     );
 
     expect(outcome).toBe("waiting");
     expect(
-      await prisma.childAssignment.count({ where: { profileId: profile.id } }),
+      await prisma.assignmentPlanBlock.count({
+        where: { plan: { profileId: profile.id } },
+      }),
     ).toBe(1);
   });
 

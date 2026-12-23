@@ -122,22 +122,30 @@ Open exceptions, allowed for now:
 
 [`architecture/dependency-graph.md`](architecture/dependency-graph.md) shows which use cases call which feature facades, which other feature files (such as `schemas.ts`) and database modules in `src/lib` they import, and which use cases call each other. It is generated from the imports in `src/use-cases/`: after changing a use case's imports or adding a feature, run `npm run docs:graph` and commit the result. CI runs `node scripts/generate-dependency-graph.mjs --check` and fails when the file is out of date.
 
-## Domain note: Stundenplan (weekly plan versions + single days)
+## Domain note: Stundenplan and Zuweisungen (versions per weekday + single days)
 
-- `SchedulePlan` is a version of a child's weekly Stundenplan, valid from `validFrom`
-  until the next version starts; its blocks are `Schedule` rows (weekday + times).
-  Saving a weekly plan "gültig ab X" replaces the versions starting on or after X, so
-  past weeks keep their plan.
+- `SchedulePlan` is a child's Stundenplan on one weekday, valid from `validFrom` until the
+  weekday's next version; its blocks are `SchedulePlanBlock` rows. **Each weekday has its own
+  history:** a change of the Monday leaves a change planned for the Tuesday alone. Saving a
+  weekly plan "gültig ab X" writes only the weekdays that change, and replaces their versions
+  starting on or after X. Past weeks keep their plan.
+- `AssignmentPlan` (+ `AssignmentPlanBlock`) is the same for one Schulbegleiter's times with one
+  child, and `AssignmentDay` for a single date. The two plans are separate: someone is there
+  where their Zuweisung and the child's Stundenplan overlap, so two Schulbegleiter can share a
+  morning without splitting the Stundenplan (`src/lib/assignments.ts`).
+- The tables `schedule` and `child_assignment` hold the plans from before there was a history.
+  Nothing reads or writes them; they stay until a later clean-up, so the previous version of
+  the app can be deployed again.
 - `ScheduleDay` (+ `ScheduleDayBlock`) is the Stundenplan of one date, set in the child
   calendar. It replaces the whole day; no blocks = no school that day.
 - **Every reader resolves a date through `src/lib/schedule.ts`** (`resolveDay`,
-  `resolveRange`): the date's own Stundenplan, else the version in effect. This covers
+  `resolveRange`): the date's own Stundenplan, else the weekday's version in effect. This covers
   the admin calendar, the Schulbegleiter app (`ChildrenFacade.getDatedSchedule`),
   Handlungsbedarf, and Vertretungen, which copy the blocks of their date and are re-synced
   when the plan or the day changes (`syncVertretungen` in `ChildrenFacade`; a date that
   now has no blocks keeps its Vertretung rows untouched).
 - Resolution is business logic: it runs in **facades** (or pure models) via
   `src/lib/schedule.ts`. Services only load raw `SchedulePlan` / `ScheduleDay` rows.
-- A date "has a Stundenplan" (`hasStundenplan`) when it has its own day or a version is in
-  effect. Readers that fall back to Zuweisung/Vertretung times (the admin's SB calendar)
+- A date "has a Stundenplan" (`hasStundenplan`) when it has its own day or a version of
+  any weekday is in effect; a weekday without a version then has no school. Readers that fall back to Zuweisung/Vertretung times (the admin's SB calendar)
   do so only for dates without any Stundenplan, never for a date with 0 blocks.

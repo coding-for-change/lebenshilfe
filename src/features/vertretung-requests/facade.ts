@@ -71,20 +71,17 @@ import { formatIsoDateUtc } from "@/lib/utils";
 
 /**
  * The child's Stundenplan blocks on a date: its own Stundenplan for that day,
- * else the weekly plan version in effect (shared `@/lib/schedule`).
+ * else the weekday's version in effect (shared `@/lib/schedule`).
  */
 async function scheduleDayOn(childId: string, date: Date) {
-  const { plan, day } = await findScheduleSourceForDate(childId, date);
+  const { plans, day } = await findScheduleSourceForDate(childId, date);
   return resolveDay(
-    plan
-      ? [
-          {
-            id: plan.id,
-            validFrom: formatIsoDateUtc(plan.validFrom),
-            blocks: plan.blocks,
-          },
-        ]
-      : [],
+    plans.map((p) => ({
+      id: p.id,
+      weekday: p.weekday,
+      validFrom: formatIsoDateUtc(p.validFrom),
+      blocks: p.blocks,
+    })),
     day ? [{ date: formatIsoDateUtc(day.date), blocks: day.blocks }] : [],
     formatIsoDateUtc(date),
   );
@@ -146,6 +143,7 @@ async function vertretungToBook(
   for (const p of raw.plans) {
     sourceOf(p)?.versions.push({
       id: p.id,
+      weekday: p.weekday,
       validFrom: formatIsoDateUtc(p.validFrom),
       blocks: p.blocks,
     });

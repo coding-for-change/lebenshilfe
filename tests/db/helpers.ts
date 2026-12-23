@@ -235,45 +235,41 @@ export async function createChild(
   });
 }
 
+/** What a test can set about a block of a weekly plan. */
+type PlanBlockData = {
+  id?: string;
+  startTime?: string;
+  endTime?: string;
+  createdAt?: Date;
+};
+
 /**
  * Assigns a Schulbegleiter to a child on a weekday (Mon = 0), in their first
- * Zuweisung version (valid from 2000-01-01, created if needed). Defaults:
- * 08:00-12:00. The app always sets the times; 08:00-12:00 matches the other
- * factories, so a Vertretung made with defaults covers the assignment as the
- * app's would (it copies the assignment's times). The schema's own default
- * would be 08:00-14:00.
+ * Zuweisung version for it (valid from 2000-01-01, created if needed).
+ * Defaults: 08:00-12:00, like the other factories. Returns the block with its
+ * child, Schulbegleiter and weekday.
  */
 export async function assign(
   childId: string,
   profileId: string,
   weekday = 0,
-  overrides: Omit<
-    Partial<Prisma.ChildAssignmentUncheckedCreateInput>,
-    "childId" | "profileId" | "weekday"
-  > = {},
+  overrides: PlanBlockData = {},
 ) {
+  const key = { childId, profileId, weekday, validFrom: FIRST_VERSION };
   const plan = await prisma.assignmentPlan.upsert({
-    where: {
-      childId_profileId_validFrom: {
-        childId,
-        profileId,
-        validFrom: FIRST_VERSION,
-      },
-    },
-    create: { childId, profileId, validFrom: FIRST_VERSION },
+    where: { childId_profileId_weekday_validFrom: key },
+    create: key,
     update: {},
   });
-  return prisma.childAssignment.create({
+  const block = await prisma.assignmentPlanBlock.create({
     data: {
       planId: plan.id,
-      childId,
-      profileId,
-      weekday,
       startTime: "08:00",
       endTime: "12:00",
       ...overrides,
     },
   });
+  return { ...block, childId, profileId, weekday };
 }
 
 /** What createEntry and signedEntry take: any Event column, and the user. */
@@ -528,43 +524,30 @@ export async function createWorkshop(
 }
 
 /**
- * One block of a child's weekly Stundenplan (Schedule). Defaults: Monday
- * (weekday 0, Mon = 0 … Sun = 6), 08:00-12:00, in the child's plan version
- * valid from 2000-01-01 (created on first use, like the migration does for
- * existing data), so it applies to every test date. Pass `planId` to put it
- * into another version.
+ * One block of a child's Stundenplan. Defaults: Monday (weekday 0, Mon = 0 …
+ * Sun = 6), 08:00-12:00, in the weekday's version valid from 2000-01-01
+ * (created on first use, like the migration does for existing data), so it
+ * applies to every test date. Returns the block with its child and weekday.
  */
 export async function createSchedule(
   childId: string,
-  overrides: Omit<Partial<Prisma.ScheduleUncheckedCreateInput>, "childId"> = {},
+  { weekday = 0, ...overrides }: PlanBlockData & { weekday?: number } = {},
 ) {
-  const planId =
-    overrides.planId ??
-    (
-      await prisma.schedulePlan.upsert({
-        where: {
-          childId_validFrom: {
-            childId,
-            validFrom: FIRST_VERSION,
-          },
-        },
-        create: {
-          childId,
-          validFrom: FIRST_VERSION,
-        },
-        update: {},
-      })
-    ).id;
-  return prisma.schedule.create({
+  const key = { childId, weekday, validFrom: FIRST_VERSION };
+  const plan = await prisma.schedulePlan.upsert({
+    where: { childId_weekday_validFrom: key },
+    create: key,
+    update: {},
+  });
+  const block = await prisma.schedulePlanBlock.create({
     data: {
-      childId,
-      weekday: 0,
+      planId: plan.id,
       startTime: "08:00",
       endTime: "12:00",
       ...overrides,
-      planId,
     },
   });
+  return { ...block, childId, weekday };
 }
 
 /**

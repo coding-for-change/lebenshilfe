@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { describeInEachTimeZone } from "../../../tests/time-zone";
 import { plannedSchoolAssistant, type ChildPlan } from "./planned-assistant";
+import { weekVersions } from "../../../tests/plan-versions";
 
 // Decided 2026-12-22: an admin's new entry for a child starts with the
 // Schulbegleiter the child's plan names for the entry's day. Weekdays as
@@ -42,10 +43,10 @@ function plan(
     assignmentSources: profileIds.map((profileId) => ({
       profileId,
       versions: [
-        {
-          id: `version-${profileId}`,
-          validFrom: "1900-01-01",
-          blocks: assignments
+        ...weekVersions(
+          `version-${profileId}`,
+          "1900-01-01",
+          assignments
             .filter((a) => a.profileId === profileId)
             .map((a, i) => ({
               id: `${profileId}-${a.weekday}-${i}`,
@@ -53,7 +54,7 @@ function plan(
               startTime: "00:00",
               endTime: "23:59",
             })),
-        },
+        ),
       ],
       days: [],
     })),
@@ -275,7 +276,7 @@ describe("plannedSchoolAssistant: Zuweisungen per date", () => {
               versions: [
                 ...s.versions,
                 // From Tuesday 3 November, Anna is no longer assigned.
-                { id: "anna-ends", validFrom: TUE, blocks: [] },
+                ...weekVersions("anna-ends", TUE, []),
               ],
             }
           : s,

@@ -46,7 +46,7 @@ async function run() {
       },
     });
 
-    const existingAssignment = await prisma.childAssignment.findFirst({
+    const existingAssignment = await prisma.assignmentPlan.findFirst({
       where: { childId: child.id, profileId: profile.id },
     });
     if (!existingAssignment) {
@@ -55,7 +55,8 @@ async function run() {
           childId: child.id,
           profileId: profile.id,
           validFrom: new Date("2000-01-01T00:00:00.000Z"),
-          blocks: { create: { childId: child.id, profileId: profile.id } },
+          weekday: 0,
+          blocks: { create: { startTime: "08:00", endTime: "14:00" } },
         },
       });
     }
@@ -64,20 +65,21 @@ async function run() {
     );
 
     if (withSchedules) {
-      await prisma.schedulePlan.create({
-        data: {
-          childId: child.id,
-          validFrom: new Date("2026-09-01T00:00:00.000Z"),
-          blocks: {
-            create: [0, 1, 2, 3, 4].map((wd) => ({
-              childId: child.id,
-              weekday: wd,
-              startTime: c.firstName === "Lena" ? "08:00" : "09:00",
-              endTime: c.firstName === "Lena" ? "13:00" : "14:30",
-            })),
+      for (const weekday of [0, 1, 2, 3, 4]) {
+        await prisma.schedulePlan.create({
+          data: {
+            childId: child.id,
+            weekday,
+            validFrom: new Date("2026-09-01T00:00:00.000Z"),
+            blocks: {
+              create: {
+                startTime: c.firstName === "Lena" ? "08:00" : "09:00",
+                endTime: c.firstName === "Lena" ? "13:00" : "14:30",
+              },
+            },
           },
-        },
-      });
+        });
+      }
       console.log(`  added Mon–Fri schedule for ${child.firstName}`);
     }
   }

@@ -8,7 +8,6 @@ export type ChildWithRelations = Prisma.ChildGetPayload<{
     kostentraeger: true;
     school: { include: { holidayPlan: { include: { holidays: true } } } };
     pool: true;
-    assignments: { include: { profile: true } };
     assignmentPlans: { include: { blocks: true; profile: true } };
     assignmentDays: { include: { blocks: true; profile: true } };
     schedulePlans: { include: { blocks: true } };
@@ -28,25 +27,20 @@ const childInclude = {
     },
   },
   pool: true,
-  assignments: { include: { profile: true } },
-  // Zuweisungen: versions per Schulbegleiter + dates changed for one of them.
+  // Zuweisungen: versions per Schulbegleiter and weekday + dates changed for
+  // one of them.
   assignmentPlans: {
-    include: {
-      blocks: { orderBy: [{ weekday: "asc" }, { startTime: "asc" }] },
-      profile: true,
-    },
-    orderBy: { validFrom: "asc" },
+    include: { blocks: { orderBy: { startTime: "asc" } }, profile: true },
+    orderBy: [{ validFrom: "asc" }, { weekday: "asc" }],
   },
   assignmentDays: {
     include: { blocks: { orderBy: { startTime: "asc" } }, profile: true },
     orderBy: { date: "asc" },
   },
-  // Stundenplan: weekly plan versions + days changed individually.
+  // Stundenplan: versions per weekday + days changed individually.
   schedulePlans: {
-    include: {
-      blocks: { orderBy: [{ weekday: "asc" }, { startTime: "asc" }] },
-    },
-    orderBy: { validFrom: "asc" },
+    include: { blocks: { orderBy: { startTime: "asc" } } },
+    orderBy: [{ validFrom: "asc" }, { weekday: "asc" }],
   },
   scheduleDays: {
     include: { blocks: { orderBy: { startTime: "asc" } } },
@@ -169,11 +163,7 @@ export async function findChildDeletionImpact(id: string, db: Db = prisma) {
         },
       },
       _count: {
-        select: {
-          assignments: true,
-          schedules: true,
-          absences: true,
-        },
+        select: { absences: true },
       },
     },
   });
@@ -186,20 +176,23 @@ export async function findChildDeletionImpact(id: string, db: Db = prisma) {
     select: { date: true, substituteProfileId: true },
     distinct: ["date", "substituteProfileId"],
   });
-  const [requestCount, openRequestCount] = await Promise.all([
-    db.pendingVertretungRequest.count({ where: requests }),
-    db.pendingVertretungRequest.count({
-      where: { ...requests, status: PendingVertretungStatus.PENDING },
-    }),
-  ]);
+  const [assignments, scheduleEntries, requestCount, openRequestCount] =
+    await Promise.all([
+      db.assignmentPlanBlock.count({ where: { plan: { childId: id } } }),
+      db.schedulePlanBlock.count({ where: { plan: { childId: id } } }),
+      db.pendingVertretungRequest.count({ where: requests }),
+      db.pendingVertretungRequest.count({
+        where: { ...requests, status: PendingVertretungStatus.PENDING },
+      }),
+    ]);
   return {
     quarterHours: {
       before: child.vorviertelstunde,
       after: child.nachviertelstunde,
     },
     entries: child.events,
-    assignments: child._count.assignments,
-    scheduleEntries: child._count.schedules,
+    assignments,
+    scheduleEntries,
     sickDays: child._count.absences,
     vertretungen: vertretungen.length,
     requests: { total: requestCount, open: openRequestCount },

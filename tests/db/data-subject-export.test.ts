@@ -826,15 +826,9 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
       await prisma.schedulePlan.create({
         data: {
           childId: child.id,
+          weekday: 0,
           validFrom: date("2000-01-01"),
-          blocks: {
-            create: {
-              childId: child.id,
-              weekday: 0,
-              startTime: "08:00",
-              endTime: "12:00",
-            },
-          },
+          blocks: { create: { startTime: "08:00", endTime: "12:00" } },
         },
       });
       await prisma.scheduleDay.create({
@@ -845,6 +839,7 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
         data: {
           childId: child.id,
           profileId: sb.profile.id,
+          weekday: 0,
           validFrom: date("2027-02-01"),
         },
       });
@@ -912,8 +907,9 @@ describeDb("data-subject export (Art. 15/20 DSGVO)", () => {
 
       expect(data.stundenplan).toEqual([
         expect.objectContaining({
+          wochentag: "Montag",
           gueltigAb: "2000-01-01",
-          zeiten: [expect.objectContaining({ wochentag: "Montag" })],
+          zeiten: [expect.objectContaining({ beginn: "08:00", ende: "12:00" })],
         }),
       ]);
       expect(data.stundenplanTageweise).toEqual([

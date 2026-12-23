@@ -166,6 +166,7 @@ describeDb("admin map: getMapDataForDate", () => {
       data: {
         childId: mia.id,
         profileId: first.profile.id,
+        weekday: 0,
         validFrom: new Date(`${MON}T00:00:00.000Z`),
       },
     });

@@ -117,14 +117,10 @@ export type ProfileSource = {
 
 /** A weekly version (Stundenplan or Zuweisung) and its blocks. */
 export type AssignmentPlanSource = {
+  weekday: number;
   validFrom: Date;
   createdAt: Date;
-  blocks: {
-    weekday: number;
-    startTime: string;
-    endTime: string;
-    createdAt: Date;
-  }[];
+  blocks: { startTime: string; endTime: string; createdAt: Date }[];
 };
 
 /** A date with times of its own (no blocks = none that day). */
@@ -233,16 +229,12 @@ export type ChildSource = Name & {
   school: { name: string } | null;
   kostentraeger: { name: string } | null;
   pool: { name: string } | null;
-  /** Stundenplan versions ("gültig ab") with their blocks. */
+  /** Stundenplan versions per weekday ("gültig ab") with their blocks. */
   schedulePlans: {
+    weekday: number;
     validFrom: Date;
     createdAt: Date;
-    blocks: {
-      weekday: number;
-      startTime: string;
-      endTime: string;
-      createdAt: Date;
-    }[];
+    blocks: { startTime: string; endTime: string; createdAt: Date }[];
   }[];
   /** Dates with a Stundenplan of their own. */
   scheduleDays: DayChangeSource[];

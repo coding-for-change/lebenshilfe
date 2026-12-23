@@ -248,8 +248,8 @@ export async function findDeletionImpact(profileId: string, db: Db = prisma) {
   });
   if (!profile) return null;
 
-  const assignedChildren = await db.childAssignment.findMany({
-    where: { profileId },
+  const assignedChildren = await db.assignmentPlan.findMany({
+    where: { profileId, blocks: { some: {} } },
     select: { childId: true },
     distinct: ["childId"],
   });
@@ -501,20 +501,16 @@ export async function findProfileForDataExport(
       },
       assignmentPlans: {
         select: {
+          weekday: true,
           validFrom: true,
           createdAt: true,
           child: { select: { firstName: true, lastName: true } },
           blocks: {
-            select: {
-              weekday: true,
-              startTime: true,
-              endTime: true,
-              createdAt: true,
-            },
-            orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+            select: { startTime: true, endTime: true, createdAt: true },
+            orderBy: { startTime: "asc" },
           },
         },
-        orderBy: [{ validFrom: "asc" }, { createdAt: "asc" }],
+        orderBy: [{ validFrom: "asc" }, { childId: "asc" }, { weekday: "asc" }],
       },
       assignmentDays: {
         select: {

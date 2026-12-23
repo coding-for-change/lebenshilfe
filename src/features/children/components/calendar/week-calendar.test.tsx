@@ -111,6 +111,7 @@ vi.mock("sonner", () => ({
 }));
 
 import { KinderWeekCalendar } from "./week-calendar";
+import { weekVersions } from "../../../../../tests/plan-versions";
 
 const CHILD_ID = "child-1";
 const ADD = "Zuweisung, Vertretung oder Krankheit hinzufügen";
@@ -189,14 +190,11 @@ function asSources(
       profileId: a.profileId,
       userId: a.userId,
       userName: a.userName,
-      versions: [
-        { id: `plan-${a.profileId}`, validFrom: "2000-01-01", blocks: [] },
-      ],
+      versions: weekVersions(`plan-${a.profileId}`, "2000-01-01", []),
       days: [],
     };
-    source.versions[0].blocks.push({
+    source.versions[a.weekday].blocks.push({
       id: a.id,
-      weekday: a.weekday,
       startTime: a.startTime,
       endTime: a.endTime,
     });
@@ -239,7 +237,7 @@ function renderCalendar(
       // The weekly Stundenplan: one version that applies to every test date.
       schedulePlans={
         data.schedules?.length
-          ? [{ id: "plan-1", validFrom: "2000-01-01", blocks: data.schedules }]
+          ? weekVersions("plan-1", "2000-01-01", data.schedules)
           : []
       }
       scheduleDays={data.scheduleDays ?? []}

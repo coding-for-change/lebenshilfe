@@ -125,6 +125,7 @@ async function datedSchedulesWithHolidays(from: Date, to: Date) {
       .filter((p) => p.childId === c.id)
       .map((p) => ({
         id: p.id,
+        weekday: p.weekday,
         validFrom: formatIsoDateUtc(p.validFrom),
         blocks: p.blocks,
       })),
@@ -169,6 +170,7 @@ async function datedAssignments(from: Date, to: Date, userIds?: string[]) {
         )
         .map((p) => ({
           id: p.id,
+          weekday: p.weekday,
           validFrom: formatIsoDateUtc(p.validFrom),
           blocks: p.blocks,
         })),

@@ -162,12 +162,12 @@ function personSource(): PersonExportSource {
       ],
       assignmentPlans: [
         {
+          weekday: 0,
           validFrom: d("2000-01-01"),
           createdAt: t("2026-01-10T10:00:00.000Z"),
           child: { firstName: "Mia", lastName: "Muster" },
           blocks: [
             {
-              weekday: 0,
               startTime: "08:00",
               endTime: "12:00",
               createdAt: t("2026-01-10T10:00:00.000Z"),
@@ -176,6 +176,7 @@ function personSource(): PersonExportSource {
         },
         // From 1 February no longer with Mia.
         {
+          weekday: 0,
           validFrom: d("2027-02-01"),
           createdAt: t("2026-12-01T10:00:00.000Z"),
           child: { firstName: "Mia", lastName: "Muster" },
@@ -387,11 +388,11 @@ function childSource(): ChildExportSource {
       pool: null,
       schedulePlans: [
         {
+          weekday: 0,
           validFrom: d("2000-01-01"),
           createdAt: t("2026-01-01T10:00:00.000Z"),
           blocks: [
             {
-              weekday: 0,
               startTime: "08:00",
               endTime: "12:00",
               createdAt: t("2026-01-01T10:00:00.000Z"),
@@ -417,12 +418,12 @@ function childSource(): ChildExportSource {
       ],
       assignmentPlans: [
         {
+          weekday: 0,
           validFrom: d("2000-01-01"),
           createdAt: t("2026-01-10T10:00:00.000Z"),
           profile: { name: "Sam Beispiel" },
           blocks: [
             {
-              weekday: 0,
               startTime: "08:00",
               endTime: "12:00",
               createdAt: t("2026-01-10T10:00:00.000Z"),
@@ -830,10 +831,10 @@ describe("person export: data.json", () => {
     expect(data.zuweisungen).toEqual([
       {
         kind: "Mia Muster",
+        wochentag: "Montag",
         gueltigAb: "2000-01-01",
         zeiten: [
           {
-            wochentag: "Montag",
             beginn: "08:00",
             ende: "12:00",
             angelegtAm: "2026-01-10T10:00:00.000Z",
@@ -844,6 +845,7 @@ describe("person export: data.json", () => {
       // No times: no longer assigned from that date.
       {
         kind: "Mia Muster",
+        wochentag: "Montag",
         gueltigAb: "2027-02-01",
         zeiten: [],
         angelegtAm: "2026-12-01T10:00:00.000Z",
@@ -1115,10 +1117,10 @@ describe("child export: data.json", () => {
     });
     expect(data.stundenplan).toEqual([
       {
+        wochentag: "Montag",
         gueltigAb: "2000-01-01",
         zeiten: [
           {
-            wochentag: "Montag",
             beginn: "08:00",
             ende: "12:00",
             angelegtAm: "2026-01-01T10:00:00.000Z",
@@ -1158,6 +1160,7 @@ describe("child export: data.json", () => {
     });
     expect(data.zuweisungen[0]).toMatchObject({
       schulbegleiter: "Sam Beispiel",
+      wochentag: "Montag",
       gueltigAb: "2000-01-01",
     });
     expect(data.zuweisungTageweise).toEqual([

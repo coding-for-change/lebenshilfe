@@ -129,10 +129,11 @@ antraege
   eingereicht wurden: der eingegebene Name ("kindEingabe"), das Kind, dem
   der Antrag zugeordnet wurde, Status und Unterschrift.
 zuweisungen
-  Zuweisungen zu Kindern, je Fassung: ab wann sie gilt ("gueltigAb") und
-  die Zeiten je Wochentag ("zeiten"). Eine Fassung gilt bis zur nächsten
-  Fassung für dasselbe Kind. Eine Fassung ohne Zeiten bedeutet: ab diesem
-  Datum nicht mehr zugewiesen. 00:00–23:59 bedeutet: der ganze
+  Zuweisungen zu Kindern, je Fassung: der Wochentag, ab wann sie gilt
+  ("gueltigAb") und die Zeiten ("zeiten"). Eine Fassung gilt bis zur
+  nächsten Fassung für dasselbe Kind und denselben Wochentag. Eine Fassung
+  ohne Zeiten bedeutet: ab diesem Datum an diesem Wochentag nicht mehr
+  zugewiesen. 00:00–23:59 bedeutet: der ganze
   Stundenplan des Kindes.
 zuweisungTageweise
   Tage, an denen die Zuweisung für ein Kind nur an diesem Tag anders war,
@@ -240,8 +241,10 @@ kind
   Stunden pro Monat, Vor- und Nachviertelstunde, Ausflug/Schullandheim,
   Schweigepflichtsentbindung, Bemerkung, angelegt und geändert am.
 stundenplan
-  Stundenplan je Fassung: ab wann sie gilt ("gueltigAb") und die Zeiten
-  je Wochentag ("zeiten"). Eine Fassung gilt bis zur nächsten.
+  Stundenplan je Fassung: der Wochentag, ab wann sie gilt ("gueltigAb")
+  und die Zeiten ("zeiten"). Eine Fassung gilt bis zur nächsten Fassung
+  für denselben Wochentag; ohne Zeiten ist an diesem Wochentag kein
+  Unterricht.
 stundenplanTageweise
   Tage mit einem eigenen Stundenplan, mit den Zeiten dieses Tages. Ohne
   Zeiten: an diesem Tag kein Unterricht.
@@ -249,10 +252,11 @@ abwesenheiten
   Abwesenheits- und Krankmeldungen des Kindes mit Datum, Notiz und dem
   Namen der Person, die sie erfasst hat ("gemeldetVon").
 zuweisungen
-  Zugewiesene Schulbegleiterinnen und Schulbegleiter je Fassung: ab wann
-  sie gilt ("gueltigAb") und die Zeiten je Wochentag ("zeiten"). Eine
-  Fassung gilt bis zur nächsten Fassung derselben Person; ohne Zeiten ist
-  die Person ab diesem Datum nicht mehr zugewiesen. 00:00–23:59 bedeutet:
+  Zugewiesene Schulbegleiterinnen und Schulbegleiter je Fassung: der
+  Wochentag, ab wann sie gilt ("gueltigAb") und die Zeiten ("zeiten").
+  Eine Fassung gilt bis zur nächsten Fassung derselben Person für
+  denselben Wochentag; ohne Zeiten ist die Person ab diesem Datum an
+  diesem Wochentag nicht mehr zugewiesen. 00:00–23:59 bedeutet:
   der ganze Stundenplan.
 zuweisungTageweise
   Tage, an denen die Zuweisung einer Schulbegleitung nur an diesem Tag

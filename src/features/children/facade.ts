@@ -133,10 +133,12 @@ import { billedMinutes, type BilledEntry } from "@/lib/billed-minutes";
 import { isBilledEntryType } from "./billed-entries";
 import {
   hasStundenplan,
-  planForDate,
+  hasVersionOn,
+  versionInEffect,
   resolveDay,
   resolveRange,
   resolveRangeDays,
+  sameBlocks,
   weekdayOfIso,
   type DayOverride,
 } from "@/lib/schedule";
@@ -812,10 +814,13 @@ export const ChildrenFacade = {
       const day = resolveDay(schedule.versions, schedule.days, date);
       reference = hasStundenplan(day) ? { blocks: toSpans(day.blocks) } : null;
     } else {
-      const plan = planForDate(schedule.versions, date);
-      const weekday = weekdayOfIso(date);
-      reference = plan
-        ? { blocks: toSpans(plan.blocks.filter((b) => b.weekday === weekday)) }
+      reference = hasVersionOn(schedule.versions, date)
+        ? {
+            blocks: toSpans(
+              versionInEffect(schedule.versions, weekdayOfIso(date), date)
+                ?.blocks ?? [],
+            ),
+          }
         : null;
     }
     const fit = fitToSchedule(toSpans(blocks), reference);
@@ -841,27 +846,13 @@ export const ChildrenFacade = {
         await syncVertretungen(tx, childId, { dates: [date] });
         return;
       }
-      const [source] = await loadAssignmentSources(
-        { childIds: [childId], profileId },
-        undefined,
-        tx,
-      );
-      const weekday = weekdayOfIso(date);
-      const otherDays = (
-        planForDate(source?.versions ?? [], date)?.blocks ?? []
-      )
-        .filter((b) => b.weekday !== weekday)
-        .map((b) => ({
-          weekday: b.weekday,
-          startTime: b.startTime,
-          endTime: b.endTime,
-        }));
       await saveAssignmentPlanVersion(
         {
           childId,
           profileId,
+          weekday: weekdayOfIso(date),
           validFrom: date,
-          blocks: [...otherDays, ...blocks.map((b) => ({ ...b, weekday }))],
+          blocks,
         },
         tx,
       );
@@ -884,7 +875,10 @@ export const ChildrenFacade = {
     });
   },
 
-  /** Start dates of the Zuweisung versions a change from `date` replaces. */
+  /**
+   * Start dates of the Zuweisung versions a change from `date` replaces: those
+   * of the date's weekday.
+   */
   async listAssignmentVersionsFrom(
     childId: string,
     profileId: string,
@@ -894,6 +888,7 @@ export const ChildrenFacade = {
     const rows = await listAssignmentPlanVersionsFrom(
       parsed.childId,
       parsed.profileId,
+      weekdayOfIso(parsed.date),
       parsed.date,
     );
     return rows.map((r) => formatIsoDateUtc(r.validFrom));
@@ -917,15 +912,25 @@ export const ChildrenFacade = {
     return resolveRange(sources, formatIsoDateUtc(from), formatIsoDateUtc(to));
   },
 
-  /** Start dates of versions a save from `validFrom` would replace. */
+  /**
+   * Weekday and start date of the versions from `validFrom` on. A save from
+   * then replaces those of the weekdays it changes.
+   */
   async listPlanVersionsFrom(childId: string, validFrom: string) {
     const rows = await listPlanVersionsFrom(childId, validFrom);
-    return rows.map((r) => formatIsoDateUtc(r.validFrom));
+    return rows.map((r) => ({
+      weekday: r.weekday,
+      validFrom: formatIsoDateUtc(r.validFrom),
+    }));
   },
 
   /**
-   * Saves the weekly Stundenplan valid from `validFrom` (replacing versions
-   * that start on or after it). Past weeks keep their plan; dates changed
+   * Saves the weekly Stundenplan valid from `validFrom`. Only the weekdays
+   * whose blocks differ from those in effect on that date get a new version,
+   * which replaces their versions starting on or after it: a change of the
+   * Monday leaves a change planned for the Tuesday alone. A child without a
+   * Stundenplan on that date gets one for every weekday, so a weekday without
+   * blocks means no school. Past weeks keep their plan; dates changed
    * individually keep their own Stundenplan. `validFrom` must not lie in the
    * past — that would rewrite weeks already worked and billed.
    */
@@ -937,9 +942,22 @@ export const ChildrenFacade = {
       );
     }
     return runInChildTransaction(parsed.childId, async (tx) => {
-      const plan = await savePlanVersion(parsed, tx);
-      await syncVertretungen(tx, parsed.childId, { from: parsed.validFrom });
-      return plan;
+      const { childId, validFrom } = parsed;
+      const [{ versions }] = await loadScheduleSources(
+        [childId],
+        undefined,
+        tx,
+      );
+      const first = !hasVersionOn(versions, validFrom);
+      for (let weekday = 0; weekday < 7; weekday++) {
+        const blocks = parsed.blocks
+          .filter((b) => b.weekday === weekday)
+          .map(({ startTime, endTime }) => ({ startTime, endTime }));
+        const current = versionInEffect(versions, weekday, validFrom);
+        if (!first && sameBlocks(blocks, current?.blocks ?? [])) continue;
+        await savePlanVersion({ childId, weekday, validFrom, blocks }, tx);
+      }
+      await syncVertretungen(tx, childId, { from: validFrom });
     });
   },
 

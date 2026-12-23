@@ -420,8 +420,8 @@ describeDb("deleting a Schulbegleiter", () => {
         }),
       ).toBe(0);
       expect(
-        await prisma.childAssignment.count({
-          where: { profileId: profile.id },
+        await prisma.assignmentPlanBlock.count({
+          where: { plan: { profileId: profile.id } },
         }),
       ).toBe(0);
       expect(
@@ -455,8 +455,8 @@ describeDb("deleting a Schulbegleiter", () => {
         }),
       ).toBe(1);
       expect(
-        await prisma.childAssignment.count({
-          where: { profileId: other.profile.id },
+        await prisma.assignmentPlanBlock.count({
+          where: { plan: { profileId: other.profile.id } },
         }),
       ).toBe(1);
     });
@@ -489,8 +489,8 @@ describeDb("deleting a Schulbegleiter", () => {
       ).toBe(1);
       // What hangs on the profile goes with it.
       expect(
-        await prisma.childAssignment.count({
-          where: { profileId: profile.id },
+        await prisma.assignmentPlanBlock.count({
+          where: { plan: { profileId: profile.id } },
         }),
       ).toBe(0);
     });
@@ -507,7 +507,7 @@ describeDb("deleting a Schulbegleiter", () => {
 
       expect(result).toEqual({ deletedAccountId: null, signatureKeys: [] });
       expect(await prisma.schoolAssistantProfile.count()).toBe(0);
-      expect(await prisma.childAssignment.count()).toBe(0);
+      expect(await prisma.assignmentPlanBlock.count()).toBe(0);
       expect(await prisma.user.count()).toBe(1);
       expect(
         await prisma.user.findUnique({ where: { id: admin.id } }),
@@ -585,8 +585,8 @@ describeDb("deleting a Schulbegleiter", () => {
       ).not.toBeNull();
       expect(await prisma.event.count({ where: { userId: user.id } })).toBe(4);
       expect(
-        await prisma.childAssignment.count({
-          where: { profileId: profile.id },
+        await prisma.assignmentPlanBlock.count({
+          where: { plan: { profileId: profile.id } },
         }),
       ).toBe(3);
       // The audit record is rolled back with the deletion.
@@ -628,8 +628,8 @@ describeDb("deleting a Schulbegleiter", () => {
           4,
         );
         expect(
-          await prisma.childAssignment.count({
-            where: { profileId: profile.id },
+          await prisma.assignmentPlanBlock.count({
+            where: { plan: { profileId: profile.id } },
           }),
         ).toBe(3);
         expect(deleteObjects).not.toHaveBeenCalled();

@@ -154,10 +154,15 @@ function work(
   return signedEntry({ userId, childId, date, startTime, endTime, ...data });
 }
 
-/** A Zuweisung version without windows: no longer assigned from `date`. */
+/** Versions without windows for every weekday: no longer assigned from `date`. */
 function endAssignment(childId: string, profileId: string, date: string) {
-  return prisma.assignmentPlan.create({
-    data: { childId, profileId, validFrom: dateOnly(date) },
+  return prisma.assignmentPlan.createMany({
+    data: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
+      childId,
+      profileId,
+      weekday,
+      validFrom: dateOnly(date),
+    })),
   });
 }
 

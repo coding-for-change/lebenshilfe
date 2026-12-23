@@ -419,19 +419,25 @@ describeDb("children: master data", () => {
       expect(await prisma.child.findUnique({ where: { id: child.id } })).toBe(
         null,
       );
-      expect(await prisma.childAssignment.count({ where })).toBe(0);
-      expect(await prisma.schedule.count({ where })).toBe(0);
+      expect(
+        await prisma.assignmentPlanBlock.count({ where: { plan: where } }),
+      ).toBe(0);
+      expect(
+        await prisma.schedulePlanBlock.count({ where: { plan: where } }),
+      ).toBe(0);
       expect(await prisma.childAbsence.count({ where })).toBe(0);
       expect(await prisma.childVertretung.count({ where })).toBe(0);
 
       const kept = { childId: sibling.id };
       expect(
-        (await prisma.childAssignment.findMany({ where: kept })).map(
-          (a) => a.id,
-        ),
+        (
+          await prisma.assignmentPlanBlock.findMany({ where: { plan: kept } })
+        ).map((a) => a.id),
       ).toEqual([siblingAssignment.id]);
       expect(
-        (await prisma.schedule.findMany({ where: kept })).map((s) => s.id),
+        (
+          await prisma.schedulePlanBlock.findMany({ where: { plan: kept } })
+        ).map((s) => s.id),
       ).toEqual([siblingSchedule.id]);
       expect(
         (await prisma.childAbsence.findMany({ where: kept })).map((a) => a.id),
@@ -498,7 +504,9 @@ describeDb("children: master data", () => {
       const listed = list.find((c) => c.id === child.id)!;
       expect(listed.school?.id).toBe(school.id);
       expect(listed.kostentraeger?.id).toBe(costBearer.id);
-      expect(listed.assignments.map((a) => a.profile.id)).toEqual([profile.id]);
+      expect(listed.assignmentPlans.map((p) => p.profile.id)).toEqual([
+        profile.id,
+      ]);
       expect(listed.schedulePlans.flatMap((p) => p.blocks)).toHaveLength(1);
       expect(listed.absences.map((a) => a.id)).toEqual([absence.id]);
       expect(listed.vertretungen.map((v) => v.substituteProfile.id)).toEqual([

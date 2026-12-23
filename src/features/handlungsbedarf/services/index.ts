@@ -35,7 +35,7 @@ export async function findAssignmentSourcesInRange(
   if (userIds?.length === 0) return { plans: [], days: [] };
   const ofUsers = userIds ? { profile: { userId: { in: userIds } } } : {};
   const inEffectAtFrom = await prisma.assignmentPlan.groupBy({
-    by: ["childId", "profileId"],
+    by: ["childId", "profileId", "weekday"],
     where: { ...ofUsers, validFrom: { lte: from } },
     _max: { validFrom: true },
   });
@@ -57,6 +57,7 @@ export async function findAssignmentSourcesInRange(
                   {
                     childId: g.childId,
                     profileId: g.profileId,
+                    weekday: g.weekday,
                     validFrom: g._max.validFrom,
                   },
                 ]
@@ -67,10 +68,9 @@ export async function findAssignmentSourcesInRange(
       select: {
         ...select,
         id: true,
+        weekday: true,
         validFrom: true,
-        blocks: {
-          select: { id: true, weekday: true, startTime: true, endTime: true },
-        },
+        blocks: { select: { id: true, startTime: true, endTime: true } },
       },
     }),
     prisma.assignmentDay.findMany({
@@ -166,13 +166,13 @@ export async function findWorkEventsForChildrenOnDates(
 /**
  * Raw Stundenplan data for a range (read-only on the children's tables):
  * children with a Stundenplan and their school holidays in the range, the
- * weekly plan versions that can apply in the range (the one in effect at
- * `from` per child, plus versions starting within the range) and the days
+ * versions that can apply in the range (the one in effect at `from` per
+ * child and weekday, plus versions starting within the range) and the days
  * changed individually in the range. Resolution happens in the facade.
  */
 export async function findScheduleSourcesInRange(from: Date, to: Date) {
   const inEffectAtFrom = await prisma.schedulePlan.groupBy({
-    by: ["childId"],
+    by: ["childId", "weekday"],
     where: { validFrom: { lte: from } },
     _max: { validFrom: true },
   });
@@ -205,7 +205,13 @@ export async function findScheduleSourcesInRange(from: Date, to: Date) {
           { validFrom: { gt: from, lte: to } },
           ...inEffectAtFrom.flatMap((g) =>
             g._max.validFrom
-              ? [{ childId: g.childId, validFrom: g._max.validFrom }]
+              ? [
+                  {
+                    childId: g.childId,
+                    weekday: g.weekday,
+                    validFrom: g._max.validFrom,
+                  },
+                ]
               : [],
           ),
         ],
@@ -332,7 +338,7 @@ export async function findDataDateBounds() {
       _min: { date: true },
       _max: { date: true },
     }),
-    prisma.schedule.count(),
+    prisma.schedulePlanBlock.count(),
   ]);
   return {
     days: [

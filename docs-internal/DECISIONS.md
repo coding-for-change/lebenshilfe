@@ -390,6 +390,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** A past Vertretung shows what was planned for a day that has passed, and a substitute must not lose a day they cover.
 - **Status:** Built for [#432]. Asking from which date a change applies (today by default) is planned in [#495].
 
+### Stundenplan and Zuweisungen are separate plans, with a history per weekday
+
+- **Date:** 2026-12-23
+- **Decision:** The child's Stundenplan and each Schulbegleiter's times with the child are stored separately, and each weekday has its own versions ("gültig ab"). Changing the Monday leaves a change planned for the Tuesday as it is; a version without times means nothing on that weekday from then on.
+- **Why:** Two Schulbegleiter can share a morning (one 08–10, one 10–12) without splitting the child's Stundenplan, and a planned change is no longer lost because another weekday was edited.
+- **Status:** Built on the calendar rework branch. The old tables stay unchanged until a later clean-up.
+
 ### A Vertretung with several blocks is recorded block by block
 
 - **Date:** 2026-12-21

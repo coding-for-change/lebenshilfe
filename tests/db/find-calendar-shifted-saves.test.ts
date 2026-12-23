@@ -8,9 +8,7 @@ import {
   PendingVertretungStatus,
 } from "@/generated/prisma";
 import {
-  assign,
   createChild,
-  createSchedule,
   createSchoolAssistant,
   databaseSnapshot,
   describeDb,
@@ -95,10 +93,30 @@ describeDb("query for saves the calendar shifted (#398)", () => {
   async function child(name: string, planWeekdays: number[]) {
     const created = await createChild({ firstName: name });
     for (const weekday of planWeekdays) {
-      await createSchedule(created.id, { weekday });
+      // The query reads the Stundenplan as it was before it had a history:
+      // the saves it looks for are from that time.
+      await prisma.schedule.create({
+        data: {
+          childId: created.id,
+          weekday,
+          startTime: "08:00",
+          endTime: "12:00",
+        },
+      });
     }
     names.set(created.id, name);
     return created.id;
+  }
+
+  /** A Zuweisung as stored before it had a history, which the query reads. */
+  async function assignBefore(
+    childId: string,
+    profileId: string,
+    weekday: number,
+  ) {
+    await prisma.childAssignment.create({
+      data: { childId, profileId, weekday },
+    });
   }
 
   async function vertretung(
@@ -300,7 +318,7 @@ describeDb("query for saves the calendar shifted (#398)", () => {
     // the one on Wed 28 a shifted "Do".
     const tomSick = await child("tomSick", MO_FR);
     for (const weekday of [1, 2, 3]) {
-      await assign(tomSick, tom.profile.id, weekday);
+      await assignBefore(tomSick, tom.profile.id, weekday);
     }
     for (const date of ["2026-10-27", "2026-10-29"]) {
       await sbSickReport(tom.user.id, date);
@@ -312,7 +330,7 @@ describeDb("query for saves the calendar shifted (#398)", () => {
     // Oct: no hint on either day.
     const withdrawnSick = await child("withdrawnSick", MO_FR);
     for (const weekday of MO_FR) {
-      await assign(withdrawnSick, max.profile.id, weekday);
+      await assignBefore(withdrawnSick, max.profile.id, weekday);
     }
     for (const date of ["2026-10-26", "2026-10-27"]) {
       await sbSickReport(max.user.id, date, true);
@@ -322,7 +340,7 @@ describeDb("query for saves the calendar shifted (#398)", () => {
     // Lena works with this child on Wednesdays only. She was sick on Mon 26
     // and Tue 27 Oct, days she works with other children: no hint.
     const otherWeekday = await child("otherWeekday", MO_FR);
-    await assign(otherWeekday, lena.profile.id, 2);
+    await assignBefore(otherWeekday, lena.profile.id, 2);
     for (const date of ["2026-10-26", "2026-10-27"]) {
       await sbSickReport(lena.user.id, date);
     }

@@ -4,12 +4,7 @@ import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import { UserFacade } from "@/features/users/facade";
 
 export type InvalidInvitationReason =
-  | "used"
-  | "replaced"
-  | "revoked"
-  | "expired"
-  | "notfound"
-  | "missing";
+  "used" | "replaced" | "revoked" | "expired" | "notfound" | "missing";
 
 export type OnboardingState =
   | { valid: true; email: string; role: Role; name: string | null }

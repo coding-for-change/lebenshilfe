@@ -594,6 +594,11 @@ const SCHEDULE_NOT_FOUND =
 const ASSIGNMENT_NOT_FOUND =
   "Zuweisung nicht gefunden. Bitte die Ansicht neu laden.";
 
+// A change of a saved Zuweisung or Stundenplan block that names another
+// weekday: the calendar never sends one, a block is deleted and created anew.
+const WEEKDAY_STAYS =
+  "Der Wochentag lässt sich nicht ändern. Bitte den Eintrag löschen und am neuen Tag neu anlegen.";
+
 const VERTRETUNG_NOT_FOUND =
   "Vertretung nicht gefunden. Bitte die Ansicht neu laden.";
 
@@ -634,6 +639,22 @@ async function assertChildAndPersonExist(
 
 /**
  * Refuses a change of a weekly block (a Zuweisung or a Stundenplan block)
+ * that names a weekday other than the stored one. No screen changes a saved
+ * Zuweisung, and the calendar sends a Stundenplan block's own weekday (a drag
+ * stays in its day, the phone edits a block of the day shown); to move a
+ * block, an admin deletes it and creates it on the other day. Callers check
+ * it before the times: new times can't make a move possible. So a Stundenplan
+ * change rewrites the Vertretungen of one weekday only
+ * (copyStundenplanIntoVertretungen).
+ */
+function assertWeekdayStays(stored: number, sent: number | undefined) {
+  if (sent !== undefined && sent !== stored) {
+    throw new UserError(WEEKDAY_STAYS);
+  }
+}
+
+/**
+ * Refuses a change of a weekly block (a Zuweisung or a Stundenplan block)
  * that leaves it ending at or before its start (#580): the stored times with
  * the changed ones, as the change would store them. A block stored that way
  * before the rule must get new times with its next change.
@@ -650,31 +671,30 @@ function assertBlockEndsAfterStart(
 }
 
 /**
- * Copies the child's Stundenplan of each of `weekdays` into its Vertretungen
- * on that weekday dated `from` or later (today in Berlin by default), for
- * every substitute of each date (#432). A weekday without a block left gives
- * them the whole-day block (vertretungTimeBlocks). Vertretungen before `from`
- * keep their times: they are what was planned for a day that has passed.
- * Runs in the transaction of the Stundenplan change, after the child's lock,
- * so the change and the copy commit together or not at all.
+ * Copies the child's Stundenplan of `weekday` into its Vertretungen on that
+ * weekday dated `from` or later (today in Berlin by default), for every
+ * substitute of each date (#432). A weekday without a block left gives them
+ * the whole-day block (vertretungTimeBlocks). Vertretungen before `from` keep
+ * their times: they are what was planned for a day that has passed. Runs in
+ * the transaction of the Stundenplan change, after the child's lock, so the
+ * change and the copy commit together or not at all. A change touches one
+ * weekday: a block keeps its weekday (assertWeekdayStays).
  */
 async function copyStundenplanIntoVertretungen(
   tx: Db,
   childId: string,
-  weekdays: number[],
+  weekday: number,
   from: Date = todayBerlinUtcMidnight(),
 ) {
-  for (const weekday of new Set(weekdays)) {
-    const dayBlocks = await listScheduleBlocksForChildWeekday(
-      childId,
-      weekday,
-      tx,
-    );
-    await replaceVertretungBlocksOnWeekday(
-      { childId, weekday, from, timeBlocks: vertretungTimeBlocks(dayBlocks) },
-      tx,
-    );
-  }
+  const dayBlocks = await listScheduleBlocksForChildWeekday(
+    childId,
+    weekday,
+    tx,
+  );
+  await replaceVertretungBlocksOnWeekday(
+    { childId, weekday, from, timeBlocks: vertretungTimeBlocks(dayBlocks) },
+    tx,
+  );
 }
 
 export const ChildrenFacade = {
@@ -785,20 +805,22 @@ export const ChildrenFacade = {
   // A Zuweisung or a Schulbegleiter deleted meanwhile is refused (#449). The
   // person is locked before the Zuweisung, as their deletion locks them
   // before deleting their Zuweisungen. The change is checked like a new
-  // Zuweisung, and the block it leaves must end after it starts (#580).
+  // Zuweisung, keeps the weekday, and the block it leaves must end after it
+  // starts (#580).
   async updateAssignment(id: string, input: UpdateAssignmentInput) {
-    const parsed = UpdateAssignmentSchema.parse(input);
+    const { weekday, ...change } = UpdateAssignmentSchema.parse(input);
     return runInPlanTransaction(async (tx) => {
       if (
-        parsed.profileId !== undefined &&
-        !(await lockProfileForPlan(parsed.profileId, tx))
+        change.profileId !== undefined &&
+        !(await lockProfileForPlan(change.profileId, tx))
       ) {
         throw new UserError(PLANNED_PERSON_NOT_FOUND);
       }
       const stored = await lockAssignment(id, tx);
       if (!stored) throw new UserError(ASSIGNMENT_NOT_FOUND);
-      assertBlockEndsAfterStart(stored, parsed);
-      return updateAssignment(id, parsed, tx);
+      assertWeekdayStays(stored.weekday, weekday);
+      assertBlockEndsAfterStart(stored, change);
+      return updateAssignment(id, change, tx);
     });
   },
 
@@ -817,34 +839,37 @@ export const ChildrenFacade = {
   },
 
   // Each Stundenplan change is copied into the child's upcoming Vertretungen
-  // on the weekdays it touches, in the same transaction
+  // on the block's weekday, in the same transaction
   // (copyStundenplanIntoVertretungen).
   async createSchedule(input: ScheduleInput) {
     const parsed = ScheduleSchema.parse(input);
     return runInChildTransaction(parsed.childId, async (tx) => {
       await assertChildStillExists(tx, parsed.childId);
       const created = await createSchedule(parsed, tx);
-      await copyStundenplanIntoVertretungen(tx, created.childId, [
+      await copyStundenplanIntoVertretungen(
+        tx,
+        created.childId,
         created.weekday,
-      ]);
+      );
       return created;
     });
   },
 
-  // The change is checked like a new block, and the block it leaves must
-  // end after it starts (#580).
+  // The change is checked like a new block, keeps the weekday, and the
+  // block it leaves must end after it starts (#580).
   async updateSchedule(id: string, input: UpdateScheduleInput) {
-    const parsed = UpdateScheduleSchema.parse(input);
+    const { weekday, ...change } = UpdateScheduleSchema.parse(input);
     return runInScheduleTransaction(id, async (tx) => {
       const before = await findScheduleById(id, tx);
       if (!before) throw new UserError(SCHEDULE_NOT_FOUND);
-      assertBlockEndsAfterStart(before, parsed);
-      const updated = await updateSchedule(id, parsed, tx);
-      // A block moved to another weekday leaves its old weekday, too.
-      await copyStundenplanIntoVertretungen(tx, updated.childId, [
-        before.weekday,
+      assertWeekdayStays(before.weekday, weekday);
+      assertBlockEndsAfterStart(before, change);
+      const updated = await updateSchedule(id, change, tx);
+      await copyStundenplanIntoVertretungen(
+        tx,
+        updated.childId,
         updated.weekday,
-      ]);
+      );
       return updated;
     });
   },
@@ -855,9 +880,11 @@ export const ChildrenFacade = {
         throw new UserError(SCHEDULE_NOT_FOUND);
       }
       const deleted = await deleteScheduleById(id, tx);
-      await copyStundenplanIntoVertretungen(tx, deleted.childId, [
+      await copyStundenplanIntoVertretungen(
+        tx,
+        deleted.childId,
         deleted.weekday,
-      ]);
+      );
     });
   },
 
@@ -1381,17 +1408,15 @@ export const ChildrenFacade = {
         ? await findHandedOverMonthOf(entry.userId, entry.date)
         : null;
     return {
-      withdrawals: versions.map(
-        (v): RestoreWithdrawal => ({
-          id: v.id,
-          userName: v.user.name,
-          date: formatIsoDateUtc(v.date),
-          startTime: v.startTime,
-          endTime: v.endTime,
-          confirmed: v.signatureKey !== null,
-          isCorrection: v.replacesEventId !== null,
-        }),
-      ),
+      withdrawals: versions.map((v): RestoreWithdrawal => ({
+        id: v.id,
+        userName: v.user.name,
+        date: formatIsoDateUtc(v.date),
+        startTime: v.startTime,
+        endTime: v.endTime,
+        confirmed: v.signatureKey !== null,
+        isCorrection: v.replacesEventId !== null,
+      })),
       handedOverMonth,
     };
   },

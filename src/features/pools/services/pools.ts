@@ -3,6 +3,7 @@ import "server-only";
 import { prisma, type Db } from "@/lib/prisma";
 import { lockChildren, lockPool } from "@/lib/entry-overlap";
 import { EventType, type Prisma } from "@/generated/prisma";
+import { CHILD_NAME_ORDER } from "@/lib/list-order";
 import { lockProfilesAndListUnknown } from "./members";
 
 export type PoolWithRelations = Prisma.PoolGetPayload<{
@@ -18,15 +19,17 @@ export type PoolWithRelations = Prisma.PoolGetPayload<{
 const poolInclude = {
   school: true,
   kostentraeger: true,
-  children: { orderBy: [{ lastName: "asc" }, { firstName: "asc" }] },
-  assistants: { orderBy: { name: "asc" } },
+  children: { orderBy: CHILD_NAME_ORDER },
+  assistants: {
+    orderBy: [{ name: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+  },
   _count: { select: { children: true, assistants: true } },
 } satisfies Prisma.PoolInclude;
 
 export async function listPools(): Promise<PoolWithRelations[]> {
   return prisma.pool.findMany({
     include: poolInclude,
-    orderBy: { name: "asc" },
+    orderBy: [{ name: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 }
 

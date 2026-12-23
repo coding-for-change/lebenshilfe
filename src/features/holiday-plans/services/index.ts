@@ -10,6 +10,7 @@ import {
   type AuditEntry,
 } from "@/lib/audit";
 import { formatIsoDateUtc } from "@/lib/utils";
+import { HOLIDAY_ORDER } from "@/lib/list-order";
 
 export type HolidayPlanWithRelations = Prisma.HolidayPlanGetPayload<{
   include: {
@@ -19,7 +20,7 @@ export type HolidayPlanWithRelations = Prisma.HolidayPlanGetPayload<{
 }>;
 
 const planInclude = {
-  holidays: { orderBy: { startDate: "asc" } },
+  holidays: { orderBy: HOLIDAY_ORDER },
   _count: { select: { schools: true } },
 } satisfies Prisma.HolidayPlanInclude;
 
@@ -29,7 +30,7 @@ export type { Db };
 export async function listHolidayPlans(): Promise<HolidayPlanWithRelations[]> {
   return prisma.holidayPlan.findMany({
     include: planInclude,
-    orderBy: { name: "asc" },
+    orderBy: [{ name: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 }
 
@@ -76,9 +77,7 @@ function holidayAudit(
 
 function planAudit(
   action:
-    | "HOLIDAY_PLAN_CREATED"
-    | "HOLIDAY_PLAN_UPDATED"
-    | "HOLIDAY_PLAN_DELETED",
+    "HOLIDAY_PLAN_CREATED" | "HOLIDAY_PLAN_UPDATED" | "HOLIDAY_PLAN_DELETED",
   actor: AuditActor,
   planId: string,
   details: AuditDetails,
@@ -284,6 +283,6 @@ export async function listEntriesForPlanIds(
       startDate: { lte: rangeEnd },
       endDate: { gte: rangeStart },
     },
-    orderBy: { startDate: "asc" },
+    orderBy: HOLIDAY_ORDER,
   });
 }

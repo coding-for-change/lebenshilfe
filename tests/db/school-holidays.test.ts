@@ -16,7 +16,6 @@ import type { CreateEventInput } from "@/features/timesheet/schemas";
 import { TimesheetFacade } from "@/features/timesheet/facade";
 import {
   createVertretungRequestAction,
-  lookupVertretungPrefillAction,
   resolveIndirectRequestAction,
   resolveVertretungRequestAction,
 } from "@/features/vertretung-requests/actions";
@@ -36,6 +35,7 @@ import {
   createSchool,
   createSchoolAssistant,
   createUser,
+  createVertretung,
   databaseSnapshot,
   dateOnly,
   describeDb,
@@ -483,8 +483,10 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
       signaturePngBase64: SIGNATURE,
     });
 
-    it("is refused for a matched child on the holiday, and stores nothing", async () => {
-      actAs(substitute);
+    it("is refused on the holiday for a child planned for the Schulbegleiter, and stores nothing", async () => {
+      const planned = await createSchoolAssistant();
+      await createVertretung(mia, planned.profile.id, { date: HOLIDAY });
+      actAs(planned.user);
       const before = await databaseSnapshot();
 
       expect(
@@ -493,6 +495,30 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
 
       expect(await databaseSnapshot()).toEqual(before);
       expect(uploadSignaturePng).not.toHaveBeenCalled();
+    });
+
+    // Refusing it would tell the Schulbegleiter that a child has that name
+    // (decided 2026-12-23): it goes to the admin's queue unmatched, and the
+    // admin's decision refuses the day.
+    it("goes to the admin's queue on the holiday for a child the Schulbegleiter doesn't see", async () => {
+      actAs(substitute);
+
+      expect(
+        await createVertretungRequestAction(vertretung("Mia Beispielkind")),
+      ).toEqual({
+        ok: true,
+        data: { status: "QUEUED" },
+      });
+
+      expect(
+        await prisma.pendingVertretungRequest.findMany({
+          select: { status: true, matchedChildId: true },
+        }),
+      ).toEqual([
+        { status: PendingVertretungStatus.PENDING, matchedChildId: null },
+      ]);
+      expect(await liveEntries()).toEqual([]);
+      expect(await prisma.childVertretung.count()).toBe(0);
     });
 
     it("is saved for a matched child on a school day, and for a child whose school has no plan", async () => {
@@ -509,35 +535,6 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
         ["substitute", "lea", "WORK", HOLIDAY],
         ["substitute", "mia", "WORK", SCHOOL_DAY],
       ]);
-    });
-
-    it("shows the day as off when the typed name is looked up, and only then", async () => {
-      actAs(substitute);
-
-      const onHoliday = ok(
-        await lookupVertretungPrefillAction({
-          name: "Mia Beispielkind",
-          date: HOLIDAY,
-        }),
-      );
-      const onSchoolDay = ok(
-        await lookupVertretungPrefillAction({
-          name: "Mia Beispielkind",
-          date: SCHOOL_DAY,
-        }),
-      );
-      const withoutPlan = ok(
-        await lookupVertretungPrefillAction({
-          name: "Lea Muster",
-          date: HOLIDAY,
-        }),
-      );
-
-      expect(onHoliday).toMatchObject({ matched: true, schoolOff: AUTUMN_OFF });
-      expect(onSchoolDay).toMatchObject({ matched: true });
-      expect(onSchoolDay).not.toHaveProperty("schoolOff");
-      expect(withoutPlan).toMatchObject({ matched: true });
-      expect(withoutPlan).not.toHaveProperty("schoolOff");
     });
 
     it("goes to the admin's queue by a name that matches no child, and the admin can't assign it to a child with the day off", async () => {

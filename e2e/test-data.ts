@@ -63,3 +63,20 @@ export const CHILD_NAME = `${CHILD.firstName} ${CHILD.lastName}`;
 
 /** The child's Stundenplan, the same on Monday to Friday. */
 export const SCHOOL_DAY = { startTime: "08:00", endTime: "12:30" } as const;
+
+/**
+ * A second child at the same school that no seeded Schulbegleiter supports
+ * and for which none has a Vertretung planned (seed.ts, addOtherChild): a
+ * name the Schulbegleiter types for a Vertretung.
+ */
+export const OTHER_CHILD = { firstName: "Ella", lastName: "Beispiel" } as const;
+export const OTHER_CHILD_NAME = `${OTHER_CHILD.firstName} ${OTHER_CHILD.lastName}`;
+
+/** The other child's Stundenplan, the same on Monday to Friday. */
+export const OTHER_SCHOOL_DAY = {
+  startTime: "09:00",
+  endTime: "13:00",
+} as const;
+
+/** A name no child has. */
+export const UNKNOWN_CHILD_NAME = "Noah Unbekannt";

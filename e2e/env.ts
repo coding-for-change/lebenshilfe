@@ -26,8 +26,9 @@ import type { E2eAppEnvName } from "../playwright.app-env";
 // removes them afterwards.
 
 /**
- * The same images as docker-compose.yml: Percona Server 8.4, like production.
- * The e2e job in CI still runs mysql:8.0 until the frozen CI jobs are moved.
+ * The same images as docker-compose.yml and the e2e job in CI: Percona Server
+ * 8.4, like production. scripts/check-runtime-versions.mjs holds the MySQL
+ * image to production's server and release series.
  */
 export const IMAGES = {
   mysql:

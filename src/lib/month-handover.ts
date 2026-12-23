@@ -87,9 +87,7 @@ export function runInHandOverTransaction<T>(
  * or neither (an own sick day, or an entry whose child is gone).
  */
 export type OwnEntryPlace =
-  | { childIds: string[] }
-  | { poolId: string }
-  | { nowhere: true };
+  { childIds: string[] } | { poolId: string } | { nowhere: true };
 
 /**
  * The id of the Schulbegleiter's profile: one, or none for a person without
@@ -152,7 +150,8 @@ export async function runInOwnEntryTransaction<T>(
 
 /**
  * How many of the Schulbegleiter's requests, of either kind, for a day in
- * the month are still open (PENDING). A request is theirs when they sent it
+ * the month are still open (PENDING), or matched on submission and not yet
+ * checked by an admin. A request is theirs when they sent it
  * as the substitute (`substituteUserId`), and its own day decides the month:
  * the entry an admin's assignment creates is theirs, on that day.
  */
@@ -165,7 +164,12 @@ export async function countOpenRequestsInMonth(
   return db.pendingVertretungRequest.count({
     where: {
       substituteUserId: userId,
-      status: PendingVertretungStatus.PENDING,
+      // A request matched on submission counts until an admin has checked
+      // it: the Schulbegleiter sees it as open (decided 2026-12-23).
+      OR: [
+        { status: PendingVertretungStatus.PENDING },
+        { awaitingAdminCheck: true },
+      ],
       date: {
         gte: new Date(Date.UTC(year, month - 1, 1)),
         lt: new Date(Date.UTC(year, month, 1)),

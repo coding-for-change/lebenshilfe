@@ -3,12 +3,16 @@ import "server-only";
 import { prisma, type Db } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma";
 import { recordAudit, type AuditActor, type AuditEntry } from "@/lib/audit";
+import { HOLIDAY_ORDER } from "@/lib/list-order";
 
 // The pools by name only: the schools page names them when it refuses to
 // delete a school (#417).
 const schoolInclude = {
-  holidayPlan: { include: { holidays: { orderBy: { startDate: "asc" } } } },
-  pools: { select: { name: true }, orderBy: { name: "asc" } },
+  holidayPlan: { include: { holidays: { orderBy: HOLIDAY_ORDER } } },
+  pools: {
+    select: { name: true },
+    orderBy: [{ name: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+  },
   _count: { select: { children: true } },
 } satisfies Prisma.SchoolInclude;
 
@@ -19,7 +23,7 @@ export type SchoolWithRelations = Prisma.SchoolGetPayload<{
 export async function listSchools(): Promise<SchoolWithRelations[]> {
   return prisma.school.findMany({
     include: schoolInclude,
-    orderBy: { name: "asc" },
+    orderBy: [{ name: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 }
 
@@ -56,15 +60,13 @@ function holidayPlanAudits(
 ): AuditEntry[] {
   return changes
     .filter(({ from, to }) => from !== to)
-    .map(
-      ({ schoolId, from, to }): AuditEntry => ({
-        actor,
-        action: "SCHOOL_HOLIDAY_PLAN_CHANGED",
-        objectType: "School",
-        objectId: schoolId,
-        details: { changes: { holidayPlanId: { from, to } } },
-      }),
-    );
+    .map(({ schoolId, from, to }): AuditEntry => ({
+      actor,
+      action: "SCHOOL_HOLIDAY_PLAN_CHANGED",
+      objectType: "School",
+      objectId: schoolId,
+      details: { changes: { holidayPlanId: { from, to } } },
+    }));
 }
 
 /**

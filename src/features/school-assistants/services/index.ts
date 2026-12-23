@@ -20,7 +20,7 @@ export type ProfileWithAttendances = Prisma.SchoolAssistantProfileGetPayload<{
 export async function listProfiles(): Promise<ProfileWithAttendances[]> {
   return prisma.schoolAssistantProfile.findMany({
     include: { attendances: { include: { workshop: true } }, pool: true },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
 }
 
@@ -540,7 +540,7 @@ export async function findProfileForDataExport(
       pool: { select: { name: true } },
       attendances: {
         select: { attendedOn: true, workshop: { select: { name: true } } },
-        orderBy: { attendedOn: "asc" },
+        orderBy: [{ attendedOn: "asc" }, { createdAt: "asc" }, { id: "asc" }],
       },
       assignments: {
         select: {
@@ -550,7 +550,12 @@ export async function findProfileForDataExport(
           createdAt: true,
           child: { select: { firstName: true, lastName: true } },
         },
-        orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+        orderBy: [
+          { weekday: "asc" },
+          { startTime: "asc" },
+          { createdAt: "asc" },
+          { id: "asc" },
+        ],
       },
       substituteVertretungen: {
         select: {
@@ -560,7 +565,12 @@ export async function findProfileForDataExport(
           createdAt: true,
           child: { select: { firstName: true, lastName: true } },
         },
-        orderBy: [{ date: "asc" }, { startTime: "asc" }],
+        orderBy: [
+          { date: "asc" },
+          { startTime: "asc" },
+          { createdAt: "asc" },
+          { id: "asc" },
+        ],
       },
     },
   });

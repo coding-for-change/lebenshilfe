@@ -69,6 +69,8 @@ const NEXT_MONDAY = "2026-11-09";
 const NOT_ASSIGNED = "Ein Kind ist diesem Konto nicht zugewiesen.";
 const INVALID_TIME = "Ungültige Uhrzeit (HH:MM).";
 const END_NOT_AFTER_START = "Ende muss nach Start liegen.";
+const WEEKDAY_STAYS =
+  "Der Wochentag lässt sich nicht ändern. Bitte den Eintrag löschen und am neuen Tag neu anlegen.";
 
 /** Whether userId may book work for the child on the date. */
 async function mayBook(userId: string, childId: string, date: string) {
@@ -326,6 +328,23 @@ describeDb("children: plan", () => {
       expect(await mayBook(other.user.id, child.id, WEDNESDAY)).toBe(false);
     });
 
+    it("keeps no Tandem flag: the migrated table has only the block's columns (#453)", async () => {
+      const columns = await prisma.$queryRaw<{ name: string }[]>`
+        SELECT COLUMN_NAME AS name
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'child_assignment'`;
+
+      expect(columns.map((c) => c.name).sort()).toEqual([
+        "childId",
+        "createdAt",
+        "endTime",
+        "id",
+        "profileId",
+        "startTime",
+        "weekday",
+      ]);
+    });
+
     it("changes the times of one block only", async () => {
       const { child, profile, assignment } = await planFixture();
       const wednesday = await assign(child.id, profile.id, 2);
@@ -412,10 +431,10 @@ describeDb("children: plan", () => {
     );
 
     // A change is checked like a new block (#580): a drag or a resize in the
-    // calendar sends the new weekday and times. Before, the change was saved
-    // as sent: weekday 9, "25:00", a block from 13:00 to 12:00. The block the
-    // change leaves (the stored times with the changed ones) must end after
-    // it starts.
+    // calendar sends the block's weekday and the new times. Before, the
+    // change was saved as sent: weekday 9, "25:00", a block from 13:00 to
+    // 12:00. The block the change leaves (the stored times with the changed
+    // ones) must end after it starts.
     it.each<[string, UpdateAssignmentInput, string | null]>([
       ["weekday 7", { weekday: 7 }, null],
       ["weekday -1", { weekday: -1 }, null],
@@ -464,6 +483,60 @@ describeDb("children: plan", () => {
           where: { id: assignment.id },
         }),
       ).toMatchObject({ weekday: 0, startTime: "08:00", endTime: "13:30" });
+    });
+
+    // A saved Zuweisung keeps its weekday: no screen changes a saved
+    // Zuweisung, and an admin moves a block by deleting it and creating it on
+    // the other day. Before, the change moved the block. Another weekday is
+    // refused before the times are checked: new times can't make a move
+    // possible, so the admin learns that first.
+    it.each<[string, (f: PlanFixture) => UpdateAssignmentInput]>([
+      ["another weekday", () => ({ weekday: 1 })],
+      [
+        "another weekday with new times",
+        () => ({ weekday: 3, startTime: "09:00", endTime: "13:00" }),
+      ],
+      [
+        "another weekday and another Schulbegleiter",
+        (f) => ({ weekday: 1, profileId: f.other.profile.id }),
+      ],
+      [
+        "another weekday with times that end before they start",
+        () => ({ weekday: 1, startTime: "08:00", endTime: "07:00" }),
+      ],
+    ])(
+      "refuses to move a block to %s, says so, and changes nothing",
+      async (_why, change) => {
+        const f = await planFixture();
+        actAs(admin);
+        const before = await databaseSnapshot();
+
+        const result = await updateAssignmentAction(f.assignment.id, change(f));
+
+        expect(result).toEqual({ ok: false, error: WEEKDAY_STAYS });
+        expect(await databaseSnapshot()).toEqual(before);
+      },
+    );
+
+    // What the calendar sends: the block's own weekday with the new times.
+    it("saves new times sent with the block's own weekday", async () => {
+      const { child, profile } = await planFixture();
+      const wednesday = await assign(child.id, profile.id, 2);
+      actAs(admin);
+
+      ok(
+        await updateAssignmentAction(wednesday.id, {
+          weekday: 2,
+          startTime: "09:15",
+          endTime: "12:45",
+        }),
+      );
+
+      expect(
+        await prisma.childAssignment.findUniqueOrThrow({
+          where: { id: wednesday.id },
+        }),
+      ).toMatchObject({ weekday: 2, startTime: "09:15", endTime: "12:45" });
     });
 
     // A Zuweisung belongs to its child: a change can't move it to another
@@ -584,11 +657,12 @@ describeDb("children: plan", () => {
     );
 
     // A change is checked like a new block (#580): a drag, a resize or the
-    // phone's edit dialog sends the new weekday and times. Before, the change
-    // was saved as sent, and copied into the upcoming Vertretungen: weekday
-    // 9, "25:00", a block from 13:00 to 12:00. The block the change leaves
-    // (the stored times with the changed ones) must end after it starts.
-    // Nothing changes, the Vertretung on Monday 9 November included.
+    // phone's edit dialog sends the block's weekday and the new times.
+    // Before, the change was saved as sent, and copied into the upcoming
+    // Vertretungen: weekday 9, "25:00", a block from 13:00 to 12:00. The
+    // block the change leaves (the stored times with the changed ones) must
+    // end after it starts. Nothing changes, the Vertretung on Monday 9
+    // November included.
     it.each<[string, UpdateScheduleInput, string | null]>([
       ["weekday 7", { weekday: 7 }, null],
       ["a weekday that is not whole", { weekday: 0.5 }, null],
@@ -636,6 +710,63 @@ describeDb("children: plan", () => {
       expect(
         await prisma.schedule.findUniqueOrThrow({ where: { id: schedule.id } }),
       ).toMatchObject({ weekday: 0, startTime: "07:30", endTime: "12:00" });
+    });
+
+    // A saved block keeps its weekday: the calendar never changes it (a drag
+    // stays in its day, the phone edits a block of the day shown), and an
+    // admin moves a block by deleting it and creating it on the other day.
+    // Before, the change moved the block, and rewrote the upcoming
+    // Vertretungen of both weekdays. Nothing changes, the Vertretung on
+    // Monday 9 November included. Another weekday is refused before the
+    // times are checked: new times can't make a move possible, so the admin
+    // learns that first.
+    it.each<[string, UpdateScheduleInput]>([
+      ["another weekday", { weekday: 1 }],
+      [
+        "another weekday with new times",
+        { weekday: 3, startTime: "09:00", endTime: "13:00" },
+      ],
+      [
+        "another weekday with times that end before they start",
+        { weekday: 1, startTime: "08:00", endTime: "07:00" },
+      ],
+    ])(
+      "refuses to move a block to %s, says so, and changes nothing",
+      async (_why, change) => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date("2026-11-04T11:00:00.000Z"));
+        const { schedule } = await planFixture();
+        actAs(admin);
+        const before = await databaseSnapshot();
+
+        const result = await updateScheduleAction(schedule.id, change);
+
+        expect(result).toEqual({ ok: false, error: WEEKDAY_STAYS });
+        expect(await databaseSnapshot()).toEqual(before);
+      },
+    );
+
+    // What the calendar sends: the block's own weekday with the new times.
+    it("saves new times sent with the block's own weekday", async () => {
+      const { child } = await planFixture();
+      const friday = await createSchedule(child.id, {
+        weekday: 4,
+        startTime: "08:00",
+        endTime: "11:30",
+      });
+      actAs(admin);
+
+      ok(
+        await updateScheduleAction(friday.id, {
+          weekday: 4,
+          startTime: "08:30",
+          endTime: "12:00",
+        }),
+      );
+
+      expect(
+        await prisma.schedule.findUniqueOrThrow({ where: { id: friday.id } }),
+      ).toMatchObject({ weekday: 4, startTime: "08:30", endTime: "12:00" });
     });
 
     // A block belongs to its child: a change can't move it to another one.

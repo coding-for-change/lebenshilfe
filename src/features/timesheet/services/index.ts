@@ -26,6 +26,7 @@ import {
   type SickDaySlot,
 } from "@/lib/own-sick-day";
 import { insertSharedNameCheck as insertSharedNameMark } from "@/lib/shared-name-check";
+import { ENTRY_ORDER } from "@/lib/list-order";
 import {
   WEEKDAYS,
   emptyAssignmentsByWeekday,
@@ -34,11 +35,18 @@ import {
 
 export async function getAssignedChildren(userId: string) {
   // A Schulbegleiter can have multiple ChildAssignment rows for the same
-  // child (one per weekday), so we dedupe by child id before returning.
+  // child (one per weekday), so we dedupe by child id before returning. By
+  // first name, then last name; two children of the same name, the one made
+  // first.
   const rows = await prisma.childAssignment.findMany({
     where: { profile: { userId } },
     include: { child: true },
-    orderBy: { child: { firstName: "asc" } },
+    orderBy: [
+      { child: { firstName: "asc" } },
+      { child: { lastName: "asc" } },
+      { child: { createdAt: "asc" } },
+      { childId: "asc" },
+    ],
   });
   const seen = new Set<string>();
   const unique: (typeof rows)[number]["child"][] = [];
@@ -77,7 +85,12 @@ export async function getSchedulesForChildren(childIds: string[]) {
   if (childIds.length === 0) return [];
   return prisma.schedule.findMany({
     where: { childId: { in: childIds } },
-    orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+    orderBy: [
+      { weekday: "asc" },
+      { startTime: "asc" },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
   });
 }
 
@@ -105,7 +118,7 @@ export async function getEventsForUserInRange(
     include: {
       child: { select: { id: true, firstName: true, lastName: true } },
     },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    orderBy: ENTRY_ORDER,
   });
 }
 
@@ -136,7 +149,7 @@ export async function getEntriesAwaitingConfirmation(userId: string) {
     include: {
       child: { select: { id: true, firstName: true, lastName: true } },
     },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    orderBy: ENTRY_ORDER,
   });
 }
 
@@ -548,9 +561,11 @@ export async function signWorkEvents(
     });
     if (count !== entries.length) throw new UserError(CONFIRMATION_OUTDATED);
     // The key is new for every confirmation, so exactly the rows this call
-    // signed carry it.
+    // signed carry it. Recorded in the order of the list they were confirmed
+    // from (getEntriesAwaitingConfirmation).
     const signed = await tx.event.findMany({
       where: { id: { in: entries.map((entry) => entry.id) }, signatureKey },
+      orderBy: ENTRY_ORDER,
     });
     await recordAudit(
       tx,
@@ -656,7 +671,7 @@ export async function listAllEntriesForDataExport(userId: string) {
       child: { select: { firstName: true, lastName: true } },
       pool: { select: { name: true } },
     },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 }
 

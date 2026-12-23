@@ -2,6 +2,7 @@ import "server-only";
 
 import { prisma, type Db } from "@/lib/prisma";
 import { PendingVertretungStatus, type Prisma } from "@/generated/prisma";
+import { CHILD_NAME_ORDER, HOLIDAY_ORDER } from "@/lib/list-order";
 
 export type ChildWithRelations = Prisma.ChildGetPayload<{
   include: {
@@ -15,24 +16,42 @@ export type ChildWithRelations = Prisma.ChildGetPayload<{
   };
 }>;
 
+/** Rows of a weekday plan by weekday and time, then the one made first. */
+const WEEKDAY_PLAN_ORDER = [
+  { weekday: "asc" },
+  { startTime: "asc" },
+  { createdAt: "asc" },
+  { id: "asc" },
+] satisfies Prisma.ScheduleOrderByWithRelationInput[];
+
+// Each list in a fixed order. The child's calendar shows a day's Vertretung
+// blocks in this order and names the substitute of the first one.
 const childInclude = {
   kostentraeger: true,
   school: {
     include: {
-      holidayPlan: { include: { holidays: { orderBy: { startDate: "asc" } } } },
+      holidayPlan: { include: { holidays: { orderBy: HOLIDAY_ORDER } } },
     },
   },
   pool: true,
-  assignments: { include: { profile: true } },
-  schedules: true,
-  absences: true,
-  vertretungen: { include: { substituteProfile: true } },
+  assignments: { include: { profile: true }, orderBy: WEEKDAY_PLAN_ORDER },
+  schedules: { orderBy: WEEKDAY_PLAN_ORDER },
+  absences: { orderBy: { date: "asc" } },
+  vertretungen: {
+    include: { substituteProfile: true },
+    orderBy: [
+      { date: "asc" },
+      { startTime: "asc" },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
+  },
 } satisfies Prisma.ChildInclude;
 
 export async function listChildren(): Promise<ChildWithRelations[]> {
   return prisma.child.findMany({
     include: childInclude,
-    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+    orderBy: CHILD_NAME_ORDER,
   });
 }
 

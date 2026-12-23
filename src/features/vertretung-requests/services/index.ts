@@ -35,6 +35,7 @@ import {
   withdrawEntriesOfRequest,
   type UnmatchReason,
 } from "@/lib/unchecked-match";
+import { CHILD_NAME_ORDER, ENTRY_ORDER } from "@/lib/list-order";
 
 /** The transaction client the facade hands back to these services. */
 export type { Db };
@@ -261,10 +262,7 @@ export async function insertIndirectWorkEvent(
   });
 }
 
-/**
- * A Schulbegleiter's own requests by day, and on a day in the order they
- * were sent.
- */
+/** Requests by day, and on a day in the order they were sent. */
 const SENT_ORDER = [
   { date: "asc" },
   { createdAt: "asc" },
@@ -338,18 +336,22 @@ const CHILD_OPTION = {
   school: { select: { name: true } },
   kostentraeger: { select: { name: true } },
   pool: { select: { name: true } },
-  assignments: { select: { profile: { select: { name: true } } } },
+  assignments: {
+    select: { profile: { select: { name: true } } },
+    orderBy: [{ profile: { name: "asc" } }, { id: "asc" }],
+  },
 } satisfies Prisma.ChildSelect;
 
 /**
  * The children the ids name (every child without them), by last and first
- * name, with what tells them apart (CHILD_OPTION).
+ * name, two of the same name in the order they were made (CHILD_NAME_ORDER),
+ * with what tells them apart (CHILD_OPTION).
  */
 export async function listChildOptions(childIds?: string[]) {
   return prisma.child.findMany({
     where: childIds ? { id: { in: [...new Set(childIds)] } } : undefined,
     select: CHILD_OPTION,
-    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+    orderBy: CHILD_NAME_ORDER,
   });
 }
 
@@ -727,6 +729,7 @@ export async function findVertretungEntryVersions(
       type: args.type ?? EventType.WORK,
       deleted: false,
     },
+    orderBy: ENTRY_ORDER,
   });
 }
 
@@ -782,7 +785,7 @@ export async function listAllRequestsForUserDataExport(
       resolvedAt: true,
       resolvedChild: { select: { firstName: true, lastName: true } },
     },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+    orderBy: SENT_ORDER,
   });
 }
 
@@ -807,6 +810,6 @@ export async function listRequestsForChildDataExport(childId: string) {
       resolvedAt: true,
       substituteUser: { select: { name: true } },
     },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+    orderBy: SENT_ORDER,
   });
 }

@@ -25,6 +25,7 @@ import {
   lockOwnSickDays,
   type SickDaySlot,
 } from "@/lib/own-sick-day";
+import { ENTRY_ORDER } from "@/lib/list-order";
 import { releaseMatchOfDeletedEntry } from "@/lib/unchecked-match";
 import { isBilledEntryType } from "../billed-entries";
 import {
@@ -56,7 +57,7 @@ export async function listWorkEventsForChild(
       ...(range ? { date: { gte: range.from, lt: range.to } } : {}),
     },
     include: { user: true },
-    orderBy: [{ date: order }, { createdAt: order }],
+    orderBy: [{ date: order }, { createdAt: order }, { id: order }],
   });
 }
 
@@ -243,7 +244,7 @@ export async function listSickDaysOfUser(userId: string, from: Date, to: Date) {
       deleted: false,
       date: { gte: from, lt: to },
     },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 }
 
@@ -785,6 +786,6 @@ export async function listWorkEventsForChildInRange(
       deleted: false,
     },
     include: { user: true },
-    orderBy: { date: "asc" },
+    orderBy: ENTRY_ORDER,
   });
 }

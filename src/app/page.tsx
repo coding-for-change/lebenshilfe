@@ -133,6 +133,8 @@ export default async function LandingPage() {
       assignmentsByWeekday={assignmentsByWeekday}
       childSchoolHolidays={childSchoolHolidays}
       substituteOn={vertretungenAsSubstitute.map((v) => {
+        // The requests come in the order they were sent, so of two for the
+        // child that day, "Löschen" withdraws the one sent first.
         const sbRequest = pendingVertretungRequests.find(
           (r) =>
             r.date.getTime() === v.date.getTime() && r.childId === v.childId,

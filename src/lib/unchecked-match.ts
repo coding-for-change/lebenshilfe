@@ -14,6 +14,7 @@ import {
   requestAudit,
   type AuditActor,
 } from "./audit";
+import { ENTRY_ORDER } from "./list-order";
 
 // A Vertretung or indirect service whose typed name matched one child on
 // submission is written at once: the request as RESOLVED with the child
@@ -145,6 +146,7 @@ export async function undoUncheckedMatch(
       type: indirect ? EventType.INDIRECT : EventType.WORK,
       deleted: false,
     },
+    orderBy: ENTRY_ORDER,
   });
   await withdrawEntriesOfRequest(
     db,

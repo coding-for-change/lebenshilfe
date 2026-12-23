@@ -102,12 +102,22 @@ function byText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-const sortByDateName = <T extends { date: string; childName: string }>(
+/**
+ * By date and child name, then the child (two children of the same name),
+ * then `then`, which orders two items of one child on one day.
+ */
+const sortByDateName = <
+  T extends { date: string; childName: string; childId: string },
+>(
   arr: T[],
+  then?: (a: T, b: T) => number,
 ): T[] =>
   arr.sort(
     (a, b) =>
-      a.date.localeCompare(b.date) || a.childName.localeCompare(b.childName),
+      a.date.localeCompare(b.date) ||
+      a.childName.localeCompare(b.childName) ||
+      byText(a.childId, b.childId) ||
+      (then?.(a, b) ?? 0),
   );
 
 export const HandlungsbedarfFacade = {
@@ -299,9 +309,26 @@ export const HandlungsbedarfFacade = {
     }
 
     return [
-      ...sortByDateName(sbSickFlags),
-      ...sortByDateName(substituteSickFlags),
-      ...sortByDateName(conflictFlags),
+      ...sortByDateName(
+        sbSickFlags,
+        (a, b) =>
+          a.sbName.localeCompare(b.sbName) || byText(a.sbUserId, b.sbUserId),
+      ),
+      ...sortByDateName(
+        substituteSickFlags,
+        (a, b) =>
+          a.substituteName.localeCompare(b.substituteName) ||
+          byText(a.substituteUserId, b.substituteUserId),
+      ),
+      ...sortByDateName(
+        conflictFlags,
+        (a, b) =>
+          byText(a.workStart ?? "", b.workStart ?? "") ||
+          byText(a.workEnd ?? "", b.workEnd ?? "") ||
+          a.workUserName.localeCompare(b.workUserName) ||
+          byText(a.workEventId, b.workEventId),
+      ),
+      // One sick day per child and day.
       ...sortByDateName(infoFlags),
     ];
   },
@@ -519,7 +546,10 @@ export const HandlungsbedarfFacade = {
           a.childName.localeCompare(b.childName) ||
           byText(a.sharedTime[0].startTime, b.sharedTime[0].startTime) ||
           a.schulbegleiter[0].name.localeCompare(b.schulbegleiter[0].name) ||
-          a.schulbegleiter[1].name.localeCompare(b.schulbegleiter[1].name),
+          a.schulbegleiter[1].name.localeCompare(b.schulbegleiter[1].name) ||
+          byText(a.childId, b.childId) ||
+          byText(a.schulbegleiter[0].userId, b.schulbegleiter[0].userId) ||
+          byText(a.schulbegleiter[1].userId, b.schulbegleiter[1].userId),
       );
 
     // MISSING_SCHWEIGEPFLICHT (static, no date)
@@ -529,10 +559,16 @@ export const HandlungsbedarfFacade = {
         childId: c.id,
         childName: `${c.firstName} ${c.lastName}`,
       }))
+      // Two children of the same name keep the query's order
+      // (CHILD_NAME_ORDER).
       .sort((a, b) => a.childName.localeCompare(b.childName));
 
     return [
-      ...sortByDateName(scheduleUnassignedFlags),
+      ...sortByDateName(
+        scheduleUnassignedFlags,
+        (a, b) =>
+          byText(a.startTime, b.startTime) || byText(a.endTime, b.endTime),
+      ),
       ...outsideFlags,
       ...atOnceFlags,
       ...missingSchweigeFlags,

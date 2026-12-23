@@ -296,6 +296,14 @@ describe("Node", () => {
       setupNode("          node-version-file: package.json"),
       37,
     ],
+    [
+      "the file commented out",
+      setupNode(
+        "          # node-version-file: .nvmrc",
+        '          cache: "npm"',
+      ),
+      38,
+    ],
   ])("fails on a setup-node step with %s", (_, step, e2eLine) => {
     const result = check({ ".github/workflows/ci.yml": ci({ step }) });
     expect(problems(result)).toEqual(
@@ -349,6 +357,13 @@ describe("Node", () => {
       "  c:",
       "    with:",
       "      node-version-file: .nvmrc",
+      "  d:",
+      "    steps:",
+      "      - uses: actions/setup-node@v7",
+      "        with:",
+      "          # node-version-file: .nvmrc",
+      "          #node-version-file: .nvmrc",
+      '          cache: "npm"',
       "",
     ].join("\n");
     expect(setupNodeSteps(workflow)).toEqual([
@@ -356,6 +371,8 @@ describe("Node", () => {
       { line: 11, first: 7, last: 11, readsNvmrc: true },
       { line: 13, first: 12, last: 13, readsNvmrc: false },
       { line: 20, first: 20, last: 20, readsNvmrc: false },
+      // A commented-out file is no file: setup-node would run the runner's Node.
+      { line: 26, first: 26, last: 31, readsNvmrc: false },
     ]);
   });
 

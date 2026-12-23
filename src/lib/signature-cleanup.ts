@@ -6,9 +6,7 @@ import { deleteObjects } from "./storage";
 
 /** The kind of row a signature image signs, for the server log. */
 export type SignedObjectType =
-  | "Event"
-  | "MonthlyReport"
-  | "PendingVertretungRequest";
+  "Event" | "MonthlyReport" | "PendingVertretungRequest";
 
 /**
  * Runs `write`, which stores a row signed with the image `signatureKey` that

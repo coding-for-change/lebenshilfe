@@ -18,18 +18,15 @@ import {
 import { WizardDialog } from "@/components/wizard-dialog";
 import { createChildAction } from "../actions";
 import {
-  CreateChildSchema,
   EMPTY_CHILD_FORM,
   CHILD_STEP_LABELS,
-  parseHoursInput,
-  type CreateChildInput,
   type ChildWizardErrors,
   type ChildWizardFormState,
 } from "../schemas";
 import { StepBasicInfoChild } from "./steps/step-basic-info";
 import { StepAdministrationChild } from "./steps/step-administration";
 import { StepOverviewChild } from "./steps/step-overview";
-import { pickFirstError, validateWizardStep } from "./wizard-validation";
+import { validateWizardStep, wizardInput } from "./wizard-validation";
 import type { CostBearerOption } from "@/features/cost-bearers";
 import type { SchoolOption } from "@/features/schools";
 
@@ -47,25 +44,6 @@ type Props = {
 };
 
 type SubmitMode = "close" | "open-calendar" | "create-another";
-
-function buildInput(value: ChildWizardFormState): CreateChildInput {
-  return {
-    firstName: value.firstName.trim(),
-    lastName: value.lastName.trim(),
-    leosOne: value.leosOne,
-    bescheid: value.bescheid.trim() || null,
-    sbIb: value.sbIb.trim() || null,
-    approvedDirectHours: parseHoursInput(value.approvedDirectHours),
-    approvedIndirectHours: parseHoursInput(value.approvedIndirectHours),
-    vorviertelstunde: value.vorviertelstunde,
-    nachviertelstunde: value.nachviertelstunde,
-    ausflugSchullandheim: value.ausflugSchullandheim,
-    schweigepflichtsentbindung: value.schweigepflichtsentbindung,
-    bemerkung: value.bemerkung.trim() || null,
-    kostentraegerId: value.kostentraegerId,
-    schoolId: value.schoolId,
-  };
-}
 
 export function ChildWizard({
   open,
@@ -109,17 +87,13 @@ export function ChildWizard({
   }
 
   async function handleSubmit(mode: SubmitMode) {
-    const input = buildInput(form);
-    const parse = CreateChildSchema.safeParse(input);
-    if (!parse.success) {
-      const e = pickFirstError(parse.error.issues);
-      setErrors(e);
-      const root = parse.error.issues[0]?.path[0];
-      if (root === "firstName" || root === "lastName") {
-        setStep(0);
-      } else setStep(1);
+    const checked = wizardInput(form);
+    if ("errors" in checked) {
+      setErrors(checked.errors);
+      setStep(checked.step);
       return;
     }
+    const { input } = checked;
     setBusy(true);
     try {
       const result = await runAction(createChildAction(input));

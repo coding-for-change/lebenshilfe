@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { hashPassword, symmetricEncrypt } from "better-auth/crypto";
 import { ChildrenFacade } from "@/features/children/facade";
+import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { EventType, Role, SchulbegleiterStatus } from "@/generated/prisma";
 import { auth } from "@/lib/auth";
 import { entryVersion } from "@/lib/entry-version";
@@ -9,6 +10,8 @@ import {
   CHILD,
   COST_BEARER,
   HAUPTADMIN,
+  OTHER_CHILD,
+  OTHER_SCHOOL_DAY,
   PASSWORD,
   SCHOOL,
   SCHOOL_DAY,
@@ -261,4 +264,52 @@ export async function addAdminWithoutTwoFactor(person: {
   email: string;
 }) {
   return createUser(person, Role.ADMIN, false);
+}
+
+/**
+ * A second child (OTHER_CHILD) at the seeded child's school and cost bearer,
+ * with a Stundenplan on Monday to Friday (OTHER_SCHOOL_DAY) and no
+ * Zuweisung. Returns the child.
+ */
+export async function addOtherChild(seeded: Seeded) {
+  const child = await prisma.child.create({
+    data: {
+      firstName: OTHER_CHILD.firstName,
+      lastName: OTHER_CHILD.lastName,
+      schoolId: seeded.child.schoolId,
+      kostentraegerId: seeded.child.kostentraegerId,
+    },
+  });
+  for (let weekday = 0; weekday <= 4; weekday += 1) {
+    await prisma.schedule.create({
+      data: { childId: child.id, weekday, ...OTHER_SCHOOL_DAY },
+    });
+  }
+  return child;
+}
+
+/** A 1×1 PNG, as the signature pad would send it. */
+const SIGNATURE_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mPg5OT+DwABWQEd7sTmOQAAAABJRU5ErkJggg==";
+
+/**
+ * The seeded Schulbegleiter's Vertretung by a typed child name, sent by the
+ * app's own code (the facade behind "Neuer Eintrag" → "Vertretung"), with a
+ * signature image in S3. For a test whose subject is what an admin does
+ * with it; the form itself is tested in
+ * e2e/schulbegleiter/vertretung-by-name.spec.ts.
+ */
+export async function addVertretungByName(
+  seeded: Seeded,
+  entry: {
+    childNameText: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+  },
+) {
+  return VertretungRequestsFacade.create(
+    { userId: seeded.schulbegleiter.id, role: seeded.schulbegleiter.role },
+    { ...entry, signaturePngBase64: SIGNATURE_PNG },
+  );
 }

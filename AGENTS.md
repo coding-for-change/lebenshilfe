@@ -1,7 +1,11 @@
 <!-- BEGIN:nextjs-agent-rules -->
-# This is NOT the Next.js you know
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
 <!-- END:nextjs-agent-rules -->
 
 # Working on this repository
@@ -127,6 +131,7 @@ Setup and the dev server are in the [README](README.md#local-setup): `npm ci`, `
 - `node scripts/check-changed-coverage.mjs --base origin/main --min 80`: at least 80% of the changed lines are covered. Run it after `npm run test:coverage`.
 - `node scripts/check-quality-gates.mjs --base origin/main --test-report coverage/test-report.json`: no test gate was weakened, and every test ran.
 - `node scripts/check-dependency-policy.mjs`: every npm override is approved, the audit job is unchanged, and there is no `.npmrc` or `npm-shrinkwrap.json`.
+- `node scripts/check-runtime-versions.mjs`: CI runs the Node and the database that production runs: `.nvmrc` names the Node major of the `Dockerfile` (and of `@types/node`), every setup-node step reads `.nvmrc`, and every database image runs the server and release series that `docs-internal/ARCHITECTURE.md` names for production.
 - `node scripts/check-action-guards.mjs --base origin/main`: every Server Action starts with its listed guard, and no entry got weaker without an approval.
 - `node scripts/check-action-calls.mjs`: client code calls every Server Action through `runAction()`.
 - `node scripts/check-admin-page-guards.mjs`: every page under `src/app/admin` checks admin access itself.
@@ -194,7 +199,7 @@ CI is the gate and the hooks in `.claude/hooks/` a speed bump, both against mist
 
 **The basic rule:** never weaken, skip or work around a check, test, threshold or CI step to make something pass. Fix the cause. If an exception seems unavoidable, explain in the chat what changes, why no real fix is possible, and the risks, then wait for the developer's explicit yes. When a hook asks or refuses, stop and explain.
 
-- **Frozen:** the `dependency-audit`, `test`, `e2e` and `all-required` jobs and the workflow's `on:` and `env:` match canonical copies in the check scripts. Any change needs a yes. A change that is neither stricter nor an approved neutral change (below) also needs the code owner.
+- **Frozen:** the `dependency-audit`, `test`, `e2e` and `all-required` jobs and the workflow's `on:` and `env:` match canonical copies in the check scripts. Any change needs a yes. A change that is neither stricter nor an approved neutral change (below) also needs the code owner. The audit job's last step runs `scripts/check-runtime-versions.mjs`: the frozen jobs take their Node from `.nvmrc`, and this step holds `.nvmrc` to production, so it is frozen with them.
 - **A stricter change** goes in one PR, with its canonical copy updated, and becomes the floor.
 - **A neutral change** to one line of the `test` or `e2e` job also goes in one PR. Examples are another MySQL image or Node version, or a step's new name. It needs the developer's yes, the same change in the canonical copy, and one entry per changed line in `.github/ci-job-changes.json`: the job, the old and new line exactly as the check prints them, a reason, `approvedBy` (the GitHub login of whoever said yes) and `approvedOn`. Record only a yes the developer gave in the chat. The entry stays for as long as the job has that line; remove it in the PR that changes the line again. Some changes have no such route and need the code owner: `run:`, `shell:`, `if:`, `continue-on-error:`, `uses:` or `needs:`, a line added, removed or moved, the `all-required` job, and the `dependency-audit` job. A neutral change passes only once this route is on the base branch, because the base branch's copy of the check runs too.
 - **Never weaken a Server Action guard** without a yes and an approval record (section 8, `scripts/check-action-guards.mjs`).
@@ -271,3 +276,11 @@ A skill is the procedure for one kind of task. Read the matching skill before yo
 | [`fix-bug-with-test`](skills/fix-bug-with-test/SKILL.md)       | Fix a bug from an issue, together with the test that fails on the old code                            |
 | [`update-branch`](skills/update-branch/SKILL.md)               | Bring a PR up to date with main, or a stacked PR with the PR below it                                 |
 | [`write-tests-for-area`](skills/write-tests-for-area/SKILL.md) | Cover an area of the app with tests, in a test-only PR                                                |
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

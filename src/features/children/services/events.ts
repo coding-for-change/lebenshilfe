@@ -25,6 +25,8 @@ import {
   lockOwnSickDays,
   type SickDaySlot,
 } from "@/lib/own-sick-day";
+import { ENTRY_ORDER } from "@/lib/list-order";
+import { releaseMatchOfDeletedEntry } from "@/lib/unchecked-match";
 import { isBilledEntryType } from "../billed-entries";
 import {
   entryAudit,
@@ -55,7 +57,7 @@ export async function listWorkEventsForChild(
       ...(range ? { date: { gte: range.from, lt: range.to } } : {}),
     },
     include: { user: true },
-    orderBy: [{ date: order }, { createdAt: order }],
+    orderBy: [{ date: order }, { createdAt: order }, { id: order }],
   });
 }
 
@@ -250,7 +252,7 @@ export async function listSickDaysOfUser(userId: string, from: Date, to: Date) {
       deleted: false,
       date: { gte: from, lt: to },
     },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 }
 
@@ -353,8 +355,15 @@ export async function updateWorkEventAsAdmin(
 // audit log keeps pointing at it and a deleted entry keeps its full content,
 // the note included (issue #81). Only deleting the Schulbegleiter removes
 // their entries; the audit records stay.
+// The entry of a Vertretung or indirect service matched by its typed name on
+// submission, which waits for an admin's confirmation: when it was the
+// request's last live entry, the match is taken back (decided 2026-12-23),
+// so the request is open again in Handlungsbedarf and the Vertretung's
+// blocks go (src/lib/unchecked-match.ts). That changes the Schulbegleiter's
+// Vertretung, so the delete takes the locks of an admin's change of an
+// entry first (runInEntryTransaction).
 export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
-  return prisma.$transaction(async (tx) => {
+  return runInEntryTransaction(id, async (tx) => {
     const existing = await tx.event.findUniqueOrThrow({ where: { id } });
     if (existing.deleted) return;
     await tx.event.update({ where: { id }, data: { deleted: true } });
@@ -362,6 +371,7 @@ export async function deleteWorkEventAsAdmin(id: string, actor: AuditActor) {
       tx,
       entryAudit("ENTRY_DELETED", actor, existing, { mode: "soft" }),
     );
+    await releaseMatchOfDeletedEntry(tx, existing, actor);
   });
 }
 
@@ -708,8 +718,7 @@ export async function listOpenCorrectionsOf(ids: string[]) {
  * zurücknehmen"), or the Schulbegleiter rejected it ("Ablehnen", #414).
  */
 export type CorrectionWithdrawal =
-  | "correction-taken-back"
-  | "correction-rejected";
+  "correction-taken-back" | "correction-rejected";
 
 /**
  * Soft-deletes a correction and brings back the entry it replaced, with its
@@ -788,7 +797,7 @@ export async function listCalendarEntriesForChildInRange(
       deleted: false,
     },
     include: { user: true },
-    orderBy: { date: "asc" },
+    orderBy: ENTRY_ORDER,
   });
 }
 

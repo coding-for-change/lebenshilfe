@@ -7,10 +7,7 @@ import {
   createIndirectEventByNameAction,
   createPoolWorkEventAction,
 } from "@/features/timesheet/actions";
-import {
-  createVertretungRequestAction,
-  lookupVertretungPrefillAction,
-} from "@/features/vertretung-requests/actions";
+import { createVertretungRequestAction } from "@/features/vertretung-requests/actions";
 import {
   createVertretungAction,
   createWorkEventAsAdminAction,
@@ -243,12 +240,6 @@ describeDb("dates that are not on the calendar", () => {
       what: "a child's sick report",
       actor: () => sb,
       send: (date) => reportChildSickAction({ childId: child.id, date }),
-    },
-    {
-      what: "the Vertretung times lookup",
-      actor: () => sb,
-      send: (date) =>
-        lookupVertretungPrefillAction({ name: "Ben Beispiel", date }),
     },
   ];
 

@@ -7,11 +7,13 @@ import {
   PendingVertretungStatus,
   type Event,
   type PendingVertretungRequest,
+  type Prisma,
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import {
   entryAudit,
   recordAudit,
+  requestAudit,
   type AuditActor,
   type AuditDetails,
 } from "@/lib/audit";
@@ -22,9 +24,19 @@ import {
 } from "@/lib/entry-overlap";
 import { findHolidayOfChild as findChildHoliday } from "@/lib/entry-holiday";
 import {
+  lockHandOver,
   runInHandOverTransaction as runInHandOverLock,
   runInOwnEntryTransaction as runInOwnEntryLocks,
 } from "@/lib/month-handover";
+import { insertSharedNameCheck as insertSharedNameMark } from "@/lib/shared-name-check";
+import {
+  undoUncheckedMatch,
+  withdrawEntriesOfRequest,
+  withoutUncheckedMatches,
+  type UnmatchReason,
+} from "@/lib/unchecked-match";
+import { CHILD_NAME_ORDER, ENTRY_ORDER } from "@/lib/list-order";
+import { byQueueOrder } from "../queue-order";
 
 /** The transaction client the facade hands back to these services. */
 export type { Db };
@@ -54,21 +66,24 @@ export function runInHandOverTransaction<T>(
 }
 
 /**
- * Runs several of the writes below as one transaction that locks the child,
- * when there is one, as every write of a child's entries does (#412), and
- * then the Schulbegleiter's hand-over lock, under which the caller checks
- * that the month is not handed over (#526, src/lib/month-handover.ts): the
- * Schulbegleiter's own Vertretung, and its undo.
+ * Runs several of the writes below as one transaction that locks the
+ * children, when there are any, as every write of a child's entries does
+ * (#412), then the Schulbegleiter's profile and hand-over lock, under which
+ * the caller checks that the month is not handed over (#526,
+ * src/lib/month-handover.ts): the Schulbegleiter's own Vertretung, and its
+ * undo; and an admin's change of a match on submission, which changes the
+ * Schulbegleiter's existing entries (#587).
  */
 export function runInOwnEntryTransaction<T>(
   userId: string,
-  childId: string | null,
+  childIds: string | (string | null)[] | null,
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
+  const ids = [childIds].flat().filter((id): id is string => Boolean(id));
   return runInOwnEntryLocks(
     prisma,
     userId,
-    childId ? { childIds: [childId] } : { nowhere: true },
+    ids.length > 0 ? { childIds: ids } : { nowhere: true },
     fn,
   );
 }
@@ -93,44 +108,23 @@ export async function findHolidayOfChild(
   return findChildHoliday(db, childId, date);
 }
 
-type RequestAuditAction = "CREATED" | "RESOLVED" | "REJECTED" | "WITHDRAWN";
-
-// The audit record of a request. The typed child name and the note are free
-// text and stay out of it; the record has the request's structured fields.
+// The audit record of a request (requestAudit): its structured fields, never
+// the typed child name or the note.
 async function recordRequestAudit(
   tx: Db,
-  what: RequestAuditAction,
+  what: Parameters<typeof requestAudit>[0],
   actor: AuditActor,
   request: PendingVertretungRequest,
   details: AuditDetails = {},
 ) {
-  const prefix =
-    request.kind === PendingRequestKind.INDIRECT
-      ? "INDIRECT_REQUEST"
-      : "VERTRETUNG_REQUEST";
-  await recordAudit(tx, {
-    actor,
-    action: `${prefix}_${what}`,
-    objectType: "PendingVertretungRequest",
-    objectId: request.id,
-    childId: request.resolvedChildId ?? request.matchedChildId,
-    subjectUserId: request.substituteUserId,
-    details: {
-      request: {
-        kind: request.kind,
-        status: request.status,
-        date: request.date.toISOString().slice(0, 10),
-        startTime: request.startTime,
-        endTime: request.endTime,
-        matchedChildId: request.matchedChildId,
-        resolvedChildId: request.resolvedChildId,
-        hasNote: Boolean(request.note && request.note.trim()),
-      },
-      ...details,
-    },
-  });
+  await recordAudit(tx, requestAudit(what, actor, request, details));
 }
 
+/**
+ * Stores a request with its audit record. `createdAt` is when the
+ * Schulbegleiter sent it, as the facade took it when the submission arrived:
+ * the lists order a day's requests by it (SENT_ORDER, byQueueOrder).
+ */
 export async function createPendingVertretungRequest(
   data: {
     substituteUserId: string;
@@ -142,8 +136,10 @@ export async function createPendingVertretungRequest(
     matchedChildId: string | null;
     matchConfidence: number | null;
     status: PendingVertretungStatus;
+    createdAt: Date;
     kind?: PendingRequestKind;
     note?: string | null;
+    awaitingAdminCheck?: boolean;
   },
   actor: AuditActor,
   db?: Db,
@@ -155,15 +151,40 @@ export async function createPendingVertretungRequest(
   });
 }
 
-export async function listPendingRequests(
-  kind: PendingRequestKind = PendingRequestKind.VERTRETUNG,
-) {
+/**
+ * What the admin's list of a kind shows, in its order (byQueueOrder): every
+ * open request, and every request matched to a child on submission that
+ * waits for an admin's confirmation (with the child it was matched to). Only
+ * the fields the list shows, and when each was sent.
+ */
+export async function listQueueRequests(kind: PendingRequestKind) {
   return prisma.pendingVertretungRequest.findMany({
-    where: { status: PendingVertretungStatus.PENDING, kind },
-    include: {
-      substituteUser: { select: { id: true, name: true, email: true } },
+    where: {
+      kind,
+      OR: [
+        { status: PendingVertretungStatus.PENDING },
+        { awaitingAdminCheck: true },
+      ],
     },
-    orderBy: { date: "asc" },
+    select: {
+      id: true,
+      status: true,
+      awaitingAdminCheck: true,
+      childNameText: true,
+      date: true,
+      startTime: true,
+      endTime: true,
+      note: true,
+      matchedChildId: true,
+      createdAt: true,
+      substituteUser: { select: { name: true } },
+    },
+    orderBy: [
+      { date: "asc" },
+      { startTime: "asc" },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
   });
 }
 
@@ -254,6 +275,16 @@ export async function insertIndirectWorkEvent(
   });
 }
 
+/**
+ * Requests by day, and on a day in the order they were sent (`createdAt`,
+ * createPendingVertretungRequest).
+ */
+const SENT_ORDER = [
+  { date: "asc" },
+  { createdAt: "asc" },
+  { id: "asc" },
+] satisfies Prisma.PendingVertretungRequestOrderByWithRelationInput[];
+
 export async function listRequestsForUser(
   substituteUserId: string,
   from: Date,
@@ -268,10 +299,12 @@ export async function listRequestsForUser(
       },
       date: { gte: from, lt: to },
     },
-    orderBy: { date: "asc" },
+    orderBy: SENT_ORDER,
   });
 }
 
+// Open, and matched on submission but not yet checked by an admin: the
+// Schulbegleiter sees both alike, as waiting for the admin.
 export async function listIndirectRequestsForUser(
   substituteUserId: string,
   from: Date,
@@ -281,10 +314,210 @@ export async function listIndirectRequestsForUser(
     where: {
       substituteUserId,
       kind: PendingRequestKind.INDIRECT,
-      status: PendingVertretungStatus.PENDING,
+      OR: [
+        { status: PendingVertretungStatus.PENDING },
+        { awaitingAdminCheck: true },
+      ],
       date: { gte: from, lt: to },
     },
-    orderBy: { date: "asc" },
+    orderBy: SENT_ORDER,
+  });
+}
+
+/**
+ * The Schulbegleiter's requests that were matched to a child on submission
+ * and wait for an admin's check, any day: what their own views leave out
+ * until then (the entries linked to them).
+ */
+export async function listUncheckedMatchesForUser(
+  substituteUserId: string,
+  db: Db = prisma,
+) {
+  return db.pendingVertretungRequest.findMany({
+    where: { substituteUserId, awaitingAdminCheck: true },
+    select: { id: true, kind: true, matchedChildId: true, date: true },
+  });
+}
+
+/**
+ * What tells two children apart in the admin's lists and in the child picker
+ * of Handlungsbedarf: the name, the school, the cost bearer, the pool (if
+ * any) and the regular Schulbegleiter (one name per Zuweisung). Nothing
+ * else of the child: no notes, no Bescheid.
+ */
+const CHILD_OPTION = {
+  id: true,
+  firstName: true,
+  lastName: true,
+  school: { select: { name: true } },
+  kostentraeger: { select: { name: true } },
+  pool: { select: { name: true } },
+  assignmentPlans: {
+    where: { blocks: { some: {} } },
+    select: { profile: { select: { name: true } } },
+    orderBy: [{ profile: { name: "asc" } }, { id: "asc" }],
+  },
+} satisfies Prisma.ChildSelect;
+
+/**
+ * The children the ids name (every child without them), by last and first
+ * name, two of the same name in the order they were made (CHILD_NAME_ORDER),
+ * with what tells them apart (CHILD_OPTION).
+ */
+export async function listChildOptions(childIds?: string[]) {
+  return prisma.child.findMany({
+    where: childIds ? { id: { in: [...new Set(childIds)] } } : undefined,
+    select: CHILD_OPTION,
+    orderBy: CHILD_NAME_ORDER,
+  });
+}
+
+/**
+ * Every entry of the kind (WORK for a Vertretung, INDIRECT) with a
+ * shared-name note that waits for an admin's confirmation (SharedNameCheck),
+ * in the order of the admin's list (byQueueOrder), with who saved it and the
+ * child it was saved on. An entry that is no longer live (withdrawn,
+ * deleted, or replaced by an admin's correction) is left out. Only the
+ * fields the list shows, and when the note was made.
+ */
+export async function listSharedNameChecks(kind: PendingRequestKind) {
+  return prisma.sharedNameCheck.findMany({
+    where: {
+      event: {
+        deleted: false,
+        type:
+          kind === PendingRequestKind.INDIRECT
+            ? EventType.INDIRECT
+            : EventType.WORK,
+      },
+    },
+    select: {
+      id: true,
+      createdAt: true,
+      event: {
+        select: {
+          date: true,
+          startTime: true,
+          endTime: true,
+          note: true,
+          childId: true,
+          user: { select: { name: true } },
+        },
+      },
+    },
+    orderBy: [
+      { event: { date: "asc" } },
+      { event: { startTime: "asc" } },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
+  });
+}
+
+/**
+ * Notes an entry for the admins' list in Handlungsbedarf: another child has
+ * the name it was typed with (src/lib/shared-name-check.ts). In the caller's transaction, the one
+ * that writes the entry. `sentAt` is when the Schulbegleiter sent the entry,
+ * as for a request (createPendingVertretungRequest).
+ */
+export async function insertSharedNameCheck(
+  eventId: string,
+  db: Db,
+  sentAt: Date,
+) {
+  await insertSharedNameMark(db, eventId, sentAt);
+}
+
+/** The fields of an entry its audit record holds (entryAudit). */
+const AUDITED_EVENT = {
+  id: true,
+  type: true,
+  date: true,
+  startTime: true,
+  endTime: true,
+  childId: true,
+  poolId: true,
+  userId: true,
+  signatureKey: true,
+  note: true,
+  replacesEventId: true,
+} satisfies Prisma.EventSelect;
+
+/**
+ * An admin's confirmation in Handlungsbedarf: each request matched on
+ * submission that still waits is marked as checked, and each shared-name
+ * note of a live entry is deleted; each is recorded. The others are left
+ * alone. Returns how many were confirmed.
+ *
+ * The transaction first locks the hand-over row of every Schulbegleiter
+ * involved (lockHandOver, by primary key, in a fixed order), whose ids are
+ * read before it: every write of their entries and requests takes that row
+ * before those rows (src/lib/month-handover.ts), and so does deleting them,
+ * whose cascade reaches both the requests and the notes.
+ */
+export async function markChecked(
+  items: { requestIds: string[]; sharedNameIds: string[] },
+  actor: AuditActor,
+) {
+  const { requestIds, sharedNameIds } = items;
+  const [owners, markOwners] = await Promise.all([
+    prisma.pendingVertretungRequest.findMany({
+      where: { id: { in: requestIds } },
+      select: { substituteUserId: true },
+    }),
+    prisma.sharedNameCheck.findMany({
+      where: { id: { in: sharedNameIds } },
+      select: { event: { select: { userId: true } } },
+    }),
+  ]);
+  const userIds = [
+    ...new Set([
+      ...owners.map((r) => r.substituteUserId),
+      ...markOwners.map((m) => m.event.userId),
+    ]),
+  ].sort();
+  return prisma.$transaction(async (tx) => {
+    for (const userId of userIds) await lockHandOver(tx, userId);
+    const requests = await tx.pendingVertretungRequest.findMany({
+      where: { id: { in: requestIds }, awaitingAdminCheck: true },
+    });
+    const marks = await tx.sharedNameCheck.findMany({
+      where: { id: { in: sharedNameIds }, event: { deleted: false } },
+      select: { id: true, createdAt: true, event: { select: AUDITED_EVENT } },
+    });
+    if (requests.length + marks.length === 0) return 0;
+    const { count: checked } = await tx.pendingVertretungRequest.updateMany({
+      where: {
+        id: { in: requests.map((r) => r.id) },
+        awaitingAdminCheck: true,
+      },
+      data: { awaitingAdminCheck: false },
+    });
+    const { count: deleted } = await tx.sharedNameCheck.deleteMany({
+      where: { id: { in: marks.map((m) => m.id) } },
+    });
+    // Another admin's check at the same moment: only one of them records it.
+    if (checked !== requests.length || deleted !== marks.length) {
+      throw new UserError(
+        "Diese Zuordnungen wurden gerade bestätigt, geändert oder zurückgezogen. Bitte laden Sie die Seite neu.",
+      );
+    }
+    // Recorded in the order of the admin's list, requests and notes alike.
+    const checks = [
+      ...requests.map((request) => ({
+        key: request,
+        audit: requestAudit("CHECKED", actor, request),
+      })),
+      ...marks.map((mark) => ({
+        key: { ...mark.event, createdAt: mark.createdAt, id: mark.id },
+        audit: entryAudit("ENTRY_SHARED_NAME_CHECKED", actor, mark.event),
+      })),
+    ].sort((a, b) => byQueueOrder(a.key, b.key));
+    await recordAudit(
+      tx,
+      checks.map((check) => check.audit),
+    );
+    return requests.length + marks.length;
   });
 }
 
@@ -321,52 +554,96 @@ export async function deletePendingVertretungRequestById(
   });
 }
 
-export async function findExistingVertretungForSubstitute(args: {
-  childId: string;
-  date: Date;
+/**
+ * The Vertretungen planned for the Schulbegleiter on the day, each with its
+ * child's name: the children their own day view shows them that day. One
+ * without times takes all of the replaced person's time. A Vertretung they
+ * reported by a typed name is no planned one: only its entry records it.
+ */
+export async function listPlannedVertretungen(args: {
   substituteUserId: string;
-  // When given, only a Vertretung that overlaps this time counts; one without
-  // times takes all of the replaced person's time, so it does.
-  overlapping?: { startTime: string; endTime: string };
+  date: Date;
 }) {
   // A Vertretung is keyed by SchoolAssistantProfile; the caller passes the
   // logged-in Schulbegleiter's User id, which we reach via the profile relation.
-  return prisma.vertretung.findFirst({
+  return prisma.vertretung.findMany({
     where: {
-      childId: args.childId,
       date: args.date,
       substituteProfile: { userId: args.substituteUserId },
-      ...(args.overlapping && {
-        OR: [
-          { startTime: null },
-          {
-            startTime: { lt: args.overlapping.endTime },
-            endTime: { gt: args.overlapping.startTime },
-          },
-        ],
-      }),
     },
-    select: { id: true },
+    select: {
+      childId: true,
+      startTime: true,
+      endTime: true,
+      child: { select: { firstName: true, lastName: true } },
+    },
   });
 }
 
 /**
- * Raw Stundenplan data of a child for one date: the versions that can be in
- * effect then (validFrom <= date) and the date's own Stundenplan, if any.
- * Resolution happens in the facade.
+ * The children of the Vertretungen the Schulbegleiter reported themselves on
+ * the day: their live work entries linked to a request. A child matched on
+ * submission that an admin has not checked yet is left out, as their day
+ * view leaves it out.
  */
-export async function findScheduleSourceForDate(childId: string, date: Date) {
-  const [plans, day] = await Promise.all([
-    prisma.schedulePlan.findMany({
-      where: { childId, validFrom: { lte: date } },
-      include: { blocks: true },
+export async function listOwnReportedChildren(args: {
+  substituteUserId: string;
+  date: Date;
+}) {
+  const entries = await prisma.event.findMany({
+    where: {
+      userId: args.substituteUserId,
+      date: args.date,
+      type: EventType.WORK,
+      deleted: false,
+      requestId: { not: null },
+    },
+    select: {
+      requestId: true,
+      child: { select: { id: true, firstName: true, lastName: true } },
+    },
+  });
+  return (await withoutUncheckedMatches(prisma, entries)).flatMap(
+    (e) => e.child ?? [],
+  );
+}
+
+/**
+ * An admin takes back the match of a request that waits for a confirmation
+ * (src/lib/unchecked-match.ts): its entries go, and it is open
+ * again, without a child. Returns it, or null when it waits for none.
+ */
+export async function undoMatch(
+  requestId: string,
+  actor: AuditActor,
+  reason: UnmatchReason,
+  db: Db,
+) {
+  return undoUncheckedMatch(db, requestId, actor, reason);
+}
+
+/**
+ * The Schulbegleiter's Zuweisungen that can be in effect from `from` to `to`
+ * (inclusive), with the children's names. Resolution happens in the facade.
+ */
+export async function findOwnAssignmentSources(
+  substituteUserId: string,
+  from: Date,
+  to: Date,
+) {
+  const child = { select: { id: true, firstName: true, lastName: true } };
+  const profile = { userId: substituteUserId };
+  const [plans, days] = await Promise.all([
+    prisma.assignmentPlan.findMany({
+      where: { profile, validFrom: { lte: to } },
+      include: { blocks: true, child },
     }),
-    prisma.scheduleDay.findUnique({
-      where: { childId_date: { childId, date } },
-      include: { blocks: true },
+    prisma.assignmentDay.findMany({
+      where: { profile, date: { gte: from, lte: to } },
+      include: { blocks: true, child },
     }),
   ]);
-  return { plans, day };
+  return { plans, days };
 }
 
 export async function insertVertretungWorkEvent(
@@ -407,45 +684,33 @@ export async function insertVertretungWorkEvent(
 // 2026-12-21; old data still has them) carry the id too, but are theirs now
 // and stay.
 export async function findVertretungEntryVersions(
-  args: { userId: string; requestId: string },
+  args: { userId: string; requestId: string; type?: EventType },
   db: Db = prisma,
 ) {
   return db.event.findMany({
     where: {
       requestId: args.requestId,
       userId: args.userId,
-      type: EventType.WORK,
+      type: args.type ?? EventType.WORK,
       deleted: false,
     },
+    orderBy: ENTRY_ORDER,
   });
 }
 
 // Withdrawn entries are soft-deleted like every other withdrawn entry, so
-// they stay on record for the audit log.
+// they stay on record for the audit log (src/lib/unchecked-match.ts).
 export async function softDeleteVertretungWorkEvents(
   events: Event[],
   requestId: string,
   actor: AuditActor,
   db?: Db,
+  reason = "vertretung-withdrawn",
 ) {
   if (events.length === 0) return 0;
-  return withTransaction(db, async (tx) => {
-    await tx.event.updateMany({
-      where: { id: { in: events.map((e) => e.id) } },
-      data: { deleted: true },
-    });
-    await recordAudit(
-      tx,
-      events.map((event) =>
-        entryAudit("ENTRY_DELETED", actor, event, {
-          mode: "soft",
-          reason: "vertretung-withdrawn",
-          requestId,
-        }),
-      ),
-    );
-    return events.length;
-  });
+  return withTransaction(db, (tx) =>
+    withdrawEntriesOfRequest(tx, events, requestId, actor, reason),
+  );
 }
 
 // The given months that the Schulbegleiter has already handed over to the
@@ -485,7 +750,7 @@ export async function listAllRequestsForUserDataExport(
       resolvedAt: true,
       resolvedChild: { select: { firstName: true, lastName: true } },
     },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+    orderBy: SENT_ORDER,
   });
 }
 
@@ -510,6 +775,6 @@ export async function listRequestsForChildDataExport(childId: string) {
       resolvedAt: true,
       substituteUser: { select: { name: true } },
     },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+    orderBy: SENT_ORDER,
   });
 }

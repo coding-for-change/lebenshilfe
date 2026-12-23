@@ -426,8 +426,7 @@ export const EMPTY_CHILD_FORM: ChildWizardFormState = {
 
 /** The two approved-hours fields of a child. */
 export type ApprovedHoursField =
-  | "approvedDirectHours"
-  | "approvedIndirectHours";
+  "approvedDirectHours" | "approvedIndirectHours";
 
 /** What the forms call each field in their messages. */
 const APPROVED_HOURS_NAMES: Record<ApprovedHoursField, string> = {

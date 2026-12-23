@@ -46,7 +46,6 @@ vi.mock("@/features/vertretung-requests/actions", () => ({
   createVertretungRequestAction: vi.fn(),
   deleteOwnVertretungAction: vi.fn(),
   deleteOwnVertretungRequestAction: vi.fn(),
-  lookupVertretungPrefillAction: vi.fn(),
 }));
 // Sign-out in the sidebar and the settings; not used here.
 vi.mock("@/lib/auth-client", () => ({ authClient: { signOut: vi.fn() } }));

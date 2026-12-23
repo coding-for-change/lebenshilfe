@@ -27,6 +27,7 @@ import {
   getUserPoolId,
   insertIndirectEvent,
   insertMonthlyReport,
+  insertSharedNameCheck,
   insertPoolWorkEvent,
   insertSickEvent,
   insertWorkEvents,
@@ -307,7 +308,17 @@ export const TimesheetFacade = {
   },
 
   // The actor is the Schulbegleiter writing their own entry.
-  async createEvent(actor: AuditActor, input: CreateEventInput) {
+  /**
+   * The Schulbegleiter's own entry. `sharedName`, for indirect service typed
+   * by a child's name that another child has too (createIndirectEventByName),
+   * notes the entry for the admins' list in Handlungsbedarf in the same
+   * transaction; the entry is saved as any other.
+   */
+  async createEvent(
+    actor: AuditActor,
+    input: CreateEventInput,
+    { sharedName = false }: { sharedName?: boolean } = {},
+  ) {
     const { userId } = actor;
     logBusinessEvent("TIMESHEET_CREATED", { userId });
     const parsed = CreateEventSchema.parse(input);
@@ -375,7 +386,7 @@ export const TimesheetFacade = {
           async (tx) => {
             await assertOwnMonthOpen(userId, date, tx);
             await assertNoOverlappingEntry(slots, tx);
-            await insertIndirectEvent(
+            const event = await insertIndirectEvent(
               {
                 userId,
                 childId,
@@ -388,6 +399,7 @@ export const TimesheetFacade = {
               actor,
               tx,
             );
+            if (sharedName) await insertSharedNameCheck(event.id, tx);
           },
         ),
       );

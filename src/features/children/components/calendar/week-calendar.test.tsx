@@ -290,8 +290,7 @@ async function addFromMenu(
   user: ReturnType<typeof userEvent.setup>,
   addButton: HTMLElement,
   ...[kind, person]:
-    | [kind: "Zuweisung" | "Vertretung", person: string]
-    | [kind: "Krankheit"]
+    [kind: "Zuweisung" | "Vertretung", person: string] | [kind: "Krankheit"]
 ) {
   await user.click(addButton);
   await user.click(await screen.findByRole("button", { name: kind }));

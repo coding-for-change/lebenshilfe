@@ -4,8 +4,7 @@
 // 500 makes the "new version available" notice appear), so a user would never
 // see why something was refused. Returning the message as a value keeps it.
 export type ActionResult<T> =
-  | { ok: true; data: T }
-  | { ok: false; error: string };
+  { ok: true; data: T } | { ok: false; error: string };
 
 /**
  * An expected, user-facing failure: a business rule or a refused request

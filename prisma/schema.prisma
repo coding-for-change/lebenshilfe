@@ -69,7 +69,7 @@ model User {
 // grant/withdrawal with a timestamp is the demonstrable-consent record Art. 7
 // DSGVO requires — unlike device-local storage, which the controller can't produce.
 model ConsentEvent {
-  id        String   @id @default(cuid())
+  id        String   @id @default(uuid())
   userId    String
   type      String
   granted   Boolean
@@ -147,7 +147,7 @@ model Verification {
 }
 
 model Invitation {
-  id        String   @id @default(cuid())
+  id        String   @id @default(uuid())
   email     String
   // The name the admin entered for a new Admin or Hauptadmin. Sign-up takes it
   // instead of the name in the request (src/lib/auth.ts). Null for
@@ -168,7 +168,7 @@ model Invitation {
 }
 
 model Child {
-  id                         String                     @id @default(cuid())
+  id                         String                     @id @default(uuid())
   firstName                  String
   lastName                   String
   leosOne                    Boolean                    @default(false)
@@ -211,7 +211,7 @@ model Child {
 }
 
 model School {
-  id            String       @id @default(cuid())
+  id            String       @id @default(uuid())
   name          String
   address       String?
   placeId       String?
@@ -231,7 +231,7 @@ model School {
 // A reusable holiday schedule shared across schools. Most schools use the same
 // plan; schools with special closures (e.g. Europaschule) get their own.
 model HolidayPlan {
-  id        String             @id @default(cuid())
+  id        String             @id @default(uuid())
   name      String
   createdAt DateTime           @default(now())
   updatedAt DateTime           @updatedAt
@@ -242,7 +242,7 @@ model HolidayPlan {
 }
 
 model HolidayPlanEntry {
-  id        String      @id @default(cuid())
+  id        String      @id @default(uuid())
   planId    String
   name      String? // e.g. "Sommerferien"
   startDate DateTime    @db.Date
@@ -260,16 +260,12 @@ model HolidayPlanEntry {
 /// table stays unchanged until a later clean-up, so the version of the app
 /// that uses it can be deployed again.
 model ChildAssignment {
-  id        String                 @id @default(cuid())
+  id        String                 @id @default(uuid())
   childId   String
   profileId String
   weekday   Int                    @default(0)
   startTime String                 @default("08:00")
   endTime   String                 @default("14:00")
-  // The database still has the column `tandem` (unused since #453, NOT NULL
-  // DEFAULT false). The migration drop_child_assignment_tandem on branch
-  // chore/453-drop-tandem-column drops it after the next deploy. Until then
-  // `prisma migrate dev` proposes dropping it: don't create that migration.
   createdAt DateTime               @default(now())
   child     Child                  @relation(fields: [childId], references: [id], onDelete: Cascade)
   profile   SchoolAssistantProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
@@ -284,7 +280,7 @@ model ChildAssignment {
 /// weekday has its own history, so a change of the Monday leaves a planned
 /// change of the Tuesday alone. No blocks = no longer there on that weekday.
 model AssignmentPlan {
-  id        String                 @id @default(cuid())
+  id        String                 @id @default(uuid())
   childId   String
   profileId String
   weekday   Int
@@ -302,7 +298,7 @@ model AssignmentPlan {
 /// One time window of a Zuweisung version. Without times ("Ganzer Tag"): the
 /// whole Stundenplan.
 model AssignmentPlanBlock {
-  id        String         @id @default(cuid())
+  id        String         @id @default(uuid())
   planId    String
   startTime String?
   endTime   String?
@@ -316,7 +312,7 @@ model AssignmentPlanBlock {
 /// A date whose Zuweisung of one Schulbegleiter with one child differs from
 /// the weekly version ("Nur dieser Tag"). No blocks = not there that day.
 model AssignmentDay {
-  id        String                 @id @default(cuid())
+  id        String                 @id @default(uuid())
   childId   String
   profileId String
   date      DateTime               @db.Date
@@ -333,7 +329,7 @@ model AssignmentDay {
 
 /// A window of a changed date, without times as in AssignmentPlanBlock.
 model AssignmentDayBlock {
-  id        String        @id @default(cuid())
+  id        String        @id @default(uuid())
   dayId     String
   startTime String?
   endTime   String?
@@ -347,7 +343,7 @@ model AssignmentDayBlock {
 /// written any more: the migration vertretung copied the rows into
 /// Vertretung. Kept unchanged until a later clean-up, like ChildAssignment.
 model ChildVertretung {
-  id                  String                 @id @default(cuid())
+  id                  String                 @id @default(uuid())
   childId             String
   substituteProfileId String
   date                DateTime               @db.Date
@@ -367,7 +363,7 @@ model ChildVertretung {
 /// (`@/lib/assignments`), so it follows a change of the Stundenplan or the
 /// Zuweisung. With times: only then, so two substitutes can share a day.
 model Vertretung {
-  id                  String                 @id @default(cuid())
+  id                  String                 @id @default(uuid())
   childId             String
   date                DateTime               @db.Date
   replacedProfileId   String
@@ -388,7 +384,7 @@ model Vertretung {
 }
 
 model Kostentraeger {
-  id        String   @id @default(cuid())
+  id        String   @id @default(uuid())
   name      String
   email     String?
   address   String?  @db.Text
@@ -401,7 +397,7 @@ model Kostentraeger {
 }
 
 model Pool {
-  id              String                   @id @default(cuid())
+  id              String                   @id @default(uuid())
   name            String
   schoolId        String
   kostentraegerId String
@@ -419,7 +415,7 @@ model Pool {
 }
 
 model ChildAbsence {
-  id              String   @id @default(cuid())
+  id              String   @id @default(uuid())
   childId         String
   date            DateTime @db.Date
   note            String?  @db.Text
@@ -443,7 +439,7 @@ model ChildAbsence {
 /// with the latest validFrom <= date, unless a ScheduleDay overrides that
 /// date. A version without blocks means: no school on that weekday.
 model SchedulePlan {
-  id        String              @id @default(cuid())
+  id        String              @id @default(uuid())
   childId   String
   weekday   Int
   validFrom DateTime            @db.Date
@@ -457,7 +453,7 @@ model SchedulePlan {
 
 /// A block of a Stundenplan version.
 model SchedulePlanBlock {
-  id        String       @id @default(cuid())
+  id        String       @id @default(uuid())
   planId    String
   startTime String
   endTime   String
@@ -472,7 +468,7 @@ model SchedulePlanBlock {
 /// more: the migration plan_versions copied the rows into SchedulePlan. Kept
 /// unchanged until a later clean-up, like ChildAssignment.
 model Schedule {
-  id        String   @id @default(cuid())
+  id        String   @id @default(uuid())
   childId   String
   weekday   Int
   startTime String
@@ -487,7 +483,7 @@ model Schedule {
 /// Stundenplan of one date that differs from the weekly plan. It replaces the
 /// whole day; without blocks the child has no school that day.
 model ScheduleDay {
-  id        String             @id @default(cuid())
+  id        String             @id @default(uuid())
   childId   String
   date      DateTime           @db.Date
   createdAt DateTime           @default(now())
@@ -500,7 +496,7 @@ model ScheduleDay {
 }
 
 model ScheduleDayBlock {
-  id        String      @id @default(cuid())
+  id        String      @id @default(uuid())
   dayId     String
   startTime String
   endTime   String
@@ -511,7 +507,7 @@ model ScheduleDayBlock {
 }
 
 model Event {
-  id                   String    @id @default(cuid())
+  id                   String    @id @default(uuid())
   childId              String?
   poolId               String?
   userId               String
@@ -558,6 +554,9 @@ model Event {
   user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   replaces             Event?    @relation("EventReplacement", fields: [replacesEventId], references: [id], onDelete: SetNull)
   replacedBy           Event[]   @relation("EventReplacement")
+  // A note for the admins that another child has the name the entry was
+  // typed with (SharedNameCheck); none for most entries.
+  sharedNameCheck      SharedNameCheck?
 
   @@index([userId, date])
   @@index([childId, date])
@@ -567,8 +566,24 @@ model Event {
   @@map("event")
 }
 
+/// An entry a Schulbegleiter saved at once by a typed child name, on a child
+/// they support or cover, while another child has the same name (decided
+/// 2026-12-23). Admins see it in their list in Handlungsbedarf until one of
+/// them confirms it, which deletes the row. Only the admins' views
+/// read it: the Schulbegleiter's entry and hand-over are the same as for a
+/// name no other child has. Written in the transaction that writes the
+/// entry.
+model SharedNameCheck {
+  id        String   @id @default(uuid())
+  eventId   String   @unique
+  createdAt DateTime @default(now())
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@map("shared_name_check")
+}
+
 model MonthlyReport {
-  id                     String   @id @default(cuid())
+  id                     String   @id @default(uuid())
   userId                 String
   year                   Int
   month                  Int
@@ -582,7 +597,7 @@ model MonthlyReport {
 }
 
 model SchoolAssistantProfile {
-  id                     String               @id @default(cuid())
+  id                     String               @id @default(uuid())
   userId                 String?              @unique
   email                  String               @unique
   name                   String
@@ -612,7 +627,7 @@ model SchoolAssistantProfile {
 }
 
 model Workshop {
-  id          String               @id @default(cuid())
+  id          String               @id @default(uuid())
   name        String
   description String?              @db.Text
   createdAt   DateTime             @default(now())
@@ -623,7 +638,7 @@ model Workshop {
 }
 
 model WorkshopAttendance {
-  id         String                 @id @default(cuid())
+  id         String                 @id @default(uuid())
   workshopId String
   profileId  String
   attendedOn DateTime               @db.Date
@@ -640,25 +655,33 @@ model WorkshopAttendance {
 }
 
 model PendingVertretungRequest {
-  id               String                  @id @default(cuid())
-  kind             PendingRequestKind      @default(VERTRETUNG)
-  substituteUserId String
-  childNameText    String
-  date             DateTime                @db.Date
-  startTime        String
-  endTime          String
-  signatureKey     String
-  note             String?
-  matchedChildId   String?
-  matchConfidence  Float?
-  status           PendingVertretungStatus @default(PENDING)
-  resolvedChildId  String?
-  resolvedAt       DateTime?
-  resolvedByUserId String?
-  createdAt        DateTime                @default(now())
-  substituteUser   User                    @relation("PendingVertretungSubstitute", fields: [substituteUserId], references: [id], onDelete: Cascade)
-  resolvedChild    Child?                  @relation(fields: [resolvedChildId], references: [id], onDelete: SetNull)
-  resolvedByUser   User?                   @relation("PendingVertretungResolver", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
+  id                 String                  @id @default(uuid())
+  kind               PendingRequestKind      @default(VERTRETUNG)
+  substituteUserId   String
+  childNameText      String
+  date               DateTime                @db.Date
+  startTime          String
+  endTime            String
+  signatureKey       String
+  note               String?
+  matchedChildId     String?
+  matchConfidence    Float?
+  status             PendingVertretungStatus @default(PENDING)
+  resolvedChildId    String?
+  resolvedAt         DateTime?
+  resolvedByUserId   String?
+  /// True while a request whose typed name was matched to a child on
+  /// submission waits for an admin in Handlungsbedarf: to confirm the child,
+  /// choose another one, or decline the request. The match's records exist
+  /// and are billed, but until then the Schulbegleiter sees the request as
+  /// open, exactly like one whose name matched no child (decided
+  /// 2026-12-23). False for every other request, also for those matched on
+  /// submission before that.
+  awaitingAdminCheck Boolean                 @default(false)
+  createdAt          DateTime                @default(now())
+  substituteUser     User                    @relation("PendingVertretungSubstitute", fields: [substituteUserId], references: [id], onDelete: Cascade)
+  resolvedChild      Child?                  @relation(fields: [resolvedChildId], references: [id], onDelete: SetNull)
+  resolvedByUser     User?                   @relation("PendingVertretungResolver", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
 
   @@index([substituteUserId, status])
   @@index([status, date])
@@ -714,7 +737,7 @@ model AuditLog {
 // they survive restarts and are shared across replicas (the default in-process
 // Map does not). Written/read by better-auth's "database" rateLimit storage.
 model RateLimit {
-  id          String  @id @default(cuid())
+  id          String  @id @default(uuid())
   key         String?
   count       Int?
   lastRequest BigInt?

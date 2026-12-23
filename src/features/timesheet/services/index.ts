@@ -25,6 +25,8 @@ import {
   findOtherLiveSickDay as findOtherSickDay,
   type SickDaySlot,
 } from "@/lib/own-sick-day";
+import { insertSharedNameCheck as insertSharedNameMark } from "@/lib/shared-name-check";
+import { ENTRY_ORDER } from "@/lib/list-order";
 
 /** Sick days (live SICK entries) of several accounts in a range (inclusive). */
 export async function listSickDaysForUsers(
@@ -69,7 +71,7 @@ export async function getEventsForUserInRange(
     include: {
       child: { select: { id: true, firstName: true, lastName: true } },
     },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    orderBy: ENTRY_ORDER,
   });
 }
 
@@ -100,7 +102,7 @@ export async function getEntriesAwaitingConfirmation(userId: string) {
     include: {
       child: { select: { id: true, firstName: true, lastName: true } },
     },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    orderBy: ENTRY_ORDER,
   });
 }
 
@@ -436,6 +438,15 @@ export async function insertIndirectEvent(
   );
 }
 
+/**
+ * Notes an entry for the admins' list in Handlungsbedarf: another child has
+ * the name it was typed with (src/lib/shared-name-check.ts). In the transaction that
+ * writes the entry.
+ */
+export async function insertSharedNameCheck(eventId: string, db: Db) {
+  await insertSharedNameMark(db, eventId);
+}
+
 export async function getEventsForChildInRange(
   childId: string,
   start: Date,
@@ -503,9 +514,11 @@ export async function signWorkEvents(
     });
     if (count !== entries.length) throw new UserError(CONFIRMATION_OUTDATED);
     // The key is new for every confirmation, so exactly the rows this call
-    // signed carry it.
+    // signed carry it. Recorded in the order of the list they were confirmed
+    // from (getEntriesAwaitingConfirmation).
     const signed = await tx.event.findMany({
       where: { id: { in: entries.map((entry) => entry.id) }, signatureKey },
+      orderBy: ENTRY_ORDER,
     });
     await recordAudit(
       tx,
@@ -611,7 +624,7 @@ export async function listAllEntriesForDataExport(userId: string) {
       child: { select: { firstName: true, lastName: true } },
       pool: { select: { name: true } },
     },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 }
 

@@ -29,6 +29,7 @@ flowchart LR
     uc_get_onboarding_state["get-onboarding-state"]
     uc_get_school_assistant_week["get-school-assistant-week"]
     uc_invite_admin_user["invite-admin-user"]
+    uc_list_own_entries["list-own-entries"]
     uc_resend_school_assistant_invitation["resend-school-assistant-invitation"]
   end
   subgraph features["Features"]
@@ -41,12 +42,9 @@ flowchart LR
     f_users["users"]
     f_vertretung_requests["vertretung-requests"]
   end
-  subgraph database["Database access in src/lib"]
-    db_src_lib_child_matching_ts["src/lib/child-matching.ts"]
-  end
+  uc_create_indirect_event_by_name --> f_children
   uc_create_indirect_event_by_name --> f_vertretung_requests
   uc_create_indirect_event_by_name -->|"schemas"| f_timesheet
-  uc_create_indirect_event_by_name --> db_src_lib_child_matching_ts
   uc_create_indirect_event_by_name -.-> uc_create_timesheet_event
   uc_create_school_assistant --> f_invitations
   uc_create_school_assistant --> f_school_assistants
@@ -79,24 +77,27 @@ flowchart LR
   uc_invite_admin_user --> f_school_assistants
   uc_invite_admin_user --> f_users
   uc_invite_admin_user -->|"schemas"| f_users
+  uc_list_own_entries --> f_timesheet
+  uc_list_own_entries --> f_vertretung_requests
   uc_resend_school_assistant_invitation --> f_invitations
   uc_resend_school_assistant_invitation --> f_school_assistants
 ```
 
 ## Use case → features
 
-| Use case                             | Features (facade)                                                                                                 | Other feature files           | Database (src/lib)          | Calls use cases          |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- | --------------------------- | ------------------------ |
-| `create-indirect-event-by-name`      | `vertretung-requests`                                                                                             | `timesheet/schemas`           | `src/lib/child-matching.ts` | `create-timesheet-event` |
-| `create-school-assistant`            | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                           | —                        |
-| `create-timesheet-event`             | `children`, `timesheet`                                                                                           | —                             | —                           | —                        |
-| `delete-school-assistant`            | `invitations`, `school-assistants`                                                                                | —                             | —                           | —                        |
-| `export-child-data`                  | `children`, `data-subject-export`, `vertretung-requests`                                                          | `data-subject-export/schemas` | —                           | —                        |
-| `export-person-data`                 | `consent`, `data-subject-export`, `invitations`, `school-assistants`, `timesheet`, `users`, `vertretung-requests` | `data-subject-export/schemas` | —                           | —                        |
-| `get-child-week-entries`             | `children`, `timesheet`                                                                                           | —                             | —                           | —                        |
-| `get-onboarding-state`               | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                           | —                        |
-| `get-school-assistant-week`          | `children`, `school-assistants`, `timesheet`                                                                      | —                             | —                           | —                        |
-| `invite-admin-user`                  | `invitations`, `school-assistants`, `users`                                                                       | `users/schemas`               | —                           | —                        |
-| `resend-school-assistant-invitation` | `invitations`, `school-assistants`                                                                                | —                             | —                           | —                        |
+| Use case                             | Features (facade)                                                                                                 | Other feature files           | Database (src/lib) | Calls use cases          |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------ | ------------------------ |
+| `create-indirect-event-by-name`      | `children`, `vertretung-requests`                                                                                 | `timesheet/schemas`           | —                  | `create-timesheet-event` |
+| `create-school-assistant`            | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                  | —                        |
+| `create-timesheet-event`             | `children`, `timesheet`                                                                                           | —                             | —                  | —                        |
+| `delete-school-assistant`            | `invitations`, `school-assistants`                                                                                | —                             | —                  | —                        |
+| `export-child-data`                  | `children`, `data-subject-export`, `vertretung-requests`                                                          | `data-subject-export/schemas` | —                  | —                        |
+| `export-person-data`                 | `consent`, `data-subject-export`, `invitations`, `school-assistants`, `timesheet`, `users`, `vertretung-requests` | `data-subject-export/schemas` | —                  | —                        |
+| `get-child-week-entries`             | `children`, `timesheet`                                                                                           | —                             | —                  | —                        |
+| `get-onboarding-state`               | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                  | —                        |
+| `get-school-assistant-week`          | `children`, `school-assistants`, `timesheet`                                                                      | —                             | —                  | —                        |
+| `invite-admin-user`                  | `invitations`, `school-assistants`, `users`                                                                       | `users/schemas`               | —                  | —                        |
+| `list-own-entries`                   | `timesheet`, `vertretung-requests`                                                                                | —                             | —                  | —                        |
+| `resend-school-assistant-invitation` | `invitations`, `school-assistants`                                                                                | —                             | —                  | —                        |
 
-Features whose facade no use case calls (server actions may still call them): `cost-bearers`, `handlungsbedarf`, `holiday-plans`, `kostentraeger-export`, `pools`, `schools`, `workshops`.
+Features whose facade no use case calls (server actions may still call them): `cost-bearers`, `handlungsbedarf`, `health-check`, `holiday-plans`, `kostentraeger-export`, `pools`, `schools`, `workshops`.

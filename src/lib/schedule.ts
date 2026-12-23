@@ -217,3 +217,15 @@ export function resolveRangeDays(
   }
   return out;
 }
+
+/** Whether any date of the range (inclusive) has a block. */
+export function hasBlocksInRange<B extends { startTime: string | null }>(
+  versions: PlanVersion<B>[],
+  days: DayOverride<B>[],
+  fromIso: string,
+  toIso: string,
+): boolean {
+  return eachIsoDate(fromIso, toIso).some(
+    (date) => resolveDay(versions, days, date).blocks.length > 0,
+  );
+}

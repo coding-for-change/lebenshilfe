@@ -1,7 +1,9 @@
 import "server-only";
 
 import { EventType } from "@/generated/prisma";
+import { ENTRY_ORDER } from "@/lib/list-order";
 import { prisma, type Db } from "@/lib/prisma";
+import { withoutUncheckedMatches } from "@/lib/unchecked-match";
 
 const isoToDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
@@ -24,7 +26,13 @@ export async function listVertretungenForUserAsSubstitute(
         },
       },
     },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    // The start page shows a day's Vertretungen in this order.
+    orderBy: [
+      { date: "asc" },
+      { startTime: "asc" },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
   });
 }
 
@@ -33,13 +41,17 @@ export async function listVertretungenForUserAsSubstitute(
  * name), in a range (inclusive): the live work entries linked to their
  * request. The entry is the only record of such a Vertretung; nothing is
  * planned for it. Of one person, or of some children.
+ *
+ * Of one person, a child their typed name was matched to is left out until
+ * an admin has checked the match: until then they see the request as open,
+ * like one whose name matched no child (decided 2026-12-23).
  */
 export async function listReportedVertretungen(
   of: { userId: string } | { childIds: string[] },
   from: Date,
   to: Date,
 ) {
-  return prisma.event.findMany({
+  const entries = await prisma.event.findMany({
     where: {
       ...("userId" in of
         ? { userId: of.userId, childId: { not: null } }
@@ -68,8 +80,9 @@ export async function listReportedVertretungen(
         },
       },
     },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }],
+    orderBy: ENTRY_ORDER,
   });
+  return "userId" in of ? withoutUncheckedMatches(prisma, entries) : entries;
 }
 
 /** A child's Vertretungen on some dates, or from a date on. */
@@ -90,7 +103,12 @@ export async function listVertretungenOfChild(
       replacedProfile: { select: { name: true } },
       substituteProfile: { select: { name: true } },
     },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }, { createdAt: "asc" }],
+    orderBy: [
+      { date: "asc" },
+      { startTime: "asc" },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
   });
 }
 

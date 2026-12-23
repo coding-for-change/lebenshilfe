@@ -451,6 +451,23 @@ describeDb("children: plan", () => {
       vi.setSystemTime(new Date("2026-11-18T11:00:00.000Z"));
     });
 
+    it("keeps no Tandem flag: the migrated table has only the block's columns (#453)", async () => {
+      const columns = await prisma.$queryRaw<{ name: string }[]>`
+        SELECT COLUMN_NAME AS name
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'child_assignment'`;
+
+      expect(columns.map((c) => c.name).sort()).toEqual([
+        "childId",
+        "createdAt",
+        "endTime",
+        "id",
+        "profileId",
+        "startTime",
+        "weekday",
+      ]);
+    });
+
     async function fixture() {
       const f = await planFixture();
       await assign(f.child.id, f.profile.id, 2);

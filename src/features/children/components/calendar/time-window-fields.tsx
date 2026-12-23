@@ -8,8 +8,7 @@ import type { Span } from "@/lib/calendar-fill";
 
 /** A time as the server takes it; both null = the whole time. */
 export type TimeWindowValue =
-  | { startTime: null; endTime: null }
-  | { startTime: string; endTime: string };
+  { startTime: null; endTime: null } | { startTime: string; endTime: string };
 
 /**
  * The state of a "whole time, or from–to" choice. `initial` null = whole;

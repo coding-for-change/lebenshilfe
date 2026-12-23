@@ -2,6 +2,7 @@ import "server-only";
 
 import { prisma, type Db } from "@/lib/prisma";
 import { PendingVertretungStatus, type Prisma } from "@/generated/prisma";
+import { CHILD_NAME_ORDER, HOLIDAY_ORDER } from "@/lib/list-order";
 
 export type ChildWithRelations = Prisma.ChildGetPayload<{
   include: {
@@ -19,44 +20,64 @@ export type ChildWithRelations = Prisma.ChildGetPayload<{
   };
 }>;
 
+/** Rows of a weekday plan by weekday and time, then the one made first. */
+const BLOCK_ORDER = [{ startTime: "asc" }, { id: "asc" }] as const satisfies {
+  startTime?: "asc";
+  id?: "asc";
+}[];
+
+const PLAN_ORDER = [
+  { validFrom: "asc" },
+  { weekday: "asc" },
+  { createdAt: "asc" },
+  { id: "asc" },
+] satisfies Prisma.SchedulePlanOrderByWithRelationInput[];
+
+// Each list in a fixed order. The child's calendar shows a day's Vertretung
+// blocks in this order and names the substitute of the first one.
 const childInclude = {
   kostentraeger: true,
   school: {
     include: {
-      holidayPlan: { include: { holidays: { orderBy: { startDate: "asc" } } } },
+      holidayPlan: { include: { holidays: { orderBy: HOLIDAY_ORDER } } },
     },
   },
   pool: true,
   // Zuweisungen: versions per Schulbegleiter and weekday + dates changed for
   // one of them.
   assignmentPlans: {
-    include: { blocks: { orderBy: { startTime: "asc" } }, profile: true },
-    orderBy: [{ validFrom: "asc" }, { weekday: "asc" }],
+    include: { blocks: { orderBy: BLOCK_ORDER }, profile: true },
+    orderBy: PLAN_ORDER,
   },
   assignmentDays: {
-    include: { blocks: { orderBy: { startTime: "asc" } }, profile: true },
-    orderBy: { date: "asc" },
+    include: { blocks: { orderBy: BLOCK_ORDER }, profile: true },
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   },
   // Stundenplan: versions per weekday + days changed individually.
   schedulePlans: {
-    include: { blocks: { orderBy: { startTime: "asc" } } },
-    orderBy: [{ validFrom: "asc" }, { weekday: "asc" }],
+    include: { blocks: { orderBy: BLOCK_ORDER } },
+    orderBy: PLAN_ORDER,
   },
   scheduleDays: {
-    include: { blocks: { orderBy: { startTime: "asc" } } },
+    include: { blocks: { orderBy: BLOCK_ORDER } },
     orderBy: { date: "asc" },
   },
-  absences: true,
+  absences: { orderBy: { date: "asc" } },
   vertretungen: {
     include: { substituteProfile: true, replacedProfile: true },
-    orderBy: [{ date: "asc" }, { startTime: "asc" }, { createdAt: "asc" }],
+    orderBy: [
+      { date: "asc" },
+      { startTime: "asc" },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
   },
 } satisfies Prisma.ChildInclude;
 
 export async function listChildren(): Promise<ChildWithRelations[]> {
   return prisma.child.findMany({
     include: childInclude,
-    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+    orderBy: CHILD_NAME_ORDER,
   });
 }
 

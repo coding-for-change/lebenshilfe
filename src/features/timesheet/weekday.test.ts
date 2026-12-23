@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { runInTimeZone } from "../../../tests/time-zone";
 import {
   childIdsForDate,
+  childIdsForWeekOf,
   weekStartsSundayToWeekStartsMondayDayKeyTranslation,
 } from "./weekday";
 
@@ -30,6 +31,22 @@ const TIME_ZONES = ["America/New_York", "Pacific/Kiritimati"] as const;
 describe("weekday helpers", () => {
   describe.each(TIME_ZONES)("with the process set to %s", (timeZone) => {
     runInTimeZone(timeZone);
+
+    it("returns the children of the date's week, from Monday to Sunday", () => {
+      const assigned = {
+        "2026-11-01": ["week-before"],
+        "2026-11-02": ["monday"],
+        "2026-11-08": ["sunday"],
+        "2026-11-09": ["week-after"],
+      };
+      for (const offset of [0, 3, 6]) {
+        expect(childIdsForWeekOf(assigned, novemberDay(offset))).toEqual([
+          "monday",
+          "sunday",
+        ]);
+      }
+      expect(childIdsForWeekOf(assigned, new Date(NaN))).toEqual([]);
+    });
 
     it("returns the children of the date, read in UTC, from midnight to the end of the day", () => {
       const assigned = {

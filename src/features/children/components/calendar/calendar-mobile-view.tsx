@@ -64,9 +64,7 @@ type Props = {
 };
 
 type ScheduleSheetState =
-  | { mode: "create" }
-  | { mode: "edit"; schedule: SerializedSchedule }
-  | null;
+  { mode: "create" } | { mode: "edit"; schedule: SerializedSchedule } | null;
 
 /**
  * The mobile counterpart of the 7-day drag grid: a week strip + a single-day

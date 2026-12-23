@@ -353,15 +353,27 @@ export function NewEntrySheet({
   // While that date is still the day the form opened on, a hint at the field
   // says it is no longer today. Another day the user picked gets no hint.
   const [openedOn, setOpenedOn] = useState(todayIso);
+  // Whether the user changed a field since the form opened (the form's change
+  // events). What the form fills in itself doesn't count.
+  const [edited, setEdited] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
   if (wasOpen !== open) {
     setWasOpen(open);
-    if (open) setOpenedOn(todayIso);
+    if (open) {
+      setOpenedOn(todayIso);
+      setEdited(false);
+    }
   }
   const dateHint =
     date === openedOn && todayIso > openedOn
       ? staleDateHint(date, todayIso)
       : null;
+
+  // Each opening starts afresh (below), so closing the form loses what was
+  // entered. While there is something, a tap outside the sheet doesn't close
+  // it, also on iPhones, where such a tap closes it since Radix Dialog 1.3
+  // (#619). The close button, "Abbrechen" and Escape still close it.
+  const hasInput = edited || type !== EventType.WORK || workVariant !== "OWN";
 
   // Whenever the day's assigned children change (open, date change, or
   // the underlying data updates), preselect the only one if applicable
@@ -754,6 +766,9 @@ export function NewEntrySheet({
           side="bottom"
           className="max-h-[92dvh] overflow-x-hidden overflow-y-auto rounded-t-2xl sm:inset-y-0 sm:my-auto sm:h-fit sm:mx-auto sm:max-h-[85dvh] sm:max-w-lg sm:rounded-2xl"
           onOpenAutoFocus={(e) => e.preventDefault()}
+          onInteractOutside={(e) => {
+            if (hasInput) e.preventDefault();
+          }}
         >
           <SheetHeader>
             <SheetTitle>Neuer Eintrag</SheetTitle>
@@ -767,6 +782,7 @@ export function NewEntrySheet({
             // incomplete date is refused with our own message instead of the
             // browser's.
             noValidate
+            onChange={() => setEdited(true)}
             onSubmit={(e) => {
               e.preventDefault();
               if (!canProceed || submitting) return;

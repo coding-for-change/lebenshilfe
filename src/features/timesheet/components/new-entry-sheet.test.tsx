@@ -2253,3 +2253,148 @@ describe("NewEntrySheet for pool work on a day the pool's school is off", () => 
     expect(saveButton()).toBeEnabled();
   });
 });
+
+// A tap on the dimmed area above the sheet closes it, as a tap outside any
+// dialog does; since Radix Dialog 1.3 also on iPhones (#619). Each opening
+// starts afresh, so once something is entered such a tap keeps the form open.
+
+/** The dimmed area around the sheet, where a tap outside it lands. */
+function dimmedArea() {
+  const overlay = document.querySelector<HTMLElement>(
+    '[data-slot="sheet-overlay"]',
+  );
+  if (!overlay) throw new Error("The sheet's dimmed area is not shown.");
+  return overlay;
+}
+
+/**
+ * Taps outside the sheet and lets Radix handle the tap: it starts listening a
+ * task after the sheet opens, and closes the sheet in a task after the tap.
+ */
+async function tapOutside(user: ReturnType<typeof userEvent.setup>) {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  await user.click(dimmedArea());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+}
+
+describe("NewEntrySheet: a tap outside the sheet", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("closes the form while nothing is entered", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+
+    await tapOutside(user);
+
+    expect(sheet.onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("keeps the form open with what was typed", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    setTime("Start", "07:30");
+    await user.type(screen.getByLabelText("Notiz (optional)"), "Ausflug");
+
+    await tapOutside(user);
+
+    expect(sheet.onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Neuer Eintrag" })).toBeVisible();
+    expect(screen.getByLabelText(/^Start/)).toHaveValue("07:30");
+    expect(screen.getByLabelText("Notiz (optional)")).toHaveValue("Ausflug");
+  });
+
+  it("keeps the form open once another date is picked", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    const date = sheet.openOn(TUESDAY);
+    fireEvent.change(date, { target: { value: "2026-11-30" } });
+
+    await tapOutside(user);
+
+    expect(sheet.onOpenChange).not.toHaveBeenCalled();
+    expect(date).toHaveValue("2026-11-30");
+  });
+
+  it("keeps the form open once a child is picked", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      assignedChildren: [CHILD, TOM],
+      assignmentsByWeekday: {
+        ...emptyAssignmentsByWeekday(),
+        tue: [CHILD.id, TOM.id],
+      },
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("checkbox", { name: "Tom Testkind" }));
+
+    await tapOutside(user);
+
+    expect(sheet.onOpenChange).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("checkbox", { name: "Tom Testkind" }),
+    ).toBeChecked();
+  });
+
+  it("keeps the form open on another kind of entry", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Krank" }));
+
+    await tapOutside(user);
+    expect(sheet.onOpenChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Arbeit" }));
+    await user.click(screen.getByRole("button", { name: "Indirekt" }));
+
+    await tapOutside(user);
+    expect(sheet.onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("closes the form again once it is back on direct work with nothing typed", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Krank" }));
+    await user.click(screen.getByRole("button", { name: "Arbeit" }));
+
+    await tapOutside(user);
+
+    expect(sheet.onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("still closes with Abbrechen and with the close button while something is entered", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    await user.type(screen.getByLabelText("Notiz (optional)"), "Ausflug");
+
+    await user.click(screen.getByRole("button", { name: "Abbrechen" }));
+    expect(sheet.onOpenChange).toHaveBeenCalledTimes(1);
+    expect(sheet.onOpenChange).toHaveBeenLastCalledWith(false);
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(sheet.onOpenChange).toHaveBeenCalledTimes(2);
+    expect(sheet.onOpenChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("closes a reopened form again on a tap outside, as it starts empty", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    await user.type(screen.getByLabelText("Notiz (optional)"), "Ausflug");
+    await user.click(screen.getByRole("button", { name: "Abbrechen" }));
+    sheet.close();
+    sheet.onOpenChange.mockClear();
+
+    sheet.openOn(TUESDAY);
+    expect(screen.getByLabelText("Notiz (optional)")).toHaveValue("");
+    await tapOutside(user);
+
+    expect(sheet.onOpenChange).toHaveBeenCalledWith(false);
+  });
+});

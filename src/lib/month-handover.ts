@@ -87,9 +87,7 @@ export function runInHandOverTransaction<T>(
  * or neither (an own sick day, or an entry whose child is gone).
  */
 export type OwnEntryPlace =
-  | { childIds: string[] }
-  | { poolId: string }
-  | { nowhere: true };
+  { childIds: string[] } | { poolId: string } | { nowhere: true };
 
 /**
  * The id of the Schulbegleiter's profile: one, or none for a person without

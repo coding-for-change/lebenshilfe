@@ -81,6 +81,9 @@ export function ConfirmChangesDialog({
       next ? events.map((e) => ({ id: e.id, version: e.version })) : null,
     );
   };
+  // The pad says how many entries the signature covers: those kept at
+  // "Signieren", not the list as the page loaded it since.
+  const signedCount = signing?.length ?? events.length;
   const [submitting, setSubmitting] = useState(false);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
 
@@ -258,7 +261,7 @@ export function ConfirmChangesDialog({
         open={signOpen}
         onOpenChange={setSignOpen}
         title="Änderungen signieren"
-        subtitle="Mit Ihrer Unterschrift bestätigen Sie die aufgeführten Einträge."
+        subtitle={`Mit Ihrer Unterschrift bestätigen Sie ${signedCount === 1 ? "einen Eintrag" : `${signedCount} Einträge`}.`}
         signerLabel={signerLabel}
         onConfirm={handleSign}
         submitting={submitting}

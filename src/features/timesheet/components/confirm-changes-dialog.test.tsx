@@ -148,11 +148,16 @@ describe("ConfirmChangesDialog", () => {
     );
   });
 
-  it("speaks of one entry in the singular", () => {
+  it("speaks of one entry in the singular", async () => {
+    const user = userEvent.setup();
     renderDialog([CORRECTION]);
 
     expect(confirmDialog()).toHaveAccessibleDescription(
       "Ein Eintrag wurde von der Verwaltung erstellt, geändert oder wiederhergestellt. Bitte prüfen und signieren Sie ihn, um ihn zu bestätigen.",
+    );
+    await user.click(screen.getByRole("button", { name: "Signieren" }));
+    expect(signatureDialog()).toHaveAccessibleDescription(
+      "Mit Ihrer Unterschrift bestätigen Sie einen Eintrag.",
     );
   });
 
@@ -161,8 +166,10 @@ describe("ConfirmChangesDialog", () => {
     const { onConfirmed, onLater } = renderDialog();
 
     await user.click(screen.getByRole("button", { name: "Signieren" }));
+    // The pad says how many entries the signature covers, as the hand-over's
+    // pad shows its totals.
     expect(signatureDialog()).toHaveAccessibleDescription(
-      "Mit Ihrer Unterschrift bestätigen Sie die aufgeführten Einträge.",
+      "Mit Ihrer Unterschrift bestätigen Sie 2 Einträge.",
     );
     expect(
       within(signatureDialog()).getByText("Testperson Eins (Mitarbeiter)"),
@@ -315,6 +322,39 @@ describe("ConfirmChangesDialog while the page loads its data again", () => {
     await waitFor(() => expect(confirmWorkEvents).toHaveBeenCalledTimes(1));
     return { user };
   }
+
+  it.each([
+    {
+      shown: [CORRECTION],
+      reloaded: [CORRECTION, INDIRECT],
+      subtitle: "Mit Ihrer Unterschrift bestätigen Sie einen Eintrag.",
+    },
+    {
+      shown: [CORRECTION, INDIRECT],
+      reloaded: [CORRECTION],
+      subtitle: "Mit Ihrer Unterschrift bestätigen Sie 2 Einträge.",
+    },
+  ])(
+    "counts on the pad the entries shown at Signieren ($shown.length), not those the page loaded since ($reloaded.length)",
+    async ({ shown, reloaded, subtitle }) => {
+      const user = userEvent.setup();
+      const view = render(dialog(shown));
+      await user.click(screen.getByRole("button", { name: "Signieren" }));
+      expect(signatureDialog()).toHaveAccessibleDescription(subtitle);
+
+      view.rerender(dialog(reloaded));
+
+      // The list behind the pad (hidden from assistive technology while the
+      // pad is open) shows what the page loaded since.
+      const list = screen
+        .getByRole("heading", { name: "Änderungen bestätigen", hidden: true })
+        .closest<HTMLElement>('[role="dialog"]');
+      expect(
+        within(list!).getAllByRole("listitem", { hidden: true }),
+      ).toHaveLength(reloaded.length);
+      expect(signatureDialog()).toHaveAccessibleDescription(subtitle);
+    },
+  );
 
   it("signs only the entries shown, not one an admin added while the pad was open", async () => {
     await signWhileReloaded([CORRECTION], [CORRECTION, INDIRECT]);

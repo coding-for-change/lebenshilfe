@@ -156,9 +156,12 @@ describeDb("children: a Stundenplan change and the Vertretungen", () => {
     ]);
   });
 
-  // A block moved to another weekday leaves the old one: its upcoming
-  // Vertretungen lose the block, like when it is deleted.
-  it("updates the Vertretungen of both weekdays when a block moves to another weekday", async () => {
+  // A saved block keeps its weekday, so a change rewrites the Vertretungen
+  // of one weekday only: the calendar never moves a block to another day,
+  // an admin deletes it and creates it on the other day. Before, a change
+  // that named another weekday moved the block and rewrote the upcoming
+  // Vertretungen of both weekdays.
+  it("refuses to move a block to another weekday, and leaves the Vertretungen of both weekdays alone", async () => {
     const { child, monday, substitute } = await mondayChild([NEXT_MONDAY]);
     await createVertretung(child.id, substitute.id, {
       date: NEXT_TUESDAY,
@@ -166,20 +169,26 @@ describeDb("children: a Stundenplan change and the Vertretungen", () => {
       endTime: "23:59",
     });
     actAs(admin);
+    const before = await databaseSnapshot();
 
-    ok(
+    expect(
       await updateScheduleAction(monday.id, {
         weekday: 1,
         startTime: "09:00",
         endTime: "13:00",
       }),
-    );
+    ).toEqual({
+      ok: false,
+      error:
+        "Der Wochentag lässt sich nicht ändern. Bitte den Eintrag löschen und am neuen Tag neu anlegen.",
+    });
 
+    expect(await databaseSnapshot()).toEqual(before);
     expect(await vertretungBlocks(child.id, NEXT_MONDAY)).toEqual([
-      [substitute.id, "00:00", "23:59"],
+      [substitute.id, "08:00", "12:00"],
     ]);
     expect(await vertretungBlocks(child.id, NEXT_TUESDAY)).toEqual([
-      [substitute.id, "09:00", "13:00"],
+      [substitute.id, "00:00", "23:59"],
     ]);
   });
 

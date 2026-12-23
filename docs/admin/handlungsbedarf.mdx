@@ -1,14 +1,23 @@
 ---
 title: "Handlungsbedarf"
-description: "Krankheitsfälle und weitere Fälle eines Zeitraums prüfen, offene Vertretungs-Anträge zuordnen oder ablehnen"
+description: "Krankheitsfälle und weitere Fälle eines Zeitraums prüfen, Zuordnungen bestätigen, offene Vertretungs-Anträge zuordnen oder ablehnen"
 ---
 
 import { VideoPlaceholder } from "/snippets/loom.mdx";
 
 Unter [**Handlungsbedarf**](https://lebenshilfe.codingforchange.com/admin/handlungsbedarf)
-sammeln sich „Vertretungs-Anträge, die noch einem Kind zugeordnet werden müssen." Diese
-entstehen, wenn eine Schulbegleitung eine Vertretung mit einem Namen erfasst, der sich
-nicht **eindeutig** einem Kind zuordnen lässt.
+sammeln sich die Einträge, die Schulbegleitungen mit einem eingegebenen Kindernamen erfasst
+haben – Vertretungen und indirekte Leistungen für ein Kind, das nicht für sie geplant ist:
+
+- Passt der Name genau zu einem Kind, ist der Eintrag diesem Kind schon zugeordnet und steht
+  unter **Zu prüfen**.
+- Passt er zu keinem oder zu mehreren Kindern, steht er als offener Antrag unter
+  **Vertretungs-Anträge** oder **Indirekte Leistungen** und wartet darauf, dass Sie ihn
+  zuordnen.
+
+Die Schulbegleitung sieht in beiden Fällen dasselbe: ihren Eintrag mit dem eingegebenen
+Namen und „Erfasst, die Verwaltung prüft". Erst wenn Sie ihn bestätigen oder zuordnen,
+erscheint er bei ihr mit dem Kind.
 
 <Frame caption="Offene Vertretungs-Anträge im Handlungsbedarf">
   <img src="/images/admin/handlungsbedarf.png" alt="Handlungsbedarf" />
@@ -162,6 +171,34 @@ Sie prüfen können, ob beide tatsächlich gleichzeitig beim Kind waren.
   ist nichts weiter zu tun. Ein Abhaken als „geprüft" gibt es noch nicht.
 </Note>
 
+## Zu prüfen: Zuordnungen bestätigen
+
+Unter **Zu prüfen** steht jeder Eintrag, dessen eingegebener Name genau zu einem Kind
+passte: die Schulbegleitung, ob Vertretung oder indirekte Leistung, der eingegebene Name,
+das zugeordnete Kind, Datum und Zeiten. Der Eintrag ist schon gespeichert und wird
+abgerechnet, wie vorher bei einer eindeutigen Zuordnung.
+
+<Steps>
+  <Step title="Prüfen">
+    Prüfen Sie, ob das Kind stimmt.
+  </Step>
+  <Step title="Bestätigen">
+    Klicken Sie in der Zeile auf **Geprüft**, oder auf **Alle als geprüft markieren**. Es
+    erscheint zum Beispiel „2 Einträge als geprüft markiert." Ab jetzt sieht die
+    Schulbegleitung die Vertretung mit dem Kind, und sie kann den Monat übergeben.
+  </Step>
+</Steps>
+
+Stimmt die Zuordnung nicht, korrigieren oder löschen Sie den Eintrag wie jeden anderen,
+oder bitten Sie die Schulbegleitung, ihn zu löschen und neu zu erfassen. Ein Ablehnen direkt
+unter **Zu prüfen** gibt es noch nicht.
+
+<Note>
+  Hat das Kind an dem Tag keine Schule, oder hat die Schulbegleitung für das Kind zu dieser
+  Zeit schon einen Eintrag, wird der Name nicht zugeordnet. Der Eintrag steht dann als
+  offener Antrag bei den Vertretungs-Anträgen bzw. indirekten Leistungen.
+</Note>
+
 ## Einen Antrag zuordnen
 
 Die Tabelle zeigt pro Antrag die Spalten **Schulbegleiter**, **Eingegebener Name**,
@@ -188,8 +225,9 @@ Die Tabelle zeigt pro Antrag die Spalten **Schulbegleiter**, **Eingegebener Name
 
 ## Anträge und die Übergabe des Monats
 
-Solange ein Vertretungs- oder Indirekt-Antrag offen ist, kann die Schulbegleitung den
-Monat, in dem sein Tag liegt, nicht an die Lehrkraft übergeben. Die Lehrkraft unterschreibt
+Solange ein Vertretungs- oder Indirekt-Antrag offen ist oder ein Eintrag unter **Zu
+prüfen** steht, kann die Schulbegleitung den Monat, in dem sein Tag liegt, nicht an die
+Lehrkraft übergeben. Die Lehrkraft unterschreibt
 die Summe des Monats, und ein zugeordneter Antrag wird zu einem unterschriebenen Eintrag an
 seinem Tag. Bearbeiten Sie offene Anträge daher zügig, besonders zum Monatsende.
 

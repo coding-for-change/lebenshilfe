@@ -31,6 +31,8 @@ const NEXT_MON = "2026-11-09";
 const WEEK = { from: dateOnly(MON), to: dateOnly("2026-11-08") };
 /** Monday 2 to Sunday 15 November 2026. */
 const TWO_WEEKS = { from: dateOnly(MON), to: dateOnly("2026-11-15") };
+/** Tuesday 27 October to Monday 2 November 2026: it ends on MON. */
+const WEEK_ENDING_MON = { from: dateOnly("2026-10-27"), to: dateOnly(MON) };
 
 /** A Schulbegleiter's sick day, as the app stores it: all day, no child. */
 function sickDay(userId: string, date: string) {
@@ -139,6 +141,24 @@ describeDb(
           ["SB_SICK_NO_SUBSTITUTE", NEXT_MON, "Mia Beispiel"],
           ["CHILD_ABSENT_INFO", MON, "Mia Beispiel"],
         ]);
+      });
+
+      it("skips a holiday that begins on the last day of the period", async () => {
+        const { user, profile } = await createSchoolAssistant();
+        // Mia's holidays begin on MON, the period's last day, and go on after it.
+        const beginsMonday = await schoolWithHoliday(MON, "2026-11-06");
+        // Ben's school has no holiday plan.
+        const noPlan = await createSchool();
+        const mia = await child("Mia", "Beispiel", beginsMonday.id);
+        const ben = await child("Ben", "Muster", noPlan.id);
+        for (const c of [mia, ben]) await assign(c.id, profile.id, 0);
+        await sickDay(user.id, MON);
+
+        expect(
+          summary(
+            await HandlungsbedarfFacade.listKrankheitFlags(WEEK_ENDING_MON),
+          ),
+        ).toEqual([["SB_SICK_NO_SUBSTITUTE", MON, "Ben Muster"]]);
       });
     });
 

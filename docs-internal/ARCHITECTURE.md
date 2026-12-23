@@ -29,7 +29,7 @@ You must strictly adhere to these four layers. Imports may only flow downward.
 ```text
 src/
 ├── app/                  # ROUTING: Pages, Layouts, and API Route handlers.
-│   ├── api/              # External-only endpoints (Webhooks, etc.).
+│   ├── api/              # External-only endpoints: Better Auth (auth/), the health check (health/).
 │   └── (routes)/         # UI Routes. Minimal logic. Calls Use Cases/Facades.
 ├── use-cases/            # GLOBAL ORCHESTRATORS: Cross-feature logic.
 ├── features/             # BOUNDED CONTEXTS: Domain-specific modules.
@@ -136,6 +136,18 @@ What the server writes to its output reaches the log collector. It says what hap
   - In development the console is not guarded and the terminal shows full errors, for debugging with seed data.
   - A stack frame's function name comes from the code, but can be data where code names a function from it.
 - **In the browser** the logger writes to the browser's console only, on the person's own device; the formatters and the console guard apply on the server.
+
+## Health check (`src/app/api/health/route.ts`)
+
+The container healthcheck asks `GET /api/health` whether the app can reach its database.
+
+- **The answer.** `200` with the body `ok` when one trivial query (`SELECT 1`) through the app's Prisma client answers within 3 seconds, `503` with `error` otherwise. Nothing else: no error text, version or timing. `HEAD` gets the same status without a body (Next.js answers it with `GET`).
+- **Layers.** Only feature services may import `@/lib/prisma` (see "What lint enforces"), so the query is the service `pingDatabase` of the feature `health-check`, and `HealthCheckFacade.isDatabaseReachable()` holds the timeout and the log lines. The route turns its yes or no into the response.
+- **The timeout.** A Prisma query can't be cancelled, so the facade races it against a 3-second timer (`DATABASE_CHECK_TIMEOUT_MS`) and clears the timer when the query wins. A query that answers after the timer is ignored, and its late failure is handled, never an unhandled rejection; it keeps its pooled connection until the database answers or Prisma gives up.
+- **Never cached.** `export const dynamic = "force-dynamic"` keeps `next build` from prerendering the route, and every answer has `Cache-Control: no-store`.
+- **No login, no rate limit.** `src/proxy.ts` does not run on `/api` (its matcher; `src/proxy.test.ts` checks `/api/health`), and the route reads no session. Better Auth's rate limits count only requests to its own endpoints under `/api/auth`, so the healthcheck neither counts against them nor is limited by them.
+- **Logs.** A failure is logged as `[health-check] the database check failed` with the error as every error is written (see "Server logs": name and code, never the message, which for Prisma names the database host), or as `[health-check] the database did not answer in time` with `timeoutMs`. A healthy answer writes nothing.
+- **Tests.** `src/app/api/health/route.test.ts` runs route, facade and service with the Prisma call mocked (an error, a hang, a late failure, a real client that can't connect); `tests/db/health-check.test.ts` answers against the test database.
 
 ## What lint enforces
 

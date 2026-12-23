@@ -298,6 +298,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** Nothing typed is lost, and the user notices the date before saving.
 - **Status:** Built in [#388].
 
+### A tap outside "Neuer Eintrag" closes it only while nothing is entered
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** A tap or click outside the Schulbegleiter's "Neuer Eintrag" form, on the dimmed area, closes it only while nothing is entered. Once the user has changed a field (date, times, child, name, note) or picked another kind of entry than "Arbeit" and "Direkt", such a tap does nothing, and the form keeps what was entered. The close button, "Abbrechen" and Escape still close it, and the next opening starts afresh, as before. (The admin wizards ignore such a tap only while they save.)
+- **Why:** Each opening of the form starts afresh, so a tap that closes it loses what was typed. Since Radix Dialog 1.3, which came with the dependency update in [#619], such a tap closes the form on iPhones too, where it often did nothing before. A Schulbegleiter who taps above the form, for example to hide the keyboard, would lose the entry.
+- **Status:** Built in [#619].
+
 ### Names and notes hold at most 191 characters
 
 - **Date:** 2026-12-21 (decided by the developer)

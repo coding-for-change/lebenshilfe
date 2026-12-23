@@ -11,7 +11,7 @@ import {
   BasicInfoStepSchema,
   parseWeeklyHours,
   VertragStepSchema,
-  WEEKLY_HOURS_INVALID,
+  weeklyHoursError,
   type CreateSchoolAssistantInput,
 } from "../schemas";
 import { StepBasicInfo } from "./steps/step-basic-info";
@@ -49,7 +49,8 @@ const EMPTY_FORM = (workshops: WorkshopOption[]): WizardFormState => ({
 
 /**
  * What the wizard sends. Only for a form whose hours step passed
- * validateStep(1), which refuses hours that are not a number (#436).
+ * validateStep(1), which refuses hours that are not a number (#436) or have
+ * more than two decimals.
  */
 function buildSubmitInput(value: WizardFormState): CreateSchoolAssistantInput {
   return {
@@ -110,9 +111,8 @@ export function SchoolAssistantWizard({
     }
 
     if (current === 1) {
-      if (parseWeeklyHours(form.weeklyHours) === undefined) {
-        return { weeklyHours: WEEKLY_HOURS_INVALID };
-      }
+      const hoursError = weeklyHoursError(form.weeklyHours);
+      if (hoursError !== undefined) return { weeklyHours: hoursError };
       const submit = buildSubmitInput(form);
       const result = VertragStepSchema.safeParse({
         leosOne: submit.leosOne,

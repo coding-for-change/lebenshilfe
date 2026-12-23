@@ -8,7 +8,7 @@ import { updateSchoolAssistantAction } from "../actions";
 import {
   lacksZvNote,
   parseWeeklyHours,
-  WEEKLY_HOURS_INVALID,
+  weeklyHoursError,
   ZV_NOTE_REQUIRED,
   type UpdateSchoolAssistantInput,
 } from "../schemas";
@@ -59,16 +59,15 @@ export type DetailFormErrors = {
 };
 
 /**
- * What keeps the form from being saved, the same rules the server checks:
- * hours that are not a number (#436), and "ZV neu nach Bescheid" without a
- * note (#434). The ZV rule counts only when the switch or the note changed,
- * as on the server.
+ * What keeps the form from being saved: hours that are not a number (#436)
+ * or have more than two decimals, which can't be stored exactly, and "ZV neu
+ * nach Bescheid" without a note (#434). The ZV rule is the server's, and
+ * counts only when the switch or the note changed, as there.
  */
 function validate(base: DetailFormState, next: DetailFormState) {
   const errors: DetailFormErrors = {};
-  if (parseWeeklyHours(next.weeklyHours) === undefined) {
-    errors.weeklyHours = WEEKLY_HOURS_INVALID;
-  }
+  const hoursError = weeklyHoursError(next.weeklyHours);
+  if (hoursError !== undefined) errors.weeklyHours = hoursError;
   const zvChanged =
     next.zvNeuNachBescheid !== base.zvNeuNachBescheid ||
     next.zvNeuNote.trim() !== base.zvNeuNote.trim();
@@ -100,7 +99,7 @@ function diff(
   if (next.leosOne !== base.leosOne) patch.leosOne = next.leosOne;
   if (next.outlook !== base.outlook) patch.outlook = next.outlook;
 
-  // Hours that are not a number are never sent; validate() refuses them.
+  // Hours the form can't read are never sent; validate() refuses them.
   const baseHours = parseWeeklyHours(base.weeklyHours);
   const nextHours = parseWeeklyHours(next.weeklyHours);
   if (nextHours !== undefined && baseHours !== nextHours) {

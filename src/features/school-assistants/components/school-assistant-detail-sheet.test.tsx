@@ -25,6 +25,8 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const WEEKLY_HOURS_INVALID =
   "Die Stunden pro Woche müssen eine Zahl sein, z. B. 20 oder 12,5.";
+const WEEKLY_HOURS_TOO_PRECISE =
+  "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.";
 const ZV_NOTE_REQUIRED =
   "Notiz erforderlich, wenn ZV neu nach Bescheid aktiv ist.";
 
@@ -98,6 +100,22 @@ describe("SchoolAssistantDetailSheet", () => {
     expect(hours).toHaveValue("2o");
     expect(hours).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByText(WEEKLY_HOURS_INVALID)).toBeInTheDocument();
+  });
+
+  // A third decimal can't be stored exactly: "7,125" would be saved as 7,13.
+  it("keeps the hours and asks for at most two decimals", async () => {
+    const user = userEvent.setup();
+    renderSheet({ ...PROFILE, weeklyHours: 20 });
+    const hours = screen.getByLabelText("Stunden / Woche");
+
+    await user.clear(hours);
+    await user.type(hours, "7,125");
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(updateSchoolAssistant).not.toHaveBeenCalled();
+    expect(hours).toHaveValue("7,125");
+    expect(hours).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText(WEEKLY_HOURS_TOO_PRECISE)).toBeInTheDocument();
   });
 
   it("asks for the note when ZV neu nach Bescheid is turned on without one", async () => {

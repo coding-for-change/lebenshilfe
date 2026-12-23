@@ -20,6 +20,8 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const WEEKLY_HOURS_INVALID =
   "Die Stunden pro Woche müssen eine Zahl sein, z. B. 20 oder 12,5.";
+const WEEKLY_HOURS_TOO_PRECISE =
+  "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.";
 
 import { SchoolAssistantWizard } from "./school-assistant-wizard";
 
@@ -59,6 +61,25 @@ describe("SchoolAssistantWizard: the weekly hours", () => {
       await user.click(screen.getByRole("button", { name: "Weiter" }));
 
       expect(screen.getByText(WEEKLY_HOURS_INVALID)).toBeInTheDocument();
+      expect(screen.getByLabelText(/^Stunden/)).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+    },
+  );
+
+  // Comma and point both separate the decimals; a third decimal can't be
+  // stored exactly ("7,125" would be saved as 7,13), so it is refused.
+  it.each(["7,125", "1.000", "1,000", "12.345"])(
+    "stays on the step and asks for at most two decimals for %j",
+    async (typed) => {
+      const user = await openContractStep();
+      const hours = screen.getByLabelText(/^Stunden/);
+
+      await user.type(hours, typed);
+      await user.click(screen.getByRole("button", { name: "Weiter" }));
+
+      expect(screen.getByText(WEEKLY_HOURS_TOO_PRECISE)).toBeInTheDocument();
       expect(screen.getByLabelText(/^Stunden/)).toHaveAttribute(
         "aria-invalid",
         "true",

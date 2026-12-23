@@ -82,22 +82,46 @@ const sharedRefinement = (
 
 export const WEEKLY_HOURS_INVALID =
   "Die Stunden pro Woche müssen eine Zahl sein, z. B. 20 oder 12,5.";
+export const WEEKLY_HOURS_TOO_PRECISE =
+  "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.";
 
-/** Whole hours, or hours with a decimal comma or point: "20", "12,5", "7.25". */
-const WEEKLY_HOURS_PATTERN = /^\d+(?:[.,]\d+)?$/;
+/**
+ * Whole hours, or hours with a decimal comma or point and at most two
+ * decimals: "20", "12,5", "7.25". Comma and point both separate the
+ * decimals. At most three digits before them and two after them is what the
+ * column holds (Decimal(5,2)): a third decimal would be rounded without a
+ * word, "7,125" saved as 7,13.
+ */
+const WEEKLY_HOURS_PATTERN = /^\d{1,3}(?:[.,]\d{1,2})?$/;
+
+/** A number with more than two decimals: "7,125", "1.000". */
+const TOO_MANY_DECIMALS_PATTERN = /^\d+[.,]\d{3,}$/;
 
 /**
  * The weekly hours an admin typed into the wizard or the detail sheet: null
  * for an empty field (no hours), the number for "20", "12,5" or "7.25", and
- * undefined for anything else ("12abc", "1.2.3", "abc"). Undefined is never
- * saved, neither as the number the text starts with nor as "no hours" (#436):
- * the forms refuse it with WEEKLY_HOURS_INVALID.
+ * undefined for anything else ("12abc", "1.2.3", "abc", "7,125"). Undefined
+ * is never saved, neither as the number the text starts with nor as "no
+ * hours" (#436), nor rounded: the forms refuse it with weeklyHoursError().
  */
 export function parseWeeklyHours(raw: string): number | null | undefined {
   const trimmed = raw.trim();
   if (trimmed === "") return null;
   if (!WEEKLY_HOURS_PATTERN.test(trimmed)) return undefined;
   return Number(trimmed.replace(",", "."));
+}
+
+/**
+ * Why the forms refuse the weekly hours as typed, or undefined when
+ * parseWeeklyHours() reads them: more than two decimals, which can't be
+ * stored exactly (WEEKLY_HOURS_TOO_PRECISE), or text that is not a number
+ * (WEEKLY_HOURS_INVALID).
+ */
+export function weeklyHoursError(raw: string): string | undefined {
+  if (parseWeeklyHours(raw) !== undefined) return undefined;
+  return TOO_MANY_DECIMALS_PATTERN.test(raw.trim())
+    ? WEEKLY_HOURS_TOO_PRECISE
+    : WEEKLY_HOURS_INVALID;
 }
 
 export const CreateSchulbegleiterSchema = stammdatenSchema

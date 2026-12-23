@@ -4,6 +4,9 @@ import {
   lacksZvNote,
   matchesDeletionConfirmation,
   parseWeeklyHours,
+  WEEKLY_HOURS_INVALID,
+  WEEKLY_HOURS_TOO_PRECISE,
+  weeklyHoursError,
 } from "./schemas";
 
 describe("parseWeeklyHours", () => {
@@ -13,7 +16,10 @@ describe("parseWeeklyHours", () => {
     ["20", 20],
     [" 20 ", 20],
     ["0", 0],
+    ["8", 8],
     ["12,5", 12.5],
+    ["12.5", 12.5],
+    ["0,25", 0.25],
     ["7.25", 7.25],
     ["168", 168],
   ])("reads %j as %j", (typed, hours) => {
@@ -37,6 +43,39 @@ describe("parseWeeklyHours", () => {
   ])("reads %j as not a number", (typed) => {
     expect(parseWeeklyHours(typed)).toBeUndefined();
   });
+
+  // Comma and point both separate the decimals. The column keeps two
+  // (Decimal(5,2)), so a third would be rounded without a word: "7,125"
+  // saved as 7,13. More than two decimals are refused instead.
+  it.each(["1.000", "1,000", "12.345", "7,125"])(
+    "refuses %j, with more than two decimals",
+    (typed) => {
+      expect(parseWeeklyHours(typed)).toBeUndefined();
+    },
+  );
+});
+
+describe("weeklyHoursError", () => {
+  it.each(["", "8", "12,5", "12.5", "0,25", "7.25"])(
+    "has nothing against %j",
+    (typed) => {
+      expect(weeklyHoursError(typed)).toBeUndefined();
+    },
+  );
+
+  it.each(["1.000", "1,000", "12.345", "7,125", " 7,125 "])(
+    "asks for at most two decimals in %j",
+    (typed) => {
+      expect(weeklyHoursError(typed)).toBe(WEEKLY_HOURS_TOO_PRECISE);
+    },
+  );
+
+  it.each(["abc", "12abc", "1.2.3", "12,5,0", "12,", ",5", "-4", "1e3"])(
+    "asks for a number in %j",
+    (typed) => {
+      expect(weeklyHoursError(typed)).toBe(WEEKLY_HOURS_INVALID);
+    },
+  );
 });
 
 describe("lacksZvNote", () => {

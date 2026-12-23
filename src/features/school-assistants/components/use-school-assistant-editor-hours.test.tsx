@@ -29,6 +29,8 @@ import { useSchoolAssistantEditor } from "./use-school-assistant-editor";
 
 const WEEKLY_HOURS_INVALID =
   "Die Stunden pro Woche müssen eine Zahl sein, z. B. 20 oder 12,5.";
+const WEEKLY_HOURS_TOO_PRECISE =
+  "Die Stunden pro Woche dürfen höchstens zwei Nachkommastellen haben, z. B. 7,25.";
 
 const PROFILE: SerializedProfile = {
   id: "profile-1",
@@ -52,7 +54,7 @@ describe("useSchoolAssistantEditor: hours that are not a number", () => {
     vi.clearAllMocks();
   });
 
-  it.each(["12abc", "abc", "1.2.3", "12,5h"])(
+  it.each(["12abc", "abc", "1.2.3", "12,5h", "7,125", "1.000"])(
     "does not save %j as the weekly hours",
     async (typed) => {
       const { result } = renderHook(() =>
@@ -104,4 +106,27 @@ describe("useSchoolAssistantEditor: hours that are not a number", () => {
       outlook: true,
     });
   });
+
+  // A third decimal can't be stored exactly: "7,125" would be saved as 7,13.
+  it.each(["7,125", "1.000"])(
+    "asks for at most two decimals in %j, and keeps the stored hours",
+    async (typed) => {
+      const { result } = renderHook(() =>
+        useSchoolAssistantEditor(PROFILE, WORKSHOPS),
+      );
+      act(() => result.current.update({ weeklyHours: typed }));
+
+      let saved: boolean | undefined;
+      await act(async () => {
+        saved = await result.current.save();
+      });
+
+      expect(saved).toBe(false);
+      expect(updateSchoolAssistant).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalledWith(WEEKLY_HOURS_TOO_PRECISE);
+      expect(result.current.errors).toEqual({
+        weeklyHours: WEEKLY_HOURS_TOO_PRECISE,
+      });
+    },
+  );
 });

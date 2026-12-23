@@ -913,16 +913,20 @@ describeDb("deleting a Schulbegleiter", () => {
       await ChildrenFacade.restoreWorkEventAsAdmin(admin, vertretung.id);
 
       // Both are back unsigned; their images stay, and the rows remember them.
-      expect(
-        await prisma.event.findMany({
-          where: { userId: user.id },
-          select: { signatureKey: true, previousSignatureKey: true },
-          orderBy: { createdAt: "asc" },
-        }),
-      ).toEqual([
-        { signatureKey: null, previousSignatureKey: entryKey },
-        { signatureKey: null, previousSignatureKey: legacyKey },
-      ]);
+      // Looked up by id: the two rows can be made in the same millisecond.
+      const rows = await prisma.event.findMany({
+        where: { userId: user.id },
+        select: { id: true, signatureKey: true, previousSignatureKey: true },
+      });
+      expect(new Map(rows.map(({ id, ...row }) => [id, row]))).toEqual(
+        new Map([
+          [entry.id, { signatureKey: null, previousSignatureKey: entryKey }],
+          [
+            vertretung.id,
+            { signatureKey: null, previousSignatureKey: legacyKey },
+          ],
+        ]),
+      );
       expect(bucket.keys()).toEqual([entryKey, legacyKey].sort());
 
       await SchoolAssistantsFacade.delete(

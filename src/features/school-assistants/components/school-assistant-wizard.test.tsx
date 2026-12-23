@@ -117,3 +117,40 @@ describe("SchoolAssistantWizard: the weekly hours", () => {
     );
   });
 });
+
+// The page loads its data again while the wizard is open (AutoRefresh, once a
+// minute and when the admin comes back to the page): the workshops come as a
+// new list. A half-filled wizard keeps what was typed and its step (#538).
+describe("SchoolAssistantWizard: the page loads its data again", () => {
+  const workshops = () => [
+    { id: "workshop-1", name: "Erste Hilfe", description: null },
+  ];
+  const wizard = (list: ReturnType<typeof workshops>) => (
+    <SchoolAssistantWizard
+      open
+      onOpenChange={() => {}}
+      workshops={list}
+    />
+  );
+
+  it("keeps what was typed and the step", async () => {
+    const user = userEvent.setup();
+    const view = render(wizard(workshops()));
+    await user.type(screen.getByLabelText(/^Name/), "Erika Beispiel");
+    await user.type(
+      screen.getByLabelText(/^E-Mail/),
+      "erika.beispiel@example.test",
+    );
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await user.type(screen.getByLabelText(/^Stunden/), "20");
+
+    view.rerender(wizard(workshops()));
+
+    expect(screen.getByLabelText(/^Stunden/)).toHaveValue("20");
+    await user.click(screen.getByRole("button", { name: "Zurück" }));
+    expect(screen.getByLabelText(/^Name/)).toHaveValue("Erika Beispiel");
+    expect(screen.getByLabelText(/^E-Mail/)).toHaveValue(
+      "erika.beispiel@example.test",
+    );
+  });
+});

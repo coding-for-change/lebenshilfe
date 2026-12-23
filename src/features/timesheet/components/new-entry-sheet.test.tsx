@@ -2253,3 +2253,153 @@ describe("NewEntrySheet for pool work on a day the pool's school is off", () => 
     expect(saveButton()).toBeEnabled();
   });
 });
+
+// The time recording keeps the form mounted between openings. Each opening
+// starts afresh; the times come from the Stundenplan of the form's day on
+// "Direkt", and the day's only child is picked (#538).
+describe("NewEntrySheet: each opening, and each change of the day", () => {
+  // Tuesday is weekday 1, Monday 0 (Mon = 0); Wednesday has no Stundenplan.
+  const block = (id: string, weekday: number, start: string, end: string) => ({
+    id,
+    childId: CHILD.id,
+    weekday,
+    startTime: start,
+    endTime: end,
+    createdAt: new Date("2026-08-01T00:00:00.000Z"),
+  });
+  const SCHEDULES = [
+    block("tue", 1, "08:00", "11:00"),
+    block("mon", 0, "07:00", "09:00"),
+  ];
+  const MONDAY = "2026-11-30";
+  const WEDNESDAY = "2026-12-02";
+  const start = () => screen.getByLabelText(/^Start/);
+  const end = () => screen.getByLabelText(/^Ende/);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("opens on Direkt, on the day picked in the main view, without the note of a form closed on Indirekt", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    const date = sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Indirekt" }));
+    await user.type(screen.getByLabelText("Notiz (Pflicht)"), "Elterngespräch");
+    fireEvent.change(date, { target: { value: MONDAY } });
+    sheet.close();
+
+    expect(sheet.openOn(WEDNESDAY)).toHaveValue(WEDNESDAY);
+
+    expect(screen.getByText("Kind:").parentElement).toHaveTextContent(
+      "Kind: Lina Beispielkind",
+    );
+    expect(screen.queryByLabelText("Notiz (Pflicht)")).toBeNull();
+    expect(screen.getByLabelText("Notiz (optional)")).toHaveValue("");
+  });
+
+  it("opens on work after a form closed on a sick report", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Krank" }));
+    await user.click(
+      screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
+    );
+    sheet.close();
+
+    sheet.openOn(TUESDAY);
+
+    expect(screen.getByRole("button", { name: "Direkt" })).toBeVisible();
+    expect(screen.getByText("Kind:").parentElement).toHaveTextContent(
+      "Kind: Lina Beispielkind",
+    );
+  });
+
+  it("fills in the Stundenplan's times again when the form opens again on the same day", () => {
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, { schedules: SCHEDULES });
+    sheet.openOn(TUESDAY);
+    expect(start()).toHaveValue("08:00");
+    expect(end()).toHaveValue("11:00");
+    setTime("Start", "09:15");
+    setTime("Ende", "10:45");
+    sheet.close();
+
+    sheet.openOn(TUESDAY);
+
+    expect(start()).toHaveValue("08:00");
+    expect(end()).toHaveValue("11:00");
+  });
+
+  it("fills in the Stundenplan's times again when the Schulbegleiter comes back to Direkt", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, { schedules: SCHEDULES });
+    sheet.openOn(TUESDAY);
+    setTime("Start", "09:15");
+    setTime("Ende", "10:45");
+    await user.click(screen.getByRole("button", { name: "Indirekt" }));
+    expect(start()).toHaveValue("09:15");
+
+    await user.click(screen.getByRole("button", { name: "Direkt" }));
+
+    expect(start()).toHaveValue("08:00");
+    expect(end()).toHaveValue("11:00");
+  });
+
+  it("keeps times typed on Direkt while the day stays the same", () => {
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, { schedules: SCHEDULES });
+    sheet.openOn(TUESDAY);
+
+    setTime("Start", "09:15");
+    setTime("Ende", "10:45");
+
+    expect(start()).toHaveValue("09:15");
+    expect(end()).toHaveValue("10:45");
+  });
+
+  it("fills in the Stundenplan of the day picked in the form, or 08:00–17:00 without one", () => {
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, { schedules: SCHEDULES });
+    const date = sheet.openOn(TUESDAY);
+
+    fireEvent.change(date, { target: { value: MONDAY } });
+    expect(start()).toHaveValue("07:00");
+    expect(end()).toHaveValue("09:00");
+
+    fireEvent.change(date, { target: { value: WEDNESDAY } });
+    expect(start()).toHaveValue("08:00");
+    expect(end()).toHaveValue("17:00");
+  });
+
+  it("picks the day's only child when the day changes, and drops a child the day doesn't have", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      assignedChildren: [CHILD, TOM],
+      assignmentsByWeekday: {
+        ...emptyAssignmentsByWeekday(),
+        tue: [CHILD.id, TOM.id],
+        wed: [CHILD.id],
+      },
+    });
+    const date = sheet.openOn(TUESDAY);
+    const tom = () => screen.getByRole("checkbox", { name: "Tom Testkind" });
+    const lina = () =>
+      screen.getByRole("checkbox", { name: "Lina Beispielkind" });
+    expect(tom()).not.toBeChecked();
+    expect(lina()).not.toBeChecked();
+    await user.click(tom());
+
+    fireEvent.change(date, { target: { value: WEDNESDAY } });
+    expect(screen.getByText("Kind:").parentElement).toHaveTextContent(
+      "Kind: Lina Beispielkind",
+    );
+    expect(saveButton()).toBeEnabled();
+
+    fireEvent.change(date, { target: { value: TUESDAY } });
+    expect(lina()).toBeChecked();
+    expect(tom()).not.toBeChecked();
+  });
+});

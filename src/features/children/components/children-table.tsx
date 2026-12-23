@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -68,8 +68,12 @@ export function ChildrenTable({
   // Keep the URL in sync with deep-links from other admin pages
   // (e.g. /admin/handlungsbedarf flags). Without this, navigating to
   // /admin/children?childId=…&tab=calendar a second time would not re-open
-  // the sheet because state was already initialized.
-  useEffect(() => {
+  // the sheet because state was already initialized. Adjusted while
+  // rendering, when the URL's query changes (React's pattern for adjusting
+  // state when a prop changes).
+  const [linkedParams, setLinkedParams] = useState(searchParams);
+  if (linkedParams !== searchParams) {
+    setLinkedParams(searchParams);
     const urlChildId = searchParams.get("childId");
     const urlTab = searchParams.get("tab");
     if (urlChildId && urlChildId !== openChildId) setOpenChildId(urlChildId);
@@ -79,8 +83,7 @@ export function ChildrenTable({
     ) {
       setOpenTab(urlTab);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  }
 
   // Strip the query params when the sheet is closed so a refresh doesn't
   // re-open it. `replace` (not `push`) keeps the back button clean.

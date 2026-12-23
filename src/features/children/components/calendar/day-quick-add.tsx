@@ -1,7 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Plus, Stethoscope, User, UserCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -293,18 +293,19 @@ function VertretungChip({
   onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [substituteProfileId, setSubstituteProfileId] = useState(
-    initialSubstituteProfileId,
-  );
+  // The substitute the admin picked since opening the editor, "" for an
+  // emptied field. Until they pick one, the field shows the saved substitute.
+  const [picked, setPicked] = useState<string | null>(null);
+  const substituteProfileId = picked ?? initialSubstituteProfileId;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (open) {
-      setSubstituteProfileId(initialSubstituteProfileId);
-      setError(null);
-    }
-  }, [open, initialSubstituteProfileId]);
+  // Each opening starts from the saved substitute, without an old error.
+  function openEditor() {
+    setPicked(null);
+    setError(null);
+    setOpen(true);
+  }
 
   async function handleSave() {
     // The field can be emptied: clicking the chosen person again deselects it.
@@ -337,7 +338,7 @@ function VertretungChip({
   return (
     <Popover
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => (next ? openEditor() : setOpen(false))}
     >
       <div
         className={cn(
@@ -349,7 +350,7 @@ function VertretungChip({
           <button
             type="button"
             className="min-w-0 flex-1 truncate text-left"
-            onClick={() => setOpen(true)}
+            onClick={openEditor}
           >
             {substituteUserName}
           </button>
@@ -379,7 +380,7 @@ function VertretungChip({
             <SchoolAssistantCombobox
               options={schoolAssistantOptions}
               value={substituteProfileId}
-              onChange={(id) => setSubstituteProfileId(id ?? "")}
+              onChange={(id) => setPicked(id ?? "")}
               placeholder="Wer vertritt?"
             />
           </div>

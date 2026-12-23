@@ -971,7 +971,14 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-18
 - **Decision:** The hardening stack was merged in an agreed order: each pull request only with green CI and an independent review with no red or orange (blocking) findings left, and with CI on main green before the next merge. This covered only that stack. Deploys were paused during the merge, with one deploy at the end, so that [#380] and [#387] reach production together.
 - **Why:** Each merge would otherwise have been a production deploy with migrations and visible changes.
-- **Status:** The stack was merged on 2026-12-19. Deploys are still paused; the final deploy happens together with the developer.
+- **Status:** The stack was merged on 2026-12-19 and has been deployed since. Deploys still happen only together with the developer; since [#570] the Deploy workflow enforces that (see "Production deploys only from main").
+
+### Production deploys only from main
+
+- **Date:** 2026-12-22
+- **Decision:** The developer decided four rules for production deploys. They are started by hand only (Actions, Deploy, "Run workflow"): a merge into `main` never deploys by itself. They run only from `main`: started on any other branch or on a tag, the workflow's first job fails with "Production deploys run only from main." and nothing is built, pushed or deployed. They run only when CI passed on that commit: the first job waits for the CI run (`ci.yml`) that the push of that commit to `main` started, and goes on only when the whole run succeeded, in its newest attempt; a pull request's CI on the same commit doesn't count. When CI failed, was cancelled or has not passed within 30 minutes, the run stops with "CI has not passed for …". And every deploy waits for the developer's approval in the protected GitHub environment `production`, whose branch rule allows only `main` and which admins can't bypass. So the approval request appears only once CI is green and the image is built. A deploy that waits for approval holds the deploy queue: reject it in the run if it shouldn't go live, otherwise later deploys wait behind it.
+- **Why:** The Deploy workflow put every push to `main` live at once and could be started by hand on any branch, so code that hadn't passed CI could reach production. So far production deploys ran only from `main`, by habit; these rules make GitHub enforce that, and add the CI check and the developer's approval.
+- **Status:** Built (`.github/workflows/deploy.yml`, checked by `tests/unit/deploy-workflow.test.ts`) in [#570]. The `production` environment is set up in the repository settings: branch rule `main`, the developer as required reviewer, no bypass for admins.
 
 ### Reviews and merging
 
@@ -1201,6 +1208,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#567]: https://github.com/coding-for-change/lebenshilfe/pull/567
 [#568]: https://github.com/coding-for-change/lebenshilfe/pull/568
 [#569]: https://github.com/coding-for-change/lebenshilfe/pull/569
+[#570]: https://github.com/coding-for-change/lebenshilfe/pull/570
 [#572]: https://github.com/coding-for-change/lebenshilfe/pull/572
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
 [#574]: https://github.com/coding-for-change/lebenshilfe/pull/574

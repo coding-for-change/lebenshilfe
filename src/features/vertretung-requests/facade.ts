@@ -502,6 +502,26 @@ function asSeenBySchulbegleiter(request: PendingVertretungRequest) {
 }
 
 /**
+ * The child an entry for "Zu prüfen" was saved on, as the child picker of
+ * the queues shows a child: name, school, and the regular Schulbegleiter.
+ */
+function childToCheck(child: {
+  id: string;
+  firstName: string;
+  lastName: string;
+  school: { name: string } | null;
+  assignments: { profile: { name: string } }[];
+}) {
+  return {
+    id: child.id,
+    firstName: child.firstName,
+    lastName: child.lastName,
+    schoolName: child.school?.name ?? null,
+    assistantNames: child.assignments.map((a) => a.profile.name),
+  };
+}
+
+/**
  * Adds to each open request how many children its typed name matches
  * exactly. The admin's queue shows a hint when that is two or more (#400).
  */
@@ -839,10 +859,21 @@ export const VertretungRequestsFacade = {
 
   /**
    * Every request matched to a child on submission that waits for an
-   * admin's check ("Zu prüfen" in Handlungsbedarf), by date.
+   * admin's check ("Zu prüfen" in Handlungsbedarf), by date: who sent it,
+   * the day, the times, the note, and the child it was matched to with its
+   * school and regular Schulbegleiter, to check the match against.
    */
   async listAwaitingCheck() {
-    return listRequestsAwaitingCheck();
+    return (await listRequestsAwaitingCheck()).map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      date: r.date,
+      startTime: r.startTime,
+      endTime: r.endTime,
+      note: r.note,
+      substituteUserName: r.substituteUser.name,
+      child: r.matchedChild && childToCheck(r.matchedChild),
+    }));
   },
 
   /**

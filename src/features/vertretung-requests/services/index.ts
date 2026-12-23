@@ -7,6 +7,7 @@ import {
   PendingVertretungStatus,
   type Event,
   type PendingVertretungRequest,
+  type Prisma,
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import {
@@ -315,29 +316,52 @@ export async function listUncheckedMatchesForUser(
 }
 
 /**
+ * What "Zu prüfen" shows of the child an entry was saved on, for the admin to
+ * check it against: the name, the school and the regular Schulbegleiter (one
+ * name per Zuweisung), as the child picker of the queues shows them.
+ */
+const CHILD_TO_CHECK = {
+  id: true,
+  firstName: true,
+  lastName: true,
+  school: { select: { name: true } },
+  assignments: { select: { profile: { select: { name: true } } } },
+} satisfies Prisma.ChildSelect;
+
+async function listChildrenToCheck(childIds: string[]) {
+  const children = await prisma.child.findMany({
+    where: { id: { in: [...new Set(childIds)] } },
+    select: CHILD_TO_CHECK,
+  });
+  return new Map(children.map((c) => [c.id, c]));
+}
+
+/**
  * Every request matched to a child on submission that waits for an admin's
- * check, by date, with who sent it and the name of the child it was matched
- * to (null when the child was deleted since).
+ * check, by date, with who sent it and the child it was matched to (null
+ * when the child was deleted since). Only what "Zu prüfen" shows.
  */
 export async function listRequestsAwaitingCheck() {
   const requests = await prisma.pendingVertretungRequest.findMany({
     where: { awaitingAdminCheck: true },
-    include: {
-      substituteUser: { select: { id: true, name: true, email: true } },
+    select: {
+      id: true,
+      kind: true,
+      date: true,
+      startTime: true,
+      endTime: true,
+      note: true,
+      matchedChildId: true,
+      substituteUser: { select: { name: true } },
     },
     orderBy: [{ date: "asc" }, { createdAt: "asc" }],
   });
-  const childIds = [
-    ...new Set(requests.flatMap((r) => r.matchedChildId ?? [])),
-  ];
-  const children = await prisma.child.findMany({
-    where: { id: { in: childIds } },
-    select: { id: true, firstName: true, lastName: true },
-  });
-  const byId = new Map(children.map((c) => [c.id, c]));
+  const children = await listChildrenToCheck(
+    requests.flatMap((r) => r.matchedChildId ?? []),
+  );
   return requests.map((r) => ({
     ...r,
-    matchedChild: (r.matchedChildId && byId.get(r.matchedChildId)) || null,
+    matchedChild: (r.matchedChildId && children.get(r.matchedChildId)) || null,
   }));
 }
 

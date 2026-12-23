@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { formatDate } from "@/lib/utils";
 import { expect, openDay, signIn, signInAsHauptadmin, test } from "../fixtures";
 import { addOtherChild, addVertretungByName } from "../seed";
-import { OTHER_CHILD_NAME, SCHULBEGLEITER } from "../test-data";
+import { OTHER_CHILD_NAME, SCHOOL, SCHULBEGLEITER } from "../test-data";
 
 // Desktop and phone: the Schulbegleiter's Vertretung by a typed name was
 // matched to a child on submission (sent by the app's own code; the form is
@@ -45,9 +45,12 @@ test("an admin checks a matched Vertretung, and the Schulbegleiter then sees it 
   ).toBeVisible();
   const row = page
     .getByRole("listitem")
-    .filter({ hasText: `Eingegeben: „${OTHER_CHILD_NAME}“` });
+    .filter({ hasText: `Zugeordnet: ${OTHER_CHILD_NAME}` });
   await expect(row).toContainText(SCHULBEGLEITER.name);
-  await expect(row).toContainText(`zugeordnet: ${OTHER_CHILD_NAME}`);
+  // The child's school, to check the match against; it has no Zuweisung.
+  await expect(row).toContainText(
+    `Zugeordnet: ${OTHER_CHILD_NAME} · ${SCHOOL}`,
+  );
   await expect(row).toContainText(`${shownDate}, 13:00–14:00`);
   await row
     .getByRole("button", {

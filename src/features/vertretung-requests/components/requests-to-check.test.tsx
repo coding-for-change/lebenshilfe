@@ -25,8 +25,14 @@ import { RequestsToCheck, type RequestToCheck } from "./requests-to-check";
 const vertretung: RequestToCheck = {
   id: "request-1",
   kind: "VERTRETUNG",
-  childNameText: "lina beispielkind",
-  matchedChildName: "Lina Beispielkind",
+  child: {
+    id: "child-1",
+    firstName: "Lina",
+    lastName: "Beispielkind",
+    schoolName: "Grundschule am Hang",
+    // One name per Zuweisung: shown once each, sorted.
+    assistantNames: ["Tom Probe", "Alex Muster", "Tom Probe"],
+  },
   date: "2026-11-02",
   startTime: "08:00",
   endTime: "12:00",
@@ -36,8 +42,7 @@ const vertretung: RequestToCheck = {
 const indirect: RequestToCheck = {
   id: "request-2",
   kind: "INDIRECT",
-  childNameText: "Ben Probe",
-  matchedChildName: null,
+  child: null,
   date: "2026-11-03",
   startTime: "13:00",
   endTime: "14:00",
@@ -57,15 +62,15 @@ describe("RequestsToCheck", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("shows each request with what was typed, the child it was matched to, the day and the times", () => {
+  it("shows each request with the child it was matched to, its school and Schulbegleitung, the day and the times", () => {
     render(<RequestsToCheck requests={[vertretung, indirect]} />);
 
     const [first, second] = screen.getAllByRole("listitem");
     expect(first).toHaveTextContent(
-      "Sam Muster · VertretungEingegeben: „lina beispielkind“ → zugeordnet: Lina Beispielkind02.11.2026, 08:00–12:00",
+      "Sam Muster · VertretungZugeordnet: Lina Beispielkind · Grundschule am Hang · Alex Muster, Tom Probe02.11.2026, 08:00–12:00",
     );
     expect(second).toHaveTextContent(
-      "Kim Beispiel · Indirekte LeistungEingegeben: „Ben Probe“ → zugeordnet: gelöschtes Kind03.11.2026, 13:00–14:00Elterngespräch",
+      "Kim Beispiel · Indirekte LeistungZugeordnet: gelöschtes Kind03.11.2026, 13:00–14:00Elterngespräch",
     );
   });
 
@@ -76,7 +81,7 @@ describe("RequestsToCheck", () => {
 
     await user.click(
       within(screen.getAllByRole("listitem")[1]).getByRole("button", {
-        name: "Geprüft: Ben Probe, 03.11.2026",
+        name: "Geprüft: gelöschtes Kind, 03.11.2026",
       }),
     );
 

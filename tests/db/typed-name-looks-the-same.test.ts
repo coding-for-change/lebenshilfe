@@ -20,6 +20,7 @@ import { actAs, type TestUser } from "../session";
 import {
   SIGNATURE,
   asShown,
+  assign,
   auditRecords,
   createChild,
   createHolidayPlan,
@@ -529,7 +530,14 @@ describeDb(
     });
 
     describe("an admin checking matched requests (Zu prüfen)", () => {
-      it("lists the matched requests with the child they were matched to, and only those", async () => {
+      it("lists the matched requests with the child they were matched to, its school and Schulbegleitung, and only those", async () => {
+        const school = await createSchool({ name: "Grundschule am Hang" });
+        await prisma.child.update({
+          where: { id: child.id },
+          data: { schoolId: school.id },
+        });
+        const regular = await createSchoolAssistant();
+        await assign(child.id, regular.profile.id, 1);
         actAs(sb);
         ok(await createVertretungRequestAction(vertretung(MATCHING)));
         ok(await createIndirectEventByNameAction(indirect(MATCHING)));
@@ -538,36 +546,33 @@ describeDb(
 
         const toCheck = await VertretungRequestsFacade.listAwaitingCheck();
 
-        expect(
-          toCheck.map((r) => ({
-            kind: r.kind,
-            childNameText: r.childNameText,
-            matchedChild: r.matchedChild,
-            substitute: r.substituteUser.id,
-            note: r.note,
-          })),
-        ).toEqual([
+        const matchedChild = {
+          id: child.id,
+          firstName: "Lina",
+          lastName: "Beispielkind",
+          schoolName: "Grundschule am Hang",
+          assistantNames: [regular.profile.name],
+        };
+        expect(toCheck).toEqual([
           {
+            id: expect.any(String),
             kind: "VERTRETUNG",
-            childNameText: MATCHING,
-            matchedChild: {
-              id: child.id,
-              firstName: "Lina",
-              lastName: "Beispielkind",
-            },
-            substitute: sb.id,
+            date: new Date(`${MONDAY}T00:00:00.000Z`),
+            startTime: "08:00",
+            endTime: "12:00",
             note: null,
+            substituteUserName: sb.name,
+            child: matchedChild,
           },
           {
+            id: expect.any(String),
             kind: "INDIRECT",
-            childNameText: MATCHING,
-            matchedChild: {
-              id: child.id,
-              firstName: "Lina",
-              lastName: "Beispielkind",
-            },
-            substitute: sb.id,
+            date: new Date(`${MONDAY}T00:00:00.000Z`),
+            startTime: "13:00",
+            endTime: "14:00",
             note: NOTE,
+            substituteUserName: sb.name,
+            child: matchedChild,
           },
         ]);
         // The open queue keeps only the name no child has.

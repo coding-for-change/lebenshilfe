@@ -32,7 +32,8 @@ export type ChildOption = {
   assistantNames: string[];
 };
 
-function childDetails(child: ChildOption): string {
+/** The child's school and regular Schulbegleiter, e.g. "Schule am See · Sam Muster". */
+export function childDetails(child: ChildOption): string {
   const assistants = [...new Set(child.assistantNames)].sort((a, b) =>
     a.localeCompare(b, "de"),
   );

@@ -66,17 +66,8 @@ export default async function HandlungsbedarfPage({
   }));
 
   const toCheck = rawToCheck.map((r) => ({
-    id: r.id,
-    kind: r.kind,
-    childNameText: r.childNameText,
-    matchedChildName: r.matchedChild
-      ? `${r.matchedChild.firstName} ${r.matchedChild.lastName}`
-      : null,
+    ...r,
     date: formatIsoDateUtc(r.date),
-    startTime: r.startTime,
-    endTime: r.endTime,
-    note: r.note,
-    substituteUserName: r.substituteUser.name,
   }));
 
   // The picker tells children with the same name apart by their school and
